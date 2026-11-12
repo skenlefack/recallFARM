@@ -44,11 +44,11 @@ export class AccessService {
     const farm = await RequestMemo.get(`farm:${user.id}:${farmId}`, async () => {
       const f = await this.ds.getRepository(Farm).findOne({ where: { id: farmId } });
       if (!f) throw Errors.notFound('Exploitation');
-      if (!(await this.canAccessFarm(user, f))) throw Errors.forbidden("Cette exploitation n'est pas dans votre périmètre");
+      if (!(await this.canAccessFarm(user, f))) throw Errors.forbidden("Cette exploitation n'est pas dans votre pÃ©rimÃ¨tre");
       return f;
     });
-    // Each caller gets its own copy: a service that mutates the farm must not leak into the next change.
-    return Object.assign(Object.create(Object.getPrototypeOf(farm)) as Farm, farm);
+    // Each caller gets its own deep copy: a service that mutates the farm (or its jsonb fields) must not leak into the next change.
+    return Object.assign(Object.create(Object.getPrototypeOf(farm)) as Farm, structuredClone(farm));
   }
 
   async membership(user: AuthUser, organisationId: string): Promise<Membership | null> {
