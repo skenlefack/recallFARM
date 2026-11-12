@@ -57,7 +57,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     // Body-parser failures (corrupt gzip, unsupported Content-Encoding, oversized body) are client errors, not 500s.
     const bp = exception as { status?: unknown; type?: unknown; expose?: unknown };
     if (typeof bp.status === 'number' && bp.status >= 400 && bp.status < 500 && (typeof bp.type === 'string' || bp.expose === true)) {
-      const message = bp.type === 'entity.too.large' ? 'Corps trop volumineux' : bp.type === 'encoding.unsupported' ? 'Compression non prise en charge (gzip attendu)' : 'Corps illisible (compression gzip invalide ?)';
+      const message = bp.type === 'entity.too.large' ? 'Corps trop volumineux' : bp.type === 'encoding.unsupported' ? 'Compression non prise en charge (gzip ou deflate)' : 'Corps illisible (compression invalide ?)';
       return { status: bp.status === 400 ? 422 : bp.status, body: { error: { code: 'VALIDATION_ERROR', message } } };
     }
     return {

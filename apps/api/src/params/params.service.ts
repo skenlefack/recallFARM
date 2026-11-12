@@ -150,7 +150,7 @@ export class ParamsService {
 
   async farmOverrides(farmId: string): Promise<FarmSettingsOverrides | null> {
     const s = await RequestMemo.get(`overrides:${farmId}`, () => this.ds.getRepository(FarmSettings).findOne({ where: { farm_id: farmId } }));
-    return s && Object.keys(s.overrides ?? {}).length ? s.overrides : null;
+    return s && Object.keys(s.overrides ?? {}).length ? structuredClone(s.overrides) : null; // copy: the memoised row is shared inside one push
   }
 
   async resolve(farm: FarmLike, overrides?: FarmSettingsOverrides | null): Promise<Resolved> {
