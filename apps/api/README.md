@@ -88,6 +88,17 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
   (`en_retard|aujourdhui|a_venir`). Filters accept both, comma-separated.
 - Sync pull returns raw table rows in `data` (column names of dossier 03, money as `*_minor` + `currency`); push accepts the REST shapes
   (`unit_price`, `amount`, `cost`, `unit_cost`) or the column shapes. Derived fields (`current_count`, `amount`, `rabies_*`) are ignored.
+- **Sync performance (P0.1)**. `POST /sync/push` accepts `Content-Encoding: gzip` (2 MB limit applied after inflating; corrupt gzip = 422,
+  unknown encoding = 415, oversize = 413). It works by segments of 50 changes: receipts and existing rows are read with one query per table,
+  `access.farm` / farm overrides are memoised for the duration of the push (`common/request-memo.ts`), receipts are written in one `INSERT ... unnest`,
+  and the written rows are read back in one query per table. Changes that share a subject run in order on one lane, independent lanes run
+  concurrently (`SYNC_PUSH_CONCURRENCY`, default 3, `1` = sequential); farms, batches, dogs, animals, the changes that depend on them and
+  changes whose subject is unknown stay in order on a "main" lane. SQL round trips per change: 15.0 before, about 9 now (bench below).
+  The acknowledgement `applied[]` carries `sync_version` and `server_fields` (columns the server computed or normalised: present count, attributes,
+  `param_version`, timestamps...). `GET /sync/pull?device_id=<same id as the push>&since=N` (N > 0) no longer returns the rows whose current version
+  is the one the device received in its own acknowledgement (matched on `sync_receipts`); a later change of the row is still delivered, and `since=0`
+  always returns everything. Bench: `npx jest --config test/jest-e2e.config.js --runInBand test/perf` (prints `SYNC-BENCH` lines: durations,
+  SQL round trips, pull volume; `SYNC_BENCH_MAX_MS_200` adds a time ceiling, `SYNC_BENCH_MAX_RT` the round-trip ceiling).
 - Signatures: pack `hash` = sha256 hex of canonical JSON (sorted keys, no spaces), `signature` = Ed25519 base64url of the UTF-8 `hash`;
   certificate QR = `base64url(json) + "." + base64url(Ed25519(base64url(json)))`; `GET /v1/params/public-key` → `{public_key (raw base64), jwk, pem}`.
 - `round(x, n)`: half away from zero after normalising `x·10ⁿ` to 15 significant digits (same as the Dart engine).
