@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, QueryFailedError } from 'typeorm';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { AppError, Errors } from '../common/errors';
@@ -40,37 +40,38 @@ type Outcome =
   | { kind: 'conflict'; entry: { id: string; server_data: unknown; merged_data: unknown } }
   | { kind: 'rejected'; entry: { id: string; error: unknown } };
 
+/**
+ * What sync_receipts keeps for an idempotent replay: no row data, only identifiers, the version acknowledged and the
+ * NAMES of the server fields. The values are re-read from the row at replay time (and access is checked again).
+ */
+interface Stored {
+  kind: 'applied' | 'conflict';
+  entry: { id: string; sync_version: number; server_field_names?: string[]; row_id?: string };
+}
+
 /** Result of one change before the final rows are read back (one query per entity for a whole segment). */
 type Pending =
   | { kind: 'done'; outcome: Outcome }
   | { kind: 'applied'; rowId: string; entity: string; sent: Record<string, unknown> | undefined }
   | { kind: 'applied_now'; id: string }
   | { kind: 'conflict'; id: string; rowId: string; entity: string; serverData: unknown }
+  | { kind: 'replay'; entity: string; stored: Stored }
   | { kind: 'dup'; of: number };
 
-/** Per-segment cache: receipts and rows are read with one query for the whole segment instead of one per change. */
-interface SegmentCtx {
-  receipts: Map<string, Outcome>;
-  rows: Map<string, Record<string, unknown> | null>;
-  touched: Set<string>;
-}
-
-/** Entities whose row is only changed by their own changes (no side effect from another entity): safe to prefetch. */
-const PREFETCH = ['daily_logs', 'health_events', 'tasks', 'stock_movements', 'sales', 'expenses'];
-/** Entities other changes can depend on (subjects, farm): their changes and their dependants stay in order on the main lane. */
-const OWNER_ENTITIES = ['farms', 'batches', 'dogs', 'animals'];
-/** Entities whose write has per-subject side effects (batch recount, reminders, alerts). */
-const SUBJECT_ENTITIES = ['daily_logs', 'health_events'];
 /** Receipts are written (and rows read back) every SEGMENT changes: bounds the work replayed after a crash. */
 const SEGMENT = 50;
 /** Server-owned bookkeeping the device does not need in the push acknowledgement. */
 const ACK_SKIP = new Set(['id', 'created_by', 'updated_by', 'last_device_id', 'client_rev', 'deleted_at', 'geog', 'key_hash', 'sync_version']);
 
-/** Excludes the rows whose current version is the one the device got in its own push acknowledgement (applied or merged conflict). */
+/** Excludes the rows whose current version is the one this user's device got in its own push acknowledgement. */
 const RECEIVED_BY_DEVICE = `AND NOT EXISTS (
   SELECT 1 FROM sync_receipts r
-   WHERE r.entity_id = t.id AND r.device_id = $4
-     AND COALESCE(r.outcome->'entry'->>'sync_version', r.outcome->'entry'->'merged_data'->>'sync_version')::bigint = t.sync_version)`;
+   WHERE r.entity_id = t.id AND r.device_id = $4 AND r.user_id = $5
+     AND (r.outcome->'entry'->>'sync_version')::bigint = t.sync_version)`;
+
+function errorBody(e: unknown): unknown {
+  return e instanceof AppError ? (e.getResponse() as { error: unknown }).error : { code: 'SERVER_ERROR', message: 'Erreur interne' };
+}
 
 /** Columns whose server value differs from what the device sent (or that it did not send): computed fields, normalised attributes, timestamps. */
 function serverFields(row: Record<string, unknown>, sent: Record<string, unknown>): Record<string, unknown> {
@@ -126,154 +127,120 @@ export class SyncService {
 
   async push(user: AuthUser, deviceId: string, changes: PushChange[]) {
     if (changes.length > 200) throw Errors.validation({ changes: '200 changements au maximum par lot' });
-    // Lookups repeated for every change (farm access, overrides) are memoised for the duration of this push only.
-    return RequestMemo.run(async () => {
-      const applied: Array<{ id: string; sync_version: number; server_fields?: Record<string, unknown> }> = [];
-      const conflicts: Array<{ id: string; server_data: unknown; merged_data: unknown }> = [];
-      const rejected: Array<{ id: string; error: unknown }> = [];
-      for (let i = 0; i < changes.length; i += SEGMENT) {
-        for (const o of await this.segment(user, deviceId, changes.slice(i, i + SEGMENT))) {
-          if (o.kind === 'applied') applied.push(o.entry);
-          else if (o.kind === 'conflict') conflicts.push(o.entry);
-          else rejected.push(o.entry);
+    // One push at a time per (user, device): a retry sent while the first attempt is still running (2G) waits for it,
+    // then finds its receipts and replays them instead of racing it.
+    const lockKey = `sync:${user.id}:${deviceId}`;
+    const lock = this.ds.createQueryRunner();
+    await lock.connect();
+    try {
+      await lock.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [lockKey]);
+      // Lookups repeated for every change (farm access, overrides) are memoised for the duration of this push only.
+      return await RequestMemo.run(async () => {
+        const applied: Array<{ id: string; sync_version: number; server_fields?: Record<string, unknown> }> = [];
+        const conflicts: Array<{ id: string; server_data: unknown; merged_data: unknown }> = [];
+        const rejected: Array<{ id: string; error: unknown }> = [];
+        for (let i = 0; i < changes.length; i += SEGMENT) {
+          for (const o of await this.segment(user, deviceId, changes.slice(i, i + SEGMENT))) {
+            if (o.kind === 'applied') applied.push(o.entry);
+            else if (o.kind === 'conflict') conflicts.push(o.entry);
+            else rejected.push(o.entry);
+          }
         }
+        return { applied, conflicts, rejected, server_version: await this.serverVersion() };
+      });
+    } finally {
+      try {
+        await lock.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [lockKey]);
+        await lock.release();
+      } catch (e) {
+        // The session lock would stay with the pooled connection: drop the connection instead of recycling it.
+        this.logger.error(`unlock ${lockKey}: ${(e as Error).message}`);
+        await lock.release().catch((err: Error) => this.logger.error(`release: ${err.message}`));
       }
-      return { applied, conflicts, rejected, server_version: await this.serverVersion() };
-    });
+    }
   }
 
   /** Applies a segment of changes in order, then reads the final rows back and records the receipts, each in one query per table. */
   private async segment(user: AuthUser, deviceId: string, changes: PushChange[]): Promise<Outcome[]> {
-    const ctx: SegmentCtx = { receipts: await this.loadReceipts(changes), rows: await this.prefetchRows(changes), touched: new Set() };
-    const pend: Pending[] = new Array<Pending>(changes.length);
+    const receipts = await this.loadReceipts(user, changes);
+    const pend: Pending[] = [];
     const seen = new Map<string, number>();
-    const replayed = new Set<number>();
-    const todo: number[] = [];
     for (const [i, ch] of changes.entries()) {
       const key = `${ch.id}:${ch.client_rev}`;
-      // Idempotent replay: same (id, client_rev) returns the recorded outcome.
-      const prior = ctx.receipts.get(key);
+      // Idempotent replay: same (id, client_rev) by the same user returns the recorded outcome.
+      const prior = receipts.get(key);
       if (prior) {
-        pend[i] = { kind: 'done', outcome: prior };
-        replayed.add(i);
+        pend.push({ kind: 'replay', entity: prior.entity, stored: prior.stored });
         continue;
       }
       const earlier = seen.get(key);
       if (earlier !== undefined) {
-        pend[i] = { kind: 'dup', of: earlier };
-        replayed.add(i);
+        pend.push({ kind: 'dup', of: earlier });
         continue;
       }
       seen.set(key, i);
-      todo.push(i);
+      pend.push(await this.one(user, deviceId, ch));
     }
-    await this.runLanes(user, deviceId, changes, todo, pend, ctx);
-    const outcomes = await this.finalize(changes, pend);
-    for (const [i, p] of pend.entries()) if (p.kind === 'dup') outcomes[i] = outcomes[p.of];
+    const { outcomes, stored } = await this.finalize(user, changes, pend);
     // Rejections are not recorded so that a corrected change can be replayed with the same client_rev.
-    const fresh = changes.map((ch, i) => ({ ch, o: outcomes[i], i })).filter((x) => !replayed.has(x.i) && x.o.kind !== 'rejected');
+    const fresh = changes.map((ch, i) => ({ ch, s: stored[i] })).filter((x): x is { ch: PushChange; s: Stored } => !!x.s);
     if (fresh.length) {
       await this.ds.query(
         `INSERT INTO sync_receipts (entity, entity_id, client_rev, device_id, user_id, outcome)
          SELECT e, i, r, $4, $5::uuid, o::jsonb FROM unnest($1::text[], $2::uuid[], $3::int[], $6::text[]) AS t(e, i, r, o)
          ON CONFLICT DO NOTHING`,
-        [fresh.map((x) => x.ch.entity), fresh.map((x) => x.ch.id), fresh.map((x) => x.ch.client_rev), deviceId, user.id, fresh.map((x) => JSON.stringify(x.o))],
+        [fresh.map((x) => x.ch.entity), fresh.map((x) => x.ch.id), fresh.map((x) => x.ch.client_rev), deviceId, user.id, fresh.map((x) => JSON.stringify(x.s))],
       );
     }
     return outcomes;
   }
 
-  /**
-   * Changes that share state run in order on one lane; independent lanes run concurrently (SYNC_PUSH_CONCURRENCY, default 3,
-   * 1 = fully sequential). Shared state means: the subject of the change (recount, reminders and alerts are per subject)
-   * and anything created in the same segment that other changes may depend on (farms, batches, dogs, animals):
-   * those, changes whose subject is unknown, and unknown entities all go to the ordered "main" lane.
-   */
-  private async runLanes(user: AuthUser, deviceId: string, changes: PushChange[], todo: number[], pend: Pending[], ctx: SegmentCtx): Promise<void> {
-    const concurrency = Math.max(1, Number(process.env.SYNC_PUSH_CONCURRENCY ?? 3));
-    const hasFarm = todo.some((i) => changes[i].entity === 'farms');
-    if (concurrency === 1 || hasFarm || todo.length < 2) {
-      for (const i of todo) pend[i] = await this.one(user, deviceId, changes[i], ctx);
-      return;
-    }
-    const owners = new Set(todo.filter((i) => OWNER_ENTITIES.includes(changes[i].entity)).map((i) => changes[i].id));
-    const lanes = new Map<string, number[]>();
-    for (const i of todo) {
-      const key = this.laneKey(changes[i], owners);
-      const lane = lanes.get(key);
-      if (lane) lane.push(i);
-      else lanes.set(key, [i]);
-    }
-    const queue = [...lanes.values()];
-    const worker = async () => {
-      for (let lane = queue.shift(); lane; lane = queue.shift()) {
-        for (const i of lane) pend[i] = await this.one(user, deviceId, changes[i], ctx);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
-  }
-
-  private laneKey(ch: PushChange, owners: Set<string>): string {
-    if (!(PUSH_ENTITIES as readonly string[]).includes(ch.entity) || OWNER_ENTITIES.includes(ch.entity)) return 'main';
-    const subject = ch.data?.subject_id;
-    if (typeof subject === 'string' && owners.has(subject)) return 'main';
-    // Writing these entities recounts / recomputes reminders and alerts of their subject: the subject must be known.
-    if (SUBJECT_ENTITIES.includes(ch.entity)) return typeof subject === 'string' && ch.op === 'upsert' ? `subject:${subject}` : 'main';
-    return `id:${ch.id}`;
-  }
-
-  private async loadReceipts(changes: PushChange[]): Promise<Map<string, Outcome>> {
-    const rows: Array<{ entity_id: string; client_rev: number; outcome: Outcome }> = await this.ds.query(
-      `SELECT entity_id, client_rev, outcome FROM sync_receipts WHERE entity_id = ANY($1::uuid[])`,
-      [changes.map((c) => c.id)],
+  /** Receipts of this user only: another user's acknowledgement is never replayed (it would disclose that user's row). */
+  private async loadReceipts(user: AuthUser, changes: PushChange[]): Promise<Map<string, { entity: string; stored: Stored }>> {
+    const rows: Array<{ entity: string; entity_id: string; client_rev: number; outcome: Stored }> = await this.ds.query(
+      `SELECT entity, entity_id, client_rev, outcome FROM sync_receipts WHERE entity_id = ANY($1::uuid[]) AND user_id = $2`,
+      [changes.map((c) => c.id), user.id],
     );
-    return new Map(rows.map((r) => [`${r.entity_id}:${r.client_rev}`, r.outcome]));
+    return new Map(rows.map((r) => [`${r.entity_id}:${r.client_rev}`, { entity: r.entity, stored: r.outcome }]));
   }
 
-  private async prefetchRows(changes: PushChange[]): Promise<Map<string, Record<string, unknown> | null>> {
-    const out = new Map<string, Record<string, unknown> | null>();
-    for (const entity of PREFETCH) {
-      const ids = changes.filter((c) => c.entity === entity).map((c) => c.id);
-      if (!ids.length) continue;
-      for (const id of ids) out.set(`${entity}:${id}`, null);
-      const rows: Array<Record<string, unknown>> = await this.ds.query(`SELECT * FROM ${TABLE[entity]} WHERE id = ANY($1::uuid[])`, [ids]);
-      for (const r of rows) out.set(`${entity}:${r.id as string}`, clean(r));
-    }
-    return out;
-  }
-
-  /** Row as it was at the start of the segment, unless a change of the segment already touched it. */
-  private async rowOf(ctx: SegmentCtx, entity: string, id: string): Promise<Record<string, unknown> | null> {
-    const k = `${entity}:${id}`;
-    if (ctx.rows.has(k) && !ctx.touched.has(k)) return ctx.rows.get(k) ?? null;
-    return this.row(entity, id);
-  }
-
-  private async one(user: AuthUser, deviceId: string, ch: PushChange, ctx: SegmentCtx): Promise<Pending> {
+  private async one(user: AuthUser, deviceId: string, ch: PushChange): Promise<Pending> {
     try {
       if (!(PUSH_ENTITIES as readonly string[]).includes(ch.entity)) {
         throw Errors.validation({ entity: `entité non modifiable par synchronisation : ${ch.entity}` });
       }
-      return ch.op === 'delete' ? await this.remove(user, ch, ctx) : await this.upsert(user, deviceId, ch, ctx);
+      return ch.op === 'delete' ? await this.remove(user, ch) : await this.upsert(user, deviceId, ch);
     } catch (e) {
-      const err = e instanceof AppError ? (e.getResponse() as { error: unknown }).error : { code: 'SERVER_ERROR', message: 'Erreur interne' };
+      if (e instanceof QueryFailedError && (e as unknown as { code?: string }).code === '23505' && ch.op === 'upsert') {
+        // Another push inserted this id between our read and our write: it is applied, read it back.
+        const again = await this.row(ch.entity, ch.id);
+        if (again) {
+          try {
+            await this.access.farm(user, (ch.entity === 'farms' ? again.id : again.farm_id) as string);
+            return { kind: 'applied', rowId: ch.id, entity: ch.entity, sent: ch.data ?? {} };
+          } catch (denied) {
+            return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: errorBody(denied) } } };
+          }
+        }
+      }
       if (!(e instanceof AppError)) this.logger.error(`push ${ch.entity}/${ch.id}: ${(e as Error).stack}`);
-      return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: err } } };
+      return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: errorBody(e) } } };
     } finally {
-      ctx.touched.add(`${ch.entity}:${ch.id}`);
       // A farm change can alter access and settings: forget what was memoised for it.
       if (ch.entity === 'farms') RequestMemo.clear();
     }
   }
 
-  /** Reads back the rows written by the segment (one query per table) to fill sync_version, server fields and merged data. */
-  private async finalize(changes: PushChange[], pend: Pending[]): Promise<Outcome[]> {
+  /** Reads back the rows written (or replayed) by the segment, one query per table, and builds the outcomes and the receipts to store. */
+  private async finalize(user: AuthUser, changes: PushChange[], pend: Pending[]): Promise<{ outcomes: Outcome[]; stored: Array<Stored | undefined> }> {
     const want = new Map<string, Set<string>>();
+    const need = (entity: string, id: string) => {
+      if (!want.has(entity)) want.set(entity, new Set());
+      want.get(entity)!.add(id);
+    };
     for (const p of pend) {
-      if (p.kind === 'applied' || p.kind === 'conflict') {
-        if (!want.has(p.entity)) want.set(p.entity, new Set());
-        want.get(p.entity)!.add(p.rowId);
-      }
+      if (p.kind === 'applied' || p.kind === 'conflict') need(p.entity, p.rowId);
+      else if (p.kind === 'replay') need(p.entity, p.stored.entry.row_id ?? p.stored.entry.id);
     }
     const rows = new Map<string, Record<string, unknown>>();
     for (const [entity, ids] of want) {
@@ -282,26 +249,55 @@ export class SyncService {
     }
     let current: number | undefined;
     const now = async () => (current ??= await this.serverVersion());
-    const out: Outcome[] = [];
+    const outcomes: Outcome[] = [];
+    const stored: Array<Stored | undefined> = [];
+    const push = (o: Outcome, s?: Stored) => {
+      outcomes.push(o);
+      stored.push(s);
+    };
     for (const [i, p] of pend.entries()) {
-      if (p.kind === 'done') out.push(p.outcome);
-      else if (p.kind === 'dup') out.push({ kind: 'rejected', entry: { id: changes[i].id, error: { code: 'SERVER_ERROR', message: 'unresolved duplicate' } } });
-      else if (p.kind === 'applied_now') out.push({ kind: 'applied', entry: { id: p.id, sync_version: await now() } });
-      else if (p.kind === 'conflict') out.push({ kind: 'conflict', entry: { id: p.id, server_data: p.serverData, merged_data: rows.get(`${p.entity}:${p.rowId}`) ?? null } });
-      else {
+      if (p.kind === 'done') push(p.outcome);
+      else if (p.kind === 'dup') push(outcomes[p.of]);
+      else if (p.kind === 'applied_now') {
+        const sv = await now();
+        push({ kind: 'applied', entry: { id: p.id, sync_version: sv } }, { kind: 'applied', entry: { id: p.id, sync_version: sv } });
+      } else if (p.kind === 'conflict') {
+        const merged = rows.get(`${p.entity}:${p.rowId}`) ?? null;
+        const sv = merged ? Number(merged.sync_version) : await now();
+        push({ kind: 'conflict', entry: { id: p.id, server_data: p.serverData, merged_data: merged } }, { kind: 'conflict', entry: { id: p.id, row_id: p.rowId, sync_version: sv } });
+      } else if (p.kind === 'replay') {
+        const rid = p.stored.entry.row_id ?? p.stored.entry.id;
+        const row = rows.get(`${p.entity}:${rid}`);
+        try {
+          // The caller must still have access to the farm of the row before anything about it is returned.
+          if (row) await this.access.farm(user, (p.entity === 'farms' ? row.id : row.farm_id) as string);
+        } catch (denied) {
+          push({ kind: 'rejected', entry: { id: changes[i].id, error: errorBody(denied) } });
+          continue;
+        }
+        if (p.stored.kind === 'conflict') {
+          push({ kind: 'conflict', entry: { id: p.stored.entry.id, server_data: row ?? null, merged_data: row ?? null } });
+        } else {
+          const fields: Record<string, unknown> = {};
+          for (const k of p.stored.entry.server_field_names ?? []) if (row && k in row) fields[k] = row[k];
+          push({ kind: 'applied', entry: { id: p.stored.entry.id, sync_version: p.stored.entry.sync_version, ...(Object.keys(fields).length ? { server_fields: fields } : {}) } });
+        }
+      } else {
         const row = rows.get(`${p.entity}:${p.rowId}`);
         const fields = row && p.sent ? serverFields(row, p.sent) : undefined;
-        out.push({
-          kind: 'applied',
-          entry: { id: p.rowId, sync_version: row ? Number(row.sync_version) : await now(), ...(fields && Object.keys(fields).length ? { server_fields: fields } : {}) },
-        });
+        const sv = row ? Number(row.sync_version) : await now();
+        const names = fields ? Object.keys(fields) : [];
+        push(
+          { kind: 'applied', entry: { id: p.rowId, sync_version: sv, ...(fields && names.length ? { server_fields: fields } : {}) } },
+          { kind: 'applied', entry: { id: p.rowId, sync_version: sv, ...(names.length ? { server_field_names: names } : {}) } },
+        );
       }
     }
-    return out;
+    return { outcomes, stored };
   }
 
-  private async remove(user: AuthUser, ch: PushChange, ctx: SegmentCtx): Promise<Pending> {
-    const existing = await this.rowOf(ctx, ch.entity, ch.id);
+  private async remove(user: AuthUser, ch: PushChange): Promise<Pending> {
+    const existing = await this.row(ch.entity, ch.id);
     if (!existing) return { kind: 'applied_now', id: ch.id };
     const farmId = (ch.entity === 'farms' ? existing.id : existing.farm_id) as string;
     const farm = await this.access.farm(user, farmId);
@@ -343,11 +339,13 @@ export class SyncService {
     }
   }
 
-  private async upsert(user: AuthUser, deviceId: string, ch: PushChange, ctx: SegmentCtx): Promise<Pending> {
+  private async upsert(user: AuthUser, deviceId: string, ch: PushChange): Promise<Pending> {
     const raw = { ...(ch.data ?? {}) };
     for (const k of [...SERVER_FIELDS, ...(DERIVED[ch.entity] ?? [])]) delete raw[k];
     const opts = { deviceId, clientRev: ch.client_rev };
-    const existing = await this.rowOf(ctx, ch.entity, ch.id);
+    const existing = await this.row(ch.entity, ch.id);
+    // Never merge with, nor answer from, a row of a farm the caller cannot access.
+    if (existing) await this.access.farm(user, (ch.entity === 'farms' ? existing.id : existing.farm_id) as string);
     let data = normaliseMoney(ch.entity, { ...raw, id: ch.id });
     if (existing && ch.entity !== 'daily_logs') {
       // Partial changes: fields absent from the change keep the server value (field-level merge).
@@ -363,10 +361,10 @@ export class SyncService {
         data.subject_type && data.subject_id && data.log_date
           ? await this.journal.findBySubjectDate(String(data.subject_type), String(data.subject_id), String(data.log_date))
           : null;
+      if (other) await this.access.farm(user, other.farm_id);
       const server = other && other.id !== ch.id ? (other as unknown as Record<string, unknown>) : existing && this.isConflict(existing, ch, deviceId) ? existing : null;
       if (server) {
-        const serverData = await this.rowOf(ctx, 'daily_logs', server.id as string);
-        ctx.touched.add(`daily_logs:${server.id as string}`);
+        const serverData = await this.row('daily_logs', server.id as string);
         const merged = mergeDailyLogs(serverData as never, data as never);
         const input = { ...merged, id: server.id, subject_type: serverData!.subject_type, subject_id: serverData!.subject_id, log_date: serverData!.log_date, farm_id: serverData!.farm_id };
         await this.journal.save(user, null, input as unknown as DailyLogInput, { ...opts, mode: 'upsert' });
@@ -418,7 +416,7 @@ export class SyncService {
         `SELECT t.* FROM ${TABLE[e]} t WHERE t.${col} = ANY($1) AND t.sync_version > $2
            ${skipOwn ? RECEIVED_BY_DEVICE : ''}
          ORDER BY t.sync_version LIMIT $3`,
-        skipOwn ? [farmIds, since, limit + 1, deviceId] : [farmIds, since, limit + 1],
+        skipOwn ? [farmIds, since, limit + 1, deviceId, user.id] : [farmIds, since, limit + 1],
       );
       if (rows.length > limit) more = true;
       for (const r of rows) {

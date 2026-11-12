@@ -88,17 +88,20 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
   (`en_retard|aujourdhui|a_venir`). Filters accept both, comma-separated.
 - Sync pull returns raw table rows in `data` (column names of dossier 03, money as `*_minor` + `currency`); push accepts the REST shapes
   (`unit_price`, `amount`, `cost`, `unit_cost`) or the column shapes. Derived fields (`current_count`, `amount`, `rabies_*`) are ignored.
-- **Sync performance (P0.1)**. `POST /sync/push` accepts `Content-Encoding: gzip` (2 MB limit applied after inflating; corrupt gzip = 422,
-  unknown encoding = 415, oversize = 413). It works by segments of 50 changes: receipts and existing rows are read with one query per table,
-  `access.farm` / farm overrides are memoised for the duration of the push (`common/request-memo.ts`), receipts are written in one `INSERT ... unnest`,
-  and the written rows are read back in one query per table. Changes that share a subject run in order on one lane, independent lanes run
-  concurrently (`SYNC_PUSH_CONCURRENCY`, default 3, `1` = sequential); farms, batches, dogs, animals, the changes that depend on them and
-  changes whose subject is unknown stay in order on a "main" lane. SQL round trips per change: 15.0 before, about 9 now (bench below).
-  The acknowledgement `applied[]` carries `sync_version` and `server_fields` (columns the server computed or normalised: present count, attributes,
-  `param_version`, timestamps...). `GET /sync/pull?device_id=<same id as the push>&since=N` (N > 0) no longer returns the rows whose current version
-  is the one the device received in its own acknowledgement (matched on `sync_receipts`); a later change of the row is still delivered, and `since=0`
-  always returns everything. Bench: `npx jest --config test/jest-e2e.config.js --runInBand test/perf` (prints `SYNC-BENCH` lines: durations,
-  SQL round trips, pull volume; `SYNC_BENCH_MAX_MS_200` adds a time ceiling, `SYNC_BENCH_MAX_RT` the round-trip ceiling).
+- **Sync performance (P0.1)**. `POST /sync/push` accepts `Content-Encoding: gzip` (or deflate; 2 MB limit applied after inflating; corrupt body = 422,
+  unknown encoding = 415, oversize = 413). Pushes are strictly sequential (no concurrent lanes: writes of one entity read other entities,
+  e.g. RG-VEN-02 reads health events) and serialised per `(user, device)` with a PostgreSQL advisory lock, so a retry sent while the first
+  attempt is still running waits, then replays the receipts. Work is done by segments of 50 changes: receipts of the caller are read with one
+  query, `access.farm` / farm overrides are memoised for the duration of the push (`common/request-memo.ts`, deep copies), receipts are
+  written in one `INSERT ... unnest` and the written rows are read back in one query per table. A unique violation on the id of a change
+  (another device inserted it first) is read back as applied. Receipts only keep `{id, sync_version, server_field_names}` (no row data);
+  replay re-reads the row and re-checks farm access; receipts of other users are never replayed.
+  `applied[]` carries `sync_version` and `server_fields` (columns the server computed or normalised: present count, attributes,
+  `param_version`, timestamps...). `GET /sync/pull?device_id=<same id as the push>&since=N` (N > 0) no longer returns the rows whose current
+  version is the one that user's device received in its own acknowledgement (`sync_receipts`, same user and device); a later change of the row
+  is still delivered, and `since=0` always returns everything. SQL round trips per change: 15.0 before, about 10 now.
+  Bench: `npx jest --config test/jest-e2e.config.js --runInBand test/perf` (`SYNC-BENCH` lines: durations, SQL round trips, pull volume;
+  `SYNC_BENCH_MAX_MS_200` adds a time ceiling, `SYNC_BENCH_MAX_RT` the round-trip ceiling).
 - Signatures: pack `hash` = sha256 hex of canonical JSON (sorted keys, no spaces), `signature` = Ed25519 base64url of the UTF-8 `hash`;
   certificate QR = `base64url(json) + "." + base64url(Ed25519(base64url(json)))`; `GET /v1/params/public-key` → `{public_key (raw base64), jwk, pem}`.
 - `round(x, n)`: half away from zero after normalising `x·10ⁿ` to 15 significant digits (same as the Dart engine).

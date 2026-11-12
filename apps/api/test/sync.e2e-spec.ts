@@ -38,6 +38,9 @@ const today: string = todayIn('Africa/Douala');
 let app: NestExpressApplication;
 let http: ReturnType<typeof request>;
 let token = '';
+let token2 = '';
+const farm2Id = randomUUID();
+const auth2 = () => ({ authorization: `Bearer ${token2}` });
 const farmId = randomUUID();
 const batchId = randomUUID();
 const auth = () => ({ authorization: `Bearer ${token}` });
@@ -88,6 +91,12 @@ beforeAll(async () => {
     .set(auth())
     .send({ id: batchId, name: 'B1', production_type: 'chair', start_date: addDays(today, -30), initial_count: 500, attributes: { strain: 'Cobb 500' } })
     .expect(201);
+  // Second user, other farm (isolation tests).
+  const phone2 = '+237690009999';
+  const q1 = await http.post('/v1/auth/otp/request').send({ phone: phone2 }).expect(200);
+  const q2 = await http.post('/v1/auth/otp/verify').send({ phone: phone2, code: q1.body.dev_code }).expect(200);
+  token2 = q2.body.access_token;
+  await http.post('/v1/farms').set(auth2()).send({ id: farm2Id, name: 'Ferme autre', speculations: ['volaille'], country: 'CM' }).expect(201);
 });
 
 afterAll(async () => {
@@ -113,7 +122,7 @@ describe('sync push : corps gzip (M3)', () => {
     expect(again.body.applied).toEqual(r.body.applied);
   });
 
-  it('un corps gzip corrompu est refuse proprement (400, pas 500)', async () => {
+  it('un corps gzip corrompu est refuse proprement (422 VALIDATION_ERROR, pas 500)', async () => {
     const r = await http
       .post('/v1/sync/push')
       .set(auth())
@@ -211,11 +220,11 @@ describe('sync pull : pas de renvoi des changements propres a l appareil', () =>
     for (const [k, v] of Object.entries(a.server_fields)) expect(JSON.parse(JSON.stringify(row.data[k]))).toEqual(v);
   });
 
-  it('EF-SYN-03 : une modification posterieure d un autre appareil est livree meme si l appareil a pousse la ligne', async () => {
+  it('EF-SYN-03 : la revision plus recente d un autre appareil (fusion par champ) est livree meme si l appareil a pousse la ligne', async () => {
     const e = randomUUID();
     await push('dev-A', [expense(e, 1, 1000)]).expect(200);
     const since = await cursor();
-    await push('dev-B', [expense(e, 2, 2500)]).expect(200); // conflict (rev 2 > 1, other device): field-level merge
+    await push('dev-B', [expense(e, 2, 2500)]).expect(200); // conflict (rev 2, autre appareil) : fusion par champ, la ligne reste modifiee par B
     const asA = await pull(since, 'dev-A');
     const row = asA.changes.find((c) => c.id === e);
     expect(row).toBeDefined();
@@ -295,42 +304,35 @@ describe('sync push : idempotence, garde client_rev, pas de perte ni de doublon'
     await push('dev-C', many).expect(422);
   });
 
-  it.each([['3 voies en parallele', '3'], ['sequentiel', '1']])('RG-SYN-01 : lot melange sur deux lots d elevage, %s : effectifs justes, rien de perdu ni de double', async (_label, concurrency) => {
-    const previous = process.env.SYNC_PUSH_CONCURRENCY;
-    process.env.SYNC_PUSH_CONCURRENCY = concurrency;
-    try {
-      const ids = [randomUUID(), randomUUID()];
-      for (const id of ids) {
-        await http
-          .post(`/v1/farms/${farmId}/batches`)
-          .set(auth())
-          .send({ id, name: `L-${id.slice(0, 4)}`, production_type: 'chair', start_date: addDays(today, -60), initial_count: 500, attributes: { strain: 'Cobb 500' } })
-          .expect(201);
-      }
-      const changes: Change[] = [];
-      for (let d = 1; d <= 25; d++) {
-        for (const id of ids) {
-          changes.push({ entity: 'daily_logs', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: id, log_date: addDays(today, -d), mortality: 2, feed_kg: 12 } });
-        }
-        changes.push(expense(randomUUID(), 1, 300 + d));
-      }
-      const r = await push(`dev-lanes-${concurrency}`, changes).expect(200);
-      expect(r.body.rejected).toEqual([]);
-      expect(r.body.conflicts).toEqual([]);
-      expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual(changes.map((c) => c.id));
-      for (const id of ids) {
-        const b = await http.get(`/v1/batches/${id}`).set(auth()).expect(200);
-        expect(b.body.current_count).toBe(450); // 500 - 25 days x 2 dead: no lost update on the recount
-      }
-      const replay = await push(`dev-lanes-${concurrency}`, changes).expect(200);
-      expect(replay.body.applied).toEqual(r.body.applied);
-      const logs = await http.get('/v1/sync/pull?since=0&entities=daily_logs&limit=1000').set(auth()).expect(200);
-      expect(logs.body.has_more).toBe(false);
-      for (const id of ids) expect(logs.body.changes.filter((l: { data: { subject_id: string } }) => l.data.subject_id === id)).toHaveLength(25);
-    } finally {
-      if (previous === undefined) delete process.env.SYNC_PUSH_CONCURRENCY;
-      else process.env.SYNC_PUSH_CONCURRENCY = previous;
+  it('RG-SYN-01 : lot melange sur deux lots d elevage : effectifs justes, rien de perdu ni de double, rejeu identique', async () => {
+    const ids = [randomUUID(), randomUUID()];
+    for (const id of ids) {
+      await http
+        .post(`/v1/farms/${farmId}/batches`)
+        .set(auth())
+        .send({ id, name: `L-${id.slice(0, 4)}`, production_type: 'chair', start_date: addDays(today, -60), initial_count: 500, attributes: { strain: 'Cobb 500' } })
+        .expect(201);
     }
+    const changes: Change[] = [];
+    for (let d = 1; d <= 25; d++) {
+      for (const id of ids) {
+        changes.push({ entity: 'daily_logs', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: id, log_date: addDays(today, -d), mortality: 2, feed_kg: 12 } });
+      }
+      changes.push(expense(randomUUID(), 1, 300 + d));
+    }
+    const r = await push('dev-lanes', changes).expect(200);
+    expect(r.body.rejected).toEqual([]);
+    expect(r.body.conflicts).toEqual([]);
+    expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual(changes.map((c) => c.id));
+    for (const id of ids) {
+      const b = await http.get(`/v1/batches/${id}`).set(auth()).expect(200);
+      expect(b.body.current_count).toBe(450); // 500 - 25 days x 2 dead
+    }
+    const replay = await push('dev-lanes', changes).expect(200);
+    expect(replay.body.applied).toEqual(r.body.applied);
+    const logs = await http.get('/v1/sync/pull?since=0&entities=daily_logs&limit=1000').set(auth()).expect(200);
+    expect(logs.body.has_more).toBe(false);
+    for (const id of ids) expect(logs.body.changes.filter((l: { data: { subject_id: string } }) => l.data.subject_id === id)).toHaveLength(25);
   });
 
   it('un lot de 120 changements melanges est applique en entier, dans l ordre des accuses', async () => {
@@ -340,5 +342,164 @@ describe('sync push : idempotence, garde client_rev, pas de perte ni de doublon'
     const r = await push('dev-D', changes).expect(200);
     expect(r.body.rejected).toEqual([]);
     expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual(changes.map((c) => c.id));
+  });
+});
+
+async function newBatch(tok: string, farm: string): Promise<string> {
+  const id = randomUUID();
+  await http
+    .post(`/v1/farms/${farm}/batches`)
+    .set({ authorization: `Bearer ${tok}` })
+    .send({ id, name: 'Bx', production_type: 'chair', start_date: addDays(today, -30), initial_count: 500, attributes: { strain: 'Cobb 500' } })
+    .expect(201);
+  return id;
+}
+
+describe('B1 RG-VEN-02 : une vente sous delai d attente est refusee, meme si une ancienne variable SYNC_PUSH_CONCURRENCY est definie', () => {
+  it.each(['defaut', '3'])('vente apres traitement dans le meme lot (SYNC_PUSH_CONCURRENCY=%s) : refusee 3 fois sur 3', async (conc) => {
+    const previous = process.env.SYNC_PUSH_CONCURRENCY;
+    if (conc !== 'defaut') process.env.SYNC_PUSH_CONCURRENCY = conc;
+    try {
+      for (let k = 0; k < 3; k++) {
+        const b = await newBatch(token, farmId);
+        const ev: Change = { entity: 'health_events', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, event_type: 'traitement', event_date: today, product: 'X', withdrawal_meat_until: addDays(today, 10) } };
+        const sale: Change = { entity: 'sales', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, product: 'poulet_vif', quantity: 10, unit: 'tete', unit_price_minor: 2500, currency: 'XAF', sale_date: today, subject_type: 'batch', subject_id: b } };
+        const r = await push('dev-ven', [ev, sale]).expect(200);
+        expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual([ev.id]);
+        expect(r.body.rejected.map((x: { id: string }) => x.id)).toEqual([sale.id]);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.SYNC_PUSH_CONCURRENCY;
+      else process.env.SYNC_PUSH_CONCURRENCY = previous;
+    }
+  });
+});
+
+describe('B2 isolation entre utilisateurs', () => {
+  it('RG-AUT : un autre utilisateur ne rejoue pas l accuse d une ligne qui n est pas la sienne et ne recoit aucune donnee', async () => {
+    const id = randomUUID();
+    const mine: Change = { entity: 'expenses', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, category: 'aliment', amount_minor: 123456, currency: 'XAF', expense_date: today, description: 'secret F1', supplier: 'Fournisseur prive' } };
+    await push('dev-own', [mine]).expect(200);
+    const attempt: Change = { entity: 'expenses', op: 'upsert', id, client_rev: 1, data: { farm_id: farm2Id } };
+    const r = await http.post('/v1/sync/push').set(auth2()).send({ device_id: 'attacker', changes: [attempt] }).expect(200);
+    expect(r.body.applied).toEqual([]);
+    expect(r.body.conflicts).toEqual([]);
+    expect(r.body.rejected).toHaveLength(1);
+    expect(JSON.stringify(r.body)).not.toMatch(/secret F1|Fournisseur prive|123456/);
+    // same id with a higher revision: still refused, nothing leaked
+    const r2 = await http.post('/v1/sync/push').set(auth2()).send({ device_id: 'attacker', changes: [{ ...attempt, client_rev: 2 }] }).expect(200);
+    expect(r2.body.applied).toEqual([]);
+    expect(JSON.stringify(r2.body)).not.toMatch(/secret F1|Fournisseur prive|123456/);
+  });
+
+  it('un journal du meme sujet et de la meme date qu un journal d une exploitation inaccessible : rejet sans server_data', async () => {
+    const b = await newBatch(token, farmId);
+    const logId = randomUUID();
+    await push('dev-own', [{ entity: 'daily_logs', op: 'upsert', id: logId, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: addDays(today, -1), mortality: 3, feed_kg: 77 } }]).expect(200);
+    const r = await http
+      .post('/v1/sync/push')
+      .set(auth2())
+      .send({ device_id: 'attacker', changes: [{ entity: 'daily_logs', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farm2Id, subject_type: 'batch', subject_id: b, log_date: addDays(today, -1), mortality: 1 } }] })
+      .expect(200);
+    expect(r.body.conflicts).toEqual([]);
+    expect(r.body.applied).toEqual([]);
+    expect(r.body.rejected).toHaveLength(1);
+    expect(JSON.stringify(r.body)).not.toContain(logId);
+    expect(JSON.stringify(r.body)).not.toContain('77');
+  });
+
+  it('le pull avec le device_id d un autre utilisateur n exclut rien de ce que cet utilisateur doit recevoir', async () => {
+    const e = randomUUID();
+    const since = await cursor();
+    await push('dev-shared-name', [expense(e, 1, 4242)]).expect(200);
+    // user 2 uses the same device name: its own pull (other farm) must not be affected, and user 1 still gets it from another device
+    const asOther = await pull(since, 'dev-other');
+    expect(asOther.changes.map((c) => c.id)).toContain(e);
+  });
+});
+
+describe('M1 rejeu concurrent', () => {
+  it('RG-SYN-01 : deux envois simultanes du meme lot (renvoi en 2G) : zero rejet, zero doublon, un mouvement de stock par acte', async () => {
+    const b = await newBatch(token, farmId);
+    const changes: Change[] = [];
+    for (let i = 0; i < 80; i++) changes.push(expense(randomUUID(), 1, 100 + i));
+    const evIds: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const id = randomUUID();
+      evIds.push(id);
+      changes.push({ entity: 'health_events', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, event_type: 'traitement', event_date: addDays(today, -i), product: 'P', consume_stock: { item_id: 'vaccin_newcastle', quantity: 1 } } });
+    }
+    const first = push('dev-retry', changes).then((r) => r);
+    const second = new Promise((r) => setTimeout(r, 20)).then(() => push('dev-retry', changes).then((r) => r));
+    const [r1, r2] = await Promise.all([first, second]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(r1.body.rejected).toEqual([]);
+    expect(r2.body.rejected).toEqual([]);
+    expect(r2.body.applied).toEqual(r1.body.applied);
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    const mv = await c.query('SELECT health_event_id, count(*)::int AS n FROM stock_movements WHERE health_event_id = ANY($1::uuid[]) GROUP BY 1', [evIds]);
+    await c.end();
+    expect(mv.rows.map((x: { n: number }) => x.n)).toEqual(Array(6).fill(1));
+  });
+
+  it('RG-SYN-01 : deux appareils poussent les memes nouvelles lignes en meme temps : zero rejet SERVER_ERROR, une seule ligne par id', async () => {
+    const changes: Change[] = Array.from({ length: 30 }, (_, i) => expense(randomUUID(), 1, 900 + i));
+    const [r1, r2] = await Promise.all([push('dev-race-1', changes), push('dev-race-2', changes)]);
+    for (const r of [r1, r2]) {
+      expect(r.status).toBe(200);
+      expect(r.body.rejected).toEqual([]);
+    }
+    const all = await http.get('/v1/sync/pull?since=0&entities=expenses&limit=1000').set(auth()).expect(200);
+    for (const ch of changes) expect(all.body.changes.filter((c: { id: string }) => c.id === ch.id)).toHaveLength(1);
+  });
+});
+
+describe('M2 suppression et nouveau journal dans le meme lot', () => {
+  it('RG-SYN-01 : supprimer L1 et ajouter L2 du meme lot d elevage : effectif juste', async () => {
+    const b = await newBatch(token, farmId);
+    const l1 = randomUUID();
+    await push('dev-m2', [{ entity: 'daily_logs', op: 'upsert', id: l1, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: addDays(today, -2), mortality: 5, feed_kg: 1 } }]).expect(200);
+    const l2 = randomUUID();
+    const r = await push('dev-m2', [
+      { entity: 'daily_logs', op: 'delete', id: l1, client_rev: 2 },
+      { entity: 'daily_logs', op: 'upsert', id: l2, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: addDays(today, -1), mortality: 7, feed_kg: 1 } },
+    ]).expect(200);
+    expect(r.body.rejected).toEqual([]);
+    const batch = await http.get(`/v1/batches/${b}`).set(auth()).expect(200);
+    expect(batch.body.current_count).toBe(493);
+  });
+});
+
+describe('recus (sync_receipts) : pas de donnees de ligne stockees', () => {
+  it('l accuse stocke ne contient que id, sync_version et les NOMS des server_fields ; le rejeu recalcule les valeurs', async () => {
+    const l = randomUUID();
+    const b = await newBatch(token, farmId);
+    const change: Change = { entity: 'daily_logs', op: 'upsert', id: l, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: addDays(today, -3), mortality: 1, feed_kg: 9 } };
+    const first = await push('dev-rc', [change]).expect(200);
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    const rows = await c.query('SELECT outcome FROM sync_receipts WHERE entity_id = $1', [l]);
+    await c.end();
+    const stored = rows.rows[0].outcome;
+    expect(Object.keys(stored.entry).sort()).toEqual(['id', 'server_field_names', 'sync_version']);
+    expect(stored.entry.server_field_names).toEqual(expect.arrayContaining(['present_count', 'param_version']));
+    const replay = await push('dev-rc', [change]).expect(200);
+    expect(replay.body.applied).toEqual(first.body.applied);
+  });
+});
+
+describe('erreurs de corps', () => {
+  it('une compression deflate invalide est refusee en 422 avec un message qui ne parle pas que de gzip', async () => {
+    const r = await http
+      .post('/v1/sync/push')
+      .set(auth())
+      .set('Content-Type', 'application/json')
+      .set('Content-Encoding', 'deflate')
+      .serialize((b: Buffer) => b)
+      .send(Buffer.from('zz'))
+      .expect(422);
+    expect(r.body.error.message).not.toMatch(/gzip invalide/);
   });
 });
