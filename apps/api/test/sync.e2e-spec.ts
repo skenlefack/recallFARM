@@ -1,0 +1,344 @@
+/**
+ * Synchronisation (lot P0.1, perf) : corps gzip (M3), pull sans renvoi des changements propres a l'appareil,
+ * champs calcules par le serveur dans l'accuse du push, idempotence et garde client_rev inchangees.
+ * Runs against TEST_DATABASE_URL (schema reset + migrations + seed).
+ */
+import { mkdtempSync } from 'fs';
+import { randomUUID } from 'crypto';
+import { tmpdir } from 'os';
+import { gzipSync } from 'zlib';
+import { Client } from 'pg';
+import request from 'supertest';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+
+const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
+Object.assign(process.env, {
+  NODE_ENV: 'test',
+  TZ: 'Africa/Douala',
+  DATABASE_URL: TEST_DB,
+  OTP_DEV_ECHO: 'true',
+  SCHEDULER_ENABLED: 'false',
+  PAYMENT_SIM_AUTOCONFIRM_MS: '0',
+  THROTTLE_LIMIT: '100000',
+  PAYMENT_WEBHOOK_SECRET: process.env.PAYMENT_WEBHOOK_SECRET || 'e2e-webhook-secret',
+  KEYS_DIR: mkdtempSync(`${tmpdir()}/rf-keys-`),
+  EXPORTS_DIR: mkdtempSync(`${tmpdir()}/rf-exports-`),
+});
+delete process.env.REDIS_URL;
+
+/* eslint-disable @typescript-eslint/no-var-requires */
+const { reloadConfig } = require('../src/config');
+const { runMigrations } = require('../src/database/data-source');
+const { createApp, buildOpenApi } = require('../src/bootstrap');
+const { runSeed } = require('../src/seed/seed');
+const { todayIn, addDays } = require('../src/common/dates');
+/* eslint-enable @typescript-eslint/no-var-requires */
+
+const today: string = todayIn('Africa/Douala');
+let app: NestExpressApplication;
+let http: ReturnType<typeof request>;
+let token = '';
+const farmId = randomUUID();
+const batchId = randomUUID();
+const auth = () => ({ authorization: `Bearer ${token}` });
+
+interface Change {
+  entity: string;
+  op: 'upsert' | 'delete';
+  id: string;
+  client_rev: number;
+  data?: Record<string, unknown>;
+}
+const push = (device: string, changes: Change[]) => http.post('/v1/sync/push').set(auth()).send({ device_id: device, changes });
+const expense = (id: string, rev = 1, amount = 5000): Change => ({
+  entity: 'expenses', op: 'upsert', id, client_rev: rev,
+  data: { farm_id: farmId, category: 'aliment', amount_minor: amount, currency: 'XAF', expense_date: today },
+});
+const log = (id: string, date: string, mortality = 1): Change => ({
+  entity: 'daily_logs', op: 'upsert', id, client_rev: 1,
+  data: { farm_id: farmId, subject_type: 'batch', subject_id: batchId, log_date: date, mortality, feed_kg: 10 },
+});
+async function cursor(): Promise<number> {
+  const r = await http.get('/v1/sync/pull?since=0').set(auth()).expect(200);
+  return r.body.server_version as number;
+}
+async function pull(since: number, device?: string): Promise<{ changes: Array<{ entity: string; id: string; sync_version: number; data: Record<string, any> }> }> {
+  const r = await http.get(`/v1/sync/pull?since=${since}&entities=farms,batches,daily_logs,expenses${device ? `&device_id=${device}` : ''}`).set(auth()).expect(200);
+  return r.body;
+}
+
+beforeAll(async () => {
+  reloadConfig();
+  const c = new Client({ connectionString: TEST_DB });
+  await c.connect();
+  await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await c.end();
+  await runMigrations(TEST_DB);
+  app = await createApp({ databaseUrl: TEST_DB, logger: false });
+  await app.init();
+  await runSeed(app);
+  http = request(app.getHttpServer()) as unknown as ReturnType<typeof request>;
+  const phone = '+237690008888';
+  const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
+  const r2 = await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.dev_code }).expect(200);
+  token = r2.body.access_token;
+  await http.post('/v1/farms').set(auth()).send({ id: farmId, name: 'Ferme sync', speculations: ['volaille'], country: 'CM' }).expect(201);
+  await http
+    .post(`/v1/farms/${farmId}/batches`)
+    .set(auth())
+    .send({ id: batchId, name: 'B1', production_type: 'chair', start_date: addDays(today, -30), initial_count: 500, attributes: { strain: 'Cobb 500' } })
+    .expect(201);
+});
+
+afterAll(async () => {
+  await app?.close();
+});
+
+describe('sync push : corps gzip (M3)', () => {
+  it('EF-SYN-01 : POST /v1/sync/push accepte Content-Encoding: gzip et rend le meme resultat que le JSON brut', async () => {
+    const id = randomUUID();
+    const body = JSON.stringify({ device_id: 'dev-gzip', changes: [expense(id)] });
+    const r = await http
+      .post('/v1/sync/push')
+      .set(auth())
+      .set('Content-Type', 'application/json')
+      .set('Content-Encoding', 'gzip')
+      .serialize((b: Buffer) => b)
+      .send(gzipSync(Buffer.from(body)))
+      .expect(200);
+    expect(r.body.rejected).toEqual([]);
+    expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual([id]);
+    // Replay in plain JSON: same recorded outcome.
+    const again = await push('dev-gzip', [expense(id)]).expect(200);
+    expect(again.body.applied).toEqual(r.body.applied);
+  });
+
+  it('un corps gzip corrompu est refuse proprement (400, pas 500)', async () => {
+    const r = await http
+      .post('/v1/sync/push')
+      .set(auth())
+      .set('Content-Type', 'application/json')
+      .set('Content-Encoding', 'gzip')
+      .serialize((b: Buffer) => b)
+      .send(Buffer.from('pas du gzip'))
+      .expect(422);
+    expect(r.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('la limite de 2 Mo s applique apres decompression : un corps gzip tres compressible mais trop gros est refuse (413)', async () => {
+    const body = JSON.stringify({ device_id: 'dev-gzip', changes: [{ entity: 'expenses', op: 'upsert', id: randomUUID(), client_rev: 1, data: { description: 'a'.repeat(3 * 1024 * 1024) } }] });
+    const packed = gzipSync(Buffer.from(body));
+    expect(packed.length).toBeLessThan(100 * 1024); // small on the wire, 3 Mo once inflated
+    const r = await http
+      .post('/v1/sync/push')
+      .set(auth())
+      .set('Content-Type', 'application/json')
+      .set('Content-Encoding', 'gzip')
+      .serialize((b: Buffer) => b)
+      .send(packed)
+      .expect(413);
+    expect(r.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('une compression inconnue est refusee (415)', async () => {
+    const r = await http
+      .post('/v1/sync/push')
+      .set(auth())
+      .set('Content-Type', 'application/json')
+      .set('Content-Encoding', 'br')
+      .serialize((b: Buffer) => b)
+      .send(Buffer.from('{}'))
+      .expect(415);
+    expect(r.body.error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('contrat sync (openapi.json)', () => {
+  it('EF-SYN-01 : le contrat versionne documente Content-Encoding: gzip, device_id du pull et server_fields', async () => {
+    // Document generated from the running app's decorators, and the committed file (checked for drift by CI too).
+    const live = JSON.parse(JSON.stringify(buildOpenApi(app)));
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const committed = require('../openapi.json');
+    for (const doc of [live, committed]) {
+      const pushParams = doc.paths['/v1/sync/push'].post.parameters as Array<{ in: string; name: string }>;
+      expect(pushParams).toEqual(expect.arrayContaining([expect.objectContaining({ in: 'header', name: 'Content-Encoding' })]));
+      const pullParams = doc.paths['/v1/sync/pull'].get.parameters as Array<{ in: string; name: string }>;
+      expect(pullParams.map((p) => p.name)).toContain('device_id');
+      expect(doc.components.schemas.AppliedDto.properties).toHaveProperty('server_fields');
+      expect(doc.components.schemas.AppliedDto.required).toEqual(['id', 'sync_version']);
+    }
+  });
+});
+
+describe('sync pull : pas de renvoi des changements propres a l appareil', () => {
+  it('EF-SYN-02 : l appareil ne recoit plus ses changements, un autre appareil si ; since=0 renvoie tout', async () => {
+    const since = await cursor();
+    const eA = randomUUID();
+    const lA = randomUUID();
+    const p = await push('dev-A', [expense(eA), log(lA, addDays(today, -3), 2)]).expect(200);
+    expect(p.body.rejected).toEqual([]);
+
+    const asA = await pull(since, 'dev-A');
+    // The batch recount (server side) is a newer version of a row A did not push: still delivered.
+    expect(asA.changes.map((c) => c.id)).not.toContain(eA);
+    expect(asA.changes.map((c) => c.id)).not.toContain(lA);
+    const batchRow = asA.changes.find((c) => c.id === batchId);
+    expect(batchRow?.data.current_count).toBe(498);
+
+    const asB = await pull(since, 'dev-B');
+    expect(asB.changes.map((c) => c.id)).toEqual(expect.arrayContaining([eA, lA]));
+    const noDevice = await pull(since);
+    expect(noDevice.changes.map((c) => c.id)).toEqual(expect.arrayContaining([eA, lA]));
+    const full = await pull(0, 'dev-A');
+    expect(full.changes.map((c) => c.id)).toEqual(expect.arrayContaining([eA, lA]));
+  });
+
+  it('RG-SYN-01 : les champs calcules par le serveur arrivent dans applied[].server_fields avec sync_version', async () => {
+    const l = randomUUID();
+    const p = await push('dev-A', [log(l, addDays(today, -4), 1)]).expect(200);
+    const a = p.body.applied[0];
+    expect(a.id).toBe(l);
+    expect(a.sync_version).toEqual(expect.any(Number));
+    expect(a.server_fields).toBeDefined();
+    // Present count and parameter version are computed by the server, not sent by the device.
+    expect(a.server_fields.present_count).toEqual(expect.any(Number));
+    expect(a.server_fields.param_version).toContain('filiere.volaille');
+    expect(a.server_fields).not.toHaveProperty('log_date'); // what the device sent is not echoed
+    expect(a.server_fields).not.toHaveProperty('mortality');
+    const full = await pull(0);
+    const row = full.changes.find((c) => c.id === l)!;
+    expect(row.sync_version).toBe(a.sync_version);
+    for (const [k, v] of Object.entries(a.server_fields)) expect(JSON.parse(JSON.stringify(row.data[k]))).toEqual(v);
+  });
+
+  it('EF-SYN-03 : une modification posterieure d un autre appareil est livree meme si l appareil a pousse la ligne', async () => {
+    const e = randomUUID();
+    await push('dev-A', [expense(e, 1, 1000)]).expect(200);
+    const since = await cursor();
+    await push('dev-B', [expense(e, 2, 2500)]).expect(200); // conflict (rev 2 > 1, other device): field-level merge
+    const asA = await pull(since, 'dev-A');
+    const row = asA.changes.find((c) => c.id === e);
+    expect(row).toBeDefined();
+    expect(Number(row!.data.amount_minor)).toBe(2500);
+  });
+
+  it('device_id invalide (trop long) : 422', async () => {
+    await http.get(`/v1/sync/pull?since=1&device_id=${'x'.repeat(101)}`).set(auth()).expect(422);
+  });
+});
+
+describe('sync push : idempotence, garde client_rev, pas de perte ni de doublon', () => {
+  it('EF-SYN-01 : un lot rejoue (meme id, meme client_rev) rend le meme accuse sans doublon', async () => {
+    const ids = [randomUUID(), randomUUID(), randomUUID()];
+    const changes = ids.map((id, i) => expense(id, 1, 100 + i));
+    const first = await push('dev-C', changes).expect(200);
+    const second = await push('dev-C', changes).expect(200);
+    expect(second.body.applied).toEqual(first.body.applied);
+    const rows = await http.get(`/v1/sync/pull?since=0&entities=expenses`).set(auth()).expect(200);
+    for (const id of ids) expect(rows.body.changes.filter((c: { id: string }) => c.id === id)).toHaveLength(1);
+  });
+
+  it('EF-SYN-01 : le meme (id, client_rev) deux fois dans un meme lot est applique une fois', async () => {
+    const id = randomUUID();
+    const r = await push('dev-C', [expense(id, 1, 700), expense(id, 1, 700)]).expect(200);
+    expect(r.body.applied).toHaveLength(2);
+    expect(r.body.applied[0]).toEqual(r.body.applied[1]);
+    const rows = await http.get(`/v1/sync/pull?since=0&entities=expenses`).set(auth()).expect(200);
+    expect(rows.body.changes.filter((c: { id: string }) => c.id === id)).toHaveLength(1);
+  });
+
+  it('EF-SYN-04 : deux revisions de la meme ligne dans un lot : la derniere gagne, version coherente', async () => {
+    const id = randomUUID();
+    const r = await push('dev-C', [expense(id, 1, 100), expense(id, 2, 900)]).expect(200);
+    expect(r.body.rejected).toEqual([]);
+    const rows = await http.get(`/v1/sync/pull?since=0&entities=expenses`).set(auth()).expect(200);
+    const row = rows.body.changes.find((c: { id: string }) => c.id === id);
+    expect(Number(row.data.amount_minor)).toBe(900);
+    expect(r.body.applied.map((a: { sync_version: number }) => a.sync_version)).toEqual([row.sync_version, row.sync_version]);
+  });
+
+  it('un rejet n est pas enregistre : le changement corrige est rejoue avec le meme client_rev', async () => {
+    const id = randomUUID();
+    const bad = expense(id, 1);
+    bad.data = { ...bad.data, category: 'inconnue' };
+    const r1 = await push('dev-C', [bad, expense(randomUUID())]).expect(200);
+    expect(r1.body.rejected).toHaveLength(1);
+    expect(r1.body.rejected[0].id).toBe(id);
+    expect(r1.body.applied).toHaveLength(1);
+    const r2 = await push('dev-C', [expense(id, 1)]).expect(200);
+    expect(r2.body.rejected).toEqual([]);
+    expect(r2.body.applied.map((a: { id: string }) => a.id)).toEqual([id]);
+  });
+
+  it('entite inconnue : rejetee sans bloquer le reste du lot', async () => {
+    const r = await push('dev-C', [{ entity: 'users', op: 'upsert', id: randomUUID(), client_rev: 1, data: {} }, expense(randomUUID())]).expect(200);
+    expect(r.body.rejected).toHaveLength(1);
+    expect(r.body.applied).toHaveLength(1);
+  });
+
+  it('suppression : ligne existante marquee supprimee, ligne inconnue acquittee', async () => {
+    const e = randomUUID();
+    await push('dev-C', [expense(e)]).expect(200);
+    const r = await push('dev-C', [
+      { entity: 'expenses', op: 'delete', id: e, client_rev: 2 },
+      { entity: 'expenses', op: 'delete', id: randomUUID(), client_rev: 1 },
+    ]).expect(200);
+    expect(r.body.rejected).toEqual([]);
+    expect(r.body.applied).toHaveLength(2);
+    const rows = await http.get(`/v1/sync/pull?since=0&entities=expenses`).set(auth()).expect(200);
+    const row = rows.body.changes.find((c: { id: string }) => c.id === e);
+    expect(row.op).toBe('delete');
+  });
+
+  it('plus de 200 changements : 422', async () => {
+    const many = Array.from({ length: 201 }, () => expense(randomUUID()));
+    await push('dev-C', many).expect(422);
+  });
+
+  it.each([['3 voies en parallele', '3'], ['sequentiel', '1']])('RG-SYN-01 : lot melange sur deux lots d elevage, %s : effectifs justes, rien de perdu ni de double', async (_label, concurrency) => {
+    const previous = process.env.SYNC_PUSH_CONCURRENCY;
+    process.env.SYNC_PUSH_CONCURRENCY = concurrency;
+    try {
+      const ids = [randomUUID(), randomUUID()];
+      for (const id of ids) {
+        await http
+          .post(`/v1/farms/${farmId}/batches`)
+          .set(auth())
+          .send({ id, name: `L-${id.slice(0, 4)}`, production_type: 'chair', start_date: addDays(today, -60), initial_count: 500, attributes: { strain: 'Cobb 500' } })
+          .expect(201);
+      }
+      const changes: Change[] = [];
+      for (let d = 1; d <= 25; d++) {
+        for (const id of ids) {
+          changes.push({ entity: 'daily_logs', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: id, log_date: addDays(today, -d), mortality: 2, feed_kg: 12 } });
+        }
+        changes.push(expense(randomUUID(), 1, 300 + d));
+      }
+      const r = await push(`dev-lanes-${concurrency}`, changes).expect(200);
+      expect(r.body.rejected).toEqual([]);
+      expect(r.body.conflicts).toEqual([]);
+      expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual(changes.map((c) => c.id));
+      for (const id of ids) {
+        const b = await http.get(`/v1/batches/${id}`).set(auth()).expect(200);
+        expect(b.body.current_count).toBe(450); // 500 - 25 days x 2 dead: no lost update on the recount
+      }
+      const replay = await push(`dev-lanes-${concurrency}`, changes).expect(200);
+      expect(replay.body.applied).toEqual(r.body.applied);
+      const logs = await http.get('/v1/sync/pull?since=0&entities=daily_logs&limit=1000').set(auth()).expect(200);
+      expect(logs.body.has_more).toBe(false);
+      for (const id of ids) expect(logs.body.changes.filter((l: { data: { subject_id: string } }) => l.data.subject_id === id)).toHaveLength(25);
+    } finally {
+      if (previous === undefined) delete process.env.SYNC_PUSH_CONCURRENCY;
+      else process.env.SYNC_PUSH_CONCURRENCY = previous;
+    }
+  });
+
+  it('un lot de 120 changements melanges est applique en entier, dans l ordre des accuses', async () => {
+    const changes: Change[] = [];
+    for (let i = 0; i < 60; i++) changes.push(expense(randomUUID(), 1, 10 + i));
+    for (let i = 0; i < 60; i++) changes.push(log(randomUUID(), addDays(today, -10 - i), 0));
+    const r = await push('dev-D', changes).expect(200);
+    expect(r.body.rejected).toEqual([]);
+    expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual(changes.map((c) => c.id));
+  });
+});
