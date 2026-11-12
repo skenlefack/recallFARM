@@ -169,6 +169,27 @@
         },
         "type": "object"
       },
+      "AppliedDto": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "server_fields": {
+            "additionalProperties": true,
+            "description": "Champs que le serveur a calculés ou normalisés et que l'appareil n'a pas envoyés tels quels (effectif, attributs normalisés, horodatages, version des paramètres...). À fusionner dans la ligne locale : le pull ne renvoie plus à l'appareil ses propres changements.",
+            "type": "object"
+          },
+          "sync_version": {
+            "description": "Version serveur de la ligne après application.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "sync_version"
+        ],
+        "type": "object"
+      },
       "BatchDto": {
         "properties": {
           "attributes": {
@@ -382,6 +403,27 @@
             "description": "Act details (defaults: vaccination today for the reminder step)"
           }
         },
+        "type": "object"
+      },
+      "ConflictDto": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "merged_data": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "server_data": {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "server_data",
+          "merged_data"
+        ],
         "type": "object"
       },
       "ConnectorTestSmsDto": {
@@ -1378,6 +1420,38 @@
         ],
         "type": "object"
       },
+      "PushResultDto": {
+        "properties": {
+          "applied": {
+            "items": {
+              "$ref": "#/components/schemas/AppliedDto"
+            },
+            "type": "array"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/ConflictDto"
+            },
+            "type": "array"
+          },
+          "rejected": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedDto"
+            },
+            "type": "array"
+          },
+          "server_version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "applied",
+          "conflicts",
+          "rejected",
+          "server_version"
+        ],
+        "type": "object"
+      },
       "ReconcileDto": {
         "properties": {
           "day": {
@@ -1413,6 +1487,22 @@
         },
         "required": [
           "reason"
+        ],
+        "type": "object"
+      },
+      "RejectedDto": {
+        "properties": {
+          "error": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "error"
         ],
         "type": "object"
       },
@@ -6251,6 +6341,16 @@
               "default": 500,
               "type": "number"
             }
+          },
+          {
+            "description": "Identifiant de l'appareil (le même que dans le push). Quand il est fourni et que since > 0, le serveur ne renvoie pas les changements que cet appareil a poussés et dont il a déjà reçu la version exacte dans l'accusé de réception du push ; les champs calculés par le serveur sont dans `applied[].server_fields`.",
+            "in": "query",
+            "name": "device_id",
+            "required": false,
+            "schema": {
+              "example": "android-7f3a",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6270,8 +6370,22 @@
     },
     "/v1/sync/push": {
       "post": {
+        "description": "Rejouable : même (id, client_rev) = même résultat. Le corps JSON peut être compressé : envoyer `Content-Encoding: gzip` (recommandé en 2G ; taille décompressée limitée à 2 Mo). Sans cet en-tête, le corps est du JSON brut.",
         "operationId": "Sync_push",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "gzip si le corps est compressé.",
+            "in": "header",
+            "name": "Content-Encoding",
+            "required": false,
+            "schema": {
+              "enum": [
+                "gzip"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6284,6 +6398,13 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushResultDto"
+                }
+              }
+            },
             "description": ""
           }
         },
@@ -6292,6 +6413,7 @@
             "bearer": []
           }
         ],
+        "summary": "Envoyer des changements (200 au plus par lot)",
         "tags": [
           "sync"
         ]

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { DataSource } from 'typeorm';
 import { KeysService } from '../common/keys.service';
+import { RequestMemo } from '../common/request-memo';
 import { config } from '../config';
 import { Farm, FarmSettings, ParamPack, ParamPackVersion, ParamPublication } from '../database/entities';
 import { FormDef } from './engine/forms';
@@ -148,7 +149,7 @@ export class ParamsService {
   }
 
   async farmOverrides(farmId: string): Promise<FarmSettingsOverrides | null> {
-    const s = await this.ds.getRepository(FarmSettings).findOne({ where: { farm_id: farmId } });
+    const s = await RequestMemo.get(`overrides:${farmId}`, () => this.ds.getRepository(FarmSettings).findOne({ where: { farm_id: farmId } }));
     return s && Object.keys(s.overrides ?? {}).length ? s.overrides : null;
   }
 
