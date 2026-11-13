@@ -9,6 +9,7 @@ import { tmpdir } from 'os';
 import { gzipSync } from 'zlib';
 import { Client } from 'pg';
 import { QueryFailedError } from 'typeorm';
+import { Logger } from '@nestjs/common';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 
@@ -32,6 +33,9 @@ const { reloadConfig } = require('../src/config');
 const { runMigrations } = require('../src/database/data-source');
 const { createApp, buildOpenApi } = require('../src/bootstrap');
 const { JournalService } = require('../src/journal/journal.service');
+const { SyncService } = require('../src/sync/sync.service');
+const { AccessService } = require('../src/common/access.service');
+const { StockSalesService } = require('../src/stock-sales/stock-sales.service');
 const { runSeed } = require('../src/seed/seed');
 const { todayIn, addDays } = require('../src/common/dates');
 /* eslint-enable @typescript-eslint/no-var-requires */
@@ -613,7 +617,7 @@ describe('S1 rejeu apres modification', () => {
 });
 
 describe('A1 bail expire en cours de push', () => {
-  it('RG-SYN-01 : un bail force a expirer pendant qu un push tourne, un second push le reprend : un seul applique, un seul mouvement de stock par acte, aucun recu du perdant', async () => {
+  it('RG-SYN-01 : le bail est repris par un autre envoi pendant un push : l ancien proprietaire repond 409 tout de suite et n ecrit plus rien, un seul mouvement de stock par acte, aucune erreur 23505', async () => {
     const b = await newBatch(token, farmId);
     const changes: Change[] = [];
     const evIds: string[] = [];
@@ -624,27 +628,53 @@ describe('A1 bail expire en cours de push', () => {
         changes.push({ entity: 'health_events', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, event_type: 'traitement', event_date: addDays(today, -(i % 20)), product: 'P', consume_stock: { item_id: 'vaccin_newcastle', quantity: 1 } } });
       } else changes.push(expense(randomUUID(), 1, 700 + i));
     }
+    // Every successful lease check, with the owner and the time, and every warning / error logged by the sync service.
+    const service = app.get(SyncService);
+    const holds: Array<{ owner: string; at: number }> = [];
+    const origHold = service.holdLease.bind(service);
+    const holdSpy = jest.spyOn(service, 'holdLease').mockImplementation(async (l: { owner: string }) => {
+      await origHold(l);
+      holds.push({ owner: l.owner, at: Date.now() });
+    });
+    const logs: string[] = [];
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation((m: unknown) => void logs.push(String(m)));
+    const errSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation((m: unknown) => void logs.push(String(m)));
     const c = new Client({ connectionString: TEST_DB });
     await c.connect();
-    const p1 = push('dev-mid', changes).then((r) => r);
-    for (let k = 0; k < 100; k++) {
-      if ((await c.query(`SELECT 1 FROM sync_push_locks WHERE device_id = 'dev-mid'`)).rowCount) break;
-      await new Promise((r) => setTimeout(r, 10));
+    const ownerNow = async () => (await c.query(`SELECT owner FROM sync_push_locks WHERE device_id = 'dev-mid'`)).rows[0]?.owner as string | undefined;
+    try {
+      let firstDoneAt = 0;
+      const p1 = push('dev-mid', changes).then((r) => ((firstDoneAt = Date.now()), r));
+      let owner1: string | undefined;
+      for (let k = 0; k < 200 && !owner1; k++) {
+        owner1 = await ownerNow();
+        if (!owner1) await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(owner1).toBeDefined();
+      await new Promise((r) => setTimeout(r, 50));
+      // Another push takes the lease over (what happens after an expiry while this push is stalled for longer than the lease).
+      // The lease is extended at every change, so an expiry alone would be undone by the running push: simulate the takeover itself.
+      await c.query(`UPDATE sync_push_locks SET owner = gen_random_uuid(), expires_at = now() + interval '2 minutes' WHERE device_id = 'dev-mid'`);
+      const takenAt = Date.now(); // once the takeover is committed: any later successful check by the old owner would be a defect
+      const r1 = await p1;
+      // The new owner's lease then ends (expires); the device resends: everything is applied once.
+      await c.query(`UPDATE sync_push_locks SET expires_at = now() - interval '1 second' WHERE device_id = 'dev-mid'`);
+      const r2 = await push('dev-mid', changes);
+      // The previous owner stops at its next change: 409 SYNC-BUSY, within a bounded time after the takeover.
+      expect(r1.status).toBe(409);
+      expect(r1.body.error.details.rule).toBe('SYNC-BUSY');
+      expect(firstDoneAt - takenAt).toBeLessThan(2000);
+      // ... and it does not write any change after the takeover (every change is preceded by a successful lease check).
+      expect(holds.filter((h) => h.owner === owner1 && h.at > takenAt)).toEqual([]);
+      expect(r2.status).toBe(200);
+      expect(r2.body.rejected).toEqual([]);
+      expect(r2.body.applied).toHaveLength(200);
+      expect(logs.filter((m) => /23505|unique violation|duplicate key/i.test(m))).toEqual([]);
+    } finally {
+      holdSpy.mockRestore();
+      warnSpy.mockRestore();
+      errSpy.mockRestore();
     }
-    await new Promise((r) => setTimeout(r, 100));
-    await c.query(`UPDATE sync_push_locks SET expires_at = now() - interval '1 second' WHERE device_id = 'dev-mid'`);
-    const p2 = push('dev-mid', changes).then((r) => r);
-    const results = await Promise.all([p1, p2]);
-    const ok = results.filter((r) => r.status === 200);
-    const busy = results.filter((r) => r.status === 409);
-    expect(ok.length).toBeGreaterThanOrEqual(1);
-    expect(ok.length + busy.length).toBe(2);
-    for (const r of ok) expect(r.body.rejected).toEqual([]);
-    for (const r of busy) expect(r.body.error.details.rule).toBe('SYNC-BUSY');
-    // Whoever lost the lease can be resent safely: everything is applied once.
-    const again = await push('dev-mid', changes).expect(200);
-    expect(again.body.rejected).toEqual([]);
-    expect(again.body.applied).toHaveLength(200);
     const mv = await c.query('SELECT health_event_id, count(*)::int AS n FROM stock_movements WHERE health_event_id = ANY($1::uuid[]) GROUP BY 1', [evIds]);
     const rc = await c.query(`SELECT count(*)::int AS n FROM sync_receipts WHERE device_id = 'dev-mid'`);
     await c.end();
@@ -652,5 +682,136 @@ describe('A1 bail expire en cours de push', () => {
     expect(rc.rows[0].n).toBe(200);
     const pulled = await http.get('/v1/sync/pull?since=0&entities=expenses&limit=1000').set(auth()).expect(200);
     for (const ch of changes.filter((x) => x.entity === 'expenses')) expect(pulled.body.changes.filter((x: { id: string }) => x.id === ch.id)).toHaveLength(1);
+  });
+});
+
+const timeoutError = () => new Error('timeout exceeded when trying to connect');
+const asFn = (f: unknown) => f as (...a: unknown[]) => Promise<unknown>;
+
+describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
+  it('rejeu dont le controle d acces tombe en timeout de connexion : 503, aucun rejected, puis rejeu normal', async () => {
+    const ch = expense(randomUUID(), 1, 321);
+    const first = await push('dev-infra-replay', [ch]).expect(200);
+    const access = app.get(AccessService);
+    const spy = jest.spyOn(access, 'farm').mockRejectedValueOnce(timeoutError());
+    let r;
+    try {
+      r = await push('dev-infra-replay', [ch]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(r.status).toBe(503);
+    expect(r.headers['retry-after']).toBe('5');
+    expect(r.body.rejected).toBeUndefined();
+    const again = await push('dev-infra-replay', [ch]).expect(200);
+    expect(again.body.applied).toEqual(first.body.applied);
+  });
+
+  it('23505 sur la cle primaire dont la relecture / controle d acces tombe en panne : 503, pas de rejet', async () => {
+    const svc = app.get(StockSalesService);
+    const access = app.get(AccessService);
+    const origUpsert = asFn(svc.upsertExpense.bind(svc));
+    const origFarm = asFn(access.farm.bind(access));
+    let armed = false;
+    const upSpy = jest.spyOn(svc, 'upsertExpense').mockImplementationOnce(async (...a: unknown[]) => {
+      await origUpsert(...a); // another push "inserted" the row first
+      armed = true;
+      throw new QueryFailedError('INSERT', [], Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'expenses_pkey' }));
+    });
+    const farmSpy = jest.spyOn(access, 'farm').mockImplementation((async (...a: unknown[]) => {
+      if (armed) {
+        armed = false;
+        throw timeoutError();
+      }
+      return origFarm(...a);
+    }) as never);
+    // the row must look absent when the change is read: use a change whose row does not exist yet
+    const ch = expense(randomUUID(), 1, 654);
+    let r;
+    try {
+      r = await push('dev-infra-pk', [ch]);
+    } finally {
+      upSpy.mockRestore();
+      farmSpy.mockRestore();
+    }
+    expect(r.status).toBe(503);
+    expect(r.body.rejected).toBeUndefined();
+  });
+
+  it('abandon en milieu de segment (le 3e changement leve 57P01) : 503, exactement 2 recus, puis rejeu en 200 avec tout applique une fois', async () => {
+    const svc = app.get(StockSalesService);
+    const orig = asFn(svc.upsertExpense.bind(svc));
+    const changes = Array.from({ length: 5 }, (_, i) => expense(randomUUID(), 1, 800 + i));
+    let n = 0;
+    const spy = jest.spyOn(svc, 'upsertExpense').mockImplementation((async (...a: unknown[]) => {
+      if (++n === 3) throw Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' });
+      return orig(...a);
+    }) as never);
+    let r;
+    try {
+      r = await push('dev-abort', changes);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(r.status).toBe(503);
+    expect(r.body.rejected).toBeUndefined();
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    const rc = (await c.query(`SELECT count(*)::int AS n FROM sync_receipts WHERE device_id = 'dev-abort'`)).rows[0].n;
+    const lk = (await c.query(`SELECT count(*)::int AS n FROM sync_push_locks WHERE device_id = 'dev-abort'`)).rows[0].n;
+    await c.end();
+    expect(rc).toBe(2);
+    expect(lk).toBe(0);
+    const replay = await push('dev-abort', changes).expect(200);
+    expect(replay.body.rejected).toEqual([]);
+    expect(replay.body.applied).toHaveLength(5);
+    const pulled = await http.get('/v1/sync/pull?since=0&entities=expenses&limit=1000').set(auth()).expect(200);
+    for (const ch of changes) expect(pulled.body.changes.filter((x: { id: string }) => x.id === ch.id)).toHaveLength(1);
+  });
+
+  it('panne de la verification du bail au 3e changement : 503 et les recus du travail deja fait sont ecrits (2)', async () => {
+    const service = app.get(SyncService);
+    const origHold = asFn(service.holdLease.bind(service));
+    const changes = Array.from({ length: 5 }, (_, i) => expense(randomUUID(), 1, 900 + i));
+    let n = 0;
+    const spy = jest.spyOn(service, 'holdLease').mockImplementation((async (...a: unknown[]) => {
+      if (++n === 3) throw timeoutError();
+      return origHold(...a);
+    }) as never);
+    let r;
+    try {
+      r = await push('dev-abort-hold', changes);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(r.status).toBe(503);
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    const rc = (await c.query(`SELECT count(*)::int AS n FROM sync_receipts WHERE device_id = 'dev-abort-hold'`)).rows[0].n;
+    await c.end();
+    expect(rc).toBe(2);
+    const replay = await push('dev-abort-hold', changes).expect(200);
+    expect(replay.body.applied).toHaveLength(5);
+  });
+
+  it('un interblocage (40P01) est retente en interne : le changement est applique, pas de 503', async () => {
+    const svc = app.get(StockSalesService);
+    const orig = asFn(svc.upsertExpense.bind(svc));
+    const changes = Array.from({ length: 3 }, (_, i) => expense(randomUUID(), 1, 950 + i));
+    let n = 0;
+    const spy = jest.spyOn(svc, 'upsertExpense').mockImplementation((async (...a: unknown[]) => {
+      if (++n === 2) throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+      return orig(...a);
+    }) as never);
+    let r;
+    try {
+      r = await push('dev-deadlock', changes);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(r.status).toBe(200);
+    expect(r.body.rejected).toEqual([]);
+    expect(r.body.applied).toHaveLength(3);
+    expect(n).toBe(4); // 3 changes + 1 retry
   });
 });

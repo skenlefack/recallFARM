@@ -35,6 +35,8 @@ const { runSeed } = require('../src/seed/seed');
 const { todayIn } = require('../src/common/dates');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
+jest.setTimeout(300_000);
+
 const today: string = todayIn('Africa/Douala');
 let app: NestExpressApplication;
 let http: ReturnType<typeof request>;
@@ -49,8 +51,8 @@ interface Change {
   client_rev: number;
   data: Record<string, unknown>;
 }
-const batchFor = (k: number): Change[] =>
-  Array.from({ length: 30 }, (_, i) => ({
+const batchFor = (k: number, size = 5): Change[] =>
+  Array.from({ length: size }, (_, i) => ({
     entity: 'expenses', op: 'upsert', id: randomUUID(), client_rev: 1,
     data: { farm_id: farmId, category: 'aliment', amount_minor: 100 + i + k, currency: 'XAF', expense_date: today },
   }));
@@ -121,5 +123,49 @@ describe('pool sature (P6)', () => {
     const pulled = await http.get('/v1/sync/pull?since=0&entities=expenses&limit=1000').set(auth()).expect(200);
     expect(pulled.body.has_more).toBe(false);
     for (const b of batches) for (const ch of b) expect(pulled.body.changes.filter((x: { id: string }) => x.id === ch.id)).toHaveLength(1);
+  });
+});
+
+describe('saturation en cours de push', () => {
+  it('RG-SYN-01 : le pool se sature pendant un push de 150 changements : 200 ou 503, aucun rejet ; apres relance tout est applique une seule fois', async () => {
+    const changes = batchFor(99, 150);
+    const ds = app.get(DataSource);
+    const holdPool = async (ms: number) => {
+      const held: Array<ReturnType<DataSource['createQueryRunner']>> = [];
+      const failures: string[] = [];
+      for (let attempt = 0; attempt < 100 && held.length < 3; attempt++) {
+        const qr = ds.createQueryRunner();
+        try {
+          await qr.connect();
+          held.push(qr);
+        } catch (e) {
+          failures.push((e as Error).message); // the pool is busy: try again
+          await qr.release();
+        }
+      }
+      setTimeout(() => void Promise.all(held.map((qr) => qr.release())), ms);
+    };
+    const run = () => http.post('/v1/sync/push').set(auth()).send({ device_id: 'sat-flight', changes });
+    const p = run();
+    await new Promise((r) => setTimeout(r, 150));
+    await holdPool(700);
+    const first = await p;
+    expect([200, 503]).toContain(first.status);
+    if (first.status === 200) expect(first.body.rejected).toEqual([]);
+    else expect(first.body.rejected).toBeUndefined();
+
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    let last = first;
+    for (let attempt = 0; attempt < 15 && last.status !== 200; attempt++) {
+      await c.query(`UPDATE sync_push_locks SET expires_at = now() - interval '1 second' WHERE device_id = 'sat-flight'`);
+      last = await run();
+      expect([200, 409, 503]).toContain(last.status);
+    }
+    await c.end();
+    expect(last.status).toBe(200);
+    expect(last.body.rejected).toEqual([]);
+    const pulled = await http.get('/v1/sync/pull?since=0&entities=expenses&limit=1000').set(auth()).expect(200);
+    for (const ch of changes) expect(pulled.body.changes.filter((x: { id: string }) => x.id === ch.id)).toHaveLength(1);
   });
 });

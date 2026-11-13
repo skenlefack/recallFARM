@@ -73,7 +73,10 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     const ds = createDataSource(TEST_DB);
     await ds.initialize();
     try {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
       await ds.undoLastMigration({ transaction: 'each' });
+      expect(warn.mock.calls.flat().join(' ')).toContain('1 duplicate sync_receipts removed');
+      warn.mockRestore();
       expect(await pkColumns()).toEqual(['client_rev', 'entity_id']);
       expect((await q(`SELECT to_regclass('sync_push_locks') AS t`))[0].t).toBeNull();
       expect((await q(`SELECT count(*)::int AS n FROM sync_receipts WHERE entity_id = $1`, [id]))[0].n).toBe(1);

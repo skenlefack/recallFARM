@@ -117,8 +117,14 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
   `npx jest --config test/jest-e2e.config.js --runInBand test/perf` (`SYNC-BENCH` lines: durations, SQL round trips, pull volume;
   `SYNC_BENCH_MAX_MS_200` adds a time ceiling, `SYNC_BENCH_MAX_RT` the round-trip ceiling, 10 by default).
   The round-trip figure counts SQL statements per change **without** the lease statements (acquire, one check per change, receipts guard,
-  release), which are counted apart (`lease_roundtrips_total`): 9.97 per change for 200 changes against a ceiling of 10 (margin 0.3 %), so
-  any new query in a service changes the figure on purpose. The lease check adds one cheap `UPDATE` per change.
+  release), which are counted apart (`lease_roundtrips_total`). The ceiling stays at **10 per change** (`SYNC_BENCH_MAX_RT`) and the measured
+  figure is 9.94 to 9.97 (200 changes): the margin is about 0.3 to 0.6 %. Any statement added to a service called by the push must be
+  compensated by removing another one, or be the object of an architect decision (raise the ceiling in the same commit, with the reason).
+  The lease check adds one cheap `UPDATE` per change on top (about 10 % more statements, 247 lease statements for the 200-change bench).
+  Classification of errors: `common/infra-errors.ts` (SQLSTATE classes 08, 53, 58, 57014, 57P0x, 40001, 40P01, 55P03, Node socket codes,
+  "Client was closed", "Query read timeout"...). A deadlock or serialization failure (40001, 40P01) on a change is retried twice
+  internally before the 503. TypeORM pitfall: `query()` of an `UPDATE`/`DELETE ... RETURNING` resolves to `[rows, rowCount]` (never empty),
+  read the rows through `WITH x AS (UPDATE ... RETURNING ...) SELECT ... FROM x`.
 - **Migration `SyncPushLocks` down (runbook)**: it keeps one receipt per `(entity_id, client_rev)` and prints
   `[SyncPushLocks.down] N duplicate sync_receipts removed`. Those are replay receipts of a second device; after the down, a replay of such a
   change is treated as a new change (field-level merge), never lost. Check N in the migration log before a rollback in production.
