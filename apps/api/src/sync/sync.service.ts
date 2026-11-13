@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DataSource, QueryFailedError } from 'typeorm';
 import { AccessService } from '../common/access.service';
@@ -11,6 +11,7 @@ import { TaskInput, TasksService } from '../health/tasks.service';
 import { DailyLogInput, JournalService, mergeDailyLogs } from '../journal/journal.service';
 import { AnimalInput, BatchInput, DogInput, LivestockService } from '../livestock/livestock.service';
 import { ParamsService } from '../params/params.service';
+import { isInfrastructureError } from './infra-errors';
 import { ExpenseInput, MovementInput, SaleInput, StockSalesService } from '../stock-sales/stock-sales.service';
 
 export const PUSH_ENTITIES = ['farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'tasks', 'stock_movements', 'sales', 'expenses'] as const;
@@ -58,6 +59,12 @@ type Pending =
   | { kind: 'conflict'; id: string; rowId: string; entity: string; serverData: unknown }
   | { kind: 'replay'; entity: string; stored: Stored }
   | { kind: 'dup'; of: number };
+
+interface Lease {
+  userId: string;
+  deviceId: string;
+  owner: string;
+}
 
 /** Receipts are written (and rows read back) every SEGMENT changes: bounds the work replayed after a crash. */
 const SEGMENT = 50;
@@ -136,13 +143,27 @@ export class SyncService {
 
   async push(user: AuthUser, deviceId: string, changes: PushChange[]) {
     if (changes.length > 200) throw Errors.validation({ changes: '200 changements au maximum par lot' });
+    try {
+      return await this.pushLeased(user, deviceId, changes);
+    } catch (e) {
+      // An infrastructure failure is never a verdict on a change: 503 + Retry-After, the device resends what was not acknowledged.
+      if (isInfrastructureError(e)) {
+        this.logger.error(`push ${user.id}/${deviceId} interrupted: ${(e as Error).message}`);
+        throw new ServiceUnavailableException('Service momentanément indisponible');
+      }
+      throw e;
+    }
+  }
+
+  private busy(message: string): AppError {
+    return Errors.conflict(message, { rule: 'SYNC-BUSY', retry_after_s: RETRY_AFTER_S });
+  }
+
+  private async pushLeased(user: AuthUser, deviceId: string, changes: PushChange[]) {
     // One push at a time per (user, device), by lease in a table: no connection is held while the push runs, and a second
     // push (retry sent while the first attempt is still running, 2G) is answered at once with 409 SYNC-BUSY.
-    const owner = randomUUID();
-    if (!(await this.acquireLease(user.id, deviceId, owner))) {
-      throw Errors.conflict('Une synchronisation de cet appareil est déjà en cours, réessayez dans quelques secondes', { rule: 'SYNC-BUSY', retry_after_s: RETRY_AFTER_S });
-    }
-    let leasedAt = Date.now();
+    const lease: Lease = { userId: user.id, deviceId, owner: randomUUID() };
+    if (!(await this.acquireLease(lease))) throw this.busy('Une synchronisation de cet appareil est déjà en cours');
     try {
       // Lookups repeated for every change (farm access, overrides) are memoised for the duration of this push only.
       return await RequestMemo.run(async () => {
@@ -150,81 +171,114 @@ export class SyncService {
         const conflicts: Array<{ id: string; server_data: unknown; merged_data: unknown }> = [];
         const rejected: Array<{ id: string; error: unknown }> = [];
         for (let i = 0; i < changes.length; i += SEGMENT) {
-          if (Date.now() - leasedAt > LEASE_MS / 3) {
-            if (!(await this.extendLease(user.id, deviceId, owner))) {
-              throw Errors.conflict('La synchronisation a été interrompue, réessayez', { rule: 'SYNC-BUSY', retry_after_s: RETRY_AFTER_S });
-            }
-            leasedAt = Date.now();
-          }
-          for (const o of await this.segment(user, deviceId, changes.slice(i, i + SEGMENT))) {
+          const seg = await this.segment(user, deviceId, changes.slice(i, i + SEGMENT), lease);
+          for (const o of seg.outcomes) {
             if (o.kind === 'applied') applied.push(o.entry);
             else if (o.kind === 'conflict') conflicts.push(o.entry);
             else rejected.push(o.entry);
           }
+          if (seg.aborted) throw seg.aborted; // receipts of what was acquired are written; the rest is resent by the device
         }
         return { applied, conflicts, rejected, server_version: await this.serverVersion() };
       });
     } finally {
-      // If this fails (or the process dies) the lease simply expires after LEASE_MS.
-      await this.ds
-        .query(`DELETE FROM sync_push_locks WHERE user_id = $1 AND device_id = $2 AND owner = $3`, [user.id, deviceId, owner])
-        .catch((e: Error) => this.logger.error(`release lease ${user.id}/${deviceId}: ${e.message}`));
+      await this.releaseLease(lease);
     }
   }
 
   /** Takes the lease when nobody holds it or when the previous holder's lease has expired (crashed process). */
-  private async acquireLease(userId: string, deviceId: string, owner: string): Promise<boolean> {
+  private async acquireLease(l: Lease): Promise<boolean> {
     const rows: unknown[] = await this.ds.query(
       `INSERT INTO sync_push_locks (user_id, device_id, owner, expires_at) VALUES ($1, $2, $3, now() + make_interval(secs => $4))
        ON CONFLICT (user_id, device_id) DO UPDATE SET owner = EXCLUDED.owner, expires_at = EXCLUDED.expires_at
         WHERE sync_push_locks.expires_at < now()
        RETURNING owner`,
-      [userId, deviceId, owner, LEASE_MS / 1000],
+      [l.userId, l.deviceId, l.owner, LEASE_MS / 1000],
     );
     return rows.length > 0;
   }
 
-  private async extendLease(userId: string, deviceId: string, owner: string): Promise<boolean> {
+  /** Extends the lease and checks that we still own it (before every change): another push may have taken it over after an expiry. */
+  private async holdLease(l: Lease): Promise<void> {
     const rows: unknown[] = await this.ds.query(
       `UPDATE sync_push_locks SET expires_at = now() + make_interval(secs => $4) WHERE user_id = $1 AND device_id = $2 AND owner = $3 RETURNING owner`,
-      [userId, deviceId, owner, LEASE_MS / 1000],
+      [l.userId, l.deviceId, l.owner, LEASE_MS / 1000],
     );
-    return rows.length > 0;
+    if (!rows.length) throw this.busy('La synchronisation de cet appareil a été reprise par un autre envoi');
   }
 
-  /** Applies a segment of changes in order, then reads the final rows back and records the receipts, each in one query per table. */
-  private async segment(user: AuthUser, deviceId: string, changes: PushChange[]): Promise<Outcome[]> {
+  /** Releases the lease; one short retry, then a log (the lease expires by itself). */
+  private async releaseLease(l: Lease): Promise<void> {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await this.ds.query(`DELETE FROM sync_push_locks WHERE user_id = $1 AND device_id = $2 AND owner = $3`, [l.userId, l.deviceId, l.owner]);
+        return;
+      } catch (e) {
+        if (attempt === 2) this.logger.error(`release lease ${l.userId}/${l.deviceId} failed, it will expire in ${LEASE_MS / 1000}s: ${(e as Error).message}`);
+        else await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+  }
+
+  /**
+   * Applies a segment of changes in order, then reads the final rows back and records the receipts, each in one query per table.
+   * An infrastructure error stops the segment: what was done so far is acknowledged (receipts) and the error is returned in `aborted`.
+   */
+  private async segment(user: AuthUser, deviceId: string, changes: PushChange[], lease: Lease): Promise<{ outcomes: Outcome[]; aborted?: unknown }> {
     const receipts = await this.loadReceipts(user, deviceId, changes);
     const pend: Pending[] = [];
+    const done: PushChange[] = [];
     const seen = new Map<string, number>();
+    let aborted: unknown;
     for (const [i, ch] of changes.entries()) {
       const key = `${ch.id}:${ch.client_rev}`;
-      // Idempotent replay: same (id, client_rev) by the same user returns the recorded outcome.
+      // Idempotent replay: same (id, client_rev) by the same user and device returns the recorded outcome.
       const prior = receipts.get(key);
       if (prior) {
         pend.push({ kind: 'replay', entity: prior.entity, stored: prior.stored });
+        done.push(ch);
         continue;
       }
       const earlier = seen.get(key);
       if (earlier !== undefined) {
         pend.push({ kind: 'dup', of: earlier });
+        done.push(ch);
         continue;
       }
       seen.set(key, i);
-      pend.push(await this.one(user, deviceId, ch));
+      await this.holdLease(lease);
+      try {
+        pend.push(await this.one(user, deviceId, ch));
+        done.push(ch);
+      } catch (e) {
+        if (!isInfrastructureError(e)) throw e;
+        aborted = e;
+        break;
+      }
     }
-    const { outcomes, stored } = await this.finalize(user, changes, pend);
-    // Rejections are not recorded so that a corrected change can be replayed with the same client_rev.
-    const fresh = changes.map((ch, i) => ({ ch, s: stored[i] })).filter((x): x is { ch: PushChange; s: Stored } => !!x.s);
-    if (fresh.length) {
-      await this.ds.query(
-        `INSERT INTO sync_receipts (entity, entity_id, client_rev, device_id, user_id, outcome)
-         SELECT e, i, r, $4, $5::uuid, o::jsonb FROM unnest($1::text[], $2::uuid[], $3::int[], $6::text[]) AS t(e, i, r, o)
-         ON CONFLICT DO NOTHING`,
-        [fresh.map((x) => x.ch.entity), fresh.map((x) => x.ch.id), fresh.map((x) => x.ch.client_rev), deviceId, user.id, fresh.map((x) => JSON.stringify(x.s))],
-      );
+    try {
+      const { outcomes, stored } = await this.finalize(user, done, pend);
+      // Rejections are not recorded so that a corrected change can be replayed with the same client_rev.
+      const fresh = done.map((ch, i) => ({ ch, s: stored[i] })).filter((x): x is { ch: PushChange; s: Stored } => !!x.s);
+      if (fresh.length) {
+        // The receipts are only written while we still own the lease: a push that lost it must not acknowledge anything.
+        const res: Array<{ held: number }> = await this.ds.query(
+          `WITH held AS (SELECT 1 FROM sync_push_locks WHERE user_id = $5::uuid AND device_id = $4 AND owner = $7::uuid),
+                ins AS (
+                  INSERT INTO sync_receipts (entity, entity_id, client_rev, device_id, user_id, outcome)
+                  SELECT e, i, r, $4, $5::uuid, o::jsonb FROM unnest($1::text[], $2::uuid[], $3::int[], $6::text[]) AS t(e, i, r, o)
+                   WHERE EXISTS (SELECT 1 FROM held)
+                  ON CONFLICT DO NOTHING RETURNING 1)
+           SELECT (SELECT count(*) FROM held)::int AS held`,
+          [fresh.map((x) => x.ch.entity), fresh.map((x) => x.ch.id), fresh.map((x) => x.ch.client_rev), deviceId, user.id, fresh.map((x) => JSON.stringify(x.s)), lease.owner],
+        );
+        if (!res[0]?.held) throw this.busy('La synchronisation de cet appareil a été reprise par un autre envoi');
+      }
+      return { outcomes, aborted };
+    } catch (e) {
+      if (aborted && isInfrastructureError(e)) return { outcomes: [], aborted }; // the database is not answering: nothing more can be saved
+      throw e;
     }
-    return outcomes;
   }
 
   /** Receipts of this user and device only (the key includes both): another user's acknowledgement is never replayed (it would disclose that user's row). */
@@ -260,8 +314,9 @@ export class SyncService {
           }
         }
         this.logger.warn(`push ${ch.entity}/${ch.id}: unique violation ${constraint ?? '?'}`);
-        return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: { code: 'CONFLICT', message: 'Conflit d’écriture, réessayez', details: { constraint } } } } };
+        return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: { code: 'CONFLICT', message: 'Conflit d’écriture' } } } };
       }
+      if (isInfrastructureError(e)) throw e; // never a verdict on the change
       if (!(e instanceof AppError)) this.logger.error(`push ${ch.entity}/${ch.id}: ${(e as Error).stack}`);
       return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: errorBody(e) } } };
     } finally {

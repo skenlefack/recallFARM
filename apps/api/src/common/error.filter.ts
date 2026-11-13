@@ -3,6 +3,7 @@ import { ThrottlerException } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { QueryFailedError } from 'typeorm';
 import { AppError, ErrorBody, ErrorCode } from './errors';
+import { isInfrastructureError } from '../sync/infra-errors';
 
 const BY_STATUS: Record<number, ErrorCode> = {
   400: 'VALIDATION_ERROR',
@@ -26,6 +27,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const { status, body } = this.toBody(exception);
     if (status >= 500) this.logger.error(exception instanceof Error ? exception.stack : String(exception));
     if (res.headersSent) return;
+    if (status === 503) res.setHeader('Retry-After', '5');
     res.status(status).json(body);
   }
 
@@ -53,6 +55,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
       if (pg.code === '22P02' || pg.code === '23503' || pg.code === '23514' || pg.code === '22007' || pg.code === '22008') {
         return { status: 422, body: { error: { code: 'VALIDATION_ERROR', message: 'Valeur invalide', details: { db: pg.code } } } };
       }
+    }
+    // Pool timeout, lost connection, restart...: the service is unavailable, not broken (the client retries later).
+    if (isInfrastructureError(exception)) {
+      return { status: 503, body: { error: { code: 'SERVER_ERROR', message: 'Service momentanément indisponible' } } };
     }
     // Body-parser failures (corrupt gzip, unsupported Content-Encoding, oversized body) are client errors, not 500s.
     const bp = exception as { status?: unknown; type?: unknown; expose?: unknown };

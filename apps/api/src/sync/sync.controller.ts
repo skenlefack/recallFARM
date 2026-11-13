@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Query, Res, ServiceUnavailableException } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiHeader, ApiOkResponse, ApiOperation, ApiResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
@@ -84,6 +84,12 @@ export class SyncController {
       "SYNC-BUSY (`error.details.rule`) : une synchronisation de cet appareil est déjà en cours (par exemple un renvoi pendant que le premier envoi est traité). Réponse immédiate avec `Retry-After` (secondes). Ce n'est pas un rejet : réessayer plus tard avec le même lot, les changements déjà appliqués sont rejoués à l'identique.",
     headers: { 'Retry-After': { description: 'Secondes avant de réessayer.', schema: { type: 'integer' } } },
   })
+  @ApiResponse({
+    status: 503,
+    description:
+      "Panne d'infrastructure (base saturée ou indisponible) : le push est interrompu, `Retry-After` en secondes. Ce n'est jamais un rejet de changement : les changements acquittés avant l'interruption sont rejoués à l'identique, les autres ne figurent dans aucune liste. Réessayer plus tard avec le même lot.",
+    headers: { 'Retry-After': { description: 'Secondes avant de réessayer.', schema: { type: 'integer' } } },
+  })
   async push(@CurrentUser() u: AuthUser, @Body() dto: PushDto, @Res({ passthrough: true }) res: Response) {
     try {
       return await this.sync.push(u, dto.device_id, dto.changes);
@@ -91,6 +97,7 @@ export class SyncController {
       if (e instanceof AppError && (e.getResponse() as { error?: { details?: { rule?: string; retry_after_s?: number } } }).error?.details?.rule === 'SYNC-BUSY') {
         res.setHeader('Retry-After', String((e.getResponse() as { error: { details: { retry_after_s?: number } } }).error.details.retry_after_s ?? 5));
       }
+      if (e instanceof ServiceUnavailableException) res.setHeader('Retry-After', '5');
       throw e;
     }
   }

@@ -6417,6 +6417,17 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Panne d'infrastructure (base saturée ou indisponible) : le push est interrompu, `Retry-After` en secondes. Ce n'est jamais un rejet de changement : les changements acquittés avant l'interruption sont rejoués à l'identique, les autres ne figurent dans aucune liste. Réessayer plus tard avec le même lot.",
+            "headers": {
+              "Retry-After": {
+                "description": "Secondes avant de réessayer.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
