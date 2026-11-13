@@ -6,14 +6,14 @@ import { OptionalPostgis1761500000001 } from './migrations/1761500000001-Optiona
 import { PostgisLocation1761500000002 } from './migrations/1761500000002-PostgisLocation';
 import { AnalyticsDaily1761500000003 } from './migrations/1761500000003-AnalyticsDaily';
 import { Integrations1761500000004 } from './migrations/1761500000004-Integrations';
-import { SyncPushLocks1761500000005 } from './migrations/1761500000005-SyncPushLocks';
+import { SyncPushLocks1761500000006 } from './migrations/1761500000006-SyncPushLocks';
 
 // Keep business dates as 'YYYY-MM-DD' strings and return numerics/bigints as JS numbers.
 types.setTypeParser(1082, (v: string) => v); // date
 types.setTypeParser(20, (v: string) => Number(v)); // int8
 types.setTypeParser(1700, (v: string) => Number(v)); // numeric
 
-export const MIGRATIONS = [InitSchema1761500000000, OptionalPostgis1761500000001, PostgisLocation1761500000002, AnalyticsDaily1761500000003, Integrations1761500000004, SyncPushLocks1761500000005];
+export const MIGRATIONS = [InitSchema1761500000000, OptionalPostgis1761500000001, PostgisLocation1761500000002, AnalyticsDaily1761500000003, Integrations1761500000004, SyncPushLocks1761500000006];
 
 export function dataSourceOptions(url: string, extra: Partial<DataSourceOptions> = {}): DataSourceOptions {
   return {

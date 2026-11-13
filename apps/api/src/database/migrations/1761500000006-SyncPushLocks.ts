@@ -10,8 +10,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * pas des donnees metier : le rejeu d'un changement supprime se traitera comme un nouveau changement), rend les colonnes
  * nullables et supprime la table de baux.
  */
-export class SyncPushLocks1761500000005 implements MigrationInterface {
-  name = 'SyncPushLocks1761500000005';
+export class SyncPushLocks1761500000006 implements MigrationInterface {
+  name = 'SyncPushLocks1761500000006';
 
   public async up(q: QueryRunner): Promise<void> {
     await q.query(`CREATE TABLE sync_push_locks (
