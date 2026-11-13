@@ -11,7 +11,8 @@ import { TaskInput, TasksService } from '../health/tasks.service';
 import { DailyLogInput, JournalService, mergeDailyLogs } from '../journal/journal.service';
 import { AnimalInput, BatchInput, DogInput, LivestockService } from '../livestock/livestock.service';
 import { ParamsService } from '../params/params.service';
-import { isInfrastructureError, isRetryableTransactionError } from '../common/infra-errors';
+import { isInfrastructureError, isTimeoutError } from '../common/infra-errors';
+import { config } from '../config';
 import { ExpenseInput, MovementInput, SaleInput, StockSalesService } from '../stock-sales/stock-sales.service';
 
 export const PUSH_ENTITIES = ['farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'tasks', 'stock_movements', 'sales', 'expenses'] as const;
@@ -57,19 +58,23 @@ type Pending =
   | { kind: 'applied'; rowId: string; entity: string; sent: Record<string, unknown> | undefined }
   | { kind: 'applied_now'; id: string }
   | { kind: 'conflict'; id: string; rowId: string; entity: string; serverData: unknown }
-  | { kind: 'replay'; entity: string; stored: Stored }
-  | { kind: 'dup'; of: number };
+  | { kind: 'replay'; entity: string; stored: Stored };
 
 interface Lease {
   userId: string;
   deviceId: string;
   owner: string;
+  /** Local deadline (ms epoch) of the lease as last extended: no write is started after it, whatever the database says. */
+  until: number;
 }
+
+/** Push lease (sync_push_locks): config().syncLeaseMs (default 120 s): long enough for 200 changes on a slow day, short enough to free a crashed push quickly. */
+const leaseMs = () => config().syncLeaseMs;
+/** Same change answered by 503 this many times for a statement or lock timeout: it is rejected (SYNC-STUCK) so that it cannot block the queue. */
+const STUCK_AFTER = 3;
 
 /** Receipts are written (and rows read back) every SEGMENT changes: bounds the work replayed after a crash. */
 const SEGMENT = 50;
-/** Push lease (sync_push_locks): long enough for 200 changes on a slow day, short enough to free a crashed push quickly. */
-const LEASE_MS = 120_000;
 const RETRY_AFTER_S = 5;
 /** Server-owned bookkeeping the device does not need in the push acknowledgement. */
 const ACK_SKIP = new Set(['id', 'created_by', 'updated_by', 'last_device_id', 'client_rev', 'deleted_at', 'geog', 'key_hash', 'sync_version']);
@@ -123,6 +128,8 @@ function normaliseMoney(entity: string, d: Record<string, unknown>): Record<stri
 @Injectable()
 export class SyncService {
   private readonly logger = new Logger('Sync');
+  /** Consecutive database timeouts per change (process memory: a restart only gives the change three more tries). */
+  private readonly stuck = new Map<string, { n: number }>();
 
   constructor(
     private readonly ds: DataSource,
@@ -162,7 +169,7 @@ export class SyncService {
   private async pushLeased(user: AuthUser, deviceId: string, changes: PushChange[]) {
     // One push at a time per (user, device), by lease in a table: no connection is held while the push runs, and a second
     // push (retry sent while the first attempt is still running, 2G) is answered at once with 409 SYNC-BUSY.
-    const lease: Lease = { userId: user.id, deviceId, owner: randomUUID() };
+    const lease: Lease = { userId: user.id, deviceId, owner: randomUUID(), until: 0 };
     if (!(await this.acquireLease(lease))) throw this.busy('Une synchronisation de cet appareil est déjà en cours');
     try {
       // Lookups repeated for every change (farm access, overrides) are memoised for the duration of this push only.
@@ -171,13 +178,11 @@ export class SyncService {
         const conflicts: Array<{ id: string; server_data: unknown; merged_data: unknown }> = [];
         const rejected: Array<{ id: string; error: unknown }> = [];
         for (let i = 0; i < changes.length; i += SEGMENT) {
-          const seg = await this.segment(user, deviceId, changes.slice(i, i + SEGMENT), lease);
-          for (const o of seg.outcomes) {
+          for (const o of await this.segment(user, deviceId, changes.slice(i, i + SEGMENT), lease)) {
             if (o.kind === 'applied') applied.push(o.entry);
             else if (o.kind === 'conflict') conflicts.push(o.entry);
             else rejected.push(o.entry);
           }
-          if (seg.aborted) throw seg.aborted; // receipts of what was acquired are written; the rest is resent by the device
         }
         return { applied, conflicts, rejected, server_version: await this.serverVersion() };
       });
@@ -188,25 +193,34 @@ export class SyncService {
 
   /** Takes the lease when nobody holds it or when the previous holder's lease has expired (crashed process). */
   private async acquireLease(l: Lease): Promise<boolean> {
+    const t0 = Date.now();
     const rows: unknown[] = await this.ds.query(
       `INSERT INTO sync_push_locks (user_id, device_id, owner, expires_at) VALUES ($1, $2, $3, now() + make_interval(secs => $4))
        ON CONFLICT (user_id, device_id) DO UPDATE SET owner = EXCLUDED.owner, expires_at = EXCLUDED.expires_at
         WHERE sync_push_locks.expires_at < now()
        RETURNING owner`,
-      [l.userId, l.deviceId, l.owner, LEASE_MS / 1000],
+      [l.userId, l.deviceId, l.owner, leaseMs() / 1000],
     );
+    if (rows.length > 0) l.until = t0 + leaseMs() - 500;
     return rows.length > 0;
   }
 
   /** Extends the lease and checks that we still own it (before every change): another push may have taken it over after an expiry. */
   private async holdLease(l: Lease): Promise<void> {
+    const t0 = Date.now();
     const rows: unknown[] = await this.ds.query(
       // A CTE: through TypeORM an UPDATE ... RETURNING resolves to [rows, rowCount] (never empty), a SELECT resolves to the rows.
       `WITH u AS (UPDATE sync_push_locks SET expires_at = now() + make_interval(secs => $4) WHERE user_id = $1 AND device_id = $2 AND owner = $3 RETURNING owner)
        SELECT owner FROM u`,
-      [l.userId, l.deviceId, l.owner, LEASE_MS / 1000],
+      [l.userId, l.deviceId, l.owner, leaseMs() / 1000],
     );
     if (!rows.length) throw this.busy('La synchronisation de cet appareil a été reprise par un autre envoi');
+    l.until = t0 + leaseMs() - 500;
+  }
+
+  /** No write is started once the lease may have expired (a stall since the last check): another push may own the device by now. */
+  private assertLease(l: Lease): void {
+    if (Date.now() > l.until) throw this.busy('La synchronisation de cet appareil a pris trop de temps et a été interrompue');
   }
 
   /** Releases the lease; one short retry, then a log (the lease expires by itself). */
@@ -216,71 +230,57 @@ export class SyncService {
         await this.ds.query(`DELETE FROM sync_push_locks WHERE user_id = $1 AND device_id = $2 AND owner = $3`, [l.userId, l.deviceId, l.owner]);
         return;
       } catch (e) {
-        if (attempt === 2) this.logger.error(`release lease ${l.userId}/${l.deviceId} failed, it will expire in ${LEASE_MS / 1000}s: ${(e as Error).message}`);
+        if (attempt === 2) this.logger.error(`release lease ${l.userId}/${l.deviceId} failed, it will expire in ${leaseMs() / 1000}s: ${(e as Error).message}`);
         else await new Promise((r) => setTimeout(r, 200));
       }
     }
   }
 
   /**
-   * Applies a segment of changes in order, then reads the final rows back and records the receipts, each in one query per table.
-   * An infrastructure error stops the segment: what was done so far is acknowledged (receipts) and the error is returned in `aborted`.
+   * Applies a segment of changes in order. The receipts of the segment are read with one query; each change is acknowledged by its
+   * own receipt right after it is applied (window "applied without receipt" = one change). An infrastructure error stops the push.
    */
-  private async segment(user: AuthUser, deviceId: string, changes: PushChange[], lease: Lease): Promise<{ outcomes: Outcome[]; aborted?: unknown }> {
+  private async segment(user: AuthUser, deviceId: string, changes: PushChange[], lease: Lease): Promise<Outcome[]> {
     const receipts = await this.loadReceipts(user, deviceId, changes);
-    const pend: Pending[] = [];
-    const done: PushChange[] = [];
+    const outcomes: Outcome[] = [];
     const seen = new Map<string, number>();
-    let aborted: unknown;
     for (const [i, ch] of changes.entries()) {
       const key = `${ch.id}:${ch.client_rev}`;
       // Idempotent replay: same (id, client_rev) by the same user and device returns the recorded outcome.
       const prior = receipts.get(key);
       if (prior) {
-        pend.push({ kind: 'replay', entity: prior.entity, stored: prior.stored });
-        done.push(ch);
+        outcomes.push((await this.finalize(user, [ch], [{ kind: 'replay', entity: prior.entity, stored: prior.stored }])).outcomes[0]);
         continue;
       }
       const earlier = seen.get(key);
       if (earlier !== undefined) {
-        pend.push({ kind: 'dup', of: earlier });
-        done.push(ch);
+        outcomes.push(outcomes[earlier]);
         continue;
       }
       seen.set(key, i);
-      try {
-        await this.holdLease(lease);
-        pend.push(await this.oneWithRetry(user, deviceId, ch));
-        done.push(ch);
-      } catch (e) {
-        if (!isInfrastructureError(e)) throw e;
-        aborted = e;
-        break;
-      }
-    }
-    try {
-      const { outcomes, stored } = await this.finalize(user, done, pend);
+      await this.holdLease(lease);
+      const pending = await this.one(user, deviceId, ch, lease);
+      const { outcomes: out, stored } = await this.finalize(user, [ch], [pending]);
+      outcomes.push(out[0]);
       // Rejections are not recorded so that a corrected change can be replayed with the same client_rev.
-      const fresh = done.map((ch, i) => ({ ch, s: stored[i] })).filter((x): x is { ch: PushChange; s: Stored } => !!x.s);
-      if (fresh.length) {
-        // The receipts are only written while we still own the lease: a push that lost it must not acknowledge anything.
-        const res: Array<{ held: number }> = await this.ds.query(
-          `WITH held AS (SELECT 1 FROM sync_push_locks WHERE user_id = $5::uuid AND device_id = $4 AND owner = $7::uuid FOR SHARE),
-                ins AS (
-                  INSERT INTO sync_receipts (entity, entity_id, client_rev, device_id, user_id, outcome)
-                  SELECT e, i, r, $4, $5::uuid, o::jsonb FROM unnest($1::text[], $2::uuid[], $3::int[], $6::text[]) AS t(e, i, r, o)
-                   WHERE EXISTS (SELECT 1 FROM held)
-                  ON CONFLICT DO NOTHING RETURNING 1)
-           SELECT (SELECT count(*) FROM held)::int AS held`,
-          [fresh.map((x) => x.ch.entity), fresh.map((x) => x.ch.id), fresh.map((x) => x.ch.client_rev), deviceId, user.id, fresh.map((x) => JSON.stringify(x.s)), lease.owner],
-        );
-        if (!res[0]?.held) throw this.busy('La synchronisation de cet appareil a été reprise par un autre envoi');
-      }
-      return { outcomes, aborted };
-    } catch (e) {
-      if (aborted && isInfrastructureError(e)) return { outcomes: [], aborted }; // the database is not answering: nothing more can be saved
-      throw e;
+      if (stored[0]) await this.writeReceipt(user, deviceId, ch, stored[0], lease);
     }
+    return outcomes;
+  }
+
+  /** The receipt is only written while we still own the lease: a push that lost it must not acknowledge anything. */
+  private async writeReceipt(user: AuthUser, deviceId: string, ch: PushChange, stored: Stored, lease: Lease): Promise<void> {
+    const res: Array<{ held: number }> = await this.ds.query(
+      `WITH held AS (SELECT 1 FROM sync_push_locks WHERE user_id = $5::uuid AND device_id = $4 AND owner = $7::uuid FOR SHARE),
+            ins AS (
+              INSERT INTO sync_receipts (entity, entity_id, client_rev, device_id, user_id, outcome)
+              SELECT e, i, r, $4, $5::uuid, o::jsonb FROM unnest($1::text[], $2::uuid[], $3::int[], $6::text[]) AS t(e, i, r, o)
+               WHERE EXISTS (SELECT 1 FROM held)
+              ON CONFLICT DO NOTHING RETURNING 1)
+       SELECT (SELECT count(*) FROM held)::int AS held`,
+      [[ch.entity], [ch.id], [ch.client_rev], deviceId, user.id, [JSON.stringify(stored)], lease.owner],
+    );
+    if (!res[0]?.held) throw this.busy('La synchronisation de cet appareil a été reprise par un autre envoi');
   }
 
   /** Receipts of this user and device only (the key includes both): another user's acknowledgement is never replayed (it would disclose that user's row). */
@@ -292,26 +292,30 @@ export class SyncService {
     return new Map(rows.map((r) => [`${r.entity_id}:${r.client_rev}`, { entity: r.entity, stored: r.outcome }]));
   }
 
-  /** A deadlock or serialization failure is tried again (twice at most, short pause) before the push is interrupted with 503. */
-  private async oneWithRetry(user: AuthUser, deviceId: string, ch: PushChange): Promise<Pending> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await this.one(user, deviceId, ch);
-      } catch (e) {
-        if (attempt >= 3 || !isRetryableTransactionError(e)) throw e;
-        this.logger.warn(`push ${ch.entity}/${ch.id}: retry ${attempt} after ${(e as { driverError?: { code?: string } }).driverError?.code ?? 'transaction conflict'}`);
-        await new Promise((r) => setTimeout(r, 50 * attempt));
-      }
-    }
+  private isBusy(e: unknown): boolean {
+    return e instanceof AppError && (e.getResponse() as { error?: { details?: { rule?: string } } }).error?.details?.rule === 'SYNC-BUSY';
   }
 
-  private async one(user: AuthUser, deviceId: string, ch: PushChange): Promise<Pending> {
+  private stuckKey(user: AuthUser, deviceId: string, ch: PushChange): string {
+    return `${user.id}:${deviceId}:${ch.id}:${ch.client_rev}`;
+  }
+
+  private async one(user: AuthUser, deviceId: string, ch: PushChange, lease: Lease): Promise<Pending> {
     const state = { existed: true };
+    const stuckKey = this.stuckKey(user, deviceId, ch);
+    if ((this.stuck.get(stuckKey)?.n ?? 0) >= STUCK_AFTER) {
+      // The same change timed out in the database (statement / lock timeout) in 3 pushes: reject it, the queue must go on.
+      this.stuck.delete(stuckKey);
+      this.logger.error(`push ${ch.entity}/${ch.id}: rejected SYNC-STUCK after ${STUCK_AFTER} database timeouts`);
+      return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: { code: 'SYNC-STUCK', message: 'Ce changement n’a pas pu être traité par le serveur' } } } };
+    }
     try {
       if (!(PUSH_ENTITIES as readonly string[]).includes(ch.entity)) {
         throw Errors.validation({ entity: `entité non modifiable par synchronisation : ${ch.entity}` });
       }
-      return ch.op === 'delete' ? await this.remove(user, ch) : await this.upsert(user, deviceId, ch, state);
+      const pending = ch.op === 'delete' ? await this.remove(user, deviceId, ch, lease) : await this.upsert(user, deviceId, ch, state, lease);
+      this.stuck.delete(stuckKey);
+      return pending;
     } catch (e) {
       if (e instanceof QueryFailedError && (e as unknown as { driverError?: { code?: string } }).driverError?.code === '23505') {
         const constraint = (e as unknown as { driverError?: { constraint?: string } }).driverError?.constraint;
@@ -332,7 +336,14 @@ export class SyncService {
         this.logger.warn(`push ${ch.entity}/${ch.id}: unique violation ${constraint ?? '?'}`);
         return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: { code: 'CONFLICT', message: 'Conflit d’écriture' } } } };
       }
-      if (isInfrastructureError(e)) throw e; // never a verdict on the change
+      if (this.isBusy(e)) throw e; // the lease is lost: stop the push
+      if (isInfrastructureError(e)) {
+        if (isTimeoutError(e)) {
+          if (this.stuck.size > 1000) this.stuck.clear();
+          this.stuck.set(stuckKey, { n: (this.stuck.get(stuckKey)?.n ?? 0) + 1 });
+        }
+        throw e; // never a verdict on the change
+      }
       if (!(e instanceof AppError)) this.logger.error(`push ${ch.entity}/${ch.id}: ${(e as Error).stack}`);
       return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: errorBody(e) } } };
     } finally {
@@ -367,7 +378,6 @@ export class SyncService {
     };
     for (const [i, p] of pend.entries()) {
       if (p.kind === 'done') push(p.outcome);
-      else if (p.kind === 'dup') push(outcomes[p.of]);
       else if (p.kind === 'applied_now') {
         const sv = await now();
         push({ kind: 'applied', entry: { id: p.id, sync_version: sv } }, { kind: 'applied', entry: { id: p.id, sync_version: sv } });
@@ -408,12 +418,14 @@ export class SyncService {
     return { outcomes, stored };
   }
 
-  private async remove(user: AuthUser, ch: PushChange): Promise<Pending> {
+  private async remove(user: AuthUser, deviceId: string, ch: PushChange, lease: Lease): Promise<Pending> {
     const existing = await this.row(ch.entity, ch.id);
     if (!existing) return { kind: 'applied_now', id: ch.id };
     const farmId = (ch.entity === 'farms' ? existing.id : existing.farm_id) as string;
     const farm = await this.access.farm(user, farmId);
     if (ch.entity === 'farms' && farm.owner_id !== user.id) throw Errors.forbidden('Seul le propriétaire peut supprimer');
+    if (this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
+    this.assertLease(lease);
     await this.ds.query(`UPDATE ${TABLE[ch.entity]} SET deleted_at = now(), updated_by = $2, client_rev = GREATEST(client_rev, $3) WHERE id = $1`, [ch.id, user.id, ch.client_rev]);
     if (ch.entity === 'batches' || ch.entity === 'dogs') {
       // Close reminders of removed subjects.
@@ -451,7 +463,7 @@ export class SyncService {
     }
   }
 
-  private async upsert(user: AuthUser, deviceId: string, ch: PushChange, state: { existed: boolean }): Promise<Pending> {
+  private async upsert(user: AuthUser, deviceId: string, ch: PushChange, state: { existed: boolean }, lease: Lease): Promise<Pending> {
     const raw = { ...(ch.data ?? {}) };
     for (const k of [...SERVER_FIELDS, ...(DERIVED[ch.entity] ?? [])]) delete raw[k];
     const opts = { deviceId, clientRev: ch.client_rev };
@@ -459,6 +471,9 @@ export class SyncService {
     state.existed = !!existing;
     // Never merge with, nor answer from, a row of a farm the caller cannot access.
     if (existing) await this.access.farm(user, (ch.entity === 'farms' ? existing.id : existing.farm_id) as string);
+    // Stale write: the row already holds a newer revision from this very device (a push that stalled past its lease, a resend
+    // after a lost receipt). Acknowledge without writing, so that an old revision never overwrites a newer one.
+    if (existing && this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
     let data = normaliseMoney(ch.entity, { ...raw, id: ch.id });
     if (existing && ch.entity !== 'daily_logs') {
       // Partial changes: fields absent from the change keep the server value (field-level merge).
@@ -475,6 +490,7 @@ export class SyncService {
           ? await this.journal.findBySubjectDate(String(data.subject_type), String(data.subject_id), String(data.log_date))
           : null;
       if (other) await this.access.farm(user, other.farm_id);
+      this.assertLease(lease); // after the reads, before any write
       const server = other && other.id !== ch.id ? (other as unknown as Record<string, unknown>) : existing && this.isConflict(existing, ch, deviceId) ? existing : null;
       if (server) {
         const serverData = await this.row('daily_logs', server.id as string);
@@ -487,6 +503,7 @@ export class SyncService {
         return { kind: 'conflict', id: ch.id, rowId: server.id as string, entity: 'daily_logs', serverData };
       }
     } else if (existing && this.isConflict(existing, ch, deviceId)) {
+      this.assertLease(lease);
       // Field-level last-write-wins: the incoming fields (latest write) win, the others keep the server value.
       const id = await this.apply(user, ch.entity, data, opts);
       await this.ds.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ($1, $2, 'conflict_merge', $3, $4)`, [
@@ -494,8 +511,14 @@ export class SyncService {
       ]);
       return { kind: 'conflict', id: ch.id, rowId: id, entity: ch.entity, serverData: existing };
     }
+    this.assertLease(lease);
     const id = await this.apply(user, ch.entity, data, opts);
     return { kind: 'applied', rowId: id, entity: ch.entity, sent: ch.data ?? {} };
+  }
+
+  /** A newer revision written by this same device is already stored: this change is a leftover (stale) and must not be written. */
+  private isStale(existing: Record<string, unknown>, deviceId: string, ch: PushChange): boolean {
+    return existing.last_device_id === deviceId && Number(existing.client_rev ?? 0) > ch.client_rev;
   }
 
   /** Concurrent edit: another device already wrote this revision (or a later one). */

@@ -74,7 +74,7 @@ export class SyncController {
   @ApiOperation({
     summary: 'Envoyer des changements (200 au plus par lot)',
     description:
-      "Rejouable : même (id, client_rev) = même résultat. Le corps JSON peut être compressé : envoyer `Content-Encoding: gzip` (recommandé en 2G ; taille décompressée limitée à 2 Mo). Sans cet en-tête, le corps est du JSON brut.",
+      "Rejouable : même (id, client_rev) = même résultat. Le corps JSON peut être compressé : envoyer `Content-Encoding: gzip` (recommandé en 2G ; taille décompressée limitée à 2 Mo). Sans cet en-tête, le corps est du JSON brut. Dans la réponse 200, `rejected[].error.code` vaut `SYNC-STUCK` quand un même changement a dépassé trois fois le délai de la base (57014 / 55P03) : refus définitif de ce seul changement, le reste du lot est traité.",
   })
   @ApiHeader({ name: 'Content-Encoding', required: false, description: 'gzip si le corps est compressé.', schema: { type: 'string', enum: ['gzip'] } })
   @ApiOkResponse({ type: PushResultDto })

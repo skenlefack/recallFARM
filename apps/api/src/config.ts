@@ -11,6 +11,14 @@ function int(v: string | undefined, def: number): number {
   return Number.isFinite(n) ? n : def;
 }
 
+/** Integer within [min, max]; a set but invalid value is a startup error (never silently ignored). */
+function bounded(name: string, v: string | undefined, def: number, min: number, max: number): number {
+  if (v === undefined || v === '') return def;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} invalide : "${v}" (entier entre ${min} et ${max})`);
+  return n;
+}
+
 const DEV_SECRET = 'dev-only-change-me';
 
 /** Typed application configuration, read once from the environment. */
@@ -61,6 +69,11 @@ export function loadConfig() {
     tz: env.TZ || 'Africa/Douala',
     seedOnStart: bool(env.SEED_ON_START, false),
     schedulerEnabled: bool(env.SCHEDULER_ENABLED, true),
+    // Database safety nets (ms): never wait forever for a connection, a statement or a lock. They stay well under the push lease.
+    dbConnectTimeoutMs: bounded('DB_CONNECT_TIMEOUT_MS', env.DB_CONNECT_TIMEOUT_MS, 10_000, 100, 120_000),
+    dbStatementTimeoutMs: bounded('DB_STATEMENT_TIMEOUT_MS', env.DB_STATEMENT_TIMEOUT_MS, 30_000, 1_000, 600_000),
+    dbLockTimeoutMs: bounded('DB_LOCK_TIMEOUT_MS', env.DB_LOCK_TIMEOUT_MS, 10_000, 1_000, 600_000),
+    syncLeaseMs: bounded('SYNC_LEASE_MS', env.SYNC_LEASE_MS, 120_000, 2_000, 3_600_000),
     throttleLimit: int(env.THROTTLE_LIMIT, 300),
     throttleTtlMs: int(env.THROTTLE_TTL_S, 60) * 1000,
     otpMaxPerWindow: int(env.OTP_MAX_PER_WINDOW, 3),
@@ -70,6 +83,8 @@ export function loadConfig() {
     devEndpoints: !production,
     openapiExport: bool(env.OPENAPI_EXPORT, false),
   };
+  if (cfg.dbLockTimeoutMs > cfg.dbStatementTimeoutMs) throw new Error('DB_LOCK_TIMEOUT_MS ne peut pas dépasser DB_STATEMENT_TIMEOUT_MS');
+  if (cfg.dbStatementTimeoutMs * 2 > cfg.syncLeaseMs) throw new Error('DB_STATEMENT_TIMEOUT_MS doit rester au plus la moitié de SYNC_LEASE_MS (un changement ne doit pas caler plus longtemps que le bail)');
   const allowed = { smsProvider: ['simulator', 'http', 'connector'], whatsappProvider: ['simulator', 'connector'], paymentProvider: ['simulator', 'connector'] };
   for (const [k, values] of Object.entries(allowed)) {
     const v = (cfg as Record<string, unknown>)[k] as string;

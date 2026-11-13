@@ -6,9 +6,9 @@
 const PG_CODES = new Set(['57014', '57P01', '57P02', '57P03', '40001', '40P01', '55P03', '25006']);
 /** SQLSTATE classes: 08 connection exception, 53 insufficient resources, 58 system error (I/O, disk). */
 const PG_CLASSES = ['08', '53', '58'];
-const NODE_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN']);
+const NODE_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
 const MESSAGES =
-  /timeout exceeded when trying to connect|connection terminated|client has encountered a connection error|client was closed and is not queryable|query read timeout|connection timeout|pool after calling end|cannot use a pool|server closed the connection/i;
+  /timeout exceeded when trying to connect|connection terminated|client has encountered a connection error|client was closed and is not queryable|query read timeout|connection timeout|pool after calling end|cannot use a pool|server closed the connection|driver not connected/i;
 
 function codesOf(e: unknown): string[] {
   if (!e || typeof e !== 'object') return [];
@@ -19,11 +19,12 @@ function codesOf(e: unknown): string[] {
 export function isInfrastructureError(e: unknown): boolean {
   if (!e || typeof e !== 'object') return false;
   if (codesOf(e).some((code) => PG_CLASSES.some((c) => code.startsWith(c)) || PG_CODES.has(code) || NODE_CODES.has(code))) return true;
-  const x = e as { message?: unknown; driverError?: { message?: unknown } };
+  const x = e as { name?: unknown; message?: unknown; driverError?: { message?: unknown } };
+  if (x.name === 'ConnectionNotFoundError' || x.name === 'DriverNotConnectedError') return true;
   return [x.message, x.driverError?.message].some((m) => typeof m === 'string' && MESSAGES.test(m));
 }
 
-/** Deadlock or serialization failure: the same change can simply be tried again (a short, bounded number of times). */
-export function isRetryableTransactionError(e: unknown): boolean {
-  return codesOf(e).some((c) => c === '40001' || c === '40P01');
+/** Statement timeout (57014) or lock timeout (55P03): the same change keeps stalling the database. */
+export function isTimeoutError(e: unknown): boolean {
+  return codesOf(e).some((c) => c === '57014' || c === '55P03');
 }

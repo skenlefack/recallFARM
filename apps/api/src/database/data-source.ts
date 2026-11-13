@@ -5,6 +5,7 @@ import { InitSchema1761500000000 } from './migrations/1761500000000-InitSchema';
 import { OptionalPostgis1761500000001 } from './migrations/1761500000001-OptionalPostgis';
 import { PostgisLocation1761500000002 } from './migrations/1761500000002-PostgisLocation';
 import { AnalyticsDaily1761500000003 } from './migrations/1761500000003-AnalyticsDaily';
+import { config } from '../config';
 import { Integrations1761500000004 } from './migrations/1761500000004-Integrations';
 import { SyncPushLocks1761500000006 } from './migrations/1761500000006-SyncPushLocks';
 
@@ -26,15 +27,20 @@ export function dataSourceOptions(url: string, extra: Partial<DataSourceOptions>
     installExtensions: false, // ids default to gen_random_uuid() (PostgreSQL 13+ core)
     migrationsRun: false,
     logging: ['error'],
-    // Never wait forever for a connection: after DB_CONNECT_TIMEOUT_MS (default 10 s) the request fails with an error
-    // instead of freezing the API when every connection is busy.
-    extra: { max: Number(process.env.DB_POOL_MAX || 10), connectionTimeoutMillis: Number(process.env.DB_CONNECT_TIMEOUT_MS || 10_000) },
+    // Never wait forever: for a connection (connectionTimeoutMillis), for a statement or for a lock (session settings), so that a
+    // stalled statement ends well before a push lease (SYNC_LEASE_MS) expires. See config.ts and .env.example.
+    extra: {
+      max: Number(process.env.DB_POOL_MAX || 10),
+      connectionTimeoutMillis: config().dbConnectTimeoutMs,
+      options: `-c statement_timeout=${config().dbStatementTimeoutMs} -c lock_timeout=${config().dbLockTimeoutMs}`,
+    },
     ...extra,
   } as DataSourceOptions;
 }
 
 export function createDataSource(url = process.env.DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm'): DataSource {
-  return new DataSource(dataSourceOptions(url));
+  // Migrations and scripts: no statement / lock timeout (DDL on large tables can be slow).
+  return new DataSource(dataSourceOptions(url, { extra: { max: 2 } }));
 }
 
 /** Runs pending migrations on the given database URL. */
