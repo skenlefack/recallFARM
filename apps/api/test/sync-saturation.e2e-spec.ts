@@ -51,7 +51,7 @@ interface Change {
   client_rev: number;
   data: Record<string, unknown>;
 }
-const batchFor = (k: number, size = 5): Change[] =>
+const batchFor = (k: number, size = 30): Change[] =>
   Array.from({ length: size }, (_, i) => ({
     entity: 'expenses', op: 'upsert', id: randomUUID(), client_rev: 1,
     data: { farm_id: farmId, category: 'aliment', amount_minor: 100 + i + k, currency: 'XAF', expense_date: today },
@@ -80,6 +80,7 @@ afterAll(async () => {
 });
 
 describe('pool sature (P6)', () => {
+  // 30 changes per push as in the review probe; the explicit 300 s timeout (jest.setTimeout above) covers the slowest machines.
   it('RG-SYN-01 : 20 pushes simultanes sur 3 connexions : 200 ou 503, jamais un rejet SERVER_ERROR ; apres relance tout est applique une seule fois', async () => {
     const n = 20;
     const batches = Array.from({ length: n }, (_, k) => batchFor(k));
@@ -130,6 +131,8 @@ describe('saturation en cours de push', () => {
   it('RG-SYN-01 : le pool se sature pendant un push de 150 changements : 200 ou 503, aucun rejet ; apres relance tout est applique une seule fois', async () => {
     const changes = batchFor(99, 150);
     const ds = app.get(DataSource);
+    // Warm the pool (3 live connections): with a 150 ms connection timeout a cold pool could fail before the push starts.
+    await Promise.all(Array.from({ length: 3 }, () => ds.query('SELECT pg_sleep(0.05)')));
     const holdPool = async (ms: number) => {
       const held: Array<ReturnType<DataSource['createQueryRunner']>> = [];
       const failures: string[] = [];
@@ -144,21 +147,41 @@ describe('saturation en cours de push', () => {
         }
       }
       setTimeout(() => void Promise.all(held.map((qr) => qr.release())), ms);
+      return held;
     };
-    const run = () => http.post('/v1/sync/push').set(auth()).send({ device_id: 'sat-flight', changes });
-    const p = run();
-    await new Promise((r) => setTimeout(r, 150));
-    await holdPool(700);
-    const first = await p;
-    expect([200, 503]).toContain(first.status);
-    if (first.status === 200) expect(first.body.rejected).toEqual([]);
-    else expect(first.body.rejected).toBeUndefined();
+    const probe = new Client({ connectionString: TEST_DB });
+    await probe.connect();
+    const receiptsOf = async (device: string) => (await probe.query(`SELECT count(*)::int AS n FROM sync_receipts WHERE device_id = $1`, [device])).rows[0].n as number;
+    // The scenario needs the pool to be saturated while the push is in progress: if the push fails before it really started (cold
+    // connection at 150 ms), try again with another device (at most 3 attempts).
+    let device = '';
+    let first: Awaited<ReturnType<typeof http.post>> | undefined;
+    let held: unknown[] = [];
+    let partial = 0;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      device = `sat-flight-${attempt}`;
+      let settled = false;
+      const p = http.post('/v1/sync/push').set(auth()).send({ device_id: device, changes }).then((r) => ((settled = true), r));
+      for (let k = 0; k < 600 && !settled && (await receiptsOf(device)) < 5; k++) await new Promise((r) => setTimeout(r, 5)); // saturate once changes are acknowledged
+      if (!settled) held = await holdPool(700);
+      first = await p;
+      partial = await receiptsOf(device);
+      if (first.status === 503 && partial > 0) break;
+      await probe.query(`UPDATE sync_push_locks SET expires_at = now() - interval '1 second' WHERE device_id = $1`, [device]);
+    }
+    expect(held).toHaveLength(3); // the whole pool really was occupied
+    expect(first!.status).toBe(503); // the pool was saturated in the middle of the push
+    expect(first!.body.rejected).toBeUndefined();
+    expect(partial).toBeGreaterThan(0); // what was applied before the interruption is acknowledged ...
+    expect(partial).toBeLessThan(150); // ... and the rest is left to the resend
+    await probe.end();
+    const run = () => http.post('/v1/sync/push').set(auth()).send({ device_id: device, changes });
 
     const c = new Client({ connectionString: TEST_DB });
     await c.connect();
-    let last = first;
+    let last = first!;
     for (let attempt = 0; attempt < 15 && last.status !== 200; attempt++) {
-      await c.query(`UPDATE sync_push_locks SET expires_at = now() - interval '1 second' WHERE device_id = 'sat-flight'`);
+      await c.query('UPDATE sync_push_locks SET expires_at = now() - interval \'1 second\' WHERE device_id = $1', [device]);
       last = await run();
       expect([200, 409, 503]).toContain(last.status);
     }

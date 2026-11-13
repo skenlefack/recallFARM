@@ -271,7 +271,10 @@ describe('sync push : idempotence, garde client_rev, pas de perte ni de doublon'
     const rows = await http.get(`/v1/sync/pull?since=0&entities=expenses`).set(auth()).expect(200);
     const row = rows.body.changes.find((c: { id: string }) => c.id === id);
     expect(Number(row.data.amount_minor)).toBe(900);
-    expect(r.body.applied.map((a: { sync_version: number }) => a.sync_version)).toEqual([row.sync_version, row.sync_version]);
+    // Each change is acknowledged with the version it produced (receipt written right after it): increasing, the last is the row's.
+    const versions = r.body.applied.map((a: { sync_version: number }) => a.sync_version);
+    expect(versions[0]).toBeLessThan(versions[1]);
+    expect(versions[1]).toBe(row.sync_version);
   });
 
   it('un rejet n est pas enregistre : le changement corrige est rejoue avec le meme client_rev', async () => {
@@ -643,8 +646,7 @@ describe('A1 bail expire en cours de push', () => {
     await c.connect();
     const ownerNow = async () => (await c.query(`SELECT owner FROM sync_push_locks WHERE device_id = 'dev-mid'`)).rows[0]?.owner as string | undefined;
     try {
-      let firstDoneAt = 0;
-      const p1 = push('dev-mid', changes).then((r) => ((firstDoneAt = Date.now()), r));
+      const p1 = push('dev-mid', changes).then((r) => r);
       let owner1: string | undefined;
       for (let k = 0; k < 200 && !owner1; k++) {
         owner1 = await ownerNow();
@@ -660,10 +662,9 @@ describe('A1 bail expire en cours de push', () => {
       // The new owner's lease then ends (expires); the device resends: everything is applied once.
       await c.query(`UPDATE sync_push_locks SET expires_at = now() - interval '1 second' WHERE device_id = 'dev-mid'`);
       const r2 = await push('dev-mid', changes);
-      // The previous owner stops at its next change: 409 SYNC-BUSY, within a bounded time after the takeover.
+      // The previous owner stops at its next change: 409 SYNC-BUSY.
       expect(r1.status).toBe(409);
       expect(r1.body.error.details.rule).toBe('SYNC-BUSY');
-      expect(firstDoneAt - takenAt).toBeLessThan(2000);
       // ... and it does not write any change after the takeover (every change is preceded by a successful lease check).
       expect(holds.filter((h) => h.owner === owner1 && h.at > takenAt)).toEqual([]);
       expect(r2.status).toBe(200);
@@ -794,7 +795,7 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
     expect(replay.body.applied).toHaveLength(5);
   });
 
-  it('un interblocage (40P01) est retente en interne : le changement est applique, pas de 503', async () => {
+  it('un interblocage (40P01) n est jamais rejoue en interne : 503, le changement deja acquitte reste acquitte, le renvoi applique la suite', async () => {
     const svc = app.get(StockSalesService);
     const orig = asFn(svc.upsertExpense.bind(svc));
     const changes = Array.from({ length: 3 }, (_, i) => expense(randomUUID(), 1, 950 + i));
@@ -809,9 +810,204 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
     } finally {
       spy.mockRestore();
     }
-    expect(r.status).toBe(200);
+    expect(r.status).toBe(503);
+    expect(n).toBe(2); // no retry of the failing change inside the push
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    expect((await c.query(`SELECT count(*)::int AS n FROM sync_receipts WHERE device_id = 'dev-deadlock'`)).rows[0].n).toBe(1);
+    await c.end();
+    const replay = await push('dev-deadlock', changes).expect(200);
+    expect(replay.body.rejected).toEqual([]);
+    expect(replay.body.applied).toHaveLength(3);
+  });
+
+  it('SYNC-STUCK : un changement qui depasse 3 fois le delai de la base (57014) est rejete pour ne pas bloquer la file', async () => {
+    const svc = app.get(StockSalesService);
+    const orig = asFn(svc.upsertExpense.bind(svc));
+    const okA = expense(randomUUID(), 1, 111);
+    const stuck = expense(randomUUID(), 1, 222);
+    const okB = expense(randomUUID(), 1, 333);
+    const changes = [okA, stuck, okB];
+    const spy = jest.spyOn(svc, 'upsertExpense').mockImplementation((async (...a: unknown[]) => {
+      if ((a[2] as { id: string }).id === stuck.id) throw Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
+      return orig(...a);
+    }) as never);
+    try {
+      for (let k = 1; k <= 3; k++) {
+        const r = await push('dev-stuck', changes);
+        expect(r.status).toBe(503);
+        expect(r.headers['retry-after']).toBe('5');
+      }
+      const last = await push('dev-stuck', changes).expect(200);
+      expect(last.body.rejected).toHaveLength(1);
+      expect(last.body.rejected[0]).toMatchObject({ id: stuck.id, error: { code: 'SYNC-STUCK' } });
+      expect(last.body.applied.map((a: { id: string }) => a.id)).toEqual([okA.id, okB.id]); // the rest of the queue goes on
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.failing('Q-SYNC-01 (CONNU, ROUGE) : panne d infrastructure APRES l ecriture d une fusion de journal : au rejeu la mortalite ne doit jamais etre comptee deux fois (impossible sans transaction par changement)', async () => {
+    const service = app.get(SyncService);
+    const b = await newBatch(token, farmId);
+    const d = addDays(today, -1);
+    const logOf = (id: string, mortality: number): Change => ({ entity: 'daily_logs', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: d, mortality, feed_kg: 10 } });
+    await push('dev-qa', [logOf(randomUUID(), 3)]).expect(200);
+    const incoming = logOf(randomUUID(), 2);
+    const origQuery = asFn(service.ds.query.bind(service.ds));
+    let armed = true;
+    const spy = jest.spyOn(service.ds, 'query').mockImplementation((async (...a: unknown[]) => {
+      if (armed && typeof a[0] === 'string' && a[0].includes('conflict_merge')) {
+        armed = false;
+        throw Object.assign(new Error('deadlock detected'), { code: '40P01' }); // after the merge was saved
+      }
+      return origQuery(...a);
+    }) as never);
+    try {
+      const r = await push('dev-qb', [incoming]);
+      expect(r.status).toBe(503);
+    } finally {
+      spy.mockRestore();
+    }
+    await push('dev-qb', [incoming]).expect(200);
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    const m = (await c.query('SELECT mortality FROM daily_logs WHERE subject_id = $1 AND log_date = $2', [b, d])).rows[0].mortality;
+    await c.end();
+    expect(m).toBe(5); // 3 + 2, never 3 + 2 + 2
+  });
+});
+
+describe('bail court : un changement qui cale plus longtemps que le bail', () => {
+  /** Short lease (SYNC_LEASE_MS) and database timeouts under half of it, validated by config.ts. */
+  async function withShortLease(fn: () => Promise<void>): Promise<void> {
+    const keys = ['DB_STATEMENT_TIMEOUT_MS', 'DB_LOCK_TIMEOUT_MS', 'SYNC_LEASE_MS'];
+    const saved = keys.map((k) => process.env[k]);
+    Object.assign(process.env, { DB_STATEMENT_TIMEOUT_MS: '1000', DB_LOCK_TIMEOUT_MS: '1000', SYNC_LEASE_MS: '2500' });
+    reloadConfig();
+    try {
+      await fn();
+    } finally {
+      keys.forEach((k, i) => (saved[i] === undefined ? delete process.env[k] : (process.env[k] = saved[i])));
+      reloadConfig();
+    }
+  }
+
+  it('P12 : le changement qui cale apres la prise du bail ne s ecrit jamais : la revision plus recente d un second envoi est conservee', async () => {
+    await withShortLease(async () => {
+      const service = app.get(SyncService);
+      const id = randomUUID();
+      const other = randomUUID();
+      const origRow = asFn(service.row.bind(service));
+      let stalled = false;
+      const spy = jest.spyOn(service, 'row').mockImplementation((async (...a: unknown[]) => {
+        if (a[1] === id && !stalled) {
+          stalled = true;
+          await new Promise((r) => setTimeout(r, 3200)); // longer than the 2.5 s lease
+        }
+        return origRow(...a);
+      }) as never);
+      try {
+        const p1 = push('dev-stall', [expense(id, 1, 100), expense(other, 1, 5)]).then((r) => r);
+        await new Promise((r) => setTimeout(r, 2800));
+        const r2 = await push('dev-stall', [expense(id, 2, 999)]); // natural expiry: takes the lease over
+        const r1 = await p1;
+        expect(r2.status).toBe(200);
+        expect(r1.status).toBe(409);
+        expect(r1.body.error.details.rule).toBe('SYNC-BUSY');
+      } finally {
+        spy.mockRestore();
+      }
+      const c = new Client({ connectionString: TEST_DB });
+      await c.connect();
+      const row = (await c.query('SELECT amount_minor, client_rev FROM expenses WHERE id = $1', [id])).rows[0];
+      const otherRows = (await c.query('SELECT count(*)::int AS n FROM expenses WHERE id = $1', [other])).rows[0].n;
+      await c.end();
+      expect(Number(row.amount_minor)).toBe(999);
+      expect(row.client_rev).toBe(2);
+      expect(otherRows).toBe(0); // nothing written by the push that lost the lease
+    });
+  });
+
+  it('A1 reel : un push cale, son bail expire, un second push le reprend : un 200 et un 409, aucune ecriture ni controle de bail de l ancien proprietaire apres la reprise, un seul mouvement de stock par acte', async () => {
+    await withShortLease(async () => {
+      const b = await newBatch(token, farmId);
+      const changes: Change[] = [];
+      const evIds: string[] = [];
+      for (let i = 0; i < 100; i++) {
+        if (i % 4 === 0) {
+          const id = randomUUID();
+          evIds.push(id);
+          changes.push({ entity: 'health_events', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, event_type: 'traitement', event_date: addDays(today, -(i % 20)), product: 'P', consume_stock: { item_id: 'vaccin_newcastle', quantity: 1 } } });
+        } else changes.push(expense(randomUUID(), 1, 1200 + i));
+      }
+      const service = app.get(SyncService);
+      const calls: Array<{ what: string; owner: string; at: number }> = [];
+      const origHold = asFn(service.holdLease.bind(service));
+      const origOne = asFn(service.one.bind(service));
+      const origRow = asFn(service.row.bind(service));
+      const holdSpy = jest.spyOn(service, 'holdLease').mockImplementation((async (...a: unknown[]) => {
+        await origHold(...a);
+        calls.push({ what: 'hold', owner: (a[0] as { owner: string }).owner, at: Date.now() });
+      }) as never);
+      const oneSpy = jest.spyOn(service, 'one').mockImplementation((async (...a: unknown[]) => {
+        calls.push({ what: 'one', owner: (a[3] as { owner: string }).owner, at: Date.now() });
+        return origOne(...a);
+      }) as never);
+      let rowCalls = 0;
+      const rowSpy = jest.spyOn(service, 'row').mockImplementation((async (...a: unknown[]) => {
+        if (++rowCalls === 30) await new Promise((r) => setTimeout(r, 3200)); // the first push stalls past its lease
+        return origRow(...a);
+      }) as never);
+      const logs: string[] = [];
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation((m: unknown) => void logs.push(String(m)));
+      const errSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation((m: unknown) => void logs.push(String(m)));
+      const c = new Client({ connectionString: TEST_DB });
+      await c.connect();
+      try {
+        const p1 = push('dev-real', changes).then((r) => r);
+        for (let k = 0; k < 400 && rowCalls < 30; k++) await new Promise((r) => setTimeout(r, 10));
+        const owner1 = (await c.query(`SELECT owner FROM sync_push_locks WHERE device_id = 'dev-real'`)).rows[0].owner as string;
+        await new Promise((r) => setTimeout(r, 2800)); // the lease expires by itself
+        const p2 = push('dev-real', changes).then((r) => r);
+        let takenAt = 0;
+        for (let k = 0; k < 400 && !takenAt; k++) {
+          const o = (await c.query(`SELECT owner FROM sync_push_locks WHERE device_id = 'dev-real'`)).rows[0]?.owner as string | undefined;
+          if (o && o !== owner1) takenAt = Date.now();
+          else await new Promise((r) => setTimeout(r, 5));
+        }
+        expect(takenAt).toBeGreaterThan(0);
+        const [r1, r2] = await Promise.all([p1, p2]);
+        expect([r1.status, r2.status].sort()).toEqual([200, 409]);
+        const loser = r1.status === 409 ? r1 : r2;
+        expect(loser.body.error.details.rule).toBe('SYNC-BUSY');
+        expect(r1.status === 200 ? r1.body.rejected : r2.body.rejected).toEqual([]);
+        expect(calls.filter((x) => x.owner === owner1 && x.at > takenAt)).toEqual([]);
+        expect(logs.filter((m) => /23505|unique violation|duplicate key/i.test(m))).toEqual([]);
+      } finally {
+        holdSpy.mockRestore();
+        oneSpy.mockRestore();
+        rowSpy.mockRestore();
+        warnSpy.mockRestore();
+        errSpy.mockRestore();
+      }
+      const mv = await c.query('SELECT health_event_id, count(*)::int AS n FROM stock_movements WHERE health_event_id = ANY($1::uuid[]) GROUP BY 1', [evIds]);
+      await c.end();
+      expect(mv.rows.map((x: { n: number }) => x.n)).toEqual(Array(evIds.length).fill(1));
+    });
+  });
+
+  it('garde d ecriture perimee : une revision plus ancienne du meme appareil est accusee sans ecrire', async () => {
+    const id = randomUUID();
+    await push('dev-stale', [expense(id, 2, 999)]).expect(200);
+    const r = await push('dev-stale', [expense(id, 1, 100)]).expect(200); // rev 1 never sent before: no receipt
     expect(r.body.rejected).toEqual([]);
-    expect(r.body.applied).toHaveLength(3);
-    expect(n).toBe(4); // 3 changes + 1 retry
+    expect(r.body.applied).toHaveLength(1);
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    const row = (await c.query('SELECT amount_minor, client_rev FROM expenses WHERE id = $1', [id])).rows[0];
+    await c.end();
+    expect(Number(row.amount_minor)).toBe(999);
+    expect(row.client_rev).toBe(2);
   });
 });

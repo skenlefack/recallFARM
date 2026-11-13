@@ -228,7 +228,10 @@ describe('pilot journey', () => {
     expect(p1.body.rejected).toEqual([]);
     expect(p1.body.applied.map((a: any) => a.id)).toEqual([batchId, newLog]);
     const replay = await http.post('/v1/sync/push').set(auth(token)).send({ device_id: 'device-A', changes }).expect(200);
-    expect(replay.body.applied).toEqual(p1.body.applied);
+    // Replay returns the same acknowledgements (id, version). server_fields are values re-read at replay and only returned while the row is
+    // still at the acknowledged version: the batch was recounted by the daily log of the same push, so it carries none at replay.
+    const ack = (r: { body: { applied: Array<{ id: string; sync_version: number }> } }) => r.body.applied.map((a) => ({ id: a.id, sync_version: a.sync_version }));
+    expect(ack(replay)).toEqual(ack(p1));
     const logs = await http.get(`/v1/farms/${farmId}/daily-logs`).set(auth(token)).expect(200);
     expect(logs.body.data).toHaveLength(2);
     const batch = await http.get(`/v1/batches/${batchId}`).set(auth(token)).expect(200);
