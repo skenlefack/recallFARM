@@ -3,7 +3,7 @@ import { ThrottlerException } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { QueryFailedError } from 'typeorm';
 import { AppError, ErrorBody, ErrorCode } from './errors';
-import { isInfrastructureError } from '../sync/infra-errors';
+import { isInfrastructureError } from './infra-errors';
 
 const BY_STATUS: Record<number, ErrorCode> = {
   400: 'VALIDATION_ERROR',

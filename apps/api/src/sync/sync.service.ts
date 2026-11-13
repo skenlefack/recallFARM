@@ -11,7 +11,7 @@ import { TaskInput, TasksService } from '../health/tasks.service';
 import { DailyLogInput, JournalService, mergeDailyLogs } from '../journal/journal.service';
 import { AnimalInput, BatchInput, DogInput, LivestockService } from '../livestock/livestock.service';
 import { ParamsService } from '../params/params.service';
-import { isInfrastructureError } from './infra-errors';
+import { isInfrastructureError, isRetryableTransactionError } from '../common/infra-errors';
 import { ExpenseInput, MovementInput, SaleInput, StockSalesService } from '../stock-sales/stock-sales.service';
 
 export const PUSH_ENTITIES = ['farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'tasks', 'stock_movements', 'sales', 'expenses'] as const;
@@ -201,7 +201,9 @@ export class SyncService {
   /** Extends the lease and checks that we still own it (before every change): another push may have taken it over after an expiry. */
   private async holdLease(l: Lease): Promise<void> {
     const rows: unknown[] = await this.ds.query(
-      `UPDATE sync_push_locks SET expires_at = now() + make_interval(secs => $4) WHERE user_id = $1 AND device_id = $2 AND owner = $3 RETURNING owner`,
+      // A CTE: through TypeORM an UPDATE ... RETURNING resolves to [rows, rowCount] (never empty), a SELECT resolves to the rows.
+      `WITH u AS (UPDATE sync_push_locks SET expires_at = now() + make_interval(secs => $4) WHERE user_id = $1 AND device_id = $2 AND owner = $3 RETURNING owner)
+       SELECT owner FROM u`,
       [l.userId, l.deviceId, l.owner, LEASE_MS / 1000],
     );
     if (!rows.length) throw this.busy('La synchronisation de cet appareil a été reprise par un autre envoi');
@@ -246,9 +248,9 @@ export class SyncService {
         continue;
       }
       seen.set(key, i);
-      await this.holdLease(lease);
       try {
-        pend.push(await this.one(user, deviceId, ch));
+        await this.holdLease(lease);
+        pend.push(await this.oneWithRetry(user, deviceId, ch));
         done.push(ch);
       } catch (e) {
         if (!isInfrastructureError(e)) throw e;
@@ -263,7 +265,7 @@ export class SyncService {
       if (fresh.length) {
         // The receipts are only written while we still own the lease: a push that lost it must not acknowledge anything.
         const res: Array<{ held: number }> = await this.ds.query(
-          `WITH held AS (SELECT 1 FROM sync_push_locks WHERE user_id = $5::uuid AND device_id = $4 AND owner = $7::uuid),
+          `WITH held AS (SELECT 1 FROM sync_push_locks WHERE user_id = $5::uuid AND device_id = $4 AND owner = $7::uuid FOR SHARE),
                 ins AS (
                   INSERT INTO sync_receipts (entity, entity_id, client_rev, device_id, user_id, outcome)
                   SELECT e, i, r, $4, $5::uuid, o::jsonb FROM unnest($1::text[], $2::uuid[], $3::int[], $6::text[]) AS t(e, i, r, o)
@@ -290,6 +292,19 @@ export class SyncService {
     return new Map(rows.map((r) => [`${r.entity_id}:${r.client_rev}`, { entity: r.entity, stored: r.outcome }]));
   }
 
+  /** A deadlock or serialization failure is tried again (twice at most, short pause) before the push is interrupted with 503. */
+  private async oneWithRetry(user: AuthUser, deviceId: string, ch: PushChange): Promise<Pending> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.one(user, deviceId, ch);
+      } catch (e) {
+        if (attempt >= 3 || !isRetryableTransactionError(e)) throw e;
+        this.logger.warn(`push ${ch.entity}/${ch.id}: retry ${attempt} after ${(e as { driverError?: { code?: string } }).driverError?.code ?? 'transaction conflict'}`);
+        await new Promise((r) => setTimeout(r, 50 * attempt));
+      }
+    }
+  }
+
   private async one(user: AuthUser, deviceId: string, ch: PushChange): Promise<Pending> {
     const state = { existed: true };
     try {
@@ -309,6 +324,7 @@ export class SyncService {
               await this.access.farm(user, (ch.entity === 'farms' ? again.id : again.farm_id) as string);
               return { kind: 'applied', rowId: ch.id, entity: ch.entity, sent: ch.data ?? {} };
             } catch (denied) {
+              if (isInfrastructureError(denied)) throw denied; // never a verdict on the change
               return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: errorBody(denied) } } };
             }
           }
@@ -366,6 +382,7 @@ export class SyncService {
           // The caller must still have access to the farm of the row before anything about it is returned.
           if (row) await this.access.farm(user, (p.entity === 'farms' ? row.id : row.farm_id) as string);
         } catch (denied) {
+          if (isInfrastructureError(denied)) throw denied; // never a verdict on the change: 503, the device resends
           push({ kind: 'rejected', entry: { id: changes[i].id, error: errorBody(denied) } });
           continue;
         }
