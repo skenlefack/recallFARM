@@ -8,6 +8,7 @@ import { randomUUID } from 'crypto';
 import { tmpdir } from 'os';
 import { gzipSync } from 'zlib';
 import { Client } from 'pg';
+import { QueryFailedError } from 'typeorm';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 
@@ -30,6 +31,7 @@ delete process.env.REDIS_URL;
 const { reloadConfig } = require('../src/config');
 const { runMigrations } = require('../src/database/data-source');
 const { createApp, buildOpenApi } = require('../src/bootstrap');
+const { JournalService } = require('../src/journal/journal.service');
 const { runSeed } = require('../src/seed/seed');
 const { todayIn, addDays } = require('../src/common/dates');
 /* eslint-enable @typescript-eslint/no-var-requires */
@@ -171,6 +173,8 @@ describe('contrat sync (openapi.json)', () => {
     for (const doc of [live, committed]) {
       const pushParams = doc.paths['/v1/sync/push'].post.parameters as Array<{ in: string; name: string }>;
       expect(pushParams).toEqual(expect.arrayContaining([expect.objectContaining({ in: 'header', name: 'Content-Encoding' })]));
+      expect(doc.paths['/v1/sync/push'].post.responses['409'].description).toContain('SYNC-BUSY');
+      expect(doc.paths['/v1/sync/push'].post.responses['409'].headers).toHaveProperty('Retry-After');
       const pullParams = doc.paths['/v1/sync/pull'].get.parameters as Array<{ in: string; name: string }>;
       expect(pullParams.map((p) => p.name)).toContain('device_id');
       expect(doc.components.schemas.AppliedDto.properties).toHaveProperty('server_fields');
@@ -355,22 +359,15 @@ async function newBatch(tok: string, farm: string): Promise<string> {
   return id;
 }
 
-describe('B1 RG-VEN-02 : une vente sous delai d attente est refusee, meme si une ancienne variable SYNC_PUSH_CONCURRENCY est definie', () => {
-  it.each(['defaut', '3'])('vente apres traitement dans le meme lot (SYNC_PUSH_CONCURRENCY=%s) : refusee 3 fois sur 3', async (conc) => {
-    const previous = process.env.SYNC_PUSH_CONCURRENCY;
-    if (conc !== 'defaut') process.env.SYNC_PUSH_CONCURRENCY = conc;
-    try {
-      for (let k = 0; k < 3; k++) {
-        const b = await newBatch(token, farmId);
-        const ev: Change = { entity: 'health_events', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, event_type: 'traitement', event_date: today, product: 'X', withdrawal_meat_until: addDays(today, 10) } };
-        const sale: Change = { entity: 'sales', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, product: 'poulet_vif', quantity: 10, unit: 'tete', unit_price_minor: 2500, currency: 'XAF', sale_date: today, subject_type: 'batch', subject_id: b } };
-        const r = await push('dev-ven', [ev, sale]).expect(200);
-        expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual([ev.id]);
-        expect(r.body.rejected.map((x: { id: string }) => x.id)).toEqual([sale.id]);
-      }
-    } finally {
-      if (previous === undefined) delete process.env.SYNC_PUSH_CONCURRENCY;
-      else process.env.SYNC_PUSH_CONCURRENCY = previous;
+describe('B1 RG-VEN-02 : une vente sous delai d attente est refusee', () => {
+  it('vente apres traitement dans le meme lot : refusee 3 fois sur 3', async () => {
+    for (let k = 0; k < 3; k++) {
+      const b = await newBatch(token, farmId);
+      const ev: Change = { entity: 'health_events', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, event_type: 'traitement', event_date: today, product: 'X', withdrawal_meat_until: addDays(today, 10) } };
+      const sale: Change = { entity: 'sales', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, product: 'poulet_vif', quantity: 10, unit: 'tete', unit_price_minor: 2500, currency: 'XAF', sale_date: today, subject_type: 'batch', subject_id: b } };
+      const r = await push('dev-ven', [ev, sale]).expect(200);
+      expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual([ev.id]);
+      expect(r.body.rejected.map((x: { id: string }) => x.id)).toEqual([sale.id]);
     }
   });
 });
@@ -419,7 +416,7 @@ describe('B2 isolation entre utilisateurs', () => {
 });
 
 describe('M1 rejeu concurrent', () => {
-  it('RG-SYN-01 : deux envois simultanes du meme lot (renvoi en 2G) : zero rejet, zero doublon, un mouvement de stock par acte', async () => {
+  it('M1 N1 : deux envois simultanes du meme lot (renvoi en 2G) : le second recoit 409 SYNC-BUSY tout de suite, puis le rejeu donne les memes accuses (zero rejet, un mouvement de stock par acte)', async () => {
     const b = await newBatch(token, farmId);
     const changes: Change[] = [];
     for (let i = 0; i < 80; i++) changes.push(expense(randomUUID(), 1, 100 + i));
@@ -433,15 +430,45 @@ describe('M1 rejeu concurrent', () => {
     const second = new Promise((r) => setTimeout(r, 20)).then(() => push('dev-retry', changes).then((r) => r));
     const [r1, r2] = await Promise.all([first, second]);
     expect(r1.status).toBe(200);
-    expect(r2.status).toBe(200);
+    expect(r2.status).toBe(409);
+    expect(r2.body.error.details.rule).toBe('SYNC-BUSY');
+    expect(r2.headers['retry-after']).toBe('5');
     expect(r1.body.rejected).toEqual([]);
-    expect(r2.body.rejected).toEqual([]);
-    expect(r2.body.applied).toEqual(r1.body.applied);
+    const retry = await push('dev-retry', changes).expect(200);
+    expect(retry.body.rejected).toEqual([]);
+    expect(retry.body.applied).toEqual(r1.body.applied);
     const c = new Client({ connectionString: TEST_DB });
     await c.connect();
     const mv = await c.query('SELECT health_event_id, count(*)::int AS n FROM stock_movements WHERE health_event_id = ANY($1::uuid[]) GROUP BY 1', [evIds]);
+    const locks = await c.query(`SELECT count(*)::int AS n FROM sync_push_locks WHERE device_id = 'dev-retry'`);
     await c.end();
     expect(mv.rows.map((x: { n: number }) => x.n)).toEqual(Array(6).fill(1));
+    expect(locks.rows[0].n).toBe(0); // lease released
+  });
+
+  it('N1 : plus de pushes simultanes (appareils differents) que de connexions du pool : tous terminent en 200, aucun blocage', async () => {
+    const n = 14; // pool of 10 connections by default
+    const one = (k: number) => push(`dev-pool-${k}`, Array.from({ length: 30 }, (_, i) => expense(randomUUID(), 1, 500 + i)));
+    const res = await Promise.race([Promise.all(Array.from({ length: n }, (_, k) => one(k))), new Promise<'TIMEOUT'>((r) => setTimeout(() => r('TIMEOUT'), 60_000))]);
+    expect(res).not.toBe('TIMEOUT');
+    for (const r of res as Array<{ status: number; body: { rejected: unknown[] } }>) {
+      expect(r.status).toBe(200);
+      expect(r.body.rejected).toEqual([]);
+    }
+  });
+
+  it('N1 : un bail expire (processus plante) est repris ; un bail en cours bloque (409) puis se libere', async () => {
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    const me = (await c.query(`SELECT id FROM users WHERE phone = '+237690008888'`)).rows[0].id;
+    await c.query(`INSERT INTO sync_push_locks (user_id, device_id, owner, expires_at) VALUES ($1, 'dev-lease', gen_random_uuid(), now() + interval '1 minute')`, [me]);
+    const busy = await push('dev-lease', [expense(randomUUID())]);
+    expect(busy.status).toBe(409);
+    await c.query(`UPDATE sync_push_locks SET expires_at = now() - interval '1 second' WHERE device_id = 'dev-lease'`);
+    const ok = await push('dev-lease', [expense(randomUUID())]).expect(200);
+    expect(ok.body.rejected).toEqual([]);
+    expect((await c.query(`SELECT count(*)::int AS n FROM sync_push_locks WHERE device_id = 'dev-lease'`)).rows[0].n).toBe(0);
+    await c.end();
   });
 
   it('RG-SYN-01 : deux appareils poussent les memes nouvelles lignes en meme temps : zero rejet SERVER_ERROR, une seule ligne par id', async () => {
@@ -501,5 +528,68 @@ describe('erreurs de corps', () => {
       .send(Buffer.from('zz'))
       .expect(422);
     expect(r.body.error.message).not.toMatch(/gzip invalide/);
+  });
+});
+
+describe('C2 violation d unicite', () => {
+  it('une violation d unicite autre que la cle primaire (sujet + date) n est jamais lue comme applique', async () => {
+    const b = await newBatch(token, farmId);
+    const journal = app.get(JournalService);
+    const spy = jest.spyOn(journal, 'save').mockRejectedValueOnce(
+      new QueryFailedError('INSERT', [], Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'daily_logs_subject_date_uq' })),
+    );
+    try {
+      const r = await push('dev-c2', [{ entity: 'daily_logs', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: addDays(today, -9), mortality: 1 } }]).expect(200);
+      expect(r.body.applied).toEqual([]);
+      expect(r.body.rejected).toHaveLength(1);
+      expect(r.body.rejected[0].error.code).toBe('CONFLICT');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('C3 deux appareils, meme (id, client_rev)', () => {
+  it('RG-SYN-01 : le second appareil n est pas masque par le recu du premier : fusion par champ, rien de perdu', async () => {
+    const id = randomUUID();
+    await push('dev-c3-a', [expense(id, 1, 1000)]).expect(200);
+    const rA = await push('dev-c3-a', [{ entity: 'expenses', op: 'upsert', id, client_rev: 2, data: { description: 'from A' } }]).expect(200);
+    expect(rA.body.rejected).toEqual([]);
+    const rB = await push('dev-c3-b', [{ entity: 'expenses', op: 'upsert', id, client_rev: 2, data: { amount_minor: 9999, currency: 'XAF' } }]).expect(200);
+    expect(rB.body.rejected).toEqual([]);
+    expect(rB.body.conflicts).toHaveLength(1); // same revision from another device: treated, not replayed from A's receipt
+    const pulled = await http.get('/v1/sync/pull?since=0&entities=expenses&limit=1000').set(auth()).expect(200);
+    const row = pulled.body.changes.find((c: { id: string }) => c.id === id).data;
+    expect(Number(row.amount_minor)).toBe(9999);
+    expect(row.description).toBe('from A');
+  });
+});
+
+describe('S4 changement partiel', () => {
+  it('EF-SYN-04 : un changement partiel d une depense ({description}) est applique et le montant est conserve', async () => {
+    const id = randomUUID();
+    await push('dev-s4', [expense(id, 1, 4321)]).expect(200);
+    const r = await push('dev-s4', [{ entity: 'expenses', op: 'upsert', id, client_rev: 2, data: { description: 'maj partielle' } }]).expect(200);
+    expect(r.body.rejected).toEqual([]);
+    expect(r.body.applied).toHaveLength(1);
+    const pulled = await http.get('/v1/sync/pull?since=0&entities=expenses&limit=1000').set(auth()).expect(200);
+    const row = pulled.body.changes.find((c: { id: string }) => c.id === id).data;
+    expect(Number(row.amount_minor)).toBe(4321);
+    expect(row.description).toBe('maj partielle');
+  });
+});
+
+describe('S1 rejeu apres modification', () => {
+  it('le rejeu n inclut pas server_fields quand la ligne a change depuis l accuse', async () => {
+    const l = randomUUID();
+    const b = await newBatch(token, farmId);
+    const change: Change = { entity: 'daily_logs', op: 'upsert', id: l, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: addDays(today, -4), mortality: 1, feed_kg: 9 } };
+    const first = await push('dev-s1', [change]).expect(200);
+    expect(first.body.applied[0].server_fields).toBeDefined();
+    const other = await push('dev-s1-other', [{ entity: 'daily_logs', op: 'upsert', id: l, client_rev: 2, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: addDays(today, -4), mortality: 1, feed_kg: 11 } }]).expect(200);
+    expect(other.body.rejected).toEqual([]);
+    const replay = await push('dev-s1', [change]).expect(200);
+    expect(replay.body.applied[0].sync_version).toBe(first.body.applied[0].sync_version);
+    expect(replay.body.applied[0].server_fields).toBeUndefined();
   });
 });

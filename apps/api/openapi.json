@@ -6406,6 +6406,17 @@
               }
             },
             "description": ""
+          },
+          "409": {
+            "description": "SYNC-BUSY (`error.details.rule`) : une synchronisation de cet appareil est déjà en cours (par exemple un renvoi pendant que le premier envoi est traité). Réponse immédiate avec `Retry-After` (secondes). Ce n'est pas un rejet : réessayer plus tard avec le même lot, les changements déjà appliqués sont rejoués à l'identique.",
+            "headers": {
+              "Retry-After": {
+                "description": "Secondes avant de réessayer.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [

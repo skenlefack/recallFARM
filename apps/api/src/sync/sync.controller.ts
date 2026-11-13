@@ -1,8 +1,10 @@
-import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiHeader, ApiOkResponse, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { ApiBearerAuth, ApiHeader, ApiOkResponse, ApiOperation, ApiResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
+import { AppError } from '../common/errors';
 import { PULL_ENTITIES, SyncService } from './sync.service';
 
 export class ChangeDto {
@@ -76,8 +78,21 @@ export class SyncController {
   })
   @ApiHeader({ name: 'Content-Encoding', required: false, description: 'gzip si le corps est compressé.', schema: { type: 'string', enum: ['gzip'] } })
   @ApiOkResponse({ type: PushResultDto })
-  push(@CurrentUser() u: AuthUser, @Body() dto: PushDto) {
-    return this.sync.push(u, dto.device_id, dto.changes);
+  @ApiResponse({
+    status: 409,
+    description:
+      "SYNC-BUSY (`error.details.rule`) : une synchronisation de cet appareil est déjà en cours (par exemple un renvoi pendant que le premier envoi est traité). Réponse immédiate avec `Retry-After` (secondes). Ce n'est pas un rejet : réessayer plus tard avec le même lot, les changements déjà appliqués sont rejoués à l'identique.",
+    headers: { 'Retry-After': { description: 'Secondes avant de réessayer.', schema: { type: 'integer' } } },
+  })
+  async push(@CurrentUser() u: AuthUser, @Body() dto: PushDto, @Res({ passthrough: true }) res: Response) {
+    try {
+      return await this.sync.push(u, dto.device_id, dto.changes);
+    } catch (e) {
+      if (e instanceof AppError && (e.getResponse() as { error?: { details?: { rule?: string; retry_after_s?: number } } }).error?.details?.rule === 'SYNC-BUSY') {
+        res.setHeader('Retry-After', String((e.getResponse() as { error: { details: { retry_after_s?: number } } }).error.details.retry_after_s ?? 5));
+      }
+      throw e;
+    }
   }
 
   @Get('pull')

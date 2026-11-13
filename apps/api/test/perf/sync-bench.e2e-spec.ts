@@ -50,7 +50,7 @@ const today: string = todayIn('Africa/Douala');
 const FIRST = Number(process.env.BENCH_FIRST || 200);
 const REST = (process.env.BENCH_REST || '200,200,100').split(',').map(Number);
 const ceiling = Number(process.env.SYNC_BENCH_MAX_MS_200 || 0);
-const ROUND_TRIPS_PER_CHANGE_MAX = Number(process.env.SYNC_BENCH_MAX_RT || 11);
+const ROUND_TRIPS_PER_CHANGE_MAX = Number(process.env.SYNC_BENCH_MAX_RT || 10);
 
 let app: NestExpressApplication;
 let http: ReturnType<typeof request>;

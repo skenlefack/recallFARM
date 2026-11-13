@@ -90,18 +90,26 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
   (`unit_price`, `amount`, `cost`, `unit_cost`) or the column shapes. Derived fields (`current_count`, `amount`, `rabies_*`) are ignored.
 - **Sync performance (P0.1)**. `POST /sync/push` accepts `Content-Encoding: gzip` (or deflate; 2 MB limit applied after inflating; corrupt body = 422,
   unknown encoding = 415, oversize = 413). Pushes are strictly sequential (no concurrent lanes: writes of one entity read other entities,
-  e.g. RG-VEN-02 reads health events) and serialised per `(user, device)` with a PostgreSQL advisory lock, so a retry sent while the first
-  attempt is still running waits, then replays the receipts. Work is done by segments of 50 changes: receipts of the caller are read with one
-  query, `access.farm` / farm overrides are memoised for the duration of the push (`common/request-memo.ts`, deep copies), receipts are
-  written in one `INSERT ... unnest` and the written rows are read back in one query per table. A unique violation on the id of a change
-  (another device inserted it first) is read back as applied. Receipts only keep `{id, sync_version, server_field_names}` (no row data);
-  replay re-reads the row and re-checks farm access; receipts of other users are never replayed.
+  e.g. RG-VEN-02 reads health events). One push at a time per `(user, device)` by a **lease** in `sync_push_locks` (~2 min, extended during
+  long pushes, released at the end, expires by itself if the process dies): no database connection is held while a push runs. A second push
+  of the same device (retry sent while the first attempt is still running, 2G) is answered at once with **409 `SYNC-BUSY`** + `Retry-After`
+  (`error.details.rule`); the client must treat it as "retry later", not as a rejection, and resend the same batch (already applied changes
+  replay identically). The pool never waits forever: `DB_CONNECT_TIMEOUT_MS` (default 10 000 ms) with `DB_POOL_MAX` (default 10).
+  Work is done by segments of 50 changes: the caller's receipts are read with one query, `access.farm` / farm overrides are memoised for the
+  duration of the push (`common/request-memo.ts`, deep copies), receipts are written in one `INSERT ... unnest`, and the written rows are read
+  back in one query per table. A duplicate primary key on a row that did not exist when read (another device inserted the id first) is read
+  back as applied; any other unique violation is rejected as a retryable `CONFLICT`.
+  Receipts are keyed by `(entity_id, client_rev, user_id, device_id)` (two devices pushing the same id and revision never mask each other) and only
+  keep `{id, sync_version, server_field_names}`, no row data. Replay re-reads the row and re-checks farm access; receipts of other users or devices
+  are never replayed; `server_fields` are returned at replay only while the row is still at the acknowledged `sync_version`; a replayed `conflict`
+  returns the current row as both `server_data` and `merged_data` (the pre-merge row is not kept).
   `applied[]` carries `sync_version` and `server_fields` (columns the server computed or normalised: present count, attributes,
   `param_version`, timestamps...). `GET /sync/pull?device_id=<same id as the push>&since=N` (N > 0) no longer returns the rows whose current
   version is the one that user's device received in its own acknowledgement (`sync_receipts`, same user and device); a later change of the row
   is still delivered, and `since=0` always returns everything. SQL round trips per change: 15.0 before, about 10 now.
-  Bench: `npx jest --config test/jest-e2e.config.js --runInBand test/perf` (`SYNC-BENCH` lines: durations, SQL round trips, pull volume;
-  `SYNC_BENCH_MAX_MS_200` adds a time ceiling, `SYNC_BENCH_MAX_RT` the round-trip ceiling).
+  A partial change (e.g. `{description}` on an expense) keeps the stored amount. Bench:
+  `npx jest --config test/jest-e2e.config.js --runInBand test/perf` (`SYNC-BENCH` lines: durations, SQL round trips, pull volume;
+  `SYNC_BENCH_MAX_MS_200` adds a time ceiling, `SYNC_BENCH_MAX_RT` the round-trip ceiling, 10 by default).
 - Signatures: pack `hash` = sha256 hex of canonical JSON (sorted keys, no spaces), `signature` = Ed25519 base64url of the UTF-8 `hash`;
   certificate QR = `base64url(json) + "." + base64url(Ed25519(base64url(json)))`; `GET /v1/params/public-key` → `{public_key (raw base64), jwk, pem}`.
 - `round(x, n)`: half away from zero after normalising `x·10ⁿ` to 15 significant digits (same as the Dart engine).
