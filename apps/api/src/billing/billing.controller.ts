@@ -77,7 +77,8 @@ export class BillingController {
   @ApiUnprocessableEntityResponse({ type: ErrorView, description: 'Champs invalides (dont id et Idempotency-Key qui ne designent pas le meme paiement), PAY-INIT (refus du fournisseur) ou PAY-PENDING (issue inconnue, details.payment_id a suivre)' })
   @ApiNotFoundResponse({
     type: ErrorView,
-    description: 'L’id (ou la cle) designe le paiement d’un autre utilisateur : rien n’en est revele. Le rejeu d’un id de l’utilisateur est repondu avant les controles du catalogue (formule ou moyen retire du pack).',
+    description:
+      'L’id designe le paiement d’un autre utilisateur qui n’a pas le droit de le lire : ni statut, ni reference, ni payeur ne sont reveles ; l’existence d’un id connu reste perceptible, acceptable avec des UUID v4. Un utilisateur qui peut lire ce paiement (co-gestionnaire de l’organisation payeuse, plateforme) recoit 409 PAY-IDEMPOTENCY. Le rejeu d’un id de l’utilisateur est repondu avant les controles du catalogue (formule ou moyen retire du pack).',
   })
   @ApiTooManyRequestsResponse({ type: ErrorView, description: 'RATE_LIMITED : trop de demandes de paiement par utilisateur (CHECKOUT_THROTTLE_LIMIT par minute et par utilisateur authentifie, 10 par defaut ; jamais par IP : plusieurs eleveurs partagent le NAT d’un operateur mobile) ; reessayer apres la minute en cours' })
   // A payment prompt per request: its own limit per user (not per IP), instead of the general one.

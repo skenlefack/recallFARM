@@ -7928,7 +7928,7 @@
                 }
               }
             },
-            "description": "L’id (ou la cle) designe le paiement d’un autre utilisateur : rien n’en est revele. Le rejeu d’un id de l’utilisateur est repondu avant les controles du catalogue (formule ou moyen retire du pack)."
+            "description": "L’id designe le paiement d’un autre utilisateur qui n’a pas le droit de le lire : ni statut, ni reference, ni payeur ne sont reveles ; l’existence d’un id connu reste perceptible, acceptable avec des UUID v4. Un utilisateur qui peut lire ce paiement (co-gestionnaire de l’organisation payeuse, plateforme) recoit 409 PAY-IDEMPOTENCY. Le rejeu d’un id de l’utilisateur est repondu avant les controles du catalogue (formule ou moyen retire du pack)."
           },
           "409": {
             "content": {

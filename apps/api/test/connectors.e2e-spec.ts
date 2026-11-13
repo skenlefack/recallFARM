@@ -1200,7 +1200,7 @@ describe('declarative connectors', () => {
     expect(await opsService().hasReport(day)).toBe(true);
   });
 
-  it('S6: the replay of an id is answered before the catalogue checks (plan or method withdrawn), and reveals nothing to another user', async () => {
+  it('S6: the replay of an id is answered before the catalogue checks (plan or method withdrawn); another user learns neither status, reference nor payer', async () => {
     const m = await login('+237690000001');
     const other = await login('+237690000005');
     const id = 'a1b2c3d4-0007-4000-8000-000000000001';
@@ -1233,9 +1233,64 @@ describe('declarative connectors', () => {
     } finally {
       spy.mockRestore();
     }
-    // Before the change, another user's id was answered 409 PAY-IDEMPOTENCY, which told them it existed.
+    // Neither status, reference nor payer is revealed (that a known id exists stays perceptible: UUID v4 ids).
     const again = await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${other.token}` }).send(body({ id, account_id: other.id })).expect(404);
     expect(again.body.error.details).toBeUndefined();
+  });
+
+  it('S6: replay by Idempotency-Key after a pack change; plan withdrawn alone; method withdrawn alone', async () => {
+    const m = await login('+237690000001');
+    const auth = { authorization: `Bearer ${m.token}` };
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const billing = app.get(require('../src/billing/billing.service').BillingService);
+    const original = billing.plans.bind(billing);
+    const withdraw = (what: { plan?: boolean; method?: boolean }) =>
+      jest.spyOn(billing, 'plans').mockImplementation(async (...args: unknown[]) => {
+        const r = await original(...(args as [string?]));
+        return {
+          ...r,
+          plans: what.plan ? r.plans.map((p: { code: string }) => (p.code === 'pro' ? { ...p, purchasable: false } : p)) : r.plans,
+          payment_methods: what.method ? [] : r.payment_methods,
+        };
+      });
+    const keyed = await http.post('/v1/subscriptions/checkout').set({ ...auth, 'idempotency-key': 's6-cle' }).send(body({ account_id: m.id })).expect(201);
+    for (const what of [{ plan: true, method: true }, { plan: true }, { method: true }]) {
+      const spy = withdraw(what);
+      try {
+        const replay = await http.post('/v1/subscriptions/checkout').set({ ...auth, 'idempotency-key': 's6-cle' }).send(body({ account_id: m.id })).expect(201);
+        expect(replay.body).toMatchObject({ payment_id: keyed.body.payment_id, replayed: true });
+        // A new payment meets the check of what was withdrawn.
+        const fresh = await http.post('/v1/subscriptions/checkout').set(auth).send(body({ account_id: m.id })).expect(422);
+        expect(Object.keys(fresh.body.error.fields)).toEqual([what.plan ? 'plan' : 'method']);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
+
+  it('S6: a co-manager replaying the id of another manager gets 409 PAY-IDEMPOTENCY; the same user with another payer too', async () => {
+    const aicha = await login('+237690000002');
+    const paul = await login('+237690000005');
+    // Not +237690000004: the last test (per-user checkout limit) needs a user without a checkout this minute.
+    const outsider = await login('+237690000003');
+    const org = (await db.query(`SELECT organisation_id FROM memberships WHERE user_id = $1 AND role = 'admin'`, [aicha.id])).rows[0].organisation_id as string;
+    await db.query(`UPDATE memberships SET role = 'admin' WHERE user_id = $1 AND organisation_id = $2`, [paul.id, org]);
+    try {
+      const id = 'a1b2c3d4-0008-4000-8000-000000000001';
+      const orgBody = body({ id, account_type: 'organisation', account_id: org, plan: 'structure', phone: '+237690000002' });
+      const first = await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${aicha.token}` }).send(orgBody).expect(201);
+      // Paul may read it (GET /payments/:id), so the id is not hidden from him: 409, not 404.
+      await http.get(`/v1/payments/${first.body.payment_id}`).set({ authorization: `Bearer ${paul.token}` }).expect(200);
+      const coManager = await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${paul.token}` }).send(orgBody).expect(409);
+      expect(coManager.body.error.details).toEqual({ rule: 'PAY-IDEMPOTENCY' });
+      // The creator, same id, for another payer (her own account): 409 as well.
+      const otherPayer = await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${aicha.token}` }).send(body({ id, account_id: aicha.id })).expect(409);
+      expect(otherPayer.body.error.details).toEqual({ rule: 'PAY-IDEMPOTENCY' });
+      // Someone with no right on the organisation: 404 for their own account.
+      await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${outsider.token}` }).send(body({ id, account_id: outsider.id })).expect(404);
+    } finally {
+      await db.query(`UPDATE memberships SET role = 'agent' WHERE user_id = $1 AND organisation_id = $2`, [paul.id, org]);
+    }
   });
 
   // Last on purpose: once over its limit, the checkout route is blocked for the rest of the minute.
