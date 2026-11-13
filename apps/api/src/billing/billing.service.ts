@@ -229,19 +229,21 @@ export class BillingService implements OnApplicationBootstrap {
     } else {
       await this.access.assertOrgManager(user, input.account_id);
     }
-    const catalog = await this.plans();
-    const plan = catalog.plans.find((p) => p.code === input.plan);
-    if (!plan || !plan.purchasable) throw Errors.validation({ plan: 'formule non disponible à l’achat' });
-    if (!catalog.payment_methods.some((m) => m.code === input.method)) throw Errors.validation({ method: 'moyen de paiement non disponible' });
-    const price = input.period === 'yearly' ? plan.prices.yearly : plan.prices.monthly;
     const repo = this.ds.getRepository(Payment);
     // Idempotent checkout (M6): a double tap on a slow network gives one payment and one USSD prompt.
     const keyId = input.idempotency_key ? idFromKey(user.id, input.idempotency_key) : undefined;
     // Both given: they must designate the same payment, otherwise the replay would depend on which one wins.
     if (input.id && keyId && input.id !== keyId) throw Errors.validation({ 'Idempotency-Key': 'incompatible avec id : envoyer l’un ou l’autre' });
     const id = input.id ?? keyId ?? randomUUID();
+    // The replay is answered before the catalogue checks (S6): a « Réessayer » after a pack change (plan or
+    // method withdrawn) must keep following the payment that may exist, not get a refusal.
     const known = await repo.findOne({ where: { id } });
-    if (known) return this.replayCheckout(user, known, input, plan.code);
+    if (known) return this.replayCheckout(user, known, input, input.plan);
+    const catalog = await this.plans();
+    const plan = catalog.plans.find((p) => p.code === input.plan);
+    if (!plan || !plan.purchasable) throw Errors.validation({ plan: 'formule non disponible à l’achat' });
+    if (!catalog.payment_methods.some((m) => m.code === input.method)) throw Errors.validation({ method: 'moyen de paiement non disponible' });
+    const price = input.period === 'yearly' ? plan.prices.yearly : plan.prices.monthly;
     // PAY-OPEN, then PAY-RECENT (PO decision 2026-11-13), checked at each try in the insert transaction under
     // a per-payer lock: concurrent checkouts of a payer are decided one after the other. The partial unique
     // index payments_open_payer_uq stays the last guard (two simultaneous checkouts give one payment).
@@ -439,9 +441,11 @@ export class BillingService implements OnApplicationBootstrap {
 
   /**
    * Answer to a repeated checkout: same payment, same outcome, the aggregator is not called again.
-   * The id belongs to its creator and to one set of parameters (409 otherwise).
+   * The id belongs to its creator (404 for anyone else, nothing revealed) and to one set of parameters (409 otherwise).
    */
   private replayCheckout(user: AuthUser, p: Payment, input: CheckoutInput, plan: string) {
+    // Someone else's payment: nothing about it is told (not even that the id exists).
+    if (p.created_by !== user.id) throw Errors.notFound('Paiement');
     const period = input.period === 'yearly' ? 'annuel' : 'mensuel';
     const same =
       p.created_by === user.id && p.payer_type === input.account_type && p.payer_id === input.account_id && p.plan === plan && p.period === period && p.method === input.method && p.phone === input.phone;

@@ -1200,6 +1200,44 @@ describe('declarative connectors', () => {
     expect(await opsService().hasReport(day)).toBe(true);
   });
 
+  it('S6: the replay of an id is answered before the catalogue checks (plan or method withdrawn), and reveals nothing to another user', async () => {
+    const m = await login('+237690000001');
+    const other = await login('+237690000005');
+    const id = 'a1b2c3d4-0007-4000-8000-000000000001';
+    const first = await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${m.token}` }).send(body({ id, account_id: m.id })).expect(201);
+    // The pack changes: the plan is no longer purchasable and the payment method is gone.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const billing = app.get(require('../src/billing/billing.service').BillingService);
+    const original = billing.plans.bind(billing);
+    const spy = jest.spyOn(billing, 'plans').mockImplementation(async (...args: unknown[]) => {
+      const r = await original(...(args as [string?]));
+      return { ...r, plans: r.plans.map((p: { code: string }) => (p.code === 'pro' ? { ...p, purchasable: false } : p)), payment_methods: [] };
+    });
+    try {
+      // Same id: still the replay of the existing payment (the client keeps following it).
+      const replay = await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${m.token}` }).send(body({ id, account_id: m.id })).expect(201);
+      expect(replay.body).toMatchObject({ payment_id: id, replayed: true, provider_ref: first.body.provider_ref });
+      // Same id, other parameters: PAY-IDEMPOTENCY as before, not a catalogue error.
+      const changed = await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${m.token}` }).send(body({ id, account_id: m.id, period: 'yearly' })).expect(409);
+      expect(changed.body.error.details).toEqual({ rule: 'PAY-IDEMPOTENCY' });
+      // A new id meets the catalogue checks.
+      const fresh = await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${m.token}` }).send(body({ account_id: m.id })).expect(422);
+      expect(fresh.body.error.fields).toHaveProperty('plan');
+      // Another user: paying for someone else is refused first (403), and the id of someone else's payment,
+      // sent for their own account, is unknown to them (404, nothing about the payment).
+      await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${other.token}` }).send(body({ id, account_id: m.id })).expect(403);
+      const stranger = await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${other.token}` }).send(body({ id, account_id: other.id })).expect(404);
+      expect(stranger.body).toEqual({ error: { code: 'NOT_FOUND', message: 'Paiement introuvable' } });
+      expect(check(stranger.body, response('/v1/subscriptions/checkout', 'post', '404'))).toEqual([]);
+      expect(JSON.stringify(stranger.body)).not.toContain(first.body.provider_ref);
+    } finally {
+      spy.mockRestore();
+    }
+    // Before the change, another user's id was answered 409 PAY-IDEMPOTENCY, which told them it existed.
+    const again = await http.post('/v1/subscriptions/checkout').set({ authorization: `Bearer ${other.token}` }).send(body({ id, account_id: other.id })).expect(404);
+    expect(again.body.error.details).toBeUndefined();
+  });
+
   // Last on purpose: once over its limit, the checkout route is blocked for the rest of the minute.
   it('S1: subscriptions/checkout has its own limit per user, not per IP (shared operator NAT), 429 RATE_LIMITED', async () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
