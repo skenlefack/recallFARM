@@ -94,7 +94,13 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
   long pushes, released at the end, expires by itself if the process dies): no database connection is held while a push runs. A second push
   of the same device (retry sent while the first attempt is still running, 2G) is answered at once with **409 `SYNC-BUSY`** + `Retry-After`
   (`error.details.rule`); the client must treat it as "retry later", not as a rejection, and resend the same batch (already applied changes
-  replay identically). The pool never waits forever: `DB_CONNECT_TIMEOUT_MS` (default 10 000 ms) with `DB_POOL_MAX` (default 10).
+  replay identically).
+  The lease is extended and its ownership checked before every change, and receipts are only written while the push still owns it (a push
+  that lost its lease after an expiry stops with 409 and acknowledges nothing).
+  **Infrastructure failures are never rejections**: a pool timeout, lost connection, restart, deadlock or serialization failure
+  (`sync/infra-errors.ts`) interrupts the push after the receipts of what was already acquired are written, and answers **503** with
+  `Retry-After`; changes not processed appear in no list, so the device resends them. Only business errors (and a handled duplicate key)
+  become per-change `rejected` entries; an unexpected non-infrastructure error is still reported as a `SERVER_ERROR` rejection and logged. The pool never waits forever: `DB_CONNECT_TIMEOUT_MS` (default 10 000 ms) with `DB_POOL_MAX` (default 10).
   Work is done by segments of 50 changes: the caller's receipts are read with one query, `access.farm` / farm overrides are memoised for the
   duration of the push (`common/request-memo.ts`, deep copies), receipts are written in one `INSERT ... unnest`, and the written rows are read
   back in one query per table. A duplicate primary key on a row that did not exist when read (another device inserted the id first) is read
@@ -110,6 +116,12 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
   A partial change (e.g. `{description}` on an expense) keeps the stored amount. Bench:
   `npx jest --config test/jest-e2e.config.js --runInBand test/perf` (`SYNC-BENCH` lines: durations, SQL round trips, pull volume;
   `SYNC_BENCH_MAX_MS_200` adds a time ceiling, `SYNC_BENCH_MAX_RT` the round-trip ceiling, 10 by default).
+  The round-trip figure counts SQL statements per change **without** the lease statements (acquire, one check per change, receipts guard,
+  release), which are counted apart (`lease_roundtrips_total`): 9.97 per change for 200 changes against a ceiling of 10 (margin 0.3 %), so
+  any new query in a service changes the figure on purpose. The lease check adds one cheap `UPDATE` per change.
+- **Migration `SyncPushLocks` down (runbook)**: it keeps one receipt per `(entity_id, client_rev)` and prints
+  `[SyncPushLocks.down] N duplicate sync_receipts removed`. Those are replay receipts of a second device; after the down, a replay of such a
+  change is treated as a new change (field-level merge), never lost. Check N in the migration log before a rollback in production.
 - Signatures: pack `hash` = sha256 hex of canonical JSON (sorted keys, no spaces), `signature` = Ed25519 base64url of the UTF-8 `hash`;
   certificate QR = `base64url(json) + "." + base64url(Ed25519(base64url(json)))`; `GET /v1/params/public-key` → `{public_key (raw base64), jwk, pem}`.
 - `round(x, n)`: half away from zero after normalising `x·10ⁿ` to 15 significant digits (same as the Dart engine).

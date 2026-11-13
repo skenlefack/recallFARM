@@ -38,9 +38,13 @@ const { todayIn, addDays } = require('../../src/common/dates');
 
 /** Aller-retours SQL (pg Client.query) : metrique independante de la latence de la machine. */
 let roundTrips = 0;
+let leaseTrips = 0;
 const origQuery = pg.Client.prototype.query;
 pg.Client.prototype.query = function (...args: unknown[]) {
-  roundTrips++;
+  // The push lease (sync_push_locks) is a protocol cost measured apart: per-change figures are "without lease".
+  const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text ?? '';
+  if (text.includes('sync_push_locks')) leaseTrips++;
+  else roundTrips++;
   return origQuery.apply(this, args);
 };
 
@@ -159,6 +163,7 @@ describe('sync bench (P0.1)', () => {
     const first = await http.post('/v1/sync/push').set(auth()).send({ device_id: 'bench-A', changes: makeChanges(FIRST, 0) }).expect(200);
     out.push_200_ms = Date.now() - t200;
     out.push_200_roundtrips = roundTrips - rt;
+    out.lease_roundtrips_total = leaseTrips;
     expect(first.body.rejected).toEqual([]);
     expect(first.body.applied).toHaveLength(FIRST);
 

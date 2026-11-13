@@ -428,9 +428,11 @@ describe('M1 rejeu concurrent', () => {
     }
     const first = push('dev-retry', changes).then((r) => r);
     const second = new Promise((r) => setTimeout(r, 20)).then(() => push('dev-retry', changes).then((r) => r));
-    const [r1, r2] = await Promise.all([first, second]);
-    expect(r1.status).toBe(200);
-    expect(r2.status).toBe(409);
+    const results = await Promise.all([first, second]);
+    // Whichever arrives first runs, the other is answered at once with 409 SYNC-BUSY.
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const r1 = results.find((r) => r.status === 200)!;
+    const r2 = results.find((r) => r.status === 409)!;
     expect(r2.body.error.details.rule).toBe('SYNC-BUSY');
     expect(r2.headers['retry-after']).toBe('5');
     expect(r1.body.rejected).toEqual([]);
@@ -532,21 +534,37 @@ describe('erreurs de corps', () => {
 });
 
 describe('C2 violation d unicite', () => {
-  it('une violation d unicite autre que la cle primaire (sujet + date) n est jamais lue comme applique', async () => {
-    const b = await newBatch(token, farmId);
-    const journal = app.get(JournalService);
-    const spy = jest.spyOn(journal, 'save').mockRejectedValueOnce(
-      new QueryFailedError('INSERT', [], Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'daily_logs_subject_date_uq' })),
-    );
-    try {
-      const r = await push('dev-c2', [{ entity: 'daily_logs', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: addDays(today, -9), mortality: 1 } }]).expect(200);
-      expect(r.body.applied).toEqual([]);
-      expect(r.body.rejected).toHaveLength(1);
-      expect(r.body.rejected[0].error.code).toBe('CONFLICT');
-    } finally {
-      spy.mockRestore();
-    }
-  });
+  it.each([['daily_logs_subject_date_uq'], ['daily_logs_pkey']])(
+    'rev 2 d une ligne EXISTANTE avec 23505 (%s) : rejetee (CONFLICT), ligne et sync_version inchangees, aucune contrainte exposee',
+    async (constraint) => {
+      const b = await newBatch(token, farmId);
+      const id = randomUUID();
+      const data = { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: addDays(today, -9), mortality: 1, feed_kg: 5 };
+      await push('dev-c2', [{ entity: 'daily_logs', op: 'upsert', id, client_rev: 1, data }]).expect(200);
+      const snapshot = async () => {
+        const c = new Client({ connectionString: TEST_DB });
+        await c.connect();
+        const r = await c.query('SELECT sync_version::text AS sv, mortality FROM daily_logs WHERE id = $1', [id]);
+        await c.end();
+        return r.rows[0] as { sv: string; mortality: number };
+      };
+      const before = await snapshot();
+      const journal = app.get(JournalService);
+      const spy = jest.spyOn(journal, 'save').mockRejectedValueOnce(
+        new QueryFailedError('INSERT', [], Object.assign(new Error('duplicate key'), { code: '23505', constraint })),
+      );
+      try {
+        const r = await push('dev-c2', [{ entity: 'daily_logs', op: 'upsert', id, client_rev: 2, data: { ...data, mortality: 4 } }]).expect(200);
+        expect(r.body.applied).toEqual([]);
+        expect(r.body.rejected).toHaveLength(1);
+        expect(r.body.rejected[0].error).toEqual({ code: 'CONFLICT', message: 'Conflit d’écriture' });
+        expect(JSON.stringify(r.body)).not.toContain(constraint);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await snapshot()).toEqual(before);
+    },
+  );
 });
 
 describe('C3 deux appareils, meme (id, client_rev)', () => {
@@ -591,5 +609,48 @@ describe('S1 rejeu apres modification', () => {
     const replay = await push('dev-s1', [change]).expect(200);
     expect(replay.body.applied[0].sync_version).toBe(first.body.applied[0].sync_version);
     expect(replay.body.applied[0].server_fields).toBeUndefined();
+  });
+});
+
+describe('A1 bail expire en cours de push', () => {
+  it('RG-SYN-01 : un bail force a expirer pendant qu un push tourne, un second push le reprend : un seul applique, un seul mouvement de stock par acte, aucun recu du perdant', async () => {
+    const b = await newBatch(token, farmId);
+    const changes: Change[] = [];
+    const evIds: string[] = [];
+    for (let i = 0; i < 200; i++) {
+      if (i % 4 === 0) {
+        const id = randomUUID();
+        evIds.push(id);
+        changes.push({ entity: 'health_events', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, event_type: 'traitement', event_date: addDays(today, -(i % 20)), product: 'P', consume_stock: { item_id: 'vaccin_newcastle', quantity: 1 } } });
+      } else changes.push(expense(randomUUID(), 1, 700 + i));
+    }
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    const p1 = push('dev-mid', changes).then((r) => r);
+    for (let k = 0; k < 100; k++) {
+      if ((await c.query(`SELECT 1 FROM sync_push_locks WHERE device_id = 'dev-mid'`)).rowCount) break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    await c.query(`UPDATE sync_push_locks SET expires_at = now() - interval '1 second' WHERE device_id = 'dev-mid'`);
+    const p2 = push('dev-mid', changes).then((r) => r);
+    const results = await Promise.all([p1, p2]);
+    const ok = results.filter((r) => r.status === 200);
+    const busy = results.filter((r) => r.status === 409);
+    expect(ok.length).toBeGreaterThanOrEqual(1);
+    expect(ok.length + busy.length).toBe(2);
+    for (const r of ok) expect(r.body.rejected).toEqual([]);
+    for (const r of busy) expect(r.body.error.details.rule).toBe('SYNC-BUSY');
+    // Whoever lost the lease can be resent safely: everything is applied once.
+    const again = await push('dev-mid', changes).expect(200);
+    expect(again.body.rejected).toEqual([]);
+    expect(again.body.applied).toHaveLength(200);
+    const mv = await c.query('SELECT health_event_id, count(*)::int AS n FROM stock_movements WHERE health_event_id = ANY($1::uuid[]) GROUP BY 1', [evIds]);
+    const rc = await c.query(`SELECT count(*)::int AS n FROM sync_receipts WHERE device_id = 'dev-mid'`);
+    await c.end();
+    expect(mv.rows.map((x: { n: number }) => x.n)).toEqual(Array(evIds.length).fill(1));
+    expect(rc.rows[0].n).toBe(200);
+    const pulled = await http.get('/v1/sync/pull?since=0&entities=expenses&limit=1000').set(auth()).expect(200);
+    for (const ch of changes.filter((x) => x.entity === 'expenses')) expect(pulled.body.changes.filter((x: { id: string }) => x.id === ch.id)).toHaveLength(1);
   });
 });

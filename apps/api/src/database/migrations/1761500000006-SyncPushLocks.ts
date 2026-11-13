@@ -29,7 +29,12 @@ export class SyncPushLocks1761500000006 implements MigrationInterface {
   }
 
   public async down(q: QueryRunner): Promise<void> {
-    await q.query(`DELETE FROM sync_receipts a USING sync_receipts b WHERE a.entity_id = b.entity_id AND a.client_rev = b.client_rev AND a.ctid > b.ctid`);
+    const removed: unknown[] = await q.query(
+      `DELETE FROM sync_receipts a USING sync_receipts b WHERE a.entity_id = b.entity_id AND a.client_rev = b.client_rev AND a.ctid > b.ctid RETURNING 1`,
+    );
+    // Runbook (apps/api/README.md, "Sync performance"): the count below is the number of duplicate replay receipts dropped.
+    // eslint-disable-next-line no-console
+    console.warn(`[SyncPushLocks.down] ${removed.length} duplicate sync_receipts removed (one receipt kept per entity_id + client_rev)`);
     await q.query(`ALTER TABLE sync_receipts DROP CONSTRAINT sync_receipts_pkey`);
     await q.query(`ALTER TABLE sync_receipts ADD CONSTRAINT sync_receipts_pkey PRIMARY KEY (entity_id, client_rev)`);
     await q.query(`ALTER TABLE sync_receipts ALTER COLUMN device_id DROP NOT NULL, ALTER COLUMN user_id DROP NOT NULL`);

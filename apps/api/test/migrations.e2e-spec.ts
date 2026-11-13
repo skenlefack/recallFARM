@@ -77,6 +77,15 @@ describe('migration SyncPushLocks (up / down / up)', () => {
       expect(await pkColumns()).toEqual(['client_rev', 'entity_id']);
       expect((await q(`SELECT to_regclass('sync_push_locks') AS t`))[0].t).toBeNull();
       expect((await q(`SELECT count(*)::int AS n FROM sync_receipts WHERE entity_id = $1`, [id]))[0].n).toBe(1);
+      // Old receipts written before the migration may have no user and no device (nullable columns).
+      const legacy = randomUUID();
+      await q(`INSERT INTO sync_receipts (entity, entity_id, client_rev, device_id, user_id, outcome) VALUES ('expenses', $1, 1, NULL, NULL, '{}')`, [legacy]);
+      await ds.runMigrations({ transaction: 'each' });
+      const mig = (await q<{ device_id: string; user_id: string }>(`SELECT device_id, user_id FROM sync_receipts WHERE entity_id = $1`, [legacy]))[0];
+      expect(mig).toEqual({ device_id: '', user_id: '00000000-0000-0000-0000-000000000000' });
+      await ds.undoLastMigration({ transaction: 'each' });
+      const back = (await q<{ device_id: string | null; user_id: string | null }>(`SELECT device_id, user_id FROM sync_receipts WHERE entity_id = $1`, [legacy]))[0];
+      expect(back).toEqual({ device_id: null, user_id: null });
       await ds.runMigrations({ transaction: 'each' });
     } finally {
       await ds.destroy();
