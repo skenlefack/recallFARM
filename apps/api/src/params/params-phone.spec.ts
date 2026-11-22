@@ -14,7 +14,8 @@ const pays = (country: string, version: string, phone?: unknown, rollout: unknow
 });
 
 function service(rows: Row[]): ParamsService {
-  const ds = { query: async () => rows } as unknown as DataSource;
+  const query = async () => rows;
+  const ds = { query, manager: { query } } as unknown as DataSource; // read through dbOf(ds): ds.manager outside a transaction
   return new ParamsService(ds, {} as KeysService);
 }
 

@@ -582,4 +582,28 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     const u = await login('+237690004531');
     expect((await sql(`SELECT country FROM users WHERE id = $1`, [u.user.id]))[0].country).toBe('CM');
   });
+
+  it('Q-MOB-CTRY-01: a +221 account is created in SN once pays.SN publishes calling code 221 (not in CM)', async () => {
+    // New version 1.1.0 of pays.SN (published without phone block by the tests above), with a phone block.
+    const [pack] = await sql(`SELECT id FROM param_packs WHERE code = 'pays.SN'`);
+    const doc = {
+      pack: 'pays.SN', version: '1.1.0', level: 'pays', requires: { 'global.core': '^1.0.0' }, country: 'SN', currency: 'XOF', languages: ['fr'], objects: [],
+      phone: { calling_code: '221', national_pattern: '^7\\d{8}$', national_example: '77 000 00 01' },
+    };
+    await sql(`INSERT INTO param_pack_versions (pack_id, version, status, content, published_at) VALUES ($1, '1.1.0', 'publie', $2, now())`, [pack.id, doc]);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    app.get(require('../src/params/params.service').ParamsService).invalidate();
+
+    const u = await login('+221770004540');
+    expect((await sql(`SELECT country FROM users WHERE id = $1`, [u.user.id]))[0].country).toBe('SN');
+  });
+
+  it('Q-MOB-CTRY-01: no published country pack owns the calling code: the OTP is refused, no country is invented', async () => {
+    const r = await http.post('/v1/auth/otp/request').send({ phone: '+33612345678' }).expect(422);
+    expect(r.body.error.fields.phone).toContain('aucun pays');
+    expect(await sql(`SELECT 1 FROM otp_codes WHERE phone = '+33612345678'`)).toEqual([]);
+    const v = await http.post('/v1/auth/otp/verify').send({ phone: '+33612345678', code: '123456' }).expect(422);
+    expect(v.body.error.fields.phone).toContain('aucun pays');
+    expect(await sql(`SELECT 1 FROM users WHERE phone = '+33612345678'`)).toEqual([]);
+  });
 });
