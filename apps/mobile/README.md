@@ -85,7 +85,7 @@ s'affiche sous le champ.
 |---|---|---|
 | `API_BASE_URL` | `http://10.0.2.2:8080/v1` | base de l'API (gateway) |
 
-### Polices (embarquées, ADR-003)
+### Polices (embarquées, ADR-008)
 Bricolage Grotesque (titres 600/700/800), IBM Plex Sans (texte 400–700) et IBM Plex Mono (chiffres
 400–600) sont **embarquées** dans `assets/fonts/` (TTF statiques, sous-ensemble latin Fontsource 5.3.0,
 SIL OFL 1.1, ~500 Ko ; licences dans `assets/fonts/OFL-*.txt`, affichées par `showLicensePage`).
@@ -301,7 +301,7 @@ Vérifier : `apksigner verify --print-certs build/app/outputs/flutter-apk/app-ar
 flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
 ```
 
-Un APK par ABI ; l'APK universel n'est plus l'artefact de référence. Leviers (ADR-003) : polices embarquées
+Un APK par ABI ; l'APK universel n'est plus l'artefact de référence. Leviers (ADR-008) : polices embarquées
 au lieu de `google_fonts` (libapp.so arm64 16,1 → 8,5 Mo) et bibliothèques natives compressées.
 
 À mesurer sur téléphone réel (D-10) : avec `useLegacyPackaging` les `.so` sont extraits à l'installation,
