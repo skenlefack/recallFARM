@@ -28,6 +28,7 @@ export class PatchMeDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 120) name?: string;
   @ApiPropertyOptional({ enum: ['fr', 'en'] }) @IsOptional() @IsIn(['fr', 'en', 'wo', 'bm', 'dyu', 'ff', 'mos', 'ln', 'sw', 'sg', 'ewo', 'mg']) language?: string;
   @ApiPropertyOptional() @IsOptional() @Matches(/^[A-Z]{3}$/) default_currency?: string;
+  @ApiPropertyOptional({ example: 'SN', description: 'Pays du compte (ISO 3166 alpha-2) : un pack pays publie' }) @IsOptional() @Matches(/^[A-Z]{2}$/) country?: string;
 }
 
 export class ExportQuery {

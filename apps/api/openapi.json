@@ -1839,6 +1839,11 @@
       },
       "PatchMeDto": {
         "properties": {
+          "country": {
+            "description": "Pays du compte (ISO 3166 alpha-2) : un pack pays publie",
+            "example": "SN",
+            "type": "string"
+          },
           "default_currency": {
             "type": "string"
           },

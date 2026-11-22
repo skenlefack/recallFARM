@@ -456,9 +456,9 @@ describe('recette MVP — aucun pays ni devise code en dur', () => {
   });
 
   /** Publishes a minimal country pack (the repository only ships pays.CM). */
-  async function publishCountryPack(country: string, currency: string): Promise<void> {
+  async function publishCountryPack(country: string, currency: string, objects: unknown[] = []): Promise<void> {
     const [pack] = await sql(`INSERT INTO param_packs (code, level, scope_ref, title) VALUES ($1, 'pays', $2, $1) RETURNING id`, [`pays.${country}`, country]);
-    const doc = { pack: `pays.${country}`, version: '1.0.0', level: 'pays', requires: { 'global.core': '^1.0.0' }, country, currency, languages: ['fr'], objects: [] };
+    const doc = { pack: `pays.${country}`, version: '1.0.0', level: 'pays', requires: { 'global.core': '^1.0.0' }, country, currency, languages: ['fr'], objects };
     await sql(`INSERT INTO param_pack_versions (pack_id, version, status, content, published_at) VALUES ($1, '1.0.0', 'publie', $2, now())`, [pack.id, doc]);
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     app.get(require('../src/params/params.service').ParamsService).invalidate();
@@ -484,7 +484,10 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     ).body;
 
   it("P1.5 EF-ONB-02: imported farms take the cooperative's country and the currency of its country pack (not CM / XAF)", async () => {
-    await publishCountryPack('SN', 'XOF');
+    await publishCountryPack('SN', 'XOF', [
+      { kind: 'plan_price', code: 'pro', currency: 'XOF', monthly_minor: 1500, yearly_minor: 15000 },
+      { kind: 'payment_method', code: 'wave', label: 'Wave' },
+    ]);
     const coop = await cooperative('+237690004502', 'SN', 'XOF');
     const imp = await importOne(coop.token, coop.orgId, '+221770004503');
     expect(imp.valid_rows).toBe(1);
@@ -525,6 +528,29 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
       else process.env.DEFAULT_COUNTRY = saved;
       reloadConfig();
     }
+  });
+
+  it('EF-ABO-01 EF-ABO-03 P1.5: an imported SN farmer has an SN account: SN catalogue and payment method at checkout (end to end)', async () => {
+    const coop = await cooperative('+237690004509', 'SN', 'XOF');
+    const imp = await importOne(coop.token, coop.orgId, '+221770004510');
+    await http.post(`/v1/imports/${imp.job_id}/commit`).set(auth(coop.token)).expect(200);
+    const farmer = await login('+221770004510');
+    expect((await http.get('/v1/me').set(auth(farmer.token)).expect(200)).body.country).toBe('SN');
+    const co = await http
+      .post('/v1/subscriptions/checkout')
+      .set(auth(farmer.token))
+      .send({ account_type: 'user', account_id: farmer.user.id, plan: 'pro', period: 'monthly', method: 'wave', phone: '+221770004510' })
+      .expect(201);
+    expect(co.body.amount).toEqual({ amount_minor: 1500, currency: 'XOF' });
+    // A member invited by the cooperative is also created in its country.
+    await http.post(`/v1/organisations/${coop.orgId}/members`).set(auth(coop.token)).send({ phone: '+221770004511', name: 'Agent SN', role: 'agent' }).expect(201);
+    expect(await sql(`SELECT country FROM users WHERE phone = '+221770004511'`)).toEqual([{ country: 'SN' }]);
+  });
+
+  it('PATCH /me country: only a country with a published country pack', async () => {
+    const { token } = await login('+237690004512');
+    await http.patch('/v1/me').set(auth(token)).send({ country: 'ZZ' }).expect(422);
+    expect((await http.patch('/v1/me').set(auth(token)).send({ country: 'SN' }).expect(200)).body.country).toBe('SN');
   });
 
   it('P1.5: an import is refused when the cooperative currency differs from its country pack, or the country has no pack', async () => {

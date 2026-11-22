@@ -110,7 +110,12 @@ export class OrganisationsService {
     if (!ROLES.includes(body.role)) throw Errors.validation({ role: 'rôle inconnu' });
     const users = this.ds.getRepository(User);
     let u = await users.findOne({ where: { phone } });
-    if (!u) u = await users.save(users.create({ phone, full_name: body.name ?? null, account_status: 'provisoire' }));
+    if (!u) {
+      // An invited account belongs to the organisation's country (catalogue, currency), never a coded one.
+      const org = await this.ds.getRepository(Organisation).findOne({ where: { id: orgId } });
+      if (!org) throw Errors.notFound('Organisation');
+      u = await users.save(users.create({ phone, full_name: body.name ?? null, country: org.country, account_status: 'provisoire' }));
+    }
     const repo = this.ds.getRepository(Membership);
     const existing = await repo.findOne({ where: { user_id: u.id, organisation_id: orgId } });
     if (existing) throw Errors.conflict('Déjà membre', { existing_id: existing.id });

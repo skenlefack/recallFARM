@@ -132,7 +132,7 @@ export class ImportsExportsController {
       for (const r of job.rows) {
         const users = m.getRepository(User);
         let u = await users.findOne({ where: { phone: r.phone } });
-        if (!u) u = await users.save(users.create({ phone: r.phone, full_name: r.name, account_status: 'provisoire', has_smartphone: false }));
+        if (!u) u = await users.save(users.create({ phone: r.phone, full_name: r.name, country: org.country, account_status: 'provisoire', has_smartphone: false }));
         const mem = await m.getRepository(Membership).findOne({ where: { user_id: u.id, organisation_id: job.organisation_id! } });
         if (!mem) {
           await m.getRepository(Membership).save({ user_id: u.id, organisation_id: job.organisation_id!, role: 'membre', status: 'actif' });

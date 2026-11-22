@@ -7,6 +7,7 @@ import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
 import { config } from '../config';
+import { ParamsService } from '../params/params.service';
 import { toCsv } from '../common/text';
 import { AccountRequest, Consent, User } from '../database/entities';
 
@@ -25,6 +26,7 @@ export class UsersService {
     private readonly ds: DataSource,
     private readonly access: AccessService,
     private readonly entitlements: EntitlementsService,
+    private readonly params: ParamsService,
   ) {}
 
   /** GET /me payload (MVP-SCOPE §4). */
@@ -55,9 +57,15 @@ export class UsersService {
     };
   }
 
-  async patch(user: AuthUser, body: { name?: string; language?: string; default_currency?: string }) {
+  async patch(user: AuthUser, body: { name?: string; language?: string; default_currency?: string; country?: string }) {
     const repo = this.ds.getRepository(User);
     const u = (await repo.findOne({ where: { id: user.id } }))!;
+    if (body.country !== undefined) {
+      // Only a country the platform is set up for (a published country pack): it decides catalogue and currency.
+      const known = (await this.params.publishedPacks()).some((p) => p.doc.level === 'pays' && p.doc.country === body.country);
+      if (!known) throw Errors.validation({ country: `pays non pris en charge (${body.country})` });
+      u.country = body.country;
+    }
     if (body.name !== undefined) u.full_name = body.name;
     if (body.language !== undefined) u.locale = body.language;
     if (body.default_currency !== undefined) u.default_currency = body.default_currency;
