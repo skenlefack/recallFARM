@@ -78,7 +78,8 @@ Normalisation d'un numéro saisi (serveur `normalisePhone`, mobile `toE164`) :
    (« format E.164 attendu (+237…) ou numéro national du pays », ou « … aucun format national connu pour ce pays »).
 
 Sans pays (OTP, formulaire public, SMS entrants) ou sans bloc `phone` : E.164 seul, aucun indicatif supposé.
-Le pays d'un nouveau compte est celui dont le pack publié porte l'indicatif le plus long préfixant le numéro.
+Le pays d'un nouveau compte est celui dont le pack publié porte l'indicatif le plus long préfixant le numéro ;
+aucun pack ne correspond : OTP refusé (422), aucun pays n'est inventé.
 Mobile E02 : un pays par pack pays installé portant un bloc valide ; aucune présélection, sauf s'il n'y en a qu'un.
 Tests : `apps/api/src/params/phone.spec.ts` et `apps/mobile/test/core/params/country_phone_test.dart`
 (mêmes tables de cas).
