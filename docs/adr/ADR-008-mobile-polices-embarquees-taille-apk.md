@@ -1,4 +1,4 @@
-# ADR-003 — Mobile : polices embarquees (retrait de google_fonts) et taille de l'APK
+# ADR-008 — Mobile : polices embarquees (retrait de google_fonts) et taille de l'APK
 
 ## Statut
 PROPOSE (mobile-socle, lot P0.1, 2026-11-10). Applique sur la branche dans le sens demande par le
@@ -40,3 +40,5 @@ tranche : decision du proprietaire du produit attendue (docs/plan/questions.md Q
 - `--dart-define=ALLOW_FONT_FETCHING` disparait.
 - Rendu identique aux maquettes des le premier lancement, sans reseau.
 - Retour arriere : re-ajouter google_fonts et l'ancien `RfType._font` (commit precedent).
+
+> Renumerotee ADR-008 le 2026-11-22 (collision avec ADR-003 couverture Web) ; les commits anterieurs la citent comme ADR-003.
