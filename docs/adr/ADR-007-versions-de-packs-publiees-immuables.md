@@ -40,7 +40,13 @@ provenance `pack@version` (RG-PAR-01, `param_version` des sujets) ne designerait
   plus la derniere par `published_at`. Ordre unique cote API : `compareSemver` de
   `apps/api/src/params/engine/semver.ts` (re-exporte par `studio/draft-stack.ts`, pile du brouillon).
   Le mobile (`compareSemver` de `resolution.dart` : `selectPacks`, `latestCountryPack`) donne le meme
-  ordre sur les versions `x.y.z` ; il differe sur les pre-versions et versions mal formees (Q-PAR-SEMVER-01). Couvre aussi les bases ou deux
+  ordre sur les versions `x.y.z` ; il differe sur les pre-versions et versions mal formees.
+- Forme unique d'une version (Q-PAR-SEMVER-01) : MAJOR.MINOR.PATCH numerique strict, sans zero de tete ni
+  suffixe (`PACK_VERSION` / `kPackVersion`, vecteur commun `packages/params/vectors/semver.json`), controlee
+  partout ou une version entre : `ensureSourcePacks` (erreur explicite au demarrage, rien n'est installe),
+  studio (creation de brouillon et retour arriere : 422 ; validation du contenu), mobile (pack embarque ou
+  entree du manifeste ignores avec un log, comptes dans `rejected` pour le manifeste). Les deux
+  comparateurs restent tels quels : ils ne voient que des versions sur lesquelles ils concordent. Couvre aussi les bases ou deux
   versions de base sont restees publiees (demarrage anterieur a ce correctif). `ensureBundled` reste
   « inserer si absent » ; le mobile prend la semver la plus haute (revue v6, M3).
 
