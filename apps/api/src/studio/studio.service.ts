@@ -14,7 +14,7 @@ import { computeProtocolReminders, DiseaseInfo, notificationPlan, Protocol, Remi
 import { getObject, getPath, objectsOfKind, resolvePacks, selectPacks } from '../params/engine/resolution';
 import { PackDoc } from '../params/engine/types';
 import { compareSemver } from '../params/engine/semver';
-import { ParamsService } from '../params/params.service';
+import { ParamsService, RecomputeOutcome } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
 import { countryPhoneIssues, diffPacks, rollbackPhoneError, validatePack } from './pack-validation';
 
@@ -55,7 +55,7 @@ export class StudioService {
     private readonly reminders: RemindersService,
   ) {
     // Reminder recomputation scheduled by a source pack published at startup (ADR-007, revue v8 M-2).
-    this.params.onRecompute((protocols, doc) => this.recomputeAffectedReminders(protocols, doc));
+    this.params.onRecompute((protocols) => this.recomputeAffectedReminders(protocols));
   }
 
   private async pack(code: string): Promise<ParamPack> {
@@ -444,6 +444,10 @@ export class StudioService {
     const rolloutPct = body.rollout_pct !== undefined && body.rollout_pct < 100 ? body.rollout_pct : null;
     const { hash, signature } = this.keys.signPack(v.content);
     await this.ds.transaction(async (m) => {
+      // Version served before this publication (pickVersions rule), base of the recomputation scope.
+      const before = (await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } }))
+        .filter((p) => !p.rollout)
+        .reduce<ParamPackVersion | null>((best, p) => (!best || compareSemver(p.version, best.version) > 0 ? p : best), null);
       if (rolloutPct === null) {
         await m.getRepository(ParamPackVersion).update({ pack_id: pack.id, status: 'publie' }, { status: 'retire', retired_at: new Date() });
       }
@@ -455,56 +459,47 @@ export class StudioService {
       v.rollout = rolloutPct === null ? null : { percent: rolloutPct };
       await m.getRepository(ParamPackVersion).save(v);
       await m.getRepository(ParamPublication).save({ version_id: v.id, action: rolloutPct === null ? 'publish' : 'rollout_change', actor_id: user.id, reason: rolloutPct === null ? null : `rollout ${rolloutPct}%` });
+      // Same scope and durable marker as a source publication at startup (revue v9 N-1, s-1).
+      await this.params.scheduleRecompute(m, v.id, (before?.content as unknown as PackDoc) ?? null, v.content as unknown as PackDoc);
     });
     this.params.invalidate();
 
-    // Background: recompute open reminders for subjects affected by changed vaccination protocols.
-    this.recomputeForPublished(v.content as unknown as PackDoc).catch((e) =>
-      this.logger.error(`Reminder recomputation failed: ${(e as Error).message}`),
-    );
+    // Background: recompute the open reminders scheduled above (resumed at the next start if interrupted).
+    this.params.runPendingRecomputes().catch((e) => this.logger.error(`Reminder recomputation failed: ${(e as Error).message}`));
 
     return this.serialize(v, pack);
   }
 
-  /** Recomputes open reminders for the vaccination protocols of a newly served version (studio or source). */
-  async recomputeForPublished(content: PackDoc): Promise<number> {
-    const protocolCodes = content.objects.filter((o) => o.kind === 'vaccination_protocol').map((o) => o.code);
-    return protocolCodes.length > 0 ? this.recomputeAffectedReminders(protocolCodes, content) : 0;
-  }
-
   /**
-   * Recomputes open reminders for subjects whose protocol has changed.
-   * Returns a count of affected subjects (logged for observability).
+   * Recomputes the open reminders of the subjects following [protocolCodes] that are still served (a protocol
+   * removed from every published pack is skipped: open question Q-PAR-RECOMP-01). Each subject once.
    */
-  async recomputeAffectedReminders(protocolCodes: string[], content: PackDoc): Promise<number> {
-    let affected = 0;
+  async recomputeAffectedReminders(protocolCodes: string[]): Promise<RecomputeOutcome> {
     const today = todayIn();
-
-    for (const code of protocolCodes) {
-      const proto = content.objects.find((o) => o.kind === 'vaccination_protocol' && o.code === code) as
-        | { species?: string; production_type?: string }
-        | undefined;
-      if (!proto) continue;
-
-      // Find subjects that have open reminders referencing this protocol
-      const subjects: Array<{ subject_type: string; subject_id: string }> = await this.ds.query(
-        `SELECT DISTINCT r.subject_type, r.subject_id FROM reminders r
-          WHERE r.protocol_code = $1 AND r.status IN ('a_venir', 'envoye') AND r.deleted_at IS NULL`,
-        [code],
-      );
-
-      for (const s of subjects) {
-        try {
-          await this.reminders.recompute(s.subject_type, s.subject_id, { today });
-          affected++;
-        } catch (e) {
-          this.logger.warn(`Recompute failed for ${s.subject_type}/${s.subject_id}: ${(e as Error).message}`);
-        }
+    const servedCodes = new Set(
+      (await this.params.publishedPacks()).flatMap((p) => p.doc.objects.filter((o) => o.kind === 'vaccination_protocol').map((o) => o.code)),
+    );
+    const codes = protocolCodes.filter((c) => servedCodes.has(c));
+    const subjects: Array<{ subject_type: string; subject_id: string }> = codes.length
+      ? await this.ds.query(
+          `SELECT DISTINCT r.subject_type, r.subject_id FROM reminders r
+            WHERE r.protocol_code = ANY($1) AND r.status IN ('a_venir', 'envoye') AND r.deleted_at IS NULL`,
+          [codes],
+        )
+      : [];
+    let ok = 0;
+    const failed: string[] = [];
+    for (const s of subjects) {
+      try {
+        await this.reminders.recompute(s.subject_type, s.subject_id, { today });
+        ok++;
+      } catch (e) {
+        failed.push(`${s.subject_type}/${s.subject_id}`);
+        this.logger.warn(`Recompute failed for ${s.subject_type}/${s.subject_id}: ${(e as Error).message}`);
       }
     }
-
-    this.logger.log(`Protocol publish: recomputed reminders for ${affected} subjects (protocols: ${protocolCodes.join(', ')})`);
-    return affected;
+    this.logger.log(`Protocol publish: recomputed reminders for ${ok} subjects, ${failed.length} failed (protocols: ${codes.join(', ')})`);
+    return { ok, failed };
   }
 
   async rollback(user: AuthUser, code: string, body: { to_version: string; reason: string }) {

@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { DataSource, In } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import { KeysService } from '../common/keys.service';
 import { RequestMemo } from '../common/request-memo';
 import { dbOf } from '../common/tx-context';
@@ -15,6 +15,15 @@ import { protocolsToRecompute } from './engine/recompute-scope';
 import { DiseaseInfo, Protocol, ReminderPlan } from './engine/reminders';
 import { getObject, objectsOfKind, resolvePacks, selectPacks } from './engine/resolution';
 import { FarmSettingsOverrides, PackDoc, ParamObject, Resolved } from './engine/types';
+
+/** Outcome of a recomputation: subjects recomputed, subjects that failed (`type/id`). */
+export interface RecomputeOutcome {
+  ok: number;
+  failed: string[];
+}
+
+/** Lease of a claimed recomputation job (another instance takes it over after it expires). */
+const RECOMPUTE_LEASE_MIN = 30;
 
 export interface PublishedPack {
   versionId: string;
@@ -75,39 +84,96 @@ export class ParamsService {
     this.phoneFallbacks.clear();
   }
 
-  /** Recomputes the open reminders of [protocols] under [doc] (StudioService.recomputeAffectedReminders); returns the subjects. */
-  private recomputer: ((protocols: string[], doc: PackDoc) => Promise<number>) | null = null;
+  /** Recomputes the open reminders of [protocols] (StudioService.recomputeAffectedReminders). */
+  private recomputer: ((protocols: string[]) => Promise<RecomputeOutcome>) | null = null;
 
-  onRecompute(recomputer: (protocols: string[], doc: PackDoc) => Promise<number>): void {
+  onRecompute(recomputer: (protocols: string[]) => Promise<RecomputeOutcome>): void {
     this.recomputer = recomputer;
   }
 
   /**
-   * Runs the reminder recomputations scheduled by ensureSourcePacks (`param_publications` row `recompute_pending`
-   * without a later `recompute_done` for the same version), oldest first. Called in the background after listen
-   * (bootstrap.startBackgroundJobs) and resumed at the next start if interrupted; never blocks the startup
-   * (revue v8 M-2). Returns the number of subjects recomputed.
+   * Schedules, in the publication transaction [m], the recomputation of the open reminders affected when [after]
+   * (version [versionId]) replaces [before] (ADR-007, revues v8 M-2, v9 N-1): durable marker `recompute_pending`
+   * listing the protocols, looked up in the whole served stack. Returns them (none: no marker).
+   */
+  async scheduleRecompute(m: EntityManager, versionId: string, before: PackDoc | null, after: PackDoc): Promise<string[]> {
+    const rows: Array<{ content: PackDoc }> = await m.query(`SELECT content FROM param_pack_versions WHERE status = 'publie'`);
+    const protocols = protocolsToRecompute(before, after, [...rows.map((r) => r.content), ...(before ? [before] : []), after]);
+    if (protocols.length) await m.getRepository(ParamPublication).save({ version_id: versionId, action: 'recompute_pending', reason: JSON.stringify(protocols) });
+    return protocols;
+  }
+
+  /**
+   * Runs the scheduled reminder recomputations (`recompute_pending` without a later `recompute_done` or
+   * `recompute_failed` for the same version), oldest first. Called in the background after listen
+   * (bootstrap.startBackgroundJobs) and after a studio publication; resumed at the next start when interrupted
+   * or when a subject failed (`recompute_partial` lists them, the marker stays open). Several instances: each job
+   * is claimed under a transaction-level advisory lock with a lease (`recompute_claimed`, RECOMPUTE_LEASE_MIN
+   * minutes), so no connection is held during the recomputation; an expired lease (crashed instance) is taken
+   * over. Never blocks the startup. Returns the number of subjects recomputed.
    */
   async runPendingRecomputes(): Promise<number> {
     if (!this.recomputer) return 0;
-    const jobs: Array<{ version_id: string; reason: string; content: PackDoc }> = await this.ds.query(
-      `SELECT pub.version_id, pub.reason, v.content FROM param_publications pub JOIN param_pack_versions v ON v.id = pub.version_id
+    const jobs: Array<{ id: string; version_id: string; reason: string; pack: string; version: string }> = await this.ds.query(
+      `SELECT pub.id, pub.version_id, pub.reason, v.content->>'pack' AS pack, v.version FROM param_publications pub
+         JOIN param_pack_versions v ON v.id = pub.version_id
         WHERE pub.action = 'recompute_pending'
-          AND NOT EXISTS (SELECT 1 FROM param_publications d WHERE d.version_id = pub.version_id AND d.action = 'recompute_done' AND d.at >= pub.at)
+          AND NOT EXISTS (SELECT 1 FROM param_publications d WHERE d.version_id = pub.version_id
+                           AND d.action IN ('recompute_done', 'recompute_failed') AND d.at >= pub.at)
         ORDER BY pub.at`,
     );
     let total = 0;
     for (const job of jobs) {
-      const protocols = JSON.parse(job.reason) as string[];
+      if (!(await this.claimRecompute(job.version_id))) continue;
+      let protocols: string[];
       try {
-        const n = await this.recomputer(protocols, job.content);
-        await this.ds.getRepository(ParamPublication).save({ version_id: job.version_id, action: 'recompute_done', reason: `${n} sujet(s) recalcule(s)` });
-        total += n;
+        const parsed: unknown = JSON.parse(job.reason);
+        if (!Array.isArray(parsed) || !parsed.every((c) => typeof c === 'string')) throw new Error('liste de protocoles attendue');
+        protocols = parsed;
       } catch (e) {
-        this.logger.error(`${job.content.pack}@${job.content.version} : recalcul des rappels en echec, repris au prochain demarrage : ${(e as Error).message}`);
+        // An unreadable marker never blocks the next ones (revue v9 m-5).
+        this.logger.error(`${job.pack}@${job.version} : marqueur de recalcul illisible (${(e as Error).message}) : abandonne`);
+        await this.ds.getRepository(ParamPublication).save({ version_id: job.version_id, action: 'recompute_failed', reason: `marqueur illisible : ${job.reason}`.slice(0, 1000) });
+        continue;
+      }
+      try {
+        const { ok, failed } = await this.recomputer(protocols);
+        total += ok;
+        if (failed.length) {
+          // Not settled: the marker stays open and the whole job is resumed at the next run (revue v9 m-1).
+          this.logger.error(`${job.pack}@${job.version} : ${failed.length} sujet(s) en echec du recalcul, repris au prochain passage`);
+          await this.ds.getRepository(ParamPublication).save({ version_id: job.version_id, action: 'recompute_partial', reason: JSON.stringify({ ok, failed }).slice(0, 10_000) });
+        } else {
+          await this.ds.getRepository(ParamPublication).save({ version_id: job.version_id, action: 'recompute_done', reason: `${ok} sujet(s) recalcule(s)` });
+        }
+      } catch (e) {
+        this.logger.error(`${job.pack}@${job.version} : recalcul des rappels en echec, repris au prochain passage : ${(e as Error).message}`);
+        await this.ds
+          .getRepository(ParamPublication)
+          .save({ version_id: job.version_id, action: 'recompute_partial', reason: JSON.stringify({ error: (e as Error).message }).slice(0, 10_000) })
+          .catch((err) => this.logger.error(`marqueur de recalcul non ecrit : ${(err as Error).message}`));
       }
     }
     return total;
+  }
+
+  /** Claims a recomputation job (lease) under a transaction-level advisory lock; false when another run holds it. */
+  private async claimRecompute(versionId: string): Promise<boolean> {
+    return this.ds.transaction(async (m) => {
+      const [lock] = await m.query(`SELECT pg_try_advisory_xact_lock(hashtext('rf:param-recompute')) AS ok`);
+      if (!lock.ok) return false;
+      // A claim holds until its run writes an outcome (partial / done / failed) or its lease expires (crash).
+      const held = await m.query(
+        `SELECT 1 FROM param_publications c WHERE c.version_id = $1 AND c.action = 'recompute_claimed' AND c.at > now() - make_interval(mins => $2)
+            AND NOT EXISTS (SELECT 1 FROM param_publications o WHERE o.version_id = c.version_id
+                             AND o.action IN ('recompute_partial', 'recompute_done', 'recompute_failed') AND o.at >= c.at)
+          LIMIT 1`,
+        [versionId, RECOMPUTE_LEASE_MIN],
+      );
+      if (held.length) return false;
+      await m.getRepository(ParamPublication).save({ version_id: versionId, action: 'recompute_claimed', reason: `pid ${process.pid}` });
+      return true;
+    });
   }
 
   /**
@@ -174,8 +240,7 @@ export class ParamsService {
           await m.getRepository(ParamPublication).save({ version_id: old.id, action: 'retire', reason: `source ${doc.pack}@${doc.version} publiee au demarrage` });
         }
         await m.getRepository(ParamPackVersion).update({ pack_id: pack.id, status: 'publie' }, { status: 'retire', retired_at: now });
-        // Only the protocols whose content changed (or all when an object read by the reminder engine changed).
-        const protocols = [...new Set(served.flatMap((old) => protocolsToRecompute(old.content as unknown as PackDoc, doc)))].sort();
+        const before = served.filter((o) => !o.rollout).reduce<ParamPackVersion | null>((best, o) => (!best || compareSemver(o.version, best.version) > 0 ? o : best), null);
         const { hash, signature } = this.keys.signPack(doc);
         const v = await m.getRepository(ParamPackVersion).save(
           m.getRepository(ParamPackVersion).create({
@@ -192,7 +257,8 @@ export class ParamsService {
         );
         await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'publish', reason: 'seed' });
         // Durable marker, run after listen (runPendingRecomputes), resumed if the process stops before the end.
-        if (protocols.length) await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'recompute_pending', reason: JSON.stringify(protocols) });
+        // Nothing served before (first install): no open reminder can depend on this pack yet.
+        if (served.length) await this.scheduleRecompute(m, v.id, (before?.content as unknown as PackDoc) ?? null, doc);
         inserted++;
       });
     }

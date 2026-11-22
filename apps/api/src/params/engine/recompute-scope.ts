@@ -1,34 +1,47 @@
 import { canonicalJson } from '../../common/keys.service';
 import { objectKey } from './resolution';
-import { PackDoc } from './types';
+import { PackDoc, ParamObject } from './types';
 
 /** Object kinds read by the reminder engine (RemindersService.compute / recompute, entitlements of the channel plan). */
 export const REMINDER_ENGINE_KINDS: readonly string[] = ['vaccination_protocol', 'disease', 'reminder_plan', 'plan'];
 
-function engineObjects(doc: PackDoc | null): Map<string, { kind: string; code: string; json: string }> {
-  const out = new Map<string, { kind: string; code: string; json: string }>();
+type EngineObject = { kind: string; code: string; json: string };
+
+function engineObjects(doc: PackDoc | null): Map<string, EngineObject> {
+  const out = new Map<string, EngineObject>();
   for (const o of doc?.objects ?? []) {
     if (REMINDER_ENGINE_KINDS.includes(o.kind)) out.set(objectKey(o), { kind: o.kind, code: o.code, json: canonicalJson(o) });
   }
   return out;
 }
 
-const protocolCodes = (objects: Map<string, { kind: string; code: string }>) =>
-  [...objects.values()].filter((o) => o.kind === 'vaccination_protocol').map((o) => o.code);
+/** Diseases a protocol schedules (steps and recurrence). */
+function diseasesOf(p: ParamObject): Set<string> {
+  const steps = Array.isArray(p.steps) ? (p.steps as Array<{ disease?: unknown }>) : [];
+  const recurring = p.recurring as { disease?: unknown } | undefined;
+  return new Set([...steps.map((s) => s.disease), recurring?.disease].filter((d): d is string => typeof d === 'string'));
+}
 
 /**
- * Vaccination protocols whose open reminders must be recomputed when [after] replaces [before] (revue v8 M-2):
- * the protocols whose content changed (added or removed included); every protocol of both versions when another
- * object read by the reminder engine changed (disease, reminder plan, subscription plan); none otherwise (a
- * phone block, a message text...). Nothing served before: every protocol of [after]. Sorted, unique.
+ * Vaccination protocols whose open reminders must be recomputed when [after] replaces [before] (revues v8 M-2,
+ * v9 N-1), looked up in the whole served stack [served] (every published pack, whatever its level, plus [after]):
+ * - a protocol of the pack changed, was added or removed: that protocol;
+ * - a disease changed (in ANY pack, e.g. global.core): every served protocol that schedules it;
+ * - a reminder plan or a subscription plan changed: every served protocol;
+ * - nothing else matters (phone block, message text...). Nothing served before: every object of [after] counts
+ *   as changed. Sorted, unique.
  */
-export function protocolsToRecompute(before: PackDoc | null, after: PackDoc): string[] {
+export function protocolsToRecompute(before: PackDoc | null, after: PackDoc, served: PackDoc[] = before ? [before, after] : [after]): string[] {
   const a = engineObjects(after);
-  if (!before) return [...new Set(protocolCodes(a))].sort();
   const b = engineObjects(before);
-  const changed = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k)?.json !== b.get(k)?.json).map((k) => (a.get(k) ?? b.get(k))!);
-  const codes = changed.some((o) => o.kind !== 'vaccination_protocol')
-    ? [...protocolCodes(a), ...protocolCodes(b)]
-    : changed.map((o) => o.code);
-  return [...new Set(codes)].sort();
+  const keys = before ? [...new Set([...a.keys(), ...b.keys()])] : [...a.keys()];
+  const changed = keys.filter((k) => a.get(k)?.json !== b.get(k)?.json).map((k) => (a.get(k) ?? b.get(k))!);
+  const protocols = served.flatMap((d) => (d.objects ?? []).filter((o) => o.kind === 'vaccination_protocol'));
+  const out = new Set<string>();
+  for (const o of changed) {
+    if (o.kind === 'vaccination_protocol') out.add(o.code);
+    else if (o.kind === 'disease') protocols.filter((p) => diseasesOf(p).has(o.code)).forEach((p) => out.add(p.code));
+    else protocols.forEach((p) => out.add(p.code));
+  }
+  return [...out].sort();
 }
