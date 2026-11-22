@@ -14,6 +14,7 @@ import { computeProtocolReminders, DiseaseInfo, notificationPlan, Protocol, Remi
 import { getObject, getPath, objectsOfKind, resolvePacks, selectPacks } from '../params/engine/resolution';
 import { PackDoc } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
+import { draftCountries, draftStack } from './draft-stack';
 import { diffPacks, validatePack } from './pack-validation';
 
 const HIGH_LEVELS = ['global', 'filiere', 'pays'];
@@ -185,29 +186,43 @@ export class StudioService {
     return this.serialize(v, pack, true);
   }
 
-  /** Base stack (published packs) with `doc` inserted at its level in place of the same pack. */
-  private async stackWith(pack: ParamPack): Promise<(doc: PackDoc) => PackDoc[]> {
+  /**
+   * Resolution stacks of a draft, one per country it is checked against (draftCountries, documented
+   * in ENGINES.md §1): each one inserts the candidate `doc` at its level in place of the same pack.
+   * `published` lists every published non-org pack (outside rollouts), for the resolution vectors.
+   */
+  private async draftStacks(pack: ParamPack, doc: PackDoc): Promise<{ published: PackDoc[]; stacks: Array<{ country: string | null; stackWith: (d: PackDoc) => PackDoc[] }> }> {
     const published = (await this.params.publishedPacks()).filter((p) => !p.rollout).map((p) => p.doc);
-    return (doc: PackDoc) => {
-      const others = published.filter((p) => p.pack !== doc.pack);
-      const country = pack.level === 'pays' ? (doc.country ?? pack.scope_ref ?? 'CM') : 'CM';
-      const base = selectPacks(others.filter((p) => p.level !== 'org'), { country, speculations: ['volaille', 'chien'] });
-      const order = ['global', 'filiere', 'pays', 'org'];
-      const idx = base.findIndex((p) => order.indexOf(p.level) > order.indexOf(doc.level));
-      if (idx < 0) base.push(doc);
-      else base.splice(idx, 0, doc);
-      return base;
+    let orgCountry: string | null = null;
+    if (pack.level === 'org' && pack.scope_ref) {
+      const rows: Array<{ country: string | null }> = await this.ds.query(`SELECT country FROM organisations WHERE id::text = $1`, [pack.scope_ref]);
+      orgCountry = rows[0]?.country ?? null;
+    }
+    const countries = draftCountries(doc, { scopeRef: pack.scope_ref, orgCountry, published, defaultCountry: config().defaultCountry });
+    return {
+      published: published.filter((p) => p.level !== 'org'),
+      stacks: countries.map((country) => ({ country, stackWith: (d: PackDoc) => draftStack(published, d, country) })),
     };
   }
 
   async validate(_user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
     const published = (await this.params.publishedPacks()).map((p) => ({ pack: p.doc.pack, version: p.doc.version }));
-    const stackWith = await this.stackWith(pack);
     const doc = v.content as unknown as PackDoc;
-    // Objects already defined by upper levels are overrides: only the properties they change are checked.
-    const inherited = new Set(Object.keys(resolvePacks(stackWith(doc).filter((p) => p.pack !== doc.pack)).objects));
-    const errors = validatePack(doc, { code: pack.code, level: pack.level }, stackWith, published, inherited);
+    const { stacks } = await this.draftStacks(pack, doc);
+    // Checked against every country stack of the draft; errors are merged (each reported once).
+    const seen = new Set<string>();
+    const errors: ReturnType<typeof validatePack> = [];
+    for (const { stackWith } of stacks) {
+      // Objects already defined by upper levels are overrides: only the properties they change are checked.
+      const inherited = new Set(Object.keys(resolvePacks(stackWith(doc).filter((p) => p.pack !== doc.pack)).objects));
+      for (const e of validatePack(doc, { code: pack.code, level: pack.level }, stackWith, published, inherited)) {
+        const k = JSON.stringify(e);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        errors.push(e);
+      }
+    }
     await this.ds.getRepository(ParamTestRun).save({ version_id: v.id, kind: 'schema', passed: errors.length === 0, report: { errors } });
     return { valid: errors.length === 0, errors };
   }
@@ -216,7 +231,7 @@ export class StudioService {
   async test(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
     const doc = v.content as unknown as PackDoc;
-    const stackWith = await this.stackWith(pack);
+    const { published, stacks } = await this.draftStacks(pack, doc);
     const runs: Array<{ kind: string; passed: boolean; report: Record<string, unknown> }> = [];
     const schema = await this.validate(user, id);
     runs.push({ kind: 'schema', passed: schema.valid, report: { errors: schema.errors } });
@@ -234,7 +249,8 @@ export class StudioService {
     const rv = loadVectors('resolution', vdir);
     const resFails: string[] = [];
     for (const c of rv.cases as any[]) {
-      const stack = selectPacks(stackWith(doc), c.farm);
+      // Every published pack with the candidate: each vector selects its own stack from its farm.
+      const stack = selectPacks([...published.filter((p) => p.pack !== doc.pack), doc], c.farm);
       if (c.org_pack) stack.push(c.org_pack);
       const r = resolvePacks(stack, c.farm_settings ?? null);
       const exp = c.expect;
@@ -258,18 +274,22 @@ export class StudioService {
 
     // Reminder vectors (golden) with the candidate in the stack.
     const mv = loadVectors('reminders', vdir);
-    const resolved = resolvePacks(selectPacks(stackWith(doc), { country: 'CM', speculations: ['volaille', 'chien'] }));
-    const diseases: Record<string, DiseaseInfo> = {};
-    objectsOfKind<DiseaseInfo>(resolved, 'disease').forEach((d) => (diseases[d.code] = d));
+    const resolvedBy = stacks.map(({ country, stackWith }) => ({ country, resolved: resolvePacks(stackWith(doc)) }));
     const remFails: string[] = [];
-    for (const c of mv.cases as any[]) {
-      const proto = getObject<Protocol>(resolved, 'vaccination_protocol', c.protocol);
-      const out = proto
-        ? computeProtocolReminders(proto, c.subject, c.events, c.today, diseases).map(({ step, disease, due_date, status, priority, kind }) => ({ step, disease, due_date, status, priority, kind }))
-        : null;
-      if (JSON.stringify(out) !== JSON.stringify(c.expected)) remFails.push(c.name);
+    for (const { country, resolved: rc } of resolvedBy) {
+      const diseases: Record<string, DiseaseInfo> = {};
+      objectsOfKind<DiseaseInfo>(rc, 'disease').forEach((d) => (diseases[d.code] = d));
+      for (const c of mv.cases as any[]) {
+        const proto = getObject<Protocol>(rc, 'vaccination_protocol', c.protocol);
+        const out = proto
+          ? computeProtocolReminders(proto, c.subject, c.events, c.today, diseases).map(({ step, disease, due_date, status, priority, kind }) => ({ step, disease, due_date, status, priority, kind }))
+          : null;
+        if (JSON.stringify(out) !== JSON.stringify(c.expected)) remFails.push(resolvedBy.length > 1 && country ? `${c.name} (${country})` : c.name);
+      }
     }
-    runs.push({ kind: 'golden', passed: remFails.length === 0, report: { total: mv.cases.length, failed: remFails } });
+    // Simulation on the first country stack (the only one for a country or organisation pack).
+    const resolved = resolvedBy[0].resolved;
+    runs.push({ kind: 'golden', passed: remFails.length === 0, report: { total: mv.cases.length * resolvedBy.length, failed: remFails } });
 
     // Timeline simulation of every protocol of the candidate.
     const timelines = objectsOfKind<Protocol>(resolved, 'vaccination_protocol')
@@ -317,8 +337,8 @@ export class StudioService {
 
   async simulateProtocol(_user: AuthUser, body: { version_id: string; protocol_code: string; birth_or_start_date: string }) {
     const { v, pack } = await this.version(body.version_id);
-    const stack = (await this.stackWith(pack))(v.content as unknown as PackDoc);
-    const resolved = resolvePacks(selectPacks(stack, { country: 'CM', speculations: ['volaille', 'chien'] }));
+    const doc = v.content as unknown as PackDoc;
+    const resolved = resolvePacks((await this.draftStacks(pack, doc)).stacks[0].stackWith(doc));
     const p = getObject<Protocol>(resolved, 'vaccination_protocol', body.protocol_code);
     if (!p) throw Errors.notFound('Protocole');
     const timeline = this.timeline(resolved, p, body.birth_or_start_date);
