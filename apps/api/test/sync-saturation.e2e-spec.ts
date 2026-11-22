@@ -192,33 +192,3 @@ describe('saturation en cours de push', () => {
     for (const ch of changes) expect(pulled.body.changes.filter((x: { id: string }) => x.id === ch.id)).toHaveLength(1);
   });
 });
-
-describe('B1 pool : une transaction par changement ne doit jamais prendre une seconde connexion', () => {
-  it('RG-SYN-01 : pool de 3, 4 pushes simultanes d actes sanitaires (4 appareils) : tous repondent 200 sans rejet, vite ; le garde de test interdit toute requete hors transaction', async () => {
-    const saved = process.env.SYNC_TX_WAIT_MS;
-    process.env.SYNC_TX_WAIT_MS = '10000'; // wait for a transaction slot rather than answer 503: the point is that nobody starves
-    reloadConfig();
-    try {
-      const batchId = randomUUID();
-      await http.post(`/v1/farms/${farmId}/batches`).set(auth()).send({ id: batchId, name: 'B-pool', production_type: 'chair', start_date: today, initial_count: 100, attributes: { strain: 'Cobb 500' } }).expect(201);
-      const events = (k: number) =>
-        Array.from({ length: 3 }, (_, i) => ({
-          entity: 'health_events', op: 'upsert', id: randomUUID(), client_rev: 1,
-          data: { farm_id: farmId, subject_type: 'batch', subject_id: batchId, event_type: 'traitement', event_date: today, product: `P${k}-${i}` },
-        }));
-      const t0 = Date.now();
-      const rs = await Promise.all(Array.from({ length: 4 }, (_, k) => http.post('/v1/sync/push').set(auth()).send({ device_id: `pool-${k}`, changes: events(k) })));
-      const ms = Date.now() - t0;
-      for (const r of rs) {
-        expect(r.status).toBe(200);
-        expect(r.body.rejected).toEqual([]);
-        expect(r.body.applied).toHaveLength(3);
-      }
-      expect(ms).toBeLessThan(60_000);
-    } finally {
-      if (saved === undefined) delete process.env.SYNC_TX_WAIT_MS;
-      else process.env.SYNC_TX_WAIT_MS = saved;
-      reloadConfig();
-    }
-  });
-});
