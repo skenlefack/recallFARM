@@ -39,8 +39,16 @@ provenance `pack@version` (RG-PAR-01, `param_version` des sujets) ne designerait
      (proposee au studio, publication a quatre yeux qui retire et recalcule) et un log `error` le signale ;
   3. sinon (versions servies toutes issues des sources) : publiee et signee ; les versions servies sont
      retirees, chaque retrait journalise dans `param_publications` (`retire`, « source … publiee au
-     demarrage ») ; les rappels ouverts sont recalcules comme apres `StudioService.publish`
-     (`recomputeForPublished`, abonne via `ParamsService.onSourceUpgrade`). Revue v7 M-A.
+     demarrage »). Revue v7 M-A.
+- Recalcul des rappels apres une publication de source (revue v8 M-2) : seulement les protocoles dont le
+  contenu change entre la version servie et la source (`protocolsToRecompute` : tous les protocoles si un
+  objet `disease`, `reminder_plan` ou `plan` change ; aucun pour 1.0.0 -> 1.1.0, bloc `phone` seul). Jamais
+  pendant le demarrage : marqueur durable `recompute_pending` (protocoles vises) ecrit dans la transaction,
+  execute apres `listen` (`startBackgroundJobs`), clos par `recompute_done`, repris au demarrage suivant
+  s'il manque. Le recalcul est idempotent ; deux instances peuvent le faire en double sans dommage.
+- Une source proposee en `teste` n'a pas d'auteur : sa publication exige une approbation par une autre
+  personne que le publieur (quatre yeux, RG-PAR-04). Elle ne se publie pas telle quelle : ses changements
+  se reportent dans un brouillon issu de la version servie (runbook `docs/DEPLOIEMENT.md` §5).
 - Version servie (API `pickVersions`) : la plus haute en semver hors deploiement progressif, et non
   plus la derniere par `published_at`. Ordre unique cote API : `compareSemver` de
   `apps/api/src/params/engine/semver.ts` (re-exporte par `studio/draft-stack.ts`, pile du brouillon).
