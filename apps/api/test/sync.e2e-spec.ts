@@ -415,7 +415,8 @@ describe('B2 isolation entre utilisateurs', () => {
     expect(r.body.applied).toEqual([]);
     expect(r.body.rejected).toHaveLength(1);
     expect(JSON.stringify(r.body)).not.toContain(logId);
-    expect(JSON.stringify(r.body)).not.toContain('77');
+    // The secret feed_kg is 77: look for it as a value, not as a substring of a random UUID (flaky before).
+    expect(JSON.stringify(r.body)).not.toMatch(/(?<![0-9a-f-])77(?![0-9a-f-])|"feed_kg"/);
   });
 
   it('le pull avec le device_id d un autre utilisateur n exclut rien de ce que cet utilisateur doit recevoir', async () => {
