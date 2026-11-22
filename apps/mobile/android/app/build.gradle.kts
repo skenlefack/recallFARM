@@ -92,7 +92,7 @@ android {
         versionName = flutter.versionName
     }
 
-    // Bibliotheques natives compressees dans l'APK (ADR-003) : telechargement plus leger
+    // Bibliotheques natives compressees dans l'APK (ADR-008) : telechargement plus leger
     // en 2G, au prix d'une extraction a l'installation.
     packaging {
         jniLibs {
