@@ -20,6 +20,7 @@ const PATTERNS: Array<[string, boolean]> = [
   ['^' + '\\d'.repeat(40) + '$', false], // too long
   ['^$', false],
   ['^[9-0]\\d{8}$', false], // passes the character checks but does not compile
+  ['^\\d+$', false], // unbounded quantifiers are not allowed
 ];
 
 describe('countryPhoneOf (bloc phone du pack pays, ENGINES.md §6)', () => {
