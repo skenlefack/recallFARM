@@ -5,7 +5,7 @@
  * toucher a 1.0.0 (version publiee immuable), et l'OTP d'un nouveau numero +237 fonctionne.
  * Runs against TEST_DATABASE_URL (schema reset + migrations, sans seed).
  */
-import { copyFileSync, mkdtempSync, readFileSync, readdirSync } from 'fs';
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { Client } from 'pg';
@@ -49,7 +49,12 @@ async function start(packsDir: string): Promise<NestExpressApplication> {
   reloadConfig();
   const app: NestExpressApplication = await createApp({ databaseUrl: TEST_DB, logger: false });
   await app.init();
-  await prepareRuntime(app);
+  try {
+    await prepareRuntime(app);
+  } catch (e) {
+    await app.close();
+    throw e;
+  }
   return app;
 }
 
@@ -207,5 +212,17 @@ describe('M3 — la version servie est la plus haute (semver), jamais une source
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     app!.get(require('../src/params/params.service').ParamsService).invalidate();
     expect(await servedPaysCm('+237690009102')).toBe('1.2.0');
+  });
+});
+
+describe('Q-PAR-SEMVER-01 — une source de version hors MAJOR.MINOR.PATCH strict arrete le demarrage', () => {
+  beforeAll(resetDatabase);
+
+  it.each(['1.1', '01.1.0', '1.1.0-rc.1'])('pays.CM version %j: explicit startup error, nothing installed', async (version) => {
+    const dir = previousPacksDir();
+    const doc = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    writeFileSync(join(dir, 'pays.CM.json'), JSON.stringify({ ...doc, version }));
+    await expect(start(dir)).rejects.toThrow(`pays.CM@${version}`);
+    expect(await sql(`SELECT count(*)::int AS n FROM param_pack_versions`)).toEqual([{ n: 0 }]);
   });
 });

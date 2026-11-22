@@ -281,6 +281,12 @@ describe('pilot journey', () => {
   it('T-43 EF-PAR-06 RG-PAR-04: studio four-eyes: the author cannot publish, the reviewer can', async () => {
     const author = await login(DEMO.phones.jeanMarc);
     const reviewer = await login(DEMO.phones.mbarga);
+    // Q-PAR-SEMVER-01: only a strict numeric MAJOR.MINOR.PATCH enters the studio.
+    for (const version of ['1.2', '01.2.0', '1.2.0-rc.1']) {
+      const bad = await http.post('/v1/studio/packs/pays.CM/versions').set(auth(author.token)).send({ version }).expect(422);
+      expect(bad.body.error.fields.version).toContain('MAJOR.MINOR.PATCH');
+    }
+    await http.post('/v1/studio/packs/pays.CM/rollback').set(auth(reviewer.token)).send({ to_version: '1.1', reason: 'test' }).expect(422);
     const draft = await http.post('/v1/studio/packs/pays.CM/versions').set(auth(author.token)).send({ changelog: 'Texte SMS' }).expect(201);
     expect(draft.body).toMatchObject({ version: '1.1.1', status: 'brouillon' });
     const content = draft.body.content;
