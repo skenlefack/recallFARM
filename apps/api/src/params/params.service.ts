@@ -10,7 +10,7 @@ import { Farm, FarmSettings, ParamPack, ParamPackVersion, ParamPublication } fro
 import { FormDef } from './engine/forms';
 import { countryPhoneOf, PackPhone } from './phone';
 import { loadPacksFromDir } from './engine/packs-loader';
-import { compareSemver } from './engine/semver';
+import { compareSemver, isPackVersion } from './engine/semver';
 import { DiseaseInfo, Protocol, ReminderPlan } from './engine/reminders';
 import { getObject, objectsOfKind, resolvePacks, selectPacks } from './engine/resolution';
 import { FarmSettingsOverrides, PackDoc, ParamObject, Resolved } from './engine/types';
@@ -74,6 +74,12 @@ export class ParamsService {
   /** Loads source packs from PACKS_DIR into the database (published + signed). Idempotent. */
   async ensureSourcePacks(): Promise<number> {
     const docs = loadPacksFromDir(config().packsDir);
+    // Explicit startup error, before installing anything: a version outside MAJOR.MINOR.PATCH would be
+    // ordered differently by the API and the mobile (ADR-007, Q-PAR-SEMVER-01).
+    const invalid = docs.filter((d) => !isPackVersion(d.version)).map((d) => `${d.pack}@${String(d.version)}`);
+    if (invalid.length) {
+      throw new Error(`Packs sources refuses (${config().packsDir}) : version MAJOR.MINOR.PATCH numerique attendue pour ${invalid.join(', ')}`);
+    }
     let inserted = 0;
     for (const doc of docs) {
       await this.ds.transaction(async (m) => {

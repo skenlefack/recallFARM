@@ -2,6 +2,7 @@ import { collectCalls, isKnownFunction, parse } from '../params/expr';
 import { ExprError } from '../params/expr/errors';
 import { objectKey, resolvePacks } from '../params/engine/resolution';
 import { PackDoc } from '../params/engine/types';
+import { isPackVersion } from '../params/engine/semver';
 
 export interface ValidationIssue {
   path: string;
@@ -15,7 +16,6 @@ export const KNOWN_KINDS = [
 ];
 const POLICIES = ['libre', 'bornee', 'ajout_seulement', 'verrouillee'];
 const FIELD_TYPES = ['text', 'integer', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'boolean', 'photo', 'geo', 'rfid', 'qr', 'subject_ref', 'money', 'signature', 'computed'];
-const SEMVER = /^\d+\.\d+\.\d+$/;
 
 function checkExpr(expr: unknown, path: string, out: ValidationIssue[]): void {
   if (typeof expr !== 'string') {
@@ -54,7 +54,7 @@ export function validatePack(
   const out: ValidationIssue[] = [];
   if (!doc || typeof doc !== 'object') return [{ path: '', message: 'document JSON attendu' }];
   if (doc.pack !== expected.code) out.push({ path: 'pack', message: `doit valoir ${expected.code}` });
-  if (typeof doc.version !== 'string' || !SEMVER.test(doc.version)) out.push({ path: 'version', message: 'version sémantique attendue (x.y.z)' });
+  if (!isPackVersion(doc.version)) out.push({ path: 'version', message: 'version MAJOR.MINOR.PATCH numérique attendue (x.y.z, sans zéro de tête)' });
   if (doc.level !== expected.level) out.push({ path: 'level', message: `doit valoir ${expected.level}` });
   if (!Array.isArray(doc.objects)) return [...out, { path: 'objects', message: 'liste attendue' }];
   for (const [dep, range] of Object.entries(doc.requires ?? {})) {

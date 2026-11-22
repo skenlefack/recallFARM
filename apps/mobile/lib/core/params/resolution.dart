@@ -368,6 +368,14 @@ class Resolver {
   }
 }
 
+/// Only accepted form of a pack version: numeric MAJOR.MINOR.PATCH, no leading zero, no suffix
+/// (ADR-007, Q-PAR-SEMVER-01, packages/params/vectors/semver.json; same rule as the API
+/// `PACK_VERSION`). Bundled packs and manifest entries outside it are ignored, so [compareSemver]
+/// only orders versions on which it agrees with the API.
+final RegExp kPackVersion = RegExp(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$');
+
+bool isPackVersion(Object? v) => v is String && kPackVersion.hasMatch(v);
+
 /// Compares `a.b.c` semantic versions (pre-release suffixes ignored).
 int compareSemver(String a, String b) {
   List<int> parts(String v) => v
