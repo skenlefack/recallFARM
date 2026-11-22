@@ -30,7 +30,7 @@ delete process.env.REDIS_URL;
 /* eslint-disable @typescript-eslint/no-var-requires */
 const { reloadConfig } = require('../src/config');
 const { runMigrations } = require('../src/database/data-source');
-const { createApp, prepareRuntime } = require('../src/bootstrap');
+const { createApp, prepareRuntime, startBackgroundJobs } = require('../src/bootstrap');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 async function sql(query: string, params: unknown[] = []): Promise<any[]> {
@@ -304,19 +304,120 @@ describe('M-A — un demarrage ne defait jamais une publication du studio (compl
     expect(await params().ensureSourcePacks()).toBe(0);
   });
 
-  it('source-only history: the source is published and open reminders are recomputed like a studio publication', async () => {
+  it('m-3: the proposed source has no author, so its approving reviewer may not publish it alone (four eyes)', async () => {
+    // State left by the progressive case: 1.0.0 + 1.0.1 (rollout 20 %) served, 1.1.0 proposed in teste.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const studio = app!.get(require('../src/studio/studio.service').StudioService);
+    const [proposed] = await sql(`SELECT v.id, v.author_id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' AND v.status = 'teste'`);
+    expect(proposed.author_id).toBeNull();
+    const alice = { id: '00000000-0000-4000-8000-0000000000b1', phone: '+237690009401', platform_roles: ['param_publisher'] };
+    const bob = { id: '00000000-0000-4000-8000-0000000000b2', phone: '+237690009402', platform_roles: ['param_publisher'] };
+    await studio.review(alice, proposed.id, { decision: 'approuve' });
+    await expect(studio.publish(alice, proposed.id, {})).rejects.toMatchObject({ code: 'BUSINESS_RULE', extra: { details: { rule: 'RG-PAR-04' } } });
+    expect((await studio.publish(bob, proposed.id, {})).status).toBe('publie');
+  });
+
+  it('source-only history 1.0.0 -> 1.1.0 (phone block only): published, no reminder recomputation scheduled or run', async () => {
     await resetDatabase();
     app = await start(previousPacksDir());
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { StudioService } = require('../src/studio/studio.service');
-    const recompute = jest.spyOn(app.get(StudioService), 'recomputeAffectedReminders').mockResolvedValue(0);
+    const recompute = jest.spyOn(app.get(StudioService), 'recomputeAffectedReminders');
     process.env.PACKS_DIR = SOURCE_PACKS;
     reloadConfig();
     expect(await params().ensureSourcePacks()).toBe(1);
-    const source = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
-    const protocols = source.objects.filter((o: any) => o.kind === 'vaccination_protocol').map((o: any) => o.code);
-    expect(recompute).toHaveBeenCalledTimes(1);
-    expect(recompute).toHaveBeenCalledWith(protocols, expect.objectContaining({ pack: 'pays.CM', version: '1.1.0' }));
+    expect(await sql(`SELECT 1 FROM param_publications WHERE action LIKE 'recompute%'`)).toEqual([]);
+    expect(await params().runPendingRecomputes()).toBe(0);
+    expect(recompute).not.toHaveBeenCalled();
     recompute.mockRestore();
+  });
+});
+
+/** Packs dir = repository sources with pays.CM replaced by [transform] of the 1.1.0 source. */
+function sourcesWith(transform: (doc: any) => any): string {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-next-'));
+  for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json'))) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
+  writeFileSync(join(dir, 'pays.CM.json'), JSON.stringify(transform(JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8')))));
+  return dir;
+}
+
+describe('M-2 — recalcul des rappels limite aux protocoles changes, en tache de fond durable, jamais avant /health', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const params = () => app!.get(require('../src/params/params.service').ParamsService);
+  const farmId = '00000000-0000-4000-8000-00000000f001';
+  const chair = '00000000-0000-4000-8000-00000000b001';
+  const ponte = '00000000-0000-4000-8000-00000000b002';
+  const reminders = async () => {
+    const rows = await sql(`SELECT subject_id, step, due_date, param_version, updated_at FROM reminders WHERE farm_id = $1 AND status IN ('a_venir','envoye') ORDER BY subject_id, step`, [farmId]);
+    return rows.map((r) => ({ ...r, updated_at: new Date(r.updated_at).toISOString() }));
+  };
+  const pending = () => sql(`SELECT action, reason FROM param_publications WHERE action LIKE 'recompute%' ORDER BY at, action`);
+  let before: any[] = [];
+
+  beforeAll(async () => {
+    await resetDatabase();
+    app = await start(SOURCE_PACKS);
+    const http = request(app.getHttpServer());
+    const r1 = await http.post('/v1/auth/otp/request').send({ phone: '+237690009301' }).expect(200);
+    const r2 = await http.post('/v1/auth/otp/verify').send({ phone: '+237690009301', code: r1.body.dev_code }).expect(200);
+    const auth = { authorization: `Bearer ${r2.body.access_token}` };
+    const start8 = new Date(Date.now() - 8 * 86400_000).toISOString().slice(0, 10);
+    await http.post('/v1/farms').set(auth).send({ id: farmId, name: 'Ferme M-2', speculations: ['volaille'], country: 'CM' }).expect(201);
+    for (const [id, production_type] of [[chair, 'chair'], [ponte, 'ponte']]) {
+      await http.post(`/v1/farms/${farmId}/batches`).set(auth).send({ id, name: production_type, production_type, start_date: start8, initial_count: 100 }).expect(201);
+    }
+    before = await reminders();
+    expect(new Set(before.map((r) => r.subject_id))).toEqual(new Set([chair, ponte]));
+    expect(before.every((r) => r.param_version.includes('pays.CM@1.1.0'))).toBe(true);
+    await app.close();
+    app = undefined;
+  });
+
+  it('a version that only changes the phone example: no recomputation scheduled, reminders untouched', async () => {
+    app = await start(sourcesWith((d) => ({ ...d, version: '1.1.1', phone: { ...d.phone, national_example: '6 77 00 00 01' } })));
+    expect(await pending()).toEqual([]);
+    expect(await params().runPendingRecomputes()).toBe(0);
+    expect(await reminders()).toEqual(before);
+    await app.close();
+    app = undefined;
+  });
+
+  it('a version that changes volaille_chair_cm: /health answers while the recomputation is pending, only the chair batch is recomputed after an interrupted start', async () => {
+    const next = (d: any) => ({
+      ...d,
+      version: '1.2.0',
+      objects: d.objects.map((o: any) =>
+        o.kind === 'vaccination_protocol' && o.code === 'volaille_chair_cm'
+          ? { ...o, steps: o.steps.map((st: any) => (st.code === 'newcastle_bi_j7' ? { ...st, offset_days: 9 } : st)) }
+          : o,
+      ),
+    });
+    const dir = sourcesWith(next);
+    app = await start(dir);
+    // Started (prepareRuntime done) with the recomputation only scheduled, durably.
+    expect(await pending()).toEqual([{ action: 'recompute_pending', reason: '["volaille_chair_cm"]' }]);
+    await request(app.getHttpServer()).get('/v1/health').expect(200);
+    expect(await reminders()).toEqual(before);
+    // Interruption: the container stops before the background job ran.
+    await app.close();
+    app = undefined;
+
+    app = await start(dir);
+    await startBackgroundJobs(app);
+    const after = await reminders();
+    const ponteBefore = before.filter((r) => r.subject_id === ponte);
+    expect(after.filter((r) => r.subject_id === ponte)).toEqual(ponteBefore);
+    const chairAfter = after.filter((r) => r.subject_id === chair);
+    expect(chairAfter.every((r) => r.param_version.includes('pays.CM@1.2.0'))).toBe(true);
+    const nd = (rows: any[]) => rows.find((r) => r.step === 'newcastle_bi_j7')?.due_date;
+    const chairBefore = before.filter((r) => r.subject_id === chair);
+    expect(nd(chairBefore)).toBeDefined();
+    expect(nd(chairAfter)).not.toBe(nd(chairBefore));
+    expect(await pending()).toEqual([
+      { action: 'recompute_pending', reason: '["volaille_chair_cm"]' },
+      { action: 'recompute_done', reason: '1 sujet(s) recalcule(s)' },
+    ]);
+    // Done: a further start does not recompute again.
+    expect(await params().runPendingRecomputes()).toBe(0);
   });
 });

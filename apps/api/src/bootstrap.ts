@@ -1,4 +1,4 @@
-import { INestApplication, ValidationError, ValidationPipe } from '@nestjs/common';
+import { INestApplication, Logger, ValidationError, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
@@ -61,7 +61,19 @@ export function buildOpenApi(app: INestApplication): OpenAPIObject {
   return SwaggerModule.createDocument(app, doc, { operationIdFactory: (controller, method) => `${controller.replace(/Controller$/, '')}_${method}` });
 }
 
-/** Loads source packs on start (idempotent) and mounts Swagger UI on /v1/docs. */
+/**
+ * Background jobs started AFTER listen (main.ts), never awaited by the startup: reminder recomputations scheduled
+ * by a source pack upgrade, resumed when a previous run was interrupted (revue v8 M-2). Resolves when done (tests).
+ */
+export async function startBackgroundJobs(app: NestExpressApplication): Promise<void> {
+  try {
+    await app.get(ParamsService).runPendingRecomputes();
+  } catch (e) {
+    Logger.error(`Recalcul des rappels en attente : ${(e as Error).message}`, 'Bootstrap');
+  }
+}
+
+/** Loads source packs on start (idempotent, never recomputes reminders itself) and mounts Swagger UI on /v1/docs. */
 export async function prepareRuntime(app: NestExpressApplication): Promise<void> {
   await app.get(ParamsService).ensureSourcePacks();
   const doc = buildOpenApi(app);

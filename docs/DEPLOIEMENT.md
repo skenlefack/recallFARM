@@ -75,15 +75,27 @@ Avec la CI : les images sont publiées sur `ghcr.io/<organisation>/recallfarm-{a
 Packs de paramètres (ADR-007) : au démarrage, l'API importe `packages/params/packs`. Une source n'est
 publiée que si les versions servies du pack viennent toutes d'un import de source ; si le studio a publié
 la version servie (complète ou en déploiement progressif), la source est seulement proposée au studio
-(statut `teste`, log `error` « source NON publiee ») et doit y être relue puis publiée. Avant le
-déploiement, voir l'état des packs :
+(statut `teste`, log `error` « source NON publiee »). Ne JAMAIS publier cette version `teste` telle quelle :
+son contenu est celui des sources et effacerait les changements faits au studio. Créer un brouillon depuis
+la version servie (studio, « nouvelle version »), y reporter les changements de la source (par exemple le
+bloc `phone`), puis relecture et publication ; la version `teste` reste non publiée. Elle n'a pas d'auteur :
+le studio exige qu'une autre personne que le publieur l'ait approuvée. Après une publication de source au
+démarrage, les rappels ouverts des seuls protocoles modifiés sont recalculés en tâche de fond, après
+l'ouverture du port (ligne `recompute_pending` puis `recompute_done` dans `param_publications`, reprise au
+démarrage suivant si le conteneur s'arrête avant la fin). Avant le déploiement, voir l'état des packs :
 ```bash
 docker compose exec postgres psql -U recallfarm -d recallfarm -c "
 SELECT p.code, v.version, v.status, v.rollout, v.published_at,
        CASE WHEN v.published_by IS NULL THEN 'source' ELSE 'studio' END AS origine
   FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
  WHERE v.status IN ('publie', 'teste', 'en_revue')
- ORDER BY p.code, string_to_array(v.version, '.')::int[] DESC;"
+ ORDER BY p.code,
+          CASE WHEN v.version ~ '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+               THEN string_to_array(v.version, '.')::int[] END DESC NULLS LAST, v.version;"
+docker compose exec postgres psql -U recallfarm -d recallfarm -c "
+SELECT v.version, pub.action, pub.reason, pub.at FROM param_publications pub
+  JOIN param_pack_versions v ON v.id = pub.version_id
+ WHERE pub.action LIKE 'recompute%' ORDER BY pub.at DESC LIMIT 20;"
 ```
 Comparer avec la `version` des fichiers de `packages/params/packs` : une ligne `studio` servie pour un
 pack dont la source change annonce une publication à faire au studio après le déploiement.
