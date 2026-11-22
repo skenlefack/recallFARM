@@ -636,38 +636,114 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     expect((await sql(`SELECT country FROM users WHERE id = $1`, [u.user.id]))[0].country).toBe('SN');
   });
 
-  it('Q-MOB-CTRY-01: no published country pack owns the calling code: the OTP is refused, no country is invented', async () => {
-    const r = await http.post('/v1/auth/otp/request').send({ phone: '+33612345678' }).expect(422);
-    expect(r.body.error.fields.phone).toContain('aucun pays');
+  /** OTP answers compared with OTP_DEV_ECHO off (the dev echo returns the code by design, never in production). */
+  async function withoutDevEcho<T>(fn: () => Promise<T>): Promise<T> {
+    const saved = process.env.OTP_DEV_ECHO;
+    process.env.OTP_DEV_ECHO = 'false';
+    reloadConfig();
+    try {
+      return await fn();
+    } finally {
+      if (saved === undefined) delete process.env.OTP_DEV_ECHO;
+      else process.env.OTP_DEV_ECHO = saved;
+      reloadConfig();
+    }
+  }
+  const otpSent = async (phone: string) => sql(`SELECT 1 FROM outbound_messages WHERE recipient_phone = $1 AND template_code = 'otp_sms'`, [phone]);
+
+  it('contre-revue v7 B1/M2: OTP request always answers { sent: true }; no account and no pack for the calling code: nothing stored nor sent', async () => {
+    await withoutDevEcho(async () => {
+      const r = await http.post('/v1/auth/otp/request').send({ phone: '+33612345678' }).expect(200);
+      expect(r.body).toEqual({ sent: true, retry_after_s: 60 });
+    });
     expect(await sql(`SELECT 1 FROM otp_codes WHERE phone = '+33612345678'`)).toEqual([]);
+    expect(await otpSent('+33612345678')).toEqual([]);
     // verify checks the code first: no code was issued, so 401 (the country is only needed to create an account).
     await http.post('/v1/auth/otp/verify').send({ phone: '+33612345678', code: '123456' }).expect(401);
     expect(await sql(`SELECT 1 FROM users WHERE phone = '+33612345678'`)).toEqual([]);
   });
 
-  it('revue v6 M2: OTP answers never reveal whether an account exists (same status and body with and without account)', async () => {
+  it('revue v6 M2 / v7: OTP answers never reveal whether an account exists (same status and body, request and verify)', async () => {
     // An existing account with a foreign number (invited or imported in E.164) and a number without account,
     // same calling code (+33, owned by no published country pack).
     await sql(`INSERT INTO users (phone, full_name, account_status, country) VALUES ('+33612340001', 'Existant', 'provisoire', 'CM')`);
     const ask = (phone: string) => http.post('/v1/auth/otp/request').send({ phone });
-    const check = (phone: string) => http.post('/v1/auth/otp/verify').send({ phone, code: '123456' });
+    const check = (phone: string) => http.post('/v1/auth/otp/verify').send({ phone, code: '000000' });
     const shape = (r: { status: number; body: unknown }) => ({ status: r.status, body: r.body });
+    await withoutDevEcho(async () => {
+      const [withAccount, without] = [await ask('+33612340001'), await ask('+33612340002')];
+      expect(shape(withAccount)).toEqual({ status: 200, body: { sent: true, retry_after_s: 60 } });
+      expect(shape(withAccount)).toEqual(shape(without));
+      // The existing account gets its code (its country is users.country); the unknown number gets nothing.
+      expect(await otpSent('+33612340001')).not.toEqual([]);
+      expect(await otpSent('+33612340002')).toEqual([]);
+      expect(await sql(`SELECT 1 FROM otp_codes WHERE phone = '+33612340002'`)).toEqual([]);
 
-    const [withAccount, without] = [await ask('+33612340001'), await ask('+33612340002')];
-    expect(withAccount.status).toBe(422);
-    expect(shape(withAccount)).toEqual(shape(without));
-    expect(shape(await check('+33612340001'))).toEqual(shape(await check('+33612340002')));
-    expect((await check('+33612340002')).status).toBe(401);
+      // The per-number counter applies first, whatever the answer would be (3 requests per window: the 4th is 429).
+      for (let i = 0; i < 2; i++) {
+        await ask('+33612340001');
+        await ask('+33612340002');
+      }
+      const [limitedWith, limitedWithout] = [await ask('+33612340001'), await ask('+33612340002')];
+      expect(limitedWith.status).toBe(429);
+      // Same answer; retry_after_s counts down from each number's own window start (a second apart at most).
+      const sansDelay = (r: { status: number; body: any }) => ({ ...shape(r), body: { ...r.body, error: { ...r.body.error, details: {} } } });
+      expect(sansDelay(limitedWith)).toEqual(sansDelay(limitedWithout));
+      expect(Math.abs(limitedWith.body.error.details.retry_after_s - limitedWithout.body.error.details.retry_after_s)).toBeLessThanOrEqual(2);
+    });
+    // verify: a number without issued code, with or without account: identical 401.
+    await sql(`INSERT INTO users (phone, full_name, account_status, country) VALUES ('+33612340009', 'Existant', 'actif', 'CM')`);
+    const [v1, v2] = [await check('+33612340009'), await check('+33612340008')];
+    expect(v1.status).toBe(401);
+    expect(shape(v1)).toEqual(shape(v2));
+  });
 
-    // The per-number counter applies first, whatever the answer would be (3 requests per window: the 4th is 429).
-    for (let i = 0; i < 2; i++) {
-      await ask('+33612340001');
-      await ask('+33612340002');
+  it('contre-revue v7 B1: a served country pack without phone block never blocks existing accounts; new numbers fall back to the latest version with one', async () => {
+    const existing = await login('+237690004580');
+    expect(existing.user.id).toEqual(expect.any(String));
+    // Serve a pays.CM version without phone block (as after a rollback to 1.0.0, or a publication without the block).
+    const [pack] = await sql(`SELECT id FROM param_packs WHERE code = 'pays.CM'`);
+    const [served] = await sql(`SELECT content FROM param_pack_versions WHERE pack_id = $1 AND status = 'publie' ORDER BY published_at DESC LIMIT 1`, [pack.id]);
+    const noPhone = { ...served.content, version: '9.0.0' };
+    delete noPhone.phone;
+    await sql(`INSERT INTO param_pack_versions (pack_id, version, status, content, signature, published_at) VALUES ($1, '9.0.0', 'publie', $2, 'test', now())`, [pack.id, noPhone]);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const params = app.get(require('../src/params/params.service').ParamsService);
+    params.invalidate();
+    try {
+      expect((await params.countryPack('CM')).version).toBe('9.0.0');
+      // Existing +237 account: 200 and the SMS goes out (country = users.country).
+      const before = (await otpSent('+237690004580')).length;
+      await withoutDevEcho(async () => {
+        expect((await http.post('/v1/auth/otp/request').send({ phone: '+237690004580' }).expect(200)).body).toEqual({ sent: true, retry_after_s: 60 });
+      });
+      expect((await otpSent('+237690004580')).length).toBe(before + 1);
+      // A new +237 number: the calling code still comes from the latest pays.CM version that has a phone block.
+      expect(await params.countryOfPhone('+237690004581')).toBe('CM');
+      const fresh = await login('+237690004581');
+      expect((await sql(`SELECT country FROM users WHERE id = $1`, [fresh.user.id]))[0].country).toBe('CM');
+    } finally {
+      await sql(`DELETE FROM param_pack_versions WHERE pack_id = $1 AND version = '9.0.0'`, [pack.id]);
+      params.invalidate();
     }
-    const [limitedWith, limitedWithout] = [await ask('+33612340001'), await ask('+33612340002')];
-    expect(limitedWith.status).toBe(429);
-    expect(shape(limitedWith)).toEqual(shape(limitedWithout));
-    expect(await sql(`SELECT 1 FROM otp_codes WHERE phone IN ('+33612340001', '+33612340002')`)).toEqual([]);
+  });
+
+  it('contre-revue v7 B1: the studio refuses to roll a country pack back to a version without phone block when the served one has one', async () => {
+    const pub = await login('+237690004582');
+    await sql(`UPDATE users SET platform_roles = '{param_publisher,param_reviewer}' WHERE id = $1`, [pub.user.id]);
+    const publisher = await login('+237690004582');
+    const [pack] = await sql(`SELECT id FROM param_packs WHERE code = 'pays.CM'`);
+    const [served] = await sql(`SELECT content FROM param_pack_versions WHERE pack_id = $1 AND status = 'publie' ORDER BY published_at DESC LIMIT 1`, [pack.id]);
+    const old = { ...served.content, version: '0.9.0' };
+    delete old.phone;
+    await sql(`INSERT INTO param_pack_versions (pack_id, version, status, content, signature, published_at, retired_at) VALUES ($1, '0.9.0', 'retire', $2, 'test', now(), now())`, [pack.id, old]);
+    try {
+      const r = await http.post('/v1/studio/packs/pays.CM/rollback').set(auth(publisher.token)).send({ to_version: '0.9.0', reason: 'test' }).expect(422);
+      expect(JSON.stringify(r.body.error)).toContain('bloc phone');
+      expect((await sql(`SELECT status FROM param_pack_versions WHERE pack_id = $1 AND version = '0.9.0'`, [pack.id]))[0].status).toBe('retire');
+    } finally {
+      await sql(`DELETE FROM param_pack_versions WHERE pack_id = $1 AND version = '0.9.0'`, [pack.id]);
+    }
   });
 
   it('Q-PAR-PHONE-03: without farm, parameters come from the account country and EVERY published filiere (never CM nor a coded species)', async () => {
@@ -692,7 +768,7 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     expect(pull.body.params_manifest.map((m: any) => m.pack)).toEqual(['global.core', ...filieres, 'pays.SN']);
   });
 
-  it('revue v6 m3: generic /inbound/sms and /inbound/ussd normalise a national number with DEFAULT_COUNTRY, else reject (logged), never reply to it', async () => {
+  it('revue v6 m3: generic /inbound/sms and /inbound/ussd normalise a national number with DEFAULT_COUNTRY, else a 200 that handles nothing (logged), never a reply to it (v7 m-b)', async () => {
     const saved = process.env.DEFAULT_COUNTRY;
     const sent = async (phone: string) => sql(`SELECT 1 FROM outbound_messages WHERE recipient_phone = $1`, [phone]);
     try {
@@ -709,14 +785,16 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
 
       delete process.env.DEFAULT_COUNTRY; // no country: national numbers are refused
       reloadConfig();
-      const refused = await http.post('/v1/inbound/sms').send({ from: '690004571', text: 'bonjour' }).expect(422);
-      expect(refused.body.error.fields.from).toContain('E.164');
-      await http.post('/v1/inbound/ussd').send({ session_id: 'm3-none', phone: '690004571', text: '' }).expect(422);
+      // No 4xx: an aggregator would retry forever. SMS: handled nothing; USSD: a short closing screen.
+      const ignored = await http.post('/v1/inbound/sms').send({ from: '690004571', text: 'bonjour' }).expect(200);
+      expect(ignored.body).toEqual({ handled: false, reminder_id: null, reply: null });
+      const end = await http.post('/v1/inbound/ussd').send({ session_id: 'm3-none', phone: '690004571', text: '' }).expect(200);
+      expect(end.body.response).toMatch(/^END /);
       expect(await sent('690004571')).toEqual([]);
-      // Contract: the 422 is declared in openapi.json (regenerated by npm run openapi).
+      // Contract: only 200 is declared in openapi.json (regenerated by npm run openapi).
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const spec = require('../openapi.json');
-      for (const path of ['/v1/inbound/sms', '/v1/inbound/ussd']) expect(Object.keys(spec.paths[path].post.responses).sort()).toEqual(['200', '422']);
+      for (const path of ['/v1/inbound/sms', '/v1/inbound/ussd']) expect(Object.keys(spec.paths[path].post.responses).sort()).toEqual(['200']);
     } finally {
       if (saved === undefined) delete process.env.DEFAULT_COUNTRY;
       else process.env.DEFAULT_COUNTRY = saved;
