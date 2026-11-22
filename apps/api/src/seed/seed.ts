@@ -253,12 +253,12 @@ async function seedMarthe(ds: DataSource, owner: string, today: string, now: Dat
   await ins(ds, Batch, [
     {
       id: M.b01, farm_id: M.farmId, code: 'B01', name: 'B01', species: 'volaille', production_type: 'ponte', strain: 'ISA Brown', initial_count: 2000, current_count: 2000,
-      start_date: b01Start, housing: 'Poulailler 1', attributes: { strain: 'ISA Brown', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: 'global.core@1.0.0+filiere.volaille@1.0.0+filiere.canin@1.0.0+pays.CM@1.0.0',
+      start_date: b01Start, housing: 'Poulailler 1', attributes: { strain: 'ISA Brown', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: 'global.core@1.0.0+filiere.volaille@1.0.0+filiere.canin@1.0.0+pays.CM@1.1.0',
       created_by: owner, created_at: ts(b01Start),
     },
     {
       id: M.b02, farm_id: M.farmId, code: 'B02', name: 'B02', species: 'volaille', production_type: 'chair', strain: 'Cobb 500', initial_count: 200, current_count: 200,
-      start_date: b02Start, housing: 'Poulailler 2', attributes: { strain: 'Cobb 500', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: 'global.core@1.0.0+filiere.volaille@1.0.0+filiere.canin@1.0.0+pays.CM@1.0.0',
+      start_date: b02Start, housing: 'Poulailler 2', attributes: { strain: 'Cobb 500', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: 'global.core@1.0.0+filiere.volaille@1.0.0+filiere.canin@1.0.0+pays.CM@1.1.0',
       created_by: owner, created_at: ts(b02Start),
     },
   ]);

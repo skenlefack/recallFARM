@@ -55,6 +55,7 @@ Sortie triée par `due_date` : `[{ step, disease, due_date, status, priority, ki
 ## 3. Téléphone du pays (bloc `phone` du pack pays)
 
 Un pack de niveau `pays` peut déclarer, au premier niveau (à côté de `country`, `currency`, `languages`) :
+(bloc introduit par `pays.CM@1.1.0` ; une version publiée ne change jamais de contenu, ADR-007)
 
 ```json
 "phone": { "calling_code": "237", "national_pattern": "^6\\d{8}$", "national_example": "6 90 00 00 01" }
