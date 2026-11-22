@@ -80,9 +80,11 @@ son contenu est celui des sources et effacerait les changements faits au studio.
 la version servie (studio, « nouvelle version »), y reporter les changements de la source (par exemple le
 bloc `phone`), puis relecture et publication ; la version `teste` reste non publiée. Elle n'a pas d'auteur :
 le studio exige qu'une autre personne que le publieur l'ait approuvée. Après une publication de source au
-démarrage, les rappels ouverts des seuls protocoles modifiés sont recalculés en tâche de fond, après
-l'ouverture du port (ligne `recompute_pending` puis `recompute_done` dans `param_publications`, reprise au
-démarrage suivant si le conteneur s'arrête avant la fin). Avant le déploiement, voir l'état des packs :
+démarrage ou au studio, les rappels ouverts des seuls protocoles concernés sont recalculés en tâche de
+fond, après l'ouverture du port (`param_publications` : `recompute_pending`, puis `recompute_claimed`, puis
+`recompute_done` ; `recompute_partial` liste les sujets en échec et le recalcul est repris au passage
+suivant ; `recompute_failed` = marqueur illisible, abandonné). Un conteneur arrêté en cours de route est
+repris au démarrage suivant, au plus tard 30 min après (bail). Avant le déploiement, voir l'état des packs :
 ```bash
 docker compose exec postgres psql -U recallfarm -d recallfarm -c "
 SELECT p.code, v.version, v.status, v.rollout, v.published_at,
@@ -95,7 +97,7 @@ SELECT p.code, v.version, v.status, v.rollout, v.published_at,
 docker compose exec postgres psql -U recallfarm -d recallfarm -c "
 SELECT v.version, pub.action, pub.reason, pub.at FROM param_publications pub
   JOIN param_pack_versions v ON v.id = pub.version_id
- WHERE pub.action LIKE 'recompute%' ORDER BY pub.at DESC LIMIT 20;"
+ WHERE pub.action LIKE 'recompute%' ORDER BY pub.at DESC LIMIT 40;"
 ```
 Comparer avec la `version` des fichiers de `packages/params/packs` : une ligne `studio` servie pour un
 pack dont la source change annonce une publication à faire au studio après le déploiement.

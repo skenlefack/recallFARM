@@ -40,12 +40,19 @@ provenance `pack@version` (RG-PAR-01, `param_version` des sujets) ne designerait
   3. sinon (versions servies toutes issues des sources) : publiee et signee ; les versions servies sont
      retirees, chaque retrait journalise dans `param_publications` (`retire`, « source … publiee au
      demarrage »). Revue v7 M-A.
-- Recalcul des rappels apres une publication de source (revue v8 M-2) : seulement les protocoles dont le
-  contenu change entre la version servie et la source (`protocolsToRecompute` : tous les protocoles si un
-  objet `disease`, `reminder_plan` ou `plan` change ; aucun pour 1.0.0 -> 1.1.0, bloc `phone` seul). Jamais
-  pendant le demarrage : marqueur durable `recompute_pending` (protocoles vises) ecrit dans la transaction,
-  execute apres `listen` (`startBackgroundJobs`), clos par `recompute_done`, repris au demarrage suivant
-  s'il manque. Le recalcul est idempotent ; deux instances peuvent le faire en double sans dommage.
+- Recalcul des rappels apres une publication, de source au demarrage OU du studio (revues v8 M-2, v9 N-1) :
+  meme fonction `protocolsToRecompute`, portee sur TOUTE la pile servie : protocole change / ajoute / retire
+  -> ce protocole ; maladie changee dans n'importe quel pack (ex. `global.core`) -> les protocoles servis qui
+  la planifient ; `reminder_plan` ou `plan` change -> tous les protocoles servis ; rien d'autre (aucun pour
+  1.0.0 -> 1.1.0, bloc `phone` seul). Jamais pendant le demarrage : marqueur durable `recompute_pending`
+  ecrit dans la transaction de publication (`ParamsService.scheduleRecompute`), execute en tache de fond
+  (apres `listen`, ou apres la publication studio) par `runPendingRecomputes`. Issue : `recompute_done`
+  seulement si tous les sujets ont reussi ; sinon `recompute_partial` (sujets en echec) et le marqueur reste
+  ouvert ; marqueur illisible -> `recompute_failed`, les suivants continuent. Plusieurs instances : chaque
+  job est reclame (`recompute_claimed`) sous `pg_try_advisory_xact_lock` avec un bail de 30 min, sans
+  garder de connexion pendant le recalcul ; un bail expire (instance tombee) est repris. Index
+  `reminders_protocol_open_idx` et `param_publications_version_action_idx` (migration reversible
+  `RecomputeIndexes1761500000010`). Protocole retire / ajoute, rappels manuels : Q-PAR-RECOMP-01 (PO).
 - Une source proposee en `teste` n'a pas d'auteur : sa publication exige une approbation par une autre
   personne que le publieur (quatre yeux, RG-PAR-04). Elle ne se publie pas telle quelle : ses changements
   se reportent dans un brouillon issu de la version servie (runbook `docs/DEPLOIEMENT.md` §5).
