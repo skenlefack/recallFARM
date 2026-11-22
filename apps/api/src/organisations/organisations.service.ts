@@ -5,7 +5,7 @@ import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { addDays, isoWeek, isoWeekMonday, todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
-import { E164, normalisePhone } from '../common/text';
+import { E164, normalisePhone, phoneFormatError } from '../common/text';
 import { Membership, Organisation, User } from '../database/entities';
 import { ParamsService } from '../params/params.service';
 
@@ -105,8 +105,10 @@ export class OrganisationsService {
 
   async addMember(user: AuthUser, orgId: string, body: { phone: string; name?: string; role: string; farmer_scope?: string[] }) {
     await this.access.assertOrgManager(user, orgId);
-    const phone = normalisePhone(body.phone);
-    if (!E164.test(phone)) throw Errors.validation({ phone: 'format E.164 attendu' });
+    const org = await this.ds.getRepository(Organisation).findOne({ where: { id: orgId } });
+    const countryPhone = await this.params.countryPhone(org?.country);
+    const phone = normalisePhone(body.phone, countryPhone);
+    if (!E164.test(phone)) throw Errors.validation({ phone: phoneFormatError(countryPhone) });
     if (!ROLES.includes(body.role)) throw Errors.validation({ role: 'rôle inconnu' });
     const users = this.ds.getRepository(User);
     let u = await users.findOne({ where: { phone } });

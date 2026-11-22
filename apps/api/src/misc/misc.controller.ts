@@ -10,7 +10,7 @@ import { EntitlementsService } from '../billing/entitlements.service';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { KvService } from '../common/kv.service';
-import { normalisePhone } from '../common/text';
+import { E164, normalisePhone, phoneFormatError } from '../common/text';
 import { FeatureFlag, Lead, User } from '../database/entities';
 
 export class AnalyticsEventDto {
@@ -106,8 +106,9 @@ export class MiscController {
   @Post('leads')
   @HttpCode(201)
   async lead(@Body() dto: LeadDto, @Ip() ip: string) {
+    // No country on the public form: E.164 only (a national number would need a coded calling code).
     const phone = normalisePhone(dto.phone);
-    if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw Errors.validation({ phone: 'format E.164 attendu' });
+    if (!E164.test(phone)) throw Errors.validation({ phone: phoneFormatError() });
     const l = await this.ds.getRepository(Lead).save({ phone, name: dto.name ?? null, source: dto.source, ip_hash: createHash('sha256').update(ip ?? '').digest('hex').slice(0, 16) });
     return { id: l.id, received: true };
   }

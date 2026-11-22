@@ -1,0 +1,52 @@
+import { DataSource } from 'typeorm';
+import { KeysService } from '../common/keys.service';
+import { ParamsService } from './params.service';
+
+type Row = { id: string; content: Record<string, unknown>; level: string; scope_ref: string | null; rollout: unknown; sync_version: number };
+
+const pays = (country: string, version: string, phone?: unknown, rollout: unknown = null): Row => ({
+  id: `${country}@${version}`,
+  content: { pack: `pays.${country}`, version, level: 'pays', country, currency: 'XAF', objects: [], ...(phone ? { phone } : {}) },
+  level: 'pays',
+  scope_ref: country,
+  rollout,
+  sync_version: 1,
+});
+
+function service(rows: Row[]): ParamsService {
+  const ds = { query: async () => rows } as unknown as DataSource;
+  return new ParamsService(ds, {} as KeysService);
+}
+
+describe('ParamsService country phone (pack pays publie, Q-MOB-CTRY-01)', () => {
+  const cm = { calling_code: '237', national_pattern: '^6\\d{8}$', national_example: '6 90 00 00 01' };
+
+  it('reads the phone block of the latest published version, outside progressive rollouts', async () => {
+    const s = service([
+      pays('CM', '1.0.0'),
+      pays('CM', '1.1.0', cm),
+      pays('CM', '1.2.0', { calling_code: '999', national_pattern: '^6\\d{8}$' }, { percent: 10 }),
+    ]);
+    expect(await s.countryPhone('CM')).toMatchObject({ calling_code: '237', national_example: '6 90 00 00 01' });
+    expect((await s.countryPack('CM'))?.version).toBe('1.1.0');
+  });
+
+  it('is null without country, without pack or without phone block', async () => {
+    const s = service([pays('CM', '1.0.0', cm), pays('SN', '1.0.0')]);
+    expect(await s.countryPhone(undefined)).toBeNull();
+    expect(await s.countryPhone(null)).toBeNull();
+    expect(await s.countryPhone('ZZ')).toBeNull();
+    expect(await s.countryPhone('SN')).toBeNull();
+  });
+
+  it('finds the country owning the calling code of an E.164 number (longest code wins)', async () => {
+    const s = service([
+      pays('CM', '1.0.0', cm),
+      pays('XA', '1.0.0', { calling_code: '2', national_pattern: '^\\d{9}$' }),
+      pays('SN', '1.0.0'),
+    ]);
+    expect(await s.countryOfPhone('+237690000001')).toBe('CM');
+    expect(await s.countryOfPhone('+221770000001')).toBe('XA');
+    expect(await s.countryOfPhone('+33612345678')).toBeNull();
+  });
+});

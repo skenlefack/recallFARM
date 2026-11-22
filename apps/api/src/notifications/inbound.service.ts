@@ -29,6 +29,7 @@ export class InboundService {
     private readonly access: AccessService,
   ) {}
 
+  /** Inbound numbers come from the operator/aggregator: E.164 (or 00…) only, no calling code is assumed. */
   private async userByPhone(raw: string): Promise<AuthUser | null> {
     const u = await this.ds.getRepository(User).findOne({ where: { phone: normalisePhone(raw) } });
     return u ? { id: u.id, phone: u.phone, platform_roles: u.platform_roles } : null;

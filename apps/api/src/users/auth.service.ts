@@ -4,7 +4,7 @@ import { DataSource, IsNull } from 'typeorm';
 import { TokenService } from '../common/auth';
 import { Errors } from '../common/errors';
 import { KvService } from '../common/kv.service';
-import { E164, normalisePhone, renderTemplate } from '../common/text';
+import { E164, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
 import { config } from '../config';
 import { OtpCode, RefreshToken, User } from '../database/entities';
 import { MessagingService } from '../notifications/messaging.service';
@@ -29,9 +29,10 @@ export class AuthService {
     return createHash('sha256').update(`${config().jwtAccessSecret}:${phone}:${code}`).digest('hex');
   }
 
+  /** OTP requests carry no country: only E.164 numbers (no calling code is ever assumed). */
   private phone(raw: string): string {
     const p = normalisePhone(raw);
-    if (!E164.test(p)) throw Errors.validation({ phone: 'format E.164 attendu (+237…)' });
+    if (!E164.test(p)) throw Errors.validation({ phone: phoneFormatError() });
     return p;
   }
 
@@ -45,7 +46,8 @@ export class AuthService {
     await this.ds.getRepository(OtpCode).save({ phone, code_hash: this.hash(phone, code), expires_at: new Date(Date.now() + OTP_TTL_MS) });
     const user = await this.ds.getRepository(User).findOne({ where: { phone } });
     const lang = user?.locale === 'en' ? 'en' : 'fr';
-    const resolved = await this.params.resolveBase('CM');
+    const country = user?.country ?? (await this.params.countryOfPhone(phone));
+    const resolved = country ? await this.params.resolveBase(country) : await this.params.resolveBase();
     const text = renderTemplate(this.params.template(resolved, 'otp_sms', 'sms', lang) ?? 'RecallFarm: votre code est {{code}}.', { code });
     await this.messaging.send({ channel: 'sms', phone, text, template_code: 'otp_sms', lang, user_id: user?.id ?? null, sensitive: true });
     return { sent: true, retry_after_s: 60, ...(cfg.otpDevEcho ? { dev_code: code } : {}) };
@@ -66,7 +68,11 @@ export class AuthService {
     await repo.save(otp);
     const users = this.ds.getRepository(User);
     let user = await users.findOne({ where: { phone }, withDeleted: true });
-    if (!user) user = users.create({ phone, country: phone.startsWith('+237') ? 'CM' : 'CM', account_status: 'actif' });
+    // The account's country is the one whose published pack owns the calling code (none: schema default).
+    if (!user) {
+      const country = await this.params.countryOfPhone(phone);
+      user = users.create({ phone, ...(country ? { country } : {}), account_status: 'actif' });
+    }
     if (user.account_status === 'cloture' || user.account_status === 'suspendu') throw Errors.forbidden('Compte inactif');
     user.otp_verified = true;
     if (user.account_status === 'provisoire' || user.account_status === 'verifie') user.account_status = 'actif';

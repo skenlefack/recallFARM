@@ -19,6 +19,7 @@ const PATTERNS: Array<[string, boolean]> = [
   ['^(6\\d{8}$', false], // does not compile
   ['^' + '\\d'.repeat(40) + '$', false], // too long
   ['^$', false],
+  ['^[9-0]\\d{8}$', false], // passes the character checks but does not compile
 ];
 
 describe('countryPhoneOf (bloc phone du pack pays, ENGINES.md §6)', () => {

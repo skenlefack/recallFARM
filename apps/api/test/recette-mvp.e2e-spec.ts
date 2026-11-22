@@ -504,4 +504,48 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     expect(r2.body.error.fields).toMatchObject({ country: expect.stringContaining('ZZ') });
     expect(await sql(`SELECT 1 FROM users u JOIN farms f ON f.owner_id = u.id WHERE u.phone IN ('+221770004505', '+221770004507')`)).toEqual([]);
   });
+
+  it("Q-MOB-CTRY-01: a national number is completed with the calling code of the cooperative's country pack, never a coded one", async () => {
+    // pays.CM ships a phone block (calling_code 237, national_pattern ^6\d{8}$).
+    const cm = await cooperative('+237690004510', 'CM', 'XAF');
+    const ok = await importOne(cm.token, cm.orgId, '6 90 00 45 11');
+    expect(ok).toMatchObject({ valid_rows: 1, errors: [] });
+    expect(ok.preview[0].phone).toBe('+237690004511');
+    await http.post(`/v1/imports/${ok.job_id}/commit`).set(auth(cm.token)).expect(200);
+    expect(await sql(`SELECT f.country FROM farms f JOIN users u ON u.id = f.owner_id WHERE u.phone = '+237690004511'`)).toEqual([{ country: 'CM' }]);
+
+    // Not the national shape of the country: refused with the calling code in the message.
+    const bad = await importOne(cm.token, cm.orgId, '770004512');
+    expect(bad.valid_rows).toBe(0);
+    expect(bad.errors).toEqual([{ row: 2, field: 'phone', message: expect.stringContaining('+237') }]);
+
+    // A country pack without phone block (pays.SN published by the test above): E.164 only, clear message,
+    // and above all no "+237" invented for a Senegalese cooperative.
+    const sn = await cooperative('+237690004513', 'SN', 'XOF');
+    const national = await importOne(sn.token, sn.orgId, '690004514');
+    expect(national.valid_rows).toBe(0);
+    expect(national.errors).toEqual([{ row: 2, field: 'phone', message: expect.stringContaining('aucun format national') }]);
+    expect((await importOne(sn.token, sn.orgId, '+221770004515')).valid_rows).toBe(1);
+  });
+
+  it('Q-MOB-CTRY-01: adding a member by national number follows the organisation country pack', async () => {
+    const cm = await cooperative('+237690004520', 'CM', 'XAF');
+    const r = await http.post(`/v1/organisations/${cm.orgId}/members`).set(auth(cm.token)).send({ phone: '690004521', name: 'Agent', role: 'agent' }).expect(201);
+    expect(r.body.phone).toBe('+237690004521');
+    const sn = await cooperative('+237690004522', 'SN', 'XOF');
+    const refused = await http.post(`/v1/organisations/${sn.orgId}/members`).set(auth(sn.token)).send({ phone: '690004523', role: 'agent' }).expect(422);
+    expect(refused.body.error.fields.phone).toContain('aucun format national');
+  });
+
+  it('Q-MOB-CTRY-01: the OTP request carries no country, so a national number is refused (E.164 only)', async () => {
+    const r = await http.post('/v1/auth/otp/request').send({ phone: '690004530' }).expect(422);
+    expect(r.body.error.fields.phone).toContain('format E.164 attendu');
+    expect(r.body.error.fields.phone).not.toContain('237');
+    await http.post('/v1/auth/otp/request').send({ phone: '+237690004530' }).expect(200);
+  });
+
+  it('Q-MOB-CTRY-01: a new account takes the country whose pack owns the calling code', async () => {
+    const u = await login('+237690004531');
+    expect((await sql(`SELECT country FROM users WHERE id = $1`, [u.user.id]))[0].country).toBe('CM');
+  });
 });

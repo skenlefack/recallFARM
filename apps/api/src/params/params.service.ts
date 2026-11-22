@@ -6,6 +6,7 @@ import { RequestMemo } from '../common/request-memo';
 import { config } from '../config';
 import { Farm, FarmSettings, ParamPack, ParamPackVersion, ParamPublication } from '../database/entities';
 import { FormDef } from './engine/forms';
+import { countryPhoneOf, PackPhone } from './phone';
 import { loadPacksFromDir } from './engine/packs-loader';
 import { DiseaseInfo, Protocol, ReminderPlan } from './engine/reminders';
 import { getObject, objectsOfKind, resolvePacks, selectPacks } from './engine/resolution';
@@ -146,6 +147,35 @@ export class ParamsService {
     const orgPacks = farm.organisation_id ? picked.filter((p) => p.level === 'org' && p.scopeRef === farm.organisation_id).map((p) => p.doc.pack) : [];
     const ordered = selectPacks(docs, farm, orgPacks);
     return ordered.map((d) => picked.find((p) => p.doc === d)!);
+  }
+
+  /**
+   * Published country pack of [country] that applies when no farm is in context: the latest version
+   * outside any progressive rollout (same choice as pickVersions without a farm). Null when none.
+   */
+  async countryPack(country: string | null | undefined): Promise<PackDoc | null> {
+    if (!country) return null;
+    const picked = this.pickVersions(await this.publishedPacks());
+    return picked.find((p) => p.level === 'pays' && (p.doc.country ?? p.scopeRef) === country)?.doc ?? null;
+  }
+
+  /** Phone rules (`phone` block) of a country's published pack; null without pack or block: E.164 only. */
+  async countryPhone(country: string | null | undefined): Promise<PackPhone | null> {
+    const doc = await this.countryPack(country);
+    return doc ? countryPhoneOf(doc) : null;
+  }
+
+  /** Country whose published pack's calling code prefixes an E.164 number (longest code wins), or null. */
+  async countryOfPhone(e164: string): Promise<string | null> {
+    const picked = this.pickVersions(await this.publishedPacks()).filter((p) => p.level === 'pays');
+    let best: { country: string; len: number } | null = null;
+    for (const p of picked) {
+      const phone = countryPhoneOf(p.doc);
+      const country = p.doc.country ?? p.scopeRef;
+      if (!phone || !country || !e164.startsWith(`+${phone.calling_code}`)) continue;
+      if (!best || phone.calling_code.length > best.len) best = { country, len: phone.calling_code.length };
+    }
+    return best?.country ?? null;
   }
 
   async farmOverrides(farmId: string): Promise<FarmSettingsOverrides | null> {
