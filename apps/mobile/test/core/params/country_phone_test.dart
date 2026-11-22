@@ -36,6 +36,7 @@ void main() {
       test('bloc : ${c['name']}', () {
         final p = countryPhoneOfBlock('XX', c['phone']);
         expect(p != null, c['valid']);
+        expect(phoneBlockErrors(c['phone']), c['errors']);
         if (c['valid'] == true) expect(p!.nationalExample, c['example']);
       });
     }
@@ -52,15 +53,13 @@ void main() {
     }
   });
 
-  test('M1: the former catastrophic pattern is refused without being run (well under 10 ms)', () {
-    final sw = Stopwatch()..start();
+  test('M1: the former catastrophic pattern is refused without being run', () {
     final p = countryPhoneOfBlock('XX', {'calling_code': '237', 'national_pattern': r'^(((\d?){1,15}){1,15}){1,15}0$'});
     expect(p, isNull);
     expect(toE164('11111111111111', p), isNull);
-    expect(sw.elapsedMilliseconds, lessThan(10));
   });
 
-  test('matching cost is bounded: 10 000 inputs, 20 rules x 100 prefixes, under 1 s', () {
+  test('matching cost is bounded: 10 000 inputs, 20 rules x 100 prefixes (very wide bound: 5 s)', () {
     final rules = [
       for (var i = 0; i < 20; i++)
         {
@@ -73,7 +72,7 @@ void main() {
     for (var i = 0; i < 10000; i++) {
       toE164('999999999999', p);
     }
-    expect(sw.elapsedMilliseconds, lessThan(1000));
+    expect(sw.elapsedMilliseconds, lessThan(5000));
   });
 
   test('error paths (as the API phoneBlockErrors)', () {

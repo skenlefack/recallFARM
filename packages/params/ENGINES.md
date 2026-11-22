@@ -88,9 +88,10 @@ l'API et l'écran E02 par retour arrière catastrophique). Aucun motif venu d'un
 - L'ancienne clé `national_pattern` est refusée (bloc invalide).
 
 Un bloc invalide rend le bloc inutilisable à l'exécution (comme s'il était absent) ; la validation du studio
-(`apps/api/src/studio/pack-validation.ts`) le **refuse** (erreur), signale en **avertissement** un pack pays sans
-bloc `phone` (les inscriptions OTP de ce pays seraient refusées) et refuse un indicatif déjà porté par un autre
-pack pays publié.
+(`apps/api/src/studio/pack-validation.ts`) le **refuse** (erreur), refuse un indicatif déjà porté par un autre
+pack pays publié, et pour un pack pays **sans** bloc `phone` :
+- erreur si la version servie de ce pack en porte un (publication comme retour arrière : l'indicatif ne se perd pas) ;
+- sinon avertissement (les nouveaux numéros de ce pays ne recevront pas de code OTP).
 
 Normalisation d'une saisie (serveur `phoneToE164`/`normalisePhone`, mobile `toE164`, vecteurs `vectors/phone.json`) :
 1. retirer espaces, points, tirets ;
@@ -105,16 +106,24 @@ Pays connu selon l'entrée :
 - import en masse, ajout de membre : pays de l'organisation ;
 - E02 : pays choisi (un pays par pack pays installé portant un bloc valide ; aucune présélection, sauf s'il n'y en a qu'un) ;
 - entrées génériques `/v1/inbound/sms` et `/v1/inbound/ussd` : pays `DEFAULT_COUNTRY` de la configuration ;
-  numéro non E.164 après normalisation : rejet journalisé, aucune réponse envoyée ;
+  numéro non E.164 après normalisation : ignoré et journalisé, réponse 200 sans traitement (SMS `{ handled: false }`,
+  USSD `END` et un texte court ; jamais de 4xx qu'un agrégateur relancerait sans fin), aucun message envoyé ;
 - OTP et formulaire public : aucun (E.164 seul).
 
 Pays d'un numéro E.164 (`countryOfPhone`) : pack pays publié dont l'indicatif est le plus long préfixe du numéro ;
 deux packs au même indicatif (refusé par le studio) : le premier par code pays, avec un avertissement journalisé.
+Si la version servie d'un pack pays n'a pas de bloc valide, l'indicatif est repris de la plus haute version publiée ou
+retirée de ce pack qui en porte un (avertissement journalisé).
 
-OTP (anti-énumération, revue v6 M2) : la réponse ne dépend jamais de l'existence d'un compte.
-`POST /auth/otp/request` compte d'abord la demande pour le numéro (limite par numéro), puis refuse en 422 tout
-numéro dont aucun pack pays publié ne porte l'indicatif — que le compte existe ou non. `POST /auth/otp/verify`
-vérifie le code d'abord (401 sans code émis) ; le pays n'est déduit qu'à la création d'un nouveau compte.
+OTP (anti-énumération et disponibilité, revue v6 M2, contre-revue v7 B1) : la réponse ne dépend jamais de
+l'existence d'un compte ni de l'indicatif.
+- `POST /auth/otp/request` : compteur par numéro d'abord (429 au-delà), puis **toujours** `{ sent: true, retry_after_s }`.
+  Un code est stocké et envoyé seulement si le pays est connu : celui du compte existant (`users.country`, jamais
+  l'indicatif : un pack servi sans bloc `phone` ne bloque aucun compte existant), sinon celui dont un pack pays porte
+  l'indicatif. Sinon rien n'est stocké ni envoyé (journal, numéro masqué). `OTP_DEV_ECHO` (jamais en production)
+  ajoute `dev_code` seulement quand un code a été émis.
+- `POST /auth/otp/verify` : code vérifié d'abord (401 identique sans code émis) ; le pays n'est déduit de l'indicatif
+  qu'à la création d'un compte, après un code valide.
 
 Tests : `apps/api/src/params/phone.spec.ts` et `apps/mobile/test/core/params/country_phone_test.dart` lisent le
 même fichier `packages/params/vectors/phone.json`.

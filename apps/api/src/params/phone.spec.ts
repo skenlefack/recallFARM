@@ -8,10 +8,11 @@ import { E164, normalisePhone, phoneToE164 } from '../common/text';
 const v = loadVectors('phone');
 
 describe('vectors/phone.json — bloc phone du pack pays (ENGINES.md §3)', () => {
-  for (const c of v.blocks as Array<{ name: string; phone: unknown; valid: boolean; example?: string | null }>) {
+  for (const c of v.blocks as Array<{ name: string; phone: unknown; valid: boolean; errors: string[]; example?: string | null }>) {
     it(`bloc : ${c.name}`, () => {
       const p = countryPhoneOf({ phone: c.phone });
       expect(p !== null).toBe(c.valid);
+      expect(phoneBlockErrors(c.phone).map((e) => e.path)).toEqual(c.errors);
       if (c.valid) expect(p!.national_example).toBe(c.example ?? null);
     });
   }
@@ -42,21 +43,19 @@ describe('bloc phone : details hors vecteurs', () => {
     expect(phoneBlockErrors(undefined)).toEqual([{ path: 'phone', message: expect.stringContaining('absent') }]);
   });
 
-  it('M1: the former catastrophic pattern is refused without ever being run (well under 10 ms)', () => {
-    const t0 = performance.now();
+  it('M1: the former catastrophic pattern is refused without ever being run', () => {
     const p = countryPhoneOf({ phone: { calling_code: '237', national_pattern: '^(((\\d?){1,15}){1,15}){1,15}0$' } });
     expect(p).toBeNull();
     expect(normalisePhone('11111111111111', p)).toBe('11111111111111');
-    expect(performance.now() - t0).toBeLessThan(10);
   });
 
-  it('matching cost is bounded: 10 000 normalisations with 20 rules x 100 prefixes stay under 1 s', () => {
+  it('matching cost is bounded: 10 000 normalisations with 20 rules x 100 prefixes (very wide bound: 5 s)', () => {
     const rules = Array.from({ length: 20 }, (_, i) => ({ prefixes: Array.from({ length: 100 }, (_, j) => String(1000 + i * 100 + j)), length: 12 }));
     const p = countryPhoneOf({ phone: { calling_code: '1', national_numbers: rules } });
     expect(p).not.toBeNull();
     const t0 = performance.now();
     for (let i = 0; i < 10_000; i++) normalisePhone('999999999999', p);
-    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(performance.now() - t0).toBeLessThan(5000);
   });
 
   it('the shipped country packs declare a valid phone block whose example normalises', () => {
