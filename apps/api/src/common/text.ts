@@ -3,6 +3,8 @@ export function renderTemplate(text: string, vars: Record<string, string | numbe
   return text.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => (vars[k] === undefined || vars[k] === null ? '' : String(vars[k])));
 }
 
+export const E164 = /^\+[1-9]\d{7,14}$/;
+
 /**
  * Phone rules of a country, read from the `phone` block of its published country pack
  * (packages/params/ENGINES.md §3, params/phone.ts `countryPhoneOf`). The code knows no country.
@@ -10,24 +12,32 @@ export function renderTemplate(text: string, vars: Record<string, string | numbe
 export interface CountryPhone {
   /** ITU calling code, digits only (e.g. "237"). */
   calling_code: string;
-  /** Anchored pattern of a national number, digits only once spaces, dots and dashes are removed. */
-  national: RegExp;
+  /** National numbers of the country: a number is national when it has one rule's length and starts with one of its prefixes. */
+  national_numbers: Array<{ prefixes: string[]; length: number }>;
 }
 
-/** Longest national number a pack pattern is ever run on (E.164: 15 digits including the calling code). */
-const NATIONAL_MAX_DIGITS = 15;
+/** True when `digits` (digits only) is a national number of the country. No regular expression from a pack is ever run. */
+export function isNationalNumber(digits: string, phone: CountryPhone): boolean {
+  return phone.national_numbers.some((r) => digits.length === r.length && r.prefixes.some((p) => digits.startsWith(p)));
+}
 
 /**
- * Normalises a phone to E.164 when it can: `+…` kept, `00…` turned into `+…`; a national number is
- * completed with the calling code ONLY when a country phone block is given and the number matches its
- * national pattern. Anything else is returned cleaned but unchanged, for E164 to refuse.
+ * E.164 form of a typed phone, or null (ENGINES.md §3, vectors/phone.json; same rule as the mobile `toE164`):
+ * spaces, dots and dashes removed; `+…` kept; `00…` becomes `+…` (never a national number); digits only that
+ * form a national number of the given country get its calling code. The result must be E.164.
  */
-export function normalisePhone(raw: string, phone?: CountryPhone | null): string {
+export function phoneToE164(raw: string, phone?: CountryPhone | null): string | null {
   const s = raw.replace(/[\s.-]/g, '');
-  if (/^\+\d{8,15}$/.test(s)) return s;
-  if (/^00\d{8,15}$/.test(s)) return `+${s.slice(2)}`;
-  if (phone && s.length <= NATIONAL_MAX_DIGITS && /^\d+$/.test(s) && phone.national.test(s)) return `+${phone.calling_code}${s}`;
-  return s;
+  let out: string | null = null;
+  if (s.startsWith('+')) out = s;
+  else if (s.startsWith('00')) out = `+${s.slice(2)}`;
+  else if (phone && /^\d+$/.test(s) && isNationalNumber(s, phone)) out = `+${phone.calling_code}${s}`;
+  return out !== null && E164.test(out) ? out : null;
+}
+
+/** phoneToE164, or the cleaned input unchanged for E164 to refuse (callers report the error). */
+export function normalisePhone(raw: string, phone?: CountryPhone | null): string {
+  return phoneToE164(raw, phone) ?? raw.replace(/[\s.-]/g, '');
 }
 
 /** Validation message for a phone that is not E.164 after normalisePhone (with the country's calling code if known). */
@@ -36,8 +46,6 @@ export function phoneFormatError(phone?: CountryPhone | null): string {
     ? `format E.164 attendu (+${phone.calling_code}…) ou numéro national du pays`
     : 'format E.164 attendu (+ indicatif du pays) : aucun format national connu pour ce pays';
 }
-
-export const E164 = /^\+[1-9]\d{7,14}$/;
 
 /** Masks a phone for display to third parties (k-anonymised views, exports). */
 export function maskPhone(p: string): string {

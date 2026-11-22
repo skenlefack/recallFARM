@@ -18,7 +18,7 @@ Map<String, dynamic> otherCountry() => {
       'country': 'BJ',
       'currency': 'XOF',
       'objects': const [],
-      'phone': {'calling_code': '229', 'national_pattern': r'^\d{8}$', 'national_example': '90 00 00 01'},
+      'phone': {'calling_code': '229', 'national_numbers': [{'prefixes': ['9'], 'length': 8}], 'national_example': '90 00 00 01'},
     };
 
 Rig rigWith(List<Map<String, dynamic>> packs) {

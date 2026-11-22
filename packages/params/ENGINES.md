@@ -72,29 +72,49 @@ Un pack de niveau `pays` peut déclarer, au premier niveau (à côté de `countr
 (bloc introduit par `pays.CM@1.1.0` ; une version publiée ne change jamais de contenu, ADR-007)
 
 ```json
-"phone": { "calling_code": "237", "national_pattern": "^6\\d{8}$", "national_example": "6 90 00 00 01" }
+"phone": { "calling_code": "237", "national_numbers": [{ "prefixes": ["6"], "length": 9 }], "national_example": "6 90 00 00 01" }
 ```
 
-- `calling_code` : indicatif UIT, chiffres seuls, sans `+` ni `00` (`^[1-9]\d{0,2}$`).
-- `national_pattern` : motif d'un numéro national **complet**, appliqué aux chiffres seuls (espaces, points et
-  tirets retirés). Sous-ensemble commun JavaScript/Dart : ancré `^…$`, 64 caractères au plus, composé de
-  chiffres, `\d`, `[ ]`, `-`, `{ }`, `,`, `( )`, `|` (seulement entre parenthèses) et `?`. Pas de `+`, `*`,
-  `.`, `\w`… Un motif hors de ce sous-ensemble rend le bloc inutilisable (comme s'il était absent).
-- `national_example` (facultatif) : exemple affiché (indice de saisie E02) ; ignoré s'il ne respecte pas le motif.
+Forme **déclarative, sans expression régulière** (revue v6 M1 : un motif fourni par un pack pouvait bloquer
+l'API et l'écran E02 par retour arrière catastrophique). Aucun motif venu d'un pack n'est compilé ni exécuté.
 
-Normalisation d'un numéro saisi (serveur `normalisePhone`, mobile `toE164`) :
+- `calling_code` : indicatif UIT, texte de 1 à 3 chiffres, sans 0 initial, sans `+` ni `00`.
+- `national_numbers` : 1 à 20 règles `{ "prefixes": [...], "length": n }`. Un numéro national (chiffres seuls)
+  est valide s'il a la longueur `length` d'une règle **et** commence par l'un de ses `prefixes`.
+  - `length` : entier de 4 à `15 - longueur(calling_code)` (E.164 : 15 chiffres au plus, indicatif compris) ;
+  - `prefixes` : 1 à 100 textes de chiffres, chacun au plus aussi long que `length`.
+- `national_example` (facultatif) : exemple affiché (indice de saisie E02) ; s'il ne respecte pas les règles, il
+  est ignoré à l'exécution et signalé en erreur par la validation du studio.
+- L'ancienne clé `national_pattern` est refusée (bloc invalide).
+
+Un bloc invalide rend le bloc inutilisable à l'exécution (comme s'il était absent) ; la validation du studio
+(`apps/api/src/studio/pack-validation.ts`) le **refuse** (erreur), signale en **avertissement** un pack pays sans
+bloc `phone` (les inscriptions OTP de ce pays seraient refusées) et refuse un indicatif déjà porté par un autre
+pack pays publié.
+
+Normalisation d'une saisie (serveur `phoneToE164`/`normalisePhone`, mobile `toE164`, vecteurs `vectors/phone.json`) :
 1. retirer espaces, points, tirets ;
-2. `+…` reste tel quel, `00…` devient `+…` ;
-3. sinon, **seulement si un pays est connu** (pays de l'organisation pour l'import et l'ajout de membre ; pays
-   choisi sur E02) et que son pack publié (dernière version hors déploiement progressif, comme
-   `latestCountryPack`) porte un bloc `phone` valide, un numéro de 15 chiffres au plus qui respecte
-   `national_pattern` devient `+<calling_code><numéro>` ;
+2. `+…` reste tel quel ; `00…` devient `+…` (jamais un numéro national, même si une règle commence par 0) ;
+3. sinon, **seulement si un pays est connu** et que son pack publié (dernière version hors déploiement progressif,
+   comme `latestCountryPack`) porte un bloc valide : des chiffres seuls formant un numéro national deviennent
+   `+<calling_code><numéro>` ;
 4. le résultat doit respecter E.164 (`^\+[1-9]\d{7,14}$`), sinon refus avec un message clair
    (« format E.164 attendu (+237…) ou numéro national du pays », ou « … aucun format national connu pour ce pays »).
 
-Sans pays (OTP, formulaire public, SMS entrants) ou sans bloc `phone` : E.164 seul, aucun indicatif supposé.
-Le pays d'un nouveau compte est celui dont le pack publié porte l'indicatif le plus long préfixant le numéro ;
-aucun pack ne correspond : OTP refusé (422), aucun pays n'est inventé.
-Mobile E02 : un pays par pack pays installé portant un bloc valide ; aucune présélection, sauf s'il n'y en a qu'un.
-Tests : `apps/api/src/params/phone.spec.ts` et `apps/mobile/test/core/params/country_phone_test.dart`
-(mêmes tables de cas).
+Pays connu selon l'entrée :
+- import en masse, ajout de membre : pays de l'organisation ;
+- E02 : pays choisi (un pays par pack pays installé portant un bloc valide ; aucune présélection, sauf s'il n'y en a qu'un) ;
+- entrées génériques `/v1/inbound/sms` et `/v1/inbound/ussd` : pays `DEFAULT_COUNTRY` de la configuration ;
+  numéro non E.164 après normalisation : rejet journalisé, aucune réponse envoyée ;
+- OTP et formulaire public : aucun (E.164 seul).
+
+Pays d'un numéro E.164 (`countryOfPhone`) : pack pays publié dont l'indicatif est le plus long préfixe du numéro ;
+deux packs au même indicatif (refusé par le studio) : le premier par code pays, avec un avertissement journalisé.
+
+OTP (anti-énumération, revue v6 M2) : la réponse ne dépend jamais de l'existence d'un compte.
+`POST /auth/otp/request` compte d'abord la demande pour le numéro (limite par numéro), puis refuse en 422 tout
+numéro dont aucun pack pays publié ne porte l'indicatif — que le compte existe ou non. `POST /auth/otp/verify`
+vérifie le code d'abord (401 sans code émis) ; le pays n'est déduit qu'à la création d'un nouveau compte.
+
+Tests : `apps/api/src/params/phone.spec.ts` et `apps/mobile/test/core/params/country_phone_test.dart` lisent le
+même fichier `packages/params/vectors/phone.json`.

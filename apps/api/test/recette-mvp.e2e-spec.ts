@@ -566,7 +566,7 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
   });
 
   it("Q-MOB-CTRY-01: a national number is completed with the calling code of the cooperative's country pack, never a coded one", async () => {
-    // pays.CM ships a phone block (calling_code 237, national_pattern ^6\d{8}$).
+    // pays.CM ships a phone block (calling_code 237, national_numbers [{ prefixes: ['6'], length: 9 }]).
     const cm = await cooperative('+237690004510', 'CM', 'XAF');
     const ok = await importOne(cm.token, cm.orgId, '6 90 00 45 11');
     expect(ok).toMatchObject({ valid_rows: 1, errors: [] });
@@ -614,7 +614,7 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     const [pack] = await sql(`SELECT id FROM param_packs WHERE code = 'pays.SN'`);
     const doc = {
       pack: 'pays.SN', version: '1.1.0', level: 'pays', requires: { 'global.core': '^1.0.0' }, country: 'SN', currency: 'XOF', languages: ['fr'], objects: [],
-      phone: { calling_code: '221', national_pattern: '^7\\d{8}$', national_example: '77 000 00 01' },
+      phone: { calling_code: '221', national_numbers: [{ prefixes: ['7'], length: 9 }], national_example: '77 000 00 01' },
     };
     await sql(`INSERT INTO param_pack_versions (pack_id, version, status, content, published_at) VALUES ($1, '1.1.0', 'publie', $2, now())`, [pack.id, doc]);
     // eslint-disable-next-line @typescript-eslint/no-var-requires

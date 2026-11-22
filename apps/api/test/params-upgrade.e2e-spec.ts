@@ -89,7 +89,7 @@ describe('Q-PAR-PHONE-01 — base deja installee avec pays.CM@1.0.0 sans bloc ph
     expect(published.phone).toBeUndefined();
     expect(source.version).toBe('1.1.0');
     const { phone, version, ...rest } = source;
-    expect(phone).toEqual({ calling_code: '237', national_pattern: '^6\\d{8}$', national_example: '6 90 00 00 01' });
+    expect(phone).toEqual({ calling_code: '237', national_numbers: [{ prefixes: ['6'], length: 9 }], national_example: '6 90 00 00 01' });
     expect(version).toBe('1.1.0');
     const published100 = { ...published };
     delete published100.version;

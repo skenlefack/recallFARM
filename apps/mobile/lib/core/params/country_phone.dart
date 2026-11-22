@@ -1,24 +1,35 @@
 // Phone rules of a country, read from the `phone` block of its country pack
-// (packages/params/ENGINES.md §3). Same rules as apps/api/src/params/phone.ts
-// (RG-PAR-02): the app knows no country and no calling code by itself.
+// (packages/params/ENGINES.md §3, vectors/phone.json). Same rules as
+// apps/api/src/params/phone.ts and apps/api/src/common/text.ts (RG-PAR-02):
+// the app knows no country and no calling code by itself.
+//
+// The block is declarative (prefixes and lengths): no regular expression from
+// a pack is ever compiled or run, so a pack cannot freeze E02 (revue v6 M1).
 
 import 'resolution.dart';
 
-const _patternMaxLength = 64;
-final _callingCode = RegExp(r'^[1-9][0-9]{0,2}$');
-final _bareAllowed = RegExp(r'^[0-9\[\]{}(),|?-]*$');
-final _digitToken = RegExp(r'\\d');
-final _hasDigit = RegExp(r'[0-9]|\\d');
-final _e164 = RegExp(r'^\+[1-9][0-9]{7,14}$');
+const _maxRules = 20;
+const _maxPrefixes = 100;
+const _minLength = 4;
 
-/// Longest national number a pack pattern is ever run on (E.164: 15 digits).
-const _nationalMaxDigits = 15;
+/// E.164: at most 15 digits, calling code included.
+const _e164MaxDigits = 15;
+final _e164 = RegExp(r'^\+[1-9][0-9]{7,14}$');
+final _separators = RegExp(r'[\s.-]');
+
+class NationalRule {
+  const NationalRule(this.prefixes, this.length);
+  final List<String> prefixes;
+  final int length;
+
+  bool matches(String digits) => digits.length == length && prefixes.any(digits.startsWith);
+}
 
 class CountryPhone {
   const CountryPhone({
     required this.country,
     required this.callingCode,
-    required this.national,
+    required this.nationalNumbers,
     this.nationalExample,
   });
 
@@ -28,60 +39,90 @@ class CountryPhone {
   /// ITU calling code, digits only (e.g. "237").
   final String callingCode;
 
-  /// Anchored pattern of a national number (digits only).
-  final RegExp national;
+  /// National numbers: one rule's length and one of its prefixes.
+  final List<NationalRule> nationalNumbers;
 
   /// Example shown as a hint, or null.
   final String? nationalExample;
 
   /// `+<calling code>` as displayed next to the number.
   String get dialCode => '+$callingCode';
+
+  bool isNational(String digits) => nationalNumbers.any((r) => r.matches(digits));
 }
 
-/// Why a `phone.national_pattern` is refused, or null when usable. Anchored
-/// `^…$`, digits, `\d`, `[ ] - { } , ( ) | ?`, `|` only inside parentheses.
-String? nationalPatternError(String pattern) {
-  if (pattern.length > _patternMaxLength) return 'motif trop long';
-  if (pattern.length < 2 || !pattern.startsWith('^') || !pattern.endsWith(r'$')) {
-    return 'motif non ancre (^…\$)';
+bool _isDigits(String s) => s.isNotEmpty && s.codeUnits.every((c) => c >= 0x30 && c <= 0x39);
+
+/// Integer value of a JSON number (9 or 9.0, as JavaScript's Number.isInteger), else null.
+int? _integer(Object? v) => v is num && v.isFinite && v == v.roundToDouble() ? v.toInt() : null;
+
+/// Problems of a `phone` block (paths as the API `phoneBlockErrors`); empty when usable.
+List<String> phoneBlockErrors(Object? block) {
+  if (block == null) return const ['phone'];
+  if (block is! Map) return const ['phone'];
+  final out = <String>[];
+  final cc = block['calling_code'];
+  final ccOk = cc is String && cc.length <= 3 && _isDigits(cc) && cc[0] != '0';
+  if (!ccOk) out.add('phone.calling_code');
+  if (block.containsKey('national_pattern')) out.add('phone.national_pattern');
+  final rules = block['national_numbers'];
+  if (rules is! List || rules.isEmpty || rules.length > _maxRules) {
+    out.add('phone.national_numbers');
+    return out;
   }
-  final inner = pattern.substring(1, pattern.length - 1);
-  final bare = inner.replaceAll(_digitToken, '');
-  if (!_bareAllowed.hasMatch(bare)) return 'caractere non autorise';
-  if (!_hasDigit.hasMatch(inner)) return 'motif vide';
-  var depth = 0;
-  for (final ch in bare.split('')) {
-    if (ch == '(') {
-      depth++;
-    } else if (ch == ')') {
-      depth--;
-    } else if (ch == '|' && depth == 0) {
-      return "alternative '|' hors parentheses";
+  final maxLength = _e164MaxDigits - (ccOk ? cc.length : 1);
+  for (var i = 0; i < rules.length; i++) {
+    final rp = 'phone.national_numbers[$i]';
+    final r = rules[i];
+    if (r is! Map) {
+      out.add(rp);
+      continue;
     }
-    if (depth < 0) return 'parentheses desequilibrees';
+    final len = _integer(r['length']);
+    final lenOk = len != null && len >= _minLength && len <= maxLength;
+    if (!lenOk) out.add('$rp.length');
+    final prefixes = r['prefixes'];
+    if (prefixes is! List || prefixes.isEmpty || prefixes.length > _maxPrefixes) {
+      out.add('$rp.prefixes');
+      continue;
+    }
+    for (var j = 0; j < prefixes.length; j++) {
+      final p = prefixes[j];
+      if (p is! String || !_isDigits(p) || (lenOk && p.length > len)) out.add('$rp.prefixes[$j]');
+    }
   }
-  if (depth != 0) return 'parentheses desequilibrees';
-  try {
-    RegExp(pattern);
-  } on FormatException catch (e) {
-    return 'motif invalide : ${e.message}';
+  if (out.isEmpty && block['national_example'] is String) {
+    final digits = (block['national_example'] as String).replaceAll(RegExp(r'\s'), '');
+    if (!_isDigits(digits) || !_rulesOf(block).any((r) => r.matches(digits))) out.add('phone.national_example');
   }
-  return null;
+  return out;
+}
+
+List<NationalRule> _rulesOf(Map block) => [
+      for (final r in block['national_numbers'] as List)
+        NationalRule([for (final p in (r as Map)['prefixes'] as List) p as String], _integer(r['length'])!)
+    ];
+
+/// The checked phone [block] of [country], or null when absent/unusable. A
+/// wrong example is dropped, it does not make the block unusable.
+CountryPhone? countryPhoneOfBlock(String country, Object? block) {
+  final errors = phoneBlockErrors(block);
+  if (errors.any((e) => e != 'phone.national_example')) return null;
+  final b = block as Map;
+  final ex = b['national_example'];
+  return CountryPhone(
+    country: country,
+    callingCode: b['calling_code'] as String,
+    nationalNumbers: _rulesOf(b),
+    nationalExample: errors.isEmpty && ex is String ? ex : null,
+  );
 }
 
 /// The checked `phone` block of a country pack, or null when absent/unusable.
 CountryPhone? countryPhoneOf(ParamPack pack) {
   final country = pack.country;
-  final b = pack.raw['phone'];
-  if (pack.level != 'pays' || country == null || b is! Map) return null;
-  final code = b['calling_code'];
-  final pattern = b['national_pattern'];
-  if (code is! String || !_callingCode.hasMatch(code)) return null;
-  if (pattern is! String || nationalPatternError(pattern) != null) return null;
-  final national = RegExp(pattern);
-  final ex = b['national_example'];
-  final example = ex is String && national.hasMatch(ex.replaceAll(RegExp(r'\s'), '')) ? ex : null;
-  return CountryPhone(country: country, callingCode: code, national: national, nationalExample: example);
+  if (pack.level != 'pays' || country == null) return null;
+  return countryPhoneOfBlock(country, pack.raw['phone']);
 }
 
 /// Countries offered for a phone number: one entry per installed country pack
@@ -102,17 +143,18 @@ List<CountryPhone> countryPhones(Iterable<ParamPack> packs) {
   return out;
 }
 
-/// E.164 form of a typed number, or null when it cannot be one: `+…` and `00…`
-/// are taken as international; a national number needs [phone] and must match
-/// its national pattern (same rule as the API `normalisePhone`).
+/// E.164 form of a typed number, or null (same rule as the API `phoneToE164`):
+/// separators removed; `+…` kept; `00…` becomes `+…` (never a national
+/// number); digits only forming a national number of [phone] get its calling
+/// code. The result must be E.164.
 String? toE164(String typed, CountryPhone? phone) {
-  final s = typed.replaceAll(RegExp(r'[\s.-]'), '');
+  final s = typed.replaceAll(_separators, '');
   String? out;
   if (s.startsWith('+')) {
     out = s;
   } else if (s.startsWith('00')) {
     out = '+${s.substring(2)}';
-  } else if (phone != null && s.length <= _nationalMaxDigits && RegExp(r'^[0-9]+$').hasMatch(s) && phone.national.hasMatch(s)) {
+  } else if (phone != null && _isDigits(s) && phone.isNational(s)) {
     out = '+${phone.callingCode}$s';
   }
   return out != null && _e164.hasMatch(out) ? out : null;

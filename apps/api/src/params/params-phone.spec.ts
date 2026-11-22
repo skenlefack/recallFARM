@@ -20,13 +20,13 @@ function service(rows: Row[]): ParamsService {
 }
 
 describe('ParamsService country phone (pack pays publie, Q-MOB-CTRY-01)', () => {
-  const cm = { calling_code: '237', national_pattern: '^6\\d{8}$', national_example: '6 90 00 00 01' };
+  const cm = { calling_code: '237', national_numbers: [{ prefixes: ['6'], length: 9 }], national_example: '6 90 00 00 01' };
 
   it('reads the phone block of the latest published version, outside progressive rollouts', async () => {
     const s = service([
       pays('CM', '1.0.0'),
       pays('CM', '1.1.0', cm),
-      pays('CM', '1.2.0', { calling_code: '999', national_pattern: '^6\\d{8}$' }, { percent: 10 }),
+      pays('CM', '1.2.0', { calling_code: '999', national_numbers: [{ prefixes: ['6'], length: 9 }] }, { percent: 10 }),
     ]);
     expect(await s.countryPhone('CM')).toMatchObject({ calling_code: '237', national_example: '6 90 00 00 01' });
     expect((await s.countryPack('CM'))?.version).toBe('1.1.0');
@@ -43,7 +43,7 @@ describe('ParamsService country phone (pack pays publie, Q-MOB-CTRY-01)', () => 
   it('finds the country owning the calling code of an E.164 number (longest code wins)', async () => {
     const s = service([
       pays('CM', '1.0.0', cm),
-      pays('XA', '1.0.0', { calling_code: '2', national_pattern: '^\\d{9}$' }),
+      pays('XA', '1.0.0', { calling_code: '2', national_numbers: [{ prefixes: ['2'], length: 11 }] }),
       pays('SN', '1.0.0'),
     ]);
     expect(await s.countryOfPhone('+237690000001')).toBe('CM');
