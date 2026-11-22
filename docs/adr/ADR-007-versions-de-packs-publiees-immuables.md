@@ -53,6 +53,18 @@ provenance `pack@version` (RG-PAR-01, `param_version` des sujets) ne designerait
   garder de connexion pendant le recalcul ; un bail expire (instance tombee) est repris. Index
   `reminders_protocol_open_idx` et `param_publications_version_action_idx` (migration reversible
   `RecomputeIndexes1761500000010`). Protocole retire / ajoute, rappels manuels : Q-PAR-RECOMP-01 (PO).
+  Le retour arriere du studio planifie le meme recalcul (revue v10 M-1). La portee est l'union sur TOUTES
+  les versions servies du pack, deploiements progressifs compris (v10 m-4) ; l'impact affiche par le diff
+  du studio est cette meme portee (v10 m-8). Un travail `recompute_partial` est repris au plus
+  `RECOMPUTE_MAX_RETRIES` fois (3), puis clos `recompute_failed` (log error) (v10 m-6).
+- Dette acceptee (revue v10 m-1, m-2, m-3, m-5) : la file de recalcul est sure pour un deploiement a UNE
+  instance (cas du pilote). A plusieurs instances : un travail cree pendant la reclamation d'un autre peut
+  attendre le passage suivant (verrou en `try`), un travail solde peut etre rejoue (pas de revalidation a la
+  reclamation), le bail de 30 min n'est pas renouvele (recalcul > 30 min repris en double), le cache de pile
+  d'une autre instance peut avoir 30 s de retard. A traiter avant toute mise a l'echelle horizontale
+  (Q-PAR-RECOMP-02). Premiere installation d'un pack sur une base existante : aucun recalcul (v10 m-9), un
+  nouveau pack de filiere ou d'organisation qui redefinit une maladie ou un plan ne s'applique aux rappels
+  ouverts qu'au prochain acte du sujet.
 - Une source proposee en `teste` n'a pas d'auteur : sa publication exige une approbation par une autre
   personne que le publieur (quatre yeux, RG-PAR-04). Elle ne se publie pas telle quelle : ses changements
   se reportent dans un brouillon issu de la version servie (runbook `docs/DEPLOIEMENT.md` §5).

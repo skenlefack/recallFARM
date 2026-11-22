@@ -72,6 +72,16 @@ une migration destructive impose une sauvegarde préalable, §6).
 Avec la CI : les images sont publiées sur `ghcr.io/<organisation>/recallfarm-{api,web}:<sha>` ; définir
 `REGISTRY=ghcr.io/<organisation>` et `TAG=<sha>` puis `docker compose pull && docker compose up -d`.
 
+Migration `RecomputeIndexes1761500000010` (index des rappels ouverts par protocole et des marqueurs de
+`param_publications`) : `CREATE INDEX` simple, non `CONCURRENTLY`, dans la transaction des migrations,
+avant l'ouverture du port (l'API ne répond pas pendant ce temps). Elle bloque les écritures sur `reminders`
+le temps de la construction : quelques secondes pour 1 M de rappels ; au-delà de quelques millions de
+lignes, créer l'index à la main avec `CREATE INDEX CONCURRENTLY` avant le déploiement (la migration
+échouera alors sur l'index existant : la marquer exécutée). Les numéros 008 et 009 sont sautés
+volontairement (`data-source.ts`) : toute nouvelle migration prend un numéro supérieur à 010.
+Les recalculs partiels sont repris au plus `RECOMPUTE_MAX_RETRIES` fois (3 par défaut), puis abandonnés
+(`recompute_failed`, log error). File de recalcul sûre pour une seule instance d'API (dette Q-PAR-RECOMP-02).
+
 Packs de paramètres (ADR-007) : au démarrage, l'API importe `packages/params/packs`. Une source n'est
 publiée que si les versions servies du pack viennent toutes d'un import de source ; si le studio a publié
 la version servie (complète ou en déploiement progressif), la source est seulement proposée au studio
