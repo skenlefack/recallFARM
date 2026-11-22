@@ -128,10 +128,11 @@ describe('Q-PAR-PHONE-01 — base deja installee avec pays.CM@1.0.0 sans bloc ph
     expect(rows.map((r) => r.version)).toEqual(['1.0.0']);
     hash100 = rows[0].content_hash;
     const http = request(app.getHttpServer());
-    // Same answer as for any number (contre-revue v7 B1/M2); nothing stored nor sent.
+    // Same answer as for any number (contre-revue v7 B1/M2); a decoy code only, no SMS (v8 M-1).
     const r = await http.post('/v1/auth/otp/request').send({ phone: '+237690009001' }).expect(200);
     expect(r.body).toEqual({ sent: true, retry_after_s: 60 });
-    expect(await sql(`SELECT 1 FROM otp_codes WHERE phone = '+237690009001'`)).toEqual([]);
+    await new Promise((done) => setTimeout(done, 300)); // the SMS would leave outside the answer path
+    expect(await sql(`SELECT 1 FROM outbound_messages WHERE recipient_phone = '+237690009001'`)).toEqual([]);
     await app.close();
     app = undefined;
   });

@@ -653,17 +653,50 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     }
   }
   const otpSent = async (phone: string) => sql(`SELECT 1 FROM outbound_messages WHERE recipient_phone = $1 AND template_code = 'otp_sms'`, [phone]);
+  /** The OTP SMS leaves outside the answer path (contre-revue v8 M-1): wait for its journal row, or for its absence. */
+  async function otpSentEventually(phone: string, count: number): Promise<number> {
+    let n = 0;
+    for (let i = 0; i < 50; i++) {
+      n = (await otpSent(phone)).length;
+      if (n >= count) return n;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return n;
+  }
 
-  it('contre-revue v7 B1/M2: OTP request always answers { sent: true }; no account and no pack for the calling code: nothing stored nor sent', async () => {
+  it('contre-revue v7 B1/M2, v8 M-1: OTP request always answers { sent: true }; no account and no pack for the calling code: no SMS (decoy code only)', async () => {
     await withoutDevEcho(async () => {
       const r = await http.post('/v1/auth/otp/request').send({ phone: '+33612345678' }).expect(200);
       expect(r.body).toEqual({ sent: true, retry_after_s: 60 });
     });
-    expect(await sql(`SELECT 1 FROM otp_codes WHERE phone = '+33612345678'`)).toEqual([]);
-    expect(await otpSent('+33612345678')).toEqual([]);
-    // verify checks the code first: no code was issued, so 401 (the country is only needed to create an account).
+    expect(await otpSentEventually('+33612345678', 1)).toBe(0);
+    // verify checks the code first: the decoy code is never right, so 401 (no account is created).
     await http.post('/v1/auth/otp/verify').send({ phone: '+33612345678', code: '123456' }).expect(401);
     expect(await sql(`SELECT 1 FROM users WHERE phone = '+33612345678'`)).toEqual([]);
+  });
+
+  it('contre-revue v8 M-1: request then 6 wrong codes give the same statuses AND bodies with and without account', async () => {
+    // +33 account created by the import of a CM cooperative (any E.164 is accepted there); +33 has no country pack.
+    const coop = await cooperative('+237690004590', 'CM', 'XAF');
+    const imp = await importOne(coop.token, coop.orgId, '+33612349001');
+    await http.post(`/v1/imports/${imp.job_id}/commit`).set(auth(coop.token)).expect(200);
+    expect(await sql(`SELECT country FROM users WHERE phone = '+33612349001'`)).toEqual([{ country: 'CM' }]);
+    const shape = (r: { status: number; body: any }) => ({ status: r.status, body: r.body });
+    await withoutDevEcho(async () => {
+      const steps: Array<[unknown, unknown]> = [];
+      const ask = (phone: string) => http.post('/v1/auth/otp/request').send({ phone });
+      steps.push([shape(await ask('+33612349001')), shape(await ask('+33612349002'))]);
+      for (let i = 0; i < 6; i++) {
+        const bad = (phone: string) => http.post('/v1/auth/otp/verify').send({ phone, code: '000000' });
+        steps.push([shape(await bad('+33612349001')), shape(await bad('+33612349002'))]);
+      }
+      for (const [withAccount, without] of steps) expect(withAccount).toEqual(without);
+      expect(steps.map(([a]) => (a as { status: number }).status)).toEqual([200, 401, 401, 401, 401, 401, 429]);
+      expect((steps[1][0] as { body: any }).body.error.message).toBe('Code invalide');
+    });
+    // The account got its SMS (outside the answer path); the number without account never gets one.
+    expect(await otpSentEventually('+33612349001', 1)).toBe(1);
+    expect(await otpSentEventually('+33612349002', 1)).toBe(0);
   });
 
   it('revue v6 M2 / v7: OTP answers never reveal whether an account exists (same status and body, request and verify)', async () => {
@@ -677,10 +710,9 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
       const [withAccount, without] = [await ask('+33612340001'), await ask('+33612340002')];
       expect(shape(withAccount)).toEqual({ status: 200, body: { sent: true, retry_after_s: 60 } });
       expect(shape(withAccount)).toEqual(shape(without));
-      // The existing account gets its code (its country is users.country); the unknown number gets nothing.
-      expect(await otpSent('+33612340001')).not.toEqual([]);
-      expect(await otpSent('+33612340002')).toEqual([]);
-      expect(await sql(`SELECT 1 FROM otp_codes WHERE phone = '+33612340002'`)).toEqual([]);
+      // The existing account gets its code (its country is users.country); the unknown number gets no SMS.
+      expect(await otpSentEventually('+33612340001', 1)).toBe(1);
+      expect(await otpSentEventually('+33612340002', 1)).toBe(0);
 
       // The per-number counter applies first, whatever the answer would be (3 requests per window: the 4th is 429).
       for (let i = 0; i < 2; i++) {
@@ -720,9 +752,11 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
       await withoutDevEcho(async () => {
         expect((await http.post('/v1/auth/otp/request').send({ phone: '+237690004580' }).expect(200)).body).toEqual({ sent: true, retry_after_s: 60 });
       });
-      expect((await otpSent('+237690004580')).length).toBe(before + 1);
+      expect(await otpSentEventually('+237690004580', before + 1)).toBe(before + 1);
       // A new +237 number: the calling code still comes from the latest pays.CM version that has a phone block.
       expect(await params.countryOfPhone('+237690004581')).toBe('CM');
+      // Same fallback for national numbers (imports, members, generic inbound entries; contre-revue v8 m-1).
+      expect(await params.countryPhone('CM')).toMatchObject({ calling_code: '237' });
       const fresh = await login('+237690004581');
       expect((await sql(`SELECT country FROM users WHERE id = $1`, [fresh.user.id]))[0].country).toBe('CM');
     } finally {

@@ -135,13 +135,25 @@ const CB = { 'x-callback-token': 'cb-secret' };
 
 const sessions = new Map<string, { token: string; id: string }>();
 
+/** The OTP SMS leaves after the answer (contre-revue v8 M-1): wait until the fake aggregator received it. */
+async function waitForSms<T>(find: () => T | undefined): Promise<T | undefined> {
+  for (let i = 0; i < 100; i++) {
+    const hit = find();
+    if (hit) return hit;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return undefined;
+}
+
 /** Logs in once per phone (OTP requests are limited per number). */
 async function login(phone: string): Promise<{ token: string; id: string }> {
   const cached = sessions.get(phone);
   if (cached) return cached;
   // OTP SMS also goes through the connector: read the code from the fake aggregator.
+  const before = received.length;
   await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
-  const otpSms = [...received].reverse().find((r) => r.path === '/v1/sms/messages' && r.body.to === phone.slice(1));
+  // Only messages received after this request: an earlier SMS to the same number is not the code.
+  const otpSms = await waitForSms(() => received.slice(before).find((r) => r.path === '/v1/sms/messages' && r.body.to === phone.slice(1)));
   const code = /(\d{6})/.exec(String(otpSms?.body.message))?.[1];
   expect(code).toBeDefined();
   const r = await http.post('/v1/auth/otp/verify').send({ phone, code }).expect(200);
@@ -211,10 +223,15 @@ describe('declarative connectors', () => {
     const before = received.length;
     await http.post('/v1/auth/otp/request').send({ phone: '+237690000005' }).expect(200);
     // The SMS of this request, not the first one ever received (order-independent).
-    const sms = received.slice(before).find((r) => r.path === '/v1/sms/messages' && r.body.to === '237690000005');
+    const sms = await waitForSms(() => received.slice(before).find((r) => r.path === '/v1/sms/messages' && r.body.to === '237690000005'));
     expect(sms?.headers.authorization).toBe('Bearer agg-token');
     expect(sms?.body).toMatchObject({ from: 'RecallFarm', to: '237690000005' });
-    const rows = await db.query(`SELECT provider_ref, cost_minor::int AS cost, currency, body FROM outbound_messages WHERE template_code = 'otp_sms' ORDER BY queued_at DESC LIMIT 1`);
+    // The journal row is completed once the aggregator has answered (after the HTTP answer of the OTP request).
+    let rows = { rows: [] as any[] };
+    for (let i = 0; i < 100 && !rows.rows[0]?.provider_ref; i++) {
+      rows = await db.query(`SELECT provider_ref, cost_minor::int AS cost, currency, body FROM outbound_messages WHERE template_code = 'otp_sms' ORDER BY queued_at DESC LIMIT 1`);
+      if (!rows.rows[0]?.provider_ref) await new Promise((r) => setTimeout(r, 20));
+    }
     expect(rows.rows[0]).toMatchObject({ provider_ref: expect.stringMatching(/^MSG-/), cost: 20, currency: 'XAF', body: null });
   });
 

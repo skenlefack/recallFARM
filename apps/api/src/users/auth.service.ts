@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { createHash, randomInt } from 'crypto';
+import { createHash, randomBytes, randomInt } from 'crypto';
 import { DataSource, IsNull } from 'typeorm';
 import { TokenService } from '../common/auth';
 import { Errors } from '../common/errors';
@@ -50,12 +50,15 @@ export class AuthService {
   }
 
   /**
-   * POST /auth/otp/request — 3 requests / 15 min / number (05 §22). Always the same answer { sent: true } after the
-   * per-number counter, whatever the calling code and whether an account exists (no enumeration, contre-revue v7 B1).
-   * A code is stored and sent only when the country is known: the account's own country (users.country, never the
-   * calling code: a country pack served without phone block never locks existing accounts out), or else the country
-   * whose published pack owns the calling code. Otherwise nothing is stored nor sent (logged, number masked).
-   * OTP_DEV_ECHO (never in production) adds dev_code only when a code was really issued.
+   * POST /auth/otp/request — 3 requests / 15 min / number (05 §22). Nothing in the answer, its status or its time
+   * depends on whether an account exists or on the calling code (no enumeration, contre-revue v7 B1 and v8 M-1):
+   * - the per-number counter first, then ALWAYS { sent: true } ;
+   * - a code row is ALWAYS stored (same TTL, same attempt counter): a real code when the country is known — the
+   *   account's own country (users.country, never the calling code), else the country whose pack owns the calling
+   *   code — otherwise a decoy (hash of a random secret, never sent), so that verify answers "Code invalide" then 429
+   *   exactly as for an account;
+   * - the SMS leaves outside the answer path (deliverOtp, errors journaled): the provider never changes the answer.
+   * OTP_DEV_ECHO (never in production) adds dev_code only when a real code was issued.
    */
   async requestOtp(rawPhone: string) {
     const phone = this.phone(rawPhone);
@@ -65,20 +68,30 @@ export class AuthService {
     const answer = { sent: true, retry_after_s: 60 };
     const user = await this.ds.getRepository(User).findOne({ where: { phone } });
     const country = user ? user.country : await this.params.countryOfPhone(phone);
-    if (!country) {
-      this.logger.log(`OTP non emis : ni compte ni pack pays publie pour l'indicatif de ${maskPhone(phone)}`);
+    const code = country ? String(randomInt(0, 1_000_000)).padStart(6, '0') : null;
+    const secret = code ?? randomBytes(32).toString('hex'); // decoy: never a 6-digit code, never sent
+    await this.ds.getRepository(OtpCode).save({ phone, code_hash: this.hash(phone, secret), expires_at: new Date(Date.now() + OTP_TTL_MS) });
+    if (!code || !country) {
+      this.logger.log(`OTP non envoye : ni compte ni pack pays publie pour l'indicatif de ${maskPhone(phone)} (code leurre)`);
       return answer;
     }
-    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-    await this.ds.getRepository(OtpCode).save({ phone, code_hash: this.hash(phone, code), expires_at: new Date(Date.now() + OTP_TTL_MS) });
     const lang = user?.locale === 'en' ? 'en' : 'fr';
-    const resolved = await this.params.resolveBase(country);
-    const text = renderTemplate(this.params.template(resolved, 'otp_sms', 'sms', lang) ?? 'RecallFarm: votre code est {{code}}.', { code });
-    await this.messaging.send({ channel: 'sms', phone, text, template_code: 'otp_sms', lang, user_id: user?.id ?? null, sensitive: true });
+    setImmediate(() => {
+      this.deliverOtp(phone, code, country, lang, user?.id ?? null).catch((e: Error) =>
+        this.logger.error(`envoi de l'OTP a ${maskPhone(phone)} en echec : ${e.message}`),
+      );
+    });
     return { ...answer, ...(cfg.otpDevEcho ? { dev_code: code } : {}) };
   }
 
-  /** POST /auth/otp/verify — the code is checked first (401 when none was issued); the country only matters to create an account. */
+  /** Renders and sends the OTP SMS (after the answer: journaled by MessagingService, failures logged by the caller). */
+  private async deliverOtp(phone: string, code: string, country: string, lang: string, userId: string | null): Promise<void> {
+    const resolved = await this.params.resolveBase(country);
+    const text = renderTemplate(this.params.template(resolved, 'otp_sms', 'sms', lang) ?? 'RecallFarm: votre code est {{code}}.', { code });
+    await this.messaging.send({ channel: 'sms', phone, text, template_code: 'otp_sms', lang, user_id: userId, sensitive: true });
+  }
+
+  /** POST /auth/otp/verify — the code is checked first (401, decoy codes included); the country only matters to create an account. */
   async verifyOtp(rawPhone: string, code: string, provisionalUserId?: string) {
     const phone = this.phone(rawPhone);
     const repo = this.ds.getRepository(OtpCode);
