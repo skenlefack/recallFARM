@@ -228,7 +228,8 @@ export class StudioService {
     errors.push(...phone.errors);
     const warnings = phone.warnings;
     await this.ds.getRepository(ParamTestRun).save({ version_id: v.id, kind: 'schema', passed: errors.length === 0, report: { errors, warnings } });
-    return { valid: errors.length === 0, errors, warnings };
+    // `warnings` only when there are some: the answer of a pack without remark is unchanged ({ valid, errors }).
+    return { valid: errors.length === 0, errors, ...(warnings.length ? { warnings } : {}) };
   }
 
   /** Runs the shared vectors with the draft in the stack + a protocol timeline simulation. */

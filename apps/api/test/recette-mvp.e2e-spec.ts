@@ -456,9 +456,9 @@ describe('recette MVP — aucun pays ni devise code en dur', () => {
   });
 
   /** Publishes a minimal country pack (the repository only ships pays.CM). */
-  async function publishCountryPack(country: string, currency: string, objects: unknown[] = []): Promise<void> {
+  async function publishCountryPack(country: string, currency: string, objects: unknown[] = [], phone?: unknown): Promise<void> {
     const [pack] = await sql(`INSERT INTO param_packs (code, level, scope_ref, title) VALUES ($1, 'pays', $2, $1) RETURNING id`, [`pays.${country}`, country]);
-    const doc = { pack: `pays.${country}`, version: '1.0.0', level: 'pays', requires: { 'global.core': '^1.0.0' }, country, currency, languages: ['fr'], objects };
+    const doc = { pack: `pays.${country}`, version: '1.0.0', level: 'pays', requires: { 'global.core': '^1.0.0' }, country, currency, languages: ['fr'], objects, ...(phone ? { phone } : {}) };
     await sql(`INSERT INTO param_pack_versions (pack_id, version, status, content, published_at) VALUES ($1, '1.0.0', 'publie', $2, now())`, [pack.id, doc]);
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     app.get(require('../src/params/params.service').ParamsService).invalidate();
@@ -487,7 +487,8 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     await publishCountryPack('SN', 'XOF', [
       { kind: 'plan_price', code: 'pro', currency: 'XOF', monthly_minor: 1500, yearly_minor: 15000 },
       { kind: 'payment_method', code: 'wave', label: 'Wave' },
-    ]);
+    // The phone block lets +221 numbers sign in by OTP (calling code of a published pack, revue v6 M2).
+    ], { calling_code: '221', national_numbers: [{ prefixes: ['7'], length: 9 }], national_example: '77 000 00 01' });
     const coop = await cooperative('+237690004502', 'SN', 'XOF');
     const imp = await importOne(coop.token, coop.orgId, '+221770004503');
     expect(imp.valid_rows).toBe(1);
@@ -579,20 +580,23 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     expect(bad.valid_rows).toBe(0);
     expect(bad.errors).toEqual([{ row: 2, field: 'phone', message: expect.stringContaining('+237') }]);
 
-    // A country pack without phone block (pays.SN published by the test above): E.164 only, clear message,
-    // and above all no "+237" invented for a Senegalese cooperative.
-    const sn = await cooperative('+237690004513', 'SN', 'XOF');
+    // A country without phone block (ZY: no country pack at all): E.164 only, clear message,
+    // and above all no "+237" invented for a cooperative of another country.
+    const sn = await cooperative('+237690004513', 'ZY', 'ZZZ');
     const national = await importOne(sn.token, sn.orgId, '690004514');
     expect(national.valid_rows).toBe(0);
     expect(national.errors).toEqual([{ row: 2, field: 'phone', message: expect.stringContaining('aucun format national') }]);
     expect((await importOne(sn.token, sn.orgId, '+221770004515')).valid_rows).toBe(1);
+    // pays.SN has a phone block: its national numbers are completed with +221.
+    const snCoop = await cooperative('+237690004516', 'SN', 'XOF');
+    expect((await importOne(snCoop.token, snCoop.orgId, '77 000 45 17')).preview[0].phone).toBe('+221770004517');
   });
 
   it('Q-MOB-CTRY-01: adding a member by national number follows the organisation country pack', async () => {
     const cm = await cooperative('+237690004520', 'CM', 'XAF');
     const r = await http.post(`/v1/organisations/${cm.orgId}/members`).set(auth(cm.token)).send({ phone: '690004521', name: 'Agent', role: 'agent' }).expect(201);
     expect(r.body.phone).toBe('+237690004521');
-    const sn = await cooperative('+237690004522', 'SN', 'XOF');
+    const sn = await cooperative('+237690004522', 'ZY', 'ZZZ');
     const refused = await http.post(`/v1/organisations/${sn.orgId}/members`).set(auth(sn.token)).send({ phone: '690004523', role: 'agent' }).expect(422);
     expect(refused.body.error.fields.phone).toContain('aucun format national');
   });
@@ -609,17 +613,7 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     expect((await sql(`SELECT country FROM users WHERE id = $1`, [u.user.id]))[0].country).toBe('CM');
   });
 
-  it('Q-MOB-CTRY-01: a +221 account is created in SN once pays.SN publishes calling code 221 (not in CM)', async () => {
-    // New version 1.1.0 of pays.SN (published without phone block by the tests above), with a phone block.
-    const [pack] = await sql(`SELECT id FROM param_packs WHERE code = 'pays.SN'`);
-    const doc = {
-      pack: 'pays.SN', version: '1.1.0', level: 'pays', requires: { 'global.core': '^1.0.0' }, country: 'SN', currency: 'XOF', languages: ['fr'], objects: [],
-      phone: { calling_code: '221', national_numbers: [{ prefixes: ['7'], length: 9 }], national_example: '77 000 00 01' },
-    };
-    await sql(`INSERT INTO param_pack_versions (pack_id, version, status, content, published_at) VALUES ($1, '1.1.0', 'publie', $2, now())`, [pack.id, doc]);
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    app.get(require('../src/params/params.service').ParamsService).invalidate();
-
+  it('Q-MOB-CTRY-01: a new +221 account is created in SN, whose published pack owns calling code 221 (not in CM)', async () => {
     const u = await login('+221770004540');
     expect((await sql(`SELECT country FROM users WHERE id = $1`, [u.user.id]))[0].country).toBe('SN');
   });
@@ -628,9 +622,34 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     const r = await http.post('/v1/auth/otp/request').send({ phone: '+33612345678' }).expect(422);
     expect(r.body.error.fields.phone).toContain('aucun pays');
     expect(await sql(`SELECT 1 FROM otp_codes WHERE phone = '+33612345678'`)).toEqual([]);
-    const v = await http.post('/v1/auth/otp/verify').send({ phone: '+33612345678', code: '123456' }).expect(422);
-    expect(v.body.error.fields.phone).toContain('aucun pays');
+    // verify checks the code first: no code was issued, so 401 (the country is only needed to create an account).
+    await http.post('/v1/auth/otp/verify').send({ phone: '+33612345678', code: '123456' }).expect(401);
     expect(await sql(`SELECT 1 FROM users WHERE phone = '+33612345678'`)).toEqual([]);
+  });
+
+  it('revue v6 M2: OTP answers never reveal whether an account exists (same status and body with and without account)', async () => {
+    // An existing account with a foreign number (invited or imported in E.164) and a number without account,
+    // same calling code (+33, owned by no published country pack).
+    await sql(`INSERT INTO users (phone, full_name, account_status, country) VALUES ('+33612340001', 'Existant', 'provisoire', 'CM')`);
+    const ask = (phone: string) => http.post('/v1/auth/otp/request').send({ phone });
+    const check = (phone: string) => http.post('/v1/auth/otp/verify').send({ phone, code: '123456' });
+    const shape = (r: { status: number; body: unknown }) => ({ status: r.status, body: r.body });
+
+    const [withAccount, without] = [await ask('+33612340001'), await ask('+33612340002')];
+    expect(withAccount.status).toBe(422);
+    expect(shape(withAccount)).toEqual(shape(without));
+    expect(shape(await check('+33612340001'))).toEqual(shape(await check('+33612340002')));
+    expect((await check('+33612340002')).status).toBe(401);
+
+    // The per-number counter applies first, whatever the answer would be (3 requests per window: the 4th is 429).
+    for (let i = 0; i < 2; i++) {
+      await ask('+33612340001');
+      await ask('+33612340002');
+    }
+    const [limitedWith, limitedWithout] = [await ask('+33612340001'), await ask('+33612340002')];
+    expect(limitedWith.status).toBe(429);
+    expect(shape(limitedWith)).toEqual(shape(limitedWithout));
+    expect(await sql(`SELECT 1 FROM otp_codes WHERE phone IN ('+33612340001', '+33612340002')`)).toEqual([]);
   });
 
   it('Q-PAR-PHONE-03: without farm, parameters come from the account country and EVERY published filiere (never CM nor a coded species)', async () => {
@@ -653,5 +672,37 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     expect(manifest.body.map((m: any) => m.pack)).toEqual(['global.core', ...filieres, 'pays.SN']);
     const pull = await http.get('/v1/sync/pull?since=0&entities=params').set(auth(token)).expect(200);
     expect(pull.body.params_manifest.map((m: any) => m.pack)).toEqual(['global.core', ...filieres, 'pays.SN']);
+  });
+
+  it('revue v6 m3: generic /inbound/sms and /inbound/ussd normalise a national number with DEFAULT_COUNTRY, else reject (logged), never reply to it', async () => {
+    const saved = process.env.DEFAULT_COUNTRY;
+    const sent = async (phone: string) => sql(`SELECT 1 FROM outbound_messages WHERE recipient_phone = $1`, [phone]);
+    try {
+      process.env.DEFAULT_COUNTRY = 'CM'; // pays.CM ships a phone block
+      reloadConfig();
+      const known = await login('+237690004570');
+      const r = await http.post('/v1/inbound/sms').send({ from: '6 90 00 45 70', text: 'bonjour' }).expect(200);
+      expect(r.body.reply).toMatch(/non compris/); // recognised as +237690004570 (an account), not "numéro inconnu"
+      expect(await sent('+237690004570')).not.toEqual([]);
+      expect(await sent('690004570')).toEqual([]);
+      const u = await http.post('/v1/inbound/ussd').send({ session_id: 'm3-cm', phone: '690004570', text: '' }).expect(200);
+      expect(u.body.response).not.toMatch(/inconnu/i);
+      expect(known.user.id).toEqual(expect.any(String));
+
+      delete process.env.DEFAULT_COUNTRY; // no country: national numbers are refused
+      reloadConfig();
+      const refused = await http.post('/v1/inbound/sms').send({ from: '690004571', text: 'bonjour' }).expect(422);
+      expect(refused.body.error.fields.from).toContain('E.164');
+      await http.post('/v1/inbound/ussd').send({ session_id: 'm3-none', phone: '690004571', text: '' }).expect(422);
+      expect(await sent('690004571')).toEqual([]);
+      // Contract: the 422 is declared in openapi.json (regenerated by npm run openapi).
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const spec = require('../openapi.json');
+      for (const path of ['/v1/inbound/sms', '/v1/inbound/ussd']) expect(Object.keys(spec.paths[path].post.responses).sort()).toEqual(['200', '422']);
+    } finally {
+      if (saved === undefined) delete process.env.DEFAULT_COUNTRY;
+      else process.env.DEFAULT_COUNTRY = saved;
+      reloadConfig();
+    }
   });
 });
