@@ -60,11 +60,22 @@ export class UsersService {
   async patch(user: AuthUser, body: { name?: string; language?: string; default_currency?: string; country?: string }) {
     const repo = this.ds.getRepository(User);
     const u = (await repo.findOne({ where: { id: user.id } }))!;
-    if (body.country !== undefined) {
-      // Only a country the platform is set up for (a published country pack): it decides catalogue and currency.
-      const known = (await this.params.publishedPacks()).some((p) => p.doc.level === 'pays' && p.doc.country === body.country);
-      if (!known) throw Errors.validation({ country: `pays non pris en charge (${body.country})` });
+    if (body.country !== undefined && body.country !== u.country) {
+      // Only a country the platform is set up for: its served country pack (same version choice as the
+      // resolution, never a rollout-only version), which decides catalogue and currency.
+      const general = (await this.params.publishedPacks()).some((p) => p.level === 'pays' && (p.doc.country ?? p.scopeRef) === body.country && !p.rollout);
+      const pack = general ? await this.params.countryPack(body.country) : null;
+      const currency = typeof pack?.currency === 'string' ? pack.currency : null;
+      if (!pack || !currency) throw Errors.validation({ country: `pays non pris en charge (${body.country})` });
+      // A running paid subscription was priced in the former country's catalogue and currency.
+      const paid: Array<{ id: string }> = await this.ds.query(
+        `SELECT id FROM subscriptions WHERE account_type = 'user' AND account_id = $1 AND status IN ('actif', 'grace') AND plan <> 'decouverte'
+            AND (expires_at IS NULL OR expires_at > now() OR grace_until > now())`,
+        [u.id],
+      );
+      if (paid.length) throw Errors.business('ACCOUNT-COUNTRY', "Vous pourrez changer de pays à l'échéance de votre abonnement.", { subscription_id: paid[0].id });
       u.country = body.country;
+      u.default_currency = currency;
     }
     if (body.name !== undefined) u.full_name = body.name;
     if (body.language !== undefined) u.locale = body.language;

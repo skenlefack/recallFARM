@@ -547,10 +547,28 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     expect(await sql(`SELECT country FROM users WHERE phone = '+221770004511'`)).toEqual([{ country: 'SN' }]);
   });
 
-  it('PATCH /me country: only a country with a published country pack', async () => {
-    const { token } = await login('+237690004512');
+  it('PATCH /me country: only a served country pack; the account currency follows; refused during a paid subscription', async () => {
+    const { token, user } = await login('+237690004512');
     await http.patch('/v1/me').set(auth(token)).send({ country: 'ZZ' }).expect(422);
-    expect((await http.patch('/v1/me').set(auth(token)).send({ country: 'SN' }).expect(200)).body.country).toBe('SN');
+    const me = (await http.patch('/v1/me').set(auth(token)).send({ country: 'SN' }).expect(200)).body;
+    expect(me).toMatchObject({ country: 'SN', default_currency: 'XOF' });
+    await sql(
+      `INSERT INTO subscriptions (account_type, account_id, plan, period, price_minor, currency, status, expires_at) VALUES ('user', $1, 'pro', 'mensuel', 1500, 'XOF', 'actif', now() + interval '20 days')`,
+      [user.id],
+    );
+    const r = await http.patch('/v1/me').set(auth(token)).send({ country: 'CM' }).expect(422);
+    expect(r.body.error.details.rule).toBe('ACCOUNT-COUNTRY');
+    expect((await http.get('/v1/me').set(auth(token)).expect(200)).body.country).toBe('SN');
+  });
+
+  it('PATCH /me country: a country whose only version is in progressive rollout is not served', async () => {
+    const [pack] = await sql(`INSERT INTO param_packs (code, level, scope_ref, title) VALUES ('pays.ZY', 'pays', 'ZY', 'pays.ZY') RETURNING id`);
+    const doc = { pack: 'pays.ZY', version: '1.0.0', level: 'pays', requires: { 'global.core': '^1.0.0' }, country: 'ZY', currency: 'ZYZ', languages: ['fr'], objects: [] };
+    await sql(`INSERT INTO param_pack_versions (pack_id, version, status, content, published_at, rollout) VALUES ($1, '1.0.0', 'publie', $2, now(), '{"percent": 10}')`, [pack.id, doc]);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    app.get(require('../src/params/params.service').ParamsService).invalidate();
+    const { token } = await login('+237690004513');
+    await http.patch('/v1/me').set(auth(token)).send({ country: 'ZY' }).expect(422);
   });
 
   it('P1.5: an import is refused when the cooperative currency differs from its country pack, or the country has no pack', async () => {
