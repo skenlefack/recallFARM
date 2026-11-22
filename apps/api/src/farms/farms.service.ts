@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { dbOf } from '../common/tx-context';
 import { DataSource, In } from 'typeorm';
 import { EntitlementsService } from '../billing/entitlements.service';
 import { AccessService, ORG_MANAGER_ROLES } from '../common/access.service';
@@ -26,6 +27,10 @@ export interface FarmInput {
 
 @Injectable()
 export class FarmsService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(
     private readonly ds: DataSource,
     private readonly access: AccessService,
@@ -60,13 +65,13 @@ export class FarmsService {
     let ids: string[];
     if (q.organisation_id) {
       await this.access.assertOrgManager(user, q.organisation_id);
-      const rows: Array<{ id: string }> = await this.ds.query(`SELECT id FROM farms WHERE organisation_id = $1 AND deleted_at IS NULL`, [q.organisation_id]);
+      const rows: Array<{ id: string }> = await this.db.query(`SELECT id FROM farms WHERE organisation_id = $1 AND deleted_at IS NULL`, [q.organisation_id]);
       ids = rows.map((r) => r.id);
     } else {
       ids = await this.access.farmIds(user);
     }
     if (!ids.length) return [];
-    const qb = this.ds.getRepository(Farm).createQueryBuilder('f').where({ id: In(ids) });
+    const qb = this.db.getRepository(Farm).createQueryBuilder('f').where({ id: In(ids) });
     if (q.q) qb.andWhere('(f.name ILIKE :q OR f.locality ILIKE :q)', { q: `%${q.q}%` });
     return qb.orderBy('f.created_at', 'ASC').skip(offset).take(take).getMany();
   }
@@ -82,13 +87,13 @@ export class FarmsService {
 
   async upsert(user: AuthUser, input: FarmInput, opts: WriteOpts = {}): Promise<Farm> {
     this.validate(input);
-    const repo = this.ds.getRepository(Farm);
+    const repo = this.db.getRepository(Farm);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing) {
       if (!(await this.access.canAccessFarm(user, existing))) throw Errors.forbidden();
     } else {
       const ent = await this.entitlements.forUser(user.id, false);
-      const owned: Array<{ n: number }> = await this.ds.query(`SELECT count(*)::int AS n FROM farms WHERE owner_id = $1 AND deleted_at IS NULL`, [user.id]);
+      const owned: Array<{ n: number }> = await this.db.query(`SELECT count(*)::int AS n FROM farms WHERE owner_id = $1 AND deleted_at IS NULL`, [user.id]);
       const max = ent.quotas.farms ?? 1;
       if (owned[0].n >= max) throw Errors.quota(`Votre formule ${ent.plan} permet ${max} exploitation(s)`, { quota: 'farms', max, required_plan: 'pro' });
     }
@@ -138,12 +143,12 @@ export class FarmsService {
       const m = farm.organisation_id ? await this.access.membership(user, farm.organisation_id) : null;
       if (!m || !ORG_MANAGER_ROLES.includes(m.role)) throw Errors.forbidden('Seul le propriétaire peut supprimer');
     }
-    await this.ds.getRepository(Farm).softDelete({ id });
+    await this.db.getRepository(Farm).softDelete({ id });
   }
 
   async settings(user: AuthUser, farmId: string) {
     await this.access.farm(user, farmId);
-    const s = await this.ds.getRepository(FarmSettings).findOne({ where: { farm_id: farmId } });
+    const s = await this.db.getRepository(FarmSettings).findOne({ where: { farm_id: farmId } });
     return s ?? { farm_id: farmId, overrides: {}, targets: {}, dashboard_kpis: [], oncall_default: {} };
   }
 
@@ -154,7 +159,7 @@ export class FarmsService {
       const stack = await this.params.stackFor(farm);
       const r = resolvePacks(stack.map((p) => p.doc), body.overrides);
       if (r.rejected.length) {
-        await this.ds.query(
+        await this.db.query(
           `INSERT INTO param_override_events (farm_id, object_ref, property, attempted_value, policy, by_pack)
            SELECT $1, x->>'kind' || ':' || (x->>'code'), x->>'property', NULL, x->>'reason', x->>'by_pack' FROM jsonb_array_elements($2::jsonb) x`,
           [farmId, JSON.stringify(r.rejected)],
@@ -162,7 +167,7 @@ export class FarmsService {
         throw Errors.business('RG-PAR-01', 'Surcharge hors des bornes autorisées', { rejected: r.rejected });
       }
     }
-    const repo = this.ds.getRepository(FarmSettings);
+    const repo = this.db.getRepository(FarmSettings);
     const cur = (await repo.findOne({ where: { farm_id: farmId } })) ?? repo.create({ farm_id: farmId });
     if (body.overrides) cur.overrides = body.overrides;
     if (body.targets) cur.targets = body.targets;

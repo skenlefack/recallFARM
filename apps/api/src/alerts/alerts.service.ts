@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { dbOf } from '../common/tx-context';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { createHash, randomUUID } from 'crypto';
 import { DataSource, In } from 'typeorm';
@@ -34,6 +35,10 @@ export function hashKey(key: string): string {
 export class AlertsService {
   private readonly logger = new Logger('Alerts');
 
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(
     private readonly ds: DataSource,
     private readonly access: AccessService,
@@ -60,14 +65,14 @@ export class AlertsService {
   /** Adds farm names to a list of alerts. */
   async withFarmNames(list: AlertEvent[]): Promise<Array<AlertEvent & { farm_name: string | null }>> {
     const ids = [...new Set(list.map((a) => a.farm_id).filter((x): x is string => !!x))];
-    const rows: Array<{ id: string; name: string }> = ids.length ? await this.ds.query(`SELECT id, name FROM farms WHERE id = ANY($1)`, [ids]) : [];
+    const rows: Array<{ id: string; name: string }> = ids.length ? await this.db.query(`SELECT id, name FROM farms WHERE id = ANY($1)`, [ids]) : [];
     const names = new Map(rows.map((r) => [r.id, r.name]));
     return list.map((a) => Object.assign(a, { farm_name: a.farm_id ? (names.get(a.farm_id) ?? null) : a.title }));
   }
 
   private async escalationPlan(opened: Date, farm: Farm) {
-    const owner = await this.ds.getRepository(User).findOne({ where: { id: farm.owner_id } });
-    const s = await this.ds.getRepository(FarmSettings).findOne({ where: { farm_id: farm.id } });
+    const owner = await this.db.getRepository(User).findOne({ where: { id: farm.owner_id } });
+    const s = await this.db.getRepository(FarmSettings).findOne({ where: { farm_id: farm.id } });
     const oncall = { name: (s?.oncall_default?.name as string | undefined) ?? owner?.full_name ?? null, phone: (s?.oncall_default?.phone as string | undefined) ?? owner?.phone ?? null };
     return [
       { level: 1, target: 'proprietaire', name: owner?.full_name ?? null, phone: owner?.phone ?? null, channel: 'push+sms', at: opened.toISOString(), done: true },
@@ -91,7 +96,7 @@ export class AlertsService {
     device_id?: string | null;
     param_version?: string | null;
   }): Promise<AlertEvent> {
-    const repo = this.ds.getRepository(AlertEvent);
+    const repo = this.db.getRepository(AlertEvent);
     const recent = await repo
       .createQueryBuilder('a')
       .where('a.farm_id = :farm AND a.rule_code = :rule', { farm: input.farm.id, rule: input.rule_code })
@@ -135,14 +140,14 @@ export class AlertsService {
     let phone: string | null = null;
     let userId: string | null = null;
     if (level === 1) {
-      const owner = await this.ds.getRepository(User).findOne({ where: { id: farm.owner_id } });
+      const owner = await this.db.getRepository(User).findOne({ where: { id: farm.owner_id } });
       phone = owner?.phone ?? null;
       userId = owner?.id ?? null;
     } else {
-      const s = await this.ds.getRepository(FarmSettings).findOne({ where: { farm_id: farm.id } });
+      const s = await this.db.getRepository(FarmSettings).findOne({ where: { farm_id: farm.id } });
       phone = (s?.oncall_default?.phone as string | undefined) ?? null;
       if (!phone) {
-        const owner = await this.ds.getRepository(User).findOne({ where: { id: farm.owner_id } });
+        const owner = await this.db.getRepository(User).findOne({ where: { id: farm.owner_id } });
         phone = owner?.phone ?? null;
       }
     }
@@ -191,23 +196,23 @@ export class AlertsService {
   // ---- Telemetry -----------------------------------------------------------------------
   async ingest(deviceKey: string | undefined, body: { device_id: string; metric: string; value: number; ts?: string }) {
     if (!deviceKey) throw Errors.unauthenticated('Clé d’appareil requise (X-Device-Key)');
-    const device = await this.ds.getRepository(Device).createQueryBuilder('d').addSelect('d.key_hash').where('d.id = :id', { id: body.device_id }).getOne();
+    const device = await this.db.getRepository(Device).createQueryBuilder('d').addSelect('d.key_hash').where('d.id = :id', { id: body.device_id }).getOne();
     if (!device || !device.key_hash || device.key_hash !== hashKey(deviceKey)) throw Errors.unauthenticated('Appareil inconnu ou clé invalide');
     const ts = body.ts ? new Date(body.ts) : new Date();
     if (Number.isNaN(ts.getTime())) throw Errors.validation({ ts: 'horodatage invalide' });
     if (ts.getTime() > Date.now() + 5 * 60_000) throw Errors.validation({ ts: 'horodatage dans le futur' });
-    await this.ds
+    await this.db
       .createQueryBuilder()
       .insert()
       .into(Telemetry)
       .values({ device_id: device.id, metric: body.metric, ts, value: body.value, quality: 1 })
       .orIgnore()
       .execute();
-    const gatewayUpdate = this.ds.query(`UPDATE devices SET last_seen_at = now(), status = 'en_ligne' WHERE farm_id = $1 AND type = 'gateway'`, [device.farm_id]);
+    const gatewayUpdate = this.db.query(`UPDATE devices SET last_seen_at = now(), status = 'en_ligne' WHERE farm_id = $1 AND type = 'gateway'`, [device.farm_id]);
     device.last_seen_at = ts;
     device.last_value = body.value;
     device.status = 'en_ligne';
-    const farm = (await this.ds.getRepository(Farm).findOne({ where: { id: device.farm_id } }))!;
+    const farm = (await this.db.getRepository(Farm).findOne({ where: { id: device.farm_id } }))!;
     const rule = await this.deviceRule(farm, device);
     let alert: AlertEvent | null = null;
     if (rule) {
@@ -232,7 +237,7 @@ export class AlertsService {
         }
       }
     }
-    await this.ds.getRepository(Device).save(device);
+    await this.db.getRepository(Device).save(device);
     await gatewayUpdate;
     return { accepted: true, device_id: device.id, alert_id: alert?.id ?? null };
   }
@@ -250,11 +255,11 @@ export class AlertsService {
 
   async live(user: AuthUser, farmId: string) {
     const farm = await this.access.farm(user, farmId);
-    const devices = await this.ds.getRepository(Device).find({ where: { farm_id: farmId }, order: { created_at: 'ASC' } });
+    const devices = await this.db.getRepository(Device).find({ where: { farm_id: farmId }, order: { created_at: 'ASC' } });
     const gw = devices.find((d) => d.type === 'gateway');
     const since = new Date(Date.now() - 24 * 3600_000);
     const series: Array<{ device_id: string; bucket: Date; v: number }> = devices.length
-      ? await this.ds.query(
+      ? await this.db.query(
           `SELECT device_id, date_trunc('hour', ts) AS bucket, avg(value)::float AS v FROM telemetry
             WHERE device_id = ANY($1) AND ts >= $2 GROUP BY 1, 2 ORDER BY 2`,
           [devices.map((d) => d.id), since],
@@ -287,7 +292,7 @@ export class AlertsService {
         series: series.filter((s) => s.device_id === d.id).map((s) => ({ ts: new Date(s.bucket).toISOString(), value: Math.round(s.v * 10) / 10 })),
       });
     }
-    const openAlerts = await this.ds.getRepository(AlertEvent).count({ where: { farm_id: farmId, status: In(ALERT_OPEN) } });
+    const openAlerts = await this.db.getRepository(AlertEvent).count({ where: { farm_id: farmId, status: In(ALERT_OPEN) } });
     return {
       gateway: gw ? { device_id: gw.id, name: gw.name, online, last_seen: gw.last_seen_at, sensors: devices.length - 1 } : { online: false, last_seen: null, sensors: 0 },
       tiles,
@@ -297,7 +302,7 @@ export class AlertsService {
 
   // ---- Listing and lifecycle -----------------------------------------------------------
   async list(user: AuthUser, q: { farm_id?: string; status?: string; severity?: string; organisation_id?: string }, offset: number, take: number) {
-    const qb = this.ds.getRepository(AlertEvent).createQueryBuilder('a');
+    const qb = this.db.getRepository(AlertEvent).createQueryBuilder('a');
     if (q.organisation_id) {
       await this.access.assertOrgManager(user, q.organisation_id);
       qb.where('a.organisation_id = :org', { org: q.organisation_id });
@@ -306,7 +311,7 @@ export class AlertsService {
     } else {
       // Without farm_id: the caller's farms plus every farm/org-level alert of organisations they manage.
       const ids = await this.access.farmIds(user, { includeOrgManaged: true });
-      const orgs: Array<{ organisation_id: string }> = await this.ds.query(
+      const orgs: Array<{ organisation_id: string }> = await this.db.query(
         `SELECT organisation_id FROM memberships WHERE user_id = $1 AND status = 'actif' AND deleted_at IS NULL AND role = ANY($2)`,
         [user.id, ['admin', 'proprietaire', 'veterinaire']],
       );
@@ -333,7 +338,7 @@ export class AlertsService {
   }
 
   private async load(user: AuthUser, id: string): Promise<AlertEvent> {
-    const a = await this.ds.getRepository(AlertEvent).findOne({ where: { id } });
+    const a = await this.db.getRepository(AlertEvent).findOne({ where: { id } });
     if (!a) throw Errors.notFound('Alerte');
     if (a.farm_id) await this.access.farm(user, a.farm_id);
     else if (a.organisation_id) await this.access.assertOrgManager(user, a.organisation_id);
@@ -347,7 +352,7 @@ export class AlertsService {
     a.acknowledged_by = user.id;
     a.acknowledged_at = new Date();
     a.escalation = (a.escalation ?? []).map((e) => (e.done ? e : { ...e, done: false, cancelled: true }) as never);
-    return this.ds.getRepository(AlertEvent).save(a);
+    return this.db.getRepository(AlertEvent).save(a);
   }
 
   async resolve(user: AuthUser, id: string, body: { cause?: string; action?: string }): Promise<AlertEvent> {
@@ -361,7 +366,7 @@ export class AlertsService {
     a.acknowledged_by = a.acknowledged_by ?? user.id;
     a.resolution_cause = body.cause ?? null;
     a.resolution_action = body.action ?? null;
-    return this.ds.getRepository(AlertEvent).save(a);
+    return this.db.getRepository(AlertEvent).save(a);
   }
 
   /** Escalation tick: unacknowledged critical alerts go to the on-call contact after 15 min. */
@@ -372,12 +377,12 @@ export class AlertsService {
   }
 
   async escalate(now = new Date()): Promise<number> {
-    const alerts = await this.ds.getRepository(AlertEvent).find({ where: { status: In(['ouverte', 'escaladee']), severity: 'critique' } });
+    const alerts = await this.db.getRepository(AlertEvent).find({ where: { status: In(['ouverte', 'escaladee']), severity: 'critique' } });
     let n = 0;
     for (const a of alerts) {
       const due = (a.escalation ?? []).filter((e) => !e.done && new Date(e.at) <= now);
       if (!due.length || !a.farm_id) continue;
-      const farm = await this.ds.getRepository(Farm).findOne({ where: { id: a.farm_id } });
+      const farm = await this.db.getRepository(Farm).findOne({ where: { id: a.farm_id } });
       if (!farm) continue;
       for (const step of due) {
         step.done = true;
@@ -385,7 +390,7 @@ export class AlertsService {
       }
       a.escalation = [...a.escalation];
       a.status = 'escaladee';
-      await this.ds.getRepository(AlertEvent).save(a);
+      await this.db.getRepository(AlertEvent).save(a);
       n++;
     }
     return n;

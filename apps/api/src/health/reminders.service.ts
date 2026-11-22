@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { dbOf } from '../common/tx-context';
 import { randomInt, randomUUID } from 'crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { EntitlementsService } from '../billing/entitlements.service';
@@ -16,6 +17,10 @@ export const OPEN_STATUSES = ['a_venir', 'envoye'];
 /** Materialises the reminder engine output (ENGINES.md §2) into the `reminders` table. */
 @Injectable()
 export class RemindersService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(
     private readonly ds: DataSource,
     private readonly params: ParamsService,
@@ -27,7 +32,7 @@ export class RemindersService {
   async compute(subject: SubjectInfo, farm: Farm, today = todayIn(), resolved?: Resolved): Promise<ComputedReminder[]> {
     const r = resolved ?? (await this.params.resolveFarm(farm));
     const diseases = this.params.diseases(r);
-    const events = await this.ds.getRepository(HealthEvent).find({ where: { subject_type: subject.type, subject_id: subject.id } });
+    const events = await this.db.getRepository(HealthEvent).find({ where: { subject_type: subject.type, subject_id: subject.id } });
     const engineEvents = events.map((e) => ({ protocol_step: e.protocol_step, disease: e.disease, event_date: e.event_date, next_due: e.next_due }));
     const engineSubject = { type: subject.type, start_date: subject.start_date, birth_date: subject.birth_date, created_at: subject.created_date };
     const out: ComputedReminder[] = [];
@@ -53,7 +58,7 @@ export class RemindersService {
 
   /** Recomputes and upserts open reminders for one subject. Returns the open reminders. */
   async recompute(subjectType: string, subjectId: string, opts: { today?: string; manager?: EntityManager } = {}): Promise<Reminder[]> {
-    const m = opts.manager ?? this.ds.manager;
+    const m = opts.manager ?? this.db;
     const today = opts.today ?? todayIn();
     const subject = await this.subjects.load(subjectType, subjectId, { withDeleted: true });
     const repo = m.getRepository(Reminder);

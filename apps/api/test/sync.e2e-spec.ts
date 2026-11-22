@@ -9,6 +9,8 @@ import { tmpdir } from 'os';
 import { gzipSync } from 'zlib';
 import { Client } from 'pg';
 import { QueryFailedError } from 'typeorm';
+import { TxContext } from '../src/common/tx-context';
+import { PostgresQueryRunner } from 'typeorm/driver/postgres/PostgresQueryRunner';
 import { Logger } from '@nestjs/common';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -715,7 +717,8 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
     const origFarm = asFn(access.farm.bind(access));
     let armed = false;
     const upSpy = jest.spyOn(svc, 'upsertExpense').mockImplementationOnce(async (...a: unknown[]) => {
-      await origUpsert(...a); // another push "inserted" the row first
+      // another push "inserted" the row first: on its own connection and committed, i.e. outside this change's transaction
+      await TxContext.run(undefined as never, () => origUpsert(...a));
       armed = true;
       throw new QueryFailedError('INSERT', [], Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'expenses_pkey' }));
     });
@@ -847,21 +850,22 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
     }
   });
 
-  it.failing('Q-SYNC-01 (CONNU, ROUGE) : panne d infrastructure APRES l ecriture d une fusion de journal : au rejeu la mortalite ne doit jamais etre comptee deux fois (impossible sans transaction par changement)', async () => {
-    const service = app.get(SyncService);
+  it('Q-SYNC-01 : panne d infrastructure APRES l ecriture d une fusion de journal : la transaction du changement est annulee, au rejeu la mortalite n est jamais comptee deux fois', async () => {
     const b = await newBatch(token, farmId);
     const d = addDays(today, -1);
     const logOf = (id: string, mortality: number): Change => ({ entity: 'daily_logs', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: d, mortality, feed_kg: 10 } });
     await push('dev-qa', [logOf(randomUUID(), 3)]).expect(200);
     const incoming = logOf(randomUUID(), 2);
-    const origQuery = asFn(service.ds.query.bind(service.ds));
+    // At the driver level: every path (DataSource.query, EntityManager.query, transaction) ends there.
+    const runner = PostgresQueryRunner.prototype;
+    const origQuery = runner.query as unknown as (...a: unknown[]) => Promise<unknown>;
     let armed = true;
-    const spy = jest.spyOn(service.ds, 'query').mockImplementation((async (...a: unknown[]) => {
+    const spy = jest.spyOn(runner, 'query').mockImplementation((async function (this: unknown, ...a: unknown[]) {
       if (armed && typeof a[0] === 'string' && a[0].includes('conflict_merge')) {
         armed = false;
         throw Object.assign(new Error('deadlock detected'), { code: '40P01' }); // after the merge was saved
       }
-      return origQuery(...a);
+      return origQuery.apply(this, a);
     }) as never);
     try {
       const r = await push('dev-qb', [incoming]);
@@ -875,6 +879,29 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
     const m = (await c.query('SELECT mortality FROM daily_logs WHERE subject_id = $1 AND log_date = $2', [b, d])).rows[0].mortality;
     await c.end();
     expect(m).toBe(5); // 3 + 2, never 3 + 2 + 2
+  });
+
+  it('devise : un montant sans devise prend celle de l exploitation (jamais XAF par defaut) ; sans exploitation connue le changement est rejete', async () => {
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    const before = (await c.query('SELECT currency FROM farms WHERE id = $1', [farmId])).rows[0].currency;
+    await c.query(`UPDATE farms SET currency = 'XOF' WHERE id = $1`, [farmId]);
+    try {
+      const ok = randomUUID();
+      const noFarm = randomUUID();
+      const r = await push('dev-cur', [
+        { entity: 'expenses', op: 'upsert', id: ok, client_rev: 1, data: { farm_id: farmId, category: 'aliment', amount_minor: 4200, expense_date: today } },
+        { entity: 'expenses', op: 'upsert', id: noFarm, client_rev: 1, data: { category: 'aliment', amount_minor: 100, expense_date: today } },
+      ]).expect(200);
+      expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual([ok]);
+      expect(r.body.rejected).toHaveLength(1);
+      expect(r.body.rejected[0]).toMatchObject({ id: noFarm, error: { code: 'VALIDATION_ERROR' } });
+      expect((await c.query('SELECT currency, amount_minor FROM expenses WHERE id = $1', [ok])).rows[0]).toMatchObject({ currency: 'XOF', amount_minor: 4200 });
+      expect((await c.query('SELECT count(*)::int AS n FROM expenses WHERE id = $1', [noFarm])).rows[0].n).toBe(0);
+    } finally {
+      await c.query('UPDATE farms SET currency = $2 WHERE id = $1', [farmId, before]);
+      await c.end();
+    }
   });
 });
 

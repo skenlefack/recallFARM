@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { dbOf } from '../common/tx-context';
 import { DataSource, EntityManager } from 'typeorm';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
@@ -29,6 +30,10 @@ function pick<T extends string>(src: Record<string, unknown>, keys: readonly T[]
 /** Batches (lots), dogs and minimal individual animals; inputs are validated against the resolved forms (EF-PAR-04). */
 @Injectable()
 export class LivestockService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(
     private readonly ds: DataSource,
     private readonly access: AccessService,
@@ -79,11 +84,11 @@ export class LivestockService {
 
   async listBatches(user: AuthUser, farmId: string, offset: number, take: number) {
     await this.access.farm(user, farmId);
-    return this.ds.getRepository(Batch).find({ where: { farm_id: farmId }, order: { start_date: 'DESC' }, skip: offset, take });
+    return this.db.getRepository(Batch).find({ where: { farm_id: farmId }, order: { start_date: 'DESC' }, skip: offset, take });
   }
 
   async getBatch(user: AuthUser, id: string): Promise<Batch> {
-    const b = await this.ds.getRepository(Batch).findOne({ where: { id } });
+    const b = await this.db.getRepository(Batch).findOne({ where: { id } });
     if (!b) throw Errors.notFound('Lot');
     await this.access.farm(user, b.farm_id);
     return b;
@@ -91,7 +96,7 @@ export class LivestockService {
 
   async upsertBatch(user: AuthUser, farmId: string, input: BatchInput, opts: WriteOpts & { partial?: boolean } = {}): Promise<Batch> {
     const farm = await this.access.farm(user, farmId);
-    const repo = this.ds.getRepository(Batch);
+    const repo = this.db.getRepository(Batch);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
     // Derived aggregates are ignored on write (RG-SYN-01).
@@ -130,7 +135,7 @@ export class LivestockService {
   }
 
   /** RG-CHE-01: current count = initial − Σ mortality − Σ culled (movements: V1). */
-  async recount(batchId: string, m: EntityManager = this.ds.manager): Promise<void> {
+  async recount(batchId: string, m: EntityManager = this.db): Promise<void> {
     await m.query(
       `UPDATE batches b SET
          mortality_total = COALESCE(s.mort, 0),
@@ -146,7 +151,7 @@ export class LivestockService {
 
   async removeBatch(user: AuthUser, id: string) {
     const b = await this.getBatch(user, id);
-    await this.ds.getRepository(Batch).softDelete({ id: b.id });
+    await this.db.getRepository(Batch).softDelete({ id: b.id });
     await this.reminders.recompute('batch', b.id);
   }
 
@@ -157,7 +162,7 @@ export class LivestockService {
     if (!dogs.length) return out;
     const r = resolved ?? (await this.params.resolveBase());
     const every = this.params.protocols(r, 'chien').find((p) => p.recurring?.disease === 'rage')?.recurring?.every_days ?? 365;
-    const rows: Array<{ subject_id: string; last: string }> = await this.ds.query(
+    const rows: Array<{ subject_id: string; last: string }> = await this.db.query(
       `SELECT subject_id, max(event_date)::text AS last FROM health_events
         WHERE subject_type = 'dog' AND disease = 'rage' AND deleted_at IS NULL AND subject_id = ANY($1) GROUP BY subject_id`,
       [dogs.map((d) => d.id)],
@@ -209,11 +214,11 @@ export class LivestockService {
 
   async listDogs(user: AuthUser, farmId: string, offset: number, take: number) {
     await this.access.farm(user, farmId);
-    return this.ds.getRepository(Dog).find({ where: { farm_id: farmId }, order: { name: 'ASC' }, skip: offset, take });
+    return this.db.getRepository(Dog).find({ where: { farm_id: farmId }, order: { name: 'ASC' }, skip: offset, take });
   }
 
   async getDog(user: AuthUser, id: string): Promise<Dog> {
-    const d = await this.ds.getRepository(Dog).findOne({ where: { id } });
+    const d = await this.db.getRepository(Dog).findOne({ where: { id } });
     if (!d) throw Errors.notFound('Chien');
     await this.access.farm(user, d.farm_id);
     return d;
@@ -226,7 +231,7 @@ export class LivestockService {
         errors[field] = 'un animal ne peut pas être son propre parent';
         continue;
       }
-      const rows: Array<{ sex: string; birth_date: string | null }> = await this.ds.query(`SELECT sex, birth_date FROM ${table} WHERE id = $1`, [id]);
+      const rows: Array<{ sex: string; birth_date: string | null }> = await this.db.query(`SELECT sex, birth_date FROM ${table} WHERE id = $1`, [id]);
       if (!rows.length) errors[field] = 'parent inconnu';
       else if (rows[0].sex !== sex) errors[field] = sex === 'M' ? 'le père doit être un mâle' : 'la mère doit être une femelle';
       else if (birth && rows[0].birth_date && rows[0].birth_date >= (birth as string)) errors[field] = 'le parent doit être né avant';
@@ -235,7 +240,7 @@ export class LivestockService {
 
   async upsertDog(user: AuthUser, farmId: string, input: DogInput, opts: WriteOpts & { partial?: boolean } = {}): Promise<Dog> {
     const farm = await this.access.farm(user, farmId);
-    const repo = this.ds.getRepository(Dog);
+    const repo = this.db.getRepository(Dog);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
     // Partial update: fields absent from the request (undefined) never overwrite stored values.
@@ -268,22 +273,22 @@ export class LivestockService {
 
   async removeDog(user: AuthUser, id: string) {
     const d = await this.getDog(user, id);
-    await this.ds.getRepository(Dog).softDelete({ id: d.id });
+    await this.db.getRepository(Dog).softDelete({ id: d.id });
     await this.reminders.recompute('dog', d.id);
   }
 
   async dogHealthBook(dogId: string) {
-    return this.ds.getRepository(HealthEvent).find({ where: { subject_type: 'dog', subject_id: dogId }, order: { event_date: 'DESC' } });
+    return this.db.getRepository(HealthEvent).find({ where: { subject_type: 'dog', subject_id: dogId }, order: { event_date: 'DESC' } });
   }
 
   // ---- Animals (minimal) ---------------------------------------------------------------
   async listAnimals(user: AuthUser, farmId: string, offset: number, take: number) {
     await this.access.farm(user, farmId);
-    return this.ds.getRepository(Animal).find({ where: { farm_id: farmId }, order: { tag: 'ASC' }, skip: offset, take });
+    return this.db.getRepository(Animal).find({ where: { farm_id: farmId }, order: { tag: 'ASC' }, skip: offset, take });
   }
 
   async getAnimal(user: AuthUser, id: string): Promise<Animal> {
-    const a = await this.ds.getRepository(Animal).findOne({ where: { id } });
+    const a = await this.db.getRepository(Animal).findOne({ where: { id } });
     if (!a) throw Errors.notFound('Animal');
     await this.access.farm(user, a.farm_id);
     return a;
@@ -291,7 +296,7 @@ export class LivestockService {
 
   async upsertAnimal(user: AuthUser, farmId: string, input: AnimalInput, opts: WriteOpts = {}): Promise<Animal> {
     const farm = await this.access.farm(user, farmId);
-    const repo = this.ds.getRepository(Animal);
+    const repo = this.db.getRepository(Animal);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
     const merged: Record<string, unknown> = { ...(existing ?? {}), ...input, attributes: { ...(existing?.attributes ?? {}), ...(input.attributes ?? {}) } };
@@ -318,6 +323,6 @@ export class LivestockService {
 
   async removeAnimal(user: AuthUser, id: string) {
     const a = await this.getAnimal(user, id);
-    await this.ds.getRepository(Animal).softDelete({ id: a.id });
+    await this.db.getRepository(Animal).softDelete({ id: a.id });
   }
 }

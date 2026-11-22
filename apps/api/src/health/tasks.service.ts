@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { dbOf } from '../common/tx-context';
 import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
 import { AccessService } from '../common/access.service';
@@ -37,6 +38,10 @@ export function recurrenceDays(rule: string | null | undefined): number | null {
 
 @Injectable()
 export class TasksService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(
     private readonly ds: DataSource,
     private readonly access: AccessService,
@@ -46,7 +51,7 @@ export class TasksService {
     await this.access.farm(user, farmId);
     const where: Record<string, unknown> = { farm_id: farmId };
     if (status) where.status = status;
-    return this.ds.getRepository(Task).find({ where, order: { due_date: 'ASC' } });
+    return this.db.getRepository(Task).find({ where, order: { due_date: 'ASC' } });
   }
 
   async upsert(user: AuthUser, farmId: string, input: TaskInput, opts: WriteOpts = {}): Promise<Task> {
@@ -56,7 +61,7 @@ export class TasksService {
     if (input.category && !TASK_CATEGORIES.includes(input.category)) fields.category = 'catégorie inconnue';
     if (input.status && !['a_faire', 'fait', 'annule'].includes(input.status)) fields.status = 'statut inconnu';
     if (Object.keys(fields).length) throw Errors.validation(fields);
-    const repo = this.ds.getRepository(Task);
+    const repo = this.db.getRepository(Task);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
     const row = existing ?? repo.create({ id: input.id, farm_id: farmId, created_by: user.id });
@@ -82,7 +87,7 @@ export class TasksService {
   }
 
   async done(user: AuthUser, id: string): Promise<{ task: Task; next: Task | null }> {
-    const repo = this.ds.getRepository(Task);
+    const repo = this.db.getRepository(Task);
     const t = await repo.findOne({ where: { id } });
     if (!t) throw Errors.notFound('Tâche');
     await this.access.farm(user, t.farm_id);
