@@ -123,4 +123,20 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     const ck = await q(`SELECT conname FROM pg_constraint WHERE conname IN ('health_events_cost_currency_ck', 'stock_movements_unit_cost_currency_ck') ORDER BY conname`);
     expect(ck.map((c) => c.conname)).toEqual(['health_events_cost_currency_ck', 'stock_movements_unit_cost_currency_ck']);
   });
+
+  it('RecomputeIndexes: up, down, up (indexes of the recomputation filter keys)', async () => {
+    const names = async () =>
+      (await q<{ indexname: string }>(`SELECT indexname FROM pg_indexes WHERE indexname IN ('reminders_protocol_open_idx', 'param_publications_version_action_idx') ORDER BY indexname`)).map((r) => r.indexname);
+    expect(await names()).toEqual(['param_publications_version_action_idx', 'reminders_protocol_open_idx']);
+    const ds = createDataSource(TEST_DB);
+    await ds.initialize();
+    try {
+      const undone = await undoThrough(ds, 'RecomputeIndexes1761500000010');
+      expect(await names()).toEqual([]);
+      expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
+    } finally {
+      await ds.destroy();
+    }
+    expect(await names()).toEqual(['param_publications_version_action_idx', 'reminders_protocol_open_idx']);
+  });
 });

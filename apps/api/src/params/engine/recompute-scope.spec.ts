@@ -37,4 +37,23 @@ describe('protocolsToRecompute (revue v8 M-2)', () => {
   it('a pack without objects array is read as empty', () => {
     expect(protocolsToRecompute({ pack: 'x', version: '1.0.0', level: 'pays' } as unknown as PackDoc, pack([]))).toEqual([]);
   });
+
+  it('N-1: a disease changed in global.core targets the served protocols of OTHER packs that schedule it', () => {
+    const root = resolve(__dirname, '../../../../../packages/params/packs');
+    const read = (f: string): PackDoc => JSON.parse(readFileSync(join(root, f), 'utf8'));
+    const global = read('global.core.json');
+    const served = ['global.core.json', 'filiere.volaille.json', 'filiere.canin.json', 'pays.CM.json'].map(read);
+    const next = { ...global, version: '1.0.1', objects: global.objects.map((o) => (o.kind === 'disease' && o.code === 'variole_aviaire' ? { ...o, notifiable: true } : o)) } as PackDoc;
+    expect(protocolsToRecompute(global, next, served)).toEqual(['volaille_ponte_cm']);
+    const rage = { ...global, version: '1.0.1', objects: global.objects.map((o) => (o.kind === 'disease' && o.code === 'rage' ? { ...o, notifiable: false } : o)) } as PackDoc;
+    expect(protocolsToRecompute(global, rage, served)).toEqual(['chien_cm']);
+    const plan = { ...global, version: '1.0.1', objects: global.objects.map((o, i) => (o.kind === 'plan' && i === global.objects.findIndex((x) => x.kind === 'plan') ? { ...o, rank: 99 } : o)) } as PackDoc;
+    expect(protocolsToRecompute(global, plan, served)).toEqual(['chien_cm', 'volaille_chair_cm', 'volaille_ponte_cm']);
+  });
+
+  it('a protocol without steps array nor recurrence never depends on a disease', () => {
+    const bare = { kind: 'vaccination_protocol', code: 'bare' };
+    const withRec = { kind: 'vaccination_protocol', code: 'rec', recurring: { disease: 'd' } };
+    expect(protocolsToRecompute(pack([{ kind: 'disease', code: 'd' }]), pack([{ kind: 'disease', code: 'd', x: 1 }]), [pack([bare, withRec])])).toEqual(['rec']);
+  });
 });

@@ -333,11 +333,11 @@ describe('M-A — un demarrage ne defait jamais une publication du studio (compl
   });
 });
 
-/** Packs dir = repository sources with pays.CM replaced by [transform] of the 1.1.0 source. */
-function sourcesWith(transform: (doc: any) => any): string {
+/** Packs dir = repository sources with [file] (default pays.CM) replaced by [transform] of its source. */
+function sourcesWith(transform: (doc: any) => any, file = 'pays.CM.json'): string {
   const dir = mkdtempSync(join(tmpdir(), 'rf-packs-next-'));
   for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json'))) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
-  writeFileSync(join(dir, 'pays.CM.json'), JSON.stringify(transform(JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8')))));
+  writeFileSync(join(dir, file), JSON.stringify(transform(JSON.parse(readFileSync(join(SOURCE_PACKS, file), 'utf8')))));
   return dir;
 }
 
@@ -351,7 +351,7 @@ describe('M-2 — recalcul des rappels limite aux protocoles changes, en tache d
     const rows = await sql(`SELECT subject_id, step, due_date, param_version, updated_at FROM reminders WHERE farm_id = $1 AND status IN ('a_venir','envoye') ORDER BY subject_id, step`, [farmId]);
     return rows.map((r) => ({ ...r, updated_at: new Date(r.updated_at).toISOString() }));
   };
-  const pending = () => sql(`SELECT action, reason FROM param_publications WHERE action LIKE 'recompute%' ORDER BY at, action`);
+  const pending = () => sql(`SELECT action, reason FROM param_publications WHERE action LIKE 'recompute%' AND action <> 'recompute_claimed' ORDER BY at, action`);
   let before: any[] = [];
 
   beforeAll(async () => {
@@ -419,5 +419,71 @@ describe('M-2 — recalcul des rappels limite aux protocoles changes, en tache d
     ]);
     // Done: a further start does not recompute again.
     expect(await params().runPendingRecomputes()).toBe(0);
+  });
+
+  it('N-1: global.core makes variole_aviaire notifiable: only the open reminders of the protocol that schedules it (ponte, pays.CM) are recomputed', async () => {
+    await app!.close();
+    app = undefined;
+    const snapshot = await reminders();
+    app = await start(sourcesWith((d) => ({
+      ...d,
+      version: '1.0.1',
+      objects: d.objects.map((o: any) => (o.kind === 'disease' && o.code === 'variole_aviaire' ? { ...o, notifiable: true } : o)),
+    }), 'global.core.json'));
+    expect((await pending()).at(-1)).toEqual({ action: 'recompute_pending', reason: '["volaille_ponte_cm"]' });
+    await startBackgroundJobs(app);
+    const after = await reminders();
+    expect(after.filter((r) => r.subject_id === chair)).toEqual(snapshot.filter((r) => r.subject_id === chair));
+    const variole = (rows: any[]) => rows.filter((r) => r.subject_id === ponte && r.step.startsWith('variole'));
+    expect(variole(snapshot).length).toBeGreaterThan(0);
+    const prio = await sql(`SELECT step, priority, param_version FROM reminders WHERE subject_id = $1 AND status IN ('a_venir','envoye') ORDER BY step`, [ponte]);
+    expect(prio.filter((r) => r.step.startsWith('variole')).every((r) => r.priority === 'haute')).toBe(true);
+    expect(prio.every((r) => r.param_version.includes('global.core@1.0.1'))).toBe(true);
+    expect((await pending()).at(-1)).toEqual({ action: 'recompute_done', reason: '1 sujet(s) recalcule(s)' });
+  });
+
+  it('m-1: a subject that fails keeps the marker open (recompute_partial lists it), resumed until every subject succeeds', async () => {
+    const orphan = '00000000-0000-4000-8000-00000000b0ff';
+    await sql(
+      `INSERT INTO reminders (id, farm_id, source_type, subject_type, subject_id, subject_ref, protocol_code, step, disease, kind, due_date, priority, status, channel_plan, short_code, param_version)
+       SELECT gen_random_uuid(), farm_id, source_type, subject_type, $2, subject_ref, protocol_code, step, disease, kind, due_date, priority, status, channel_plan, short_code, param_version
+         FROM reminders WHERE subject_id = $1 AND status IN ('a_venir','envoye') ORDER BY step LIMIT 1`,
+      [chair, orphan],
+    );
+    const [v] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' AND v.status = 'publie'`);
+    await sql(`INSERT INTO param_publications (version_id, action, reason) VALUES ($1, 'recompute_pending', '["volaille_chair_cm"]')`, [v.id]);
+    expect(await params().runPendingRecomputes()).toBe(1);
+    const last = (await pending()).at(-1);
+    expect(last.action).toBe('recompute_partial');
+    expect(JSON.parse(last.reason)).toEqual({ ok: 1, failed: [`batch/${orphan}`] });
+    // Still open: the next pass retries the whole job.
+    expect(await params().runPendingRecomputes()).toBe(1);
+    expect((await pending()).at(-1).action).toBe('recompute_partial');
+    await sql(`DELETE FROM reminders WHERE subject_id = $1`, [orphan]);
+    expect(await params().runPendingRecomputes()).toBe(1);
+    expect((await pending()).at(-1)).toEqual({ action: 'recompute_done', reason: '1 sujet(s) recalcule(s)' });
+    expect(await params().runPendingRecomputes()).toBe(0);
+  });
+
+  it('m-5: an unreadable marker is closed (recompute_failed) and never blocks the next ones', async () => {
+    const [v] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' AND v.status = 'publie'`);
+    const [g] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'global.core' AND v.status = 'publie'`);
+    await sql(`INSERT INTO param_publications (version_id, action, reason, at) VALUES ($1, 'recompute_pending', 'pas du json', now() - interval '1 second')`, [g.id]);
+    await sql(`INSERT INTO param_publications (version_id, action, reason) VALUES ($1, 'recompute_pending', '["volaille_ponte_cm"]')`, [v.id]);
+    expect(await params().runPendingRecomputes()).toBe(1);
+    const rows = await sql(`SELECT v.content->>'pack' AS pack, pub.action FROM param_publications pub JOIN param_pack_versions v ON v.id = pub.version_id
+      WHERE pub.action IN ('recompute_failed', 'recompute_done') ORDER BY pub.at DESC LIMIT 2`);
+    expect(rows).toEqual([{ pack: 'pays.CM', action: 'recompute_done' }, { pack: 'global.core', action: 'recompute_failed' }]);
+    expect(await params().runPendingRecomputes()).toBe(0);
+  });
+
+  it('m-3: two concurrent runs (two instances) recompute a job once (advisory lock + lease)', async () => {
+    const [v] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' AND v.status = 'publie'`);
+    await sql(`INSERT INTO param_publications (version_id, action, reason) VALUES ($1, 'recompute_pending', '["volaille_chair_cm", "volaille_ponte_cm"]')`, [v.id]);
+    const claimsBefore = (await sql(`SELECT count(*)::int AS n FROM param_publications WHERE action = 'recompute_claimed'`))[0].n;
+    const [a, b] = await Promise.all([params().runPendingRecomputes(), params().runPendingRecomputes()]);
+    expect(a + b).toBe(2);
+    expect((await sql(`SELECT count(*)::int AS n FROM param_publications WHERE action = 'recompute_claimed'`))[0].n).toBe(claimsBefore + 1);
+    expect((await sql(`SELECT count(*)::int AS n FROM param_publications WHERE action = 'recompute_done' AND version_id = $1 AND at >= (SELECT max(at) FROM param_publications WHERE action = 'recompute_pending')`, [v.id]))[0].n).toBe(1);
   });
 });
