@@ -7,7 +7,13 @@ import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
 import { config } from '../config';
+import { toCsv } from '../common/text';
 import { AccountRequest, Consent, User } from '../database/entities';
+
+/** Tables of the farms owned by the user, exported as they are stored (dossier 03). */
+export const EXPORT_DATA_TABLES = ['farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'reminders', 'tasks', 'stock_movements', 'products_sales', 'expenses'] as const;
+/** Every part of the export, one CSV file each (EF-CON-03). */
+export const EXPORT_CSV_TABLES = ['user', 'consents', ...EXPORT_DATA_TABLES] as const;
 
 export const CONSENT_SCOPES = [
   'cgu_confidentialite', 'surveillance_agregats', 'partage_organisation', 'partage_veterinaire', 'partage_prestataire', 'messages_whatsapp', 'messages_sms',
@@ -82,25 +88,29 @@ export class UsersService {
     );
   }
 
-  /** Data portability: builds a JSON export of the user's data (signed link = local file in the MVP). */
+  /**
+   * Data portability (EF-CON-03): the same data as JSON and as CSV (one file per table, formulas neutralised),
+   * written under EXPORTS_DIR/account/<request id>/ (signed link = local file in the MVP).
+   */
   async requestExport(user: AuthUser) {
     const repo = this.ds.getRepository(AccountRequest);
     const req = await repo.save(repo.create({ user_id: user.id, type: 'export', status: 'en_cours' }));
-    const farms: Array<{ id: string }> = await this.ds.query(`SELECT id FROM farms WHERE owner_id = $1`, [user.id]);
-    const ids = farms.map((f) => f.id);
-    const dump: Record<string, unknown> = { generated_at: new Date().toISOString(), user: await this.me(user.id), consents: await this.consents(user) };
-    for (const t of ['farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'reminders', 'tasks', 'stock_movements', 'products_sales', 'expenses']) {
-      dump[t] = ids.length ? await this.ds.query(`SELECT * FROM ${t} WHERE ${t === 'farms' ? 'id' : 'farm_id'} = ANY($1)`, [ids]) : [];
-    }
-    const dir = join(config().exportsDir, 'account');
+    const dump = await this.fullExport(user.id);
+    const dir = join(config().exportsDir, 'account', req.id);
     mkdirSync(dir, { recursive: true });
-    const file = join(dir, `${req.id}.json`);
+    const file = join(dir, 'export.json');
     writeFileSync(file, JSON.stringify(dump, null, 2));
+    const csvUris: Record<string, string> = {};
+    for (const table of EXPORT_CSV_TABLES) {
+      const csvFile = join(dir, `${table}.csv`);
+      writeFileSync(csvFile, await this.csvExport(user.id, table, dump));
+      csvUris[table] = `file://${csvFile}`;
+    }
     req.status = 'prete';
     req.export_uri = `file://${file}`;
     req.completed_at = new Date();
     await repo.save(req);
-    return { request_id: req.id, status: req.status, export_uri: req.export_uri };
+    return { request_id: req.id, status: req.status, export_uri: req.export_uri, csv_uris: csvUris };
   }
 
   async request(user: AuthUser, id: string) {
@@ -126,23 +136,36 @@ export class UsersService {
   }
 
   /** Full data export for GET /me/export (RGPD portability). */
-  async fullExport(userId: string) {
+  async fullExport(userId: string): Promise<Record<string, unknown>> {
     const user = await this.me(userId);
     const consents = await this.consents({ id: userId, phone: '', platform_roles: [] });
     const farms: Array<{ id: string }> = await this.ds.query(`SELECT id FROM farms WHERE owner_id = $1`, [userId]);
     const farmIds = farms.map((f) => f.id);
-
-    const dump: Record<string, unknown> = {
-      generated_at: new Date().toISOString(),
-      user,
-      consents,
-    };
-
-    for (const t of ['farms', 'batches', 'dogs', 'animals', 'health_events', 'reminders', 'daily_logs', 'products_sales', 'expenses', 'stock_movements']) {
+    const dump: Record<string, unknown> = { generated_at: new Date().toISOString(), user, consents };
+    for (const t of EXPORT_DATA_TABLES) {
       dump[t] = farmIds.length ? await this.ds.query(`SELECT * FROM ${t} WHERE ${t === 'farms' ? 'id' : 'farm_id'} = ANY($1)`, [farmIds]) : [];
     }
-
     return dump;
+  }
+
+  /**
+   * One table of the export as CSV (EF-CON-03). Data tables keep their column order even when empty;
+   * `user` is one line, `consents` one line per consent. Cells that a spreadsheet would run are neutralised.
+   */
+  async csvExport(userId: string, table: string, dump?: Record<string, unknown>): Promise<string> {
+    if (!(EXPORT_CSV_TABLES as readonly string[]).includes(table)) throw Errors.validation({ table: `table inconnue (${EXPORT_CSV_TABLES.join(', ')})` });
+    const data = dump ?? (await this.fullExport(userId));
+    const value = data[table];
+    const rows = (Array.isArray(value) ? value : [value]) as Array<Record<string, unknown>>;
+    let headers: string[];
+    if ((EXPORT_DATA_TABLES as readonly string[]).includes(table)) {
+      const cols: Array<{ column_name: string }> = await this.ds.query(
+        `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position`,
+        [table],
+      );
+      headers = cols.map((c) => c.column_name);
+    } else headers = [...new Set(rows.flatMap((r) => Object.keys(r ?? {})))];
+    return toCsv(headers, rows);
   }
 
   /** Cancel a pending deletion request (within the 30-day withdrawal period). */

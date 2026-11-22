@@ -1,12 +1,14 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
-import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import { ApiBearerAuth, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
+import { Errors } from '../common/errors';
 import { config } from '../config';
 import { AuthService } from './auth.service';
 import { DATA_REGISTRY } from './data-registry';
-import { CONSENT_SCOPES, UsersService } from './users.service';
+import { CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
 
 export class OtpRequestDto {
   @ApiProperty({ example: '+237690000001' }) @IsString() @MaxLength(20) phone: string;
@@ -26,6 +28,14 @@ export class PatchMeDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 120) name?: string;
   @ApiPropertyOptional({ enum: ['fr', 'en'] }) @IsOptional() @IsIn(['fr', 'en', 'wo', 'bm', 'dyu', 'ff', 'mos', 'ln', 'sw', 'sg', 'ewo', 'mg']) language?: string;
   @ApiPropertyOptional() @IsOptional() @Matches(/^[A-Z]{3}$/) default_currency?: string;
+}
+
+export class ExportQuery {
+  @ApiPropertyOptional({ enum: ['json', 'csv'], default: 'json' }) @IsOptional() @IsIn(['json', 'csv']) format?: 'json' | 'csv';
+  @ApiPropertyOptional({ enum: EXPORT_CSV_TABLES, description: 'CSV : partie de l export (obligatoire avec format=csv)' })
+  @IsOptional()
+  @IsIn(EXPORT_CSV_TABLES as unknown as string[])
+  table?: string;
 }
 
 export class ConsentDto {
@@ -99,9 +109,15 @@ export class MeController {
     return this.users.me(u.id);
   }
 
+  /** EF-CON-03 : export JSON (defaut) ou CSV d'une partie (`format=csv&table=farms`). */
   @Get('export')
-  fullExport(@CurrentUser() u: AuthUser) {
-    return this.users.fullExport(u.id);
+  @ApiProduces('application/json', 'text/csv')
+  async fullExport(@CurrentUser() u: AuthUser, @Query() q: ExportQuery, @Res({ passthrough: true }) res: Response) {
+    if (q.format !== 'csv') return this.users.fullExport(u.id);
+    if (!q.table) throw Errors.validation({ table: 'obligatoire avec format=csv' });
+    res.setHeader('content-type', 'text/csv; charset=utf-8');
+    res.setHeader('content-disposition', `attachment; filename="recallfarm-${q.table}.csv"`);
+    return this.users.csvExport(u.id, q.table);
   }
 
   @Patch()

@@ -321,6 +321,28 @@ describe('recette MVP — authentification, portee, consentements, donnees perso
     expect(dump.body.generated_at).toBeTruthy();
   });
 
+  it('T-25 EF-CON-03: the same export as CSV, one file per table, spreadsheet formulas neutralised', async () => {
+    const { token, user } = await login('+237690010018');
+    await http.patch('/v1/me').set(auth(token)).send({ name: '=HYPERLINK("http://x","x")' }).expect(200);
+    const farmId = randomUUID();
+    await http.post('/v1/farms').set(auth(token)).send({ id: farmId, name: 'Ferme CSV', speculations: ['volaille'], country: 'CM' }).expect(201);
+    const farms = await http.get('/v1/me/export?format=csv&table=farms').set(auth(token)).expect(200);
+    expect(farms.headers['content-type']).toContain('text/csv');
+    const [header, line] = farms.text.trim().split('\n');
+    expect(header.split(',')).toEqual(expect.arrayContaining(['id', 'name', 'country', 'currency']));
+    expect(line).toContain(farmId);
+    const me = await http.get('/v1/me/export?format=csv&table=user').set(auth(token)).expect(200);
+    expect(me.text).toContain(user.id);
+    expect(me.text).toContain(`"'=HYPERLINK(`); // never run by a spreadsheet
+    const empty = await http.get('/v1/me/export?format=csv&table=expenses').set(auth(token)).expect(200);
+    expect(empty.text.trim().split('\n')).toHaveLength(1); // the header only, columns kept
+    await http.get('/v1/me/export?format=csv').set(auth(token)).expect(422);
+    await http.get('/v1/me/export?format=csv&table=users').set(auth(token)).expect(422);
+    const req = await http.post('/v1/me/export').set(auth(token)).expect(202);
+    expect(Object.keys(req.body.csv_uris)).toEqual(expect.arrayContaining(['user', 'consents', 'farms', 'tasks', 'expenses']));
+    expect(req.body.csv_uris.farms).toMatch(/farms\.csv$/);
+  });
+
   it('T-25 EF-CON-04: deletion is scheduled 30 days later and can be cancelled in the meantime', async () => {
     const { token } = await login('+237690010009');
     const del = await http.delete('/v1/me').set(auth(token)).send({}).expect(202);

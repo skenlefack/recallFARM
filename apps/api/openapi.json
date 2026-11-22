@@ -6624,7 +6624,45 @@
     "/v1/me/export": {
       "get": {
         "operationId": "Me_fullExport",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "CSV : partie de l export (obligatoire avec format=csv)",
+            "in": "query",
+            "name": "table",
+            "required": false,
+            "schema": {
+              "enum": [
+                "user",
+                "consents",
+                "farms",
+                "batches",
+                "dogs",
+                "animals",
+                "daily_logs",
+                "health_events",
+                "reminders",
+                "tasks",
+                "stock_movements",
+                "products_sales",
+                "expenses"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""

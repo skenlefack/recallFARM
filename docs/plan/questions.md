@@ -21,7 +21,7 @@ L'orchestrateur ou le proprietaire du produit repond et deplace la reponse dans 
 ## Questions QA (2026-11-10, lot P0.4)
 
 - **Q-QA-01** — Le dossier cite docs/dossier/ ; le depot contient doc-projets/RecallFarm-dossier-v2.2/. La matrice T-01..T-55 est suivie dans docs/plan/tracabilite-mvp.md sans modifier le dossier. Faut-il deplacer ou renommer le dossier ?
-- **Q-QA-02** — EF-CON-03 demande « JSON + CSV » : seul le JSON existe. Livrer le CSV ou amender l exigence (decision PO) ?
+- **Q-QA-02** — EF-CON-03 demande « JSON + CSV » : seul le JSON existe. Livrer le CSV ou amender l exigence (decision PO) ? **Repondu 2026-11-22 (orchestrateur)** : le dossier fait foi, CSV livre (`GET /me/export?format=csv&table=...`, un fichier par table dans `POST /me/export`).
 - **Q-QA-03** — RG-ABO-01 prevoit une « lecture seule » des modules payants apres la grace ; le code retire les modules (retour a la formule Decouverte). Comportement voulu ?
 - **Q-QA-04** — Cible de couverture des moteurs Dart : `flutter test --coverage` ne mesure que les lignes (pas les branches). Accepter 100 % des lignes comme equivalent de 100 % des branches, ou ajouter un outil de couverture de branches (ADR) ?
 

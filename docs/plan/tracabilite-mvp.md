@@ -37,7 +37,7 @@ par d'autres agents ce lot) : ils sont cites par nom dans les tableaux.
 | EF-AUT-04 | COUVERT | recette-mvp : `EF-AUT-04: a user cannot read, write or list the farm of someone else` ; pilot : `T-36 ... organisation dashboard` (403 hors portee) | roles agent/veterinaire (V1) |
 | EF-CON-01 | COUVERT | recette-mvp : `EF-CON-01 EF-CON-02 RG-CON-01: consents are versioned, timestamped ...` | blocage a l'inscription sans acceptation des CGU (non teste) |
 | EF-CON-02 | COUVERT | recette-mvp : meme test (portees separees, revocation = nouvelle ligne `revoked_at`) | effet sur les partages (RG-CON-01) |
-| EF-CON-03 | PARTIEL | recette-mvp : `T-25 EF-CON-03: the export contains the user data (JSON) ...` | export CSV absent du code (JSON seul) ; delai 72 h |
+| EF-CON-03 | COUVERT | recette-mvp : `T-25 EF-CON-03: the export contains the user data (JSON) ...` ; `T-25 EF-CON-03: the same export as CSV, one file per table, spreadsheet formulas neutralised` | delai 72 h (export immediat, donc tenu) |
 | EF-CON-04 | PARTIEL | recette-mvp : `T-25 EF-CON-04: deletion is scheduled 30 days later and can be cancelled` | execution apres 30 j et anonymisation des journaux non testees |
 | EF-CHE-01 | PARTIEL / DEFAUT D-QA-02 | recette-mvp : `EF-CHE-01: a batch can be read, modified (full body), archived` ; `EF-CHE-01: PATCH ... partial update` (`it.failing`) ; pilot : `T-07 ... sync push/pull` | PATCH partiel repond 422 (section 4) ; animaux et chiens non testes |
 | EF-CHE-02 | COUVERT | forms.spec : `reports required, type and bound errors with field paths` ; forms.branches : tous les types de champ ; pilot : `EF-CHE-02 ...` | photo d'identification |
