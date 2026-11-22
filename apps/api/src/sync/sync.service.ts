@@ -14,6 +14,7 @@ import { ParamsService } from '../params/params.service';
 import { isInfrastructureError, isTimeoutError } from '../common/infra-errors';
 import { config } from '../config';
 import { dbOf, TxContext } from '../common/tx-context';
+import { Semaphore } from '../common/semaphore';
 import { ExpenseInput, MovementInput, SaleInput, StockSalesService } from '../stock-sales/stock-sales.service';
 
 export const PUSH_ENTITIES = ['farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'tasks', 'stock_movements', 'sales', 'expenses'] as const;
@@ -145,6 +146,8 @@ export class SyncService {
   private readonly logger = new Logger('Sync');
   /** Consecutive database timeouts per change (process memory: a restart only gives the change three more tries). */
   private readonly stuck = new Map<string, { n: number }>();
+  /** Push transactions at the same time (pool minus 2): a transaction holds a connection from BEGIN to COMMIT, so the pool is never all taken by pushes. */
+  private readonly slots = new Semaphore(config().syncTxSlots);
 
   constructor(
     private readonly ds: DataSource,
@@ -343,15 +346,26 @@ export class SyncService {
       if (!(PUSH_ENTITIES as readonly string[]).includes(ch.entity)) {
         throw Errors.validation({ entity: `entité non modifiable par synchronisation : ${ch.entity}` });
       }
-      const outcome = await this.ds.transaction((em) =>
-        TxContext.run(em, async () => {
+      if (!(await this.slots.acquire(config().syncTxWaitMs))) {
+        // Saturated by other pushes: 503 + Retry-After before touching anything (what was acknowledged stays acknowledged).
+        throw new ServiceUnavailableException('Service momentanément saturé');
+      }
+      let done: { result: Outcome; after: () => Promise<void> };
+      try {
+        done = await TxContext.transaction(this.ds, async () => {
           const pending = ch.op === 'delete' ? await this.remove(user, deviceId, ch, lease) : await this.upsert(user, deviceId, ch, state, lease);
           return this.settle(user, deviceId, ch, pending, lease);
-        }),
-      );
+        });
+      } finally {
+        this.slots.release();
+      }
+      // External effects (alert SMS) leave only now: the change is committed and its locks are released.
+      await done.after();
+      const outcome = done.result;
       this.stuck.delete(stuckKey);
       return outcome;
     } catch (e) {
+      if (e instanceof ServiceUnavailableException) throw e; // no transaction slot: 503, never a verdict on the change
       if (e instanceof QueryFailedError && (e as unknown as { driverError?: { code?: string } }).driverError?.code === '23505') {
         const constraint = (e as unknown as { driverError?: { constraint?: string } }).driverError?.constraint;
         // Only a duplicate primary key on a row that did not exist when we read it means "another push inserted this id first":
