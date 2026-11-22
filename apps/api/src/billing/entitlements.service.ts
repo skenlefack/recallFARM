@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { SignJWT } from 'jose';
 import { DataSource } from 'typeorm';
+import { dbOf } from '../common/tx-context';
 import { Errors } from '../common/errors';
 import { KeysService } from '../common/keys.service';
 import { Farm, Subscription } from '../database/entities';
@@ -20,6 +21,10 @@ export interface Entitlements {
 /** Feature gating (EF-ABO, RG-ABO-01): effective plan, features and quotas, signed for offline use. */
 @Injectable()
 export class EntitlementsService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(
     private readonly ds: DataSource,
     private readonly params: ParamsService,
@@ -62,7 +67,7 @@ export class EntitlementsService {
 
   /** Effective entitlements of a user: own subscription or a subscription of an organisation they belong to. */
   async forUser(userId: string, withToken = true): Promise<Entitlements> {
-    const subs: Subscription[] = await this.ds.query(
+    const subs: Subscription[] = await this.db.query(
       `SELECT s.* FROM subscriptions s
         WHERE (s.account_type = 'user' AND s.account_id = $1)
            OR (s.account_type = 'organisation' AND s.account_id IN (
@@ -76,7 +81,7 @@ export class EntitlementsService {
 
   /** Entitlements governing a farm: the owner's subscription or the farm organisation's subscription. */
   async forFarm(farm: Pick<Farm, 'owner_id' | 'organisation_id'>): Promise<Entitlements> {
-    const subs: Subscription[] = await this.ds.query(
+    const subs: Subscription[] = await this.db.query(
       `SELECT * FROM subscriptions WHERE (account_type = 'user' AND account_id = $1) OR (account_type = 'organisation' AND account_id = $2)`,
       [farm.owner_id, farm.organisation_id ?? '00000000-0000-0000-0000-000000000000'],
     );
@@ -84,7 +89,7 @@ export class EntitlementsService {
   }
 
   async forOrganisation(orgId: string): Promise<Entitlements> {
-    const subs: Subscription[] = await this.ds.query(`SELECT * FROM subscriptions WHERE account_type = 'organisation' AND account_id = $1`, [orgId]);
+    const subs: Subscription[] = await this.db.query(`SELECT * FROM subscriptions WHERE account_type = 'organisation' AND account_id = $1`, [orgId]);
     return this.build(subs.map(rowToSub));
   }
 
