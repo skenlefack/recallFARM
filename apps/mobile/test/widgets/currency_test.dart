@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/data/models.dart';
+import 'package:recallfarm/core/params/resolution.dart';
 import 'package:recallfarm/core/widgets/common.dart';
 import 'package:recallfarm/features/economy/expenses_screen.dart';
 import 'package:recallfarm/features/economy/sales_screen.dart';
@@ -107,5 +108,44 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Choisissez un pays.'), findsOneWidget);
     expect(rig.db.tables['farms']!.where((f) => f['name'] == 'Ferme de Mfou'), isEmpty);
+  });
+
+  testWidgets('m7: known farm currency survives a failed pack resolution (symbol = code)', (t) async {
+    final rig = Rig(farm: {...farmRow(), 'currency': 'XOF'}, resolutionError: true);
+    late WidgetRef captured;
+    await pumpScreen(
+        t,
+        Consumer(builder: (c, ref, _) {
+          captured = ref;
+          return const SizedBox();
+        }),
+        rig);
+    final cur = await captured.read(farmCurrencyProvider.future);
+    expect(cur?.code, 'XOF');
+    expect(cur?.symbol, 'XOF');
+  });
+
+  test('m6: the latest published country pack decides the currency', () {
+    ParamPack p(String v, String? cur) =>
+        ParamPack(code: 'pays.CM', version: v, level: 'pays', objects: const [], country: 'CM', currency: cur);
+    expect(countryCurrency([p('1.0.0', 'AAA'), p('1.10.0', 'BBB'), p('1.2.0', 'CCC')], 'CM'), 'BBB');
+    expect(countryCurrency([p('1.0.0', 'AAA'), p('2.0.0', null)], 'CM'), isNull);
+    expect(countryCurrency([p('1.0.0', 'AAA')], 'SN'), isNull);
+  });
+
+  testWidgets('m6: E04 refuses a country pack without currency (button off, message)', (t) async {
+    final rig = Rig();
+    final pack = jsonDecode(File('assets/packs/pays.CM.json').readAsStringSync()) as Map<String, dynamic>;
+    rig.db.seed('param_packs', [
+      {'id': 'pays.CM@1', 'content': jsonEncode({...pack, 'currency': null})}
+    ]);
+    await pumpScreen(t, const FarmSetupScreen(), rig);
+    await t.pumpAndSettle();
+    await t.tap(find.byType(DropdownButtonFormField<String>));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cameroun').last);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Devise inconnue'), findsOneWidget);
+    expect(t.widget<PillButton>(find.byType(PillButton).last).onPressed, isNull);
   });
 }

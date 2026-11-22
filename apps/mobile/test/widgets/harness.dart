@@ -269,7 +269,7 @@ Map<String, dynamic> farmRow() => {
     };
 
 class Rig {
-  Rig({FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements, Map<String, dynamic>? farm})
+  Rig({this.resolutionError = false, FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements, Map<String, dynamic>? farm})
       : db = db ?? FakeDb(),
         api = api ?? FakeApi((m, p, b) => throw offlineError()),
         connectivity = FakeConnectivity(isOnline: online),
@@ -286,6 +286,7 @@ class Rig {
   final FakeSession session;
   final FakeSync sync;
   final Resolution resolution = loadResolution();
+  final bool resolutionError;
 
   List<Override> get overrides => [
         localDbProvider.overrideWithValue(db),
@@ -295,7 +296,7 @@ class Rig {
         connectivityProvider.overrideWith((ref) => connectivity),
         entitlementsProvider.overrideWith((ref) => entitlements),
         syncEngineProvider.overrideWith((ref) => sync),
-        resolutionProvider.overrideWith((ref) async => resolution),
+        resolutionProvider.overrideWith((ref) async => resolutionError ? throw StateError('packs') : resolution),
       ];
 }
 

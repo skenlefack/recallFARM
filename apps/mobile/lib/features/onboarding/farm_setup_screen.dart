@@ -53,8 +53,8 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
     final session = ref.read(sessionProvider);
     final repo = ref.read(repositoryProvider);
     final paramsRepo = ref.read(paramsRepositoryProvider);
-    final pays = packs.where((p) => p.level == 'pays' && p.country == country).toList();
-    final currency = pays.isEmpty ? null : pays.first.currency;
+    final currency = countryCurrency(packs, country);
+    if (currency == null) return; // the server refuses a farm without currency (422)
     final farmId = Ids.newId();
     final area = double.tryParse(_area.text.replaceAll(',', '.'));
     await repo.saveFarm({
@@ -63,7 +63,7 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
       'speculations': session.speculations,
       'country': country,
       if (_region.text.trim().isNotEmpty) 'region': _region.text.trim(),
-      if (currency != null) 'currency': currency,
+      'currency': currency,
       if (area != null) 'area_ha': area,
       if (_manager.text.trim().isNotEmpty) 'manager_name': _manager.text.trim(),
     });
@@ -96,9 +96,11 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
     final packs = packsAsync.valueOrNull ?? const <ParamPack>[];
     final countries = {
       for (final p in packs)
-        if (p.level == 'pays' && p.country != null) p.country!: p.currency ?? ''
+        if (p.level == 'pays' && p.country != null) p.country!: ''
     };
-    final currency = countries[_country];
+    final country = _country;
+    final currency = country == null ? null : countryCurrency(packs, country);
+    final currencyMissing = country != null && currency == null;
     return OnboardingScaffold(
       step: 4,
       title: context.tr('onb_farm_title'),
@@ -131,9 +133,11 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
               onChanged: (v) => setState(() => _country = v),
             ),
             const SizedBox(height: 6),
-            if (currency != null && currency.isNotEmpty)
+            if (currency != null)
               Text(context.tr('currency_is', {'currency': currency}),
                   style: RfType.body(size: 12, color: RfColors.textMuted)),
+            if (currencyMissing)
+              Text(context.tr('currency_unknown'), style: RfType.body(size: 12, color: RfColors.textMuted)),
             const SizedBox(height: 14),
             TextFormField(controller: _region, decoration: InputDecoration(labelText: context.tr('region'))),
             const SizedBox(height: 14),
@@ -168,7 +172,7 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
         padding: const EdgeInsets.all(16),
         expand: true,
         busy: _busy,
-        onPressed: () => _save(packs),
+        onPressed: currencyMissing ? null : () => _save(packs),
       ),
     );
   }

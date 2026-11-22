@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { tmpdir } from 'os';
 import { Client } from 'pg';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { undoThrough } from './migration-steps';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 Object.assign(process.env, {
@@ -74,7 +75,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-      await ds.undoLastMigration({ transaction: 'each' });
+      await undoThrough(ds, 'SyncPushLocks1761500000006');
       expect(warn.mock.calls.flat().join(' ')).toContain('1 duplicate sync_receipts removed');
       warn.mockRestore();
       expect(await pkColumns()).toEqual(['client_rev', 'entity_id']);
@@ -86,7 +87,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
       await ds.runMigrations({ transaction: 'each' });
       const mig = (await q<{ device_id: string; user_id: string }>(`SELECT device_id, user_id FROM sync_receipts WHERE entity_id = $1`, [legacy]))[0];
       expect(mig).toEqual({ device_id: '', user_id: '00000000-0000-0000-0000-000000000000' });
-      await ds.undoLastMigration({ transaction: 'each' });
+      await undoThrough(ds, 'SyncPushLocks1761500000006');
       const back = (await q<{ device_id: string | null; user_id: string | null }>(`SELECT device_id, user_id FROM sync_receipts WHERE entity_id = $1`, [legacy]))[0];
       expect(back).toEqual({ device_id: null, user_id: null });
       await ds.runMigrations({ transaction: 'each' });
@@ -96,5 +97,30 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     expect(await pkColumns()).toEqual(['client_rev', 'device_id', 'entity_id', 'user_id']);
     expect((await q(`SELECT to_regclass('sync_push_locks') AS t`))[0].t).toBe('sync_push_locks');
     expect((await q(`SELECT count(*)::int AS n FROM sync_receipts WHERE entity_id = $1`, [id]))[0].n).toBe(1);
+  });
+
+  it('MoneyCurrencyCheck: up stops on an amount without currency (listed, unchanged), then holds the invariant ; up, down, up', async () => {
+    const [mv] = await q<{ id: string; currency: string }>(`SELECT id::text AS id, currency FROM stock_movements WHERE unit_cost_minor IS NOT NULL ORDER BY id LIMIT 1`);
+    expect(mv).toBeDefined();
+    const ds = createDataSource(TEST_DB);
+    await ds.initialize();
+    try {
+      const undone = await undoThrough(ds, 'MoneyCurrencyCheck1761500000007');
+      await q(`UPDATE stock_movements SET currency = NULL WHERE id = $1`, [mv.id]);
+      await expect(ds.runMigrations({ transaction: 'each' })).rejects.toThrow(new RegExp(`sans devise.*stock_movements : .*${mv.id}`));
+      expect((await q(`SELECT currency FROM stock_movements WHERE id = $1`, [mv.id]))[0].currency).toBeNull();
+      // The operator restores the currency, then the migration passes.
+      await q(`UPDATE stock_movements SET currency = $2 WHERE id = $1`, [mv.id, mv.currency]);
+      expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
+      await expect(q(`UPDATE stock_movements SET currency = NULL WHERE id = $1`, [mv.id])).rejects.toThrow(/stock_movements_unit_cost_currency_ck/);
+      await undoThrough(ds, 'MoneyCurrencyCheck1761500000007');
+      await q(`UPDATE stock_movements SET currency = NULL, unit_cost_minor = NULL WHERE id = $1`, [mv.id]);
+      await ds.runMigrations({ transaction: 'each' });
+      await q(`UPDATE stock_movements SET currency = $2, unit_cost_minor = 260 WHERE id = $1`, [mv.id, mv.currency]);
+    } finally {
+      await ds.destroy();
+    }
+    const ck = await q(`SELECT conname FROM pg_constraint WHERE conname IN ('health_events_cost_currency_ck', 'stock_movements_unit_cost_currency_ck') ORDER BY conname`);
+    expect(ck.map((c) => c.conname)).toEqual(['health_events_cost_currency_ck', 'stock_movements_unit_cost_currency_ck']);
   });
 });

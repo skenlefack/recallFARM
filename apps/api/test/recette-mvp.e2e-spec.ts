@@ -433,19 +433,53 @@ describe('recette MVP — aucun pays ni devise code en dur', () => {
     expect(r.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { country: expect.stringContaining('ZZ') } });
   });
 
-  it("P1.5 EF-ONB-02: imported farms take the cooperative's country and currency (not CM / XAF)", async () => {
-    const manager = await login('+237690004502');
+  /** Publishes a minimal country pack (the repository only ships pays.CM). */
+  async function publishCountryPack(country: string, currency: string): Promise<void> {
+    const [pack] = await sql(`INSERT INTO param_packs (code, level, scope_ref, title) VALUES ($1, 'pays', $2, $1) RETURNING id`, [`pays.${country}`, country]);
+    const doc = { pack: `pays.${country}`, version: '1.0.0', level: 'pays', requires: { 'global.core': '^1.0.0' }, country, currency, languages: ['fr'], objects: [] };
+    await sql(`INSERT INTO param_pack_versions (pack_id, version, status, content, published_at) VALUES ($1, '1.0.0', 'publie', $2, now())`, [pack.id, doc]);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    app.get(require('../src/params/params.service').ParamsService).invalidate();
+  }
+
+  async function cooperative(phone: string, country: string, currency: string): Promise<{ token: string; orgId: string }> {
+    const manager = await login(phone);
     const orgId = randomUUID();
-    await sql(`INSERT INTO organisations (id, name, type, country, currency) VALUES ($1, 'Coop. de Thies', 'cooperative', 'SN', 'XOF')`, [orgId]);
+    await sql(`INSERT INTO organisations (id, name, type, country, currency) VALUES ($1, 'Cooperative', 'cooperative', $2, $3)`, [orgId, country, currency]);
     await sql(`INSERT INTO memberships (user_id, organisation_id, role, status) VALUES ($1, $2, 'admin', 'actif')`, [manager.user.id, orgId]);
-    const imp = await http
-      .post('/v1/imports')
-      .set(auth(manager.token))
-      .send({ kind: 'farmers', organisation_id: orgId, csv: 'phone,name,farm_name,region,speculations\n+221770004503,Awa Diop,Ferme Diop,Thies,volaille\n' })
-      .expect(201);
-    expect(imp.body.valid_rows).toBe(1);
-    await http.post(`/v1/imports/${imp.body.job_id}/commit`).set(auth(manager.token)).expect(200);
+    return { token: manager.token, orgId };
+  }
+
+  const importOne = async (token: string, orgId: string, phone: string) =>
+    (
+      await http
+        .post('/v1/imports')
+        .set(auth(token))
+        .send({ kind: 'farmers', organisation_id: orgId, csv: `phone,name,farm_name,region,speculations
+${phone},Awa Diop,Ferme ${phone},Thies,volaille
+` })
+        .expect(201)
+    ).body;
+
+  it("P1.5 EF-ONB-02: imported farms take the cooperative's country and the currency of its country pack (not CM / XAF)", async () => {
+    await publishCountryPack('SN', 'XOF');
+    const coop = await cooperative('+237690004502', 'SN', 'XOF');
+    const imp = await importOne(coop.token, coop.orgId, '+221770004503');
+    expect(imp.valid_rows).toBe(1);
+    await http.post(`/v1/imports/${imp.job_id}/commit`).set(auth(coop.token)).expect(200);
     const farms = await sql(`SELECT f.country, f.currency FROM farms f JOIN users u ON u.id = f.owner_id WHERE u.phone = '+221770004503'`);
     expect(farms).toEqual([{ country: 'SN', currency: 'XOF' }]);
+  });
+
+  it('P1.5: an import is refused when the cooperative currency differs from its country pack, or the country has no pack', async () => {
+    const wrong = await cooperative('+237690004504', 'SN', 'XAF'); // organisations.currency DEFAULT 'XAF'
+    const imp = await importOne(wrong.token, wrong.orgId, '+221770004505');
+    const r = await http.post(`/v1/imports/${imp.job_id}/commit`).set(auth(wrong.token)).expect(422);
+    expect(r.body.error.fields).toMatchObject({ currency: expect.stringContaining('XOF') });
+    const none = await cooperative('+237690004506', 'ZZ', 'ZZZ');
+    const imp2 = await importOne(none.token, none.orgId, '+221770004507');
+    const r2 = await http.post(`/v1/imports/${imp2.job_id}/commit`).set(auth(none.token)).expect(422);
+    expect(r2.body.error.fields).toMatchObject({ country: expect.stringContaining('ZZ') });
+    expect(await sql(`SELECT 1 FROM users u JOIN farms f ON f.owner_id = u.id WHERE u.phone IN ('+221770004505', '+221770004507')`)).toEqual([]);
   });
 });

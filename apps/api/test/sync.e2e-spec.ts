@@ -956,6 +956,15 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
 
 describe('bail court : un changement qui cale plus longtemps que le bail', () => {
   /** Short lease (SYNC_LEASE_MS) and database timeouts under half of it, validated by config.ts. */
+  /** Polls `cond` until true; fails with `what` after `ms` (a bound for a stuck run, not a timing assumption). */
+  async function until(cond: () => Promise<boolean>, what: string, ms = 60_000): Promise<void> {
+    const end = Date.now() + ms;
+    while (!(await cond())) {
+      if (Date.now() > end) throw new Error(`delai depasse : ${what}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+
   async function withShortLease(fn: () => Promise<void>): Promise<void> {
     const keys = ['DB_STATEMENT_TIMEOUT_MS', 'DB_LOCK_TIMEOUT_MS', 'SYNC_LEASE_MS'];
     const saved = keys.map((k) => process.env[k]);
@@ -1030,9 +1039,18 @@ describe('bail court : un changement qui cale plus longtemps que le bail', () =>
         calls.push({ what: 'one', owner: (a[3] as { owner: string }).owner, at: Date.now() });
         return origOne(...a);
       }) as never);
+      // The first push stalls on its 30th change until the second push has taken its lease over: ordered by
+      // events, not by sleeps, so the scenario holds whatever the speed of the machine.
       let rowCalls = 0;
+      let markStalled!: () => void;
+      const stalled = new Promise<void>((r) => (markStalled = r));
+      let release!: () => void;
+      const released = new Promise<void>((r) => (release = r));
       const rowSpy = jest.spyOn(service, 'row').mockImplementation((async (...a: unknown[]) => {
-        if (++rowCalls === 30) await new Promise((r) => setTimeout(r, 3200)); // the first push stalls past its lease
+        if (++rowCalls === 30) {
+          markStalled();
+          await released;
+        }
         return origRow(...a);
       }) as never);
       const logs: string[] = [];
@@ -1041,18 +1059,19 @@ describe('bail court : un changement qui cale plus longtemps que le bail', () =>
       const c = new Client({ connectionString: TEST_DB });
       await c.connect();
       try {
+        const lock = async () => (await c.query(`SELECT owner, expires_at < now() AS expired FROM sync_push_locks WHERE device_id = 'dev-real'`)).rows[0] as { owner: string; expired: boolean } | undefined;
         const p1 = push('dev-real', changes).then((r) => r);
-        for (let k = 0; k < 400 && rowCalls < 30; k++) await new Promise((r) => setTimeout(r, 10));
-        const owner1 = (await c.query(`SELECT owner FROM sync_push_locks WHERE device_id = 'dev-real'`)).rows[0].owner as string;
-        await new Promise((r) => setTimeout(r, 2800)); // the lease expires by itself
+        await stalled;
+        const owner1 = (await lock())!.owner;
+        await until(async () => (await lock())?.expired === true, 'the lease of the stalled push expires by itself (SYNC_LEASE_MS)');
         const p2 = push('dev-real', changes).then((r) => r);
         let takenAt = 0;
-        for (let k = 0; k < 400 && !takenAt; k++) {
-          const o = (await c.query(`SELECT owner FROM sync_push_locks WHERE device_id = 'dev-real'`)).rows[0]?.owner as string | undefined;
+        await until(async () => {
+          const o = (await lock())?.owner;
           if (o && o !== owner1) takenAt = Date.now();
-          else await new Promise((r) => setTimeout(r, 5));
-        }
-        expect(takenAt).toBeGreaterThan(0);
+          return takenAt > 0;
+        }, 'the second push takes the lease over');
+        release();
         const [r1, r2] = await Promise.all([p1, p2]);
         expect([r1.status, r2.status].sort()).toEqual([200, 409]);
         const loser = r1.status === 409 ? r1 : r2;
@@ -1061,6 +1080,7 @@ describe('bail court : un changement qui cale plus longtemps que le bail', () =>
         expect(calls.filter((x) => x.owner === owner1 && x.at > takenAt)).toEqual([]);
         expect(logs.filter((m) => /23505|unique violation|duplicate key/i.test(m))).toEqual([]);
       } finally {
+        release();
         holdSpy.mockRestore();
         oneSpy.mockRestore();
         rowSpy.mockRestore();
