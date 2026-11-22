@@ -425,3 +425,27 @@ describe('recette MVP — analytique, drapeaux, referentiels', () => {
     expect(me.body.entitlements.features).not.toContain('certificat_qr');
   });
 });
+
+describe('recette MVP — aucun pays ni devise code en dur', () => {
+  it('EF-ONB-02: a country without a published country pack has no currency: the farm is refused, never XAF', async () => {
+    const { token } = await login('+237690004501');
+    const r = await http.post('/v1/farms').set(auth(token)).send({ id: randomUUID(), name: 'Ferme sans pack', speculations: ['volaille'], country: 'ZZ' }).expect(422);
+    expect(r.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { country: expect.stringContaining('ZZ') } });
+  });
+
+  it("P1.5 EF-ONB-02: imported farms take the cooperative's country and currency (not CM / XAF)", async () => {
+    const manager = await login('+237690004502');
+    const orgId = randomUUID();
+    await sql(`INSERT INTO organisations (id, name, type, country, currency) VALUES ($1, 'Coop. de Thies', 'cooperative', 'SN', 'XOF')`, [orgId]);
+    await sql(`INSERT INTO memberships (user_id, organisation_id, role, status) VALUES ($1, $2, 'admin', 'actif')`, [manager.user.id, orgId]);
+    const imp = await http
+      .post('/v1/imports')
+      .set(auth(manager.token))
+      .send({ kind: 'farmers', organisation_id: orgId, csv: 'phone,name,farm_name,region,speculations\n+221770004503,Awa Diop,Ferme Diop,Thies,volaille\n' })
+      .expect(201);
+    expect(imp.body.valid_rows).toBe(1);
+    await http.post(`/v1/imports/${imp.body.job_id}/commit`).set(auth(manager.token)).expect(200);
+    const farms = await sql(`SELECT f.country, f.currency FROM farms f JOIN users u ON u.id = f.owner_id WHERE u.phone = '+221770004503'`);
+    expect(farms).toEqual([{ country: 'SN', currency: 'XOF' }]);
+  });
+});

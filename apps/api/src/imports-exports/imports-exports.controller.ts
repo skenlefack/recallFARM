@@ -15,7 +15,7 @@ import { addDays, todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
 import { E164, normalisePhone, toCsv } from '../common/text';
 import { config } from '../config';
-import { ExportJob, Farm, ImportJob, Membership, User } from '../database/entities';
+import { ExportJob, Farm, ImportJob, Membership, Organisation, User } from '../database/entities';
 import { filierePackFor } from '../params/engine/resolution';
 import { XLSX_MAX_ROWS, boundedSheetRange, sanitizeXlsx } from './xlsx-guard';
 
@@ -118,6 +118,8 @@ export class ImportsExportsController {
     let linked = 0;
     let skipped = 0;
     let updated = 0;
+    // Imported farms take the country and currency of the cooperative (never a coded country).
+    const org = await this.ds.getRepository(Organisation).findOneOrFail({ where: { id: job.organisation_id! } });
     await this.ds.transaction(async (m) => {
       for (const r of job.rows) {
         const users = m.getRepository(User);
@@ -133,7 +135,7 @@ export class ImportsExportsController {
           await m.getRepository(Farm).save(
             m.getRepository(Farm).create({
               id: randomUUID(), owner_id: u.id, organisation_id: job.organisation_id, name: r.farm_name, speculations: r.speculations,
-              country: 'CM', region: r.region, locality: r.locality, currency: 'XAF', created_by: user.id,
+              country: org.country, region: r.region, locality: r.locality, currency: org.currency, created_by: user.id,
             }),
           );
           created++;
