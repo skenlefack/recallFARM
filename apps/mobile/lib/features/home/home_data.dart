@@ -55,15 +55,16 @@ class FarmCurrency {
 final farmCurrencyProvider = FutureProvider<FarmCurrency?>((ref) async {
   ref.watch(dbRevisionProvider);
   final farm = await ref.watch(currentFarmProvider.future);
-  final res = await ref.watch(resolutionProvider.future);
   var code = farm?.currency;
-  if (code == null && farm?.country != null) {
+  final country = farm?.country;
+  if (code == null && country != null) {
     final packs = await ref.read(paramsRepositoryProvider).allPacks();
-    for (final p in packs) {
-      if (p.level == 'pays' && p.country == farm!.country && p.currency != null) code = p.currency;
-    }
+    code = countryCurrency(packs, country);
   }
   if (code == null) return null;
+  // The code is known: a failed pack resolution only costs the symbol (falls back to the code).
+  final res = await ref.watch(resolutionProvider.future).then<Resolution?>((r) => r, onError: (Object _) => null);
+  if (res == null) return FarmCurrency(code, code, 0);
   final c = currencyOf(res, code);
   return FarmCurrency(code, c.symbol, c.minorUnit);
 });
