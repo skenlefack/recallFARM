@@ -1667,7 +1667,7 @@
       "InboundSmsDto": {
         "properties": {
           "from": {
-            "description": "E.164, ou numero national du pays DEFAULT_COUNTRY si son pack pays porte un bloc phone (sinon 422)",
+            "description": "E.164, ou numero national du pays DEFAULT_COUNTRY si son pack pays porte un bloc phone (sinon ignore, reponse 200)",
             "example": "+237690000001",
             "type": "string"
           },
@@ -1685,7 +1685,7 @@
       "InboundUssdDto": {
         "properties": {
           "phone": {
-            "description": "E.164, ou numero national du pays DEFAULT_COUNTRY si son pack pays porte un bloc phone (sinon 422)",
+            "description": "E.164, ou numero national du pays DEFAULT_COUNTRY si son pack pays porte un bloc phone (sinon ignore, reponse 200)",
             "example": "+237690000001",
             "type": "string"
           },
@@ -6335,10 +6335,7 @@
         },
         "responses": {
           "200": {
-            "description": "SMS traite (handled, reminder_id, reply)"
-          },
-          "422": {
-            "description": "from non E.164 apres normalisation (rejet journalise, aucune reponse envoyee)"
+            "description": "SMS traite (handled, reminder_id, reply). Numero non E.164 apres normalisation : { handled: false, reminder_id: null, reply: null }, journalise, aucune reponse envoyee."
           }
         },
         "tags": [
@@ -6371,10 +6368,7 @@
         },
         "responses": {
           "200": {
-            "description": "Ecran USSD (response: CON|END ...)"
-          },
-          "422": {
-            "description": "phone non E.164 apres normalisation (rejet journalise)"
+            "description": "Ecran USSD (response: CON|END ...). Numero non E.164 apres normalisation : END et un texte court, journalise."
           }
         },
         "tags": [

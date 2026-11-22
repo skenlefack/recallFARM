@@ -4,7 +4,6 @@ import { DataSource } from 'typeorm';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { todayIn } from '../common/dates';
-import { Errors } from '../common/errors';
 import { E164, maskPhone, normalisePhone } from '../common/text';
 import { config } from '../config';
 import { User } from '../database/entities';
@@ -33,15 +32,16 @@ export class InboundService {
 
   /**
    * Number of a generic inbound entry (/v1/inbound/sms, /v1/inbound/ussd) in E.164: a national number is completed
-   * with the phone block of the DEFAULT_COUNTRY pack when there is one (ENGINES.md §3); otherwise rejected (422,
-   * logged), so that nothing is ever answered to a number that is not E.164 (revue v6 m3).
+   * with the phone block of the DEFAULT_COUNTRY pack when there is one (ENGINES.md §3); otherwise null (logged):
+   * the caller answers 200 without handling anything (no 4xx: an aggregator would retry forever, contre-revue v7
+   * m-b), and nothing is ever sent to a number that is not E.164 (revue v6 m3).
    */
-  async inboundPhone(raw: string, field: string): Promise<string> {
+  async inboundPhone(raw: string, field: string): Promise<string | null> {
     const country = config().defaultCountry || null;
     const phone = normalisePhone(raw, await this.params.countryPhone(country));
     if (E164.test(phone)) return phone;
-    this.logger.warn(`entree ${field} rejetee : numero non E.164 (${maskPhone(phone)}), pays par defaut ${country ?? 'aucun'}`);
-    throw Errors.validation({ [field]: `format E.164 attendu${country ? '' : ' (aucun pays par defaut DEFAULT_COUNTRY pour un numero national)'}` });
+    this.logger.warn(`entree ${field} ignoree : numero non E.164 (${maskPhone(phone)}), pays par defaut ${country ?? 'aucun'}`);
+    return null;
   }
 
   /** Inbound numbers reaching the service are E.164 (inboundPhone, connectors): no calling code is assumed here. */

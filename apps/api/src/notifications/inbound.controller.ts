@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Headers, HttpCode, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiHeader, ApiProperty, ApiPropertyOptional, ApiOkResponse, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiProperty, ApiPropertyOptional, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { timingSafeEqual } from 'crypto';
 import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
@@ -14,13 +14,13 @@ import { InboundService } from './inbound.service';
 import { UssdSessionService } from './ussd-session.service';
 
 export class InboundSmsDto {
-  @ApiProperty({ example: '+237690000001', description: 'E.164, ou numero national du pays DEFAULT_COUNTRY si son pack pays porte un bloc phone (sinon 422)' }) @IsString() @MaxLength(20) from: string;
+  @ApiProperty({ example: '+237690000001', description: 'E.164, ou numero national du pays DEFAULT_COUNTRY si son pack pays porte un bloc phone (sinon ignore, reponse 200)' }) @IsString() @MaxLength(20) from: string;
   @ApiProperty({ example: 'OK 4821' }) @IsString() @MaxLength(500) text: string;
 }
 
 export class InboundUssdDto {
   @ApiProperty() @IsString() @MaxLength(100) session_id: string;
-  @ApiProperty({ example: '+237690000001', description: 'E.164, ou numero national du pays DEFAULT_COUNTRY si son pack pays porte un bloc phone (sinon 422)' }) @IsString() @MaxLength(20) phone: string;
+  @ApiProperty({ example: '+237690000001', description: 'E.164, ou numero national du pays DEFAULT_COUNTRY si son pack pays porte un bloc phone (sinon ignore, reponse 200)' }) @IsString() @MaxLength(20) phone: string;
   @ApiProperty({ example: '', description: 'Accumulated input, e.g. "2*4821"' }) @IsString() @MaxLength(200) text: string;
 }
 
@@ -59,25 +59,26 @@ export class InboundController {
   @SkipThrottle()
   @ApiHeader({ name: 'X-Inbound-Secret', required: false })
   @Post('inbound/sms')
-  @ApiOkResponse({ description: 'SMS traite (handled, reminder_id, reply)' })
-  @ApiUnprocessableEntityResponse({ description: 'from non E.164 apres normalisation (rejet journalise, aucune reponse envoyee)' })
+  @ApiOkResponse({ description: 'SMS traite (handled, reminder_id, reply). Numero non E.164 apres normalisation : { handled: false, reminder_id: null, reply: null }, journalise, aucune reponse envoyee.' })
   @HttpCode(200)
   async sms(@Headers('x-inbound-secret') secret: string | undefined, @Body() dto: InboundSmsDto) {
     this.checkSecret(secret);
-    return this.inbound.handleSms(await this.inbound.inboundPhone(dto.from, 'from'), dto.text);
+    const from = await this.inbound.inboundPhone(dto.from, 'from');
+    if (!from) return { handled: false, reminder_id: null, reply: null };
+    return this.inbound.handleSms(from, dto.text);
   }
 
   @Public()
   @SkipThrottle()
   @ApiHeader({ name: 'X-Inbound-Secret', required: false })
   @Post('inbound/ussd')
-  @ApiOkResponse({ description: 'Ecran USSD (response: CON|END ...)' })
-  @ApiUnprocessableEntityResponse({ description: 'phone non E.164 apres normalisation (rejet journalise)' })
+  @ApiOkResponse({ description: 'Ecran USSD (response: CON|END ...). Numero non E.164 apres normalisation : END et un texte court, journalise.' })
   @HttpCode(200)
   async ussd(@Headers('x-inbound-secret') secret: string | undefined, @Body() dto: InboundUssdDto) {
     this.checkSecret(secret);
     // Generic entry point: cumulative input, 160-character screens paged with "0. Suite".
     const phone = await this.inbound.inboundPhone(dto.phone, 'phone');
+    if (!phone) return { response: 'END RecallFarm : numéro non reconnu. Réessayez depuis votre téléphone habituel.' };
     const screen = await this.sessions.hop('inbound', dto.session_id, phone, dto.text, ussdOptions());
     return { response: `${screen.end ? 'END' : 'CON'} ${screen.text}` };
   }
