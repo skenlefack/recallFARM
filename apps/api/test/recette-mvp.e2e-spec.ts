@@ -493,6 +493,40 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     expect(farms).toEqual([{ country: 'SN', currency: 'XOF' }]);
   });
 
+  it('EF-ABO-01 EF-ABO-03: the checkout uses the catalogue of the payer country, never the Cameroon one', async () => {
+    const { token, user } = await login('+237690004508');
+    await sql(`UPDATE users SET country = 'ZZ' WHERE id = $1`, [user.id]); // a country without a country pack
+    const r = await http
+      .post('/v1/subscriptions/checkout')
+      .set(auth(token))
+      .send({ account_type: 'user', account_id: user.id, plan: 'pro', period: 'monthly', method: 'orange_money', phone: '+237690004508' })
+      .expect(422);
+    expect(r.body.error).toMatchObject({ code: 'BUSINESS_RULE', details: expect.objectContaining({ country: 'ZZ' }) });
+    expect(await sql(`SELECT 1 FROM payments WHERE payer_id = $1`, [user.id])).toEqual([]);
+  });
+
+  it('GET /plans without ?country= and without DEFAULT_COUNTRY: 422, no coded country', async () => {
+    const saved = process.env.DEFAULT_COUNTRY;
+    delete process.env.DEFAULT_COUNTRY;
+    reloadConfig();
+    try {
+      const r = await http.get('/v1/plans').expect(422);
+      expect(r.body.error.fields).toMatchObject({ country: expect.any(String) });
+    } finally {
+      if (saved !== undefined) process.env.DEFAULT_COUNTRY = saved;
+      reloadConfig();
+    }
+    process.env.DEFAULT_COUNTRY = 'CM';
+    reloadConfig();
+    try {
+      expect((await http.get('/v1/plans').expect(200)).body.country).toBe('CM');
+    } finally {
+      if (saved === undefined) delete process.env.DEFAULT_COUNTRY;
+      else process.env.DEFAULT_COUNTRY = saved;
+      reloadConfig();
+    }
+  });
+
   it('P1.5: an import is refused when the cooperative currency differs from its country pack, or the country has no pack', async () => {
     const wrong = await cooperative('+237690004504', 'SN', 'XAF'); // organisations.currency DEFAULT 'XAF'
     const imp = await importOne(wrong.token, wrong.orgId, '+221770004505');

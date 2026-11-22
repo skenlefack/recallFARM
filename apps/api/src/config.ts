@@ -54,6 +54,8 @@ export function loadConfig() {
     /** Public base URL of the API, used for aggregator callbacks (…/v1/connectors/:name/payment). */
     publicApiUrl: env.PUBLIC_API_URL || 'http://localhost:8080',
     publicAppUrl: env.PUBLIC_APP_URL || 'http://localhost:8080',
+    /** Country of the deployment, for public pages without ?country= (no country written in the code). */
+    defaultCountry: /^[A-Z]{2}$/.test(env.DEFAULT_COUNTRY ?? '') ? (env.DEFAULT_COUNTRY as string) : '',
     paymentWebhookSecret: env.PAYMENT_WEBHOOK_SECRET || (production ? '' : `${DEV_SECRET}-webhook`),
     paymentSimAutoConfirmMs: int(env.PAYMENT_SIM_AUTOCONFIRM_MS, 5000),
     /** Pending payments: first status query after N minutes, then N, 2N, 4N... capped (M6). */

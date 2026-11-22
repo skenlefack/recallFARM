@@ -63,7 +63,10 @@ export class BillingController {
   @ApiUnprocessableEntityResponse({ type: ErrorView, description: 'PAY-CURRENCY : aucune devise parametree pour ce pays (pack pays)' })
   @Get('plans')
   plans(@Query() q: PlansQuery) {
-    return this.billing.plans(q.country ?? 'CM');
+    // Without ?country=, the country of the deployment (DEFAULT_COUNTRY), never a country written in the code.
+    const country = q.country ?? config().defaultCountry;
+    if (!country) throw Errors.validation({ country: 'obligatoire (ou DEFAULT_COUNTRY dans la configuration)' });
+    return this.billing.plans(country);
   }
 
   @ApiBearerAuth()
