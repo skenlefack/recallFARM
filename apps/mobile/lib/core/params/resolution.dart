@@ -385,3 +385,19 @@ int compareSemver(String a, String b) {
   }
   return 0;
 }
+
+/// Latest published country pack of [country] (highest semver), or null.
+ParamPack? latestCountryPack(Iterable<ParamPack> packs, String country) {
+  ParamPack? best;
+  for (final p in packs) {
+    if (p.level != 'pays' || p.country != country) continue;
+    if (best == null || compareSemver(p.version, best.version) > 0) best = p;
+  }
+  return best;
+}
+
+/// ISO 4217 currency of the latest country pack; null when absent or blank.
+String? countryCurrency(Iterable<ParamPack> packs, String country) {
+  final c = latestCountryPack(packs, country)?.currency;
+  return c == null || c.isEmpty ? null : c;
+}

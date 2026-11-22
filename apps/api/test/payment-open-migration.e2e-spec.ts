@@ -8,6 +8,7 @@ import { randomUUID } from 'crypto';
 import { Client } from 'pg';
 import type { DataSource } from 'typeorm';
 import { OPEN_PAYMENT_STATUSES } from '../src/billing/billing.service';
+import { executedMigrations, undoThrough } from './migration-steps';
 import { OPENAPI, response } from './openapi-contract';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
@@ -25,14 +26,8 @@ const insert = (payer: string, status: string, plan = 'pro') =>
   ]);
 
 const TARGET = 'PaymentOpenGuard1761500000005';
-const executed = async () => (await db.query(`SELECT name FROM typeorm_migrations ORDER BY id`)).rows.map((r) => r.name as string);
-/** Undoes PaymentOpenGuard and the migrations after it (it is not necessarily the last one); returns their names in order. */
-async function undoPaymentOpenGuard(): Promise<string[]> {
-  const names = await executed();
-  const after = names.slice(names.indexOf(TARGET));
-  for (let i = 0; i < after.length; i++) await ds.undoLastMigration({ transaction: 'each' });
-  return after;
-}
+const undoPaymentOpenGuard = () => undoThrough(ds, TARGET);
+const executed = () => executedMigrations(ds);
 
 beforeAll(async () => {
   /* eslint-disable @typescript-eslint/no-var-requires */
