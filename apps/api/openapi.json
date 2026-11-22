@@ -7920,6 +7920,16 @@
             },
             "description": "Paiement lance, ou rejeu (replayed: true) du meme id / de la meme Idempotency-Key"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "L’id designe le paiement d’un autre utilisateur qui n’a pas le droit de le lire : ni statut, ni reference, ni payeur ne sont reveles ; l’existence d’un id connu reste perceptible, acceptable avec des UUID v4. Un utilisateur qui peut lire ce paiement (co-gestionnaire de l’organisation payeuse, plateforme) recoit 409 PAY-IDEMPOTENCY. Le rejeu d’un id de l’utilisateur est repondu avant les controles du catalogue (formule ou moyen retire du pack)."
+          },
           "409": {
             "content": {
               "application/json": {
@@ -7928,7 +7938,7 @@
                 }
               }
             },
-            "description": "PAY-RECENT : un paiement d’abonnement du meme payeur a ete confirme il y a moins de PAYMENT_RECENT_GUARD_MIN minutes ; details.payment_id, details.plan, details.paid_at ; pour payer encore, renvoyer le meme checkout avec confirm_repeat = details.payment_id. PAY-OPEN (EF-ABO-01) : un paiement d’abonnement du meme payeur est encore ouvert (initie, en_attente ou a_verifier), quelle que soit la formule ; details.payment_id, details.status et details.plan le designent, le client le suit au lieu de payer une seconde fois. PAY-IDEMPOTENCY : le meme id sert deja a une autre demande. PAY-RETRY : le paiement ouvert vient de changer d’etat, ou un autre checkout du meme payeur est en cours (attente du verrou > 5 s) : reessayer."
+            "description": "PAY-RECENT : un paiement d’abonnement du meme payeur a ete confirme il y a moins de PAYMENT_RECENT_GUARD_MIN minutes ; details.payment_id, details.plan, details.paid_at ; pour payer encore, renvoyer le meme checkout avec confirm_repeat = details.payment_id. PAY-OPEN (EF-ABO-01) : un paiement d’abonnement du meme payeur est encore ouvert (initie, en_attente ou a_verifier), quelle que soit la formule ; details.payment_id, details.status et details.plan le designent, le client le suit au lieu de payer une seconde fois. PAY-IDEMPOTENCY : le meme id sert deja a une autre demande de ce meme utilisateur. PAY-RETRY : le paiement ouvert vient de changer d’etat, ou un autre checkout du meme payeur est en cours (attente du verrou > 5 s) : reessayer."
           },
           "422": {
             "content": {

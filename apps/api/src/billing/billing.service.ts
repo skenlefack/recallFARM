@@ -229,19 +229,26 @@ export class BillingService implements OnApplicationBootstrap {
     } else {
       await this.access.assertOrgManager(user, input.account_id);
     }
-    const catalog = await this.plans();
-    const plan = catalog.plans.find((p) => p.code === input.plan);
-    if (!plan || !plan.purchasable) throw Errors.validation({ plan: 'formule non disponible à l’achat' });
-    if (!catalog.payment_methods.some((m) => m.code === input.method)) throw Errors.validation({ method: 'moyen de paiement non disponible' });
-    const price = input.period === 'yearly' ? plan.prices.yearly : plan.prices.monthly;
     const repo = this.ds.getRepository(Payment);
     // Idempotent checkout (M6): a double tap on a slow network gives one payment and one USSD prompt.
     const keyId = input.idempotency_key ? idFromKey(user.id, input.idempotency_key) : undefined;
     // Both given: they must designate the same payment, otherwise the replay would depend on which one wins.
     if (input.id && keyId && input.id !== keyId) throw Errors.validation({ 'Idempotency-Key': 'incompatible avec id : envoyer l’un ou l’autre' });
     const id = input.id ?? keyId ?? randomUUID();
+    // The replay is answered before the catalogue checks (S6): a « Réessayer » after a pack change (plan or
+    // method withdrawn) must keep following the payment that may exist, not get a refusal.
     const known = await repo.findOne({ where: { id } });
-    if (known) return this.replayCheckout(user, known, input, plan.code);
+    if (known) return this.replayCheckout(user, known, input, input.plan);
+    const catalog = await this.plans();
+    const plan = catalog.plans.find((p) => p.code === input.plan);
+    const refusal: Record<string, string> | null = !plan || !plan.purchasable ? { plan: 'formule non disponible à l’achat' } : !catalog.payment_methods.some((m) => m.code === input.method) ? { method: 'moyen de paiement non disponible' } : null;
+    if (!plan || refusal) {
+      // A concurrent request with the same id may have created the payment meanwhile: still a replay.
+      const created = await repo.findOne({ where: { id } });
+      if (created) return this.replayCheckout(user, created, input, input.plan);
+      throw Errors.validation(refusal ?? { plan: 'formule non disponible à l’achat' });
+    }
+    const price = input.period === 'yearly' ? plan.prices.yearly : plan.prices.monthly;
     // PAY-OPEN, then PAY-RECENT (PO decision 2026-11-13), checked at each try in the insert transaction under
     // a per-payer lock: concurrent checkouts of a payer are decided one after the other. The partial unique
     // index payments_open_payer_uq stays the last guard (two simultaneous checkouts give one payment).
@@ -290,7 +297,7 @@ export class BillingService implements OnApplicationBootstrap {
         }
         return { created };
       });
-      if (outcome.same) return this.replayCheckout(user, outcome.same, input, plan.code);
+      if (outcome.same) return this.replayCheckout(user, outcome.same, input, input.plan);
       if (outcome.created) break;
       // Insert ignored by the index: another subscription payment of this payer is open (EF-ABO-01).
       const open = await this.openPayment(this.ds, input.account_type, input.account_id);
@@ -439,12 +446,21 @@ export class BillingService implements OnApplicationBootstrap {
 
   /**
    * Answer to a repeated checkout: same payment, same outcome, the aggregator is not called again.
-   * The id belongs to its creator and to one set of parameters (409 otherwise).
+   * The id belongs to its creator and to one set of parameters (409 PAY-IDEMPOTENCY otherwise; 404 for a user
+   * not allowed to read the payment: neither status, reference nor payer is revealed, only that a known id
+   * exists stays perceptible, acceptable with UUID v4 ids).
    */
-  private replayCheckout(user: AuthUser, p: Payment, input: CheckoutInput, plan: string) {
+  private async replayCheckout(user: AuthUser, p: Payment, input: CheckoutInput, plan: string) {
+    if (p.created_by !== user.id) {
+      // Someone else's id. A user allowed to read that payment (GET /payments/:id: payer, co-manager of the
+      // paying organisation, platform) gets PAY-IDEMPOTENCY; anyone else 404: neither status, reference nor
+      // payer is revealed (that a known id exists stays perceptible, acceptable with UUID v4 ids).
+      if (await this.canRead(user, p)) throw Errors.conflict('Identifiant de paiement déjà utilisé pour une autre demande', { rule: 'PAY-IDEMPOTENCY' });
+      throw Errors.notFound('Paiement');
+    }
     const period = input.period === 'yearly' ? 'annuel' : 'mensuel';
     const same =
-      p.created_by === user.id && p.payer_type === input.account_type && p.payer_id === input.account_id && p.plan === plan && p.period === period && p.method === input.method && p.phone === input.phone;
+      p.payer_type === input.account_type && p.payer_id === input.account_id && p.plan === plan && p.period === period && p.method === input.method && p.phone === input.phone;
     if (!same) throw Errors.conflict('Identifiant de paiement déjà utilisé pour une autre demande', { rule: 'PAY-IDEMPOTENCY' });
     const raw = (p.raw ?? {}) as { error_code?: string; ussd_push?: boolean; redirect_url?: string };
     if (p.status === 'echoue') {
@@ -467,6 +483,15 @@ export class BillingService implements OnApplicationBootstrap {
       provider_ref: p.provider_ref,
       replayed: true,
     };
+  }
+
+  /** Same rule as GET /payments/:id: creator, payer, platform role, or manager of the paying organisation. */
+  private async canRead(user: AuthUser, p: Payment): Promise<boolean> {
+    if (p.created_by === user.id || p.payer_id === user.id || hasPlatformRole(user)) return true;
+    if (p.payer_type !== 'organisation') return false;
+    if (hasPlatformRole(user, 'support')) return true;
+    const m = await this.access.membership(user, p.payer_id);
+    return !!m && ORG_MANAGER_ROLES.includes(m.role);
   }
 
   async getPayment(user: AuthUser, id: string) {

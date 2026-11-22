@@ -133,6 +133,16 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
   certificate QR = `base64url(json) + "." + base64url(Ed25519(base64url(json)))`; `GET /v1/params/public-key` → `{public_key (raw base64), jwk, pem}`.
 - `round(x, n)`: half away from zero after normalising `x·10ⁿ` to 15 significant digits (same as the Dart engine).
 
+## Changements de contrat
+
+- 2026-11-13 (fix/P1.2-pay-replay-first) — `POST /v1/subscriptions/checkout` : le rejeu d'un `id` (ou d'une Idempotency-Key)
+  est repondu avant les controles du catalogue (formule ou moyen de paiement retire du pack : rejeu, plus 422). L'id du paiement
+  d'un autre utilisateur repond `404 NOT_FOUND` (avant : `409 PAY-IDEMPOTENCY`) sauf pour un utilisateur qui peut lire ce
+  paiement (co-gestionnaire de l'organisation payeuse, plateforme) : `409 PAY-IDEMPOTENCY`. Le 404 ne revele ni statut, ni
+  reference, ni payeur ; l'existence d'un id connu reste perceptible, acceptable avec des UUID v4.
+- 2026-11-13 (fix/P1.2-pay-open) — PAY-OPEN par payeur, PAY-RECENT et `confirm_repeat`, `resolve` / `reviewed`, `events`,
+  devise du pack pays, limite du checkout par utilisateur : voir « Providers and simulators » ci-dessus.
+
 ## Known limitations
 
 - Single-instance caches (resolved packs: 30 s TTL); the global throttler storage is in memory even with Redis (OTP limiter uses Redis).
