@@ -343,6 +343,17 @@ describe('recette MVP — authentification, portee, consentements, donnees perso
     expect(req.body.csv_uris.farms).toMatch(/farms\.csv$/);
   });
 
+  it('retention: OTP codes expired for more than a day are purged, recent ones kept (revue v9 m-4)', async () => {
+    const old = '+237690010031';
+    const recent = '+237690010032';
+    await sql(`INSERT INTO otp_codes (phone, code_hash, expires_at, created_at) VALUES ($1, 'x', now() - interval '2 days', now() - interval '2 days')`, [old]);
+    await sql(`INSERT INTO otp_codes (phone, code_hash, expires_at) VALUES ($1, 'y', now() + interval '5 minutes')`, [recent]);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const purged = await app.get(require('../src/users/retention.service').RetentionService).purgeOtpCodes();
+    expect(purged).toBeGreaterThanOrEqual(1);
+    expect(await sql(`SELECT phone FROM otp_codes WHERE phone IN ($1, $2)`, [old, recent])).toEqual([{ phone: recent }]);
+  });
+
   it('T-25 EF-CON-04: deletion is scheduled 30 days later and can be cancelled in the meantime', async () => {
     const { token } = await login('+237690010009');
     const del = await http.delete('/v1/me').set(auth(token)).send({}).expect(202);

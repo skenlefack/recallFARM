@@ -16,6 +16,19 @@ export class RetentionService {
   async run() {
     await this.purgeExpiredDeletions();
     await this.anonymizeOldLogs();
+    await this.purgeOtpCodes();
+  }
+
+  /**
+   * OTP codes (real and decoy) live minutes (OTP_TTL) and the per-number limit is kept in the KV store, not
+   * here: a code expired for more than a day is no longer read by anything. Deleting them keeps phone numbers
+   * no longer than needed and bounds the table (decoy codes included).
+   */
+  async purgeOtpCodes(): Promise<number> {
+    const result = await this.ds.query(`DELETE FROM otp_codes WHERE expires_at < now() - interval '1 day'`);
+    const count = typeof result === 'number' ? result : (result as [unknown, number])?.[1] ?? 0;
+    this.logger.log(`purgeOtpCodes: ${count} code(s) supprime(s)`);
+    return count;
   }
 
   /** Process account deletion requests whose 30-day withdrawal period has elapsed. */
