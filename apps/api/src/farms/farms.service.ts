@@ -99,7 +99,9 @@ export class FarmsService {
     let currency = input.currency ?? existing?.currency;
     if (!currency) {
       const pays = (await this.params.publishedPacks()).find((p) => p.doc.pack === `pays.${input.country}`);
-      currency = pays?.doc.currency ?? 'XAF';
+      // The currency comes from the country pack; without one, refuse rather than invent it.
+      if (typeof pays?.doc.currency !== 'string') throw Errors.validation({ country: `aucune devise connue pour le pays ${input.country}` });
+      currency = pays.doc.currency;
     }
     const row = existing ?? repo.create({ id: input.id, owner_id: user.id, created_by: user.id });
     Object.assign(row, {
