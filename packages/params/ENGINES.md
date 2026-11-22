@@ -26,6 +26,20 @@ Sortie : `{ objects: { "<kind>:<code>": {...} }, provenance: { "<kind>:<code>": 
 
 Sélection des filières : selon `farm.speculations` (`volaille` → `filiere.volaille`, `chien` → `filiere.canin`).
 
+**Pile sans exploitation** (serveur uniquement, Q-PAR-PHONE-03 ; le mobile résout toujours la pile de
+la ferme active) : tous les packs `global`, puis **toutes** les filières publiées (triées par code de
+pack), puis le pack du pays, puis éventuellement le pack de l'organisation ; versions choisies hors
+déploiement progressif. Le pays est **obligatoire** : paramètre explicite (`?country=`), sinon pays du
+compte (`users.country`), sinon `DEFAULT_COUNTRY` du déploiement ; aucun → 422 `fields.country`.
+Aucun pays ni aucune espèce n'est écrit dans le code.
+
+**Studio (valider, tester, simuler un brouillon)** : même composition, le brouillon remplaçant la
+version publiée de son pack. Pays contrôlés : pack pays → son pays ; pack org → pays de
+l'organisation ; pack global ou filière → `DEFAULT_COUNTRY` s'il est configuré, sinon **chaque** pays
+publié (erreurs fusionnées, vecteurs dorés rejoués par pays) ; aucun pack pays → pile sans pays. La
+simulation de calendrier utilise le premier de ces pays. Les vecteurs de résolution, eux, composent
+leur propre pile depuis la ferme du vecteur parmi tous les packs publiés + le brouillon.
+
 ## 2. Moteur de rappels (dossier `12` §6.2, `01` EF-VAC)
 
 Entrée : protocole résolu, sujet (`start_date` pour un lot, `birth_date` pour un chien), actes déjà
