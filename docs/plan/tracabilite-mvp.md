@@ -12,7 +12,7 @@ NON COUVERT = aucun test. DEFAUT = le test ecrit revele une anomalie du produit 
 
 | Perimetre | Total | COUVERT | PARTIEL | NON COUVERT |
 |-----------|-------|---------|---------|-------------|
-| EF MVP (dossier 01) | 39 | **26** | **12** (dont 2 DEFAUT) | **1** |
+| EF MVP (dossier 01) | 39 | **29** | **9** | **1** |
 | RG du perimetre MVP | 22 | **12** | **5** | **5** |
 | Scenarios T-01 a T-55 | 55 | **12** | **16** | **27** (dont 24 hors MVP : V1, V2, V3 ; 3 dans le MVP : T-03, T-11, T-24) |
 
