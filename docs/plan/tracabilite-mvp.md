@@ -33,13 +33,13 @@ par d'autres agents ce lot) : ils sont cites par nom dans les tableaux.
 | EF-ONB-02 | COUVERT | pilot : `EF-ONB-02: creates a farm (idempotent upsert)` (devise XAF deduite du pays) | ecran mobile `farm_setup_screen` |
 | EF-ONB-04 | PARTIEL | recette-mvp : `EF-ONB-01 EF-ONB-04 ...` (le pack expose `task_template` par filiere, aucun pour une autre filiere) | proposition a la creation cote mobile non testee |
 | EF-AUT-01 | COUVERT | pilot : `EF-AUT-01 RG-AUT-01: OTP request/verify ...` ; recette-mvp : `RG-AUT-01 EF-AUT-01: 5 wrong codes lock the OTP` | e-mail optionnel |
-| EF-AUT-02 | PARTIEL / DEFAUT D-QA-01 | recette-mvp : `EF-AUT-02: an offline provisional account is attached ...` (`it.failing`) | le rattachement repond 500 (section 4) |
+| EF-AUT-02 | COUVERT | recette-mvp : `EF-AUT-02: an offline provisional account is attached ...` (D-QA-01 corrige, 16d9abf) | — |
 | EF-AUT-04 | COUVERT | recette-mvp : `EF-AUT-04: a user cannot read, write or list the farm of someone else` ; pilot : `T-36 ... organisation dashboard` (403 hors portee) | roles agent/veterinaire (V1) |
 | EF-CON-01 | COUVERT | recette-mvp : `EF-CON-01 EF-CON-02 RG-CON-01: consents are versioned, timestamped ...` | blocage a l'inscription sans acceptation des CGU (non teste) |
 | EF-CON-02 | COUVERT | recette-mvp : meme test (portees separees, revocation = nouvelle ligne `revoked_at`) | effet sur les partages (RG-CON-01) |
 | EF-CON-03 | COUVERT | recette-mvp : `T-25 EF-CON-03: the export contains the user data (JSON) ...` ; `T-25 EF-CON-03: the same export as CSV, one file per table, spreadsheet formulas neutralised` | delai 72 h (export immediat, donc tenu) |
 | EF-CON-04 | PARTIEL | recette-mvp : `T-25 EF-CON-04: deletion is scheduled 30 days later and can be cancelled` | execution apres 30 j et anonymisation des journaux non testees |
-| EF-CHE-01 | PARTIEL / DEFAUT D-QA-02 | recette-mvp : `EF-CHE-01: a batch can be read, modified (full body), archived` ; `EF-CHE-01: PATCH ... partial update` (`it.failing`) ; pilot : `T-07 ... sync push/pull` | PATCH partiel repond 422 (section 4) ; animaux et chiens non testes |
+| EF-CHE-01 | COUVERT | recette-mvp : `EF-CHE-01: a batch can be read, modified (full body), archived` ; `EF-CHE-01: PATCH ... partial update` (D-QA-02 corrige, 16d9abf) ; pilot : `T-07 ... sync push/pull` | — |
 | EF-CHE-02 | COUVERT | forms.spec : `reports required, type and bound errors with field paths` ; forms.branches : tous les types de champ ; pilot : `EF-CHE-02 ...` | photo d'identification |
 | EF-JOU-01 | COUVERT | pilot : `EF-JOU-01 RG-JOU-05 RG-CHE-01: daily log ...` ; mobile `form_engine_test` : `daily log (ponte): visibility, required_if and computed laying rate` ; web `FormRenderer.test` : `shows laying fields only for a laying batch` | saisie par animal (traite) |
 | EF-VAC-01 | COUVERT | pilot : `EF-VAC-01 EF-VAC-04 EF-VAC-06: health event recomputes reminders` | |
@@ -65,7 +65,7 @@ par d'autres agents ce lot) : ils sont cites par nom dans les tableaux.
 | EF-SYN-02 | COUVERT | pilot : meme test (push par lots idempotent, rejeu, pull `since`) | |
 | EF-SYN-03 | COUVERT | pilot : meme test (conflit `daily_logs` : fusion par champ, journalisee dans `conflicts`) | fusion sur fiche (champs differents) cote mobile |
 | EF-SYN-04 | PARTIEL | pilot : meme test (`params_manifest` dans le pull) ; mobile `bundled_packs_test` | verification de signature hors ligne cote Dart non testee (`signature.dart` 0 %) |
-| EF-ANA-01 | COUVERT | recette-mvp : `EF-ANA-01: usage events are pseudonymised ... refused once the user opted out` | catalogue ferme : non applique par la route active (section 4, D-QA-03) |
+| EF-ANA-01 | COUVERT | recette-mvp : `EF-ANA-01: usage events are pseudonymised ... refused once the user opted out` | — (route unique depuis D-QA-03, 16d9abf) |
 | EF-ANA-02 | PARTIEL | pilot : `T-36 RG-SUR-02 EF-ANA-02: organisation dashboard` | tableau de bord admin `/admin/analytics/dashboard` non teste |
 | EF-ANA-04 | COUVERT | recette-mvp : `EF-ANA-04: feature flags are resolved per user` | filtrage par pays / cohorte (une seule combinaison testee) |
 
@@ -100,9 +100,9 @@ par d'autres agents ce lot) : ils sont cites par nom dans les tableaux.
 
 | ID | Gravite | Constat | Test | Cause probable |
 |----|---------|---------|------|----------------|
-| D-QA-01 | elevee | Le premier login avec `provisional_user_id` repond **500** : le compte provisoire n'est jamais rattache (EF-AUT-02, parcours hors ligne -> en ligne) | `EF-AUT-02: an offline provisional account is attached ...` (`it.failing`) | `apps/api/src/users/auth.service.ts` `mergeProvisionalAccount` : `UPDATE devices SET user_id` mais `devices` n'a pas de colonne `user_id` (il depend de la ferme, deja transferee) |
-| D-QA-02 | moyenne | `PATCH /batches/:id` avec un seul champ repond **422** (`start_date`, `initial_count` invalides) : seul un corps complet passe | `EF-CHE-01: PATCH ... partial update` (`it.failing`) | `livestock.service.ts` : `{ ...serializeBatch(existing), ...clean }` ; les DTO emettent des champs `undefined` qui ecrasent les valeurs stockees. Meme motif probable pour `PATCH /dogs/:id` |
-| D-QA-03 | faible | Deux routes pour les evenements d'usage : `POST /v1/analytics/events` (misc, 202, sans validation du catalogue ni opt-out par lot) et `POST /v1/v1/analytics/events` (AnalyticsController, prefixe double, catalogue ferme) | `EF-ANA-01 ...` (route active) | `analytics.controller.ts` declare `@Controller('v1/analytics')` sous le prefixe global `v1` ; la route de `misc.controller.ts` masque la bonne |
+| D-QA-01 | elevee | Le premier login avec `provisional_user_id` repond **500** : le compte provisoire n'est jamais rattache (EF-AUT-02, parcours hors ligne -> en ligne) | `EF-AUT-02: an offline provisional account is attached ...` (`it.failing`) | `apps/api/src/users/auth.service.ts` `mergeProvisionalAccount` : `UPDATE devices SET user_id` mais `devices` n'a pas de colonne `user_id` (il depend de la ferme, deja transferee) **Corrige 2026-11-10 (16d9abf)** |
+| D-QA-02 | moyenne | `PATCH /batches/:id` avec un seul champ repond **422** (`start_date`, `initial_count` invalides) : seul un corps complet passe | `EF-CHE-01: PATCH ... partial update` (`it.failing`) | `livestock.service.ts` : `{ ...serializeBatch(existing), ...clean }` ; les DTO emettent des champs `undefined` qui ecrasent les valeurs stockees. Meme motif probable pour `PATCH /dogs/:id` **Corrige 2026-11-10 (16d9abf)** |
+| D-QA-03 | faible | Deux routes pour les evenements d'usage : `POST /v1/analytics/events` (misc, 202, sans validation du catalogue ni opt-out par lot) et `POST /v1/v1/analytics/events` (AnalyticsController, prefixe double, catalogue ferme) | `EF-ANA-01 ...` (route active) | `analytics.controller.ts` declare `@Controller('v1/analytics')` sous le prefixe global `v1` ; la route de `misc.controller.ts` masque la bonne **Corrige 2026-11-10 (16d9abf)** |
 
 Les deux `it.failing` passent tant que le defaut existe et **echouent des qu'il est corrige** : il faut alors
 remplacer `it.failing` par `it`. Aucun test n'est desactive ni affaibli.
