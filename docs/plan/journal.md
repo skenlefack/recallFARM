@@ -120,3 +120,9 @@ Tous les bancs de tests sont en place et passes. Phase 0 terminee.
 - Regle : un checkout d'abonnement moins de 30 min (defaut, `PAYMENT_RECENT_GUARD_MIN`, 0 a 1440, 0 = coupe) apres un paiement d'abonnement confirme du meme payeur repond `409 PAY-RECENT {payment_id, plan, paid_at}`.
 - Confirmation explicite liee au paiement montre : le client renvoie le meme checkout avec `confirm_repeat` = `details.payment_id` ; accepte seulement si c'est le paiement confirme le plus recent du payeur (sinon nouveau 409 avec le paiement actuel) ; journalise (`audit_log` `checkout_repeat_confirmed`, event `client`).
 - PAY-OPEN reste prioritaire (un seul paiement d'abonnement ouvert par payeur) ; le rejeu idempotent d'un id n'est jamais PAY-RECENT.
+
+## 2026-11-22 — Vagues 3 et 4 integrees (orchestrateur, branche int/phase1-vague3)
+- Fusion de toute la vague 3 (P0.1 mobile release, synchro 2G, paiements PAY-OPEN/PAY-RECENT, CVE HIGH a 0).
+- Vague 4 : Q-SYNC-01 (transaction par changement, pool protege, SMS apres COMMIT) ; aucun pays/devise/espece code (checkout et droits au pays du payeur, pays du compte, CHECK devise, resolution sans exploitation) ; indicatif declaratif par pack, OTP sans oracle ; export CSV EF-CON-03 ; injection CSV neutralisee ; pays.CM 1.1.0 et versions immuables servies par semver strict, recalcul cible/differe/reprenable (ADR-007) ; ADR polices mobiles renumerotee ADR-008.
+- 6 revues independantes (docs/plan/revues/P1-vague4-sync-devise.md et rapports de contre-revue) : 0 BLOQUANT, 0 MAJEUR ouverts ; dette multi-instance acceptee (Q-PAR-RECOMP-02).
+- Mesures finales (9bf0e9c) : API unit 490/490, e2e 195/195 (couverture e2e 88,2 % lignes), Web 269/269, Mobile 293/293 sous Linux (goldens stricts), lint/typage/build 0 erreur, OpenAPI coherent, 0 test instable.
