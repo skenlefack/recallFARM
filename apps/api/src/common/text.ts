@@ -18,10 +18,17 @@ export function maskPhone(p: string): string {
   return p.length > 6 ? `${p.slice(0, 6)}••••${p.slice(-2)}` : '••••';
 }
 
+/**
+ * A text cell a spreadsheet would run as a formula (CSV injection, OWASP): =, @, tab or CR first, or + / -
+ * followed by something other than a number or a phone ("+237 690...", "-12.5" stay as they are).
+ */
+const FORMULA = /^(?:[=@\t\r]|[+-](?![\d\s.]*$))/;
+
 export function csvEscape(v: unknown): string {
   if (v === null || v === undefined) return '';
-  const s = v instanceof Date ? v.toISOString() : typeof v === 'object' ? JSON.stringify(v) : String(v);
-  return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  let s = v instanceof Date ? v.toISOString() : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  if (typeof v === 'string' && FORMULA.test(s)) s = `'${s}`;
+  return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 export function toCsv(headers: string[], rows: Array<Record<string, unknown>>): string {
