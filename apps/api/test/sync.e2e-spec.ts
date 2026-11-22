@@ -15,6 +15,9 @@ import { Logger } from '@nestjs/common';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 
+/** Sends an already encoded body (gzip) as is: superagent types a serializer as returning a string, a Buffer works at runtime. */
+const rawBody = ((b: Buffer) => b) as unknown as (obj: unknown) => string;
+
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 Object.assign(process.env, {
   NODE_ENV: 'test',
@@ -120,7 +123,7 @@ describe('sync push : corps gzip (M3)', () => {
       .set(auth())
       .set('Content-Type', 'application/json')
       .set('Content-Encoding', 'gzip')
-      .serialize((b: Buffer) => b)
+      .serialize(rawBody)
       .send(gzipSync(Buffer.from(body)))
       .expect(200);
     expect(r.body.rejected).toEqual([]);
@@ -136,7 +139,7 @@ describe('sync push : corps gzip (M3)', () => {
       .set(auth())
       .set('Content-Type', 'application/json')
       .set('Content-Encoding', 'gzip')
-      .serialize((b: Buffer) => b)
+      .serialize(rawBody)
       .send(Buffer.from('pas du gzip'))
       .expect(422);
     expect(r.body.error.code).toBe('VALIDATION_ERROR');
@@ -151,7 +154,7 @@ describe('sync push : corps gzip (M3)', () => {
       .set(auth())
       .set('Content-Type', 'application/json')
       .set('Content-Encoding', 'gzip')
-      .serialize((b: Buffer) => b)
+      .serialize(rawBody)
       .send(packed)
       .expect(413);
     expect(r.body.error.code).toBe('VALIDATION_ERROR');
@@ -163,7 +166,7 @@ describe('sync push : corps gzip (M3)', () => {
       .set(auth())
       .set('Content-Type', 'application/json')
       .set('Content-Encoding', 'br')
-      .serialize((b: Buffer) => b)
+      .serialize(rawBody)
       .send(Buffer.from('{}'))
       .expect(415);
     expect(r.body.error.code).toBe('VALIDATION_ERROR');
@@ -535,7 +538,7 @@ describe('erreurs de corps', () => {
       .set(auth())
       .set('Content-Type', 'application/json')
       .set('Content-Encoding', 'deflate')
-      .serialize((b: Buffer) => b)
+      .serialize(rawBody)
       .send(Buffer.from('zz'))
       .expect(422);
     expect(r.body.error.message).not.toMatch(/gzip invalide/);
@@ -637,7 +640,8 @@ describe('A1 bail expire en cours de push', () => {
     const service = app.get(SyncService);
     const holds: Array<{ owner: string; at: number }> = [];
     const origHold = service.holdLease.bind(service);
-    const holdSpy = jest.spyOn(service, 'holdLease').mockImplementation(async (l: { owner: string }) => {
+    const holdSpy = jest.spyOn(service, 'holdLease').mockImplementation(async (...args: unknown[]) => {
+      const l = args[0] as { owner: string };
       await origHold(l);
       holds.push({ owner: l.owner, at: Date.now() });
     });
