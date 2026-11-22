@@ -60,6 +60,8 @@ export class ParamsService {
   private published: PublishedPack[] | null = null;
   private loadedAt = 0;
   private readonly cache = new Map<string, Resolved>();
+  /** lastPhoneBlock results by "pack@served version", for the published list they were read with (contre-revue v8 m-2). */
+  private readonly phoneFallbacks = new Map<string, { loadedAt: number; phone: PackPhone | null }>();
 
   constructor(
     private readonly ds: DataSource,
@@ -69,6 +71,7 @@ export class ParamsService {
   invalidate(): void {
     this.published = null;
     this.cache.clear();
+    this.phoneFallbacks.clear();
   }
 
   /** Called after a source pack replaced published versions at startup (StudioService: open reminders recomputed). */
@@ -238,7 +241,8 @@ export class ParamsService {
   /** Phone rules (`phone` block) of a country's published pack; null without pack or block: E.164 only. */
   async countryPhone(country: string | null | undefined): Promise<PackPhone | null> {
     const doc = await this.countryPack(country);
-    return doc ? countryPhoneOf(doc) : null;
+    // Same fallback as countryOfPhone (contre-revue v8 m-1): national numbers keep their calling code.
+    return doc ? countryPhoneOf(doc) ?? (await this.lastPhoneBlock(doc.pack, doc.version)) : null;
   }
 
   /**
@@ -267,6 +271,15 @@ export class ParamsService {
    * code of a country does not vanish with a pack version (contre-revue v7 B1). Logged as a warning.
    */
   private async lastPhoneBlock(pack: string, servedVersion: string): Promise<PackPhone | null> {
+    const key = `${pack}@${servedVersion}`;
+    const hit = this.phoneFallbacks.get(key);
+    if (hit && hit.loadedAt === this.loadedAt) return hit.phone;
+    const phone = await this.readLastPhoneBlock(pack, servedVersion);
+    this.phoneFallbacks.set(key, { loadedAt: this.loadedAt, phone });
+    return phone;
+  }
+
+  private async readLastPhoneBlock(pack: string, servedVersion: string): Promise<PackPhone | null> {
     const rows: Array<{ content: PackDoc }> = await this.db.query(
       `SELECT v.content FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = $1 AND v.status IN ('publie', 'retire')`,
       [pack],

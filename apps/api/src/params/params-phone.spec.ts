@@ -15,8 +15,16 @@ const pays = (country: string, version: string, phone?: unknown, rollout: unknow
 });
 
 /** `retired`: versions with status 'retire', only returned by the phone fallback query (it selects publie + retire). */
+/** Number of fallback queries (lastPhoneBlock), to prove the cache (contre-revue v8 m-2). */
+let fallbackQueries = 0;
 function service(rows: Row[], retired: Row[] = []): ParamsService {
-  const query = async (sql: string) => (/'retire'/.test(sql) ? [...rows, ...retired] : rows);
+  const query = async (sql: string) => {
+    if (/'retire'/.test(sql)) {
+      fallbackQueries++;
+      return [...rows, ...retired];
+    }
+    return rows;
+  };
   const ds = { query, manager: { query } } as unknown as DataSource; // read through dbOf(ds): ds.manager outside a transaction
   return new ParamsService(ds, {} as KeysService);
 }
@@ -76,6 +84,27 @@ describe('ParamsService country phone (pack pays publie, Q-MOB-CTRY-01)', () => 
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('pays.CM@1.2.0'));
       // No version with a block at all: unknown.
       expect(await service([pays('SN', '1.0.0')], [pays('SN', '0.9.0')]).countryOfPhone('+221770000001')).toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('contre-revue v8 m-1/m-2: countryPhone gets the same fallback, cached until invalidate()', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const s = service([pays('CM', '1.0.0')], [pays('CM', '1.1.0', cm)]);
+      fallbackQueries = 0;
+      expect(await s.countryPhone('CM')).toMatchObject({ calling_code: '237' });
+      expect(await s.countryOfPhone('+237690000001')).toBe('CM');
+      expect(await s.countryPhone('CM')).toMatchObject({ calling_code: '237' });
+      expect(fallbackQueries).toBe(1);
+      s.invalidate();
+      expect(await s.countryOfPhone('+237690000001')).toBe('CM');
+      expect(fallbackQueries).toBe(2);
+      // A served version WITH a block never reads the fallback.
+      fallbackQueries = 0;
+      expect(await service([pays('CM', '1.1.0', cm)]).countryPhone('CM')).toMatchObject({ calling_code: '237' });
+      expect(fallbackQueries).toBe(0);
     } finally {
       warn.mockRestore();
     }
