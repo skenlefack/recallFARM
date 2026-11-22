@@ -148,6 +148,16 @@ describe('Q-PAR-PHONE-01 — base deja installee avec pays.CM@1.0.0 sans bloc ph
     expect(rows[0]).toMatchObject({ content_hash: hash100, phone: null });
     expect(rows[1].phone).toMatchObject({ calling_code: '237' });
     expect(rows[1].content_hash).not.toBe(hash100);
+    // The retirement is journalled like any publication change (revue v7 M-A).
+    const journal = await sql(
+      `SELECT v.version, pub.action, pub.reason FROM param_publications pub JOIN param_pack_versions v ON v.id = pub.version_id
+        JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' ORDER BY v.version, pub.action`,
+    );
+    expect(journal).toEqual([
+      { version: '1.0.0', action: 'publish', reason: 'seed' },
+      { version: '1.0.0', action: 'retire', reason: 'source pays.CM@1.1.0 publiee au demarrage' },
+      { version: '1.1.0', action: 'publish', reason: 'seed' },
+    ]);
 
     const http = request(app.getHttpServer());
     const r1 = await http.post('/v1/auth/otp/request').send({ phone: '+237690009001' }).expect(200);
@@ -214,6 +224,17 @@ describe('M3 — la version servie est la plus haute (semver), jamais une source
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     app!.get(require('../src/params/params.service').ParamsService).invalidate();
     expect(await servedPaysCm('+237690009102')).toBe('1.2.0');
+
+    // m-c: the studio shows and diffs against the served version, not the latest published_at.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const studio = app!.get(require('../src/studio/studio.service').StudioService);
+    const publisher = { id: '00000000-0000-4000-8000-0000000000a2', phone: '+237690009199', platform_roles: ['param_publisher'] };
+    const listed = (await studio.listPacks(publisher)).find((p: any) => p.code === 'pays.CM');
+    const v120 = await sql(`SELECT jsonb_array_length(content->'objects') AS n FROM param_pack_versions WHERE pack_id = $1 AND version = '1.2.0'`, [pack.id]);
+    expect(listed).toMatchObject({ published_version: '1.2.0', objects: v120[0].n });
+    const draft = await studio.createDraft(publisher, 'pays.CM', {});
+    expect(draft.version).toBe('1.2.1');
+    expect(await studio.diff(publisher, draft.id)).toMatchObject({ base_version: '1.2.0', changes: [] });
   });
 });
 
@@ -226,5 +247,75 @@ describe('Q-PAR-SEMVER-01 — une source de version hors MAJOR.MINOR.PATCH stric
     writeFileSync(join(dir, 'pays.CM.json'), JSON.stringify({ ...doc, version }));
     await expect(start(dir)).rejects.toThrow(`pays.CM@${version}`);
     expect(await sql(`SELECT count(*)::int AS n FROM param_pack_versions`)).toEqual([{ n: 0 }]);
+  });
+});
+
+/** What a studio publication leaves behind: signed version, published_by set, journal row with the actor. */
+async function studioPublish(version: string, rollout: { percent: number } | null): Promise<void> {
+  const published = JSON.parse(readFileSync(PUBLISHED_1_0_0, 'utf8'));
+  const doc = {
+    ...published,
+    version,
+    objects: published.objects.map((o: any) => (o.kind === 'message_template' ? { ...o, text: `${o.text} (studio)` } : o)),
+  };
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { KeysService } = require('../src/common/keys.service');
+  const { hash, signature } = app!.get(KeysService).signPack(doc);
+  const publisher = '00000000-0000-4000-8000-0000000000a1';
+  const [pack] = await sql(`SELECT id FROM param_packs WHERE code = 'pays.CM'`);
+  if (!rollout) await sql(`UPDATE param_pack_versions SET status = 'retire', retired_at = now() WHERE pack_id = $1 AND status = 'publie'`, [pack.id]);
+  const [v] = await sql(
+    `INSERT INTO param_pack_versions (pack_id, version, status, content, content_hash, signature, requires, published_at, published_by, rollout)
+     VALUES ($1, $2, 'publie', $3, $4, $5, $6, now(), $7, $8) RETURNING id`,
+    [pack.id, version, doc, hash, signature, doc.requires, publisher, rollout],
+  );
+  await sql(`INSERT INTO param_publications (version_id, action, actor_id, reason) VALUES ($1, $2, $3, $4)`, [
+    v.id, rollout ? 'rollout_change' : 'publish', publisher, rollout ? `rollout ${rollout.percent}%` : null,
+  ]);
+}
+
+describe('M-A — un demarrage ne defait jamais une publication du studio (complete ou progressive)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const params = () => app!.get(require('../src/params/params.service').ParamsService);
+
+  it.each([
+    ['complete', null, [['1.0.0', 'retire'], ['1.0.1', 'publie'], ['1.1.0', 'teste']], '1.0.1'],
+    ['progressive 20 %', { percent: 20 }, [['1.0.0', 'publie'], ['1.0.1', 'publie'], ['1.1.0', 'teste']], '1.0.0'],
+  ])('studio publication %s of pays.CM@1.0.1, restart on the 1.1.0 sources: 1.1.0 is proposed (teste), nothing served changes', async (_label, rollout, expected, served) => {
+    await resetDatabase();
+    app = await start(previousPacksDir());
+    await studioPublish('1.0.1', rollout as { percent: number } | null);
+    await app.close();
+    app = undefined;
+    const journalBefore = await sql(`SELECT action, reason FROM param_publications ORDER BY at, action`);
+
+    app = await start(SOURCE_PACKS);
+    const rows = await sql(
+      `SELECT v.version, v.status, v.rollout, v.signature, v.published_at FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
+        WHERE p.code = 'pays.CM' ORDER BY v.version`,
+    );
+    expect(rows.map((r) => [r.version, r.status])).toEqual(expected);
+    expect(rows.find((r) => r.version === '1.0.1').rollout).toEqual(rollout);
+    expect(rows.find((r) => r.version === '1.1.0')).toMatchObject({ signature: null, published_at: null });
+    expect(await sql(`SELECT action, reason FROM param_publications ORDER BY at, action`)).toEqual(journalBefore);
+    expect((await params().countryPack('CM')).version).toBe(served);
+    // Idempotent: the proposed version is not re-inserted nor published at the next start.
+    expect(await params().ensureSourcePacks()).toBe(0);
+  });
+
+  it('source-only history: the source is published and open reminders are recomputed like a studio publication', async () => {
+    await resetDatabase();
+    app = await start(previousPacksDir());
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { StudioService } = require('../src/studio/studio.service');
+    const recompute = jest.spyOn(app.get(StudioService), 'recomputeAffectedReminders').mockResolvedValue(0);
+    process.env.PACKS_DIR = SOURCE_PACKS;
+    reloadConfig();
+    expect(await params().ensureSourcePacks()).toBe(1);
+    const source = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    const protocols = source.objects.filter((o: any) => o.kind === 'vaccination_protocol').map((o: any) => o.code);
+    expect(recompute).toHaveBeenCalledTimes(1);
+    expect(recompute).toHaveBeenCalledWith(protocols, expect.objectContaining({ pack: 'pays.CM', version: '1.1.0' }));
+    recompute.mockRestore();
   });
 });

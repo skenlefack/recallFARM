@@ -31,11 +31,16 @@ provenance `pack@version` (RG-PAR-01, `param_version` des sujets) ne designerait
   versions anterieures vivent dans les bases (immuables) et l'historique git. `pays.CM` passe a
   `1.1.0` ; l'octet exact de `1.0.0` (5bbf9c3) est garde en fixture de test
   (`apps/api/test/fixtures/packs-published/pays.CM@1.0.0.json`).
-- `ensureSourcePacks` (demarrage API, seed) publie une version source seulement si `(code, version)`
-  est absent ET si aucune version deja publiee du pack (servie ou retiree) n'est plus haute en semver :
-  sinon log « source plus ancienne que la version publiee : ignoree ». Un deploiement ne defait donc ni
-  une publication du studio (1.2.0) ni son retour arriere (1.2.0 -> 1.0.0, puis source 1.1.0 ignoree).
-  Quand il publie, il retire les versions publiees du pack, comme une publication complete du studio.
+- `ensureSourcePacks` (demarrage API, seed), pour une source dont `(code, version)` est absent :
+  1. une version deja publiee du pack (servie ou retiree) est plus haute en semver : source ignoree (log) ;
+     un deploiement ne defait pas un retour arriere du studio (1.2.0 -> 1.0.0, puis source 1.1.0) ;
+  2. une version servie (complete ou en deploiement progressif) a ete publiee par le studio
+     (`published_by` renseigne) : la source n'est PAS publiee, elle est inseree au statut `teste`
+     (proposee au studio, publication a quatre yeux qui retire et recalcule) et un log `error` le signale ;
+  3. sinon (versions servies toutes issues des sources) : publiee et signee ; les versions servies sont
+     retirees, chaque retrait journalise dans `param_publications` (`retire`, « source … publiee au
+     demarrage ») ; les rappels ouverts sont recalcules comme apres `StudioService.publish`
+     (`recomputeForPublished`, abonne via `ParamsService.onSourceUpgrade`). Revue v7 M-A.
 - Version servie (API `pickVersions`) : la plus haute en semver hors deploiement progressif, et non
   plus la derniere par `published_at`. Ordre unique cote API : `compareSemver` de
   `apps/api/src/params/engine/semver.ts` (re-exporte par `studio/draft-stack.ts`, pile du brouillon).
@@ -46,9 +51,10 @@ provenance `pack@version` (RG-PAR-01, `param_version` des sujets) ne designerait
   partout ou une version entre : `ensureSourcePacks` (erreur explicite au demarrage, rien n'est installe),
   studio (creation de brouillon et retour arriere : 422 ; validation du contenu), mobile (pack embarque ou
   entree du manifeste ignores avec un log, comptes dans `rejected` pour le manifeste). Les deux
-  comparateurs restent tels quels : ils ne voient que des versions sur lesquelles ils concordent. Couvre aussi les bases ou deux
-  versions de base sont restees publiees (demarrage anterieur a ce correctif). `ensureBundled` reste
-  « inserer si absent » ; le mobile prend la semver la plus haute (revue v6, M3).
+  comparateurs restent tels quels : ils ne voient que des versions sur lesquelles ils concordent.
+- Studio (liste des packs, nombre d'objets, base du diff) : meme regle que `pickVersions` (semver la plus
+  haute hors deploiement progressif), y compris quand deux versions de base sont restees publiees
+  (demarrage anterieur a ce correctif). `ensureBundled` reste « inserer si absent » (revue v6 M3, v7 m-c).
 
 ## Consequences
 - Recette et telephones installes recoivent le bloc `phone` au prochain demarrage / mise a jour de
@@ -61,3 +67,10 @@ provenance `pack@version` (RG-PAR-01, `param_version` des sujets) ne designerait
   l'architecte et une ligne de `packages/params/vectors/CHANGELOG.md`.
 - Une base neuve n'a que `pays.CM@1.1.0` : un retour arriere du studio vers 1.0.0 n'y est pas possible
   (sans objet en production, ou 1.0.0 est deja publiee).
+- Exception documentee (revue v7 m-a) : le contenu de `pays.CM@1.1.0` a change sous la meme version sur les
+  branches de developpement (729184a, puis 1e897b1 : forme du bloc `phone`). Cette version n'a jamais ete
+  livree (ni `main` ni recette) : pas de nouvelle version. Toute base de dev/QA demarree sur `int/*` entre
+  ces commits, et toute appli installee depuis ces branches, garde l'ancien 1.1.0 (deja installe, donc
+  jamais remplace) : reinitialiser la base (`make seed` sur une base vide) et reinstaller l'appli.
+- Avant un deploiement, lancer la requete du runbook (`docs/DEPLOIEMENT.md` §5) : un pack dont la version
+  servie vient du studio recevra la source en `teste`, a publier ensuite au studio.
