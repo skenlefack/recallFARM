@@ -54,8 +54,8 @@ export class StudioService {
     private readonly access: AccessService,
     private readonly reminders: RemindersService,
   ) {
-    // A source pack published at startup recomputes open reminders exactly like a studio publication (ADR-007).
-    this.params.onSourceUpgrade((doc) => this.recomputeForPublished(doc));
+    // Reminder recomputation scheduled by a source pack published at startup (ADR-007, revue v8 M-2).
+    this.params.onRecompute((protocols, doc) => this.recomputeAffectedReminders(protocols, doc));
   }
 
   private async pack(code: string): Promise<ParamPack> {
@@ -92,7 +92,7 @@ export class StudioService {
   async listPacks(user: AuthUser) {
     const rows: Array<Record<string, unknown>> = await this.ds.query(
       `SELECT p.code, p.level, p.scope_ref, p.title, p.review_required,
-              (SELECT v.version FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status = 'publie' AND v.rollout IS NULL ORDER BY string_to_array(v.version, '.')::int[] DESC LIMIT 1) AS published_version,
+              (SELECT v.version FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status = 'publie' AND v.rollout IS NULL AND v.version ~ '^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$' ORDER BY string_to_array(v.version, '.')::int[] DESC LIMIT 1) AS published_version,
               (SELECT json_agg(json_build_object('id', v.id, 'version', v.version, 'status', v.status) ORDER BY v.created_at DESC)
                  FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status IN ('brouillon','en_revue','teste')) AS open_versions,
               (SELECT json_build_object('id', v.id, 'version', v.version, 'status', v.status)
@@ -104,7 +104,7 @@ export class StudioService {
                   OR (p.level = 'pays' AND f.country = p.scope_ref)
                   OR (p.level = 'org' AND f.organisation_id::text = p.scope_ref)
                   OR (p.level = 'filiere' AND f.speculations && (CASE p.scope_ref WHEN 'volaille' THEN ARRAY['volaille','aviculture'] WHEN 'canin' THEN ARRAY['chien','elevage_canin','dressage','pension_canine'] ELSE ARRAY[p.scope_ref] END)))) AS adoption_farms,
-              (SELECT count(*)::int FROM jsonb_array_elements((SELECT v.content->'objects' FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status = 'publie' AND v.rollout IS NULL ORDER BY string_to_array(v.version, '.')::int[] DESC LIMIT 1))) AS objects
+              (SELECT count(*)::int FROM jsonb_array_elements((SELECT v.content->'objects' FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status = 'publie' AND v.rollout IS NULL AND v.version ~ '^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$' ORDER BY string_to_array(v.version, '.')::int[] DESC LIMIT 1))) AS objects
          FROM param_packs p ORDER BY CASE p.level WHEN 'global' THEN 0 WHEN 'filiere' THEN 1 WHEN 'pays' THEN 2 ELSE 3 END, p.code`,
     );
     if (hasPlatformRole(user, ...AUTHOR_ROLES, ...REVIEWER_ROLES)) return rows;
@@ -429,8 +429,14 @@ export class StudioService {
     }
     if (reviewRequired) {
       const approvals = await this.ds.getRepository(ParamReview).find({ where: { version_id: v.id, decision: 'approuve' } });
-      if (!approvals.some((a) => a.reviewer_id !== v.author_id)) {
-        throw Errors.business('RG-PAR-04', 'Une relecture approuvée par une autre personne que l’auteur est requise');
+      // A version without author (source proposed at startup, ADR-007): the approving reviewer is not the publisher.
+      if (!approvals.some((a) => a.reviewer_id !== v.author_id && (v.author_id !== null || a.reviewer_id !== user.id))) {
+        throw Errors.business(
+          'RG-PAR-04',
+          v.author_id === null
+            ? 'Version proposée par les sources : une relecture approuvée par une autre personne que le publieur est requise'
+            : 'Une relecture approuvée par une autre personne que l’auteur est requise',
+        );
       }
     }
     const check = await this.validate(user, id);

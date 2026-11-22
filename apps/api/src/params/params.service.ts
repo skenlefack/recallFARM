@@ -11,6 +11,7 @@ import { FormDef } from './engine/forms';
 import { countryPhoneOf, PackPhone } from './phone';
 import { loadPacksFromDir } from './engine/packs-loader';
 import { compareSemver, isPackVersion } from './engine/semver';
+import { protocolsToRecompute } from './engine/recompute-scope';
 import { DiseaseInfo, Protocol, ReminderPlan } from './engine/reminders';
 import { getObject, objectsOfKind, resolvePacks, selectPacks } from './engine/resolution';
 import { FarmSettingsOverrides, PackDoc, ParamObject, Resolved } from './engine/types';
@@ -71,11 +72,39 @@ export class ParamsService {
     this.cache.clear();
   }
 
-  /** Called after a source pack replaced published versions at startup (StudioService: open reminders recomputed). */
-  private readonly sourceUpgradeListeners: Array<(doc: PackDoc) => Promise<unknown>> = [];
+  /** Recomputes the open reminders of [protocols] under [doc] (StudioService.recomputeAffectedReminders); returns the subjects. */
+  private recomputer: ((protocols: string[], doc: PackDoc) => Promise<number>) | null = null;
 
-  onSourceUpgrade(listener: (doc: PackDoc) => Promise<unknown>): void {
-    this.sourceUpgradeListeners.push(listener);
+  onRecompute(recomputer: (protocols: string[], doc: PackDoc) => Promise<number>): void {
+    this.recomputer = recomputer;
+  }
+
+  /**
+   * Runs the reminder recomputations scheduled by ensureSourcePacks (`param_publications` row `recompute_pending`
+   * without a later `recompute_done` for the same version), oldest first. Called in the background after listen
+   * (bootstrap.startBackgroundJobs) and resumed at the next start if interrupted; never blocks the startup
+   * (revue v8 M-2). Returns the number of subjects recomputed.
+   */
+  async runPendingRecomputes(): Promise<number> {
+    if (!this.recomputer) return 0;
+    const jobs: Array<{ version_id: string; reason: string; content: PackDoc }> = await this.ds.query(
+      `SELECT pub.version_id, pub.reason, v.content FROM param_publications pub JOIN param_pack_versions v ON v.id = pub.version_id
+        WHERE pub.action = 'recompute_pending'
+          AND NOT EXISTS (SELECT 1 FROM param_publications d WHERE d.version_id = pub.version_id AND d.action = 'recompute_done' AND d.at >= pub.at)
+        ORDER BY pub.at`,
+    );
+    let total = 0;
+    for (const job of jobs) {
+      const protocols = JSON.parse(job.reason) as string[];
+      try {
+        const n = await this.recomputer(protocols, job.content);
+        await this.ds.getRepository(ParamPublication).save({ version_id: job.version_id, action: 'recompute_done', reason: `${n} sujet(s) recalcule(s)` });
+        total += n;
+      } catch (e) {
+        this.logger.error(`${job.content.pack}@${job.content.version} : recalcul des rappels en echec, repris au prochain demarrage : ${(e as Error).message}`);
+      }
+    }
+    return total;
   }
 
   /**
@@ -91,7 +120,6 @@ export class ParamsService {
       throw new Error(`Packs sources refuses (${config().packsDir}) : version MAJOR.MINOR.PATCH numerique attendue pour ${invalid.join(', ')}`);
     }
     let inserted = 0;
-    const upgraded: PackDoc[] = [];
     for (const doc of docs) {
       await this.ds.transaction(async (m) => {
         let pack = await m.getRepository(ParamPack).findOne({ where: { code: doc.pack } });
@@ -143,7 +171,8 @@ export class ParamsService {
           await m.getRepository(ParamPublication).save({ version_id: old.id, action: 'retire', reason: `source ${doc.pack}@${doc.version} publiee au demarrage` });
         }
         await m.getRepository(ParamPackVersion).update({ pack_id: pack.id, status: 'publie' }, { status: 'retire', retired_at: now });
-        if (served.length) upgraded.push(doc);
+        // Only the protocols whose content changed (or all when an object read by the reminder engine changed).
+        const protocols = [...new Set(served.flatMap((old) => protocolsToRecompute(old.content as unknown as PackDoc, doc)))].sort();
         const { hash, signature } = this.keys.signPack(doc);
         const v = await m.getRepository(ParamPackVersion).save(
           m.getRepository(ParamPackVersion).create({
@@ -159,16 +188,12 @@ export class ParamsService {
           }),
         );
         await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'publish', reason: 'seed' });
+        // Durable marker, run after listen (runPendingRecomputes), resumed if the process stops before the end.
+        if (protocols.length) await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'recompute_pending', reason: JSON.stringify(protocols) });
         inserted++;
       });
     }
     if (inserted) this.invalidate();
-    // Like StudioService.publish: open reminders follow the protocols of the version now served.
-    for (const doc of upgraded) {
-      for (const listener of this.sourceUpgradeListeners) {
-        await listener(doc).catch((e) => this.logger.error(`${doc.pack}@${doc.version} : recalcul des rappels en echec : ${(e as Error).message}`));
-      }
-    }
     return inserted;
   }
 
