@@ -31,14 +31,32 @@ provenance `pack@version` (RG-PAR-01, `param_version` des sujets) ne designerait
   versions anterieures vivent dans les bases (immuables) et l'historique git. `pays.CM` passe a
   `1.1.0` ; l'octet exact de `1.0.0` (5bbf9c3) est garde en fixture de test
   (`apps/api/test/fixtures/packs-published/pays.CM@1.0.0.json`).
-- `ensureSourcePacks` et `ensureBundled` restent « inserer si `(code, version)` absent » : la nouvelle
-  version s'installe a cote de l'ancienne et la resolution prend la plus recente (API : derniere
-  publiee hors deploiement progressif ; mobile : semver la plus haute).
+- `ensureSourcePacks` (demarrage API, seed) publie une version source seulement si `(code, version)`
+  est absent ET si aucune version deja publiee du pack (servie ou retiree) n'est plus haute en semver :
+  sinon log « source plus ancienne que la version publiee : ignoree ». Un deploiement ne defait donc ni
+  une publication du studio (1.2.0) ni son retour arriere (1.2.0 -> 1.0.0, puis source 1.1.0 ignoree).
+  Quand il publie, il retire les versions publiees du pack, comme une publication complete du studio.
+- Version servie (API `pickVersions`) : la plus haute en semver hors deploiement progressif, et non
+  plus la derniere par `published_at`. Ordre unique cote API : `compareSemver` de
+  `apps/api/src/params/engine/semver.ts` (re-exporte par `studio/draft-stack.ts`, pile du brouillon).
+  Le mobile (`compareSemver` de `resolution.dart` : `selectPacks`, `latestCountryPack`) donne le meme
+  ordre sur les versions `x.y.z` ; il differe sur les pre-versions et versions mal formees.
+- Forme unique d'une version (Q-PAR-SEMVER-01) : MAJOR.MINOR.PATCH numerique strict, sans zero de tete ni
+  suffixe (`PACK_VERSION` / `kPackVersion`, vecteur commun `packages/params/vectors/semver.json`), controlee
+  partout ou une version entre : `ensureSourcePacks` (erreur explicite au demarrage, rien n'est installe),
+  studio (creation de brouillon et retour arriere : 422 ; validation du contenu), mobile (pack embarque ou
+  entree du manifeste ignores avec un log, comptes dans `rejected` pour le manifeste). Les deux
+  comparateurs restent tels quels : ils ne voient que des versions sur lesquelles ils concordent. Couvre aussi les bases ou deux
+  versions de base sont restees publiees (demarrage anterieur a ce correctif). `ensureBundled` reste
+  « inserer si absent » ; le mobile prend la semver la plus haute (revue v6, M3).
 
 ## Consequences
 - Recette et telephones installes recoivent le bloc `phone` au prochain demarrage / mise a jour de
   l'appli ou a la prochaine tire du manifeste (1.1.0 est une version inconnue, donc telechargee et
-  sa signature verifiee). Prouve par `apps/api/test/params-upgrade.e2e-spec.ts`.
+  sa signature verifiee). Prouve par `apps/api/test/params-upgrade.e2e-spec.ts` (avec les cas M3).
+- Limite connue : un retour arriere du studio vers une version plus basse n'est pas suivi par un
+  telephone qui a deja la plus haute (le mobile garde la semver la plus haute installee, le manifeste
+  ne retire rien localement). A traiter cote mobile (retrait des versions absentes du manifeste).
 - Tout changement d'un pack de base qui touche une version figee dans un vecteur exige l'accord de
   l'architecte et une ligne de `packages/params/vectors/CHANGELOG.md`.
 - Une base neuve n'a que `pays.CM@1.1.0` : un retour arriere du studio vers 1.0.0 n'y est pas possible

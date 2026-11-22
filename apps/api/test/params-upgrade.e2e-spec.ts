@@ -5,7 +5,7 @@
  * toucher a 1.0.0 (version publiee immuable), et l'OTP d'un nouveau numero +237 fonctionne.
  * Runs against TEST_DATABASE_URL (schema reset + migrations, sans seed).
  */
-import { copyFileSync, mkdtempSync, readFileSync, readdirSync } from 'fs';
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { Client } from 'pg';
@@ -49,7 +49,12 @@ async function start(packsDir: string): Promise<NestExpressApplication> {
   reloadConfig();
   const app: NestExpressApplication = await createApp({ databaseUrl: TEST_DB, logger: false });
   await app.init();
-  await prepareRuntime(app);
+  try {
+    await prepareRuntime(app);
+  } catch (e) {
+    await app.close();
+    throw e;
+  }
   return app;
 }
 
@@ -65,13 +70,34 @@ function previousPacksDir(): string {
 
 let app: NestExpressApplication | undefined;
 
-beforeAll(async () => {
+async function resetDatabase(): Promise<void> {
+  await app?.close();
+  app = undefined;
   const c = new Client({ connectionString: TEST_DB });
   await c.connect();
   await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
   await c.end();
   await runMigrations(TEST_DB);
-});
+}
+
+/** pays.CM rows, oldest publication first. */
+async function paysCmVersions(): Promise<Array<{ version: string; status: string; content_hash: string; phone: unknown }>> {
+  return sql(
+    `SELECT v.version, v.status, v.content_hash, v.content->'phone' AS phone FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
+      WHERE p.code = 'pays.CM' ORDER BY v.published_at, v.version`,
+  );
+}
+
+/** Logs in a new number by OTP and returns the pays.CM version served in its manifest. */
+async function servedPaysCm(phone: string): Promise<string> {
+  const http = request(app!.getHttpServer());
+  const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
+  const r2 = await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.dev_code }).expect(200);
+  const manifest = await http.get('/v1/params/manifest').set({ authorization: `Bearer ${r2.body.access_token}` }).expect(200);
+  return manifest.body.find((m: any) => m.pack === 'pays.CM').version;
+}
+
+beforeAll(resetDatabase);
 
 afterAll(async () => {
   await app?.close();
@@ -108,13 +134,15 @@ describe('Q-PAR-PHONE-01 — base deja installee avec pays.CM@1.0.0 sans bloc ph
     app = undefined;
   });
 
-  it('after a restart on the repository sources: pays.CM@1.1.0 is published next to an untouched 1.0.0, the +237 OTP works', async () => {
+  it('after a restart on the repository sources: pays.CM@1.1.0 is published, 1.0.0 is retired with its content untouched, the +237 OTP works', async () => {
     app = await start(SOURCE_PACKS);
     const rows = await sql(
-      `SELECT v.version, v.content_hash, v.content->'phone' AS phone FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
+      `SELECT v.version, v.status, v.content_hash, v.content->'phone' AS phone FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
         WHERE p.code = 'pays.CM' ORDER BY v.published_at`,
     );
     expect(rows.map((r) => r.version)).toEqual(['1.0.0', '1.1.0']);
+    // Same rule as a full studio publication: the previous version is retired, its content untouched.
+    expect(rows.map((r) => r.status)).toEqual(['retire', 'publie']);
     expect(rows[0]).toMatchObject({ content_hash: hash100, phone: null });
     expect(rows[1].phone).toMatchObject({ calling_code: '237' });
     expect(rows[1].content_hash).not.toBe(hash100);
@@ -132,5 +160,69 @@ describe('Q-PAR-PHONE-01 — base deja installee avec pays.CM@1.0.0 sans bloc ph
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { ParamsService } = require('../src/params/params.service');
     expect(await app!.get(ParamsService).ensureSourcePacks()).toBe(0);
+  });
+});
+
+describe('M3 — la version servie est la plus haute (semver), jamais une source plus ancienne', () => {
+  beforeAll(resetDatabase);
+
+  it('studio published pays.CM@1.2.0, then a restart on the 1.1.0 sources: 1.1.0 is ignored, 1.2.0 stays served', async () => {
+    app = await start(previousPacksDir());
+    // What a full studio publication does (studio.service.ts publish): retire the published versions, publish 1.2.0 signed.
+    const source = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    const studio120 = {
+      ...source,
+      version: '1.2.0',
+      objects: source.objects.map((o: any) => (o.kind === 'message_template' ? { ...o, text: `${o.text} (studio)` } : o)),
+    };
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { KeysService } = require('../src/common/keys.service');
+    const { hash, signature } = app.get(KeysService).signPack(studio120);
+    const [pack] = await sql(`SELECT id FROM param_packs WHERE code = 'pays.CM'`);
+    await sql(`UPDATE param_pack_versions SET status = 'retire', retired_at = now() WHERE pack_id = $1 AND status = 'publie'`, [pack.id]);
+    await sql(
+      `INSERT INTO param_pack_versions (pack_id, version, status, content, content_hash, signature, requires, published_at)
+       VALUES ($1, '1.2.0', 'publie', $2, $3, $4, $5, now())`,
+      [pack.id, studio120, hash, signature, studio120.requires],
+    );
+    await app.close();
+    app = undefined;
+
+    app = await start(SOURCE_PACKS);
+    expect((await paysCmVersions()).map((r) => [r.version, r.status])).toEqual([
+      ['1.0.0', 'retire'],
+      ['1.2.0', 'publie'],
+    ]);
+    expect(await servedPaysCm('+237690009101')).toBe('1.2.0');
+  });
+
+  it('a studio rollback to 1.0.0 is not undone by a newer source below the rolled-back 1.2.0', async () => {
+    const [pack] = await sql(`SELECT id FROM param_packs WHERE code = 'pays.CM'`);
+    await sql(`UPDATE param_pack_versions SET status = 'retire', retired_at = now() WHERE pack_id = $1 AND version = '1.2.0'`, [pack.id]);
+    await sql(`UPDATE param_pack_versions SET status = 'publie', retired_at = NULL, published_at = now() WHERE pack_id = $1 AND version = '1.0.0'`, [pack.id]);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { ParamsService } = require('../src/params/params.service');
+    expect(await app!.get(ParamsService).ensureSourcePacks()).toBe(0);
+    expect((await paysCmVersions()).map((r) => r.version)).toEqual(['1.2.0', '1.0.0']);
+  });
+
+  it('two published base versions (state left by an earlier start): the highest semver is served, not the latest published', async () => {
+    const [pack] = await sql(`SELECT id FROM param_packs WHERE code = 'pays.CM'`);
+    await sql(`UPDATE param_pack_versions SET status = 'publie', retired_at = NULL, published_at = now() - interval '1 day' WHERE pack_id = $1 AND version = '1.2.0'`, [pack.id]);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    app!.get(require('../src/params/params.service').ParamsService).invalidate();
+    expect(await servedPaysCm('+237690009102')).toBe('1.2.0');
+  });
+});
+
+describe('Q-PAR-SEMVER-01 — une source de version hors MAJOR.MINOR.PATCH strict arrete le demarrage', () => {
+  beforeAll(resetDatabase);
+
+  it.each(['1.1', '01.1.0', '1.1.0-rc.1'])('pays.CM version %j: explicit startup error, nothing installed', async (version) => {
+    const dir = previousPacksDir();
+    const doc = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    writeFileSync(join(dir, 'pays.CM.json'), JSON.stringify({ ...doc, version }));
+    await expect(start(dir)).rejects.toThrow(`pays.CM@${version}`);
+    expect(await sql(`SELECT count(*)::int AS n FROM param_pack_versions`)).toEqual([{ n: 0 }]);
   });
 });

@@ -2,10 +2,11 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } fr
 import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
+import { PACK_VERSION } from '../params/engine/semver';
 import { StudioService } from './studio.service';
 
 export class CreateDraftDto {
-  @ApiPropertyOptional({ example: '1.0.1' }) @IsOptional() @Matches(/^\d+\.\d+\.\d+$/) version?: string;
+  @ApiPropertyOptional({ example: '1.0.1' }) @IsOptional() @Matches(PACK_VERSION, { message: 'version MAJOR.MINOR.PATCH numérique attendue (ex. 1.2.0)' }) version?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) changelog?: string;
 }
 
@@ -25,7 +26,7 @@ export class PublishDto {
 }
 
 export class RollbackDto {
-  @ApiProperty({ example: '1.0.0' }) @Matches(/^\d+\.\d+\.\d+$/) to_version: string;
+  @ApiProperty({ example: '1.0.0' }) @Matches(PACK_VERSION, { message: 'version MAJOR.MINOR.PATCH numérique attendue (ex. 1.2.0)' }) to_version: string;
   @ApiProperty() @IsString() @MaxLength(1000) reason: string;
 }
 

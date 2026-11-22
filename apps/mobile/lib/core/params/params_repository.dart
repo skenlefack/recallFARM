@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show rootBundle;
 
 import '../api/api_client.dart';
@@ -28,10 +29,17 @@ class ParamsRepository {
   final Map<String, Resolution> _resolved = {};
 
   /// Inserts bundled packs when absent (idempotent).
-  Future<void> ensureBundled() async {
+  /// A bundled pack whose version is not MAJOR.MINOR.PATCH is skipped (and logged), Q-PAR-SEMVER-01.
+  /// [load] reads `assets/packs/<code>.json` (overridable in tests).
+  Future<void> ensureBundled({Future<String> Function(String code)? load}) async {
+    final read = load ?? (String code) => rootBundle.loadString('assets/packs/$code.json');
     for (final code in bundledPacks) {
-      final raw = await rootBundle.loadString('assets/packs/$code.json');
+      final raw = await read(code);
       final pack = ParamPack.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      if (!isPackVersion(pack.version)) {
+        debugPrint('ParamsRepository: bundled pack $code ignored, invalid version "${pack.version}" (MAJOR.MINOR.PATCH expected)');
+        continue;
+      }
       if (!await db.hasPack(pack.code, pack.version)) {
         await db.savePack(
           code: pack.code,
@@ -102,8 +110,8 @@ class ParamsRepository {
   }
 
   /// Pulls the manifest and downloads missing pack versions. Returns the number
-  /// of packs installed; packs whose signature fails are skipped (and counted in
-  /// [rejected]).
+  /// of packs installed; packs whose signature fails, or whose version is not
+  /// MAJOR.MINOR.PATCH (Q-PAR-SEMVER-01), are skipped (and counted in [rejected]).
   Future<({int installed, int rejected})> pullManifest({String? farmId, required List<int>? publicKey}) async {
     final res = await api.dio.get<dynamic>('/params/manifest',
         queryParameters: {if (farmId != null) 'farm_id': farmId});
@@ -114,6 +122,11 @@ class ParamsRepository {
       final code = (e['pack'] ?? e['code'])?.toString();
       final version = e['version']?.toString();
       if (code == null || version == null) continue;
+      if (!isPackVersion(version)) {
+        debugPrint('ParamsRepository: manifest entry $code ignored, invalid version "$version" (MAJOR.MINOR.PATCH expected)');
+        rejected++;
+        continue;
+      }
       if (await db.hasPack(code, version)) continue;
       if (publicKey == null) {
         rejected++;
