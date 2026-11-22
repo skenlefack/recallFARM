@@ -81,6 +81,8 @@ export function loadConfig() {
     dbLockTimeoutMs: bounded('DB_LOCK_TIMEOUT_MS', env.DB_LOCK_TIMEOUT_MS, 10_000, 1_000, 600_000),
     /** Pool size (same variable as database/data-source.ts) and the push transactions allowed at the same time: the pool minus 2, so that other routes keep a connection. */
     dbPoolMax: bounded('DB_POOL_MAX', env.DB_POOL_MAX, 10, 1, 200),
+    // Partial reminder recomputations retried at most this many times, then closed as failed (revue v10 m-6).
+    recomputeMaxRetries: bounded('RECOMPUTE_MAX_RETRIES', env.RECOMPUTE_MAX_RETRIES, 3, 0, 100),
     syncTxSlots: bounded('SYNC_TX_SLOTS', env.SYNC_TX_SLOTS, Math.max(1, bounded('DB_POOL_MAX', env.DB_POOL_MAX, 10, 1, 200) - 2), 1, 200),
     /** How long a change waits for a transaction slot before the push is answered 503 + Retry-After. */
     syncTxWaitMs: bounded('SYNC_TX_WAIT_MS', env.SYNC_TX_WAIT_MS, 2_000, 10, 60_000),

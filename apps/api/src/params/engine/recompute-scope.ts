@@ -45,3 +45,12 @@ export function protocolsToRecompute(before: PackDoc | null, after: PackDoc, ser
   }
   return [...out].sort();
 }
+
+/**
+ * Scope when [after] replaces EVERY version of its pack served so far ([befores]: base and progressive rollouts,
+ * revue v10 m-4): union of protocolsToRecompute over them; none served (first install) = protocolsToRecompute(null).
+ */
+export function protocolsToRecomputeFrom(befores: PackDoc[], after: PackDoc, served: PackDoc[]): string[] {
+  if (!befores.length) return protocolsToRecompute(null, after, served);
+  return [...new Set(befores.flatMap((b) => protocolsToRecompute(b, after, served)))].sort();
+}

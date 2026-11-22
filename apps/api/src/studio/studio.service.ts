@@ -14,6 +14,7 @@ import { computeProtocolReminders, DiseaseInfo, notificationPlan, Protocol, Remi
 import { getObject, getPath, objectsOfKind, resolvePacks, selectPacks } from '../params/engine/resolution';
 import { PackDoc } from '../params/engine/types';
 import { compareSemver } from '../params/engine/semver';
+import { protocolsToRecomputeFrom } from '../params/engine/recompute-scope';
 import { ParamsService, RecomputeOutcome } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
 import { countryPhoneIssues, diffPacks, rollbackPhoneError, validatePack } from './pack-validation';
@@ -444,10 +445,8 @@ export class StudioService {
     const rolloutPct = body.rollout_pct !== undefined && body.rollout_pct < 100 ? body.rollout_pct : null;
     const { hash, signature } = this.keys.signPack(v.content);
     await this.ds.transaction(async (m) => {
-      // Version served before this publication (pickVersions rule), base of the recomputation scope.
-      const before = (await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } }))
-        .filter((p) => !p.rollout)
-        .reduce<ParamPackVersion | null>((best, p) => (!best || compareSemver(p.version, best.version) > 0 ? p : best), null);
+      // Every version of the pack served before this publication (rollouts included): base of the recomputation scope.
+      const befores = (await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } })).map((p) => p.content as unknown as PackDoc);
       if (rolloutPct === null) {
         await m.getRepository(ParamPackVersion).update({ pack_id: pack.id, status: 'publie' }, { status: 'retire', retired_at: new Date() });
       }
@@ -460,7 +459,7 @@ export class StudioService {
       await m.getRepository(ParamPackVersion).save(v);
       await m.getRepository(ParamPublication).save({ version_id: v.id, action: rolloutPct === null ? 'publish' : 'rollout_change', actor_id: user.id, reason: rolloutPct === null ? null : `rollout ${rolloutPct}%` });
       // Same scope and durable marker as a source publication at startup (revue v9 N-1, s-1).
-      await this.params.scheduleRecompute(m, v.id, (before?.content as unknown as PackDoc) ?? null, v.content as unknown as PackDoc);
+      await this.params.scheduleRecompute(m, v.id, befores, v.content as unknown as PackDoc);
     });
     this.params.invalidate();
 
@@ -517,6 +516,10 @@ export class StudioService {
       if (lost) throw Errors.validation({ to_version: lost });
     }
     await this.ds.transaction(async (m) => {
+      // Versions served before the rollback (rollouts included): base of the recomputation scope (revue v10 M-1).
+      const befores = (await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } }))
+        .filter((p) => p.id !== target.id)
+        .map((p) => p.content as unknown as PackDoc);
       await m.getRepository(ParamPackVersion).update({ pack_id: pack.id, status: In(['publie']) }, { status: 'retire', retired_at: new Date() });
       target.status = 'publie';
       target.retired_at = null;
@@ -525,8 +528,11 @@ export class StudioService {
       target.published_by = user.id;
       await m.getRepository(ParamPackVersion).save(target);
       await m.getRepository(ParamPublication).save({ version_id: target.id, action: 'rollback', actor_id: user.id, reason: body.reason });
+      // Open reminders follow the restored version, like after a publication (same scope, same durable marker).
+      if (befores.length) await this.params.scheduleRecompute(m, target.id, befores, target.content as unknown as PackDoc);
     });
     this.params.invalidate();
+    this.params.runPendingRecomputes().catch((e) => this.logger.error(`Reminder recomputation failed: ${(e as Error).message}`));
     return this.serialize(target, pack);
   }
 
@@ -539,19 +545,22 @@ export class StudioService {
     const raw = diffPacks((published?.content as unknown as PackDoc) ?? null, v.content as unknown as PackDoc);
     const major = raw.some((c) => c.op === '-' || (c.op === '~' && /offset_days|every_days|reference/.test(c.path)));
     const changes = raw.map((c) => ({ op: c.op === '+' ? 'add' : c.op === '-' ? 'remove' : 'change', path: c.path, before: c.from, after: c.to }));
-    // Impact: subjects whose reminders are recomputed when a vaccination protocol changes.
-    const protocols = [...new Set(raw.filter((c) => c.path.startsWith('vaccination_protocol:')).map((c) => c.path.split(':')[1].split('.')[0]))];
-    let subjects = 0;
-    const content = v.content as unknown as PackDoc;
-    for (const code of protocols) {
-      const p = content.objects.find((o) => o.kind === 'vaccination_protocol' && o.code === code) as { species?: string; production_type?: string } | undefined;
-      if (p?.species === 'chien') subjects += Number((await this.ds.query(`SELECT count(*)::int AS n FROM dogs WHERE deleted_at IS NULL`))[0].n);
-      else if (p?.species) {
-        subjects += Number(
-          (await this.ds.query(`SELECT count(*)::int AS n FROM batches WHERE deleted_at IS NULL AND status = 'en_cours' AND species = $1 AND ($2::text IS NULL OR production_type = $2)`, [p.species, p.production_type ?? null]))[0].n,
-        );
-      }
-    }
+    // Impact = the scope a publication will recompute (revue v10 m-8): same protocolsToRecomputeFrom over the
+    // served stack, same subjects (open reminders of those protocols) as recomputeAffectedReminders.
+    const served = (await this.params.publishedPacks()).map((p) => p.doc);
+    const befores = (await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } })).map((p) => p.content as unknown as PackDoc);
+    const protocols = protocolsToRecomputeFrom(befores, v.content as unknown as PackDoc, [...served, v.content as unknown as PackDoc]);
+    const subjects = protocols.length
+      ? Number(
+          (
+            await this.ds.query(
+              `SELECT count(*)::int AS n FROM (SELECT DISTINCT subject_type, subject_id FROM reminders
+                 WHERE protocol_code = ANY($1) AND status IN ('a_venir', 'envoye') AND deleted_at IS NULL) s`,
+              [protocols],
+            )
+          )[0].n,
+        )
+      : 0;
     return {
       base_version: published?.version ?? null,
       from_version: published?.version ?? null,

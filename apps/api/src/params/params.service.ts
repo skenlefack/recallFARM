@@ -11,7 +11,7 @@ import { FormDef } from './engine/forms';
 import { countryPhoneOf, PackPhone } from './phone';
 import { loadPacksFromDir } from './engine/packs-loader';
 import { compareSemver, isPackVersion } from './engine/semver';
-import { protocolsToRecompute } from './engine/recompute-scope';
+import { protocolsToRecomputeFrom } from './engine/recompute-scope';
 import { DiseaseInfo, Protocol, ReminderPlan } from './engine/reminders';
 import { getObject, objectsOfKind, resolvePacks, selectPacks } from './engine/resolution';
 import { FarmSettingsOverrides, PackDoc, ParamObject, Resolved } from './engine/types';
@@ -93,12 +93,13 @@ export class ParamsService {
 
   /**
    * Schedules, in the publication transaction [m], the recomputation of the open reminders affected when [after]
-   * (version [versionId]) replaces [before] (ADR-007, revues v8 M-2, v9 N-1): durable marker `recompute_pending`
+   * (version [versionId]) replaces every served version [befores] of its pack, rollouts included (ADR-007, revues
+   * v8 M-2, v9 N-1, v10 m-4): durable marker `recompute_pending`
    * listing the protocols, looked up in the whole served stack. Returns them (none: no marker).
    */
-  async scheduleRecompute(m: EntityManager, versionId: string, before: PackDoc | null, after: PackDoc): Promise<string[]> {
+  async scheduleRecompute(m: EntityManager, versionId: string, befores: PackDoc[], after: PackDoc): Promise<string[]> {
     const rows: Array<{ content: PackDoc }> = await m.query(`SELECT content FROM param_pack_versions WHERE status = 'publie'`);
-    const protocols = protocolsToRecompute(before, after, [...rows.map((r) => r.content), ...(before ? [before] : []), after]);
+    const protocols = protocolsToRecomputeFrom(befores, after, [...rows.map((r) => r.content), ...befores, after]);
     if (protocols.length) await m.getRepository(ParamPublication).save({ version_id: versionId, action: 'recompute_pending', reason: JSON.stringify(protocols) });
     return protocols;
   }
@@ -114,8 +115,10 @@ export class ParamsService {
    */
   async runPendingRecomputes(): Promise<number> {
     if (!this.recomputer) return 0;
-    const jobs: Array<{ id: string; version_id: string; reason: string; pack: string; version: string }> = await this.ds.query(
-      `SELECT pub.id, pub.version_id, pub.reason, v.content->>'pack' AS pack, v.version FROM param_publications pub
+    const jobs: Array<{ id: string; version_id: string; reason: string; pack: string; version: string; partials: number }> = await this.ds.query(
+      `SELECT pub.id, pub.version_id, pub.reason, v.content->>'pack' AS pack, v.version,
+              (SELECT count(*)::int FROM param_publications x WHERE x.version_id = pub.version_id AND x.action = 'recompute_partial' AND x.at >= pub.at) AS partials
+         FROM param_publications pub
          JOIN param_pack_versions v ON v.id = pub.version_id
         WHERE pub.action = 'recompute_pending'
           AND NOT EXISTS (SELECT 1 FROM param_publications d WHERE d.version_id = pub.version_id
@@ -125,6 +128,12 @@ export class ParamsService {
     let total = 0;
     for (const job of jobs) {
       if (!(await this.claimRecompute(job.version_id))) continue;
+      if (job.partials >= config().recomputeMaxRetries) {
+        // Bounded retries (revue v10 m-6): a subject failing for good no longer replays the whole job forever.
+        this.logger.error(`${job.pack}@${job.version} : recalcul des rappels abandonne apres ${job.partials} passage(s) en echec (RECOMPUTE_MAX_RETRIES)`);
+        await this.ds.getRepository(ParamPublication).save({ version_id: job.version_id, action: 'recompute_failed', reason: `abandonne apres ${job.partials} passage(s) partiel(s)` });
+        continue;
+      }
       let protocols: string[];
       try {
         const parsed: unknown = JSON.parse(job.reason);
@@ -240,7 +249,6 @@ export class ParamsService {
           await m.getRepository(ParamPublication).save({ version_id: old.id, action: 'retire', reason: `source ${doc.pack}@${doc.version} publiee au demarrage` });
         }
         await m.getRepository(ParamPackVersion).update({ pack_id: pack.id, status: 'publie' }, { status: 'retire', retired_at: now });
-        const before = served.filter((o) => !o.rollout).reduce<ParamPackVersion | null>((best, o) => (!best || compareSemver(o.version, best.version) > 0 ? o : best), null);
         const { hash, signature } = this.keys.signPack(doc);
         const v = await m.getRepository(ParamPackVersion).save(
           m.getRepository(ParamPackVersion).create({
@@ -257,8 +265,9 @@ export class ParamsService {
         );
         await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'publish', reason: 'seed' });
         // Durable marker, run after listen (runPendingRecomputes), resumed if the process stops before the end.
-        // Nothing served before (first install): no open reminder can depend on this pack yet.
-        if (served.length) await this.scheduleRecompute(m, v.id, (before?.content as unknown as PackDoc) ?? null, doc);
+        // First install of a pack (nothing served before): no recomputation, accepted limit documented in ADR-007
+        // (revue v10 m-9: a new filiere/org pack redefining a disease or plan only applies at the next act).
+        if (served.length) await this.scheduleRecompute(m, v.id, served.map((o) => o.content as unknown as PackDoc), doc);
         inserted++;
       });
     }

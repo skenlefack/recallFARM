@@ -10,6 +10,8 @@ import { Integrations1761500000004 } from './migrations/1761500000004-Integratio
 import { PaymentOpenGuard1761500000005 } from './migrations/1761500000005-PaymentOpenGuard';
 import { SyncPushLocks1761500000006 } from './migrations/1761500000006-SyncPushLocks';
 import { MoneyCurrencyCheck1761500000007 } from './migrations/1761500000007-MoneyCurrencyCheck';
+// 1761500000008 and 009 are skipped on purpose (reserved during the parallel lots; TypeORM orders by timestamp,
+// a later 008/009 would run after 010 on already migrated databases: give new migrations a number above 010).
 import { RecomputeIndexes1761500000010 } from './migrations/1761500000010-RecomputeIndexes';
 
 // Keep business dates as 'YYYY-MM-DD' strings and return numerics/bigints as JS numbers.
