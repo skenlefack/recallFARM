@@ -24,6 +24,8 @@ export interface PackDoc {
   country?: string;
   currency?: string;
   languages?: string[];
+  /** Country packs: `{ calling_code, national_pattern, national_example? }`, checked by params/phone.ts (ENGINES.md §3). */
+  phone?: unknown;
   objects: ParamObject[];
   i18n?: Record<string, Record<string, string>>;
   [k: string]: unknown;

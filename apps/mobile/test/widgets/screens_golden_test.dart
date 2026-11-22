@@ -3,6 +3,8 @@
 // respects the Android tap-target (48 dp) and labelled-target guidelines.
 //
 // Regenerate goldens with: flutter test --update-goldens test/widgets/screens_golden_test.dart
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/theme/typography.dart';
@@ -110,6 +112,16 @@ Rig richRig({bool online = true}) {
   return rig;
 }
 
+/// E02 as on a fresh install: the bundled country pack is the only one installed
+/// (its calling code is then preselected because it is the only one).
+Rig accountRig({bool online = true}) {
+  final rig = richRig(online: online);
+  rig.db.seed('param_packs', [
+    {'id': 'pays.CM@bundled', 'content': File('assets/packs/pays.CM.json').readAsStringSync()}
+  ]);
+  return rig;
+}
+
 class Case {
   Case(this.name, this.build, {this.rig = richRig});
   final String name;
@@ -145,7 +157,7 @@ void main() {
     Case('E81_settings', () => const SettingsScreen()),
     Case('E82_my_data', () => const MyDataScreen()),
     Case('E01_speculation', () => const SpeculationScreen()),
-    Case('E02_account', () => const AccountScreen()),
+    Case('E02_account', () => const AccountScreen(), rig: accountRig),
     Case('E03_consents', () => const ConsentsScreen()),
     Case('E04_farm_setup', () => const FarmSetupScreen()),
     Case('E23_reminder_detail', () => const ReminderDetailScreen(reminderKey: '$kBatchId:newcastle_j7')),

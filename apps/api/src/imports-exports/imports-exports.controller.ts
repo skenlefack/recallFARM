@@ -13,7 +13,7 @@ import { AuthUser, CurrentUser } from '../common/auth';
 import { SafeFileInterceptor } from '../common/security/multipart';
 import { addDays, todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
-import { E164, normalisePhone, toCsv } from '../common/text';
+import { E164, normalisePhone, phoneFormatError, toCsv } from '../common/text';
 import { config } from '../config';
 import { ExportJob, Farm, ImportJob, Membership, Organisation, User } from '../database/entities';
 import { filierePackFor } from '../params/engine/resolution';
@@ -83,15 +83,18 @@ export class ImportsExportsController {
     const header = records.length ? Object.keys(records[0]) : [];
     const missing = REQUIRED_COLUMNS.filter((c) => !header.includes(c));
     if (records.length && missing.length) throw Errors.validation({ file: `colonnes manquantes : ${missing.join(', ')}` });
+    // National numbers are completed with the calling code of the cooperative's country pack (never a coded one).
+    const org = await this.ds.getRepository(Organisation).findOne({ where: { id: dto.organisation_id } });
+    const countryPhone = await this.params.countryPhone(org?.country);
     const errors: Array<{ row: number; field: string; message: string }> = [];
     const rows: Array<Record<string, unknown>> = [];
     const seen = new Set<string>();
     records.forEach((r, i) => {
       const row = i + 2; // header is line 1
-      const phone = normalisePhone(r.phone ?? '');
+      const phone = normalisePhone(r.phone ?? '', countryPhone);
       const specs = (r.speculations ?? '').split(/[|;/ ]+/).map((s) => s.trim()).filter(Boolean);
       const before = errors.length;
-      if (!E164.test(phone)) errors.push({ row, field: 'phone', message: 'format E.164 attendu' });
+      if (!E164.test(phone)) errors.push({ row, field: 'phone', message: phoneFormatError(countryPhone) });
       else if (seen.has(phone)) errors.push({ row, field: 'phone', message: 'doublon dans le fichier' });
       if (!r.name) errors.push({ row, field: 'name', message: 'obligatoire' });
       if (!r.farm_name) errors.push({ row, field: 'farm_name', message: 'obligatoire' });

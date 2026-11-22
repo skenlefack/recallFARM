@@ -8,30 +8,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_client.dart';
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
+import '../../core/params/country_phone.dart';
+import '../../core/params/resolution.dart';
 import '../../core/params/signature.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/widgets/common.dart';
 import 'onboarding_scaffold.dart';
 
-/// Country calling codes of the pilot countries (dossier 13 `country`).
-const kDialCodes = {
-  'CM': '+237',
-  'SN': '+221',
-  'CI': '+225',
-  'ML': '+223',
-  'BF': '+226',
-  'BJ': '+229',
-  'TG': '+228',
-  'NE': '+227',
-  'GA': '+241',
-  'CG': '+242',
-  'TD': '+235',
-  'CF': '+236',
-  'GN': '+224',
-  'CD': '+243',
-  'MG': '+261',
-};
+/// Country packs installed on the device (bundled, then pulled from the server).
+final _packsProvider = FutureProvider<List<ParamPack>>((ref) => ref.read(paramsRepositoryProvider).allPacks());
 
 /// E02 — account creation: phone + OTP; offline → provisional local account.
 class AccountScreen extends ConsumerStatefulWidget {
@@ -45,7 +31,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   final _phone = TextEditingController();
   final _code = TextEditingController();
   final _name = TextEditingController();
-  String _country = 'CM';
+  /// Country chosen by the user; never a coded default (see [_selected]).
+  String? _country;
+  List<CountryPhone> _phones = const [];
   bool _codeSent = false;
   bool _busy = false;
   String? _error;
@@ -62,12 +50,28 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     super.dispose();
   }
 
-  String get _e164 {
-    final digits = _phone.text.replaceAll(RegExp(r'[^0-9]'), '');
-    return '${kDialCodes[_country]}$digits';
+  /// The chosen country, or the only installed one (preselected because it is the only one).
+  CountryPhone? get _selected {
+    for (final p in _phones) {
+      if (p.country == _country) return p;
+    }
+    return _phones.length == 1 ? _phones.single : null;
   }
 
-  bool get _phoneValid => RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(_e164);
+  bool get _international {
+    final t = _phone.text.trim();
+    return t.startsWith('+') || t.startsWith('00');
+  }
+
+  /// E.164 number from the pack rules of the chosen country (same rule as the API), or null.
+  String? get _e164 => toE164(_phone.text, _selected);
+
+  /// Validation message for the typed number, or null when it is usable.
+  String? _phoneError() {
+    if (_e164 != null) return null;
+    if (!_international && _selected == null && _phones.isNotEmpty) return context.tr('err_country');
+    return context.tr('err_phone');
+  }
 
   void _startCountdown(int seconds) {
     _timer?.cancel();
@@ -82,8 +86,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   }
 
   Future<void> _requestCode() async {
-    if (!_phoneValid) {
-      setState(() => _error = context.tr('err_phone'));
+    final invalid = _phoneError();
+    if (invalid != null) {
+      setState(() => _error = invalid);
       return;
     }
     setState(() {
@@ -91,7 +96,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       _error = null;
     });
     try {
-      final r = await ref.read(apiClientProvider).post('/auth/otp/request', {'phone': _e164}, true);
+      final r = await ref.read(apiClientProvider).post('/auth/otp/request', {'phone': _e164!}, true);
       if (!mounted) return;
       setState(() {
         _codeSent = true;
@@ -124,7 +129,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final ent = ref.read(entitlementsProvider);
     final sync = ref.read(syncEngineProvider);
     final typedName = _name.text.trim();
-    final phone = _e164;
+    final phone = _e164!;
     try {
       final r = await api.post(
         '/auth/otp/verify',
@@ -172,12 +177,13 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   }
 
   Future<void> _offline() async {
-    if (!_phoneValid) {
-      setState(() => _error = context.tr('err_phone'));
+    final invalid = _phoneError();
+    if (invalid != null) {
+      setState(() => _error = invalid);
       return;
     }
     await ref.read(sessionProvider).createProvisional(
-          phone: _e164,
+          phone: _e164!,
           name: _name.text.trim().isEmpty ? null : _name.text.trim(),
         );
   }
@@ -185,6 +191,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider);
+    _phones = countryPhones(ref.watch(_packsProvider).valueOrNull ?? const <ParamPack>[]);
+    final selected = _selected;
     return OnboardingScaffold(
       step: 2,
       title: context.tr('onb_account_title'),
@@ -207,18 +215,19 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                 SizedBox(
                   width: 112,
                   child: DropdownButtonFormField<String>(
-                    initialValue: _country,
+                    key: ValueKey('dial:${_phones.length}:${selected?.country}'),
+                    initialValue: selected?.country,
                     isExpanded: true,
                     dropdownColor: RfColors.panel,
                     decoration: InputDecoration(labelText: context.tr('dial_code')),
                     items: [
-                      for (final e in kDialCodes.entries)
+                      for (final p in _phones)
                         DropdownMenuItem(
-                          value: e.key,
-                          child: Text('${e.key} ${e.value}', style: RfType.mono(size: 13, color: RfColors.text)),
+                          value: p.country,
+                          child: Text('${p.country} ${p.dialCode}', style: RfType.mono(size: 13, color: RfColors.text)),
                         ),
                     ],
-                    onChanged: _codeSent ? null : (v) => setState(() => _country = v ?? 'CM'),
+                    onChanged: _codeSent || _phones.isEmpty ? null : (v) => setState(() => _country = v),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -228,9 +237,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     enabled: !_codeSent,
                     keyboardType: TextInputType.phone,
                     autofillHints: const [AutofillHints.telephoneNumberNational],
-                    inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9 ]'))],
+                    // `+` lets the user type an international number when no country pack fits.
+                    inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9 +]'))],
                     style: RfType.mono(size: 18, color: RfColors.text),
-                    decoration: InputDecoration(labelText: context.tr('phone'), hintText: '6 90 00 00 01'),
+                    decoration: InputDecoration(labelText: context.tr('phone'), hintText: selected?.nationalExample),
                   ),
                 ),
               ],

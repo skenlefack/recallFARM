@@ -6,6 +6,7 @@
   "country": "CM",
   "currency": "XAF",
   "languages": ["fr", "en"],
+  "phone": { "calling_code": "237", "national_pattern": "^6\\d{8}$", "national_example": "6 90 00 00 01" },
   "objects": [
     { "kind": "vaccination_protocol", "code": "volaille_chair_cm", "species": "volaille", "production_type": "chair", "reference": "start_date",
       "mandatory": false,

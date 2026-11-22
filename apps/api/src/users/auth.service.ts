@@ -4,7 +4,7 @@ import { DataSource, IsNull } from 'typeorm';
 import { TokenService } from '../common/auth';
 import { Errors } from '../common/errors';
 import { KvService } from '../common/kv.service';
-import { E164, normalisePhone, renderTemplate } from '../common/text';
+import { E164, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
 import { config } from '../config';
 import { OtpCode, RefreshToken, User } from '../database/entities';
 import { MessagingService } from '../notifications/messaging.service';
@@ -29,23 +29,35 @@ export class AuthService {
     return createHash('sha256').update(`${config().jwtAccessSecret}:${phone}:${code}`).digest('hex');
   }
 
+  /** OTP requests carry no country: only E.164 numbers (no calling code is ever assumed). */
   private phone(raw: string): string {
     const p = normalisePhone(raw);
-    if (!E164.test(p)) throw Errors.validation({ phone: 'format E.164 attendu (+237…)' });
+    if (!E164.test(p)) throw Errors.validation({ phone: phoneFormatError() });
     return p;
+  }
+
+  /**
+   * Country of an account: the stored one, else the country whose published pack owns the longest calling
+   * code prefixing the number. None: refused rather than invented (users.country is NOT NULL, Q-PAR-PHONE-04).
+   */
+  private async accountCountry(phone: string, user: User | null): Promise<string> {
+    const country = user?.country ?? (await this.params.countryOfPhone(phone));
+    if (!country) throw Errors.validation({ phone: "aucun pays publié ne correspond à l'indicatif de ce numéro" });
+    return country;
   }
 
   /** POST /auth/otp/request — 3 requests / 15 min / number (05 §22). */
   async requestOtp(rawPhone: string) {
     const phone = this.phone(rawPhone);
+    const user = await this.ds.getRepository(User).findOne({ where: { phone } });
+    const country = await this.accountCountry(phone, user);
     const cfg = config();
     const hit = await this.kv.hit(`otp:req:${phone}`, cfg.otpWindowS * 1000);
     if (hit.count > cfg.otpMaxPerWindow) throw Errors.rateLimited(Math.ceil(hit.ttlMs / 1000));
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     await this.ds.getRepository(OtpCode).save({ phone, code_hash: this.hash(phone, code), expires_at: new Date(Date.now() + OTP_TTL_MS) });
-    const user = await this.ds.getRepository(User).findOne({ where: { phone } });
     const lang = user?.locale === 'en' ? 'en' : 'fr';
-    const resolved = await this.params.resolveBase('CM');
+    const resolved = await this.params.resolveBase(country);
     const text = renderTemplate(this.params.template(resolved, 'otp_sms', 'sms', lang) ?? 'RecallFarm: votre code est {{code}}.', { code });
     await this.messaging.send({ channel: 'sms', phone, text, template_code: 'otp_sms', lang, user_id: user?.id ?? null, sensitive: true });
     return { sent: true, retry_after_s: 60, ...(cfg.otpDevEcho ? { dev_code: code } : {}) };
@@ -53,6 +65,9 @@ export class AuthService {
 
   async verifyOtp(rawPhone: string, code: string, provisionalUserId?: string) {
     const phone = this.phone(rawPhone);
+    const users = this.ds.getRepository(User);
+    const existing = await users.findOne({ where: { phone }, withDeleted: true });
+    const country = await this.accountCountry(phone, existing);
     const repo = this.ds.getRepository(OtpCode);
     const otp = await repo.findOne({ where: { phone, consumed_at: IsNull() }, order: { created_at: 'DESC' } });
     if (!otp || otp.expires_at < new Date()) throw Errors.unauthenticated('Code expiré ou inconnu, demandez un nouveau code');
@@ -64,9 +79,8 @@ export class AuthService {
     }
     otp.consumed_at = new Date();
     await repo.save(otp);
-    const users = this.ds.getRepository(User);
-    let user = await users.findOne({ where: { phone }, withDeleted: true });
-    if (!user) user = users.create({ phone, country: phone.startsWith('+237') ? 'CM' : 'CM', account_status: 'actif' });
+    // A new account takes the country of its calling code (accountCountry), never a coded one.
+    let user = existing ?? users.create({ phone, country, account_status: 'actif' });
     if (user.account_status === 'cloture' || user.account_status === 'suspendu') throw Errors.forbidden('Compte inactif');
     user.otp_verified = true;
     if (user.account_status === 'provisoire' || user.account_status === 'verifie') user.account_status = 'actif';
