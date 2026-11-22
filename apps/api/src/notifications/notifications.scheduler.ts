@@ -6,7 +6,6 @@ import { dateIn, daysBetween, timeIn } from '../common/dates';
 import { KvService } from '../common/kv.service';
 import { renderTemplate } from '../common/text';
 import { config } from '../config';
-import { Farm } from '../database/entities';
 import { notificationPlan } from '../params/engine/reminders';
 import { Resolved } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
@@ -142,10 +141,10 @@ export class NotificationsScheduler {
         report.skipped = 'quiet_hours';
         return report;
       }
-      const entKey = `${row.owner_id}|${row.organisation_id ?? ''}`;
+      const entKey = `${row.owner_id}|${row.organisation_id ?? ''}|${row.country}`;
       let ent = entCache.get(entKey);
       if (!ent) {
-        ent = await this.entitlements.forFarm({ owner_id: row.owner_id, organisation_id: row.organisation_id } as Farm);
+        ent = await this.entitlements.forFarm({ owner_id: row.owner_id, organisation_id: row.organisation_id, country: row.country });
         entCache.set(entKey, ent);
       }
       const entry = notificationPlan(plan, row.due_date, ent.features).find((p) => p.send_date === today);
