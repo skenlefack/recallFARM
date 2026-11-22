@@ -2,6 +2,7 @@ import { collectCalls, isKnownFunction, parse } from '../params/expr';
 import { ExprError } from '../params/expr/errors';
 import { objectKey, resolvePacks } from '../params/engine/resolution';
 import { PackDoc } from '../params/engine/types';
+import { countryPhoneOf, phoneBlockErrors } from '../params/phone';
 
 export interface ValidationIssue {
   path: string;
@@ -139,6 +140,29 @@ export function validatePack(
     out.push({ path: '', message: `résolution impossible : ${(e as Error).message}` });
   }
   return out;
+}
+
+/**
+ * Phone block of a country pack (ENGINES.md §3): an invalid block is an error (refused at submission and
+ * publication); a missing block is a warning (new OTP sign-ups of that country would be refused); a calling code
+ * already owned by another published country pack is an error (the country of a number would be ambiguous).
+ * `published` lists the published packs (any level; other versions of the same pack are ignored).
+ */
+export function countryPhoneIssues(doc: PackDoc, published: PackDoc[]): { errors: ValidationIssue[]; warnings: ValidationIssue[] } {
+  if (doc.level !== 'pays') return { errors: [], warnings: [] };
+  if (doc.phone === undefined || doc.phone === null) {
+    return { errors: [], warnings: [{ path: 'phone', message: 'aucun bloc phone : les inscriptions par SMS (OTP) de nouveaux numéros de ce pays seront refusées' }] };
+  }
+  const errors: ValidationIssue[] = phoneBlockErrors(doc.phone);
+  const mine = countryPhoneOf(doc);
+  if (mine) {
+    const owners = published
+      .filter((p) => p.level === 'pays' && p.pack !== doc.pack && countryPhoneOf(p)?.calling_code === mine.calling_code)
+      .map((p) => p.pack);
+    const unique = [...new Set(owners)].sort();
+    if (unique.length) errors.push({ path: 'phone.calling_code', message: `indicatif +${mine.calling_code} déjà porté par ${unique.join(', ')}` });
+  }
+  return { errors, warnings: [] };
 }
 
 export interface DiffEntry {

@@ -180,17 +180,24 @@ export class ParamsService {
     return doc ? countryPhoneOf(doc) : null;
   }
 
-  /** Country whose published pack's calling code prefixes an E.164 number (longest code wins), or null. */
+  /**
+   * Country whose published pack's calling code prefixes an E.164 number (longest code wins), or null.
+   * Two packs with the same code (refused by the studio, m6): the first by country code, with a warning.
+   */
   async countryOfPhone(e164: string): Promise<string | null> {
     const picked = this.pickVersions(await this.publishedPacks()).filter((p) => p.level === 'pays');
-    let best: { country: string; len: number } | null = null;
+    let best: { code: string; countries: string[] } | null = null;
     for (const p of picked) {
       const phone = countryPhoneOf(p.doc);
       const country = p.doc.country ?? p.scopeRef;
       if (!phone || !country || !e164.startsWith(`+${phone.calling_code}`)) continue;
-      if (!best || phone.calling_code.length > best.len) best = { country, len: phone.calling_code.length };
+      if (!best || phone.calling_code.length > best.code.length) best = { code: phone.calling_code, countries: [country] };
+      else if (phone.calling_code.length === best.code.length && !best.countries.includes(country)) best.countries.push(country);
     }
-    return best?.country ?? null;
+    if (!best) return null;
+    const countries = [...best.countries].sort();
+    if (countries.length > 1) this.logger.warn(`indicatif +${best.code} porte par plusieurs packs pays (${countries.join(', ')}) : ${countries[0]} retenu`);
+    return countries[0];
   }
 
   async farmOverrides(farmId: string): Promise<FarmSettingsOverrides | null> {

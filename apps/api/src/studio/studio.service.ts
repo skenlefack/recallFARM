@@ -15,7 +15,7 @@ import { getObject, getPath, objectsOfKind, resolvePacks, selectPacks } from '..
 import { PackDoc } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
-import { diffPacks, validatePack } from './pack-validation';
+import { countryPhoneIssues, diffPacks, validatePack } from './pack-validation';
 
 const HIGH_LEVELS = ['global', 'filiere', 'pays'];
 const AUTHOR_ROLES = ['param_author', 'param_publisher', 'referent_sanitaire'];
@@ -223,8 +223,12 @@ export class StudioService {
         errors.push(e);
       }
     }
-    await this.ds.getRepository(ParamTestRun).save({ version_id: v.id, kind: 'schema', passed: errors.length === 0, report: { errors } });
-    return { valid: errors.length === 0, errors };
+    // Phone block of a country pack against every other published country pack (ENGINES.md §3).
+    const phone = countryPhoneIssues(doc, (await this.params.publishedPacks()).map((p) => p.doc));
+    errors.push(...phone.errors);
+    const warnings = phone.warnings;
+    await this.ds.getRepository(ParamTestRun).save({ version_id: v.id, kind: 'schema', passed: errors.length === 0, report: { errors, warnings } });
+    return { valid: errors.length === 0, errors, warnings };
   }
 
   /** Runs the shared vectors with the draft in the stack + a protocol timeline simulation. */

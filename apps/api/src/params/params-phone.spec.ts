@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { KeysService } from '../common/keys.service';
 import { ParamsService } from './params.service';
@@ -49,5 +50,19 @@ describe('ParamsService country phone (pack pays publie, Q-MOB-CTRY-01)', () => 
     expect(await s.countryOfPhone('+237690000001')).toBe('CM');
     expect(await s.countryOfPhone('+221770000001')).toBe('XA');
     expect(await s.countryOfPhone('+33612345678')).toBeNull();
+  });
+
+  it('m6: two country packs with the same calling code: deterministic choice (country code order) and a warning', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      for (const order of [['ZB', 'ZA'], ['ZA', 'ZB']]) {
+        const s = service(order.map((c) => pays(c, '1.0.0', cm)));
+        expect(await s.countryOfPhone('+237690000001')).toBe('ZA');
+      }
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('+237'));
+      expect(warn.mock.calls[0][0]).toContain('ZA, ZB');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
