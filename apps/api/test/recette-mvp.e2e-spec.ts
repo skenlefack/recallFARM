@@ -551,6 +551,9 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
   it('PATCH /me country: only a served country pack; the account currency follows; refused during a paid subscription', async () => {
     const { token, user } = await login('+237690004512');
     await http.patch('/v1/me').set(auth(token)).send({ country: 'ZZ' }).expect(422);
+    // A currency sent with the country change cannot contradict the country pack (revue v7 m-d).
+    const clash = await http.patch('/v1/me').set(auth(token)).send({ country: 'SN', default_currency: 'XAF' }).expect(422);
+    expect(clash.body.error.fields).toMatchObject({ default_currency: expect.stringContaining('XOF') });
     const me = (await http.patch('/v1/me').set(auth(token)).send({ country: 'SN' }).expect(200)).body;
     expect(me).toMatchObject({ country: 'SN', default_currency: 'XOF' });
     await sql(

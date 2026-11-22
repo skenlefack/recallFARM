@@ -67,6 +67,9 @@ export class UsersService {
       const pack = general ? await this.params.countryPack(body.country) : null;
       const currency = typeof pack?.currency === 'string' ? pack.currency : null;
       if (!pack || !currency) throw Errors.validation({ country: `pays non pris en charge (${body.country})` });
+      if (body.default_currency !== undefined && body.default_currency !== currency) {
+        throw Errors.validation({ default_currency: `la devise du pays ${body.country} est ${currency}` });
+      }
       // A running paid subscription was priced in the former country's catalogue and currency.
       const paid: Array<{ id: string }> = await this.ds.query(
         `SELECT id FROM subscriptions WHERE account_type = 'user' AND account_id = $1 AND status IN ('actif', 'grace') AND plan <> 'decouverte'
