@@ -4,7 +4,9 @@ import { DataSource } from 'typeorm';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { todayIn } from '../common/dates';
-import { normalisePhone } from '../common/text';
+import { Errors } from '../common/errors';
+import { E164, maskPhone, normalisePhone } from '../common/text';
+import { config } from '../config';
 import { User } from '../database/entities';
 import { HealthEventsService } from '../health/health-events.service';
 import { JournalService } from '../journal/journal.service';
@@ -29,7 +31,20 @@ export class InboundService {
     private readonly access: AccessService,
   ) {}
 
-  /** Inbound numbers come from the operator/aggregator: E.164 (or 00…) only, no calling code is assumed. */
+  /**
+   * Number of a generic inbound entry (/v1/inbound/sms, /v1/inbound/ussd) in E.164: a national number is completed
+   * with the phone block of the DEFAULT_COUNTRY pack when there is one (ENGINES.md §3); otherwise rejected (422,
+   * logged), so that nothing is ever answered to a number that is not E.164 (revue v6 m3).
+   */
+  async inboundPhone(raw: string, field: string): Promise<string> {
+    const country = config().defaultCountry || null;
+    const phone = normalisePhone(raw, await this.params.countryPhone(country));
+    if (E164.test(phone)) return phone;
+    this.logger.warn(`entree ${field} rejetee : numero non E.164 (${maskPhone(phone)}), pays par defaut ${country ?? 'aucun'}`);
+    throw Errors.validation({ [field]: `format E.164 attendu${country ? '' : ' (aucun pays par defaut DEFAULT_COUNTRY pour un numero national)'}` });
+  }
+
+  /** Inbound numbers reaching the service are E.164 (inboundPhone, connectors): no calling code is assumed here. */
   private async userByPhone(raw: string): Promise<(AuthUser & { country: string | null }) | null> {
     const u = await this.ds.getRepository(User).findOne({ where: { phone: normalisePhone(raw) } });
     return u ? { id: u.id, phone: u.phone, platform_roles: u.platform_roles, country: u.country || null } : null;
@@ -81,7 +96,13 @@ export class InboundService {
         reply = `RecallFarm: merci, ${this.params.label(resolved, r.disease)} pour ${r.subject_ref} confirmé.`;
       }
     }
-    await this.messaging.send({ channel: 'sms', phone: normalisePhone(from), text: reply, template_code: 'reponse_sms', user_id: user?.id ?? null, reminder_id: reminderId });
+    const to = normalisePhone(from);
+    if (!E164.test(to)) {
+      // Defence in depth: callers normalise first; never reply to a number that is not E.164.
+      this.logger.warn(`reponse SMS non envoyee : numero non E.164 (${maskPhone(to)})`);
+      return { handled: !!reminderId, reminder_id: reminderId, reply };
+    }
+    await this.messaging.send({ channel: 'sms', phone: to, text: reply, template_code: 'reponse_sms', user_id: user?.id ?? null, reminder_id: reminderId });
     return { handled: !!reminderId, reminder_id: reminderId, reply };
   }
 
