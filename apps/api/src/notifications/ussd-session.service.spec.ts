@@ -176,6 +176,7 @@ describe('PaymentsScheduler (M6)', () => {
     const { kv, raw } = fakeKv('memory');
     const ops = {
       pollPending: jest.fn().mockResolvedValueOnce({ checked: 2 }).mockResolvedValueOnce({ checked: 0 }).mockRejectedValueOnce(new Error('db')),
+      pollRefunds: jest.fn().mockResolvedValue({ checked: 0 }),
       hasReport: jest.fn().mockResolvedValue(false),
       reconcile: jest.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('agregateur')),
     };
@@ -191,6 +192,8 @@ describe('PaymentsScheduler (M6)', () => {
     await s.statusTick();
     await expect(s.statusTick()).resolves.toBeUndefined();
     expect(ops.pollPending).toHaveBeenCalledTimes(3);
+    // Refunds are polled after the payments of each successful tick (the third tick fails before).
+    expect(ops.pollRefunds).toHaveBeenCalledTimes(2);
     expect(raw.withLock.mock.calls[0][0]).toBe('scheduler:payments-status');
     // 12:00 UTC = 13:00 in Douala: yesterday is reconciled.
     expect(await s.reconciliationTick(new Date('2026-11-10T12:00:00Z'))).toBe('2026-11-09');
