@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 import { KeysService } from '../common/keys.service';
 import { RequestMemo } from '../common/request-memo';
 import { dbOf } from '../common/tx-context';
@@ -10,6 +10,7 @@ import { Farm, FarmSettings, ParamPack, ParamPackVersion, ParamPublication } fro
 import { FormDef } from './engine/forms';
 import { countryPhoneOf, PackPhone } from './phone';
 import { loadPacksFromDir } from './engine/packs-loader';
+import { compareSemver } from './engine/semver';
 import { DiseaseInfo, Protocol, ReminderPlan } from './engine/reminders';
 import { getObject, objectsOfKind, resolvePacks, selectPacks } from './engine/resolution';
 import { FarmSettingsOverrides, PackDoc, ParamObject, Resolved } from './engine/types';
@@ -90,6 +91,16 @@ export class ParamsService {
         }
         const exists = await m.getRepository(ParamPackVersion).findOne({ where: { pack_id: pack.id, version: doc.version } });
         if (exists) return;
+        // Never publish a source older than a version already published (still served, or retired by a
+        // studio rollback): a deployment must not silently undo the studio (ADR-007, RG-PAR-02).
+        const released = await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: In(['publie', 'retire']) } });
+        const newer = released.filter((r) => compareSemver(r.version, doc.version) > 0).map((r) => r.version);
+        if (newer.length) {
+          this.logger.log(`${doc.pack}@${doc.version} : source plus ancienne que la version publiee (${newer.sort(compareSemver).at(-1)}) : ignoree`);
+          return;
+        }
+        // Same rule as a full studio publication: the versions published so far are retired.
+        await m.getRepository(ParamPackVersion).update({ pack_id: pack.id, status: 'publie' }, { status: 'retire', retired_at: new Date() });
         const { hash, signature } = this.keys.signPack(doc);
         const v = await m.getRepository(ParamPackVersion).save(
           m.getRepository(ParamPackVersion).create({
@@ -144,7 +155,8 @@ export class ParamsService {
     for (const p of all) byCode.set(p.doc.pack, [...(byCode.get(p.doc.pack) ?? []), p]);
     const out: PublishedPack[] = [];
     for (const versions of byCode.values()) {
-      const base = versions.filter((v) => !v.rollout).at(-1);
+      // Highest semver outside progressive rollout, as on the mobile (not the latest published_at).
+      const base = versions.filter((v) => !v.rollout).reduce<PublishedPack | undefined>((best, v) => (!best || compareSemver(v.doc.version, best.doc.version) > 0 ? v : best), undefined);
       const rollouts = versions.filter((v) => v.rollout);
       let chosen = base;
       for (const r of rollouts) {
