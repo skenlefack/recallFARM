@@ -41,6 +41,7 @@ const { JournalService } = require('../src/journal/journal.service');
 const { SyncService } = require('../src/sync/sync.service');
 const { AccessService } = require('../src/common/access.service');
 const { StockSalesService } = require('../src/stock-sales/stock-sales.service');
+const { SMS_PROVIDER } = require('../src/notifications/providers');
 const { runSeed } = require('../src/seed/seed');
 const { todayIn, addDays } = require('../src/common/dates');
 /* eslint-enable @typescript-eslint/no-var-requires */
@@ -414,7 +415,8 @@ describe('B2 isolation entre utilisateurs', () => {
     expect(r.body.applied).toEqual([]);
     expect(r.body.rejected).toHaveLength(1);
     expect(JSON.stringify(r.body)).not.toContain(logId);
-    expect(JSON.stringify(r.body)).not.toContain('77');
+    // The secret feed_kg is 77: look for it as a value, not as a substring of a random UUID (flaky before).
+    expect(JSON.stringify(r.body)).not.toMatch(/(?<![0-9a-f-])77(?![0-9a-f-])|"feed_kg"/);
   });
 
   it('le pull avec le device_id d un autre utilisateur n exclut rien de ce que cet utilisateur doit recevoir', async () => {
@@ -722,7 +724,7 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
     let armed = false;
     const upSpy = jest.spyOn(svc, 'upsertExpense').mockImplementationOnce(async (...a: unknown[]) => {
       // another push "inserted" the row first: on its own connection and committed, i.e. outside this change's transaction
-      await TxContext.run(undefined as never, () => origUpsert(...a));
+      await TxContext.outside(() => origUpsert(...a) as Promise<unknown>);
       armed = true;
       throw new QueryFailedError('INSERT', [], Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'expenses_pkey' }));
     });
@@ -885,6 +887,46 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
     expect(m).toBe(5); // 3 + 2, never 3 + 2 + 2
   });
 
+  it('M1 : alerte critique puis annulation du changement (panne avant le recu) puis renvoi : exactement 1 SMS part chez le fournisseur, 1 alerte, aucun message orphelin', async () => {
+    const b = await newBatch(token, farmId);
+    const sms = app.get(SMS_PROVIDER) as { send: (...a: unknown[]) => Promise<unknown> };
+    const origSend = sms.send.bind(sms);
+    const sent: string[] = [];
+    const smsSpy = jest.spyOn(sms, 'send').mockImplementation((async (...a: unknown[]) => {
+      sent.push(String(a[1]));
+      return origSend(...a);
+    }) as never);
+    const ch: Change = { entity: 'daily_logs', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: b, log_date: addDays(today, -2), mortality: 40, feed_kg: 10 } };
+    const runner = PostgresQueryRunner.prototype;
+    const origQuery = runner.query as unknown as (...a: unknown[]) => Promise<unknown>;
+    let armed = true;
+    const spy = jest.spyOn(runner, 'query').mockImplementation((async function (this: unknown, ...a: unknown[]) {
+      if (armed && typeof a[0] === 'string' && a[0].includes('INSERT INTO sync_receipts')) {
+        armed = false;
+        throw Object.assign(new Error('deadlock detected'), { code: '40P01' }); // after the alert and its SMS were prepared
+      }
+      return origQuery.apply(this, a);
+    }) as never);
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    try {
+      const r = await push('dev-m1', [ch]);
+      expect(r.status).toBe(503);
+      expect(sent).toEqual([]); // nothing left before the COMMIT
+      expect((await c.query('SELECT count(*)::int AS n FROM alert_events WHERE subject_id = $1', [b])).rows[0].n).toBe(0);
+      await push('dev-m1', [ch]).expect(200);
+      expect(sent).toHaveLength(1);
+      expect((await c.query('SELECT count(*)::int AS n FROM alert_events WHERE subject_id = $1', [b])).rows[0].n).toBe(1);
+      const out = (await c.query(`SELECT o.status, (SELECT count(*)::int FROM alert_events a WHERE a.id = o.alert_event_id) AS alert FROM outbound_messages o WHERE o.alert_event_id IN (SELECT id FROM alert_events WHERE subject_id = $1) AND o.channel = 'sms'`, [b])).rows;
+      expect(out).toEqual([{ status: 'envoye', alert: 1 }]);
+      expect((await c.query(`SELECT count(*)::int AS n FROM outbound_messages o WHERE o.template_code = 'alerte' AND NOT EXISTS (SELECT 1 FROM alert_events a WHERE a.id = o.alert_event_id)`)).rows[0].n).toBe(0);
+    } finally {
+      spy.mockRestore();
+      smsSpy.mockRestore();
+      await c.end();
+    }
+  });
+
   it('devise : un montant sans devise prend celle de l exploitation (jamais XAF par defaut) ; sans exploitation connue le changement est rejete', async () => {
     const c = new Client({ connectionString: TEST_DB });
     await c.connect();
@@ -899,9 +941,13 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
       ]).expect(200);
       expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual([ok]);
       expect(r.body.rejected).toHaveLength(1);
-      expect(r.body.rejected[0]).toMatchObject({ id: noFarm, error: { code: 'VALIDATION_ERROR' } });
+      expect(r.body.rejected[0]).toMatchObject({ id: noFarm, error: { code: 'VALIDATION_ERROR', fields: { currency: expect.any(String) } } });
       expect((await c.query('SELECT currency, amount_minor FROM expenses WHERE id = $1', [ok])).rows[0]).toMatchObject({ currency: 'XOF', amount_minor: 4200 });
       expect((await c.query('SELECT count(*)::int AS n FROM expenses WHERE id = $1', [noFarm])).rows[0].n).toBe(0);
+      // Existing row, flat amount without currency and without farm_id in the change: the farm comes from the stored row.
+      const r2 = await push('dev-cur', [{ entity: 'expenses', op: 'upsert', id: ok, client_rev: 2, data: { amount_minor: 77 } }]).expect(200);
+      expect(r2.body.rejected).toEqual([]);
+      expect((await c.query('SELECT currency, amount_minor FROM expenses WHERE id = $1', [ok])).rows[0]).toMatchObject({ currency: 'XOF', amount_minor: 77 });
     } finally {
       await c.query('UPDATE farms SET currency = $2 WHERE id = $1', [farmId, before]);
       await c.end();

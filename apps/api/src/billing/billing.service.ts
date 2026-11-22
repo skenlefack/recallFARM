@@ -171,12 +171,21 @@ export class BillingService implements OnApplicationBootstrap {
     return { amount_minor: Number(sub.price_minor), currency };
   }
 
+  /** Country of a paying account (user or organisation). */
+  private async accountCountry(type: 'user' | 'organisation', id: string): Promise<string> {
+    const table = type === 'organisation' ? 'organisations' : 'users';
+    const rows: Array<{ country: string | null }> = await this.ds.query(`SELECT country FROM ${table} WHERE id = $1`, [id]);
+    if (!rows[0]) throw Errors.notFound(type === 'organisation' ? 'Organisation' : 'Compte');
+    if (!rows[0].country) throw Errors.validation({ country: 'pays du compte inconnu' });
+    return rows[0].country;
+  }
+
   private noCurrency(country: string) {
     return Errors.business('PAY-CURRENCY', `Aucune devise n’est paramétrée pour le pays ${country}.`, { country });
   }
 
   /** GET /plans: plans, prices (Money), features and quotas for a country. */
-  async plans(country = 'CM') {
+  async plans(country: string) {
     const r = await this.params.resolveBase(country);
     const prices = Object.values(r.objects).filter((o) => o.kind === 'plan_price');
     // Currency of the country pack; a pack without one but with prices uses the currency of its prices.
@@ -239,7 +248,8 @@ export class BillingService implements OnApplicationBootstrap {
     // method withdrawn) must keep following the payment that may exist, not get a refusal.
     const known = await repo.findOne({ where: { id } });
     if (known) return this.replayCheckout(user, known, input, input.plan);
-    const catalog = await this.plans();
+    // The catalogue (prices, currency, methods) of the paying account's country, never a coded country.
+    const catalog = await this.plans(await this.accountCountry(input.account_type, input.account_id));
     const plan = catalog.plans.find((p) => p.code === input.plan);
     const refusal: Record<string, string> | null = !plan || !plan.purchasable ? { plan: 'formule non disponible à l’achat' } : !catalog.payment_methods.some((m) => m.code === input.method) ? { method: 'moyen de paiement non disponible' } : null;
     if (!plan || refusal) {

@@ -42,7 +42,7 @@ export class CertificatesService {
     const ev = await this.ds.getRepository(HealthEvent).findOne({ where: { id } });
     if (!ev) throw Errors.notFound('Acte');
     const farm = await this.access.farm(user, ev.farm_id);
-    await this.entitlements.assertFeature(await this.entitlements.forFarm(farm), 'certificat_qr');
+    await this.entitlements.assertFeature(await this.entitlements.forFarm(farm), 'certificat_qr', farm.country);
     const subject = await this.subjects.load(ev.subject_type, ev.subject_id, { withDeleted: true });
     const resolved = await this.params.resolveFarm(farm);
     let validUntil = ev.next_due ?? addDays(ev.event_date, 365);

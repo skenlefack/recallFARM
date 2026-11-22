@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { dbOf, TxContext } from '../common/tx-context';
 import { OutboundMessage } from '../database/entities';
 import { SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
 
@@ -23,6 +24,10 @@ export interface OutboundInput {
 /** Sends through the channel adapters and journals every message in outbound_messages (RG-NOT-02). */
 @Injectable()
 export class MessagingService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(
     private readonly ds: DataSource,
     @Inject(SMS_PROVIDER) private readonly sms: SmsProvider,
@@ -34,7 +39,7 @@ export class MessagingService {
   }
 
   async record(input: OutboundInput, status: string, extra: Partial<OutboundMessage> = {}): Promise<OutboundMessage> {
-    const repo = this.ds.getRepository(OutboundMessage);
+    const repo = this.db.getRepository(OutboundMessage);
     return repo.save(
       repo.create({
         reminder_id: input.reminder_id ?? null,
@@ -67,17 +72,23 @@ export class MessagingService {
    */
   async sendWith(provider: SmsProvider | WhatsAppProvider, input: OutboundInput): Promise<OutboundMessage> {
     const row = await this.record(input, 'en_file', { provider: provider.name });
-    const res = await provider.send(input.phone, input.text, { message_id: row.id });
-    const sent = res.status === 'envoye';
-    Object.assign(row, {
-      status: res.status,
-      provider_ref: res.provider_ref ?? null,
-      error_code: res.error_code ?? null,
-      sent_at: sent ? new Date() : null,
-      cost_minor: sent && res.cost_minor !== undefined && res.currency ? res.cost_minor : null,
-      currency: sent && res.cost_minor !== undefined && res.currency ? res.currency : null,
-    });
-    return this.ds.getRepository(OutboundMessage).save(row);
+    const deliver = async (): Promise<OutboundMessage> => {
+      const res = await provider.send(input.phone, input.text, { message_id: row.id });
+      const sent = res.status === 'envoye';
+      Object.assign(row, {
+        status: res.status,
+        provider_ref: res.provider_ref ?? null,
+        error_code: res.error_code ?? null,
+        sent_at: sent ? new Date() : null,
+        cost_minor: sent && res.cost_minor !== undefined && res.currency ? res.cost_minor : null,
+        currency: sent && res.cost_minor !== undefined && res.currency ? res.currency : null,
+      });
+      return this.db.getRepository(OutboundMessage).save(row);
+    };
+    // Inside a sync change the row stays "en_file" in the transaction and the provider is called after the COMMIT (never on a
+    // rollback, never while the change holds its locks): a resent change cannot send the same alert twice (M1).
+    if (TxContext.defer(async () => void (await deliver()))) return row;
+    return deliver();
   }
 
   /**
@@ -87,7 +98,7 @@ export class MessagingService {
    */
   async applyDeliveryReport(provider: string, channel: 'sms' | 'whatsapp', ref: string, status: DeliveryStatus, errorCode?: string): Promise<number> {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref);
-    const res: [unknown[], number] = await this.ds.query(
+    const res: [unknown[], number] = await this.db.query(
       `UPDATE outbound_messages
           SET status = $4,
               delivered_at = CASE WHEN $4 = 'delivre' THEN now() ELSE delivered_at END,
@@ -103,7 +114,7 @@ export class MessagingService {
   }
 
   async smsSentToday(phone: string, sinceIso: string): Promise<{ total: number; high: number }> {
-    const rows: Array<{ total: number; high: number }> = await this.ds.query(
+    const rows: Array<{ total: number; high: number }> = await this.db.query(
       `SELECT count(*)::int AS total,
               count(*) FILTER (WHERE r.priority IN ('haute','critique'))::int AS high
          FROM outbound_messages o LEFT JOIN reminders r ON r.id = o.reminder_id
@@ -115,7 +126,7 @@ export class MessagingService {
   }
 
   async usage(accountType: string, accountId: string, period: string, metric = 'sms'): Promise<number> {
-    const rows: Array<{ value: number }> = await this.ds.query(
+    const rows: Array<{ value: number }> = await this.db.query(
       `SELECT value FROM usage_counters WHERE account_type = $1 AND account_id = $2 AND period = $3 AND metric = $4`,
       [accountType, accountId, period, metric],
     );
@@ -123,7 +134,7 @@ export class MessagingService {
   }
 
   async incrementUsage(accountType: string, accountId: string, period: string, metric = 'sms', by = 1): Promise<void> {
-    await this.ds.query(
+    await this.db.query(
       `INSERT INTO usage_counters (account_type, account_id, period, metric, value) VALUES ($1,$2,$3,$4,$5)
        ON CONFLICT (account_type, account_id, period, metric) DO UPDATE SET value = usage_counters.value + EXCLUDED.value`,
       [accountType, accountId, period, metric, by],

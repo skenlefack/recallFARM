@@ -147,10 +147,20 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
     applied exactly once (a journal merge cannot be counted twice). The lease (`sync_push_locks`) stays outside the transaction (extended and checked
     before it, re-checked by the receipt insert inside it). A rejected change rolls back too. Sole exception: the rare "another push inserted this id
     first" (23505 on the primary key) acknowledges the row written by the other push in a second, receipt-only step.
+  - **Pool safety (B1)**: while a change's transaction is open, nothing may ask the pool for a second connection. Every read on the push path
+    (entitlements, params overrides and published packs, messaging) goes through `dbOf(this.ds)`; in `NODE_ENV=test` a guard
+    (`common/tx-context.ts`) makes any `DataSource.createQueryRunner()` fail loudly (`TX-GUARD`) while a transaction is open, so a forgotten `this.ds` is caught by
+    the tests. As a safety net, at most `SYNC_TX_SLOTS` push transactions run at the same time (default `DB_POOL_MAX - 2`, so that webhooks, USSD, OTP and the web keep
+    connections); a change waits up to `SYNC_TX_WAIT_MS` (default 2000) for a slot, then the push is answered **503 + `Retry-After`** (nothing is lost: acknowledged
+    changes stay acknowledged). Proved by `test/sync-saturation.e2e-spec.ts` (pool of 3, 4 simultaneous pushes of health events: all 200).
+  - **External effects (M1)**: inside a push change the alert SMS is written as an `outbound_messages` row `en_file` in the transaction and handed to the provider
+    **after the COMMIT** (`TxContext.defer`, `MessagingService.sendWith`): a rolled-back change sends nothing, so a resent change cannot send the same alert twice,
+    and no lock is held during the provider's HTTP call. Outside the push (REST, IoT, scheduler) the SMS still leaves right after the write. Known window: a crash between
+    the COMMIT and the provider call leaves the row `en_file` (the alert exists, no SMS is resent); there is no dequeuer for `en_file` yet (follow-up).
   - **Currency of money amounts**: a flat `*_minor` amount pushed without `currency` takes the currency of the change's farm; with no farm or no
     currency the change is rejected (`VALIDATION_ERROR`, `fields.currency`), never defaulted.
   - **One push at a time per `(user, device)`** by a lease in `sync_push_locks` (`SYNC_LEASE_MS`, default 120 s; extended before every change; released at
-    the end; expires by itself if the process dies). No database connection is held while a push runs. A second push of the same device is answered at
+    the end; expires by itself if the process dies). Between two changes no connection is held, but **a change holds one connection from BEGIN to COMMIT** (see the transaction slots below). A second push of the same device is answered at
     once with **409 `SYNC-BUSY`** + `Retry-After` (`error.details.rule`): "retry later", not a rejection; resend the same batch (acknowledged changes
     replay identically). Receipts are only written while the push still owns the lease. No write is started after the local lease deadline (a stall
     longer than the lease ends with 409 and no write), and a **stale write guard** acknowledges without writing a change whose row already holds a

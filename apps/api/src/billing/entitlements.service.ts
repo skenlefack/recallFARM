@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { SignJWT } from 'jose';
 import { DataSource } from 'typeorm';
+import { dbOf } from '../common/tx-context';
 import { Errors } from '../common/errors';
 import { KeysService } from '../common/keys.service';
 import { Farm, Subscription } from '../database/entities';
@@ -20,13 +21,18 @@ export interface Entitlements {
 /** Feature gating (EF-ABO, RG-ABO-01): effective plan, features and quotas, signed for offline use. */
 @Injectable()
 export class EntitlementsService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(
     private readonly ds: DataSource,
     private readonly params: ParamsService,
     private readonly keys: KeysService,
   ) {}
 
-  async planCatalog(country = 'CM'): Promise<PlanInfo[]> {
+  /** Plans of a country (features, quotas, ranks): the account's country, never a coded one. */
+  async planCatalog(country: string): Promise<PlanInfo[]> {
     return this.params.plans(await this.params.resolveBase(country));
   }
 
@@ -41,8 +47,8 @@ export class EntitlementsService {
     return 'expire';
   }
 
-  private async build(subs: Subscription[]): Promise<Entitlements> {
-    const plans = await this.planCatalog();
+  private async build(subs: Subscription[], country: string): Promise<Entitlements> {
+    const plans = await this.planCatalog(country);
     const rank = (code: string) => plans.find((p) => p.code === code)?.rank ?? -1;
     const active = subs.filter((s) => this.subState(s) !== 'expire').sort((a, b) => rank(b.plan) - rank(a.plan));
     const best = active[0];
@@ -62,41 +68,47 @@ export class EntitlementsService {
 
   /** Effective entitlements of a user: own subscription or a subscription of an organisation they belong to. */
   async forUser(userId: string, withToken = true): Promise<Entitlements> {
-    const subs: Subscription[] = await this.ds.query(
+    const subs: Subscription[] = await this.db.query(
       `SELECT s.* FROM subscriptions s
         WHERE (s.account_type = 'user' AND s.account_id = $1)
            OR (s.account_type = 'organisation' AND s.account_id IN (
                 SELECT organisation_id FROM memberships WHERE user_id = $1 AND status = 'actif' AND deleted_at IS NULL))`,
       [userId],
     );
-    const e = await this.build(subs.map(rowToSub));
+    const e = await this.build(subs.map(rowToSub), await this.countryOf('users', userId));
     if (withToken) e.token = await this.sign(userId, e);
     return e;
   }
 
   /** Entitlements governing a farm: the owner's subscription or the farm organisation's subscription. */
-  async forFarm(farm: Pick<Farm, 'owner_id' | 'organisation_id'>): Promise<Entitlements> {
-    const subs: Subscription[] = await this.ds.query(
+  async forFarm(farm: Pick<Farm, 'owner_id' | 'organisation_id' | 'country'>): Promise<Entitlements> {
+    const subs: Subscription[] = await this.db.query(
       `SELECT * FROM subscriptions WHERE (account_type = 'user' AND account_id = $1) OR (account_type = 'organisation' AND account_id = $2)`,
       [farm.owner_id, farm.organisation_id ?? '00000000-0000-0000-0000-000000000000'],
     );
-    return this.build(subs.map(rowToSub));
+    return this.build(subs.map(rowToSub), farm.country);
   }
 
   async forOrganisation(orgId: string): Promise<Entitlements> {
-    const subs: Subscription[] = await this.ds.query(`SELECT * FROM subscriptions WHERE account_type = 'organisation' AND account_id = $1`, [orgId]);
-    return this.build(subs.map(rowToSub));
+    const subs: Subscription[] = await this.db.query(`SELECT * FROM subscriptions WHERE account_type = 'organisation' AND account_id = $1`, [orgId]);
+    return this.build(subs.map(rowToSub), await this.countryOf('organisations', orgId));
   }
 
-  async requiredPlanFor(feature: string): Promise<string> {
-    const plans = await this.planCatalog();
+  private async countryOf(table: 'users' | 'organisations', id: string): Promise<string> {
+    const rows: Array<{ country: string | null }> = await this.db.query(`SELECT country FROM ${table} WHERE id = $1`, [id]);
+    if (!rows[0]?.country) throw Errors.notFound(table === 'users' ? 'Compte' : 'Organisation');
+    return rows[0].country;
+  }
+
+  async requiredPlanFor(feature: string, country: string): Promise<string> {
+    const plans = await this.planCatalog(country);
     return plans.find((p) => p.features.includes(feature) || p.features.includes('*'))?.code ?? 'pro';
   }
 
   /** Throws 403 PLAN_REQUIRED when the feature is not included. */
-  async assertFeature(e: Entitlements, feature: string): Promise<void> {
+  async assertFeature(e: Entitlements, feature: string, country: string): Promise<void> {
     if (e.features.includes(feature)) return;
-    throw Errors.planRequired(await this.requiredPlanFor(feature), feature);
+    throw Errors.planRequired(await this.requiredPlanFor(feature, country), feature);
   }
 
   async sign(subject: string, e: Entitlements): Promise<string> {

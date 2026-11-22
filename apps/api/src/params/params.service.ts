@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import { DataSource } from 'typeorm';
 import { KeysService } from '../common/keys.service';
 import { RequestMemo } from '../common/request-memo';
+import { dbOf } from '../common/tx-context';
 import { config } from '../config';
 import { Farm, FarmSettings, ParamPack, ParamPackVersion, ParamPublication } from '../database/entities';
 import { FormDef } from './engine/forms';
@@ -41,6 +42,10 @@ export interface PlanInfo {
 @Injectable()
 export class ParamsService {
   private readonly logger = new Logger('Params');
+
+  private get db() {
+    return dbOf(this.ds);
+  }
   private published: PublishedPack[] | null = null;
   private loadedAt = 0;
   private readonly cache = new Map<string, Resolved>();
@@ -101,7 +106,7 @@ export class ParamsService {
     // Short TTL so that publications made by another instance are picked up.
     if (this.published && Date.now() - this.loadedAt < 30_000) return this.published;
     if (this.published) this.cache.clear();
-    const rows: Array<ParamPackVersion & { level: string; scope_ref: string | null }> = await this.ds.query(
+    const rows: Array<ParamPackVersion & { level: string; scope_ref: string | null }> = await this.db.query(
       `SELECT v.*, p.level, p.scope_ref FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
         WHERE v.status = 'publie' ORDER BY p.code, v.published_at`,
     );
@@ -179,7 +184,7 @@ export class ParamsService {
   }
 
   async farmOverrides(farmId: string): Promise<FarmSettingsOverrides | null> {
-    const s = await RequestMemo.get(`overrides:${farmId}`, () => this.ds.getRepository(FarmSettings).findOne({ where: { farm_id: farmId } }));
+    const s = await RequestMemo.get(`overrides:${farmId}`, () => this.db.getRepository(FarmSettings).findOne({ where: { farm_id: farmId } }));
     return s && Object.keys(s.overrides ?? {}).length ? structuredClone(s.overrides) : null; // copy: the memoised row is shared inside one push
   }
 

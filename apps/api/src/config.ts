@@ -54,6 +54,8 @@ export function loadConfig() {
     /** Public base URL of the API, used for aggregator callbacks (…/v1/connectors/:name/payment). */
     publicApiUrl: env.PUBLIC_API_URL || 'http://localhost:8080',
     publicAppUrl: env.PUBLIC_APP_URL || 'http://localhost:8080',
+    /** Country of the deployment, for public pages without ?country= (no country written in the code). */
+    defaultCountry: /^[A-Z]{2}$/.test(env.DEFAULT_COUNTRY ?? '') ? (env.DEFAULT_COUNTRY as string) : '',
     paymentWebhookSecret: env.PAYMENT_WEBHOOK_SECRET || (production ? '' : `${DEV_SECRET}-webhook`),
     paymentSimAutoConfirmMs: int(env.PAYMENT_SIM_AUTOCONFIRM_MS, 5000),
     /** Pending payments: first status query after N minutes, then N, 2N, 4N... capped (M6). */
@@ -77,6 +79,11 @@ export function loadConfig() {
     dbConnectTimeoutMs: bounded('DB_CONNECT_TIMEOUT_MS', env.DB_CONNECT_TIMEOUT_MS, 10_000, 100, 120_000),
     dbStatementTimeoutMs: bounded('DB_STATEMENT_TIMEOUT_MS', env.DB_STATEMENT_TIMEOUT_MS, 30_000, 1_000, 600_000),
     dbLockTimeoutMs: bounded('DB_LOCK_TIMEOUT_MS', env.DB_LOCK_TIMEOUT_MS, 10_000, 1_000, 600_000),
+    /** Pool size (same variable as database/data-source.ts) and the push transactions allowed at the same time: the pool minus 2, so that other routes keep a connection. */
+    dbPoolMax: bounded('DB_POOL_MAX', env.DB_POOL_MAX, 10, 1, 200),
+    syncTxSlots: bounded('SYNC_TX_SLOTS', env.SYNC_TX_SLOTS, Math.max(1, bounded('DB_POOL_MAX', env.DB_POOL_MAX, 10, 1, 200) - 2), 1, 200),
+    /** How long a change waits for a transaction slot before the push is answered 503 + Retry-After. */
+    syncTxWaitMs: bounded('SYNC_TX_WAIT_MS', env.SYNC_TX_WAIT_MS, 2_000, 10, 60_000),
     syncLeaseMs: bounded('SYNC_LEASE_MS', env.SYNC_LEASE_MS, 120_000, 2_000, 3_600_000),
     throttleLimit: int(env.THROTTLE_LIMIT, 300),
     throttleTtlMs: int(env.THROTTLE_TTL_S, 60) * 1000,

@@ -155,6 +155,7 @@ beforeAll(async () => {
   const port = (aggregator.address() as AddressInfo).port;
   Object.assign(process.env, {
     NODE_ENV: 'test',
+    DEFAULT_COUNTRY: 'CM', // GET /plans without ?country=
     TZ: 'Africa/Douala',
     DATABASE_URL: TEST_DB,
     OTP_DEV_ECHO: 'false',

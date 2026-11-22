@@ -55,6 +55,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-recallfarm}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-recallfarm}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       PACKS_DIR: /app/packages/params/packs
+      DEFAULT_COUNTRY: ${DEFAULT_COUNTRY:-CM}
       KEYS_DIR: /app/keys
     volumes:
       - apikeys:/app/keys
