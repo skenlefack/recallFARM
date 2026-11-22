@@ -78,7 +78,7 @@ export class HealthController {
   async protocols(@CurrentUser() user: AuthUser, @Query() q: ProtocolsQuery) {
     const resolved = q.farm_id
       ? await this.params.resolveFarm(await this.access.farm(user, q.farm_id))
-      : await this.params.resolveBase(q.country ?? 'CM');
+      : await this.params.resolveBase(await this.params.contextCountry({ explicit: q.country, userId: user.id }));
     const list = Object.entries(resolved.objects)
       .filter(([, o]) => o.kind === 'vaccination_protocol')
       .filter(([, o]) => !q.species || o.species === q.species)
@@ -117,7 +117,8 @@ export class HealthController {
     const farmNames = new Map<string, string>(
       (await this.ds.query(`SELECT id, name FROM farms WHERE id = ANY($1)`, [[...new Set(rows.map((r) => r.farm_id))]])).map((f: { id: string; name: string }) => [f.id, f.name]),
     );
-    const resolved = await this.params.resolveBase();
+    // Labels only (i18n of the packs): the account's country stack, never a coded country.
+    const resolved = await this.params.resolveBase(await this.params.contextCountry({ userId: user.id }));
     return {
       data: rows.slice(0, limit).map((r) => ({
         ...this.reminders.serialize(r, today),

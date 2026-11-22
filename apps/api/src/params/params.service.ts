@@ -229,7 +229,7 @@ export class ParamsService {
   async baseStack(country: string, organisationId?: string | null): Promise<PublishedPack[]> {
     if (!country) throw Errors.validation({ country: 'pays obligatoire pour résoudre les paramètres sans exploitation' });
     const picked = this.pickVersions(await this.publishedPacks());
-    const levelOf = (level: string) => picked.filter((p) => p.level === level).sort((a, b) => (a.doc.pack < b.doc.pack ? -1 : a.doc.pack > b.doc.pack ? 1 : 0));
+    const levelOf = (level: string) => picked.filter((p) => p.level === level).sort((a, b) => (a.doc.pack < b.doc.pack ? -1 : 1)); // one picked version per pack code
     return [
       ...levelOf('global'),
       ...levelOf('filiere'),

@@ -30,9 +30,14 @@ export class InboundService {
   ) {}
 
   /** Inbound numbers come from the operator/aggregator: E.164 (or 00…) only, no calling code is assumed. */
-  private async userByPhone(raw: string): Promise<AuthUser | null> {
+  private async userByPhone(raw: string): Promise<(AuthUser & { country: string | null }) | null> {
     const u = await this.ds.getRepository(User).findOne({ where: { phone: normalisePhone(raw) } });
-    return u ? { id: u.id, phone: u.phone, platform_roles: u.platform_roles } : null;
+    return u ? { id: u.id, phone: u.phone, platform_roles: u.platform_roles, country: u.country || null } : null;
+  }
+
+  /** Stack of the sender: the country of the account (else DEFAULT_COUNTRY), never a coded country. */
+  private async senderParams(user: { country: string | null }) {
+    return this.params.resolveBase(await this.params.contextCountry({ explicit: user.country }));
   }
 
   private async openReminders(user: AuthUser, onlyDue: boolean) {
@@ -72,7 +77,7 @@ export class InboundService {
       if (!r) reply = `RecallFarm: code ${m[2]} introuvable ou déjà confirmé.`;
       else {
         reminderId = r.id;
-        const resolved = await this.params.resolveBase();
+        const resolved = await this.senderParams(user);
         reply = `RecallFarm: merci, ${this.params.label(resolved, r.disease)} pour ${r.subject_ref} confirmé.`;
       }
     }
@@ -90,7 +95,7 @@ export class InboundService {
     const end = (text: string): UssdScreen => ({ text, end: true });
     const user = await this.userByPhone(phone);
     if (!user) return end('Numéro inconnu de RecallFarm.');
-    const resolved = await this.params.resolveBase();
+    const resolved = await this.senderParams(user);
     const menu = Object.values(resolved.objects).find((o) => o.kind === 'ussd_menu') as { items?: string[] } | undefined;
     const items = menu?.items ?? ['rappels_du_jour', 'confirmer_rappel', 'declarer_mortalite'];
     if (!parts.length) {

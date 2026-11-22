@@ -619,7 +619,10 @@ export class SyncService {
     if (entities.includes('params') || entities.includes('ref')) {
       const farms = farmIds.length ? await Promise.all(farmIds.map((id) => this.access.farm(user, id))) : [];
       const entries = new Map<string, Awaited<ReturnType<ParamsService['manifest']>>[number]>();
-      for (const f of farms.length ? farms : [undefined]) for (const m of await this.params.manifest(f)) entries.set(`${m.pack}@${m.version}`, m);
+      const manifests = farms.length
+        ? await Promise.all(farms.map((f) => this.params.manifest(f)))
+        : [await this.params.baseManifest(await this.params.contextCountry({ userId: user.id }))]; // no farm yet: the account's country
+      for (const list of manifests) for (const m of list) entries.set(`${m.pack}@${m.version}`, m);
       manifest = [...entries.values()];
       const published = await this.params.publishedPacks();
       for (const m of manifest) {

@@ -50,7 +50,7 @@ export class ParamsController {
   async manifest(@CurrentUser() u: AuthUser, @Query() q: ManifestQuery) {
     if (q.farm_id) return this.params.manifest(await this.access.farm(u, q.farm_id));
     const ids = await this.access.farmIds(u);
-    if (!ids.length) return this.params.manifest();
+    if (!ids.length) return this.params.baseManifest(await this.params.contextCountry({ userId: u.id }));
     const seen = new Map<string, Awaited<ReturnType<ParamsService['manifest']>>[number]>();
     for (const id of ids) {
       for (const m of await this.params.manifest(await this.access.farm(u, id))) seen.set(`${m.pack}@${m.version}`, m);
@@ -74,7 +74,7 @@ export class ParamsController {
   @ApiBearerAuth()
   @Get('resolved')
   async resolved(@CurrentUser() u: AuthUser, @Query() q: ResolvedQuery) {
-    const r = q.farm_id ? await this.params.resolveFarm(await this.access.farm(u, q.farm_id)) : await this.params.resolveBase(q.country ?? 'CM');
+    const r = q.farm_id ? await this.params.resolveFarm(await this.access.farm(u, q.farm_id)) : await this.params.resolveBase(await this.params.contextCountry({ explicit: q.country, userId: u.id }));
     const keys = Object.keys(r.objects).filter((k) => (!q.kind || r.objects[k].kind === q.kind) && (!q.code || r.objects[k].code === q.code));
     if (q.kind && q.code && !keys.length) throw Errors.notFound('Objet de paramétrage');
     return {

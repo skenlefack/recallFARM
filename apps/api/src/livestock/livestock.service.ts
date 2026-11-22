@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { addDays, daysBetween, isDateString, todayIn } from '../common/dates';
@@ -160,8 +160,14 @@ export class LivestockService {
   async rabies(dogs: Dog[], resolved?: Resolved): Promise<Map<string, { status: 'a_jour' | 'expire' | 'inconnu'; valid_until: string | null; last_date: string | null }>> {
     const out = new Map<string, { status: 'a_jour' | 'expire' | 'inconnu'; valid_until: string | null; last_date: string | null }>();
     if (!dogs.length) return out;
-    const r = resolved ?? (await this.params.resolveBase());
-    const every = this.params.protocols(r, 'chien').find((p) => p.recurring?.disease === 'rage')?.recurring?.every_days ?? 365;
+    // Interval read from the stack of each dog's farm (no coded country): one resolution per farm.
+    const everyByFarm = new Map<string, number>();
+    const everyOf = (r: Resolved) => this.params.protocols(r, 'chien').find((p) => p.recurring?.disease === 'rage')?.recurring?.every_days ?? 365;
+    if (resolved) dogs.forEach((d) => everyByFarm.set(d.farm_id, everyOf(resolved)));
+    else {
+      const farms = await this.db.getRepository(Farm).find({ where: { id: In([...new Set(dogs.map((d) => d.farm_id))]) }, withDeleted: true });
+      for (const f of farms) everyByFarm.set(f.id, everyOf(await this.params.resolveFarm(f)));
+    }
     const rows: Array<{ subject_id: string; last: string }> = await this.db.query(
       `SELECT subject_id, max(event_date)::text AS last FROM health_events
         WHERE subject_type = 'dog' AND disease = 'rage' AND deleted_at IS NULL AND subject_id = ANY($1) GROUP BY subject_id`,
@@ -172,7 +178,7 @@ export class LivestockService {
       const last = rows.find((x) => x.subject_id === d.id)?.last ?? null;
       if (!last) out.set(d.id, { status: 'inconnu', valid_until: null, last_date: null });
       else {
-        const until = addDays(last, every);
+        const until = addDays(last, everyByFarm.get(d.farm_id) ?? 365);
         out.set(d.id, { status: until >= today ? 'a_jour' : 'expire', valid_until: until, last_date: last });
       }
     }

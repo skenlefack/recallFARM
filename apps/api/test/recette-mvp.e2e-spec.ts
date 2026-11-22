@@ -632,4 +632,26 @@ ${phone},Awa Diop,Ferme ${phone},Thies,volaille
     expect(v.body.error.fields.phone).toContain('aucun pays');
     expect(await sql(`SELECT 1 FROM users WHERE phone = '+33612345678'`)).toEqual([]);
   });
+
+  it('Q-PAR-PHONE-03: without farm, parameters come from the account country and EVERY published filiere (never CM nor a coded species)', async () => {
+    const { token } = await login('+237690004560');
+    await http.patch('/v1/me').set(auth(token)).send({ country: 'SN' }).expect(200);
+    const packsOf = (pv: string) => pv.split('+').map((x) => x.split('@')[0]);
+    const filieres = (await sql(`SELECT DISTINCT p.code FROM param_packs p JOIN param_pack_versions v ON v.pack_id = p.id WHERE p.level = 'filiere' AND v.status = 'publie' ORDER BY p.code`)).map((r: any) => r.code);
+    expect(filieres.length).toBeGreaterThanOrEqual(2);
+
+    const resolved = await http.get('/v1/params/resolved').set(auth(token)).expect(200);
+    expect(packsOf(resolved.body.param_version)).toEqual(['global.core', ...filieres, 'pays.SN']);
+    const explicit = await http.get('/v1/params/resolved?country=CM').set(auth(token)).expect(200);
+    expect(packsOf(explicit.body.param_version)).toEqual(['global.core', ...filieres, 'pays.CM']);
+
+    const protocols = await http.get('/v1/protocols').set(auth(token)).expect(200);
+    expect(packsOf(protocols.body.param_version)).toContain('pays.SN');
+    expect(packsOf(protocols.body.param_version)).not.toContain('pays.CM');
+
+    const manifest = await http.get('/v1/params/manifest').set(auth(token)).expect(200);
+    expect(manifest.body.map((m: any) => m.pack)).toEqual(['global.core', ...filieres, 'pays.SN']);
+    const pull = await http.get('/v1/sync/pull?since=0&entities=params').set(auth(token)).expect(200);
+    expect(pull.body.params_manifest.map((m: any) => m.pack)).toEqual(['global.core', ...filieres, 'pays.SN']);
+  });
 });

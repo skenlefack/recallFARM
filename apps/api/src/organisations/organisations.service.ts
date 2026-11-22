@@ -176,7 +176,10 @@ export class OrganisationsService {
         ORDER BY r.due_date ASC OFFSET $4 LIMIT $5`,
       [orgId, today, cond.statuses, offset, take],
     );
-    const resolved = await this.params.resolveBase();
+    // Labels from the organisation's stack: its country and its own pack, every published filière.
+    const org = await this.ds.getRepository(Organisation).findOne({ where: { id: orgId } });
+    if (!org) throw Errors.notFound('Organisation');
+    const resolved = await this.params.resolveBase(org.country, orgId);
     return rows.map((r) => ({ ...r, label: `${this.params.label(resolved, r.disease as string)} · ${r.subject_ref ?? ''}`.trim() }));
   }
 
@@ -229,7 +232,7 @@ export class OrganisationsService {
         WHERE ${farmCond} AND r.deleted_at IS NULL AND r.status IN ('a_venir','envoye') AND r.due_date < $3::date`,
       [orgId, specs, today],
     );
-    const resolved = await this.params.resolve({ country: org.country, speculations: ['volaille'], organisation_id: orgId });
+    const resolved = await this.params.resolveBase(org.country, orgId);
     const mortKpi = this.params.get<{ thresholds?: { red?: string } }>(resolved, 'kpi', 'mortalite_cumulee');
     const mortThreshold = Number(/(\d+(\.\d+)?)/.exec(mortKpi?.thresholds?.red ?? '5')?.[1] ?? 5);
     const mort: Array<{ avg: number | null; over: number }> = await this.ds.query(
@@ -278,7 +281,7 @@ export class OrganisationsService {
       action: a.action_label ?? 'Voir',
     }));
 
-    const stack = await this.params.stackFor({ country: org.country, speculations: ['volaille'], organisation_id: orgId });
+    const stack = await this.params.baseStack(org.country, orgId);
     const params = stack.map((p) => ({ pack: p.doc.pack, version: p.doc.version, status: 'publie' }));
     const pending: Array<{ id: string; code: string; version: string; status: string; changelog: string | null }> = await this.ds.query(
       `SELECT v.id, p.code, v.version, v.status, v.changelog FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id

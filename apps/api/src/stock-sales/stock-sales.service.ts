@@ -103,7 +103,7 @@ export class StockSalesService {
 
   // ---- Stock ---------------------------------------------------------------------------
   async stockItems(user: AuthUser, farmId?: string) {
-    const r = farmId ? await this.params.resolveFarm(await this.access.farm(user, farmId)) : await this.params.resolveBase();
+    const r = farmId ? await this.params.resolveFarm(await this.access.farm(user, farmId)) : await this.params.resolveBase(await this.params.contextCountry({ userId: user.id }));
     return objectsOfKind<{ code: string; category: string; unit: string; species?: string[] }>(r, 'stock_item').map((i) => ({
       id: i.code,
       code: i.code,
