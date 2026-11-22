@@ -129,6 +129,46 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
   (`en_retard|aujourdhui|a_venir`). Filters accept both, comma-separated.
 - Sync pull returns raw table rows in `data` (column names of dossier 03, money as `*_minor` + `currency`); push accepts the REST shapes
   (`unit_price`, `amount`, `cost`, `unit_cost`) or the column shapes. Derived fields (`current_count`, `amount`, `rabies_*`) are ignored.
+- **Sync performance (P0.1)**. `POST /sync/push` accepts `Content-Encoding: gzip` (or deflate; 2 MB limit applied after inflating; corrupt body = 422,
+  unknown encoding = 415, oversize = 413). Pushes are strictly sequential (no concurrent lanes: writes of one entity read other entities,
+  e.g. RG-VEN-02 reads health events). Per change: one lease check, the application by the owning service, one read of the row, one receipt.
+  - **What is grouped (safe)**: the caller's receipts of a segment of 50 changes are read with one query; `access.farm` / farm overrides are
+    memoised for the duration of the push (`common/request-memo.ts`, deep copies). **What is not grouped**: each change is acknowledged by its own
+    receipt right after it is applied (window "applied without receipt" = one change, like on main), because the services write without a
+    shared transaction. A change replayed after an interruption is therefore applied again at most once more (see Q-SYNC-01 in
+    `docs/plan/questions.md`: a journal merge interrupted between its write and its receipt can be merged twice, proved by a known-red `it.failing`).
+  - **One push at a time per `(user, device)`** by a lease in `sync_push_locks` (`SYNC_LEASE_MS`, default 120 s; extended before every change; released at
+    the end; expires by itself if the process dies). No database connection is held while a push runs. A second push of the same device is answered at
+    once with **409 `SYNC-BUSY`** + `Retry-After` (`error.details.rule`): "retry later", not a rejection; resend the same batch (acknowledged changes
+    replay identically). Receipts are only written while the push still owns the lease. No write is started after the local lease deadline (a stall
+    longer than the lease ends with 409 and no write), and a **stale write guard** acknowledges without writing a change whose row already holds a
+    newer revision (`client_rev`) from the same device.
+  - **Database safety nets** (`config.ts`, `.env.example`): `DB_CONNECT_TIMEOUT_MS` (10 s), `DB_STATEMENT_TIMEOUT_MS` (30 s, 57014), `DB_LOCK_TIMEOUT_MS`
+    (10 s, 55P03), validated at startup (lock <= statement <= lease / 2), so that a stalled statement ends well before a lease expires. Migrations
+    and scripts use their own data source without these timeouts.
+  - **Infrastructure failures are never rejections** (`common/infra-errors.ts`: SQLSTATE classes 08, 53, 58, 57014, 57P0x, 40001, 40P01, 55P03, Node socket
+    codes, "Client was closed", "Query read timeout", "Driver not Connected", ConnectionNotFoundError): the push stops (receipts already written stay) and
+    answers **503** + `Retry-After`; the device resends. There is **no internal retry** of a change (a retry would replay a merge already validated). Only business
+    errors and a handled duplicate key become `rejected` entries; an unexpected non-infrastructure error is reported as a `SERVER_ERROR` rejection and logged.
+    The same change answered by 503 three times for a statement or lock timeout is then rejected with **`SYNC-STUCK`** (so that one change cannot block the
+    queue; per process memory).
+  - A duplicate primary key on a row that did not exist when read (another device inserted the id first) is read back as applied; any other unique
+    violation is rejected as a retryable `CONFLICT` (no constraint name in the response).
+  - Receipts are keyed by `(entity_id, client_rev, user_id, device_id)` and only keep `{id, sync_version, server_field_names}`, no row data. Replay re-reads the
+    row and re-checks farm access; receipts of other users or devices are never replayed; `server_fields` are returned at replay only while the row is still at
+    the acknowledged `sync_version`; a replayed `conflict` returns the current row as both `server_data` and `merged_data`.
+  - `applied[]` carries `sync_version` (of the change itself) and `server_fields` (columns the server computed or normalised). `GET /sync/pull?device_id=<same
+    id as the push>&since=N` (N > 0) no longer returns the rows whose current version is the one that user's device received in its own acknowledgement;
+    `since=0` always returns everything. A partial change (e.g. `{description}` on an expense) keeps the stored amount.
+  - **Measured cost** (bench `npx jest --config test/jest-e2e.config.js --runInBand test/perf`, `SYNC-BENCH` lines): SQL statements per change **without** the lease
+    statements (counted apart in `lease_roundtrips_total`) were 15.0 on main and 9.97 with grouped receipts; with one receipt and one row read per change
+    they are 10.84 (200 changes; `roundtrips_per_change` in the bench output; 8.8 for an expense, 13 for a daily log, 17 for a health event). This is **measured and documented, not a blocking threshold**: set
+    `SYNC_BENCH_MAX_RT` to make the bench fail above a value (the architect decides the value, proposal 11 or 12; the previous ceiling of 10 is no longer met, see Q-SYNC-02).
+    `SYNC_BENCH_MAX_MS_200` adds a time ceiling. TypeORM pitfall: `query()` of an `UPDATE`/`DELETE ... RETURNING` resolves to `[rows, rowCount]` (never empty),
+    read the rows through `WITH x AS (UPDATE ... RETURNING ...) SELECT ... FROM x`.
+- **Migration `SyncPushLocks` down (runbook)**: it keeps one receipt per `(entity_id, client_rev)` and prints
+  `[SyncPushLocks.down] N duplicate sync_receipts removed`. Those are replay receipts of a second device; after the down, a replay of such a
+  change is treated as a new change (field-level merge), never lost. Check N in the migration log before a rollback in production.
 - Signatures: pack `hash` = sha256 hex of canonical JSON (sorted keys, no spaces), `signature` = Ed25519 base64url of the UTF-8 `hash`;
   certificate QR = `base64url(json) + "." + base64url(Ed25519(base64url(json)))`; `GET /v1/params/public-key` → `{public_key (raw base64), jwk, pem}`.
 - `round(x, n)`: half away from zero after normalising `x·10ⁿ` to 15 significant digits (same as the Dart engine).

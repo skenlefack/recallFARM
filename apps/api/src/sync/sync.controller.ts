@@ -1,8 +1,10 @@
-import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Post, Query, Res, ServiceUnavailableException } from '@nestjs/common';
+import type { Response } from 'express';
+import { ApiBearerAuth, ApiHeader, ApiOkResponse, ApiOperation, ApiResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
+import { AppError } from '../common/errors';
 import { PULL_ENTITIES, SyncService } from './sync.service';
 
 export class ChangeDto {
@@ -18,11 +20,47 @@ export class PushDto {
   @ApiProperty({ type: [ChangeDto] }) @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => ChangeDto) changes: ChangeDto[];
 }
 
+export class AppliedDto {
+  @ApiProperty() id: string;
+  @ApiProperty({ description: 'Version serveur de la ligne après application.' }) sync_version: number;
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: true,
+    description:
+      "Champs que le serveur a calculés ou normalisés et que l'appareil n'a pas envoyés tels quels (effectif, attributs normalisés, horodatages, version des paramètres...). À fusionner dans la ligne locale : le pull ne renvoie plus à l'appareil ses propres changements.",
+  })
+  server_fields?: Record<string, unknown>;
+}
+
+export class ConflictDto {
+  @ApiProperty() id: string;
+  @ApiProperty({ type: 'object', additionalProperties: true }) server_data: Record<string, unknown>;
+  @ApiProperty({ type: 'object', additionalProperties: true }) merged_data: Record<string, unknown>;
+}
+
+export class RejectedDto {
+  @ApiProperty() id: string;
+  @ApiProperty({ type: 'object', additionalProperties: true }) error: Record<string, unknown>;
+}
+
+export class PushResultDto {
+  @ApiProperty({ type: [AppliedDto] }) applied: AppliedDto[];
+  @ApiProperty({ type: [ConflictDto] }) conflicts: ConflictDto[];
+  @ApiProperty({ type: [RejectedDto] }) rejected: RejectedDto[];
+  @ApiProperty() server_version: number;
+}
+
 export class PullQuery {
   @ApiPropertyOptional({ default: 0 }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) since?: number;
   @ApiPropertyOptional({ example: 'batches,dogs,daily_logs,reminders,params', description: `Comma-separated: ${PULL_ENTITIES.join(', ')}` })
   @IsOptional() @IsString() entities?: string;
   @ApiPropertyOptional({ default: 500 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000) limit?: number;
+  @ApiPropertyOptional({
+    example: 'android-7f3a',
+    description:
+      "Identifiant de l'appareil (le même que dans le push). Quand il est fourni et que since > 0, le serveur ne renvoie pas les changements que cet appareil a poussés et dont il a déjà reçu la version exacte dans l'accusé de réception du push ; les champs calculés par le serveur sont dans `applied[].server_fields`.",
+  })
+  @IsOptional() @IsString() @MaxLength(100) device_id?: string;
 }
 
 @ApiTags('sync')
@@ -33,13 +71,40 @@ export class SyncController {
 
   @Post('push')
   @HttpCode(200)
-  push(@CurrentUser() u: AuthUser, @Body() dto: PushDto) {
-    return this.sync.push(u, dto.device_id, dto.changes);
+  @ApiOperation({
+    summary: 'Envoyer des changements (200 au plus par lot)',
+    description:
+      "Rejouable : même (id, client_rev) = même résultat. Le corps JSON peut être compressé : envoyer `Content-Encoding: gzip` (recommandé en 2G ; taille décompressée limitée à 2 Mo). Sans cet en-tête, le corps est du JSON brut. Dans la réponse 200, `rejected[].error.code` vaut `SYNC-STUCK` quand un même changement a dépassé trois fois le délai de la base (57014 / 55P03) : refus définitif de ce seul changement, le reste du lot est traité.",
+  })
+  @ApiHeader({ name: 'Content-Encoding', required: false, description: 'gzip si le corps est compressé.', schema: { type: 'string', enum: ['gzip'] } })
+  @ApiOkResponse({ type: PushResultDto })
+  @ApiResponse({
+    status: 409,
+    description:
+      "SYNC-BUSY (`error.details.rule`) : une synchronisation de cet appareil est déjà en cours (par exemple un renvoi pendant que le premier envoi est traité). Réponse immédiate avec `Retry-After` (secondes). Ce n'est pas un rejet : réessayer plus tard avec le même lot, les changements déjà appliqués sont rejoués à l'identique.",
+    headers: { 'Retry-After': { description: 'Secondes avant de réessayer.', schema: { type: 'integer' } } },
+  })
+  @ApiResponse({
+    status: 503,
+    description:
+      "Panne d'infrastructure (base saturée ou indisponible) : le push est interrompu, `Retry-After` en secondes. Ce n'est jamais un rejet de changement : les changements acquittés avant l'interruption sont rejoués à l'identique, les autres ne figurent dans aucune liste. Réessayer plus tard avec le même lot.",
+    headers: { 'Retry-After': { description: 'Secondes avant de réessayer.', schema: { type: 'integer' } } },
+  })
+  async push(@CurrentUser() u: AuthUser, @Body() dto: PushDto, @Res({ passthrough: true }) res: Response) {
+    try {
+      return await this.sync.push(u, dto.device_id, dto.changes);
+    } catch (e) {
+      if (e instanceof AppError && (e.getResponse() as { error?: { details?: { rule?: string; retry_after_s?: number } } }).error?.details?.rule === 'SYNC-BUSY') {
+        res.setHeader('Retry-After', String((e.getResponse() as { error: { details: { retry_after_s?: number } } }).error.details.retry_after_s ?? 5));
+      }
+      if (e instanceof ServiceUnavailableException) res.setHeader('Retry-After', '5');
+      throw e;
+    }
   }
 
   @Get('pull')
   pull(@CurrentUser() u: AuthUser, @Query() q: PullQuery) {
     const entities = q.entities ? q.entities.split(',').map((s) => s.trim()).filter(Boolean) : [...PULL_ENTITIES];
-    return this.sync.pull(u, q.since ?? 0, entities, q.limit ?? 500);
+    return this.sync.pull(u, q.since ?? 0, entities, q.limit ?? 500, q.device_id);
   }
 }

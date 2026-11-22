@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { Farm, Membership } from '../database/entities';
 import { AuthUser, hasPlatformRole } from './auth';
 import { Errors } from './errors';
+import { RequestMemo } from './request-memo';
 
 export const ORG_MANAGER_ROLES = ['admin', 'proprietaire', 'veterinaire'];
 
@@ -38,12 +39,16 @@ export class AccessService {
     return m.role === 'agent' && (m.farmer_scope ?? []).includes(farm.id);
   }
 
-  /** Loads a farm and checks access (404 when unknown, 403 when out of scope). */
+  /** Loads a farm and checks access (404 when unknown, 403 when out of scope). Memoised inside `RequestMemo.run` (sync push). */
   async farm(user: AuthUser, farmId: string): Promise<Farm> {
-    const farm = await this.ds.getRepository(Farm).findOne({ where: { id: farmId } });
-    if (!farm) throw Errors.notFound('Exploitation');
-    if (!(await this.canAccessFarm(user, farm))) throw Errors.forbidden("Cette exploitation n'est pas dans votre périmètre");
-    return farm;
+    const farm = await RequestMemo.get(`farm:${user.id}:${farmId}`, async () => {
+      const f = await this.ds.getRepository(Farm).findOne({ where: { id: farmId } });
+      if (!f) throw Errors.notFound('Exploitation');
+      if (!(await this.canAccessFarm(user, f))) throw Errors.forbidden("Cette exploitation n'est pas dans votre périmètre");
+      return f;
+    });
+    // Each caller gets its own deep copy: a service that mutates the farm (or its jsonb fields) must not leak into the next change.
+    return Object.assign(Object.create(Object.getPrototypeOf(farm)) as Farm, structuredClone(farm));
   }
 
   async membership(user: AuthUser, organisationId: string): Promise<Membership | null> {
