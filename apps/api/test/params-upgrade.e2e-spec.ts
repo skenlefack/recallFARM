@@ -465,6 +465,26 @@ describe('M-2 — recalcul des rappels limite aux protocoles changes, en tache d
     expect(await params().runPendingRecomputes()).toBe(0);
   });
 
+  it('m-6: a job that stays partial is retried RECOMPUTE_MAX_RETRIES (3) times, then closed as recompute_failed', async () => {
+    const orphan = '00000000-0000-4000-8000-00000000b0fe';
+    await sql(
+      `INSERT INTO reminders (id, farm_id, source_type, subject_type, subject_id, subject_ref, protocol_code, step, disease, kind, due_date, priority, status, channel_plan, short_code, param_version)
+       SELECT gen_random_uuid(), farm_id, source_type, subject_type, $2, subject_ref, protocol_code, step, disease, kind, due_date, priority, status, channel_plan, short_code, param_version
+         FROM reminders WHERE subject_id = $1 AND status IN ('a_venir','envoye') ORDER BY step LIMIT 1`,
+      [chair, orphan],
+    );
+    const [v] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' AND v.status = 'publie'`);
+    await sql(`INSERT INTO param_publications (version_id, action, reason) VALUES ($1, 'recompute_pending', '["volaille_chair_cm"]')`, [v.id]);
+    for (let i = 0; i < 3; i++) {
+      expect(await params().runPendingRecomputes()).toBe(1);
+      expect((await pending()).at(-1).action).toBe('recompute_partial');
+    }
+    expect(await params().runPendingRecomputes()).toBe(0);
+    expect((await pending()).at(-1)).toEqual({ action: 'recompute_failed', reason: 'abandonne apres 3 passage(s) partiel(s)' });
+    expect(await params().runPendingRecomputes()).toBe(0);
+    await sql(`DELETE FROM reminders WHERE subject_id = $1`, [orphan]);
+  });
+
   it('m-5: an unreadable marker is closed (recompute_failed) and never blocks the next ones', async () => {
     const [v] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' AND v.status = 'publie'`);
     const [g] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'global.core' AND v.status = 'publie'`);
@@ -485,5 +505,91 @@ describe('M-2 — recalcul des rappels limite aux protocoles changes, en tache d
     expect(a + b).toBe(2);
     expect((await sql(`SELECT count(*)::int AS n FROM param_publications WHERE action = 'recompute_claimed'`))[0].n).toBe(claimsBefore + 1);
     expect((await sql(`SELECT count(*)::int AS n FROM param_publications WHERE action = 'recompute_done' AND version_id = $1 AND at >= (SELECT max(at) FROM param_publications WHERE action = 'recompute_pending')`, [v.id]))[0].n).toBe(1);
+  });
+});
+
+/** Polls [probe] until it returns true (background recomputation started by the studio). */
+async function eventually(probe: () => Promise<boolean>, timeoutMs = 20_000): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (!(await probe())) {
+    if (Date.now() > end) throw new Error('condition not met in time');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+describe('v10 — publication et retour arriere du studio : marqueur durable et recalcul cible (M-1, m-7, m-8)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const studio = () => app!.get(require('../src/studio/studio.service').StudioService);
+  const author = { id: '00000000-0000-4000-8000-0000000000c1', phone: '+237690009501', platform_roles: ['param_author'] };
+  const reviewer = { id: '00000000-0000-4000-8000-0000000000c2', phone: '+237690009502', platform_roles: ['param_reviewer'] };
+  const publisher = { id: '00000000-0000-4000-8000-0000000000c3', phone: '+237690009503', platform_roles: ['param_publisher'] };
+  const dogFarm = '00000000-0000-4000-8000-00000000f101';
+  const dog = '00000000-0000-4000-8000-00000000d101';
+  const batch = '00000000-0000-4000-8000-00000000b101';
+  const rabiesAct = new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10);
+  const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+  const open = (subject: string) =>
+    sql(`SELECT step, due_date, priority, param_version, updated_at FROM reminders WHERE subject_id = $1 AND status IN ('a_venir','envoye') ORDER BY step`, [subject]);
+  const rabiesDue = async () => (await open(dog)).find((r: any) => r.step.startsWith('rage') && r.step !== 'rage_m3')?.due_date;
+  const markers = (versionId: string) =>
+    sql(`SELECT action, reason FROM param_publications WHERE version_id = $1 AND action IN ('recompute_pending','recompute_done','recompute_partial') ORDER BY at, action`, [versionId]);
+  const done = async (versionId: string, n: number) => (await markers(versionId)).filter((r: any) => r.action === 'recompute_done').length >= n;
+  let henBefore: any[] = [];
+
+  beforeAll(async () => {
+    await resetDatabase();
+    app = await start(SOURCE_PACKS);
+    const http = request(app.getHttpServer());
+    const r1 = await http.post('/v1/auth/otp/request').send({ phone: '+237690009510' }).expect(200);
+    const r2 = await http.post('/v1/auth/otp/verify').send({ phone: '+237690009510', code: r1.body.dev_code }).expect(200);
+    const auth = { authorization: `Bearer ${r2.body.access_token}` };
+    // One farm (free plan) with both speculations: the batch is the subject that must NOT be recomputed.
+    await http.post('/v1/farms').set(auth).send({ id: dogFarm, name: 'Ferme mixte', speculations: ['chien', 'volaille'], country: 'CM' }).expect(201);
+    await http.post(`/v1/farms/${dogFarm}/dogs`).set(auth).send({ id: dog, name: 'Rex', sex: 'M', birth_date: plusDays(rabiesAct, -400) }).expect(201);
+    await http.post('/v1/health-events').set(auth)
+      .send({ id: '00000000-0000-4000-8000-00000000e101', subject_type: 'dog', subject_id: dog, event_type: 'vaccination', protocol_step: 'rage_m3', event_date: rabiesAct, product: 'Rabisin' })
+      .expect(201);
+    await http.post(`/v1/farms/${dogFarm}/batches`).set(auth).send({ id: batch, name: 'B', production_type: 'chair', start_date: plusDays(rabiesAct, 22), initial_count: 50 }).expect(201);
+    expect(await rabiesDue()).toBe(plusDays(rabiesAct, 365));
+    henBefore = await open(batch);
+    expect(henBefore.length).toBeGreaterThan(0);
+  });
+
+  it('m-8: the studio diff of a global.core draft changing the rabies disease announces the dog to be recomputed', async () => {
+    const draft = await studio().createDraft(author, 'global.core', { changelog: 'rage' });
+    const content = { ...draft.content, objects: draft.content.objects.map((o: any) => (o.kind === 'disease' && o.code === 'rage' ? { ...o, label_note: 'v10' } : o)) };
+    await studio().patch(author, draft.id, { content });
+    const diff = await studio().diff(author, draft.id);
+    expect(diff.impact).toEqual({ subjects_recomputed: 1, protocols: ['chien_cm'] });
+  });
+
+  it('m-7 + M-1: studio publication of pays.CM changing the rabies period, then rollback: marker, targeted recomputation, dates restored', async () => {
+    const draft = await studio().createDraft(author, 'pays.CM', { changelog: 'rage 36 j' });
+    const content = {
+      ...draft.content,
+      objects: draft.content.objects.map((o: any) => (o.kind === 'vaccination_protocol' && o.code === 'chien_cm' ? { ...o, recurring: { ...o.recurring, every_days: 36 } } : o)),
+    };
+    await studio().patch(author, draft.id, { content });
+    await studio().submit(author, draft.id);
+    await studio().review(reviewer, draft.id, { decision: 'approuve' });
+    expect((await studio().publish(publisher, draft.id, {})).status).toBe('publie');
+    await eventually(() => done(draft.id, 1));
+    expect(await markers(draft.id)).toEqual([
+      { action: 'recompute_pending', reason: '["chien_cm"]' },
+      { action: 'recompute_done', reason: '1 sujet(s) recalcule(s)' },
+    ]);
+    expect(await rabiesDue()).toBe(plusDays(rabiesAct, 36));
+    expect(await open(batch)).toEqual(henBefore);
+
+    const [v110] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' AND v.version = '1.1.0'`);
+    await studio().rollback(publisher, 'pays.CM', { to_version: '1.1.0', reason: 'periode rage erronee' });
+    await eventually(() => done(v110.id, 1));
+    expect(await markers(v110.id)).toEqual([
+      { action: 'recompute_pending', reason: '["chien_cm"]' },
+      { action: 'recompute_done', reason: '1 sujet(s) recalcule(s)' },
+    ]);
+    expect(await rabiesDue()).toBe(plusDays(rabiesAct, 365));
+    expect((await open(dog)).every((r: any) => r.param_version.includes('pays.CM@1.1.0'))).toBe(true);
+    expect(await open(batch)).toEqual(henBefore);
   });
 });

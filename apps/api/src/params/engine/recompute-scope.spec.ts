@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join, resolve } from 'path';
-import { protocolsToRecompute } from './recompute-scope';
+import { protocolsToRecompute, protocolsToRecomputeFrom } from './recompute-scope';
 import { PackDoc } from './types';
 
 const proto = (code: string, offset = 7) => ({ kind: 'vaccination_protocol', code, steps: [{ code: 's', disease: 'd', offset_days: offset }] });
@@ -26,7 +26,7 @@ describe('protocolsToRecompute (revue v8 M-2)', () => {
     ['disease', { kind: 'disease', code: 'd', label: 'D' }, { kind: 'disease', code: 'd', label: 'D2' }],
     ['reminder_plan', { kind: 'reminder_plan', code: 'p', offsets_days: [-1] }, { kind: 'reminder_plan', code: 'p', offsets_days: [-7, -1] }],
     ['plan', { kind: 'plan', code: 'pro', features: [] }, { kind: 'plan', code: 'pro', features: ['sms'] }],
-  ])('a changed %s (read by the reminder engine): every protocol of both versions', (_k, o1, o2) => {
+  ])('a changed %s (read by the reminder engine): the served protocols that depend on it', (_k, o1, o2) => {
     expect(protocolsToRecompute(pack([proto('a'), proto('z'), o1]), pack([proto('a'), proto('b'), o2]))).toEqual(['a', 'b', 'z']);
   });
 
@@ -55,5 +55,15 @@ describe('protocolsToRecompute (revue v8 M-2)', () => {
     const bare = { kind: 'vaccination_protocol', code: 'bare' };
     const withRec = { kind: 'vaccination_protocol', code: 'rec', recurring: { disease: 'd' } };
     expect(protocolsToRecompute(pack([{ kind: 'disease', code: 'd' }]), pack([{ kind: 'disease', code: 'd', x: 1 }]), [pack([bare, withRec])])).toEqual(['rec']);
+  });
+
+  it('m-4: union over every served version of the pack, progressive rollouts included', () => {
+    const base = pack([proto('a', 7), proto('b', 7)]);
+    const pilot = pack([proto('a', 9), proto('b', 7)], { version: '1.2.0' });
+    const next = pack([proto('a', 7), proto('b', 7)], { version: '1.1.1', phone: { calling_code: '1' } });
+    // Against the base alone nothing changes; the farms of the abandoned pilot had protocol a at offset 9.
+    expect(protocolsToRecompute(base, next)).toEqual([]);
+    expect(protocolsToRecomputeFrom([base, pilot], next, [next])).toEqual(['a']);
+    expect(protocolsToRecomputeFrom([], next, [next])).toEqual(['a', 'b']);
   });
 });
