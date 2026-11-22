@@ -13,6 +13,7 @@ import { loadVectors } from '../params/engine/packs-loader';
 import { computeProtocolReminders, DiseaseInfo, notificationPlan, Protocol, ReminderPlan } from '../params/engine/reminders';
 import { getObject, getPath, objectsOfKind, resolvePacks, selectPacks } from '../params/engine/resolution';
 import { PackDoc } from '../params/engine/types';
+import { compareSemver } from '../params/engine/semver';
 import { ParamsService } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
 import { countryPhoneIssues, diffPacks, validatePack } from './pack-validation';
@@ -52,7 +53,10 @@ export class StudioService {
     private readonly keys: KeysService,
     private readonly access: AccessService,
     private readonly reminders: RemindersService,
-  ) {}
+  ) {
+    // A source pack published at startup recomputes open reminders exactly like a studio publication (ADR-007).
+    this.params.onSourceUpgrade((doc) => this.recomputeForPublished(doc));
+  }
 
   private async pack(code: string): Promise<ParamPack> {
     const p = await this.ds.getRepository(ParamPack).findOne({ where: { code } });
@@ -88,7 +92,7 @@ export class StudioService {
   async listPacks(user: AuthUser) {
     const rows: Array<Record<string, unknown>> = await this.ds.query(
       `SELECT p.code, p.level, p.scope_ref, p.title, p.review_required,
-              (SELECT v.version FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status = 'publie' AND v.rollout IS NULL ORDER BY v.published_at DESC LIMIT 1) AS published_version,
+              (SELECT v.version FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status = 'publie' AND v.rollout IS NULL ORDER BY string_to_array(v.version, '.')::int[] DESC LIMIT 1) AS published_version,
               (SELECT json_agg(json_build_object('id', v.id, 'version', v.version, 'status', v.status) ORDER BY v.created_at DESC)
                  FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status IN ('brouillon','en_revue','teste')) AS open_versions,
               (SELECT json_build_object('id', v.id, 'version', v.version, 'status', v.status)
@@ -100,7 +104,7 @@ export class StudioService {
                   OR (p.level = 'pays' AND f.country = p.scope_ref)
                   OR (p.level = 'org' AND f.organisation_id::text = p.scope_ref)
                   OR (p.level = 'filiere' AND f.speculations && (CASE p.scope_ref WHEN 'volaille' THEN ARRAY['volaille','aviculture'] WHEN 'canin' THEN ARRAY['chien','elevage_canin','dressage','pension_canine'] ELSE ARRAY[p.scope_ref] END)))) AS adoption_farms,
-              (SELECT count(*)::int FROM jsonb_array_elements((SELECT v.content->'objects' FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status = 'publie' ORDER BY v.published_at DESC LIMIT 1))) AS objects
+              (SELECT count(*)::int FROM jsonb_array_elements((SELECT v.content->'objects' FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status = 'publie' AND v.rollout IS NULL ORDER BY string_to_array(v.version, '.')::int[] DESC LIMIT 1))) AS objects
          FROM param_packs p ORDER BY CASE p.level WHEN 'global' THEN 0 WHEN 'filiere' THEN 1 WHEN 'pays' THEN 2 ELSE 3 END, p.code`,
     );
     if (hasPlatformRole(user, ...AUTHOR_ROLES, ...REVIEWER_ROLES)) return rows;
@@ -448,17 +452,17 @@ export class StudioService {
     this.params.invalidate();
 
     // Background: recompute open reminders for subjects affected by changed vaccination protocols.
-    const content = v.content as unknown as PackDoc;
-    const protocolCodes = content.objects
-      .filter((o) => o.kind === 'vaccination_protocol')
-      .map((o) => o.code);
-    if (protocolCodes.length > 0) {
-      this.recomputeAffectedReminders(protocolCodes, content).catch((e) =>
-        this.logger.error(`Reminder recomputation failed: ${(e as Error).message}`),
-      );
-    }
+    this.recomputeForPublished(v.content as unknown as PackDoc).catch((e) =>
+      this.logger.error(`Reminder recomputation failed: ${(e as Error).message}`),
+    );
 
     return this.serialize(v, pack);
+  }
+
+  /** Recomputes open reminders for the vaccination protocols of a newly served version (studio or source). */
+  async recomputeForPublished(content: PackDoc): Promise<number> {
+    const protocolCodes = content.objects.filter((o) => o.kind === 'vaccination_protocol').map((o) => o.code);
+    return protocolCodes.length > 0 ? this.recomputeAffectedReminders(protocolCodes, content) : 0;
   }
 
   /**
@@ -521,7 +525,10 @@ export class StudioService {
 
   async diff(_user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
-    const published = await this.ds.getRepository(ParamPackVersion).findOne({ where: { pack_id: pack.id, status: 'publie' }, order: { published_at: 'DESC' } });
+    // Base of the diff = the version served (same rule as ParamsService.pickVersions: highest semver outside rollout).
+    const published = (await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } }))
+      .filter((p) => !p.rollout)
+      .reduce<ParamPackVersion | null>((best, p) => (!best || compareSemver(p.version, best.version) > 0 ? p : best), null);
     const raw = diffPacks((published?.content as unknown as PackDoc) ?? null, v.content as unknown as PackDoc);
     const major = raw.some((c) => c.op === '-' || (c.op === '~' && /offset_days|every_days|reference/.test(c.path)));
     const changes = raw.map((c) => ({ op: c.op === '+' ? 'add' : c.op === '-' ? 'remove' : 'change', path: c.path, before: c.from, after: c.to }));

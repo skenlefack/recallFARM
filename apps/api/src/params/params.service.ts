@@ -71,7 +71,17 @@ export class ParamsService {
     this.cache.clear();
   }
 
-  /** Loads source packs from PACKS_DIR into the database (published + signed). Idempotent. */
+  /** Called after a source pack replaced published versions at startup (StudioService: open reminders recomputed). */
+  private readonly sourceUpgradeListeners: Array<(doc: PackDoc) => Promise<unknown>> = [];
+
+  onSourceUpgrade(listener: (doc: PackDoc) => Promise<unknown>): void {
+    this.sourceUpgradeListeners.push(listener);
+  }
+
+  /**
+   * Loads source packs from PACKS_DIR into the database (published + signed), or proposes them to the studio
+   * (status teste) when a studio publication is served (ADR-007). Idempotent. Returns the versions inserted.
+   */
   async ensureSourcePacks(): Promise<number> {
     const docs = loadPacksFromDir(config().packsDir);
     // Explicit startup error, before installing anything: a version outside MAJOR.MINOR.PATCH would be
@@ -81,6 +91,7 @@ export class ParamsService {
       throw new Error(`Packs sources refuses (${config().packsDir}) : version MAJOR.MINOR.PATCH numerique attendue pour ${invalid.join(', ')}`);
     }
     let inserted = 0;
+    const upgraded: PackDoc[] = [];
     for (const doc of docs) {
       await this.ds.transaction(async (m) => {
         let pack = await m.getRepository(ParamPack).findOne({ where: { code: doc.pack } });
@@ -105,8 +116,34 @@ export class ParamsService {
           this.logger.log(`${doc.pack}@${doc.version} : source plus ancienne que la version publiee (${newer.sort(compareSemver).at(-1)}) : ignoree`);
           return;
         }
-        // Same rule as a full studio publication: the versions published so far are retired.
-        await m.getRepository(ParamPackVersion).update({ pack_id: pack.id, status: 'publie' }, { status: 'retire', retired_at: new Date() });
+        const served = await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } });
+        // A version published by the studio (complete or progressive rollout) is served: a deployment never undoes it
+        // (ADR-007, revue v7 M-A). The source is only proposed to the studio (status teste, four-eyes publication).
+        const byStudio = served.filter((v) => v.published_by !== null).map((v) => (v.rollout ? `${v.version} (deploiement progressif)` : v.version));
+        if (byStudio.length) {
+          await m.getRepository(ParamPackVersion).save(
+            m.getRepository(ParamPackVersion).create({
+              pack_id: pack.id,
+              version: doc.version,
+              status: 'teste',
+              content: doc as unknown as Record<string, unknown>,
+              requires: doc.requires ?? {},
+              changelog: `Import depuis packages/params/packs, non publie : ${byStudio.join(', ')} publiee par le studio. A relire et publier au studio.`,
+            }),
+          );
+          this.logger.error(
+            `${doc.pack}@${doc.version} : source NON publiee, version(s) publiee(s) par le studio servie(s) : ${byStudio.join(', ')} ; proposee au studio (statut teste), a relire et publier`,
+          );
+          inserted++;
+          return;
+        }
+        // Only source imports so far: same rule as a full studio publication, journalled.
+        const now = new Date();
+        for (const old of served) {
+          await m.getRepository(ParamPublication).save({ version_id: old.id, action: 'retire', reason: `source ${doc.pack}@${doc.version} publiee au demarrage` });
+        }
+        await m.getRepository(ParamPackVersion).update({ pack_id: pack.id, status: 'publie' }, { status: 'retire', retired_at: now });
+        if (served.length) upgraded.push(doc);
         const { hash, signature } = this.keys.signPack(doc);
         const v = await m.getRepository(ParamPackVersion).save(
           m.getRepository(ParamPackVersion).create({
@@ -118,7 +155,7 @@ export class ParamsService {
             signature,
             requires: doc.requires ?? {},
             changelog: 'Import initial depuis packages/params/packs',
-            published_at: new Date(),
+            published_at: now,
           }),
         );
         await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'publish', reason: 'seed' });
@@ -126,6 +163,12 @@ export class ParamsService {
       });
     }
     if (inserted) this.invalidate();
+    // Like StudioService.publish: open reminders follow the protocols of the version now served.
+    for (const doc of upgraded) {
+      for (const listener of this.sourceUpgradeListeners) {
+        await listener(doc).catch((e) => this.logger.error(`${doc.pack}@${doc.version} : recalcul des rappels en echec : ${(e as Error).message}`));
+      }
+    }
     return inserted;
   }
 
