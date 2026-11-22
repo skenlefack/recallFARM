@@ -1,5 +1,5 @@
 // Phone rules of a country, read from the `phone` block of its country pack
-// (packages/params/ENGINES.md §6). Same rules as apps/api/src/params/phone.ts
+// (packages/params/ENGINES.md §3). Same rules as apps/api/src/params/phone.ts
 // (RG-PAR-02): the app knows no country and no calling code by itself.
 
 import 'resolution.dart';

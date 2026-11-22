@@ -9,7 +9,7 @@ const CALLING_CODE = /^[1-9]\d{0,2}$/;
 const PATTERN_MAX_LENGTH = 64;
 
 /**
- * Why a `phone.national_pattern` of a pack is refused, or null when it is usable (ENGINES.md §6).
+ * Why a `phone.national_pattern` of a pack is refused, or null when it is usable (ENGINES.md §3).
  * Allowed: an anchored pattern `^…$` made of digits, `\d`, `[ ] - { } , ( ) | ?`, with `|` only inside
  * parentheses, so that it means the same in JavaScript and Dart and always matches a whole number.
  * Same rules in apps/mobile/lib/core/params/country_phone.dart (RG-PAR-02).

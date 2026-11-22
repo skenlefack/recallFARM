@@ -16,14 +16,14 @@ const PATTERNS: Array<[string, boolean]> = [
   ['^(6\\d{8}))$', false], // unbalanced
   ['^.*$', false],
   ['^6\\d{8}$|^x$', false],
-  ['^(6\\d{8}$', false], // does not compile
+  ['^(6\\d{8}$', false], // unbalanced (would not compile either)
   ['^' + '\\d'.repeat(40) + '$', false], // too long
   ['^$', false],
   ['^[9-0]\\d{8}$', false], // passes the character checks but does not compile
   ['^\\d+$', false], // unbounded quantifiers are not allowed
 ];
 
-describe('countryPhoneOf (bloc phone du pack pays, ENGINES.md §6)', () => {
+describe('countryPhoneOf (bloc phone du pack pays, ENGINES.md §3)', () => {
   it.each(PATTERNS)('national_pattern %s accepted: %s', (pattern, ok) => {
     expect(nationalPatternError(pattern) === null).toBe(ok);
     const p = countryPhoneOf({ phone: { calling_code: '237', national_pattern: pattern } });

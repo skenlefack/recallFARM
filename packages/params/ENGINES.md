@@ -51,3 +51,34 @@ enregistrés (`health_events` avec `protocol_step` ou `disease` + `event_date`),
    (sujet enregistré « en cours de vie ») sont marquées `ignore` (pas de rappel).
 
 Sortie triée par `due_date` : `[{ step, disease, due_date, status, priority, kind: "protocole"|"recurrent"|"manuel" }]`.
+
+## 3. Téléphone du pays (bloc `phone` du pack pays)
+
+Un pack de niveau `pays` peut déclarer, au premier niveau (à côté de `country`, `currency`, `languages`) :
+
+```json
+"phone": { "calling_code": "237", "national_pattern": "^6\\d{8}$", "national_example": "6 90 00 00 01" }
+```
+
+- `calling_code` : indicatif UIT, chiffres seuls, sans `+` ni `00` (`^[1-9]\d{0,2}$`).
+- `national_pattern` : motif d'un numéro national **complet**, appliqué aux chiffres seuls (espaces, points et
+  tirets retirés). Sous-ensemble commun JavaScript/Dart : ancré `^…$`, 64 caractères au plus, composé de
+  chiffres, `\d`, `[ ]`, `-`, `{ }`, `,`, `( )`, `|` (seulement entre parenthèses) et `?`. Pas de `+`, `*`,
+  `.`, `\w`… Un motif hors de ce sous-ensemble rend le bloc inutilisable (comme s'il était absent).
+- `national_example` (facultatif) : exemple affiché (indice de saisie E02) ; ignoré s'il ne respecte pas le motif.
+
+Normalisation d'un numéro saisi (serveur `normalisePhone`, mobile `toE164`) :
+1. retirer espaces, points, tirets ;
+2. `+…` reste tel quel, `00…` devient `+…` ;
+3. sinon, **seulement si un pays est connu** (pays de l'organisation pour l'import et l'ajout de membre ; pays
+   choisi sur E02) et que son pack publié (dernière version hors déploiement progressif, comme
+   `latestCountryPack`) porte un bloc `phone` valide, un numéro de 15 chiffres au plus qui respecte
+   `national_pattern` devient `+<calling_code><numéro>` ;
+4. le résultat doit respecter E.164 (`^\+[1-9]\d{7,14}$`), sinon refus avec un message clair
+   (« format E.164 attendu (+237…) ou numéro national du pays », ou « … aucun format national connu pour ce pays »).
+
+Sans pays (OTP, formulaire public, SMS entrants) ou sans bloc `phone` : E.164 seul, aucun indicatif supposé.
+Le pays d'un nouveau compte est celui dont le pack publié porte l'indicatif le plus long préfixant le numéro.
+Mobile E02 : un pays par pack pays installé portant un bloc valide ; aucune présélection, sauf s'il n'y en a qu'un.
+Tests : `apps/api/src/params/phone.spec.ts` et `apps/mobile/test/core/params/country_phone_test.dart`
+(mêmes tables de cas).

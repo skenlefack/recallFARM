@@ -5,7 +5,7 @@ export function renderTemplate(text: string, vars: Record<string, string | numbe
 
 /**
  * Phone rules of a country, read from the `phone` block of its published country pack
- * (packages/params/ENGINES.md §6, params/phone.ts `countryPhoneOf`). The code knows no country.
+ * (packages/params/ENGINES.md §3, params/phone.ts `countryPhoneOf`). The code knows no country.
  */
 export interface CountryPhone {
   /** ITU calling code, digits only (e.g. "237"). */
