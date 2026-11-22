@@ -52,7 +52,12 @@ export async function paginate<T, R = T>(
   return { data, next_cursor: more ? encodeCursor(offset + limit) : null };
 }
 
+/**
+ * Money of a stored row: the currency is the row's own, never a default. An amount stored without
+ * its currency breaks the writes' invariant (DTOs require one): it is reported, not guessed.
+ */
 export function money(amountMinor: number | null | undefined, currency: string | null | undefined) {
   if (amountMinor === null || amountMinor === undefined) return null;
-  return { amount_minor: Number(amountMinor), currency: currency ?? 'XAF' };
+  if (!currency) throw new Error('montant enregistre sans devise : donnee incoherente');
+  return { amount_minor: Number(amountMinor), currency };
 }
