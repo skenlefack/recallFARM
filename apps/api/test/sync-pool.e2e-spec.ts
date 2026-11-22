@@ -19,8 +19,12 @@ Object.assign(process.env, {
   PAYMENT_SIM_AUTOCONFIRM_MS: '0',
   THROTTLE_LIMIT: '100000',
   DB_POOL_MAX: '3',
-  // Long connection wait: a pool deadlock would hang every push until this delay, then 503 (test red);
-  // machine load alone can no longer turn a legitimate wait into a 503 (the saturation suite keeps 150 ms).
+  // As many transaction slots as connections (production keeps 2 spare): if a change's transaction asked the
+  // pool for a second connection, 3 simultaneous transactions would really deadlock, hang until the
+  // connection wait below, then answer 503 (test red) - independently of the TX-GUARD test guard.
+  SYNC_TX_SLOTS: '3',
+  // Long connection wait: machine load alone can no longer turn a legitimate wait into a 503
+  // (the saturation suite keeps 150 ms on purpose).
   DB_CONNECT_TIMEOUT_MS: '20000',
   KEYS_DIR: mkdtempSync(`${tmpdir()}/rf-keys-`),
   EXPORTS_DIR: mkdtempSync(`${tmpdir()}/rf-exports-`),
