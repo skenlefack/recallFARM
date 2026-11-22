@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { KeysService } from '../common/keys.service';
 import { RequestMemo } from '../common/request-memo';
 import { dbOf } from '../common/tx-context';
+import { Errors } from '../common/errors';
 import { config } from '../config';
 import { Farm, FarmSettings, ParamPack, ParamPackVersion, ParamPublication } from '../database/entities';
 import { FormDef } from './engine/forms';
@@ -29,6 +30,15 @@ export interface FarmLike {
   country?: string | null;
   speculations?: string[] | null;
   organisation_id?: string | null;
+}
+
+export interface PackManifestEntry {
+  pack: string;
+  version: string;
+  level: string;
+  hash: string;
+  signature: string;
+  sync_version: number;
 }
 
 export interface PlanInfo {
@@ -189,7 +199,10 @@ export class ParamsService {
   }
 
   async resolve(farm: FarmLike, overrides?: FarmSettingsOverrides | null): Promise<Resolved> {
-    const stack = await this.stackFor(farm);
+    return this.resolveStack(await this.stackFor(farm), overrides);
+  }
+
+  private resolveStack(stack: PublishedPack[], overrides?: FarmSettingsOverrides | null): Resolved {
     const key = `${stack.map((p) => `${p.doc.pack}@${p.doc.version}`).join('+')}|${JSON.stringify(overrides ?? null)}`;
     const hit = this.cache.get(key);
     if (hit) return hit;
@@ -206,9 +219,44 @@ export class ParamsService {
     return this.resolve(farm, await this.farmOverrides(farm.id));
   }
 
-  /** Global + country stack with every MVP filière (used when no farm is in context). */
-  async resolveBase(country = 'CM'): Promise<Resolved> {
-    return this.resolve({ country, speculations: ['volaille', 'chien'] });
+  /**
+   * Stack used when no farm is in context (Q-PAR-PHONE-03): every published global pack, then EVERY
+   * published filière pack (ordered by pack code), then the country pack of [country], then the
+   * organisation pack of [organisationId] if any. The code names no species and no country: the
+   * country is mandatory (422 when empty) and comes from the caller's context (see contextCountry).
+   * Versions are chosen as without a farm: latest outside any progressive rollout.
+   */
+  async baseStack(country: string, organisationId?: string | null): Promise<PublishedPack[]> {
+    if (!country) throw Errors.validation({ country: 'pays obligatoire pour résoudre les paramètres sans exploitation' });
+    const picked = this.pickVersions(await this.publishedPacks());
+    const levelOf = (level: string) => picked.filter((p) => p.level === level).sort((a, b) => (a.doc.pack < b.doc.pack ? -1 : a.doc.pack > b.doc.pack ? 1 : 0));
+    return [
+      ...levelOf('global'),
+      ...levelOf('filiere'),
+      ...picked.filter((p) => p.level === 'pays' && (p.doc.country ?? p.scopeRef) === country),
+      ...(organisationId ? picked.filter((p) => p.level === 'org' && p.scopeRef === organisationId) : []),
+    ];
+  }
+
+  /** Resolution without farm: see baseStack. */
+  async resolveBase(country: string, organisationId?: string | null): Promise<Resolved> {
+    return this.resolveStack(await this.baseStack(country, organisationId));
+  }
+
+  /** Country of an account (users.country), or null when unknown. */
+  async userCountry(userId: string): Promise<string | null> {
+    const rows: Array<{ country: string | null }> = await this.db.query(`SELECT country FROM users WHERE id = $1`, [userId]);
+    return rows[0]?.country || null;
+  }
+
+  /**
+   * Country of a request without farm: the explicit one (query parameter), else the account's country
+   * (users.country), else the deployment's DEFAULT_COUNTRY; 422 when none is known. Never a coded country.
+   */
+  async contextCountry(opts: { explicit?: string | null; userId?: string | null }): Promise<string> {
+    const country = opts.explicit || (opts.userId ? await this.userCountry(opts.userId) : null) || config().defaultCountry;
+    if (!country) throw Errors.validation({ country: 'obligatoire (pays du compte, paramètre country ou DEFAULT_COUNTRY dans la configuration)' });
+    return country;
   }
 
   // ---- Typed accessors ------------------------------------------------------------------
@@ -259,9 +307,17 @@ export class ParamsService {
     return getObject<T>(r, kind, code);
   }
 
-  /** Manifest of the packs applicable to a farm (or to the base stack). */
-  async manifest(farm?: FarmLike): Promise<Array<{ pack: string; version: string; level: string; hash: string; signature: string; sync_version: number }>> {
-    const stack = await this.stackFor(farm ?? { country: 'CM', speculations: ['volaille', 'chien'] });
+  /** Manifest of the packs applicable to a farm. */
+  async manifest(farm: FarmLike): Promise<PackManifestEntry[]> {
+    return this.manifestOf(await this.stackFor(farm));
+  }
+
+  /** Manifest of the base stack of a country (no farm in context, see baseStack). */
+  async baseManifest(country: string): Promise<PackManifestEntry[]> {
+    return this.manifestOf(await this.baseStack(country));
+  }
+
+  private manifestOf(stack: PublishedPack[]): PackManifestEntry[] {
     return stack.map((p) => ({
       pack: p.doc.pack,
       version: p.doc.version,
