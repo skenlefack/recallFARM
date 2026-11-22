@@ -125,6 +125,11 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
 
 - Lists `{data, next_cursor}`; errors `{error:{code,message,fields?,details?}}`; money `{amount_minor, currency}`; business dates `YYYY-MM-DD`
   computed in `TZ` (Africa/Douala).
+- **Montants sans devise** (migration `MoneyCurrencyCheck1761500000007`): an amount is never stored without its currency, and the code never
+  completes one (no `'XAF'` default: farms take the currency of their country pack, imports that of the cooperative's country pack, which
+  must equal `organisations.currency`, else 422). CHECK constraints on `health_events (cost_minor, currency)` and
+  `stock_movements (unit_cost_minor, currency)`. Runbook: if `up` stops, it lists the rows; set the farm's currency on them
+  (`UPDATE ... SET currency = f.currency FROM farms f WHERE f.id = farm_id AND id IN (...)`) and rerun. `down` drops the constraints only.
 - Reminder `status` is the stored status (`a_venir|envoye|confirme|manque|annule|clos`); `timing` adds the engine status
   (`en_retard|aujourdhui|a_venir`). Filters accept both, comma-separated.
 - Sync pull returns raw table rows in `data` (column names of dossier 03, money as `*_minor` + `currency`); push accepts the REST shapes

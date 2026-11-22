@@ -17,6 +17,7 @@ import { E164, normalisePhone, toCsv } from '../common/text';
 import { config } from '../config';
 import { ExportJob, Farm, ImportJob, Membership, Organisation, User } from '../database/entities';
 import { filierePackFor } from '../params/engine/resolution';
+import { ParamsService } from '../params/params.service';
 import { XLSX_MAX_ROWS, boundedSheetRange, sanitizeXlsx } from './xlsx-guard';
 
 export class ImportDto {
@@ -41,6 +42,7 @@ export class ImportsExportsController {
   constructor(
     private readonly ds: DataSource,
     private readonly access: AccessService,
+    private readonly params: ParamsService,
   ) {}
 
   /** POST /imports — CSV of farmers (phone,name,farm_name,region,speculations); validated, then committed separately. */
@@ -118,8 +120,14 @@ export class ImportsExportsController {
     let linked = 0;
     let skipped = 0;
     let updated = 0;
-    // Imported farms take the country and currency of the cooperative (never a coded country).
-    const org = await this.ds.getRepository(Organisation).findOneOrFail({ where: { id: job.organisation_id! } });
+    // Imported farms take the country of the cooperative and the currency of that country's pack
+    // (same rule as farms.upsert), never a coded country or currency.
+    const org = await this.ds.getRepository(Organisation).findOne({ where: { id: job.organisation_id! } });
+    if (!org) throw Errors.notFound('Organisation');
+    const pays = (await this.params.publishedPacks()).find((p) => p.doc.pack === `pays.${org.country}`);
+    const currency = typeof pays?.doc.currency === 'string' ? pays.doc.currency : null;
+    if (!currency) throw Errors.validation({ country: `aucune devise connue pour le pays ${org.country}` });
+    if (currency !== org.currency) throw Errors.validation({ currency: `la devise de l'organisation (${org.currency}) differe de celle du pays ${org.country} (${currency})` });
     await this.ds.transaction(async (m) => {
       for (const r of job.rows) {
         const users = m.getRepository(User);
@@ -135,7 +143,7 @@ export class ImportsExportsController {
           await m.getRepository(Farm).save(
             m.getRepository(Farm).create({
               id: randomUUID(), owner_id: u.id, organisation_id: job.organisation_id, name: r.farm_name, speculations: r.speculations,
-              country: org.country, region: r.region, locality: r.locality, currency: org.currency, created_by: user.id,
+              country: org.country, region: r.region, locality: r.locality, currency, created_by: user.id,
             }),
           );
           created++;
