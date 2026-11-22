@@ -1,5 +1,5 @@
 import { PackDoc } from '../params/engine/types';
-import { countryPhoneIssues } from './pack-validation';
+import { countryPhoneIssues, rollbackPhoneError } from './pack-validation';
 
 const pays = (country: string, phone?: unknown): PackDoc => ({
   pack: `pays.${country}`,
@@ -45,4 +45,15 @@ describe('studio: bloc phone d\'un pack pays (revue v6 M1(c), m6, m7)', () => {
   it('other levels are not concerned', () => {
     expect(countryPhoneIssues({ pack: 'global.core', version: '1.0.0', level: 'global', objects: [] }, [])).toEqual({ errors: [], warnings: [] });
   });
+
+  it('contre-revue v7 B1: without phone block while the served version has one: error (no silent loss of the calling code)', () => {
+    const r = countryPhoneIssues(pays('CM'), [], pays('CM', cm));
+    expect(r.errors).toEqual([{ path: 'phone', message: expect.stringContaining('bloc phone') }]);
+    expect(r.warnings).toEqual([]);
+    expect(rollbackPhoneError(pays('CM'), pays('CM', cm))).toContain('bloc phone');
+    expect(rollbackPhoneError(pays('CM', cm), pays('CM', cm))).toBeNull();
+    expect(rollbackPhoneError(pays('CM'), pays('CM'))).toBeNull();
+    expect(rollbackPhoneError(pays('CM'), null)).toBeNull();
+  });
 });
+

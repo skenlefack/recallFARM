@@ -148,9 +148,11 @@ export function validatePack(
  * already owned by another published country pack is an error (the country of a number would be ambiguous).
  * `published` lists the published packs (any level; other versions of the same pack are ignored).
  */
-export function countryPhoneIssues(doc: PackDoc, published: PackDoc[]): { errors: ValidationIssue[]; warnings: ValidationIssue[] } {
+export function countryPhoneIssues(doc: PackDoc, published: PackDoc[], served: PackDoc | null = null): { errors: ValidationIssue[]; warnings: ValidationIssue[] } {
   if (doc.level !== 'pays') return { errors: [], warnings: [] };
   if (doc.phone === undefined || doc.phone === null) {
+    const lost = rollbackPhoneError(doc, served);
+    if (lost) return { errors: [{ path: 'phone', message: lost }], warnings: [] };
     return { errors: [], warnings: [{ path: 'phone', message: 'aucun bloc phone : les inscriptions par SMS (OTP) de nouveaux numéros de ce pays seront refusées' }] };
   }
   const errors: ValidationIssue[] = phoneBlockErrors(doc.phone);
@@ -163,6 +165,15 @@ export function countryPhoneIssues(doc: PackDoc, published: PackDoc[]): { errors
     if (unique.length) errors.push({ path: 'phone.calling_code', message: `indicatif +${mine.calling_code} déjà porté par ${unique.join(', ')}` });
   }
   return { errors, warnings: [] };
+}
+
+/**
+ * Refusal reason when `next` (draft to publish, or version to roll back to) of a country pack has no valid phone
+ * block while the served version `served` has one: the country would lose its calling code (contre-revue v7 B1).
+ */
+export function rollbackPhoneError(next: PackDoc, served: PackDoc | null): string | null {
+  if (next.level !== 'pays' || !served || !countryPhoneOf(served) || countryPhoneOf(next)) return null;
+  return `bloc phone obligatoire : la version servie ${served.pack}@${served.version} en porte un (indicatif +${countryPhoneOf(served)!.calling_code}) ; le reprendre dans cette version`;
 }
 
 export interface DiffEntry {

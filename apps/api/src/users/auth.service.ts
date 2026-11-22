@@ -1,10 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { createHash, randomInt } from 'crypto';
 import { DataSource, IsNull } from 'typeorm';
 import { TokenService } from '../common/auth';
 import { Errors } from '../common/errors';
 import { KvService } from '../common/kv.service';
-import { E164, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
+import { E164, maskPhone, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
 import { config } from '../config';
 import { OtpCode, RefreshToken, User } from '../database/entities';
 import { MessagingService } from '../notifications/messaging.service';
@@ -16,6 +16,8 @@ const OTP_MAX_ATTEMPTS = 5;
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger('Auth');
+
   constructor(
     private readonly ds: DataSource,
     private readonly kv: KvService,
@@ -38,8 +40,8 @@ export class AuthService {
 
   /**
    * Country owning the calling code of a number (published country packs, ENGINES.md §3). Refused when none:
-   * the decision depends on the number's calling code ONLY, never on whether an account exists, so that the
-   * answer cannot be used to enumerate accounts (revue v6 M2). users.country is NOT NULL: never invented.
+   * only used to create an account, after a valid code (a code is only issued when the country is known).
+   * users.country is NOT NULL: never invented.
    */
   private async callingCodeCountry(phone: string): Promise<string> {
     const country = await this.params.countryOfPhone(phone);
@@ -48,23 +50,32 @@ export class AuthService {
   }
 
   /**
-   * POST /auth/otp/request — 3 requests / 15 min / number (05 §22). Order matters (M2): the per-number counter
-   * first, then the calling-code check (same answer with or without account), then the account is read.
+   * POST /auth/otp/request — 3 requests / 15 min / number (05 §22). Always the same answer { sent: true } after the
+   * per-number counter, whatever the calling code and whether an account exists (no enumeration, contre-revue v7 B1).
+   * A code is stored and sent only when the country is known: the account's own country (users.country, never the
+   * calling code: a country pack served without phone block never locks existing accounts out), or else the country
+   * whose published pack owns the calling code. Otherwise nothing is stored nor sent (logged, number masked).
+   * OTP_DEV_ECHO (never in production) adds dev_code only when a code was really issued.
    */
   async requestOtp(rawPhone: string) {
     const phone = this.phone(rawPhone);
     const cfg = config();
     const hit = await this.kv.hit(`otp:req:${phone}`, cfg.otpWindowS * 1000);
     if (hit.count > cfg.otpMaxPerWindow) throw Errors.rateLimited(Math.ceil(hit.ttlMs / 1000));
-    const codeCountry = await this.callingCodeCountry(phone);
+    const answer = { sent: true, retry_after_s: 60 };
     const user = await this.ds.getRepository(User).findOne({ where: { phone } });
+    const country = user ? user.country : await this.params.countryOfPhone(phone);
+    if (!country) {
+      this.logger.log(`OTP non emis : ni compte ni pack pays publie pour l'indicatif de ${maskPhone(phone)}`);
+      return answer;
+    }
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     await this.ds.getRepository(OtpCode).save({ phone, code_hash: this.hash(phone, code), expires_at: new Date(Date.now() + OTP_TTL_MS) });
     const lang = user?.locale === 'en' ? 'en' : 'fr';
-    const resolved = await this.params.resolveBase(user?.country ?? codeCountry);
+    const resolved = await this.params.resolveBase(country);
     const text = renderTemplate(this.params.template(resolved, 'otp_sms', 'sms', lang) ?? 'RecallFarm: votre code est {{code}}.', { code });
     await this.messaging.send({ channel: 'sms', phone, text, template_code: 'otp_sms', lang, user_id: user?.id ?? null, sensitive: true });
-    return { sent: true, retry_after_s: 60, ...(cfg.otpDevEcho ? { dev_code: code } : {}) };
+    return { ...answer, ...(cfg.otpDevEcho ? { dev_code: code } : {}) };
   }
 
   /** POST /auth/otp/verify — the code is checked first (401 when none was issued); the country only matters to create an account. */

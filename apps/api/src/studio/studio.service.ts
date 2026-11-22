@@ -15,7 +15,7 @@ import { getObject, getPath, objectsOfKind, resolvePacks, selectPacks } from '..
 import { PackDoc } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
-import { countryPhoneIssues, diffPacks, validatePack } from './pack-validation';
+import { countryPhoneIssues, diffPacks, rollbackPhoneError, validatePack } from './pack-validation';
 
 const HIGH_LEVELS = ['global', 'filiere', 'pays'];
 const AUTHOR_ROLES = ['param_author', 'param_publisher', 'referent_sanitaire'];
@@ -224,7 +224,8 @@ export class StudioService {
       }
     }
     // Phone block of a country pack against every other published country pack (ENGINES.md §3).
-    const phone = countryPhoneIssues(doc, (await this.params.publishedPacks()).map((p) => p.doc));
+    const served = pack.level === 'pays' ? await this.params.countryPack(doc.country ?? pack.scope_ref) : null;
+    const phone = countryPhoneIssues(doc, (await this.params.publishedPacks()).map((p) => p.doc), served);
     errors.push(...phone.errors);
     const warnings = phone.warnings;
     await this.ds.getRepository(ParamTestRun).save({ version_id: v.id, kind: 'schema', passed: errors.length === 0, report: { errors, warnings } });
@@ -504,6 +505,11 @@ export class StudioService {
     const target = await repo.findOne({ where: { pack_id: pack.id, version: body.to_version } });
     if (!target || !target.signature || !['retire', 'publie'].includes(target.status)) {
       throw Errors.business('RG-PAR-06', 'Seule une version déjà publiée peut être rétablie', { to_version: body.to_version });
+    }
+    // A country pack never goes back to a version without the phone block the served one has (contre-revue v7 B1).
+    if (pack.level === 'pays') {
+      const lost = rollbackPhoneError(target.content as unknown as PackDoc, await this.params.countryPack(pack.scope_ref));
+      if (lost) throw Errors.validation({ to_version: lost });
     }
     await this.ds.transaction(async (m) => {
       await m.getRepository(ParamPackVersion).update({ pack_id: pack.id, status: In(['publie']) }, { status: 'retire', retired_at: new Date() });

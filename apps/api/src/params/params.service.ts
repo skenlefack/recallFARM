@@ -206,7 +206,7 @@ export class ParamsService {
     const picked = this.pickVersions(await this.publishedPacks()).filter((p) => p.level === 'pays');
     let best: { code: string; countries: string[] } | null = null;
     for (const p of picked) {
-      const phone = countryPhoneOf(p.doc);
+      const phone = countryPhoneOf(p.doc) ?? (await this.lastPhoneBlock(p.doc.pack, p.doc.version));
       const country = p.doc.country ?? p.scopeRef;
       if (!phone || !country || !e164.startsWith(`+${phone.calling_code}`)) continue;
       if (!best || phone.calling_code.length > best.code.length) best = { code: phone.calling_code, countries: [country] };
@@ -216,6 +216,26 @@ export class ParamsService {
     const countries = [...best.countries].sort();
     if (countries.length > 1) this.logger.warn(`indicatif +${best.code} porte par plusieurs packs pays (${countries.join(', ')}) : ${countries[0]} retenu`);
     return countries[0];
+  }
+
+  /**
+   * Phone block of the highest published or retired version of a country pack that has a valid one, when the
+   * served version has none (rollback to a version older than the block, publication without it): the calling
+   * code of a country does not vanish with a pack version (contre-revue v7 B1). Logged as a warning.
+   */
+  private async lastPhoneBlock(pack: string, servedVersion: string): Promise<PackPhone | null> {
+    const rows: Array<{ content: PackDoc }> = await this.db.query(
+      `SELECT v.content FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = $1 AND v.status IN ('publie', 'retire')`,
+      [pack],
+    );
+    let best: { version: string; phone: PackPhone } | null = null;
+    for (const r of rows) {
+      if (r.content?.pack !== pack || !isPackVersion(r.content.version)) continue;
+      const phone = countryPhoneOf(r.content);
+      if (phone && (!best || compareSemver(r.content.version, best.version) > 0)) best = { version: r.content.version, phone };
+    }
+    if (best) this.logger.warn(`${pack}@${servedVersion} servi sans bloc phone : indicatif repris de ${pack}@${best.version}`);
+    return best?.phone ?? null;
   }
 
   async farmOverrides(farmId: string): Promise<FarmSettingsOverrides | null> {

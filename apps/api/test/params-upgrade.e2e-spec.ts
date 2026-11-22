@@ -122,14 +122,16 @@ describe('Q-PAR-PHONE-01 — base deja installee avec pays.CM@1.0.0 sans bloc ph
     expect(rest).toEqual(published100);
   });
 
-  it('before the upgrade: a new +237 number is refused (no published pack owns the calling code)', async () => {
+  it('before the upgrade: a new +237 number gets no code (no published pack owns the calling code), with the uniform answer', async () => {
     app = await start(previousPacksDir());
     const rows = await sql(`SELECT v.version, v.content_hash FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM'`);
     expect(rows.map((r) => r.version)).toEqual(['1.0.0']);
     hash100 = rows[0].content_hash;
     const http = request(app.getHttpServer());
-    const r = await http.post('/v1/auth/otp/request').send({ phone: '+237690009001' }).expect(422);
-    expect(r.body.error.fields.phone).toContain('aucun pays');
+    // Same answer as for any number (contre-revue v7 B1/M2); nothing stored nor sent.
+    const r = await http.post('/v1/auth/otp/request').send({ phone: '+237690009001' }).expect(200);
+    expect(r.body).toEqual({ sent: true, retry_after_s: 60 });
+    expect(await sql(`SELECT 1 FROM otp_codes WHERE phone = '+237690009001'`)).toEqual([]);
     await app.close();
     app = undefined;
   });

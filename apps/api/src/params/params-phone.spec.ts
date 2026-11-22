@@ -14,8 +14,9 @@ const pays = (country: string, version: string, phone?: unknown, rollout: unknow
   sync_version: 1,
 });
 
-function service(rows: Row[]): ParamsService {
-  const query = async () => rows;
+/** `retired`: versions with status 'retire', only returned by the phone fallback query (it selects publie + retire). */
+function service(rows: Row[], retired: Row[] = []): ParamsService {
+  const query = async (sql: string) => (/'retire'/.test(sql) ? [...rows, ...retired] : rows);
   const ds = { query, manager: { query } } as unknown as DataSource; // read through dbOf(ds): ds.manager outside a transaction
   return new ParamsService(ds, {} as KeysService);
 }
@@ -61,6 +62,20 @@ describe('ParamsService country phone (pack pays publie, Q-MOB-CTRY-01)', () => 
       }
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('+237'));
       expect(warn.mock.calls[0][0]).toContain('ZA, ZB');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('contre-revue v7 B1: served version without phone block: falls back to the latest published or retired version with one (warn)', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const s = service([pays('CM', '1.0.0')], [pays('CM', '1.1.0', cm), pays('CM', '1.2.0', { calling_code: '999', national_numbers: [{ prefixes: ['6'], length: 9 }] }), pays('CM', '1.3.0', { calling_code: 'x' })]);
+      expect(await s.countryOfPhone('+999690000001')).toBe('CM'); // 1.2.0: highest semver with a valid block
+      expect(await s.countryOfPhone('+237690000001')).toBeNull();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('pays.CM@1.2.0'));
+      // No version with a block at all: unknown.
+      expect(await service([pays('SN', '1.0.0')], [pays('SN', '0.9.0')]).countryOfPhone('+221770000001')).toBeNull();
     } finally {
       warn.mockRestore();
     }
