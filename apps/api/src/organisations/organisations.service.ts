@@ -106,7 +106,8 @@ export class OrganisationsService {
   async addMember(user: AuthUser, orgId: string, body: { phone: string; name?: string; role: string; farmer_scope?: string[] }) {
     await this.access.assertOrgManager(user, orgId);
     const org = await this.ds.getRepository(Organisation).findOne({ where: { id: orgId } });
-    const countryPhone = await this.params.countryPhone(org?.country);
+    if (!org) throw Errors.notFound('Organisation');
+    const countryPhone = await this.params.countryPhone(org.country);
     const phone = normalisePhone(body.phone, countryPhone);
     if (!E164.test(phone)) throw Errors.validation({ phone: phoneFormatError(countryPhone) });
     if (!ROLES.includes(body.role)) throw Errors.validation({ role: 'rôle inconnu' });
@@ -114,8 +115,6 @@ export class OrganisationsService {
     let u = await users.findOne({ where: { phone } });
     if (!u) {
       // An invited account belongs to the organisation's country (catalogue, currency), never a coded one.
-      const org = await this.ds.getRepository(Organisation).findOne({ where: { id: orgId } });
-      if (!org) throw Errors.notFound('Organisation');
       u = await users.save(users.create({ phone, full_name: body.name ?? null, country: org.country, account_status: 'provisoire' }));
     }
     const repo = this.ds.getRepository(Membership);
