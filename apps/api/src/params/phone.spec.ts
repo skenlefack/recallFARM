@@ -1,4 +1,5 @@
-import { performance } from 'perf_hooks';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { loadPacksFromDir, loadVectors } from './engine/packs-loader';
 import { countryPhoneOf, phoneBlockErrors } from './phone';
 import { E164, normalisePhone, phoneToE164 } from '../common/text';
@@ -43,19 +44,57 @@ describe('bloc phone : details hors vecteurs', () => {
     expect(phoneBlockErrors(undefined)).toEqual([{ path: 'phone', message: expect.stringContaining('absent') }]);
   });
 
-  it('M1: the former catastrophic pattern is refused without ever being run', () => {
-    const p = countryPhoneOf({ phone: { calling_code: '237', national_pattern: '^(((\\d?){1,15}){1,15}){1,15}0$' } });
-    expect(p).toBeNull();
-    expect(normalisePhone('11111111111111', p)).toBe('11111111111111');
+  // Contre-revue v8 m-5: the former time bounds (< 10 ms, then < 1 s / 5 s) are replaced by structural proofs,
+  // stable on any CI: no RegExp is ever built from a pack, and the matching work is linear in the prefixes.
+  it('M1: no RegExp is ever constructed while reading blocks and normalising inputs (all vectors, catastrophic pattern included)', () => {
+    const spy = jest.spyOn(global, 'RegExp');
+    try {
+      for (const c of v.blocks as Array<{ phone: unknown }>) {
+        const p = countryPhoneOf({ phone: c.phone });
+        phoneBlockErrors(c.phone);
+        normalisePhone('11111111111111', p);
+      }
+      for (const c of v.normalise as Array<{ phone: string | null; input: string }>) {
+        phoneToE164(c.input, c.phone ? countryPhoneOf({ phone: v.countries[c.phone] }) : null);
+      }
+      const p = countryPhoneOf({ phone: { calling_code: '237', national_pattern: '^(((\\d?){1,15}){1,15}){1,15}0$' } });
+      expect(p).toBeNull();
+      expect(normalisePhone('11111111111111', p)).toBe('11111111111111');
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
-  it('matching cost is bounded: 10 000 normalisations with 20 rules x 100 prefixes (very wide bound: 5 s)', () => {
+  it('control: the RegExp spy does see a constructed RegExp (the test above can fail)', () => {
+    const spy = jest.spyOn(global, 'RegExp');
+    try {
+      expect(new RegExp('^6').test('6')).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('M1: the phone modules contain no RegExp constructor at all (source check)', () => {
+    for (const f of ['phone.ts', '../common/text.ts']) {
+      const src = readFileSync(join(__dirname, f), 'utf8');
+      expect(src).not.toMatch(/\bRegExp\s*\(/);
+    }
+  });
+
+  it('matching work is linear: one normalisation with 20 rules x 100 prefixes makes at most 2 000 prefix comparisons', () => {
     const rules = Array.from({ length: 20 }, (_, i) => ({ prefixes: Array.from({ length: 100 }, (_, j) => String(1000 + i * 100 + j)), length: 12 }));
     const p = countryPhoneOf({ phone: { calling_code: '1', national_numbers: rules } });
     expect(p).not.toBeNull();
-    const t0 = performance.now();
-    for (let i = 0; i < 10_000; i++) normalisePhone('999999999999', p);
-    expect(performance.now() - t0).toBeLessThan(5000);
+    const spy = jest.spyOn(String.prototype, 'startsWith');
+    try {
+      expect(normalisePhone('999999999999', p)).toBe('999999999999');
+      // 2 000 prefixes + the '+' and '00' checks of phoneToE164.
+      expect(spy.mock.calls.length).toBeLessThanOrEqual(2000 + 2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('the shipped country packs declare a valid phone block whose example normalises', () => {

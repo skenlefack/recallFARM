@@ -112,17 +112,20 @@ Pays connu selon l'entrée :
 
 Pays d'un numéro E.164 (`countryOfPhone`) : pack pays publié dont l'indicatif est le plus long préfixe du numéro ;
 deux packs au même indicatif (refusé par le studio) : le premier par code pays, avec un avertissement journalisé.
-Si la version servie d'un pack pays n'a pas de bloc valide, l'indicatif est repris de la plus haute version publiée ou
-retirée de ce pack qui en porte un (avertissement journalisé).
+Si la version servie d'un pack pays n'a pas de bloc valide, le bloc (indicatif et numéros nationaux) est repris de la
+plus haute version publiée ou retirée de ce pack qui en porte un (avertissement journalisé), pour `countryOfPhone`
+comme pour la normalisation des numéros nationaux (`countryPhone`) ; résultat mis en cache jusqu'à `invalidate()`.
 
 OTP (anti-énumération et disponibilité, revue v6 M2, contre-revue v7 B1) : la réponse ne dépend jamais de
 l'existence d'un compte ni de l'indicatif.
 - `POST /auth/otp/request` : compteur par numéro d'abord (429 au-delà), puis **toujours** `{ sent: true, retry_after_s }`.
-  Un code est stocké et envoyé seulement si le pays est connu : celui du compte existant (`users.country`, jamais
-  l'indicatif : un pack servi sans bloc `phone` ne bloque aucun compte existant), sinon celui dont un pack pays porte
-  l'indicatif. Sinon rien n'est stocké ni envoyé (journal, numéro masqué). `OTP_DEV_ECHO` (jamais en production)
-  ajoute `dev_code` seulement quand un code a été émis.
-- `POST /auth/otp/verify` : code vérifié d'abord (401 identique sans code émis) ; le pays n'est déduit de l'indicatif
+  Un code est **toujours** stocké (même durée, même compteur d'essais) : un vrai code si le pays est connu — celui du
+  compte existant (`users.country`, jamais l'indicatif : un pack servi sans bloc `phone` ne bloque aucun compte
+  existant), sinon celui dont un pack pays porte l'indicatif —, sinon un code leurre (empreinte d'un secret aléatoire,
+  jamais envoyé ; journal, numéro masqué), pour que `verify` réponde « Code invalide » puis 429 exactement comme pour un
+  compte. Le SMS part hors du chemin de réponse (erreurs journalisées) : le fournisseur ne change jamais la réponse ni
+  sa durée. `OTP_DEV_ECHO` (jamais en production) ajoute `dev_code` seulement quand un vrai code a été émis.
+- `POST /auth/otp/verify` : code vérifié d'abord (401 « Code invalide », puis 429 après 5 essais, leurres compris) ; le pays n'est déduit de l'indicatif
   qu'à la création d'un compte, après un code valide.
 
 Tests : `apps/api/src/params/phone.spec.ts` et `apps/mobile/test/core/params/country_phone_test.dart` lisent le
