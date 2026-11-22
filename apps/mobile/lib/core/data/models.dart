@@ -23,8 +23,10 @@ class Farm extends Entity {
   String get name => str('name') ?? '';
   List<String> get speculations =>
       [for (final s in (data['speculations'] as List? ?? const [])) s.toString()];
-  String get country => str('country') ?? 'CM';
-  String get currency => str('currency') ?? 'XAF';
+  /// Null until the farm row carries it (never defaulted: the code knows no country).
+  String? get country => str('country');
+  /// ISO 4217 code from the farm (API); null when unknown (never defaulted).
+  String? get currency => str('currency');
   String? get region => str('region');
   String? get organisationId => str('organisation_id');
 }

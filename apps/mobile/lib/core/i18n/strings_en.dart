@@ -116,6 +116,8 @@ const Map<String, String> kStringsEn = {
   'err_farm_name': 'Between 3 and 80 characters.',
   'country': 'Country',
   'country_CM': 'Cameroon',
+  'currency_unknown': 'Currency unknown: set the farm country.',
+  'err_country': 'Choose a country.',
   'currency_is': 'Currency: {currency} (editable later)',
   'region': 'Region',
   'area_ha': 'Area (ha)',

@@ -127,6 +127,8 @@ const Map<String, String> kStringsFr = {
   'country_CM': 'Cameroun',
   'country_SN': 'Sénégal',
   'country_CI': "Côte d'Ivoire",
+  'currency_unknown': 'Devise inconnue : renseignez le pays de l’exploitation.',
+  'err_country': 'Choisissez un pays.',
   'currency_is': 'Devise : {currency} (modifiable plus tard)',
   'region': 'Région',
   'area_ha': 'Superficie (ha)',

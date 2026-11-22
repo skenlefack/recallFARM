@@ -14,7 +14,7 @@ import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import '../health/health_event_form_screen.dart' show parseSubjectRef;
-import '../home/home_data.dart' show currencyOf;
+import '../home/home_data.dart' show farmCurrencyProvider;
 import '../livestock/batch_detail_screen.dart' show activeWithdrawal;
 import 'economy_common.dart';
 
@@ -53,10 +53,9 @@ class SalesScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sales = ref.watch(_salesProvider).valueOrNull ?? const [];
-    final res = ref.watch(resolutionProvider).valueOrNull;
-    final farm = ref.watch(currentFarmProvider).valueOrNull;
     final lang = context.lang;
-    final cur = res == null ? (symbol: farm?.currency ?? 'XAF', minorUnit: 0) : currencyOf(res, farm?.currency ?? 'XAF');
+    final fc = ref.watch(farmCurrencyProvider).valueOrNull;
+    final cur = (symbol: fc?.symbol ?? '', minorUnit: fc?.minorUnit ?? 0);
     final month = Dates.monthStart(Dates.today());
     final total = sales
         .where((s) => (s['sale_date']?.toString() ?? '').compareTo(month) >= 0)
@@ -174,12 +173,10 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
   @override
   Widget build(BuildContext context) {
     final farm = ref.watch(currentFarmProvider).valueOrNull;
-    final res = ref.watch(resolutionProvider).valueOrNull;
     final subjects = ref.watch(subjectsProvider).valueOrNull ?? const <Subject>[];
     final specs = farm?.speculations ?? const <String>[];
     final lang = context.lang;
-    final currency = farm?.currency ?? 'XAF';
-    final cur = res == null ? (symbol: currency, minorUnit: 0) : currencyOf(res, currency);
+    final cur = ref.watch(farmCurrencyProvider).valueOrNull;
     final products = kProducts.entries
         .where((e) => e.value.$2 == null || specs.contains(e.value.$2))
         .map((e) => e.key)
@@ -191,7 +188,7 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
       formKey: _form,
       title: context.tr('new_sale'),
       busy: _busy,
-      onSave: () => _save(currency, subjects),
+      onSave: cur == null ? null : () => _save(cur.code, subjects),
       children: [
         LabeledDropdown(
           label: '${context.tr('product')} *',
@@ -223,10 +220,11 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
             Expanded(
               child: TextFormField(
                 controller: _price,
+                enabled: cur != null,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9 ,.]'))],
                 style: RfType.mono(size: 18, color: RfColors.text),
-                decoration: InputDecoration(labelText: '${context.tr('unit_price')} *', suffixText: cur.symbol),
+                decoration: InputDecoration(labelText: '${context.tr('unit_price')} *', suffixText: cur?.symbol, helperText: cur == null ? context.tr('currency_unknown') : null),
                 onChanged: (_) => setState(() {}),
                 validator: (v) => (parseAmount(v ?? '') ?? -1) >= 0 ? null : context.tr('err_number'),
               ),
@@ -236,7 +234,7 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
         Semantics(
           liveRegion: true,
           child: Text(
-            context.tr('amount_is', {'amount': Fmt.money(amount, cur.symbol, lang, minorUnit: cur.minorUnit)}),
+            context.tr('amount_is', {'amount': Fmt.money(amount, cur?.symbol ?? '', lang, minorUnit: cur?.minorUnit ?? 0).trim()}),
             style: RfType.body(size: 14, weight: FontWeight.w600, color: RfColors.lime),
           ),
         ),

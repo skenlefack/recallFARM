@@ -12,7 +12,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
-import '../home/home_data.dart' show currencyOf;
+import '../home/home_data.dart' show farmCurrencyProvider;
 import 'subscription_strings.dart';
 
 /// A plan card model built from `GET /plans?country=` or, offline, from the
@@ -84,7 +84,7 @@ final plansProvider = FutureProvider.autoDispose<PlansCatalog>((ref) async {
   final res = await ref.watch(resolutionProvider.future);
   final farm = await ref.watch(currentFarmProvider.future);
   try {
-    final body = await ref.read(apiClientProvider).get('/plans', query: {'country': farm?.country ?? 'CM'});
+    final body = await ref.read(apiClientProvider).get('/plans', query: {if (farm?.country != null) 'country': farm!.country!});
     final plans = PlanInfo.fromApi(ApiClient.asList(body));
     final methods = PlansCatalog.methodsFromApi(body['payment_methods']);
     if (plans.isNotEmpty) {
@@ -301,11 +301,10 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
   Widget build(BuildContext context) {
     final catalog = ref.watch(plansProvider);
     final ent = ref.watch(entitlementsProvider).state;
-    final res = ref.watch(resolutionProvider).valueOrNull;
-    final farm = ref.watch(currentFarmProvider).valueOrNull;
     final online = ref.watch(connectivityProvider.select((c) => c.online));
     final lang = context.lang;
-    final cur = res == null ? (symbol: farm?.currency ?? 'XAF', minorUnit: 0) : currencyOf(res, farm?.currency ?? 'XAF');
+    final fc = ref.watch(farmCurrencyProvider).valueOrNull;
+    final cur = (symbol: fc?.symbol ?? '', minorUnit: fc?.minorUnit ?? 0);
     final locked = _busy || _paymentId != null;
     return Scaffold(
       body: SafeArea(

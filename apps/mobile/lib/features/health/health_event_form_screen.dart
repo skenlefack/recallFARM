@@ -15,7 +15,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
-import '../home/home_data.dart' show currencyOf;
+import '../home/home_data.dart' show farmCurrencyProvider;
 import 'reminder_actions.dart';
 
 const kEventTypes = ['vaccination', 'traitement', 'deparasitage', 'vitamines'];
@@ -112,7 +112,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
     return null;
   }
 
-  Future<void> _save(Subject s, Resolution res, String currency) async {
+  Future<void> _save(Subject s, Resolution res, String? currency) async {
     if (_eventType == 'vaccination' && _disease == null) {
       setState(() => _error = context.tr('err_disease_required'));
       return;
@@ -167,7 +167,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
       if (next != null) 'next_due': next,
       if (_meatUntil != null) 'withdrawal_meat_until': _meatUntil,
       if (_eggsUntil != null) 'withdrawal_eggs_until': _eggsUntil,
-      if (costMinor != null) 'cost': {'amount_minor': costMinor, 'currency': currency},
+      if (costMinor != null && currency != null) 'cost': {'amount_minor': costMinor, 'currency': currency},
       if (_by.text.trim().isNotEmpty) 'performed_by': _by.text.trim(),
       if (stockMovementId != null) 'stock_movement_id': stockMovementId,
       'param_version': res.paramVersion,
@@ -196,7 +196,6 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
     final subjects = ref.watch(subjectsProvider).valueOrNull;
     final res = ref.watch(resolutionProvider).valueOrNull;
     final reminders = ref.watch(remindersProvider).valueOrNull;
-    final farm = ref.watch(currentFarmProvider).valueOrNull;
     final ent = ref.watch(entitlementsProvider);
     final lang = context.lang;
     if (subjects == null || res == null || reminders == null) {
@@ -229,8 +228,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
         channels.addAll(slot.channels);
       }
     }
-    final currency = farm?.currency ?? 'XAF';
-    final cur = currencyOf(res, currency);
+    final cur = ref.watch(farmCurrencyProvider).valueOrNull;
     final sub = subject;
 
     return Scaffold(
@@ -338,9 +336,10 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
                         const SizedBox(height: 14),
                         TextField(
                           controller: _cost,
+                          enabled: cur != null,
                           keyboardType: TextInputType.number,
                           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                          decoration: InputDecoration(labelText: context.tr('cost'), suffixText: cur.symbol),
+                          decoration: InputDecoration(labelText: context.tr('cost'), suffixText: cur?.symbol, helperText: cur == null ? context.tr('currency_unknown') : null),
                         ),
                         const SizedBox(height: 14),
                         TextField(controller: _by, decoration: InputDecoration(labelText: context.tr('performed_by'))),
@@ -396,7 +395,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
                     fontSize: 16,
                     padding: const EdgeInsets.all(16),
                     busy: _busy,
-                    onPressed: sub == null ? null : () => _save(sub, res, currency),
+                    onPressed: sub == null ? null : () => _save(sub, res, cur?.code),
                   ),
                   const SizedBox(height: 8),
                   Text(context.tr('saved_offline_hint'),
