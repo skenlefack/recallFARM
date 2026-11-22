@@ -336,7 +336,8 @@ describe('BillingService.checkout: PAY-RETRY (m6)', () => {
     qb.getOne = jest.fn().mockResolvedValue(null);
     const repo = { findOne: jest.fn().mockResolvedValue(null), createQueryBuilder: jest.fn(() => qb) };
     const m = { createQueryBuilder: () => qb, getRepository: () => repo, query: jest.fn().mockResolvedValue([]) };
-    const ds = { getRepository: jest.fn(() => repo), transaction: jest.fn(async (fn: (x: unknown) => unknown) => fn(m)) };
+    // The paying account's country gives the catalogue (CM here).
+    const ds = { getRepository: jest.fn(() => repo), transaction: jest.fn(async (fn: (x: unknown) => unknown) => fn(m)), query: jest.fn().mockResolvedValue([{ country: 'CM' }]) };
     const params = {
       publishedPacks: jest.fn().mockResolvedValue([{ level: 'pays', doc: { level: 'pays', country: 'CM', currency: 'XAF' } }]),
       resolveBase: jest.fn().mockResolvedValue({
@@ -370,7 +371,8 @@ describe('BillingService.checkout: lock timeout (S1)', () => {
     const repo = { findOne: jest.fn().mockResolvedValue(null), createQueryBuilder: jest.fn(() => qb) };
     const timeout = Object.assign(new Error('canceling statement due to lock timeout'), { driverError: { code: '55P03' } });
     const m = { getRepository: () => repo, query: jest.fn(async (sql: string) => (/pg_advisory_xact_lock/.test(sql) ? Promise.reject(timeout) : [])) };
-    const ds = { getRepository: jest.fn(() => repo), transaction: jest.fn(async (fn: (x: unknown) => unknown) => fn(m)) };
+    // The paying account's country gives the catalogue (CM here).
+    const ds = { getRepository: jest.fn(() => repo), transaction: jest.fn(async (fn: (x: unknown) => unknown) => fn(m)), query: jest.fn().mockResolvedValue([{ country: 'CM' }]) };
     const params = {
       publishedPacks: jest.fn().mockResolvedValue([{ level: 'pays', doc: { level: 'pays', country: 'CM', currency: 'XAF' } }]),
       resolveBase: jest.fn().mockResolvedValue({
