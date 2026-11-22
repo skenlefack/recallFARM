@@ -24,6 +24,16 @@ const insert = (payer: string, status: string, plan = 'pro') =>
     status,
   ]);
 
+const TARGET = 'PaymentOpenGuard1761500000005';
+const executed = async () => (await db.query(`SELECT name FROM typeorm_migrations ORDER BY id`)).rows.map((r) => r.name as string);
+/** Undoes PaymentOpenGuard and the migrations after it (it is not necessarily the last one); returns their names in order. */
+async function undoPaymentOpenGuard(): Promise<string[]> {
+  const names = await executed();
+  const after = names.slice(names.indexOf(TARGET));
+  for (let i = 0; i < after.length; i++) await ds.undoLastMigration({ transaction: 'each' });
+  return after;
+}
+
 beforeAll(async () => {
   /* eslint-disable @typescript-eslint/no-var-requires */
   const { createDataSource, runMigrations } = require('../src/database/data-source');
@@ -44,10 +54,11 @@ afterAll(async () => {
 describe('EF-ABO-01 PAY-OPEN: migration and contract', () => {
   it('migration PaymentOpenGuard: up, down, up', async () => {
     expect(await indexExists()).toBe(true);
-    await ds.undoLastMigration({ transaction: 'each' });
+    const after = await undoPaymentOpenGuard();
+    expect(await executed()).not.toContain(TARGET);
     expect(await indexExists()).toBe(false);
     const done = await ds.runMigrations({ transaction: 'each' });
-    expect(done.map((m) => m.name)).toEqual(['PaymentOpenGuard1761500000005']);
+    expect(done.map((m) => m.name)).toEqual(after);
     expect(await indexExists()).toBe(true);
   });
 
@@ -72,7 +83,7 @@ describe('EF-ABO-01 PAY-OPEN: migration and contract', () => {
   });
 
   it('up stops on existing duplicates (two plans included), lists them, and changes no payment', async () => {
-    await ds.undoLastMigration({ transaction: 'each' });
+    await undoPaymentOpenGuard();
     const payer = randomUUID();
     await insert(payer, 'en_attente');
     await insert(payer, 'a_verifier', 'structure');
