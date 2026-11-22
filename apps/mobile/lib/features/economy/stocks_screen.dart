@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
+import '../home/home_data.dart' show farmCurrencyProvider;
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -97,7 +98,7 @@ class _StockMovementFormScreenState extends ConsumerState<StockMovementFormScree
     super.dispose();
   }
 
-  Future<void> _save(String currency, Map<String, double> summary) async {
+  Future<void> _save(String? currency, Map<String, double> summary) async {
     if (!(_form.currentState?.validate() ?? false) || _item == null) {
       if (_item == null) showSnack(context, context.tr('err_item'));
       return;
@@ -125,7 +126,7 @@ class _StockMovementFormScreenState extends ConsumerState<StockMovementFormScree
       'direction': _direction,
       'quantity': qty,
       'unit': res?.get('stock_item', _item!)?['unit'],
-      if (cost != null) 'unit_cost': {'amount_minor': cost, 'currency': currency},
+      if (cost != null && currency != null) 'unit_cost': {'amount_minor': cost, 'currency': currency},
       if (_supplier.text.trim().isNotEmpty) 'supplier': _supplier.text.trim(),
       if (_lot.text.trim().isNotEmpty) 'lot_no': _lot.text.trim(),
       if (_expiry != null) 'expiry_date': _expiry,
@@ -143,7 +144,7 @@ class _StockMovementFormScreenState extends ConsumerState<StockMovementFormScree
   @override
   Widget build(BuildContext context) {
     final res = ref.watch(resolutionProvider).valueOrNull;
-    final farm = ref.watch(currentFarmProvider).valueOrNull;
+    final fc = ref.watch(farmCurrencyProvider).valueOrNull;
     final summary = ref.watch(_stockSummaryProvider).valueOrNull ?? const <String, double>{};
     final subjects = ref.watch(subjectsProvider).valueOrNull ?? const <Subject>[];
     final lang = context.lang;
@@ -155,7 +156,7 @@ class _StockMovementFormScreenState extends ConsumerState<StockMovementFormScree
       formKey: _form,
       title: context.tr('new_stock_movement'),
       busy: _busy,
-      onSave: () => _save(farm?.currency ?? 'XAF', summary),
+      onSave: () => _save(fc?.code, summary),
       children: [
         LabeledDropdown(
           label: '${context.tr('stock_item')} *',
@@ -188,8 +189,12 @@ class _StockMovementFormScreenState extends ConsumerState<StockMovementFormScree
         if (_direction == 'entree') ...[
           TextFormField(
             controller: _cost,
+            enabled: fc != null,
             keyboardType: TextInputType.number,
-            decoration: InputDecoration(labelText: context.tr('unit_cost')),
+            decoration: InputDecoration(
+                labelText: context.tr('unit_cost'),
+                suffixText: fc?.symbol,
+                helperText: fc == null ? context.tr('currency_unknown') : null),
           ),
           TextFormField(controller: _supplier, decoration: InputDecoration(labelText: context.tr('supplier'))),
           TextFormField(controller: _lot, decoration: InputDecoration(labelText: context.tr('product_lot'))),

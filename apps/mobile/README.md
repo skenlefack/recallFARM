@@ -84,7 +84,6 @@ s'affiche sous le champ.
 | Clé | Défaut | Rôle |
 |---|---|---|
 | `API_BASE_URL` | `http://10.0.2.2:8080/v1` | base de l'API (gateway) |
-| `DEFAULT_COUNTRY` | `CM` | pays prérempli (E04) |
 
 ### Polices (embarquées, ADR-003)
 Bricolage Grotesque (titres 600/700/800), IBM Plex Sans (texte 400–700) et IBM Plex Mono (chiffres

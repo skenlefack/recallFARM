@@ -25,7 +25,8 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
   final _region = TextEditingController();
   final _area = TextEditingController();
   final _manager = TextEditingController();
-  String _country = 'CM';
+  /// No default: the farmer picks among the published country packs.
+  String? _country;
   bool _calendar = true;
   bool _busy = false;
 
@@ -46,27 +47,29 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
 
   Future<void> _save(List<ParamPack> packs) async {
     if (!(_form.currentState?.validate() ?? false)) return;
+    final country = _country;
+    if (country == null) return;
     setState(() => _busy = true);
     final session = ref.read(sessionProvider);
     final repo = ref.read(repositoryProvider);
     final paramsRepo = ref.read(paramsRepositoryProvider);
-    final pays = packs.where((p) => p.code == 'pays.$_country').toList();
-    final currency = pays.isEmpty ? 'XAF' : (pays.first.currency ?? 'XAF');
+    final pays = packs.where((p) => p.level == 'pays' && p.country == country).toList();
+    final currency = pays.isEmpty ? null : pays.first.currency;
     final farmId = Ids.newId();
     final area = double.tryParse(_area.text.replaceAll(',', '.'));
     await repo.saveFarm({
       'id': farmId,
       'name': _name.text.trim(),
       'speculations': session.speculations,
-      'country': _country,
+      'country': country,
       if (_region.text.trim().isNotEmpty) 'region': _region.text.trim(),
-      'currency': currency,
+      if (currency != null) 'currency': currency,
       if (area != null) 'area_ha': area,
       if (_manager.text.trim().isNotEmpty) 'manager_name': _manager.text.trim(),
     });
     if (_calendar) {
       // EF-ONB-04: activate the speculation's standard calendar (pack task templates).
-      final res = await paramsRepo.resolve(country: _country, speculations: session.speculations);
+      final res = await paramsRepo.resolve(country: country, speculations: session.speculations);
       final hasChair = session.speculations.contains('volaille');
       for (final t in res.ofKind('task_template')) {
         if (t['production_type'] == 'chair' && !hasChair) continue;
@@ -95,8 +98,7 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
       for (final p in packs)
         if (p.level == 'pays' && p.country != null) p.country!: p.currency ?? ''
     };
-    if (countries.isEmpty) countries['CM'] = 'XAF';
-    final currency = countries[_country] ?? 'XAF';
+    final currency = countries[_country];
     return OnboardingScaffold(
       step: 4,
       title: context.tr('onb_farm_title'),
@@ -118,18 +120,20 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
             ),
             const SizedBox(height: 14),
             DropdownButtonFormField<String>(
-              initialValue: countries.containsKey(_country) ? _country : countries.keys.first,
+              initialValue: countries.containsKey(_country) ? _country : null,
               dropdownColor: RfColors.panel,
               decoration: InputDecoration(labelText: '${context.tr('country')} *'),
               items: [
                 for (final c in countries.keys)
                   DropdownMenuItem(value: c, child: Text(context.tr('country_$c'))),
               ],
-              onChanged: (v) => setState(() => _country = v ?? 'CM'),
+              validator: (v) => v == null ? context.tr('err_country') : null,
+              onChanged: (v) => setState(() => _country = v),
             ),
             const SizedBox(height: 6),
-            Text(context.tr('currency_is', {'currency': currency}),
-                style: RfType.body(size: 12, color: RfColors.textMuted)),
+            if (currency != null && currency.isNotEmpty)
+              Text(context.tr('currency_is', {'currency': currency}),
+                  style: RfType.body(size: 12, color: RfColors.textMuted)),
             const SizedBox(height: 14),
             TextFormField(controller: _region, decoration: InputDecoration(labelText: context.tr('region'))),
             const SizedBox(height: 14),

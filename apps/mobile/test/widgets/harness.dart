@@ -13,6 +13,7 @@ import 'package:recallfarm/core/api/api_client.dart';
 import 'package:recallfarm/core/data/providers.dart';
 import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/entitlements/entitlements.dart';
+import 'package:recallfarm/core/params/params_repository.dart';
 import 'package:recallfarm/core/params/resolution.dart';
 import 'package:recallfarm/core/session/session.dart';
 import 'package:recallfarm/core/sync/connectivity_service.dart';
@@ -34,6 +35,11 @@ class FakeDb implements LocalDb {
   Stream<String> get changes => _changes.stream;
 
   void seed(String table, List<Map<String, dynamic>> rows) => tables[table] = [for (final r in rows) {...r}];
+
+  @override
+  Future<List<Map<String, Object?>>> packs() async => [
+        for (final r in tables['param_packs'] ?? const <Map<String, dynamic>>[]) {...r}
+      ];
 
   @override
   Future<String?> getKv(String key) async => kv[key];
@@ -263,14 +269,14 @@ Map<String, dynamic> farmRow() => {
     };
 
 class Rig {
-  Rig({FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements})
+  Rig({FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements, Map<String, dynamic>? farm})
       : db = db ?? FakeDb(),
         api = api ?? FakeApi((m, p, b) => throw offlineError()),
         connectivity = FakeConnectivity(isOnline: online),
         entitlements = FakeEntitlements(entitlements),
         session = FakeSession(),
         sync = FakeSync() {
-    this.db.seed('farms', [farmRow()]);
+    this.db.seed('farms', [farm ?? farmRow()]);
   }
 
   final FakeDb db;
@@ -283,6 +289,7 @@ class Rig {
 
   List<Override> get overrides => [
         localDbProvider.overrideWithValue(db),
+        paramsRepositoryProvider.overrideWithValue(ParamsRepository(db, api)),
         apiClientProvider.overrideWithValue(api),
         sessionProvider.overrideWith((ref) => session),
         connectivityProvider.overrideWith((ref) => connectivity),

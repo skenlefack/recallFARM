@@ -42,13 +42,38 @@ class HomeData {
   return (symbol: (c?['symbol'] ?? code).toString(), minorUnit: (c?['minor_unit'] as num?)?.toInt() ?? 0);
 }
 
+/// Currency of the active farm: ISO code, display symbol and minor unit.
+class FarmCurrency {
+  const FarmCurrency(this.code, this.symbol, this.minorUnit);
+  final String code;
+  final String symbol;
+  final int minorUnit;
+}
+
+/// Farm currency: the farm's own (returned by the API) or, failing that, the one of
+/// the resolved country pack. `null` when neither is known: nothing is invented.
+final farmCurrencyProvider = FutureProvider<FarmCurrency?>((ref) async {
+  ref.watch(dbRevisionProvider);
+  final farm = await ref.watch(currentFarmProvider.future);
+  final res = await ref.watch(resolutionProvider.future);
+  var code = farm?.currency;
+  if (code == null && farm?.country != null) {
+    final packs = await ref.read(paramsRepositoryProvider).allPacks();
+    for (final p in packs) {
+      if (p.level == 'pays' && p.country == farm!.country && p.currency != null) code = p.currency;
+    }
+  }
+  if (code == null) return null;
+  final c = currencyOf(res, code);
+  return FarmCurrency(code, c.symbol, c.minorUnit);
+});
+
 /// Home (E10) data computed locally (works offline).
 final homeDataProvider = FutureProvider<HomeData>((ref) async {
   ref.watch(dbRevisionProvider);
   final farm = await ref.watch(currentFarmProvider.future);
   final reminders = await ref.watch(remindersProvider.future);
   final tasks = await ref.watch(tasksProvider.future);
-  final res = await ref.watch(resolutionProvider.future);
   final repo = ref.read(repositoryProvider);
   final farmId = farm?.id ?? ref.read(sessionProvider).farmId!;
   final today = Dates.today();
@@ -124,7 +149,7 @@ final homeDataProvider = FutureProvider<HomeData>((ref) async {
   final margin = await repo.margin(farmId, monthStart, today);
   final prevMargin = await repo.margin(farmId, prevStart, prevEnd);
   final delta = prevMargin == 0 ? null : (margin - prevMargin) / prevMargin.abs() * 100;
-  final cur = currencyOf(res, farm?.currency ?? 'XAF');
+  final cur = await ref.watch(farmCurrencyProvider.future);
 
   final alerts = await repo.alerts(farmId);
   return HomeData(
@@ -133,8 +158,8 @@ final homeDataProvider = FutureProvider<HomeData>((ref) async {
     kpi: kpi,
     marginMinor: margin,
     marginDeltaPct: delta,
-    currencySymbol: cur.symbol,
-    minorUnit: cur.minorUnit,
+    currencySymbol: cur?.symbol ?? '',
+    minorUnit: cur?.minorUnit ?? 0,
     openCriticalAlerts: [
       for (final a in alerts)
         if (a['severity'] == 'critique' && (a['status'] == 'ouverte' || a['status'] == 'escaladee')) a

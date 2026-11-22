@@ -6,10 +6,6 @@ class AppConfig {
   static const String apiBaseUrl =
       String.fromEnvironment('API_BASE_URL', defaultValue: 'http://10.0.2.2:8080/v1');
 
-  /// Country used when creating a farm offline (prefilled; editable in E04).
-  static const String defaultCountry =
-      String.fromEnvironment('DEFAULT_COUNTRY', defaultValue: 'CM');
-
   /// Sync period while the app is in the foreground.
   static const Duration syncPeriod = Duration(minutes: 15);
 

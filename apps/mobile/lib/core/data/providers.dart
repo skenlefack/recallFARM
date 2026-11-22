@@ -71,7 +71,7 @@ final resolutionProvider = FutureProvider<Resolution>((ref) async {
   final session = ref.read(sessionProvider);
   final params = ref.read(paramsRepositoryProvider);
   return params.resolve(
-    country: farm?.country ?? 'CM',
+    country: farm?.country ?? '',
     speculations: farm?.speculations ?? session.speculations,
     organisationId: farm?.organisationId,
   );

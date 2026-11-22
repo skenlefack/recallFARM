@@ -12,7 +12,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
-import '../home/home_data.dart' show currencyOf;
+import '../home/home_data.dart' show farmCurrencyProvider;
 import 'economy_common.dart';
 
 /// `expense_category` (dossier 03) subset relevant to the MVP filières.
@@ -46,11 +46,9 @@ class ExpensesScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final list = ref.watch(_expensesProvider).valueOrNull ?? const [];
-    final res = ref.watch(resolutionProvider).valueOrNull;
-    final farm = ref.watch(currentFarmProvider).valueOrNull;
     final lang = context.lang;
-    final currency = farm?.currency ?? 'XAF';
-    final cur = res == null ? (symbol: currency, minorUnit: 0) : currencyOf(res, currency);
+    final fc = ref.watch(farmCurrencyProvider).valueOrNull;
+    final cur = (symbol: fc?.symbol ?? '', minorUnit: fc?.minorUnit ?? 0);
     final month = Dates.monthStart(Dates.today());
     final total = list
         .where((e) => (e['expense_date']?.toString() ?? '').compareTo(month) >= 0)
@@ -160,11 +158,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final farm = ref.watch(currentFarmProvider).valueOrNull;
     final res = ref.watch(resolutionProvider).valueOrNull;
     final lang = context.lang;
-    final currency = farm?.currency ?? 'XAF';
-    final cur = res == null ? (symbol: currency, minorUnit: 0) : currencyOf(res, currency);
+    final cur = ref.watch(farmCurrencyProvider).valueOrNull;
     final items = res == null
         ? const <String>[]
         : res.ofKind('stock_item').map((i) => i['code'].toString()).toList();
@@ -172,7 +168,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       formKey: _form,
       title: context.tr('new_expense'),
       busy: _busy,
-      onSave: () => _save(currency),
+      onSave: cur == null ? null : () => _save(cur.code),
       children: [
         LabeledDropdown(
           label: '${context.tr('category')} *',
@@ -188,10 +184,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
             Expanded(
               child: TextFormField(
                 controller: _amount,
+                enabled: cur != null,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9 ,.]'))],
                 style: RfType.mono(size: 18, color: RfColors.text),
-                decoration: InputDecoration(labelText: '${context.tr('amount')} *', suffixText: cur.symbol),
+                decoration: InputDecoration(labelText: '${context.tr('amount')} *', suffixText: cur?.symbol, helperText: cur == null ? context.tr('currency_unknown') : null),
                 validator: (v) => (parseAmount(v ?? '') ?? -1) >= 0 ? null : context.tr('err_number'),
               ),
             ),
