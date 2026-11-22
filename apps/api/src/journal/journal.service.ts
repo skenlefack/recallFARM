@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { dbOf } from '../common/tx-context';
 import { DataSource } from 'typeorm';
 import { AlertsService } from '../alerts/alerts.service';
 import { AccessService } from '../common/access.service';
@@ -60,6 +61,10 @@ export function mergeDailyLogs(server: Partial<DailyLog>, incoming: Partial<Dail
 
 @Injectable()
 export class JournalService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(
     private readonly ds: DataSource,
     private readonly access: AccessService,
@@ -75,7 +80,7 @@ export class JournalService {
 
   async list(user: AuthUser, farmId: string, q: { subject_type?: string; subject_id?: string; date_from?: string; date_to?: string }, offset: number, take: number) {
     await this.access.farm(user, farmId);
-    const qb = this.ds.getRepository(DailyLog).createQueryBuilder('l').where('l.farm_id = :farmId', { farmId });
+    const qb = this.db.getRepository(DailyLog).createQueryBuilder('l').where('l.farm_id = :farmId', { farmId });
     if (q.subject_type) qb.andWhere('l.subject_type = :st', { st: q.subject_type });
     if (q.subject_id) qb.andWhere('l.subject_id = :sid', { sid: q.subject_id });
     if (q.date_from) qb.andWhere('l.log_date >= :df', { df: q.date_from });
@@ -83,14 +88,14 @@ export class JournalService {
     const rows = await qb.orderBy('l.log_date', 'DESC').skip(offset).take(take).getMany();
     const ids = [...new Set(rows.map((r) => r.subject_id))];
     const names: Array<{ id: string; name: string }> = ids.length
-      ? await this.ds.query(`SELECT id, name FROM batches WHERE id = ANY($1) UNION ALL SELECT id, name FROM dogs WHERE id = ANY($1) UNION ALL SELECT id, coalesce(name, tag) FROM animals WHERE id = ANY($1)`, [ids])
+      ? await this.db.query(`SELECT id, name FROM batches WHERE id = ANY($1) UNION ALL SELECT id, name FROM dogs WHERE id = ANY($1) UNION ALL SELECT id, coalesce(name, tag) FROM animals WHERE id = ANY($1)`, [ids])
       : [];
     const map = new Map(names.map((n) => [n.id, n.name]));
     return rows.map((r) => Object.assign(r, { subject_name: map.get(r.subject_id) ?? null }));
   }
 
   async findBySubjectDate(subjectType: string, subjectId: string, date: string): Promise<DailyLog | null> {
-    return this.ds.getRepository(DailyLog).findOne({ where: { subject_type: subjectType, subject_id: subjectId, log_date: date } });
+    return this.db.getRepository(DailyLog).findOne({ where: { subject_type: subjectType, subject_id: subjectId, log_date: date } });
   }
 
   private presentBefore(subject: SubjectInfo, existing: DailyLog | null): number | null {
@@ -111,7 +116,7 @@ export class JournalService {
     const farm = await this.access.farm(user, subject.farm_id);
     if (!isDateString(input.log_date)) throw Errors.validation({ log_date: 'date attendue (AAAA-MM-JJ)' });
     if (input.log_date > todayIn()) throw Errors.validation({ log_date: 'date future interdite' });
-    const repo = this.ds.getRepository(DailyLog);
+    const repo = this.db.getRepository(DailyLog);
     const byId = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     const bySubjectDate = await this.findBySubjectDate(subject.type, subject.id, input.log_date);
     if (bySubjectDate && bySubjectDate.id !== input.id) {
@@ -177,7 +182,7 @@ export class JournalService {
   }
 
   async get(user: AuthUser, id: string): Promise<DailyLog> {
-    const l = await this.ds.getRepository(DailyLog).findOne({ where: { id } });
+    const l = await this.db.getRepository(DailyLog).findOne({ where: { id } });
     if (!l) throw Errors.notFound('Journal');
     await this.access.farm(user, l.farm_id);
     return l;

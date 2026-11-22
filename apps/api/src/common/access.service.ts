@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { dbOf } from './tx-context';
 import { DataSource } from 'typeorm';
 import { Farm, Membership } from '../database/entities';
 import { AuthUser, hasPlatformRole } from './auth';
@@ -10,11 +11,15 @@ export const ORG_MANAGER_ROLES = ['admin', 'proprietaire', 'veterinaire'];
 /** Role and scope checks: platform roles, membership roles, farm ownership and agent scope (05 §22). */
 @Injectable()
 export class AccessService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(private readonly ds: DataSource) {}
 
   /** Farms the user works on directly: owned + agent scope (+ every org farm for org managers when asked). */
   async farmIds(user: AuthUser, opts: { includeOrgManaged?: boolean } = {}): Promise<string[]> {
-    const rows: Array<{ id: string }> = await this.ds.query(
+    const rows: Array<{ id: string }> = await this.db.query(
       `SELECT f.id FROM farms f
         WHERE f.deleted_at IS NULL AND (
           f.owner_id = $1 OR EXISTS (
@@ -31,7 +36,7 @@ export class AccessService {
   async canAccessFarm(user: AuthUser, farm: Farm): Promise<boolean> {
     if (farm.owner_id === user.id || hasPlatformRole(user, 'support')) return true;
     if (!farm.organisation_id) return false;
-    const m = await this.ds.getRepository(Membership).findOne({
+    const m = await this.db.getRepository(Membership).findOne({
       where: { user_id: user.id, organisation_id: farm.organisation_id, status: 'actif' },
     });
     if (!m) return false;
@@ -42,7 +47,7 @@ export class AccessService {
   /** Loads a farm and checks access (404 when unknown, 403 when out of scope). Memoised inside `RequestMemo.run` (sync push). */
   async farm(user: AuthUser, farmId: string): Promise<Farm> {
     const farm = await RequestMemo.get(`farm:${user.id}:${farmId}`, async () => {
-      const f = await this.ds.getRepository(Farm).findOne({ where: { id: farmId } });
+      const f = await this.db.getRepository(Farm).findOne({ where: { id: farmId } });
       if (!f) throw Errors.notFound('Exploitation');
       if (!(await this.canAccessFarm(user, f))) throw Errors.forbidden("Cette exploitation n'est pas dans votre périmètre");
       return f;
@@ -52,7 +57,7 @@ export class AccessService {
   }
 
   async membership(user: AuthUser, organisationId: string): Promise<Membership | null> {
-    return this.ds.getRepository(Membership).findOne({ where: { user_id: user.id, organisation_id: organisationId, status: 'actif' } });
+    return this.db.getRepository(Membership).findOne({ where: { user_id: user.id, organisation_id: organisationId, status: 'actif' } });
   }
 
   async assertOrgMember(user: AuthUser, organisationId: string): Promise<Membership | null> {

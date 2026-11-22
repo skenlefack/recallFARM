@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { dbOf } from '../common/tx-context';
 import { DataSource } from 'typeorm';
 import { dateIn } from '../common/dates';
 import { Errors } from '../common/errors';
@@ -25,21 +26,25 @@ export interface SubjectInfo {
 /** Polymorphic subject lookup (03 §0.3, RG-MDD-04). */
 @Injectable()
 export class SubjectsService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(private readonly ds: DataSource) {}
 
   async load(type: string, id: string, opts: { withDeleted?: boolean } = {}): Promise<SubjectInfo> {
     if (type === 'batch') {
-      const b = await this.ds.getRepository(Batch).findOne({ where: { id }, withDeleted: opts.withDeleted });
+      const b = await this.db.getRepository(Batch).findOne({ where: { id }, withDeleted: opts.withDeleted });
       if (!b) throw Errors.notFound('Lot');
       return this.fromBatch(b);
     }
     if (type === 'dog') {
-      const d = await this.ds.getRepository(Dog).findOne({ where: { id }, withDeleted: opts.withDeleted });
+      const d = await this.db.getRepository(Dog).findOne({ where: { id }, withDeleted: opts.withDeleted });
       if (!d) throw Errors.notFound('Chien');
       return this.fromDog(d);
     }
     if (type === 'animal') {
-      const a = await this.ds.getRepository(Animal).findOne({ where: { id }, withDeleted: opts.withDeleted });
+      const a = await this.db.getRepository(Animal).findOne({ where: { id }, withDeleted: opts.withDeleted });
       if (!a) throw Errors.notFound('Animal');
       return {
         type: 'animal', id: a.id, farm_id: a.farm_id, species: a.species, production_type: null,

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { dbOf } from '../common/tx-context';
 import { DataSource } from 'typeorm';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
@@ -89,6 +90,10 @@ export interface ExpenseInput {
 
 @Injectable()
 export class StockSalesService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(
     private readonly ds: DataSource,
     private readonly access: AccessService,
@@ -116,7 +121,7 @@ export class StockSalesService {
 
   async listMovements(user: AuthUser, farmId: string, offset: number, take: number) {
     await this.access.farm(user, farmId);
-    return this.ds.getRepository(StockMovement).find({ where: { farm_id: farmId }, order: { movement_date: 'DESC', created_at: 'DESC' }, skip: offset, take });
+    return this.db.getRepository(StockMovement).find({ where: { farm_id: farmId }, order: { movement_date: 'DESC', created_at: 'DESC' }, skip: offset, take });
   }
 
   async upsertMovement(user: AuthUser, farmId: string, input: MovementInput, opts: WriteOpts = {}) {
@@ -128,7 +133,7 @@ export class StockSalesService {
     if (!(input.quantity > 0) && input.direction !== 'ajustement') fields.quantity = 'quantité > 0';
     if (input.expiry_date && !isDateString(input.expiry_date)) fields.expiry_date = 'date attendue (AAAA-MM-JJ)';
     if (Object.keys(fields).length) throw Errors.validation(fields);
-    const repo = this.ds.getRepository(StockMovement);
+    const repo = this.db.getRepository(StockMovement);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
     const row = existing ?? repo.create({ id: input.id, farm_id: farmId, created_by: user.id });
@@ -159,15 +164,15 @@ export class StockSalesService {
     await this.access.farm(user, farmId);
     const items = await this.stockItems(user, farmId);
     const today = todayIn();
-    const rows: Array<{ item_id: string; qty: number; out14: number }> = await this.ds.query(
+    const rows: Array<{ item_id: string; qty: number; out14: number }> = await this.db.query(
       `SELECT item_id,
               sum(CASE direction WHEN 'entree' THEN quantity WHEN 'sortie' THEN -quantity ELSE quantity END)::float AS qty,
               sum(CASE WHEN direction = 'sortie' AND movement_date > $2::date - 14 THEN quantity ELSE 0 END)::float AS out14
          FROM stock_movements WHERE farm_id = $1 AND deleted_at IS NULL GROUP BY item_id`,
       [farmId, today],
     );
-    const thresholds: Array<{ item_id: string; min_quantity: number }> = await this.ds.query(`SELECT item_id, min_quantity FROM stock_thresholds WHERE farm_id = $1`, [farmId]);
-    const expiring: Array<{ item_id: string; lot_no: string | null; expiry_date: string; quantity: number }> = await this.ds.query(
+    const thresholds: Array<{ item_id: string; min_quantity: number }> = await this.db.query(`SELECT item_id, min_quantity FROM stock_thresholds WHERE farm_id = $1`, [farmId]);
+    const expiring: Array<{ item_id: string; lot_no: string | null; expiry_date: string; quantity: number }> = await this.db.query(
       `SELECT item_id, lot_no, expiry_date::text, quantity::float FROM stock_movements
         WHERE farm_id = $1 AND deleted_at IS NULL AND direction = 'entree' AND expiry_date IS NOT NULL AND expiry_date <= $2::date
         ORDER BY expiry_date`,
@@ -197,7 +202,7 @@ export class StockSalesService {
 
   async listSales(user: AuthUser, farmId: string, offset: number, take: number) {
     await this.access.farm(user, farmId);
-    return this.ds.getRepository(Sale).find({ where: { farm_id: farmId }, order: { sale_date: 'DESC', created_at: 'DESC' }, skip: offset, take });
+    return this.db.getRepository(Sale).find({ where: { farm_id: farmId }, order: { sale_date: 'DESC', created_at: 'DESC' }, skip: offset, take });
   }
 
   async upsertSale(user: AuthUser, farmId: string, input: SaleInput, opts: WriteOpts = {}) {
@@ -216,7 +221,7 @@ export class StockSalesService {
       if (subject.farm_id !== farmId) throw Errors.validation({ subject_id: 'sujet d’une autre exploitation' });
       const col = WITHDRAWAL_BY_PRODUCT[input.product];
       if (col) {
-        const rows: Array<{ until: string }> = await this.ds.query(
+        const rows: Array<{ until: string }> = await this.db.query(
           `SELECT max(${col})::text AS until FROM health_events WHERE subject_type = $1 AND subject_id = $2 AND deleted_at IS NULL AND ${col} >= $3::date`,
           [subject.type, subject.id, input.sale_date],
         );
@@ -225,7 +230,7 @@ export class StockSalesService {
         }
       }
     }
-    const repo = this.ds.getRepository(Sale);
+    const repo = this.db.getRepository(Sale);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
     const row = existing ?? repo.create({ id: input.id, farm_id: farmId, created_by: user.id });
@@ -262,7 +267,7 @@ export class StockSalesService {
 
   async listExpenses(user: AuthUser, farmId: string, offset: number, take: number) {
     await this.access.farm(user, farmId);
-    return this.ds.getRepository(Expense).find({ where: { farm_id: farmId }, order: { expense_date: 'DESC', created_at: 'DESC' }, skip: offset, take });
+    return this.db.getRepository(Expense).find({ where: { farm_id: farmId }, order: { expense_date: 'DESC', created_at: 'DESC' }, skip: offset, take });
   }
 
   async upsertExpense(user: AuthUser, farmId: string, input: ExpenseInput, opts: WriteOpts = {}) {
@@ -273,7 +278,7 @@ export class StockSalesService {
     if (input.payment_method && !PAYMENT_METHODS.includes(input.payment_method)) fields.payment_method = 'moyen de paiement inconnu';
     if (input.amount.currency !== farm.currency) fields['amount.currency'] = `devise de l’exploitation attendue (${farm.currency})`;
     if (Object.keys(fields).length) throw Errors.validation(fields);
-    const repo = this.ds.getRepository(Expense);
+    const repo = this.db.getRepository(Expense);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
     const row = existing ?? repo.create({ id: input.id, farm_id: farmId, created_by: user.id });
@@ -300,7 +305,7 @@ export class StockSalesService {
 
   // ---- KPIs ----------------------------------------------------------------------------
   async monthMargin(farm: Farm, month = todayIn().slice(0, 7)) {
-    const rows: Array<{ rev: number; exp: number }> = await this.ds.query(
+    const rows: Array<{ rev: number; exp: number }> = await this.db.query(
       `SELECT
          (SELECT COALESCE(sum(amount_minor),0) FROM products_sales WHERE farm_id = $1 AND deleted_at IS NULL AND to_char(sale_date,'YYYY-MM') = $2 AND currency = $3)::bigint AS rev,
          (SELECT COALESCE(sum(amount_minor),0) FROM expenses WHERE farm_id = $1 AND deleted_at IS NULL AND to_char(expense_date,'YYYY-MM') = $2 AND currency = $3)::bigint AS exp`,
@@ -320,15 +325,15 @@ export class StockSalesService {
     const from = addDays(today, -(days - 1));
     const kpis = objectsOfKind<{ code: string; expr: string; unit?: string; thresholds?: { red?: string; amber?: string }; production_type?: string }>(resolved, 'kpi');
     const out: Array<Record<string, unknown>> = [];
-    const batches: Array<Record<string, any>> = await this.ds.query(`SELECT * FROM batches WHERE farm_id = $1 AND deleted_at IS NULL AND status = 'en_cours'`, [farmId]);
+    const batches: Array<Record<string, any>> = await this.db.query(`SELECT * FROM batches WHERE farm_id = $1 AND deleted_at IS NULL AND status = 'en_cours'`, [farmId]);
     for (const b of batches) {
-      const agg: Array<{ eggs: number | null; present: number | null; mortality: number; feed: number | null; n: number }> = await this.ds.query(
+      const agg: Array<{ eggs: number | null; present: number | null; mortality: number; feed: number | null; n: number }> = await this.db.query(
         `SELECT sum(eggs)::float AS eggs, sum(present_count)::float AS present, sum(mortality)::int AS mortality, sum(feed_kg)::float AS feed, count(*)::int AS n
            FROM daily_logs WHERE subject_type = 'batch' AND subject_id = $1 AND deleted_at IS NULL AND log_date BETWEEN $2 AND $3`,
         [b.id, from, today],
       );
       const a = agg[0];
-      const feedAll: Array<{ feed: number | null }> = await this.ds.query(
+      const feedAll: Array<{ feed: number | null }> = await this.db.query(
         `SELECT sum(feed_kg)::float AS feed FROM daily_logs WHERE subject_type = 'batch' AND subject_id = $1 AND deleted_at IS NULL`,
         [b.id],
       );

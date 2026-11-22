@@ -13,6 +13,7 @@ import { AnimalInput, BatchInput, DogInput, LivestockService } from '../livestoc
 import { ParamsService } from '../params/params.service';
 import { isInfrastructureError, isTimeoutError } from '../common/infra-errors';
 import { config } from '../config';
+import { dbOf, TxContext } from '../common/tx-context';
 import { ExpenseInput, MovementInput, SaleInput, StockSalesService } from '../stock-sales/stock-sales.service';
 
 export const PUSH_ENTITIES = ['farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'tasks', 'stock_movements', 'sales', 'expenses'] as const;
@@ -107,9 +108,23 @@ function clean(row: Record<string, unknown> | null): Record<string, unknown> | n
 }
 
 /** Money fields accept both API (`{amount_minor, currency}`) and column (`*_minor` + currency) shapes. */
-function normaliseMoney(entity: string, d: Record<string, unknown>): Record<string, unknown> {
+const MONEY_ENTITIES = ['sales', 'expenses', 'health_events', 'stock_movements'];
+const MINOR_FIELDS = ['unit_price_minor', 'amount_minor', 'cost_minor', 'unit_cost_minor'];
+
+/** True when the change carries a flat `*_minor` amount without its currency: the currency then comes from the farm, never from a default. */
+function needsFarmCurrency(entity: string, d: Record<string, unknown>): boolean {
+  return MONEY_ENTITIES.includes(entity) && !d.currency && MINOR_FIELDS.some((k) => d[k] !== null && d[k] !== undefined);
+}
+
+/** `fallbackCurrency` = currency of the farm of the change; with no currency at all the change is rejected (no invented currency). */
+function normaliseMoney(entity: string, d: Record<string, unknown>, fallbackCurrency?: string): Record<string, unknown> {
   const out = { ...d };
-  const m = (minor: unknown, currency: unknown) => (minor === null || minor === undefined ? undefined : { amount_minor: Number(minor), currency: String(currency ?? 'XAF') });
+  const m = (minor: unknown, currency: unknown) => {
+    if (minor === null || minor === undefined) return undefined;
+    const cur = currency ?? fallbackCurrency;
+    if (!cur) throw Errors.validation({ currency: 'devise introuvable pour ce montant' });
+    return { amount_minor: Number(minor), currency: String(cur) };
+  };
   // Only set a money object when there is an amount: an explicit `undefined` would erase the stored amount in a partial change.
   const set = (key: string, field: string) => {
     const v = m(out[field], out.currency);
@@ -143,8 +158,12 @@ export class SyncService {
     private readonly params: ParamsService,
   ) {}
 
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   private async row(entity: string, id: string): Promise<Record<string, unknown> | null> {
-    const rows = await this.ds.query(`SELECT * FROM ${TABLE[entity]} WHERE id = $1`, [id]);
+    const rows = await this.db.query(`SELECT * FROM ${TABLE[entity]} WHERE id = $1`, [id]);
     return clean(rows[0] ?? null);
   }
 
@@ -259,18 +278,14 @@ export class SyncService {
       }
       seen.set(key, i);
       await this.holdLease(lease);
-      const pending = await this.one(user, deviceId, ch, lease);
-      const { outcomes: out, stored } = await this.finalize(user, [ch], [pending]);
-      outcomes.push(out[0]);
-      // Rejections are not recorded so that a corrected change can be replayed with the same client_rev.
-      if (stored[0]) await this.writeReceipt(user, deviceId, ch, stored[0], lease);
+      outcomes.push(await this.one(user, deviceId, ch, lease));
     }
     return outcomes;
   }
 
   /** The receipt is only written while we still own the lease: a push that lost it must not acknowledge anything. */
   private async writeReceipt(user: AuthUser, deviceId: string, ch: PushChange, stored: Stored, lease: Lease): Promise<void> {
-    const res: Array<{ held: number }> = await this.ds.query(
+    const res: Array<{ held: number }> = await this.db.query(
       `WITH held AS (SELECT 1 FROM sync_push_locks WHERE user_id = $5::uuid AND device_id = $4 AND owner = $7::uuid FOR SHARE),
             ins AS (
               INSERT INTO sync_receipts (entity, entity_id, client_rev, device_id, user_id, outcome)
@@ -300,22 +315,42 @@ export class SyncService {
     return `${user.id}:${deviceId}:${ch.id}:${ch.client_rev}`;
   }
 
-  private async one(user: AuthUser, deviceId: string, ch: PushChange, lease: Lease): Promise<Pending> {
+  /**
+   * Builds the outcome of a change and records its receipt. Rejections are not recorded so that a corrected change can be
+   * replayed with the same client_rev.
+   */
+  private async settle(user: AuthUser, deviceId: string, ch: PushChange, pending: Pending, lease: Lease): Promise<Outcome> {
+    const { outcomes, stored } = await this.finalize(user, [ch], [pending]);
+    if (stored[0]) await this.writeReceipt(user, deviceId, ch, stored[0], lease);
+    return outcomes[0];
+  }
+
+  /**
+   * One change = one transaction, receipt included (Q-SYNC-01): the write, the conflict audit, the recount and the
+   * receipt commit or roll back together. An infrastructure failure at any point leaves nothing behind, so the device's
+   * resend is applied once (a journal merge cannot be counted twice).
+   */
+  private async one(user: AuthUser, deviceId: string, ch: PushChange, lease: Lease): Promise<Outcome> {
     const state = { existed: true };
     const stuckKey = this.stuckKey(user, deviceId, ch);
     if ((this.stuck.get(stuckKey)?.n ?? 0) >= STUCK_AFTER) {
       // The same change timed out in the database (statement / lock timeout) in 3 pushes: reject it, the queue must go on.
       this.stuck.delete(stuckKey);
       this.logger.error(`push ${ch.entity}/${ch.id}: rejected SYNC-STUCK after ${STUCK_AFTER} database timeouts`);
-      return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: { code: 'SYNC-STUCK', message: 'Ce changement n’a pas pu être traité par le serveur' } } } };
+      return { kind: 'rejected', entry: { id: ch.id, error: { code: 'SYNC-STUCK', message: 'Ce changement n’a pas pu être traité par le serveur' } } };
     }
     try {
       if (!(PUSH_ENTITIES as readonly string[]).includes(ch.entity)) {
         throw Errors.validation({ entity: `entité non modifiable par synchronisation : ${ch.entity}` });
       }
-      const pending = ch.op === 'delete' ? await this.remove(user, deviceId, ch, lease) : await this.upsert(user, deviceId, ch, state, lease);
+      const outcome = await this.ds.transaction((em) =>
+        TxContext.run(em, async () => {
+          const pending = ch.op === 'delete' ? await this.remove(user, deviceId, ch, lease) : await this.upsert(user, deviceId, ch, state, lease);
+          return this.settle(user, deviceId, ch, pending, lease);
+        }),
+      );
       this.stuck.delete(stuckKey);
-      return pending;
+      return outcome;
     } catch (e) {
       if (e instanceof QueryFailedError && (e as unknown as { driverError?: { code?: string } }).driverError?.code === '23505') {
         const constraint = (e as unknown as { driverError?: { constraint?: string } }).driverError?.constraint;
@@ -326,15 +361,16 @@ export class SyncService {
           if (again) {
             try {
               await this.access.farm(user, (ch.entity === 'farms' ? again.id : again.farm_id) as string);
-              return { kind: 'applied', rowId: ch.id, entity: ch.entity, sent: ch.data ?? {} };
+              // The failed transaction is rolled back: the row written by the other push is acknowledged outside it.
+              return await this.settle(user, deviceId, ch, { kind: 'applied', rowId: ch.id, entity: ch.entity, sent: ch.data ?? {} }, lease);
             } catch (denied) {
               if (isInfrastructureError(denied)) throw denied; // never a verdict on the change
-              return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: errorBody(denied) } } };
+              return { kind: 'rejected', entry: { id: ch.id, error: errorBody(denied) } };
             }
           }
         }
         this.logger.warn(`push ${ch.entity}/${ch.id}: unique violation ${constraint ?? '?'}`);
-        return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: { code: 'CONFLICT', message: 'Conflit d’écriture' } } } };
+        return { kind: 'rejected', entry: { id: ch.id, error: { code: 'CONFLICT', message: 'Conflit d’écriture' } } };
       }
       if (this.isBusy(e)) throw e; // the lease is lost: stop the push
       if (isInfrastructureError(e)) {
@@ -345,7 +381,7 @@ export class SyncService {
         throw e; // never a verdict on the change
       }
       if (!(e instanceof AppError)) this.logger.error(`push ${ch.entity}/${ch.id}: ${(e as Error).stack}`);
-      return { kind: 'done', outcome: { kind: 'rejected', entry: { id: ch.id, error: errorBody(e) } } };
+      return { kind: 'rejected', entry: { id: ch.id, error: errorBody(e) } };
     } finally {
       // A farm change can alter access and settings: forget what was memoised for it.
       if (ch.entity === 'farms') RequestMemo.clear();
@@ -365,7 +401,7 @@ export class SyncService {
     }
     const rows = new Map<string, Record<string, unknown>>();
     for (const [entity, ids] of want) {
-      const found: Array<Record<string, unknown>> = await this.ds.query(`SELECT * FROM ${TABLE[entity]} WHERE id = ANY($1::uuid[])`, [[...ids]]);
+      const found: Array<Record<string, unknown>> = await this.db.query(`SELECT * FROM ${TABLE[entity]} WHERE id = ANY($1::uuid[])`, [[...ids]]);
       for (const r of found) rows.set(`${entity}:${r.id as string}`, clean(r)!);
     }
     let current: number | undefined;
@@ -426,10 +462,10 @@ export class SyncService {
     if (ch.entity === 'farms' && farm.owner_id !== user.id) throw Errors.forbidden('Seul le propriétaire peut supprimer');
     if (this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
     this.assertLease(lease);
-    await this.ds.query(`UPDATE ${TABLE[ch.entity]} SET deleted_at = now(), updated_by = $2, client_rev = GREATEST(client_rev, $3) WHERE id = $1`, [ch.id, user.id, ch.client_rev]);
+    await this.db.query(`UPDATE ${TABLE[ch.entity]} SET deleted_at = now(), updated_by = $2, client_rev = GREATEST(client_rev, $3) WHERE id = $1`, [ch.id, user.id, ch.client_rev]);
     if (ch.entity === 'batches' || ch.entity === 'dogs') {
       // Close reminders of removed subjects.
-      await this.ds.query(`UPDATE reminders SET status = 'clos', cancel_reason = 'sujet supprimé' WHERE subject_id = $1 AND status IN ('a_venir','envoye')`, [ch.id]);
+      await this.db.query(`UPDATE reminders SET status = 'clos', cancel_reason = 'sujet supprimé' WHERE subject_id = $1 AND status IN ('a_venir','envoye')`, [ch.id]);
     }
     if (ch.entity === 'daily_logs' && existing.subject_type === 'batch') await this.livestock.recount(existing.subject_id as string);
     return { kind: 'applied', rowId: ch.id, entity: ch.entity, sent: undefined };
@@ -474,12 +510,18 @@ export class SyncService {
     // Stale write: the row already holds a newer revision from this very device (a push that stalled past its lease, a resend
     // after a lost receipt). Acknowledge without writing, so that an old revision never overwrites a newer one.
     if (existing && this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
-    let data = normaliseMoney(ch.entity, { ...raw, id: ch.id });
+    let farmCurrency: string | undefined;
+    if (needsFarmCurrency(ch.entity, raw)) {
+      const fid = (raw.farm_id ?? existing?.farm_id) as string | undefined;
+      farmCurrency = fid ? ((await this.access.farm(user, fid)).currency ?? undefined) : undefined;
+      if (!farmCurrency) throw Errors.validation({ currency: 'devise introuvable : précisez la devise ou l’exploitation' });
+    }
+    let data = normaliseMoney(ch.entity, { ...raw, id: ch.id }, farmCurrency);
     if (existing && ch.entity !== 'daily_logs') {
       // Partial changes: fields absent from the change keep the server value (field-level merge).
       const base: Record<string, unknown> = { ...existing };
       for (const k of [...SERVER_FIELDS, ...(DERIVED[ch.entity] ?? [])]) delete base[k];
-      data = { ...normaliseMoney(ch.entity, base), ...data };
+      data = { ...normaliseMoney(ch.entity, base, (existing.currency as string | undefined) ?? farmCurrency), ...data };
     }
     if (existing && ch.entity !== 'farms' && !data.farm_id) data.farm_id = existing.farm_id;
 
@@ -497,7 +539,7 @@ export class SyncService {
         const merged = mergeDailyLogs(serverData as never, data as never);
         const input = { ...merged, id: server.id, subject_type: serverData!.subject_type, subject_id: serverData!.subject_id, log_date: serverData!.log_date, farm_id: serverData!.farm_id };
         await this.journal.save(user, null, input as unknown as DailyLogInput, { ...opts, mode: 'upsert' });
-        await this.ds.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ('daily_logs', $1, 'conflict_merge', $2, $3)`, [
+        await this.db.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ('daily_logs', $1, 'conflict_merge', $2, $3)`, [
           server.id, user.id, JSON.stringify({ incoming_id: ch.id, server: serverData, incoming: data }),
         ]);
         return { kind: 'conflict', id: ch.id, rowId: server.id as string, entity: 'daily_logs', serverData };
@@ -506,7 +548,7 @@ export class SyncService {
       this.assertLease(lease);
       // Field-level last-write-wins: the incoming fields (latest write) win, the others keep the server value.
       const id = await this.apply(user, ch.entity, data, opts);
-      await this.ds.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ($1, $2, 'conflict_merge', $3, $4)`, [
+      await this.db.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ($1, $2, 'conflict_merge', $3, $4)`, [
         ch.entity, id, user.id, JSON.stringify({ server: existing, incoming: data }),
       ]);
       return { kind: 'conflict', id: ch.id, rowId: id, entity: ch.entity, serverData: existing };
@@ -527,7 +569,7 @@ export class SyncService {
   }
 
   async serverVersion(): Promise<number> {
-    const r: Array<{ v: string }> = await this.ds.query(`SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS v FROM sync_version_seq`);
+    const r: Array<{ v: string }> = await this.db.query(`SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS v FROM sync_version_seq`);
     return Number(r[0].v);
   }
 

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { dbOf } from '../common/tx-context';
 import { randomUUID } from 'crypto';
 import { DataSource, In } from 'typeorm';
 import { AccessService } from '../common/access.service';
@@ -49,6 +50,10 @@ export interface WriteOpts {
 
 @Injectable()
 export class HealthEventsService {
+  private get db() {
+    return dbOf(this.ds);
+  }
+
   constructor(
     private readonly ds: DataSource,
     private readonly access: AccessService,
@@ -78,11 +83,11 @@ export class HealthEventsService {
     const where: Record<string, unknown> = { farm_id: In(farmIds) };
     if (q.subject_type) where.subject_type = q.subject_type;
     if (q.subject_id) where.subject_id = q.subject_id;
-    return this.ds.getRepository(HealthEvent).find({ where, order: { event_date: 'DESC', created_at: 'DESC' }, skip: q.offset, take: q.limit });
+    return this.db.getRepository(HealthEvent).find({ where, order: { event_date: 'DESC', created_at: 'DESC' }, skip: q.offset, take: q.limit });
   }
 
   async get(user: AuthUser, id: string): Promise<HealthEvent> {
-    const e = await this.ds.getRepository(HealthEvent).findOne({ where: { id } });
+    const e = await this.db.getRepository(HealthEvent).findOne({ where: { id } });
     if (!e) throw Errors.notFound('Acte');
     await this.access.farm(user, e.farm_id);
     return e;
@@ -118,7 +123,7 @@ export class HealthEventsService {
     }
     if (Object.keys(fields).length) throw Errors.validation(fields);
 
-    const repo = this.ds.getRepository(HealthEvent);
+    const repo = this.db.getRepository(HealthEvent);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && (existing.subject_id !== input.subject_id || existing.farm_id !== farm.id)) {
       throw Errors.conflict('Identifiant déjà utilisé pour un autre sujet', { existing_id: existing.id });
@@ -156,7 +161,7 @@ export class HealthEventsService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     });
-    await this.ds.transaction(async (m) => {
+    await this.db.transaction(async (m) => {
       await m.getRepository(HealthEvent).save(row);
       if (input.consume_stock && !existing?.stock_movement_id) {
         const mv = m.getRepository(StockMovement).create({
@@ -184,13 +189,13 @@ export class HealthEventsService {
 
   async remove(user: AuthUser, id: string): Promise<void> {
     const e = await this.get(user, id);
-    await this.ds.getRepository(HealthEvent).softDelete({ id: e.id });
+    await this.db.getRepository(HealthEvent).softDelete({ id: e.id });
     await this.reminders.recompute(e.subject_type, e.subject_id);
   }
 
   /** POST /reminders/:id/confirm — closes the reminder and plans the next occurrence (05 §7). */
   async confirmReminder(user: AuthUser, reminderId: string, body: Partial<HealthEventInput> = {}, via = 'app') {
-    const repo = this.ds.getRepository(Reminder);
+    const repo = this.db.getRepository(Reminder);
     const r = await repo.findOne({ where: { id: reminderId } });
     if (!r) throw Errors.notFound('Rappel');
     await this.access.farm(user, r.farm_id);

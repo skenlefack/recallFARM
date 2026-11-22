@@ -133,10 +133,17 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
   unknown encoding = 415, oversize = 413). Pushes are strictly sequential (no concurrent lanes: writes of one entity read other entities,
   e.g. RG-VEN-02 reads health events). Per change: one lease check, the application by the owning service, one read of the row, one receipt.
   - **What is grouped (safe)**: the caller's receipts of a segment of 50 changes are read with one query; `access.farm` / farm overrides are
-    memoised for the duration of the push (`common/request-memo.ts`, deep copies). **What is not grouped**: each change is acknowledged by its own
-    receipt right after it is applied (window "applied without receipt" = one change, like on main), because the services write without a
-    shared transaction. A change replayed after an interruption is therefore applied again at most once more (see Q-SYNC-01 in
-    `docs/plan/questions.md`: a journal merge interrupted between its write and its receipt can be merged twice, proved by a known-red `it.failing`).
+    memoised for the duration of the push (`common/request-memo.ts`, deep copies). **One change = one transaction, receipt included
+    (Q-SYNC-01, decided)**: the write by the owning service, the `conflict_merge` audit, the batch recount, the alert evaluation, the row read-back and
+    the `sync_receipts` insert commit or roll back together. The push opens `DataSource.transaction` and runs the change inside
+    `TxContext.run(manager, ...)` (`common/tx-context.ts`, AsyncLocalStorage); the services of `farms`, `livestock`, `health`, `stock-sales`, `journal`,
+    `alerts`, `subjects` and `access` read and write through `dbOf(this.ds)` = that manager inside a push change, the DataSource's own manager everywhere
+    else, so their signatures and REST behaviour are unchanged. An infrastructure failure (503) at any point leaves nothing behind: the device's resend is
+    applied exactly once (a journal merge cannot be counted twice). The lease (`sync_push_locks`) stays outside the transaction (extended and checked
+    before it, re-checked by the receipt insert inside it). A rejected change rolls back too. Sole exception: the rare "another push inserted this id
+    first" (23505 on the primary key) acknowledges the row written by the other push in a second, receipt-only step.
+  - **Currency of money amounts**: a flat `*_minor` amount pushed without `currency` takes the currency of the change's farm; with no farm or no
+    currency the change is rejected (`VALIDATION_ERROR`, `fields.currency`), never defaulted.
   - **One push at a time per `(user, device)`** by a lease in `sync_push_locks` (`SYNC_LEASE_MS`, default 120 s; extended before every change; released at
     the end; expires by itself if the process dies). No database connection is held while a push runs. A second push of the same device is answered at
     once with **409 `SYNC-BUSY`** + `Retry-After` (`error.details.rule`): "retry later", not a rejection; resend the same batch (acknowledged changes
@@ -164,6 +171,8 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
     statements (counted apart in `lease_roundtrips_total`) were 15.0 on main and 9.97 with grouped receipts; with one receipt and one row read per change
     they are 10.84 (200 changes; `roundtrips_per_change` in the bench output; 8.8 for an expense, 13 for a daily log, 17 for a health event). This is **measured and documented, not a blocking threshold**: set
     `SYNC_BENCH_MAX_RT` to make the bench fail above a value (the architect decides the value, proposal 11 or 12; the previous ceiling of 10 is no longer met, see Q-SYNC-02).
+    **With one transaction per change (Q-SYNC-01)**, same machine and same run: 10.86 before, **11.06** after (200 changes; expense 8.8 and journal 13 unchanged,
+    health event 17 -> 19: the BEGIN/COMMIT of the change). Within the ~13 budget set by the orchestrator.
     `SYNC_BENCH_MAX_MS_200` adds a time ceiling. TypeORM pitfall: `query()` of an `UPDATE`/`DELETE ... RETURNING` resolves to `[rows, rowCount]` (never empty),
     read the rows through `WITH x AS (UPDATE ... RETURNING ...) SELECT ... FROM x`.
 - **Migration `SyncPushLocks` down (runbook)**: it keeps one receipt per `(entity_id, client_rev)` and prints
