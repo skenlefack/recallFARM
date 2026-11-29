@@ -221,6 +221,13 @@ class FakeEntitlements extends ChangeNotifier implements EntitlementsService {
   }
 
   int cleared = 0;
+  List<int>? key;
+
+  @override
+  List<int>? get publicKey => key;
+
+  @override
+  Future<void> setPublicKey(List<int> k) async => key = k;
 
   @override
   Future<void> clear() async => cleared++;
@@ -259,6 +266,53 @@ class FakeSession extends ChangeNotifier implements AppSession {
 
   final List<String> languages = [];
   int signedOut = 0;
+  final List<String> farms = [];
+  final List<Map<String, Object?>> signedInWith = [];
+  final List<Map<String, Object?>> provisionalWith = [];
+  final List<Map<String, dynamic>> appliedMe = [];
+
+  @override
+  Future<void> signedIn({required String userId, required String phone, String? name, String? language}) async {
+    signedInWith.add({'userId': userId, 'phone': phone, 'name': name, 'language': language});
+    this.userId = userId;
+    this.phone = phone;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> createProvisional({required String phone, String? name}) async {
+    provisionalWith.add({'phone': phone, 'name': name});
+    provisional = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> applyMe(Map<String, dynamic> me) async => appliedMe.add(me);
+
+  int consentsDoneCalls = 0;
+
+  @override
+  Future<void> setConsentsDone() async {
+    consentsDone = true;
+    consentsDoneCalls++;
+    notifyListeners();
+  }
+
+  final List<List<String>> speculationsSet = [];
+
+  @override
+  Future<void> setSpeculations(List<String> value) async {
+    speculations = value;
+    speculationsSet.add(value);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setFarm(String id) async {
+    farmId = id;
+    farms.add(id);
+    notifyListeners();
+  }
 
   @override
   Future<void> setLanguage(String lang) async {
