@@ -35,6 +35,13 @@ const Map<String, Set<String>> kDerivedFields = {
   'sales': {'amount', 'amount_minor'},
 };
 
+/// Local fields a derived field is computed from (server side). While one of
+/// them is edited and unsent, the server value of the derived field (computed
+/// from the old value) is not merged from a push acknowledgement.
+const Map<String, Set<String>> kDerivedSources = {
+  'sales': {'quantity', 'unit_price', 'unit_price_minor'},
+};
+
 /// Local-only bookkeeping keys never sent to the server.
 const Set<String> kLocalOnlyFields = {'_local'};
 
@@ -646,9 +653,13 @@ class LocalDb {
                 ? (jsonDecode(row['dirty_fields'] as String) as List).cast<String>().toSet()
                 : const <String>{};
             // created_at is server-owned (never pushed): the server value always wins.
+            String base(String k) => k.endsWith('_minor') ? k.substring(0, k.length - 6) : k;
+            final staleDerived = (kDerivedSources[a.entity] ?? const <String>{}).any(dirty.contains);
             bool edited(String k) =>
                 k != 'created_at' &&
-                (dirty.contains(k) || (k.endsWith('_minor') && dirty.contains(k.substring(0, k.length - 6))));
+                (dirty.contains(k) ||
+                    dirty.contains(base(k)) ||
+                    (staleDerived && (kDerivedFields[a.entity] ?? const <String>{}).contains(base(k))));
             final merged = <String, dynamic>{
               ...Map<String, dynamic>.from(jsonDecode(row['data'] as String) as Map),
               for (final e in _clean(serverData).entries)

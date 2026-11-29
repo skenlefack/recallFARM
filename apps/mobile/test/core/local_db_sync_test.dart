@@ -156,5 +156,35 @@ void main() {
       expect(raw['created_at'], '2026-11-29T10:00:00.000Z');
       expect(raw['updated_at'], '2026-11-29T10:00:01.000Z');
     });
+
+    // Contre-revue v11 mn5: the server total of a sale computed from the OLD
+    // quantity must not overwrite the local one while the new quantity is unsent.
+    test('sale whose quantity changes during the push: amount / amount_minor of the server not merged', () async {
+      await db.saveLocal('sales', {'id': 's1', 'farm_id': 'f', 'quantity': 3, 'unit_price': {'amount_minor': 100, 'currency': 'XAF'}});
+      final pushed = (await db.pendingChanges()).single;
+      await db.saveLocal('sales', {'id': 's1', 'quantity': 5}); // only the quantity is edited
+      await db.markPushedAll([
+        PushAck('sales', 's1', pushed.clientRev, 15, serverData: {
+          'amount_minor': 300,
+          'amount': {'amount_minor': 300, 'currency': 'XAF'},
+          'param_version': 'p@1',
+        })
+      ]);
+      final row = (await db.get('sales', 's1'))!;
+      expect(row['quantity'], 5);
+      expect(row['amount'], isNull, reason: 'total of the old quantity not taken (its source is dirty)');
+      expect(row['amount_minor'], isNull);
+      expect(row['param_version'], 'p@1', reason: 'other server fields still merged');
+    });
+
+    test('sale acknowledged without a newer edit: the server total is merged', () async {
+      await db.saveLocal('sales', {'id': 's2', 'farm_id': 'f', 'quantity': 3});
+      final e = (await db.pendingChanges()).single;
+      await db.markPushedAll([
+        PushAck('sales', 's2', e.clientRev, 16,
+            serverData: {'amount_minor': 300, 'amount': {'amount_minor': 300, 'currency': 'XAF'}})
+      ]);
+      expect((await db.get('sales', 's2'))!['amount'], {'amount_minor': 300, 'currency': 'XAF'});
+    });
   });
 }

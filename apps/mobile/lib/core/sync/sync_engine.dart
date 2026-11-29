@@ -491,12 +491,15 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   /// [fallbackCurrency]: when the row has no `currency` column.
   static void normaliseMoney(Map<String, dynamic> data, {String? fallbackCurrency}) {
     final currency = data['currency']?.toString() ?? fallbackCurrency;
-    if (currency == null) return;
     for (final key in data.keys.toList()) {
       if (!key.endsWith('_minor')) continue;
       final base = key.substring(0, key.length - '_minor'.length);
       final v = data[key];
-      if (v is num) data[base] = {'amount_minor': v.toInt(), 'currency': currency};
+      if (v == null) {
+        data[base] = null; // amount cleared on the server: no stale local map
+      } else if (v is num && currency != null) {
+        data[base] = {'amount_minor': v.toInt(), 'currency': currency};
+      }
     }
   }
 

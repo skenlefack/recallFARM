@@ -179,6 +179,19 @@ void main() {
     });
   }
 
+  // Contre-revue v11 mn4: an amount cleared on the server clears the local map.
+  test('normaliseMoney: x_minor null clears the map x (with or without currency)', () {
+    final a = <String, dynamic>{'cost': {'amount_minor': 100, 'currency': 'XAF'}, 'cost_minor': null, 'currency': 'XAF'};
+    SyncEngine.normaliseMoney(a);
+    expect(a['cost'], isNull);
+    final b = <String, dynamic>{'cost': {'amount_minor': 100, 'currency': 'XAF'}, 'cost_minor': null};
+    SyncEngine.normaliseMoney(b);
+    expect(b['cost'], isNull);
+    final c = <String, dynamic>{'cost': {'amount_minor': 100, 'currency': 'XAF'}};
+    SyncEngine.normaliseMoney(c);
+    expect(c['cost'], {'amount_minor': 100, 'currency': 'XAF'}, reason: 'no x_minor key: untouched');
+  });
+
   test('server_fields money: the currency comes from a pushed money map when the row has no currency column', () {
     final f = SyncEngine.serverFieldsOf(
       {'server_fields': {'amount_minor': 2500}},

@@ -187,14 +187,23 @@ class ThrottleProxy {
     final queue = Queue<(DateTime, Uint8List)>();
     var draining = false;
     var closed = false;
+    var broken = false;
+    // A write to a closed socket fails asynchronously through `done`, not by a
+    // synchronous StateError: stop the pipe there (contre-revue v11 mn6).
+    unawaited(to.done.then<void>((_) {}, onError: (Object e) {
+      stderr.writeln('ThrottleProxy: socket fermee: $e');
+      broken = true;
+      queue.clear();
+    }));
 
     Future<void> drain() async {
       if (draining) return;
       draining = true;
-      while (queue.isNotEmpty) {
+      while (queue.isNotEmpty && !broken) {
         final (at, bytes) = queue.removeFirst();
         final wait = at.difference(DateTime.now());
         if (wait > Duration.zero) await Future<void>.delayed(wait);
+        if (broken) break;
         try {
           to.add(bytes);
           onWritten?.call();
@@ -206,7 +215,7 @@ class ThrottleProxy {
         }
       }
       draining = false;
-      if (closed) {
+      if (closed && !broken) {
         try {
           await to.flush();
           await to.close();
