@@ -17,7 +17,31 @@ class ApiException implements Exception {
     this.fields = const {},
     this.details = const {},
     this.isTimeout = false,
+    this.retryAfter,
   });
+
+  /// `Retry-After` of the response (seconds or HTTP date), when present.
+  final Duration? retryAfter;
+
+  /// « Try again later with the same request » (contract of /sync/push): 409
+  /// SYNC-BUSY (a push of this device is still running) or 503 (database
+  /// saturated or down). Never a verdict on the changes sent.
+  bool get isRetryLater => status == 503 || (status == 409 && details['rule'] == 'SYNC-BUSY');
+
+  /// Parses a `Retry-After` value: delay in seconds or HTTP date; null if unreadable.
+  static Duration? parseRetryAfter(String? value, {DateTime? now}) {
+    if (value == null) return null;
+    final v = value.trim();
+    final seconds = int.tryParse(v);
+    if (seconds != null) return seconds < 0 ? null : Duration(seconds: seconds);
+    try {
+      final at = HttpDate.parse(v);
+      final d = at.difference((now ?? DateTime.now()).toUtc());
+      return d.isNegative ? Duration.zero : d;
+    } catch (_) {
+      return null; // unreadable header: the caller uses its default wait
+    }
+  }
 
   /// The link was up but too slow (connect/send/receive timeout), as opposed
   /// to no network at all: the sync engine shrinks its batches only then.
@@ -59,6 +83,7 @@ class ApiException implements Exception {
         status: res?.statusCode,
         fields: err['fields'] is Map ? Map<String, dynamic>.from(err['fields'] as Map) : const {},
         details: err['details'] is Map ? Map<String, dynamic>.from(err['details'] as Map) : const {},
+        retryAfter: parseRetryAfter(res?.headers.value('retry-after')),
       );
     }
     if (res == null) return ApiException(code: 'NETWORK', message: e.message ?? 'network');
@@ -66,6 +91,7 @@ class ApiException implements Exception {
       code: res.statusCode == 401 ? 'UNAUTHENTICATED' : 'SERVER_ERROR',
       message: e.message ?? 'HTTP ${res.statusCode}',
       status: res.statusCode,
+      retryAfter: parseRetryAfter(res.headers.value('retry-after')),
     );
   }
 }

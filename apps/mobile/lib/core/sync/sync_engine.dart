@@ -132,8 +132,27 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     if (_disposed) return;
     _failures++;
     final seconds = min(15 * 60, 30 * pow(2, _failures - 1).toInt());
+    _retryIn(Duration(seconds: seconds));
+  }
+
+  void _retryIn(Duration delay) {
+    if (_disposed) return;
+    scheduledRetry = delay;
     _retry?.cancel();
-    _retry = Timer(Duration(seconds: seconds), () => unawaited(sync()));
+    _retry = Timer(delay, () => unawaited(sync()));
+  }
+
+  /// Delay of the next automatic retry (null: none scheduled yet).
+  @visibleForTesting
+  Duration? scheduledRetry;
+
+  /// Wait before resending after 409 SYNC-BUSY / 503: the server's Retry-After,
+  /// 5 s without one, within [1 s, 15 min].
+  static Duration retryLaterDelay(Duration? retryAfter) {
+    final d = retryAfter ?? const Duration(seconds: 5);
+    if (d < const Duration(seconds: 1)) return const Duration(seconds: 1);
+    if (d > const Duration(minutes: 15)) return const Duration(minutes: 15);
+    return d;
   }
 
   /// Runs a full sync cycle. Safe to call concurrently (single flight).
@@ -181,6 +200,14 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       onSynced?.call();
       return true;
     } on ApiException catch (e) {
+      if (e.isRetryLater) {
+        // 409 SYNC-BUSY / 503: not a failure and not a verdict on the changes. The
+        // same batch is resent after Retry-After (what was applied is replayed).
+        lastError = null;
+        phase = SyncPhase.idle;
+        _retryIn(retryLaterDelay(e.retryAfter));
+        return false;
+      }
       lastError = e.isNetwork ? null : '${e.code}: ${e.message}';
       phase = e.isNetwork ? SyncPhase.offline : SyncPhase.error;
       if (e.isNetwork) connectivity.reportFailure();
@@ -217,7 +244,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
               'op': e.op,
               'id': e.entityId,
               'client_rev': e.clientRev,
-              'data': e.payload,
+              'data': pushData(e.payload),
             }
         ],
       };
@@ -238,7 +265,8 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         final entry = byId[id];
         if (id == null || entry == null) continue;
         handled.add(id);
-        acks.add(PushAck(entry.entity, id, entry.clientRev, (a['sync_version'] as num?)?.toInt() ?? 0));
+        acks.add(PushAck(entry.entity, id, entry.clientRev, (a['sync_version'] as num?)?.toInt() ?? 0,
+            serverData: serverFieldsOf(a, entry.payload)));
       }
       await db.markPushedAll(acks); // one transaction per batch of 200
       for (final c in ApiClient.asList(res['conflicts'])) {
@@ -313,6 +341,10 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
           'since': since,
           'entities': entities,
           'limit': _pullLimit,
+          // The server skips the rows this device pushed and got acknowledged at
+          // their current version: their computed columns came in `server_fields`
+          // (merged by markPushedAll). 2G: 500 own changes are not downloaded back.
+          if (session.deviceId.isNotEmpty) 'device_id': session.deviceId,
         });
         _pullLimit = nextPageSize(_pullLimit, timedOut: false, minimum: 50, maximum: AppConfig.pullLimit);
       } on ApiException catch (e) {
@@ -347,6 +379,32 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       await db.setKv(_kCursor, since.toString());
       if (res['has_more'] != true) break;
     }
+  }
+
+  /// Row fields not sent in a push: the server overwrites them anyway (`id` is
+  /// the change id, `created_at` is set by the server and comes back in
+  /// `server_fields`). 2G: ~20 % fewer compressed bytes per change. The outbox
+  /// and the local row keep them; `updated_at` and `deleted_at` are sent.
+  static const Set<String> kNotPushed = {'id', 'created_at'};
+
+  @visibleForTesting
+  static Map<String, dynamic> pushData(Map<String, dynamic> payload) =>
+      {for (final e in payload.entries) if (!kNotPushed.contains(e.key)) e.key: e.value};
+
+  /// Columns the server computed or normalised for an applied change
+  /// (`applied[].server_fields`), in the local form (money maps added as after a
+  /// pull, the currency taken from what was pushed when the server did not
+  /// repeat it). Null when the server sent none.
+  @visibleForTesting
+  static Map<String, dynamic>? serverFieldsOf(Map<String, dynamic> applied, Map<String, dynamic> pushed) {
+    final raw = applied['server_fields'];
+    if (raw is! Map || raw.isEmpty) return null;
+    final fields = Map<String, dynamic>.from(raw);
+    final hadCurrency = fields.containsKey('currency');
+    if (!hadCurrency && pushed['currency'] != null) fields['currency'] = pushed['currency'];
+    _normaliseMoney(fields);
+    if (!hadCurrency) fields.remove('currency');
+    return fields;
   }
 
   /// The server pulls raw table rows (`unit_price_minor` + `currency`); the app
