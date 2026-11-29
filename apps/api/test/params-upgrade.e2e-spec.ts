@@ -593,3 +593,315 @@ describe('v10 — publication et retour arriere du studio : marqueur durable et 
     expect(await open(batch)).toEqual(henBefore);
   });
 });
+
+// ---- Q-PAR-SPEC-01 / ADR-011 / R-SPEC-2 : metadonnees des packs filiere (ENGINES.md §4.4-§4.5) ---------------------
+
+const LEGACY = {
+  'filiere.canin.json': resolve(__dirname, 'fixtures/packs-published/filiere.canin@1.0.0.json'),
+  'filiere.volaille.json': resolve(__dirname, 'fixtures/packs-published/filiere.volaille@1.0.0.json'),
+};
+
+/** Repository sources with the filiere packs replaced by their published 1.0.0 (fixtures = vectors/legacy). */
+function legacyPacksDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-filiere-1.0.0-'));
+  for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json'))) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
+  for (const [f, src] of Object.entries(LEGACY)) copyFileSync(src, join(dir, f));
+  return dir;
+}
+
+/**
+ * Base as left by earlier deployments: filiere.canin / filiere.volaille 1.0.0 PUBLISHED (signed, by the startup), the
+ * other packs from the sources. A 1.0.0 source can no longer be imported (a new filiere version must carry its
+ * metadata, ENGINES.md §4.5), so the published rows are written as the former startup wrote them. PACKS_DIR then points
+ * to the legacy sources (index of the not yet migrated farm validation, requests R-SPEC-3/R-SPEC-7).
+ */
+async function startLegacyBase(): Promise<void> {
+  await resetDatabase();
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-no-filiere-'));
+  for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json') && !(n in LEGACY))) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
+  app = await start(dir);
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const keys = app.get(require('../src/common/keys.service').KeysService);
+  for (const file of Object.values(LEGACY)) {
+    const doc = JSON.parse(readFileSync(file, 'utf8'));
+    const { hash, signature } = keys.signPack(doc);
+    const [p] = await sql(`INSERT INTO param_packs (code, level, scope_ref, title, review_required) VALUES ($1, 'filiere', $2, $1, true) RETURNING id`, [doc.pack, doc.pack.split('.')[1]]);
+    const [v] = await sql(
+      `INSERT INTO param_pack_versions (pack_id, version, status, content, content_hash, signature, requires, changelog, published_at)
+       VALUES ($1, $2, 'publie', $3, $4, $5, '{}', 'Import initial depuis packages/params/packs', now()) RETURNING id`,
+      [p.id, doc.version, doc, hash, signature],
+    );
+    await sql(`INSERT INTO param_publications (version_id, action, reason) VALUES ($1, 'publish', 'seed')`, [v.id]);
+  }
+  process.env.PACKS_DIR = legacyPacksDir();
+  reloadConfig();
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  app.get(require('../src/params/params.service').ParamsService).invalidate();
+}
+
+/** Logs in [phone] (one account per farm: plan quota); returns the auth header. */
+async function login(phone: string): Promise<Record<string, string>> {
+  const http = request(app!.getHttpServer());
+  const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
+  const r2 = await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.dev_code }).expect(200);
+  return { authorization: `Bearer ${r2.body.access_token}` };
+}
+
+/** Repository sources plus the pack files [extra] (file name -> content). */
+function sourcesPlus(extra: Record<string, unknown>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-plus-'));
+  for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json'))) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
+  for (const [f, doc] of Object.entries(extra)) writeFileSync(join(dir, f), JSON.stringify(doc));
+  return dir;
+}
+
+async function versionsOf(code: string): Promise<Array<{ version: string; status: string; content_hash: string | null; content: any }>> {
+  return sql(
+    `SELECT v.version, v.status, v.content_hash, v.content FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = $1 ORDER BY v.version`,
+    [code],
+  );
+}
+
+/** Logs in [phone], creates the farm [farmId] ([speculations], CM) with the dog [dogId]; returns the auth header. */
+async function farmWithDog(phone: string, farmId: string, dogId: string, speculations: string[]): Promise<Record<string, string>> {
+  const http = request(app!.getHttpServer());
+  const auth = await login(phone);
+  await http.post('/v1/farms').set(auth).send({ id: farmId, name: 'Ferme', speculations, country: 'CM' }).expect(201);
+  await http.post(`/v1/farms/${farmId}/dogs`).set(auth).send({ id: dogId, name: 'Rex', sex: 'M', birth_date: '2025-01-01' }).expect(201);
+  return auth;
+}
+
+describe('Q-PAR-SPEC-01 — base avec filiere.*@1.0.0 publiees, demarrage sur les sources 1.1.0', () => {
+  const farm = '00000000-0000-4000-8000-00000000f201';
+  const dog = '00000000-0000-4000-8000-00000000d201';
+  let auth: Record<string, string> = {};
+  let before: Record<string, Array<{ version: string; content_hash: string | null; content: any }>> = {};
+
+  it('fixtures: the published 1.0.0 are the exact bytes of vectors/legacy', () => {
+    for (const name of ['filiere.canin', 'filiere.volaille']) {
+      const fixture = readFileSync(resolve(__dirname, `fixtures/packs-published/${name}@1.0.0.json`));
+      const vector = readFileSync(resolve(__dirname, `../../../packages/params/vectors/legacy/${name}@1.0.0.json`));
+      expect(fixture.equals(vector)).toBe(true);
+    }
+  });
+
+  it('on 1.0.0: implicit entities keep the dog (chien) and the batch (volaille)', async () => {
+    await startLegacyBase();
+    auth = await farmWithDog('+237690009601', farm, dog, ['chien', 'volaille']);
+    const r = await request(app!.getHttpServer()).get(`/v1/params/resolved?farm_id=${farm}`).set(auth).expect(200);
+    expect(r.body.entities).toEqual({
+      batch: { species: 'volaille', pack: 'filiere.volaille@1.0.0', source: 'implicite' },
+      dog: { species: 'chien', validity_rule: { disease: 'rage', default_every_days: 365 }, pack: 'filiere.canin@1.0.0', source: 'implicite' },
+    });
+    before = { canin: await versionsOf('filiere.canin'), volaille: await versionsOf('filiere.volaille') };
+    await app!.close();
+    app = undefined;
+  });
+
+  it('restart on the sources: 1.1.0 published, 1.0.0 retired untouched, no recomputation; entities declared, same species', async () => {
+    app = await start(SOURCE_PACKS);
+    for (const [name, old] of Object.entries(before)) {
+      const rows = await versionsOf(`filiere.${name}`);
+      expect(rows.map((r) => [r.version, r.status])).toEqual([
+        ['1.0.0', 'retire'],
+        ['1.1.0', 'publie'],
+      ]);
+      expect(rows[0].content_hash).toBe(old[0].content_hash);
+      expect(rows[0].content).toEqual(old[0].content);
+    }
+    expect(await sql(`SELECT action FROM param_publications WHERE action LIKE 'recompute%'`)).toEqual([]);
+    const http = request(app.getHttpServer());
+    const r = await http.get(`/v1/params/resolved?farm_id=${farm}`).set(auth).expect(200);
+    expect(r.body.entities.dog).toMatchObject({ species: 'chien', pack: 'filiere.canin@1.1.0', source: 'declaree' });
+    expect(r.body.entities.batch).toMatchObject({ species: 'volaille', pack: 'filiere.volaille@1.1.0', source: 'declaree' });
+    const manifest = await http.get(`/v1/params/manifest?farm_id=${farm}`).set(auth).expect(200);
+    expect(manifest.body.map((m: any) => `${m.pack}@${m.version}`)).toEqual(expect.arrayContaining(['filiere.canin@1.1.0', 'filiere.volaille@1.1.0']));
+  });
+
+  it('a farm without the dog filiere receives the fallback filiere in its manifest (ENGINES.md §4.3)', async () => {
+    const http = request(app!.getHttpServer());
+    const f2 = '00000000-0000-4000-8000-00000000f202';
+    const a2 = await login('+237690009602');
+    await http.post('/v1/farms').set(a2).send({ id: f2, name: 'Volaille seule', speculations: ['aviculture'], country: 'CM' }).expect(201);
+    const manifest = await http.get(`/v1/params/manifest?farm_id=${f2}`).set(a2).expect(200);
+    expect(manifest.body.map((m: any) => m.pack)).toEqual(['global.core', 'filiere.volaille', 'pays.CM', 'filiere.canin']);
+    const r = await http.get(`/v1/params/resolved?farm_id=${f2}`).set(a2).expect(200);
+    expect(Object.keys(r.body.entities)).toEqual(['batch']);
+  });
+
+  it('a further restart imports nothing; a rollback of filiere.canin under 1.1.0 is refused while farms use its new aliases', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    expect(await app!.get(require('../src/params/params.service').ParamsService).ensureSourcePacks()).toBe(0);
+    const http = request(app!.getHttpServer());
+    await http.post('/v1/farms').set(await login('+237690009604')).send({ id: '00000000-0000-4000-8000-00000000f203', name: 'Pension', speculations: ['pension_canine'], country: 'CM' }).expect(201);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const studio = app!.get(require('../src/studio/studio.service').StudioService);
+    const publisher = { id: '00000000-0000-4000-8000-0000000000d3', phone: '+237690009603', platform_roles: ['param_publisher'] };
+    await expect(studio.rollback(publisher, 'filiere.canin', { to_version: '1.0.0', reason: 'essai de retour' })).rejects.toMatchObject({
+      code: 'BUSINESS_RULE',
+      extra: { details: { errors: [{ path: 'speculations', message: "alias pension_canine retire alors que 1 ferme(s) l'utilisent" }] } },
+    });
+  });
+});
+
+describe('Q-PAR-SPEC-01 — version servie sans champs, sources en conflit, meme numero autre contenu', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const params = () => app!.get(require('../src/params/params.service').ParamsService);
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { Logger } = require('@nestjs/common');
+
+  it('studio-served filiere.canin@1.0.1 without fields: source 1.1.0 stays proposed (teste), dogs keep species chien', async () => {
+    await startLegacyBase();
+    const [old] = await sql(`SELECT v.pack_id, v.content FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'filiere.canin'`);
+    await sql(`UPDATE param_pack_versions SET status = 'retire', retired_at = now() WHERE pack_id = $1`, [old.pack_id]);
+    await sql(
+      `INSERT INTO param_pack_versions (pack_id, version, status, content, content_hash, signature, published_by, published_at)
+       VALUES ($1, '1.0.1', 'publie', $2, 'h', 's', '00000000-0000-4000-8000-0000000000e1', now())`,
+      [old.pack_id, { ...old.content, version: '1.0.1' }],
+    );
+    await app!.close();
+    app = undefined;
+    app = await start(SOURCE_PACKS);
+    expect((await versionsOf('filiere.canin')).map((r) => [r.version, r.status])).toEqual([
+      ['1.0.0', 'retire'],
+      ['1.0.1', 'publie'],
+      ['1.1.0', 'teste'],
+    ]);
+    const farm = '00000000-0000-4000-8000-00000000f211';
+    const auth = await farmWithDog('+237690009611', farm, '00000000-0000-4000-8000-00000000d211', ['chien']);
+    const r = await request(app.getHttpServer()).get(`/v1/params/resolved?farm_id=${farm}`).set(auth).expect(200);
+    expect(r.body.entities.dog).toEqual({ species: 'chien', validity_rule: { disease: 'rage', default_every_days: 365 }, pack: 'filiere.canin@1.0.1', source: 'implicite' });
+  });
+
+  it('two new sources claiming the same alias: both proposed (teste), each journal names the other; an alias already served too', async () => {
+    const errors = jest.spyOn(Logger.prototype, 'error');
+    const n = (code: string, speculations: string[]) => ({ pack: code, version: '1.0.0', level: 'filiere', speculations, entities: {}, objects: [] });
+    process.env.PACKS_DIR = sourcesPlus({
+      'filiere.n1.json': n('filiere.n1', ['n1', 'commun']),
+      'filiere.n2.json': n('filiere.n2', ['n2', 'commun']),
+      'filiere.n3.json': n('filiere.n3', ['n3', 'aviculture']),
+      'filiere.n4.json': n('filiere.n4', ['n4']),
+    });
+    reloadConfig();
+    expect(await params().ensureSourcePacks()).toBe(4);
+    for (const [code, status] of [
+      ['filiere.n1', 'teste'],
+      ['filiere.n2', 'teste'],
+      ['filiere.n3', 'teste'],
+      ['filiere.n4', 'publie'],
+    ]) {
+      expect([code, (await versionsOf(code)).map((r) => r.status)]).toEqual([code, [status]]);
+    }
+    const logged = errors.mock.calls.map((c) => String(c[0]));
+    expect(logged.some((l) => l.startsWith('filiere.n1@1.0.0') && l.includes('alias commun deja declare par filiere.n2'))).toBe(true);
+    expect(logged.some((l) => l.startsWith('filiere.n2@1.0.0') && l.includes('alias commun deja declare par filiere.n1'))).toBe(true);
+    expect(logged.some((l) => l.startsWith('filiere.n3@1.0.0') && l.includes('alias aviculture deja declare par filiere.volaille'))).toBe(true);
+    errors.mockRestore();
+  });
+
+  it('a source with the number of an existing version and another content: error journal, nothing imported', async () => {
+    const errors = jest.spyOn(Logger.prototype, 'error');
+    const rowsBefore = await versionsOf('filiere.volaille');
+    process.env.PACKS_DIR = sourcesWith((d) => ({ ...d, speculations: [...d.speculations, 'nouvel_alias'] }), 'filiere.volaille.json');
+    reloadConfig();
+    expect(await params().ensureSourcePacks()).toBe(0);
+    expect(await versionsOf('filiere.volaille')).toEqual(rowsBefore);
+    expect(errors.mock.calls.map((c) => String(c[0]))).toContain(
+      "filiere.volaille@1.1.0 : meme version, contenu different : donner un numero libre a la source (rien n'est importe)",
+    );
+    errors.mockRestore();
+    process.env.PACKS_DIR = SOURCE_PACKS;
+    reloadConfig();
+  });
+});
+
+describe('Q-PAR-SPEC-01 — studio : brouillon depuis la version servie, numerotation, forcage du retrait d entite a quatre yeux', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const studio = () => app!.get(require('../src/studio/studio.service').StudioService);
+  const author = { id: '00000000-0000-4000-8000-0000000000f1', phone: '+237690009701', platform_roles: ['param_author'] };
+  const reviewer = { id: '00000000-0000-4000-8000-0000000000f2', phone: '+237690009702', platform_roles: ['param_reviewer'] };
+  const publisher = { id: '00000000-0000-4000-8000-0000000000f3', phone: '+237690009703', platform_roles: ['param_publisher'] };
+  const reason = 'chien repris par une autre filiere';
+
+  beforeAll(async () => {
+    await startLegacyBase();
+    process.env.PACKS_DIR = SOURCE_PACKS; // repository source = 1.1.0 while the base only has 1.0.0
+    reloadConfig();
+  });
+
+  it('numbering: above the base AND the repository source, else 422 version; content of the served version', async () => {
+    await expect(studio().createDraft(author, 'filiere.canin', { version: '1.0.1' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      extra: { fields: { version: expect.stringContaining('1.1.0') } },
+    });
+    await expect(studio().createDraft(author, 'filiere.canin', { version: '1.0.0' })).rejects.toMatchObject({ code: 'CONFLICT' });
+    const draft = await studio().createDraft(author, 'filiere.canin', {});
+    expect(draft.version).toBe('1.1.1');
+    expect(draft.content.speculations).toBeUndefined(); // content of the served 1.0.0
+    const v = await studio().validate(author, draft.id);
+    expect(v.errors.map((e: any) => e.path)).toEqual(['speculations', 'entities']);
+  });
+
+  it('a draft never starts from a teste / en_revue / brouillon version', async () => {
+    const [open] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'filiere.canin' AND v.version = '1.1.1'`);
+    await sql(`UPDATE param_pack_versions SET content = content || '{"marque": 1}'::jsonb, status = 'teste' WHERE id = $1`, [open.id]);
+    const next = await studio().createDraft(author, 'filiere.canin', { version: '1.2.0' });
+    expect(next.content.marque).toBeUndefined();
+  });
+
+  it('removing the dog entity while a dog depends on it: refused, forced only with the approval of another person; journal force_entities', async () => {
+    await farmWithDog('+237690009711', '00000000-0000-4000-8000-00000000f311', '00000000-0000-4000-8000-00000000d311', ['chien']);
+    const draft = await studio().createDraft(author, 'filiere.canin', { version: '1.3.0' });
+    await studio().patch(author, draft.id, { content: { ...draft.content, speculations: ['chien', 'canin'], entities: {} } });
+    const v = await studio().validate(author, draft.id);
+    expect(v.errors.map((e: any) => e.path)).toEqual(['entities.dog']);
+    expect(v.forced_counts).toEqual({ dog: 1 });
+    await studio().submit(author, draft.id); // a forcible error does not block the submission
+    await expect(studio().publish(publisher, draft.id, { force_entities: { reason } })).rejects.toMatchObject({ extra: { details: { rule: 'RG-PAR-04' } } });
+    await studio().review(reviewer, draft.id, { decision: 'approuve' });
+    await expect(studio().publish(publisher, draft.id, {})).rejects.toMatchObject({ code: 'BUSINESS_RULE', extra: { details: { rule: 'RG-PAR-01' } } });
+    // The approver must be another person than the one who forces.
+    const reviewerPublisher = { ...reviewer, platform_roles: ['param_reviewer', 'param_publisher'] };
+    await expect(studio().publish(reviewerPublisher, draft.id, { force_entities: { reason } })).rejects.toMatchObject({ extra: { details: { rule: 'RG-PAR-04' } } });
+    expect((await studio().publish(publisher, draft.id, { force_entities: { reason } })).status).toBe('publie');
+    const [line] = await sql(`SELECT actor_id, reason FROM param_publications WHERE version_id = $1 AND action = 'force_entities'`, [draft.id]);
+    expect(line.actor_id).toBe(publisher.id);
+    expect(JSON.parse(line.reason)).toEqual({ reason, subjects: { dog: 1 }, author: publisher.id, approver: reviewer.id });
+    // The effective dog species changed (chien -> none): the dog protocols are scheduled for recomputation.
+    const [pending] = await sql(`SELECT reason FROM param_publications WHERE version_id = $1 AND action = 'recompute_pending'`, [draft.id]);
+    expect(JSON.parse(pending.reason)).toContain('chien_cm');
+  });
+
+  it('diff shows the metadata; rollback to the version that had the dog: no entity error, nothing forced', async () => {
+    const [v100] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'filiere.canin' AND v.version = '1.0.0'`);
+    const d1 = await studio().createDraft(author, 'filiere.canin', { version: '1.4.0' });
+    await studio().patch(author, d1.id, { content: { ...d1.content, speculations: ['chien', 'canin', 'dressage'] } });
+    const d = await studio().diff(author, d1.id);
+    expect(d.changes).toEqual(expect.arrayContaining([{ op: 'change', path: 'speculations', before: ['chien', 'canin'], after: ['chien', 'canin', 'dressage'] }]));
+    expect((await studio().rollback(publisher, 'filiere.canin', { to_version: '1.0.0', reason: 'retour au chien' })).status).toBe('publie');
+    expect(await sql(`SELECT 1 FROM param_publications WHERE version_id = $1 AND action = 'force_entities'`, [v100.id])).toEqual([]);
+  });
+
+  it('rollback removing the dog again: forced only with an approval of the target recorded after its retirement', async () => {
+    const [v130] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'filiere.canin' AND v.version = '1.3.0'`);
+    const force = { force_entities: { reason: 'retour a la 1.3.0 sans chien' } };
+    // The approval given before its publication and retirement does not count.
+    await expect(studio().rollback(publisher, 'filiere.canin', { to_version: '1.3.0', reason: 'r', ...force })).rejects.toMatchObject({ extra: { details: { rule: 'RG-PAR-04' } } });
+    await studio().review(reviewer, v130.id, { decision: 'approuve' });
+    expect((await sql(`SELECT status FROM param_pack_versions WHERE id = $1`, [v130.id]))[0].status).toBe('retire');
+    await expect(studio().rollback(publisher, 'filiere.canin', { to_version: '1.3.0', reason: 'r' })).rejects.toMatchObject({ extra: { details: { rule: 'RG-PAR-01' } } });
+    expect((await studio().rollback(publisher, 'filiere.canin', { to_version: '1.3.0', reason: 'r', ...force })).status).toBe('publie');
+    // One line for its forced publication, one for this forced rollback.
+    expect(await sql(`SELECT 1 FROM param_publications WHERE version_id = $1 AND action = 'force_entities'`, [v130.id])).toHaveLength(2);
+  });
+
+  it('studio adoption counts the farms through the effective aliases (no coded list)', async () => {
+    const list = await studio().listPacks(publisher);
+    expect(list.find((p: any) => p.code === 'filiere.canin').adoption_farms).toBe(1);
+    // Let the background recomputations scheduled above finish before the app closes.
+    await eventually(async () => (await sql(
+      `SELECT 1 FROM param_publications p WHERE p.action = 'recompute_pending' AND NOT EXISTS (SELECT 1 FROM param_publications d
+         WHERE d.version_id = p.version_id AND d.action IN ('recompute_done', 'recompute_failed') AND d.at >= p.at)`,
+    )).length === 0);
+  });
+});
