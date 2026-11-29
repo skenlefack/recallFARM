@@ -49,12 +49,24 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
     if (!(_form.currentState?.validate() ?? false)) return;
     final country = _country;
     if (country == null) return;
+    final currency = countryCurrency(packs, country);
+    if (currency == null) return; // the server refuses a farm without currency (422); button is disabled then
     setState(() => _busy = true);
+    try {
+      await _persist(country, currency);
+    } catch (_) {
+      // saveFarm / resolve / saveTask failed: say so and unlock the button (no silent spinner).
+      if (mounted) showSnack(context, context.tr('error_generic'));
+    } finally {
+      // Success without a step change, or an error: the button must never stay locked.
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _persist(String country, String currency) async {
     final session = ref.read(sessionProvider);
     final repo = ref.read(repositoryProvider);
     final paramsRepo = ref.read(paramsRepositoryProvider);
-    final currency = countryCurrency(packs, country);
-    if (currency == null) return; // the server refuses a farm without currency (422)
     final farmId = Ids.newId();
     final area = double.tryParse(_area.text.replaceAll(',', '.'));
     await repo.saveFarm({

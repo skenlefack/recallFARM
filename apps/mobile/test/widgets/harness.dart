@@ -226,6 +226,14 @@ class FakeSession extends ChangeNotifier implements AppSession {
   List<String> platformRoles = const [];
   @override
   List<Map<String, dynamic>> memberships = const [];
+  /// Onboarding steps: recorded, state unchanged (the router is not part of these tests).
+  final List<String> steps = [];
+  @override
+  Future<void> setConsentsDone() async => steps.add('consents');
+  @override
+  Future<void> setFarm(String id) async => steps.add('farm:$id');
+  @override
+  Future<void> setSpeculations(List<String> list) async => steps.add('speculations:${list.join(',')}');
   @override
   bool get isAuthenticated => true;
   @override
@@ -246,6 +254,12 @@ class FakeSync extends ChangeNotifier implements SyncEngine {
   String? lastError;
   @override
   int conflictsMerged = 0;
+  int syncs = 0;
+  @override
+  Future<bool> sync({bool manual = false}) async {
+    syncs++;
+    return true;
+  }
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 }
