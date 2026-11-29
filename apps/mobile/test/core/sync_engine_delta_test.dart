@@ -250,7 +250,7 @@ void main() {
     });
   }
 
-  test('busy for more than 10 min: error phase with a human text; success resets everything', () async {
+  test('busy for more than 10 min: busy phase; success resets everything', () async {
     var now = DateTime.utc(2026, 11, 29, 10);
     final busy = _BusyApi(status: 503, retryAfter: '120');
     final t = await build(busy, () => now, _ZeroRandom());
@@ -263,13 +263,122 @@ void main() {
       now = now.add(t.engine.scheduledRetry!);
     }
     expect(await t.engine.sync(), isFalse);
-    expect(t.engine.phase, SyncPhase.error);
-    expect(t.engine.lastError, 'Serveur occupé : vos saisies sont gardées et partiront dès que possible.');
+    expect(t.engine.phase, SyncPhase.busy);
+    expect(t.engine.lastError, isNull);
     busy.status = 200;
     now = now.add(t.engine.scheduledRetry!);
     expect(await t.engine.sync(), isTrue);
     expect(t.engine.phase, SyncPhase.idle);
     expect(t.engine.lastError, isNull);
+    t.engine.dispose();
+  });
+
+  // Contre-revue v11 mn1: the « busy » streak only counts consecutive busy answers.
+  test('one 503, 6 h offline, then one 503: no false alert, back-off starts over', () async {
+    var now = DateTime.utc(2026, 11, 29, 8);
+    final busy = _BusyApi(status: 503, retryAfter: '9');
+    final t = await build(busy, () => now, _ZeroRandom());
+    await t.engine.db.saveLocal('daily_logs', {'id': '00000000-0000-4000-8000-0000000000c1', 'mortality': 1});
+    expect(await t.engine.sync(), isFalse);
+    now = now.add(const Duration(hours: 6));
+    expect(await t.engine.sync(), isFalse);
+    expect(t.engine.phase, SyncPhase.idle, reason: 'not busy for 10 min in a row');
+    expect(t.engine.serverBusy, isFalse);
+    expect(t.engine.scheduledRetry, const Duration(seconds: 9), reason: 'first answer of a new streak');
+    t.engine.dispose();
+  });
+
+  test('a network failure ends the busy streak', () async {
+    var now = DateTime.utc(2026, 11, 29, 8);
+    final busy = _BusyApi(status: 503, retryAfter: '9');
+    final t = await build(busy, () => now, _ZeroRandom());
+    await t.engine.db.saveLocal('daily_logs', {'id': '00000000-0000-4000-8000-0000000000c2', 'mortality': 1});
+    expect(await t.engine.sync(), isFalse); // busy #1 (9 s)
+    now = now.add(const Duration(seconds: 9));
+    expect(await t.engine.sync(), isFalse); // busy #2 (10 s)
+    expect(t.engine.scheduledRetry, const Duration(seconds: 10));
+    busy.offline = true;
+    now = now.add(const Duration(seconds: 10));
+    expect(await t.engine.sync(), isFalse); // network failure
+    busy.offline = false;
+    now = now.add(const Duration(minutes: 1));
+    expect(await t.engine.sync(), isFalse);
+    expect(t.engine.scheduledRetry, const Duration(seconds: 9), reason: 'streak restarted');
+    t.engine.dispose();
+  });
+
+  test('a batch acknowledged during the cycle ends the busy streak (503 on the pull afterwards)', () async {
+    var now = DateTime.utc(2026, 11, 29, 8);
+    final busy = _BusyApi(status: 503, retryAfter: '9');
+    final t = await build(busy, () => now, _ZeroRandom());
+    await t.engine.db.saveLocal('daily_logs', {'id': '00000000-0000-4000-8000-0000000000c3', 'mortality': 1});
+    expect(await t.engine.sync(), isFalse);
+    now = now.add(const Duration(seconds: 9));
+    expect(await t.engine.sync(), isFalse);
+    expect(t.engine.scheduledRetry, const Duration(seconds: 10));
+    busy.path = '/sync/pull'; // the push now goes through, the pull is busy
+    t.fake.onPush = (b) => {
+          'applied': [for (final c in b['changes'] as List) {'id': (c as Map)['id'], 'sync_version': 4}],
+          'conflicts': [],
+          'rejected': [],
+        };
+    now = now.add(const Duration(seconds: 10));
+    expect(await t.engine.sync(), isFalse);
+    expect(await t.engine.db.pendingCount(), 0);
+    expect(t.engine.scheduledRetry, const Duration(seconds: 9), reason: 'progress made: back-off starts over');
+    t.engine.dispose();
+  });
+
+  // Contre-revue v11 mn2: « server busy » is a state of its own (neutral), not an
+  // error; the text is produced at display time from an i18n key.
+  test('busy for 10 min: busy phase (not error), no frozen error text', () async {
+    var now = DateTime.utc(2026, 11, 29, 10);
+    final busy = _BusyApi(status: 503, retryAfter: '120');
+    final t = await build(busy, () => now, _ZeroRandom());
+    await t.engine.db.saveLocal('daily_logs', {'id': '00000000-0000-4000-8000-0000000000c4', 'mortality': 1});
+    var waited = Duration.zero;
+    while (waited < SyncEngine.busyAlertAfter) {
+      expect(await t.engine.sync(), isFalse);
+      waited += t.engine.scheduledRetry!;
+      now = now.add(t.engine.scheduledRetry!);
+    }
+    expect(await t.engine.sync(), isFalse);
+    expect(t.engine.phase, SyncPhase.busy);
+    expect(t.engine.serverBusy, isTrue);
+    expect(t.engine.lastError, isNull, reason: 'no technical text in Settings; the key sync_phase_busy is shown');
+    t.engine.dispose();
+  });
+
+  // Contre-revue v11 mn3: an action the server keeps refusing with 5xx does not
+  // starve the queue nor the pull forever.
+  test('action failing with 503 eight times: rejected with a text, the next action and the pull go on', () async {
+    var now = DateTime.utc(2026, 11, 29, 10);
+    final busy = _BusyApi(status: 503, retryAfter: '5', path: '/reminders/r1/confirm');
+    final t = await build(busy, () => now, _ZeroRandom());
+    await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
+    await t.engine.db.queueAction('POST', '/reminders/r2/confirm', {'note': 'y'});
+    for (var i = 1; i < SyncEngine.maxActionAttempts; i++) {
+      expect(await t.engine.sync(), isFalse, reason: 'attempt $i');
+      expect(await t.engine.db.rejectedEntries(), isEmpty);
+      now = now.add(t.engine.scheduledRetry!);
+    }
+    expect(await t.engine.sync(), isTrue, reason: 'attempt ${SyncEngine.maxActionAttempts}: given up, cycle completes');
+    final rejected = await t.engine.db.rejectedEntries();
+    expect(rejected.single.payload['path'], '/reminders/r1/confirm');
+    expect(rejected.single.lastError, contains('${SyncEngine.maxActionAttempts}'));
+    expect(await t.engine.db.pendingActions(), isEmpty, reason: 'r2 sent');
+    expect(busy.requests.where((r) => r.path.endsWith('/sync/pull')), isNotEmpty);
+    t.engine.dispose();
+  });
+
+  test('an action failing because the network is down is not counted', () async {
+    final t = await build(_OfflineApi());
+    await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
+    for (var i = 0; i < SyncEngine.maxActionAttempts + 2; i++) {
+      expect(await t.engine.sync(), isFalse);
+    }
+    expect(await t.engine.db.rejectedEntries(), isEmpty);
+    expect((await t.engine.db.pendingActions()).single.attempts, 0);
     t.engine.dispose();
   });
 
@@ -389,12 +498,14 @@ class _BusyApi extends _FakeApi {
   _BusyApi({required this.status, required this.retryAfter, this.path = '/sync/push', this.rule = 'SYNC-BUSY'});
   int status;
   final String? retryAfter;
-  final String path;
+  String path;
+  bool offline = false;
   final String rule;
   int pushes = 0;
 
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    if (offline) throw DioException.connectionError(requestOptions: o, reason: 'offline');
     if (o.uri.path.endsWith('/sync/push')) pushes++;
     if (status == 200 || !o.uri.path.endsWith(path)) {
       if (o.uri.path.contains('/reminders/')) {

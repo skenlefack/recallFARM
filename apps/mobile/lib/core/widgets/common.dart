@@ -260,6 +260,10 @@ class ConnectionBadge extends ConsumerWidget {
     if (phase == SyncPhase.error) {
       return _pill(context, context.tr('sync_error_short'), RfColors.coral, RfColors.alertLine);
     }
+    if (phase == SyncPhase.busy) {
+      // neutral: nothing is lost, the farmer has nothing to do
+      return _pill(context, context.tr('sync_busy_short'), RfColors.textSoft, RfColors.border);
+    }
     return const SizedBox.shrink();
   }
 
@@ -293,7 +297,11 @@ class PendingSyncBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final pending = ref.watch(pendingSyncProvider);
+    final busy = ref.watch(syncEngineProvider.select((s) => s.phase == SyncPhase.busy));
     if (pending == 0) return const SizedBox.shrink();
+    final key = busy
+        ? (pending == 1 ? 'pending_sync_busy_one' : 'pending_sync_busy_many')
+        : (pending == 1 ? 'pending_sync_one' : 'pending_sync_many');
     return Panel(
       dashed: true,
       color: Colors.transparent,
@@ -306,7 +314,7 @@ class PendingSyncBanner extends ConsumerWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              context.tr(pending == 1 ? 'pending_sync_one' : 'pending_sync_many', {'n': pending}),
+              context.tr(key, {'n': pending}),
               style: RfType.body(size: 13, color: RfColors.textSoft),
             ),
           ),

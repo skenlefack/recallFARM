@@ -12,7 +12,9 @@ import '../params/params_repository.dart';
 import '../session/session.dart';
 import 'connectivity_service.dart';
 
-enum SyncPhase { idle, syncing, error, offline }
+/// `busy`: the server answered « retry later » (409 SYNC-BUSY / 503) for 10 min
+/// in a row. Not an error: entries are kept and sent as soon as it answers.
+enum SyncPhase { idle, syncing, error, offline, busy }
 
 /// Delta sync (dossier 04 §4, 05 §20):
 /// 1. push the outbox in batches of 200, parents first, idempotent by (id, client_rev);
@@ -159,6 +161,25 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   /// Consecutive « retry later » answers (409 SYNC-BUSY / 503) and since when.
   int _busyRetries = 0;
   DateTime? _busySince;
+  DateTime? _lastBusyAt;
+
+  /// Two busy answers further apart than this are not the same streak (the
+  /// longest wait is 15 min): a busy answer, 6 h offline, a busy answer = 1 + 1.
+  static const Duration busyStreakGap = Duration(minutes: 20);
+
+  /// The server answered « retry later » for [busyAlertAfter] in a row.
+  bool get serverBusy => phase == SyncPhase.busy;
+
+  /// A queued action refused this many times by the server (5xx / 503, never
+  /// for lack of network) is given up: marked rejected (visible in Settings)
+  /// so that the other actions and the pull are not blocked forever.
+  static const int maxActionAttempts = 8;
+
+  void _endBusyStreak() {
+    _busyRetries = 0;
+    _busySince = null;
+    _lastBusyAt = null;
+  }
 
   /// No sync request before this time (Retry-After), whatever triggers the sync
   /// (timer, network back, app resumed, pull-to-refresh).
@@ -225,8 +246,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       lastError = null;
       phase = SyncPhase.idle;
       _failures = 0;
-      _busyRetries = 0;
-      _busySince = null;
+      _endBusyStreak();
       _notBefore = null;
       _retry?.cancel();
       connectivity.reportSuccess();
@@ -238,26 +258,27 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         // a verdict on the changes. The whole cycle is run again later; the same
         // batch is resent (what was applied is replayed identically).
         final now = _clock();
+        final last = _lastBusyAt;
+        if (last != null && now.difference(last) > busyStreakGap) _endBusyStreak();
         _busyRetries++;
         _busySince ??= now;
+        _lastBusyAt = now;
         final delay = retryLaterDelay(e.retryAfter, attempt: _busyRetries, jitter: _random.nextDouble());
         _notBefore = now.add(delay);
-        if (now.difference(_busySince!) >= busyAlertAfter) {
-          lastError = S(session.language).t('sync_server_busy');
-          phase = SyncPhase.error;
-        } else {
-          lastError = null;
-          phase = SyncPhase.idle;
-        }
+        // Shown from i18n keys at display time (sync_phase_busy, pastille, bandeau).
+        lastError = null;
+        phase = now.difference(_busySince!) >= busyAlertAfter ? SyncPhase.busy : SyncPhase.idle;
         _retryIn(delay);
         return false;
       }
+      _endBusyStreak(); // any other outcome ends the « busy » streak
       lastError = e.isNetwork ? null : '${e.code}: ${e.message}';
       phase = e.isNetwork ? SyncPhase.offline : SyncPhase.error;
       if (e.isNetwork) connectivity.reportFailure();
       _scheduleRetry();
       return false;
     } catch (e) {
+      _endBusyStreak();
       lastError = e.toString();
       phase = SyncPhase.error;
       _scheduleRetry();
@@ -313,6 +334,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
             serverData: serverFieldsOf(a, entry.payload)));
       }
       await db.markPushedAll(acks); // one transaction per batch of 200
+      if (acks.isNotEmpty) _endBusyStreak(); // the server answers again: progress
       for (final c in ApiClient.asList(res['conflicts'])) {
         final id = c['id']?.toString();
         final entry = byId[id];
@@ -364,8 +386,18 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         await api.send(method, path, a.payload['body']);
         await db.removeOutbox(a.seq);
       } on ApiException catch (e) {
-        // Retry later (503, 409 SYNC-BUSY) is never « already applied »: keep the action.
-        if (e.isRetryLater || e.isNetwork || e.status == null || (e.status ?? 500) >= 500) rethrow;
+        // No network: not counted, the cycle stops (offline).
+        if (e.isNetwork || e.status == null) rethrow;
+        // Retry later (503, 409 SYNC-BUSY) or 5xx is never « already applied »: keep the
+        // action and stop the cycle, but give it up after maxActionAttempts refusals.
+        if (e.isRetryLater || (e.status ?? 500) >= 500) {
+          if (a.attempts + 1 >= maxActionAttempts) {
+            await db.markRejected(a.seq, S(session.language).t('action_gave_up', {'n': maxActionAttempts}));
+            continue;
+          }
+          await db.markAttempt(a.seq, '${e.status} ${e.code}');
+          rethrow;
+        }
         if (e.status == 409 || e.status == 404) {
           // already applied / no longer relevant
           await db.removeOutbox(a.seq);
