@@ -14,6 +14,20 @@ import { compareSemver, isPackVersion } from './engine/semver';
 import { protocolsToRecomputeFrom } from './engine/recompute-scope';
 import { DiseaseInfo, Protocol, ReminderPlan } from './engine/reminders';
 import { getObject, objectsOfKind, resolvePacks, selectPacks } from './engine/resolution';
+import {
+  aliasesOf,
+  computeEntities,
+  defaultDisease,
+  ENTITY_TYPES,
+  EntityOf,
+  entityOf,
+  latestByCode,
+  SPECIES_COLUMN_TYPES,
+  SpeculationIndex,
+  speculationIndex,
+  speculationsForSpecies,
+  subjectParamVersion,
+} from './engine/entities';
 import { FarmSettingsOverrides, PackDoc, ParamObject, Resolved } from './engine/types';
 
 /** Outcome of a recomputation: subjects recomputed, subjects that failed (`type/id`). */
@@ -421,6 +435,48 @@ export class ParamsService {
   }
 
   /**
+   * Alias index of the filiere packs (ENGINES.md §4.1): versions chosen for [farm] (progressive rollouts
+   * included), or, without a farm, the versions served outside any rollout (stack without farm).
+   */
+  async speculationIndex(farm?: FarmLike | null): Promise<SpeculationIndex> {
+    return speculationIndex(this.pickVersions(await this.publishedPacks(), farm?.id).filter((p) => p.level === 'filiere').map((p) => p.doc));
+  }
+
+  /**
+   * Species (and validity rule) of an entity [type] for [farm] (ENGINES.md §4.3): the farm's resolution, the
+   * fallback filieres (type without species column), the first speculation that is a species_profile; else null.
+   * [resolved] = the farm's resolution when the caller already has it. The caller tries a provided column first.
+   */
+  async entityOf(type: string, farm: FarmLike, resolved?: Resolved): Promise<EntityOf> {
+    const r = resolved ?? (await this.resolve(farm, farm.id ? await this.farmOverrides(farm.id) : null));
+    const available = this.pickVersions(await this.publishedPacks(), farm.id).map((p) => p.doc);
+    return entityOf(type, farm, r, available);
+  }
+
+  /** param_version recorded for a subject whose entity is [entity] (RG-PAR-03, ENGINES.md §4.3): fallback pack appended. */
+  subjectParamVersion(resolved: Resolved, entity: EntityOf): string {
+    return subjectParamVersion(resolved.param_version, entity);
+  }
+
+  /** Effective aliases of [speculation] among the packs served without farm (organisation filters, ENGINES.md §4.1). */
+  async aliasesOf(speculation: string): Promise<string[]> {
+    return aliasesOf(speculation, await this.speculationIndex());
+  }
+
+  /** Aliases of the served filiere packs one of whose entities carries one of [species] (declared or implicit). */
+  async speculationsForSpecies(species: string[]): Promise<string[]> {
+    const filieres = this.pickVersions(await this.publishedPacks()).filter((p) => p.level === 'filiere').map((p) => p.doc);
+    return speculationsForSpecies(species, filieres);
+  }
+
+  /** Default disease of an organisation dashboard (ENGINES.md §4.1); null when none (caller: 422 fields.disease). */
+  async defaultDisease(speculation: string | null | undefined, country: string, organisationId?: string | null): Promise<string | null> {
+    const stack = await this.baseStack(country, organisationId);
+    const filieres = this.pickVersions(await this.publishedPacks()).filter((p) => p.level === 'filiere').map((p) => p.doc);
+    return defaultDisease(speculation, this.resolveStack(stack), filieres);
+  }
+
+  /**
    * Stack used when no farm is in context (Q-PAR-PHONE-03): every published global pack, then EVERY
    * published filière pack (ordered by pack code), then the country pack of [country], then the
    * organisation pack of [organisationId] if any. The code names no species and no country: the
@@ -508,9 +564,22 @@ export class ParamsService {
     return getObject<T>(r, kind, code);
   }
 
-  /** Manifest of the packs applicable to a farm. */
+  /**
+   * Manifest of the packs applicable to a farm: its stack, plus the filiere packs that provide the fallback entity
+   * of a type without species column absent from its stack (ENGINES.md §4.3), so that the phone computes the same.
+   */
   async manifest(farm: FarmLike): Promise<PackManifestEntry[]> {
-    return this.manifestOf(await this.stackFor(farm));
+    const stack = await this.stackFor(farm);
+    const picked = this.pickVersions(await this.publishedPacks(), farm.id);
+    const resolved = this.resolveStack(stack);
+    const fallback = computeEntities(latestByCode(picked.map((p) => p.doc), 'filiere'), resolved).entities;
+    const extra: PublishedPack[] = [];
+    for (const type of ENTITY_TYPES) {
+      if (SPECIES_COLUMN_TYPES.includes(type) || resolved.entities[type] || !fallback[type]) continue;
+      const p = picked.find((x) => `${x.doc.pack}@${x.doc.version}` === fallback[type].pack);
+      if (p && !stack.includes(p) && !extra.includes(p)) extra.push(p);
+    }
+    return this.manifestOf([...stack, ...extra]);
   }
 
   /** Manifest of the base stack of a country (no farm in context, see baseStack). */

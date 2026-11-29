@@ -1,5 +1,5 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsOptional, IsString, IsUUID, Matches } from 'class-validator';
 import { DataSource } from 'typeorm';
 import { AccessService } from '../common/access.service';
@@ -72,6 +72,38 @@ export class ParamsController {
 
   /** Resolved objects with per-property provenance (EF-PAR-11). */
   @ApiBearerAuth()
+  @ApiOkResponse({
+    description: 'Objets resolus et provenance par propriete ; `entities` : entites fournies par les packs filiere de la pile (ENGINES.md §4.2).',
+    schema: {
+      type: 'object',
+      required: ['param_version', 'objects', 'provenance', 'rejected', 'entities'],
+      properties: {
+        param_version: { type: 'string', example: 'global.core@1.0.0+filiere.canin@1.1.0+pays.CM@1.1.0' },
+        objects: { type: 'object', additionalProperties: { type: 'object', additionalProperties: true } },
+        provenance: { type: 'object', additionalProperties: { type: 'object', additionalProperties: { type: 'string' } } },
+        rejected: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        i18n: { type: 'object', additionalProperties: { type: 'object', additionalProperties: { type: 'string' } }, description: 'Absent avec un filtre kind ou code' },
+        entities: {
+          type: 'object',
+          description: "Par type d'entite (batch, dog, animal) : espece, regle de validite, pack (code@version) et source (declaree ou implicite)",
+          additionalProperties: {
+            type: 'object',
+            required: ['species', 'pack', 'source'],
+            properties: {
+              species: { type: 'string', example: 'chien' },
+              validity_rule: {
+                type: 'object',
+                required: ['disease', 'default_every_days'],
+                properties: { disease: { type: 'string', example: 'rage' }, default_every_days: { type: 'integer', minimum: 1, maximum: 3650, example: 365 } },
+              },
+              pack: { type: 'string', example: 'filiere.canin@1.1.0' },
+              source: { type: 'string', enum: ['declaree', 'implicite'] },
+            },
+          },
+        },
+      },
+    },
+  })
   @Get('resolved')
   async resolved(@CurrentUser() u: AuthUser, @Query() q: ResolvedQuery) {
     const r = q.farm_id ? await this.params.resolveFarm(await this.access.farm(u, q.farm_id)) : await this.params.resolveBase(await this.params.contextCountry({ explicit: q.country, userId: u.id }));
@@ -83,6 +115,8 @@ export class ParamsController {
       provenance: Object.fromEntries(keys.map((k) => [k, r.provenance[k]])),
       rejected: r.rejected.filter((x) => (!q.kind || x.kind === q.kind) && (!q.code || x.code === q.code)),
       i18n: q.kind || q.code ? undefined : r.i18n,
+      // Entities provided by the filiere packs of the stack (ENGINES.md §4.2, Q-PAR-SPEC-01): additive field.
+      entities: r.entities,
     };
   }
 }
