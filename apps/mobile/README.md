@@ -254,6 +254,21 @@ plafonnée à 1,3 et mises en page testées à 360×640 (test `form_renderer_tes
 - [ ] Sur appareil : autorisation notifications (Android 13+), notification planifiée visible, alerte critique
       plein écran, synchronisation après mode avion, base chiffrée (fichier illisible sans clé).
 
+### Couverture des tests (DoD >= 80 % des lignes)
+
+Mesure de reference sous Linux, dans l'image des goldens (une seule execution a la fois sur la machine partagee) :
+
+```
+# a la racine du depot
+docker run --rm -v "$PWD:/w" -v rf-pub-cache:/root/.pub-cache -w /w/apps/mobile   ghcr.io/cirruslabs/flutter:3.38.3 sh tool/coverage.sh          # tous les tests
+```
+
+`tool/coverage.sh` lance `flutter test --coverage` puis calcule le pourcentage de lignes de `coverage/lcov.info`, par
+dossier (`lib/core`, `lib/features/<module>`) et au total. `flutter test --coverage` n'inscrit que les fichiers charges
+par au moins un test : les fichiers de `lib/` absents du rapport sont listes en fin de sortie et comptes a 0 %. Seules les
+tables de textes `i18n/strings_*.dart` (constantes, aucune ligne executable) sont exclues. Voir `docs/plan/requests.md`
+pour ce qui n'est pas testable sans changement de code (`LocalDb.open`, `main.dart`).
+
 ## 9. Build release, signature, taille et mesures (lot P0.1)
 
 ### Signature release (aucune clé dans le dépôt)
