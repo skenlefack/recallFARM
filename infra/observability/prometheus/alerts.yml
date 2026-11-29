@@ -1,6 +1,7 @@
 # Alertes d'exploitation (dossier 15 §2 SLO et §8, lot P0.2). Les metriques `rf_*` et `http_request_*`
 # sont celles du contrat GET /v1/metrics (docs/plan/requests.md) ; tant qu'elles n'existent pas, ces regles
-# restent silencieuses (pas de donnee) et ApiMetricsDown previent. Tests : prometheus/tests/alerts.test.yml.
+# restent silencieuses (pas de donnee) et ApiMetricsDown previent. Chaque regle a un test unitaire
+# (prometheus/tests/alerts.test.yml, `promtool test rules`), bornes `for:` comprises.
 groups:
   - name: recallfarm-disponibilite
     rules:
@@ -11,13 +12,48 @@ groups:
         annotations:
           summary: "API injoignable ou non prete (/v1/ready) depuis 2 min"
           action: "Astreinte technique ; RB-01 si une mise a jour vient d'etre deployee"
+      - alert: PublicEndpointDown
+        expr: probe_success{job="public-ready"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "L'adresse publique (https, /v1/ready) ne repond pas depuis 2 min : DNS, nginx, gateway ou certificat"
+          action: "Si ApiDown ne s'est pas declenchee, la panne est devant l'API : verifier nginx/Caddy, le DNS et le certificat"
+      - alert: ProbeAbsent
+        expr: absent(probe_success{job="api-ready"})
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Plus aucune mesure de la sonde de l'API : blackbox ou Prometheus en panne, ApiDown est aveugle"
+          action: "docker compose -f infra/observability/docker-compose.observability.yml ps ; logs blackbox"
+      - alert: TargetDown
+        expr: up{job=~"api-ready|public-ready|postgres|node"} == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Une cible de supervision est injoignable (sonde, exporter de la base ou de la machine)"
+          action: "Voir /targets sur Prometheus ; relancer l'exporter concerne"
       - alert: ApiMetricsDown
         expr: up{job="api"} == 0
         for: 10m
         labels: { severity: warning }
         annotations:
           summary: "Les metriques de l'API ne sont pas collectees (GET /v1/metrics)"
-          action: "Les alertes de taux d'erreur, de file et de SMS sont aveugles : verifier l'endpoint et METRICS_TOKEN"
+          action: "Les alertes de taux d'erreur, de file et de SMS sont aveugles : verifier l'endpoint et le jeton METRICS_TOKEN"
+      - alert: MetricsCollectFailing
+        expr: increase(rf_metrics_collect_failures_total[10m]) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "L'API n'arrive pas a calculer une jauge (file d'envoi, paiements...) : les alertes qui en dependent sont aveugles"
+          action: "Voir l'etiquette gauge ; journaux de l'API (Loki) ; base de donnees"
+      - alert: QueueGaugesAbsent
+        expr: absent(rf_outbound_queue_depth) and on() (up{job="api"} == 1)
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "L'API repond mais n'expose plus la jauge de file d'envoi : OutboundQueueBacklog est aveugle"
+          action: "Verifier /v1/metrics et rf_metrics_collect_failures_total"
       - alert: PostgresDown
         expr: pg_up == 0
         for: 2m
@@ -25,13 +61,51 @@ groups:
         annotations:
           summary: "PostgreSQL ne repond pas a l'exporter"
           action: "RB-05 si la base est perdue"
+      - alert: PostgresExporterAbsent
+        expr: absent(pg_up)
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Plus aucune mesure de la base : l'exporter est arrete, PostgresDown est aveugle"
+          action: "Relancer postgres-exporter ; verifier le role de supervision"
       - alert: TlsCertificateExpiresSoon
-        expr: (probe_ssl_earliest_cert_expiry - time()) < 14 * 86400 and probe_ssl_earliest_cert_expiry > 0
+        expr: (probe_ssl_earliest_cert_expiry{job="public-ready"} - time()) < 14 * 86400 and probe_ssl_earliest_cert_expiry{job="public-ready"} > 0
         for: 1h
         labels: { severity: warning }
         annotations:
-          summary: "Certificat TLS expirant dans moins de 14 jours"
-          action: "Verifier le renouvellement Let's Encrypt (Caddy)"
+          summary: "Certificat TLS de l'adresse publique expirant dans moins de 14 jours"
+          action: "Verifier le renouvellement Let's Encrypt (Caddy/certbot)"
+      - alert: DiskUsageHigh
+        expr: 1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|squashfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|squashfs|overlay"} > 0.75
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Disque de la machine plein a plus de 75 % (base, sauvegardes, journaux)"
+          action: "Etendre le disque ou purger ; verifier la rotation des sauvegardes"
+
+  - name: recallfarm-sauvegardes
+    rules:
+      - alert: BackupStale
+        expr: time() - rf_backup_last_success_timestamp_seconds > 93600
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Derniere sauvegarde reussie il y a plus de 26 h"
+          action: "docker compose logs backup ; verifier la phrase de passe et le disque ; RB-05"
+      - alert: BackupLastAttemptFailed
+        expr: rf_backup_last_attempt_success == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "La derniere tentative de sauvegarde a echoue"
+          action: "docker compose logs backup (chiffrement, disque, connexion)"
+      - alert: RestoreDrillStale
+        expr: time() - rf_restore_verify_last_success_timestamp_seconds > 35 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "Aucune restauration verifiee depuis plus de 35 jours (exercice mensuel RB-06)"
+          action: "make restore-verify FILE=<derniere sauvegarde> ; noter le resultat dans le proces-verbal"
 
   - name: recallfarm-notification
     rules:
@@ -53,9 +127,11 @@ groups:
   - name: recallfarm-slo
     rules:
       - alert: ApiErrorRateHigh
+        # Volume minimal (0,2 requete/s) : au pilote, 1 erreur sur 10 requetes ne doit pas reveiller l'astreinte.
         expr: |
           sum(rate(http_request_duration_seconds_count{job="api",status_code=~"5.."}[5m]))
             / sum(rate(http_request_duration_seconds_count{job="api"}[5m])) > 0.02
+          and sum(rate(http_request_duration_seconds_count{job="api"}[5m])) > 0.2
         for: 5m
         labels: { severity: critical }
         annotations:
@@ -112,6 +188,7 @@ groups:
           summary: "Un paiement attend son webhook depuis plus de 30 min"
           action: "RB-04 : rapprochement manuel, contacter l'agregateur"
       - alert: RemindersRecomputeFailing
+        # Le compteur doit etre initialise a 0 au demarrage de l'API (sinon increase() rate le premier echec).
         expr: increase(rf_reminders_recompute_failures_total[30m]) > 0
         for: 0m
         labels: { severity: warning }

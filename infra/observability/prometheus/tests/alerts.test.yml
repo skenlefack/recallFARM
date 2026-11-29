@@ -1,31 +1,365 @@
-# promtool test rules prometheus/tests/alerts.test.yml
+# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (24), avec les bornes de `for:`
+# (jamais avant, toujours apres) et un cas negatif lorsque le seuil le permet.
 rule_files:
   - ../alerts.yml
 evaluation_interval: 1m
 tests:
-  - name: API down declenche ApiDown apres 2 min
+  - name: "ApiDown : 2 min de panne exactement"
     interval: 1m
     input_series:
-      - series: 'probe_success{job="api-ready",instance="http://api:3000/v1/ready"}'
+      - series: "probe_success{job=\"api-ready\",layer=\"internal\",instance=\"http://api:3000/v1/ready\"}"
         values: "1 1 0 0 0 0"
     alert_rule_test:
-      - eval_time: 2m
+      - eval_time: 3m
         alertname: ApiDown
         exp_alerts: []
-      - eval_time: 5m
+      - eval_time: 4m
         alertname: ApiDown
         exp_alerts:
-          - exp_labels: { severity: critical, job: api-ready, instance: "http://api:3000/v1/ready" }
+          - exp_labels: { severity: "critical", job: "api-ready", layer: "internal", instance: "http://api:3000/v1/ready" }
             exp_annotations:
               summary: "API injoignable ou non prete (/v1/ready) depuis 2 min"
               action: "Astreinte technique ; RB-01 si une mise a jour vient d'etre deployee"
 
-  - name: file d'envoi superieure a 1000
+  - name: "PublicEndpointDown"
     interval: 1m
     input_series:
-      - series: 'rf_outbound_queue_depth{channel="sms"}'
+      - series: "probe_success{job=\"public-ready\",instance=\"https://exemple.org/v1/ready\"}"
+        values: "1 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PublicEndpointDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: PublicEndpointDown
+        exp_alerts:
+          - exp_labels: { severity: "critical", job: "public-ready", instance: "https://exemple.org/v1/ready" }
+            exp_annotations:
+              summary: "L'adresse publique (https, /v1/ready) ne repond pas depuis 2 min : DNS, nginx, gateway ou certificat"
+              action: "Si ApiDown ne s'est pas declenchee, la panne est devant l'API : verifier nginx/Caddy, le DNS et le certificat"
+
+  - name: "ProbeAbsent : la sonde disparait"
+    interval: 1m
+    input_series:
+      - series: "up{job=\"autre\"}"
+        values: "1+0x12"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ProbeAbsent
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: ProbeAbsent
+        exp_alerts:
+          - exp_labels: { severity: "critical", job: "api-ready" }
+            exp_annotations:
+              summary: "Plus aucune mesure de la sonde de l'API : blackbox ou Prometheus en panne, ApiDown est aveugle"
+              action: "docker compose -f infra/observability/docker-compose.observability.yml ps ; logs blackbox"
+
+  - name: "ProbeAbsent : sonde presente, pas d alerte"
+    interval: 1m
+    input_series:
+      - series: "probe_success{job=\"api-ready\"}"
+        values: "1+0x12"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ProbeAbsent
+        exp_alerts: []
+
+  - name: "TargetDown : exporter de la base arrete"
+    interval: 1m
+    input_series:
+      - series: "up{job=\"postgres\",instance=\"postgres-exporter:9187\"}"
+        values: "1 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TargetDown
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels: { severity: "warning", job: "postgres", instance: "postgres-exporter:9187" }
+            exp_annotations:
+              summary: "Une cible de supervision est injoignable (sonde, exporter de la base ou de la machine)"
+              action: "Voir /targets sur Prometheus ; relancer l'exporter concerne"
+
+  - name: "ApiMetricsDown : 10 min"
+    interval: 1m
+    input_series:
+      - series: "up{job=\"api\",instance=\"api:3000\"}"
+        values: "0+0x15"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ApiMetricsDown
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: ApiMetricsDown
+        exp_alerts:
+          - exp_labels: { severity: "warning", job: "api", instance: "api:3000" }
+            exp_annotations:
+              summary: "Les metriques de l'API ne sont pas collectees (GET /v1/metrics)"
+              action: "Les alertes de taux d'erreur, de file et de SMS sont aveugles : verifier l'endpoint et le jeton METRICS_TOKEN"
+
+  - name: "PostgresDown"
+    interval: 1m
+    input_series:
+      - series: "pg_up"
+        values: "1 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PostgresDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: PostgresDown
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations:
+              summary: "PostgreSQL ne repond pas a l'exporter"
+              action: "RB-05 si la base est perdue"
+
+  - name: "PostgresExporterAbsent"
+    interval: 1m
+    input_series:
+      - series: "up{job=\"autre\"}"
+        values: "1+0x12"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: PostgresExporterAbsent
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: PostgresExporterAbsent
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Plus aucune mesure de la base : l'exporter est arrete, PostgresDown est aveugle"
+              action: "Relancer postgres-exporter ; verifier le role de supervision"
+
+  - name: "TlsCertificateExpiresSoon : 10 jours restants"
+    interval: 1m
+    input_series:
+      - series: "probe_ssl_earliest_cert_expiry{job=\"public-ready\"}"
+        values: "864000+0x130"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: TlsCertificateExpiresSoon
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: TlsCertificateExpiresSoon
+        exp_alerts:
+          - exp_labels: { severity: "warning", job: "public-ready" }
+            exp_annotations:
+              summary: "Certificat TLS de l'adresse publique expirant dans moins de 14 jours"
+              action: "Verifier le renouvellement Let's Encrypt (Caddy/certbot)"
+
+  - name: "TlsCertificateExpiresSoon : 40 jours restants, pas d alerte"
+    interval: 1m
+    input_series:
+      - series: "probe_ssl_earliest_cert_expiry{job=\"public-ready\"}"
+        values: "3456000+0x130"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: TlsCertificateExpiresSoon
+        exp_alerts: []
+
+  - name: "DiskUsageHigh : 80 % utilise"
+    interval: 1m
+    input_series:
+      - series: "node_filesystem_avail_bytes{mountpoint=\"/\",fstype=\"ext4\"}"
+        values: "20+0x20"
+      - series: "node_filesystem_size_bytes{mountpoint=\"/\",fstype=\"ext4\"}"
+        values: "100+0x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: DiskUsageHigh
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: DiskUsageHigh
+        exp_alerts:
+          - exp_labels: { severity: "warning", mountpoint: "/", fstype: "ext4" }
+            exp_annotations:
+              summary: "Disque de la machine plein a plus de 75 % (base, sauvegardes, journaux)"
+              action: "Etendre le disque ou purger ; verifier la rotation des sauvegardes"
+
+  - name: "DiskUsageHigh : 50 % utilise, pas d alerte"
+    interval: 1m
+    input_series:
+      - series: "node_filesystem_avail_bytes{mountpoint=\"/\",fstype=\"ext4\"}"
+        values: "50+0x20"
+      - series: "node_filesystem_size_bytes{mountpoint=\"/\",fstype=\"ext4\"}"
+        values: "100+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DiskUsageHigh
+        exp_alerts: []
+
+  - name: "BackupStale : 26 h sans succes"
+    interval: 1m
+    input_series:
+      - series: "rf_backup_last_success_timestamp_seconds"
+        values: "1000+0x1800"
+    alert_rule_test:
+      - eval_time: 20h
+        alertname: BackupStale
+        exp_alerts: []
+      - eval_time: 28h
+        alertname: BackupStale
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations:
+              summary: "Derniere sauvegarde reussie il y a plus de 26 h"
+              action: "docker compose logs backup ; verifier la phrase de passe et le disque ; RB-05"
+
+  - name: "BackupLastAttemptFailed"
+    interval: 1m
+    input_series:
+      - series: "rf_backup_last_attempt_success"
+        values: "1 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BackupLastAttemptFailed
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: BackupLastAttemptFailed
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations:
+              summary: "La derniere tentative de sauvegarde a echoue"
+              action: "docker compose logs backup (chiffrement, disque, connexion)"
+
+  - name: "AucunCanalAlerte : aucun canal"
+    interval: 1m
+    input_series:
+      - series: "alertmanager_integrations{job=\"alertmanager\"}"
+        values: "0+0x5"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: AucunCanalAlerte
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: AucunCanalAlerte
+        exp_alerts:
+          - exp_labels: { severity: "warning", job: "alertmanager" }
+            exp_annotations:
+              summary: "Aucun canal d'alerte configure : personne n'est prevenu en cas de panne"
+              action: "Renseigner ALERT_EMAIL_TO + SMTP_*, ALERT_WEBHOOK_URL, ALERT_SMS_WEBHOOK_URL ou ALERT_TELEGRAM_* dans .env (infra/observability/alertmanager/README.md)"
+
+  - name: "AucunCanalAlerte : un canal, pas d alerte"
+    interval: 1m
+    input_series:
+      - series: "alertmanager_integrations{job=\"alertmanager\"}"
+        values: "2+0x5"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AucunCanalAlerte
+        exp_alerts: []
+
+  - name: "AlertmanagerDown"
+    interval: 1m
+    input_series:
+      - series: "up{job=\"alertmanager\"}"
+        values: "1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AlertmanagerDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: AlertmanagerDown
+        exp_alerts:
+          - exp_labels: { severity: "warning", job: "alertmanager" }
+            exp_annotations:
+              summary: "Alertmanager injoignable : les alertes ne sont plus notifiees"
+              action: "docker compose -f infra/observability/docker-compose.observability.yml logs alertmanager"
+
+  - name: "ApiErrorRateHigh : 5 % d erreurs a fort volume"
+    interval: 1m
+    input_series:
+      - series: "http_request_duration_seconds_count{job=\"api\",status_code=\"200\",route=\"/v1/farms\"}"
+        values: "0+95x20"
+      - series: "http_request_duration_seconds_count{job=\"api\",status_code=\"500\",route=\"/v1/farms\"}"
+        values: "0+5x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ApiErrorRateHigh
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ApiErrorRateHigh
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations:
+              summary: "Taux d'erreur 5xx de l'API superieur a 2 % sur 5 min"
+              action: "Astreinte technique ; gel du deploiement ; RB-01"
+
+  - name: "ApiErrorRateHigh : 15 % d erreurs mais trafic minimal (0,1 req/s), pas d alerte"
+    interval: 1m
+    input_series:
+      - series: "http_request_duration_seconds_count{job=\"api\",status_code=\"200\",route=\"/v1/farms\"}"
+        values: "0+5x20"
+      - series: "http_request_duration_seconds_count{job=\"api\",status_code=\"500\",route=\"/v1/farms\"}"
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ApiErrorRateHigh
+        exp_alerts: []
+
+  - name: "SyncPushLatencyHigh : p95 a 975 ms"
+    interval: 1m
+    input_series:
+      - series: "http_request_duration_seconds_bucket{job=\"api\",route=\"/v1/sync/push\",le=\"0.5\"}"
+        values: "0+0x40"
+      - series: "http_request_duration_seconds_bucket{job=\"api\",route=\"/v1/sync/push\",le=\"1\"}"
+        values: "0+60x40"
+      - series: "http_request_duration_seconds_bucket{job=\"api\",route=\"/v1/sync/push\",le=\"+Inf\"}"
+        values: "0+60x40"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SyncPushLatencyHigh
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: SyncPushLatencyHigh
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "POST /v1/sync/push p95 superieur a 800 ms (SLO)"
+              action: "Verifier la base (verrous, index) et la taille des lots"
+
+  - name: "SyncPushLatencyHigh : p95 a 190 ms, pas d alerte"
+    interval: 1m
+    input_series:
+      - series: "http_request_duration_seconds_bucket{job=\"api\",route=\"/v1/sync/push\",le=\"0.2\"}"
+        values: "0+60x40"
+      - series: "http_request_duration_seconds_bucket{job=\"api\",route=\"/v1/sync/push\",le=\"1\"}"
+        values: "0+60x40"
+      - series: "http_request_duration_seconds_bucket{job=\"api\",route=\"/v1/sync/push\",le=\"+Inf\"}"
+        values: "0+60x40"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: SyncPushLatencyHigh
+        exp_alerts: []
+
+  - name: "SyncRejectedRateHigh : 5 % de rejets"
+    interval: 1m
+    input_series:
+      - series: "rf_sync_push_changes_total{result=\"rejected\"}"
+        values: "0+5x40"
+      - series: "rf_sync_push_changes_total{result=\"applied\"}"
+        values: "0+95x40"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SyncRejectedRateHigh
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SyncRejectedRateHigh
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Plus de 1 % de changements de synchro rejetes"
+              action: "Regarder la version d'appli concernee ; geler le deploiement mobile"
+
+  - name: "OutboundQueueBacklog : 1200 messages"
+    interval: 1m
+    input_series:
+      - series: "rf_outbound_queue_depth{channel=\"sms\"}"
         values: "900+0x3 1200+0x10"
-      - series: 'rf_outbound_queue_depth{channel="ussd"}'
+      - series: "rf_outbound_queue_depth{channel=\"ussd\"}"
         values: "0+0x14"
     alert_rule_test:
       - eval_time: 3m
@@ -34,75 +368,135 @@ tests:
       - eval_time: 12m
         alertname: OutboundQueueBacklog
         exp_alerts:
-          - exp_labels: { severity: critical }
+          - exp_labels: { severity: "critical" }
             exp_annotations:
               summary: "File d'envoi (SMS/USSD/WhatsApp) superieure a 1000 messages"
               action: "Verifier l'agregateur ; RB-03 (bascule SMS)"
 
-  - name: echecs SMS au-dessus de 5 pour cent
+  - name: "SmsFailureRateHigh : 10 % d echecs"
     interval: 1m
     input_series:
-      - series: 'rf_sms_sent_total{status="sent"}'
+      - series: "rf_sms_sent_total{status=\"sent\"}"
         values: "0+90x40"
-      - series: 'rf_sms_sent_total{status="failed"}'
+      - series: "rf_sms_sent_total{status=\"failed\"}"
         values: "0+10x40"
     alert_rule_test:
+      - eval_time: 10m
+        alertname: SmsFailureRateHigh
+        exp_alerts: []
       - eval_time: 30m
         alertname: SmsFailureRateHigh
         exp_alerts:
-          - exp_labels: { severity: critical }
+          - exp_labels: { severity: "critical" }
             exp_annotations:
               summary: "Plus de 5 % d'envois SMS en echec sur 15 min"
               action: "RB-03 : basculer vers le second agregateur"
 
-  - name: 3 pour cent d'echecs SMS ne declenche pas
+  - name: "SmsFailureRateHigh : 3 % d echecs, pas d alerte"
     interval: 1m
     input_series:
-      - series: 'rf_sms_sent_total{status="sent"}'
+      - series: "rf_sms_sent_total{status=\"sent\"}"
         values: "0+97x40"
-      - series: 'rf_sms_sent_total{status="failed"}'
+      - series: "rf_sms_sent_total{status=\"failed\"}"
         values: "0+3x40"
     alert_rule_test:
       - eval_time: 30m
         alertname: SmsFailureRateHigh
         exp_alerts: []
 
-  - name: taux d'erreur 5xx au-dessus de 2 pour cent
+  - name: "SmsQueueLagHigh : SMS en attente depuis 1000 s"
     interval: 1m
     input_series:
-      - series: 'http_request_duration_seconds_count{job="api",status_code="200",route="/v1/farms"}'
-        values: "0+95x20"
-      - series: 'http_request_duration_seconds_count{job="api",status_code="500",route="/v1/farms"}'
-        values: "0+5x20"
+      - series: "rf_outbound_oldest_pending_seconds{channel=\"sms\"}"
+        values: "1000+0x15"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SmsQueueLagHigh
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: SmsQueueLagHigh
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations:
+              summary: "Le plus ancien SMS en attente a plus de 15 min (SLO rappel)"
+              action: "RB-03 : bascule vers le second agregateur"
+
+  - name: "PaymentWebhookPending : 2000 s"
+    interval: 1m
+    input_series:
+      - series: "rf_payments_pending_webhook_oldest_seconds"
+        values: "2000+0x15"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: PaymentWebhookPending
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: PaymentWebhookPending
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Un paiement attend son webhook depuis plus de 30 min"
+              action: "RB-04 : rapprochement manuel, contacter l'agregateur"
+
+  - name: "MetricsCollectFailing : une jauge en echec"
+    interval: 1m
+    input_series:
+      - series: "rf_metrics_collect_failures_total{gauge=\"outbound_queue\"}"
+        values: "0 0 0 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MetricsCollectFailing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: MetricsCollectFailing
+        exp_alerts:
+          - exp_labels: { severity: "warning", gauge: "outbound_queue" }
+            exp_annotations:
+              summary: "L'API n'arrive pas a calculer une jauge (file d'envoi, paiements...) : les alertes qui en dependent sont aveugles"
+              action: "Voir l'etiquette gauge ; journaux de l'API (Loki) ; base de donnees"
+
+  - name: "QueueGaugesAbsent : API up mais jauge disparue"
+    interval: 1m
+    input_series:
+      - series: "up{job=\"api\"}"
+        values: "1+0x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: QueueGaugesAbsent
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: QueueGaugesAbsent
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "L'API repond mais n'expose plus la jauge de file d'envoi : OutboundQueueBacklog est aveugle"
+              action: "Verifier /v1/metrics et rf_metrics_collect_failures_total"
+
+  - name: "QueueGaugesAbsent : jauge presente, pas d alerte"
+    interval: 1m
+    input_series:
+      - series: "up{job=\"api\"}"
+        values: "1+0x20"
+      - series: "rf_outbound_queue_depth{channel=\"sms\"}"
+        values: "3+0x20"
     alert_rule_test:
       - eval_time: 15m
-        alertname: ApiErrorRateHigh
-        exp_alerts:
-          - exp_labels: { severity: critical }
-            exp_annotations:
-              summary: "Taux d'erreur 5xx de l'API superieur a 2 % sur 5 min"
-              action: "Astreinte technique ; gel du deploiement ; RB-01"
-
-  - name: aucun canal d'alerte configure
-    interval: 1m
-    input_series:
-      - series: 'alertmanager_integrations{job="alertmanager"}'
-        values: "0+0x5"
-    alert_rule_test:
-      - eval_time: 3m
-        alertname: AucunCanalAlerte
-        exp_alerts:
-          - exp_labels: { severity: warning, job: alertmanager }
-            exp_annotations:
-              summary: "Aucun canal d'alerte configure : personne n'est prevenu en cas de panne"
-              action: "Renseigner ALERT_EMAIL_TO + SMTP_*, ALERT_WEBHOOK_URL, ALERT_SMS_WEBHOOK_URL ou ALERT_TELEGRAM_* dans .env (infra/observability/alertmanager/README.md)"
-
-  - name: un canal configure, pas d'alerte AucunCanalAlerte
-    interval: 1m
-    input_series:
-      - series: 'alertmanager_integrations{job="alertmanager"}'
-        values: "2+0x5"
-    alert_rule_test:
-      - eval_time: 3m
-        alertname: AucunCanalAlerte
+        alertname: QueueGaugesAbsent
         exp_alerts: []
+
+  - name: "RemindersRecomputeFailing : un echec"
+    interval: 1m
+    input_series:
+      - series: "rf_reminders_recompute_failures_total"
+        values: "0 0 0 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: RemindersRecomputeFailing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: RemindersRecomputeFailing
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Echec du recalcul de rappels"
+              action: "Voir les journaux Loki (service api, filtre recompute) ; docs/DEPLOIEMENT.md §5"

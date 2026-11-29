@@ -1,0 +1,21 @@
+# Regles a echelle de jours : evaluation toutes les heures (promtool est trop lent a 1 min sur 37 jours).
+rule_files:
+  - ../alerts.yml
+evaluation_interval: 1h
+tests:
+  - name: "RestoreDrillStale : 35 jours"
+    interval: 1h
+    input_series:
+      - series: "rf_restore_verify_last_success_timestamp_seconds"
+        values: "1000+0x1000"
+    alert_rule_test:
+      - eval_time: 30d
+        alertname: RestoreDrillStale
+        exp_alerts: []
+      - eval_time: 37d
+        alertname: RestoreDrillStale
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Aucune restauration verifiee depuis plus de 35 jours (exercice mensuel RB-06)"
+              action: "make restore-verify FILE=<derniere sauvegarde> ; noter le resultat dans le proces-verbal"

@@ -1,9 +1,10 @@
-# Observabilite RecallFarm : Prometheus + Grafana + Loki/Promtail + sondes (dossier 15 §8).
-#   cp .env.example .env   # renseigner GRAFANA_ADMIN_PASSWORD
-#   docker compose -f infra/observability/docker-compose.observability.yml --env-file .env up -d     (ou : make obs)
+# Observabilite RecallFarm : Prometheus + Alertmanager + sondes (defaut) ; Grafana (profil ui) ; Loki + Promtail (profil logs).
+#   make obs-min    # Prometheus, Alertmanager, sondes, exporters : ~0,5 Go, convient a une VM de 2 Go partagee
+#   make obs        # + Grafana et journaux (Loki) : ~1,1 Go, VM de 4 Go minimum
+#   docker compose -f infra/observability/docker-compose.observability.yml --env-file .env --profile ui --profile logs up -d
 # Se branche sur le reseau de la pile applicative (OBS_COMPOSE_NETWORK, defaut recallfarm_backend) : la pile
 # `docker compose up` doit tourner (sinon les cibles sont DOWN et l'alerte ApiDown se declenche : c'est voulu).
-# Aucun port n'est ouvert sur Internet : Prometheus/Loki en 127.0.0.1, Grafana derriere Caddy/nginx (README).
+# Ports lies a 127.0.0.1 (Prometheus, Alertmanager, Grafana) ; Loki n'est pas publie. Aucun port ouvert sur Internet.
 name: recallfarm-obs
 
 x-restart: &restart
@@ -13,13 +14,19 @@ services:
   prometheus:
     <<: *restart
     image: prom/prometheus:v3.1.0
+    # Le script genere la cible de sonde publique (OBS_PUBLIC_PROBE_URL) puis lance Prometheus.
+    entrypoint: ["/bin/sh", "/etc/prometheus/entrypoint.sh"]
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
-      - --web.enable-lifecycle
+    environment:
+      OBS_PUBLIC_PROBE_URL: ${OBS_PUBLIC_PROBE_URL:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    mem_limit: 256m
     ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
     volumes:
+      - ./prometheus/entrypoint.sh:/etc/prometheus/entrypoint.sh:ro
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - promdata:/prometheus
@@ -35,6 +42,7 @@ services:
     image: prom/alertmanager:v0.28.0
     # Configuration generee au demarrage depuis les reglages (.env) : alertmanager/README.md. Aucun canal en dur.
     entrypoint: ["/bin/sh", "/usr/local/bin/entrypoint.sh"]
+    mem_limit: 64m
     environment:
       ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
       ALERT_EMAIL_TO_CRITICAL: ${ALERT_EMAIL_TO_CRITICAL:-}
@@ -70,42 +78,48 @@ services:
     <<: *restart
     image: prom/blackbox-exporter:v0.25.0
     command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    mem_limit: 32m
     volumes:
       - ./blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    # "obs" (non interne) donne la sortie vers Internet pour la sonde publique ; "app" donne api:3000.
     networks: [obs, app]
 
   postgres-exporter:
     <<: *restart
     image: prometheuscommunity/postgres-exporter:v0.16.0
+    mem_limit: 48m
     environment:
-      # Role lecture seule recommande (pg_monitor) ; sinon l'utilisateur de l'application.
-      DATA_SOURCE_NAME: postgresql://${OBS_PG_USER:-${POSTGRES_USER:-recallfarm}}:${OBS_PG_PASSWORD:-${POSTGRES_PASSWORD:?définir POSTGRES_PASSWORD}}@${OBS_PG_HOST:-postgres}:5432/${POSTGRES_DB:-recallfarm}?sslmode=disable
+      # Pas d'URL avec mot de passe : un mot de passe contenant / @ : # ? la casserait.
+      # Role dedie en lecture seule recommande (pg_monitor) : voir README.
+      DATA_SOURCE_URI: ${OBS_PG_HOST:-postgres}:5432/${POSTGRES_DB:-recallfarm}?sslmode=disable
+      DATA_SOURCE_USER: ${OBS_PG_USER:-${POSTGRES_USER:-recallfarm}}
+      DATA_SOURCE_PASS: ${OBS_PG_PASSWORD:-${POSTGRES_PASSWORD:?définir POSTGRES_PASSWORD}}
     networks: [obs, app]
 
-  loki:
+  node-exporter:
     <<: *restart
-    image: grafana/loki:3.3.2
-    command: ["-config.file=/etc/loki/loki.yml"]
-    ports: ["127.0.0.1:${LOKI_PORT:-3100}:3100"]
+    image: prom/node-exporter:v1.8.2
+    mem_limit: 48m
+    command:
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/textfile
+      - --collector.disable-defaults
+      - --collector.filesystem
+      - --collector.textfile
+      - --collector.meminfo
+      - --collector.loadavg
     volumes:
-      - ./loki/loki.yml:/etc/loki/loki.yml:ro
-      - lokidata:/loki
+      - /:/host:ro
+      # Metriques ecrites par backup.sh et ephemeral-pg.sh (BACKUP_DIR/.metrics) : fraicheur des sauvegardes.
+      - ${BACKUP_DIR:-./backups}/.metrics:/textfile:ro
     networks: [obs]
 
-  promtail:
-    <<: *restart
-    image: grafana/promtail:3.3.2
-    command: ["-config.file=/etc/promtail/promtail.yml"]
-    volumes:
-      - ./promtail/promtail.yml:/etc/promtail/promtail.yml:ro
-      # Lecture seule : decouverte des conteneurs de la pile par etiquette compose.
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    depends_on: [loki]
-    networks: [obs]
-
+  # Profil ui : tableau de bord.
   grafana:
     <<: *restart
+    profiles: ["ui"]
     image: grafana/grafana:11.4.0
+    mem_limit: 192m
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?définir GRAFANA_ADMIN_PASSWORD dans .env}
@@ -118,7 +132,6 @@ services:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafanadata:/var/lib/grafana
-    depends_on: [prometheus, loki]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health | grep -q ok"]
       interval: 15s
@@ -126,14 +139,55 @@ services:
       retries: 10
     networks: [obs]
 
+  # Profil logs : journaux des conteneurs. Promtail n'a PAS le socket Docker : il passe par un proxy qui
+  # n'autorise que la lecture des conteneurs et des reseaux (POST refuse), pas d'acces root a l'hote.
+  docker-socket-proxy:
+    <<: *restart
+    profiles: ["logs"]
+    image: tecnativa/docker-socket-proxy:0.3.0
+    mem_limit: 32m
+    environment:
+      CONTAINERS: "1"
+      NETWORKS: "1"
+      POST: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [logs]
+
+  loki:
+    <<: *restart
+    profiles: ["logs"]
+    image: grafana/loki:3.3.2
+    command: ["-config.file=/etc/loki/loki.yml"]
+    mem_limit: 256m
+    volumes:
+      - ./loki/loki.yml:/etc/loki/loki.yml:ro
+      - lokidata:/loki
+    networks: [obs, logs]
+
+  promtail:
+    <<: *restart
+    profiles: ["logs"]
+    image: grafana/promtail:3.3.2
+    command: ["-config.file=/etc/promtail/promtail.yml"]
+    mem_limit: 96m
+    volumes:
+      - ./promtail/promtail.yml:/etc/promtail/promtail.yml:ro
+      - promtaildata:/promtail
+    depends_on: [loki, docker-socket-proxy]
+    networks: [logs]
+
 volumes:
   promdata:
   alertdata:
   lokidata:
   grafanadata:
+  promtaildata:
 
 networks:
   obs:
+  logs:
+    internal: true
   app:
     external: true
     name: ${OBS_COMPOSE_NETWORK:-recallfarm_backend}

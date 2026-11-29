@@ -2,13 +2,14 @@ server:
   http_listen_port: 9080
   grpc_listen_port: 0
 positions:
-  filename: /tmp/positions.yaml
+  filename: /promtail/positions.yaml   # volume persistant : pas de reingestion en double au redemarrage
 clients:
   - url: http://loki:3100/loki/api/v1/push
 scrape_configs:
   - job_name: recallfarm-containers
     docker_sd_configs:
-      - host: unix:///var/run/docker.sock
+      # Proxy en lecture seule (conteneurs, reseaux) : Promtail n'a pas le socket Docker.
+      - host: tcp://docker-socket-proxy:2375
         refresh_interval: 10s
         filters:
           - name: label
@@ -21,8 +22,16 @@ scrape_configs:
         target_label: container
     pipeline_stages:
       - docker: {}
-      # Journaux JSON de l'API : niveau en etiquette (les lignes non JSON passent telles quelles).
-      - json:
-          expressions: { level: level }
+      # Niveau de journal (ConsoleLogger de Nest : "... ERROR [Contexte] message") en etiquette.
+      - regex:
+          expression: '\s(?P<level>LOG|ERROR|WARN|DEBUG|VERBOSE|FATAL)\s'
       - labels:
           level:
+      # Donnees personnelles : numeros de telephone E.164 et adresses IPv4 masques AVANT l'envoi a Loki
+      # (dossier 14 : minimisation). Les journaux restent utilisables pour le diagnostic.
+      - replace:
+          expression: '(\+[0-9]{8,15})'
+          replace: '<tel>'
+      - replace:
+          expression: '(\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b)'
+          replace: '<ip>'

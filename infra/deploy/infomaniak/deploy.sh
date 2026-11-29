@@ -40,7 +40,7 @@ set -euo pipefail
 cd "$REMOTE_DIR"
 if [ ! -f .env ]; then
   cp .env.example .env
-  for k in POSTGRES_PASSWORD REDIS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET PAYMENT_WEBHOOK_SECRET INBOUND_SECRET; do
+  for k in POSTGRES_PASSWORD REDIS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET PAYMENT_WEBHOOK_SECRET INBOUND_SECRET METRICS_TOKEN; do
     sed -i "s|^$k=.*|$k=$(openssl rand -hex 24)|" .env
   done
   sed -i "s|^CORS_ORIGINS=.*|CORS_ORIGINS=https://$DOMAIN,https://www.$DOMAIN|" .env
@@ -52,6 +52,8 @@ if [ ! -f .env ]; then
 else
   echo ".env existant conserve"
 fi
+# Serveur deja installe : METRICS_TOKEN manquant (l API refuse de demarrer en production sans lui).
+if ! grep -q '^METRICS_TOKEN=' .env; then echo "METRICS_TOKEN=$(openssl rand -hex 24)" >> .env; fi
 mkdir -p /home/ubuntu/backups/recallfarm
 chmod 700 /home/ubuntu/backups/recallfarm
 # Phrase de passe du chiffrement des sauvegardes (hors depot, jamais ecrasee). A COPIER AU COFFRE :

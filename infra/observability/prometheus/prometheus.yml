@@ -14,25 +14,39 @@ scrape_configs:
   - job_name: prometheus
     static_configs: [{ targets: ["localhost:9090"] }]
 
-  # Sonde de disponibilite (SLO 99,5 %) : GET /v1/ready (base + Redis), depuis le reseau de la pile.
-  # Les sondes externes depuis 2 regions (dossier 15 §2) completent ce signal : voir README.
+  # Sonde INTERNE : GET /v1/ready de l'API (base + Redis), sans gateway ni TLS.
   - job_name: api-ready
     metrics_path: /probe
     params: { module: [http_2xx] }
-    static_configs: [{ targets: ["http://api:3000/v1/ready"] }]
-    relabel_configs:
+    static_configs: [{ targets: ["http://api:3000/v1/ready"], labels: { layer: internal } }]
+    relabel_configs: &probe_relabel
       - { source_labels: [__address__], target_label: __param_target }
       - { source_labels: [__param_target], target_label: instance }
       - { target_label: __address__, replacement: blackbox:9115 }
 
-  # Metriques applicatives : contrat dans docs/plan/requests.md (GET /v1/metrics, a implementer par le backend).
+  # Sonde PUBLIQUE : https://<domaine>/v1/ready par le chemin reel (DNS, nginx, gateway, certificat TLS).
+  # Cible generee depuis OBS_PUBLIC_PROBE_URL. Elle part de la VM : les sondes depuis 2 regions du dossier 15 §2
+  # restent a ajouter (moniteur externe, README).
+  - job_name: public-ready
+    metrics_path: /probe
+    params: { module: [http_2xx] }
+    file_sd_configs: [{ files: ["/prometheus/probes/*.json"] }]
+    relabel_configs: *probe_relabel
+
+  # Metriques applicatives : contrat dans docs/plan/requests.md (GET /v1/metrics, jeton obligatoire en production).
   # Tant que l'endpoint n'existe pas la cible est DOWN (alerte ApiMetricsDown, severite warning).
   - job_name: api
     metrics_path: /v1/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /prometheus/metrics_token
     static_configs: [{ targets: ["api:3000"] }]
 
   - job_name: postgres
     static_configs: [{ targets: ["postgres-exporter:9187"] }]
+
+  - job_name: node
+    static_configs: [{ targets: ["node-exporter:9100"] }]
 
   - job_name: alertmanager
     static_configs: [{ targets: ["alertmanager:9093"] }]

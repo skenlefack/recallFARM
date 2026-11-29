@@ -57,6 +57,7 @@ services:
       PACKS_DIR: /app/packages/params/packs
       DEFAULT_COUNTRY: ${DEFAULT_COUNTRY:-CM}
       KEYS_DIR: /app/keys
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
     volumes:
       - apikeys:/app/keys
       - exports:/app/var

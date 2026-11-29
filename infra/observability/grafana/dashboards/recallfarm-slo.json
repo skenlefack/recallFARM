@@ -66,7 +66,7 @@
   },
   {
    "id": 2,
-   "title": "Disponibilite 30 j",
+   "title": "Disponibilite 30 j (un trou de mesure compte comme une panne)",
    "type": "stat",
    "datasource": {
     "type": "prometheus",
@@ -82,7 +82,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "avg_over_time(probe_success{job=\"api-ready\"}[30d])*100",
+     "expr": "clamp_max(sum_over_time(probe_success{job=\"api-ready\"}[30d]) / (30*86400/15), 1)*100",
      "legendFormat": "",
      "datasource": {
       "type": "prometheus",
@@ -705,7 +705,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (service) (count_over_time({service=~\".+\"} |~ \"(?i)\\\"level\\\":\\\"(error|fatal)\\\"|\\bERROR\\b\" [5m]))",
+     "expr": "sum by (service) (count_over_time({service=~\".+\",level=~\"ERROR|FATAL\"} [5m]))",
      "legendFormat": "{{service}}",
      "datasource": {
       "type": "loki",
@@ -723,7 +723,7 @@
   },
   {
    "id": 19,
-   "title": "Journaux recents (erreurs et avertissements)",
+   "title": "Journaux recents (ERROR, WARN, FATAL)",
    "type": "logs",
    "datasource": {
     "type": "loki",
@@ -739,7 +739,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "{service=~\".+\"} |~ \"(?i)error|warn|fatal\"",
+     "expr": "{service=~\".+\",level=~\"ERROR|WARN|FATAL\"}",
      "legendFormat": "",
      "datasource": {
       "type": "loki",
@@ -758,6 +758,48 @@
     "wrapLogMessage": true,
     "sortOrder": "Descending"
    }
+  },
+  {
+   "id": 20,
+   "title": "Alertes en cours (detail)",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 0,
+    "y": 45,
+    "w": 24,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "ALERTS{alertstate=\"firing\"}",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true
+   },
+   "transformations": [
+    {
+     "id": "labelsToFields",
+     "options": {}
+    }
+   ]
   }
  ],
  "templating": {
