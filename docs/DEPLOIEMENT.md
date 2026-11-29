@@ -113,55 +113,102 @@ Comparer avec la `version` des fichiers de `packages/params/packs` : une ligne `
 pack dont la source change annonce une publication à faire au studio après le déploiement.
 
 ## 6. Sauvegardes et restauration (RB-05, RB-06)
-**Objectifs** (dossier 15 §2) : RPO 1 h, RTO 4 h. **Etat reel au pilote** : dump quotidien, donc RPO reel **24 h**
-(ecart assume tant que l'archivage WAL n'existe pas, Q-OBS-04) ; RTO mesure ci-dessous. Conservation 35 jours.
+**Objectifs** (dossier 15 §2) : RPO 1 h, RTO 4 h, conservation 35 jours, copie chiffree hors de la VM.
+**Deux couches** (ADR-012) :
+| Couche | Outil | RPO reel | Sert a |
+|---|---|---|---|
+| 1. PITR | pgBackRest : WAL archives en continu (`archive_timeout=60`) + complete hebdomadaire + differentielle quotidienne, depot S3 **hors VM**, chiffre AES-256 | **mesure : 55,7 s et 57,4 s** (deux essais du 2026-11-29 ; cible <= 5 min, objectif dossier 1 h) | sinistre, erreur humaine : revenir a un instant precis |
+| 2. Dump logique | `backup.sh` : `pg_dump` chiffre quotidien dans `BACKUP_DIR` | 24 h | corruption logique propagee dans les WAL, restauration sans meme moteur |
+Sans la couche 1 (profil non active), le RPO reel retombe a 24 h : c'est l'etat de la recette Infomaniak tant que
+`docker-compose.pitr.yml` n'y est pas deploye (D-01 : depot S3 a provisionner).
 
-**Sauvegarder.** `make backup` demarre le service `backup` : toutes les 24 h `infra/scripts/backup.sh` produit
-`recallfarm-AAAAMMJJTHHMMSSZ.dump` (pg_dump `-Fc`, snapshot coherent), un `.manifest` (nombre de lignes de chaque
-table, lu dans le meme snapshot) et un `.sha256`. Si `BACKUP_PASSPHRASE_HOST_FILE` pointe un fichier hors depot
-(`openssl rand -base64 48 > /etc/recallfarm/backup.pass; chmod 600`), le dump est chiffre AES-256 (`.dump.enc`) ; sans
-cela le script avertit « NON chiffree » : ne jamais copier un dump non chiffre hors machine. Rotation :
-`BACKUP_RETENTION_DAYS` (35). Copier `BACKUP_DIR` (dump + manifeste + empreinte) hors de la machine, dans une autre
-zone (rclone vers un stockage dans le pays) ; ranger la phrase de passe au coffre, **separee** des sauvegardes.
-Sauvegarder aussi le volume `apikeys` (cles de signature) **une fois**, au coffre : sans elles, les certificats QR
-emis ne sont plus verifiables.
+### 6.1 Activer le PITR (couche 1)
+1. Provisionner un bucket S3 (Infomaniak en provisoire ; tout fournisseur compatible S3) **dans une autre zone que la VM**,
+   avec une cle dediee limitee a ce bucket.
+2. `.env` : `PITR_S3_ENDPOINT`, `PITR_S3_BUCKET`, `PITR_S3_REGION`, `PITR_S3_KEY`, `PITR_S3_KEY_SECRET`,
+   `PITR_CIPHER_PASS` (`openssl rand -base64 48`, **a copier au coffre : sans elle le depot est illisible**).
+3. `docker compose -f docker-compose.yml -f docker-compose.pitr.yml up -d --build`. Au premier demarrage le sidecar
+   `pgbackrest` cree la stanza, verifie l'archivage (`check`), fait une sauvegarde complete puis `verify`.
+   (Avec `docker-compose.infomaniak.yml`, lister le fichier PITR en dernier : il remplace `command` de postgres.)
+4. Controler : `docker compose -f docker-compose.yml -f docker-compose.pitr.yml exec pgbackrest pgbackrest --stanza=recallfarm info`
+   doit montrer `status: ok`, une sauvegarde `full`, un archivage WAL recent ; alertes `PitrArchiveFailing`, `PitrBackupStale`.
+Pas de sauvegarde sans surveillance : un depot S3 injoignable fait gonfler `pg_wal` sur le disque de la base
+(`DiskUsageHigh` > 75 %).
 
-**Prouver une sauvegarde (a faire chaque mois, RB-06).**
+### 6.2 Dump logique chiffre (couche 2)
+`make backup` : toutes les 24 h `infra/scripts/backup.sh` produit **une archive** `recallfarm-AAAAMMJJTHHMMSSZ.bundle.enc`
+(dump `-Fc` pris dans un snapshot + manifeste du nombre de lignes de chaque table et des extensions, chiffres ensemble
+en AES-256 ; ecriture atomique, empreinte `.sha256`). **Le chiffrement est obligatoire** : sans `BACKUP_PASSPHRASE_HOST_FILE`
+valide (fichier non vide hors depot, `chmod 600`) le script refuse de s'executer et l'alerte `BackupLastAttemptFailed`
+se declenche ; `deploy.sh` genere la phrase (`/home/ubuntu/recallfarm-backup.pass`, **a copier au coffre**, separee des
+sauvegardes). Repertoire `BACKUP_DIR` en `chmod 700`. Rotation : 35 jours. Copier `BACKUP_DIR` hors de la machine
+(rclone vers un stockage dans le pays) en excluant `.metrics`. Sauvegarder aussi le volume `apikeys` (cles de signature)
+**une fois**, au coffre : sans elles les certificats QR emis ne sont plus verifiables.
+
+**Prouver une sauvegarde (chaque mois, RB-06)** :
 ```bash
-make restore-verify FILE=recallfarm-20261129T020000Z.dump.enc   # nom du fichier dans BACKUP_DIR
+make restore-verify FILE=recallfarm-20261129T020000Z.bundle.enc    # nom du fichier dans BACKUP_DIR
 ```
-`restore-verify.sh` verifie l'empreinte, dechiffre, restaure dans une base vierge jetable (`rf_restore_check_*`),
-controle PostGIS, le nombre de migrations (`MIN_MIGRATIONS`), l'egalite du nombre de lignes de chaque table avec le
-manifeste, puis supprime la base jetable. Code retour 0 = restauration prouvee. Noter date, fichier, duree et
-resultat dans le proces-verbal d'exploitation. `make test-backup` (et le workflow `restore-drill.yml`, chaque 1er du
-mois) rejoue la chaine sur des donnees de test et verifie que les 4 cas d'echec sont detectes.
+Lance `restore-verify.sh` dans un **PostgreSQL/PostGIS jetable et isole** (`docker run --rm --network none`, 1 Go), jamais
+sur la production : empreinte, contenu de l'archive (exactement `db.dump` + `manifest`), manifeste a grammaire stricte,
+`pg_restore` sans erreur, extensions presentes (creees par le dump lui-meme), migrations >= nombre de migrations du code,
+**lignes identiques au manifeste pour chaque table**. Code retour 0 = prouve. La date alimente l'alerte
+`RestoreDrillStale` (35 j). Noter date, fichier, duree dans le proces-verbal. `make test-backup` et le workflow
+`restore-drill.yml` (le 1er de chaque mois, ouvre une issue en cas d'echec) rejouent la chaine sur des donnees de test, avec
+les cas d'echec (archive corrompue, mauvaise phrase, manifeste piege, chiffrement impossible...).
 
-**Restaurer apres sinistre (RB-05), pas a pas.**
+### 6.3 Restauration apres sinistre a un instant donne (RB-05, couche 1), pas a pas
+Variables : `DC="docker compose -f docker-compose.yml -f docker-compose.pitr.yml"`.
 1. Decider et noter l'heure ; ouvrir l'incident ; prevenir les eleveurs si la coupure depasse 30 min (SMS de service).
-2. Arreter l'ecriture : `docker compose stop api gateway` (la base reste seule).
-3. Choisir la sauvegarde la plus recente dont `restore-verify` est vert ; recuperer dump, `.manifest` et `.sha256`
-   depuis la copie hors machine dans `BACKUP_DIR` ; recuperer la phrase de passe au coffre.
-4. **Repeter la preuve sur une base jetable** : `make restore-verify FILE=...` (2 a 10 min selon la taille).
-5. Restaurer pour de vrai. Sur une base vierge (volume neuf) :
-   `docker compose exec -T postgres pg_restore -U recallfarm -d recallfarm --no-owner --clean --if-exists < recallfarm-....dump`
-   (dump chiffre : `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:backup.pass -in X.dump.enc -out X.dump`
-   d'abord ; un `.dump.enc` ne se pipe pas a pg_restore tel quel). `make restore FILE=...` fait la meme chose pour un `.dump` en clair.
-6. Redemarrer : `docker compose up -d api gateway` ; l'API applique les migrations manquantes au demarrage ;
-   verifier `GET /v1/ready`, la connexion d'un compte de test et la synchro d'un mobile.
-7. Les telephones renvoient leurs changements non synchronises (hors ligne d'abord) : la perte reelle est donc
-   inferieure au RPO pour les eleveurs actifs. Les paiements des dernieres heures : rapprochement manuel (RB-04).
-8. Rediger le compte rendu : heure de coupure, sauvegarde utilisee, perte estimee, duree totale (cible RTO 4 h).
+2. Choisir l'instant cible **T en UTC**, juste avant l'incident (dernier moment connu sain) : `'2026-11-29 20:00:14+00'`.
+3. Arreter l'ecriture : `$DC stop api gateway pgbackrest postgres`.
+4. Si le disque est lisible, **garder une copie du volume actuel** avant d'ecraser :
+   `docker run --rm -v recallfarm_pgdata:/d:ro -v "$PWD":/b alpine tar czf /b/pgdata-avant-restauration.tgz -C /d .` (fichier `chmod 600`, a supprimer apres l'incident).
+5. Verifier le depot : `$DC run --rm --no-deps -T -u postgres --entrypoint pgbackrest postgres --stanza=recallfarm info`.
+6. Restaurer (volume vierge apres perte du disque, sinon ajouter `--delta`, qui ecrase les fichiers divergents) :
+   ```bash
+   $DC run --rm --no-deps -T -u postgres --entrypoint pgbackrest postgres --stanza=recallfarm \
+     --type=time "--target=2026-11-29 20:00:14+00" --target-action=promote restore
+   ```
+   `--type=immediate`/defaut restaure jusqu'a la fin des WAL archives (derniere minute avant la panne).
+7. `$DC up -d postgres` : PostgreSQL rejoue les WAL jusqu'a T puis sort de la restauration (`pg_is_in_recovery() = f`).
+   Controler les donnees (derniere ligne attendue presente, lignes posterieures a T absentes), puis `$DC up -d pgbackrest api gateway`.
+   L'API applique les migrations manquantes au demarrage ; verifier `GET /v1/ready`, un compte de test et la synchro d'un mobile.
+   Le sidecar prend une nouvelle sauvegarde sur la nouvelle timeline.
+8. Les telephones renvoient leurs changements non synchronises (hors ligne d'abord) : la perte reelle est inferieure au RPO
+   pour les eleveurs actifs. Paiements des dernieres minutes : rapprochement manuel (RB-04).
+9. Compte rendu : heure de coupure, T choisi, perte estimee, duree totale (cible RTO 4 h).
 
-**Rejouee.** Etape 4 rejouee en local le 2026-11-29 : verification complete d une base de 46 tables /
-9 migrations en 10 s (donnees de test, petite base) ; exercice complet (etapes 1 a 8) a faire sur la recette avant le pilote.
+**Preuve rejouee** (`bash infra/scripts/test-pitr.sh`, pile jetable postgis + pgBackRest + MinIO TLS, 2026-11-29) : sauvegarde
+complete automatique ; ecritures A, T, B ; perte **totale** du volume de donnees ; restauration PITR a T : ligne A presente, B
+et C absentes, timeline 2 ; **RTO mesure 22 s et 40 s** (petite base ; a remesurer avec la volumetrie du pilote, il croit avec la
+taille du depot) ; **RPO observe 55,7 s et 57,4 s** (commit -> segment archive, sans `pg_switch_wal`, `archive_timeout=60`).
+Exercice complet (etapes 1 a 9) a faire sur la recette avant le pilote.
+
+### 6.4 Restauration depuis le dump chiffre (couche 2)
+A utiliser si le depot PITR est inutilisable ou si la corruption est dans les WAL. Perte jusqu'a 24 h.
+1. Arreter `api` et `gateway`. Recuperer l'archive `.bundle.enc` et son `.sha256` depuis la copie hors machine, et la phrase au coffre.
+2. **Prouver d'abord** : `make restore-verify FILE=...` (base jetable).
+3. Dechiffrer et extraire dans un repertoire prive, sans laisser de clair :
+   ```bash
+   umask 077; D=$(mktemp -d)
+   openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:backup.pass -in recallfarm-....bundle.enc | tar -xf - -C "$D" db.dump
+   ```
+4. Restaurer sur une base **vierge** (volume neuf) en une transaction et en s'arretant a la premiere erreur :
+   `docker compose exec -T postgres pg_restore -U recallfarm -d recallfarm --no-owner --single-transaction --exit-on-error < "$D/db.dump"`
+   (sur une base non vierge : la recreer d'abord ; ne pas utiliser `--clean` sans copie du volume).
+5. Effacer le clair : `shred -u "$D/db.dump"; rm -rf "$D"`. Redemarrer `api` et `gateway`, controler comme en 6.3.7.
 
 ## 7. Supervision et alertes
-- Pile Prometheus + Grafana + Loki : `make obs`, `infra/observability/README.md` (tableau de bord SLO, 12 alertes
-  du dossier 15 §8, journaux des conteneurs). Decision : ADR-009.
-- Sondes externes depuis 2 regions (dossier 15 §2) en complement : `GET /v1/ready` (base + Redis) dans un
-  moniteur externe (Uptime Kuma, healthchecks.io).
-- Journaux JSON de l'API : `docker compose logs api` ou Grafana > Explore > Loki ; rotation par le pilote `json-file`
-  de Docker (`max-size: 50m`, a regler dans `/etc/docker/daemon.json`).
+- Pile Prometheus + Alertmanager + Grafana + Loki : `make obs-min` (VM de 2 Go) ou `make obs`
+  (`infra/observability/README.md`) ; 26 regles d'alerte testees (dossier 15 §2 et §8) ; ADR-009.
+- **Notification** : `infra/observability/alertmanager/README.md`. Les canaux (email, webhook, SMS, Telegram) et les contacts
+  d'astreinte se reglent dans `.env` ; **changer de canal ou de contact = modifier `.env` puis recreer le conteneur
+  Alertmanager, sans redeployer le code**. Tant qu'aucun canal n'est configure, l'alerte `AucunCanalAlerte` s'affiche.
+- Sondes : interne (`/v1/ready`) et publique (`OBS_PUBLIC_PROBE_URL=https://<domaine>/v1/ready`, DNS, nginx, TLS). Ajouter des
+  sondes depuis 2 regions (dossier 15 §2) avec un moniteur externe (Uptime Kuma, healthchecks.io).
+- Journaux : `docker compose logs api` ou Grafana > Explore > Loki ; le ConsoleLogger de Nest n'est pas du JSON ; Promtail
+  masque telephones et IPv4 avant Loki. Rotation `json-file` de Docker (`max-size: 50m`, `/etc/docker/daemon.json`).
 - Indicateurs metier : journal des envois (`/admin/messages`), tableau de bord de l'organisation.
 
 ## 8. Brancher les vrais fournisseurs

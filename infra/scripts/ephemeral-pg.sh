@@ -53,7 +53,7 @@ docker exec -e PGUSER=postgres -e PGHOST=127.0.0.1 -e RESTORE_TARGET_EPHEMERAL=1
 if [ "$MODE" = verify ] && [ "$RC" = 0 ]; then
   MDIR="${BACKUP_METRICS_DIR:-$(dirname "$FILE")/.metrics}"
   if mkdir -p "$MDIR" 2>/dev/null; then
-    chmod 755 "$MDIR" 2>/dev/null || true
+    chmod 1777 "$MDIR" 2>/dev/null || true
     printf '# TYPE rf_restore_verify_last_success_timestamp_seconds gauge\nrf_restore_verify_last_success_timestamp_seconds %s\n# TYPE rf_restore_verify_last_duration_seconds gauge\nrf_restore_verify_last_duration_seconds %s\n' \
       "$(date +%s)" "$(( $(date +%s) - START ))" > "$MDIR/recallfarm_restore_verify.prom.tmp"
     chmod 644 "$MDIR/recallfarm_restore_verify.prom.tmp"

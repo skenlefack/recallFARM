@@ -1,4 +1,4 @@
-# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (24), avec les bornes de `for:`
+# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (26), avec les bornes de `for:`
 # (jamais avant, toujours apres) et un cas negatif lorsque le seuil le permet.
 rule_files:
   - ../alerts.yml
@@ -207,6 +207,40 @@ tests:
             exp_annotations:
               summary: "Derniere sauvegarde reussie il y a plus de 26 h"
               action: "docker compose logs backup ; verifier la phrase de passe et le disque ; RB-05"
+
+  - name: "PitrArchiveFailing : archivage en echec"
+    interval: 1m
+    input_series:
+      - series: "rf_pitr_archive_failing"
+        values: "0 1+0x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PitrArchiveFailing
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: PitrArchiveFailing
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations:
+              summary: "L'archivage continu des WAL (pgBackRest) echoue : le RPO n'est plus tenu et le disque de la base se remplit"
+              action: "docker compose logs postgres pgbackrest ; depot S3 injoignable ou cles/phrase de passe invalides ; RB-05"
+
+  - name: "PitrBackupStale : 26 h sans sauvegarde pgBackRest"
+    interval: 1m
+    input_series:
+      - series: "rf_pitr_last_backup_timestamp_seconds"
+        values: "1000+0x1800"
+    alert_rule_test:
+      - eval_time: 20h
+        alertname: PitrBackupStale
+        exp_alerts: []
+      - eval_time: 28h
+        alertname: PitrBackupStale
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations:
+              summary: "Aucune sauvegarde pgBackRest depuis plus de 26 h (une differentielle est attendue chaque jour)"
+              action: "docker compose logs pgbackrest ; pgbackrest info ; depot S3"
 
   - name: "BackupLastAttemptFailed"
     interval: 1m

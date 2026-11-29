@@ -99,6 +99,20 @@ groups:
         annotations:
           summary: "La derniere tentative de sauvegarde a echoue"
           action: "docker compose logs backup (chiffrement, disque, connexion)"
+      - alert: PitrArchiveFailing
+        expr: rf_pitr_archive_failing == 1
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "L'archivage continu des WAL (pgBackRest) echoue : le RPO n'est plus tenu et le disque de la base se remplit"
+          action: "docker compose logs postgres pgbackrest ; depot S3 injoignable ou cles/phrase de passe invalides ; RB-05"
+      - alert: PitrBackupStale
+        expr: time() - rf_pitr_last_backup_timestamp_seconds > 93600
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Aucune sauvegarde pgBackRest depuis plus de 26 h (une differentielle est attendue chaque jour)"
+          action: "docker compose logs pgbackrest ; pgbackrest info ; depot S3"
       - alert: RestoreDrillStale
         expr: time() - rf_restore_verify_last_success_timestamp_seconds > 35 * 86400
         for: 1h

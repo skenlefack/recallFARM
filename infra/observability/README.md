@@ -1,54 +1,64 @@
 # Observabilite RecallFarm (dossier 15 §2 et §8)
 
-Prometheus (metriques, alertes), Grafana (tableau de bord `RecallFarm - SLO et exploitation`, provisionne),
-Loki + Promtail (journaux des conteneurs du projet compose `recallfarm`), blackbox-exporter (sonde de
-`/v1/ready`), postgres-exporter. Decision : `docs/adr/ADR-009-observabilite-prometheus-grafana-loki.md`.
+Prometheus (metriques, regles d'alerte), Alertmanager (notification **directe**, canaux configurables :
+`alertmanager/README.md`), blackbox-exporter (sondes), postgres-exporter, node-exporter (disque, fraicheur des
+sauvegardes), Grafana (profil `ui`), Loki + Promtail + docker-socket-proxy (profil `logs`).
+Decisions : `docs/adr/ADR-009-observabilite-prometheus-grafana-loki.md`.
 
 ## Demarrer
 ```bash
-# la pile applicative tourne deja (make up) ; .env contient GRAFANA_ADMIN_PASSWORD (voir .env.example)
-make obs
-# Grafana    : http://127.0.0.1:3001 (admin / GRAFANA_ADMIN_PASSWORD) -> tableau de bord par defaut
-# Prometheus : http://127.0.0.1:9090 (cibles : /targets ; alertes : /alerts)
+make obs-min   # Prometheus, Alertmanager, sondes, exporters : ~0,5 Go -> VM de 2 Go
+make obs       # + Grafana et journaux Loki : ~1,1 Go -> VM de 4 Go minimum
 make obs-down
 ```
-Les ports sont lies a 127.0.0.1 : publier Grafana derriere le proxy TLS (Caddy/nginx) avec authentification,
-jamais en direct. Variables : `OBS_COMPOSE_NETWORK` (reseau de la pile, defaut `recallfarm_backend`),
-`OBS_PG_HOST/USER/PASSWORD` (role `pg_monitor` recommande), `PROMETHEUS_RETENTION` (30d). Aucun secret dans le depot.
+La pile applicative doit tourner (`make up`) ; `.env` fournit `GRAFANA_ADMIN_PASSWORD`, `METRICS_TOKEN`, les canaux
+d'alerte, etc. (`.env.example`). Grafana : http://127.0.0.1:3001 ; Prometheus : http://127.0.0.1:9090 ; Alertmanager :
+http://127.0.0.1:9093. Ports lies a 127.0.0.1 : publier Grafana derriere le proxy TLS avec authentification, jamais
+en direct. Loki n'est pas publie. `mem_limit` par service : Prometheus 256 Mo, Grafana 192, Loki 256, Promtail 96,
+Alertmanager 64, autres < 50. **La recette Infomaniak (1 vCPU, 2 Go partages avec RecallVet, pile deja limitee a
+~1 Go) ne peut recevoir que `make obs-min`** ; preferer un Prometheus/Alertmanager sur une autre machine qui sonde
+l'adresse publique.
 
 ## Cibles
-| job | cible | etat aujourd'hui |
+| job | cible | note |
 |---|---|---|
-| `api-ready` | sonde `http://api:3000/v1/ready` | UP des maintenant (SLO disponibilite) |
-| `postgres` | postgres-exporter | UP |
-| `api` | `GET /v1/metrics` | DOWN tant que le backend n'a pas livre l'endpoint (docs/plan/requests.md, 2026-11-29) |
-| `prometheus`, `loki` | auto-surveillance | UP |
+| `api-ready` | sonde interne `http://api:3000/v1/ready` | disponibilite de l'API (sans gateway ni TLS) |
+| `public-ready` | `OBS_PUBLIC_PROBE_URL` (`https://<domaine>/v1/ready`) | chemin reel : DNS, nginx, gateway, certificat TLS. Part de la VM : les sondes depuis 2 regions du dossier 15 §2 restent a ajouter (moniteur externe) |
+| `api` | `GET /v1/metrics` avec `Authorization: Bearer $METRICS_TOKEN` | l'API refuse de demarrer en production sans `METRICS_TOKEN` (>= 16 car.) ; l'entrypoint de Prometheus ecrit le meme jeton dans un fichier 0600 de son volume (`credentials_file`) |
+| `postgres` | postgres-exporter (`DATA_SOURCE_URI/USER/PASS`, pas d'URL avec mot de passe) | role de supervision : `CREATE ROLE rf_monitor LOGIN PASSWORD '...'; GRANT pg_monitor TO rf_monitor;` puis `OBS_PG_USER/PASSWORD` |
+| `node` | node-exporter : disque, memoire + fichiers de `BACKUP_DIR/.metrics` (textfile) | fraicheur des sauvegardes et du PITR |
+| `alertmanager`, `loki` | auto-surveillance | |
 
-## Alertes (prometheus/alerts.yml, testees par `promtool test rules`)
-| Alerte | Seuil (dossier 15) | Gravite | Procedure |
-|---|---|---|---|
-| ApiDown | /v1/ready KO 2 min | critical | RB-01 |
-| ApiErrorRateHigh | 5xx > 2 % sur 5 min | critical | astreinte, gel du deploiement |
-| OutboundQueueBacklog | file > 1000 | critical | RB-03 |
-| SmsFailureRateHigh | echecs SMS > 5 % sur 15 min | critical | RB-03 |
-| SmsQueueLagHigh | plus ancien SMS > 15 min | critical | RB-03 |
-| SyncPushLatencyHigh | p95 sync/push > 800 ms | warning | base, taille des lots |
-| SyncRejectedRateHigh | > 1 % de rejets | warning | gel du deploiement mobile |
-| PaymentWebhookPending | > 30 min | warning | RB-04 |
-| RemindersRecomputeFailing | echec de recalcul | warning | DEPLOIEMENT §5 |
-| PostgresDown | pg_up = 0 | critical | RB-05 |
-| TlsCertificateExpiresSoon | < 14 j | warning | Caddy / Let's Encrypt |
-| ApiMetricsDown | cible `api` DOWN 10 min | warning | verifier `/v1/metrics` |
+Le gateway nginx repond **404** a `/v1/metrics` (insensible a la casse, `/` final, doubles barres) : les metriques ne
+sont joignables que par le reseau interne.
 
-Non couverts (ecarts, Q-OBS-03) : espace disque de la base > 75 % (exige node-exporter), passerelles IoT hors
-ligne, alertes critiques non acquittees, echecs de synchro par version d'appli (metriques applicatives non
-definies). Notification : aucune (pas d'Alertmanager, Q-OBS-01) ; les alertes se consultent dans Grafana et
-Prometheus.
+## Alertes (prometheus/alerts.yml : 26 regles, toutes testees par `promtool test rules`, bornes `for:` comprises)
+| Groupe | Alertes | Gravite |
+|---|---|---|
+| disponibilite | ApiDown (interne), PublicEndpointDown (publique), ProbeAbsent, TargetDown, ApiMetricsDown, PostgresDown, PostgresExporterAbsent, TlsCertificateExpiresSoon (< 14 j, sonde publique), DiskUsageHigh (> 75 %) | critical/warning |
+| sauvegardes | BackupStale (> 26 h), BackupLastAttemptFailed, PitrArchiveFailing, PitrBackupStale, RestoreDrillStale (> 35 j) | critical/warning |
+| notification | AucunCanalAlerte, AlertmanagerDown | warning |
+| SLO | ApiErrorRateHigh (> 2 % sur 5 min, volume > 0,2 req/s), SyncPushLatencyHigh (p95 > 800 ms), SyncRejectedRateHigh | critical/warning |
+| messagerie | OutboundQueueBacklog (> 1000), SmsFailureRateHigh (> 5 %), SmsQueueLagHigh (> 15 min), PaymentWebhookPending (> 30 min), RemindersRecomputeFailing, MetricsCollectFailing, QueueGaugesAbsent | critical/warning |
+
+Non couverts (Q-OBS-03) : passerelles IoT hors ligne, alertes critiques non acquittees, echecs de synchro par
+version d'appli (metriques applicatives a definir). Le disque est celui de la machine (`/`), pas de la base seule.
+Sur Docker Desktop le montage `/` de node-exporter n'expose pas `mountpoint="/"` : l'alerte disque n'est verifiable
+que sur une VM Linux.
 
 ## Verifier
 ```bash
-docker run --rm -v "$PWD/infra/observability/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.1.0 check rules /p/alerts.yml
-docker run --rm -v "$PWD/infra/observability/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.1.0 test rules /p/tests/alerts.test.yml
+W=infra/observability
+docker run --rm -v "$PWD/$W/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.1.0 check rules /p/alerts.yml
+for t in alerts alerts-long; do docker run --rm -v "$PWD/$W/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.1.0 test rules /p/tests/$t.test.yml; done
+docker run --rm --entrypoint sh -v "$PWD/$W/alertmanager:/a:ro" prom/alertmanager:v0.28.0 /a/test-render.sh
 curl -s 'http://127.0.0.1:9090/api/v1/query?query=up'
 ```
-Journaux : Grafana > Explore > Loki, `{service="api"} |= "error"`.
+
+## Journaux (Loki)
+Les journaux de l'API sont ceux du `ConsoleLogger` de Nest (texte, pas du JSON). Promtail extrait le niveau
+(`ERROR`, `WARN`...) en etiquette et **masque les numeros E.164 (`<tel>`) et les adresses IPv4 (`<ip>`)** avant l'envoi
+a Loki (retention 14 jours). Promtail n'a pas le socket Docker : il passe par `docker-socket-proxy` (conteneurs et
+reseaux en lecture seule, POST refuse). Explore > Loki : `{service="api", level="ERROR"}`. Les positions de lecture
+sont dans un volume : pas de reingestion en double au redemarrage. Les erreurs PostgreSQL et les URL des journaux
+nginx peuvent contenir des donnees : ne pas allonger la retention sans revoir le dossier 14.

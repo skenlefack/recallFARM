@@ -24,7 +24,7 @@ START=$(date +%s)
 
 write_metrics() { # $1 = 1 (succes) ou 0 ; fichier lisible par node-exporter (aucune donnee sensible)
   mkdir -p "$METRICS_DIR" 2>/dev/null || return 0
-  chmod 755 "$METRICS_DIR" 2>/dev/null || true
+  chmod 1777 "$METRICS_DIR" 2>/dev/null || true
   prev=0
   [ -r "$METRICS_DIR/recallfarm_backup.prom" ] && prev=$(sed -n 's/^rf_backup_last_success_timestamp_seconds //p' "$METRICS_DIR/recallfarm_backup.prom" | head -1)
   [ -n "$prev" ] || prev=0
