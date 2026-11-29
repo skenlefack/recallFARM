@@ -166,21 +166,24 @@ void main() {
         'start_date': Dates.addDays(Dates.today(), -kN - 2), 'initial_count': 100000, 'status': 'en_cours',
         'attributes': <String, dynamic>{},
       });
-      // other entity types through the same push (slim data, server_fields merged)
+      // other entity types through the same push (slim data, server_fields merged).
+      // Dates: yesterday, the host may be a time zone ahead of the country (no « future date »).
+      final yesterday = Dates.addDays(Dates.today(), -1);
       final expenseId = Ids.newId();
       await repo.saveExpense({'id': expenseId, 'farm_id': farmId, 'category': 'aliment',
-          'amount': {'amount_minor': 12525, 'currency': 'XAF'}, 'payment_method': 'especes', 'expense_date': Dates.today(),
+          'amount': {'amount_minor': 12525, 'currency': 'XAF'}, 'payment_method': 'especes', 'expense_date': yesterday,
           'attributes': <String, dynamic>{}});
       final saleId = Ids.newId();
       await repo.saveSale({'id': saleId, 'farm_id': farmId, 'product': 'poulet_vif', 'quantity': 3, 'unit': 'tete',
-          'unit_price': {'amount_minor': 3500, 'currency': 'XAF'}, 'currency': 'XAF', 'sale_date': Dates.today()});
+          'unit_price': {'amount_minor': 3500, 'currency': 'XAF'}, 'currency': 'XAF', 'sale_date': yesterday});
       await repo.saveTask({'id': Ids.newId(), 'farm_id': farmId, 'title': 'Tache bench', 'due_date': Dates.today()});
       await repo.saveHealthEvent(farmId, {'subject_type': 'batch', 'subject_id': batchId, 'event_type': 'traitement',
-          'event_date': Dates.today(), 'product': 'Oxytetracycline'});
+          'event_date': yesterday, 'product': 'Oxytetracycline'});
       final warm = s.engine(direct);
       expect(await warm.sync(manual: true), isTrue, reason: 'warm-up sync (${warm.lastError})');
       expect(await s.db.pendingCount(), 0);
-      expect(await s.db.rejectedEntries(), isEmpty, reason: 'farm, batch, expense, sale, task, health event accepted');
+      expect([for (final e in await s.db.rejectedEntries()) '${e.entity}: ${e.lastError}'], isEmpty,
+          reason: 'farm, batch, expense, sale, task, health event accepted');
       final sale = (await s.db.get('sales', saleId))!;
       debugPrint('SYNC-2G-BENCH-WARM sale after ack: amount=${sale['amount']} created_at=${sale['created_at']}');
       final expense = (await s.db.get('expenses', expenseId))!;

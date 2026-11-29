@@ -143,9 +143,16 @@ calculé » sous les œufs, comme la maquette), puce RFID, `subject_ref`, et les
 - **Push** `POST /sync/push` : lots de 200, triés parents d'abord (farms → batches/dogs → journaux, actes,
   tâches, stocks, ventes, dépenses), puis par séquence. Corps gzip (>= 1 Ko) ; `data` sans `id` (c'est l'`id`
   du changement) ni `created_at` (fixé par le serveur). `applied` → `sync_version` + nettoyage si aucune
-  modification locale plus récente, et fusion de `server_fields` (colonnes calculées par le serveur, formes
-  monétaires ajoutées comme au pull) ; 409 `SYNC-BUSY` ou 503 → même lot renvoyé après `Retry-After`
-  (5 s par défaut, 1 s à 15 min), jamais rejeté ni compté comme un échec ; `conflicts` → `merged_data` appliqué (si l'id fusionné diffère — journal
+  modification locale plus récente, et fusion de `server_fields` (colonnes calculées par le serveur ; si la
+  ligne a été modifiée pendant l'envoi, seulement les champs non modifiés). Les colonnes `*_minor` du serveur
+  (accusé, fusion de conflit, pull) **remplacent** la carte monétaire locale du même nom (`amount`,
+  `unit_price`, `cost`, `unit_cost`...). 409 `SYNC-BUSY` ou 503 de l'API (sur le push, les actions, le pull ou
+  `/me`) → le cycle s'arrête et le même lot repart plus tard : attente = max(`Retry-After`, recul 5 s, 10 s,
+  20 s...) + 0 à 20 % d'aléa, plafonnée à 15 min (le plafond l'emporte sur un `Retry-After` plus long) ;
+  aucune synchro (minuteur, retour réseau, tirer pour rafraîchir) ne part avant la fin de l'attente ; jamais
+  rejeté ni compté comme un échec ; après 10 min d'affilée, état « erreur » et texte `sync_server_busy`.
+  `Retry-After` en date HTTP est mesuré par rapport à l'en-tête `Date` de la réponse (plancher 5 s). Un 503 sans
+  corps d'erreur de l'API ni `Retry-After` (portail captif, proxy) est traité comme une panne réseau. `conflicts` → `merged_data` appliqué (si l'id fusionné diffère — journal
   (sujet, date) — la ligne locale est remplacée) ; `rejected` → ligne marquée, visible dans Réglages.
 - **Actions** : les appels REST hors entités (confirmer/reporter/annuler un rappel, acquitter/résoudre une
   alerte, consentements) sont mis en file (`entity = _action`) et rejoués dans l'ordre.
@@ -367,8 +374,14 @@ octet de réponse). Sans `BENCH_API`, le test est ignoré (aucune API, aucune me
 flutter test test/core/bench/sync_2g_bench_test.dart --dart-define=BENCH_API=http://127.0.0.1:9781/v1   --dart-define=BENCH_PROFILE=edge --dart-define=BENCH_N=500 --dart-define=BENCH_RUNS=3   # edge | gprs | none
 ```
 
-Profils : `edge` = 118,4 kbit/s montant, 236,8 kbit/s descendant (valeurs de l'émulateur), RTT 400 ms ;
-`gprs` = 40/80 kbit/s, RTT 600 ms. Sortie : une ligne `SYNC-2G-BENCH {...}` par passe (octets sur le fil,
+Profils : `edge` = 118,4 kbit/s montant, 236,8 kbit/s descendant (valeurs historiques de l'émulateur), RTT
+400 ms ; `gprs` = 40/80 kbit/s, RTT 600 ms ; TLS **modélisé** pour les deux (+2 RTT et 4,6 Ko de poignée de
+main par connexion) ; un profil inconnu est refusé. Le cycle mesuré est un rattrapage (`sync(manual: true)` :
+push, actions, pull, clé publique, manifeste, `/me`).
+
+**Les chiffres sont des bornes basses** : pas de vrai TLS, pas de réveil radio (RRC, 1 à 2 s), pas de perte de
+paquets, et la part « client » tourne sur le CPU d'un PC (SQLite FFI sans SQLCipher). La part client doit être
+mesurée sur un téléphone 2 Go (D-10). Sortie : une ligne `SYNC-2G-BENCH {...}` par passe (octets sur le fil,
 requêtes, temps serveur, temps total) et `SYNC-2G-BENCH-SUMMARY`.
 
 ### Mesures (émulateur Pixel 7, Android 16 / API 36, x86_64, **2 Go de RAM**, API de recette)
@@ -384,5 +397,6 @@ Mesures du 2026-11-10, poste de dev Windows (émulateur x86_64 non accéléré a
 | 50 cycles mode avion | 0 perte | 50/50 journaux, 50/50 dépenses au centime, 0 doublon ; 5 relances hors ligne, 10 coupures après envoi ; dernière modification hors ligne conservée | ✅ |
 | 500 changements, réseau normal | — | 37,2 s → 10,8 s (dont ~8 s de traitement serveur des 3 push) | amélioré |
 | 500 changements, 2G simulée (EDGE) | < 10 s | 2026-11-10 (émulateur, recette) : ~70 s. **2026-11-29, bench hôte déterministe** (`test/core/bench/sync_2g_bench_test.dart`, EDGE 118,4/236,8 kbit/s, RTT 400 ms, API locale + nginx gzip) : **part réseau 6,1 s → 4,35 s** (requêtes 5 → 4 ; montant 23,7 → 19,0 Ko ; descendant 54,5 → 25,6 Ko) ; total 41,6 s → 19,6 à 41,0 s, dont **temps serveur du push 15 à 37 s** (hôte chargé, Postgres sous Docker Desktop). GPRS (40/80 kbit/s, RTT 600 ms) : réseau ~14-17 s → 9,6 s | ❌ non atteinte : le serveur doit tenir ≤ 11 ms par changement (docs/plan/requests.md 2026-11-29) ; en GPRS 10 s est physiquement inatteignable (plancher réseau 9,4 s), cible à trancher : docs/plan/questions.md Q-SYNC-03 |
+| 500 changements, 2G simulée, revue v11 (borne basse) | EDGE < 10 s, GPRS < 20 s (Q-SYNC-03) | 2026-11-30, TLS modélisé, cycle de rattrapage (push + pull + clé + manifeste + packs + `/me`, 10 requêtes) : **EDGE** file vidée 18,7 à 23,4 s, cycle 22,5 à 27,2 s, dont réseau 8,5 s (push 4,7 ; pull 0,5 ; paramètres et `/me` 3,2 dont packs 1,6) et serveur 14 à 18,7 s ; **GPRS** file vidée 23,5 à 27,2 s, cycle 30,3 à 33,9 s, dont réseau 16,9 s (push 10,2) | ❌ serveur hors budget sur cet hôte chargé ; mesure de la cible sur la file vidée proposée (Q-SYNC-03) |
 | 500 changements, émulateur `speed edge` (API 36) | — | 14,6 s (avant) / 16,2 s (après), API locale ; **le débit n'est pas réellement limité** : `adb emu network status` annonce 473,6 kbit/s mais 28 Ko de pull passent en 157 ms ; le temps mesuré est presque entièrement celui du serveur | ne sert plus de mesure 2G (bench hôte ci-dessus) |
 | Parcours pilote | vert 3 fois de suite | 3/3 verts (OTP → exploitation → lot → saisie → 5 rappels locaux + 5 serveur) | ✅ |
