@@ -135,8 +135,19 @@ String _phone(int run) {
   return '+2376${(90000000 + n).toString().substring(0, 8)}';
 }
 
+/// Country of the bench farm (CM): Africa/Douala = UTC+1, no daylight saving.
+/// Fixed here as long as the country pack carries no `timezone` (Q-SYNC-05).
+const Duration kCountryUtcOffset = Duration(hours: 1);
+
+/// Wall clock of the country. Business dates (Dates.today) follow it; the local
+/// timestamps (Dates.nowIso) are shifted by the same offset, which the server
+/// ignores (it sets created_at / updated_at itself).
+DateTime countryNow() => DateTime.now().toUtc().add(kCountryUtcOffset);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => Dates.clock = countryNow);
+  tearDown(() => Dates.clock = DateTime.now);
   // flutter_test answers every HttpClient request with 400: this bench needs the real network.
   HttpOverrides.global = null;
   FlutterSecureStorage.setMockInitialValues({});
@@ -167,18 +178,19 @@ void main() {
         'attributes': <String, dynamic>{},
       });
       // other entity types through the same push (slim data, server_fields merged).
-      // Dates: yesterday, the host may be a time zone ahead of the country (no « future date »).
-      final yesterday = Dates.addDays(Dates.today(), -1);
+      // Entries of TODAY, dated in the country time zone (Dates.clock, see main):
+      // the host may be ahead of the country (Q-SYNC-05, contre-revue v11 MA1).
+      final today = Dates.today();
       final expenseId = Ids.newId();
       await repo.saveExpense({'id': expenseId, 'farm_id': farmId, 'category': 'aliment',
-          'amount': {'amount_minor': 12525, 'currency': 'XAF'}, 'payment_method': 'especes', 'expense_date': yesterday,
+          'amount': {'amount_minor': 12525, 'currency': 'XAF'}, 'payment_method': 'especes', 'expense_date': today,
           'attributes': <String, dynamic>{}});
       final saleId = Ids.newId();
       await repo.saveSale({'id': saleId, 'farm_id': farmId, 'product': 'poulet_vif', 'quantity': 3, 'unit': 'tete',
-          'unit_price': {'amount_minor': 3500, 'currency': 'XAF'}, 'currency': 'XAF', 'sale_date': yesterday});
+          'unit_price': {'amount_minor': 3500, 'currency': 'XAF'}, 'currency': 'XAF', 'sale_date': today});
       await repo.saveTask({'id': Ids.newId(), 'farm_id': farmId, 'title': 'Tache bench', 'due_date': Dates.today()});
       await repo.saveHealthEvent(farmId, {'subject_type': 'batch', 'subject_id': batchId, 'event_type': 'traitement',
-          'event_date': yesterday, 'product': 'Oxytetracycline'});
+          'event_date': today, 'product': 'Oxytetracycline'});
       final warm = s.engine(direct);
       expect(await warm.sync(manual: true), isTrue, reason: 'warm-up sync (${warm.lastError})');
       expect(await s.db.pendingCount(), 0);
@@ -299,4 +311,39 @@ void main() {
           'cycle_ms': cycle,
         })}');
   }, skip: uri == null || kApi.isEmpty ? 'BENCH_API non fourni : pas d API, pas de mesure' : false, timeout: const Timeout(Duration(minutes: 30)));
+
+  // DEFAUT CONNU (Q-SYNC-05, contre-revue v11 MA1) : a phone whose clock / time
+  // zone is ahead of the country dates a today entry « tomorrow » for the server,
+  // which answers 422 « date future interdite » : the entry is rejected and only
+  // visible in Settings. This test documents the CURRENT behaviour; it must turn
+  // red (and be inverted) when the fix lands (Dates.today in the country time
+  // zone of the pack + server tolerance, requests.md 2026-11-30).
+  test('DEFAUT CONNU Q-SYNC-05 : saisie du jour d un telephone en avance sur le pays rejetee (422 date future)', () async {
+    final s = await _stack();
+    final direct = ApiClient(tokens: s.tokens, baseUrl: kApi);
+    await _signIn(direct, s, _phone(97));
+    final repo = FarmRepository(s.db);
+    final farmId = Ids.newId();
+    await repo.saveFarm({'id': farmId, 'name': 'Ferme fuseau', 'speculations': ['volaille'], 'country': 'CM', 'currency': 'XAF'});
+    await s.session.setFarm(farmId);
+    final batchId = Ids.newId();
+    await repo.saveSubject('batch', {
+      'id': batchId, 'farm_id': farmId, 'name': 'Lot fuseau', 'species': 'volaille', 'production_type': 'chair',
+      'start_date': Dates.addDays(Dates.today(), -30), 'initial_count': 100, 'status': 'en_cours',
+      'attributes': <String, dynamic>{},
+    });
+    final engine = s.engine(direct);
+    expect(await engine.sync(manual: true), isTrue);
+    // the phone believes it is already tomorrow in the country (zone ahead)
+    Dates.clock = () => countryNow().add(const Duration(days: 1));
+    await repo.saveHealthEvent(farmId, {'subject_type': 'batch', 'subject_id': batchId, 'event_type': 'traitement',
+        'event_date': Dates.today(), 'product': 'Oxytetracycline'});
+    await engine.sync();
+    final rejected = await s.db.rejectedEntries();
+    expect([for (final e in rejected) e.entity], ['health_events'],
+        reason: 'DEFAUT CONNU Q-SYNC-05 : la saisie du jour du telephone est rejetee par le serveur');
+    expect(rejected.single.lastError, contains('date future interdite'));
+    engine.dispose();
+    await s.db.close();
+  }, skip: uri == null || kApi.isEmpty ? 'BENCH_API non fourni : pas d API' : false, timeout: const Timeout(Duration(minutes: 5)));
 }
