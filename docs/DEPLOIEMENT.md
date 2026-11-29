@@ -126,10 +126,29 @@ SELECT p.code, v.version, v.status, v.rollout IS NOT NULL AS progressif,
    du dépôt doit prendre un numéro libre (au-dessus de la plus haute version existante) : demande à l'architecte, nouveau
    commit, vecteur `param_version` adapté. Sinon l'API ignore la source (même numéro, autre contenu : journal `error`) et
    les téléphones gardent la 1.1.0 embarquée, différente de celle du serveur.
-2. La version servie d'un de ces packs vient du `studio` : la source 1.1.0 sera seulement proposée (`teste`). Avant le
-   déploiement, créer au studio un brouillon depuis la version servie, y saisir `speculations` et `entities` comme dans la
-   source (et rien d'autre), le faire relire et le publier. Sans cela, les fermes listées par la requête ci-dessous perdent
-   leur filière jusqu'à cette publication (les chiens et les lots gardent leur espèce par les entités implicites).
+2. La version servie d'un de ces packs vient du `studio` : avant le déploiement, publier au studio une version qui porte
+   `speculations` et `entities`, numérotée **strictement au-dessus de la source du dépôt** (`1.1.1` pour une source `1.1.0`).
+   Ne jamais accepter le numéro proposé par le studio (il serait `1.0.x`, plus bas que la `1.1.0` embarquée dans l'APK : les
+   téléphones divergeraient du serveur). Au déploiement, la source `1.1.0` est alors ignorée (plus ancienne que la version
+   publiée, journal) et les téléphones tirent `1.1.1`. Commandes (l'éditeur du studio, R-SPEC-10, n'existe pas encore ;
+   `PATCH` remplace tout le contenu, premier niveau compris) :
+```bash
+API=https://<hote>/v1; PACK=filiere.canin; SRC=packages/params/packs/$PACK.json   # refaire pour filiere.volaille
+AUTH="Authorization: Bearer $TOKEN_AUTEUR"; JSON='Content-Type: application/json'
+curl -sf -X POST "$API/studio/packs/$PACK/versions" -H "$AUTH" -H "$JSON" \
+  -d '{"version":"1.1.1","changelog":"ADR-011 : speculations et entities repris de la source 1.1.0"}' > draft.json
+ID=$(jq -r .id draft.json)
+jq --slurpfile src "$SRC" '{content: (.content + {speculations: $src[0].speculations, entities: $src[0].entities})}' draft.json > patch.json
+curl -sf -X PATCH "$API/studio/versions/$ID" -H "$AUTH" -H "$JSON" -d @patch.json > /dev/null
+curl -sf -X POST "$API/studio/versions/$ID/validate" -H "$AUTH" | jq '.errors // .'
+curl -sf -X POST "$API/studio/versions/$ID/submit" -H "$AUTH" > /dev/null
+# relecture par une AUTRE personne (quatre yeux)
+curl -sf -X POST "$API/studio/versions/$ID/reviews" -H "Authorization: Bearer $TOKEN_RELECTEUR" -H "$JSON" -d '{"decision":"approuve"}' > /dev/null
+curl -sf -X POST "$API/studio/versions/$ID/publish" -H "$AUTH" -H "$JSON" -d '{}' | jq '{version, status}'
+```
+   Vérifier avec `diff <(jq -S .content draft.json) <(jq -S .content patch.json)` que seuls `speculations` et `entities`
+   changent. Si une version `1.1.x` existe déjà en base, prendre le numéro libre suivant et le signaler à l'architecte (la source
+   du dépôt devra passer au-dessus).
 3. Fermes qui perdraient leur filière si une version sans alias restait servie (alias explicites seulement) :
 ```bash
 docker compose exec postgres psql -U recallfarm -d recallfarm -c "
@@ -137,6 +156,9 @@ SELECT s AS speculation, count(*) AS fermes FROM farms f, unnest(f.speculations)
  WHERE f.deleted_at IS NULL AND lower(s) NOT IN ('volaille', 'chien', 'canin')
  GROUP BY 1 ORDER BY 2 DESC;"
 ```
+Corrections en avant : une fois ces versions servies et des fermes rattachées par leurs alias (`aviculture`,
+`pension_canine`...), un retour arrière sous `1.1.0` est refusé par le studio ; corriger par une `1.1.x` plus haute.
+
 4. Après le déploiement : `docker compose logs api | grep -i "source NON publiee\|contenu different"` doit être vide ; la
    requête du point 1 montre `filiere.canin` et `filiere.volaille` servies en `1.1.0` avec alias et entités.
 
