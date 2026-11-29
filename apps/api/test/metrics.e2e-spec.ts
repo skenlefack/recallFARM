@@ -31,7 +31,11 @@ const { reloadConfig } = require('../src/config');
 const { runMigrations } = require('../src/database/data-source');
 const { createApp } = require('../src/bootstrap');
 const { runSeed } = require('../src/seed/seed');
-const { todayIn } = require('../src/common/dates');
+const { todayIn, addDays } = require('../src/common/dates');
+const { SMS_PROVIDER } = require('../src/notifications/providers');
+const { StudioService } = require('../src/studio/studio.service');
+const { RemindersService } = require('../src/health/reminders.service');
+const { DataSource } = require('typeorm');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 const today: string = todayIn('Africa/Douala');
@@ -151,6 +155,77 @@ describe('GET /v1/metrics', () => {
     expect(t).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
     const labelNames = [...t.matchAll(/\{([^}]*)\}/g)].flatMap((m) => [...m[1].matchAll(/(\w+)="([^"]*)"/g)].map((x) => x[1]));
     expect(labelNames.filter((k) => /phone|farm|user|id$/i.test(k))).toEqual([]);
+  });
+});
+
+describe('compteurs metier (delta mesure par ecart)', () => {
+  const delta = async (name: string, labels: Record<string, string>, act: () => Promise<unknown>) => {
+    const b = sample((await scrape()).text, name, labels) ?? 0;
+    await act();
+    return (sample((await scrape()).text, name, labels) ?? 0) - b;
+  };
+  // The OTP SMS is sent after the answer: wait (3 s at most) until the counter moves.
+  const otp = async (phone: string) => {
+    await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
+    await new Promise((r) => setTimeout(r, 1500));
+  };
+
+  it('rf_sms_sent_total : sent (fournisseur simulateur) puis failed (fournisseur en echec), canal sms seulement', async () => {
+    const sms = app.get(SMS_PROVIDER) as { name: string; send: (...a: unknown[]) => Promise<unknown> };
+    expect(await delta('rf_sms_sent_total', { provider: sms.name, status: 'sent' }, () => otp('+237690007701'))).toBe(1);
+    const spy = jest.spyOn(sms, 'send').mockResolvedValueOnce({ status: 'echoue', error_code: 'http_500' });
+    try {
+      expect(await delta('rf_sms_sent_total', { provider: sms.name, status: 'failed' }, () => otp('+237690007702'))).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await delta('rf_sms_sent_total', { provider: sms.name, status: 'sent' }, () => http.get('/v1/ready'))).toBe(0);
+  });
+
+  it('rf_reminders_recomputed_total{trigger=pack_publish} et rf_reminders_recompute_failures_total : succes, echec par sujet, echec avant la boucle', async () => {
+    await http
+      .post(`/v1/farms/${farmId}/batches`)
+      .set(auth())
+      .send({ id: randomUUID(), name: 'B-metrics', production_type: 'chair', start_date: addDays(today, -10), initial_count: 100, attributes: { strain: 'Cobb 500' } })
+      .expect(201);
+    const db = new Client({ connectionString: TEST_DB });
+    await db.connect();
+    const rows = (await db.query(`SELECT DISTINCT protocol_code FROM reminders WHERE protocol_code IS NOT NULL AND status IN ('a_venir', 'envoye') AND deleted_at IS NULL`)).rows;
+    await db.end();
+    expect(rows.length).toBeGreaterThan(0);
+    const codes = rows.map((r: { protocol_code: string }) => r.protocol_code);
+    const studio = app.get(StudioService);
+    const ok = await delta('rf_reminders_recomputed_total', { trigger: 'pack_publish' }, async () => {
+      expect((await studio.recomputeAffectedReminders(codes)).failed).toEqual([]);
+    });
+    expect(ok).toBeGreaterThanOrEqual(1);
+    const reminders = app.get(RemindersService);
+    const spy = jest.spyOn(reminders, 'recompute').mockRejectedValue(new Error('boom'));
+    try {
+      const failed = await delta('rf_reminders_recompute_failures_total', {}, async () => {
+        expect((await studio.recomputeAffectedReminders(codes)).failed.length).toBeGreaterThanOrEqual(1);
+      });
+      expect(failed).toBeGreaterThanOrEqual(1);
+    } finally {
+      spy.mockRestore();
+    }
+    // The spy is armed inside the action: the scrapes around it also query the database.
+    const failedBefore = await delta('rf_reminders_recompute_failures_total', {}, async () => {
+      const query = jest.spyOn(app.get(DataSource), 'query').mockRejectedValueOnce(new Error('db down'));
+      try {
+        await expect(studio.recomputeAffectedReminders(codes)).rejects.toThrow('db down');
+      } finally {
+        query.mockRestore();
+      }
+    });
+    expect(failedBefore).toBe(1);
+  });
+
+  it('un corps JSON invalide (422, refuse par le parseur avant les routes) est observe', async () => {
+    const d = await delta('http_request_duration_seconds_count', { method: 'POST', status_code: '422' }, () =>
+      http.post('/v1/sync/push').set(auth()).set('Content-Type', 'application/json').send('{pas du json').expect(422),
+    );
+    expect(d).toBeGreaterThanOrEqual(1);
   });
 });
 

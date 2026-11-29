@@ -37,7 +37,7 @@ non-root user, healthcheck `wget /v1/health`, volumes `/app/keys` (Ed25519 key p
 
 ## Environment
 
-See `.env.example` (every variable documented). Required in production: `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `PAYMENT_WEBHOOK_SECRET`.
+See `.env.example` (every variable documented). Required in production: `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `PAYMENT_WEBHOOK_SECRET`, `METRICS_TOKEN` (Bearer of `GET /v1/metrics`, 16 characters minimum; the API refuses to start without it; the Prometheus `api` job sends the same value, ADR-010).
 `REDIS_URL` empty → in-memory locks / OTP rate limit (fine for one instance). `PACKS_DIR` points to `packages/params/packs`.
 
 ## Module map (`src/`)

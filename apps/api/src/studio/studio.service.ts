@@ -477,17 +477,25 @@ export class StudioService {
    */
   async recomputeAffectedReminders(protocolCodes: string[]): Promise<RecomputeOutcome> {
     const today = todayIn();
-    const servedCodes = new Set(
-      (await this.params.publishedPacks()).flatMap((p) => p.doc.objects.filter((o) => o.kind === 'vaccination_protocol').map((o) => o.code)),
-    );
-    const codes = protocolCodes.filter((c) => servedCodes.has(c));
-    const subjects: Array<{ subject_type: string; subject_id: string }> = codes.length
-      ? await this.ds.query(
-          `SELECT DISTINCT r.subject_type, r.subject_id FROM reminders r
-            WHERE r.protocol_code = ANY($1) AND r.status IN ('a_venir', 'envoye') AND r.deleted_at IS NULL`,
-          [codes],
-        )
-      : [];
+    let codes: string[];
+    let subjects: Array<{ subject_type: string; subject_id: string }>;
+    try {
+      const servedCodes = new Set(
+        (await this.params.publishedPacks()).flatMap((p) => p.doc.objects.filter((o) => o.kind === 'vaccination_protocol').map((o) => o.code)),
+      );
+      codes = protocolCodes.filter((c) => servedCodes.has(c));
+      subjects = codes.length
+        ? await this.ds.query(
+            `SELECT DISTINCT r.subject_type, r.subject_id FROM reminders r
+              WHERE r.protocol_code = ANY($1) AND r.status IN ('a_venir', 'envoye') AND r.deleted_at IS NULL`,
+            [codes],
+          )
+        : [];
+    } catch (e) {
+      // Failure before the loop (lookup of the subjects): the recomputation did not happen at all.
+      this.metrics.remindersRecomputeFailures.inc();
+      throw e;
+    }
     let ok = 0;
     const failed: string[] = [];
     for (const s of subjects) {

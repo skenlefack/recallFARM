@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { tmpdir } from 'os';
 import { Client } from 'pg';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { OPEN_PAYMENT_STATUSES } from '../src/billing/billing.service';
 import { undoThrough } from './migration-steps';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
@@ -138,5 +139,39 @@ describe('migration SyncPushLocks (up / down / up)', () => {
       await ds.destroy();
     }
     expect(await names()).toEqual(['param_publications_version_action_idx', 'reminders_protocol_open_idx']);
+  });
+
+  it('MetricsPartialIndexes: up, down, up ; the gauges of /v1/metrics read the partial indexes ; the payment predicate lists OPEN_PAYMENT_STATUSES', async () => {
+    const defs = async () =>
+      Object.fromEntries((await q<{ indexname: string; indexdef: string }>(`SELECT indexname, indexdef FROM pg_indexes WHERE indexname IN ('outbound_pending_idx', 'payments_open_age_idx')`)).map((r) => [r.indexname, r.indexdef]));
+    const before = await defs();
+    expect(Object.keys(before).sort()).toEqual(['outbound_pending_idx', 'payments_open_age_idx']);
+    for (const st of OPEN_PAYMENT_STATUSES) expect(before.payments_open_age_idx).toContain(`'${st}'`);
+    expect(before.payments_open_age_idx.match(/'[a-z_]+'::text/g)).toHaveLength(OPEN_PAYMENT_STATUSES.length);
+    const ds = createDataSource(TEST_DB);
+    await ds.initialize();
+    try {
+      const undone = await undoThrough(ds, 'MetricsPartialIndexes1761500000011');
+      expect(undone).toEqual(['MetricsPartialIndexes1761500000011']);
+      expect(await defs()).toEqual({});
+      expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
+    } finally {
+      await ds.destroy();
+    }
+    expect(await defs()).toEqual(before);
+    // The two queries of MetricsService use the indexes (planner forced away from the sequential scan: the tables are tiny here).
+    const plan = async (sql: string) => {
+      const c = new Client({ connectionString: TEST_DB });
+      await c.connect();
+      try {
+        await c.query('SET enable_seqscan = off');
+        return (await c.query(`EXPLAIN ${sql}`)).rows.map((r) => r['QUERY PLAN']).join(' ');
+      } finally {
+        await c.end();
+      }
+    };
+    expect(await plan(`SELECT channel, count(*), min(queued_at) FROM outbound_messages WHERE status = 'en_file' GROUP BY channel`)).toContain('outbound_pending_idx');
+    const list = OPEN_PAYMENT_STATUSES.map((st) => `'${st}'`).join(', ');
+    expect(await plan(`SELECT created_at FROM payments WHERE status IN (${list}) ORDER BY created_at LIMIT 1`)).toContain('payments_open_age_idx');
   });
 });

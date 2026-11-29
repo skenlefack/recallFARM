@@ -1,17 +1,10 @@
-import { timingSafeEqual } from 'crypto';
+import { createHash, timingSafeEqual } from 'crypto';
 import type { Request } from 'express';
 import { Errors } from '../common/errors';
 
-/** Constant-time comparison of two strings of any length (the length of the secret is not leaked either). */
+/** Constant-time comparison: the SHA-256 digests (32 bytes each) are compared, so neither content nor length leaks. */
 export function safeEqual(a: string, b: string): boolean {
-  const ha = Buffer.from(a);
-  const hb = Buffer.from(b);
-  const len = Math.max(ha.length, hb.length, 1);
-  const pa = Buffer.alloc(len);
-  const pb = Buffer.alloc(len);
-  ha.copy(pa);
-  hb.copy(pb);
-  return timingSafeEqual(pa, pb) && ha.length === hb.length;
+  return timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
 }
 
 /**

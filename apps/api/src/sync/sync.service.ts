@@ -202,15 +202,17 @@ export class SyncService {
         const conflicts: Array<{ id: string; server_data: unknown; merged_data: unknown }> = [];
         const rejected: Array<{ id: string; error: unknown }> = [];
         for (let i = 0; i < changes.length; i += SEGMENT) {
+          const before = [applied.length, conflicts.length, rejected.length];
           for (const o of await this.segment(user, deviceId, changes.slice(i, i + SEGMENT), lease)) {
             if (o.kind === 'applied') applied.push(o.entry);
             else if (o.kind === 'conflict') conflicts.push(o.entry);
             else rejected.push(o.entry);
           }
+          // Counted per segment, once it is settled: a later failure (SYNC-BUSY, 503) never hides what was already committed.
+          this.metrics.syncPushChanges.inc({ result: 'applied' }, applied.length - before[0]);
+          this.metrics.syncPushChanges.inc({ result: 'conflict' }, conflicts.length - before[1]);
+          this.metrics.syncPushChanges.inc({ result: 'rejected' }, rejected.length - before[2]);
         }
-        this.metrics.syncPushChanges.inc({ result: 'applied' }, applied.length);
-        this.metrics.syncPushChanges.inc({ result: 'conflict' }, conflicts.length);
-        this.metrics.syncPushChanges.inc({ result: 'rejected' }, rejected.length);
         return { applied, conflicts, rejected, server_version: await this.serverVersion() };
       });
     } finally {

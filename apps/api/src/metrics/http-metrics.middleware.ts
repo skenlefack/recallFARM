@@ -7,14 +7,25 @@ export function routeLabel(req: Pick<Request, 'route'>): string {
   return typeof p === 'string' && p ? p : 'unmatched';
 }
 
-/** Observes the duration of every response, including those refused by a guard or not routed. */
+/** Status recorded for a client that went away before the end of the response (nginx convention). */
+export const CLIENT_CLOSED = '499';
+
+/**
+ * Observes the duration of every response, including those refused by a guard or not routed, and the requests the client
+ * abandoned (slow 2G push cut off): they are the slow tail of the latency, counted once, as status_code "499".
+ */
 export function httpMetricsMiddleware(metrics: MetricsService) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const start = process.hrtime.bigint();
-    res.once('finish', () => {
+    let done = false;
+    const record = (status: string) => {
+      if (done) return;
+      done = true;
       const seconds = Number(process.hrtime.bigint() - start) / 1e9;
-      metrics.httpDuration.observe({ method: req.method, route: routeLabel(req), status_code: String(res.statusCode) }, seconds);
-    });
+      metrics.httpDuration.observe({ method: req.method, route: routeLabel(req), status_code: status }, seconds);
+    };
+    res.once('finish', () => record(String(res.statusCode)));
+    res.once('close', () => record(res.writableFinished ? String(res.statusCode) : CLIENT_CLOSED));
     next();
   };
 }
