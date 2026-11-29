@@ -1,13 +1,17 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { setTransport } from '../api/client';
 import type { StudioPack } from '../api/types';
+import { versions } from '../mocks/db';
 import { failingTransport, login, logout } from '../admin/testkit';
 import { renderApp } from '../test/utils';
 import { expectNoSeriousViolations } from '../test/a11y';
 import Catalogue, { OpenPack, StudioIndex, pickDefaultPack } from './Catalogue';
+
+// ecrans entiers + axe-core : lents sous la mesure de couverture (v8) ; timeout releve pour CE fichier seulement
+vi.setConfig({ testTimeout: 15_000 });
 
 afterEach(logout);
 
@@ -43,7 +47,7 @@ describe('pickDefaultPack', () => {
 });
 
 describe('Catalogue des packs', () => {
-  it('liste les packs, filtre par niveau (aria-pressed) et passe l’accessibilite', async () => {
+  it('liste les packs et passe l’accessibilite', async () => {
     login('u-jeanmarc');
     const { container } = studio('/admin/studio/packs');
     expect(await screen.findByRole('heading', { level: 1, name: 'Packs de paramétrage' })).toBeInTheDocument();
@@ -59,6 +63,7 @@ describe('Catalogue des packs', () => {
     const pays = filters.find((b) => /pays/i.test(b.textContent ?? ''));
     expect(pays).toBeDefined();
     await userEvent.click(pays as HTMLElement);
+    expect(pays).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('pays.CM')).toBeInTheDocument();
     expect(screen.queryByText('filiere.volaille')).not.toBeInTheDocument();
   });
@@ -94,12 +99,19 @@ describe('Entrees du studio', () => {
     login('u-jeanmarc');
     studio('/admin/studio');
     expect(await screen.findByText('Espace de travail')).toBeInTheDocument();
+    // le serveur simule est a etat (un test precedent cree un brouillon) : on verifie que la cible est un brouillon hors organisation
+    const id = /^\/admin\/studio\/v\/(.+)\/protocoles$/.exec(screen.getByTestId('where').textContent ?? '')?.[1];
+    const target = versions.find((v) => v.id === id);
+    expect(target?.status).toBe('brouillon');
+    expect(target?.content.level).not.toBe('org');
   });
 
   it('/admin/studio/p/:code ouvre la version utile du pack', async () => {
     login('u-jeanmarc');
     studio('/admin/studio/p/pays.CM');
     expect(await screen.findByText('Espace de travail')).toBeInTheDocument();
+    const cm = versions.filter((v) => v.pack === 'pays.CM').pop();
+    expect(screen.getByTestId('where')).toHaveTextContent(`/admin/studio/v/${cm?.id}/protocoles`);
   });
 
   it('un pack inconnu renvoie au catalogue', async () => {

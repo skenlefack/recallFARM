@@ -573,14 +573,15 @@ function validateContent(c: PackContent) {
 }
 function warnContent(c: PackContent) {
   const warnings: { path: string; message: string }[] = [];
-  if (c.level === 'pays' && !('phone' in c))
-    warnings.push({ path: 'phone', message: 'les inscriptions par SMS (OTP) de nouveaux numeros de ce pays seront refusees' });
+  if (c.level === 'pays' && c.phone == null)
+    warnings.push({ path: 'phone', message: 'aucun bloc phone : les inscriptions par SMS (OTP) de nouveaux numéros de ce pays seront refusées' });
   return warnings;
 }
 on('POST', '/studio/versions/:id/validate', (_c, p) => {
   const content = findVersion(p.id).content;
+  const errors = validateContent(content);
   const warnings = warnContent(content);
-  return warnings.length ? { errors: validateContent(content), warnings } : { errors: validateContent(content) };
+  return warnings.length ? { valid: errors.length === 0, errors, warnings } : { valid: errors.length === 0, errors };
 });
 on('POST', '/studio/versions/:id/test', (_c, p) => {
   const v = findVersion(p.id);

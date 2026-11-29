@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setTransport } from '../api/client';
 import { failingTransport, login, logout, openAdmin } from './testkit';
 import { expectNoSeriousViolations } from '../test/a11y';
+
+// ecrans entiers + axe-core : lents sous la mesure de couverture (v8) ; timeout releve pour CE fichier seulement
+vi.setConfig({ testTimeout: 15_000 });
 
 afterEach(logout);
 
@@ -38,8 +41,9 @@ describe('Alertes', () => {
     await userEvent.selectOptions(within(dlg).getByLabelText(/Cause identifiée/), within(dlg).getAllByRole('option')[1]);
     await userEvent.type(within(dlg).getByLabelText(/Action menée/), 'Vétérinaire envoyé, lot isolé');
     await userEvent.click(within(dlg).getByRole('button', { name: 'Marquer comme résolue' }));
-    await screen.findByText('Aucune alerte ouverte', {}, { timeout: 3000 }).catch(() => undefined);
-    expect(screen.queryByRole('dialog', { name: "Résoudre l'alerte" })).not.toBeInTheDocument();
+    expect(await screen.findByText('Alerte résolue. Merci pour le suivi.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: "Résoudre l'alerte" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/Mortalité 6,8 % en 48 h/)).not.toBeInTheDocument());
   });
 
   it('erreur serveur : message et Reessayer', async () => {
@@ -76,7 +80,9 @@ describe('Utilisateurs', () => {
     expect(send).toBeDisabled();
     await userEvent.type(within(dlg).getByLabelText('Téléphone'), '12');
     await userEvent.click(send);
-    expect(await within(dlg).findByText(/./, { selector: '.field-err, [role="alert"]' })).toBeInTheDocument();
+    const err = await within(dlg).findByText('format invalide');
+    expect(err).toHaveAttribute('id', 'inv-phone-err');
+    expect(within(dlg).getByLabelText('Téléphone')).toHaveAttribute('aria-invalid', 'true');
     await userEvent.clear(within(dlg).getByLabelText('Téléphone'));
     await userEvent.type(within(dlg).getByLabelText('Téléphone'), '690112233');
     await userEvent.click(send);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setTransport, type Transport } from '../api/client';
 import { session } from '../api/session';
@@ -84,7 +84,8 @@ afterEach(() => {
 describe('B1 : a_verifier et remboursement_en_cours gardent le paiement, sa cle et l\'ecran', () => {
   for (const st of ['a_verifier', 'remboursement_en_cours']) {
     it(`${st} : Fermer puis rouvrir ne propose pas Payer et n'envoie pas de 2e POST`, async () => {
-      pollTiming.slowMs = 150;
+      // le recul (S-1) est prouve par le test de reviewInterval ; ici on garde un rythme constant et rapide
+      Object.assign(pollTiming, { slowMs: 150, midMs: 150, longMs: 150 });
       const b = backend({ status: () => st });
       setTransport(b.transport);
       renderApp(<Subscriptions />);
@@ -578,13 +579,19 @@ describe('A-2 : corps absent, un autre onglet envoie peut-etre', () => {
   });
 
   it('apres le delai, Abandonner apparait tout seul', async () => {
-    pollTiming.maxMs = 400;
-    seed({ paymentId: null, unsent: true });
-    setTransport(backend({}).transport);
-    renderApp(<Subscriptions />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Voir le paiement' }));
-    expect(screen.queryByRole('button', { name: 'Abandonner' })).toBeNull();
-    expect(await screen.findByRole('button', { name: 'Abandonner' }, { timeout: 3000 })).toBeInTheDocument();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      seed({ paymentId: null, unsent: true });
+      setTransport(backend({}).transport);
+      renderApp(<Subscriptions />);
+      await user.click(await screen.findByRole('button', { name: 'Voir le paiement' }));
+      expect(screen.queryByRole('button', { name: 'Abandonner' })).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(pollTiming.maxMs + 100));
+      expect(await screen.findByRole('button', { name: 'Abandonner' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

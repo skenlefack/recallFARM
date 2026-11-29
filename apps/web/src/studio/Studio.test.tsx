@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
@@ -7,7 +7,11 @@ import { session } from '../api/session';
 import { mockTransport } from '../mocks/server';
 import { renderApp } from '../test/utils';
 import { versions } from '../mocks/db';
+import type { PackContent } from '../api/types';
 import Workspace, { WarningsNotice } from './Workspace';
+
+// ecrans entiers + axe-core : lents sous la mesure de couverture (v8) ; timeout releve pour CE fichier seulement
+vi.setConfig({ testTimeout: 15_000 });
 
 afterEach(() => {
   setTransport(null);
@@ -55,16 +59,42 @@ describe('Studio workspace', () => {
     session.setTokens('mock-at.u-jeanmarc.1', 'mock-rt.u-jeanmarc.1', 'login');
     const cm = versions.find((v) => v.pack === 'pays.CM');
     expect(cm).toBeDefined();
+    // version pays dediee, sans bloc phone : le test ne depend pas d'un defaut des donnees de demonstration
+    const { phone: _phone, ...withoutPhone } = cm!.content;
+    void _phone;
+    const dedicated = { ...cm!, id: 'v-pays-sans-phone', status: 'brouillon' as const, content: withoutPhone as PackContent };
+    versions.push(dedicated);
+    try {
+      renderApp(
+        <Routes>
+          <Route path="/admin/studio/v/:versionId/:section" element={<Workspace />} />
+        </Routes>,
+        `/admin/studio/v/${dedicated.id}/protocoles`,
+      );
+      const warn = await screen.findByTestId('validation-warnings');
+      expect(warn.closest('[role="status"]')).not.toBeNull();
+      expect(warn).toHaveTextContent('1 avertissement, qui ne bloque pas la publication');
+      expect(warn).toHaveTextContent(/aucun bloc phone : les inscriptions par SMS \(OTP\)/);
+      // la relecture n'est pas bloquee par un avertissement
+      expect((await screen.findAllByRole('button', { name: 'Demander la relecture' }))[0]).toBeEnabled();
+    } finally {
+      versions.splice(versions.indexOf(dedicated), 1);
+    }
+  });
+
+  it('a country pack with a phone block gets no warning', async () => {
+    setTransport(mockTransport);
+    session.setTokens('mock-at.u-jeanmarc.1', 'mock-rt.u-jeanmarc.1', 'login');
+    const cm = versions.find((v) => v.pack === 'pays.CM');
     renderApp(
       <Routes>
         <Route path="/admin/studio/v/:versionId/:section" element={<Workspace />} />
       </Routes>,
       `/admin/studio/v/${cm?.id}/protocoles`,
     );
-    const warn = await screen.findByTestId('validation-warnings');
-    expect(warn).toHaveAttribute('role', 'status');
-    expect(warn).toHaveTextContent('1 avertissement : la publication reste possible');
-    expect(warn).toHaveTextContent(/inscriptions par SMS \(OTP\)/);
+    expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(screen.queryByTestId('validation-warnings')).not.toBeInTheDocument();
   });
 
   it('shows no warning block when the server returns none, and pluralises', () => {
@@ -72,6 +102,6 @@ describe('Studio workspace', () => {
     expect(screen.queryByTestId('validation-warnings')).not.toBeInTheDocument();
     unmount();
     renderApp(<WarningsNotice warnings={[{ path: 'a', message: 'm1' }, { path: 'b', message: 'm2' }]} />);
-    expect(screen.getByTestId('validation-warnings')).toHaveTextContent('2 avertissements');
+    expect(screen.getByTestId('validation-warnings')).toHaveTextContent('2 avertissements, qui ne bloquent pas la publication');
   });
 });

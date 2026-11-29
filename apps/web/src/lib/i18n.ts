@@ -19,8 +19,8 @@ const DICT: Record<Locale, Record<string, string>> = {
     'pay.number': 'Numéro {method}',
     'pay.footnote': 'Paiement par {methods}. Les prix Structure dépendent du nombre d’éleveurs suivis.',
     'pay.footnote.none': 'Les prix Structure dépendent du nombre d’éleveurs suivis.',
-    'studio.warnings.title.one': '1 avertissement : la publication reste possible',
-    'studio.warnings.title.many': '{count} avertissements : la publication reste possible',
+    'studio.warnings.title.one': '1 avertissement, qui ne bloque pas la publication',
+    'studio.warnings.title.many': '{count} avertissements, qui ne bloquent pas la publication',
     ...PAYMENT_FR,
   },
   en: {
@@ -38,8 +38,8 @@ const DICT: Record<Locale, Record<string, string>> = {
     'pay.number': '{method} number',
     'pay.footnote': 'Pay with {methods}. Structure prices depend on the number of farmers followed.',
     'pay.footnote.none': 'Structure prices depend on the number of farmers followed.',
-    'studio.warnings.title.one': '1 warning: publishing is still possible',
-    'studio.warnings.title.many': '{count} warnings: publishing is still possible',
+    'studio.warnings.title.one': '1 warning, which does not block publishing',
+    'studio.warnings.title.many': '{count} warnings, which do not block publishing',
     ...PAYMENT_EN,
   },
 };

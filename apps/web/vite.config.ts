@@ -49,8 +49,6 @@ export default defineConfig(({ mode }) => {
       globals: true,
       setupFiles: ['./src/test/setup.ts'],
       css: false,
-      // la mesure de couverture (v8) ralentit les tests d'ecrans entiers ; 5 s par defaut est trop juste
-      testTimeout: 15000,
       include: ['src/**/*.test.{ts,tsx}'],
       // `npm run test:coverage` : mesure sur tout src/ (pas seulement les fichiers importes par un test).
       // Seuils = valeurs mesurees le 2026-11-29 (lignes 91 %, branches 80 %), arrondies a l'inferieur : non-regression.

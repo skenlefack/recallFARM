@@ -148,19 +148,23 @@ function ValidationNotice({ errors }: { errors: ExplainedError[] }) {
   );
 }
 
+/** Region `status` toujours montee (les lecteurs d'ecran annoncent ce qui s'y ajoute) ; le bloc visible n'existe que s'il y a des avertissements. */
 export function WarningsNotice({ warnings }: { warnings: { path: string; message: string }[] }) {
-  if (!warnings.length) return null;
   return (
-    <div className="notice notice-warn" role="status" data-testid="validation-warnings">
-      <b>{warnings.length > 1 ? t('studio.warnings.title.many', { count: String(warnings.length) }) : t('studio.warnings.title.one')}</b>
-      <ul className="help-list" style={{ marginTop: 6 }}>
-        {warnings.map((w, i) => (
-          <li key={i}>
-            {w.message}
-            <span className="muted mono small"> · {w.path}</span>
-          </li>
-        ))}
-      </ul>
+    <div role="status">
+      {warnings.length > 0 && (
+        <div className="notice notice-warn" data-testid="validation-warnings">
+          <b>{warnings.length > 1 ? t('studio.warnings.title.many', { count: String(warnings.length) }) : t('studio.warnings.title.one')}</b>
+          <ul className="help-list" style={{ marginTop: 6 }}>
+            {warnings.map((w, i) => (
+              <li key={i}>
+                {w.message}
+                <span className="muted mono small"> · {w.path}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,13 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setTransport } from '../api/client';
 import { failingTransport, login, logout, openAdmin } from './testkit';
 import { expectNoSeriousViolations } from '../test/a11y';
 
+// ecrans entiers + axe-core : lents sous la mesure de couverture (v8) ; timeout releve pour CE fichier seulement
+vi.setConfig({ testTimeout: 15_000 });
+
+const realCreate = URL.createObjectURL;
+const realRevoke = URL.revokeObjectURL;
 afterEach(() => {
   logout();
   vi.restoreAllMocks();
+  URL.createObjectURL = realCreate;
+  URL.revokeObjectURL = realRevoke;
 });
 
 const CSV_OK = 'name,phone,farm_name,region,speculations\nAda,+237670000001,Ferme Ada,Centre,volaille\n';
@@ -41,6 +48,8 @@ describe('Rappels', () => {
     await screen.findAllByRole('button', { name: /^Confirmer le rappel/ });
     await userEvent.click(screen.getByRole('button', { name: 'Confirmés' }));
     expect(await screen.findByRole('button', { name: 'Confirmés', pressed: true })).toBeInTheDocument();
+    // les rappels confirmes n'ont plus d'action : la liste a bien ete filtree
+    await waitFor(() => expect(screen.queryAllByRole('button', { name: /^Confirmer le rappel/ })).toHaveLength(0));
   });
 
   it('erreur serveur : Reessayer', async () => {
@@ -140,6 +149,8 @@ describe('Exports et imports', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Exporter rappels en CSV' }));
     expect(await screen.findByText('Export prêt : le fichier est téléchargé.')).toBeInTheDocument();
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    // la liberation differee (1 s) doit avoir lieu avant la restauration des globaux
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x'), { timeout: 3000 });
   });
 
   it('export : un echec serveur est annonce, aucun fichier', async () => {

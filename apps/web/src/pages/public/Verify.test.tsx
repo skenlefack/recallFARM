@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
@@ -8,6 +8,9 @@ import { renderApp } from '../../test/utils';
 import { expectNoSeriousViolations } from '../../test/a11y';
 import NotFound from './NotFound';
 import Verify, { extractPayload } from './Verify';
+
+// ecrans entiers + axe-core : lents sous la mesure de couverture (v8) ; timeout releve pour CE fichier seulement
+vi.setConfig({ testTimeout: 15_000 });
 
 afterEach(() => setTransport(null));
 
