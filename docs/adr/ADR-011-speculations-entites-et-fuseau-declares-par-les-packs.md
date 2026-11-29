@@ -41,7 +41,15 @@ immuables (ADR-007) : `filiere.*@1.0.0` ne portera jamais ces informations.
   met la source en `teste` au lieu de la publier, revue v11 M1) : alias en conflit, alias ou type d'entité effectifs retirés
   alors qu'ils sont utilisés, espèce ou maladie inconnues de la pile. Une source dont `(code, version)` existe avec un autre
   contenu n'est jamais importée (journal `error`). Un brouillon part de la version servie.
+- Toute nouvelle version filière porte `speculations` et `entities` (`{}` = aucune entité) : le régime implicite ne sert
+  qu'aux versions antérieures.
+- Le refus de retirer une entité (ou d'en changer l'espèce) ne compte que les sujets dont l'entité vient de ce pack ; au
+  studio, il se force avec un motif et l'approbation d'une autre personne (journal `force_entities`) ; au démarrage, jamais.
 - Recalcul des rappels quand l'entité **effective** change d'espèce ; aucun pour un changement d'alias ou de règle de validité.
+- **Versions sur le téléphone** (contre-revue v11 N-M1) : dès qu'un manifeste a été reçu, le mobile résout avec les versions
+  du **dernier manifeste** ; la version embarquée dans l'APK ne sert qu'à l'amorçage. Et toute version créée au studio est
+  strictement supérieure aux versions de la base et à la source du dépôt (celle que l'APK embarque). Les deux règles ensemble :
+  la seconde évite l'écart à la source, la première suit aussi les retours arrière et les retraits de packs.
 - Saisie de `farms.speculations` : seules les valeurs ajoutées sont contrôlées (une ferme ancienne qui porte `porcin` ne
   voit pas sa modification hors ligne refusée).
 - Champs d'API `rabies_status` / `rabies_valid_until` **inchangés** (contrat, synchro, mobile) : ils portent la validité
@@ -64,9 +72,13 @@ immuables (ADR-007) : `filiere.*@1.0.0` ne portera jamais ces informations.
   `canin`) ; la couverture rage compte aussi les fermes `pension_canine`/`dressage`/`canin` ; le mobile reconnaît
   les mêmes alias que le serveur ; le mobile prend tous les packs `global`.
 - Le manifeste d'une ferme inclut les filières qui fournissent le repli du chien (parité serveur et téléphone).
+- **Corrections en avant** : après 1.1.0, un retour arrière de `filiere.canin`/`filiere.volaille` sous 1.1.0 est refusé dès que
+  des fermes utilisent ses alias explicites ; on corrige par une 1.1.x.
+- Le moteur Dart gagne `effectiveAvailable` (vecteurs `pinning`) ; le téléphone stocke le dernier manifeste par ferme.
 - Volumétrie (50 000 fermes) : l'index d'alias est calculé avec la pile mise en cache (O(nombre de packs)) ; les
-  comptes d'adoption et d'utilisation du studio restent un balayage de `farms` ou des sujets par pack (rare, < 50 ms) :
-  aucun index ajouté. Le tableau de bord d'organisation filtre d'abord par `organisation_id`.
+  comptes d'adoption et d'utilisation du studio restent un balayage de `farms` ou des sujets par pack (rare, < 50 ms) ;
+  le compte des sujets fournis par un pack se fait par groupe de fermes (pays, spéculations, organisation), une résolution
+  par groupe (quelques dizaines de groupes) : aucun index ajouté. Le tableau de bord d'organisation filtre d'abord par `organisation_id`.
 - Restent hors de cette décision (questions ouvertes) : les indicateurs « ponte » calculés en dur (Q-PAR-SPEC-02),
   les spéculations d'activité `cooperative`/`veterinaire` (Q-PAR-SPEC-03), les dates métier par pays et le fuseau du mobile
   (Q-PAR-SPEC-04), les écrans web et mobile qui listent les espèces (requests.md).
