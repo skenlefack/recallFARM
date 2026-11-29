@@ -40,12 +40,12 @@ void main() {
       expect(find.textContaining('24'), findsWidgets);
       expect(find.text('Confirmer'), findsOneWidget);
       expect(find.text('Reporter'), findsOneWidget);
-      expect(find.textContaining('incluses dans la formule Pro'), findsOneWidget);
+      expect(find.textContaining('inclus dans la formule Pro'), findsOneWidget);
     });
 
     testWidgets('Pro plan hides the SMS upsell', (t) async {
       await pumpRouted(t, const ReminderDetailScreen(reminderKey: key), _rig(ent: _pro), size: const Size(400, 1600));
-      expect(find.textContaining('incluses dans la formule Pro'), findsNothing);
+      expect(find.textContaining('inclus dans la formule Pro'), findsNothing);
     });
 
     testWidgets('Confirmer opens the act form prefilled with the reminder', (t) async {
