@@ -14,6 +14,7 @@ import '../../core/params/signature.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/widgets/common.dart';
+import 'consents_screen.dart' show ConsentStore;
 import 'onboarding_scaffold.dart';
 
 /// Country packs installed on the device (bundled, then pulled from the server).
@@ -128,6 +129,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final tokens = ref.read(tokenStoreProvider);
     final ent = ref.read(entitlementsProvider);
     final sync = ref.read(syncEngineProvider);
+    final db = ref.read(localDbProvider);
     final typedName = _name.text.trim();
     final phone = _e164!;
     try {
@@ -167,6 +169,12 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         language: user['language'] as String?,
       );
       if (me != null) await session.applyMe(me);
+      // Consents already given elsewhere (E03 may be skipped): read them before any toggle.
+      try {
+        await ConsentStore(db).refreshFromServer(api);
+      } catch (e, st) {
+        debugPrint('AccountScreen consents refresh: $e\n$st'); // non-blocking, E65 retries
+      }
       unawaited(sync.sync(manual: true));
     } on ApiException catch (e) {
       if (!mounted) return;

@@ -103,12 +103,48 @@ class FakeDb implements LocalDb {
   }
 
   @override
+  Future<void> applyRemote(String table, Map<String, dynamic> remote, {required int syncVersion, bool deleted = false}) async {
+    final rows = tables.putIfAbsent(table, () => []);
+    final id = remote['id'].toString();
+    rows.removeWhere((r) => r['id'] == id);
+    rows.add({...remote, 'sync_version': syncVersion, if (deleted) 'deleted_at': '2026-01-01T00:00:00Z'});
+    _changes.add(table);
+  }
+
+  @override
   Future<void> queueAction(String method, String path, [Map<String, dynamic>? body]) async {
     queued.add((method, path, body));
   }
 
   @override
   Future<int> pendingCount() async => queued.length;
+
+  @override
+  Future<List<OutboxEntry>> pendingActions() async => [
+        for (var i = 0; i < queued.length; i++)
+          OutboxEntry(
+            seq: i,
+            entity: '_action',
+            entityId: 'a$i',
+            op: 'call',
+            clientRev: 0,
+            payload: {'method': queued[i].$1, 'path': queued[i].$2, if (queued[i].$3 != null) 'body': queued[i].$3},
+            attempts: 0,
+            status: 'pending',
+          ),
+      ];
+
+  final List<OutboxEntry> rejected = [];
+  int retried = 0;
+
+  @override
+  Future<List<OutboxEntry>> rejectedEntries() async => [...rejected];
+
+  @override
+  Future<void> retryRejected() async {
+    retried++;
+    rejected.clear();
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -199,6 +235,18 @@ class FakeEntitlements extends ChangeNotifier implements EntitlementsService {
     notifyListeners();
   }
 
+  int cleared = 0;
+  List<int>? key;
+
+  @override
+  List<int>? get publicKey => key;
+
+  @override
+  Future<void> setPublicKey(List<int> k) async => key = k;
+
+  @override
+  Future<void> clear() async => cleared++;
+
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 }
@@ -226,18 +274,70 @@ class FakeSession extends ChangeNotifier implements AppSession {
   List<String> platformRoles = const [];
   @override
   List<Map<String, dynamic>> memberships = const [];
-  /// Onboarding steps: recorded, state unchanged (the router is not part of these tests).
-  final List<String> steps = [];
-  @override
-  Future<void> setConsentsDone() async => steps.add('consents');
-  @override
-  Future<void> setFarm(String id) async => steps.add('farm:$id');
-  @override
-  Future<void> setSpeculations(List<String> list) async => steps.add('speculations:${list.join(',')}');
   @override
   bool get isAuthenticated => true;
   @override
   OnboardingStage get stage => OnboardingStage.ready;
+
+  final List<String> languages = [];
+  int signedOut = 0;
+  final List<String> farms = [];
+  final List<Map<String, Object?>> signedInWith = [];
+  final List<Map<String, Object?>> provisionalWith = [];
+  final List<Map<String, dynamic>> appliedMe = [];
+
+  @override
+  Future<void> signedIn({required String userId, required String phone, String? name, String? language}) async {
+    signedInWith.add({'userId': userId, 'phone': phone, 'name': name, 'language': language});
+    this.userId = userId;
+    this.phone = phone;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> createProvisional({required String phone, String? name}) async {
+    provisionalWith.add({'phone': phone, 'name': name});
+    provisional = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> applyMe(Map<String, dynamic> me) async => appliedMe.add(me);
+
+  int consentsDoneCalls = 0;
+
+  @override
+  Future<void> setConsentsDone() async {
+    consentsDone = true;
+    consentsDoneCalls++;
+    notifyListeners();
+  }
+
+  final List<List<String>> speculationsSet = [];
+
+  @override
+  Future<void> setSpeculations(List<String> value) async {
+    speculations = value;
+    speculationsSet.add(value);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setFarm(String id) async {
+    farmId = id;
+    farms.add(id);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setLanguage(String lang) async {
+    language = lang;
+    languages.add(lang);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> signOut() async => signedOut++;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
@@ -254,12 +354,13 @@ class FakeSync extends ChangeNotifier implements SyncEngine {
   String? lastError;
   @override
   int conflictsMerged = 0;
-  int syncs = 0;
+  final List<bool> syncCalls = [];
   @override
   Future<bool> sync({bool manual = false}) async {
-    syncs++;
+    syncCalls.add(manual);
     return true;
   }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 }
@@ -283,14 +384,17 @@ Map<String, dynamic> farmRow() => {
     };
 
 class Rig {
-  Rig({this.resolutionError = false, FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements, Map<String, dynamic>? farm})
-      : db = db ?? FakeDb(),
+  Rig({this.resolutionError = false, FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements, Map<String, dynamic>? farm, List<String>? speculations})
+      : resolution = speculations == null ? loadResolution() : loadResolution(speculations: speculations),
+        db = db ?? FakeDb(),
         api = api ?? FakeApi((m, p, b) => throw offlineError()),
         connectivity = FakeConnectivity(isOnline: online),
         entitlements = FakeEntitlements(entitlements),
         session = FakeSession(),
         sync = FakeSync() {
-    this.db.seed('farms', [farm ?? farmRow()]);
+    // When the speculations are given, session, farm row and resolution agree (defaults unchanged otherwise).
+    if (speculations != null) session.speculations = speculations;
+    this.db.seed('farms', [farm ?? {...farmRow(), if (speculations != null) 'speculations': speculations}]);
   }
 
   final FakeDb db;
@@ -299,7 +403,7 @@ class Rig {
   final FakeEntitlements entitlements;
   final FakeSession session;
   final FakeSync sync;
-  final Resolution resolution = loadResolution();
+  final Resolution resolution;
   final bool resolutionError;
 
   List<Override> get overrides => [

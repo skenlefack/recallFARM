@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
@@ -29,6 +30,8 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
   String? _country;
   bool _calendar = true;
   bool _busy = false;
+  /// Created once: a retry after a partial failure upserts the same farm and the same tasks.
+  final String _farmId = Ids.newId();
 
   @override
   void initState() {
@@ -54,8 +57,9 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
     setState(() => _busy = true);
     try {
       await _persist(country, currency);
-    } catch (_) {
-      // saveFarm / resolve / saveTask failed: say so and unlock the button (no silent spinner).
+    } catch (e, st) {
+      // saveFarm / resolve / saveTask failed: log the cause, say so, unlock the button.
+      debugPrint('FarmSetupScreen: $e\n$st');
       if (mounted) showSnack(context, context.tr('error_generic'));
     } finally {
       // Success without a step change, or an error: the button must never stay locked.
@@ -67,7 +71,7 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
     final session = ref.read(sessionProvider);
     final repo = ref.read(repositoryProvider);
     final paramsRepo = ref.read(paramsRepositoryProvider);
-    final farmId = Ids.newId();
+    final farmId = _farmId;
     final area = double.tryParse(_area.text.replaceAll(',', '.'));
     await repo.saveFarm({
       'id': farmId,
@@ -83,12 +87,14 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
       // EF-ONB-04: activate the speculation's standard calendar (pack task templates).
       final res = await paramsRepo.resolve(country: country, speculations: session.speculations);
       final hasChair = session.speculations.contains('volaille');
+      var index = 0;
       for (final t in res.ofKind('task_template')) {
+        final n = index++;
         if (t['production_type'] == 'chair' && !hasChair) continue;
         final trigger = t['trigger'];
         final every = trigger is Map ? (trigger['every_days'] as num?)?.toInt() : null;
         await repo.saveTask({
-          'id': Ids.newId(),
+          'id': const Uuid().v5(Namespace.url.value, '$farmId:$n:${t['code']}'),
           'farm_id': farmId,
           'template_id': t['code'],
           'title': res.label(t['code'].toString(), session.language),

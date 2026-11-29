@@ -25,7 +25,7 @@ void main() {
     await t.ensureVisible(find.byType(PillButton).last);
     await t.tap(find.byType(PillButton).last);
     await t.pumpAndSettle(); // must terminate
-    expect(rig.session.steps, ['consents']);
+    expect(rig.session.consentsDoneCalls, 1);
     expect(lastButton(t).busy, isFalse);
     expect(lastButton(t).onPressed, isNotNull);
     // only the ticked scope is recorded: no implicit refusals
@@ -48,7 +48,7 @@ void main() {
     await t.ensureVisible(find.byType(PillButton).last);
     await t.tap(find.byType(PillButton).last);
     await t.pumpAndSettle(); // used to hang forever
-    expect(rig.session.steps.single, startsWith('farm:'));
+    expect(rig.session.farms, hasLength(1));
     expect(rig.db.tables['farms']!.where((f) => f['name'] == 'Ferme de Mfou'), hasLength(1));
     expect(lastButton(t).busy, isFalse);
     expect(lastButton(t).onPressed, isNotNull);
@@ -64,7 +64,8 @@ void main() {
     await t.tap(find.byType(PillButton).last);
     await t.pumpAndSettle();
     expect(find.text('Une erreur est survenue.'), findsOneWidget);
-    expect(rig.session.steps, isEmpty);
+    expect(rig.session.consentsDoneCalls, 0);
+    expect(rig.session.farms, isEmpty);
     expect(lastButton(t).busy, isFalse);
     expect(lastButton(t).onPressed, isNotNull);
   });
@@ -87,9 +88,41 @@ void main() {
     await t.tap(find.byType(PillButton).last);
     await t.pumpAndSettle();
     expect(find.text('Une erreur est survenue.'), findsOneWidget);
-    expect(rig.session.steps, isEmpty);
+    expect(rig.session.consentsDoneCalls, 0);
+    expect(rig.session.farms, isEmpty);
     expect(lastButton(t).busy, isFalse);
     expect(lastButton(t).onPressed, isNotNull);
+  });
+
+  testWidgets('E04: after a partial failure, retrying creates one farm and one set of tasks', (t) async {
+    final db = _FailingDb()..failTasksOnce = true;
+    final rig = Rig(db: db);
+    db.seed('param_packs', [
+      for (final c in const ['global.core', 'filiere.volaille', 'filiere.canin', 'pays.CM'])
+        {'id': '$c@1', 'content': File('assets/packs/$c.json').readAsStringSync()}
+    ]);
+    db.failFarms = false;
+    await pumpScreen(t, const FarmSetupScreen(), rig);
+    await t.pumpAndSettle();
+    await t.tap(find.byType(DropdownButtonFormField<String>));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cameroun').last);
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextFormField).first, 'Ferme de Mfou');
+    await t.ensureVisible(find.byType(PillButton).last);
+    await t.tap(find.byType(PillButton).last);
+    await t.pumpAndSettle();
+    expect(find.text('Une erreur est survenue.'), findsOneWidget);
+    await t.pump(const Duration(seconds: 5)); // the snackbar hides the button
+    await t.pumpAndSettle();
+    await t.tap(find.byType(PillButton).last); // retry
+    await t.pumpAndSettle();
+    final farms = db.tables['farms']!.where((f) => f['name'] == 'Ferme de Mfou');
+    expect(farms, hasLength(1), reason: 'same farm id on retry');
+    final tasks = db.tables['tasks'] ?? const [];
+    expect({for (final x in tasks) x['id']}, hasLength(tasks.length), reason: 'no duplicated task');
+    expect(tasks, isNotEmpty);
+    expect(rig.session.farms, hasLength(1));
   });
 
   testWidgets('back arrow of the onboarding scaffold is announced as "Retour"', (t) async {
@@ -120,9 +153,16 @@ void main() {
 
 /// A database whose writes fail (disk full, corrupted row...).
 class _FailingDb extends FakeDb {
+  bool failFarms = true;
+  bool failTasksOnce = false;
+
   @override
   Future<Map<String, dynamic>> saveLocal(String table, Map<String, dynamic> input) async {
-    if (table == 'farms') throw StateError('disk full');
+    if (table == 'farms' && failFarms) throw StateError('disk full');
+    if (table == 'tasks' && failTasksOnce && (tables['tasks']?.length ?? 0) == 1) {
+      failTasksOnce = false; // fails on the 2nd task: partial failure
+      throw StateError('disk full');
+    }
     return super.saveLocal(table, input);
   }
 

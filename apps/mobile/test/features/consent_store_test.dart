@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/features/onboarding/consents_screen.dart';
 
 import '../core/memory_db.dart';
-import '../widgets/harness.dart' show FakeApi, offlineError;
+import '../widgets/harness.dart' show FakeApi, FakeDb, offlineError;
 
 void main() {
   // EF-CON / RG-CON-01: the queued body must match POST /me/consents (dossier 05):
@@ -94,6 +95,74 @@ void main() {
     await db.close();
   });
 
+  // The contract does not write the order of GET /me/consents: the latest is the greatest date.
+  test('refreshFromServer: latest per scope by date (order-independent), follows next_cursor', () async {
+    final db = await memoryLocalDb();
+    final store = ConsentStore(db);
+    final api = FakeApi((m, p, b) {
+      final cursor = (b as Map?)?['cursor'];
+      if (cursor == null) {
+        return {
+          'data': [
+            // oldest first (ASC): a naive "first row wins" would adopt the old refusal
+            {'scope': 'messages_sms', 'granted': false, 'created_at': '2026-01-01T00:00:00Z'},
+            {'scope': 'messages_sms', 'granted': true, 'created_at': '2026-02-01T00:00:00Z'},
+          ],
+          'next_cursor': 'c2',
+        };
+      }
+      return {
+        'data': [
+          {'scope': 'cgu_confidentialite', 'granted': true, 'granted_at': '2026-03-01T00:00:00Z'},
+        ],
+        'next_cursor': null,
+      };
+    });
+    expect(await store.refreshFromServer(api), isTrue);
+    expect(api.calls, hasLength(2));
+    final shown = await store.load();
+    expect(shown['messages_sms'], isTrue);
+    expect(shown['cgu_confidentialite'], isTrue);
+    expect(await store.isSynced(), isTrue);
+    await db.close();
+  });
+
+  // Race: a toggle made while the GET is in flight is newer than the server's answer.
+  test('refreshFromServer: a change made during the GET is not overwritten', () async {
+    final db = await memoryLocalDb();
+    final store = ConsentStore(db);
+    final gate = Completer<void>();
+    final api = FakeApi((m, p, b) async {
+      await gate.future;
+      return {
+        'data': [
+          {'scope': 'messages_sms', 'granted': false, 'created_at': '2026-01-01T00:00:00Z'}
+        ],
+        'next_cursor': null,
+      };
+    });
+    final refresh = store.refreshFromServer(api);
+    await Future<void>.delayed(Duration.zero);
+    await store.record({'messages_sms': true}); // the farmer toggles meanwhile
+    gate.complete();
+    expect(await refresh, isFalse);
+    expect((await store.load())['messages_sms'], isTrue);
+    expect(await db.pendingActions(), hasLength(1));
+    await db.close();
+  });
+
+  // A failed write must not leave a half-recorded change: retrying never duplicates the POST.
+  test('record: failure then retry queues each change exactly once', () async {
+    final db = _FlakyQueue();
+    final store = ConsentStore(db);
+    await expectLater(store.record({'cgu_confidentialite': true}), throwsStateError);
+    expect(db.queued, isEmpty);
+    expect((await store.load())['cgu_confidentialite'], isFalse, reason: 'rolled back');
+    await store.record({'cgu_confidentialite': true});
+    await store.record({'cgu_confidentialite': true}); // idempotent
+    expect(db.queued, hasLength(1));
+  });
+
   // EF-CON-01: every queued body is valid against ConsentDto of apps/api/openapi.json
   // (properties closed by the API's whitelist validation: an unknown field gives 422).
   test('queued POST /me/consents bodies match the OpenAPI ConsentDto schema', () async {
@@ -120,4 +189,18 @@ void main() {
     }
     await db.close();
   });
+}
+
+/// First queueAction fails, then behaves like the fake database.
+class _FlakyQueue extends FakeDb {
+  bool failed = false;
+
+  @override
+  Future<void> queueAction(String method, String path, [Map<String, dynamic>? body]) async {
+    if (!failed) {
+      failed = true;
+      throw StateError('disk full');
+    }
+    return super.queueAction(method, path, body);
+  }
 }

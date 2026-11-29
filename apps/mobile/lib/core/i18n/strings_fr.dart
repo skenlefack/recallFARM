@@ -544,6 +544,7 @@ const Map<String, String> kStringsFr = {
   'my_data': 'Mes données',
   'my_data_subtitle': 'Consentements, export, suppression',
   'consents': 'Consentements',
+  'consents_unsynced': "Choix non synchronisés : ils s'afficheront à la prochaine connexion.",
   'cgu_required': "Les conditions d'utilisation sont nécessaires au service.",
   'export_my_data': 'Exporter mes données',
   'export_desc': 'Vous recevrez un lien de téléchargement valable 7 jours.',
