@@ -1,0 +1,301 @@
+{
+  "version": 1,
+  "note": "Q-PAR-SPEC-01 / ADR-011 / ENGINES.md §4-§5. Groupes index, select, entities, validity : packs embarques dans le vecteur (codes fictifs : le code ne connait aucune espece), lus a l'identique par TS et Dart. Groupe server_only : TS seulement (organisations, studio) ; les alias rendus sont les alias EFFECTIFS (ceux que l'index attribue au pack, dans l'ordre declare). La cle `a+b` de speculations_for_species designe l'ensemble d'especes {a, b}. Groupe repo : packs de packages/params/packs (non-regression des alias de l'ancienne table codee en dur ; les versions ne sont pas comparees). Une reference de pack s'ecrit code@version et designe une entree de `packs`. Dans `entities`, `pack` n'est compare que s'il figure dans l'attendu.",
+  "packs": {
+    "global.core@1.0.0": {
+      "pack": "global.core", "version": "1.0.0", "level": "global",
+      "objects": [
+        { "kind": "species_profile", "code": "esp_a", "management": "lot" },
+        { "kind": "species_profile", "code": "esp_b", "management": "individuel" },
+        { "kind": "species_profile", "code": "esp_g", "management": "individuel" },
+        { "kind": "disease", "code": "mal_a", "species": ["esp_a"], "notifiable": true },
+        { "kind": "disease", "code": "mal_b", "species": ["esp_b"], "notifiable": true },
+        { "kind": "disease", "code": "mal_b2", "species": ["esp_b"], "notifiable": false }
+      ]
+    },
+    "filiere.alpha@1.0.0": {
+      "pack": "filiere.alpha", "version": "1.0.0", "level": "filiere",
+      "speculations": ["alpha"],
+      "objects": []
+    },
+    "filiere.alpha@1.2.0": {
+      "pack": "filiere.alpha", "version": "1.2.0", "level": "filiere",
+      "speculations": ["alpha", "alpha_bis", "commun"],
+      "entities": { "batch": { "species": "esp_a" } },
+      "objects": [ { "kind": "production_type", "code": "prod_a", "species": "esp_a" } ]
+    },
+    "filiere.beta@1.0.0": {
+      "pack": "filiere.beta", "version": "1.0.0", "level": "filiere",
+      "speculations": ["beta", "commun"],
+      "entities": { "dog": { "species": "esp_b", "validity_rule": { "disease": "mal_b", "default_every_days": 365 } } },
+      "objects": [ { "kind": "production_type", "code": "prod_b", "species": "esp_b" } ]
+    },
+    "filiere.gamma@1.0.0": {
+      "pack": "filiere.gamma", "version": "1.0.0", "level": "filiere",
+      "objects": [
+        { "kind": "production_type", "code": "prod_g", "species": "esp_g" },
+        { "kind": "form", "code": "form_g", "applies_to": "dog", "species": "esp_g", "fields": [] },
+        { "kind": "kpi", "code": "kpi_g", "expr": "1" },
+        { "kind": "stock_item", "code": "item_g", "species": ["esp_a"] }
+      ]
+    },
+    "filiere.delta@1.0.0": {
+      "pack": "filiere.delta", "version": "1.0.0", "level": "filiere",
+      "speculations": ["delta", "Pas Snake"],
+      "objects": []
+    },
+    "filiere.epsilon@1.0.0": {
+      "pack": "filiere.epsilon", "version": "1.0.0", "level": "filiere",
+      "speculations": "epsilon",
+      "objects": []
+    },
+    "filiere.zeta@1.0.0": {
+      "pack": "filiere.zeta", "version": "1.0.0", "level": "filiere",
+      "speculations": ["zeta"],
+      "entities": {
+        "dog": { "species": "esp_z" },
+        "batch": { "validity_rule": { "disease": "mal_a", "default_every_days": 30 } },
+        "animal": { "species": "esp_z", "validity_rule": { "disease": "mal_a", "default_every_days": 0 } }
+      },
+      "objects": []
+    },
+    "pays.XA@1.0.0": {
+      "pack": "pays.XA", "version": "1.0.0", "level": "pays", "country": "XA", "currency": "XAX", "languages": ["fr"],
+      "speculations": ["pays_alias"],
+      "entities": { "dog": { "species": "esp_pays" } },
+      "objects": [
+        { "kind": "vaccination_protocol", "code": "proto_b_xa", "species": "esp_b", "reference": "birth_date",
+          "steps": [ { "code": "b_m3", "disease": "mal_b", "offset_days": 90 } ],
+          "recurring": { "disease": "mal_b", "every_days": 730, "after_step": "b_m3" } }
+      ]
+    },
+    "org.o1@1.0.0": {
+      "pack": "org.o1", "version": "1.0.0", "level": "org",
+      "entities": { "batch": { "species": "esp_org" } },
+      "objects": []
+    }
+  },
+  "index": [
+    {
+      "name": "listes explicites ; plus haute version semver par code ; pays et org ignores",
+      "available": ["global.core@1.0.0", "filiere.alpha@1.0.0", "filiere.alpha@1.2.0", "filiere.beta@1.0.0", "pays.XA@1.0.0", "org.o1@1.0.0"],
+      "expect": {
+        "aliases": { "alpha": "filiere.alpha", "alpha_bis": "filiere.alpha", "commun": "filiere.alpha", "beta": "filiere.beta" },
+        "conflicts": [ { "alias": "commun", "packs": ["filiere.alpha", "filiere.beta"] } ],
+        "invalid_lists": []
+      }
+    },
+    {
+      "name": "pack sans liste (version anterieure) : alias implicites = suffixe du code puis especes (texte) de ses objets",
+      "available": ["global.core@1.0.0", "filiere.gamma@1.0.0"],
+      "expect": {
+        "aliases": { "gamma": "filiere.gamma", "esp_g": "filiere.gamma" },
+        "conflicts": [],
+        "invalid_lists": []
+      }
+    },
+    {
+      "name": "liste invalide (element non snake_case, ou pas une liste) : traitee comme absente, signalee",
+      "available": ["filiere.delta@1.0.0", "filiere.epsilon@1.0.0"],
+      "expect": {
+        "aliases": { "delta": "filiere.delta", "epsilon": "filiere.epsilon" },
+        "conflicts": [],
+        "invalid_lists": ["filiere.delta", "filiere.epsilon"]
+      }
+    },
+    {
+      "name": "ordre de traitement = code de pack croissant, quel que soit l'ordre de la liste fournie",
+      "available": ["filiere.beta@1.0.0", "filiere.alpha@1.2.0"],
+      "expect": {
+        "aliases": { "alpha": "filiere.alpha", "alpha_bis": "filiere.alpha", "commun": "filiere.alpha", "beta": "filiere.beta" },
+        "conflicts": [ { "alias": "commun", "packs": ["filiere.alpha", "filiere.beta"] } ],
+        "invalid_lists": []
+      }
+    }
+  ],
+  "select": [
+    {
+      "name": "un alias selectionne son pack",
+      "available": ["global.core@1.0.0", "filiere.alpha@1.2.0", "filiere.beta@1.0.0", "pays.XA@1.0.0"],
+      "farm": { "country": "XA", "speculations": ["alpha_bis"] },
+      "expect": { "stack": ["global.core@1.0.0", "filiere.alpha@1.2.0", "pays.XA@1.0.0"] }
+    },
+    {
+      "name": "ordre des speculations de la ferme, un pack une seule fois",
+      "available": ["global.core@1.0.0", "filiere.alpha@1.2.0", "filiere.beta@1.0.0", "pays.XA@1.0.0"],
+      "farm": { "country": "XA", "speculations": ["beta", "alpha", "alpha_bis", "beta"] },
+      "expect": { "stack": ["global.core@1.0.0", "filiere.beta@1.0.0", "filiere.alpha@1.2.0", "pays.XA@1.0.0"] }
+    },
+    {
+      "name": "saisie normalisee : espaces ASCII retires, majuscules ASCII en minuscules",
+      "available": ["global.core@1.0.0", "filiere.alpha@1.2.0", "pays.XA@1.0.0"],
+      "farm": { "country": "XA", "speculations": [" ALPHA_Bis\t"] },
+      "expect": { "stack": ["global.core@1.0.0", "filiere.alpha@1.2.0", "pays.XA@1.0.0"] }
+    },
+    {
+      "name": "speculation inconnue ou sans filiere (activite) : ignoree ; alias d'un pack pays : sans effet",
+      "available": ["global.core@1.0.0", "filiere.alpha@1.2.0", "pays.XA@1.0.0"],
+      "farm": { "country": "XA", "speculations": ["cooperative", "pays_alias", "inconnue"] },
+      "expect": { "stack": ["global.core@1.0.0", "pays.XA@1.0.0"] }
+    },
+    {
+      "name": "alias implicite d'un pack sans liste",
+      "available": ["global.core@1.0.0", "filiere.gamma@1.0.0", "pays.XA@1.0.0"],
+      "farm": { "country": "XA", "speculations": ["esp_g"] },
+      "expect": { "stack": ["global.core@1.0.0", "filiere.gamma@1.0.0", "pays.XA@1.0.0"] }
+    },
+    {
+      "name": "alias en conflit : le premier pack par code l'emporte",
+      "available": ["global.core@1.0.0", "filiere.alpha@1.2.0", "filiere.beta@1.0.0", "pays.XA@1.0.0"],
+      "farm": { "country": "XA", "speculations": ["commun"] },
+      "expect": { "stack": ["global.core@1.0.0", "filiere.alpha@1.2.0", "pays.XA@1.0.0"] }
+    },
+    {
+      "name": "deux versions d'un pack disponibles : la plus haute en semver",
+      "available": ["global.core@1.0.0", "filiere.alpha@1.2.0", "filiere.alpha@1.0.0", "pays.XA@1.0.0"],
+      "farm": { "country": "XA", "speculations": ["alpha"] },
+      "expect": { "stack": ["global.core@1.0.0", "filiere.alpha@1.2.0", "pays.XA@1.0.0"] }
+    }
+  ],
+  "entities": [
+    {
+      "name": "chaque filiere de la pile declare ses entites",
+      "stack": ["global.core@1.0.0", "filiere.alpha@1.2.0", "filiere.beta@1.0.0", "pays.XA@1.0.0"],
+      "expect": {
+        "entities": {
+          "batch": { "species": "esp_a", "pack": "filiere.alpha@1.2.0" },
+          "dog": { "species": "esp_b", "validity_rule": { "disease": "mal_b", "default_every_days": 365 }, "pack": "filiere.beta@1.0.0" }
+        },
+        "ignored": []
+      }
+    },
+    {
+      "name": "meme entite declaree par deux filieres : la premiere de la pile l'emporte ; entite invalide ignoree en entier ; pays et org sans effet",
+      "stack": ["global.core@1.0.0", "filiere.beta@1.0.0", "filiere.zeta@1.0.0", "pays.XA@1.0.0", "org.o1@1.0.0"],
+      "expect": {
+        "entities": {
+          "dog": { "species": "esp_b", "validity_rule": { "disease": "mal_b", "default_every_days": 365 }, "pack": "filiere.beta@1.0.0" }
+        },
+        "ignored": [
+          { "entity": "dog", "pack": "filiere.zeta@1.0.0", "reason": "deja_declaree" },
+          { "entity": "batch", "pack": "filiere.zeta@1.0.0", "reason": "invalide" },
+          { "entity": "animal", "pack": "filiere.zeta@1.0.0", "reason": "invalide" }
+        ]
+      }
+    },
+    {
+      "name": "filiere sans entites (version anterieure) : aucune entite",
+      "stack": ["global.core@1.0.0", "filiere.gamma@1.0.0", "pays.XA@1.0.0"],
+      "expect": { "entities": {}, "ignored": [] }
+    }
+  ],
+  "validity": [
+    {
+      "name": "intervalle du premier protocole resolu de l'espece qui recurre sur la maladie",
+      "entity": { "species": "esp_b", "validity_rule": { "disease": "mal_b", "default_every_days": 365 } },
+      "protocols": [
+        { "code": "p_autre_espece", "species": "esp_a", "recurring": { "disease": "mal_b", "every_days": 100 } },
+        { "code": "p_autre_maladie", "species": "esp_b", "recurring": { "disease": "mal_b2", "every_days": 200 } },
+        { "code": "p_invalide", "species": "esp_b", "recurring": { "disease": "mal_b", "every_days": 0 } },
+        { "code": "p_bon", "species": "esp_b", "recurring": { "disease": "mal_b", "every_days": 730 } },
+        { "code": "p_second", "species": "esp_b", "recurring": { "disease": "mal_b", "every_days": 30 } }
+      ],
+      "events": [ { "disease": "mal_b", "event_date": "2026-01-10" }, { "disease": "mal_b", "event_date": "2025-06-01" }, { "disease": "mal_b2", "event_date": "2026-11-01" } ],
+      "today": "2026-11-29",
+      "expect": { "status": "a_jour", "valid_until": "2028-01-10", "last_date": "2026-01-10", "every_days": 730 }
+    },
+    {
+      "name": "aucun protocole applicable : duree par defaut de la regle ; expiree",
+      "entity": { "species": "esp_b", "validity_rule": { "disease": "mal_b", "default_every_days": 365 } },
+      "protocols": [ { "code": "p_sans_recurrence", "species": "esp_b" }, { "code": "p_decimal", "species": "esp_b", "recurring": { "disease": "mal_b", "every_days": 36.5 } } ],
+      "events": [ { "disease": "mal_b", "event_date": "2025-11-28" } ],
+      "today": "2026-11-29",
+      "expect": { "status": "expire", "valid_until": "2026-11-28", "last_date": "2025-11-28", "every_days": 365 }
+    },
+    {
+      "name": "fin de validite le jour meme : a_jour",
+      "entity": { "species": "esp_b", "validity_rule": { "disease": "mal_b", "default_every_days": 365 } },
+      "protocols": [],
+      "events": [ { "disease": "mal_b", "event_date": "2025-11-29" } ],
+      "today": "2026-11-29",
+      "expect": { "status": "a_jour", "valid_until": "2026-11-29", "last_date": "2025-11-29", "every_days": 365 }
+    },
+    {
+      "name": "annee bissextile : 2027-03-01 + 365 j = 2028-02-29",
+      "entity": { "species": "esp_b", "validity_rule": { "disease": "mal_b", "default_every_days": 365 } },
+      "protocols": [],
+      "events": [ { "disease": "mal_b", "event_date": "2027-03-01" } ],
+      "today": "2028-02-29",
+      "expect": { "status": "a_jour", "valid_until": "2028-02-29", "last_date": "2027-03-01", "every_days": 365 }
+    },
+    {
+      "name": "aucun acte de la maladie : inconnu",
+      "entity": { "species": "esp_b", "validity_rule": { "disease": "mal_b", "default_every_days": 365 } },
+      "protocols": [ { "code": "p", "species": "esp_b", "recurring": { "disease": "mal_b", "every_days": 730 } } ],
+      "events": [ { "disease": "mal_b2", "event_date": "2026-11-01" } ],
+      "today": "2026-11-29",
+      "expect": { "status": "inconnu", "valid_until": null, "last_date": null, "every_days": 730 }
+    },
+    {
+      "name": "entite sans regle de validite : aucun calcul",
+      "entity": { "species": "esp_a" },
+      "protocols": [],
+      "events": [ { "disease": "mal_a", "event_date": "2026-11-01" } ],
+      "today": "2026-11-29",
+      "expect": null
+    }
+  ],
+  "server_only": [
+    {
+      "name": "alias d'une speculation (filtre du tableau de bord d'organisation) et speculations couvrant des especes (couverture d'une maladie)",
+      "available": ["global.core@1.0.0", "filiere.alpha@1.2.0", "filiere.beta@1.0.0", "filiere.gamma@1.0.0", "pays.XA@1.0.0"],
+      "expect": {
+        "aliases_of": {
+          "ALPHA_BIS": ["alpha", "alpha_bis", "commun"],
+          "commun": ["alpha", "alpha_bis", "commun"],
+          "esp_g": ["gamma", "esp_g"],
+          "inconnue": ["inconnue"]
+        },
+        "speculations_for_species": {
+          "esp_b": ["beta"],
+          "esp_a+esp_b": ["alpha", "alpha_bis", "commun", "beta"],
+          "esp_g": [],
+          "esp_x": []
+        }
+      }
+    },
+    {
+      "name": "maladie par defaut du tableau de bord : premiere maladie resolue a declaration obligatoire dont l'espece est portee par une entite des filieres retenues",
+      "available": ["global.core@1.0.0", "filiere.alpha@1.2.0", "filiere.beta@1.0.0", "pays.XA@1.0.0"],
+      "country": "XA",
+      "expect": {
+        "default_disease": { "": "mal_a", "beta": "mal_b", "alpha": "mal_a", "inconnue": null }
+      }
+    }
+  ],
+  "repo": [
+    {
+      "name": "toute valeur de l'ancienne table codee en dur selectionne le meme pack du depot (aucune migration de farms.speculations)",
+      "expect": {
+        "aliases": {
+          "volaille": "filiere.volaille", "aviculture": "filiere.volaille", "VOLAILLE": "filiere.volaille",
+          "chien": "filiere.canin", "canin": "filiere.canin", "elevage_canin": "filiere.canin", "dressage": "filiere.canin", "pension_canine": "filiere.canin"
+        },
+        "absent_packs": ["porcin", "porcins", "petits_ruminants", "bovin", "bovins", "lapin", "cuniculture", "cooperative", "veterinaire"],
+        "conflicts": []
+      }
+    },
+    {
+      "name": "entites du depot pour une ferme volaille + chien du Cameroun",
+      "farm": { "country": "CM", "speculations": ["aviculture", "pension_canine"] },
+      "expect": {
+        "stack_codes": ["global.core", "filiere.volaille", "filiere.canin", "pays.CM"],
+        "entities": {
+          "batch": { "species": "volaille" },
+          "dog": { "species": "chien", "validity_rule": { "disease": "rage", "default_every_days": 365 } }
+        },
+        "dog_validity_every_days": 365
+      }
+    }
+  ]
+}
