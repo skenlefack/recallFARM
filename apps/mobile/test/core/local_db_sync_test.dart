@@ -120,5 +120,41 @@ void main() {
       expect(row['current_count'], 480);
       expect(row['name'], 'v1');
     });
+
+    // Review v11 m1: an edit made during the push keeps its own fields, but the
+    // server-computed ones (not edited) are merged: the pull will not bring them.
+    test('edit during the push: server_fields outside dirty_fields are merged, edited ones are kept', () async {
+      await db.saveLocal('batches', {'id': 'b1', 'farm_id': 'f', 'name': 'v1'});
+      final pushed = (await db.pendingChanges()).single;
+      await db.saveLocal('batches', {'id': 'b1', 'name': 'v2'});
+      await db.markPushedAll([
+        PushAck('batches', 'b1', pushed.clientRev, 13, serverData: {
+          'name': 'v1-server',
+          'current_count': 480,
+          'param_version': 'p@1',
+          'created_at': '2026-11-29T10:00:00.000Z',
+        })
+      ]);
+      final row = (await db.get('batches', 'b1'))!;
+      expect(row['name'], 'v2', reason: 'edited during the push');
+      expect(row['current_count'], 480);
+      expect(row['param_version'], 'p@1');
+      expect(row['created_at'], '2026-11-29T10:00:00.000Z');
+      expect(row['_dirty'], isTrue);
+      expect((await db.pendingChanges()).single.clientRev, 2);
+    });
+
+    // Review v11 m2: the timestamp columns (sorting) follow the acknowledged values.
+    test('acknowledged created_at / updated_at also land in the columns', () async {
+      await db.saveLocal('expenses', {'id': 'e1', 'farm_id': 'f', 'expense_date': '2026-11-01'});
+      final e = (await db.pendingChanges()).single;
+      await db.markPushedAll([
+        PushAck('expenses', 'e1', e.clientRev, 14,
+            serverData: {'created_at': '2026-11-29T10:00:00.000Z', 'updated_at': '2026-11-29T10:00:01.000Z'})
+      ]);
+      final raw = await db.rawRowForTesting('expenses', 'e1');
+      expect(raw['created_at'], '2026-11-29T10:00:00.000Z');
+      expect(raw['updated_at'], '2026-11-29T10:00:01.000Z');
+    });
   });
 }

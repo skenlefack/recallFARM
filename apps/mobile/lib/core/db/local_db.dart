@@ -632,17 +632,32 @@ class LocalDb {
         if (row != null) {
           final currentRev = row['client_rev'] as int? ?? 0;
           final values = <String, Object?>{'sync_version': a.syncVersion};
-          if (currentRev <= a.pushedRev) {
+          final newer = currentRev > a.pushedRev; // edited while the push was in flight
+          if (!newer) {
             values['dirty'] = 0;
             values['dirty_fields'] = null;
-            final serverData = a.serverData;
-            if (serverData != null) {
-              final merged = <String, dynamic>{
-                ...Map<String, dynamic>.from(jsonDecode(row['data'] as String) as Map),
-                ..._clean(serverData),
-              };
-              values['data'] = jsonEncode(merged);
-              values.addAll(_columns(a.entity, merged));
+          }
+          final serverData = a.serverData;
+          if (serverData != null) {
+            // The pull skips this version (acknowledged): merge the server fields now.
+            // A field edited during the push keeps the local value until its own push
+            // (same rule as mergeRemote), money column included (`x_minor` of `x`).
+            final dirty = newer && row['dirty_fields'] != null
+                ? (jsonDecode(row['dirty_fields'] as String) as List).cast<String>().toSet()
+                : const <String>{};
+            // created_at is server-owned (never pushed): the server value always wins.
+            bool edited(String k) =>
+                k != 'created_at' &&
+                (dirty.contains(k) || (k.endsWith('_minor') && dirty.contains(k.substring(0, k.length - 6))));
+            final merged = <String, dynamic>{
+              ...Map<String, dynamic>.from(jsonDecode(row['data'] as String) as Map),
+              for (final e in _clean(serverData).entries)
+                if (!edited(e.key)) e.key: e.value,
+            };
+            values['data'] = jsonEncode(merged);
+            values.addAll(_columns(a.entity, merged));
+            for (final k in const ['created_at', 'updated_at']) {
+              if (merged[k] != null && !edited(k)) values[k] = merged[k].toString();
             }
           }
           batch.update(a.entity, values, where: 'id = ?', whereArgs: [a.id]);
@@ -657,6 +672,11 @@ class LocalDb {
     }
     _notify('outbox');
   }
+
+  /// Raw stored row (columns, not the decoded data), for tests.
+  @visibleForTesting
+  Future<Map<String, Object?>> rawRowForTesting(String table, String id) async =>
+      (await _db.query(table, where: 'id = ?', whereArgs: [id], limit: 1)).single;
 
   /// Physically removes a local row without queuing anything (used when the
   /// server merged our record into another id, e.g. daily_logs uniqueness).
