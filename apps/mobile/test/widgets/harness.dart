@@ -269,8 +269,9 @@ Map<String, dynamic> farmRow() => {
     };
 
 class Rig {
-  Rig({this.resolutionError = false, FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements, Map<String, dynamic>? farm})
-      : db = db ?? FakeDb(),
+  Rig({this.resolutionError = false, FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements, Map<String, dynamic>? farm, List<String> speculations = const ['volaille', 'canin']})
+      : resolution = loadResolution(speculations: speculations),
+        db = db ?? FakeDb(),
         api = api ?? FakeApi((m, p, b) => throw offlineError()),
         connectivity = FakeConnectivity(isOnline: online),
         entitlements = FakeEntitlements(entitlements),
@@ -285,7 +286,7 @@ class Rig {
   final FakeEntitlements entitlements;
   final FakeSession session;
   final FakeSync sync;
-  final Resolution resolution = loadResolution();
+  final Resolution resolution;
   final bool resolutionError;
 
   List<Override> get overrides => [
