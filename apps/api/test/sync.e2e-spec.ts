@@ -189,6 +189,9 @@ describe('contrat sync (openapi.json)', () => {
       expect(pullParams.map((p) => p.name)).toContain('device_id');
       expect(doc.components.schemas.AppliedDto.properties).toHaveProperty('server_fields');
       expect(doc.components.schemas.AppliedDto.required).toEqual(['id', 'sync_version']);
+      // Additive contract: a null column the device did not send is absent (absent reads as null).
+      expect(doc.components.schemas.AppliedDto.properties.server_fields.description).toContain("Une colonne nulle que l'appareil n'a pas envoyée n'est pas renvoyée");
+      expect(doc.components.schemas.AppliedDto.properties.server_fields.description).toContain('absente se lit comme null');
     }
   });
 });
@@ -232,6 +235,25 @@ describe('sync pull : pas de renvoi des changements propres a l appareil', () =>
     const row = full.changes.find((c) => c.id === l)!;
     expect(row.sync_version).toBe(a.sync_version);
     for (const [k, v] of Object.entries(a.server_fields)) expect(JSON.parse(JSON.stringify(row.data[k]))).toEqual(v);
+  });
+
+  it('RG-SYN-01 contrat : server_fields ne contient aucune colonne nulle non envoyee (journal : eggs, milk_l, water_l, notes... absents), mais garde les valeurs calculees, y compris au rejeu', async () => {
+    const l = randomUUID();
+    const p = await push('dev-A-nulls', [log(l, addDays(today, -5), 1)]).expect(200);
+    const sf = p.body.applied[0].server_fields;
+    expect(Object.entries(sf).filter(([, v]) => v === null)).toEqual([]);
+    for (const k of ['eggs', 'milk_l', 'water_l', 'notes']) expect(sf).not.toHaveProperty(k);
+    expect(sf.present_count).toEqual(expect.any(Number));
+    // the pull of another device still carries the row with its null columns (the full row is unchanged)
+    const row = (await pull(0)).changes.find((c) => c.id === l)!;
+    expect(row.data).toHaveProperty('eggs', null);
+    // a replay answers the same fields
+    const again = await push('dev-A-nulls', [log(l, addDays(today, -5), 1)]).expect(200);
+    expect(again.body.applied[0].server_fields).toEqual(sf);
+    // a null the device sent itself is not echoed either
+    const e = randomUUID();
+    const r = await push('dev-A-nulls', [{ ...expense(e, 1, 4000), data: { ...expense(e, 1, 4000).data, description: null } }]).expect(200);
+    expect(Object.entries(r.body.applied[0].server_fields ?? {}).filter(([, v]) => v === null)).toEqual([]);
   });
 
   it('EF-SYN-03 : la revision plus recente d un autre appareil (fusion par champ) est livree meme si l appareil a pousse la ligne', async () => {
@@ -564,7 +586,7 @@ describe('C2 violation d unicite', () => {
       };
       const before = await snapshot();
       const journal = app.get(JournalService);
-      const spy = jest.spyOn(journal, 'save').mockRejectedValueOnce(
+      const spy = jest.spyOn(journal, 'saveForSync').mockRejectedValueOnce(
         new QueryFailedError('INSERT', [], Object.assign(new Error('duplicate key'), { code: '23505', constraint })),
       );
       try {
@@ -719,10 +741,10 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
   it('23505 sur la cle primaire dont la relecture / controle d acces tombe en panne : 503, pas de rejet', async () => {
     const svc = app.get(StockSalesService);
     const access = app.get(AccessService);
-    const origUpsert = asFn(svc.upsertExpense.bind(svc));
+    const origUpsert = asFn(svc.upsertExpenseForSync.bind(svc));
     const origFarm = asFn(access.farm.bind(access));
     let armed = false;
-    const upSpy = jest.spyOn(svc, 'upsertExpense').mockImplementationOnce(async (...a: unknown[]) => {
+    const upSpy = jest.spyOn(svc, 'upsertExpenseForSync').mockImplementationOnce(async (...a: unknown[]) => {
       // another push "inserted" the row first: on its own connection and committed, i.e. outside this change's transaction
       await TxContext.outside(() => origUpsert(...a) as Promise<unknown>);
       armed = true;
@@ -750,10 +772,10 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
 
   it('abandon en milieu de segment (le 3e changement leve 57P01) : 503, exactement 2 recus, puis rejeu en 200 avec tout applique une fois', async () => {
     const svc = app.get(StockSalesService);
-    const orig = asFn(svc.upsertExpense.bind(svc));
+    const orig = asFn(svc.upsertExpenseForSync.bind(svc));
     const changes = Array.from({ length: 5 }, (_, i) => expense(randomUUID(), 1, 800 + i));
     let n = 0;
-    const spy = jest.spyOn(svc, 'upsertExpense').mockImplementation((async (...a: unknown[]) => {
+    const spy = jest.spyOn(svc, 'upsertExpenseForSync').mockImplementation((async (...a: unknown[]) => {
       if (++n === 3) throw Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' });
       return orig(...a);
     }) as never);
@@ -779,13 +801,13 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
     for (const ch of changes) expect(pulled.body.changes.filter((x: { id: string }) => x.id === ch.id)).toHaveLength(1);
   });
 
-  it('panne de la verification du bail au 3e changement : 503 et les recus du travail deja fait sont ecrits (2)', async () => {
+  it('panne de la verification du bail au 2e segment (une fois par segment de 50) : 503 et les recus du 1er segment sont ecrits (50)', async () => {
     const service = app.get(SyncService);
     const origHold = asFn(service.holdLease.bind(service));
-    const changes = Array.from({ length: 5 }, (_, i) => expense(randomUUID(), 1, 900 + i));
+    const changes = Array.from({ length: 60 }, (_, i) => expense(randomUUID(), 1, 900 + i));
     let n = 0;
     const spy = jest.spyOn(service, 'holdLease').mockImplementation((async (...a: unknown[]) => {
-      if (++n === 3) throw timeoutError();
+      if (++n === 1) throw timeoutError(); // the first segment follows the acquisition of the lease: its first check is the 2nd segment's
       return origHold(...a);
     }) as never);
     let r;
@@ -799,17 +821,65 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
     await c.connect();
     const rc = (await c.query(`SELECT count(*)::int AS n FROM sync_receipts WHERE device_id = 'dev-abort-hold'`)).rows[0].n;
     await c.end();
-    expect(rc).toBe(2);
+    expect(rc).toBe(50);
     const replay = await push('dev-abort-hold', changes).expect(200);
+    expect(replay.body.applied).toHaveLength(60);
+  });
+
+  it('bail verifie une fois par segment de 50, pas avant chaque changement : 120 changements = 2 verifications (segments 2 et 3)', async () => {
+    const service = app.get(SyncService);
+    const origHold = asFn(service.holdLease.bind(service));
+    const spy = jest.spyOn(service, 'holdLease').mockImplementation((async (...a: unknown[]) => origHold(...a)) as never);
+    try {
+      const r = await push('dev-hold-seg', Array.from({ length: 120 }, (_, i) => expense(randomUUID(), 1, 1300 + i))).expect(200);
+      expect(r.body.applied).toHaveLength(120);
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('bail perdu EN COURS de segment (repris par un autre envoi apres le 2e changement) : le 3e changement n est jamais valide (annule avant COMMIT, sans recu), 409 SYNC-BUSY, le suivant n est pas tente, le rejeu applique tout une fois', async () => {
+    const svc = app.get(StockSalesService);
+    const orig = asFn(svc.upsertExpenseForSync.bind(svc));
+    const changes = Array.from({ length: 5 }, (_, i) => expense(randomUUID(), 1, 1400 + i));
+    let n = 0;
+    const attempted: number[] = [];
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    const spy = jest.spyOn(svc, 'upsertExpenseForSync').mockImplementation((async (...a: unknown[]) => {
+      attempted.push(++n);
+      if (n === 3) await c.query(`UPDATE sync_push_locks SET owner = gen_random_uuid(), expires_at = now() + interval '2 minutes' WHERE device_id = 'dev-lost-mid'`);
+      return orig(...a);
+    }) as never);
+    let r;
+    try {
+      r = await push('dev-lost-mid', changes);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(r.status).toBe(409);
+    expect(r.body.error.details.rule).toBe('SYNC-BUSY');
+    expect(attempted).toEqual([1, 2, 3]); // the write of the 3rd was done, then rolled back with its receipt: the 4th is not tried
+    const rc = (await c.query(`SELECT count(*)::int AS n FROM sync_receipts WHERE device_id = 'dev-lost-mid'`)).rows[0].n;
+    const rows = (await c.query('SELECT id FROM expenses WHERE id = ANY($1::uuid[])', [changes.map((x) => x.id)])).rows.map((x: { id: string }) => x.id);
+    expect(rc).toBe(2);
+    expect(rows.sort()).toEqual([changes[0].id, changes[1].id].sort());
+    await c.query(`UPDATE sync_push_locks SET expires_at = now() - interval '1 second' WHERE device_id = 'dev-lost-mid'`);
+    const replay = await push('dev-lost-mid', changes).expect(200);
+    expect(replay.body.rejected).toEqual([]);
     expect(replay.body.applied).toHaveLength(5);
+    const count = (await c.query('SELECT count(*)::int AS n FROM expenses WHERE id = ANY($1::uuid[])', [changes.map((x) => x.id)])).rows[0].n;
+    await c.end();
+    expect(count).toBe(5);
   });
 
   it('un interblocage (40P01) n est jamais rejoue en interne : 503, le changement deja acquitte reste acquitte, le renvoi applique la suite', async () => {
     const svc = app.get(StockSalesService);
-    const orig = asFn(svc.upsertExpense.bind(svc));
+    const orig = asFn(svc.upsertExpenseForSync.bind(svc));
     const changes = Array.from({ length: 3 }, (_, i) => expense(randomUUID(), 1, 950 + i));
     let n = 0;
-    const spy = jest.spyOn(svc, 'upsertExpense').mockImplementation((async (...a: unknown[]) => {
+    const spy = jest.spyOn(svc, 'upsertExpenseForSync').mockImplementation((async (...a: unknown[]) => {
       if (++n === 2) throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
       return orig(...a);
     }) as never);
@@ -832,12 +902,12 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
 
   it('SYNC-STUCK : un changement qui depasse 3 fois le delai de la base (57014) est rejete pour ne pas bloquer la file', async () => {
     const svc = app.get(StockSalesService);
-    const orig = asFn(svc.upsertExpense.bind(svc));
+    const orig = asFn(svc.upsertExpenseForSync.bind(svc));
     const okA = expense(randomUUID(), 1, 111);
     const stuck = expense(randomUUID(), 1, 222);
     const okB = expense(randomUUID(), 1, 333);
     const changes = [okA, stuck, okB];
-    const spy = jest.spyOn(svc, 'upsertExpense').mockImplementation((async (...a: unknown[]) => {
+    const spy = jest.spyOn(svc, 'upsertExpenseForSync').mockImplementation((async (...a: unknown[]) => {
       if ((a[2] as { id: string }).id === stuck.id) throw Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
       return orig(...a);
     }) as never);

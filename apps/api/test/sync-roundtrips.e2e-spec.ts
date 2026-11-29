@@ -1,0 +1,152 @@
+/**
+ * Garde-fou de cout SQL du push (lot P0, Q-SYNC-03 : <= 11 ms par changement cote serveur) : borne SUPERIEURE du nombre d'allers-retours
+ * SQL (pg Client.query, BEGIN et COMMIT inclus) par changement et par entite, independante de la vitesse de la machine.
+ * Les instructions du bail (sync_push_locks, dont le recu) sont comptees a part. Une regression (relecture apres save, SELECT avant save,
+ * verification du bail avant chaque changement) fait echouer ce test. Les bornes sont mesurees + 0,7 de marge ; les abaisser quand le cout baisse.
+ * Lancer : npx jest --config test/jest-e2e.config.js --runInBand test/sync-roundtrips
+ */
+import { mkdtempSync } from 'fs';
+import { tmpdir } from 'os';
+import { randomUUID } from 'crypto';
+import { Client } from 'pg';
+import request from 'supertest';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+
+const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
+Object.assign(process.env, {
+  NODE_ENV: 'test',
+  TZ: 'Africa/Douala',
+  DATABASE_URL: TEST_DB,
+  OTP_DEV_ECHO: 'true',
+  SCHEDULER_ENABLED: 'false',
+  PAYMENT_SIM_AUTOCONFIRM_MS: '0',
+  THROTTLE_LIMIT: '100000',
+  PAYMENT_WEBHOOK_SECRET: process.env.PAYMENT_WEBHOOK_SECRET || 'e2e-webhook-secret',
+  KEYS_DIR: mkdtempSync(`${tmpdir()}/rf-keys-`),
+  EXPORTS_DIR: mkdtempSync(`${tmpdir()}/rf-exports-`),
+});
+delete process.env.REDIS_URL;
+
+/* eslint-disable @typescript-eslint/no-var-requires */
+const pg = require('pg');
+const { reloadConfig } = require('../src/config');
+const { runMigrations } = require('../src/database/data-source');
+const { createApp } = require('../src/bootstrap');
+const { runSeed } = require('../src/seed/seed');
+const { todayIn, addDays } = require('../src/common/dates');
+/* eslint-enable @typescript-eslint/no-var-requires */
+
+/** Aller-retours SQL (pg Client.query) : metrique independante de la latence de la machine. */
+let roundTrips = 0;
+let leaseTrips = 0;
+let trace: string[] | null = null;
+const origQuery = pg.Client.prototype.query;
+pg.Client.prototype.query = function (...args: unknown[]) {
+  // The push lease (sync_push_locks) is a protocol cost measured apart: per-change figures are "without lease".
+  const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text ?? '';
+  if (trace) trace.push(text.slice(0, 80));
+  if (text.includes('sync_push_locks')) leaseTrips++;
+  else roundTrips++;
+  return origQuery.apply(this, args);
+};
+
+jest.setTimeout(300_000);
+
+const today: string = todayIn('Africa/Douala');
+
+let app: NestExpressApplication;
+let http: ReturnType<typeof request>;
+let token = '';
+const farmId = randomUUID();
+const batches = [randomUUID(), randomUUID()];
+const auth = () => ({ authorization: `Bearer ${token}` });
+
+type Change = { entity: string; op: 'upsert'; id: string; client_rev: number; data: Record<string, unknown> };
+
+const TYPES = ['daily_logs', 'expenses', 'sales', 'health_events', 'tasks'] as const;
+
+function makeOne(type: (typeof TYPES)[number], i: number): Change {
+  const id = randomUUID();
+  switch (type) {
+    case 'daily_logs':
+      return { entity: 'daily_logs', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: batches[i % 2], log_date: addDays(today, -1 - Math.floor(i / 2)), mortality: 1, feed_kg: 20 } };
+    case 'expenses':
+      return { entity: 'expenses', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, category: 'aliment', amount_minor: 10000 + i, currency: 'XAF', expense_date: addDays(today, -(i % 90)) } };
+    case 'sales':
+      return { entity: 'sales', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, product: 'poulet_vif', quantity: 3, unit: 'tete', unit_price_minor: 3500, currency: 'XAF', sale_date: addDays(today, -(i % 90)) } };
+    case 'health_events':
+      return { entity: 'health_events', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, subject_type: 'batch', subject_id: batches[i % 2], event_type: 'traitement', event_date: addDays(today, -(i % 60)), product: 'Oxytetracycline' } };
+    default:
+      return { entity: 'tasks', op: 'upsert', id, client_rev: 1, data: { farm_id: farmId, title: `Tache ${i}`, due_date: addDays(today, i % 30) } };
+  }
+}
+
+beforeAll(async () => {
+  reloadConfig();
+  const c = new Client({ connectionString: TEST_DB });
+  await c.connect();
+  await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await c.end();
+  await runMigrations(TEST_DB);
+  app = await createApp({ databaseUrl: TEST_DB, logger: process.env.BENCH_LOG ? ["error","warn"] : false });
+  await app.init();
+  await runSeed(app);
+  http = request(app.getHttpServer()) as unknown as ReturnType<typeof request>;
+  const phone = '+237690007777';
+  const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
+  const r2 = await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.dev_code }).expect(200);
+  token = r2.body.access_token;
+  await http.post('/v1/farms').set(auth()).send({ id: farmId, name: 'Ferme bench', speculations: ['volaille'], country: 'CM' }).expect(201);
+  for (const [i, id] of batches.entries()) {
+    await http
+      .post(`/v1/farms/${farmId}/batches`)
+      .set(auth())
+      .send({ id, name: `B${i}`, production_type: 'chair', start_date: addDays(today, -400), initial_count: 100000, attributes: { strain: 'Cobb 500' } })
+      .expect(201);
+  }
+});
+
+afterAll(async () => {
+  await app?.close();
+});
+
+/** Upper bounds of SQL round trips per change, lease statements excluded (measured: expense 5.8, sale 5.8, daily log 9, task 8.8, health event 19). */
+const BOUND: Record<(typeof TYPES)[number], number> = { expenses: 6.5, sales: 6.5, daily_logs: 9.7, tasks: 9.5, health_events: 19.7 };
+const N = 20;
+
+describe('sync : allers-retours SQL par changement (borne superieure)', () => {
+  for (const type of TYPES) {
+    it(`${type} : au plus ${BOUND[type]} allers-retours SQL par changement (hors bail)`, async () => {
+      const changes = Array.from({ length: N }, (_, k) => makeOne(type, k));
+      const before = roundTrips;
+      const r = await http.post('/v1/sync/push').set(auth()).send({ device_id: `rt-${type}`, changes }).expect(200);
+      expect(r.body.rejected).toEqual([]);
+      expect(r.body.applied).toHaveLength(N);
+      const per = (roundTrips - before) / N;
+      // eslint-disable-next-line no-console
+      console.log(`SYNC-RT ${type} ${per}`);
+      expect(per).toBeLessThanOrEqual(BOUND[type]);
+    });
+  }
+
+  it('bail : au plus 1,2 instruction de bail par changement pour 120 changements (verification par segment de 50, un recu par changement)', async () => {
+    const changes = Array.from({ length: 120 }, (_, k) => makeOne('expenses', 4000 + k));
+    const before = leaseTrips;
+    const r = await http.post('/v1/sync/push').set(auth()).send({ device_id: 'rt-lease', changes }).expect(200);
+    expect(r.body.applied).toHaveLength(120);
+    // 120 receipts + acquire + 2 checks (segments 2 and 3) + release = 124
+    expect(leaseTrips - before).toBeLessThanOrEqual(124);
+  });
+
+  it('rejeu : un lot deja acquitte coute au plus 2 allers-retours par changement et n ouvre aucune transaction', async () => {
+    const changes = Array.from({ length: N }, (_, k) => makeOne('expenses', 5000 + k));
+    await http.post('/v1/sync/push').set(auth()).send({ device_id: 'rt-replay', changes }).expect(200);
+    trace = [];
+    const before = roundTrips;
+    await http.post('/v1/sync/push').set(auth()).send({ device_id: 'rt-replay', changes }).expect(200);
+    const used = trace;
+    trace = null;
+    expect(used.some((q) => /START TRANSACTION|BEGIN/i.test(q))).toBe(false);
+    expect((roundTrips - before) / N).toBeLessThanOrEqual(2);
+  });
+});
