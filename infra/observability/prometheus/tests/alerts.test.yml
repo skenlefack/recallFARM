@@ -82,3 +82,27 @@ tests:
             exp_annotations:
               summary: "Taux d'erreur 5xx de l'API superieur a 2 % sur 5 min"
               action: "Astreinte technique ; gel du deploiement ; RB-01"
+
+  - name: aucun canal d'alerte configure
+    interval: 1m
+    input_series:
+      - series: 'alertmanager_integrations{job="alertmanager"}'
+        values: "0+0x5"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AucunCanalAlerte
+        exp_alerts:
+          - exp_labels: { severity: warning, job: alertmanager }
+            exp_annotations:
+              summary: "Aucun canal d'alerte configure : personne n'est prevenu en cas de panne"
+              action: "Renseigner ALERT_EMAIL_TO + SMTP_*, ALERT_WEBHOOK_URL, ALERT_SMS_WEBHOOK_URL ou ALERT_TELEGRAM_* dans .env (infra/observability/alertmanager/README.md)"
+
+  - name: un canal configure, pas d'alerte AucunCanalAlerte
+    interval: 1m
+    input_series:
+      - series: 'alertmanager_integrations{job="alertmanager"}'
+        values: "2+0x5"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AucunCanalAlerte
+        exp_alerts: []

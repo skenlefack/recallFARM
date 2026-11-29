@@ -4,6 +4,12 @@ global:
 rule_files:
   - /etc/prometheus/alerts.yml
 
+# Notification : Alertmanager envoie directement aux canaux configures (pas via l'API : une API HS ne
+# pourrait pas annoncer sa propre panne).
+alerting:
+  alertmanagers:
+    - static_configs: [{ targets: ["alertmanager:9093"] }]
+
 scrape_configs:
   - job_name: prometheus
     static_configs: [{ targets: ["localhost:9090"] }]
@@ -27,6 +33,9 @@ scrape_configs:
 
   - job_name: postgres
     static_configs: [{ targets: ["postgres-exporter:9187"] }]
+
+  - job_name: alertmanager
+    static_configs: [{ targets: ["alertmanager:9093"] }]
 
   - job_name: loki
     static_configs: [{ targets: ["loki:3100"] }]

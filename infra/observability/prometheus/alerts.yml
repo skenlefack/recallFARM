@@ -33,6 +33,23 @@ groups:
           summary: "Certificat TLS expirant dans moins de 14 jours"
           action: "Verifier le renouvellement Let's Encrypt (Caddy)"
 
+  - name: recallfarm-notification
+    rules:
+      - alert: AucunCanalAlerte
+        expr: alertmanager_integrations == 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Aucun canal d'alerte configure : personne n'est prevenu en cas de panne"
+          action: "Renseigner ALERT_EMAIL_TO + SMTP_*, ALERT_WEBHOOK_URL, ALERT_SMS_WEBHOOK_URL ou ALERT_TELEGRAM_* dans .env (infra/observability/alertmanager/README.md)"
+      - alert: AlertmanagerDown
+        expr: up{job="alertmanager"} == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Alertmanager injoignable : les alertes ne sont plus notifiees"
+          action: "docker compose -f infra/observability/docker-compose.observability.yml logs alertmanager"
+
   - name: recallfarm-slo
     rules:
       - alert: ApiErrorRateHigh

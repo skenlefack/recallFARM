@@ -30,6 +30,42 @@ services:
       retries: 10
     networks: [obs, app]
 
+  alertmanager:
+    <<: *restart
+    image: prom/alertmanager:v0.28.0
+    # Configuration generee au demarrage depuis les reglages (.env) : alertmanager/README.md. Aucun canal en dur.
+    entrypoint: ["/bin/sh", "/usr/local/bin/entrypoint.sh"]
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      ALERT_EMAIL_TO_CRITICAL: ${ALERT_EMAIL_TO_CRITICAL:-}
+      ALERT_EMAIL_TO_WARNING: ${ALERT_EMAIL_TO_WARNING:-}
+      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-true}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_SMS_WEBHOOK_URL: ${ALERT_SMS_WEBHOOK_URL:-}
+      ALERT_SMS_WEBHOOK_TOKEN: ${ALERT_SMS_WEBHOOK_TOKEN:-}
+      ALERT_TELEGRAM_BOT_TOKEN: ${ALERT_TELEGRAM_BOT_TOKEN:-}
+      ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:-}
+      ALERT_CHANNELS_CRITICAL: ${ALERT_CHANNELS_CRITICAL:-email,webhook,sms,telegram}
+      ALERT_CHANNELS_WARNING: ${ALERT_CHANNELS_WARNING:-email,webhook,telegram}
+      ALERT_REPEAT_CRITICAL: ${ALERT_REPEAT_CRITICAL:-1h}
+      ALERT_REPEAT_WARNING: ${ALERT_REPEAT_WARNING:-12h}
+      ALERT_GROUP_WAIT: ${ALERT_GROUP_WAIT:-30s}
+    volumes:
+      - ./alertmanager/render-config.sh:/usr/local/bin/render-config.sh:ro
+      - ./alertmanager/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
+      - alertdata:/alertmanager
+    ports: ["127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [obs, app]
+
   blackbox:
     <<: *restart
     image: prom/blackbox-exporter:v0.25.0
@@ -92,6 +128,7 @@ services:
 
 volumes:
   promdata:
+  alertdata:
   lokidata:
   grafanadata:
 
