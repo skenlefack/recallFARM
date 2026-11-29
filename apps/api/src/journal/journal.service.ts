@@ -195,7 +195,7 @@ export class JournalService {
     let row: DailyLog;
     if (existing) {
       await repo.update(input.id, patch as QueryDeepPartialEntity<DailyLog>);
-      row = Object.assign(existing, patch);
+      row = { ...existing, ...patch } as DailyLog; // a copy: the caller keeps the row as it was (conflict audit, server_data)
     } else {
       row = repo.create({ id: input.id, created_by: user.id, ...patch } as DeepPartial<DailyLog>);
       await repo.insert(row as QueryDeepPartialEntity<DailyLog>);
