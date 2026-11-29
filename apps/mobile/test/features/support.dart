@@ -1,6 +1,4 @@
 // Shared helpers for screen tests that navigate (GoRouter) and show snack bars.
-import 'dart:ui' show Size;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

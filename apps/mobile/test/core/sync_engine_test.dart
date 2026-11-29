@@ -14,14 +14,6 @@ import 'memory_db.dart';
 
 /// RG-SYN-01 / EF-SYN : cycle de synchro complet (push, actions rejouees, pull,
 /// manifeste) sur une vraie LocalDb en memoire et une API simulee.
-class _Entitlements extends FakeEntitlements {
-  List<int>? key;
-  @override
-  List<int>? get publicKey => key;
-  @override
-  Future<void> setPublicKey(List<int> k) async => key = k;
-}
-
 class _Session extends FakeSession {
   final List<Map<String, dynamic>> applied = [];
   @override
@@ -60,7 +52,7 @@ void main() {
   late FakeApi api;
   late FakeConnectivity conn;
   late _Session session;
-  late _Entitlements ent;
+  late FakeEntitlements ent;
   SyncEngine? built;
   var disposed = false;
   late SyncEngine engine;
@@ -70,7 +62,7 @@ void main() {
     api = _DioApi(handler);
     conn = FakeConnectivity(isOnline: online);
     session = sess ?? _Session();
-    ent = _Entitlements();
+    ent = FakeEntitlements();
     disposed = false;
     built = engine = SyncEngine(
         db: db, api: api, session: session, connectivity: conn, params: ParamsRepository(db, api), entitlements: ent);

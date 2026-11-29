@@ -15,10 +15,9 @@ String fr(String k) => kStringsFr[k]!;
 
 Rig _rig() {
   final rig = Rig();
-  rig.db
-    ..seed('batches', [
-      {'id': 'b1', 'farm_id': kFarmId, 'name': 'Bande A', 'species': 'volaille', 'production_type': 'chair', 'initial_count': 100, 'start_date': '2026-11-01', 'status': 'en_cours', 'created_at': '2026-11-01T08:00:00Z'},
-    ]);
+  rig.db.seed('batches', [
+    {'id': 'b1', 'farm_id': kFarmId, 'name': 'Bande A', 'species': 'volaille', 'production_type': 'chair', 'initial_count': 100, 'start_date': '2026-11-01', 'status': 'en_cours', 'created_at': '2026-11-01T08:00:00Z'},
+  ]);
   return rig;
 }
 

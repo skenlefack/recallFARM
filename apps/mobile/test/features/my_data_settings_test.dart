@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:recallfarm/core/api/api_client.dart';
 import 'package:recallfarm/core/data/providers.dart';
 import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/i18n/strings_fr.dart';
