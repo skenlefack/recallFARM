@@ -33,6 +33,12 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
     final db = ref.read(localDbProvider);
     final local = await ConsentStore(db).load();
     if (mounted) setState(() => _consents = local);
+    // New phone or other device: the server holds the real choices (never show them all off).
+    final store = ConsentStore(db);
+    if (await store.refreshFromServer(ref.read(apiClientProvider)) && mounted) {
+      final fresh = await store.load();
+      if (mounted) setState(() => _consents = fresh);
+    }
     final req = await db.getKvJson('export_request');
     if (mounted && req != null) setState(() => _exportStatus = req['status']?.toString());
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/data/providers.dart';
 import '../../core/db/local_db.dart';
 import '../../core/i18n/strings.dart';
@@ -31,10 +32,34 @@ class ConsentStore {
     return {for (final s in kConsentScopes) s: j[s] == true};
   }
 
+  /// Adopts the server's latest consent per scope (GET /me/consents, newest first), so a
+  /// new phone starts from what was granted elsewhere and a toggle only sends its own change.
+  /// Skipped while local changes are still queued (they are newer than the server).
+  /// Returns false when the server could not be read (offline: the local copy stays).
+  Future<bool> refreshFromServer(ApiClient api) async {
+    if (await db.pendingCount() > 0) return false;
+    final List<Map<String, dynamic>> rows;
+    try {
+      rows = await api.getList('/me/consents');
+    } on ApiException {
+      return false;
+    }
+    final latest = <String, bool>{};
+    for (final r in rows) {
+      final scope = r['scope']?.toString();
+      if (scope != null && !latest.containsKey(scope)) latest[scope] = r['granted'] == true;
+    }
+    final current = await db.getKvJson('consents') ?? {};
+    await db.setKvJson('consents', {...current, ...latest});
+    return true;
+  }
+
   Future<void> record(Map<String, bool> choices) async {
     final current = await db.getKvJson('consents') ?? {};
     for (final e in choices.entries) {
-      if (current[e.key] == e.value) continue;
+      // A scope never recorded counts as "not granted": an untouched box is not a change,
+      // so it must not stack an implicit refusal (one POST per real change, dossier 05 §2).
+      if ((current[e.key] == true) == e.value) continue;
       current[e.key] = e.value;
       // Every change is a new record (dossier 05 §2); replayed when online.
       await db.queueAction('POST', '/me/consents', {
@@ -63,9 +88,16 @@ class _ConsentsScreenState extends ConsumerState<ConsentsScreen> {
 
   Future<void> _continue() async {
     setState(() => _busy = true);
-    final session = ref.read(sessionProvider);
-    await ConsentStore(ref.read(localDbProvider)).record(_choices);
-    await session.setConsentsDone();
+    try {
+      final session = ref.read(sessionProvider);
+      await ConsentStore(ref.read(localDbProvider)).record(_choices);
+      await session.setConsentsDone();
+    } catch (_) {
+      // Local write failed: tell the farmer and keep the button usable (no endless spinner).
+      if (mounted) showSnack(context, context.tr('error_generic'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
