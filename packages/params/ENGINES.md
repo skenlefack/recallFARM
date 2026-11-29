@@ -227,6 +227,8 @@ Le manifeste d'une ferme (`/params/manifest`, pull de synchro) contient sa pile 
 l'étape 2 pour un type absent de sa pile, pour que le téléphone calcule la même chose. Limite connue : les protocoles d'un
 chien restent ceux de la résolution de la ferme (au Cameroun, `chien_cm` est dans `pays.CM` : servi à toutes les fermes) ;
 un pays qui mettrait ses protocoles canins dans une filière ne les servirait pas aux chiens des fermes sans cette filière.
+Coût accepté (revue v11 m9) : une ferme sans la filière du chien télécharge aussi celle qui fournit son repli (une fois,
+quelques kilo-octets en 2G), même si elle n'a aucun chien.
 
 ### 4.4 Compatibilité avec les versions publiées (ADR-007)
 - Les versions publiées sans ces champs (`filiere.*@1.0.0`, copies exactes dans `vectors/legacy/`) ne sont pas réécrites ;
@@ -295,9 +297,13 @@ Le téléphone ne prend plus « la plus haute version installée » dès qu'il a
   `pending`, journal) ; un pack installé **absent** du manifeste n'est ni résolu ni utilisé pour le repli (§4.3) ;
 - sortie triée par code ; elle sert d'`available` à `selectPacks`, à l'index des alias et au repli ;
 - packs `org` (`pinnedOrgPacks`, vecteurs `pinning`) : le contenu d'un pack org ne nomme pas son organisation (seul
-  `param_packs.scope_ref` du serveur le fait) ; le téléphone n'applique que les packs org du dernier manifeste de la ferme
-  (le serveur y met le seul pack de l'organisation de la ferme), et **aucun** avant tout manifeste — jamais tous les packs
-  org installés (autres fermes, autres organisations).
+  `param_packs.scope_ref` du serveur le fait ; le code `org.<…>` n'est pas une référence fiable) ; le téléphone n'applique,
+  après le pack pays et dans l'ordre du manifeste, que les packs org du dernier manifeste de la ferme (le serveur y met le
+  seul pack de l'organisation de la ferme), et **aucun** avant tout manifeste — jamais tous les packs org installés (autres
+  fermes, autres organisations). Une installation existante mise à jour, sans manifeste enregistré, n'applique donc aucun
+  pack org jusqu'à son premier tirage : le premier sync après la mise à jour force le tirage du manifeste (avant tout autre
+  envoi, dès que le réseau le permet) ; d'ici là, les rappels calculés hors ligne n'ont pas les étapes ajoutées par
+  l'organisation (le serveur les a).
 Ainsi un retour arrière du serveur, ou une version servie plus basse que l'embarquée, est suivi par le téléphone au tirage
 suivant. Le serveur n'est pas concerné (il résout déjà avec `pickVersions`).
 

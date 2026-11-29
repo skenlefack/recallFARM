@@ -188,6 +188,13 @@ Désactiver `OTP_DEV_ECHO` et `SEED_ON_START` avant toute ouverture au public.
 L'APK est produit par la CI (job `mobile`, artefact `recallfarm-apk`) avec `API_BASE_URL` = URL publique `/v1`.
 Distribution du pilote : lien direct ou Firebase App Distribution ; Google Play en V1.
 
+**Mise à jour vers une version qui épingle le manifeste (ENGINES.md §4.6, Q-PAR-SPEC-01).** Une installation existante n'a
+encore aucun manifeste enregistré pour sa ferme : jusqu'au premier tirage, elle résout avec les plus hautes versions
+installées et n'applique **aucun** pack d'organisation. Le premier sync après la mise à jour tire le manifeste avant tout
+envoi (dès que le réseau le permet) ; rien à faire côté serveur. Contrôle : sur un téléphone de coopérative, après le
+premier sync, le libellé ou le rappel propre à l'organisation réapparaît. Une réponse 200 qui n'est pas le manifeste
+(portail wifi, corps vide) est refusée et l'ancien manifeste est gardé (journal « params manifest pull failed »).
+
 ## Recette sur le serveur partagé avec RecallVet (Infomaniak, décision D-01 du 2026-11-10)
 
 Hébergement **provisoire** : recette et démonstration avec données fictives. Le pilote réel sera

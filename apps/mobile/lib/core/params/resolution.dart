@@ -34,7 +34,8 @@ class ParamPack {
     return ParamPack(
       code: j['pack'] as String,
       version: j['version'] as String,
-      level: (j['level'] as String?) ?? 'global',
+      // No level: never selected (no default level), as the API ignores such a pack (revue v11 m7).
+      level: (j['level'] as String?) ?? '',
       country: j['country'] as String?,
       currency: j['currency'] as String?,
       objects: [

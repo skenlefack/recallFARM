@@ -103,6 +103,11 @@ function has(o: Record<string, unknown>, k: string): boolean {
   return Object.prototype.hasOwnProperty.call(o, k);
 }
 
+/** Objects of a pack that are objects (a malformed source never throws here, as the Dart reader filters them). */
+function objectsOf(p: PackDoc): ParamObject[] {
+  return Array.isArray(p.objects) ? p.objects.filter(isPlainObject) : [];
+}
+
 /** Highest semver version per code, sorted by code; [level] filters first. */
 export function latestByCode(available: PackDoc[], level?: string): PackDoc[] {
   const best = new Map<string, PackDoc>();
@@ -125,7 +130,7 @@ function explicitList(p: PackDoc): { list: string[] | null; invalid: boolean } {
 /** Implicit list: snake `species` texts of the objects (object order, unique), then the snake suffix of the normalised code. */
 function implicitList(p: PackDoc): string[] {
   const out: string[] = [];
-  for (const o of p.objects ?? []) if (isSnake(o.species) && !out.includes(o.species)) out.push(o.species);
+  for (const o of objectsOf(p)) if (isSnake(o.species) && !out.includes(o.species)) out.push(o.species);
   const code = normalise(p.pack);
   const dot = code.indexOf('.');
   const suffix = dot < 0 ? code : code.slice(dot + 1);
@@ -228,7 +233,7 @@ export function computeEntities(packs: PackDoc[], resolved: ResolvedObjects | nu
     }
     if (e !== undefined && e !== null) invalid.push(label);
     for (const type of ENTITY_TYPES) {
-      const form = (p.objects ?? []).find((o) => o.kind === 'form' && o.applies_to === type && isSnake(o.species));
+      const form = objectsOf(p).find((o) => o.kind === 'form' && o.applies_to === type && isSnake(o.species));
       if (!form) continue;
       if (has(entities, type)) {
         ignored.push({ entity: type, pack: label, reason: 'deja_declaree' });
@@ -248,7 +253,8 @@ export function computeEntities(packs: PackDoc[], resolved: ResolvedObjects | nu
  * a resolved species_profile; else null. The caller tries a provided species column first.
  */
 export function entityOf(type: string, farm: { speculations?: string[] | null }, resolved: ResolvedObjects, available: PackDoc[]): EntityOf {
-  const own = resolved.entities?.[type];
+  // Own keys only: a type such as `constructor` never reads Object.prototype (parity with the Dart Map, revue v11 m1).
+  const own = resolved.entities && has(resolved.entities, type) ? resolved.entities[type] : undefined;
   if (own) return { ...own, from: 'ferme' };
   if (!ENTITY_TYPES.includes(type)) return null;
   if (!SPECIES_COLUMN_TYPES.includes(type)) {

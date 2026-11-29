@@ -167,6 +167,8 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     phase = SyncPhase.syncing;
     _notify();
     try {
+      // No manifest stored for the farm (update of an existing install): pulled before anything else (ENGINES.md §4.6).
+      if (await params.lastManifest(session.farmId) == null) await _refreshParamsAndEntitlements(force: true);
       await _push();
       await _replayActions();
       await _pull();

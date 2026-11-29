@@ -400,5 +400,12 @@ Validity? entityValidity(
 /// an org pack does not name its organisation (only the server's `param_packs.scope_ref` does), so only
 /// the org packs of the farm's last manifest (composed by the server with the pack of its organisation)
 /// apply; none before any manifest. Never every org pack installed on the phone.
-List<ParamPack> pinnedOrgPacks(List<ParamPack> available, {required bool manifestReceived}) =>
-    manifestReceived ? [for (final p in available) if (p.level == 'org') p] : const [];
+/// They come after the country pack, in the order of the manifest.
+List<ParamPack> pinnedOrgPacks(List<ParamPack> available, List<({String pack, String version})>? manifest) {
+  if (manifest == null) return const [];
+  return [
+    for (final m in manifest)
+      for (final p in available)
+        if (p.level == 'org' && p.code == m.pack) p
+  ];
+}

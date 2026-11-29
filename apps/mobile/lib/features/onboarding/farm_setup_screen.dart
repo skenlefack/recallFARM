@@ -69,7 +69,7 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
     });
     if (_calendar) {
       // EF-ONB-04: activate the speculation's standard calendar (pack task templates).
-      final res = await paramsRepo.resolve(country: country, speculations: session.speculations);
+      final res = await paramsRepo.resolve(country: country, speculations: session.speculations, farmId: farmId);
       final hasChair = session.speculations.contains('volaille');
       for (final t in res.ofKind('task_template')) {
         if (t['production_type'] == 'chair' && !hasChair) continue;

@@ -99,7 +99,9 @@ export class StudioService {
                   p.level = 'global'
                   OR (p.level = 'pays' AND f.country = p.scope_ref)
                   OR (p.level = 'org' AND f.organisation_id::text = p.scope_ref)
-                  OR (p.level = 'filiere' AND f.speculations && ARRAY(SELECT jsonb_array_elements_text($1::jsonb -> p.code))))) AS adoption_farms,
+                  OR (p.level = 'filiere' AND EXISTS (SELECT 1 FROM unnest(f.speculations) s
+                       WHERE translate(btrim(s, E' \\t\\n\\r'), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+                             = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb -> p.code))))))) AS adoption_farms,
               (SELECT count(*)::int FROM jsonb_array_elements((SELECT v.content->'objects' FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status = 'publie' AND v.rollout IS NULL AND v.version ~ '^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$' ORDER BY string_to_array(v.version, '.')::int[] DESC LIMIT 1))) AS objects
          FROM param_packs p ORDER BY CASE p.level WHEN 'global' THEN 0 WHEN 'filiere' THEN 1 WHEN 'pays' THEN 2 ELSE 3 END, p.code`,
       [JSON.stringify(await this.effectiveAliases())],
@@ -162,6 +164,8 @@ export class StudioService {
       assigned_reviewer_name: /demandée à ([^.]+)/.exec(v.changelog ?? '')?.[1]?.trim() ?? null,
       reviews,
       tests,
+      // Forcing requested at publication or rollback (motive, subjects per type), for the reviewer (revue v11 M1).
+      force_request: await this.forceRequest(id),
     };
   }
 
@@ -427,6 +431,8 @@ export class StudioService {
     if (blocking.length) throw Errors.business('RG-PAR-01', 'Le pack ne passe pas la validation', { errors: check.errors });
     v.status = 'en_revue';
     await this.ds.getRepository(ParamPackVersion).save(v);
+    // Start of the review round: only approvals given after it count (revue v11 M1).
+    await this.ds.getRepository(ParamPublication).save({ version_id: v.id, action: 'submit', actor_id: user.id });
     return this.serialize(v, pack);
   }
 
@@ -467,7 +473,7 @@ export class StudioService {
       throw Errors.business('RG-PAR-04', 'La version doit être en revue avant publication', { status: v.status });
     }
     if (reviewRequired) {
-      const approvals = await this.ds.getRepository(ParamReview).find({ where: { version_id: v.id, decision: 'approuve' } });
+      const approvals = await this.currentApprovals(v);
       // A version without author (source proposed at startup, ADR-007): the approving reviewer is not the publisher.
       if (!approvals.some((a) => a.reviewer_id !== v.author_id && (v.author_id !== null || a.reviewer_id !== user.id))) {
         throw Errors.business(
@@ -479,7 +485,7 @@ export class StudioService {
       }
     }
     const check = await this.validate(user, id);
-    const force = await this.forceEntities(user, check, body.force_entities, v.id, null);
+    const force = await this.forceEntities(user, check, body.force_entities, v, await this.roundStart(v));
     const rolloutPct = body.rollout_pct !== undefined && body.rollout_pct < 100 ? body.rollout_pct : null;
     const { hash, signature } = this.keys.signPack(v.content);
     await this.ds.transaction(async (m) => {
@@ -560,8 +566,8 @@ export class StudioService {
       user,
       { valid: filiere.errors.length === 0, errors: filiere.errors, forcible: filiere.forcible, forced_counts: filiere.forcedCounts },
       body.force_entities,
-      target.id,
-      target.retired_at ?? target.published_at,
+      target,
+      target.retired_at ?? target.published_at ?? target.created_at,
     );
     await this.ds.transaction(async (m) => {
       // Versions served before the rollback (rollouts included): base of the recomputation scope (revue v10 M-1).
@@ -595,8 +601,8 @@ export class StudioService {
     user: AuthUser,
     check: { valid: boolean; errors: ValidationIssue[]; forcible?: ValidationIssue[]; forced_counts?: Record<string, number> },
     force: { reason: string } | undefined,
-    versionId: string,
-    since: Date | null,
+    version: ParamPackVersion,
+    since: Date,
   ): Promise<string | null> {
     if (check.valid) return null;
     const forcible = check.forcible ?? [];
@@ -604,12 +610,46 @@ export class StudioService {
     if (blocking.length || !force) {
       throw Errors.business('RG-PAR-01', 'Le pack ne passe pas la validation', { errors: check.errors, ...(blocking.length ? {} : { forcible }) });
     }
-    const approvals = await this.ds.getRepository(ParamReview).find({ where: { version_id: versionId, decision: 'approuve' }, order: { reviewed_at: 'DESC' } });
-    const approver = approvals.find((a) => a.reviewer_id !== user.id && (!since || a.reviewed_at > since));
-    if (!approver) {
-      throw Errors.business('RG-PAR-04', 'Forçage du retrait d’entité : une approbation par une autre personne (rôle relecteur) est requise', { errors: check.errors });
+    // The reviewer approves the forcing knowingly (revue v11 M1): the request (motive, subjects) is recorded and shown with
+    // the version (GET /studio/versions/{id}, `force_request`); only an approval given AFTER it, by another person, counts.
+    const subjects = check.forced_counts ?? {};
+    let request = await this.forceRequest(version.id);
+    if (!request || request.reason !== force.reason || JSON.stringify(request.subjects) !== JSON.stringify(subjects)) {
+      const row = await this.ds
+        .getRepository(ParamPublication)
+        .save({ version_id: version.id, action: 'force_requested', actor_id: user.id, reason: JSON.stringify({ reason: force.reason, subjects }) });
+      request = { reason: force.reason, subjects, requested_by: user.id, at: row.at };
     }
-    return JSON.stringify({ reason: force.reason, subjects: check.forced_counts ?? {}, author: user.id, approver: approver.reviewer_id });
+    const after = request.at > since ? request.at : since;
+    const approvals = await this.ds.getRepository(ParamReview).find({ where: { version_id: version.id, decision: 'approuve' }, order: { reviewed_at: 'DESC' } });
+    const approver = approvals.find((a) => a.reviewer_id !== user.id && a.reviewed_at > after);
+    if (!approver) {
+      throw Errors.business('RG-PAR-04', 'Forçage du retrait d’entité : une approbation par une autre personne (rôle relecteur), donnée après la demande de forçage, est requise', {
+        errors: check.errors,
+        force_request: request,
+      });
+    }
+    return JSON.stringify({ reason: force.reason, subjects, author: user.id, approver: approver.reviewer_id });
+  }
+
+  /** Latest forcing request of a version (motive and subjects shown to the reviewer), or null. */
+  private async forceRequest(versionId: string): Promise<{ reason: string; subjects: Record<string, number>; requested_by: string | null; at: Date } | null> {
+    const row = await this.ds.getRepository(ParamPublication).findOne({ where: { version_id: versionId, action: 'force_requested' }, order: { at: 'DESC' } });
+    if (!row) return null;
+    const parsed = JSON.parse(row.reason ?? '{}') as { reason?: string; subjects?: Record<string, number> };
+    return { reason: parsed.reason ?? '', subjects: parsed.subjects ?? {}, requested_by: row.actor_id, at: row.at };
+  }
+
+  /** Start of the current review round of [v]: its last submission, else its creation (source proposed at startup). */
+  private async roundStart(v: ParamPackVersion): Promise<Date> {
+    const last = await this.ds.getRepository(ParamPublication).findOne({ where: { version_id: v.id, action: 'submit' }, order: { at: 'DESC' } });
+    return last && last.at > v.created_at ? last.at : v.created_at;
+  }
+
+  /** Approvals of the current review round (revue v11 M1): an approval of an earlier content never counts. */
+  private async currentApprovals(v: ParamPackVersion): Promise<ParamReview[]> {
+    const since = await this.roundStart(v);
+    return (await this.ds.getRepository(ParamReview).find({ where: { version_id: v.id, decision: 'approuve' } })).filter((a) => a.reviewed_at > since);
   }
 
   async diff(_user: AuthUser, id: string) {

@@ -119,7 +119,7 @@ class ParamsRepository {
     if (hit != null) return hit;
     final packs = await availableFor(farmId);
     // Only the org pack of the farm's organisation, i.e. the one of its last manifest (none before any).
-    final orgPacks = pinnedOrgPacks(packs, manifestReceived: await lastManifest(farmId) != null);
+    final orgPacks = pinnedOrgPacks(packs, await lastManifest(farmId));
     final selected = Resolver.selectPacks(
       packs,
       FarmScope(country: country, speculations: speculations),
@@ -128,6 +128,14 @@ class ParamsRepository {
     final res = Resolver.resolve(selected, farmSettings: farmSettings);
     _resolved[key] = res;
     return res;
+  }
+
+  static Object? _tryJson(String body) {
+    try {
+      return jsonDecode(body);
+    } on FormatException {
+      return null;
+    }
   }
 
   /// `GET /params/public-key` (cached at login, used for packs and entitlements).
@@ -142,7 +150,14 @@ class ParamsRepository {
   Future<({int installed, int rejected})> pullManifest({String? farmId, required List<int>? publicKey}) async {
     final res = await api.dio.get<dynamic>('/params/manifest',
         queryParameters: {if (farmId != null) 'farm_id': farmId});
-    final entries = ApiClient.asList(res.data);
+    // Only a readable, non-empty JSON list replaces the farm's last manifest (revue v11 B2): a 200 that is not
+    // the manifest (captive portal HTML, empty body) would otherwise unpin every pack. The old one is kept.
+    final data = res.data is String ? _tryJson(res.data as String) : res.data;
+    final list = data is Map && data['data'] is List ? data['data'] as List : data;
+    if (list is! List || list.isEmpty || list.any((e) => e is! Map)) {
+      throw const FormatException('params manifest: non-empty JSON list expected, previous manifest kept');
+    }
+    final entries = ApiClient.asList(list);
     var installed = 0;
     var rejected = 0;
     final pinned = <Map<String, String>>[];

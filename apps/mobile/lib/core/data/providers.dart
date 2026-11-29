@@ -74,6 +74,7 @@ final resolutionProvider = FutureProvider<Resolution>((ref) async {
     country: farm?.country ?? '',
     speculations: farm?.speculations ?? session.speculations,
     organisationId: farm?.organisationId,
+    farmId: farm?.id ?? session.farmId, // last manifest of the farm (ENGINES.md §4.6): pinned versions, its org pack
   );
 });
 

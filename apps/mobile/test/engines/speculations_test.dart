@@ -88,7 +88,7 @@ void main() {
         expect([for (final p in eff.available) p.label], exp['available']);
         expect(eff.pending, exp['pending']);
         if (exp['stack'] != null) {
-          final org = pinnedOrgPacks(eff.available, manifestReceived: manifest != null);
+          final org = pinnedOrgPacks(eff.available, manifest);
           expect([for (final p in Resolver.selectPacks(eff.available, scope(c['farm']), orgPacks: org)) p.label], exp['stack']);
         }
       });

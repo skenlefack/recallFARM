@@ -6,7 +6,7 @@ import { AccessService, ORG_MANAGER_ROLES } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
 import { Farm, FarmSettings } from '../database/entities';
-import { filierePackFor, resolvePacks } from '../params/engine/resolution';
+import { resolvePacks } from '../params/engine/resolution';
 import { ParamsService } from '../params/params.service';
 import { WriteOpts } from '../health/health-events.service';
 
@@ -79,7 +79,6 @@ export class FarmsService {
   private validate(input: FarmInput): void {
     const fields: Record<string, string> = {};
     if (!input.speculations?.length) fields.speculations = 'au moins une spéculation';
-    else if (input.speculations.some((s) => !filierePackFor(s) && !['cooperative', 'veterinaire'].includes(s))) fields.speculations = 'spéculation inconnue';
     if (input.gps_lat !== undefined && input.gps_lat !== null && (input.gps_lat < -90 || input.gps_lat > 90)) fields.gps_lat = 'latitude invalide';
     if (input.gps_lng !== undefined && input.gps_lng !== null && (input.gps_lng < -180 || input.gps_lng > 180)) fields.gps_lng = 'longitude invalide';
     if (Object.keys(fields).length) throw Errors.validation(fields);
@@ -89,6 +88,8 @@ export class FarmsService {
     this.validate(input);
     const repo = this.db.getRepository(Farm);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
+    // Only the values added to the stored row are checked, through the packs (ENGINES.md §4.1, revue v11 M2).
+    if ((await this.params.unknownSpeculations(input.speculations, input.country, existing?.speculations)).length) throw Errors.validation({ speculations: 'spéculation inconnue' });
     if (existing) {
       if (!(await this.access.canAccessFarm(user, existing))) throw Errors.forbidden();
     } else {

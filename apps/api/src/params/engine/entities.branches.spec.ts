@@ -45,6 +45,13 @@ describe('implicit aliases', () => {
 });
 
 describe('entities and entityOf', () => {
+  it('malformed objects (not a list, null entries) are skipped, never thrown', () => {
+    const bad = { pack: 'filiere.m', version: '1.0.0', level: 'filiere', objects: { a: 1 } } as unknown as PackDoc;
+    expect(speculationIndex([bad]).effective).toEqual({ 'filiere.m': ['m'] });
+    const nulls = pack('filiere.n', [null as unknown as ParamObject, { kind: 'form', code: 'f', applies_to: 'dog', species: 'esp' }]);
+    expect(computeEntities([nulls], null).entities.dog?.species).toBe('esp');
+  });
+
   it('implicit entities of a pack without objects: none', () => {
     expect(computeEntities([pack('filiere.n', undefined)], null)).toEqual({ entities: {}, ignored: [], entities_invalid: [] });
   });
@@ -52,6 +59,7 @@ describe('entities and entityOf', () => {
   it('unknown entity type: null; type with a species column and no speculations: null', () => {
     const resolved = { objects: { 'species_profile:esp': { kind: 'species_profile', code: 'esp' } } };
     expect(entityOf('chat', { speculations: ['esp'] }, resolved, [])).toBeNull();
+    expect(entityOf('constructor', {}, { ...resolved, entities: {} }, [])).toBeNull();
     expect(entityOf('batch', { speculations: null }, resolved, [])).toBeNull();
     expect(entityOf('batch', {}, resolved, [])).toBeNull();
   });
