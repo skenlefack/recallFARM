@@ -112,6 +112,17 @@ SELECT v.version, pub.action, pub.reason, pub.at FROM param_publications pub
 Comparer avec la `version` des fichiers de `packages/params/packs` : une ligne `studio` servie pour un
 pack dont la source change annonce une publication à faire au studio après le déploiement.
 
+Alias de spéculations (ADR-011, `filiere.canin@1.1.0` et `filiere.volaille@1.1.0`) : si la requête ci-dessus
+montre une version `studio` servie pour `filiere.canin` ou `filiere.volaille`, ces packs n'ont pas de liste
+`speculations` après le déploiement : seules les fermes `chien`/`canin` et `volaille` y restent rattachées
+(alias implicites, ENGINES.md §4.3). Compter les fermes touchées avant de déployer, puis reporter
+`speculations` et `entities` au studio le jour même :
+```bash
+docker compose exec postgres psql -U recallfarm -d recallfarm -c "
+SELECT s AS speculation, count(*) AS fermes FROM farms f, unnest(f.speculations) s
+ WHERE f.deleted_at IS NULL GROUP BY 1 ORDER BY 2 DESC;"
+```
+
 ## 6. Sauvegardes et restauration (RB-05)
 - `make backup` démarre le service `backup` : un `pg_dump -Fc` par jour dans `BACKUP_DIR`, empreinte SHA-256, rétention 14 jours.
 - Copier `BACKUP_DIR` hors de la machine (rclone vers un stockage dans le pays) : objectif RPO 24 h au pilote, 1 h en V1 (WAL, dossier `15`).
