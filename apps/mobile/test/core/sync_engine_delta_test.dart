@@ -184,6 +184,31 @@ void main() {
     expect(SyncEngine.retryLaterDelay(const Duration(days: 2)), const Duration(minutes: 15));
   });
 
+  test('503 from a proxy (HTML body, no API error shape): still « retry later », Retry-After read', () {
+    final e = ApiException.fromDio(DioException(
+      requestOptions: RequestOptions(path: '/sync/push'),
+      type: DioExceptionType.badResponse,
+      response: Response(
+        requestOptions: RequestOptions(path: '/sync/push'),
+        statusCode: 503,
+        headers: Headers.fromMap({'retry-after': ['9']}),
+        data: '<html>503 Service Temporarily Unavailable</html>',
+      ),
+    ));
+    expect(e.isRetryLater, isTrue);
+    expect(e.retryAfter, const Duration(seconds: 9));
+  });
+
+  test('network failure: growing back-off (30 s, 60 s), unlike Retry-After', () async {
+    final t = await build(_OfflineApi());
+    await t.engine.db.saveLocal('daily_logs', {'id': '00000000-0000-4000-8000-000000000006', 'mortality': 1});
+    expect(await t.engine.sync(), isFalse);
+    expect(t.engine.scheduledRetry, const Duration(seconds: 30));
+    expect(await t.engine.sync(), isFalse);
+    expect(t.engine.scheduledRetry, const Duration(seconds: 60));
+    t.engine.dispose();
+  });
+
   test('ApiException reads Retry-After (seconds or HTTP date)', () {
     ApiException fromHeaders(String value) => ApiException.fromDio(DioException(
           requestOptions: RequestOptions(path: '/sync/push'),
@@ -223,4 +248,11 @@ class _BusyApi extends _FakeApi {
       if (retryAfter != null) 'retry-after': [retryAfter!],
     });
   }
+}
+
+/// No network at all (connection refused).
+class _OfflineApi extends _FakeApi {
+  @override
+  Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async =>
+      throw DioException.connectionError(requestOptions: o, reason: 'offline');
 }
