@@ -160,9 +160,10 @@ groups:
           summary: "POST /v1/sync/push p95 superieur a 800 ms (SLO)"
           action: "Verifier la base (verrous, index) et la taille des lots"
       - alert: SyncRejectedRateHigh
+        # "replayed" (renvoi d'un changement deja acquitte) est exclu du denominateur : il ne dit rien de la qualite des changements neufs.
         expr: |
           sum(rate(rf_sync_push_changes_total{result="rejected"}[15m]))
-            / clamp_min(sum(rate(rf_sync_push_changes_total[15m])), 0.001) > 0.01
+            / clamp_min(sum(rate(rf_sync_push_changes_total{result!="replayed"}[15m])), 0.001) > 0.01
         for: 15m
         labels: { severity: warning }
         annotations:

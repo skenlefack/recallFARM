@@ -388,6 +388,27 @@ tests:
               summary: "Plus de 1 % de changements de synchro rejetes"
               action: "Regarder la version d'appli concernee ; geler le deploiement mobile"
 
+  - name: "SyncRejectedRateHigh : 10 % de rejets masques par 1000 replayed/min (exclus du denominateur)"
+    interval: 1m
+    input_series:
+      - series: "rf_sync_push_changes_total{result=\"rejected\"}"
+        values: "0+1x40"
+      - series: "rf_sync_push_changes_total{result=\"applied\"}"
+        values: "0+9x40"
+      - series: "rf_sync_push_changes_total{result=\"replayed\"}"
+        values: "0+1000x40"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SyncRejectedRateHigh
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SyncRejectedRateHigh
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Plus de 1 % de changements de synchro rejetes"
+              action: "Regarder la version d'appli concernee ; geler le deploiement mobile"
+
   - name: "OutboundQueueBacklog : 1200 messages"
     interval: 1m
     input_series:
