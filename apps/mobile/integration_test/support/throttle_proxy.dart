@@ -5,9 +5,12 @@ import 'dart:typed_data';
 
 /// A 2G link profile: serialisation rate per direction and one-way latency.
 ///
-/// Defaults are the Android emulator `edge` profile (`adb emu network speed edge`:
-/// 118.4 kbit/s up, 236.8 kbit/s down) with a 200 ms one-way delay (RTT 400 ms,
-/// inside the emulator `delay edge` range of 80-400 ms per hop).
+/// [edge] uses the historical Android emulator EDGE rates (118.4 kbit/s up,
+/// 236.8 kbit/s down, close to what EDGE gives in the field) with a 200 ms
+/// one-way delay (RTT 400 ms, top of the emulator `delay edge` range of 80-400 ms).
+/// The current emulator announces 473.6 kbit/s both ways for `speed edge` (and
+/// was measured not to throttle at all on API 36): this profile is stricter.
+/// [gprs]: 40/80 kbit/s, RTT 600 ms.
 class LinkProfile {
   const LinkProfile({required this.name, required this.upKbps, required this.downKbps, required this.oneWayMs});
 
