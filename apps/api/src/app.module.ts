@@ -7,6 +7,7 @@ import { AuthGuard } from './common/auth';
 import { ThrottlerRedisStorage } from './common/throttler-redis.storage';
 import { config } from './config';
 import { dataSourceOptions } from './database/data-source';
+import { MetricsModule } from './metrics/metrics.module';
 import {
   AlertsModule, AnalyticsModule, BillingModule, CommonModule, DevModule, FarmsModule, GenealogyModule, HealthModule, ImportsExportsModule, InboxModule, JournalModule,
   LivestockModule, MessagingModule, MiscModule, NotificationsModule, OrganisationsModule, ParamsModule, StockSalesModule, StudioModule, SyncModule,
@@ -31,6 +32,7 @@ export class AppModule {
           storage: new ThrottlerRedisStorage(cfg.redisUrl),
         }),
         CommonModule,
+        MetricsModule,
         ParamsModule,
         MessagingModule,
         BillingModule,

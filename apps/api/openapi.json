@@ -6822,6 +6822,32 @@
         ]
       }
     },
+    "/v1/metrics": {
+      "get": {
+        "description": "Reserve a Prometheus, sur le reseau interne (le gateway ne publie pas cette route). Si METRICS_TOKEN est defini : en-tete Authorization: Bearer obligatoire. En production METRICS_TOKEN est obligatoire (refus de demarrer sans lui). Aucune donnee personnelle ni identifiant dans les etiquettes.",
+        "operationId": "Metrics_scrape",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain; version=0.0.4": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Exposition Prometheus"
+          },
+          "401": {
+            "description": "METRICS_TOKEN defini et jeton absent ou faux"
+          }
+        },
+        "summary": "Metriques Prometheus (format texte 0.0.4)",
+        "tags": [
+          "exploitation"
+        ]
+      }
+    },
     "/v1/organisations/{id}": {
       "get": {
         "operationId": "Organisations_get",

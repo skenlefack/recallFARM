@@ -14,6 +14,7 @@ import { computeProtocolReminders, DiseaseInfo, notificationPlan, Protocol, Remi
 import { getObject, getPath, objectsOfKind, resolvePacks, selectPacks } from '../params/engine/resolution';
 import { PackDoc } from '../params/engine/types';
 import { compareSemver } from '../params/engine/semver';
+import { MetricsService } from '../metrics/metrics.service';
 import { protocolsToRecomputeFrom } from '../params/engine/recompute-scope';
 import { ParamsService, RecomputeOutcome } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
@@ -54,6 +55,7 @@ export class StudioService {
     private readonly keys: KeysService,
     private readonly access: AccessService,
     private readonly reminders: RemindersService,
+    private readonly metrics: MetricsService,
   ) {
     // Reminder recomputation scheduled by a source pack published at startup (ADR-007, revue v8 M-2).
     this.params.onRecompute((protocols) => this.recomputeAffectedReminders(protocols));
@@ -492,8 +494,10 @@ export class StudioService {
       try {
         await this.reminders.recompute(s.subject_type, s.subject_id, { today });
         ok++;
+        this.metrics.remindersRecomputed.inc({ trigger: 'pack_publish' });
       } catch (e) {
         failed.push(`${s.subject_type}/${s.subject_id}`);
+        this.metrics.remindersRecomputeFailures.inc();
         this.logger.warn(`Recompute failed for ${s.subject_type}/${s.subject_id}: ${(e as Error).message}`);
       }
     }

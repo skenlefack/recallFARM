@@ -21,7 +21,7 @@ jamais en direct. Variables : `OBS_COMPOSE_NETWORK` (reseau de la pile, defaut `
 |---|---|---|
 | `api-ready` | sonde `http://api:3000/v1/ready` | UP des maintenant (SLO disponibilite) |
 | `postgres` | postgres-exporter | UP |
-| `api` | `GET /v1/metrics` | DOWN tant que le backend n'a pas livre l'endpoint (docs/plan/requests.md, 2026-11-29) |
+| `api` | `GET /v1/metrics` | livre (ADR-010) ; en production l'API exige `METRICS_TOKEN` (16 caracteres au moins, refus de demarrer sans) et Prometheus l'envoie en `Authorization: Bearer` (meme valeur) |
 | `prometheus`, `loki` | auto-surveillance | UP |
 
 ## Alertes (prometheus/alerts.yml, testees par `promtool test rules`)

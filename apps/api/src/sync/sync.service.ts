@@ -15,6 +15,7 @@ import { isInfrastructureError, isTimeoutError } from '../common/infra-errors';
 import { config } from '../config';
 import { dbOf, TxContext } from '../common/tx-context';
 import { Semaphore } from '../common/semaphore';
+import { MetricsService } from '../metrics/metrics.service';
 import { ExpenseInput, MovementInput, SaleInput, StockSalesService } from '../stock-sales/stock-sales.service';
 
 export const PUSH_ENTITIES = ['farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'tasks', 'stock_movements', 'sales', 'expenses'] as const;
@@ -159,6 +160,7 @@ export class SyncService {
     private readonly tasks: TasksService,
     private readonly stock: StockSalesService,
     private readonly params: ParamsService,
+    private readonly metrics: MetricsService,
   ) {}
 
   private get db() {
@@ -206,6 +208,9 @@ export class SyncService {
             else rejected.push(o.entry);
           }
         }
+        this.metrics.syncPushChanges.inc({ result: 'applied' }, applied.length);
+        this.metrics.syncPushChanges.inc({ result: 'conflict' }, conflicts.length);
+        this.metrics.syncPushChanges.inc({ result: 'rejected' }, rejected.length);
         return { applied, conflicts, rejected, server_version: await this.serverVersion() };
       });
     } finally {

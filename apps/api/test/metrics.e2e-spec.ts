@@ -1,0 +1,186 @@
+/**
+ * GET /v1/metrics (lot P0 v5, ADR-010) : format Prometheus, compteur de sync, histogramme par modele de route,
+ * absence de donnees personnelles, jeton. Runs against TEST_DATABASE_URL (schema reset + migrations + seed).
+ */
+import { mkdtempSync } from 'fs';
+import { randomUUID } from 'crypto';
+import { tmpdir } from 'os';
+import { Client } from 'pg';
+import request from 'supertest';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { OPENAPI } from './openapi-contract';
+
+const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
+Object.assign(process.env, {
+  NODE_ENV: 'test',
+  TZ: 'Africa/Douala',
+  DATABASE_URL: TEST_DB,
+  OTP_DEV_ECHO: 'true',
+  SCHEDULER_ENABLED: 'false',
+  PAYMENT_SIM_AUTOCONFIRM_MS: '0',
+  THROTTLE_LIMIT: '100000',
+  PAYMENT_WEBHOOK_SECRET: process.env.PAYMENT_WEBHOOK_SECRET || 'e2e-webhook-secret',
+  KEYS_DIR: mkdtempSync(`${tmpdir()}/rf-keys-`),
+  EXPORTS_DIR: mkdtempSync(`${tmpdir()}/rf-exports-`),
+});
+delete process.env.REDIS_URL;
+delete process.env.METRICS_TOKEN;
+
+/* eslint-disable @typescript-eslint/no-var-requires */
+const { reloadConfig } = require('../src/config');
+const { runMigrations } = require('../src/database/data-source');
+const { createApp } = require('../src/bootstrap');
+const { runSeed } = require('../src/seed/seed');
+const { todayIn } = require('../src/common/dates');
+/* eslint-enable @typescript-eslint/no-var-requires */
+
+const today: string = todayIn('Africa/Douala');
+const PHONE = '+237690007777';
+let app: NestExpressApplication;
+let http: ReturnType<typeof request>;
+let token = '';
+const farmId = randomUUID();
+const auth = () => ({ authorization: `Bearer ${token}` });
+
+/** Value of the sample `name{labels}` in a Prometheus text, or null. */
+function sample(text: string, name: string, labels: Record<string, string> = {}): number | null {
+  for (const line of text.split('\n')) {
+    if (line.startsWith('#') || !line.startsWith(name)) continue;
+    const m = /^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?\s+(\S+)$/.exec(line);
+    if (!m || m[1] !== name) continue;
+    const got = Object.fromEntries([...(m[2] ?? '').matchAll(/(\w+)="([^"]*)"/g)].map((x) => [x[1], x[2]]));
+    if (Object.entries(labels).every(([k, v]) => got[k] === v)) return Number(m[3]);
+  }
+  return null;
+}
+const scrape = () => http.get('/v1/metrics');
+
+beforeAll(async () => {
+  reloadConfig();
+  const c = new Client({ connectionString: TEST_DB });
+  await c.connect();
+  await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await c.end();
+  await runMigrations(TEST_DB);
+  app = await createApp({ databaseUrl: TEST_DB, logger: false });
+  await app.init();
+  await runSeed(app);
+  http = request(app.getHttpServer()) as unknown as ReturnType<typeof request>;
+  const r1 = await http.post('/v1/auth/otp/request').send({ phone: PHONE }).expect(200);
+  const r2 = await http.post('/v1/auth/otp/verify').send({ phone: PHONE, code: r1.body.dev_code }).expect(200);
+  token = r2.body.access_token;
+  await http.post('/v1/farms').set(auth()).send({ id: farmId, name: 'Ferme Metrics Privee', speculations: ['volaille'], country: 'CM' }).expect(201);
+});
+
+afterAll(async () => {
+  await app?.close();
+});
+
+describe('GET /v1/metrics', () => {
+  it('200, Content-Type text/plain version 0.0.4, sans authentification, noms attendus par les alertes', async () => {
+    const r = await scrape().expect(200);
+    expect(r.headers['content-type']).toMatch(/^text\/plain; version=0\.0\.4/);
+    for (const n of [
+      'http_request_duration_seconds',
+      'rf_sync_push_changes_total',
+      'rf_outbound_queue_depth',
+      'rf_outbound_oldest_pending_seconds',
+      'rf_sms_sent_total',
+      'rf_reminders_recomputed_total',
+      'rf_reminders_recompute_failures_total',
+      'rf_payments_pending_webhook_oldest_seconds',
+      'process_cpu_user_seconds_total',
+    ]) {
+      expect(r.text).toContain(`# TYPE ${n} `);
+    }
+    // Every non-comment line is a valid exposition sample.
+    for (const line of r.text.split('\n').filter((l: string) => l && !l.startsWith('#'))) {
+      expect(line).toMatch(/^[a-zA-Z_:][a-zA-Z0-9_:]*(\{[^}]*\})? \S+$/);
+    }
+    expect(sample(r.text, 'rf_outbound_queue_depth', { channel: 'sms' })).toBe(0);
+    expect(sample(r.text, 'rf_payments_pending_webhook_oldest_seconds')).toBe(0);
+  });
+
+  it('est decrit dans openapi.json (contrat)', () => {
+    const paths = OPENAPI.paths as unknown as Record<string, Record<string, { responses: Record<string, { content?: Record<string, unknown> }> }>>;
+    expect(paths['/v1/metrics']?.get?.responses['200'].content).toHaveProperty(['text/plain; version=0.0.4']);
+  });
+
+  it('le compteur de sync suit un push : applied et rejected', async () => {
+    const before = (await scrape()).text;
+    const ok = { entity: 'expenses', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, category: 'aliment', amount_minor: 5000, currency: 'XAF', expense_date: today } };
+    const bad = { entity: 'expenses', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: randomUUID(), category: 'aliment', amount_minor: 5000, currency: 'XAF', expense_date: today } };
+    const r = await http.post('/v1/sync/push').set(auth()).send({ device_id: 'dev-metrics', changes: [ok, bad] }).expect(200);
+    expect(r.body.applied).toHaveLength(1);
+    expect(r.body.rejected).toHaveLength(1);
+    const after = (await scrape()).text;
+    const delta = (result: string) => (sample(after, 'rf_sync_push_changes_total', { result }) ?? 0) - (sample(before, 'rf_sync_push_changes_total', { result }) ?? 0);
+    expect(delta('applied')).toBe(1);
+    expect(delta('rejected')).toBe(1);
+  });
+
+  it('histogramme : route = modele de route, 404 non routee = unmatched, jamais l URL brute', async () => {
+    await http.get(`/v1/farms/${farmId}`).set(auth()).expect(200);
+    await http.get('/v1/nexiste-pas-123').expect(404);
+    await http.get(`/v1/farms/${farmId}`).expect(401);
+    const t = (await scrape()).text;
+    expect(sample(t, 'http_request_duration_seconds_count', { method: 'GET', route: '/v1/farms/:id', status_code: '200' })).toBeGreaterThanOrEqual(1);
+    expect(sample(t, 'http_request_duration_seconds_count', { method: 'GET', route: '/v1/farms/:id', status_code: '401' })).toBeGreaterThanOrEqual(1);
+    expect(sample(t, 'http_request_duration_seconds_count', { method: 'GET', route: 'unmatched', status_code: '404' })).toBeGreaterThanOrEqual(1);
+    expect(t).not.toContain(farmId);
+    expect(t).not.toContain('nexiste-pas');
+    expect(t).toContain('le="0.05"');
+    expect(t).toContain('le="10"');
+  });
+
+  it('aucune donnee personnelle ni identifiant dans la sortie (telephone, uuid, nom de ferme)', async () => {
+    // A queued SMS exists: the gauges are non-zero, the labels stay vocabularies.
+    const db = new Client({ connectionString: TEST_DB });
+    await db.connect();
+    await db.query(
+      `INSERT INTO outbound_messages (recipient_phone, channel, template_code, status, queued_at) VALUES ($1, 'sms', 'rappel', 'en_file', now() - interval '90 seconds')`,
+      [PHONE],
+    );
+    await db.end();
+    const t = (await scrape()).text;
+    expect(sample(t, 'rf_outbound_queue_depth', { channel: 'sms' })).toBe(1);
+    expect(sample(t, 'rf_outbound_oldest_pending_seconds', { channel: 'sms' })).toBeGreaterThanOrEqual(90);
+    expect(t).not.toContain(PHONE);
+    expect(t).not.toContain(PHONE.slice(1));
+    expect(t).not.toContain('Ferme Metrics Privee');
+    expect(t).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    const labelNames = [...t.matchAll(/\{([^}]*)\}/g)].flatMap((m) => [...m[1].matchAll(/(\w+)="([^"]*)"/g)].map((x) => x[1]));
+    expect(labelNames.filter((k) => /phone|farm|user|id$/i.test(k))).toEqual([]);
+  });
+});
+
+describe('GET /v1/metrics avec METRICS_TOKEN', () => {
+  let secured: NestExpressApplication;
+  let h: ReturnType<typeof request>;
+  beforeAll(async () => {
+    process.env.METRICS_TOKEN = 'e2e-metrics-token';
+    reloadConfig();
+    secured = await createApp({ databaseUrl: TEST_DB, logger: false });
+    await secured.init();
+    h = request(secured.getHttpServer()) as unknown as ReturnType<typeof request>;
+  });
+  afterAll(async () => {
+    await secured?.close();
+    delete process.env.METRICS_TOKEN;
+    reloadConfig();
+  });
+
+  it('401 sans jeton ou avec un faux jeton, 200 avec le bon', async () => {
+    await h.get('/v1/metrics').expect(401);
+    await h.get('/v1/metrics').set('authorization', 'Bearer faux').expect(401);
+    await h.get('/v1/metrics').set('authorization', `Bearer ${token}`).expect(401); // un JWT utilisateur n'ouvre pas les metriques
+    // Express is not strict and case-insensitive: the same control applies to every spelling that reaches the route.
+    for (const url of ['/v1/metrics/', '/V1/Metrics', '/v1/METRICS/']) {
+      await h.get(url).expect(401);
+      await h.get(url).set('authorization', 'Bearer faux').expect(401);
+      await h.get(url).set('authorization', 'Bearer e2e-metrics-token').expect(200);
+    }
+    const r = await h.get('/v1/metrics').set('authorization', 'Bearer e2e-metrics-token').expect(200);
+    expect(r.headers['content-type']).toMatch(/^text\/plain; version=0\.0\.4/);
+  });
+});

@@ -92,6 +92,8 @@ export function loadConfig() {
     otpMaxPerWindow: int(env.OTP_MAX_PER_WINDOW, 3),
     otpWindowS: int(env.OTP_WINDOW_S, 900),
     inboundSecret: env.INBOUND_SECRET || '',
+    /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
+    metricsToken: env.METRICS_TOKEN || '',
     publicVerifyUrl: env.PUBLIC_VERIFY_URL || 'http://localhost:8080/verifier',
     devEndpoints: !production,
     openapiExport: bool(env.OPENAPI_EXPORT, false),
@@ -111,6 +113,9 @@ export function loadConfig() {
   }
   if (production && !cfg.openapiExport && (cfg.paymentProvider === 'connector' || cfg.smsProvider === 'connector') && !env.PUBLIC_API_URL) {
     throw new Error('PUBLIC_API_URL requis en production avec des connecteurs (URL de rappel des agregateurs)');
+  }
+  if (production && !cfg.openapiExport && cfg.metricsToken.length < 16) {
+    throw new Error('METRICS_TOKEN requis en production (16 caracteres au moins) : jeton Bearer de GET /v1/metrics, le meme que celui du job Prometheus');
   }
   if (production) {
     const missing = ['jwtAccessSecret', 'jwtRefreshSecret', 'paymentWebhookSecret'].filter((k) => !(cfg as any)[k]);
