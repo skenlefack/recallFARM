@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io' show HttpDate, gzip;
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -56,7 +57,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized(); // SyncEngine.dispose() unregisters its lifecycle observer
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
-  Future<({SyncEngine engine, _FakeApi fake, AppSession session})> build([_FakeApi? adapter]) async {
+  Future<({SyncEngine engine, _FakeApi fake, AppSession session})> build(
+      [_FakeApi? adapter, DateTime Function()? clock, Random? random]) async {
     final db = await memoryLocalDb();
     final tokens = TokenStore();
     await tokens.save(access: 'a', refresh: 'r');
@@ -75,6 +77,8 @@ void main() {
       connectivity: ConnectivityService(),
       params: ParamsRepository(db, api),
       entitlements: entitlements,
+      clock: clock,
+      random: random,
     );
     return (engine: engine, fake: fake, session: session);
   }
@@ -213,46 +217,127 @@ void main() {
     expect(out, {'updated_at': 'b', 'deleted_at': 'c', 'name': 'n'});
   });
 
-  for (final (status, header) in [(409, '7'), (503, '7')]) {
-    test('$status on push: same batch later, after Retry-After, never rejected nor counted as a failure', () async {
-      final busy = _BusyApi(status, header);
-      final t = await build(busy);
+  // Requests 2026-11-13 + review v11 M1/m4/m7 : 409 SYNC-BUSY / 503 = « same batch later ».
+  for (final status in [409, 503]) {
+    test('$status on push: same batch resent after the wait, growing back-off, never rejected nor counted', () async {
+      var now = DateTime.utc(2026, 11, 29, 10);
+      final busy = _BusyApi(status: status, retryAfter: '7');
+      final t = await build(busy, () => now, _ZeroRandom());
       await t.engine.db.saveLocal('daily_logs', {'id': '00000000-0000-4000-8000-000000000005', 'mortality': 1});
       final size = t.engine.pushBatchSize;
-      for (var i = 0; i < 3; i++) {
-        expect(await t.engine.sync(), isFalse);
-        expect(t.engine.scheduledRetry, const Duration(seconds: 7), reason: 'Retry-After, not the growing back-off');
-      }
-      expect(t.engine.phase, isNot(SyncPhase.error));
+      expect(await t.engine.sync(), isFalse);
+      expect(t.engine.scheduledRetry, const Duration(seconds: 7), reason: 'Retry-After > first back-off (5 s)');
+      // m4: no request before the end of the wait, whatever triggers the sync
+      expect(await t.engine.sync(manual: true), isFalse);
+      expect(busy.pushes, 1);
+      now = now.add(const Duration(seconds: 7));
+      expect(await t.engine.sync(), isFalse);
+      expect(t.engine.scheduledRetry, const Duration(seconds: 10), reason: 'back-off 5, 10, 20 s... wins over Retry-After');
+      now = now.add(const Duration(seconds: 10));
+      expect(await t.engine.sync(), isFalse);
+      expect(t.engine.scheduledRetry, const Duration(seconds: 20));
+      expect(busy.pushes, 3);
+      expect(t.engine.phase, SyncPhase.idle);
       expect(t.engine.lastError, isNull);
       expect(t.engine.pushBatchSize, size, reason: 'batch not shrunk');
       final left = await t.engine.db.pendingChanges();
       expect(left.single.status, 'pending', reason: 'never markRejected');
       expect(left.single.attempts, 0);
-      expect(busy.pushes, 3);
+      final bodies = [for (final r in busy.requests.where((r) => r.path.endsWith('/sync/push'))) jsonEncode(r.body)];
+      expect(bodies, hasLength(3));
+      expect(bodies.toSet(), hasLength(1), reason: 'the very same batch (ids, client_rev, data) each time');
       t.engine.dispose();
     });
   }
 
-  test('Retry-After missing or absurd: bounded wait (5 s default, at most 15 min)', () {
-    expect(SyncEngine.retryLaterDelay(null), const Duration(seconds: 5));
-    expect(SyncEngine.retryLaterDelay(const Duration(seconds: 0)), const Duration(seconds: 1));
-    expect(SyncEngine.retryLaterDelay(const Duration(days: 2)), const Duration(minutes: 15));
+  test('busy for more than 10 min: error phase with a human text; success resets everything', () async {
+    var now = DateTime.utc(2026, 11, 29, 10);
+    final busy = _BusyApi(status: 503, retryAfter: '120');
+    final t = await build(busy, () => now, _ZeroRandom());
+    await t.engine.db.saveLocal('daily_logs', {'id': '00000000-0000-4000-8000-000000000007', 'mortality': 1});
+    var waited = Duration.zero;
+    while (waited < SyncEngine.busyAlertAfter) {
+      expect(await t.engine.sync(), isFalse);
+      expect(t.engine.phase, SyncPhase.idle);
+      waited += t.engine.scheduledRetry!;
+      now = now.add(t.engine.scheduledRetry!);
+    }
+    expect(await t.engine.sync(), isFalse);
+    expect(t.engine.phase, SyncPhase.error);
+    expect(t.engine.lastError, 'Serveur occupé : vos saisies sont gardées et partiront dès que possible.');
+    busy.status = 200;
+    now = now.add(t.engine.scheduledRetry!);
+    expect(await t.engine.sync(), isTrue);
+    expect(t.engine.phase, SyncPhase.idle);
+    expect(t.engine.lastError, isNull);
+    t.engine.dispose();
   });
 
-  test('503 from a proxy (HTML body, no API error shape): still « retry later », Retry-After read', () {
-    final e = ApiException.fromDio(DioException(
-      requestOptions: RequestOptions(path: '/sync/push'),
-      type: DioExceptionType.badResponse,
-      response: Response(
-        requestOptions: RequestOptions(path: '/sync/push'),
-        statusCode: 503,
-        headers: Headers.fromMap({'retry-after': ['9']}),
-        data: '<html>503 Service Temporarily Unavailable</html>',
-      ),
-    ));
-    expect(e.isRetryLater, isTrue);
-    expect(e.retryAfter, const Duration(seconds: 9));
+  test('retryLaterDelay: 5 s floor, doubling, jitter at most +20 %, capped at 15 min', () {
+    expect(SyncEngine.retryLaterDelay(null), const Duration(seconds: 5));
+    expect(SyncEngine.retryLaterDelay(Duration.zero), const Duration(seconds: 5));
+    expect(SyncEngine.retryLaterDelay(null, attempt: 3), const Duration(seconds: 20));
+    expect(SyncEngine.retryLaterDelay(const Duration(seconds: 30), attempt: 2), const Duration(seconds: 30));
+    expect(SyncEngine.retryLaterDelay(null, attempt: 1, jitter: 1), const Duration(seconds: 6));
+    expect(SyncEngine.retryLaterDelay(const Duration(days: 2)), const Duration(minutes: 15));
+    expect(SyncEngine.retryLaterDelay(null, attempt: 40, jitter: 1), const Duration(minutes: 15));
+  });
+
+  test('409 without the SYNC-BUSY rule stays an error (not « retry later »)', () async {
+    final busy = _BusyApi(status: 409, retryAfter: null, rule: 'OTHER');
+    final t = await build(busy);
+    await t.engine.db.saveLocal('daily_logs', {'id': '00000000-0000-4000-8000-000000000008', 'mortality': 1});
+    expect(await t.engine.sync(), isFalse);
+    expect(t.engine.phase, SyncPhase.error);
+    expect(t.engine.lastError, isNotNull);
+    expect(t.engine.scheduledRetry, const Duration(seconds: 30), reason: 'ordinary failure back-off');
+    t.engine.dispose();
+  });
+
+  // Review v11 m5: decided — a 503 of the API on any request of the cycle (push,
+  // actions, pull, /me) stops the cycle and retries later; nothing is lost.
+  for (final path in ['/sync/pull', '/me', '/reminders/r1/confirm']) {
+    test('503 on $path: retry later, queued action kept, nothing applied', () async {
+      final busy = _BusyApi(status: 503, retryAfter: '9', path: path);
+      final t = await build(busy, null, _ZeroRandom());
+      await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
+      expect(await t.engine.sync(), isFalse);
+      expect(t.engine.scheduledRetry, const Duration(seconds: 9));
+      expect(t.engine.phase, SyncPhase.idle);
+      expect(await t.engine.db.rejectedEntries(), isEmpty);
+      final actions = await t.engine.db.pendingActions();
+      if (path.startsWith('/reminders')) {
+        expect(actions, hasLength(1), reason: 'never removed nor rejected');
+        expect(await t.engine.db.getKv('sync.server_version'), isNull, reason: 'pull not reached');
+      } else {
+        expect(actions, isEmpty, reason: 'the action passed before $path');
+      }
+      if (path == '/sync/pull') {
+        expect(await t.engine.db.getKv('sync.server_version'), isNull, reason: 'no page applied');
+      }
+      t.engine.dispose();
+    });
+  }
+
+  test('503 from a proxy without Retry-After (HTML body): a network failure, not « retry later »', () {
+    ApiException fromBody(Object data, Map<String, List<String>> headers) => ApiException.fromDio(DioException(
+          requestOptions: RequestOptions(path: '/sync/push'),
+          type: DioExceptionType.badResponse,
+          response: Response(
+            requestOptions: RequestOptions(path: '/sync/push'),
+            statusCode: 503,
+            headers: Headers.fromMap(headers),
+            data: data,
+          ),
+        ));
+    final portal = fromBody('<html>503</html>', {});
+    expect(portal.isNetwork, isTrue);
+    expect(portal.isRetryLater, isFalse);
+    final proxyWithHeader = fromBody('<html>503</html>', {'retry-after': ['9']});
+    expect(proxyWithHeader.isRetryLater, isTrue);
+    expect(proxyWithHeader.retryAfter, const Duration(seconds: 9));
+    final api = fromBody({'error': {'code': 'SERVICE_UNAVAILABLE', 'message': 'x'}}, {});
+    expect(api.isRetryLater, isTrue, reason: 'an API error body is the API');
   });
 
   test('network failure: growing back-off (30 s, 60 s), unlike Retry-After', () async {
@@ -265,45 +350,89 @@ void main() {
     t.engine.dispose();
   });
 
-  test('ApiException reads Retry-After (seconds or HTTP date)', () {
-    ApiException fromHeaders(String value) => ApiException.fromDio(DioException(
+  test('Retry-After: seconds; HTTP date against the Date header of the response, at least 5 s', () {
+    ApiException fromHeaders(Map<String, List<String>> h) => ApiException.fromDio(DioException(
           requestOptions: RequestOptions(path: '/sync/push'),
           type: DioExceptionType.badResponse,
           response: Response(
             requestOptions: RequestOptions(path: '/sync/push'),
             statusCode: 503,
-            headers: Headers.fromMap({'retry-after': [value]}),
+            headers: Headers.fromMap(h),
             data: {'error': {'code': 'SERVICE_UNAVAILABLE', 'message': 'x'}},
           ),
         ));
-    expect(fromHeaders('12').retryAfter, const Duration(seconds: 12));
-    final date = fromHeaders(HttpDate.format(DateTime.now().toUtc().add(const Duration(seconds: 30)))).retryAfter!;
-    expect(date.inSeconds, inInclusiveRange(28, 30));
-    expect(fromHeaders('n/a').retryAfter, isNull);
-    expect(fromHeaders('12').isRetryLater, isTrue);
+    expect(fromHeaders({'retry-after': ['12']}).retryAfter, const Duration(seconds: 12));
+    // phone clock years off: irrelevant, the server Date is the reference
+    final server = DateTime.utc(2020, 1, 1, 12);
+    expect(
+        fromHeaders({
+          'retry-after': [HttpDate.format(server.add(const Duration(seconds: 30)))],
+          'date': [HttpDate.format(server)],
+        }).retryAfter,
+        const Duration(seconds: 30));
+    expect(
+        fromHeaders({
+          'retry-after': [HttpDate.format(server.add(const Duration(seconds: 1)))],
+          'date': [HttpDate.format(server)],
+        }).retryAfter,
+        const Duration(seconds: 5),
+        reason: 'floor for the date form');
+    expect(fromHeaders({'retry-after': ['n/a']}).retryAfter, isNull);
+    expect(ApiException.parseRetryAfter(HttpDate.format(DateTime.now().toUtc().add(const Duration(minutes: 2))))!.inSeconds,
+        inInclusiveRange(118, 120), reason: 'no Date header: phone clock');
   });
 }
 
-/// Requests 2026-11-13 (api) : 409 SYNC-BUSY and 503 on /sync/push mean « try again later
-/// with the same batch » : no markRejected, no smaller batch, no failure count, Retry-After honoured.
+/// Answers [status] on [path] (push by default) with an API error body; the
+/// normal fake otherwise (queued actions answer 200).
 class _BusyApi extends _FakeApi {
-  _BusyApi(this.status, this.retryAfter);
-  final int status;
+  _BusyApi({required this.status, required this.retryAfter, this.path = '/sync/push', this.rule = 'SYNC-BUSY'});
+  int status;
   final String? retryAfter;
+  final String path;
+  final String rule;
   int pushes = 0;
 
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
-    if (!o.uri.path.endsWith('/sync/push')) return super.fetch(o, requestStream, cancelFuture);
-    pushes++;
+    if (o.uri.path.endsWith('/sync/push')) pushes++;
+    if (status == 200 || !o.uri.path.endsWith(path)) {
+      if (o.uri.path.contains('/reminders/')) {
+        return ResponseBody.fromString('{}', 200, headers: {Headers.contentTypeHeader: ['application/json']});
+      }
+      return super.fetch(o, requestStream, cancelFuture);
+    }
+    final bytes = <int>[];
+    if (requestStream != null) {
+      await for (final c in requestStream) {
+        bytes.addAll(c);
+      }
+    }
+    final raw = bytes.isEmpty ? null : (o.headers['Content-Encoding'] == 'gzip' ? gzip.decode(bytes) : bytes);
+    requests.add((
+      method: o.method,
+      path: o.uri.path,
+      query: o.uri.queryParameters,
+      body: raw == null ? null : jsonDecode(utf8.decode(raw)),
+    ));
     final body = status == 409
-        ? {'error': {'code': 'CONFLICT', 'message': 'occupe', 'details': {'rule': 'SYNC-BUSY', 'retry_after_s': 7}}}
+        ? {'error': {'code': 'CONFLICT', 'message': 'occupe', 'details': {'rule': rule, 'retry_after_s': 7}}}
         : {'error': {'code': 'SERVICE_UNAVAILABLE', 'message': 'base saturee'}};
     return ResponseBody.fromString(jsonEncode(body), status, headers: {
       Headers.contentTypeHeader: ['application/json'],
       if (retryAfter != null) 'retry-after': [retryAfter!],
     });
   }
+}
+
+/// Jitter off: deterministic delays.
+class _ZeroRandom implements Random {
+  @override
+  double nextDouble() => 0;
+  @override
+  int nextInt(int max) => 0;
+  @override
+  bool nextBool() => false;
 }
 
 /// No network at all (connection refused).

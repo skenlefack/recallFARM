@@ -7,6 +7,7 @@ import '../api/api_client.dart';
 import '../config/app_config.dart';
 import '../db/local_db.dart';
 import '../entitlements/entitlements.dart';
+import '../i18n/strings.dart';
 import '../params/params_repository.dart';
 import '../session/session.dart';
 import 'connectivity_service.dart';
@@ -27,7 +28,13 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     required this.connectivity,
     required this.params,
     required this.entitlements,
-  });
+    DateTime Function()? clock,
+    Random? random,
+  })  : _clock = clock ?? DateTime.now,
+        _random = random ?? Random();
+
+  final DateTime Function() _clock;
+  final Random _random;
 
   final LocalDb db;
   final ApiClient api;
@@ -139,25 +146,48 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     if (_disposed) return;
     scheduledRetry = delay;
     _retry?.cancel();
-    _retry = Timer(delay, () => unawaited(sync()));
+    _retry = Timer(delay, () {
+      _notBefore = null; // the wait is over (a timer never fires before its delay)
+      unawaited(sync());
+    });
   }
 
   /// Delay of the next automatic retry (null: none scheduled yet).
   @visibleForTesting
   Duration? scheduledRetry;
 
-  /// Wait before resending after 409 SYNC-BUSY / 503: the server's Retry-After,
-  /// 5 s without one, within [1 s, 15 min].
-  static Duration retryLaterDelay(Duration? retryAfter) {
-    final d = retryAfter ?? const Duration(seconds: 5);
-    if (d < const Duration(seconds: 1)) return const Duration(seconds: 1);
-    if (d > const Duration(minutes: 15)) return const Duration(minutes: 15);
-    return d;
+  /// Consecutive « retry later » answers (409 SYNC-BUSY / 503) and since when.
+  int _busyRetries = 0;
+  DateTime? _busySince;
+
+  /// No sync request before this time (Retry-After), whatever triggers the sync
+  /// (timer, network back, app resumed, pull-to-refresh).
+  DateTime? _notBefore;
+
+  /// After this long of consecutive « server busy » answers the farmer is told.
+  static const Duration busyAlertAfter = Duration(minutes: 10);
+
+  /// Wait before resending after 409 SYNC-BUSY / 503 (review v11 M1): the
+  /// larger of the server's Retry-After (5 s without one) and a back-off that
+  /// doubles from 5 s with each consecutive answer, plus 0-20 % jitter so that
+  /// devices do not all come back at once, at most 15 min. The 15-min cap wins
+  /// over a longer Retry-After (a phone must not stay silent for hours on a
+  /// wrong header); the server answers 409 again if it is still busy.
+  static Duration retryLaterDelay(Duration? retryAfter, {int attempt = 1, double jitter = 0}) {
+    const cap = Duration(minutes: 15);
+    final backoffS = 5 * pow(2, (attempt - 1).clamp(0, 20)).toInt();
+    var base = Duration(seconds: backoffS);
+    final asked = retryAfter ?? const Duration(seconds: 5);
+    if (asked > base) base = asked;
+    final total = base + Duration(milliseconds: (base.inMilliseconds * 0.2 * jitter.clamp(0, 1)).round());
+    return total > cap ? cap : total;
   }
 
   /// Runs a full sync cycle. Safe to call concurrently (single flight).
   Future<bool> sync({bool manual = false}) async {
     if (_running || _disposed) return false;
+    final notBefore = _notBefore;
+    if (notBefore != null && _clock().isBefore(notBefore)) return false; // Retry-After not over yet
     final run = _run(manual: manual);
     _inFlight = run;
     return run;
@@ -195,17 +225,31 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       lastError = null;
       phase = SyncPhase.idle;
       _failures = 0;
+      _busyRetries = 0;
+      _busySince = null;
+      _notBefore = null;
       _retry?.cancel();
       connectivity.reportSuccess();
       onSynced?.call();
       return true;
     } on ApiException catch (e) {
       if (e.isRetryLater) {
-        // 409 SYNC-BUSY / 503: not a failure and not a verdict on the changes. The
-        // same batch is resent after Retry-After (what was applied is replayed).
-        lastError = null;
-        phase = SyncPhase.idle;
-        _retryIn(retryLaterDelay(e.retryAfter));
+        // 409 SYNC-BUSY / 503 (push, actions, pull or /me): not a failure and not
+        // a verdict on the changes. The whole cycle is run again later; the same
+        // batch is resent (what was applied is replayed identically).
+        final now = _clock();
+        _busyRetries++;
+        _busySince ??= now;
+        final delay = retryLaterDelay(e.retryAfter, attempt: _busyRetries, jitter: _random.nextDouble());
+        _notBefore = now.add(delay);
+        if (now.difference(_busySince!) >= busyAlertAfter) {
+          lastError = S(session.language).t('sync_server_busy');
+          phase = SyncPhase.error;
+        } else {
+          lastError = null;
+          phase = SyncPhase.idle;
+        }
+        _retryIn(delay);
         return false;
       }
       lastError = e.isNetwork ? null : '${e.code}: ${e.message}';
@@ -320,7 +364,8 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         await api.send(method, path, a.payload['body']);
         await db.removeOutbox(a.seq);
       } on ApiException catch (e) {
-        if (e.isNetwork || e.status == null || (e.status ?? 500) >= 500) rethrow;
+        // Retry later (503, 409 SYNC-BUSY) is never « already applied »: keep the action.
+        if (e.isRetryLater || e.isNetwork || e.status == null || (e.status ?? 500) >= 500) rethrow;
         if (e.status == 409 || e.status == 404) {
           // already applied / no longer relevant
           await db.removeOutbox(a.seq);

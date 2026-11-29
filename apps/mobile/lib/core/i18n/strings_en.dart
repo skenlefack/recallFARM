@@ -49,6 +49,7 @@ const Map<String, String> kStringsEn = {
   'month': 'month',
   'offline': 'Offline',
   'syncing': 'Syncing…',
+  'sync_server_busy': 'Server busy: your entries are kept and will be sent as soon as possible.',
   'sync_error_short': 'Sync failed',
   'pending_sync_one': '1 entry will be sent when the network is back.',
   'pending_sync_many': '{n} entries will be sent when the network is back.',

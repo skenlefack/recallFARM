@@ -55,6 +55,7 @@ const Map<String, String> kStringsFr = {
   // Connection & sync
   'offline': 'Hors ligne',
   'syncing': 'Synchro…',
+  'sync_server_busy': 'Serveur occupé : vos saisies sont gardées et partiront dès que possible.',
   'sync_error_short': 'Synchro en échec',
   'pending_sync_one': '1 saisie sera envoyée au retour du réseau.',
   'pending_sync_many': '{n} saisies seront envoyées au retour du réseau.',
