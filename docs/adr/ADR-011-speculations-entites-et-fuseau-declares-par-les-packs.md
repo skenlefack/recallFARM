@@ -1,6 +1,6 @@
 # ADR-011 — Les spéculations, l'espèce des entités, la validité réglementaire et le fuseau viennent des packs
 
-Statut : ACCEPTE (architecte, 2026-11-29, Q-PAR-SPEC-01). Spécification : `packages/params/ENGINES.md` §1, §4 à §6.
+Statut : ACCEPTE (architecte, 2026-11-29, Q-PAR-SPEC-01 ; révisé après la revue v11). Spécification : `packages/params/ENGINES.md` §1, §4 à §6.
 
 ## Contexte
 EF-PAR-01 (dossier 12 §1 et §11) : « aucun comportement propre à une espèce n'est codé en dur ». Le code contient
@@ -22,38 +22,51 @@ immuables (ADR-007) : `filiere.*@1.0.0` ne portera jamais ces informations.
    pays ; `timezone` dans le pack pays. **Retenue.**
 
 ## Décision
-- Pack filière : `speculations` (alias, le premier est canonique, unicité entre packs publiés) et `entities`
-  (`{ <batch|dog|animal>: { species, validity_rule? } }`). Le code ne connaît que les types d'entités neutres.
-- Moteurs partagés TS et Dart : `speculationIndex`/`filierePackFor` (normalisation ASCII), `selectPacks` (plus haute
-  semver par code), `entities` en sortie de `resolvePacks`, `entityValidity`. Vecteurs communs
-  `vectors/speculations.json` (codes fictifs) ; le groupe `repo` montre que **toute** valeur de l'ancienne table
-  sélectionne le même pack : aucune migration de `farms.speculations`, aucune colonne ajoutée (les chiens n'ont pas de
-  colonne `species` : l'espèce est dérivée de la pile, puis de la pile sans exploitation du pays).
-- Rétrocompatibilité : un pack sans liste a des alias **implicites** (suffixe du code + espèces texte de ses objets),
-  qui gardent `chien` et `volaille` si une version 1.0.0 reste servie. On ne recopie pas les alias d'une autre version :
-  le seul cas réel (version servie publiée par le studio, source 1.1.0 mise en `teste`) n'a aucune version publiée
-  qui les porte.
-- Studio : alias en conflit, alias retiré alors que des fermes l'utilisent, espèce ou maladie inconnues de la pile :
-  refus de publication et de retour arrière. Changement d'alias ou de `validity_rule` : aucun recalcul de rappels.
+- Pack filière : `speculations` (alias, le premier est canonique, unicité entre packs servis) et `entities`
+  (`{ <batch|dog|animal>: { species, validity_rule? } }`). Le code ne connaît que les types d'entités neutres et le fait
+  que `dog` n'a pas de colonne d'espèce.
+- Moteurs partagés TS et Dart (ENGINES.md §4-§5, vecteurs `vectors/speculations.json` v2 à codes fictifs) :
+  `speculationIndex` en **deux passes** (listes explicites, puis implicites), `filierePackFor` (normalisation limitée à
+  4 caractères d'espacement et A-Z, codée à la main), `selectPacks` (tous les `global` triés par code, plus haute semver par
+  code), `entities` en sortie de `resolvePacks`, `entityOf` (repli du chien sur les filières disponibles, lot sur un
+  `species_profile`) et `entityValidity`. Aucune migration de `farms.speculations` ni colonne ajoutée : le groupe `repo`
+  montre que toute valeur de l'ancienne table sélectionne le même pack.
+- **Rétrocompatibilité** (revue v11 B1) : une version sans ces champs a des alias **et des entités implicites**, tirés de
+  ses propres objets (espèces des objets puis suffixe du code ; formulaires `applies_to` d'un type d'entité ; validité tirée
+  du premier protocole résolu à récurrence `certificate`). Une 1.0.x encore servie garde donc les fermes `chien`/`volaille`,
+  l'espèce de tous les chiens et des lots et la validité rage (groupe `repo_legacy`, sur les octets exacts des 1.0.0). On ne
+  recopie rien d'une autre version : le cas réel (version servie publiée par le studio) n'a aucune version publiée qui porte
+  les champs.
+- Contrôles communs au studio (validation, publication, retour arrière) et à l'import des sources au démarrage (une erreur
+  met la source en `teste` au lieu de la publier, revue v11 M1) : alias en conflit, alias ou type d'entité effectifs retirés
+  alors qu'ils sont utilisés, espèce ou maladie inconnues de la pile. Une source dont `(code, version)` existe avec un autre
+  contenu n'est jamais importée (journal `error`). Un brouillon part de la version servie.
+- Recalcul des rappels quand l'entité **effective** change d'espèce ; aucun pour un changement d'alias ou de règle de validité.
+- Saisie de `farms.speculations` : seules les valeurs ajoutées sont contrôlées (une ferme ancienne qui porte `porcin` ne
+  voit pas sa modification hors ligne refusée).
 - Champs d'API `rabies_status` / `rabies_valid_until` **inchangés** (contrat, synchro, mobile) : ils portent la validité
   de la maladie déclarée par `validity_rule`. Un renommage générique serait une version majeure de l'API (hors lot).
-- Fuseau : `timezone` du pack pays (dates métier) ; `config.tz` = `TZ`, sinon pack de `DEFAULT_COUNTRY`, sinon UTC
-  (journal `error`). `pays.CM@1.2.0` arrivera avec le code qui lit ce champ.
+- Fuseau : `timezone` du pack pays (dates métier) ; `TZ` reste **obligatoire en production** (le pack n'est lu qu'après la
+  base) ; ailleurs `TZ`, sinon le pack de `DEFAULT_COUNTRY`, sinon UTC. `pays.CM@1.2.0` arrivera avec le code qui lit ce champ.
 - Mating checks : la table vient de `sire_type`/`dam_type` ou, à défaut, de l'identifiant (UUID cherché dans `dogs`
   puis dans `animals`), jamais de l'espèce.
 
 ## Conséquences
-- `filiere.canin@1.1.0` et `filiere.volaille@1.1.0` sont publiés au démarrage (ADR-007 règle 3), 1.0.0 est retirée.
-  `param_version` des nouvelles saisies change (RG-PAR-03 : l'historique garde 1.0.0).
-- Tant que le code n'est pas implémenté, les nouveaux champs sont ignorés (tests params/studio verts). Le vecteur
-  `speculations.json` n'est branché sur aucun test existant. Deux tests suivent les versions du dépôt et sont à adapter
-  par leurs propriétaires : copie mobile `assets/packs` (`bundled_packs_test.dart`) et `pilot.e2e-spec.ts:132`.
+- `filiere.canin@1.1.0` et `filiere.volaille@1.1.0` sont publiés au démarrage (ADR-007 règle 3), 1.0.0 est retirée, sans
+  recalcul (espèces effectives identiques). `param_version` des nouvelles saisies change (RG-PAR-03 : l'historique garde 1.0.0).
+- **Fusion** (revue v11 M5) : cette branche change les versions des packs du dépôt. Elle rend rouges `bundled_packs_test.dart`
+  (copie mobile `assets/packs`), `pilot.e2e-spec.ts:132` et laisse le seed écrire un `param_version` vers `filiere.*@1.0.0`.
+  Elle ne se fusionne dans une branche d'intégration **qu'avec** R-SPEC-1 (copie des assets) et R-SPEC-7 (e2e pilote, seed),
+  dans la même fusion. Le vecteur `speculations.json` n'est branché sur aucun test existant.
+- Déploiement : contrôle préalable **bloquant** avant le code de R-SPEC-1 (`docs/DEPLOIEMENT.md` §5) : versions servies des
+  packs filière et origine (`published_by`), existence d'une version ≥ 1.1.0 en base.
 - Changements de comportement voulus : le filtre `?speculation=` des organisations inclut tous les alias (dont
   `canin`) ; la couverture rage compte aussi les fermes `pension_canine`/`dressage`/`canin` ; le mobile reconnaît
-  les mêmes alias que le serveur.
+  les mêmes alias que le serveur ; le mobile prend tous les packs `global`.
+- Le manifeste d'une ferme inclut les filières qui fournissent le repli du chien (parité serveur et téléphone).
 - Volumétrie (50 000 fermes) : l'index d'alias est calculé avec la pile mise en cache (O(nombre de packs)) ; les
-  comptes d'adoption du studio restent un balayage de `farms` par pack (rare, < 50 ms) : aucun index ajouté.
-  Le tableau de bord d'organisation filtre d'abord par `organisation_id`.
+  comptes d'adoption et d'utilisation du studio restent un balayage de `farms` ou des sujets par pack (rare, < 50 ms) :
+  aucun index ajouté. Le tableau de bord d'organisation filtre d'abord par `organisation_id`.
 - Restent hors de cette décision (questions ouvertes) : les indicateurs « ponte » calculés en dur (Q-PAR-SPEC-02),
-  les spéculations d'activité `cooperative`/`veterinaire` (Q-PAR-SPEC-03), les écrans web et mobile qui listent les
-  espèces (requests.md).
+  les spéculations d'activité `cooperative`/`veterinaire` (Q-PAR-SPEC-03), les dates métier par pays et le fuseau du mobile
+  (Q-PAR-SPEC-04), les écrans web et mobile qui listent les espèces (requests.md).
