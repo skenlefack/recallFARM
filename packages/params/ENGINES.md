@@ -175,8 +175,10 @@ sont jamais réécrites. Une spéculation d'activité sans filière (`cooperativ
 
 Contrôle d'une saisie de `farms.speculations` (création, modification, import, synchro) : seules les valeurs **ajoutées** par
 rapport à la ligne stockée sont contrôlées (une valeur déjà stockée n'est jamais refusée, même si plus aucun pack ne la porte :
-une modification hors ligne d'une ferme ancienne ne se perd pas) ; une valeur ajoutée est acceptée si elle est un alias de
-l'index, le code d'un `species_profile` de la pile sans exploitation du pays, ou une activité (Q-PAR-SPEC-03).
+une modification hors ligne d'une ferme ancienne ne se perd pas). La comparaison se fait **après normalisation** des deux
+côtés : `Porcin` ou ` porcin` renvoyés pour une valeur stockée `porcin` ne sont pas des ajouts. Une valeur ajoutée est
+acceptée si sa forme normalisée est un alias de l'index, le code d'un `species_profile` de la pile sans exploitation du pays,
+ou une activité (Q-PAR-SPEC-03, question ouverte au PO) ; elle est stockée telle que saisie.
 
 Serveur seulement (organisations, studio), vecteurs `server_only` :
 - `aliasesOf(speculation)` : alias effectifs du pack de cette spéculation ; inconnue → `[saisie normalisée]` ;
@@ -194,8 +196,9 @@ Seuls les packs `filiere` de la pile comptent, **dans l'ordre de la pile** (ordr
   (`type_inconnu`). Déclaration valide : objet aux seules clés `species` (snake, obligatoire) et `validity_rule` (facultative,
   objet aux seules clés `disease` snake et `default_every_days` entier 1..3650). Sinon ignorée **en entier** (`invalide`,
   contrôlé avant le doublon). `source: "declaree"`.
-- `entities` absent, ou présent mais pas un objet (alors signalé dans `entities_invalid`) : entités **implicites**, pour les
-  versions publiées avant 1.1.0. Pour chaque type, le premier objet `form` du pack (ordre des objets) dont `applies_to` vaut
+- `entities` vaut `{}` : **aucune** entité (pas de régime implicite).
+- `entities` absent, ou présent mais pas un objet (alors signalé dans `entities_invalid`) : entités **implicites**. Ce régime
+  ne sert qu'aux versions publiées avant 1.1.0 : toute nouvelle version filière doit porter `entities` (§4.5). Pour chaque type, le premier objet `form` du pack (ordre des objets) dont `applies_to` vaut
   ce type et dont `species` est un texte snake ; `source: "implicite"` ; `validity_rule` implicite = premier
   `vaccination_protocol` **résolu** (ordre de la résolution) dont `species` = cette espèce et dont `recurring` porte
   `certificate: true`, un `disease` snake et un `every_days` entier 1..3650 → `{ disease: recurring.disease,
@@ -216,6 +219,10 @@ filière disponibles (§4.1, plus haute version par code, triés par code) :
 4. sinon `null` : écriture refusée en 422 `fields.species` ; lecture d'un sujet existant : `species = null`, aucun protocole,
    journal `warn`.
 
+Provenance (RG-PAR-03, vecteurs `entity_of`, champ `param_version`) : quand l'entité vient du repli (`from: "base"`) et que son
+`pack` n'est pas dans la pile de la ferme, le `param_version` enregistré pour ce sujet est celui de la ferme suivi de
+`+<pack>@<version>` du pack de repli (même forme `pack@version` que les autres éléments, donc lisible par les mêmes analyseurs).
+
 Le manifeste d'une ferme (`/params/manifest`, pull de synchro) contient sa pile **et** les packs filière qui fournissent
 l'étape 2 pour un type absent de sa pile, pour que le téléphone calcule la même chose. Limite connue : les protocoles d'un
 chien restent ceux de la résolution de la ferme (au Cameroun, `chien_cm` est dans `pays.CM` : servi à toutes les fermes) ;
@@ -231,28 +238,46 @@ un pays qui mettrait ses protocoles canins dans une filière ne les servirait pa
 - Une source dont `(code, version)` existe déjà en base avec un **contenu différent** (empreinte du contenu canonique, la même
   que pour la signature) n'est jamais importée : journal `error` « même version, contenu différent : donner un numéro libre à la
   source ». Contrôle préalable au déploiement : `docs/DEPLOIEMENT.md` §5.
+- **Corrections en avant** : une fois des fermes rattachées par les alias de 1.1.0 (`aviculture`, `pension_canine`...), un retour
+  arrière de `filiere.canin` ou `filiere.volaille` sous 1.1.0 est refusé (§4.5) ; on corrige par une 1.1.x ou plus.
+- Numérotation : toute version créée au studio est **strictement supérieure** à toutes les versions connues du pack : celles de
+  la base (tout statut) **et** celle de la source du dépôt que l'API importe (`packages/params/packs`, la même que l'APK
+  embarque). Sans cela, l'APK embarquerait une version plus haute que la version servie (contre-revue v11 N-M1).
 
 ### 4.5 Contrôles de publication (studio ET import des sources au démarrage)
 Une seule fonction (`filiereMetadataIssues`) sert au studio (validation, publication, retour arrière) et à `ensureSourcePacks`.
 Au démarrage, une erreur empêche la publication de la source : elle est insérée au statut `teste`, journal `error` avec les
-erreurs (jamais publiée en silence). Comparaison avec la version **servie** du même pack et les autres packs filière servis.
+erreurs (jamais publiée en silence). Comparaison avec la version **servie** du même pack, les autres packs filière servis
+**et les autres sources du même démarrage** : deux sources qui se disputent un alias (aucune servie, ou les deux nouvelles)
+passent **toutes les deux** en `teste`, avec un journal `error` qui nomme les deux (jamais « la première du tri publiée »).
 
 Erreurs :
-- nouvelle version filière sans `speculations` explicite valide ; `entities` invalide (forme, clé inconnue, type hors
-  `batch|dog|animal`) ; `speculations` ou `entities` sur un autre niveau ;
+- nouvelle version filière sans `speculations` explicite valide, ou sans `entities` (objet ; `{}` si le pack ne fournit
+  aucune entité) ; `entities` invalide (forme, clé inconnue, type hors `batch|dog|animal`) ; `speculations` ou `entities` sur
+  un autre niveau ;
 - alias déjà effectif (explicite ou implicite) dans un autre pack filière servi (`speculations[i]`, « alias X déjà déclaré par filiere.Y ») ;
 - alias effectif de la version servie absent de la nouvelle version, alors que des fermes non supprimées l'utilisent (nombre
   de fermes) ;
 - type d'entité effectif (déclaré ou implicite) de la version servie absent de la nouvelle version, ou d'une autre espèce,
-  alors que des sujets non supprimés de ce type existent ;
+  alors que des sujets non supprimés de ce type ont leur entité **fournie par ce pack**, avant ou après le changement
+  (`entityOf(type, ferme).pack` est ce pack, ferme par ferme ; calcul par groupe de fermes de même pays, mêmes spéculations et
+  même organisation, une résolution par groupe). Les sujets dont l'entité vient d'un autre pack ne comptent pas ;
 - `species` qui n'est pas un `species_profile` de la pile ; `validity_rule.disease` qui n'est pas une `disease` de la pile.
 
 Avertissements : alias retiré que plus aucune ferme n'utilise ; entité déjà fournie par un autre pack filière servi avec une
 autre espèce (la première de la pile de chaque ferme l'emporte).
 
+**Forçage** (studio seulement, contre-revue v11 N-M2) : l'erreur « type d'entité retiré ou changé d'espèce » peut être levée
+pour une publication ou un retour arrière par `force_entities: { reason }` (motif de 10 à 1000 caractères), à condition qu'une
+**autre** personne que l'auteur de l'action, de rôle relecteur, l'ait approuvé (quatre yeux, RG-PAR-04 ; pour un retour
+arrière, approbation enregistrée sur la version cible avant l'action). L'action écrit dans `param_publications` une ligne
+`force_entities` (motif, nombre de sujets concernés par type, auteur, approbateur) et le recalcul sur entité effective (plus
+bas) s'applique. Aucune autre erreur ne se force. Au démarrage, jamais de forçage : la source reste en `teste`.
+
 Studio : un brouillon (`createDraft`) part de la version **servie** (plus haute semver publiée hors déploiement progressif ;
-à défaut la plus haute publiée ou retirée), jamais d'une version `teste`, `en_revue` ou `brouillon` ; le numéro proposé reste
-supérieur à toutes les versions existantes. Les métadonnées se saisissent dans l'éditeur du studio (`PATCH
+à défaut la plus haute publiée ou retirée), jamais d'une version `teste`, `en_revue` ou `brouillon` ; le numéro proposé
+(et tout numéro fourni) est strictement supérieur à toutes les versions de la base et à la version de la source du dépôt
+(§4.4, sinon 422 `version`). Les métadonnées se saisissent dans l'éditeur du studio (`PATCH
 /v1/studio/versions/{id}` porte déjà tout le contenu, premier niveau compris). Le diff (`diffPacks`) montre les changements de
 `speculations`, `entities`, `timezone` et `phone`.
 
@@ -260,6 +285,17 @@ Recalcul après publication (`protocolsToRecompute`) : on compare les entités *
 filière servi et pour les filières de repli (§4.3) ; tout type dont l'espèce change (apparition et disparition comprises) →
 les protocoles servis de l'ancienne et de la nouvelle espèce. Un changement d'alias ou de `validity_rule` seul ne recalcule
 rien (protocoles choisis par espèce, validité calculée à la lecture). 1.0.0 → 1.1.0 : espèces identiques, aucun recalcul.
+
+### 4.6 Versions effectives sur le téléphone (`effectiveAvailable`, Dart, vecteurs `pinning`)
+Le téléphone ne prend plus « la plus haute version installée » dès qu'il a reçu un manifeste (contre-revue v11 N-M1, N-m7) :
+- **aucun manifeste reçu** pour la ferme active (premier lancement hors ligne) : plus haute version installée par code, packs
+  embarqués compris (amorçage) ;
+- **dernier manifeste reçu** (stocké par ferme, remplacé à chaque tirage réussi) : pour chaque entrée, la version exacte du
+  manifeste si elle est installée ; sinon la plus haute installée de ce code en attendant le téléchargement (code signalé dans
+  `pending`, journal) ; un pack installé **absent** du manifeste n'est ni résolu ni utilisé pour le repli (§4.3) ;
+- sortie triée par code ; elle sert d'`available` à `selectPacks`, à l'index des alias et au repli.
+Ainsi un retour arrière du serveur, ou une version servie plus basse que l'embarquée, est suivi par le téléphone au tirage
+suivant. Le serveur n'est pas concerné (il résout déjà avec `pickVersions`).
 
 ## 5. Validité réglementaire d'une entité (`entityValidity`, TS et Dart)
 
@@ -275,8 +311,8 @@ Entrée : entité (§4.2-§4.3), protocoles `vaccination_protocol` résolus **da
 Sortie : `{ status, valid_until, last_date, every_days }`. Les champs d'API `rabies_status` / `rabies_valid_until` des chiens
 (contrat et colonnes de synchro inchangés) portent cette validité, quelle que soit la maladie déclarée.
 
-Tests : `packages/params/vectors/speculations.json` (version 2 ; groupes `index`, `select`, `entities`, `entity_of`,
-`validity`, `repo`, `repo_legacy` en TS et Dart ; `server_only` en TS), à brancher par l'implémenteur
+Tests : `packages/params/vectors/speculations.json` (version 3 ; groupes `index`, `select`, `entities`, `entity_of`,
+`validity`, `repo`, `repo_legacy` en TS et Dart ; `pinning` en Dart ; `server_only` en TS), à brancher par l'implémenteur
 (`apps/api/src/params/engine/speculations.spec.ts`, `apps/mobile/test/engines/speculations_test.dart`).
 
 ## 6. Fuseau horaire du pays (`timezone` du pack pays)
