@@ -1,0 +1,103 @@
+# Alertes d'exploitation (dossier 15 §2 SLO et §8, lot P0.2). Les metriques `rf_*` et `http_request_*`
+# sont celles du contrat GET /v1/metrics (docs/plan/requests.md) ; tant qu'elles n'existent pas, ces regles
+# restent silencieuses (pas de donnee) et ApiMetricsDown previent. Tests : prometheus/tests/alerts.test.yml.
+groups:
+  - name: recallfarm-disponibilite
+    rules:
+      - alert: ApiDown
+        expr: probe_success{job="api-ready"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "API injoignable ou non prete (/v1/ready) depuis 2 min"
+          action: "Astreinte technique ; RB-01 si une mise a jour vient d'etre deployee"
+      - alert: ApiMetricsDown
+        expr: up{job="api"} == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Les metriques de l'API ne sont pas collectees (GET /v1/metrics)"
+          action: "Les alertes de taux d'erreur, de file et de SMS sont aveugles : verifier l'endpoint et METRICS_TOKEN"
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL ne repond pas a l'exporter"
+          action: "RB-05 si la base est perdue"
+      - alert: TlsCertificateExpiresSoon
+        expr: (probe_ssl_earliest_cert_expiry - time()) < 14 * 86400 and probe_ssl_earliest_cert_expiry > 0
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "Certificat TLS expirant dans moins de 14 jours"
+          action: "Verifier le renouvellement Let's Encrypt (Caddy)"
+
+  - name: recallfarm-slo
+    rules:
+      - alert: ApiErrorRateHigh
+        expr: |
+          sum(rate(http_request_duration_seconds_count{job="api",status_code=~"5.."}[5m]))
+            / sum(rate(http_request_duration_seconds_count{job="api"}[5m])) > 0.02
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Taux d'erreur 5xx de l'API superieur a 2 % sur 5 min"
+          action: "Astreinte technique ; gel du deploiement ; RB-01"
+      - alert: SyncPushLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="api",route="/v1/sync/push"}[10m]))) > 0.8
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "POST /v1/sync/push p95 superieur a 800 ms (SLO)"
+          action: "Verifier la base (verrous, index) et la taille des lots"
+      - alert: SyncRejectedRateHigh
+        expr: |
+          sum(rate(rf_sync_push_changes_total{result="rejected"}[15m]))
+            / clamp_min(sum(rate(rf_sync_push_changes_total[15m])), 0.001) > 0.01
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Plus de 1 % de changements de synchro rejetes"
+          action: "Regarder la version d'appli concernee ; geler le deploiement mobile"
+
+  - name: recallfarm-messagerie
+    rules:
+      - alert: OutboundQueueBacklog
+        expr: sum(rf_outbound_queue_depth) > 1000
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "File d'envoi (SMS/USSD/WhatsApp) superieure a 1000 messages"
+          action: "Verifier l'agregateur ; RB-03 (bascule SMS)"
+      - alert: SmsFailureRateHigh
+        expr: |
+          sum(rate(rf_sms_sent_total{status="failed"}[15m]))
+            / clamp_min(sum(rate(rf_sms_sent_total[15m])), 0.001) > 0.05
+        for: 15m
+        labels: { severity: critical }
+        annotations:
+          summary: "Plus de 5 % d'envois SMS en echec sur 15 min"
+          action: "RB-03 : basculer vers le second agregateur"
+      - alert: SmsQueueLagHigh
+        expr: max(rf_outbound_oldest_pending_seconds{channel="sms"}) > 900
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Le plus ancien SMS en attente a plus de 15 min (SLO rappel)"
+          action: "RB-03 : bascule vers le second agregateur"
+      - alert: PaymentWebhookPending
+        expr: max(rf_payments_pending_webhook_oldest_seconds) > 1800
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Un paiement attend son webhook depuis plus de 30 min"
+          action: "RB-04 : rapprochement manuel, contacter l'agregateur"
+      - alert: RemindersRecomputeFailing
+        expr: increase(rf_reminders_recompute_failures_total[30m]) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Echec du recalcul de rappels"
+          action: "Voir les journaux Loki (service api, filtre recompute) ; docs/DEPLOIEMENT.md §5"

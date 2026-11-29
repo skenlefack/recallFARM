@@ -1,0 +1,84 @@
+# promtool test rules prometheus/tests/alerts.test.yml
+rule_files:
+  - ../alerts.yml
+evaluation_interval: 1m
+tests:
+  - name: API down declenche ApiDown apres 2 min
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="api-ready",instance="http://api:3000/v1/ready"}'
+        values: "1 1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ApiDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ApiDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: api-ready, instance: "http://api:3000/v1/ready" }
+            exp_annotations:
+              summary: "API injoignable ou non prete (/v1/ready) depuis 2 min"
+              action: "Astreinte technique ; RB-01 si une mise a jour vient d'etre deployee"
+
+  - name: file d'envoi superieure a 1000
+    interval: 1m
+    input_series:
+      - series: 'rf_outbound_queue_depth{channel="sms"}'
+        values: "900+0x3 1200+0x10"
+      - series: 'rf_outbound_queue_depth{channel="ussd"}'
+        values: "0+0x14"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: OutboundQueueBacklog
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OutboundQueueBacklog
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "File d'envoi (SMS/USSD/WhatsApp) superieure a 1000 messages"
+              action: "Verifier l'agregateur ; RB-03 (bascule SMS)"
+
+  - name: echecs SMS au-dessus de 5 pour cent
+    interval: 1m
+    input_series:
+      - series: 'rf_sms_sent_total{status="sent"}'
+        values: "0+90x40"
+      - series: 'rf_sms_sent_total{status="failed"}'
+        values: "0+10x40"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SmsFailureRateHigh
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Plus de 5 % d'envois SMS en echec sur 15 min"
+              action: "RB-03 : basculer vers le second agregateur"
+
+  - name: 3 pour cent d'echecs SMS ne declenche pas
+    interval: 1m
+    input_series:
+      - series: 'rf_sms_sent_total{status="sent"}'
+        values: "0+97x40"
+      - series: 'rf_sms_sent_total{status="failed"}'
+        values: "0+3x40"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SmsFailureRateHigh
+        exp_alerts: []
+
+  - name: taux d'erreur 5xx au-dessus de 2 pour cent
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{job="api",status_code="200",route="/v1/farms"}'
+        values: "0+95x20"
+      - series: 'http_request_duration_seconds_count{job="api",status_code="500",route="/v1/farms"}'
+        values: "0+5x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ApiErrorRateHigh
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Taux d'erreur 5xx de l'API superieur a 2 % sur 5 min"
+              action: "Astreinte technique ; gel du deploiement ; RB-01"

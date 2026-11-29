@@ -1,0 +1,102 @@
+# Observabilite RecallFarm : Prometheus + Grafana + Loki/Promtail + sondes (dossier 15 §8).
+#   cp .env.example .env   # renseigner GRAFANA_ADMIN_PASSWORD
+#   docker compose -f infra/observability/docker-compose.observability.yml --env-file .env up -d     (ou : make obs)
+# Se branche sur le reseau de la pile applicative (OBS_COMPOSE_NETWORK, defaut recallfarm_backend) : la pile
+# `docker compose up` doit tourner (sinon les cibles sont DOWN et l'alerte ApiDown se declenche : c'est voulu).
+# Aucun port n'est ouvert sur Internet : Prometheus/Loki en 127.0.0.1, Grafana derriere Caddy/nginx (README).
+name: recallfarm-obs
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  prometheus:
+    <<: *restart
+    image: prom/prometheus:v3.1.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
+      - --web.enable-lifecycle
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [obs, app]
+
+  blackbox:
+    <<: *restart
+    image: prom/blackbox-exporter:v0.25.0
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes:
+      - ./blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    networks: [obs, app]
+
+  postgres-exporter:
+    <<: *restart
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    environment:
+      # Role lecture seule recommande (pg_monitor) ; sinon l'utilisateur de l'application.
+      DATA_SOURCE_NAME: postgresql://${OBS_PG_USER:-${POSTGRES_USER:-recallfarm}}:${OBS_PG_PASSWORD:-${POSTGRES_PASSWORD:?définir POSTGRES_PASSWORD}}@${OBS_PG_HOST:-postgres}:5432/${POSTGRES_DB:-recallfarm}?sslmode=disable
+    networks: [obs, app]
+
+  loki:
+    <<: *restart
+    image: grafana/loki:3.3.2
+    command: ["-config.file=/etc/loki/loki.yml"]
+    ports: ["127.0.0.1:${LOKI_PORT:-3100}:3100"]
+    volumes:
+      - ./loki/loki.yml:/etc/loki/loki.yml:ro
+      - lokidata:/loki
+    networks: [obs]
+
+  promtail:
+    <<: *restart
+    image: grafana/promtail:3.3.2
+    command: ["-config.file=/etc/promtail/promtail.yml"]
+    volumes:
+      - ./promtail/promtail.yml:/etc/promtail/promtail.yml:ro
+      # Lecture seule : decouverte des conteneurs de la pile par etiquette compose.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [loki]
+    networks: [obs]
+
+  grafana:
+    <<: *restart
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?définir GRAFANA_ADMIN_PASSWORD dans .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/recallfarm-slo.json
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3001}:3000"]
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    depends_on: [prometheus, loki]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health | grep -q ok"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [obs]
+
+volumes:
+  promdata:
+  lokidata:
+  grafanadata:
+
+networks:
+  obs:
+  app:
+    external: true
+    name: ${OBS_COMPOSE_NETWORK:-recallfarm_backend}

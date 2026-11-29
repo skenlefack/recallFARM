@@ -1,0 +1,32 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs: [{ targets: ["localhost:9090"] }]
+
+  # Sonde de disponibilite (SLO 99,5 %) : GET /v1/ready (base + Redis), depuis le reseau de la pile.
+  # Les sondes externes depuis 2 regions (dossier 15 §2) completent ce signal : voir README.
+  - job_name: api-ready
+    metrics_path: /probe
+    params: { module: [http_2xx] }
+    static_configs: [{ targets: ["http://api:3000/v1/ready"] }]
+    relabel_configs:
+      - { source_labels: [__address__], target_label: __param_target }
+      - { source_labels: [__param_target], target_label: instance }
+      - { target_label: __address__, replacement: blackbox:9115 }
+
+  # Metriques applicatives : contrat dans docs/plan/requests.md (GET /v1/metrics, a implementer par le backend).
+  # Tant que l'endpoint n'existe pas la cible est DOWN (alerte ApiMetricsDown, severite warning).
+  - job_name: api
+    metrics_path: /v1/metrics
+    static_configs: [{ targets: ["api:3000"] }]
+
+  - job_name: postgres
+    static_configs: [{ targets: ["postgres-exporter:9187"] }]
+
+  - job_name: loki
+    static_configs: [{ targets: ["loki:3100"] }]

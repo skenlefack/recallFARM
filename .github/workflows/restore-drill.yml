@@ -1,0 +1,33 @@
+name: Restore drill
+
+# Preuve mensuelle que la chaine sauvegarde -> restauration fonctionne (dossier 15 §7, RB-05/RB-06).
+# Le test cree une base jetable, sauvegarde (chiffre), restaure dans une base vierge, compare lignes et
+# migrations, et verifie que 4 cas d'echec sont detectes. Echec = workflow rouge = notification GitHub.
+# Le drill sur la VRAIE derniere sauvegarde de recette se fait a la main (docs/DEPLOIEMENT.md §6, RB-06).
+on:
+  schedule:
+    - cron: "17 3 1 * *"
+  workflow_dispatch:
+  pull_request:
+    paths: ["infra/scripts/**", ".github/workflows/restore-drill.yml"]
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    container: postgis/postgis:16-3.4
+    services:
+      db:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: recallfarm
+          POSTGRES_PASSWORD: drill
+        options: >-
+          --health-cmd "pg_isready -U recallfarm" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      PGHOST: db
+      PGUSER: recallfarm
+      PGPASSWORD: drill
+    steps:
+      - run: apt-get update -qq && apt-get install -y -qq git >/dev/null
+      - uses: actions/checkout@v4
+      - run: sh infra/scripts/test-backup-restore.sh

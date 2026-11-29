@@ -112,16 +112,57 @@ SELECT v.version, pub.action, pub.reason, pub.at FROM param_publications pub
 Comparer avec la `version` des fichiers de `packages/params/packs` : une ligne `studio` servie pour un
 pack dont la source change annonce une publication à faire au studio après le déploiement.
 
-## 6. Sauvegardes et restauration (RB-05)
-- `make backup` démarre le service `backup` : un `pg_dump -Fc` par jour dans `BACKUP_DIR`, empreinte SHA-256, rétention 14 jours.
-- Copier `BACKUP_DIR` hors de la machine (rclone vers un stockage dans le pays) : objectif RPO 24 h au pilote, 1 h en V1 (WAL, dossier `15`).
-- Sauvegarder aussi le volume `apikeys` (clés de signature) **une fois**, au coffre : sans elles, les certificats QR émis ne sont plus vérifiables.
-- Restauration : `make restore FILE=backups/recallfarm-AAAAMMJJ....dump`. Tester la restauration chaque mois (RB-06).
+## 6. Sauvegardes et restauration (RB-05, RB-06)
+**Objectifs** (dossier 15 §2) : RPO 1 h, RTO 4 h. **Etat reel au pilote** : dump quotidien, donc RPO reel **24 h**
+(ecart assume tant que l'archivage WAL n'existe pas, Q-OBS-04) ; RTO mesure ci-dessous. Conservation 35 jours.
 
-## 7. Supervision minimale
-- `docker compose ps` et la sonde `GET /v1/ready` (base + Redis) dans un moniteur externe (Uptime Kuma, healthchecks.io).
-- Journaux JSON de l'API : `docker compose logs api` ; rotation par le pilote `json-file` de Docker (`max-size: 50m`, à régler dans `/etc/docker/daemon.json`).
-- Indicateurs métier : journal des envois (`/admin/messages`), tableau de bord de l'organisation.
+**Sauvegarder.** `make backup` demarre le service `backup` : toutes les 24 h `infra/scripts/backup.sh` produit
+`recallfarm-AAAAMMJJTHHMMSSZ.dump` (pg_dump `-Fc`, snapshot coherent), un `.manifest` (nombre de lignes de chaque
+table, lu dans le meme snapshot) et un `.sha256`. Si `BACKUP_PASSPHRASE_HOST_FILE` pointe un fichier hors depot
+(`openssl rand -base64 48 > /etc/recallfarm/backup.pass; chmod 600`), le dump est chiffre AES-256 (`.dump.enc`) ; sans
+cela le script avertit « NON chiffree » : ne jamais copier un dump non chiffre hors machine. Rotation :
+`BACKUP_RETENTION_DAYS` (35). Copier `BACKUP_DIR` (dump + manifeste + empreinte) hors de la machine, dans une autre
+zone (rclone vers un stockage dans le pays) ; ranger la phrase de passe au coffre, **separee** des sauvegardes.
+Sauvegarder aussi le volume `apikeys` (cles de signature) **une fois**, au coffre : sans elles, les certificats QR
+emis ne sont plus verifiables.
+
+**Prouver une sauvegarde (a faire chaque mois, RB-06).**
+```bash
+make restore-verify FILE=recallfarm-20261129T020000Z.dump.enc   # nom du fichier dans BACKUP_DIR
+```
+`restore-verify.sh` verifie l'empreinte, dechiffre, restaure dans une base vierge jetable (`rf_restore_check_*`),
+controle PostGIS, le nombre de migrations (`MIN_MIGRATIONS`), l'egalite du nombre de lignes de chaque table avec le
+manifeste, puis supprime la base jetable. Code retour 0 = restauration prouvee. Noter date, fichier, duree et
+resultat dans le proces-verbal d'exploitation. `make test-backup` (et le workflow `restore-drill.yml`, chaque 1er du
+mois) rejoue la chaine sur des donnees de test et verifie que les 4 cas d'echec sont detectes.
+
+**Restaurer apres sinistre (RB-05), pas a pas.**
+1. Decider et noter l'heure ; ouvrir l'incident ; prevenir les eleveurs si la coupure depasse 30 min (SMS de service).
+2. Arreter l'ecriture : `docker compose stop api gateway` (la base reste seule).
+3. Choisir la sauvegarde la plus recente dont `restore-verify` est vert ; recuperer dump, `.manifest` et `.sha256`
+   depuis la copie hors machine dans `BACKUP_DIR` ; recuperer la phrase de passe au coffre.
+4. **Repeter la preuve sur une base jetable** : `make restore-verify FILE=...` (2 a 10 min selon la taille).
+5. Restaurer pour de vrai. Sur une base vierge (volume neuf) :
+   `docker compose exec -T postgres pg_restore -U recallfarm -d recallfarm --no-owner --clean --if-exists < recallfarm-....dump`
+   (dump chiffre : `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:backup.pass -in X.dump.enc -out X.dump`
+   d'abord ; un `.dump.enc` ne se pipe pas a pg_restore tel quel). `make restore FILE=...` fait la meme chose pour un `.dump` en clair.
+6. Redemarrer : `docker compose up -d api gateway` ; l'API applique les migrations manquantes au demarrage ;
+   verifier `GET /v1/ready`, la connexion d'un compte de test et la synchro d'un mobile.
+7. Les telephones renvoient leurs changements non synchronises (hors ligne d'abord) : la perte reelle est donc
+   inferieure au RPO pour les eleveurs actifs. Les paiements des dernieres heures : rapprochement manuel (RB-04).
+8. Rediger le compte rendu : heure de coupure, sauvegarde utilisee, perte estimee, duree totale (cible RTO 4 h).
+
+**Rejouee.** Etape 4 rejouee en local le 2026-11-29 : verification complete d une base de 46 tables /
+9 migrations en 10 s (donnees de test, petite base) ; exercice complet (etapes 1 a 8) a faire sur la recette avant le pilote.
+
+## 7. Supervision et alertes
+- Pile Prometheus + Grafana + Loki : `make obs`, `infra/observability/README.md` (tableau de bord SLO, 12 alertes
+  du dossier 15 §8, journaux des conteneurs). Decision : ADR-009.
+- Sondes externes depuis 2 regions (dossier 15 §2) en complement : `GET /v1/ready` (base + Redis) dans un
+  moniteur externe (Uptime Kuma, healthchecks.io).
+- Journaux JSON de l'API : `docker compose logs api` ou Grafana > Explore > Loki ; rotation par le pilote `json-file`
+  de Docker (`max-size: 50m`, a regler dans `/etc/docker/daemon.json`).
+- Indicateurs metier : journal des envois (`/admin/messages`), tableau de bord de l'organisation.
 
 ## 8. Brancher les vrais fournisseurs
 | Variable | Valeur | Effet |
