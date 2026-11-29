@@ -54,7 +54,7 @@ const Map<String, String> kStringsEn = {
   'sync_phase_busy': 'Server busy — entries kept, sent as soon as it answers',
   'pending_sync_busy_one': '1 entry will be sent as soon as the server answers.',
   'pending_sync_busy_many': '{n} entries will be sent as soon as the server answers.',
-  'action_gave_up': 'The server refused this action {n} times: it is no longer resent.',
+  'action_gave_up': 'The server refused this action {n} times over 24 h: resend it from here.',
   'sync_error_short': 'Sync failed',
   'pending_sync_one': '1 entry will be sent when the network is back.',
   'pending_sync_many': '{n} entries will be sent when the network is back.',

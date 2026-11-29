@@ -170,10 +170,24 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   /// The server answered « retry later » for [busyAlertAfter] in a row.
   bool get serverBusy => phase == SyncPhase.busy;
 
-  /// A queued action refused this many times by the server (5xx / 503, never
-  /// for lack of network) is given up: marked rejected (visible in Settings)
-  /// so that the other actions and the pull are not blocked forever.
+  /// A queued action is given up (marked rejected, visible and resendable from
+  /// Settings) only when the API answered it with another 5xx (500, 502, 504...)
+  /// at least this many times AND for at least [actionGiveUpAfter] since the
+  /// first of them. 503 and 409 SYNC-BUSY (« retry later ») never count: a
+  /// server outage never loses a farmer's action (orchestrator decision).
   static const int maxActionAttempts = 8;
+  static const Duration actionGiveUpAfter = Duration(hours: 24);
+
+  static String _firstFailureKey(int seq) => 'outbox.first_failure.$seq';
+
+  /// Resource of a queued call (`/reminders/r1/confirm` -> `/reminders/r1`): the
+  /// calls of one resource keep their order, so a deferred call defers the next
+  /// calls of the same resource within the cycle.
+  @visibleForTesting
+  static String actionResource(String path) {
+    final parts = path.split('/').where((p) => p.isNotEmpty).toList();
+    return '/${parts.take(2).join('/')}';
+  }
 
   void _endBusyStreak() {
     _busyRetries = 0;
@@ -238,9 +252,12 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     _notify();
     try {
       await _push();
-      await _replayActions();
+      final deferred = await _replayActions();
       await _pull();
       await _refreshParamsAndEntitlements(force: manual);
+      // an action kept for later: the cycle ends as « retry later » / failure,
+      // after the pull (the queue never starves the pull)
+      if (deferred != null) throw deferred;
       lastSyncAt = DateTime.now();
       await db.setKv(_kLastSync, lastSyncAt!.toUtc().toIso8601String());
       lastError = null;
@@ -374,7 +391,13 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   // ------------------------------------------------------------------ actions
 
-  Future<void> _replayActions() async {
+  /// Replays the queued REST calls. A call the server cannot take now (503,
+  /// 409 SYNC-BUSY, other 5xx) is kept and skipped with the later calls of the
+  /// same resource; the other calls and the pull go on. Returns the « retry
+  /// later » / server error to report at the end of the cycle, if any.
+  Future<ApiException?> _replayActions() async {
+    ApiException? deferred;
+    final blocked = <String>{};
     for (final a in await db.pendingActions()) {
       final method = (a.payload['method'] ?? 'POST').toString();
       final path = a.payload['path']?.toString();
@@ -382,21 +405,34 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         await db.removeOutbox(a.seq);
         continue;
       }
+      final resource = actionResource(path);
+      if (blocked.contains(resource)) continue; // keep the order within a resource
       try {
         await api.send(method, path, a.payload['body']);
         await db.removeOutbox(a.seq);
+        if (a.attempts > 0) await db.setKv(_firstFailureKey(a.seq), null);
       } on ApiException catch (e) {
         // No network: not counted, the cycle stops (offline).
         if (e.isNetwork || e.status == null) rethrow;
-        // Retry later (503, 409 SYNC-BUSY) or 5xx is never « already applied »: keep the
-        // action and stop the cycle, but give it up after maxActionAttempts refusals.
-        if (e.isRetryLater || (e.status ?? 500) >= 500) {
-          if (a.attempts + 1 >= maxActionAttempts) {
-            await db.markRejected(a.seq, S(session.language).t('action_gave_up', {'n': maxActionAttempts}));
+        if (e.isRetryLater) {
+          // 503 / 409 SYNC-BUSY: kept, never counted, never given up.
+          blocked.add(resource);
+          deferred ??= e;
+          continue;
+        }
+        if ((e.status ?? 500) >= 500) {
+          final now = _clock();
+          if (a.attempts == 0) await db.setKv(_firstFailureKey(a.seq), now.toUtc().toIso8601String());
+          final first = DateTime.tryParse(await db.getKv(_firstFailureKey(a.seq)) ?? '') ?? now;
+          if (a.attempts + 1 >= maxActionAttempts && now.difference(first) >= actionGiveUpAfter) {
+            await db.markRejected(a.seq, S(session.language).t('action_gave_up', {'n': a.attempts + 1}));
+            await db.setKv(_firstFailureKey(a.seq), null);
             continue;
           }
           await db.markAttempt(a.seq, '${e.status} ${e.code}');
-          rethrow;
+          blocked.add(resource);
+          deferred ??= e;
+          continue;
         }
         if (e.status == 409 || e.status == 404) {
           // already applied / no longer relevant
@@ -406,6 +442,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
     }
+    return deferred;
   }
 
   // ------------------------------------------------------------------ pull

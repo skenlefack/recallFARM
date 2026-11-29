@@ -362,25 +362,66 @@ void main() {
     t.engine.dispose();
   });
 
-  // Contre-revue v11 mn3: an action the server keeps refusing with 5xx does not
-  // starve the queue nor the pull forever.
-  test('action failing with 503 eight times: rejected with a text, the next action and the pull go on', () async {
+  // Orchestrator decision (mn3): 503 / 409 SYNC-BUSY never give an action up; the
+  // blocked action no longer blocks the next actions nor the pull.
+  test('action in 503 for 2 h: nothing given up nor counted, next actions and pull go on every cycle', () async {
     var now = DateTime.utc(2026, 11, 29, 10);
     final busy = _BusyApi(status: 503, retryAfter: '5', path: '/reminders/r1/confirm');
     final t = await build(busy, () => now, _ZeroRandom());
     await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
-    await t.engine.db.queueAction('POST', '/reminders/r2/confirm', {'note': 'y'});
-    for (var i = 1; i < SyncEngine.maxActionAttempts; i++) {
-      expect(await t.engine.sync(), isFalse, reason: 'attempt $i');
-      expect(await t.engine.db.rejectedEntries(), isEmpty);
+    final end = now.add(const Duration(hours: 2));
+    var cycles = 0;
+    var pulls = 0;
+    while (now.isBefore(end)) {
+      await t.engine.db.queueAction('POST', '/reminders/r2/confirm', {'n': cycles});
+      final before = busy.requests.where((r) => r.path.endsWith('/sync/pull')).length;
+      expect(await t.engine.sync(), isFalse);
+      if (busy.requests.where((r) => r.path.endsWith('/sync/pull')).length > before) pulls++;
+      expect([for (final a in await t.engine.db.pendingActions()) a.payload['path']], ['/reminders/r1/confirm'],
+          reason: 'r2 sent in the same cycle');
+      cycles++;
       now = now.add(t.engine.scheduledRetry!);
     }
-    expect(await t.engine.sync(), isTrue, reason: 'attempt ${SyncEngine.maxActionAttempts}: given up, cycle completes');
+    expect(pulls, cycles, reason: 'the pull ran in every cycle');
+    expect(await t.engine.db.rejectedEntries(), isEmpty, reason: 'never given up on 503');
+    expect((await t.engine.db.pendingActions()).single.attempts, 0, reason: '503 not counted');
+    t.engine.dispose();
+  });
+
+  test('calls of one resource keep their order: a deferred call defers the next calls of that resource only', () async {
+    final busy = _BusyApi(status: 503, retryAfter: '5', path: '/reminders/r1/confirm');
+    final t = await build(busy, null, _ZeroRandom());
+    await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'a': 1});
+    await t.engine.db.queueAction('POST', '/reminders/r1/snooze', {'a': 2});
+    await t.engine.db.queueAction('POST', '/reminders/r2/confirm', {'a': 3});
+    expect(await t.engine.sync(), isFalse);
+    expect(busy.requests.where((r) => r.path.endsWith('/reminders/r1/snooze')), isEmpty);
+    expect([for (final a in await t.engine.db.pendingActions()) a.payload['path']],
+        ['/reminders/r1/confirm', '/reminders/r1/snooze']);
+    expect(SyncEngine.actionResource('/reminders/r1/confirm'), '/reminders/r1');
+    t.engine.dispose();
+  });
+
+  test('action answered 500: counted; given up only after 8 attempts AND 24 h since the first, then resendable', () async {
+    var now = DateTime.utc(2026, 11, 29, 10);
+    final busy = _BusyApi(status: 500, retryAfter: null, path: '/reminders/r1/confirm');
+    final t = await build(busy, () => now, _ZeroRandom());
+    await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
+    await t.engine.db.queueAction('POST', '/reminders/r2/confirm', {'note': 'y'});
+    for (var i = 0; i < SyncEngine.maxActionAttempts + 4; i++) {
+      expect(await t.engine.sync(), isFalse);
+      now = now.add(const Duration(minutes: 30));
+    }
+    expect(await t.engine.db.rejectedEntries(), isEmpty, reason: '12 attempts but only 6 h: kept');
+    expect((await t.engine.db.pendingActions()).single.payload['path'], '/reminders/r1/confirm', reason: 'r2 sent');
+    now = DateTime.utc(2026, 11, 30, 10, 1); // 24 h after the first refusal
+    expect(await t.engine.sync(), isTrue, reason: 'given up: the cycle completes');
     final rejected = await t.engine.db.rejectedEntries();
     expect(rejected.single.payload['path'], '/reminders/r1/confirm');
-    expect(rejected.single.lastError, contains('${SyncEngine.maxActionAttempts}'));
-    expect(await t.engine.db.pendingActions(), isEmpty, reason: 'r2 sent');
-    expect(busy.requests.where((r) => r.path.endsWith('/sync/pull')), isNotEmpty);
+    expect(rejected.single.lastError, contains('24 h'));
+    // Settings « Réessayer » (retryRejected): pending again, counting from zero
+    await t.engine.db.retryRejected();
+    expect((await t.engine.db.pendingActions()).single.attempts, 0);
     t.engine.dispose();
   });
 
@@ -419,7 +460,7 @@ void main() {
   // Review v11 m5: decided — a 503 of the API on any request of the cycle (push,
   // actions, pull, /me) stops the cycle and retries later; nothing is lost.
   for (final path in ['/sync/pull', '/me', '/reminders/r1/confirm']) {
-    test('503 on $path: retry later, queued action kept, nothing applied', () async {
+    test('503 on $path: retry later, queued action kept, nothing lost', () async {
       final busy = _BusyApi(status: 503, retryAfter: '9', path: path);
       final t = await build(busy, null, _ZeroRandom());
       await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
@@ -430,7 +471,7 @@ void main() {
       final actions = await t.engine.db.pendingActions();
       if (path.startsWith('/reminders')) {
         expect(actions, hasLength(1), reason: 'never removed nor rejected');
-        expect(await t.engine.db.getKv('sync.server_version'), isNull, reason: 'pull not reached');
+        expect(await t.engine.db.getKv('sync.server_version'), isNotNull, reason: 'the pull still ran');
       } else {
         expect(actions, isEmpty, reason: 'the action passed before $path');
       }
@@ -522,6 +563,7 @@ class _BusyApi extends _FakeApi {
     if (o.uri.path.endsWith('/sync/push')) pushes++;
     if (status == 200 || !o.uri.path.endsWith(path)) {
       if (o.uri.path.contains('/reminders/')) {
+        requests.add((method: o.method, path: o.uri.path, query: o.uri.queryParameters, body: null));
         return ResponseBody.fromString('{}', 200, headers: {Headers.contentTypeHeader: ['application/json']});
       }
       return super.fetch(o, requestStream, cancelFuture);
