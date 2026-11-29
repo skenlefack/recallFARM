@@ -1,19 +1,8 @@
 #!/bin/sh
-# Sauvegarde quotidienne de la base (profil docker compose "backup").
-# Format custom (pg_restore), rétention BACKUP_RETENTION_DAYS jours. Procédure de restauration : docs/DEPLOIEMENT.md §6.
-set -eu
-RETENTION="${BACKUP_RETENTION_DAYS:-14}"
+# Sauvegarde quotidienne de la base (profil docker compose "backup") : appelle backup.sh toutes les 24 h.
+# Restauration et preuve : restore-verify.sh ; procedure : docs/DEPLOIEMENT.md §6.
+set -u
 while true; do
-  STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-  FILE="/backups/recallfarm-${STAMP}.dump"
-  echo "[backup] ${STAMP} -> ${FILE}"
-  if pg_dump -Fc -Z 6 -f "${FILE}.part"; then
-    mv "${FILE}.part" "${FILE}"
-    sha256sum "${FILE}" > "${FILE}.sha256"
-    find /backups -name 'recallfarm-*.dump*' -mtime "+${RETENTION}" -delete
-  else
-    echo "[backup] ÉCHEC" >&2
-    rm -f "${FILE}.part"
-  fi
+  /bin/sh /scripts/backup.sh || echo "[backup] ECHEC (voir ci-dessus)" >&2
   sleep 86400
 done

@@ -119,9 +119,12 @@ services:
       PGUSER: ${POSTGRES_USER:-recallfarm}
       PGPASSWORD: ${POSTGRES_PASSWORD}
       PGDATABASE: ${POSTGRES_DB:-recallfarm}
-      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-35}
+      BACKUP_PASSPHRASE_FILE: /run/secrets/backup_passphrase
     volumes:
       - ./infra/scripts:/scripts:ro
+      # Phrase de passe du chiffrement (fichier hors depot, chmod 600) ; vide = dump non chiffre (avertissement).
+      - ${BACKUP_PASSPHRASE_HOST_FILE:-/dev/null}:/run/secrets/backup_passphrase:ro
       - ${BACKUP_DIR:-./backups}:/backups
     depends_on:
       postgres: { condition: service_healthy }
