@@ -1556,6 +1556,20 @@
         },
         "type": "object"
       },
+      "ForceEntitiesDto": {
+        "properties": {
+          "reason": {
+            "example": "Entite chien deplacee vers filiere.canin_bis, sujets repris par le repli",
+            "maxLength": 1000,
+            "minLength": 10,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "HealthEventBodyDto": {
         "properties": {
           "active_substance_code": {
@@ -2494,6 +2508,14 @@
       },
       "PublishDto": {
         "properties": {
+          "force_entities": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ForceEntitiesDto"
+              }
+            ],
+            "description": "Force la publication malgre l'erreur « type d'entite retire ou change d'espece » (ENGINES.md §4.5) ; exige l'approbation d'une autre personne de role relecteur (publication : relecture de la version ; retour arriere : relecture de la version cible enregistree apres son retrait). Trace : ligne force_entities de param_publications. Aucune autre erreur ne se force."
+          },
           "rollout_pct": {
             "description": "Progressive rollout percentage (RG-PAR-07); omit or 100 for everyone",
             "example": 10,
@@ -2922,6 +2944,14 @@
       },
       "RollbackDto": {
         "properties": {
+          "force_entities": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ForceEntitiesDto"
+              }
+            ],
+            "description": "Force la publication malgre l'erreur « type d'entite retire ou change d'espece » (ENGINES.md §4.5) ; exige l'approbation d'une autre personne de role relecteur (publication : relecture de la version ; retour arriere : relecture de la version cible enregistree apres son retrait). Trace : ligne force_entities de param_publications. Aucune autre erreur ne se force."
+          },
           "reason": {
             "type": "string"
           },

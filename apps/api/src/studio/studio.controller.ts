@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
 import { PACK_VERSION } from '../params/engine/semver';
 import { StudioService } from './studio.service';
@@ -20,14 +21,25 @@ export class ReviewDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(4000) comments?: string;
 }
 
+/** Lifts the error "entity type removed or changed species while subjects use it" (ENGINES.md §4.5, four eyes). */
+export class ForceEntitiesDto {
+  @ApiProperty({ minLength: 10, maxLength: 1000, example: 'Entite chien deplacee vers filiere.canin_bis, sujets repris par le repli' })
+  @IsString() @MinLength(10) @MaxLength(1000) reason: string;
+}
+
+const FORCE_DESCRIPTION =
+  "Force la publication malgre l'erreur « type d'entite retire ou change d'espece » (ENGINES.md §4.5) ; exige l'approbation d'une autre personne de role relecteur (publication : relecture de la version ; retour arriere : relecture de la version cible enregistree apres son retrait). Trace : ligne force_entities de param_publications. Aucune autre erreur ne se force.";
+
 export class PublishDto {
   @ApiPropertyOptional({ example: 10, description: 'Progressive rollout percentage (RG-PAR-07); omit or 100 for everyone' })
   @IsOptional() @IsInt() @Min(1) @Max(100) rollout_pct?: number;
+  @ApiPropertyOptional({ type: ForceEntitiesDto, description: FORCE_DESCRIPTION }) @IsOptional() @ValidateNested() @Type(() => ForceEntitiesDto) force_entities?: ForceEntitiesDto;
 }
 
 export class RollbackDto {
   @ApiProperty({ example: '1.0.0' }) @Matches(PACK_VERSION, { message: 'version MAJOR.MINOR.PATCH numérique attendue (ex. 1.2.0)' }) to_version: string;
   @ApiProperty() @IsString() @MaxLength(1000) reason: string;
+  @ApiPropertyOptional({ type: ForceEntitiesDto, description: FORCE_DESCRIPTION }) @IsOptional() @ValidateNested() @Type(() => ForceEntitiesDto) force_entities?: ForceEntitiesDto;
 }
 
 export class SimulateProtocolDto {

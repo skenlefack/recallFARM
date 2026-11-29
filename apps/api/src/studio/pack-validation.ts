@@ -212,7 +212,9 @@ function diffValues(a: unknown, b: unknown, path: string, out: DiffEntry[]): voi
   out.push({ op: '~', path, from: a, to: b });
 }
 
-/** Changes from `base` (published) to `next` (draft), by object key then property. */
+const DIFF_METADATA = ['speculations', 'entities', 'timezone', 'phone'];
+
+/** Changes from `base` (published) to `next` (draft), by object key then property, then first-level metadata. */
 export function diffPacks(base: PackDoc | null, next: PackDoc): DiffEntry[] {
   const out: DiffEntry[] = [];
   const index = (d: PackDoc | null) => new Map((d?.objects ?? []).map((o) => [objectKey(o), o]));
@@ -224,5 +226,14 @@ export function diffPacks(base: PackDoc | null, next: PackDoc): DiffEntry[] {
     else diffValues(a.get(k), o, k, out);
   }
   diffValues(base?.i18n ?? {}, next.i18n ?? {}, 'i18n', out);
+  // First-level metadata (ENGINES.md §4.5, §3, §6): speculations, entities, timezone, phone.
+  for (const f of DIFF_METADATA) {
+    const a = base?.[f];
+    const b = next[f];
+    if (a === undefined && b === undefined) continue;
+    if (a === undefined) out.push({ op: '+', path: f, to: b });
+    else if (b === undefined) out.push({ op: '-', path: f, from: a });
+    else diffValues(a, b, f, out);
+  }
   return out;
 }

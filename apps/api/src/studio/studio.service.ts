@@ -13,11 +13,13 @@ import { loadVectors } from '../params/engine/packs-loader';
 import { computeProtocolReminders, DiseaseInfo, notificationPlan, Protocol, ReminderPlan } from '../params/engine/reminders';
 import { getObject, getPath, objectsOfKind, resolvePacks, selectPacks } from '../params/engine/resolution';
 import { PackDoc } from '../params/engine/types';
-import { compareSemver } from '../params/engine/semver';
+import { compareSemver, isPackVersion } from '../params/engine/semver';
+import { loadPacksFromDir } from '../params/engine/packs-loader';
+import { speculationIndex } from '../params/engine/entities';
 import { protocolsToRecomputeFrom } from '../params/engine/recompute-scope';
 import { ParamsService, RecomputeOutcome } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
-import { countryPhoneIssues, diffPacks, rollbackPhoneError, validatePack } from './pack-validation';
+import { countryPhoneIssues, diffPacks, rollbackPhoneError, validatePack, ValidationIssue } from './pack-validation';
 
 const HIGH_LEVELS = ['global', 'filiere', 'pays'];
 const AUTHOR_ROLES = ['param_author', 'param_publisher', 'referent_sanitaire'];
@@ -34,13 +36,6 @@ function addDaysStr(d: string, n: number): string {
 function bumpPatch(v: string): string {
   const [a, b, c] = v.split('.').map(Number);
   return `${a}.${b}.${(c || 0) + 1}`;
-}
-
-function cmpSemver(a: string, b: string): number {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return (pa[i] ?? 0) - (pb[i] ?? 0);
-  return 0;
 }
 
 /** Parameter studio: drafts, validation, tests, four-eyes review (RG-PAR-04), publication, rollback (RG-PAR-06). */
@@ -104,14 +99,21 @@ export class StudioService {
                   p.level = 'global'
                   OR (p.level = 'pays' AND f.country = p.scope_ref)
                   OR (p.level = 'org' AND f.organisation_id::text = p.scope_ref)
-                  OR (p.level = 'filiere' AND f.speculations && (CASE p.scope_ref WHEN 'volaille' THEN ARRAY['volaille','aviculture'] WHEN 'canin' THEN ARRAY['chien','elevage_canin','dressage','pension_canine'] ELSE ARRAY[p.scope_ref] END)))) AS adoption_farms,
+                  OR (p.level = 'filiere' AND f.speculations && ARRAY(SELECT jsonb_array_elements_text($1::jsonb -> p.code))))) AS adoption_farms,
               (SELECT count(*)::int FROM jsonb_array_elements((SELECT v.content->'objects' FROM param_pack_versions v WHERE v.pack_id = p.id AND v.status = 'publie' AND v.rollout IS NULL AND v.version ~ '^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$' ORDER BY string_to_array(v.version, '.')::int[] DESC LIMIT 1))) AS objects
          FROM param_packs p ORDER BY CASE p.level WHEN 'global' THEN 0 WHEN 'filiere' THEN 1 WHEN 'pays' THEN 2 ELSE 3 END, p.code`,
+      [JSON.stringify(await this.effectiveAliases())],
     );
     if (hasPlatformRole(user, ...AUTHOR_ROLES, ...REVIEWER_ROLES)) return rows;
     const orgs: Array<{ organisation_id: string }> = await this.ds.query(`SELECT organisation_id FROM memberships WHERE user_id = $1 AND status = 'actif' AND role = 'admin'`, [user.id]);
     if (!orgs.length) throw Errors.forbidden('Accès au studio réservé');
     return rows.filter((r) => r.level !== 'org' || orgs.some((o) => o.organisation_id === r.scope_ref));
+  }
+
+  /** Effective aliases of each served filiere pack (ENGINES.md §4.1): adoption counted without any coded list. */
+  private async effectiveAliases(): Promise<Record<string, string[]>> {
+    const served = (await this.params.publishedPacks()).filter((p) => !p.rollout && p.level === 'filiere').map((p) => p.doc);
+    return { ...speculationIndex(served).effective };
   }
 
   async versions(user: AuthUser, code: string) {
@@ -163,21 +165,42 @@ export class StudioService {
     };
   }
 
+  /**
+   * New draft (ENGINES.md §4.5): content of the SERVED version (highest semver published outside rollout; else the
+   * highest published or retired), never of a teste / en_revue / brouillon version. Its number is strictly above every
+   * version of the base AND the repository source (PACKS_DIR, the one the APK bundles), else 422 `version`.
+   */
   async createDraft(user: AuthUser, code: string, body: { version?: string; changelog?: string }) {
     const pack = await this.pack(code);
     await this.assertCanAuthor(user, pack);
     const repo = this.ds.getRepository(ParamPackVersion);
-    const all = await repo.find({ where: { pack_id: pack.id } });
-    if (!all.length) throw Errors.notFound('Version de base');
-    const latest = all.sort((a, b) => cmpSemver(b.version, a.version))[0];
-    const version = body.version ?? bumpPatch(latest.version);
+    const all = (await repo.find({ where: { pack_id: pack.id } })).filter((v) => isPackVersion(v.version));
+    const highest = (list: ParamPackVersion[]) => list.reduce<ParamPackVersion | null>((b, v) => (!b || compareSemver(v.version, b.version) > 0 ? v : b), null);
+    const base = highest(all.filter((v) => v.status === 'publie' && !v.rollout)) ?? highest(all.filter((v) => v.status === 'publie' || v.status === 'retire'));
+    if (!base) throw Errors.notFound('Version de base');
+    const source = this.sourceVersion(code);
+    const top = [...all.map((v) => v.version), ...(source ? [source] : [])].reduce((b, v) => (compareSemver(v, b) > 0 ? v : b));
+    const version = body.version ?? bumpPatch(top);
     if (all.some((v) => v.version === version)) throw Errors.conflict(`La version ${version} existe déjà`, { existing_version: version });
-    if (cmpSemver(version, latest.version) <= 0) throw Errors.validation({ version: `doit être supérieure à ${latest.version}` });
-    const content = { ...(latest.content as Record<string, unknown>), version };
+    if (compareSemver(version, top) <= 0) {
+      throw Errors.validation({ version: `doit être supérieure à ${top} (versions de la base${source ? ` et source du dépôt ${source}` : ''})` });
+    }
+    const content = { ...(base.content as Record<string, unknown>), version };
     const v = await repo.save(
-      repo.create({ pack_id: pack.id, version, status: 'brouillon', content, requires: latest.requires, changelog: body.changelog ?? null, author_id: user.id }),
+      repo.create({ pack_id: pack.id, version, status: 'brouillon', content, requires: base.requires, changelog: body.changelog ?? null, author_id: user.id }),
     );
     return this.serialize(v, pack, true);
+  }
+
+  /** Version of [code] in the repository sources (PACKS_DIR), or null (ENGINES.md §4.4 numbering). */
+  private sourceVersion(code: string): string | null {
+    try {
+      const doc = loadPacksFromDir(config().packsDir).find((d) => d.pack === code);
+      return doc && isPackVersion(doc.version) ? doc.version : null;
+    } catch (e) {
+      this.logger.warn(`sources des packs illisibles (${config().packsDir}) : ${(e as Error).message}`);
+      return null;
+    }
   }
 
   async patch(user: AuthUser, id: string, body: { content: Record<string, unknown>; changelog?: string }) {
@@ -232,10 +255,19 @@ export class StudioService {
     const served = pack.level === 'pays' ? await this.params.countryPack(doc.country ?? pack.scope_ref) : null;
     const phone = countryPhoneIssues(doc, (await this.params.publishedPacks()).map((p) => p.doc), served);
     errors.push(...phone.errors);
-    const warnings = phone.warnings;
+    const warnings = [...phone.warnings];
+    // Filiere metadata (ENGINES.md §4.5): same function as the import of the sources at startup.
+    const filiere = await this.params.filiereCheck(doc, { isNew: !['publie', 'retire'].includes(v.status) });
+    errors.push(...filiere.errors);
+    warnings.push(...filiere.warnings);
     await this.ds.getRepository(ParamTestRun).save({ version_id: v.id, kind: 'schema', passed: errors.length === 0, report: { errors, warnings } });
-    // `warnings` only when there are some: the answer of a pack without remark is unchanged ({ valid, errors }).
-    return { valid: errors.length === 0, errors, ...(warnings.length ? { warnings } : {}) };
+    // `warnings` / `forcible` only when there are some: the answer of a pack without remark is unchanged ({ valid, errors }).
+    return {
+      valid: errors.length === 0,
+      errors,
+      ...(warnings.length ? { warnings } : {}),
+      ...(filiere.forcible.length ? { forcible: filiere.forcible, forced_counts: filiere.forcedCounts } : {}),
+    };
   }
 
   /** Runs the shared vectors with the draft in the stack + a protocol timeline simulation. */
@@ -390,7 +422,9 @@ export class StudioService {
     if (v.status !== 'brouillon') throw Errors.business('RG-PAR-04', 'Seul un brouillon peut être soumis', { status: v.status });
     if (v.author_id !== user.id && !hasPlatformRole(user)) await this.assertCanAuthor(user, pack);
     const check = await this.validate(user, id);
-    if (!check.valid) throw Errors.business('RG-PAR-01', 'Le pack ne passe pas la validation', { errors: check.errors });
+    // An error that force_entities may lift is decided at publication (four eyes), not at submission.
+    const blocking = check.errors.filter((e) => !(check.forcible ?? []).includes(e));
+    if (blocking.length) throw Errors.business('RG-PAR-01', 'Le pack ne passe pas la validation', { errors: check.errors });
     v.status = 'en_revue';
     await this.ds.getRepository(ParamPackVersion).save(v);
     return this.serialize(v, pack);
@@ -398,7 +432,9 @@ export class StudioService {
 
   async review(user: AuthUser, id: string, body: { decision: string; comments?: string }) {
     const { v, pack } = await this.version(id);
-    if (!['en_revue', 'teste'].includes(v.status)) throw Errors.business('RG-PAR-04', 'La version n’est pas en revue', { status: v.status });
+    // A retired version may be approved (status unchanged): approval of a forced rollback to it (ENGINES.md §4.5).
+    const retired = v.status === 'retire' && body.decision === 'approuve';
+    if (!['en_revue', 'teste'].includes(v.status) && !retired) throw Errors.business('RG-PAR-04', 'La version n’est pas en revue', { status: v.status });
     if (v.author_id === user.id) {
       // RG-PAR-04: an author never reviews their own version, whatever the level.
       throw Errors.business('RG-PAR-04', 'L’auteur ne peut pas relire son propre pack (règle des quatre yeux)');
@@ -406,7 +442,9 @@ export class StudioService {
     if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, ...REVIEWER_ROLES)) await this.access.assertOrgManager(user, pack.scope_ref);
     else if (pack.level !== 'org' && !hasPlatformRole(user, ...REVIEWER_ROLES)) throw Errors.forbidden('Rôle param_reviewer requis');
     const r = await this.ds.getRepository(ParamReview).save({ version_id: v.id, reviewer_id: user.id, decision: body.decision, comments: body.comments ?? null });
-    if (body.decision === 'refuse') {
+    if (retired) {
+      // Recorded only: the version stays retired until a rollback restores it.
+    } else if (body.decision === 'refuse') {
       v.status = 'brouillon';
       await this.ds.getRepository(ParamPackVersion).save(v);
     } else if (body.decision === 'approuve') {
@@ -416,7 +454,7 @@ export class StudioService {
     return { review: r, version: this.serialize(v, pack) };
   }
 
-  async publish(user: AuthUser, id: string, body: { rollout_pct?: number }) {
+  async publish(user: AuthUser, id: string, body: { rollout_pct?: number; force_entities?: { reason: string } }) {
     const { v, pack } = await this.version(id);
     // RG-PAR-04 first: an author never publishes alone a global/filière/pays pack, nor an org pack whose review is required.
     const reviewRequired = HIGH_LEVELS.includes(pack.level) || (await this.reviewRequired(pack));
@@ -441,7 +479,7 @@ export class StudioService {
       }
     }
     const check = await this.validate(user, id);
-    if (!check.valid) throw Errors.business('RG-PAR-01', 'Le pack ne passe pas la validation', { errors: check.errors });
+    const force = await this.forceEntities(user, check, body.force_entities, v.id, null);
     const rolloutPct = body.rollout_pct !== undefined && body.rollout_pct < 100 ? body.rollout_pct : null;
     const { hash, signature } = this.keys.signPack(v.content);
     await this.ds.transaction(async (m) => {
@@ -458,6 +496,7 @@ export class StudioService {
       v.rollout = rolloutPct === null ? null : { percent: rolloutPct };
       await m.getRepository(ParamPackVersion).save(v);
       await m.getRepository(ParamPublication).save({ version_id: v.id, action: rolloutPct === null ? 'publish' : 'rollout_change', actor_id: user.id, reason: rolloutPct === null ? null : `rollout ${rolloutPct}%` });
+      if (force) await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'force_entities', actor_id: user.id, reason: force });
       // Same scope and durable marker as a source publication at startup (revue v9 N-1, s-1).
       await this.params.scheduleRecompute(m, v.id, befores, v.content as unknown as PackDoc);
     });
@@ -501,7 +540,7 @@ export class StudioService {
     return { ok, failed };
   }
 
-  async rollback(user: AuthUser, code: string, body: { to_version: string; reason: string }) {
+  async rollback(user: AuthUser, code: string, body: { to_version: string; reason: string; force_entities?: { reason: string } }) {
     const pack = await this.pack(code);
     if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, 'param_publisher')) await this.access.assertOrgManager(user, pack.scope_ref);
     else if (pack.level !== 'org' && !hasPlatformRole(user, 'param_publisher')) throw Errors.forbidden('Rôle param_publisher requis');
@@ -515,6 +554,15 @@ export class StudioService {
       const lost = rollbackPhoneError(target.content as unknown as PackDoc, await this.params.countryPack(pack.scope_ref));
       if (lost) throw Errors.validation({ to_version: lost });
     }
+    // Filiere metadata of the restored version against what is served (ENGINES.md §4.5, corrections en avant).
+    const filiere = await this.params.filiereCheck(target.content as unknown as PackDoc, { isNew: false });
+    const force = await this.forceEntities(
+      user,
+      { valid: filiere.errors.length === 0, errors: filiere.errors, forcible: filiere.forcible, forced_counts: filiere.forcedCounts },
+      body.force_entities,
+      target.id,
+      target.retired_at ?? target.published_at,
+    );
     await this.ds.transaction(async (m) => {
       // Versions served before the rollback (rollouts included): base of the recomputation scope (revue v10 M-1).
       const befores = (await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } }))
@@ -528,12 +576,40 @@ export class StudioService {
       target.published_by = user.id;
       await m.getRepository(ParamPackVersion).save(target);
       await m.getRepository(ParamPublication).save({ version_id: target.id, action: 'rollback', actor_id: user.id, reason: body.reason });
+      if (force) await m.getRepository(ParamPublication).save({ version_id: target.id, action: 'force_entities', actor_id: user.id, reason: force });
       // Open reminders follow the restored version, like after a publication (same scope, same durable marker).
       if (befores.length) await this.params.scheduleRecompute(m, target.id, befores, target.content as unknown as PackDoc);
     });
     this.params.invalidate();
     this.params.runPendingRecomputes().catch((e) => this.logger.error(`Reminder recomputation failed: ${(e as Error).message}`));
     return this.serialize(target, pack);
+  }
+
+  /**
+   * Gate of a publication or rollback after its checks (ENGINES.md §4.5): any error refuses it, except the
+   * "entity type removed or changed species" errors when [force] is given AND another person than [user] approved
+   * version [versionId] (after [since] for a rollback: approval recorded on the target once retired). Returns the
+   * `force_entities` journal line (reason, subjects per type, author, approver), or null when nothing is forced.
+   */
+  private async forceEntities(
+    user: AuthUser,
+    check: { valid: boolean; errors: ValidationIssue[]; forcible?: ValidationIssue[]; forced_counts?: Record<string, number> },
+    force: { reason: string } | undefined,
+    versionId: string,
+    since: Date | null,
+  ): Promise<string | null> {
+    if (check.valid) return null;
+    const forcible = check.forcible ?? [];
+    const blocking = check.errors.filter((e) => !forcible.includes(e));
+    if (blocking.length || !force) {
+      throw Errors.business('RG-PAR-01', 'Le pack ne passe pas la validation', { errors: check.errors, ...(blocking.length ? {} : { forcible }) });
+    }
+    const approvals = await this.ds.getRepository(ParamReview).find({ where: { version_id: versionId, decision: 'approuve' }, order: { reviewed_at: 'DESC' } });
+    const approver = approvals.find((a) => a.reviewer_id !== user.id && (!since || a.reviewed_at > since));
+    if (!approver) {
+      throw Errors.business('RG-PAR-04', 'Forçage du retrait d’entité : une approbation par une autre personne (rôle relecteur) est requise', { errors: check.errors });
+    }
+    return JSON.stringify({ reason: force.reason, subjects: check.forced_counts ?? {}, author: user.id, approver: approver.reviewer_id });
   }
 
   async diff(_user: AuthUser, id: string) {

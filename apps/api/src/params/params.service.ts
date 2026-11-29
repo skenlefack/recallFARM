@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
-import { KeysService } from '../common/keys.service';
+import { canonicalJson, KeysService } from '../common/keys.service';
 import { RequestMemo } from '../common/request-memo';
 import { dbOf } from '../common/tx-context';
 import { Errors } from '../common/errors';
@@ -9,6 +9,7 @@ import { config } from '../config';
 import { Farm, FarmSettings, ParamPack, ParamPackVersion, ParamPublication } from '../database/entities';
 import { FormDef } from './engine/forms';
 import { countryPhoneOf, PackPhone } from './phone';
+import { FiliereIssues, filiereMetadataIssues } from '../studio/filiere-metadata';
 import { loadPacksFromDir } from './engine/packs-loader';
 import { compareSemver, isPackVersion } from './engine/semver';
 import { protocolsToRecomputeFrom } from './engine/recompute-scope';
@@ -22,6 +23,7 @@ import {
   EntityOf,
   entityOf,
   latestByCode,
+  normalise,
   SPECIES_COLUMN_TYPES,
   SpeculationIndex,
   speculationIndex,
@@ -35,6 +37,14 @@ export interface RecomputeOutcome {
   ok: number;
   failed: string[];
 }
+
+/** Canonical fingerprint of a pack content (same canonical JSON as the signature, KeysService.signPack). */
+function fingerprint(content: unknown): string {
+  return createHash('sha256').update(canonicalJson(content)).digest('hex');
+}
+
+/** Table of the subjects of each entity type of the data model (neutral, ENGINES.md §4). */
+const SUBJECT_TABLES: Record<string, string> = { batch: 'batches', dog: 'dogs', animal: 'animals' };
 
 /** Lease of a claimed recomputation job (another instance takes it over after it expires). */
 const RECOMPUTE_LEASE_MIN = 30;
@@ -211,8 +221,24 @@ export class ParamsService {
     if (invalid.length) {
       throw new Error(`Packs sources refuses (${config().packsDir}) : version MAJOR.MINOR.PATCH numerique attendue pour ${invalid.join(', ')}`);
     }
-    let inserted = 0;
+    // Pre-pass (ENGINES.md §4.4-§4.5): a (code, version) already in the database is never imported again; with a
+    // different content (canonical fingerprint, the one signed) it is an error of the deployment, journalled.
+    const fresh: PackDoc[] = [];
     for (const doc of docs) {
+      const rows: Array<{ content: unknown }> = await this.ds.query(
+        `SELECT v.content FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = $1 AND v.version = $2`,
+        [doc.pack, doc.version],
+      );
+      if (!rows.length) {
+        fresh.push(doc);
+        continue;
+      }
+      if (fingerprint(rows[0].content) !== fingerprint(doc)) {
+        this.logger.error(`${doc.pack}@${doc.version} : meme version, contenu different : donner un numero libre a la source (rien n'est importe)`);
+      }
+    }
+    let inserted = 0;
+    for (const doc of fresh) {
       await this.ds.transaction(async (m) => {
         let pack = await m.getRepository(ParamPack).findOne({ where: { code: doc.pack } });
         if (!pack) {
@@ -226,8 +252,6 @@ export class ParamsService {
             }),
           );
         }
-        const exists = await m.getRepository(ParamPackVersion).findOne({ where: { pack_id: pack.id, version: doc.version } });
-        if (exists) return;
         // Never publish a source older than a version already published (still served, or retired by a
         // studio rollback): a deployment must not silently undo the studio (ADR-007, RG-PAR-02).
         const released = await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: In(['publie', 'retire']) } });
@@ -237,6 +261,25 @@ export class ParamsService {
           return;
         }
         const served = await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } });
+        // Same metadata checks as the studio (ENGINES.md §4.5), against the served packs and the other sources of this
+        // startup: an error keeps the source out of service (status teste, journal error), never forced at startup.
+        const issues = await this.filiereCheck(doc, { isNew: true, sources: fresh.filter((d) => d !== doc), m });
+        if (issues.errors.length) {
+          const list = issues.errors.map((e) => `${e.path} : ${e.message}`).join(' ; ');
+          await m.getRepository(ParamPackVersion).save(
+            m.getRepository(ParamPackVersion).create({
+              pack_id: pack.id,
+              version: doc.version,
+              status: 'teste',
+              content: doc as unknown as Record<string, unknown>,
+              requires: doc.requires ?? {},
+              changelog: `Import depuis packages/params/packs, NON publie (controles de publication) : ${list}`.slice(0, 4000),
+            }),
+          );
+          this.logger.error(`${doc.pack}@${doc.version} : source NON publiee, controles de publication en erreur (statut teste) : ${list}`);
+          inserted++;
+          return;
+        }
         // A version published by the studio (complete or progressive rollout) is served: a deployment never undoes it
         // (ADR-007, revue v7 M-A). The source is only proposed to the studio (status teste, four-eyes publication).
         const byStudio = served.filter((v) => v.published_by !== null).map((v) => (v.rollout ? `${v.version} (deploiement progressif)` : v.version));
@@ -432,6 +475,58 @@ export class ParamsService {
 
   async resolveFarm(farm: Farm): Promise<Resolved> {
     return this.resolve(farm, await this.farmOverrides(farm.id));
+  }
+
+  /**
+   * Publication checks of a filiere pack's metadata (ENGINES.md §4.5), shared by the studio and ensureSourcePacks.
+   * [sources] = other sources of the same startup (they replace the served version of their pack in the comparison).
+   * Reads the served versions (outside rollouts) and the usage counts through [m] (inside a transaction) or the pool.
+   */
+  async filiereCheck(doc: PackDoc, opts: { isNew: boolean; sources?: PackDoc[]; m?: EntityManager }): Promise<FiliereIssues> {
+    const empty = { isNew: opts.isNew, served: null, others: [], speciesProfiles: [], diseases: [], farmsByAlias: {}, subjectsByType: {} };
+    if (doc.level !== 'filiere') return filiereMetadataIssues(doc, empty);
+    const q = (sql: string) => (opts.m ?? this.db).query(sql);
+    const rows: Array<{ content: PackDoc }> = await q(`SELECT v.content FROM param_pack_versions v WHERE v.status = 'publie' AND v.rollout IS NULL`);
+    const served = latestByCode(rows.map((r) => r.content).filter((d) => d && typeof d.pack === 'string' && isPackVersion(d.version)));
+    const sources = (opts.sources ?? []).filter((d) => d.pack !== doc.pack);
+    const current = [...served.filter((d) => d.pack !== doc.pack && !sources.some((x) => x.pack === d.pack)), ...sources];
+    const before = served.find((d) => d.pack === doc.pack) ?? null;
+    const codes = (kind: string) => [...new Set([...current, doc].flatMap((d) => (d.objects ?? []).filter((o) => o?.kind === kind).map((o) => o.code)))];
+    const farmsByAlias: Record<string, number> = {};
+    for (const r of (await q(`SELECT speculations, count(*)::int AS n FROM farms WHERE deleted_at IS NULL GROUP BY speculations`)) as Array<{ speculations: string[] | null; n: number }>) {
+      for (const a of new Set((r.speculations ?? []).map(normalise))) farmsByAlias[a] = (farmsByAlias[a] ?? 0) + r.n;
+    }
+    const subjectsByType: Record<string, number> = {};
+    if (before) {
+      const was = computeEntities([before], null).entities;
+      const now = computeEntities([doc], null).entities;
+      const availableBefore = [...current, before];
+      const availableAfter = [...current, doc];
+      for (const type of ENTITY_TYPES.filter((t) => was[t] && now[t]?.species !== was[t].species)) {
+        const groups: Array<{ country: string | null; speculations: string[] | null; n: number }> = await q(
+          `SELECT f.country, f.speculations, count(*)::int AS n FROM ${SUBJECT_TABLES[type]} s JOIN farms f ON f.id = s.farm_id
+            WHERE s.deleted_at IS NULL AND f.deleted_at IS NULL GROUP BY f.country, f.speculations, f.organisation_id`,
+        );
+        let n = 0;
+        for (const g of groups) {
+          const fromThisPack = (available: PackDoc[]) => {
+            const r = resolvePacks(selectPacks(available, g));
+            return entityOf(type, g, r, available)?.pack?.startsWith(`${doc.pack}@`) ?? false;
+          };
+          if (fromThisPack(availableBefore) || fromThisPack(availableAfter)) n += g.n;
+        }
+        subjectsByType[type] = n;
+      }
+    }
+    return filiereMetadataIssues(doc, {
+      isNew: opts.isNew,
+      served: before,
+      others: current.filter((d) => d.level === 'filiere'),
+      speciesProfiles: codes('species_profile'),
+      diseases: codes('disease'),
+      farmsByAlias,
+      subjectsByType,
+    });
   }
 
   /**
