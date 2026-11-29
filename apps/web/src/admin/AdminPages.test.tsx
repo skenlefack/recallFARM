@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { screen } from '@testing-library/react';
 import { setTransport } from '../api/client';
 import { mockTransport } from '../mocks/server';
 import { failingTransport, login, logout, openAdmin as open } from './testkit';

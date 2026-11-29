@@ -49,9 +49,11 @@ export default defineConfig(({ mode }) => {
       globals: true,
       setupFiles: ['./src/test/setup.ts'],
       css: false,
+      // la mesure de couverture (v8) ralentit les tests d'ecrans entiers ; 5 s par defaut est trop juste
+      testTimeout: 15000,
       include: ['src/**/*.test.{ts,tsx}'],
       // `npm run test:coverage` : mesure sur tout src/ (pas seulement les fichiers importes par un test).
-      // Seuils = valeurs mesurees le 2026-11-10 (non-regression) ; plan de remontee dans docs/plan/etat.md.
+      // Seuils = valeurs mesurees le 2026-11-29 (lignes 91 %, branches 80 %), arrondies a l'inferieur : non-regression.
       coverage: {
         provider: 'v8',
         include: ['src/**/*.{ts,tsx}'],
@@ -59,10 +61,10 @@ export default defineConfig(({ mode }) => {
         reporter: ['text-summary', 'json-summary', 'lcov'],
         reportsDirectory: 'coverage',
         thresholds: {
-          lines: 47,
-          statements: 47,
-          functions: 47,
-          branches: 72,
+          lines: 91,
+          statements: 91,
+          functions: 73,
+          branches: 80,
           // Moteur d'expressions (copie web du moteur partage) : ne doit pas regresser.
           'src/lib/expr.ts': { lines: 93, branches: 81 },
         },
