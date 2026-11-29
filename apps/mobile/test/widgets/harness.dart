@@ -103,6 +103,15 @@ class FakeDb implements LocalDb {
   }
 
   @override
+  Future<void> applyRemote(String table, Map<String, dynamic> remote, {required int syncVersion, bool deleted = false}) async {
+    final rows = tables.putIfAbsent(table, () => []);
+    final id = remote['id'].toString();
+    rows.removeWhere((r) => r['id'] == id);
+    rows.add({...remote, 'sync_version': syncVersion, if (deleted) 'deleted_at': '2026-01-01T00:00:00Z'});
+    _changes.add(table);
+  }
+
+  @override
   Future<void> queueAction(String method, String path, [Map<String, dynamic>? body]) async {
     queued.add((method, path, body));
   }

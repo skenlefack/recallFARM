@@ -64,4 +64,4 @@ Future<GoRouter> pumpRouted(
 
 void unawaited(Future<void> f) {}
 
-String location(GoRouter r) => r.routeInformationProvider.value.uri.toString();
+String location(GoRouter r) => r.routerDelegate.currentConfiguration.last.matchedLocation;
