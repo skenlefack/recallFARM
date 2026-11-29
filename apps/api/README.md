@@ -188,6 +188,11 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
     `SYNC_BENCH_MAX_RT` to make the bench fail above a value (the architect decides the value, proposal 11 or 12; the previous ceiling of 10 is no longer met, see Q-SYNC-02).
     **With one transaction per change (Q-SYNC-01)**, same machine and same run: 10.86 before, **11.06** after (200 changes; expense 8.8 and journal 13 unchanged,
     health event 17 -> 19: the BEGIN/COMMIT of the change). Within the ~13 budget set by the orchestrator.
+    **P0 sync-api (Q-SYNC-03, budget serveur <= 11 ms par changement)**: statements per change without the lease 11.04 -> **7.99** (expense and sale 8.8 -> 5.8, daily log 13 -> 9;
+    health event 19 and task 8.8 unchanged: their services are owned elsewhere), lease statements 2.3 -> 1.2 per change. The lease is checked **once per segment of 50** (and again at half of the
+    lease), not before each change: a lease lost in between is still caught before the COMMIT of any later change (the receipt is written in the change's own transaction under
+    `FOR SHARE` of the lock row we own, and the share lock keeps a take-over out until that COMMIT), so at most one extra change is attempted and it is rolled back with its receipt.
+    `test/sync-roundtrips.e2e-spec.ts` fails above an upper bound of SQL statements per change. `server_fields` no longer carries the null columns the device did not send (absent = null).
     `SYNC_BENCH_MAX_MS_200` adds a time ceiling. TypeORM pitfall: `query()` of an `UPDATE`/`DELETE ... RETURNING` resolves to `[rows, rowCount]` (never empty),
     read the rows through `WITH x AS (UPDATE ... RETURNING ...) SELECT ... FROM x`.
 - **Migration `SyncPushLocks` down (runbook)**: it keeps one receipt per `(entity_id, client_rev)` and prints
