@@ -148,7 +148,10 @@ void main() {
     expect((push['changes'] as List).first['entity'], 'batches');
     final pending = await db.pendingChanges();
     expect(pending.map((e) => e.entityId), ['ignored']);
-    expect(pending.single.attempts, 2, reason: 'counted on each push pass (2 passes)');
+    // BOGUE CONNU (docs/plan/requests.md, 2026-11-29, sync_engine `_push`) : `attempts` est incremente
+    // a chaque passe de la boucle de push, il devrait valoir 1 (une tentative par cycle). Ce test
+    // documente le comportement actuel ; a mettre a 1 avec le correctif.
+    expect(pending.single.attempts, 2, reason: 'BOGUE CONNU requests.md 2026-11-29 (sync_engine _push) : devrait valoir 1');
   });
 
   test('push: conflict with the same id acknowledges with the server version', () async {
@@ -168,6 +171,9 @@ void main() {
     await addBatch(_b1, 'Local');
     expect(await engine.sync(), isTrue);
     expect(await db.pendingCount(), 0);
+    final row = (await db.get('batches', _b1))!;
+    expect(row['name'], 'Serveur', reason: 'the server version replaces the local one');
+    expect(row['sync_version'], 4);
   });
 
   test('network failure while pushing: offline phase, no error text, batch size kept', () async {
@@ -261,6 +267,11 @@ void main() {
     expect(alerts.map((a) => a['id']), ['a1']);
     expect(await db.getKv('sync.server_version'), '12');
     expect(page, 2);
+    final deleted = await db.get('alerts', 'a2');
+    expect(deleted == null || deleted['deleted_at'] != null, isTrue, reason: 'deleted on the server');
+    expect((await db.list('alerts')).map((a) => a['id']), ['a1'], reason: 'a2 is not listed any more');
+    expect(await db.list('batches'), isEmpty, reason: 'entry without id skipped');
+    expect(alerts.map((a) => a['id']), isNot(contains('a2')));
   });
 
   test('manifest: public key fetched once, not refetched within 6 h unless manual', () async {
@@ -280,8 +291,9 @@ void main() {
     await setUpEngine(ok);
     await db.setKv('sync.last_at', '2026-11-10T08:00:00.000Z');
     await engine.start();
-    expect(engine.lastSyncAt, isNotNull);
+    expect(engine.lastSyncAt, DateTime.parse('2026-11-10T08:00:00.000Z'), reason: 'loaded from the kv before the first sync ends');
     await engine.idle();
+    expect(engine.lastSyncAt!.isAfter(DateTime.parse('2026-11-10T08:00:00.000Z')), isTrue);
     expect(api.count('GET', '/sync/pull'), 1);
     conn.set(false);
     expect(engine.phase, SyncPhase.offline);
@@ -304,6 +316,11 @@ void main() {
     await engine.idle();
     expect(api.count('GET', '/sync/pull'), 1);
     engine.didChangeAppLifecycleState(AppLifecycleState.paused);
+    await engine.idle();
+    expect(api.count('GET', '/sync/pull'), 1, reason: 'pausing triggers no sync');
+    engine.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await engine.idle();
+    expect(api.count('GET', '/sync/pull'), 2, reason: 'resuming syncs again');
   });
 
   group('shouldShrinkBatch', () {

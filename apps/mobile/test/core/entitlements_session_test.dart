@@ -130,6 +130,44 @@ void main() {
       expect(EntitlementsService(db).effectiveNow().isBefore(future), isTrue, reason: 'no server time known');
     });
 
+    test('anti-fraud: with a phone clock set back, a token expired by the server time gives no Pro rights', () async {
+      final e = EntitlementsService(db);
+      await e.setPublicKey(pub);
+      // the device clock says "now"; the last server date seen is 10 days later
+      await e.recordServerTime(DateTime.now().toUtc().add(const Duration(days: 10)));
+      await e.update({
+        'token': await _jws({
+          'plan': 'pro',
+          'features': ['genealogie'],
+          'expires_at': DateTime.now().toUtc().add(const Duration(days: 5)).toIso8601String(),
+        }, pair)
+      });
+      expect(e.state.status, 'expired');
+      expect(e.has('genealogie'), isFalse);
+      expect(e.state.plan, 'decouverte');
+    });
+
+    test('a token whose payload was altered with the same key header is refused', () async {
+      final good = await _jws({'plan': 'pro', 'features': ['genealogie']}, pair);
+      final parts = good.split('.');
+      final forged = base64Url.encode(utf8.encode(jsonEncode({'plan': 'pro', 'features': ['*']}))).replaceAll('=', '');
+      final e = EntitlementsService(db);
+      await e.setPublicKey(pub);
+      await e.update({'token': '${parts[0]}.$forged.${parts[2]}'});
+      expect(e.state.status, 'free');
+      expect(e.has('anything'), isFalse);
+    });
+
+    test('malformed tokens (two segments, invalid base64, empty) leave the free plan', () async {
+      final e = EntitlementsService(db);
+      await e.setPublicKey(pub);
+      for (final bad in ['a.b', '!!!.???.***', '', 'x.y.z.w']) {
+        await e.update({'token': bad});
+        expect(e.state.status, 'free', reason: bad);
+        expect(e.state.verified, isFalse);
+      }
+    });
+
     test('clear returns to free and notifies', () async {
       final e = EntitlementsService(db);
       var n = 0;

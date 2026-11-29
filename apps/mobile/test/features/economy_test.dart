@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/i18n/strings_fr.dart';
 import 'package:recallfarm/core/util/dates.dart';
+import 'package:recallfarm/core/util/format.dart';
 import 'package:recallfarm/features/economy/economy_common.dart';
 import 'package:recallfarm/features/economy/expenses_screen.dart';
 import 'package:recallfarm/features/economy/sales_screen.dart';
@@ -99,8 +100,32 @@ void main() {
       await t.enterText(find.byType(TextFormField).at(0), '3');
       await t.enterText(find.byType(TextFormField).at(1), '2500');
       await _save(t);
-      expect(find.textContaining('RG-VEN-02'), findsOneWidget);
+      // le texte porte la date de fin du delai (l'identifiant de regle visible est signale dans requests.md)
+      expect(find.textContaining(Fmt.date('2026-11-20', 'fr')), findsOneWidget);
       expect(rig.db.tables['sales'] ?? const [], isEmpty);
+    });
+
+    Future<Rig> withdrawalUntil(WidgetTester t, String until) async {
+      final rig = _rig();
+      rig.db.seed('health_events', [
+        {'id': 'h1', 'farm_id': kFarmId, 'subject_type': 'batch', 'subject_id': 'b1', 'event_type': 'traitement', 'event_date': '2026-11-01', 'withdrawal_eggs_until': until},
+      ]);
+      await pumpRouted(t, const SaleFormScreen(subjectRef: 'batch:b1'), rig, size: const Size(400, 1800));
+      await _choose(t, 0, fr('product_oeufs_plateau'));
+      await t.enterText(find.byType(TextFormField).at(0), '3');
+      await t.enterText(find.byType(TextFormField).at(1), '2500');
+      await _save(t);
+      return rig;
+    }
+
+    testWidgets('withdrawal ending today still blocks the sale', (t) async {
+      final rig = await withdrawalUntil(t, '2026-11-10');
+      expect(rig.db.tables['sales'] ?? const [], isEmpty);
+    });
+
+    testWidgets('withdrawal ended yesterday no longer blocks the sale', (t) async {
+      final rig = await withdrawalUntil(t, '2026-11-09');
+      expect(rig.db.tables['sales'], hasLength(1));
     });
 
     testWidgets('a product without withdrawal (manure) is sold even under withdrawal', (t) async {

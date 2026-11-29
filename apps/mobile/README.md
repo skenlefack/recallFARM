@@ -266,7 +266,8 @@ docker run --rm -v "$PWD:/w" -v rf-pub-cache:/root/.pub-cache -w /w/apps/mobile 
 `tool/coverage.sh` lance `flutter test --coverage` puis calcule le pourcentage de lignes de `coverage/lcov.info`, par
 dossier (`lib/core`, `lib/features/<module>`) et au total. `flutter test --coverage` n'inscrit que les fichiers charges
 par au moins un test : les fichiers de `lib/` absents du rapport sont listes en fin de sortie et comptes a 0 %. Seules les
-tables de textes `i18n/strings_*.dart` (constantes, aucune ligne executable) sont exclues. Voir `docs/plan/requests.md`
+tables de textes `i18n/strings_*.dart` (constantes, aucune ligne executable) sont exclues. La mesure est en **lignes** : lcov Flutter ne fournit pas de donnees de branches, donc le critere « 100 % des branches des moteurs »
+(`lib/core/params`) se verifie a part (vecteurs partages + revue des branches). Voir `docs/plan/requests.md`
 pour ce qui n'est pas testable sans changement de code (`LocalDb.open`, `main.dart`).
 
 ## 9. Build release, signature, taille et mesures (lot P0.1)

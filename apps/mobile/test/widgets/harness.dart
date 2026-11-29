@@ -369,15 +369,17 @@ Map<String, dynamic> farmRow() => {
     };
 
 class Rig {
-  Rig({this.resolutionError = false, FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements, Map<String, dynamic>? farm, List<String> speculations = const ['volaille', 'canin']})
-      : resolution = loadResolution(speculations: speculations),
+  Rig({this.resolutionError = false, FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements, Map<String, dynamic>? farm, List<String>? speculations})
+      : resolution = speculations == null ? loadResolution() : loadResolution(speculations: speculations),
         db = db ?? FakeDb(),
         api = api ?? FakeApi((m, p, b) => throw offlineError()),
         connectivity = FakeConnectivity(isOnline: online),
         entitlements = FakeEntitlements(entitlements),
         session = FakeSession(),
         sync = FakeSync() {
-    this.db.seed('farms', [farm ?? farmRow()]);
+    // When the speculations are given, session, farm row and resolution agree (defaults unchanged otherwise).
+    if (speculations != null) session.speculations = speculations;
+    this.db.seed('farms', [farm ?? {...farmRow(), if (speculations != null) 'speculations': speculations}]);
   }
 
   final FakeDb db;

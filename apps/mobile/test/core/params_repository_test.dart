@@ -93,27 +93,50 @@ void main() {
       expect(other.ofKind('form').length, greaterThan(cm.ofKind('form').length), reason: 'the dog pack adds its forms');
     });
 
-    test('farm overrides change the resolution key', () async {
+    test('a farm setting changes the resolved object (and the cache key)', () async {
       await repo.ensureBundled(load: bundled);
       final a = await repo.resolve(country: 'CM', speculations: ['volaille']);
-      final b = await repo.resolve(country: 'CM', speculations: ['volaille'], farmSettings: const {});
+      final before = a.get('stock_item', 'aliment_ponte')!['unit'];
+      final b = await repo.resolve(country: 'CM', speculations: ['volaille'], farmSettings: {
+        'stock_item:aliment_ponte': {'unit': 'sac'}
+      });
       expect(identical(a, b), isFalse);
+      expect(a.get('stock_item', 'aliment_ponte')!['unit'], before, reason: 'the other resolution is untouched');
+      expect(b.get('stock_item', 'aliment_ponte')!['unit'], 'sac');
     });
 
-    test('the latest version of an organisation pack is applied', () async {
+    Future<void> org(String version, String unit) => db.savePack(
+          code: 'org.coop',
+          version: version,
+          level: 'org',
+          source: 'server',
+          content: jsonEncode({
+            'pack': 'org.coop',
+            'version': version,
+            'level': 'org',
+            'requires': {},
+            'objects': [
+              {'kind': 'stock_item', 'code': 'org_item', 'category': 'aliment', 'unit': unit, 'species': ['volaille']}
+            ],
+          }),
+        );
+
+    test('the latest version of an organisation pack is the one applied', () async {
       await repo.ensureBundled(load: bundled);
-      Future<void> org(String version, int days) => db.savePack(
-            code: 'org.coop',
-            version: version,
-            level: 'org',
-            source: 'server',
-            content: jsonEncode({'pack': 'org.coop', 'version': version, 'level': 'org', 'requires': {}, 'objects': []}),
-          );
-      await org('1.0.0', 1);
-      await org('1.2.0', 2);
+      await org('1.2.0', 'v-new');
+      await org('1.0.0', 'v-old');
       repo.invalidate();
       final res = await repo.resolve(country: 'CM', speculations: ['volaille'], organisationId: 'o1');
-      expect(res, isNotNull);
+      expect(res.get('stock_item', 'org_item')!['unit'], 'v-new');
+    });
+
+    test('BOGUE CONNU (requests.md 2026-11-29) : organisationId ne filtre pas les packs org installes', () async {
+      await repo.ensureBundled(load: bundled);
+      await org('1.0.0', 'v1');
+      repo.invalidate();
+      final res = await repo.resolve(country: 'CM', speculations: ['volaille']);
+      // Devrait etre null : sans organisation, le pack d'une cooperative ne doit pas s'appliquer.
+      expect(res.get('stock_item', 'org_item'), isNotNull);
     });
   });
 

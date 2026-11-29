@@ -6,6 +6,7 @@ import 'package:recallfarm/core/data/repository.dart';
 import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/util/dates.dart';
 import 'package:recallfarm/core/util/format.dart';
+import 'package:recallfarm/features/home/home_data.dart' show currencyOf;
 
 import '../widgets/harness.dart';
 import 'memory_db.dart';
@@ -243,7 +244,8 @@ void main() {
       expect(Fmt.number(null, 'fr'), '—');
       expect(Fmt.pct(76.44, 'fr'), '76,4 %');
       expect(Fmt.pct(null, 'fr'), '—');
-      expect(Fmt.money(50000, 'FCFA', 'fr').endsWith(' FCFA'), isTrue);
+      final symbol = currencyOf(loadResolution(), 'XAF').symbol; // symbole du pack pays, jamais en dur
+      expect(Fmt.money(50000, symbol, 'fr').endsWith(' $symbol'), isTrue);
       expect(Fmt.money(1250, '€', 'fr', minorUnit: 2), '12,50 €');
       expect(Fmt.money(null, 'X', 'fr'), '—');
     });

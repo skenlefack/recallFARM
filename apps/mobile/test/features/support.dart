@@ -1,4 +1,6 @@
 // Shared helpers for screen tests that navigate (GoRouter) and show snack bars.
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -60,7 +62,5 @@ Future<GoRouter> pumpRouted(
   if (settle) await t.pumpAndSettle();
   return router;
 }
-
-void unawaited(Future<void> f) {}
 
 String location(GoRouter r) => r.routerDelegate.currentConfiguration.last.matchedLocation;

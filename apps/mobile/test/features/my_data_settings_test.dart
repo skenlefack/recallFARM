@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -7,6 +9,7 @@ import 'package:recallfarm/core/i18n/strings_fr.dart';
 import 'package:recallfarm/core/notifications/notification_service.dart';
 import 'package:recallfarm/core/sync/sync_engine.dart';
 import 'package:recallfarm/features/my_data/my_data_screen.dart';
+import 'package:recallfarm/features/onboarding/consents_screen.dart' show kConsentScopes;
 import 'package:recallfarm/features/settings/settings_screen.dart';
 
 import '../widgets/harness.dart';
@@ -29,27 +32,37 @@ class _Notifs implements NotificationService {
 
 void main() {
   group('MyDataScreen', () {
-    testWidgets('consents: CGU cannot be withdrawn; another scope is recorded (queued) and a sync is triggered', (t) async {
+    testWidgets('consents: CGU cannot be withdrawn; changing one scope records only that scope and triggers a sync', (t) async {
       final rig = Rig();
+      rig.db.kv['consents'] = jsonEncode({for (final s in kConsentScopes) s: true});
       await pumpRouted(t, const MyDataScreen(), rig, size: const Size(400, 2000));
       final switches = find.byType(SwitchListTile);
-      expect(switches, findsWidgets);
-      await t.tap(switches.first); // grant the CGU
-      await t.pumpAndSettle();
-      final afterGrant = rig.db.queued.length;
-      expect(rig.db.queued.where((q) => (q.$3 as Map)['scope'] == 'cgu_confidentialite' && (q.$3 as Map)['granted'] == true), hasLength(1));
-      await t.tap(switches.first); // withdrawing them is refused
+      await t.tap(switches.first); // withdrawing the CGU is refused
       await t.pumpAndSettle();
       expect(find.text(fr('cgu_required')), findsOneWidget);
-      expect(rig.db.queued, hasLength(afterGrant));
+      expect(rig.db.queued, isEmpty);
 
       await t.tap(switches.at(1));
       await t.pumpAndSettle();
-      expect(rig.db.queued.length, afterGrant + 1, reason: 'only the changed scope is recorded');
-      expect(rig.db.queued.last.$2, '/me/consents');
-      expect((rig.db.queued.last.$3 as Map)['granted'], isTrue);
-      expect(rig.sync.syncCalls, [false, false]);
-      expect(rig.db.kv['consents'], isNotNull);
+      expect(rig.db.queued, hasLength(1), reason: 'only the changed scope is recorded');
+      expect(rig.db.queued.single.$2, '/me/consents');
+      expect((rig.db.queued.single.$3 as Map)['scope'], 'partage_veterinaire');
+      expect((rig.db.queued.single.$3 as Map)['granted'], isFalse);
+      expect(rig.sync.syncCalls, [false]);
+    });
+
+    testWidgets('BOGUE CONNU (requests.md 2026-11-29, ConsentStore.record) : premier changement sur un referentiel vide', (t) async {
+      // Nouveau telephone : le kv `consents` est vide alors que le serveur a deja des consentements accordes.
+      final rig = Rig();
+      await pumpRouted(t, const MyDataScreen(), rig, size: const Size(400, 2000));
+      await t.tap(find.byType(SwitchListTile).at(1)); // activate ONE scope
+      await t.pumpAndSettle();
+      final posts = [for (final q in rig.db.queued) q.$3 as Map];
+      // Devrait valoir 1 (la portee modifiee). Aujourd'hui : une ligne par portee, dont `granted:false`
+      // pour les CGU et les autres portees non touchees, qui retirerait des consentements accordes ailleurs.
+      expect(posts, hasLength(kConsentScopes.length), reason: 'BOGUE CONNU : devrait valoir 1');
+      expect(posts.where((p) => p['scope'] == 'cgu_confidentialite' && p['granted'] == false), hasLength(1),
+          reason: 'BOGUE CONNU : ne devrait pas exister');
     });
 
     testWidgets('export request: status shown and remembered; offline gives a clear message', (t) async {

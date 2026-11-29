@@ -110,6 +110,9 @@ void main() {
       expect(n, 4);
       final days = plugin.scheduled.map((s) => Dates.ymd(s.at.toLocal())).toList()..sort();
       expect(days, ['2099-03-03', '2099-03-09', '2099-03-10', '2099-03-13']);
+      expect(plugin.scheduled.every((s) => s.at.toLocal().hour == 8 && s.at.toLocal().minute == 0), isTrue, reason: 'at 08:00');
+      final order = [for (final s in plugin.scheduled) s.at];
+      expect([...order]..sort(), order, reason: 'soonest first');
       expect(plugin.scheduled.first.payload, '/health/reminder/${Uri.encodeComponent('b1:marek')}');
       expect(plugin.scheduled.map((s) => s.id).toSet(), hasLength(4), reason: 'distinct stable ids');
       expect(plugin.scheduled.every((s) => s.id >= 100000), isTrue);
@@ -119,6 +122,14 @@ void main() {
       plugin.scheduled.clear();
       await svc.scheduleReminders([_r('b1:marek', '2099-03-10')], title: (r, o) => 't', body: (r, o) => 'b');
       expect(plugin.scheduled.map((s) => s.id).toSet(), first);
+    });
+
+    test('a reminder due in three days only keeps its slots that are not past yet', () async {
+      await svc.init();
+      final due = Dates.addDays(Dates.today(), 3);
+      final n = await svc.scheduleReminders([_r('k', due)], title: (r, o) => 't', body: (r, o) => 'b');
+      // J-7 is past; J-1 (and J, J+3) remain, except J-1 / J slots earlier today than 08:00
+      expect(n, inInclusiveRange(2, 3));
     });
 
     test('previous reminder notifications are cancelled, alert notifications are kept', () async {
