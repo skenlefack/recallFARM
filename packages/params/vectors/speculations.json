@@ -1,6 +1,6 @@
 {
- "version": 2,
- "note": "Q-PAR-SPEC-01 / ADR-011 / ENGINES.md \u00a71, \u00a74, \u00a75. Groupes index, select, entities, entity_of, validity : packs embarques (codes fictifs : le code ne connait aucune espece), lus a l'identique par TS et Dart. server_only : TS seulement. repo : packs de packages/params/packs ; repo_legacy : idem avec les filieres remplacees par les versions publiees 1.0.0 (vectors/legacy, octets exacts de 0e8ed34). Une reference code@version designe une entree de `packs`. Comparaison : objets compares sans ordre de cles, listes dans l'ordre ; dans repo et repo_legacy, seules les cles presentes dans l'attendu d'une entite sont comparees.",
+ "version": 3,
+ "note": "Q-PAR-SPEC-01 / ADR-011 / ENGINES.md \u00a71, \u00a74, \u00a75. Groupes index, select, entities, entity_of, pinning, validity : packs embarques (codes fictifs : le code ne connait aucune espece), lus a l'identique par TS et Dart. server_only : TS seulement. repo : packs de packages/params/packs ; repo_legacy : idem avec les filieres remplacees par les versions publiees 1.0.0 (vectors/legacy, octets exacts de 0e8ed34). Une reference code@version designe une entree de `packs`. Comparaison : objets compares sans ordre de cles, listes dans l'ordre ; dans repo et repo_legacy, seules les cles presentes dans l'attendu d'une entite sont comparees.",
  "packs": {
   "global.core@1.0.0": {
    "pack": "global.core",
@@ -483,6 +483,24 @@
     }
    },
    "objects": []
+  },
+  "filiere.nu@1.0.0": {
+   "pack": "filiere.nu",
+   "version": "1.0.0",
+   "level": "filiere",
+   "speculations": [
+    "nu"
+   ],
+   "entities": {},
+   "objects": [
+    {
+     "kind": "form",
+     "code": "form_n",
+     "applies_to": "dog",
+     "species": "esp_n",
+     "fields": []
+    }
+   ]
   }
  },
  "index": [
@@ -1067,11 +1085,24 @@
     ],
     "entities_invalid": []
    }
+  },
+  {
+   "name": "entities vide ({}) : aucune entite, meme si un formulaire en donnerait une implicite (le regime implicite ne vaut que pour un champ absent)",
+   "stack": [
+    "global.core@1.0.0",
+    "filiere.nu@1.0.0",
+    "pays.XA@1.0.0"
+   ],
+   "expect": {
+    "entities": {},
+    "ignored": [],
+    "entities_invalid": []
+   }
   }
  ],
  "entity_of": [
   {
-   "name": "chien d'une ferme sans filiere canine : repli sur les filieres disponibles (par code)",
+   "name": "chien d'une ferme sans filiere canine : repli sur les filieres disponibles (par code) ; le pack de repli est ajoute au param_version",
    "available": [
     "global.core@1.0.0",
     "filiere.alpha@1.2.0",
@@ -1095,7 +1126,8 @@
     "pack": "filiere.beta@1.0.0",
     "source": "declaree",
     "from": "base"
-   }
+   },
+   "param_version": "global.core@1.0.0+filiere.alpha@1.2.0+pays.XA@1.0.0+filiere.beta@1.0.0"
   },
   {
    "name": "chien d'une ferme sans aucune speculation : repli",
@@ -1119,10 +1151,11 @@
     "pack": "filiere.beta@1.0.0",
     "source": "declaree",
     "from": "base"
-   }
+   },
+   "param_version": "global.core@1.0.0+pays.XA@1.0.0+filiere.beta@1.0.0"
   },
   {
-   "name": "chien declare par la pile de la ferme (implicite)",
+   "name": "chien declare par la pile de la ferme (implicite) : param_version de la ferme",
    "available": [
     "global.core@1.0.0",
     "filiere.gamma@1.0.0",
@@ -1145,7 +1178,8 @@
     "pack": "filiere.gamma@1.0.0",
     "source": "implicite",
     "from": "ferme"
-   }
+   },
+   "param_version": "global.core@1.0.0+filiere.gamma@1.0.0+pays.XA@1.0.0"
   },
   {
    "name": "repli sur une entite implicite : validite calculee sur la resolution de la ferme",
@@ -1171,7 +1205,8 @@
     "pack": "filiere.gamma@1.0.0",
     "source": "implicite",
     "from": "base"
-   }
+   },
+   "param_version": "global.core@1.0.0+filiere.alpha@1.2.0+pays.XA@1.0.0+filiere.gamma@1.0.0"
   },
   {
    "name": "aucune filiere ne declare le chien : null",
@@ -1187,7 +1222,8 @@
     ]
    },
    "type": "dog",
-   "expect": null
+   "expect": null,
+   "param_version": "global.core@1.0.0+filiere.alpha@1.2.0+pays.XA@1.0.0"
   },
   {
    "name": "lot declare par la pile de la ferme",
@@ -1209,7 +1245,8 @@
     "pack": "filiere.alpha@1.2.0",
     "source": "declaree",
     "from": "ferme"
-   }
+   },
+   "param_version": "global.core@1.0.0+filiere.alpha@1.2.0+pays.XA@1.0.0"
   },
   {
    "name": "lot sans entite dans la pile : premiere speculation qui est un species_profile resolu (jamais de repli sur les autres filieres)",
@@ -1229,7 +1266,8 @@
    "expect": {
     "species": "esp_a",
     "from": "speculation"
-   }
+   },
+   "param_version": "global.core@1.0.0+pays.XA@1.0.0"
   },
   {
    "name": "animal sans entite ni speculation espece : null",
@@ -1246,7 +1284,165 @@
     ]
    },
    "type": "animal",
-   "expect": null
+   "expect": null,
+   "param_version": "global.core@1.0.0+pays.XA@1.0.0"
+  }
+ ],
+ "pinning": [
+  {
+   "name": "aucun manifeste recu (premier lancement) : plus haute version installee par code, embarquees comprises",
+   "installed": [
+    "global.core@1.0.0",
+    "filiere.alpha@1.0.0",
+    "filiere.alpha@1.2.0",
+    "filiere.beta@1.0.0",
+    "pays.XA@1.0.0"
+   ],
+   "manifest": null,
+   "expect": {
+    "available": [
+     "filiere.alpha@1.2.0",
+     "filiere.beta@1.0.0",
+     "global.core@1.0.0",
+     "pays.XA@1.0.0"
+    ],
+    "pending": []
+   }
+  },
+  {
+   "name": "le dernier manifeste fixe une version plus basse que l'embarquee (version servie publiee au studio, retour arriere) : la version du manifeste",
+   "installed": [
+    "global.core@1.0.0",
+    "filiere.alpha@1.0.0",
+    "filiere.alpha@1.2.0",
+    "pays.XA@1.0.0"
+   ],
+   "manifest": [
+    {
+     "pack": "global.core",
+     "version": "1.0.0"
+    },
+    {
+     "pack": "filiere.alpha",
+     "version": "1.0.0"
+    },
+    {
+     "pack": "pays.XA",
+     "version": "1.0.0"
+    }
+   ],
+   "expect": {
+    "available": [
+     "filiere.alpha@1.0.0",
+     "global.core@1.0.0",
+     "pays.XA@1.0.0"
+    ],
+    "pending": [],
+    "stack": [
+     "global.core@1.0.0",
+     "filiere.alpha@1.0.0",
+     "pays.XA@1.0.0"
+    ]
+   },
+   "farm": {
+    "country": "XA",
+    "speculations": [
+     "alpha"
+    ]
+   }
+  },
+  {
+   "name": "version du manifeste pas encore telechargee : plus haute installee en attendant, signalee",
+   "installed": [
+    "global.core@1.0.0",
+    "filiere.alpha@1.2.0",
+    "pays.XA@1.0.0"
+   ],
+   "manifest": [
+    {
+     "pack": "global.core",
+     "version": "1.0.0"
+    },
+    {
+     "pack": "filiere.alpha",
+     "version": "1.3.0"
+    },
+    {
+     "pack": "pays.XA",
+     "version": "1.0.0"
+    }
+   ],
+   "expect": {
+    "available": [
+     "filiere.alpha@1.2.0",
+     "global.core@1.0.0",
+     "pays.XA@1.0.0"
+    ],
+    "pending": [
+     "filiere.alpha"
+    ]
+   }
+  },
+  {
+   "name": "pack installe absent du manifeste (retire, autre ferme) : exclu de la resolution et du repli",
+   "installed": [
+    "global.core@1.0.0",
+    "filiere.alpha@1.2.0",
+    "filiere.beta@1.0.0",
+    "pays.XA@1.0.0"
+   ],
+   "manifest": [
+    {
+     "pack": "global.core",
+     "version": "1.0.0"
+    },
+    {
+     "pack": "filiere.alpha",
+     "version": "1.2.0"
+    },
+    {
+     "pack": "pays.XA",
+     "version": "1.0.0"
+    }
+   ],
+   "expect": {
+    "available": [
+     "filiere.alpha@1.2.0",
+     "global.core@1.0.0",
+     "pays.XA@1.0.0"
+    ],
+    "pending": []
+   }
+  },
+  {
+   "name": "pack du manifeste jamais installe : absent, signale",
+   "installed": [
+    "global.core@1.0.0",
+    "pays.XA@1.0.0"
+   ],
+   "manifest": [
+    {
+     "pack": "global.core",
+     "version": "1.0.0"
+    },
+    {
+     "pack": "filiere.beta",
+     "version": "1.0.0"
+    },
+    {
+     "pack": "pays.XA",
+     "version": "1.0.0"
+    }
+   ],
+   "expect": {
+    "available": [
+     "global.core@1.0.0",
+     "pays.XA@1.0.0"
+    ],
+    "pending": [
+     "filiere.beta"
+    ]
+   }
   }
  ],
  "validity": [
