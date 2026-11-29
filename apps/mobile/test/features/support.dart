@@ -20,6 +20,7 @@ Future<GoRouter> pumpRouted(
   Size size = const Size(400, 1400),
   double textScale = 1.0,
   bool settle = true,
+  List<Override> extraOverrides = const [],
 }) async {
   RfType.useBundledFonts = false;
   t.view.physicalSize = size;
@@ -40,7 +41,7 @@ Future<GoRouter> pumpRouted(
   addTearDown(router.dispose);
   await t.pumpWidget(
     ProviderScope(
-      overrides: rig.overrides,
+      overrides: [...rig.overrides, ...extraOverrides],
       child: MaterialApp.router(
         routerConfig: router,
         theme: AppTheme.dark(),

@@ -119,6 +119,18 @@ class FakeDb implements LocalDb {
   @override
   Future<int> pendingCount() async => queued.length;
 
+  final List<OutboxEntry> rejected = [];
+  int retried = 0;
+
+  @override
+  Future<List<OutboxEntry>> rejectedEntries() async => [...rejected];
+
+  @override
+  Future<void> retryRejected() async {
+    retried++;
+    rejected.clear();
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('FakeDb.${invocation.memberName} not faked');
@@ -208,6 +220,11 @@ class FakeEntitlements extends ChangeNotifier implements EntitlementsService {
     notifyListeners();
   }
 
+  int cleared = 0;
+
+  @override
+  Future<void> clear() async => cleared++;
+
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 }
@@ -240,6 +257,19 @@ class FakeSession extends ChangeNotifier implements AppSession {
   @override
   OnboardingStage get stage => OnboardingStage.ready;
 
+  final List<String> languages = [];
+  int signedOut = 0;
+
+  @override
+  Future<void> setLanguage(String lang) async {
+    language = lang;
+    languages.add(lang);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> signOut() async => signedOut++;
+
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 }
@@ -255,6 +285,13 @@ class FakeSync extends ChangeNotifier implements SyncEngine {
   String? lastError;
   @override
   int conflictsMerged = 0;
+  final List<bool> syncCalls = [];
+  @override
+  Future<bool> sync({bool manual = false}) async {
+    syncCalls.add(manual);
+    return true;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 }
