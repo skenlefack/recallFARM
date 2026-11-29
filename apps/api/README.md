@@ -215,7 +215,7 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
 ## Known limitations
 
 - Single-instance caches (resolved packs: 30 s TTL); the global throttler storage is in memory even with Redis (OTP limiter uses Redis).
-- Pull ordering relies on a sequence: a long concurrent transaction may commit a lower `sync_version` after a pull (rare; clients re-pull).
+- Pull cursor (RG-SYN-01, migration 013): `server_version` is bounded by the lowest version still held by a transaction in flight (`rf_sync_safe_cursor()`: the first write of a transaction takes a shared advisory lock keyed by its version, read in `pg_locks`; one lock per transaction), so a write that commits after a pull with a lower version than the returned cursor is delivered by the next pull. While a long write transaction is open (an import), the cursor of every pull stays below it: rows above it wait for it to end. The `server_version` returned by push is not a pull cursor.
 - Same-day reminders are not yet grouped into one SMS (RG-NOT-02 grouping); quiet hours skip the whole run.
 - Publishing a protocol does not proactively recompute existing reminders (they are recomputed at the next write on the subject).
 - Telemetry is stored in PostgreSQL (no TimescaleDB); MQTT ingestion is out of scope (HTTP fallback only).

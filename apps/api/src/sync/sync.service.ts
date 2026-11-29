@@ -617,6 +617,12 @@ export class SyncService {
     return Number(existing.client_rev ?? 0) >= ch.client_rev && !!existing.last_device_id && existing.last_device_id !== deviceId;
   }
 
+  /** Highest version below every transaction still in flight (rf_sync_safe_cursor, migration 013). */
+  private async safeCursor(): Promise<number> {
+    const r: Array<{ v: string }> = await this.db.query(`SELECT rf_sync_safe_cursor() AS v`);
+    return Number(r[0].v);
+  }
+
   async serverVersion(): Promise<number> {
     const r: Array<{ v: string }> = await this.db.query(`SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS v FROM sync_version_seq`);
     return Number(r[0].v);
@@ -631,6 +637,9 @@ export class SyncService {
   async pull(user: AuthUser, since: number, entities: string[], limit: number, deviceId?: string) {
     const unknown = entities.filter((e) => !(PULL_ENTITIES as readonly string[]).includes(e) && e !== 'ref');
     if (unknown.length) throw Errors.validation({ entities: `entités inconnues : ${unknown.join(', ')}` });
+    // Cursor bound: never past the lowest version still held by a transaction in flight (it may commit after this pull: RG-SYN-01).
+    // Read BEFORE the rows, so that whatever is at or below the bound has committed and is visible to the queries below.
+    const cap = Math.max(since, await this.safeCursor());
     const farmIds = await this.access.farmIds(user);
     type Change = { entity: string; op: 'upsert' | 'delete'; id: string; sync_version: number; data: Record<string, unknown> };
     const all: Change[] = [];
@@ -640,10 +649,10 @@ export class SyncService {
       const col = e === 'farms' ? 'id' : 'farm_id';
       const skipOwn = !!deviceId && since > 0 && (PUSH_ENTITIES as readonly string[]).includes(e);
       const rows: Array<Record<string, unknown>> = await this.ds.query(
-        `SELECT t.* FROM ${TABLE[e]} t WHERE t.${col} = ANY($1) AND t.sync_version > $2
+        `SELECT t.* FROM ${TABLE[e]} t WHERE t.${col} = ANY($1) AND t.sync_version > $2 AND t.sync_version <= ${skipOwn ? "$6" : "$4"}
            ${skipOwn ? RECEIVED_BY_DEVICE : ''}
          ORDER BY t.sync_version LIMIT $3`,
-        skipOwn ? [farmIds, since, limit + 1, deviceId, user.id] : [farmIds, since, limit + 1],
+        skipOwn ? [farmIds, since, limit + 1, deviceId, user.id, cap] : [farmIds, since, limit + 1, cap],
       );
       if (rows.length > limit) more = true;
       for (const r of rows) {
@@ -661,7 +670,7 @@ export class SyncService {
       manifest = [...entries.values()];
       const published = await this.params.publishedPacks();
       for (const m of manifest) {
-        if (m.sync_version <= since) continue;
+        if (m.sync_version <= since || m.sync_version > cap) continue;
         const p = published.find((x) => x.doc.pack === m.pack && x.doc.version === m.version)!;
         all.push({ entity: 'params', op: 'upsert', id: `${m.pack}@${m.version}`, sync_version: m.sync_version, data: { ...m, content: p.doc } });
       }
@@ -669,7 +678,7 @@ export class SyncService {
     all.sort((a, b) => a.sync_version - b.sync_version);
     const page = all.slice(0, limit);
     if (all.length > limit) more = true;
-    const serverVersion = more && page.length ? page[page.length - 1].sync_version : await this.serverVersion();
+    const serverVersion = more && page.length ? page[page.length - 1].sync_version : cap;
     return { changes: page, server_version: serverVersion, has_more: more, ...(manifest ? { params_manifest: manifest } : {}) };
   }
 }

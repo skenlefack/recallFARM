@@ -14,13 +14,15 @@ import { MoneyCurrencyCheck1761500000007 } from './migrations/1761500000007-Mone
 // a later 008/009 would run after 010 on already migrated databases: give new migrations a number above 010).
 import { RecomputeIndexes1761500000010 } from './migrations/1761500000010-RecomputeIndexes';
 import { MetricsPartialIndexes1761500000011 } from './migrations/1761500000011-MetricsPartialIndexes';
+// 012 is reserved (species branch): 013 keeps the order whichever lands first.
+import { SyncCursorSafe1761500000013 } from './migrations/1761500000013-SyncCursorSafe';
 
 // Keep business dates as 'YYYY-MM-DD' strings and return numerics/bigints as JS numbers.
 types.setTypeParser(1082, (v: string) => v); // date
 types.setTypeParser(20, (v: string) => Number(v)); // int8
 types.setTypeParser(1700, (v: string) => Number(v)); // numeric
 
-export const MIGRATIONS = [InitSchema1761500000000, OptionalPostgis1761500000001, PostgisLocation1761500000002, AnalyticsDaily1761500000003, Integrations1761500000004, PaymentOpenGuard1761500000005, SyncPushLocks1761500000006, MoneyCurrencyCheck1761500000007, RecomputeIndexes1761500000010, MetricsPartialIndexes1761500000011];
+export const MIGRATIONS = [InitSchema1761500000000, OptionalPostgis1761500000001, PostgisLocation1761500000002, AnalyticsDaily1761500000003, Integrations1761500000004, PaymentOpenGuard1761500000005, SyncPushLocks1761500000006, MoneyCurrencyCheck1761500000007, RecomputeIndexes1761500000010, MetricsPartialIndexes1761500000011, SyncCursorSafe1761500000013];
 
 export function dataSourceOptions(url: string, extra: Partial<DataSourceOptions> = {}): DataSourceOptions {
   return {

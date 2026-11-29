@@ -152,7 +152,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'MetricsPartialIndexes1761500000011');
-      expect(undone).toEqual(['MetricsPartialIndexes1761500000011']);
+      expect(undone[0]).toBe('MetricsPartialIndexes1761500000011'); // later migrations (013...) are undone with it and replayed below
       expect(await defs()).toEqual({});
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -173,5 +173,27 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     expect(await plan(`SELECT channel, count(*), min(queued_at) FROM outbound_messages WHERE status = 'en_file' GROUP BY channel`)).toContain('outbound_pending_idx');
     const list = OPEN_PAYMENT_STATUSES.map((st) => `'${st}'`).join(', ');
     expect(await plan(`SELECT created_at FROM payments WHERE status IN (${list}) ORDER BY created_at LIMIT 1`)).toContain('payments_open_age_idx');
+  });
+
+  it('SyncCursorSafe: up, down, up ; down restaure le trigger d origine (plus de verrou par version, plus de rf_sync_safe_cursor), up le remet', async () => {
+    const hasFn = async (n: string) => (await q<{ n: number }>(`SELECT count(*)::int AS n FROM pg_proc WHERE proname = '${n}'`))[0].n;
+    const trigger = async () => (await q<{ src: string }>(`SELECT prosrc AS src FROM pg_proc WHERE proname = 'rf_bump_sync_version'`))[0].src;
+    expect(await hasFn('rf_sync_safe_cursor')).toBe(1);
+    expect(await trigger()).toContain('pg_advisory_xact_lock_shared');
+    const ds = createDataSource(TEST_DB);
+    await ds.initialize();
+    try {
+      const undone = await undoThrough(ds, 'SyncCursorSafe1761500000013');
+      expect(undone).toEqual(['SyncCursorSafe1761500000013']);
+      expect(await hasFn('rf_sync_safe_cursor')).toBe(0);
+      expect(await trigger()).not.toContain('advisory');
+      expect(await trigger()).toContain("nextval('sync_version_seq')");
+      expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
+    } finally {
+      await ds.destroy();
+    }
+    expect(await hasFn('rf_sync_safe_cursor')).toBe(1);
+    expect(await trigger()).toContain('pg_advisory_xact_lock_shared');
+    expect(Number((await q<{ v: string }>(`SELECT rf_sync_safe_cursor()::text AS v`))[0].v)).toBeGreaterThan(0);
   });
 });

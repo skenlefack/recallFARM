@@ -1178,3 +1178,77 @@ describe('bail court : un changement qui cale plus longtemps que le bail', () =>
     expect(row.client_rev).toBe(2);
   });
 });
+
+describe('RG-SYN-01 curseur de pull : une ecriture encore en cours n est jamais depassee', () => {
+  /** A committed expense (through the API): the rows the test writes by SQL, in a transaction or not. */
+  async function newExpense(): Promise<string> {
+    const id = randomUUID();
+    await push('dev-cursor', [expense(id, 1, 100)]).expect(200);
+    return id;
+  }
+
+  /** The head of the log as the cursor sees it (farms: a handful of rows, one page, so the cursor is the bound itself, not the end of a page). */
+  async function head(): Promise<number> {
+    const r = await http.get('/v1/sync/pull?since=0&entities=farms').set(auth()).expect(200);
+    expect(r.body.has_more).toBe(false);
+    return r.body.server_version as number;
+  }
+
+  it('transaction A ouverte (version prise, non validee), ecriture B validee apres avec une version plus haute : le pull pendant A ne passe pas A, et apres le commit de A la ligne de A arrive', async () => {
+    const fa = await newExpense(); // written by A
+    const fb = await newExpense(); // written by B
+    const since = await head();
+    const a = new Client({ connectionString: TEST_DB });
+    const b = new Client({ connectionString: TEST_DB });
+    await a.connect();
+    await b.connect();
+    try {
+      await a.query('BEGIN');
+      await a.query(`UPDATE expenses SET description = 'ecrit par A' WHERE id = $1`, [fa]); // takes version vA, not committed
+      await b.query(`UPDATE expenses SET description = 'ecrit par B' WHERE id = $1`, [fb]); // autocommit, version vB > vA
+      const first = await http.get(`/v1/sync/pull?since=${since}&entities=expenses`).set(auth()).expect(200);
+      const ids1 = first.body.changes.map((c: { id: string }) => c.id);
+      // B committed with a version above A's: it waits for A (the cursor may not pass A), nothing is lost and nothing is skipped
+      expect(ids1).not.toContain(fa);
+      expect(ids1).not.toContain(fb);
+      const vA = Number((await a.query(`SELECT sync_version FROM expenses WHERE id = $1`, [fa])).rows[0].sync_version);
+      // the cursor stays strictly below the version held by A (before the fix: the last version handed out, above it)
+      expect(first.body.server_version).toBeLessThan(vA);
+      await a.query('COMMIT');
+      const second = await http.get(`/v1/sync/pull?since=${first.body.server_version}&entities=expenses`).set(auth()).expect(200);
+      const rowA = second.body.changes.find((c: { id: string }) => c.id === fa);
+      expect(rowA).toBeDefined();
+      expect(rowA.data.description).toBe('ecrit par A');
+      expect(second.body.changes.map((c: { id: string }) => c.id)).toContain(fb);
+      expect(second.body.server_version).toBeGreaterThanOrEqual(vA);
+    } finally {
+      await a.query('ROLLBACK').catch(() => undefined);
+      await a.end();
+      await b.end();
+    }
+  });
+
+  it('transaction annulee (ROLLBACK) : le curseur n est pas bloque ; plusieurs ecritures dans la meme transaction : un seul verrou, le curseur passe quand elle se termine', async () => {
+    const f1 = await newExpense();
+    const f2 = await newExpense();
+    const since = await head();
+    const a = new Client({ connectionString: TEST_DB });
+    await a.connect();
+    try {
+      await a.query('BEGIN');
+      await a.query(`UPDATE expenses SET description = 'x1' WHERE id = $1`, [f1]);
+      await a.query(`UPDATE expenses SET description = 'x2' WHERE id = $1`, [f2]);
+      const locks = (await a.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND mode = 'ShareLock' AND pid = pg_backend_pid()`)).rows[0].n;
+      expect(locks).toBe(1); // one lock per transaction, never per row
+      const during = await http.get(`/v1/sync/pull?since=${since}&entities=expenses`).set(auth()).expect(200);
+      expect(during.body.changes).toEqual([]);
+      expect(during.body.server_version).toBe(since); // nothing advances while it is in flight
+      await a.query('ROLLBACK');
+      const after = await http.get(`/v1/sync/pull?since=${since}&entities=expenses`).set(auth()).expect(200);
+      expect(after.body.changes).toEqual([]);
+      expect(after.body.server_version).toBeGreaterThan(since); // the cursor is free again
+    } finally {
+      await a.end();
+    }
+  });
+});
