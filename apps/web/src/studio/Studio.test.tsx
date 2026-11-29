@@ -6,7 +6,8 @@ import { setTransport } from '../api/client';
 import { session } from '../api/session';
 import { mockTransport } from '../mocks/server';
 import { renderApp } from '../test/utils';
-import Workspace from './Workspace';
+import { versions } from '../mocks/db';
+import Workspace, { WarningsNotice } from './Workspace';
 
 afterEach(() => {
   setTransport(null);
@@ -47,5 +48,30 @@ describe('Studio workspace', () => {
     expect(screen.queryByRole('dialog', { name: 'Relecture vétérinaire' })).not.toBeInTheDocument();
     const notice = await screen.findByText(/Règle des quatre yeux · RG-PAR-04/);
     expect(notice.closest('[role="alert"]')).toHaveTextContent(/ne pouvez pas la relire vous-même/);
+  });
+
+  it('shows non-blocking validation warnings from the server (country pack without phone block)', async () => {
+    setTransport(mockTransport);
+    session.setTokens('mock-at.u-jeanmarc.1', 'mock-rt.u-jeanmarc.1', 'login');
+    const cm = versions.find((v) => v.pack === 'pays.CM');
+    expect(cm).toBeDefined();
+    renderApp(
+      <Routes>
+        <Route path="/admin/studio/v/:versionId/:section" element={<Workspace />} />
+      </Routes>,
+      `/admin/studio/v/${cm?.id}/protocoles`,
+    );
+    const warn = await screen.findByTestId('validation-warnings');
+    expect(warn).toHaveAttribute('role', 'status');
+    expect(warn).toHaveTextContent('1 avertissement : la publication reste possible');
+    expect(warn).toHaveTextContent(/inscriptions par SMS \(OTP\)/);
+  });
+
+  it('shows no warning block when the server returns none, and pluralises', () => {
+    const { unmount } = renderApp(<WarningsNotice warnings={[]} />);
+    expect(screen.queryByTestId('validation-warnings')).not.toBeInTheDocument();
+    unmount();
+    renderApp(<WarningsNotice warnings={[{ path: 'a', message: 'm1' }, { path: 'b', message: 'm2' }]} />);
+    expect(screen.getByTestId('validation-warnings')).toHaveTextContent('2 avertissements');
   });
 });

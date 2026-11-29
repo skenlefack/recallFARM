@@ -571,7 +571,17 @@ function validateContent(c: PackContent) {
   });
   return errors;
 }
-on('POST', '/studio/versions/:id/validate', (_c, p) => ({ errors: validateContent(findVersion(p.id).content) }));
+function warnContent(c: PackContent) {
+  const warnings: { path: string; message: string }[] = [];
+  if (c.level === 'pays' && !('phone' in c))
+    warnings.push({ path: 'phone', message: 'les inscriptions par SMS (OTP) de nouveaux numeros de ce pays seront refusees' });
+  return warnings;
+}
+on('POST', '/studio/versions/:id/validate', (_c, p) => {
+  const content = findVersion(p.id).content;
+  const warnings = warnContent(content);
+  return warnings.length ? { errors: validateContent(content), warnings } : { errors: validateContent(content) };
+});
 on('POST', '/studio/versions/:id/test', (_c, p) => {
   const v = findVersion(p.id);
   const errs = validateContent(v.content);

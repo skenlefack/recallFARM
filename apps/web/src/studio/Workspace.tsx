@@ -20,6 +20,7 @@ import {
   IconSyringe,
   IconTrend,
 } from '../components/icons';
+import { t } from '../lib/i18n';
 import { Dialog, EmptyState, ErrorState, Skeleton, SkeletonRows, useToast } from '../components/ui';
 import { check } from '../lib/expr';
 import { dateShort, num } from '../lib/format';
@@ -140,6 +141,23 @@ function ValidationNotice({ errors }: { errors: ExplainedError[] }) {
               </span>
             )}
             <span className="muted mono small"> · {e.path}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function WarningsNotice({ warnings }: { warnings: { path: string; message: string }[] }) {
+  if (!warnings.length) return null;
+  return (
+    <div className="notice notice-warn" role="status" data-testid="validation-warnings">
+      <b>{warnings.length > 1 ? t('studio.warnings.title.many', { count: String(warnings.length) }) : t('studio.warnings.title.one')}</b>
+      <ul className="help-list" style={{ marginTop: 6 }}>
+        {warnings.map((w, i) => (
+          <li key={i}>
+            {w.message}
+            <span className="muted mono small"> · {w.path}</span>
           </li>
         ))}
       </ul>
@@ -1144,6 +1162,7 @@ export default function Workspace() {
           {save === 'error' && <span className="tone-crit small">Échec de l'enregistrement : {errorMessage(saveErr)}</span>}
         </div>
         <ValidationNotice errors={explained} />
+        <WarningsNotice warnings={validation.data?.warnings ?? []} />
         {sec.key === 'protocoles' ? (
           <ProtocolEditor version={version} content={content} editable={editable} update={update} rev={rev} validation={valErrors} primary={primary} i18n={inherited.i18n} />
         ) : sec.key === 'formulaires' ? (

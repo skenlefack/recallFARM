@@ -503,4 +503,6 @@ export interface PackTestRun {
 
 export interface ValidationResult {
   errors: { path: string; message: string }[];
+  /** Avertissements non bloquants (absent s'il n'y en a pas). */
+  warnings?: { path: string; message: string }[];
 }
