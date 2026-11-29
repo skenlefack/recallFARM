@@ -202,16 +202,11 @@ export class SyncService {
         const conflicts: Array<{ id: string; server_data: unknown; merged_data: unknown }> = [];
         const rejected: Array<{ id: string; error: unknown }> = [];
         for (let i = 0; i < changes.length; i += SEGMENT) {
-          const before = [applied.length, conflicts.length, rejected.length];
           for (const o of await this.segment(user, deviceId, changes.slice(i, i + SEGMENT), lease)) {
             if (o.kind === 'applied') applied.push(o.entry);
             else if (o.kind === 'conflict') conflicts.push(o.entry);
             else rejected.push(o.entry);
           }
-          // Counted per segment, once it is settled: a later failure (SYNC-BUSY, 503) never hides what was already committed.
-          this.metrics.syncPushChanges.inc({ result: 'applied' }, applied.length - before[0]);
-          this.metrics.syncPushChanges.inc({ result: 'conflict' }, conflicts.length - before[1]);
-          this.metrics.syncPushChanges.inc({ result: 'rejected' }, rejected.length - before[2]);
         }
         return { applied, conflicts, rejected, server_version: await this.serverVersion() };
       });
@@ -279,6 +274,7 @@ export class SyncService {
       const prior = receipts.get(key);
       if (prior) {
         outcomes.push((await this.finalize(user, [ch], [{ kind: 'replay', entity: prior.entity, stored: prior.stored }])).outcomes[0]);
+        this.metrics.syncPushChanges.inc({ result: 'replayed' });
         continue;
       }
       const earlier = seen.get(key);
@@ -288,7 +284,11 @@ export class SyncService {
       }
       seen.set(key, i);
       await this.holdLease(lease);
-      outcomes.push(await this.one(user, deviceId, ch, lease));
+      const outcome = await this.one(user, deviceId, ch, lease);
+      outcomes.push(outcome);
+      // Counted at each change, as soon as it is settled (its own transaction): a later failure (SYNC-BUSY, 503) never
+      // hides what is already committed. A duplicate of the same batch (`earlier`) is not counted twice; a replay is "replayed".
+      this.metrics.syncPushChanges.inc({ result: outcome.kind });
     }
     return outcomes;
   }

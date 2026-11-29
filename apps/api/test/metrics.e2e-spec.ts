@@ -110,7 +110,7 @@ describe('GET /v1/metrics', () => {
     expect(paths['/v1/metrics']?.get?.responses['200'].content).toHaveProperty(['text/plain; version=0.0.4']);
   });
 
-  it('le compteur de sync suit un push : applied et rejected', async () => {
+  it('le compteur de sync suit un push : applied, rejected, puis replayed au rejeu', async () => {
     const before = (await scrape()).text;
     const ok = { entity: 'expenses', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, category: 'aliment', amount_minor: 5000, currency: 'XAF', expense_date: today } };
     const bad = { entity: 'expenses', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: randomUUID(), category: 'aliment', amount_minor: 5000, currency: 'XAF', expense_date: today } };
@@ -121,18 +121,29 @@ describe('GET /v1/metrics', () => {
     const delta = (result: string) => (sample(after, 'rf_sync_push_changes_total', { result }) ?? 0) - (sample(before, 'rf_sync_push_changes_total', { result }) ?? 0);
     expect(delta('applied')).toBe(1);
     expect(delta('rejected')).toBe(1);
+    expect(delta('replayed')).toBe(0);
+    // The same batch again: both changes are replays (already acknowledged or already rejected), counted apart.
+    await http.post('/v1/sync/push').set(auth()).send({ device_id: 'dev-metrics', changes: [ok] }).expect(200);
+    const again = (await scrape()).text;
+    expect((sample(again, 'rf_sync_push_changes_total', { result: 'replayed' }) ?? 0) - (sample(after, 'rf_sync_push_changes_total', { result: 'replayed' }) ?? 0)).toBe(1);
+    expect(sample(again, 'rf_sync_push_changes_total', { result: 'applied' })).toBe(sample(after, 'rf_sync_push_changes_total', { result: 'applied' }));
   });
 
-  it('histogramme : route = modele de route, 404 non routee = unmatched, jamais l URL brute', async () => {
-    await http.get(`/v1/farms/${farmId}`).set(auth()).expect(200);
-    await http.get('/v1/nexiste-pas-123').expect(404);
-    await http.get(`/v1/farms/${farmId}`).expect(401);
+  it('histogramme : route = modele de route, 404 non routee = unmatched, jamais l URL brute ; une requete = une mesure exacte', async () => {
+    const count = async (labels: Record<string, string>, act: () => Promise<unknown>) => {
+      const b = sample((await scrape()).text, 'http_request_duration_seconds_count', labels) ?? 0;
+      await act();
+      return (sample((await scrape()).text, 'http_request_duration_seconds_count', labels) ?? 0) - b;
+    };
+    expect(await count({ method: 'GET', route: '/v1/farms/:id', status_code: '200' }, () => http.get(`/v1/farms/${farmId}`).set(auth()).expect(200))).toBe(1);
+    expect(await count({ method: 'GET', route: '/v1/farms/:id', status_code: '401' }, () => http.get(`/v1/farms/${farmId}`).expect(401))).toBe(1);
+    expect(await count({ method: 'GET', route: 'unmatched', status_code: '404' }, () => http.get('/v1/nexiste-pas-123').expect(404))).toBe(1);
+    // Outside /v1 (robots, scanners): not measured at all.
+    expect(await count({ route: 'unmatched', status_code: '404' }, () => http.get('/robots.txt').expect(404))).toBe(0);
     const t = (await scrape()).text;
-    expect(sample(t, 'http_request_duration_seconds_count', { method: 'GET', route: '/v1/farms/:id', status_code: '200' })).toBeGreaterThanOrEqual(1);
-    expect(sample(t, 'http_request_duration_seconds_count', { method: 'GET', route: '/v1/farms/:id', status_code: '401' })).toBeGreaterThanOrEqual(1);
-    expect(sample(t, 'http_request_duration_seconds_count', { method: 'GET', route: 'unmatched', status_code: '404' })).toBeGreaterThanOrEqual(1);
     expect(t).not.toContain(farmId);
     expect(t).not.toContain('nexiste-pas');
+    expect(t).not.toContain('robots');
     expect(t).toContain('le="0.05"');
     expect(t).toContain('le="10"');
   });

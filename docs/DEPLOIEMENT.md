@@ -79,6 +79,14 @@ le temps de la construction : quelques secondes pour 1 M de rappels ; au-delà d
 lignes, créer l'index à la main avec `CREATE INDEX CONCURRENTLY` avant le déploiement (la migration
 échouera alors sur l'index existant : la marquer exécutée). Les numéros 008 et 009 sont sautés
 volontairement (`data-source.ts`) : toute nouvelle migration prend un numéro supérieur à 010.
+Migration `MetricsPartialIndexes1761500000011` (deux index partiels lus par `GET /v1/metrics` : messages
+`en_file` de `outbound_messages` et paiements ouverts de `payments`) : même régime que 010, `CREATE INDEX` simple
+dans la transaction ; elle parcourt toute la table `outbound_messages` (la plus grosse) et bloque ses écritures
+pendant la construction (quelques secondes pour 1 M de lignes). Au-delà de quelques millions de lignes, avant le
+déploiement : `CREATE INDEX CONCURRENTLY outbound_pending_idx ON outbound_messages (channel, queued_at) WHERE status = 'en_file';`
+et `CREATE INDEX CONCURRENTLY payments_open_age_idx ON payments (created_at) WHERE status IN ('initie', 'en_attente', 'a_verifier');`
+puis laisser la migration échouer sur « existe déjà » et la marquer exécutée (`INSERT INTO typeorm_migrations`).
+
 Les recalculs partiels sont repris au plus `RECOMPUTE_MAX_RETRIES` fois (3 par défaut), puis abandonnés
 (`recompute_failed`, log error). File de recalcul sûre pour une seule instance d'API (dette Q-PAR-RECOMP-02).
 

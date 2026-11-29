@@ -5,9 +5,9 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * - outbound_pending_idx: queued messages ("en_file") per channel, oldest first;
  * - payments_open_age_idx: open payments (initie, en_attente, a_verifier), oldest first.
  * Both stay tiny (the open rows are a handful among millions). The payment predicate must stay equal to
- * OPEN_PAYMENT_STATUSES (billing.service.ts; compared with the base in test/metrics-migration.e2e-spec.ts).
+ * OPEN_PAYMENT_STATUSES (billing.constants.ts; compared with the base in test/migrations.e2e-spec.ts).
  * Additive only; down drops the two indexes. Plain CREATE INDEX in the migration transaction (short write lock while
- * building, deployment window, docs/DEPLOIEMENT.md §5).
+ * building, deployment window, docs/DEPLOIEMENT.md §5: creation CONCURRENTLY a la main au-dela de quelques millions de lignes).
  */
 export class MetricsPartialIndexes1761500000011 implements MigrationInterface {
   name = 'MetricsPartialIndexes1761500000011';

@@ -34,7 +34,10 @@ export class MessagingService {
     @Inject(SMS_PROVIDER) private readonly sms: SmsProvider,
     @Inject(WHATSAPP_PROVIDER) private readonly whatsapp: WhatsAppProvider,
     private readonly metrics: MetricsService,
-  ) {}
+  ) {
+    // The series of the active SMS provider start at 0 (see MetricsService).
+    for (const status of ['sent', 'failed']) this.metrics.smsSent.inc({ provider: this.sms.name, status }, 0);
+  }
 
   get smsProviderName(): string {
     return this.sms.name;

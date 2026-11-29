@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { OPEN_PAYMENT_STATUSES } from '../billing/billing.service';
+import { OPEN_PAYMENT_STATUSES } from '../billing/billing.constants';
 import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from 'prom-client';
 
 /** Channels reported even when empty, so that the series exist (a missing series hides an alert). */
@@ -58,6 +58,10 @@ export class MetricsService {
 
   constructor(private readonly ds: DataSource) {
     collectDefaultMetrics({ register: this.registry });
+    // Known series start at 0: a counter that first appears at 1 makes increase() blind to an isolated event.
+    for (const gauge of ['outbound_queue', 'payments_pending'] as const) this.collectFailures.inc({ gauge }, 0);
+    for (const result of ['applied', 'conflict', 'rejected', 'replayed']) this.syncPushChanges.inc({ result }, 0);
+    this.remindersRecomputed.inc({ trigger: 'pack_publish' }, 0);
     // Gauges computed at collection time: read-only, bounded SQL, never fatal for the scrape.
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;

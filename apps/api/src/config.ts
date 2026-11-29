@@ -114,8 +114,8 @@ export function loadConfig() {
   if (production && !cfg.openapiExport && (cfg.paymentProvider === 'connector' || cfg.smsProvider === 'connector') && !env.PUBLIC_API_URL) {
     throw new Error('PUBLIC_API_URL requis en production avec des connecteurs (URL de rappel des agregateurs)');
   }
-  if (production && cfg.metricsToken.length < 16) {
-    throw new Error('METRICS_TOKEN requis en production (16 caracteres au moins) : jeton Bearer de GET /v1/metrics, le meme que celui du job Prometheus');
+  if (production && (cfg.metricsToken.length < 16 || /^change-?me/i.test(cfg.metricsToken))) {
+    throw new Error('METRICS_TOKEN requis en production (16 caracteres au moins, pas une valeur exemple `change-me...`) : jeton Bearer de GET /v1/metrics, le meme que celui du job Prometheus');
   }
   if (production) {
     const missing = ['jwtAccessSecret', 'jwtRefreshSecret', 'paymentWebhookSecret'].filter((k) => !(cfg as any)[k]);

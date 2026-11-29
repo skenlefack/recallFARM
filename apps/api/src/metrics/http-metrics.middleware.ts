@@ -16,6 +16,8 @@ export const CLIENT_CLOSED = '499';
  */
 export function httpMetricsMiddleware(metrics: MetricsService) {
   return (req: Request, res: Response, next: NextFunction): void => {
+    // Only the API (/v1): scanners and robots hitting other paths are not part of the SLO denominators.
+    if (!/^\/v1(\/|\?|$)/i.test(req.originalUrl ?? req.url ?? '')) return next();
     const start = process.hrtime.bigint();
     let done = false;
     const record = (status: string) => {

@@ -26,3 +26,5 @@ la route, mais ne doit pas etre la seule barriere). Hors production sans jeton, 
 ## Consequences
 +1 dependance de production (~ 200 Ko). Cout par requete HTTP : un `observe` d'histogramme. Les etiquettes ont une
 cardinalite bornee (route = modele Nest ou `unmatched`).
+
+Limite connue : le middleware HTTP est monte avant les parseurs de corps, mais le modele de route n'existe qu'apres le routage. Un client qui abandonne pendant l'envoi du corps (2 Mo de synchro en 2G) est donc compte `route="unmatched"`, `status_code="499"` et non `/v1/sync/push` : l'alerte `SyncPushLatencyHigh` (filtree sur la route) ne le voit pas. Seul `/v1` est mesure (autres chemins ignores). Le resultat de synchro `replayed` (changement rejoue, deja acquitte) s'ajoute a `applied|conflict|rejected`.

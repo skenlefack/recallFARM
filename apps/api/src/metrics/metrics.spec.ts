@@ -47,7 +47,7 @@ describe('metrics : histogramme HTTP', () => {
     const m = new MetricsService({} as DataSource);
     const res = Object.assign(new EventEmitter(), { statusCode: 201 });
     const next = jest.fn();
-    httpMetricsMiddleware(m)({ method: 'POST', route: { path: '/v1/sync/push' } } as never, res as never, next);
+    httpMetricsMiddleware(m)({ method: 'POST', originalUrl: '/v1/sync/push', route: { path: '/v1/sync/push' } } as never, res as never, next);
     expect(next).toHaveBeenCalled();
     res.emit('finish');
     const text = await m.registry.metrics();
@@ -57,21 +57,58 @@ describe('metrics : histogramme HTTP', () => {
   });
 });
 
+describe('metrics : seul /v1 est mesure (n3)', () => {
+  it('robots.txt et chemins hors /v1 sont ignores, /v1 et /V1/x?y sont mesures', async () => {
+    const m = new MetricsService({} as DataSource);
+    const mw = httpMetricsMiddleware(m);
+    for (const url of ['/robots.txt', '/v10/x', '/wp-login.php', '/v1x']) {
+      const res = Object.assign(new EventEmitter(), { statusCode: 404, writableFinished: true });
+      const next = jest.fn();
+      mw({ method: 'GET', originalUrl: url } as never, res as never, next);
+      res.emit('finish');
+      expect(next).toHaveBeenCalled();
+    }
+    const res = Object.assign(new EventEmitter(), { statusCode: 404, writableFinished: true });
+    mw({ method: 'GET', originalUrl: '/V1/x?y=1' } as never, res as never, jest.fn());
+    res.emit('finish');
+    const t = await m.registry.metrics();
+    expect(t).toContain('http_request_duration_seconds_count{method="GET",route="unmatched",status_code="404"} 1');
+    expect(t).not.toContain('robots');
+  });
+});
+
 describe('metrics : requete abandonnee par le client (M3)', () => {
   it('close sans finish = status 499, compte une seule fois ; finish puis close = un seul point', async () => {
     const m = new MetricsService({} as DataSource);
     const mw = httpMetricsMiddleware(m);
     const aborted = Object.assign(new EventEmitter(), { statusCode: 200, writableFinished: false });
-    mw({ method: 'POST', route: { path: '/v1/sync/push' } } as never, aborted as never, jest.fn());
+    mw({ method: 'POST', originalUrl: '/v1/sync/push', route: { path: '/v1/sync/push' } } as never, aborted as never, jest.fn());
     aborted.emit('close');
     aborted.emit('close');
     const done = Object.assign(new EventEmitter(), { statusCode: 200, writableFinished: true });
-    mw({ method: 'GET', route: { path: '/v1/ready' } } as never, done as never, jest.fn());
+    mw({ method: 'GET', originalUrl: '/v1/ready', route: { path: '/v1/ready' } } as never, done as never, jest.fn());
     done.emit('finish');
     done.emit('close');
     const t = await m.registry.metrics();
     expect(t).toContain('http_request_duration_seconds_count{method="POST",route="/v1/sync/push",status_code="499"} 1');
     expect(t).toContain('http_request_duration_seconds_count{method="GET",route="/v1/ready",status_code="200"} 1');
+  });
+});
+
+describe('metrics : une requete outbound par collecte (n5)', () => {
+  it('les deux jauges de file partagent une seule requete SQL ; series connues initialisees a 0', async () => {
+    const seen: string[] = [];
+    const ds = {
+      transaction: async (fn: (m: unknown) => unknown) =>
+        fn({ query: async (sql: string) => (seen.push(sql), sql.startsWith('SET LOCAL') ? [] : sql.includes('outbound_messages') ? [{ channel: 'sms', depth: '1', oldest: '1' }] : [{ age: '1' }]) }),
+    } as unknown as DataSource;
+    const m = new MetricsService(ds);
+    const t = await m.render();
+    expect(seen.filter((q) => q.includes('FROM outbound_messages'))).toHaveLength(1);
+    expect(t).toContain('rf_metrics_collect_failures_total{gauge="outbound_queue"} 0');
+    expect(t).toContain('rf_metrics_collect_failures_total{gauge="payments_pending"} 0');
+    expect(t).toContain('rf_sync_push_changes_total{result="replayed"} 0');
+    expect(t).toContain('rf_reminders_recomputed_total{trigger="pack_publish"} 0');
   });
 });
 
@@ -127,7 +164,8 @@ describe('apps/api/.env.example : demarre en production', () => {
     );
     expect(vars.METRICS_TOKEN).toBeDefined();
     for (const k of Object.keys(env)) if (/^(METRICS_|JWT_|PAYMENT_|NODE_ENV|OPENAPI_EXPORT)/.test(k)) delete process.env[k];
-    Object.assign(process.env, vars, { NODE_ENV: 'production' });
+    // The placeholder of METRICS_TOKEN is refused in production on purpose (n7): the operator replaces it.
+    Object.assign(process.env, vars, { NODE_ENV: 'production', METRICS_TOKEN: 'a'.repeat(16) });
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     expect(() => require('../config').loadConfig()).not.toThrow();
   });
@@ -149,6 +187,8 @@ describe('config : METRICS_TOKEN en production', () => {
     expect(prod()).toThrow(/METRICS_TOKEN requis en production/);
     expect(prod('court')).toThrow(/METRICS_TOKEN requis/);
     expect(prod('                ')).toThrow(/METRICS_TOKEN requis/);
+    expect(prod('change-me-metrics-token-16-chars-min')).toThrow(/METRICS_TOKEN requis/);
+    expect(prod('CHANGEME-0123456789abcdef')).toThrow(/METRICS_TOKEN requis/);
     expect(prod('0123456789abcdef')()).toMatchObject({ metricsToken: '0123456789abcdef' });
     // No bypass by OPENAPI_EXPORT for a real start.
     process.env.OPENAPI_EXPORT = 'true';
