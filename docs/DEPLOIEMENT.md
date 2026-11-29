@@ -112,16 +112,36 @@ SELECT v.version, pub.action, pub.reason, pub.at FROM param_publications pub
 Comparer avec la `version` des fichiers de `packages/params/packs` : une ligne `studio` servie pour un
 pack dont la source change annonce une publication à faire au studio après le déploiement.
 
-Alias de spéculations (ADR-011, `filiere.canin@1.1.0` et `filiere.volaille@1.1.0`) : si la requête ci-dessus
-montre une version `studio` servie pour `filiere.canin` ou `filiere.volaille`, ces packs n'ont pas de liste
-`speculations` après le déploiement : seules les fermes `chien`/`canin` et `volaille` y restent rattachées
-(alias implicites, ENGINES.md §4.3). Compter les fermes touchées avant de déployer, puis reporter
-`speculations` et `entities` au studio le jour même :
+Spéculations et entités des packs filière (ADR-011, `filiere.canin@1.1.0`, `filiere.volaille@1.1.0`) :
+**contrôle bloquant AVANT de déployer le code qui lit ces champs** (demande R-SPEC-1), pas le jour même.
+```bash
+docker compose exec postgres psql -U recallfarm -d recallfarm -c "
+SELECT p.code, v.version, v.status, v.rollout IS NOT NULL AS progressif,
+       CASE WHEN v.published_by IS NULL THEN 'source' ELSE 'studio' END AS origine,
+       v.content ? 'speculations' AS a_les_alias, v.content ? 'entities' AS a_les_entites
+  FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
+ WHERE p.level = 'filiere' ORDER BY p.code, v.created_at;"
+```
+1. Une version `1.1.0` (ou plus haute) d'un de ces packs existe déjà en base (créée au studio) : **ne pas déployer**. La source
+   du dépôt doit prendre un numéro libre (au-dessus de la plus haute version existante) : demande à l'architecte, nouveau
+   commit, vecteur `param_version` adapté. Sinon l'API ignore la source (même numéro, autre contenu : journal `error`) et
+   les téléphones gardent la 1.1.0 embarquée, différente de celle du serveur.
+2. La version servie d'un de ces packs vient du `studio` : la source 1.1.0 sera seulement proposée (`teste`). Avant le
+   déploiement, créer au studio un brouillon depuis la version servie, y saisir `speculations` et `entities` comme dans la
+   source (et rien d'autre), le faire relire et le publier. Sans cela, les fermes listées par la requête ci-dessous perdent
+   leur filière jusqu'à cette publication (les chiens et les lots gardent leur espèce par les entités implicites).
+3. Fermes qui perdraient leur filière si une version sans alias restait servie (alias explicites seulement) :
 ```bash
 docker compose exec postgres psql -U recallfarm -d recallfarm -c "
 SELECT s AS speculation, count(*) AS fermes FROM farms f, unnest(f.speculations) s
- WHERE f.deleted_at IS NULL GROUP BY 1 ORDER BY 2 DESC;"
+ WHERE f.deleted_at IS NULL AND lower(s) NOT IN ('volaille', 'chien', 'canin')
+ GROUP BY 1 ORDER BY 2 DESC;"
 ```
+4. Après le déploiement : `docker compose logs api | grep -i "source NON publiee\|contenu different"` doit être vide ; la
+   requête du point 1 montre `filiere.canin` et `filiere.volaille` servies en `1.1.0` avec alias et entités.
+
+Fuseau (ENGINES.md §6) : `TZ` est **obligatoire** dans l'environnement de l'API en production (ex. `TZ=Africa/Douala` au
+pilote, comme `apps/api/.env.example`) ; l'API refusera de démarrer sans lui une fois R-SPEC-6 livrée.
 
 ## 6. Sauvegardes et restauration (RB-05)
 - `make backup` démarre le service `backup` : un `pg_dump -Fc` par jour dans `BACKUP_DIR`, empreinte SHA-256, rétention 14 jours.
