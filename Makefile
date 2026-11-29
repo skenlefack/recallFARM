@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help env up down logs ps seed demo backup restore restore-verify test-backup obs obs-down test test-api test-web build-mobile clean
+.PHONY: help env up down logs ps seed demo backup restore restore-verify test-backup obs obs-min obs-down test test-api test-web build-mobile clean
 
 help: ## Afficher cette aide
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -37,18 +37,24 @@ restore: ## Restaurer : make restore FILE=backups/recallfarm-....dump
 	@test -n "$(FILE)" || (echo "FILE=... requis" && exit 1)
 	$(COMPOSE) exec -T postgres pg_restore -U $${POSTGRES_USER:-recallfarm} -d $${POSTGRES_DB:-recallfarm} --clean --if-exists < $(FILE)
 
-restore-verify: ## Prouver une sauvegarde (base jetable) : make restore-verify FILE=recallfarm-....dump[.enc]
-	@test -n "$(FILE)" || (echo "FILE=... requis (nom dans BACKUP_DIR)" && exit 1)
-	$(COMPOSE) --profile backup run --rm --no-deps --entrypoint sh backup /scripts/restore-verify.sh /backups/$(FILE)
+# Nombre de migrations du code : plancher de la verification (un dump a 1 migration ne passe pas).
+MIN_MIGRATIONS ?= $(shell ls apps/api/src/database/migrations/*.ts 2>/dev/null | wc -l)
 
-test-backup: ## Test automatique sauvegarde -> restauration (pile postgres demarree)
-	$(COMPOSE) --profile backup run --rm --no-deps --entrypoint sh backup /scripts/test-backup-restore.sh
+restore-verify: ## Prouver une sauvegarde dans un PostgreSQL jetable : make restore-verify FILE=recallfarm-....bundle.enc
+	@case "$(FILE)" in ""|*/*|*..*|*[!A-Za-z0-9._-]*) echo "FILE=nom-de-fichier requis (dans BACKUP_DIR, sans chemin)"; exit 1;; esac
+	@set -a; test -f .env && . ./.env; set +a; 	  MIN_MIGRATIONS=$(MIN_MIGRATIONS) BACKUP_PASSPHRASE_FILE="$${BACKUP_PASSPHRASE_HOST_FILE:-}" 	  bash infra/scripts/ephemeral-pg.sh verify "$${BACKUP_DIR:-./backups}/$(FILE)"
 
-obs: ## Demarrer l'observabilite (Prometheus, Grafana, Loki) : infra/observability/README.md
+test-backup: ## Test automatique sauvegarde -> restauration (PostgreSQL jetable, Docker requis)
+	bash infra/scripts/ephemeral-pg.sh selftest
+
+obs: ## Observabilite complete (Prometheus, Alertmanager, Grafana, Loki) : infra/observability/README.md
+	docker compose -f infra/observability/docker-compose.observability.yml --env-file .env --profile ui --profile logs up -d
+
+obs-min: ## Observabilite minimale (Prometheus, Alertmanager, sondes) pour une VM de 2 Go
 	docker compose -f infra/observability/docker-compose.observability.yml --env-file .env up -d
 
 obs-down: ## Arreter l'observabilite
-	docker compose -f infra/observability/docker-compose.observability.yml --env-file .env down
+	docker compose -f infra/observability/docker-compose.observability.yml --env-file .env --profile ui --profile logs down
 
 test: test-api test-web ## Tous les tests (hors mobile)
 

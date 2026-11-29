@@ -53,6 +53,18 @@ else
   echo ".env existant conserve"
 fi
 mkdir -p /home/ubuntu/backups/recallfarm
+chmod 700 /home/ubuntu/backups/recallfarm
+# Phrase de passe du chiffrement des sauvegardes (hors depot, jamais ecrasee). A COPIER AU COFFRE :
+# sans elle les sauvegardes sont inutilisables ; avec elle seule, sans les dumps, rien n'est lisible.
+if [ ! -s /home/ubuntu/recallfarm-backup.pass ]; then
+  ( umask 077; openssl rand -base64 48 > /home/ubuntu/recallfarm-backup.pass )
+  echo "phrase de passe des sauvegardes creee : /home/ubuntu/recallfarm-backup.pass (a copier au coffre)"
+fi
+if grep -q '^BACKUP_PASSPHRASE_HOST_FILE=' .env; then
+  sed -i "s|^BACKUP_PASSPHRASE_HOST_FILE=.*|BACKUP_PASSPHRASE_HOST_FILE=/home/ubuntu/recallfarm-backup.pass|" .env
+else
+  echo "BACKUP_PASSPHRASE_HOST_FILE=/home/ubuntu/recallfarm-backup.pass" >> .env
+fi
 REMOTE
 
 echo "==> 5/6 Demarrage"
