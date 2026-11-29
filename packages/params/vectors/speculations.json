@@ -501,6 +501,12 @@
      "fields": []
     }
    ]
+  },
+  "org.o2@1.0.0": {
+   "pack": "org.o2",
+   "version": "1.0.0",
+   "level": "org",
+   "objects": []
   }
  },
  "index": [
@@ -1441,6 +1447,87 @@
     ],
     "pending": [
      "filiere.beta"
+    ]
+   }
+  },
+  {
+   "name": "packs org installes (autres fermes, autres organisations) : seul celui du dernier manifeste de la ferme s'applique",
+   "installed": [
+    "global.core@1.0.0",
+    "filiere.alpha@1.2.0",
+    "pays.XA@1.0.0",
+    "org.o1@1.0.0",
+    "org.o2@1.0.0"
+   ],
+   "manifest": [
+    {
+     "pack": "global.core",
+     "version": "1.0.0"
+    },
+    {
+     "pack": "filiere.alpha",
+     "version": "1.2.0"
+    },
+    {
+     "pack": "pays.XA",
+     "version": "1.0.0"
+    },
+    {
+     "pack": "org.o2",
+     "version": "1.0.0"
+    }
+   ],
+   "farm": {
+    "country": "XA",
+    "speculations": [
+     "alpha"
+    ]
+   },
+   "expect": {
+    "available": [
+     "filiere.alpha@1.2.0",
+     "global.core@1.0.0",
+     "org.o2@1.0.0",
+     "pays.XA@1.0.0"
+    ],
+    "pending": [],
+    "stack": [
+     "global.core@1.0.0",
+     "filiere.alpha@1.2.0",
+     "pays.XA@1.0.0",
+     "org.o2@1.0.0"
+    ]
+   }
+  },
+  {
+   "name": "aucun manifeste recu : aucun pack org (le contenu d'un pack org ne dit pas a quelle organisation il appartient)",
+   "installed": [
+    "global.core@1.0.0",
+    "filiere.alpha@1.2.0",
+    "pays.XA@1.0.0",
+    "org.o1@1.0.0",
+    "org.o2@1.0.0"
+   ],
+   "manifest": null,
+   "farm": {
+    "country": "XA",
+    "speculations": [
+     "alpha"
+    ]
+   },
+   "expect": {
+    "available": [
+     "filiere.alpha@1.2.0",
+     "global.core@1.0.0",
+     "org.o1@1.0.0",
+     "org.o2@1.0.0",
+     "pays.XA@1.0.0"
+    ],
+    "pending": [],
+    "stack": [
+     "global.core@1.0.0",
+     "filiere.alpha@1.2.0",
+     "pays.XA@1.0.0"
     ]
    }
   }

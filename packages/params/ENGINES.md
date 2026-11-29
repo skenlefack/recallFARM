@@ -293,7 +293,11 @@ Le téléphone ne prend plus « la plus haute version installée » dès qu'il a
 - **dernier manifeste reçu** (stocké par ferme, remplacé à chaque tirage réussi) : pour chaque entrée, la version exacte du
   manifeste si elle est installée ; sinon la plus haute installée de ce code en attendant le téléchargement (code signalé dans
   `pending`, journal) ; un pack installé **absent** du manifeste n'est ni résolu ni utilisé pour le repli (§4.3) ;
-- sortie triée par code ; elle sert d'`available` à `selectPacks`, à l'index des alias et au repli.
+- sortie triée par code ; elle sert d'`available` à `selectPacks`, à l'index des alias et au repli ;
+- packs `org` (`pinnedOrgPacks`, vecteurs `pinning`) : le contenu d'un pack org ne nomme pas son organisation (seul
+  `param_packs.scope_ref` du serveur le fait) ; le téléphone n'applique que les packs org du dernier manifeste de la ferme
+  (le serveur y met le seul pack de l'organisation de la ferme), et **aucun** avant tout manifeste — jamais tous les packs
+  org installés (autres fermes, autres organisations).
 Ainsi un retour arrière du serveur, ou une version servie plus basse que l'embarquée, est suivi par le téléphone au tirage
 suivant. Le serveur n'est pas concerné (il résout déjà avec `pickVersions`).
 
