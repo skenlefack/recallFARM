@@ -1,8 +1,12 @@
 {
   "pack": "filiere.canin",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "level": "filiere",
   "requires": { "global.core": "^1.0.0" },
+  "speculations": ["chien", "canin", "elevage_canin", "pension_canine", "dressage"],
+  "entities": {
+    "dog": { "species": "chien", "validity_rule": { "disease": "rage", "default_every_days": 365 } }
+  },
   "objects": [
     { "kind": "production_type", "code": "elevage_canin", "species": "chien", "phases": [] },
     { "kind": "production_type", "code": "pension", "species": "chien", "phases": [] },
