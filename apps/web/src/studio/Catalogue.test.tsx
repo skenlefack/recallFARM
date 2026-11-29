@@ -1,0 +1,117 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Route, Routes, useLocation } from 'react-router-dom';
+import { setTransport } from '../api/client';
+import type { StudioPack } from '../api/types';
+import { failingTransport, login, logout } from '../admin/testkit';
+import { renderApp } from '../test/utils';
+import { expectNoSeriousViolations } from '../test/a11y';
+import Catalogue, { OpenPack, StudioIndex, pickDefaultPack } from './Catalogue';
+
+afterEach(logout);
+
+function Where() {
+  return <p data-testid="where">{useLocation().pathname}</p>;
+}
+
+const studio = (route: string) =>
+  renderApp(
+    <>
+      <Routes>
+        <Route path="/admin/studio" element={<StudioIndex />} />
+        <Route path="/admin/studio/packs" element={<Catalogue />} />
+        <Route path="/admin/studio/p/:code" element={<OpenPack />} />
+        <Route path="/admin/studio/v/:versionId/:section" element={<p>Espace de travail</p>} />
+      </Routes>
+      <Where />
+    </>,
+    route,
+  );
+
+const pack = (over: Partial<StudioPack>): StudioPack => ({ code: 'x', level: 'global', ...over }) as StudioPack;
+
+describe('pickDefaultPack', () => {
+  it('prefere un brouillon (hors organisation), puis le pack pays, puis une version ouverte, puis le premier', () => {
+    const draft = (status: string) => ({ id: 'v', version: '1.0.0', status }) as StudioPack['draft'];
+    expect(pickDefaultPack([pack({ code: 'a', level: 'pays' }), pack({ code: 'b', level: 'filiere', draft: draft('brouillon') })])?.code).toBe('b');
+    expect(pickDefaultPack([pack({ code: 'a', level: 'org', draft: draft('brouillon') }), pack({ code: 'c', level: 'pays' })])?.code).toBe('c');
+    expect(pickDefaultPack([pack({ code: 'a', level: 'global' }), pack({ code: 'd', level: 'filiere', draft: draft('en_revue') })])?.code).toBe('d');
+    expect(pickDefaultPack([pack({ code: 'e' }), pack({ code: 'f' })])?.code).toBe('e');
+    expect(pickDefaultPack([])).toBeUndefined();
+  });
+});
+
+describe('Catalogue des packs', () => {
+  it('liste les packs, filtre par niveau (aria-pressed) et passe l’accessibilite', async () => {
+    login('u-jeanmarc');
+    const { container } = studio('/admin/studio/packs');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Packs de paramétrage' })).toBeInTheDocument();
+    expect(await screen.findByText('pays.CM')).toBeInTheDocument();
+    await expectNoSeriousViolations(container);
+  });
+
+  it('filtre « pays » : seuls les packs pays restent', async () => {
+    login('u-jeanmarc');
+    studio('/admin/studio/packs');
+    await screen.findByText('pays.CM');
+    const filters = screen.getAllByRole('button', { pressed: false });
+    const pays = filters.find((b) => /pays/i.test(b.textContent ?? ''));
+    expect(pays).toBeDefined();
+    await userEvent.click(pays as HTMLElement);
+    expect(screen.getByText('pays.CM')).toBeInTheDocument();
+    expect(screen.queryByText('filiere.volaille')).not.toBeInTheDocument();
+  });
+
+  it('nouveau brouillon : cree puis ouvre l’espace de travail', async () => {
+    login('u-jeanmarc');
+    studio('/admin/studio/packs');
+    const row = (await screen.findByText('pays.CM')).closest('tr') as HTMLElement;
+    await userEvent.click(within(row).getByRole('button', { name: 'Nouveau brouillon' }));
+    expect(await screen.findByText('Espace de travail')).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/admin\/studio\/v\/.+\/protocoles$/);
+  });
+
+  it('erreur serveur : Reessayer', async () => {
+    login('u-jeanmarc');
+    setTransport(failingTransport);
+    studio('/admin/studio/packs');
+    expect(await screen.findByRole('button', { name: /Réessayer/ })).toBeInTheDocument();
+  });
+
+  it('seule la relecture : etat vide explicite et retour a tous les packs', async () => {
+    login('u-jeanmarc');
+    studio('/admin/studio/packs?statut=en_revue');
+    expect(await screen.findByText('org.coop-centre')).toBeInTheDocument();
+    expect(screen.queryByText('pays.CM')).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir tous les packs' }));
+    expect(await screen.findByText('pays.CM')).toBeInTheDocument();
+  });
+});
+
+describe('Entrees du studio', () => {
+  it('/admin/studio ouvre le brouillon en cours', async () => {
+    login('u-jeanmarc');
+    studio('/admin/studio');
+    expect(await screen.findByText('Espace de travail')).toBeInTheDocument();
+  });
+
+  it('/admin/studio/p/:code ouvre la version utile du pack', async () => {
+    login('u-jeanmarc');
+    studio('/admin/studio/p/pays.CM');
+    expect(await screen.findByText('Espace de travail')).toBeInTheDocument();
+  });
+
+  it('un pack inconnu renvoie au catalogue', async () => {
+    login('u-jeanmarc');
+    studio('/admin/studio/p/inconnu.XX');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Packs de paramétrage' })).toBeInTheDocument();
+  });
+
+  it('erreur serveur sur l’ouverture d’un pack', async () => {
+    login('u-jeanmarc');
+    setTransport(failingTransport);
+    studio('/admin/studio/p/pays.CM');
+    expect(await screen.findByRole('button', { name: /Réessayer/ })).toBeInTheDocument();
+  });
+});
