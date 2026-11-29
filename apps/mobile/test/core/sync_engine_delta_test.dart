@@ -128,6 +128,62 @@ void main() {
     expect(await t.engine.db.pendingCount(), 0);
   });
 
+  // Review v11 B1: after a conflict the server row (raw `*_minor` columns) is no
+  // longer pulled back (receipt excludes it): the local money maps must follow it.
+  for (final (entity, local, merged, expected) in [
+    (
+      'expenses',
+      {'amount': {'amount_minor': 1000, 'currency': 'XAF'}},
+      {'amount_minor': 2500, 'currency': 'XAF'},
+      {'amount': {'amount_minor': 2500, 'currency': 'XAF'}},
+    ),
+    (
+      'sales',
+      {'unit_price': {'amount_minor': 300, 'currency': 'XAF'}, 'amount': {'amount_minor': 900, 'currency': 'XAF'}, 'currency': 'XAF'},
+      {'unit_price_minor': 350, 'amount_minor': 1050, 'currency': 'XAF'},
+      {'unit_price': {'amount_minor': 350, 'currency': 'XAF'}, 'amount': {'amount_minor': 1050, 'currency': 'XAF'}},
+    ),
+    (
+      'health_events',
+      {'cost': {'amount_minor': 100, 'currency': 'XAF'}},
+      {'cost_minor': 700, 'currency': 'XAF'},
+      {'cost': {'amount_minor': 700, 'currency': 'XAF'}},
+    ),
+    (
+      'stock_movements',
+      {'unit_cost': {'amount_minor': 40, 'currency': 'XAF'}},
+      {'unit_cost_minor': 45, 'currency': 'XAF'},
+      {'unit_cost': {'amount_minor': 45, 'currency': 'XAF'}},
+    ),
+  ]) {
+    test('conflict on $entity: the local money maps take the merged server amounts', () async {
+      final t = await build();
+      const id = '00000000-0000-4000-8000-0000000000b1';
+      await t.engine.db.saveLocal(entity, {'id': id, 'farm_id': 'f1', ...local});
+      t.fake.onPush = (b) => {
+            'applied': [],
+            'conflicts': [
+              {'id': id, 'server_data': {}, 'merged_data': {'id': id, 'farm_id': 'f1', 'sync_version': 9, ...merged}}
+            ],
+            'rejected': [],
+          };
+      expect(await t.engine.sync(), isTrue);
+      final row = (await t.engine.db.get(entity, id))!;
+      expected.forEach((k, v) => expect(row[k], v, reason: '$entity.$k'));
+      expect(row['sync_version'], 9);
+      expect(await t.engine.db.pendingCount(), 0);
+    });
+  }
+
+  test('server_fields money: the currency comes from a pushed money map when the row has no currency column', () {
+    final f = SyncEngine.serverFieldsOf(
+      {'server_fields': {'amount_minor': 2500}},
+      {'amount': {'amount_minor': 1000, 'currency': 'XAF'}},
+    )!;
+    expect(f['amount'], {'amount_minor': 2500, 'currency': 'XAF'});
+    expect(f.containsKey('currency'), isFalse);
+  });
+
   // 2G (P0.1) : what the server overwrites anyway is not sent. `id` repeats the
   // change id, `created_at` is server-owned; `updated_at` is kept (dossier 04 §4.4).
   test('push data carries neither the repeated id nor the local created_at', () async {

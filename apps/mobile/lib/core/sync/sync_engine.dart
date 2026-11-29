@@ -278,6 +278,8 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         final merged = c['merged_data'] is Map
             ? Map<String, dynamic>.from(c['merged_data'] as Map)
             : (c['server_data'] is Map ? Map<String, dynamic>.from(c['server_data'] as Map) : null);
+        // The merged row is not pulled back (its receipt excludes it): local form now.
+        if (merged != null) normaliseMoney(merged, fallbackCurrency: currencyOf(entry.payload));
         final version = (merged?['sync_version'] as num?)?.toInt() ?? 0;
         final mergedId = merged?['id']?.toString();
         if (merged != null && mergedId != null && mergedId != id) {
@@ -365,7 +367,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         final id = (c['id'] ?? data['id'])?.toString();
         if (id == null) continue;
         data['id'] = id;
-        _normaliseMoney(data);
+        normaliseMoney(data);
         final Object? version = c['sync_version'] ?? data['sync_version'];
         final deleted = c['op'] == 'delete' || data['deleted_at'] != null;
         rows.add(RemoteRow(entity, data, syncVersion: version is num ? version.toInt() : 0, deleted: deleted));
@@ -400,31 +402,35 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     final raw = applied['server_fields'];
     if (raw is! Map || raw.isEmpty) return null;
     final fields = Map<String, dynamic>.from(raw);
-    final hadCurrency = fields.containsKey('currency');
-    if (!hadCurrency && pushed['currency'] != null) fields['currency'] = pushed['currency'];
-    _normaliseMoney(fields);
-    if (!hadCurrency) fields.remove('currency');
+    normaliseMoney(fields, fallbackCurrency: currencyOf(pushed));
     return fields;
   }
 
-  /// The server pulls raw table rows (`unit_price_minor` + `currency`); the app
-  /// stores money as `{amount_minor, currency}` maps (`unit_price`). Add the map
-  /// form next to each `*_minor` column when it is missing.
-  static void _normaliseMoney(Map<String, dynamic> data) {
-    final currency = data['currency']?.toString();
+  /// The server sends raw table rows (`unit_price_minor` + `currency`); the app
+  /// stores money as `{amount_minor, currency}` maps (`unit_price`). Each
+  /// `*_minor` column of a server row (pull, conflict merge, push
+  /// acknowledgement) REPLACES the map of the same name: the server amount is
+  /// the truth, a stale local map must never survive it (review v11 B1).
+  /// [fallbackCurrency]: when the row has no `currency` column.
+  static void normaliseMoney(Map<String, dynamic> data, {String? fallbackCurrency}) {
+    final currency = data['currency']?.toString() ?? fallbackCurrency;
     if (currency == null) return;
     for (final key in data.keys.toList()) {
-      if (!key.endsWith('_minor') || key == 'amount_minor') continue;
+      if (!key.endsWith('_minor')) continue;
       final base = key.substring(0, key.length - '_minor'.length);
       final v = data[key];
-      if (v is num && data[base] is! Map) {
-        data[base] = {'amount_minor': v.toInt(), 'currency': currency};
-      }
+      if (v is num) data[base] = {'amount_minor': v.toInt(), 'currency': currency};
     }
-    final total = data['amount_minor'];
-    if (total is num && data['amount'] is! Map) {
-      data['amount'] = {'amount_minor': total.toInt(), 'currency': currency};
+  }
+
+  /// Currency of a pushed row: its `currency` column, else the first money map.
+  static String? currencyOf(Map<String, dynamic> row) {
+    final c = row['currency'];
+    if (c is String && c.isNotEmpty) return c;
+    for (final v in row.values) {
+      if (v is Map && v['currency'] is String && v.containsKey('amount_minor')) return v['currency'] as String;
     }
+    return null;
   }
 
   // ------------------------------------------------------------------ params & entitlements
