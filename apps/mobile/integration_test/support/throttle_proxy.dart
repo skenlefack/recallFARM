@@ -11,22 +11,44 @@ import 'dart:typed_data';
 /// The current emulator announces 473.6 kbit/s both ways for `speed edge` (and
 /// was measured not to throttle at all on API 36): this profile is stricter.
 /// [gprs]: 40/80 kbit/s, RTT 600 ms.
+///
+/// TLS is MODELLED (the bench talks plain HTTP to nginx): each new connection
+/// pays [tlsRtts] extra round trips (TLS 1.2 full handshake = 2) and carries
+/// [tlsUpBytes] / [tlsDownBytes] of handshake (certificate chain ~4 kB) on the
+/// radio before its first request byte. Not modelled (the figures are LOWER
+/// BOUNDS): radio wake-up (RRC, 1-2 s), packet loss and retransmissions, the
+/// phone CPU (SQLCipher, JSON, gzip on a 2 GB device: D-10).
 class LinkProfile {
-  const LinkProfile({required this.name, required this.upKbps, required this.downKbps, required this.oneWayMs});
+  const LinkProfile({
+    required this.name,
+    required this.upKbps,
+    required this.downKbps,
+    required this.oneWayMs,
+    this.tlsRtts = 0,
+    this.tlsUpBytes = 0,
+    this.tlsDownBytes = 0,
+  });
 
   final String name;
   final double upKbps;
   final double downKbps;
   final int oneWayMs;
+  final int tlsRtts;
+  final int tlsUpBytes;
+  final int tlsDownBytes;
 
-  static const edge = LinkProfile(name: 'edge', upKbps: 118.4, downKbps: 236.8, oneWayMs: 200);
-  static const gprs = LinkProfile(name: 'gprs', upKbps: 40, downKbps: 80, oneWayMs: 300);
+  static const edge = LinkProfile(
+      name: 'edge', upKbps: 118.4, downKbps: 236.8, oneWayMs: 200, tlsRtts: 2, tlsUpBytes: 600, tlsDownBytes: 4000);
+  static const gprs = LinkProfile(
+      name: 'gprs', upKbps: 40, downKbps: 80, oneWayMs: 300, tlsRtts: 2, tlsUpBytes: 600, tlsDownBytes: 4000);
   static const none = LinkProfile(name: 'none', upKbps: 0, downKbps: 0, oneWayMs: 0);
 
+  /// Profile by name; an unknown name is an error (no silent fallback).
   static LinkProfile byName(String name) => switch (name) {
+        'edge' => edge,
         'gprs' => gprs,
         'none' => none,
-        _ => edge,
+        _ => throw ArgumentError.value(name, 'BENCH_PROFILE', 'edge | gprs | none'),
       };
 
   /// Seconds to serialise [bytes] upstream (0 = unlimited).
@@ -34,7 +56,8 @@ class LinkProfile {
   double downSeconds(int bytes) => downKbps <= 0 ? 0 : bytes * 8 / (downKbps * 1000);
 
   @override
-  String toString() => '$name(up ${upKbps}kbit/s, down ${downKbps}kbit/s, RTT ${oneWayMs * 2} ms)';
+  String toString() =>
+      '$name(up ${upKbps}kbit/s, down ${downKbps}kbit/s, RTT ${oneWayMs * 2} ms, TLS +$tlsRtts RTT/connexion)';
 }
 
 /// One direction of the radio link, shared by every TCP connection (a phone has
@@ -124,7 +147,8 @@ class ThrottleProxy {
     final Socket upstream;
     try {
       upstream = await Socket.connect(upstreamHost, upstreamPort);
-    } catch (_) {
+    } on SocketException catch (e) {
+      stderr.writeln('ThrottleProxy: API injoignable ($upstreamHost:$upstreamPort): $e');
       client.destroy();
       return;
     }
@@ -133,8 +157,21 @@ class ThrottleProxy {
       ..add(upstream);
     client.setOption(SocketOption.tcpNoDelay, true);
     upstream.setOption(SocketOption.tcpNoDelay, true);
-    // TCP handshake over the radio: the first request byte leaves one RTT later.
-    final handshake = DateTime.now().add(Duration(milliseconds: profile.oneWayMs * 2));
+    // TCP handshake over the radio (one RTT), then the modelled TLS handshake:
+    // ClientHello up, certificate chain down, key exchange up, Finished down.
+    final oneWay = Duration(milliseconds: profile.oneWayMs);
+    var at = DateTime.now().add(oneWay * 2);
+    if (profile.tlsRtts > 0) {
+      final half = profile.tlsUpBytes ~/ 2;
+      at = _up.schedule(half, at);
+      at = _down.schedule(profile.tlsDownBytes, at);
+      at = _up.schedule(profile.tlsUpBytes - half, at);
+      at = _down.schedule(64, at);
+      for (var extra = 2; extra < profile.tlsRtts; extra++) {
+        at = at.add(oneWay * 2);
+      }
+    }
+    final handshake = at;
     _pipe(client, upstream, _up, notBefore: handshake, onWritten: () => _lastUpDelivered = DateTime.now());
     _pipe(upstream, client, _down, onReceived: () {
       final last = _lastUpDelivered;
@@ -161,8 +198,11 @@ class ThrottleProxy {
         try {
           to.add(bytes);
           onWritten?.call();
-        } catch (_) {
-          return;
+        } on StateError catch (e) {
+          // the other side is gone: drop what is left, never stay « draining »
+          stderr.writeln('ThrottleProxy: socket fermee pendant l envoi: $e');
+          queue.clear();
+          break;
         }
       }
       draining = false;
@@ -170,7 +210,11 @@ class ThrottleProxy {
         try {
           await to.flush();
           await to.close();
-        } catch (_) {}
+        } on SocketException catch (e) {
+          stderr.writeln('ThrottleProxy: fermeture: $e');
+        } on StateError catch (e) {
+          stderr.writeln('ThrottleProxy: fermeture: $e');
+        }
       }
     }
 

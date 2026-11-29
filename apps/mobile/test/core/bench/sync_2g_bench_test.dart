@@ -5,7 +5,10 @@
 // through [ThrottleProxy], a deterministic 2G link (rate per direction + latency,
 // one radio shared by all connections). Unlike `adb emu network speed edge`, the
 // result does not depend on the emulator or the host load, so before/after
-// comparisons are meaningful. Protocol: docs in apps/mobile/README.md (Mesures).
+// comparisons are meaningful. The figures are LOWER BOUNDS: TLS is modelled
+// (not real), no radio wake-up, no packet loss, a PC CPU instead of a 2 GB phone
+// (the client part must be measured on a device, D-10). Protocol:
+// apps/mobile/README.md (Mesures).
 //
 //   flutter test test/core/bench/sync_2g_bench_test.dart \
 //     --dart-define=BENCH_API=http://127.0.0.1:9781/v1 [--dart-define=BENCH_PROFILE=edge|gprs|none] \
@@ -184,7 +187,9 @@ void main() {
       expect((expense['amount'] as Map)['amount_minor'], 12525, reason: 'amount kept to the minor unit');
 
       // ---- offline entries, as in integration_test/offline_sync_test.dart
+      final expectedMortality = <String, int>{};
       for (var i = 1; i <= kN; i++) {
+        expectedMortality[Dates.addDays(Dates.today(), -i)] = i % 3;
         await repo.saveDailyLog({
           'id': Ids.newId(), 'farm_id': farmId, 'subject_type': 'batch', 'subject_id': batchId,
           'log_date': Dates.addDays(Dates.today(), -i), 'mortality': i % 3, 'feed_kg': 20,
@@ -206,10 +211,19 @@ void main() {
       var cycles = 0;
       var ok = false;
       final failures = <String>[];
+      // manual: a catch-up cycle after days offline also refreshes /me, the public
+      // key and the pack manifest (review v11 M4): they are part of the measure.
       while (!ok && cycles < 10) {
         cycles++;
-        ok = await engine.sync();
-        if (!ok) failures.add('${engine.phase.name}: ${engine.lastError ?? 'network/timeout'} (batch ${engine.pushBatchSize})');
+        ok = await engine.sync(manual: true);
+        if (!ok) {
+          failures.add('${engine.phase.name}: ${engine.lastError ?? 'network/timeout'} (batch ${engine.pushBatchSize})');
+          if (engine.phase == SyncPhase.idle && engine.scheduledRetry != null) {
+            // 409 SYNC-BUSY / 503: the engine waits Retry-After; so does the measure
+            await Future<void>.delayed(engine.scheduledRetry! + const Duration(milliseconds: 50));
+            await engine.idle();
+          }
+        }
       }
       sw.stop();
       expect(ok, isTrue, reason: 'sync through the 2G link: $failures');
@@ -218,14 +232,26 @@ void main() {
 
       // ---- server truth, at full speed
       var since = 0;
+      final serverMortality = <String, int>{};
       var serverLogs = 0;
       for (var page = 0; page < 100; page++) {
         final r = await direct.get('/sync/pull', query: {'since': since, 'entities': 'daily_logs', 'limit': 1000});
-        serverLogs += (r['changes'] as List).where((c) => ((c as Map)['data'] as Map)['subject_id'] == batchId).length;
+        for (final c in (r['changes'] as List).cast<Map>()) {
+          final d = c['data'] as Map;
+          if (d['subject_id'] != batchId) continue;
+          serverLogs++;
+          serverMortality[d['log_date'].toString().substring(0, 10)] = (d['mortality'] as num).toInt();
+        }
         since = (r['server_version'] as num).toInt();
         if (r['has_more'] != true) break;
       }
       expect(serverLogs, kN, reason: 'every entry is on the server, once');
+      expect(serverMortality, expectedMortality, reason: 'values exact, per date');
+      final local = await s.db.list('daily_logs', subjectId: batchId);
+      expect(local, hasLength(kN));
+      expect(local.where((r) => r['_dirty'] == true), isEmpty, reason: 'every local row acknowledged');
+      expect(local.where((r) => (r['sync_version'] as int? ?? 0) <= 0), isEmpty);
+      expect(local.where((r) => r['param_version'] == null), isEmpty, reason: 'server_fields merged (not pulled back)');
 
       final pushes = rec.exchanges.where((e) => e.label.contains('/sync/push')).toList();
       final pulls = rec.exchanges.where((e) => e.label.contains('/sync/pull')).toList();
