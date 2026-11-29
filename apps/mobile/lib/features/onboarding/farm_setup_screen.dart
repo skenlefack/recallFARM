@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
@@ -11,6 +10,8 @@ import '../../core/util/dates.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import 'onboarding_scaffold.dart';
+
+const _draftKey = 'farm_setup_draft';
 
 /// E04 — farm creation (works offline; pushed by the sync engine).
 class FarmSetupScreen extends ConsumerStatefulWidget {
@@ -30,8 +31,6 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
   String? _country;
   bool _calendar = true;
   bool _busy = false;
-  /// Created once: a retry after a partial failure upserts the same farm and the same tasks.
-  final String _farmId = Ids.newId();
 
   @override
   void initState() {
@@ -71,7 +70,13 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
     final session = ref.read(sessionProvider);
     final repo = ref.read(repositoryProvider);
     final paramsRepo = ref.read(paramsRepositoryProvider);
-    final farmId = _farmId;
+    final db = ref.read(localDbProvider);
+    // Id draft (kv): a retry after a partial failure, a rebuilt screen or a killed app
+    // upserts the same farm and the same tasks (UUID v4 created once, erased on success).
+    final draft = await db.getKvJson(_draftKey) ?? {};
+    final farmId = (draft['farm_id'] as String?) ?? Ids.newId();
+    final taskIds = {...?(draft['task_ids'] as Map?)?.cast<String, String>()};
+    await db.setKvJson(_draftKey, {'farm_id': farmId, 'task_ids': taskIds});
     final area = double.tryParse(_area.text.replaceAll(',', '.'));
     await repo.saveFarm({
       'id': farmId,
@@ -89,12 +94,16 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
       final hasChair = session.speculations.contains('volaille');
       var index = 0;
       for (final t in res.ofKind('task_template')) {
-        final n = index++;
+        final key = '${index++}:${t['code']}';
         if (t['production_type'] == 'chair' && !hasChair) continue;
+        if (!taskIds.containsKey(key)) {
+          taskIds[key] = Ids.newId();
+          await db.setKvJson(_draftKey, {'farm_id': farmId, 'task_ids': taskIds});
+        }
         final trigger = t['trigger'];
         final every = trigger is Map ? (trigger['every_days'] as num?)?.toInt() : null;
         await repo.saveTask({
-          'id': const Uuid().v5(Namespace.url.value, '$farmId:$n:${t['code']}'),
+          'id': taskIds[key],
           'farm_id': farmId,
           'template_id': t['code'],
           'title': res.label(t['code'].toString(), session.language),
@@ -105,6 +114,7 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
         });
       }
     }
+    await db.setKv(_draftKey, null);
     await session.setFarm(farmId);
   }
 

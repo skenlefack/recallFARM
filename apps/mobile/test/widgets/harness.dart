@@ -395,6 +395,7 @@ class Rig {
     // When the speculations are given, session, farm row and resolution agree (defaults unchanged otherwise).
     if (speculations != null) session.speculations = speculations;
     this.db.seed('farms', [farm ?? {...farmRow(), if (speculations != null) 'speculations': speculations}]);
+    this.db.kv['consents_synced'] = '1'; // normal state: consents read from the server once
   }
 
   final FakeDb db;

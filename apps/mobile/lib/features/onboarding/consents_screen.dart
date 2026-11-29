@@ -23,6 +23,8 @@ const kConsentScopes = [
 const kConsentTextVersion = 'cgu-2026-10';
 
 /// Local copy of the latest consent per scope (kv `consents`) + queued POST /me/consents.
+const _maxPages = 20;
+
 class ConsentStore {
   ConsentStore(this.db);
   final LocalDb db;
@@ -47,7 +49,8 @@ class ConsentStore {
     final latest = <String, (bool, DateTime?)>{};
     try {
       String? cursor;
-      for (var page = 0; page < 20; page++) {
+      var done = false;
+      for (var page = 0; page < _maxPages && !done; page++) {
         final body = await api.get('/me/consents', query: cursor == null ? null : {'cursor': cursor});
         for (final r in ApiClient.asList(body)) {
           final scope = r['scope']?.toString();
@@ -57,8 +60,19 @@ class ConsentStore {
           final newer = known == null || (at != null && (known.$2 == null || at.isAfter(known.$2!)));
           if (newer) latest[scope] = (r['granted'] == true, at);
         }
-        cursor = body['next_cursor']?.toString();
-        if (cursor == null || cursor.isEmpty) break;
+        final next = body['next_cursor']?.toString();
+        if (next == null || next.isEmpty) {
+          done = true;
+        } else if (next == cursor) {
+          debugPrint('ConsentStore: next_cursor does not advance ($next), refresh abandoned');
+          return false;
+        } else {
+          cursor = next;
+        }
+      }
+      if (!done) {
+        debugPrint('ConsentStore: more than $_maxPages pages of consents, refresh abandoned');
+        return false;
       }
     } on ApiException {
       return false;
@@ -77,18 +91,24 @@ class ConsentStore {
     return false;
   }
 
-  /// One POST per real change. For each scope the local state is written FIRST and put back if
-  /// queuing fails, so a retry after a failure never queues the same change twice.
+  /// One POST per real change. The POST is queued FIRST, then the local state is written: a
+  /// kill in between loses nothing (the retry sees the same change already queued and only
+  /// writes the state). A queued change equal to the LAST queued one for the scope is not
+  /// queued again.
   Future<void> record(Map<String, bool> choices) async {
     final current = await db.getKvJson('consents') ?? {};
     for (final e in choices.entries) {
       // A scope never recorded counts as "not granted": an untouched box is not a change,
       // so it must not stack an implicit refusal (dossier 05 §2).
       if ((current[e.key] == true) == e.value) continue;
-      final previous = Map<String, dynamic>.from(current);
-      current[e.key] = e.value;
-      await db.setKvJson('consents', current);
-      try {
+      bool? lastQueued;
+      for (final a in await db.pendingActions()) {
+        final body = a.payload['body'];
+        if (a.payload['path'] == '/me/consents' && body is Map && body['scope'] == e.key) {
+          lastQueued = body['granted'] == true;
+        }
+      }
+      if (lastQueued != e.value) {
         await db.queueAction('POST', '/me/consents', {
           'id': Ids.newId(),
           'scope': e.key,
@@ -96,10 +116,9 @@ class ConsentStore {
           'text_version': kConsentTextVersion,
           'channel': 'app',
         });
-      } catch (_) {
-        await db.setKvJson('consents', previous);
-        rethrow;
       }
+      current[e.key] = e.value;
+      await db.setKvJson('consents', current);
     }
   }
 }
@@ -115,6 +134,23 @@ class ConsentsScreen extends ConsumerStatefulWidget {
 class _ConsentsScreenState extends ConsumerState<ConsentsScreen> {
   final Map<String, bool> _choices = {for (final s in kConsentScopes) s: false};
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _prefill();
+  }
+
+  /// Consents already known locally (read from the server at sign-in) are shown ticked.
+  Future<void> _prefill() async {
+    final known = await ConsentStore(ref.read(localDbProvider)).load();
+    if (!mounted) return;
+    setState(() {
+      for (final e in known.entries) {
+        if (e.value) _choices[e.key] = true;
+      }
+    });
+  }
 
   Future<void> _continue() async {
     setState(() => _busy = true);

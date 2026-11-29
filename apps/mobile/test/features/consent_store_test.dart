@@ -151,16 +151,48 @@ void main() {
     await db.close();
   });
 
-  // A failed write must not leave a half-recorded change: retrying never duplicates the POST.
-  test('record: failure then retry queues each change exactly once', () async {
-    final db = _FlakyQueue();
+  // The POST is queued first (a kill between the two writes loses nothing); a retry does not queue it twice.
+  test('record: queue failure then retry queues the change exactly once', () async {
+    final db = _Flaky(failQueue: true);
     final store = ConsentStore(db);
     await expectLater(store.record({'cgu_confidentialite': true}), throwsStateError);
     expect(db.queued, isEmpty);
-    expect((await store.load())['cgu_confidentialite'], isFalse, reason: 'rolled back');
+    expect((await store.load())['cgu_confidentialite'], isFalse);
     await store.record({'cgu_confidentialite': true});
     await store.record({'cgu_confidentialite': true}); // idempotent
     expect(db.queued, hasLength(1));
+  });
+
+  test('record: state write failure after the POST was queued, then retry: still one POST', () async {
+    final db = _Flaky(failKv: true);
+    final store = ConsentStore(db);
+    await expectLater(store.record({'messages_sms': true}), throwsStateError);
+    expect(db.queued, hasLength(1), reason: 'the consent is not lost');
+    await store.record({'messages_sms': true});
+    expect(db.queued, hasLength(1), reason: 'same change already queued: not queued again');
+    expect((await store.load())['messages_sms'], isTrue);
+  });
+
+  test('record: grant, revoke, grant again before any sync queues the three changes', () async {
+    final db = _Flaky();
+    final store = ConsentStore(db);
+    await store.record({'messages_sms': true});
+    await store.record({'messages_sms': false});
+    await store.record({'messages_sms': true});
+    expect([for (final q in db.queued) (q.$3 as Map)['granted']], [true, false, true]);
+  });
+
+  test('refreshFromServer: a cursor that does not advance or endless pages are abandoned, not marked synced', () async {
+    final db = await memoryLocalDb();
+    final store = ConsentStore(db);
+    final stuck = FakeApi((m, p, b) => {'data': <Map<String, dynamic>>[], 'next_cursor': 'same'});
+    expect(await store.refreshFromServer(stuck), isFalse);
+    var n = 0;
+    final endless = FakeApi((m, p, b) => {'data': <Map<String, dynamic>>[], 'next_cursor': 'c${n++}'});
+    expect(await store.refreshFromServer(endless), isFalse);
+    expect(endless.calls.length, 20);
+    expect(await store.isSynced(), isFalse);
+    await db.close();
   });
 
   // EF-CON-01: every queued body is valid against ConsentDto of apps/api/openapi.json
@@ -191,16 +223,27 @@ void main() {
   });
 }
 
-/// First queueAction fails, then behaves like the fake database.
-class _FlakyQueue extends FakeDb {
-  bool failed = false;
+/// First queueAction (or first `consents` state write) fails, then behaves like the fake database.
+class _Flaky extends FakeDb {
+  _Flaky({this.failQueue = false, this.failKv = false});
+  bool failQueue;
+  bool failKv;
 
   @override
   Future<void> queueAction(String method, String path, [Map<String, dynamic>? body]) async {
-    if (!failed) {
-      failed = true;
+    if (failQueue) {
+      failQueue = false;
       throw StateError('disk full');
     }
     return super.queueAction(method, path, body);
+  }
+
+  @override
+  Future<void> setKvJson(String key, Object? value) async {
+    if (failKv && key == 'consents') {
+      failKv = false;
+      throw StateError('disk full');
+    }
+    return super.setKvJson(key, value);
   }
 }

@@ -21,6 +21,8 @@ class MyDataScreen extends ConsumerStatefulWidget {
 class _MyDataScreenState extends ConsumerState<MyDataScreen> {
   Map<String, bool>? _consents;
   bool _synced = true;
+  /// Switches are locked while the server state is being read (no toggle racing the GET).
+  bool _refreshing = true;
   String? _exportStatus;
   bool _busy = false;
 
@@ -36,12 +38,21 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
     if (mounted) setState(() => _consents = local);
     // New phone or other device: the server holds the real choices (never show them all off).
     final store = ConsentStore(db);
-    if (await store.refreshFromServer(ref.read(apiClientProvider)) && mounted) {
-      final fresh = await store.load();
-      if (mounted) setState(() => _consents = fresh);
+    try {
+      if (await store.refreshFromServer(ref.read(apiClientProvider)) && mounted) {
+        final fresh = await store.load();
+        if (mounted) setState(() => _consents = fresh);
+      }
+    } catch (e, st) {
+      debugPrint('MyDataScreen consents refresh: $e\n$st');
     }
     final synced = await store.isSynced();
-    if (mounted) setState(() => _synced = synced);
+    if (mounted) {
+      setState(() {
+        _synced = synced;
+        _refreshing = false;
+      });
+    }
     final req = await db.getKvJson('export_request');
     if (mounted && req != null) setState(() => _exportStatus = req['status']?.toString());
   }
@@ -153,7 +164,7 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         value: consents[s] ?? false,
-                        onChanged: (v) => _toggle(s, v),
+                        onChanged: _refreshing ? null : (v) => _toggle(s, v),
                         title: Text(context.tr('consent_$s'), style: RfType.body(size: 14, color: RfColors.text)),
                         subtitle: Text(context.tr('consent_${s}_desc'),
                             style: RfType.body(size: 12, color: RfColors.textMuted)),

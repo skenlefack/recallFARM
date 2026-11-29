@@ -170,11 +170,13 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       );
       if (me != null) await session.applyMe(me);
       // Consents already given elsewhere (E03 may be skipped): read them before any toggle.
-      try {
-        await ConsentStore(db).refreshFromServer(api);
-      } catch (e, st) {
-        debugPrint('AccountScreen consents refresh: $e\n$st'); // non-blocking, E65 retries
-      }
+      unawaited(() async {
+        try {
+          await ConsentStore(db).refreshFromServer(api);
+        } catch (e, st) {
+          debugPrint('AccountScreen consents refresh: $e\n$st'); // non-blocking, E65 retries
+        }
+      }());
       unawaited(sync.sync(manual: true));
     } on ApiException catch (e) {
       if (!mounted) return;

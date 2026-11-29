@@ -54,6 +54,7 @@ void main() {
     testWidgets('new phone, empty local state: one toggle records ONE POST for that scope, nothing withdrawn', (t) async {
       // The kv `consents` is empty; the server (offline here) may already hold consents granted elsewhere.
       final rig = Rig();
+      rig.db.kv.remove('consents_synced');
       await pumpRouted(t, const MyDataScreen(), rig, size: const Size(400, 2000));
       expect(find.text(fr('consents_unsynced')), findsOneWidget, reason: 'never read from the server');
       await t.tap(find.byType(SwitchListTile).at(1)); // activate ONE scope
