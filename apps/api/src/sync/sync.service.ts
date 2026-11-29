@@ -63,12 +63,20 @@ type Pending =
   | { kind: 'conflict'; id: string; rowId: string; entity: string; serverData: unknown }
   | { kind: 'replay'; entity: string; stored: Stored };
 
+/** Rows a change has read before writing (undefined = not read). */
+interface Known {
+  existing: Record<string, unknown> | null;
+  bySubjectDate?: { id: string } | null;
+}
+
 interface Lease {
   userId: string;
   deviceId: string;
   owner: string;
   /** Local deadline (ms epoch) of the lease as last extended: no write is started after it, whatever the database says. */
   until: number;
+  /** The lease is extended again (one query) once this local time is reached: half of the lease after the last extension. */
+  renewAt: number;
 }
 
 /** Push lease (sync_push_locks): config().syncLeaseMs (default 120 s): long enough for 200 changes on a slow day, short enough to free a crashed push quickly. */
@@ -98,6 +106,8 @@ function serverFields(row: Record<string, unknown>, sent: Record<string, unknown
   for (const [k, v] of Object.entries(row)) {
     if (ACK_SKIP.has(k)) continue;
     if (k in sent && JSON.stringify(sent[k]) === JSON.stringify(v)) continue;
+    // A column the device did not send and that is null stays out of the acknowledgement: the device reads absent as null.
+    if (v === null && !(k in sent)) continue;
     out[k] = v;
   }
   return out;
@@ -193,7 +203,7 @@ export class SyncService {
   private async pushLeased(user: AuthUser, deviceId: string, changes: PushChange[]) {
     // One push at a time per (user, device), by lease in a table: no connection is held while the push runs, and a second
     // push (retry sent while the first attempt is still running, 2G) is answered at once with 409 SYNC-BUSY.
-    const lease: Lease = { userId: user.id, deviceId, owner: randomUUID(), until: 0 };
+    const lease: Lease = { userId: user.id, deviceId, owner: randomUUID(), until: 0, renewAt: 0 };
     if (!(await this.acquireLease(lease))) throw this.busy('Une synchronisation de cet appareil est déjà en cours');
     try {
       // Lookups repeated for every change (farm access, overrides) are memoised for the duration of this push only.
@@ -202,7 +212,7 @@ export class SyncService {
         const conflicts: Array<{ id: string; server_data: unknown; merged_data: unknown }> = [];
         const rejected: Array<{ id: string; error: unknown }> = [];
         for (let i = 0; i < changes.length; i += SEGMENT) {
-          for (const o of await this.segment(user, deviceId, changes.slice(i, i + SEGMENT), lease)) {
+          for (const o of await this.segment(user, deviceId, changes.slice(i, i + SEGMENT), lease, i === 0)) {
             if (o.kind === 'applied') applied.push(o.entry);
             else if (o.kind === 'conflict') conflicts.push(o.entry);
             else rejected.push(o.entry);
@@ -225,11 +235,16 @@ export class SyncService {
        RETURNING owner`,
       [l.userId, l.deviceId, l.owner, leaseMs() / 1000],
     );
-    if (rows.length > 0) l.until = t0 + leaseMs() - 500;
+    if (rows.length > 0) this.stamp(l, t0);
     return rows.length > 0;
   }
 
-  /** Extends the lease and checks that we still own it (before every change): another push may have taken it over after an expiry. */
+  /**
+   * Extends the lease and checks that we still own it: once per segment of 50 changes (and again when half of the lease is gone), not before every
+   * change. A lease lost in between is still caught before the COMMIT of any later change: its receipt is written under FOR SHARE of the lock row
+   * owned by us (writeReceipt), in the change's own transaction, so a change cannot commit once another push owns the device, and the share lock
+   * keeps the take-over out until that COMMIT. Local deadline: assertLease.
+   */
   private async holdLease(l: Lease): Promise<void> {
     const t0 = Date.now();
     const rows: unknown[] = await this.ds.query(
@@ -239,7 +254,12 @@ export class SyncService {
       [l.userId, l.deviceId, l.owner, leaseMs() / 1000],
     );
     if (!rows.length) throw this.busy('La synchronisation de cet appareil a été reprise par un autre envoi');
+    this.stamp(l, t0);
+  }
+
+  private stamp(l: Lease, t0: number): void {
     l.until = t0 + leaseMs() - 500;
+    l.renewAt = t0 + leaseMs() / 2;
   }
 
   /** No write is started once the lease may have expired (a stall since the last check): another push may own the device by now. */
@@ -264,7 +284,9 @@ export class SyncService {
    * Applies a segment of changes in order. The receipts of the segment are read with one query; each change is acknowledged by its
    * own receipt right after it is applied (window "applied without receipt" = one change). An infrastructure error stops the push.
    */
-  private async segment(user: AuthUser, deviceId: string, changes: PushChange[], lease: Lease): Promise<Outcome[]> {
+  private async segment(user: AuthUser, deviceId: string, changes: PushChange[], lease: Lease, firstSegment: boolean): Promise<Outcome[]> {
+    // The first segment follows acquireLease, which has just extended the lease.
+    let hold = !firstSegment;
     const receipts = await this.loadReceipts(user, deviceId, changes);
     const outcomes: Outcome[] = [];
     const seen = new Map<string, number>();
@@ -283,7 +305,10 @@ export class SyncService {
         continue;
       }
       seen.set(key, i);
-      await this.holdLease(lease);
+      if (hold || Date.now() >= lease.renewAt) {
+        await this.holdLease(lease);
+        hold = false;
+      }
       const outcome = await this.one(user, deviceId, ch, lease);
       outcomes.push(outcome);
       // Counted at each change, as soon as it is settled (its own transaction): a later failure (SYNC-BUSY, 503) never
@@ -492,7 +517,9 @@ export class SyncService {
     return { kind: 'applied', rowId: ch.id, entity: ch.entity, sent: undefined };
   }
 
-  private async apply(user: AuthUser, entity: string, data: Record<string, unknown>, opts: { deviceId: string; clientRev: number }): Promise<string> {
+  /** `known`: what the change already read (its row, the log of the same subject and date): the services do not read it again. */
+  private async apply(user: AuthUser, entity: string, data: Record<string, unknown>, opts: { deviceId: string; clientRev: number }, known: Known): Promise<string> {
+    const withRow = { ...opts, existing: known.existing };
     const farmId = data.farm_id as string;
     switch (entity) {
       case 'farms':
@@ -508,13 +535,13 @@ export class SyncService {
       case 'tasks':
         return (await this.tasks.upsert(user, farmId, data as unknown as TaskInput, opts)).id;
       case 'stock_movements':
-        return (await this.stock.upsertMovement(user, farmId, data as unknown as MovementInput, opts)).id;
+        return (await this.stock.upsertMovementForSync(user, farmId, data as unknown as MovementInput, withRow)).id;
       case 'sales':
-        return (await this.stock.upsertSale(user, farmId, data as unknown as SaleInput, opts)).id;
+        return (await this.stock.upsertSaleForSync(user, farmId, data as unknown as SaleInput, withRow)).id;
       case 'expenses':
-        return (await this.stock.upsertExpense(user, farmId, data as unknown as ExpenseInput, opts)).id;
+        return (await this.stock.upsertExpenseForSync(user, farmId, data as unknown as ExpenseInput, withRow)).id;
       case 'daily_logs':
-        return (await this.journal.save(user, farmId ?? null, data as unknown as DailyLogInput, { ...opts, mode: 'upsert' })).id;
+        return (await this.journal.saveForSync(user, farmId ?? null, data as unknown as DailyLogInput, { ...withRow, bySubjectDate: known.bySubjectDate })).id;
       default:
         throw Errors.validation({ entity: 'entité inconnue' });
     }
@@ -546,12 +573,12 @@ export class SyncService {
     }
     if (existing && ch.entity !== 'farms' && !data.farm_id) data.farm_id = existing.farm_id;
 
+    let sameKey = false;
+    let other: Awaited<ReturnType<JournalService['findBySubjectDate']>> = null;
     if (ch.entity === 'daily_logs') {
       // Same subject and date under another id (two devices): merge into the server log.
-      const other =
-        data.subject_type && data.subject_id && data.log_date
-          ? await this.journal.findBySubjectDate(String(data.subject_type), String(data.subject_id), String(data.log_date))
-          : null;
+      sameKey = !!(data.subject_type && data.subject_id && data.log_date);
+      other = sameKey ? await this.journal.findBySubjectDate(String(data.subject_type), String(data.subject_id), String(data.log_date)) : null;
       if (other) await this.access.farm(user, other.farm_id);
       this.assertLease(lease); // after the reads, before any write
       const server = other && other.id !== ch.id ? (other as unknown as Record<string, unknown>) : existing && this.isConflict(existing, ch, deviceId) ? existing : null;
@@ -559,7 +586,7 @@ export class SyncService {
         const serverData = await this.row('daily_logs', server.id as string);
         const merged = mergeDailyLogs(serverData as never, data as never);
         const input = { ...merged, id: server.id, subject_type: serverData!.subject_type, subject_id: serverData!.subject_id, log_date: serverData!.log_date, farm_id: serverData!.farm_id };
-        await this.journal.save(user, null, input as unknown as DailyLogInput, { ...opts, mode: 'upsert' });
+        await this.journal.saveForSync(user, null, input as unknown as DailyLogInput, { ...opts, existing: serverData });
         await this.db.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ('daily_logs', $1, 'conflict_merge', $2, $3)`, [
           server.id, user.id, JSON.stringify({ incoming_id: ch.id, server: serverData, incoming: data }),
         ]);
@@ -568,14 +595,15 @@ export class SyncService {
     } else if (existing && this.isConflict(existing, ch, deviceId)) {
       this.assertLease(lease);
       // Field-level last-write-wins: the incoming fields (latest write) win, the others keep the server value.
-      const id = await this.apply(user, ch.entity, data, opts);
+      const id = await this.apply(user, ch.entity, data, opts, { existing });
       await this.db.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ($1, $2, 'conflict_merge', $3, $4)`, [
         ch.entity, id, user.id, JSON.stringify({ server: existing, incoming: data }),
       ]);
       return { kind: 'conflict', id: ch.id, rowId: id, entity: ch.entity, serverData: existing };
     }
     this.assertLease(lease);
-    const id = await this.apply(user, ch.entity, data, opts);
+    // The log of the same subject and date was read above (daily logs only): the journal does not read it again.
+    const id = await this.apply(user, ch.entity, data, opts, { existing: existing ?? null, ...(sameKey ? { bySubjectDate: other } : {}) });
     return { kind: 'applied', rowId: id, entity: ch.entity, sent: ch.data ?? {} };
   }
 
