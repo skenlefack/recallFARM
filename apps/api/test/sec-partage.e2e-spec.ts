@@ -254,6 +254,47 @@ describe('m-5 : revoked_farm_ids couvre aussi la portee, la suppression et le de
   });
 });
 
+describe('F2 : jamais une ferme que l appelant n a pas pu detenir', () => {
+  const pullAt = async (who: Who, since: number) => (await http.get(`/v1/sync/pull?since=${since}&entities=farms`).set(who.h).expect(200)).body;
+  const cursor = async (who: Who) => (await pullAt(who, 0)).server_version as number;
+
+  it('an agent with scope A never receives the id of farm D, shared in the organisation but never in his scope', async () => {
+    const s = await sharedOrg('Coop F2 agent');
+    const d = await login();
+    await member(d.id, s.o, 'membre');
+    await consent(d, s.o);
+    const farmD = randomUUID();
+    await http.post('/v1/farms').set(d.h).send({ id: farmD, name: 'Ferme D', speculations: ['volaille'], country: 'CM', organisation_id: s.o }).expect(201);
+    const sv = await cursor(s.agent);
+    // Every cause at once on D: consent withdrawn, farm deleted (and a second owner detaching a farm that is also out of scope).
+    await consent(d, s.o, false);
+    await http.delete(`/v1/farms/${farmD}`).set(d.h).expect(204);
+    expect((await pullAt(s.agent, sv)).revoked_farm_ids).toEqual([]);
+    // The legitimate case stays: the withdrawal of the farm of his scope is named, D is not.
+    await consent(s.owner, s.o, false);
+    expect((await pullAt(s.agent, sv)).revoked_farm_ids).toEqual([s.farmId]);
+  });
+
+  it('a vétérinaire who joined after a withdrawal is not told about that farm; one who was a member while the sharing held is', async () => {
+    const o = await org('Coop F2 vet');
+    const owner = await login();
+    await member(owner.id, o, 'membre');
+    await consent(owner, o, true, 'partage_veterinaire');
+    const farmId = randomUUID();
+    await consent(owner, o);
+    await http.post('/v1/farms').set(owner.h).send({ id: farmId, name: 'Ferme vet', speculations: ['chien'], country: 'CM', organisation_id: o }).expect(201);
+    const early = await login();
+    await member(early.id, o, 'veterinaire');
+    const sv = await cursor(early);
+    expect((await pullAt(early, 0)).changes.some((c: any) => c.id === farmId)).toBe(true);
+    await consent(owner, o, false, 'partage_veterinaire');
+    const late = await login(); // joins after the withdrawal
+    await member(late.id, o, 'veterinaire');
+    expect((await pullAt(early, sv)).revoked_farm_ids).toEqual([farmId]);
+    expect((await pullAt(late, 1)).revoked_farm_ids).toEqual([]);
+  });
+});
+
 describe('Mineurs', () => {
   it('m-j: a consent for an organisation that does not exist is refused (422), grant and withdrawal', async () => {
     const u = await login();

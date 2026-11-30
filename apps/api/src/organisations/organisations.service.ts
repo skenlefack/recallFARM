@@ -169,6 +169,7 @@ export class OrganisationsService {
     if (body.role) this.assertOutranks(actor, body.role, 'accorder');
     if ((body.role !== undefined && body.role !== 'admin') || (body.status !== undefined && body.status !== 'actif')) await this.assertNotLastAdmin(m);
     const before = { role: m.role, status: m.status, farm_scope_count: m.farmer_scope.length };
+    const scopeBefore = [...m.farmer_scope];
     Object.assign(m, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
     return this.ds.transaction(async (mgr) => {
       const saved = await mgr.getRepository(Membership).save(m);
@@ -180,7 +181,8 @@ export class OrganisationsService {
           action: before.role !== after.role ? 'role_change' : 'update',
           actor: user,
           actor_role: actor.role,
-          diff: { organisation_id: saved.organisation_id, user_id: saved.user_id, before, after },
+          // The ids taken out of the scope (not personal data) are the trace that lets /sync/pull tell the agent's phone to purge them.
+          diff: { organisation_id: saved.organisation_id, user_id: saved.user_id, before, after, removed_farm_ids: scopeBefore.filter((id) => !saved.farmer_scope.includes(id)) },
         },
         mgr,
       );
