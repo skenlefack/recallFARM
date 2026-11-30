@@ -1,3 +1,4 @@
+import { safeNext } from '../../lib/safeNext';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
@@ -26,7 +27,7 @@ export function normalizePhone(raw: string): string {
 export default function Login() {
   useDocumentTitle('Connexion · RecallFarm');
   const [params] = useSearchParams();
-  const next = params.get('next') || '/admin';
+  const next = safeNext(params.get('next'));
   const navigate = useNavigate();
   const { signIn } = useAuth();
   const authed = useSessionState();
