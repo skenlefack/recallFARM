@@ -36,13 +36,20 @@ abstract class Subject extends Entity {
   Subject(super.data);
   String get subjectType;
   String get name;
-  String get species;
+
+  /// Raw `species` column of the row (lots, animals); null when absent or empty. The species of a
+  /// subject is resolved per farm by `SubjectSpecies.of` (ENGINES.md §4.3), never here.
+  String? get speciesColumn {
+    final v = str('species');
+    return v == null || v.trim().isEmpty ? null : v;
+  }
+
   String? get productionType;
   String? get referenceDate;
   String get createdDate => (str('created_at') ?? Dates.today()).substring(0, 10);
 
-  /// Expression context of the subject (`subject.*`).
-  Map<String, Object?> toContext() => {
+  /// Expression context of the subject (`subject.*`); [species] = `SubjectSpecies.of(this)`.
+  Map<String, Object?> toContext({required String? species}) => {
         ...data,
         ...attributes,
         'species': species,
@@ -61,8 +68,6 @@ class Batch extends Subject {
   String get subjectType => 'batch';
   @override
   String get name => str('name') ?? str('code') ?? '';
-  @override
-  String get species => str('species') ?? 'volaille';
   @override
   String? get productionType => str('production_type');
   @override
@@ -86,8 +91,8 @@ class Batch extends Subject {
   }
 
   @override
-  Map<String, Object?> toContext() => {
-        ...super.toContext(),
+  Map<String, Object?> toContext({required String? species}) => {
+        ...super.toContext(species: species),
         'initial_count': initialCount,
         'current_count': currentCount,
         'cumulative_mortality': cumulativeMortality,
@@ -102,8 +107,6 @@ class Dog extends Subject {
   String get subjectType => 'dog';
   @override
   String get name => str('name') ?? '';
-  @override
-  String get species => 'chien';
   @override
   String? get productionType => attributes['role']?.toString();
   @override

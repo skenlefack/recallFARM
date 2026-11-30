@@ -149,7 +149,7 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
       'id': Ids.newId(),
       'farm_id': ref.read(sessionProvider).farmId,
       'product': _product,
-      if (p != null) 'species': subjects.where((s) => s.id == p.$2).map((s) => s.species).firstOrNull,
+      if (p != null) 'species': subjects.where((s) => s.id == p.$2).map((s) => ref.read(subjectSpeciesProvider).valueOrNull?.of(s)).firstOrNull,
       'quantity': parseAmount(_qty.text),
       'unit': _unit ?? kProducts[_product]?.$1 ?? 'unite',
       'unit_price': {'amount_minor': parseAmount(_price.text)?.round() ?? 0, 'currency': currency},

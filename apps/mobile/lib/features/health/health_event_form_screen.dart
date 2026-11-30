@@ -94,7 +94,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
   /// the next protocol step of the same disease).
   String? _computedNextDue(Resolution res, Subject? s) {
     if (s == null || _disease == null) return null;
-    final protocol = ReminderService.protocolFor(res, s);
+    final protocol = ReminderService.protocolFor(res, s, ref.read(subjectSpeciesProvider).valueOrNull?.of(s));
     if (protocol == null) return null;
     final rec = protocol['recurring'];
     if (rec is Map && rec['disease'] == _disease && rec['every_days'] is num) {
@@ -208,7 +208,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
       if ('${s.subjectType}:${s.id}' == _subjectKey) subject = s;
     }
     subject ??= active.isEmpty ? null : active.first;
-    final species = subject?.species;
+    final species = subject == null ? null : ref.watch(subjectSpeciesProvider).valueOrNull?.of(subject);
     final diseases = res
         .ofKind('disease')
         .where((d) => species == null || (d['species'] is List && (d['species'] as List).contains(species)))

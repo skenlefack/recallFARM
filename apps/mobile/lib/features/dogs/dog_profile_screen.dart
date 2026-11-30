@@ -82,7 +82,7 @@ class DogProfileScreen extends ConsumerWidget {
               final dg = dog;
               var every = 365;
               if (res != null) {
-                final p = ReminderService.protocolFor(res, dg);
+                final p = ReminderService.protocolFor(res, dg, ref.read(subjectSpeciesProvider).valueOrNull?.of(dg));
                 final rec = p?['recurring'];
                 if (rec is Map && rec['every_days'] is num) every = (rec['every_days'] as num).toInt();
               }

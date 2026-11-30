@@ -101,7 +101,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
   Map<String, Object?> _ctx(Subject s, Resolution res) => {
         'now': _date,
-        'subject': s.toContext(),
+        'subject': s.toContext(species: ref.read(subjectSpeciesProvider).valueOrNull?.of(s)),
         'log': {'present_count': _presentCount(s), 'log_date': _date},
         'params': _ruleParams(res),
       };
@@ -256,7 +256,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
           onAction: () => context.go('/livestock'),
         );
       } else {
-        final spec = findForm(res, 'daily_log', subject.species);
+        final spec = findForm(res, 'daily_log', ref.watch(subjectSpeciesProvider).valueOrNull?.of(subject));
         if (spec == null) {
           body = EmptyState(message: context.tr('form_unavailable'));
         } else {
