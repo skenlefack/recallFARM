@@ -130,11 +130,13 @@ class DateFieldTile extends StatelessWidget {
     return InkWell(
       borderRadius: BorderRadius.circular(RfRadii.field),
       onTap: () async {
+        final first = DateTime(2000);
+        final last = future ? businessDay().add(const Duration(days: 365 * 5)) : businessDay();
         final picked = await showDatePicker(
           context: context,
-          initialDate: Dates.toLocal(value) ?? businessDay(),
-          firstDate: DateTime(2000),
-          lastDate: future ? businessDay().add(const Duration(days: 365 * 5)) : businessDay(),
+          initialDate: inBounds(Dates.toLocal(value) ?? businessDay(), first, last),
+          firstDate: first,
+          lastDate: last,
         );
         if (picked != null) onChanged(Dates.ymd(picked));
       },

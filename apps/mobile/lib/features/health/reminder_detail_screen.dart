@@ -28,7 +28,7 @@ class ReminderDetailScreen extends ConsumerWidget {
     final messenger = ScaffoldMessenger.of(context);
     final picked = await showDatePicker(
       context: context,
-      initialDate: today.add(const Duration(days: 1)),
+      initialDate: inBounds(today.add(const Duration(days: 1)), today, today.add(const Duration(days: 14))),
       firstDate: today,
       lastDate: today.add(const Duration(days: 14)),
     );

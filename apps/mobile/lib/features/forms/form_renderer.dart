@@ -399,12 +399,13 @@ class _FormRendererState extends State<FormRenderer> {
       child: InkWell(
         borderRadius: BorderRadius.circular(RfRadii.field),
         onTap: () async {
-          final initial = Dates.toLocal(v) ?? businessDay();
+          final first = DateTime(1990);
+          final last = businessDay().add(const Duration(days: 365 * 3));
           final picked = await showDatePicker(
             context: context,
-            initialDate: initial,
-            firstDate: DateTime(1990),
-            lastDate: businessDay().add(const Duration(days: 365 * 3)),
+            initialDate: inBounds(Dates.toLocal(v) ?? businessDay(), first, last),
+            firstDate: first,
+            lastDate: last,
           );
           if (picked != null) _set(f.code, Dates.ymd(picked));
         },

@@ -287,11 +287,13 @@ class _DateTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return Panel(
       onTap: () async {
+        final first = DateTime(2000);
+        final last = businessDay();
         final picked = await showDatePicker(
           context: context,
-          initialDate: Dates.toLocal(value) ?? businessDay(),
-          firstDate: DateTime(2000),
-          lastDate: businessDay(),
+          initialDate: inBounds(Dates.toLocal(value) ?? businessDay(), first, last),
+          firstDate: first,
+          lastDate: last,
         );
         if (picked != null) onPicked(Dates.ymd(picked));
       },

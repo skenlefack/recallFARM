@@ -398,11 +398,13 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
           avatar: const Icon(Icons.calendar_today_outlined, size: 16, color: RfColors.textMuted),
           label: Text(Fmt.date(_date, lang), style: RfType.mono(size: 13, color: RfColors.text)),
           onPressed: () async {
+            final first = businessDay().subtract(const Duration(days: 365));
+            final last = businessDay(); // E13: date ≤ today
             final picked = await showDatePicker(
               context: context,
-              initialDate: Dates.toLocal(_date) ?? businessDay(),
-              firstDate: businessDay().subtract(const Duration(days: 365)),
-              lastDate: businessDay(), // E13: date ≤ today
+              initialDate: inBounds(Dates.toLocal(_date) ?? businessDay(), first, last),
+              firstDate: first,
+              lastDate: last,
             );
             if (picked != null && mounted) {
               setState(() {

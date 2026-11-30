@@ -439,11 +439,13 @@ class _DateField extends StatelessWidget {
     return InkWell(
       borderRadius: BorderRadius.circular(RfRadii.field),
       onTap: () async {
+        final first = DateTime(2000);
+        final last = lastDate ?? businessDay().add(const Duration(days: 365 * 3));
         final picked = await showDatePicker(
           context: context,
-          initialDate: Dates.toLocal(value) ?? businessDay(),
-          firstDate: DateTime(2000),
-          lastDate: lastDate ?? businessDay().add(const Duration(days: 365 * 3)),
+          initialDate: inBounds(Dates.toLocal(value) ?? businessDay(), first, last),
+          firstDate: first,
+          lastDate: last,
         );
         if (picked != null) onChanged(Dates.ymd(picked));
       },
