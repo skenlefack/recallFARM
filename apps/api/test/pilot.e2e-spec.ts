@@ -129,7 +129,10 @@ describe('pilot journey', () => {
       .send({ id: batchId, name: 'B1', production_type: 'chair', start_date: addDays(today, -8), initial_count: 500, attributes: { strain: 'Cobb 500' } })
       .expect(201);
     expect(r.body).toMatchObject({ id: batchId, species: 'volaille', current_count: 500, attributes: { strain: 'Cobb 500', age_at_start_days: 1 } });
-    expect(r.body.param_version).toContain('filiere.volaille@1.0.0');
+    // RG-PAR-03: the version SERVED to the farm (its manifest), never a number written here (ENGINES.md v3, R-SPEC-7).
+    const manifest = await http.get(`/v1/params/manifest?farm_id=${farmId}`).set(auth(token)).expect(200);
+    const served = manifest.body.find((m: any) => m.pack === 'filiere.volaille').version;
+    expect(r.body.param_version).toContain(`filiere.volaille@${served}`);
 
     const rem = await http.get(`/v1/reminders?farm_id=${farmId}`).set(auth(token)).expect(200);
     const steps = rem.body.data.map((x: any) => x.step);
@@ -252,7 +255,8 @@ describe('pilot journey', () => {
     const entities = new Set(pull.body.changes.map((c: any) => c.entity));
     for (const e of ['farms', 'batches', 'daily_logs', 'reminders', 'alerts', 'params']) expect(entities).toContain(e);
     expect(pull.body.has_more).toBe(false);
-    expect(pull.body.params_manifest.map((m: any) => m.pack)).toEqual(['global.core', 'filiere.volaille', 'pays.CM']);
+    // The stack of the poultry farm, then the filiere that provides the fallback dog (ENGINES.md §4.3, v3).
+    expect(pull.body.params_manifest.map((m: any) => m.pack)).toEqual(['global.core', 'filiere.volaille', 'pays.CM', 'filiere.canin']);
     const versions = pull.body.changes.map((c: any) => c.sync_version);
     expect([...versions].sort((a: number, b: number) => a - b)).toEqual(versions);
     const delta = await http.get(`/v1/sync/pull?since=${pull.body.server_version}`).set(auth(token)).expect(200);
@@ -287,15 +291,19 @@ describe('pilot journey', () => {
       expect(bad.body.error.fields.version).toContain('MAJOR.MINOR.PATCH');
     }
     await http.post('/v1/studio/packs/pays.CM/rollback').set(auth(reviewer.token)).send({ to_version: '1.1', reason: 'test' }).expect(422);
+    // The served version of pays.CM (manifest), never a number written here: the draft is the next patch (ENGINES.md §4.5).
+    const servedCm: string = (await http.get('/v1/params/manifest').set(auth(token)).expect(200)).body.find((m: any) => m.pack === 'pays.CM').version;
+    const [maj, min, pat] = servedCm.split('.').map(Number);
+    const nextCm = `${maj}.${min}.${pat + 1}`;
     const draft = await http.post('/v1/studio/packs/pays.CM/versions').set(auth(author.token)).send({ changelog: 'Texte SMS' }).expect(201);
-    expect(draft.body).toMatchObject({ version: '1.1.1', status: 'brouillon' });
+    expect(draft.body).toMatchObject({ version: nextCm, status: 'brouillon' });
     const content = draft.body.content;
     content.objects = content.objects.map((o: any) => (o.kind === 'message_template' && o.code === 'rappel_sms' && o.lang === 'fr' ? { ...o, text: `${o.text} Merci.` } : o));
     await http.patch(`/v1/studio/versions/${draft.body.id}`).set(auth(author.token)).send({ content }).expect(200);
     const val = await http.post(`/v1/studio/versions/${draft.body.id}/validate`).set(auth(author.token)).expect(200);
     expect(val.body).toEqual({ valid: true, errors: [] });
     const diff = await http.get(`/v1/studio/versions/${draft.body.id}/diff`).set(auth(author.token)).expect(200);
-    expect(diff.body).toMatchObject({ base_version: '1.1.0', major: false, impact: { subjects_recomputed: 0 } });
+    expect(diff.body).toMatchObject({ base_version: servedCm, major: false, impact: { subjects_recomputed: 0 } });
     expect(diff.body.changes).toEqual([expect.objectContaining({ op: 'change', path: 'message_template:rappel_sms:sms:fr.text' })]);
     await http.post(`/v1/studio/versions/${draft.body.id}/submit`).set(auth(author.token)).expect(200);
     const tests = await http.post(`/v1/studio/versions/${draft.body.id}/test`).set(auth(author.token)).expect(200);
@@ -310,10 +318,10 @@ describe('pilot journey', () => {
     expect(approved.body).toMatchObject({ status: 'teste', author_name: 'Jean-Marc', content: expect.any(Object) });
     expect(approved.body.reviews[0]).toMatchObject({ decision: 'approuve', reviewer_name: 'Dr Mbarga' });
     const pub = await http.post(`/v1/studio/versions/${draft.body.id}/publish`).set(auth(reviewer.token)).send({}).expect(200);
-    expect(pub.body).toMatchObject({ status: 'publie', version: '1.1.1' });
+    expect(pub.body).toMatchObject({ status: 'publie', version: nextCm });
     expect(pub.body.signature).toBeTruthy();
     const manifest = await http.get('/v1/params/manifest').set(auth(token)).expect(200);
-    expect(manifest.body.find((m: any) => m.pack === 'pays.CM').version).toBe('1.1.1');
+    expect(manifest.body.find((m: any) => m.pack === 'pays.CM').version).toBe(nextCm);
 
     const sim = await http.post('/v1/studio/simulate-protocol').set(auth(author.token)).send({ version_id: draft.body.id, protocol_code: 'chien_cm', birth_or_start_date: '2026-11-01' }).expect(200);
     expect(sim.body.events.map((s: any) => s.step)).toEqual(['chppil_s8', 'chppil_s12', 'rage_m3', 'rage_recurrent']);
@@ -321,7 +329,7 @@ describe('pilot journey', () => {
     expect(sim.body.reminder_offsets).toEqual([-7, -1, 0, 3]);
     const packs = await http.get('/v1/studio/packs').set(auth(author.token)).expect(200);
     expect(packs.body.data.find((p: any) => p.code === 'global.core')).toMatchObject({ level: 'global', published_version: '1.0.0', draft: null });
-    await http.post('/v1/studio/packs/pays.CM/rollback').set(auth(reviewer.token)).send({ to_version: '1.1.0', reason: 'test' }).expect(200);
+    await http.post('/v1/studio/packs/pays.CM/rollback').set(auth(reviewer.token)).send({ to_version: servedCm, reason: 'test' }).expect(200);
   });
 
   it('T-36 RG-SUR-02 EF-ANA-02: organisation dashboard (Structure) masks cells under 5 farms', async () => {
@@ -425,7 +433,9 @@ describe('regressions from real-stack testing', () => {
     const content = { ...draft.body.content, objects: [...draft.body.content.objects, { kind: 'alert_rule', code: 'nouvelle_regle', source: 'daily_logs' }] };
     await http.patch(`/v1/studio/versions/${draft.body.id}`).set(auth(aicha)).send({ content }).expect(200);
     const bad = await http.post(`/v1/studio/versions/${draft.body.id}/validate`).set(auth(aicha)).expect(200);
-    expect(bad.body.errors).toEqual([expect.objectContaining({ path: 'objects[3].when', message: 'condition obligatoire' })]);
+    // The draft starts from the SERVED version (0.2.0, 2 objects), never from the 0.3.0 under review (ENGINES.md §4.5, v3).
+    expect(draft.body.content.objects).toHaveLength(2);
+    expect(bad.body.errors).toEqual([expect.objectContaining({ path: 'objects[2].when', message: 'condition obligatoire' })]);
   });
 
   it('5. /plans: Structure is priced "from" (per tranche of farmers)', async () => {

@@ -116,7 +116,7 @@ export async function runSeed(app: INestApplicationContext, opts: { today?: stri
   // ---- 4. Marthe's "Ferme de Mfou" (mirrors the mobile mocks) -----------------------------
   const M = DEMO.marthe;
   const farmExists = await ds.getRepository(Farm).findOne({ where: { id: M.farmId }, withDeleted: true });
-  if (!farmExists) await seedMarthe(ds, marthe.id!, today, now);
+  if (!farmExists) await seedMarthe(ds, params, marthe.id!, today, now);
   for (const [t, id] of [['batch', M.b01], ['batch', M.b02], ['dog', M.rex], ['dog', M.nala]] as const) {
     if (t === 'batch') await livestock.recount(id);
     await reminders.recompute(t, id, { today });
@@ -239,7 +239,7 @@ async function resetDemoOrg(ds: DataSource, today: string): Promise<void> {
   }
 }
 
-async function seedMarthe(ds: DataSource, owner: string, today: string, now: Date): Promise<void> {
+async function seedMarthe(ds: DataSource, params: ParamsService, owner: string, today: string, now: Date): Promise<void> {
   const M = DEMO.marthe;
   const b01Start = addDays(today, -218); // week 31 of lay on the mock date
   const b02Start = addDays(today, -19); // Newcastle J19 due today
@@ -249,16 +249,20 @@ async function seedMarthe(ds: DataSource, owner: string, today: string, now: Dat
     id: M.farmId, owner_id: owner, name: 'Ferme de Mfou', speculations: ['volaille', 'chien'], country: 'CM', region: 'Centre', locality: 'Mfou',
     currency: 'XAF', gps_lat: 3.7231, gps_lng: 11.6379, area_ha: 1.5, manager_name: 'Marthe Ngo Bayiha', created_by: owner, created_at: ts(addDays(today, -230)),
   });
+  // RG-PAR-03: param_version and time zone from the resolution of the farm (served packs), never written here.
+  const farmScope = { id: M.farmId, country: 'CM', speculations: ['volaille', 'chien'] };
+  const paramVersion = (await params.resolve(farmScope)).param_version;
+  const zone = await params.countryTimezone(farmScope.country);
   await ins(ds, FarmSettings, { farm_id: M.farmId, oncall_default: { name: 'Joseph (gardien)', phone: DEMO.phones.oncall }, dashboard_kpis: ['taux_ponte', 'marge_mois'] });
   await ins(ds, Batch, [
     {
       id: M.b01, farm_id: M.farmId, code: 'B01', name: 'B01', species: 'volaille', production_type: 'ponte', strain: 'ISA Brown', initial_count: 2000, current_count: 2000,
-      start_date: b01Start, housing: 'Poulailler 1', attributes: { strain: 'ISA Brown', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: 'global.core@1.0.0+filiere.volaille@1.0.0+filiere.canin@1.0.0+pays.CM@1.1.0',
+      start_date: b01Start, housing: 'Poulailler 1', attributes: { strain: 'ISA Brown', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: paramVersion,
       created_by: owner, created_at: ts(b01Start),
     },
     {
       id: M.b02, farm_id: M.farmId, code: 'B02', name: 'B02', species: 'volaille', production_type: 'chair', strain: 'Cobb 500', initial_count: 200, current_count: 200,
-      start_date: b02Start, housing: 'Poulailler 2', attributes: { strain: 'Cobb 500', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: 'global.core@1.0.0+filiere.volaille@1.0.0+filiere.canin@1.0.0+pays.CM@1.1.0',
+      start_date: b02Start, housing: 'Poulailler 2', attributes: { strain: 'Cobb 500', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: paramVersion,
       created_by: owner, created_at: ts(b02Start),
     },
   ]);
@@ -403,7 +407,7 @@ async function seedMarthe(ds: DataSource, owner: string, today: string, now: Dat
   for (const d of DEMO.devices.filter((x) => x.metric)) {
     for (let k = 47; k >= 0; k--) {
       const at = new Date(lastSeen.getTime() - k * 30 * 60_000);
-      const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Douala', hour: '2-digit', hour12: false }).format(at));
+      const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', hour12: false }).format(at));
       const diurnal = Math.sin(((hour - 8) / 24) * 2 * Math.PI);
       let v = d.base!;
       if (d.metric === 'temperature') v = d.base! - 2.2 + diurnal * 2.4 + (rnd() - 0.5) * 0.4;
