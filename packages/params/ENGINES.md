@@ -506,27 +506,50 @@ le studio la contrôle en plus (§7.6).
     qui n'est pas une chaîne snake_case ;
   - avertissements : niveau hors `global`/`org` ; propriété racine inconnue ; état inaccessible depuis l'état initial ;
     état accessible sans aucun chemin vers un état final (impasse ou cycle sans sortie ; gardes ignorées). Le dossier
-    n'interdit pas ces formes : simple avertissement ; **garde contournée par une surcharge** (règle de la « garde
-    obligatoire », limite de `ajout_seulement` ci-dessus), calculée sur les graphes du niveau supérieur et du workflow
-    **résolu**, gardes comparées au texte près :
-    - une garde `g` est **obligatoire de `f` vers `T`** au niveau supérieur si `T` est atteignable depuis `f`, mais plus
-      quand on retire les transitions gardées par `g` ; pour chaque garde `g` et chaque couple (`f`, `T`) où elle est
-      obligatoire, **avertissement** si le workflow résolu, privé des transitions gardées par `g`, atteint encore `T`
-      depuis `f` (le message cite `g`, `f` et `T`). Toute combinaison est couverte : transition ajoutée ou modifiée (code
-      repris compris), chemin à plusieurs étapes, suite sans garde déjà présente au niveau supérieur, autre garde du
-      chemin reprise à la place de `g` ;
-    - **ensemble de gardes** : si tout chemin du niveau supérieur de `f` vers `T` franchit une garde sans qu'aucune ne
-      soit obligatoire seule (plusieurs chemins gardés), avertissement quand le workflow résolu atteint `T` depuis `f`
-      sans aucune garde du niveau supérieur ;
-    - **cible nouvelle depuis `f`** : `T` non atteignable depuis `f` au niveau supérieur, mais atteinte par des
-      transitions gardées depuis d'autres états : avertissement si le workflow résolu atteint `T` depuis `f` sans ces
-      gardes ;
-    - coût borné : au plus 200 gardes × 100 états, un parcours du graphe chacun.
-    Cet avertissement n'est qu'une **aide** (gardes comparées au texte près, sans analyse de leur sens : une garde
-    équivalente écrite autrement est signalée, une garde affaiblie aussi) : seul `transitions: verrouillee` au niveau
-    qui définit le workflow garantit qu'une garde ne peut pas être contournée.
-    *[Modifié après la contre-revue v8-workflows (N1, règle de la garde obligatoire du relecteur, qui englobe la règle
-    de chemin de l'architecte) : texte contresigné, à revalider par l'architecte.]*
+    n'interdit pas ces formes : simple avertissement ; **garde contournée par une surcharge** (limite de
+    `ajout_seulement` ci-dessus), à deux niveaux. Le cas général est combinatoire : aucune règle ne couvre toute
+    combinaison de gardes ; la seule garantie est `transitions: verrouillee`.
+    1. **Avertissements précis** (graphes du niveau supérieur et du workflow **résolu**, gardes comparées au texte près) :
+       - une garde `g` est **obligatoire de `f` vers `T`** au niveau supérieur si `T` est atteignable depuis `f`, mais
+         plus quand on retire les transitions gardées par `g` ; pour chaque garde `g` et chaque couple (`f`, `T`) où
+         elle est obligatoire, avertissement si le workflow résolu, privé des transitions gardées par `g`, atteint encore
+         `T` depuis `f` (le message cite `g`, `f` et `T`) ;
+       - **ensemble de gardes** : si tout chemin du niveau supérieur de `f` vers `T` franchit une garde, sans qu'aucune
+         ne soit obligatoire seule, avertissement quand le workflow résolu atteint `T` depuis `f` **sans aucune des
+         gardes des chemins de `f` vers `T` du niveau supérieur** (`G(f, T)` : gardes des transitions du niveau supérieur
+         situées sur un chemin de `f` vers `T`) ;
+       - **cible nouvelle depuis `f`** : `T` non atteignable depuis `f` au niveau supérieur, mais atteinte par des
+         transitions gardées depuis d'autres états : avertissement si le workflow résolu atteint `T` depuis `f` sans ces
+         gardes.
+    2. **Avertissement générique**, émis quand aucun avertissement précis ne l'a été pour ce workflow : pour un workflow
+       dont au moins une transition est gardée au niveau supérieur, alors que `transitions` n'y est pas `verrouillee`,
+       chaque transition du workflow résolu nouvelle ou dont le `from`, le `to` ou la `guard` diffère de la transition de
+       même code du niveau supérieur (« surcharge d'un workflow gardé : vérifiez qu'aucune garde n'est contournée ; seul
+       transitions: verrouillee le garantit »). Une transition reprise à l'identique n'est pas signalée ; une boucle
+       ajoutée est une transition nouvelle et l'est (règle la plus simple qui reste sûre). Ainsi tout contournement
+       produit au moins un avertissement, y compris une garde affaiblie dans une conjonction (revue N6 : chemins `G` puis
+       `H`, et `V` ; l'org ajoute une transition gardée par `G` seule).
+    Calcul (aucun blocage de la boucle d'événements) : graphes sur les **paires d'états** (transitions parallèles
+    regroupées, P ≤ V² paires) avec identifiants entiers et gardes en ensembles de bits (W = ⌈G / 32⌉ mots).
+    Élagage sûr : seules les paires du workflow résolu **nouvelles ou affaiblies** (absentes au-dessus, ou portant une
+    transition sans garde ou une garde que la paire du dessus n'a pas) peuvent ouvrir un contournement ; seuls les états
+    de départ qui en atteignent une, et les cibles atteignables depuis l'une d'elles, sont examinés. La règle de la garde
+    obligatoire n'est évaluée qu'aux **sources** de ces paires, sur les chemins qui commencent par l'une d'elles : un
+    contournement depuis un autre état `f` a une première paire nouvelle (`s`, `t1`) sur son chemin, atteinte sans `g`
+    au-dessus, donc `g` est aussi obligatoire de `s` vers `T` (si `T` est atteignable depuis `s` au-dessus) et il est
+    signalé depuis `s` ; sinon les deux autres règles ou l'avertissement générique le signalent. Coût : un point fixe
+    « gardes obligatoires » par source, O(passes × P × W), des parcours O(V + P) depuis chaque `t1` sans `g`, en cache
+    et partagés entre départs ; pour les deux autres règles, par état de départ, O(V² × W) pour les `G(f, T)` (en cache
+    par ensemble atteignable) et un parcours par ensemble de gardes distinct (en cache). Le résultat est mémorisé pour
+    les piles de pays successives d'une même validation. Mesure (poste de dev partagé, temps CPU du processus, meilleur
+    de 3, 100 états, 199 transitions au niveau supérieur + 1 ajoutée, gardes toutes distinctes, 3 piles de pays) : de
+    15 à 282 ms seul, au plus 359 ms dans la suite complète avec couverture (« from » denses, une garde distincte par
+    paire, ajout ponctuel ou depuis tous les états) ; la version précédente prenait 89 s sur le pire cas de
+    l'architecte (test « worst cases » de `pack-workflow-validation.spec.ts`, borne 500 ms, mesures affichées).
+    Ces avertissements ne sont qu'une **aide** : seul `transitions: verrouillee` au niveau qui définit le workflow
+    garantit qu'une garde ne peut pas être contournée.
+    *[Modifié après la contre-revue v8-workflows (N1, N6, règle de la garde obligatoire, G(f, T) et calcul demandés par
+    l'architecte) : texte contresigné, à revalider par l'architecte.]*
   - robustesse : la validation ne lève jamais sur un brouillon mal formé (objet non objet, résolution impossible) ;
     les tests et simulations du studio portent sur les objets lisibles (`resolvableDoc`), les autres sont signalés ;
   - **forme antérieure** : un objet `workflow` strictement identique (égalité profonde) à l'objet de même code de la
