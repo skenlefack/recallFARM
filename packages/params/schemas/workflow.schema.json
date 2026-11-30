@@ -5,6 +5,7 @@
   "description": "Forme d'un objet `workflow` complet (definition, pas une surcharge partielle d'un niveau inferieur). Regle de SAISIE, comme pack.schema.json : jamais appliquee en lecture d'une version publiee (ADR-007 ; filiere.canin 1.0.0 et 1.1.0 portent une forme anterieure de boarding_admission). Les regles qui croisent les champs (etats connus, etat initial parmi les etats, transitions orphelines, aucune transition depuis un etat final, codes uniques) ne s'expriment pas ici : elles sont dans workflowErrors (apps/api/src/params/engine/workflows.ts et son jumeau Dart), vecteurs packages/params/vectors/workflows.json.",
   "type": "object",
   "required": ["kind", "code", "states", "initial", "final", "transitions"],
+  "additionalProperties": false,
   "properties": {
     "kind": { "const": "workflow" },
     "code": { "$ref": "#/$defs/snake" },

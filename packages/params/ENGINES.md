@@ -384,9 +384,12 @@ espèce ni pays, sans E/S). Vecteurs : `vectors/workflows.json` (groupes `struct
     { "code": "refuser", "from": ["demande", "differe"], "to": "refuse" },
     { "code": "sortir", "from": ["admis"], "to": "sorti", "actions": [{ "type": "emit_event", "event": "pension_sortie" }] }
   ],
-  "override": { "states": { "policy": "verrouillee" }, "transitions": { "policy": "ajout_seulement" },
-                "transitions.guard": { "policy": "verrouillee" } } }
+  "override": { "states": { "policy": "verrouillee" }, "initial": { "policy": "verrouillee" },
+                "final": { "policy": "verrouillee" }, "transitions": { "policy": "verrouillee" } } }
 ```
+
+Règle sanitaire (RG-DRE-02) : `transitions` en `verrouillee`, aucune organisation n'ajoute de chemin vers `admis`
+(limite de `ajout_seulement`, §7.6).
 
 | Champ | Règle |
 |---|---|
@@ -401,7 +404,9 @@ espèce ni pays, sans E/S). Vecteurs : `vectors/workflows.json` (groupes `struct
 | `transitions[].actions` | facultatif (absent ou `null` = aucune) ; liste de 0 à 20 actions déclaratives (§7.3) |
 | `entity` | facultatif, informatif : type d'entité du code qui porte l'état (`boarding_stay`, `service_request`, `campaign`) |
 
-Les autres propriétés sont ignorées par le moteur (libellés : `i18n` du pack, clés = codes d'états et de transitions).
+Les autres propriétés sont ignorées par le moteur (libellés : `i18n` du pack, clés = codes d'états et de transitions) ;
+le studio signale toute propriété racine inconnue (avertissement) et refuse une `guard` à la racine (§7.6) ; le schéma
+de saisie les refuse (`additionalProperties: false`).
 
 ### 7.2 Gardes
 - Une garde est évaluée avec le **contexte fourni par l'appelant**, inchangé (le moteur n'ajoute aucune variable) :
@@ -411,6 +416,10 @@ Les autres propriétés sont ignorées par le moteur (libellés : `i18n` du pack
 - Seule la valeur booléenne `true` laisse passer. `false` → `guard_failed`. Toute autre valeur (nombre, `null`...) →
   `guard_error` avec `expr_error: "type"`. Une erreur d'évaluation → `guard_error` avec son code (`syntax`,
   `unknown_function`, `null_operand`, `division_by_zero`, `budget`, `arity`, `type`).
+- Une exception **hors langage** pendant l'évaluation d'une garde (défaut du moteur, contexte hostile ; en Dart un
+  débordement de pile à l'analyse, que le TS rend déjà en `budget`) ne fait jamais échouer toute la liste : seule cette
+  transition est bloquée, `guard_error` avec `expr_error: "internal"` (débordement de pile : `"budget"`), et l'exception
+  est journalisée (`workflow_guard_exception` ; journal fourni par l'appelant, sinon sortie d'erreur / `dart:developer`).
 - Un champ absent vaut `null` (EXPRESSIONS.md) : `subject.x == 'v'` est faux et `subject.x != 'v'` est vrai sans
   `subject`. Les packs écrivent donc les gardes « positives » sur ce qui autorise (`== 'a_jour'`), pas sur ce qui interdit.
 
@@ -490,9 +499,15 @@ le studio la contrôle en plus (§7.6).
     français) ; gardes qui ne s'analysent pas ou appellent une fonction inconnue ; `entity` non snake_case ; erreurs
     du **workflow résolu** dans chaque pile contrôlée (chemins `workflow:<code>...`, « après résolution ») quand
     l'objet du pack est valide ou est une surcharge partielle d'un niveau supérieur (contrôlée une fois résolue) ;
-  - avertissements : niveau hors `global`/`org` ; état inaccessible depuis l'état initial ; état accessible sans aucun
-    chemin vers un état final (impasse ou cycle sans sortie ; gardes ignorées). Le dossier n'interdit pas ces formes :
-    simple avertissement ;
+  - erreur : `guard` à la racine du workflow (ignorée par le moteur : une garde est portée par une transition) ; `entity`
+    qui n'est pas une chaîne snake_case ;
+  - avertissements : niveau hors `global`/`org` ; propriété racine inconnue ; état inaccessible depuis l'état initial ;
+    état accessible sans aucun chemin vers un état final (impasse ou cycle sans sortie ; gardes ignorées). Le dossier
+    n'interdit pas ces formes : simple avertissement ; **surcharge qui ajoute une transition** (code absent du niveau
+    supérieur, retenue par la résolution) vers un état que le niveau supérieur n'atteint que par des transitions
+    gardées, sans l'une de leurs gardes : la garde peut être contournée (limite de `ajout_seulement` ci-dessus) ;
+  - robustesse : la validation ne lève jamais sur un brouillon mal formé (objet non objet, résolution impossible) ;
+    les tests et simulations du studio portent sur les objets lisibles (`resolvableDoc`), les autres sont signalés ;
   - **forme antérieure** : un objet `workflow` strictement identique (égalité profonde) à l'objet de même code de la
     **version servie du même pack** garde ses erreurs en avertissements préfixés « forme antérieure tolérée » (versions
     publiées immuables, ADR-007) ; tout workflow nouveau ou modifié doit être conforme.

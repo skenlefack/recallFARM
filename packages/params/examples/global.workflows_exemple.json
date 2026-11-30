@@ -12,7 +12,7 @@
       "initial": "demande",
       "final": ["refuse", "sorti"],
       "transitions": [{"code": "admettre", "from": ["demande", "differe"], "to": "admis", "guard": "subject.rabies_status == 'a_jour'", "actions": [{"type": "notify", "template": "pension_admission", "recipients": ["client"]}]}, {"code": "differer", "from": ["demande"], "to": "differe", "guard": "subject.rabies_status != 'a_jour'", "actions": [{"type": "create_task", "task_template": "vaccin_avant_pension"}, {"type": "set_field", "field": "admission_status", "value": "differe"}]}, {"code": "refuser", "from": ["demande", "differe"], "to": "refuse"}, {"code": "sortir", "from": ["admis"], "to": "sorti", "actions": [{"type": "emit_event", "event": "pension_sortie"}]}],
-      "override": {"states": {"policy": "verrouillee"}, "initial": {"policy": "verrouillee"}, "final": {"policy": "verrouillee"}, "transitions": {"policy": "ajout_seulement"}, "transitions.from": {"policy": "verrouillee"}, "transitions.to": {"policy": "verrouillee"}, "transitions.guard": {"policy": "verrouillee"}}
+      "override": {"states": {"policy": "verrouillee"}, "initial": {"policy": "verrouillee"}, "final": {"policy": "verrouillee"}, "transitions": {"policy": "verrouillee"}}
     },
     {
       "kind": "workflow",
