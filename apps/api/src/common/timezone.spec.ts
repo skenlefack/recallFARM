@@ -25,7 +25,8 @@ const NOT_IANA = ['+01:00', '-05:00', 'africa/douala', 'EST', 'CET', 'Nulle/Part
 
 describe('zone names', () => {
   it('isTimeZone: canonical IANA names and UTC only', () => {
-    for (const ok of ['UTC', 'America/Sao_Paulo', 'Asia/Tokyo', 'Africa/Abidjan']) expect([ok, isTimeZone(ok)]).toEqual([ok, true]);
+    // Current names that ICU resolves to older ones stay accepted (no equality with resolvedOptions).
+    for (const ok of ['UTC', 'Etc/UTC', 'America/Sao_Paulo', 'Asia/Tokyo', 'Africa/Abidjan', 'Africa/Asmara', 'Asia/Kolkata', 'Europe/Kyiv']) expect([ok, isTimeZone(ok)]).toEqual([ok, true]);
     for (const bad of NOT_IANA) expect([bad, isTimeZone(bad)]).toEqual([bad, false]);
     expect(isTimeZone(3)).toBe(false);
   });
@@ -65,6 +66,11 @@ describe('deployment zone', () => {
     }
     process.env.TZ = 'Africa/Abidjan';
     expect(reloadConfig().tz).toBe('Africa/Abidjan');
+    // A TZ written by the pack is not a TZ of the deployment: production still refuses to start (c1).
+    delete process.env.TZ;
+    setDeploymentZoneFromPack('Africa/Abidjan');
+    expect(process.env.TZ).toBe('Africa/Abidjan');
+    expect(() => reloadConfig()).toThrow(/TZ obligatoire en production/);
     process.env.NODE_ENV = 'development';
     process.env.TZ = '+01:00';
     expect(() => reloadConfig()).toThrow(/TZ invalide/);

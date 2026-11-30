@@ -1,5 +1,5 @@
 import { resolve } from 'path';
-import { deploymentZone, isTimeZone } from './common/dates';
+import { configuredTz, deploymentZone, isTimeZone } from './common/dates';
 import { defaultPacksDir, defaultVectorsDir } from './params/engine/packs-loader';
 
 function bool(v: string | undefined, def: boolean): boolean {
@@ -118,7 +118,8 @@ export function loadConfig() {
   }
   // ENGINES.md §6: TZ mandatory in production (the country pack is read after the database, too late for the first
   // computations); a set TZ must be a zone known to the runtime, everywhere.
-  if (production && !cfg.openapiExport && !env.TZ) throw new Error('TZ obligatoire en production (fuseau IANA du deploiement, ex. celui du pays de DEFAULT_COUNTRY)');
+  // TZ given by the deployment only: a zone written by the pack (setDeploymentZoneFromPack) never satisfies it.
+  if (production && !cfg.openapiExport && !configuredTz()) throw new Error('TZ obligatoire en production (fuseau IANA du deploiement, ex. celui du pays de DEFAULT_COUNTRY)');
   if (env.TZ && !isTimeZone(env.TZ)) throw new Error(`TZ invalide : "${env.TZ}" (nom de fuseau IANA attendu)`);
   if (production) {
     const missing = ['jwtAccessSecret', 'jwtRefreshSecret', 'paymentWebhookSecret'].filter((k) => !(cfg as any)[k]);

@@ -36,14 +36,16 @@ export function daysBetween(d1: string, d2: string): number {
 const ZONE_NAME = /^(UTC|[A-Z][A-Za-z_]+(\/[A-Za-z0-9_+-]+){1,2})$/;
 
 /**
- * True when [tz] is a canonical IANA zone name (or UTC) known to the runtime (ENGINES.md §6, revue R-SPEC-6 M1): the
- * pattern of the pack schema AND the name the runtime resolves it to. Offsets ("+01:00", read the other way round by
- * PostgreSQL), lower-case names ("africa/douala") and legacy abbreviations ("EST", "CET") are refused.
+ * True when [tz] is an IANA zone name (or UTC) known to the runtime (ENGINES.md §6, revue R-SPEC-6 M1): the pattern of
+ * the pack schema AND a zone Intl accepts. Offsets ("+01:00", read the other way round by PostgreSQL), lower-case names
+ * ("africa/douala") and abbreviations ("EST", "CET") are refused. No equality with the name ICU resolves to: ICU maps
+ * current names to older ones (Africa/Asmara, Asia/Kolkata, Europe/Kyiv, Etc/UTC), which must stay accepted.
  */
 export function isTimeZone(tz: unknown): tz is string {
   if (typeof tz !== 'string' || !ZONE_NAME.test(tz)) return false;
   try {
-    return new Intl.DateTimeFormat(undefined, { timeZone: tz }).resolvedOptions().timeZone === tz;
+    new Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return true;
   } catch {
     return false; // RangeError: unknown zone (the only error Intl raises here)
   }
