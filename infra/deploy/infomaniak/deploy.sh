@@ -32,7 +32,7 @@ echo "==> 2/6 Transfert des images vers $SERVER"
 docker save "recallfarm/api:$TAG" "recallfarm/web:$TAG" | gzip -1 | "${SSH[@]}" 'gunzip | docker load'
 
 echo "==> 3/6 Envoi des fichiers de deploiement"
-tar czf - --exclude='infra/providers/providers.json' docker-compose.yml docker-compose.pitr.yml Makefile .env.example infra apps/api/src/database/migrations \
+tar czf - --exclude='infra/providers/providers.json' --exclude='infra/providers/connectors.env' docker-compose.yml docker-compose.pitr.yml Makefile .env.example infra apps/api/src/database/migrations \
   | "${SSH[@]}" "mkdir -p '$REMOTE_DIR' && tar xzf - -C '$REMOTE_DIR'"
 
 echo "==> 4/6 Fichier .env du serveur (cree une seule fois, secrets aleatoires)"

@@ -6,7 +6,11 @@ set -e
 echo "[entrypoint] running migrations"
 node dist/scripts/migrate.js
 # Le proprietaire est ABANDONNE : l'API (et le seed) ne voient plus ses identifiants dans leur environnement.
-unset MIGRATION_DATABASE_URL
+# Et TOUT ce qui touche au proprietaire ou au superutilisateur, meme si une configuration trop large l'a transmis (revue securite vague 7, V7-1) :
+# l'API, le seed et tout processus lance apres n'en voient plus rien (une execution de code a distance ne pourrait pas s'y reconnecter).
+for v in $(env | cut -d= -f1 | grep -E '^(MIGRATION_|DB_APP_ROLE$|POSTGRES_|PG(USER|PASSWORD|HOST|PORT|DATABASE|SERVICE|PASSFILE)$|RF_OWNER|RF_APP_PASSWORD|RF_MONITOR|REDIS_PASSWORD$|GRAFANA_|OBS_|BACKUP_|PITR_|PGBACKREST_|SMTP_|ALERT_|PROMETHEUS_|ALERTMANAGER_)' || true); do
+  unset "$v"
+done
 if [ "${SEED_ON_START:-false}" = "true" ]; then
   # Meme regle que config.ts (le seed s'execute AVANT le demarrage de l'API) : pas de comptes de demonstration en production
   # sans recette fictive explicite.

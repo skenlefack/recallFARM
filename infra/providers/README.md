@@ -13,7 +13,8 @@ Exemple complet et valide : `providers.example.json` (les fournisseurs y sont fi
    - `sms.inbound`, `sms.dlr`, `ussd.inbound` : noms des champs que l'agregateur nous envoie ;
    - `payment.initiate` et `payment.webhook.status_map` : statuts de l'agregateur → `confirme`, `echoue`, `en_attente` ;
    - `inbound_auth` : secret ou signature que l'agregateur joint a ses appels (obligatoire pour le paiement).
-3. Mettre les secrets dans `.env` (`${env:NOM}` dans le fichier).
+3. Mettre les secrets dans `infra/providers/connectors.env` (`NOM=valeur`, `chmod 600`, hors depot ; `${env:NOM}` dans le fichier de descripteurs). **Pas dans `.env`** : l'API ne
+   recoit plus `.env` (revue securite vague 7) mais une liste explicite de variables plus ce fichier ; `.env` contient des mots de passe d'exploitation (superutilisateur, Grafana...).
 4. Dans `.env` : `PROVIDERS_CONFIG_FILE=/run/providers/providers.json`, `PUBLIC_API_URL=https://...`
    puis `SMS_PROVIDER=connector` et/ou `PAYMENT_PROVIDER=connector`.
 5. Redemarrer l'API : si le fichier est faux, elle refuse de demarrer et liste les erreurs en francais.

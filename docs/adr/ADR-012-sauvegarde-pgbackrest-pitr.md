@@ -104,3 +104,18 @@ sont refuses ; `rf_sync_safe_cursor`, `pg_locks`, les verrous consultatifs, les 
 **Consequences** : les migrations futures sont jouees par `rf_owner` (jamais par l'API) ; un journal en ajout seul se declare par `COMMENT ON TABLE ... IS 'rf:append-only'` (les
 migrations de la branche audit-retention 015 doivent le faire pour leurs tables) ; le trigger d'audit lui-meme n'est pas dans cette base : sa protection (propriete de `rf_owner`)
 est acquise des qu'il existe. Le proprietaire reste un compte puissant sur la base (DDL) : ses identifiants ne sont lus que par l'entrypoint.
+
+### Contre-revue vague 7 : durcissements (V7-1, m-1 a m-6)
+- **V7-1 `env_file: .env` retire** : le service `api` recevait tout `.env` (superutilisateur, proprietaire, Grafana, SMTP, PITR...). Liste explicite de variables dans le compose, retrait par l'entrypoint
+  de toute variable de migration ou de superutilisateur avant le seed et l'API, secrets de connecteurs dans `infra/providers/connectors.env`. Preuve : `infra/scripts/test-api-env.sh`
+  (avant : `POSTGRES_PASSWORD` et `GRAFANA_ADMIN_PASSWORD` presents dans l'environnement de l'API).
+- **m-1** migration 017 : `rf_purge_audit_log` avec `SET search_path = pg_catalog, public, pg_temp` et noms qualifies ; EXECUTE retire a PUBLIC.
+- **m-2** une ligne d'audit ne s'antidate pas : INSERT accorde colonne par colonne a `rf_app`, sans `id` ni `at` (les valeurs viennent du serveur) ; verifie par `test-app-role.sh`.
+- **m-3** la garde de demarrage refuse aussi un role proprietaire de vues, sequences ou fonctions, ou membre (herite ou non) d'un role proprietaire, du proprietaire de la base ou du schema. `ALLOW_PRIVILEGED_DB_ROLE`
+  est **borne** (date `ALLOW_PRIVILEGED_DB_ROLE_UNTIL`, 30 jours au plus, expiration automatique, journal d'ERREUR a chaque demarrage) plutot que supprime : une base existante a besoin d'une fenetre de migration,
+  mais un drapeau permanent serait oublie.
+- **m-6** `rf_app` n'a plus `pg_read_all_stats` (il voyait la requete de toutes les sessions) : l'age de la transaction qui retient le curseur de synchro vient de `rf_sync_cursor_hold_age()`, SECURITY DEFINER,
+  qui ne renvoie qu'un nombre de secondes et echoue bruyamment si son proprietaire n'a pas `pg_read_all_stats`.
+- **m-4 risque ACCEPTE : verrou OTP detournable.** Le verrouillage par numero (5 echecs : 15 min, 1 h, 24 h) permet a un tiers qui connait un numero de le verrouiller en envoyant des codes faux : deni de service
+  cible d'un compte. Atténuation proposee (non codee) : verrou par numero **et** par appareil ou IP (un echec depuis un appareil inconnu ne verrouille que cet appareil tant que l'appareil habituel n'a pas echoue),
+  et cote USSD un defi simple (CAPTCHA ou question) avant le palier de 24 h. Au pilote : surveiller les verrous journalises (`OTP verrouille`), un compte verrouille peut etre libere par l'administration.

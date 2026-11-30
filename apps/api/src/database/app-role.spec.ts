@@ -1,9 +1,18 @@
 /** Role applicatif a privileges minimaux (revue v7-audit M-A2) : jeu de droits genere et garde de demarrage. */
 import type { DataSource } from 'typeorm';
-import { APPEND_ONLY_MARKER, APPEND_ONLY_TABLES, appRoleGrantsSql, assertLeastPrivilegeRole, assertRoleName } from './app-role';
+import {
+  APPEND_ONLY_MARKER,
+  APPEND_ONLY_SERVER_COLUMNS,
+  APPEND_ONLY_TABLES,
+  DEFINER_FUNCTIONS,
+  appRoleGrantsSql,
+  assertLeastPrivilegeRole,
+  assertRoleName,
+  privilegedWindow,
+} from './app-role';
 
 const dsReturning = (row: Record<string, unknown>) => ({ query: async () => [row] }) as unknown as DataSource;
-const ROLE_OK = { who: 'rf_app', rolsuper: false, rolbypassrls: false, rolcreaterole: false, owned_tables: 0 };
+const ROLE_OK = { who: 'rf_app', rolsuper: false, rolbypassrls: false, rolcreaterole: false, owned_objects: 0, owned_functions: 0, member_of_owners: null };
 
 describe('appRoleGrantsSql', () => {
   const sql = appRoleGrantsSql('rf_app');
@@ -37,22 +46,64 @@ describe('appRoleGrantsSql', () => {
   });
 });
 
+describe('INSERT par colonnes, fonctions SECURITY DEFINER (vague 7 m-2, m-6)', () => {
+  const sql = appRoleGrantsSql('rf_app');
+
+  it('les tables en ajout seul n\'acceptent l\'insertion que par colonnes, sans id ni date (pas d\'antidatage)', () => {
+    expect(APPEND_ONLY_SERVER_COLUMNS).toEqual(expect.arrayContaining(['id', 'at']));
+    expect(sql).toContain('REVOKE INSERT ON public.%I FROM %I');
+    expect(sql).toContain("GRANT INSERT (%s) ON public.%I TO %I");
+    expect(sql).toContain("a.attname <> ALL (ARRAY['id', 'at', 'created_at'])");
+  });
+
+  it('EXECUTE des fonctions SECURITY DEFINER retire a PUBLIC et accorde au role applicatif', () => {
+    expect(DEFINER_FUNCTIONS).toEqual(['rf_purge_audit_log', 'rf_sync_cursor_hold_age']);
+    expect(sql).toContain('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC');
+    expect(sql).toContain('GRANT EXECUTE ON FUNCTION %s TO %I');
+  });
+});
+
+describe('privilegedWindow (derogation bornee)', () => {
+  const now = new Date('2026-12-01T10:00:00Z');
+  it('refuse sans drapeau, sans date, avec une date invalide, expiree ou trop lointaine', () => {
+    expect(privilegedWindow({}, now)).toMatchObject({ ok: false });
+    expect(privilegedWindow({ ALLOW_PRIVILEGED_DB_ROLE: '1' }, now)).toMatchObject({ ok: false, reason: expect.stringContaining('UNTIL') });
+    expect(privilegedWindow({ ALLOW_PRIVILEGED_DB_ROLE: '1', ALLOW_PRIVILEGED_DB_ROLE_UNTIL: 'demain' }, now)).toMatchObject({ ok: false });
+    expect(privilegedWindow({ ALLOW_PRIVILEGED_DB_ROLE: '1', ALLOW_PRIVILEGED_DB_ROLE_UNTIL: '2026-11-30' }, now)).toMatchObject({ ok: false, reason: expect.stringContaining('expire') });
+    expect(privilegedWindow({ ALLOW_PRIVILEGED_DB_ROLE: '1', ALLOW_PRIVILEGED_DB_ROLE_UNTIL: '2027-03-01' }, now)).toMatchObject({ ok: false, reason: expect.stringContaining('30 jours') });
+  });
+  it('accepte jusqu\'a 30 jours, date du jour comprise', () => {
+    expect(privilegedWindow({ ALLOW_PRIVILEGED_DB_ROLE: '1', ALLOW_PRIVILEGED_DB_ROLE_UNTIL: '2026-12-01' }, now)).toEqual({ ok: true, daysLeft: 0 });
+    expect(privilegedWindow({ ALLOW_PRIVILEGED_DB_ROLE: '1', ALLOW_PRIVILEGED_DB_ROLE_UNTIL: '2026-12-31' }, now)).toEqual({ ok: true, daysLeft: 30 });
+  });
+});
+
 describe('assertLeastPrivilegeRole (demarrage en production)', () => {
+  const NOW = new Date('2026-12-01T10:00:00Z');
   it('accepte le role applicatif', async () => {
-    await expect(assertLeastPrivilegeRole(dsReturning(ROLE_OK), {})).resolves.toBeUndefined();
+    await expect(assertLeastPrivilegeRole(dsReturning(ROLE_OK), {}, NOW)).resolves.toBeUndefined();
   });
 
-  it('refuse un superutilisateur, un BYPASSRLS, un CREATEROLE ou un proprietaire de tables', async () => {
-    await expect(assertLeastPrivilegeRole(dsReturning({ ...ROLE_OK, who: 'recallfarm', rolsuper: true }), {})).rejects.toThrow(/superutilisateur/);
-    await expect(assertLeastPrivilegeRole(dsReturning({ ...ROLE_OK, rolbypassrls: true }), {})).rejects.toThrow(/BYPASSRLS/);
-    await expect(assertLeastPrivilegeRole(dsReturning({ ...ROLE_OK, rolcreaterole: true }), {})).rejects.toThrow(/CREATEROLE/);
-    await expect(assertLeastPrivilegeRole(dsReturning({ ...ROLE_OK, owned_tables: 41 }), {})).rejects.toThrow(/proprietaire de 41 table/);
+  it('refuse un superutilisateur, un BYPASSRLS, un CREATEROLE, un proprietaire de tables, sequences ou fonctions', async () => {
+    await expect(assertLeastPrivilegeRole(dsReturning({ ...ROLE_OK, who: 'recallfarm', rolsuper: true }), {}, NOW)).rejects.toThrow(/superutilisateur/);
+    await expect(assertLeastPrivilegeRole(dsReturning({ ...ROLE_OK, rolbypassrls: true }), {}, NOW)).rejects.toThrow(/BYPASSRLS/);
+    await expect(assertLeastPrivilegeRole(dsReturning({ ...ROLE_OK, rolcreaterole: true }), {}, NOW)).rejects.toThrow(/CREATEROLE/);
+    await expect(assertLeastPrivilegeRole(dsReturning({ ...ROLE_OK, owned_objects: 41 }), {}, NOW)).rejects.toThrow(/proprietaire de 41 table/);
+    await expect(assertLeastPrivilegeRole(dsReturning({ ...ROLE_OK, owned_functions: 2 }), {}, NOW)).rejects.toThrow(/proprietaire de 2 fonction/);
   });
 
-  it('ALLOW_PRIVILEGED_DB_ROLE=1 tolere (periode de migration) avec un avertissement', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(assertLeastPrivilegeRole(dsReturning({ ...ROLE_OK, rolsuper: true }), { ALLOW_PRIVILEGED_DB_ROLE: '1' })).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('ALLOW_PRIVILEGED_DB_ROLE=1'));
-    warn.mockRestore();
+  it('refuse un role MEMBRE d\'un role proprietaire (heritage ou SET ROLE)', async () => {
+    await expect(assertLeastPrivilegeRole(dsReturning({ ...ROLE_OK, member_of_owners: 'rf_owner' }), {}, NOW)).rejects.toThrow(/membre d'un role proprietaire \(rf_owner\)/);
+  });
+
+  it('la derogation est bornee : sans date, expiree ou trop lointaine elle est refusee ; valide, elle journalise une ERREUR', async () => {
+    const priv = dsReturning({ ...ROLE_OK, rolsuper: true });
+    await expect(assertLeastPrivilegeRole(priv, { ALLOW_PRIVILEGED_DB_ROLE: '1' }, NOW)).rejects.toThrow(/derogation refusee/);
+    await expect(assertLeastPrivilegeRole(priv, { ALLOW_PRIVILEGED_DB_ROLE: '1', ALLOW_PRIVILEGED_DB_ROLE_UNTIL: '2026-11-01' }, NOW)).rejects.toThrow(/expire/);
+    await expect(assertLeastPrivilegeRole(priv, { ALLOW_PRIVILEGED_DB_ROLE: '1', ALLOW_PRIVILEGED_DB_ROLE_UNTIL: '2027-06-01' }, NOW)).rejects.toThrow(/30 jours/);
+    const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect(assertLeastPrivilegeRole(priv, { ALLOW_PRIVILEGED_DB_ROLE: '1', ALLOW_PRIVILEGED_DB_ROLE_UNTIL: '2026-12-15' }, NOW)).resolves.toBeUndefined();
+    expect(err).toHaveBeenCalledWith(expect.stringContaining('14 jour(s) restant(s)'));
+    err.mockRestore();
   });
 });
