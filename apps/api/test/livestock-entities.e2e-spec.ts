@@ -90,6 +90,7 @@ const { runMigrations } = require('../src/database/data-source');
 const { createApp, prepareRuntime } = require('../src/bootstrap');
 const { todayIn, addDays } = require('../src/common/dates');
 const { SubjectsService } = require('../src/health/subjects.service');
+const { HealthEventsService } = require('../src/health/health-events.service');
 const { ParamsService } = require('../src/params/params.service');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
@@ -287,5 +288,64 @@ describe('mating-check sans sire_type (R-SPEC-4)', () => {
     await http.post('/v1/mating-checks').set(auth(other)).send({ species: 'x', sire_id: ids.m, dam_id: ids.f }).expect(403);
     // access is checked on every row found before the mixed-types 422 (m1)
     await http.post('/v1/mating-checks').set(auth(other)).send({ species: 'x', sire_id: ids.m, dam_id: ids.af }).expect(403);
+  });
+});
+
+describe('date future : tolerance J+1 dans le fuseau du pays (Q-SYNC-05)', () => {
+  let token = '';
+  let farmId = '';
+  const batchId = randomUUID();
+
+  beforeAll(async () => {
+    token = await login('+237690010008');
+    farmId = await farm(token, ['alpha']);
+    await http.post(`/v1/farms/${farmId}/batches`).set(auth(token)).send({ id: batchId, name: 'L', start_date: addDays(today, -3), initial_count: 10 }).expect(201);
+  });
+
+  const act = (date: string) =>
+    http.post('/v1/health-events').set(auth(token)).send({ id: randomUUID(), subject_type: 'batch', subject_id: batchId, event_type: 'traitement', event_date: date });
+  const log = (date: string) =>
+    http.post(`/v1/farms/${farmId}/daily-logs`).set(auth(token)).send({ id: randomUUID(), subject_type: 'batch', subject_id: batchId, log_date: date, mortality: 0 });
+
+  it('acte de sante : demain (fuseau du pays) accepte, apres-demain refuse (422 fields.event_date)', async () => {
+    await act(addDays(today, 1)).expect(201);
+    const r = await act(addDays(today, 2)).expect(422);
+    expect(r.body.error.fields).toHaveProperty('event_date');
+  });
+
+  it('journal : demain accepte, apres-demain refuse (422 fields.log_date) ; validation : date mal formee 422', async () => {
+    await log(addDays(today, 1)).expect(201);
+    const r = await log(addDays(today, 2)).expect(422);
+    expect(r.body.error.fields).toHaveProperty('log_date');
+    await log('demain').expect(422);
+  });
+
+  it('autorisation : un autre compte ne saisit pas dans ce lot', async () => {
+    const other = await login('+237690010009');
+    await http.post('/v1/health-events').set(auth(other)).send({ id: randomUUID(), subject_type: 'batch', subject_id: batchId, event_type: 'traitement', event_date: today }).expect(403);
+  });
+
+  it('push : acte et journal dates de demain acceptes, apres-demain rejetes dans le recu (a3)', async () => {
+    const pushBatch = randomUUID();
+    await http.post(`/v1/farms/${farmId}/batches`).set(auth(token)).send({ id: pushBatch, name: 'P', start_date: addDays(today, -3), initial_count: 10 }).expect(201);
+    const mk = (entity: string, date: string) => {
+      const id = randomUUID();
+      const data =
+        entity === 'health_events'
+          ? { farm_id: farmId, subject_type: 'batch', subject_id: pushBatch, event_type: 'traitement', event_date: date }
+          : { farm_id: farmId, subject_type: 'batch', subject_id: pushBatch, log_date: date, mortality: 0 };
+      return { entity, op: 'upsert', id, client_rev: 1, data };
+    };
+    const ok = [mk('health_events', addDays(today, 1)), mk('daily_logs', addDays(today, 2 - 1))];
+    const bad = [mk('health_events', addDays(today, 2)), mk('daily_logs', addDays(today, 3))];
+    const r = await http.post('/v1/sync/push').set(auth(token)).send({ device_id: 'tol', changes: [...ok, ...bad] }).expect(200);
+    expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual([ok[0].id, ok[1].id]);
+    expect(r.body.rejected.map((x: { id: string }) => x.id)).toEqual([bad[0].id, bad[1].id]);
+    expect(r.body.rejected[0].error.fields).toHaveProperty('event_date');
+    expect(r.body.rejected[1].error.fields).toHaveProperty('log_date');
+  });
+
+  it('upsertForSync hors transaction du changement : refuse (atomicite acte + mouvement de stock, s2)', async () => {
+    await expect(app.get(HealthEventsService).upsertForSync({ id: 'u' }, { id: randomUUID() }, {})).rejects.toThrow(/transaction/);
   });
 });

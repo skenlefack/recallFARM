@@ -1,3 +1,4 @@
+import { latestEntryDate } from '../health/date-tolerance';
 import { Injectable } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
 import { DataSource, DeepPartial } from 'typeorm';
@@ -137,7 +138,7 @@ export class JournalService {
     if (farmId && subject.farm_id !== farmId) throw Errors.validation({ subject_id: 'sujet d’une autre exploitation' });
     const farm = await this.access.farm(user, subject.farm_id);
     if (!isDateString(input.log_date)) throw Errors.validation({ log_date: 'date attendue (AAAA-MM-JJ)' });
-    if (input.log_date > todayIn()) throw Errors.validation({ log_date: 'date future interdite' });
+    if (input.log_date > (await latestEntryDate(this.params, farm.country))) throw Errors.validation({ log_date: 'date future interdite' });
     const repo = this.db.getRepository(DailyLog);
     const byId = opts.existing !== undefined ? (opts.existing as unknown as DailyLog | null) : await repo.findOne({ where: { id: input.id }, withDeleted: true });
     const bySubjectDate = opts.bySubjectDate !== undefined ? opts.bySubjectDate : await this.findBySubjectDate(subject.type, subject.id, input.log_date);

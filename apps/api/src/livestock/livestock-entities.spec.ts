@@ -40,3 +40,33 @@ describe('columnSpecies (normalise, ENGINES.md 1; same results as the mobile)', 
 
   it('non-string -> absent', () => expect(columnSpecies(undefined)).toBeNull());
 });
+
+describe('rabies validity is judged on the farm country today (a1, Q-PAR-SPEC-04)', () => {
+  const zones: Record<string, string> = { XA: 'Pacific/Kiritimati', XB: 'Pacific/Pago_Pago' };
+
+  function svc(country: string): LivestockService {
+    const farmRow = { id: 'f1', country };
+    const repo = { find: async () => [farmRow], findOne: async () => null };
+    const events = [{ subject_id: 'd1', disease: 'mal_t', event_date: '2026-06-14' }];
+    const ds = { manager: { getRepository: () => repo, query: async () => events }, getRepository: () => repo };
+    const params = {
+      resolveFarm: async () => ({ objects: {}, param_version: 'p@1' }),
+      entityOf: async () => ({ species: 'esp_t', validity_rule: { disease: 'mal_t', default_every_days: 1 } }),
+      protocols: () => [],
+      countryTimezone: async (c: string) => zones[c],
+    };
+    return new LivestockService(ds as never, {} as never, params as never, {} as never);
+  }
+
+  beforeAll(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-06-15T12:00:00Z'));
+  });
+  afterAll(() => jest.useRealTimers());
+
+  it('same act, same rule: expired where it is already the 16th (UTC+14), valid where it is still the 15th (UTC-11)', async () => {
+    const dog = [{ id: 'd1', farm_id: 'f1' }] as never;
+    expect((await svc('XA').rabies(dog)).get('d1')).toMatchObject({ status: 'expire', valid_until: '2026-06-15' });
+    expect((await svc('XB').rabies(dog)).get('d1')).toMatchObject({ status: 'a_jour', valid_until: '2026-06-15' });
+  });
+});

@@ -8,6 +8,7 @@ import { Errors } from '../common/errors';
 import { Animal, Batch, Dog, Farm, HealthEvent } from '../database/entities';
 import { WriteOpts } from '../health/health-events.service';
 import { RemindersService } from '../health/reminders.service';
+import { todayOfFarm } from '../health/date-tolerance';
 import { entityValidity } from '../params/engine/validity';
 import { normalise } from '../params/engine/entities';
 import { validateForm } from '../params/engine/forms';
@@ -173,8 +174,8 @@ export class LivestockService {
     if (!dogs.length) return out;
     const farmIds = [...new Set(dogs.map((d) => d.farm_id))];
     const farms = await this.db.getRepository(Farm).find({ where: { id: In(farmIds) }, withDeleted: true });
-    const today = todayIn();
     for (const f of farms) {
+      const today = await todayOfFarm(this.params, f);
       const mine = dogs.filter((d) => d.farm_id === f.id);
       const r = resolved ?? (await this.params.resolveFarm(f));
       const entity = await this.params.entityOf('dog', f, r);

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { dbOf } from '../common/tx-context';
+import { dbOf, TxContext } from '../common/tx-context';
 import { randomUUID } from 'crypto';
-import { DataSource, In } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { isDateString, todayIn } from '../common/dates';
@@ -10,6 +10,8 @@ import { money } from '../common/pagination';
 import { HealthEvent, Reminder, StockMovement } from '../database/entities';
 import { validateForm } from '../params/engine/forms';
 import { ParamsService } from '../params/params.service';
+import { latestEntryDate } from './date-tolerance';
+import { persistRow } from './persist-row';
 import { OPEN_STATUSES, RemindersService } from './reminders.service';
 import { SubjectsService } from './subjects.service';
 
@@ -46,6 +48,11 @@ export interface HealthEventInput {
 export interface WriteOpts {
   deviceId?: string | null;
   clientRev?: number;
+}
+
+/** Write options of the sync push: the row the push has already read (raw columns; null = absent) spares one lookup. */
+export interface SyncWriteOpts extends WriteOpts {
+  existing?: Record<string, unknown> | null;
 }
 
 @Injectable()
@@ -95,13 +102,32 @@ export class HealthEventsService {
 
   /** Create or idempotent upsert (05 §7). Recomputes the subject's reminders. */
   async upsert(user: AuthUser, input: HealthEventInput, opts: WriteOpts = {}) {
+    const w = await this.write(user, input, opts, false);
+    const reminders = await this.reminders.recompute(w.subject.type, w.subject.id, { subject: w.subject, farm: w.farm });
+    const saved = (await this.db.getRepository(HealthEvent).findOne({ where: { id: input.id } }))!;
+    return { ...this.serialize(saved), reminders: reminders.map((r) => this.reminders.serialize(r)) };
+  }
+
+  /**
+   * Sync push (one transaction per change, Q-SYNC-01; throws outside a TxContext transaction): same validations and effects (reminders recomputed), without the
+   * round trips the push does not need: the row read by the push, no savepoint, no SELECT-before-save, no read-back.
+   */
+  async upsertForSync(user: AuthUser, input: HealthEventInput, opts: SyncWriteOpts): Promise<{ id: string }> {
+    // The act and its stock movement are only atomic inside the change's transaction (no savepoint of its own here).
+    if (!TxContext.current()) throw new Error('upsertForSync exige la transaction du changement (TxContext)');
+    const w = await this.write(user, input, opts, true);
+    await this.reminders.recompute(w.subject.type, w.subject.id, { subject: w.subject, farm: w.farm, open: false });
+    return { id: input.id };
+  }
+
+  private async write(user: AuthUser, input: HealthEventInput, opts: SyncWriteOpts, forSync: boolean) {
     const subject = await this.subjects.load(input.subject_type, input.subject_id);
     const farm = await this.access.farm(user, subject.farm_id);
     const resolved = await this.params.resolveFarm(farm);
     const fields: Record<string, string> = {};
     if (!EVENT_TYPES.includes(input.event_type)) fields.event_type = 'type d’acte inconnu';
     if (!isDateString(input.event_date)) fields.event_date = 'date attendue (AAAA-MM-JJ)';
-    else if (input.event_date > todayIn()) fields.event_date = 'date future interdite';
+    else if (input.event_date > (await latestEntryDate(this.params, farm.country))) fields.event_date = 'date future interdite';
     if (input.disease && !this.params.diseases(resolved)[input.disease]) fields.disease = 'maladie inconnue du référentiel';
     for (const k of ['next_due', 'withdrawal_meat_until', 'withdrawal_milk_until', 'withdrawal_eggs_until'] as const) {
       if (input[k] && !isDateString(input[k])) fields[k] = 'date attendue (AAAA-MM-JJ)';
@@ -124,12 +150,11 @@ export class HealthEventsService {
     if (Object.keys(fields).length) throw Errors.validation(fields);
 
     const repo = this.db.getRepository(HealthEvent);
-    const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
+    const existing = (opts.existing !== undefined ? opts.existing : await repo.findOne({ where: { id: input.id }, withDeleted: true })) as Record<string, unknown> | null;
     if (existing && (existing.subject_id !== input.subject_id || existing.farm_id !== farm.id)) {
       throw Errors.conflict('Identifiant déjà utilisé pour un autre sujet', { existing_id: existing.id });
     }
-    const row = existing ?? repo.create({ id: input.id, created_by: user.id });
-    Object.assign(row, {
+    const patch = {
       farm_id: farm.id,
       subject_type: subject.type,
       subject_id: subject.id,
@@ -154,15 +179,15 @@ export class HealthEventsService {
       quantity_unit: input.quantity_unit ?? null,
       doses_count: input.doses_count ?? null,
       notes: input.notes ?? null,
-      attributes: { ...(existing?.attributes ?? {}), ...(input.attributes ?? {}) },
+      attributes: { ...((existing?.attributes as Record<string, unknown> | undefined) ?? {}), ...(input.attributes ?? {}) },
       param_version: resolved.param_version,
       updated_by: user.id,
       deleted_at: null,
       last_device_id: opts.deviceId ?? null,
-      client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
-    });
-    await this.db.transaction(async (m) => {
-      await m.getRepository(HealthEvent).save(row);
+      client_rev: Math.max((existing?.client_rev as number | undefined) ?? 0, opts.clientRev ?? 0),
+    };
+    const save = async (m: EntityManager) => {
+      await persistRow(m.getRepository(HealthEvent), existing, input.id, { created_by: user.id }, patch);
       if (input.consume_stock && !existing?.stock_movement_id) {
         const mv = m.getRepository(StockMovement).create({
           id: randomUUID(),
@@ -173,18 +198,18 @@ export class HealthEventsService {
           quantity: input.consume_stock.quantity,
           subject_type: subject.type,
           subject_id: subject.id,
-          health_event_id: row.id,
+          health_event_id: input.id,
           notes: `Acte ${input.event_type}${input.disease ? ` ${input.disease}` : ''}`,
           created_by: user.id,
         });
         await m.getRepository(StockMovement).save(mv);
-        row.stock_movement_id = mv.id;
-        await m.getRepository(HealthEvent).save(row);
+        await m.getRepository(HealthEvent).update(input.id, { stock_movement_id: mv.id });
       }
-    });
-    const reminders = await this.reminders.recompute(subject.type, subject.id);
-    const saved = (await repo.findOne({ where: { id: row.id } }))!;
-    return { ...this.serialize(saved), reminders: reminders.map((r) => this.reminders.serialize(r)) };
+    };
+    // In a sync change the transaction is already open (a nested one would only add SAVEPOINT / RELEASE round trips).
+    if (forSync) await save(this.db);
+    else await this.db.transaction(save);
+    return { subject, farm };
   }
 
   async remove(user: AuthUser, id: string): Promise<void> {

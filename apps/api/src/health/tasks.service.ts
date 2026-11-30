@@ -7,7 +7,8 @@ import { AuthUser } from '../common/auth';
 import { addDays, isDateString, todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
 import { Task } from '../database/entities';
-import { WriteOpts } from './health-events.service';
+import { SyncWriteOpts } from './health-events.service';
+import { persistRow } from './persist-row';
 
 export const TASK_CATEGORIES = ['alimentation', 'eau', 'hygiene', 'pesee', 'reproduction', 'biosecurite', 'stock', 'traite', 'economie', 'suivi', 'autre'];
 
@@ -54,7 +55,18 @@ export class TasksService {
     return this.db.getRepository(Task).find({ where, order: { due_date: 'ASC' } });
   }
 
-  async upsert(user: AuthUser, farmId: string, input: TaskInput, opts: WriteOpts = {}): Promise<Task> {
+  async upsert(user: AuthUser, farmId: string, input: TaskInput, opts: SyncWriteOpts = {}): Promise<Task> {
+    await this.write(user, farmId, input, opts);
+    return (await this.db.getRepository(Task).findOne({ where: { id: input.id } }))!;
+  }
+
+  /** Sync push: the same write, with the row read by the push and nothing read back. */
+  async upsertForSync(user: AuthUser, farmId: string, input: TaskInput, opts: SyncWriteOpts): Promise<{ id: string }> {
+    await this.write(user, farmId, input, opts);
+    return { id: input.id };
+  }
+
+  private async write(user: AuthUser, farmId: string, input: TaskInput, opts: SyncWriteOpts): Promise<void> {
     await this.access.farm(user, farmId);
     const fields: Record<string, string> = {};
     if (!isDateString(input.due_date)) fields.due_date = 'date attendue (AAAA-MM-JJ)';
@@ -62,12 +74,12 @@ export class TasksService {
     if (input.status && !['a_faire', 'fait', 'annule'].includes(input.status)) fields.status = 'statut inconnu';
     if (Object.keys(fields).length) throw Errors.validation(fields);
     const repo = this.db.getRepository(Task);
-    const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
+    const existing = (opts.existing !== undefined ? opts.existing : await repo.findOne({ where: { id: input.id }, withDeleted: true })) as Record<string, unknown> | null;
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
-    const row = existing ?? repo.create({ id: input.id, farm_id: farmId, created_by: user.id });
-    Object.assign(row, {
+    const status = input.status ?? (existing?.status as string | undefined) ?? 'a_faire';
+    const patch: Record<string, unknown> = {
       title: input.title,
-      category: input.category ?? row.category ?? 'autre',
+      category: input.category ?? (existing?.category as string | undefined) ?? 'autre',
       due_date: input.due_date,
       subject_type: input.subject_type ?? null,
       subject_id: input.subject_id ?? null,
@@ -75,15 +87,14 @@ export class TasksService {
       recurrence: input.recurrence ?? null,
       assignee_user_id: input.assignee_user_id ?? null,
       notes: input.notes ?? null,
-      status: input.status ?? row.status ?? 'a_faire',
+      status,
       updated_by: user.id,
       deleted_at: null,
       last_device_id: opts.deviceId ?? null,
-      client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
-    });
-    if (row.status === 'fait' && !row.done_at) row.done_at = new Date();
-    await repo.save(row);
-    return (await repo.findOne({ where: { id: row.id } }))!;
+      client_rev: Math.max((existing?.client_rev as number | undefined) ?? 0, opts.clientRev ?? 0),
+    };
+    if (status === 'fait' && !existing?.done_at) patch.done_at = new Date();
+    await persistRow(repo, existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
   }
 
   async done(user: AuthUser, id: string): Promise<{ task: Task; next: Task | null }> {

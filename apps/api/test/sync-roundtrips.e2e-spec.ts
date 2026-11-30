@@ -2,7 +2,7 @@
  * Garde-fou de cout SQL du push (lot P0, Q-SYNC-03 : <= 11 ms par changement cote serveur) : borne SUPERIEURE du nombre d'allers-retours
  * SQL (pg Client.query, BEGIN et COMMIT inclus) par changement et par entite, independante de la vitesse de la machine.
  * Les instructions du bail (sync_push_locks, dont le recu) sont comptees a part. Une regression (relecture apres save, SELECT avant save,
- * verification du bail avant chaque changement) fait echouer ce test. Les bornes sont mesurees + 0,7 de marge ; les abaisser quand le cout baisse.
+ * verification du bail avant chaque changement) fait echouer ce test. Les bornes sont les mesures exactes (le compte est deterministe) ; les abaisser quand le cout baisse.
  * Lancer : npx jest --config test/jest-e2e.config.js --runInBand test/sync-roundtrips
  */
 import { mkdtempSync } from 'fs';
@@ -34,6 +34,7 @@ const { runMigrations } = require('../src/database/data-source');
 const { createApp } = require('../src/bootstrap');
 const { runSeed } = require('../src/seed/seed');
 const { todayIn, addDays } = require('../src/common/dates');
+const { RemindersService } = require('../src/health/reminders.service');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 /** Aller-retours SQL (pg Client.query) : metrique independante de la latence de la machine. */
@@ -59,6 +60,7 @@ let http: ReturnType<typeof request>;
 let token = '';
 const farmId = randomUUID();
 const batches = [randomUUID(), randomUUID()];
+const vaccBatch = randomUUID();
 const auth = () => ({ authorization: `Bearer ${token}` });
 
 type Change = { entity: string; op: 'upsert'; id: string; client_rev: number; data: Record<string, unknown> };
@@ -96,7 +98,15 @@ beforeAll(async () => {
   const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
   const r2 = await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.dev_code }).expect(200);
   token = r2.body.access_token;
+  // Deterministic short codes (no random draw, so no collision lookup): the exact round-trip counts stay reproducible.
+  let code = 1000;
+  app.get(RemindersService).randomCode = () => code++;
   await http.post('/v1/farms').set(auth()).send({ id: farmId, name: 'Ferme bench', speculations: ['volaille'], country: 'CM' }).expect(201);
+  await http
+    .post(`/v1/farms/${farmId}/batches`)
+    .set(auth())
+    .send({ id: vaccBatch, name: 'BV', production_type: 'chair', start_date: addDays(today, -5), initial_count: 1000, attributes: { strain: 'Cobb 500' } })
+    .expect(201);
   for (const [i, id] of batches.entries()) {
     await http
       .post(`/v1/farms/${farmId}/batches`)
@@ -110,9 +120,12 @@ afterAll(async () => {
   await app?.close();
 });
 
-/** Upper bounds of SQL round trips per change, lease statements excluded (measured: expense 5.8, sale 5.8, daily log 9, task 8.8, health event 19). */
-const BOUND: Record<(typeof TYPES)[number], number> = { expenses: 6.5, sales: 6.5, daily_logs: 9.7, tasks: 9.5, health_events: 19.7 };
+/** Upper bounds of SQL round trips per change, lease statements excluded (measured exactly, N = 20: expense 5.2, sale 5.2, daily log 8.25, task 5.2, health event 8.25; mean 6.38 <= 8, Q-SYNC-03). */
+const BOUND: Record<(typeof TYPES)[number], number> = { expenses: 5.2, sales: 5.2, daily_logs: 8.25, tasks: 5.2, health_events: 8.25 };
 const N = 20;
+/** Vaccination with protocol: reminders created then updated (measured exactly, N = 20). */
+const VACCINATION_BOUND = 10.4;
+const measured: number[] = [];
 
 describe('sync : allers-retours SQL par changement (borne superieure)', () => {
   for (const type of TYPES) {
@@ -126,8 +139,31 @@ describe('sync : allers-retours SQL par changement (borne superieure)', () => {
       // eslint-disable-next-line no-console
       console.log(`SYNC-RT ${type} ${per}`);
       expect(per).toBeLessThanOrEqual(BOUND[type]);
+      measured.push(per);
     });
   }
+
+  it('acte de vaccination avec protocole (cree et met a jour des rappels) : au plus 10,4 allers-retours par changement (hors bail)', async () => {
+    const changes: Change[] = Array.from({ length: N }, (_, k) => ({
+      entity: 'health_events', op: 'upsert', id: randomUUID(), client_rev: 1,
+      data: { farm_id: farmId, subject_type: 'batch', subject_id: vaccBatch, event_type: 'vaccination', protocol_step: 'marek_j1', event_date: addDays(today, -(k % 3)) },
+    }));
+    const before = roundTrips;
+    const r = await http.post('/v1/sync/push').set(auth()).send({ device_id: 'rt-vacc', changes }).expect(200);
+    expect(r.body.rejected).toEqual([]);
+    expect(r.body.applied).toHaveLength(N);
+    const per = (roundTrips - before) / N;
+    // eslint-disable-next-line no-console
+    console.log(`SYNC-RT vaccination ${per}`);
+    const rem = await http.get(`/v1/reminders?farm_id=${farmId}`).set(auth()).expect(200);
+    expect(rem.body.data.some((x: { subject_id: string }) => x.subject_id === vaccBatch)).toBe(true);
+    expect(per).toBeLessThanOrEqual(VACCINATION_BOUND);
+  });
+
+  it('moyenne des cinq types : au plus 8 allers-retours par changement (Q-SYNC-03, budget 10,6 ms)', () => {
+    expect(measured).toHaveLength(TYPES.length);
+    expect(measured.reduce((a, b) => a + b, 0) / measured.length).toBeLessThanOrEqual(8);
+  });
 
   it('bail : au plus 1,2 instruction de bail par changement pour 120 changements (verification par segment de 50, un recu par changement)', async () => {
     const changes = Array.from({ length: 120 }, (_, k) => makeOne('expenses', 4000 + k));
