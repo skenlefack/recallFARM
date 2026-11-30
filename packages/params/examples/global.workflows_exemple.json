@@ -1,0 +1,61 @@
+{
+  "pack": "global.workflows_exemple",
+  "version": "0.1.0",
+  "level": "global",
+  "title": "Exemple de workflows (non servi : packages/params/examples, ENGINES.md §7)",
+  "objects": [
+    {
+      "kind": "workflow",
+      "code": "sejour_pension",
+      "entity": "boarding_stay",
+      "states": ["demande", "admis", "differe", "refuse", "sorti"],
+      "initial": "demande",
+      "final": ["refuse", "sorti"],
+      "transitions": [{"code": "admettre", "from": ["demande", "differe"], "to": "admis", "guard": "subject.rabies_status == 'a_jour'", "actions": [{"type": "notify", "template": "pension_admission", "recipients": ["client"]}]}, {"code": "differer", "from": ["demande"], "to": "differe", "guard": "subject.rabies_status != 'a_jour'", "actions": [{"type": "create_task", "task_template": "vaccin_avant_pension"}, {"type": "set_field", "field": "admission_status", "value": "differe"}]}, {"code": "refuser", "from": ["demande", "differe"], "to": "refuse"}, {"code": "sortir", "from": ["admis"], "to": "sorti", "actions": [{"type": "emit_event", "event": "pension_sortie"}]}],
+      "override": {"states": {"policy": "verrouillee"}, "initial": {"policy": "verrouillee"}, "final": {"policy": "verrouillee"}, "transitions": {"policy": "ajout_seulement"}, "transitions.from": {"policy": "verrouillee"}, "transitions.to": {"policy": "verrouillee"}, "transitions.guard": {"policy": "verrouillee"}}
+    },
+    {
+      "kind": "workflow",
+      "code": "demande_service",
+      "entity": "service_request",
+      "states": ["envoyee", "vue", "acceptee", "refusee", "cloturee", "expiree"],
+      "initial": "envoyee",
+      "final": ["refusee", "cloturee", "expiree"],
+      "transitions": [{"code": "voir", "from": ["envoyee"], "to": "vue"}, {"code": "accepter", "from": ["envoyee", "vue"], "to": "acceptee", "actions": [{"type": "notify", "template": "demande_acceptee", "recipients": ["requester"]}]}, {"code": "refuser", "from": ["envoyee", "vue"], "to": "refusee", "actions": [{"type": "notify", "template": "demande_refusee", "recipients": ["requester"]}]}, {"code": "cloturer", "from": ["acceptee"], "to": "cloturee"}, {"code": "expirer", "from": ["envoyee", "vue"], "to": "expiree", "guard": "days_between(subject.sent_on, now) >= 7", "actions": [{"type": "notify", "template": "demande_expiree", "recipients": ["requester"]}]}],
+      "override": {"transitions": {"policy": "ajout_seulement"}}
+    },
+    {
+      "kind": "workflow",
+      "code": "campagne_vaccination",
+      "entity": "campaign",
+      "states": ["preparation", "ouverte", "suspendue", "cloturee", "annulee"],
+      "initial": "preparation",
+      "final": ["cloturee", "annulee"],
+      "transitions": [{"code": "ouvrir", "from": ["preparation"], "to": "ouverte", "guard": "has(subject.start_date) && days_between(subject.start_date, now) >= 0", "actions": [{"type": "notify", "template": "campagne_ouverte", "recipients": ["organisation"]}]}, {"code": "suspendre", "from": ["ouverte"], "to": "suspendue"}, {"code": "reprendre", "from": ["suspendue"], "to": "ouverte"}, {"code": "cloturer", "from": ["ouverte", "suspendue"], "to": "cloturee", "actions": [{"type": "emit_event", "event": "campagne_cloturee"}]}, {"code": "annuler", "from": ["preparation", "ouverte", "suspendue"], "to": "annulee", "actions": [{"type": "set_field", "field": "attributes.motif_annulation", "value": null}]}],
+      "override": {"states": {"policy": "verrouillee"}, "transitions": {"policy": "ajout_seulement"}}
+    }
+  ],
+  "i18n": {
+    "fr": {
+      "sejour_pension": "Séjour en pension",
+      "demande": "Demande d'admission",
+      "admis": "Admis",
+      "differe": "Différé",
+      "refuse": "Refusé",
+      "sorti": "Sorti",
+      "admettre": "Admettre",
+      "differer": "Différer",
+      "refuser": "Refuser",
+      "sortir": "Sortie",
+      "demande_service": "Demande de service",
+      "campagne_vaccination": "Campagne de vaccination"
+    },
+    "en": {
+      "sejour_pension": "Boarding stay",
+      "admettre": "Admit",
+      "differer": "Defer",
+      "refuser": "Refuse",
+      "sortir": "Check out"
+    }
+  }
+}

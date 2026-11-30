@@ -16,12 +16,12 @@ import { getObject, getPath, objectsOfKind, resolvePacks, selectPacks } from '..
 import { PackDoc } from '../params/engine/types';
 import { compareSemver, isPackVersion } from '../params/engine/semver';
 import { loadPacksFromDir } from '../params/engine/packs-loader';
-import { speculationIndex } from '../params/engine/entities';
+import { latestByCode, speculationIndex } from '../params/engine/entities';
 import { MetricsService } from '../metrics/metrics.service';
 import { protocolsToRecomputeFrom } from '../params/engine/recompute-scope';
 import { ParamsService, RecomputeOutcome } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
-import { countryPhoneIssues, countryTimezoneIssues, diffPacks, rollbackPhoneError, rollbackTimezoneError, validatePack, ValidationIssue } from './pack-validation';
+import { countryPhoneIssues, countryTimezoneIssues, diffPacks, rollbackPhoneError, rollbackTimezoneError, validatePack, ValidationIssue, workflowIssues } from './pack-validation';
 
 const HIGH_LEVELS = ['global', 'filiere', 'pays'];
 /** A rollback publishes a version already published once: its protocols were validated then. */
@@ -291,16 +291,27 @@ export class StudioService {
     const doc = v.content as unknown as PackDoc;
     const { stacks } = await this.draftStacks(pack, doc);
     // Checked against every country stack of the draft; errors are merged (each reported once).
+    // Served version of the same pack (highest published outside rollouts), the origin of a draft (ENGINES.md §4.5, §7.6).
+    const servedSame = latestByCode((await this.params.publishedPacks()).filter((p) => !p.rollout).map((p) => p.doc)).find((d) => d.pack === doc.pack) ?? null;
     const seen = new Set<string>();
     const errors: ReturnType<typeof validatePack> = [];
+    const seenWarnings = new Set<string>();
+    const workflowWarnings: ValidationIssue[] = [];
     for (const { stackWith } of stacks) {
       // Objects already defined by upper levels are overrides: only the properties they change are checked.
       const inherited = new Set(Object.keys(resolvePacks(stackWith(doc).filter((p) => p.pack !== doc.pack)).objects));
-      for (const e of validatePack(doc, { code: pack.code, level: pack.level }, stackWith, published, inherited)) {
+      for (const e of validatePack(doc, { code: pack.code, level: pack.level }, stackWith, published, inherited, servedSame)) {
         const k = JSON.stringify(e);
         if (seen.has(k)) continue;
         seen.add(k);
         errors.push(e);
+      }
+      // Workflow warnings (ENGINES.md §7.6: level, unreachable states, no way out), errors being in validatePack.
+      for (const w of workflowIssues(doc, resolvePacks(stackWith(doc)), inherited, servedSame).warnings) {
+        const k = JSON.stringify(w);
+        if (seenWarnings.has(k)) continue;
+        seenWarnings.add(k);
+        workflowWarnings.push(w);
       }
     }
     // Phone block of a country pack against every other published country pack (ENGINES.md §3).
@@ -309,7 +320,7 @@ export class StudioService {
     errors.push(...phone.errors);
     const zone = countryTimezoneIssues(doc, served);
     errors.push(...zone.errors);
-    const warnings = [...phone.warnings, ...zone.warnings];
+    const warnings = [...phone.warnings, ...zone.warnings, ...workflowWarnings];
     // Filiere metadata (ENGINES.md §4.5): same function as the import of the sources at startup.
     const filiere = await this.params.filiereCheck(doc, { isNew: !['publie', 'retire'].includes(v.status) });
     errors.push(...filiere.errors);
