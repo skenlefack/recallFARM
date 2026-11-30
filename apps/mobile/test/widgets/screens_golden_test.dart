@@ -122,6 +122,13 @@ Rig accountRig({bool online = true}) {
   return rig;
 }
 
+/// Consent screens (E03, E82): the farmer belongs to one organisation, so the organisation boxes show.
+Rig consentRig({bool online = true}) {
+  final rig = richRig(online: online);
+  rig.session.memberships = [orgMembership()];
+  return rig;
+}
+
 class Case {
   Case(this.name, this.build, {this.rig = richRig});
   final String name;
@@ -155,10 +162,10 @@ void main() {
     Case('E72_alerts', () => const AlertsScreen()),
     Case('E80_more', () => const MoreScreen()),
     Case('E81_settings', () => const SettingsScreen()),
-    Case('E82_my_data', () => const MyDataScreen()),
+    Case('E82_my_data', () => const MyDataScreen(), rig: consentRig),
     Case('E01_speculation', () => const SpeculationScreen()),
     Case('E02_account', () => const AccountScreen(), rig: accountRig),
-    Case('E03_consents', () => const ConsentsScreen()),
+    Case('E03_consents', () => const ConsentsScreen(), rig: consentRig),
     Case('E04_farm_setup', () => const FarmSetupScreen()),
     Case('E23_reminder_detail', () => const ReminderDetailScreen(reminderKey: '$kBatchId:newcastle_j7')),
     Case('E42_certificate', () => const CertificateScreen(eventId: '55555555-5555-4555-8555-555555555555')),
