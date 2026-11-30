@@ -206,7 +206,9 @@ describe('studio : editeur de metadonnees dans l\'espace de travail', () => {
     await userEvent.type(screen.getByLabelText('Spéculation 2'), ' Truie ');
     await userEvent.tab();
     expect(screen.getByLabelText('Spéculation 2')).toHaveValue('truie');
-    await waitFor(() => expect(patches.length).toBeGreaterThan(0), { timeout: 3000 });
+    // Attend le PATCH qui porte la liste finale : un PATCH anterieur (entree vide ajoutee) peut arriver le premier
+    // sous charge ; verifier le premier recu rendait le test instable.
+    await waitFor(() => expect(patches.at(-1)?.content.speculations).toEqual(['porcin', 'truie']), { timeout: 8000 });
     const last = patches[patches.length - 1].content;
     expect(last.speculations).toEqual(['porcin', 'truie']);
     expect(last.objects.length).toBeGreaterThan(5);
