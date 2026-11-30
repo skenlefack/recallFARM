@@ -28,10 +28,10 @@ Ce guide couvre le **MVP et le pilote de Yaoundé** : une seule machine virtuell
 | `gateway` | nginx:1.27-alpine | point d'entrée unique, limitation de débit, en-têtes de sécurité | — |
 | `web` | `recallfarm/web` | site public, administration, studio (SPA + PWA) | — |
 | `api` | `recallfarm/api` | API, migrations au démarrage, ordonnanceur | volume `apikeys` (clés Ed25519), `exports` |
-| `postgres` | postgis/postgis:16-3.4 | base principale | volume `pgdata` |
+| `postgres` | postgis/postgis:16-3.5 (condensat, voir ADR-012) | base principale | volume `pgdata` |
 | `redis` | redis:7-alpine | verrous de l'ordonnanceur, débit | volume `redisdata` |
 | `iot-simulator` *(profil demo)* | `recallfarm/api` | mesures de capteurs simulées | — |
-| `backup` *(profil backup)* | postgis/postgis:16-3.4 | `pg_dump` quotidien, rétention | dossier `BACKUP_DIR` |
+| `backup` *(profil backup)* | postgis/postgis:16-3.5 (condensat, voir ADR-012) | `pg_dump` quotidien, rétention | dossier `BACKUP_DIR` |
 
 ## 2. Dimensionnement du pilote
 300 utilisateurs, ~50 000 rappels par an : **2 vCPU, 4 Go de RAM, 40 Go SSD** suffisent largement (pic mesuré < 5 % CPU).
@@ -142,7 +142,10 @@ en AES-256 ; ecriture atomique, empreinte `.sha256`). **Le chiffrement est oblig
 valide (fichier non vide hors depot, `chmod 600`) le script refuse de s'executer et l'alerte `BackupLastAttemptFailed`
 se declenche ; `deploy.sh` genere la phrase (`/home/ubuntu/recallfarm-backup.pass`, **a copier au coffre**, separee des
 sauvegardes). Repertoire `BACKUP_DIR` en `chmod 700`. Rotation : 35 jours. Copier `BACKUP_DIR` hors de la machine
-(rclone vers un stockage dans le pays) en excluant `.metrics`. Sauvegarder aussi le volume `apikeys` (cles de signature)
+(rclone vers un stockage dans le pays) en excluant `.metrics`. **Risque suivi N14** : les archives sont `root:root 0600` (un rclone lance
+en `ubuntu` ne les lit pas) et, sur la recette sans PITR (D-01), aucune copie hors VM n'existe encore : proposition = un job
+`rclone copy --include "recallfarm-*.bundle.enc*"` execute en root (ou `chown` dedie du dossier), suivi d'une alerte sur l'age
+de la derniere copie (metrique a ajouter) ; en attendant, la copie hors machine est manuelle et a prouver chaque mois. Sauvegarder aussi le volume `apikeys` (cles de signature)
 **une fois**, au coffre : sans elles les certificats QR emis ne sont plus verifiables.
 
 **Prouver une sauvegarde (chaque mois, RB-06)** :
@@ -158,12 +161,16 @@ sur la production : empreinte, contenu de l'archive (exactement `db.dump` + `man
 les cas d'echec (archive corrompue, mauvaise phrase, manifeste piege, chiffrement impossible...).
 
 ### 6.3 Restauration apres sinistre a un instant donne (RB-05, couche 1), pas a pas
-Variables : `DC="docker compose -f docker-compose.yml -f docker-compose.pitr.yml"`.
+Variables : `DC="docker compose -f docker-compose.yml -f docker-compose.pitr.yml"` ; **sur la recette Infomaniak ajouter
+`-f infra/deploy/infomaniak/docker-compose.infomaniak.yml` (avant le fichier PITR) dans `DC`**, sinon l'etape 7 recree postgres sans
+ses reglages de memoire. Ajouter `--profile backup` pour que `$DC` voie le service `backup`.
 1. Decider et noter l'heure ; ouvrir l'incident ; prevenir les eleveurs si la coupure depasse 30 min (SMS de service).
 2. Choisir l'instant cible **T en UTC**, juste avant l'incident (dernier moment connu sain) : `'2026-11-29 20:00:14+00'`.
-3. Arreter l'ecriture : `$DC stop api gateway pgbackrest postgres`.
+3. Arreter l'ecriture ET les sauvegardes : `$DC stop api gateway backup pgbackrest postgres` (le service `backup` tourne sous le profil
+   `backup` : `--profile backup`).
 4. Si le disque est lisible, **garder une copie du volume actuel** avant d'ecraser :
-   `docker run --rm -v recallfarm_pgdata:/d:ro -v "$PWD":/b alpine tar czf /b/pgdata-avant-restauration.tgz -C /d .` (fichier `chmod 600`, a supprimer apres l'incident).
+   `( umask 077; docker run --rm -v recallfarm_pgdata:/d:ro alpine tar cz -C /d . > pgdata-avant-restauration.tgz )` (cree en 0600 des
+   le depart ; c'est une copie CLAIRE de la base : la ranger hors du depot et la `shred -u` apres l'incident).
 5. Verifier le depot : `$DC run --rm --no-deps -T -u postgres --entrypoint pgbackrest postgres --stanza=recallfarm info`.
 6. Restaurer (volume vierge apres perte du disque, sinon ajouter `--delta`, qui ecrase les fichiers divergents) :
    ```bash
@@ -175,15 +182,19 @@ Variables : `DC="docker compose -f docker-compose.yml -f docker-compose.pitr.yml
    Controler les donnees (derniere ligne attendue presente, lignes posterieures a T absentes), puis `$DC up -d pgbackrest api gateway`.
    L'API applique les migrations manquantes au demarrage ; verifier `GET /v1/ready`, un compte de test et la synchro d'un mobile.
    Le sidecar prend une nouvelle sauvegarde sur la nouvelle timeline.
-8. Les telephones renvoient leurs changements non synchronises (hors ligne d'abord) : la perte reelle est inferieure au RPO
+8. **Messages sortants** : l'etat de `outbound_messages` revient a T. Les messages envoyes apres T redeviennent « en attente » et
+   seraient renvoyes (SMS en double aux eleveurs). Avant `up -d api` : suspendre l'envoi (`SMS_PROVIDER=simulator` dans `.env`),
+   lister les messages en attente et les comparer au journal du fournisseur SMS pour la periode T -> incident, marquer ceux deja
+   partis, puis remettre le fournisseur reel.
+9. Les telephones renvoient leurs changements non synchronises (hors ligne d'abord) : la perte reelle est inferieure au RPO
    pour les eleveurs actifs. Paiements des dernieres minutes : rapprochement manuel (RB-04).
-9. Compte rendu : heure de coupure, T choisi, perte estimee, duree totale (cible RTO 4 h).
+10. Compte rendu : heure de coupure, T choisi, perte estimee, duree totale (cible RTO 4 h).
 
 **Preuve rejouee** (`bash infra/scripts/test-pitr.sh`, pile jetable postgis + pgBackRest + MinIO TLS, 2026-11-29) : sauvegarde
 complete automatique ; ecritures A, T, B ; perte **totale** du volume de donnees ; restauration PITR a T : ligne A presente, B
 et C absentes, timeline 2 ; **RTO mesure 22 s et 40 s** (petite base ; a remesurer avec la volumetrie du pilote, il croit avec la
 taille du depot) ; **RPO observe 55,7 s et 57,4 s** (commit -> segment archive, sans `pg_switch_wal`, `archive_timeout=60`).
-Exercice complet (etapes 1 a 9) a faire sur la recette avant le pilote.
+Exercice complet (etapes 1 a 10) a faire sur la recette avant le pilote.
 
 ### 6.4 Restauration depuis le dump chiffre (couche 2)
 A utiliser si le depot PITR est inutilisable ou si la corruption est dans les WAL. Perte jusqu'a 24 h.
@@ -199,9 +210,19 @@ A utiliser si le depot PITR est inutilisable ou si la corruption est dans les WA
    (sur une base non vierge : la recreer d'abord ; ne pas utiliser `--clean` sans copie du volume).
 5. Effacer le clair : `shred -u "$D/db.dump"; rm -rf "$D"`. Redemarrer `api` et `gateway`, controler comme en 6.3.7.
 
+### 6.5 Mise a jour de l'image PostgreSQL/PostGIS (ADR-012)
+Image de production : `postgis/postgis:16-3.5@sha256:94146ac3...` (PostgreSQL 16.9, PostGIS 3.5.2), epinglee par condensat. Montee depuis
+16-3.4, **dans cet ordre** : (1) sauvegarde complete (6.1, 6.2) puis `make restore-verify` ; (2) remplacer l'image, `docker compose up -d postgres` (meme
+volume, meme version majeure : pas de `pg_upgrade`) ; (3) `ALTER EXTENSION postgis UPDATE;` ; (4) comparer
+`SELECT datcollversion, pg_database_collation_actual_version(oid) FROM pg_database;` : si les versions different, `REINDEX DATABASE recallfarm;` puis
+`ALTER DATABASE recallfarm REFRESH COLLATION VERSION;` (mesure : glibc 2.31 des deux cotes, aucun REINDEX necessaire pour 16-3.4 -> 16-3.5) ;
+(5) controler `GET /v1/ready` et une requete geographique. **Retour** : avant l'etape 3, rouvrir l'ancien condensat ; apres, **restaurer** (6.4 ou 6.3)
+sur un volume vierge avec l'ancienne image : un volume dont l'extension est en 3.5.2 ne se rouvre pas en 16-3.4. Preuve rejouable :
+`bash infra/scripts/test-image-upgrade.sh`.
+
 ## 7. Supervision et alertes
 - Pile Prometheus + Alertmanager + Grafana + Loki : `make obs-min` (VM de 2 Go) ou `make obs`
-  (`infra/observability/README.md`) ; 26 regles d'alerte testees (dossier 15 §2 et §8) ; ADR-009.
+  (`infra/observability/README.md`) ; 30 regles d'alerte testees (dossier 15 §2 et §8) ; ADR-009.
 - **Notification** : `infra/observability/alertmanager/README.md`. Les canaux (email, webhook, SMS, Telegram) et les contacts
   d'astreinte se reglent dans `.env` ; **changer de canal ou de contact = modifier `.env` puis recreer le conteneur
   Alertmanager, sans redeployer le code**. Tant qu'aucun canal n'est configure, l'alerte `AucunCanalAlerte` s'affiche.

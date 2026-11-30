@@ -24,7 +24,9 @@ START=$(date +%s)
 
 write_metrics() { # $1 = 1 (succes) ou 0 ; fichier lisible par node-exporter (aucune donnee sensible)
   mkdir -p "$METRICS_DIR" 2>/dev/null || return 0
-  chmod 1777 "$METRICS_DIR" 2>/dev/null || true
+  # Pas de 1777 : le dossier appartient au sidecar PITR (uid 999) et reste 755 ; root (ce script) y ecrit quand meme.
+  chown 999:999 "$METRICS_DIR" 2>/dev/null || true
+  chmod 755 "$METRICS_DIR" 2>/dev/null || true
   prev=0
   [ -r "$METRICS_DIR/recallfarm_backup.prom" ] && prev=$(sed -n 's/^rf_backup_last_success_timestamp_seconds //p' "$METRICS_DIR/recallfarm_backup.prom" | head -1)
   [ -n "$prev" ] || prev=0
@@ -67,7 +69,11 @@ else
   fail "phrase de passe absente, vide ou illisible (BACKUP_PASSPHRASE_FILE='${BACKUP_PASSPHRASE_FILE:-}' ; un repertoire ou un chemin inexistant monte par Docker est refuse). Chiffrement obligatoire : openssl rand -base64 48 > fichier ; chmod 600 ; renseigner BACKUP_PASSPHRASE_HOST_FILE"
 fi
 mkdir -p "$DIR"
-WORK=$(mktemp -d)
+# Repertoire de travail dedie : purge au demarrage des restes d'une execution tuee (docker stop = SIGKILL, trap non execute).
+WORKROOT="${BACKUP_WORKROOT:-/tmp/rf-backup-work}"
+mkdir -p "$WORKROOT"; chmod 700 "$WORKROOT"
+rm -rf "$WORKROOT"/* 2>/dev/null || true
+WORK=$(mktemp -d "$WORKROOT/w.XXXXXX")
 chmod 700 "$WORK"
 
 # ---- snapshot + dump + manifeste ---------------------------------------------------------------------

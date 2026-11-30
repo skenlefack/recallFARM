@@ -4,14 +4,14 @@
 #   ephemeral-pg.sh verify <recallfarm-....bundle[.enc]>   # restore-verify.sh dans le conteneur jetable
 #   ephemeral-pg.sh selftest                               # test-backup-restore.sh (cas nominal + echecs)
 # Variables : BACKUP_PASSPHRASE_FILE (chemin HOTE, archive chiffree), MIN_MIGRATIONS, RESTORE_PG_IMAGE
-#   (defaut postgis/postgis:16-3.4 : meme version majeure que la production), RESTORE_MEM (1g),
+#   (defaut : image de production, epinglee par condensat, meme version majeure que la production), RESTORE_MEM (1g),
 #   BACKUP_METRICS_DIR (chemin hote ; defaut <dossier de l'archive>/.metrics) pour la metrique de drill.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash sous Windows : ne pas convertir les chemins passes a docker
 umask 077
 HERE="$(cd "$(dirname "$0")" && pwd)"
 hostpath() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); }
-IMAGE="${RESTORE_PG_IMAGE:-postgis/postgis:16-3.4}"
+IMAGE="${RESTORE_PG_IMAGE:-postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07}"
 NAME="rf-restore-eph-$$"
 MODE="${1:?usage: ephemeral-pg.sh verify <fichier> | selftest}"
 ARGS=(-v "$(hostpath "$HERE"):/scripts:ro")
@@ -53,7 +53,6 @@ docker exec -e PGUSER=postgres -e PGHOST=127.0.0.1 -e RESTORE_TARGET_EPHEMERAL=1
 if [ "$MODE" = verify ] && [ "$RC" = 0 ]; then
   MDIR="${BACKUP_METRICS_DIR:-$(dirname "$FILE")/.metrics}"
   if mkdir -p "$MDIR" 2>/dev/null; then
-    chmod 1777 "$MDIR" 2>/dev/null || true
     printf '# TYPE rf_restore_verify_last_success_timestamp_seconds gauge\nrf_restore_verify_last_success_timestamp_seconds %s\n# TYPE rf_restore_verify_last_duration_seconds gauge\nrf_restore_verify_last_duration_seconds %s\n' \
       "$(date +%s)" "$(( $(date +%s) - START ))" > "$MDIR/recallfarm_restore_verify.prom.tmp"
     chmod 644 "$MDIR/recallfarm_restore_verify.prom.tmp"

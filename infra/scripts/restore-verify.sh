@@ -32,7 +32,10 @@ fail() { echo "[restore-verify] ECHEC : $*" >&2; exit 1; }
   || fail "refus : cette verification doit tourner sur un PostgreSQL jetable (make restore-verify ; ephemeral-pg.sh), pas sur la production. FORCE=1 pour passer outre"
 [ -f "$FILE" ] || fail "fichier introuvable : $FILE"
 [ -f "$FILE.sha256" ] || fail "empreinte $FILE.sha256 absente"
-( cd "$(dirname "$FILE")" && sha256sum -c "$(basename "$FILE").sha256" ) >/dev/null 2>&1 || fail "empreinte SHA-256 differente"
+# Le hash de CE fichier doit egaler le premier champ du .sha256 (un .sha256 qui nommerait une autre archive saine ne passe pas).
+EXPECTED=$(awk 'NR==1 {print $1}' "$FILE.sha256")
+ACTUAL=$(sha256sum "$FILE" | awk '{print $1}')
+[ -n "$EXPECTED" ] && [ "$EXPECTED" = "$ACTUAL" ] || fail "empreinte SHA-256 differente"
 echo "[restore-verify] SHA-256 OK"
 
 case "$FILE" in

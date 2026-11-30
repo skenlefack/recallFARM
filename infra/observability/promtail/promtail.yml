@@ -30,7 +30,8 @@ scrape_configs:
       # Donnees personnelles : numeros de telephone E.164 et adresses IPv4 masques AVANT l'envoi a Loki
       # (dossier 14 : minimisation). Les journaux restent utilisables pour le diagnostic.
       - replace:
-          expression: '(\+[0-9]{8,15})'
+          # 9 a 15 chiffres, avec ou sans +, quel que soit le pays. Peut masquer d'autres identifiants numeriques longs (acceptable).
+          expression: '(\b\+?[0-9]{9,15}\b)'
           replace: '<tel>'
       - replace:
           expression: '(\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b)'

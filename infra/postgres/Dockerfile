@@ -1,23 +1,34 @@
-# PostgreSQL 16 + PostGIS 3.4 + pgBackRest (archivage continu des WAL, sauvegardes, PITR). ADR-012.
-# Meme version majeure ET meme base Debian que la production : une restauration PITR exige la meme version de
-# PostgreSQL, et changer de glibc (Debian 11 -> 12) peut changer l'ordre de tri des index texte (Q-OBS-05).
-FROM postgis/postgis:16-3.4
+# PostgreSQL 16 + PostGIS 3.5 + pgBackRest (archivage continu des WAL, sauvegardes, PITR). ADR-012.
+# Base epinglee par CONDENSAT (reproductible, aucune derive silencieuse) : meme image que docker-compose.yml.
+# Pour la mettre a jour : docker pull postgis/postgis:16-3.5 puis reporter le nouveau condensat ici, dans
+# docker-compose.yml, ephemeral-pg.sh et les workflows (ADR-012 : plan de mise a jour et de retour).
+ARG BASE_IMAGE=postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07
+FROM ${BASE_IMAGE}
 
-# L'image de base est Debian 11 (fin de vie) : les depots Debian et PGDG de bullseye ne sont plus servis par les
-# miroirs habituels. On pointe sur les archives officielles (archive.debian.org, apt-archive.postgresql.org) pour y
-# installer pgBackRest (>= 2.46 : seul a gerer PostgreSQL 16 ; Debian 11 n'a que 2.33) et jq. Les outils d'installation
-# (curl, gnupg) sont supprimes ensuite.
+# pgBackRest >= 2.46 (seul a gerer PostgreSQL 16) et jq. Le script suit la distribution REELLE de la base :
+#  - bullseye (Debian 11, fin de vie : cas de postgis 16-3.5 aujourd'hui) : les depots standard ne sont plus servis, on
+#    pointe sur archive.debian.org et apt-archive.postgresql.org (cle PGDG verifiee par son empreinte) ;
+#  - toute distribution maintenue : depots deja configures dans l'image, rien d'a-cote.
+# curl et gnupg ne restent pas dans l'image.
 RUN set -eux; \
-    rm -f /etc/apt/sources.list.d/pgdg.list; \
-    printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list; \
-    apt-get -o Acquire::Check-Valid-Until=false update; \
-    apt-get install -y --no-install-recommends ca-certificates curl gnupg; \
-    curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg; \
-    echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt-archive.postgresql.org/pub/repos/apt bullseye-pgdg main" > /etc/apt/sources.list.d/pgdg.list; \
-    apt-get -o Acquire::Check-Valid-Until=false update; \
-    apt-get install -y --no-install-recommends pgbackrest jq; \
+    . /etc/os-release; \
+    if [ "${VERSION_CODENAME}" = bullseye ]; then \
+      rm -f /etc/apt/sources.list.d/pgdg.list; \
+      printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list; \
+      apt-get -o Acquire::Check-Valid-Until=false update; \
+      apt-get install -y --no-install-recommends ca-certificates curl gnupg; \
+      curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc; \
+      gpg --show-keys --with-colons /tmp/pgdg.asc | grep -q '^fpr:::::::::B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8:'; \
+      gpg --dearmor < /tmp/pgdg.asc > /usr/share/keyrings/pgdg.gpg; rm -f /tmp/pgdg.asc; \
+      echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt-archive.postgresql.org/pub/repos/apt bullseye-pgdg main" > /etc/apt/sources.list.d/pgdg.list; \
+      apt-get -o Acquire::Check-Valid-Until=false update; \
+      apt-get install -y --no-install-recommends pgbackrest jq; \
+      apt-get purge -y --auto-remove curl gnupg; \
+    else \
+      apt-get update; \
+      apt-get install -y --no-install-recommends pgbackrest jq; \
+    fi; \
     pgbackrest version; \
-    apt-get purge -y --auto-remove curl gnupg; \
     rm -rf /var/lib/apt/lists/*; \
     mkdir -p /tmp/pgbackrest /etc/pgbackrest; \
     chown postgres:postgres /tmp/pgbackrest /etc/pgbackrest

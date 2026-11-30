@@ -1,4 +1,4 @@
-# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (26), avec les bornes de `for:`
+# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (30), avec les bornes de `for:`
 # (jamais avant, toujours apres) et un cas negatif lorsque le seuil le permet.
 rule_files:
   - ../alerts.yml
@@ -241,6 +241,57 @@ tests:
             exp_annotations:
               summary: "Aucune sauvegarde pgBackRest depuis plus de 26 h (une differentielle est attendue chaque jour)"
               action: "docker compose logs pgbackrest ; pgbackrest info ; depot S3"
+
+  - name: "BackupMetricsAbsent : aucune metrique de sauvegarde depuis 26 h"
+    interval: 1m
+    input_series:
+      - series: "up{job=\"autre\"}"
+        values: "1+0x1700"
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: BackupMetricsAbsent
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: BackupMetricsAbsent
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Aucune metrique de sauvegarde depuis 26 h : le service backup n'a jamais reussi ou BACKUP_DIR/.metrics est illisible"
+              action: "make backup ; verifier que BACKUP_DIR est un chemin absolu et que node-exporter le monte"
+
+  - name: "PitrSidecarStale : fichier fige depuis 1000 s"
+    interval: 1m
+    input_series:
+      - series: "node_textfile_mtime_seconds{file=\"recallfarm_pitr.prom\"}"
+        values: "1000+0x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: PitrSidecarStale
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: PitrSidecarStale
+        exp_alerts:
+          - exp_labels: { severity: "critical", file: "recallfarm_pitr.prom" }
+            exp_annotations:
+              summary: "Le sidecar pgBackRest n'ecrit plus ses metriques depuis plus de 10 minutes : sauvegardes PITR non pilotees"
+              action: "docker compose -f docker-compose.yml -f docker-compose.pitr.yml logs pgbackrest ; relancer le sidecar"
+
+  - name: "PitrVerifyFailing"
+    interval: 1m
+    input_series:
+      - series: "rf_pitr_verify_failing"
+        values: "0 1+0x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PitrVerifyFailing
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: PitrVerifyFailing
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations:
+              summary: "pgBackRest verify a echoue sur la derniere sauvegarde : le depot est peut-etre corrompu"
+              action: "pgbackrest verify ; lancer une sauvegarde complete ; RB-05"
 
   - name: "BackupLastAttemptFailed"
     interval: 1m

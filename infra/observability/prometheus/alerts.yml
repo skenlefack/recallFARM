@@ -113,6 +113,36 @@ groups:
         annotations:
           summary: "Aucune sauvegarde pgBackRest depuis plus de 26 h (une differentielle est attendue chaque jour)"
           action: "docker compose logs pgbackrest ; pgbackrest info ; depot S3"
+      - alert: BackupMetricsAbsent
+        # Profil backup non lance, BACKUP_DIR relatif, .metrics non inscriptible : sans cette garde, les alertes de fraicheur se taisent.
+        expr: absent(rf_backup_last_success_timestamp_seconds)
+        for: 26h
+        labels: { severity: warning }
+        annotations:
+          summary: "Aucune metrique de sauvegarde depuis 26 h : le service backup n'a jamais reussi ou BACKUP_DIR/.metrics est illisible"
+          action: "make backup ; verifier que BACKUP_DIR est un chemin absolu et que node-exporter le monte"
+      - alert: PitrSidecarStale
+        # Le sidecar ecrit son fichier chaque minute ; un fichier fige laisserait rf_pitr_archive_failing a 0.
+        expr: time() - node_textfile_mtime_seconds{file="recallfarm_pitr.prom"} > 600
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Le sidecar pgBackRest n'ecrit plus ses metriques depuis plus de 10 minutes : sauvegardes PITR non pilotees"
+          action: "docker compose -f docker-compose.yml -f docker-compose.pitr.yml logs pgbackrest ; relancer le sidecar"
+      - alert: PitrVerifyFailing
+        expr: rf_pitr_verify_failing == 1
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "pgBackRest verify a echoue sur la derniere sauvegarde : le depot est peut-etre corrompu"
+          action: "pgbackrest verify ; lancer une sauvegarde complete ; RB-05"
+      - alert: PitrVerifyStale
+        expr: time() - rf_pitr_last_verify_timestamp_seconds > 8 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "Aucun pgBackRest verify reussi depuis plus de 8 jours"
+          action: "docker compose logs pgbackrest ; pgbackrest verify"
       - alert: RestoreDrillStale
         expr: time() - rf_restore_verify_last_success_timestamp_seconds > 35 * 86400
         for: 1h

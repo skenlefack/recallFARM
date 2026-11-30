@@ -114,7 +114,7 @@ services:
     volumes:
       - /:/host:ro
       # Metriques ecrites par backup.sh et ephemeral-pg.sh (BACKUP_DIR/.metrics) : fraicheur des sauvegardes.
-      - ${BACKUP_DIR:-./backups}/.metrics:/textfile:ro
+      - ${BACKUP_DIR:?BACKUP_DIR doit etre un chemin absolu (ex. /home/ubuntu/backups/recallfarm)}/.metrics:/textfile:ro
     networks: [obs]
 
   # Profil ui : tableau de bord.

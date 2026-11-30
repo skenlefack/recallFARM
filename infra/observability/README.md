@@ -32,11 +32,11 @@ l'adresse publique.
 Le gateway nginx repond **404** a `/v1/metrics` (insensible a la casse, `/` final, doubles barres) : les metriques ne
 sont joignables que par le reseau interne.
 
-## Alertes (prometheus/alerts.yml : 26 regles, toutes testees par `promtool test rules`, bornes `for:` comprises)
+## Alertes (prometheus/alerts.yml : 30 regles, toutes testees par `promtool test rules`, bornes `for:` comprises)
 | Groupe | Alertes | Gravite |
 |---|---|---|
 | disponibilite | ApiDown (interne), PublicEndpointDown (publique), ProbeAbsent, TargetDown, ApiMetricsDown, PostgresDown, PostgresExporterAbsent, TlsCertificateExpiresSoon (< 14 j, sonde publique), DiskUsageHigh (> 75 %) | critical/warning |
-| sauvegardes | BackupStale (> 26 h), BackupLastAttemptFailed, PitrArchiveFailing, PitrBackupStale, RestoreDrillStale (> 35 j) | critical/warning |
+| sauvegardes | BackupStale (> 26 h), BackupMetricsAbsent, BackupLastAttemptFailed, PitrArchiveFailing, PitrBackupStale, PitrSidecarStale, PitrVerifyFailing, PitrVerifyStale, RestoreDrillStale (> 35 j) | critical/warning |
 | notification | AucunCanalAlerte, AlertmanagerDown | warning |
 | SLO | ApiErrorRateHigh (> 2 % sur 5 min, volume > 0,2 req/s), SyncPushLatencyHigh (p95 > 800 ms), SyncRejectedRateHigh | critical/warning |
 | messagerie | OutboundQueueBacklog (> 1000), SmsFailureRateHigh (> 5 %), SmsQueueLagHigh (> 15 min), PaymentWebhookPending (> 30 min), RemindersRecomputeFailing, MetricsCollectFailing, QueueGaugesAbsent | critical/warning |
@@ -56,8 +56,9 @@ curl -s 'http://127.0.0.1:9090/api/v1/query?query=up'
 ```
 
 ## Journaux (Loki)
+`BACKUP_DIR` doit etre un chemin **absolu** dans `.env` (`make obs` le verifie : sinon les alertes de sauvegarde liraient un dossier vide).
 Les journaux de l'API sont ceux du `ConsoleLogger` de Nest (texte, pas du JSON). Promtail extrait le niveau
-(`ERROR`, `WARN`...) en etiquette et **masque les numeros E.164 (`<tel>`) et les adresses IPv4 (`<ip>`)** avant l'envoi
+(`ERROR`, `WARN`...) en etiquette et **masque toute suite de 9 a 15 chiffres, avec ou sans `+` (`<tel>`) et les adresses IPv4 (`<ip>`)** avant l'envoi
 a Loki (retention 14 jours). Promtail n'a pas le socket Docker : il passe par `docker-socket-proxy` (conteneurs et
 reseaux en lecture seule, POST refuse). Explore > Loki : `{service="api", level="ERROR"}`. Les positions de lecture
 sont dans un volume : pas de reingestion en double au redemarrage. Les erreurs PostgreSQL et les URL des journaux

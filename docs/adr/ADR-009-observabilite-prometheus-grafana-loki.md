@@ -42,4 +42,8 @@ dans des fichiers (`NOM_FILE`). Tests : rendu pour 0, 1 et plusieurs canaux vali
 ## Consequences
 Les journaux de l'API ne sont pas du JSON (ConsoleLogger de Nest) : le niveau est extrait par expression reguliere.
 Telephones et IPv4 sont masques avant Loki. `/v1/metrics` n'est jamais public (404 au gateway) et exige `METRICS_TOKEN`.
-Le test unitaire des 26 regles est dans `prometheus/tests/` (promtool).
+Risque suivi N13 : `docker-socket-proxy` avec `CONTAINERS=1` autorise `GET /containers/<id>/json`, donc un Promtail compromis peut lire
+l'environnement de TOUS les conteneurs (mots de passe, jetons, cles S3). Proposition : lire les fichiers `json-file` de Docker
+(`/var/lib/docker/containers/*/*-json.log`) en lecture seule plutot que l'API, au prix d'un montage plus large mais sans acces a
+`inspect` ; ou limiter la lecture aux conteneurs de la pile par un reseau dedie. A decider avec securite-conformite.
+Le test unitaire des 30 regles est dans `prometheus/tests/` (promtool).

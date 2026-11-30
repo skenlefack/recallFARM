@@ -42,6 +42,13 @@ cp "$F" "$F.bak"; printf 'X' | dd of="$F" bs=1 seek=100 conv=notrunc 2>/dev/null
 refuse "empreinte SHA-256 differente" sh "$D/restore-verify.sh" "$F"
 mv "$F.bak" "$F"; ok "archive corrompue refusee (empreinte)"
 
+# 2b. .sha256 qui nomme une autre archive saine (N9) : refuse
+cp "$F" "$WORK/autre.bundle.enc"; ( cd "$WORK" && sha256sum autre.bundle.enc > autre.bundle.enc.sha256 )
+cp "$F.sha256" "$F.sha256.bak"; sed "s/^[0-9a-f]*/$(cut -d' ' -f1 "$WORK/autre.bundle.enc.sha256")/" "$F.sha256" > "$F.sha256.x"
+printf 'X' | dd of="$F" bs=1 seek=50 conv=notrunc 2>/dev/null; cp "$F.sha256.x" "$F.sha256"
+refuse "empreinte SHA-256 differente" env BACKUP_PASSPHRASE_FILE="$WORK/pass" sh "$D/restore-verify.sh" "$F"
+mv "$F.sha256.bak" "$F.sha256"; cp "$WORK/autre.bundle.enc" "$F"; ok "empreinte d'une autre archive saine refusee"
+
 # 3. mauvaise phrase de passe
 printf 'mauvaise\n' > "$WORK/bad"
 refuse "dechiffrement impossible" env BACKUP_PASSPHRASE_FILE="$WORK/bad" sh "$D/restore-verify.sh" "$F"

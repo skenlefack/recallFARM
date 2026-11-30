@@ -41,7 +41,14 @@ for _ in $(seq 1 90); do
   [ "${n:-0}" -ge 1 ] && break; sleep 3
 done
 [ "${n:-0}" -ge 1 ] || { "${D[@]}" logs pgbackrest | tail -30; ko "aucune sauvegarde complete apres 4,5 min"; }
-"${D[@]}" exec -T pgbackrest sh -c 'pgbackrest --stanza=recallfarm info --output=json > /tmp/info.json; jq -c "{cipher: .[0].cipher, status: .[0].status.message, backups: [.[0].backup[] | {type: .type, label: .label}]}" /tmp/info.json' || true
+"${D[@]}" exec -T pgbackrest sh -c 'pgbackrest --stanza=recallfarm info --output=json > /tmp/info.json; jq -c "{cipher: .[0].cipher, status: .[0].status.message, backups: [.[0].backup[] | {type: .type, label: .label}]}" /tmp/info.json'
+CIPHER=$("${D[@]}" exec -T pgbackrest jq -r '.[0].cipher' /tmp/info.json)
+[ "$CIPHER" = aes-256-cbc ] || ko "depot non chiffre en aes-256-cbc (cipher=$CIPHER)"
+# objet brut dans MinIO : un depot chiffre commence par "Salted__" ; un depot en clair contiendrait "[backrest]"
+docker cp rfpitr-minio-1:/data/rf-pitr "$T/objs" >/dev/null 2>&1 || ko "copie des objets MinIO impossible"
+grep -rqa "Salted__" "$T/objs" || ko "aucun objet chiffre (Salted__) dans le depot S3"
+if grep -rqa "\[backrest\]" "$T/objs"; then ko "backup.info lisible en clair dans le depot S3"; fi
+log "depot S3 verifie : cipher=$CIPHER, objets bruts chiffres (Salted__), aucun fichier de controle en clair"
 
 # metriques ecrites par le sidecar pour node-exporter (alertes PitrArchiveFailing / PitrBackupStale)
 for _ in $(seq 1 30); do grep -q '^rf_pitr_backups_count [1-9]' "$BK/.metrics/recallfarm_pitr.prom" 2>/dev/null && break; sleep 2; done
