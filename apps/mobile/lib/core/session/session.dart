@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../api/token_store.dart';
@@ -66,7 +68,13 @@ class AppSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _persist() => _db.setKvJson(_kSession, {
+  /// Session kv, and the [clearKv] keys erased in the SAME transaction.
+  Future<void> _persist({List<String> clearKv = const []}) => _db.setKvAll({
+        _kSession: jsonEncode(_json()),
+        for (final k in clearKv) k: null,
+      });
+
+  Map<String, Object?> _json() => {
         'speculations': speculations,
         'user_id': userId,
         'phone': phone,
@@ -78,7 +86,7 @@ class AppSession extends ChangeNotifier {
         'device_id': deviceId,
         'platform_roles': platformRoles,
         'memberships': memberships,
-      });
+      };
 
   Future<void> _update(void Function() change) async {
     change();
@@ -130,7 +138,19 @@ class AppSession extends ChangeNotifier {
       });
 
   Future<void> setConsentsDone() => _update(() => consentsDone = true);
-  Future<void> setFarm(String id) => _update(() => farmId = id);
+  /// Active farm. [clearKv] (e.g. the onboarding draft) is erased in the same transaction as the session:
+  /// a kill never leaves the farm set with its draft still there, nor the draft erased without the farm.
+  Future<void> setFarm(String id, {List<String> clearKv = const []}) async {
+    final previous = farmId;
+    farmId = id;
+    try {
+      await _persist(clearKv: clearKv);
+    } catch (_) {
+      farmId = previous; // nothing was written
+      rethrow;
+    }
+    notifyListeners();
+  }
   Future<void> setLanguage(String lang) => _update(() => language = lang);
   Future<void> setName(String value) => _update(() => name = value);
 

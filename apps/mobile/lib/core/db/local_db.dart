@@ -335,6 +335,20 @@ class LocalDb {
     _notify('kv');
   }
 
+  /// Writes several kv keys in ONE transaction (null = delete): all or none.
+  Future<void> setKvAll(Map<String, String?> entries) async {
+    await _db.transaction((txn) async {
+      for (final e in entries.entries) {
+        if (e.value == null) {
+          await txn.delete('kv', where: 'key = ?', whereArgs: [e.key]);
+        } else {
+          await txn.insert('kv', {'key': e.key, 'value': e.value}, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+      }
+    });
+    _notify('kv');
+  }
+
   Future<Map<String, dynamic>?> getKvJson(String key) async {
     final v = await getKv(key);
     if (v == null) return null;
