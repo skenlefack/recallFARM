@@ -249,35 +249,62 @@ const sameFrom = (a: Tr, b: Tr) => {
   return x.size === y.size && [...x].every((f) => y.has(f));
 };
 
+/** States reachable from [start] (included) through [edges] of the upper graph. */
+function reachable(start: string, edges: Tr[]): Set<string> {
+  const seen = new Set([start]);
+  const todo = [start];
+  while (todo.length) {
+    const s = todo.pop() as string;
+    for (const e of edges) {
+      if (typeof e.to !== 'string' || seen.has(e.to) || !fromList(e).includes(s)) continue;
+      seen.add(e.to);
+      todo.push(e.to);
+    }
+  }
+  return seen;
+}
+
 /**
- * Override [o] of the workflow [up] defined by an upper level (ENGINES.md §7.6, limit of ajout_seulement; revue
- * v8-workflows M2 then N1). Every transition of the RESOLVED workflow is compared with the upper transition of the same
- * code: new, or with another `from`, `to` or `guard`, it is checked state by state. For each departure state f (other
- * than the target itself), a warning when the upper level reaches the target through at least one guarded transition,
- * links f to the target only through guarded transitions or not at all, and the resolved transition has none of those
- * guards from f (same text). A code reused with a new `to` or `from` is caught like a new code.
+ * Override [o] of the workflow [up] defined by an upper level: paths it opens (ENGINES.md §7.6; revue v8-workflows M2,
+ * N1, then the architect's path rule). Every transition r of the RESOLVED workflow that is new, or whose `from`, `to`
+ * or `guard` differs from the upper transition of the same code, is checked for each departure state f (f != r.to) on
+ * the upper graph: U(f) = states reachable from f through unguarded transitions (f included), A(f) = through all.
+ * - r.to in U(f): f already led there freely, nothing to report;
+ * - r.to in A(f) \ U(f): every upper path from f crosses a guard: warning, unless r.guard repeats the text of the guard
+ *   of a guarded transition lying on a path from f to r.to;
+ * - r.to not in A(f): warning when the upper level reaches r.to through a guarded transition (from another state).
+ * An aid only: `transitions: verrouillee` above is the sole guarantee that a guard cannot be bypassed.
  */
 function bypassWarnings(o: Record<string, unknown>, up: unknown, resolved: unknown, key: string, path: string): ValidationIssue[] {
   const above = transitionsOf(up).map(([t]) => t);
+  const free = above.filter(noGuard);
   const mine = transitionsOf(o);
   const out: ValidationIssue[] = [];
   for (const [r, k] of transitionsOf(resolved)) {
     if (typeof r.code !== 'string' || typeof r.to !== 'string') continue;
+    const target = r.to;
     const u = above.find((x) => x.code === r.code);
-    if (u && sameFrom(u, r) && u.to === r.to && u.guard === r.guard) continue;
-    const guardedInto = above.filter((x) => x.to === r.to && !noGuard(x));
-    if (!guardedInto.length) continue;
+    if (u && sameFrom(u, r) && u.to === target && u.guard === r.guard) continue;
+    const guardedInto = above.filter((x) => x.to === target && !noGuard(x));
+    const crossed = new Set<string>();
     const opened = fromList(r).filter((f) => {
-      if (f === r.to) return false; // a loop on the target reaches nothing new
-      const edges = above.filter((x) => x.to === r.to && fromList(x).includes(f));
-      if (edges.some(noGuard)) return false; // f already led to the target without a guard above
-      return !edges.some((x) => x.guard === r.guard);
+      if (f === target || reachable(f, free).has(target)) return false;
+      const all = reachable(f, above);
+      if (!all.has(target)) {
+        guardedInto.forEach((x) => crossed.add(String(x.code)));
+        return guardedInto.length > 0;
+      }
+      // Guarded transitions on a path from f to the target: their guard text, repeated by r, exempts it.
+      const onPath = above.filter((x) => !noGuard(x) && typeof x.to === 'string' && fromList(x).some((s) => all.has(s)) && reachable(x.to, above).has(target));
+      if (onPath.some((x) => x.guard === r.guard)) return false;
+      onPath.forEach((x) => crossed.add(String(x.code)));
+      return true;
     });
     if (!opened.length) continue;
     const own = mine.find(([t]) => t.code === r.code);
     out.push({
       path: own ? `${path}.transitions[${own[1]}]` : `${key}.transitions[${k}]`,
-      message: `transition ${r.code} vers ${r.to} depuis ${opened.join(', ')} : le niveau supérieur n'y mène que par une transition gardée (${guardedInto.map((x) => String(x.code)).join(', ')}) ; la garde peut être contournée ; pour une règle qui ne doit pas l'être, le niveau supérieur déclare transitions en verrouillee (ENGINES.md §7.6)`,
+      message: `transition ${r.code} vers ${target} depuis ${opened.join(', ')} : le niveau supérieur n'y mène que par une transition gardée (${[...crossed].join(', ')}) ; la garde peut être contournée ; pour une règle qui ne doit pas l'être, le niveau supérieur déclare transitions en verrouillee (ENGINES.md §7.6)`,
     });
   }
   return out;

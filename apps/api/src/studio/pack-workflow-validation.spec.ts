@@ -299,6 +299,47 @@ describe('workflowIssues — warnings', () => {
       expect(passes(locked, [{ code: 'x', from: ['demande'], to: 'admis' }], 'demande', 'x')).toBe(false);
     });
 
+    describe('paths of several steps on the pension (architect, contre-signature refused on the single-step rule)', () => {
+      // `additive`: admettre (demande -> admis) guarded, sortir (admis -> sorti) unguarded, transitions in ajout_seulement.
+      const add = (t: Record<string, unknown>) => pack('org', [{ kind: 'workflow', code: 'sejour_pension', transitions: [t] }]);
+      const warned = (t: Record<string, unknown>) => issues(add(t), [additive]).warnings.filter((w) => w.message.includes('contourn'));
+      const passes = (t: Record<string, unknown>) =>
+        validateTransition(resolvePacks([additive, add(t)]).objects['workflow:sejour_pension'], 'demande', String(t.code), { subject: { rabies_status: 'expire' } }).ok;
+
+      it('demande -> sorti without guard: warning (every upper path crosses admettre, or differer then admettre), and the exploit is real', () => {
+        const t = { code: 'sortie_directe', from: ['demande'], to: 'sorti' };
+        expect(warned(t)).toEqual([
+          {
+            path: 'objects[0].transitions[0]',
+            message:
+              "transition sortie_directe vers sorti depuis demande : le niveau supérieur n'y mène que par une transition gardée (admettre, differer) ; la garde peut être contournée ; pour une règle qui ne doit pas l'être, le niveau supérieur déclare transitions en verrouillee (ENGINES.md §7.6)",
+          },
+        ]);
+        expect(passes(t)).toBe(true);
+      });
+
+      it('demande -> refuse: no warning (refuser already leads there without a guard)', () => {
+        expect(warned({ code: 'refus_direct', from: ['demande'], to: 'refuse' })).toEqual([]);
+      });
+
+      it('loop on the target: no warning', () => {
+        expect(warned({ code: 'boucle', from: ['sorti'], to: 'sorti' })).toEqual([]);
+        expect(warned({ code: 'boucle', from: ['admis'], to: 'admis' })).toEqual([]);
+      });
+
+      it('shortcut repeating the guard of admettre (on the path demande -> sorti): no warning', () => {
+        expect(warned({ code: 'sortie_controlee', from: ['demande'], to: 'sorti', guard: "subject.rabies_status == 'a_jour'" })).toEqual([]);
+        // The guard of differer is on a path too (demande -> differe -> admis -> sorti): exempt as well (same text rule);
+        // a text found on no path is not.
+        expect(warned({ code: 'sortie_differee', from: ['demande'], to: 'sorti', guard: "subject.rabies_status != 'a_jour'" })).toEqual([]);
+        expect(warned({ code: 'sortie_autre', from: ['demande'], to: 'sorti', guard: 'true' })).toHaveLength(1);
+      });
+
+      it('from admis (sortir is unguarded): a new admis -> sorti path is free already, no warning', () => {
+        expect(warned({ code: 'sortie_bis', from: ['admis'], to: 'sorti' })).toEqual([]);
+      });
+    });
+
     it('the warning points at the org transition, or at the resolved one when the org object does not carry it', () => {
       const g = upperWf(ADD);
       const r = issues(org([{ code: 'sortir', actions: [] }, { code: 'x', from: ['demande'], to: 'admis' }]), [g]);
