@@ -218,7 +218,9 @@ export class RetentionService {
 
   /** Audit trail: 5 years (GOV-07). The only DELETE the append-only trigger lets through (rows older than 5 years). */
   async purgeAuditLog(): Promise<number> {
-    const count = affected(await this.ds.query(`DELETE FROM audit_log WHERE at < now() - interval '5 years'`));
+    // Through the SECURITY DEFINER function of migration 015: the application role has no DELETE on audit_log.
+    const rows: Array<{ n: number }> = await this.ds.query(`SELECT rf_purge_audit_log() AS n`);
+    const count = Number(rows[0]?.n ?? 0);
     this.logger.log(`purgeAuditLog: ${count} ligne(s) supprimee(s)`);
     return count;
   }

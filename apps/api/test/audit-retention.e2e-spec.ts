@@ -9,6 +9,7 @@ import { join, resolve } from 'path';
 import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { RESET_SQL, appUrl } from './db-harness';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const EXPORTS_DIR = mkdtempSync(join(tmpdir(), 'rf-exports-'));
@@ -91,11 +92,11 @@ const trail = (where: string, params: unknown[]) =>
 beforeAll(async () => {
   const c = new Client({ connectionString: TEST_DB });
   await c.connect();
-  await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await c.query(RESET_SQL);
   await c.end();
   await runMigrations(TEST_DB);
   reloadConfig();
-  app = await createApp({ databaseUrl: TEST_DB, logger: false });
+  app = await createApp({ databaseUrl: appUrl(TEST_DB), logger: false });
   await app.init();
   await prepareRuntime(app);
   http = request(app.getHttpServer()) as unknown as ReturnType<typeof request>;

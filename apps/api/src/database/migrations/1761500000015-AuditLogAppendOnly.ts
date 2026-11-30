@@ -33,6 +33,16 @@ export class AuditLogAppendOnly1761500000015 implements MigrationInterface {
         RAISE EXCEPTION 'audit_log est en ajout seul : % refuse', TG_OP USING ERRCODE = 'insufficient_privilege';
       END
       $$`);
+    // The nightly purge runs as the application role, which has no DELETE on audit_log (rf:append-only): it calls this function, owned by
+    // the migration account (SECURITY DEFINER). It can only delete what the trigger lets through: lines older than 5 years.
+    await q.query(`CREATE FUNCTION rf_purge_audit_log() RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+      DECLARE n bigint;
+      BEGIN
+        DELETE FROM audit_log WHERE at < now() - interval '5 years';
+        GET DIAGNOSTICS n = ROW_COUNT;
+        RETURN n;
+      END
+      $$`);
     await q.query(`CREATE TRIGGER audit_log_append_only BEFORE UPDATE OR DELETE ON audit_log FOR EACH ROW EXECUTE FUNCTION rf_audit_log_guard()`);
     await q.query(`CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log FOR EACH STATEMENT EXECUTE FUNCTION rf_audit_log_guard()`);
     // Marker read by the grants of the application role (rf_app: INSERT and SELECT only on a table tagged this way). The trigger stays as a complement.
@@ -43,6 +53,7 @@ export class AuditLogAppendOnly1761500000015 implements MigrationInterface {
     await q.query(`COMMENT ON TABLE audit_log IS NULL`);
     await q.query(`DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log`);
     await q.query(`DROP TRIGGER IF EXISTS audit_log_append_only ON audit_log`);
+    await q.query(`DROP FUNCTION IF EXISTS rf_purge_audit_log()`);
     await q.query(`DROP FUNCTION IF EXISTS rf_audit_log_guard()`);
     await q.query(`DROP INDEX IF EXISTS audit_log_at_idx`);
     await q.query(`DROP INDEX IF EXISTS audit_log_farm_at_idx`);
