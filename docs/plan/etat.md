@@ -52,9 +52,13 @@ mesurable seulement apres le premier push. « Go pilote » attend D-07, D-03, D-
 
 | Lot | Agent | Travail |
 |-----|-------|---------|
-| P0.1 synchro | backend-elevage | Allers-retours des evenements de sante (19) et des taches (8,8) ; tolerance J+1 du fuseau (Q-SYNC-05) |
-| P1 contrats | moteurs-parametrage | Schemas openapi de `/studio/versions/{id}/validate` et `/me/consents` |
-| P2.2 mobile | mobile-ecrans | Selecteurs de date au jour metier (pres de minuit) |
+| EF-VAC-06 | backend-elevage, mobile-ecrans | Certificat de vaccination en PDF, partageable et lisible hors ligne (T-35) |
+| P2.1 | moteurs-parametrage | Moteur de workflows configurables en TS et Dart (EF-PAR-08), vecteurs communs |
+| Securite m-7 | securite-conformite | Historique de portee hors de `audit_log` pour `revoked_farm_ids` |
+| ADR-012 | devops-sre | Image PostgreSQL/PostGIS sur Debian 12, pgBackRest compris |
+
+(Vague 6 terminee : synchro sante et taches, contrats `/validate` et `/me/consents`. Selecteurs de date au jour metier :
+attendent Q-PAR-SPEC-04.)
 
 ## 3. Lots bloques
 
@@ -74,8 +78,8 @@ mesurable seulement apres le premier push. « Go pilote » attend D-07, D-03, D-
 | V3 | 2 | 0 | 0 | 2 |
 
 MVP ouvert : EF-NOT-05 (USSD reel), EF-ABO-01 (mobile money reel), EF-VAC-06 (PDF du certificat), EF-CTN-01 (audio),
-RG-ABO-01 (lecture seule, Q-QA-03). Le dossier v2.2 (`docs/dossier/`) est absent du depot : tracabilite fondee sur
-`docs/plan/tracabilite-mvp.md`.
+RG-ABO-01 (lecture seule, Q-QA-03). Le dossier v2.2 est dans `doc-projets/RecallFarm-dossier-v2.2/` (CLAUDE.md dit
+`docs/dossier/`, a corriger) ; tracabilite dans `docs/plan/tracabilite-mvp.md`.
 
 ## 5. Decisions en attente
 
