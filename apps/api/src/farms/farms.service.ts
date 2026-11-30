@@ -122,6 +122,7 @@ export class FarmsService {
       if (typeof pays?.doc.currency !== 'string') throw Errors.validation({ country: `aucune devise connue pour le pays ${input.country}` });
       currency = pays.doc.currency;
     }
+    const previousOrganisation = existing?.organisation_id ?? null; // `row` is `existing` and is about to change
     const row = existing ?? repo.create({ id: input.id, owner_id: user.id, created_by: user.id });
     Object.assign(row, {
       name: input.name,
@@ -141,9 +142,9 @@ export class FarmsService {
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     });
     await this.audit.atomic(async () => {
-      await repo.save(row);
+      await this.db.getRepository(Farm).save(row);
       // Attaching, moving or detaching a farm is a sharing decision (loi 2024/017): traced with before and after (ids only).
-      const from = existing?.organisation_id ?? null;
+      const from = previousOrganisation;
       const to = row.organisation_id ?? null;
       if (from !== to) await this.audit.recordOnFarm(user, row, { entity: 'farms', entity_id: row.id, action: 'update', diff: { organisation_id: { from, to } } });
       else await this.audit.recordWrite(user, row, 'farms', row.id, !!existing);

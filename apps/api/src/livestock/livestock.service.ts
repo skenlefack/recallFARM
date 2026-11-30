@@ -137,7 +137,7 @@ export class LivestockService {
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     });
     await this.audit.atomic(async () => {
-      await repo.save(row);
+      await this.db.getRepository(Batch).save(row);
       await this.audit.recordWrite(user, farm, 'batches', row.id, !!existing);
     });
     await this.recount(row.id);
@@ -297,7 +297,7 @@ export class LivestockService {
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     });
     await this.audit.atomic(async () => {
-      await repo.save(row);
+      await this.db.getRepository(Dog).save(row);
       await this.audit.recordWrite(user, farm, 'dogs', row.id, !!existing);
     });
     if (beforeBirth === undefined || beforeBirth !== row.birth_date) await this.reminders.recompute('dog', row.id);
@@ -353,7 +353,7 @@ export class LivestockService {
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     });
     await this.audit.atomic(async () => {
-      await repo.save(row);
+      await this.db.getRepository(Animal).save(row);
       await this.audit.recordWrite(user, farm, 'animals', row.id, !!existing);
     });
     if (!existing) await this.reminders.recompute('animal', row.id);

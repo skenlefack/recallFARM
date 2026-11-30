@@ -199,13 +199,13 @@ export class JournalService {
     if (existing) {
       row = { ...existing, ...patch } as DailyLog; // a copy: the caller keeps the row as it was (conflict audit, server_data)
       await this.audit.atomic(async () => {
-        await repo.update(input.id, patch as QueryDeepPartialEntity<DailyLog>);
+        await this.db.getRepository(DailyLog).update(input.id, patch as QueryDeepPartialEntity<DailyLog>);
         await this.audit.recordWrite(user, farm, 'daily_logs', input.id, true);
       });
     } else {
       row = repo.create({ id: input.id, created_by: user.id, ...patch } as DeepPartial<DailyLog>);
       await this.audit.atomic(async () => {
-        await repo.insert(row as QueryDeepPartialEntity<DailyLog>);
+        await this.db.getRepository(DailyLog).insert(row as QueryDeepPartialEntity<DailyLog>);
         await this.audit.recordWrite(user, farm, 'daily_logs', input.id, false);
       });
     }
