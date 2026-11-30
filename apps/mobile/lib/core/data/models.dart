@@ -29,6 +29,11 @@ class Farm extends Entity {
   String? get currency => str('currency');
   String? get region => str('region');
   String? get organisationId => str('organisation_id');
+  /// Owner (server column, sent by the pull); null for a farm created on this phone and not acknowledged yet.
+  String? get ownerId {
+    final v = str('owner_id');
+    return v == null || v.isEmpty ? null : v;
+  }
 }
 
 /// A livestock subject: a batch (lot/bande) or a dog.
