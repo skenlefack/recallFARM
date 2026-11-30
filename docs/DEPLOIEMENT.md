@@ -395,6 +395,13 @@ celui du pack `pays.<DEFAULT_COUNTRY>` dès que les packs sont lus, sinon UTC (j
 règle : toujours fixer `TZ` hors poste de développement. Une publication ou un retour arrière du pack de
 `DEFAULT_COUNTRY` au studio met à jour ce fuseau sans redémarrage ; un `TZ` différent du pack est un journal `error`.
 
+**URL de vérification des certificats (EF-VAC-06).** `PUBLIC_VERIFY_URL` est obligatoire en production et doit être en
+`https://` (l'API refuse de démarrer sinon ; `infra/deploy/infomaniak/check-env.sh` le contrôle aussi). Cette URL est
+encodée dans le QR de chaque certificat, imprimé dans les PDF et conservé dans les téléphones : une valeur fausse ne se
+corrige pas rétroactivement. La charge signée du QR ne contient ni numéro de puce ni donnée du propriétaire ; les QR émis
+avant ce correctif contiennent encore la puce dans leur charge (signée, donc non modifiable) : ils restent vérifiables,
+`/certificates/verify` ne la renvoie jamais, et les téléphones les remplacent à la prochaine ouverture en ligne.
+
 **Ordre de déploiement des packs filière et de l'espèce des sujets (R-SPEC-1, R-SPEC-8, contrainte bloquante).**
 Déployer **l'API v5 (R-SPEC-1) avant de distribuer l'appli v5** (R-SPEC-8). L'appli v5 tire l'espèce d'un chien des
 packs du dernier manifeste de sa ferme (ENGINES.md §4.3, §4.6) ; l'API v5 ajoute au manifeste d'une ferme sans filière

@@ -5,12 +5,13 @@ import { DataSource } from 'typeorm';
 import { EntitlementsService } from '../billing/entitlements.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
-import { addDays, todayIn } from '../common/dates';
+import { todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
 import { b64url, KeysService } from '../common/keys.service';
 import { config } from '../config';
-import { HealthEvent } from '../database/entities';
+import { HealthEvent, User } from '../database/entities';
 import { ParamsService } from '../params/params.service';
+import { certificateLines, certificateValidUntil } from './certificate-lines';
 import { SubjectsService } from './subjects.service';
 
 export interface CertPayload {
@@ -21,8 +22,8 @@ export interface CertPayload {
   disease: string | null;
   disease_label: string;
   event_date: string;
-  valid_until: string;
-  chip_number?: string | null;
+  /** null: no rule, no recurring protocol and no next_due on the act. Older QR codes may still carry a `chip_number` key: ignored. */
+  valid_until: string | null;
   iss: 'recallfarm';
 }
 
@@ -45,10 +46,10 @@ export class CertificatesService {
     await this.entitlements.assertFeature(await this.entitlements.forFarm(farm), 'certificat_qr', farm.country);
     const subject = await this.subjects.load(ev.subject_type, ev.subject_id, { withDeleted: true });
     const resolved = await this.params.resolveFarm(farm);
-    let validUntil = ev.next_due ?? addDays(ev.event_date, 365);
-    for (const p of this.params.protocols(resolved, subject.species, subject.production_type)) {
-      if (p.recurring && p.recurring.disease === ev.disease) validUntil = addDays(ev.event_date, p.recurring.every_days);
-    }
+    // Validity from the packs (validity_rule / recurring protocol), then the act's next_due, else none: never a fixed duration.
+    const entity = subject.type === 'dog' ? await this.params.entityOf('dog', farm, resolved) : null;
+    const validUntil = certificateValidUntil(ev, entity, this.params.protocols(resolved, subject.species, subject.production_type));
+    // The signed payload carries NO chip number and no owner data: it is readable base64url inside the QR url (GOV-06).
     const payload: CertPayload = {
       v: 1,
       id: ev.id,
@@ -58,10 +59,10 @@ export class CertificatesService {
       disease_label: this.params.label(resolved, ev.disease),
       event_date: ev.event_date,
       valid_until: validUntil,
-      chip_number: (subject.entity as { chip_number?: string | null }).chip_number ?? null,
       iss: 'recallfarm',
     };
-    return { ev, farm, subject, payload };
+    const chip = (subject.entity as { chip_number?: string | null }).chip_number ?? null;
+    return { ev, farm, subject, payload, chip };
   }
 
   sign(payload: CertPayload): string {
@@ -92,19 +93,20 @@ export class CertificatesService {
         disease_code: p.disease,
         event_date: p.event_date,
         valid_until: p.valid_until,
-        expired: p.valid_until < todayIn(),
+        expired: p.valid_until ? p.valid_until < todayIn() : null,
       };
     } catch {
       return invalid('contenu_illisible');
     }
   }
 
-  async pdf(user: AuthUser, id: string): Promise<Buffer> {
-    const { ev, payload } = await this.load(user, id);
+  async pdf(user: AuthUser, id: string, compress = true): Promise<Buffer> {
+    const { ev, farm, payload, chip } = await this.load(user, id);
+    const owner = await this.ds.getRepository(User).findOne({ where: { id: farm.owner_id } });
     const qr = this.sign(payload);
     const url = `${config().publicVerifyUrl}?payload=${encodeURIComponent(qr)}`;
     const png = await QRCode.toBuffer(url, { errorCorrectionLevel: 'M', margin: 1, width: 220 });
-    return renderPdf(ev, payload, png);
+    return renderPdf(ev, payload, png, compress, { chip, owner_full_name: owner?.full_name ?? null });
   }
 }
 
@@ -112,7 +114,7 @@ export class CertificatesService {
  * Server-side PDF (web, support, printing by a vet). Shared with third parties: no owner phone, no owner name, and not the
  * farm name either (it can be a person's name) - GOV-06, T-35. The phone app builds its own PDF offline (ADR-014).
  */
-export function renderPdf(ev: Pick<HealthEvent, 'product' | 'product_batch_no' | 'performed_by'>, p: CertPayload, qrPng: Buffer, compress = true): Promise<Buffer> {
+export function renderPdf(ev: Pick<HealthEvent, 'product' | 'product_batch_no' | 'performed_by'>, p: CertPayload, qrPng: Buffer, compress = true, extra: { chip?: string | null; owner_full_name?: string | null } = {}): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A5', margin: 36, info: { Title: `Certificat ${p.disease_label} — ${p.animal_name}`, Author: 'RecallFarm' }, compress });
     const chunks: Buffer[] = [];
@@ -123,19 +125,13 @@ export function renderPdf(ev: Pick<HealthEvent, 'product' | 'product_batch_no' |
     doc.fillColor('#111827').fontSize(14).text('Certificat de vaccination', { underline: false });
     doc.moveDown(0.5);
     doc.fontSize(10).fillColor('#374151');
-    const line = (k: string, v: string | null | undefined) => doc.font('Helvetica-Bold').text(`${k} : `, { continued: true }).font('Helvetica').text(v ?? '—');
-    line('Sujet', p.animal_name);
-    line('Espèce', p.species);
-    if (p.chip_number) line('Puce', p.chip_number);
-    line('Maladie', p.disease_label);
-    line('Date de l’acte', p.event_date);
-    line('Produit / lot', [ev.product, ev.product_batch_no].filter(Boolean).join(' · ') || null);
-    line('Réalisé par', ev.performed_by);
-    line('Valide jusqu’au', p.valid_until);
+    for (const [k, v] of certificateLines({ ...p, ...extra, chip_number: extra.chip, product: ev.product, product_batch_no: ev.product_batch_no, performed_by: ev.performed_by, expired: !!p.valid_until && p.valid_until < todayIn() })) {
+      doc.font('Helvetica-Bold').text(`${k} : `, { continued: true }).font('Helvetica').text(v);
+    }
     doc.moveDown(0.5);
     doc.image(qrPng, { fit: [150, 150] });
     doc.moveDown(0.3);
-    doc.fontSize(8).fillColor('#6b7280').text('Scannez le QR code pour vérifier l’authenticité (signature Ed25519). Aucune donnée personnelle du propriétaire n’est incluse.');
+    doc.fontSize(8).fillColor('#6b7280').text('Scannez le QR code pour vérifier l’authenticité (signature Ed25519). Ni le téléphone ni le nom complet du propriétaire ne figurent sur ce document.');
     doc.end();
   });
 }

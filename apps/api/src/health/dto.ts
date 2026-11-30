@@ -115,3 +115,23 @@ export class VerifyQuery {
 export class InboxQuery {
   @ApiProperty() @IsUUID() farm_id: string;
 }
+
+/** `GET /health-events/:id/certificate.json` (EF-VAC-06): the signed QR payload and the page it opens. No personal data. */
+export class CertificateView {
+  @ApiProperty({ description: 'base64url(json).signature (Ed25519) ; la charge ne contient ni puce ni donnée du propriétaire' }) qr_payload: string;
+  @ApiProperty({ type: String, nullable: true, example: '2027-10-25', description: 'Validité issue des packs (validity_rule / protocole récurrent), sinon next_due de l\'acte, sinon null' }) valid_until: string | null;
+  @ApiProperty({ example: 'https://app.example.org/verifier?payload=abc.def', description: 'Ce que le QR du PDF encode' }) verify_url: string;
+}
+
+/** `GET /certificates/verify` (public): what a third party sees. */
+export class CertificateVerifyView {
+  @ApiProperty() valid: boolean;
+  @ApiPropertyOptional({ description: 'signature_invalide | contenu_illisible (si valid = false)' }) reason?: string;
+  @ApiProperty({ type: String, nullable: true }) animal_name: string | null;
+  @ApiProperty({ type: String, nullable: true }) species: string | null;
+  @ApiProperty({ type: String, nullable: true }) disease: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) disease_code?: string | null;
+  @ApiProperty({ type: String, nullable: true }) event_date: string | null;
+  @ApiProperty({ type: String, nullable: true }) valid_until: string | null;
+  @ApiProperty({ type: Boolean, nullable: true }) expired: boolean | null;
+}

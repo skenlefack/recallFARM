@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
-import { ApiBearerAuth, ApiProduces, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { DataSource } from 'typeorm';
 import { AccessService } from '../common/access.service';
@@ -11,7 +11,7 @@ import { Reminder } from '../database/entities';
 import { ParamsService } from '../params/params.service';
 import { CertificatesService } from './certificates.service';
 import {
-  CancelDto, ConfirmReminderDto, CreateHealthEventDto, HealthEventsQuery, ProtocolsQuery, RemindersQuery, SnoozeDto, TaskDto, TasksQuery, VerifyQuery,
+  CancelDto, ConfirmReminderDto, CreateHealthEventDto, HealthEventsQuery, ProtocolsQuery, RemindersQuery, SnoozeDto, TaskDto, TasksQuery, VerifyQuery, CertificateView, CertificateVerifyView,
 } from './dto';
 import { HealthEventInput, HealthEventsService } from './health-events.service';
 import { OPEN_STATUSES, RemindersService } from './reminders.service';
@@ -63,12 +63,14 @@ export class HealthController {
   }
 
   @Get('health-events/:id/certificate.json')
+  @ApiOkResponse({ type: CertificateView })
   certificateJson(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.certificates.json(user, id);
   }
 
   @Public()
   @Get('certificates/verify')
+  @ApiOkResponse({ type: CertificateVerifyView })
   verify(@Query() q: VerifyQuery) {
     return this.certificates.verify(q.payload);
   }

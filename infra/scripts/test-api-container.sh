@@ -16,6 +16,7 @@ REGISTRY=$REG
 TAG=$TAG
 NODE_ENV=production
 TZ=Africa/Douala
+PUBLIC_VERIFY_URL=https://test.invalid/verifier
 POSTGRES_USER=recallfarm
 POSTGRES_DB=recallfarm
 POSTGRES_PASSWORD=$SUPW
