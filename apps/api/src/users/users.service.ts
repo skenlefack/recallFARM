@@ -135,6 +135,15 @@ export class UsersService {
     await repo.createQueryBuilder().insert().into(Consent).values(row).orIgnore().execute();
     const stored = await repo.findOne({ where: { id: body.id } });
     if (!stored || stored.user_id !== user.id) throw Errors.conflict('Identifiant de consentement déjà utilisé : en générer un autre');
+    // Same id, another content (e.g. a withdrawal): never answered as recorded (contre-revue n1), like a payment replay.
+    const same =
+      stored.scope === row.scope &&
+      stored.granted === row.granted &&
+      stored.text_version === row.text_version &&
+      stored.channel === row.channel &&
+      stored.organisation_id === row.organisation_id &&
+      stored.farm_id === row.farm_id;
+    if (!same) throw Errors.conflict('Identifiant de consentement déjà utilisé pour un autre contenu : en générer un autre', { existing_id: stored.id });
     return stored;
   }
 

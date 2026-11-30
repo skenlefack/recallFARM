@@ -136,8 +136,13 @@ describe('revue contrats v6 : POST idempotents sans reecriture, curseurs forges,
     const body = { id: randomUUID(), scope: 'messages_sms', granted: false, text_version: '2026-10' };
     const first = await http.post('/v1/me/consents').set(auth).send(body).expect(201);
     await new Promise((r) => setTimeout(r, 30));
-    const again = await http.post('/v1/me/consents').set(auth).send({ ...body, granted: true }).expect(201);
+    const again = await http.post('/v1/me/consents').set(auth).send(body).expect(201);
     expect(again.body).toEqual(first.body);
+    // Same id, another content (a withdrawal turned into a grant): 409, never answered as recorded (contre-revue n1).
+    for (const other of [{ granted: true }, { scope: 'messages_whatsapp' }, { text_version: '2026-11' }, { channel: 'ussd' }]) {
+      const r = await http.post('/v1/me/consents').set(auth).send({ ...body, ...other }).expect(409);
+      expect(r.body.error).toMatchObject({ code: 'CONFLICT', details: { existing_id: body.id } });
+    }
     const [row] = await sql(`SELECT granted, granted_at, revoked_at FROM consents WHERE id = $1`, [body.id]);
     expect(row.granted).toBe(false);
     expect(new Date(row.granted_at).toISOString()).toBe(first.body.granted_at);
@@ -177,7 +182,12 @@ describe('revue contrats v6 : POST idempotents sans reecriture, curseurs forges,
     expect(before[0].farm_id).toBe(a.farm);
     await http.post('/v1/mating-checks').set(b.auth).send({ id, species: 'chien', sire_id: b.sire, dam_id: b.dam }).expect(409);
     expect(await sql(`SELECT * FROM mating_checks WHERE id = $1`, [id])).toEqual(before);
-    await http.post('/v1/mating-checks').set(a.auth).send({ id, species: 'chien', sire_id: a.sire, dam_id: a.dam, threshold: 0.5 }).expect(200);
+    // Identical replay: same answer, stored check unchanged; other parameters: 409 (contre-revue n2), stored check unchanged.
+    const replay = await http.post('/v1/mating-checks').set(a.auth).send({ id, species: 'chien', sire_id: a.sire, dam_id: a.dam }).expect(200);
+    expect(replay.body).toMatchObject({ id, sire_id: a.sire, dam_id: a.dam });
+    for (const other of [{ threshold: 0.5 }, { generations: 2 }, { species: 'autre' }]) {
+      await http.post('/v1/mating-checks').set(a.auth).send({ id, species: 'chien', sire_id: a.sire, dam_id: a.dam, ...other }).expect(409);
+    }
     expect(await sql(`SELECT * FROM mating_checks WHERE id = $1`, [id])).toEqual(before);
   });
 
@@ -187,7 +197,8 @@ describe('revue contrats v6 : POST idempotents sans reecriture, curseurs forges,
       const r = await http.get(`/v1/farms?cursor=${forge(raw)}`).set(auth).expect(422);
       expect(r.body.error.fields).toEqual({ cursor: 'curseur invalide' });
     }
-    for (const raw of ['{"o":10}', '{"k":"2026-11-30T08:00:00Z","i":"x"}']) {
+    const someId = '00000000-0000-4000-8000-000000000001';
+    for (const raw of ['{"o":10}', '{"k":"2026-11-30T08:00:00Z","i":"x"}', `{"k":"2026-02-30T08:00:00.123456Z","i":"${someId}"}`, `{"k":"0000-01-01T00:00:00.000000Z","i":"${someId}"}`]) {
       const r = await http.get(`/v1/me/consents?cursor=${forge(raw)}`).set(auth).expect(422);
       expect(r.body.error.fields).toEqual({ cursor: 'curseur invalide' });
     }

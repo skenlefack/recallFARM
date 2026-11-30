@@ -28,7 +28,7 @@ describe('cursors: a forged cursor is a 422 fields.cursor, never a 500 (revue co
   it('keyset cursor: timestamp with microseconds and UUID only', () => {
     const id = '00000000-0000-4000-8000-000000000001';
     expect(decodeKeyset(encodeKeyset('2026-11-30T08:00:00.123456Z', id))).toEqual({ at: '2026-11-30T08:00:00.123456Z', id });
-    for (const raw of ['{"k":"2026-11-30","i":"x"}', `{"k":"2026-11-30T08:00:00Z","i":"${id}"}`, `{"k":"2026-11-30T08:00:00.123456Z","i":"pas-un-uuid"}`, `{"k":"2026-13-45T08:00:00.123456Z","i":"${id}"}`, '{}', 'x']) {
+    for (const raw of ['{"k":"2026-11-30","i":"x"}', `{"k":"2026-11-30T08:00:00Z","i":"${id}"}`, `{"k":"2026-11-30T08:00:00.123456Z","i":"pas-un-uuid"}`, `{"k":"2026-13-45T08:00:00.123456Z","i":"${id}"}`, `{"k":"2026-02-30T08:00:00.123456Z","i":"${id}"}`, `{"k":"0000-01-01T00:00:00.000000Z","i":"${id}"}`, `{"k":"2026-11-31T08:00:00.123456Z","i":"${id}"}`, '{}', 'x']) {
       expect(() => decodeKeyset(forge(raw))).toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
     }
   });

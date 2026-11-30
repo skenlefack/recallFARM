@@ -46,7 +46,11 @@ export function encodeKeyset(at: string, id: string): string {
 export function decodeKeyset(cursor: string): { at: string; id: string } {
   try {
     const o = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    if (typeof o?.k === 'string' && PG_TIMESTAMP.test(o.k) && !Number.isNaN(Date.parse(o.k)) && typeof o.i === 'string' && UUID.test(o.i)) return { at: o.k, id: o.i };
+    // Well formed AND a real instant (contre-revue n3): the round trip through toISOString refuses 30 February, and the year
+    // must be at least 1 (PostgreSQL has no year 0).
+    const ms = typeof o?.k === 'string' && PG_TIMESTAMP.test(o.k) ? Date.parse(o.k) : NaN;
+    const real = !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 23) === o.k.slice(0, 23) && Number(o.k.slice(0, 4)) >= 1;
+    if (real && typeof o.i === 'string' && UUID.test(o.i)) return { at: o.k, id: o.i };
   } catch {
     /* unreadable cursor: refused below */
   }
