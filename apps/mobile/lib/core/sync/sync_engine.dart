@@ -16,6 +16,16 @@ import 'connectivity_service.dart';
 /// in a row. Not an error: entries are kept and sent as soon as it answers.
 enum SyncPhase { idle, syncing, error, offline, busy }
 
+/// The active farm was no longer shared with this user and was purged (EF-CON-02, D3): its name, and the farm
+/// the session switched to (null: no farm left on this phone).
+class FarmRevocation {
+  const FarmRevocation({required this.seq, required this.farmName, this.switchedTo, this.switchedToName});
+  final int seq;
+  final String farmName;
+  final String? switchedTo;
+  final String? switchedToName;
+}
+
 /// Delta sync (dossier 04 §4, 05 §20):
 /// 1. push the outbox in batches of 200, parents first, idempotent by (id, client_rev);
 /// 2. replay queued REST actions (confirm, snooze, ack…);
@@ -50,6 +60,9 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Called for every pulled alert row (critical alert notification).
   void Function(Map<String, dynamic> alert)? onAlertPulled;
+
+  /// Last purge of the ACTIVE farm (revoked share), for the app to tell the user; null if none yet.
+  FarmRevocation? lastRevocation;
 
   SyncPhase phase = SyncPhase.idle;
   DateTime? lastSyncAt;
@@ -380,7 +393,14 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         final entry = byId[id];
         if (id == null || entry == null) continue;
         handled.add(id);
-        await db.markRejected(entry.seq, (r['error'] ?? 'rejected').toString());
+        final error = r['error'];
+        final details = error is Map ? error['details'] : null;
+        if (details is Map && details['rule'] == 'DELETED') {
+          // Deleted by the owner (409 DELETED): the local copy goes, the change is shown as refused for good.
+          await db.markDeletedOnServer(entry.seq, entry.entity, id, S(session.language).t('rejected_deleted'));
+          continue;
+        }
+        await db.markRejected(entry.seq, rejectedLabel(error));
       }
       // Anything the server did not mention: count an attempt; stop if no progress.
       final unhandled = chunk.where((e) => !handled.contains(e.entityId)).toList();
@@ -389,6 +409,18 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       }
       if (handled.isEmpty) return;
     }
+  }
+
+  /// Text of a refused change for Settings: the server message (`error.message`), else its code.
+  @visibleForTesting
+  static String rejectedLabel(Object? error) {
+    if (error is Map) {
+      final m = error['message']?.toString();
+      if (m != null && m.isNotEmpty) return m;
+      final c = error['code']?.toString();
+      if (c != null && c.isNotEmpty) return c;
+    }
+    return (error ?? 'rejected').toString();
   }
 
   // ------------------------------------------------------------------ actions
@@ -452,6 +484,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _pull() async {
     var since = int.tryParse(await db.getKv(_kCursor) ?? '') ?? 0;
     final entities = kSyncedEntities.join(',');
+    final revoked = <String>{};
     for (var page = 0; page < 50; page++) {
       final Map<String, dynamic> res;
       try {
@@ -470,6 +503,9 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
           _pullLimit = nextPageSize(_pullLimit, timedOut: true, minimum: 50, maximum: AppConfig.pullLimit);
         }
         rethrow;
+      }
+      for (final f in res['revoked_farm_ids'] is List ? res['revoked_farm_ids'] as List : const []) {
+        if (f != null) revoked.add(f.toString());
       }
       final changes = res['changes'] is List ? res['changes'] as List : const [];
       final rows = <RemoteRow>[];
@@ -497,6 +533,35 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       await db.setKv(_kCursor, since.toString());
       if (res['has_more'] != true) break;
     }
+    await applyRevocations(revoked);
+  }
+
+  /// Purges the farms no longer shared with this user (sent at every pull until shared again: idempotent) and,
+  /// when the active farm is one of them, switches to another farm of the phone or to no farm.
+  @visibleForTesting
+  Future<void> applyRevocations(Set<String> revoked) async {
+    if (revoked.isEmpty) return;
+    final active = session.farmId;
+    final activeRow = active == null ? null : await db.get('farms', active);
+    final purged = await db.purgeFarms(revoked, ownerUserId: session.userId);
+    if (purged.isEmpty) return;
+    debugPrint('SyncEngine: ${purged.length} farm(s) no longer shared, purged');
+    if (active == null || !purged.contains(active)) return;
+    final others = await db.list('farms', orderBy: 'created_at ASC');
+    final next = others.isEmpty ? null : others.first;
+    final nextId = next?['id']?.toString();
+    if (nextId != null) {
+      await session.setFarm(nextId);
+    } else {
+      await session.clearFarm();
+    }
+    lastRevocation = FarmRevocation(
+      seq: (lastRevocation?.seq ?? 0) + 1,
+      farmName: activeRow?['name']?.toString() ?? '',
+      switchedTo: nextId,
+      switchedToName: next?['name']?.toString(),
+    );
+    _notify();
   }
 
   /// Row fields not sent in a push: the server overwrites them anyway (`id` is

@@ -151,6 +151,8 @@ class AppSession extends ChangeNotifier {
     }
     notifyListeners();
   }
+  /// No active farm any more (the last one was no longer shared, EF-CON-02): back to the screen without farm.
+  Future<void> clearFarm() => _update(() => farmId = null);
   Future<void> setLanguage(String lang) => _update(() => language = lang);
   Future<void> setName(String value) => _update(() => name = value);
 

@@ -9,6 +9,7 @@ import 'core/data/providers.dart';
 import 'core/data/models.dart';
 import 'core/i18n/strings.dart';
 import 'core/router/app_router.dart';
+import 'core/sync/sync_engine.dart';
 import 'core/theme/app_theme.dart';
 import 'core/util/format.dart';
 
@@ -21,6 +22,8 @@ class RecallFarmApp extends ConsumerStatefulWidget {
 
 class _RecallFarmAppState extends ConsumerState<RecallFarmApp> {
   final _rootKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+  final _messengerKey = GlobalKey<ScaffoldMessengerState>(debugLabel: 'messenger');
+  int _shownRevocation = 0;
   late final GoRouter _router;
   StreamSubscription<String>? _tapSub;
   Timer? _debounce;
@@ -68,9 +71,28 @@ class _RecallFarmAppState extends ConsumerState<RecallFarmApp> {
     return res?.label(code, lang) ?? code;
   }
 
+  /// The active farm was no longer shared and was purged (EF-CON-02): say so; with no farm left, the reminder
+  /// notifications of the purged farm are cancelled (no reminders provider runs any more to reschedule them).
+  void _onRevocation(FarmRevocation r, String lang) {
+    if (r.seq <= _shownRevocation) return;
+    _shownRevocation = r.seq;
+    final s = S(lang);
+    final text = r.switchedTo == null
+        ? s.t('farm_revoked_none', {'name': r.farmName})
+        : s.t('farm_revoked_switched', {'name': r.farmName, 'other': r.switchedToName ?? ''});
+    _messengerKey.currentState?.showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 8)));
+    if (r.switchedTo == null) {
+      unawaited(ref.read(notificationServiceProvider).scheduleReminders(const [], title: (_, __) => '', body: (_, __) => ''));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final lang = ref.watch(sessionProvider.select((s) => s.language));
+    ref.listen<SyncEngine>(syncEngineProvider, (_, sync) {
+      final r = sync.lastRevocation;
+      if (r != null) _onRevocation(r, lang);
+    });
     final hasFarm = ref.watch(sessionProvider.select((s) => s.farmId != null));
     if (hasFarm) {
       ref.listen<AsyncValue<List<ReminderView>>>(remindersProvider, (prev, next) {
@@ -86,6 +108,7 @@ class _RecallFarmAppState extends ConsumerState<RecallFarmApp> {
       supportedLocales: const [Locale('fr'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: _router,
+      scaffoldMessengerKey: _messengerKey,
       builder: (context, child) {
         // Accessibility: honour text scaling up to 1.3 (layouts are tested at 360×640).
         final mq = MediaQuery.of(context);

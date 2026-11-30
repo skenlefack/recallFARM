@@ -77,6 +77,9 @@ const Map<String, String> kStringsFr = {
   'last_sync': 'Dernière synchro : {date} {time}',
   'sync_now': 'Synchroniser maintenant',
   'rejected_n': '{n} saisie(s) refusée(s) par le serveur',
+  'rejected_deleted': "Supprimé par le propriétaire : cette modification n'a pas été envoyée.",
+  'farm_revoked_switched': "La ferme « {name} » n'est plus partagée avec vous : ses données ont été retirées de ce téléphone. Ferme affichée : {other}.",
+  'farm_revoked_none': "La ferme « {name} » n'est plus partagée avec vous : ses données ont été retirées de ce téléphone.",
   'provisional_account_hint': 'Compte local provisoire : vérifiez votre numéro (OTP) pour synchroniser.',
 
   // Onboarding

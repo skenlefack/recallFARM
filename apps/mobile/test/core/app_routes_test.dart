@@ -8,6 +8,7 @@ import 'package:recallfarm/app.dart';
 import 'package:recallfarm/core/data/models.dart';
 import 'package:recallfarm/core/data/providers.dart';
 import 'package:recallfarm/core/notifications/notification_service.dart';
+import 'package:recallfarm/core/sync/sync_engine.dart';
 import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/util/dates.dart';
 
@@ -128,5 +129,31 @@ void main() {
     expect(notifs.bodies[2], contains('En retard'));
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('D3: active farm no longer shared: the user is told (fr), reminders cancelled when no farm is left', (t) async {
+    final notifs = _Notifs();
+    final rig = _rig();
+    await boot(t, rig, notifs);
+    await t.pump(const Duration(seconds: 3));
+    rig.sync.lastRevocation = const FarmRevocation(seq: 1, farmName: 'Ferme Awa', switchedTo: 'f2', switchedToName: 'Ferme Bello');
+    rig.sync.notifyListeners();
+    await t.pump();
+    expect(find.text("La ferme « Ferme Awa » n'est plus partagée avec vous : ses données ont été retirées de ce téléphone. Ferme affichée : Ferme Bello."), findsOneWidget);
+    final before = notifs.scheduled.length;
+    rig.sync.notifyListeners(); // same revocation: not told twice
+    await t.pump();
+    // The user closes it: a duplicate (same revocation told twice) would show next and hide the next message.
+    ScaffoldMessenger.of(t.element(find.textContaining('Ferme Awa'))).removeCurrentSnackBar();
+    await t.pump();
+    expect(find.textContaining('Ferme Awa'), findsNothing);
+    rig.sync.lastRevocation = const FarmRevocation(seq: 2, farmName: 'Ferme Bello');
+    rig.sync.notifyListeners();
+    await t.pump();
+    expect(find.text("La ferme « Ferme Bello » n'est plus partagée avec vous : ses données ont été retirées de ce téléphone."), findsOneWidget);
+    expect(notifs.scheduled.length, greaterThan(before));
+    expect(notifs.scheduled.last, isEmpty, reason: 'no farm left: every reminder notification is cancelled');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 9));
   });
 }
