@@ -35,7 +35,9 @@ export async function createApp(opts: { databaseUrl?: string; logger?: boolean }
 /** Global pipes/filters/security shared by main, e2e tests and the OpenAPI export. */
 export function configureApp(app: NestExpressApplication): void {
   const cfg = config();
-  app.set('trust proxy', 1);
+  // req.ip = l'adresse ajoutee par le DERNIER proxy de la pile (gateway nginx : X-Forwarded-For = entree client + $remote_addr, ou $remote_addr
+  // est l'IP reelle grace a set_real_ip_from) : les entrees de gauche, forgeables par le client, sont ignorees. Nombre de sauts explicite, jamais `true`.
+  app.set('trust proxy', cfg.trustProxyHops);
   app.setGlobalPrefix('v1');
   // First middleware: also observes what the body parser refuses (400 invalid JSON, 413) and the requests dropped by the client.
   app.use(httpMetricsMiddleware(app.get(MetricsService)));

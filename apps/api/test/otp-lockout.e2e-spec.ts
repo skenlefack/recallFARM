@@ -101,6 +101,25 @@ describe('OTP : verrouillage progressif de bout en bout', () => {
   });
 });
 
+describe('IP derriere le gateway : X-Forwarded-For forge (trust proxy = 1 saut)', () => {
+  afterEach(() => {
+    process.env.OTP_IP_MAX_FAILS = '1000';
+    reloadConfig();
+  });
+
+  it('des entrees forgees a gauche ne contournent pas le plafond par IP : seule l entree ajoutee par le gateway (a droite) compte', async () => {
+    process.env.OTP_IP_MAX_FAILS = '4';
+    reloadConfig();
+    const real = '198.51.100.77'; // ce que le gateway ajoute a droite
+    const badFrom = (phone: string, xff: string) => http.post('/v1/auth/otp/verify').set('X-Forwarded-For', xff).send({ phone, code: '000000' });
+    for (let i = 0; i < 4; i++) await badFrom(`+23769099${String(100 + i)}`, `10.9.${i}.1, ${real}`).expect(401); // gauche differente a chaque fois
+    const blocked = await badFrom('+237690990999', `10.9.99.1, ${real}`);
+    expect(blocked.status).toBe(429); // meme IP reelle : bloque malgre les adresses forgees
+    // une autre IP reelle (autre entree a droite) n est pas touchee
+    await badFrom('+237690990998', '10.9.0.1, 198.51.100.78').expect(401);
+  });
+});
+
 describe('seed de demonstration en production (revue securite m-c)', () => {
   const sql = async (q: string) => {
     const c = new Client({ connectionString: TEST_DB });

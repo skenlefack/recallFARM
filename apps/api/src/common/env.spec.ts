@@ -2,9 +2,13 @@
 import { isProductionEnv } from './env';
 
 describe('isProductionEnv', () => {
-  it('development et test (casse et espaces ignores) sont les seuls environnements de developpement ; NODE_ENV absent = developpement', () => {
-    expect(isProductionEnv({})).toBe(false);
+  it('development et test (casse et espaces ignores) sont les seuls environnements de developpement', () => {
     for (const v of ['development', 'test', 'Development', ' TEST ']) expect(isProductionEnv({ NODE_ENV: v })).toBe(false);
+  });
+
+  it('NODE_ENV absent = production (securite par defaut : le developpement local doit le declarer)', () => {
+    expect(isProductionEnv({})).toBe(true);
+    expect(isProductionEnv({ PATH: '/bin' })).toBe(true);
   });
 
   it('prod, staging, production, valeurs inconnues ou vides = production (fail-closed)', () => {

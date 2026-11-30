@@ -40,7 +40,7 @@ export const MIN_SECRET_LENGTH = 32;
 export function loadConfig() {
   const env = process.env;
   // Liste blanche (common/env.ts) : seuls `development` et `test` activent les fonctions de dev ; toute autre valeur = production.
-  const nodeEnv = env.NODE_ENV === undefined ? 'development' : env.NODE_ENV.trim().toLowerCase();
+  const nodeEnv = env.NODE_ENV === undefined ? 'production' : env.NODE_ENV.trim().toLowerCase(); // absent = production (common/env.ts)
   const production = isProductionEnv(env);
   const cfg = {
     nodeEnv,
@@ -120,6 +120,8 @@ export function loadConfig() {
     otpMaxRequestsPerDay: bounded('OTP_MAX_REQUESTS_PER_DAY', env.OTP_MAX_REQUESTS_PER_DAY, 10, 1, 10_000),
     otpMaxVerifyPerDay: bounded('OTP_MAX_VERIFY_PER_DAY', env.OTP_MAX_VERIFY_PER_DAY, 30, 1, 10_000),
     otpIpMaxFails: bounded('OTP_IP_MAX_FAILS', env.OTP_IP_MAX_FAILS, 100, 1, 100_000),
+    /** Nombre de PROXYS de la pile devant l'API (le gateway nginx = 1) dont on croit X-Forwarded-For : jamais `true`, jamais de confiance illimitee. 0 = API exposee directement. */
+    trustProxyHops: bounded('TRUST_PROXY_HOPS', env.TRUST_PROXY_HOPS, 1, 0, 5),
     otpIpWindowS: bounded('OTP_IP_WINDOW_S', env.OTP_IP_WINDOW_S, 3600, 60, 86_400),
     inboundSecret: env.INBOUND_SECRET || '',
     /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
