@@ -353,9 +353,13 @@ dates `YYYY-MM-DD` dans le fuseau du pays ; horodatages UTC). Aucun fuseau n'est
 
 ## 7. États et workflows (`workflow`, EF-PAR-08, TS et Dart)
 
-> **En attente de contre-signature de l'architecte** (demande du 2026-12-01 dans `docs/plan/requests.md`, branche
-> `feat/P2-v8-workflows`). Dossier `12` §3 (type `workflow`, niveaux global et org), §6 (moteur « États et workflows » :
-> serveur autorité, mobile anticipation hors ligne), `01` §5.3 et §5.5 (demande de service, séjour en pension).
+> **Contre-signé par l'architecte le 2026-12-01** (demande du 2026-12-01 dans `docs/plan/requests.md`, branche
+> `feat/P2-v8-workflows`) : schéma, actions en liste fermée rendues sans exécution, limites, codes d'erreur, résolution
+> générique global/org, ajout de `vectors/workflows.json` ; décisions Q-PAR-WF-01 à 04 dans `docs/plan/questions.md`
+> (niveau hors global/org en avertissement jusqu'à la décision du PO ; forme antérieure tolérée ; graphe en
+> avertissement ; longueur des expressions bornée au niveau du langage, à livrer à part ; écarts de résolution Dart à
+> aligner sur le TS, à livrer à part). Dossier `12` §3 (type `workflow`, niveaux global et org), §6 (moteur « États et
+> workflows » : serveur autorité, mobile anticipation hors ligne), `01` §5.3 et §5.5 (demande de service, séjour en pension).
 
 Moteur générique : il décrit les états et transitions d'une entité configurable (séjour en pension, campagne, demande
 de service). Le code ne connaît ni l'entité, ni ses états, ni ses règles : tout vient du pack. Implémentations :
@@ -462,14 +466,22 @@ le studio la contrôle en plus (§7.6).
 
 ### 7.6 Résolution par niveau et contrôles du studio
 - **Niveaux** : `global` et `org` (dossier `12` §3). Un workflow d'un autre niveau est accepté avec un
-  **avertissement** tant que Q-PAR-WF-01 est ouverte (`filiere.canin` 1.0.0 et 1.1.0 portent `boarding_admission`).
+  **avertissement** tant que le PO n'a pas tranché la partie produit de Q-PAR-WF-01 (`filiere.canin` 1.0.0 et 1.1.0
+  portent `boarding_admission`). Si le PO maintient global/org seulement, l'avertissement devient une **erreur** pour
+  tout workflow nouveau ou modifié hors de ces niveaux (la forme antérieure tolérée reste un avertissement).
 - **Résolution** : la résolution générique (§1), clé `workflow:<code>`, sans règle propre. Le workflow résolu est ce
   qu'exécutent les deux moteurs. Le niveau qui définit le workflow déclare ses politiques ; recommandé : `states`,
   `initial`, `final` en `verrouillee`, `transitions` en `ajout_seulement` (une organisation ajoute des transitions et
   remplace, par code, les propriétés non verrouillées d'une transition : actions, garde si non verrouillée), et
-  `transitions.from`, `transitions.to`, `transitions.guard` en `verrouillee` pour les règles sanitaires. **Sans
+  `transitions.from`, `transitions.to`, `transitions.guard` en `verrouillee` pour protéger les transitions existantes
+  (insuffisant seul pour une règle sanitaire : voir la limite ci-dessous). **Sans
   politique, une organisation remplace toute la liste `transitions`** (`libre`) : le studio le révèle par les
   avertissements de graphe ci-dessous. Une organisation peut aussi définir son propre workflow (code absent du global).
+  **Limite de `ajout_seulement` (contre-signature)** : verrouiller `transitions.guard` protège la garde des transitions
+  **existantes**, pas l'état d'arrivée : une organisation peut ajouter une transition parallèle sans garde vers le même
+  état (ex. `demande` → `admis` sans contrôle rage). Pour une règle sanitaire ou réglementaire qui ne doit pas être
+  contournée (RG-DRE-02), le niveau qui définit le workflow déclare `transitions` en `verrouillee` ; `ajout_seulement`
+  est réservé aux workflows où ajouter un chemin est acceptable.
 - **Exécution** : un workflow résolu invalide (ex. transition ajoutée vers un état inconnu) n'est jamais exécuté
   partiellement : `invalid_workflow` sur toute demande, des deux côtés.
 - **Studio** (`workflowIssues`, `apps/api/src/studio/pack-validation.ts`, appelé par `validatePack` et la validation
