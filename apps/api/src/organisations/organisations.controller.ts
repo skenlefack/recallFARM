@@ -5,8 +5,8 @@ import { AuthUser, CurrentUser } from '../common/auth';
 import { decodeCursor, encodeCursor, PageQuery } from '../common/pagination';
 import { OrganisationsService } from './organisations.service';
 
-/** Codes and aliases of the packs: ASCII, snake case (letters of either case accepted: aliases are normalised server side). */
-const SNAKE_ASCII = /^[A-Za-z][A-Za-z0-9_]*$/;
+/** Codes and aliases of the packs: ASCII, snake case (ENGINES §4: 1 to 50 characters, may start with a digit; letters of either case accepted, aliases are normalised server side). */
+const SNAKE_ASCII = /^[A-Za-z0-9_]{1,50}$/;
 
 export class DashboardQuery {
   @ApiPropertyOptional({ example: '2026-W44' }) @IsOptional() @Matches(/^\d{4}-W\d{2}$/) week?: string;

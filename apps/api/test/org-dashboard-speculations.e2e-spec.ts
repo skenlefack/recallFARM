@@ -186,10 +186,16 @@ describe("R-SPEC-5 — tableau de bord d'organisation, packs fictifs", () => {
     }
   });
 
-  it('m1: disease and speculation are strict snake ASCII codes of at most 64 characters', async () => {
-    for (const q of ['disease=mal%20a', 'disease=mal-a', `disease=${'a'.repeat(65)}`, 'speculation=al%27pha', `speculation=${'a'.repeat(65)}`, 'speculation=%C3%A9', 'disease=1a']) {
+  it('m1: disease and speculation are strict snake ASCII codes of at most 50 characters', async () => {
+    for (const q of ['disease=mal%20a', 'disease=mal-a', `disease=${'a'.repeat(51)}`, 'speculation=al%27pha', `speculation=${'a'.repeat(51)}`, 'speculation=%C3%A9']) {
       await dashboard(org, `?${q}`).expect(422);
     }
+  });
+
+  it('n1: a code starting with a digit is valid (ENGINES §4): unknown speculation 200, unknown disease 422 from the packs, not from the pattern', async () => {
+    expect((await dashboard(org, '?speculation=1a&disease=mal_a').expect(200)).body.kpis.total_farmers).toBe(0);
+    const r = await dashboard(org, '?disease=1a').expect(422);
+    expect(r.body.error.fields.disease).toBe('maladie inconnue du référentiel');
   });
 
   it('m4: farms stored as typed (blanks, upper case) are counted by the filter and the coverage', async () => {
