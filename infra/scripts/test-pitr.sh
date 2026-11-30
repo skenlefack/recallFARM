@@ -45,7 +45,7 @@ done
 CIPHER=$("${D[@]}" exec -T pgbackrest jq -r '.[0].cipher' /tmp/info.json)
 [ "$CIPHER" = aes-256-cbc ] || ko "depot non chiffre en aes-256-cbc (cipher=$CIPHER)"
 # objet brut dans MinIO : un depot chiffre commence par "Salted__" ; un depot en clair contiendrait "[backrest]"
-docker cp rfpitr-minio-1:/data/rf-pitr "$T/objs" >/dev/null 2>&1 || ko "copie des objets MinIO impossible"
+docker cp rfpitr-minio-1:/data/rf-pitr "$(hostpath "$T")/objs" >/dev/null || ko "copie des objets MinIO impossible"
 grep -rqa "Salted__" "$T/objs" || ko "aucun objet chiffre (Salted__) dans le depot S3"
 if grep -rqa "\[backrest\]" "$T/objs"; then ko "backup.info lisible en clair dans le depot S3"; fi
 log "depot S3 verifie : cipher=$CIPHER, objets bruts chiffres (Salted__), aucun fichier de controle en clair"
