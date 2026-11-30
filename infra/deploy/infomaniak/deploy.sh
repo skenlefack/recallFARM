@@ -53,8 +53,9 @@ if [ ! -f .env ]; then
 else
   echo ".env existant conserve"
 fi
-# Serveur deja installe : METRICS_TOKEN manquant (l API refuse de demarrer en production sans lui).
-if ! grep -q '^METRICS_TOKEN=' .env; then echo "METRICS_TOKEN=$(openssl rand -hex 24)" >> .env; fi
+# Garde-fou (revue securite M8) : secrets absents generes (jamais ecrases), puis REFUS du deploiement si le .env contient une valeur
+# d'exemple, un secret court ou identique a un autre, OTP_DEV_ECHO=true, ou SEED_ON_START=true sans ALLOW_DEMO_SEED=1.
+bash infra/deploy/infomaniak/check-env.sh .env --fix-missing
 mkdir -p /home/ubuntu/backups/recallfarm
 chmod 700 /home/ubuntu/backups/recallfarm
 # Phrase de passe des sauvegardes : jamais changee en silence ; arret tant que la copie au coffre n'est pas confirmee.

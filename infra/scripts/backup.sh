@@ -120,6 +120,14 @@ if [ "$ENCRYPT" = 1 ]; then
   FINAL="${BASE}.bundle.enc"
   openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:${BACKUP_PASSPHRASE_FILE}" \
     -in "$WORK/bundle.tar" -out "${FINAL}.part" || fail "chiffrement"
+  # CHIFFREMENT AUTHENTIFIE (encrypt-then-MAC) : openssl enc n'offre pas GCM ; AES-CBC seul ne detecte pas une alteration
+  # ciblee. HMAC-SHA256 du chiffre, cle derivee de la phrase (jamais la phrase elle-meme en argument) : restore-verify
+  # le verifie AVANT tout dechiffrement. Le .sha256 seul n'authentifie pas (un attaquant peut le recalculer).
+  MACKEY=$( { printf 'rf-backup-mac-v1
+'; cat "$BACKUP_PASSPHRASE_FILE"; } | openssl dgst -sha256 -r | cut -d' ' -f1 ) || fail "derivation de la cle MAC"
+  openssl dgst -sha256 -mac HMAC -macopt "hexkey:${MACKEY}" -r "${FINAL}.part" | cut -d' ' -f1 > "${FINAL}.hmac.part" || fail "HMAC"
+  [ -s "${FINAL}.hmac.part" ] || fail "HMAC vide"
+  mv "${FINAL}.hmac.part" "${FINAL}.hmac"
 else
   FINAL="${BASE}.bundle"
   cp "$WORK/bundle.tar" "${FINAL}.part" || fail "ecriture"

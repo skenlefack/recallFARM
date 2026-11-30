@@ -41,6 +41,14 @@ echo "[restore-verify] SHA-256 OK"
 case "$FILE" in
   *.enc)
     [ -f "${BACKUP_PASSPHRASE_FILE:-}" ] && [ -s "${BACKUP_PASSPHRASE_FILE:-}" ] || fail "archive chiffree : BACKUP_PASSPHRASE_FILE requis"
+    # Authentification AVANT dechiffrement (encrypt-then-MAC) : une archive alteree ou une mauvaise phrase est refusee ici.
+    [ -f "$FILE.hmac" ] || fail "authentification (HMAC) absente : $FILE.hmac (archive d'une ancienne version ou alteree)"
+    MACKEY=$( { printf 'rf-backup-mac-v1
+'; cat "$BACKUP_PASSPHRASE_FILE"; } | openssl dgst -sha256 -r | cut -d' ' -f1 )
+    EXPECTED_MAC=$(tr -d ' 
+' < "$FILE.hmac")
+    ACTUAL_MAC=$(openssl dgst -sha256 -mac HMAC -macopt "hexkey:${MACKEY}" -r "$FILE" | cut -d' ' -f1)
+    [ -n "$EXPECTED_MAC" ] && [ "$EXPECTED_MAC" = "$ACTUAL_MAC" ] || fail "authentification (HMAC) invalide : archive alteree ou mauvaise phrase de passe"
     openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:${BACKUP_PASSPHRASE_FILE}" -in "$FILE" -out "$WORK/bundle.tar" \
       || fail "dechiffrement impossible (mauvaise phrase de passe ?)"
     TAR="$WORK/bundle.tar" ;;

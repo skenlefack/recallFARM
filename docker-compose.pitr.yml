@@ -12,11 +12,11 @@ x-pitr-env: &pitr-env
   PGBACKREST_REPO1_S3_BUCKET: ${PITR_S3_BUCKET:?définir PITR_S3_BUCKET}
   PGBACKREST_REPO1_S3_REGION: ${PITR_S3_REGION:-us-east-1}
   PGBACKREST_REPO1_S3_KEY: ${PITR_S3_KEY:?définir PITR_S3_KEY}
-  PGBACKREST_REPO1_S3_KEY_SECRET: ${PITR_S3_KEY_SECRET:?définir PITR_S3_KEY_SECRET}
+  # repo1-s3-key-secret et repo1-cipher-pass NE SONT PLUS dans l'environnement (docker inspect, /proc/<pid>/environ) :
+  # ils viennent du fichier PITR_SECRETS_FILE monte en /etc/pgbackrest/pgbackrest.conf (voir volumes).
   PGBACKREST_REPO1_S3_URI_STYLE: ${PITR_S3_URI_STYLE:-path}
   PGBACKREST_REPO1_STORAGE_VERIFY_TLS: ${PITR_S3_VERIFY_TLS:-y}
   PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
-  PGBACKREST_REPO1_CIPHER_PASS: ${PITR_CIPHER_PASS:?définir PITR_CIPHER_PASS (openssl rand -base64 48), a mettre aussi au coffre}
   # Conservation en jours de sauvegardes COMPLETES (WAL conserves en consequence) : 35 j (dossier 15 §7).
   PGBACKREST_REPO1_RETENTION_FULL_TYPE: time
   PGBACKREST_REPO1_RETENTION_FULL: ${PITR_RETENTION_DAYS:-35}
@@ -48,6 +48,7 @@ services:
     environment: *pitr-env
     volumes:
       - pgsock:/var/run/postgresql
+      - ${PITR_SECRETS_FILE:?définir PITR_SECRETS_FILE (fichier pgbackrest.conf des secrets, voir .env.example)}:/etc/pgbackrest/pgbackrest.conf:ro
 
   pgbackrest:
     restart: unless-stopped
@@ -63,6 +64,7 @@ services:
       - pgdata:/var/lib/postgresql/data:ro
       - pgsock:/var/run/postgresql
       - ./infra/postgres/pgbackrest-loop.sh:/scripts/pgbackrest-loop.sh:ro
+      - ${PITR_SECRETS_FILE:?définir PITR_SECRETS_FILE}:/etc/pgbackrest/pgbackrest.conf:ro
       # Metriques lues par node-exporter (alertes PitrArchiveFailing, PitrBackupStale).
       - ${BACKUP_DIR:-./backups}/.metrics:/metrics
     depends_on:
