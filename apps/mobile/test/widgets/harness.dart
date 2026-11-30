@@ -373,15 +373,25 @@ class FakeSync extends ChangeNotifier implements SyncEngine {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 }
 
+/// The bundled packs (real ones), as available on a phone without manifest.
+List<ParamPack> bundledPacks() => [
+      for (final n in const ['global.core', 'filiere.volaille', 'filiere.canin', 'pays.CM'])
+        ParamPack.fromJson(jsonDecode(File('assets/packs/$n.json').readAsStringSync()) as Map<String, dynamic>),
+    ];
+
+/// Species of the subjects of a farm with these speculations (bundled packs).
+SubjectSpecies speciesFor(List<String> speculations) => SubjectSpecies(
+      resolution: loadResolution(speculations: speculations),
+      speculations: speculations,
+      available: bundledPacks(),
+    );
+
 Resolution loadResolution({
   String country = 'CM',
   List<String> speculations = const ['volaille', 'canin'],
   List<ParamPack>? packs,
 }) {
-  packs ??= [
-    for (final n in const ['global.core', 'filiere.volaille', 'filiere.canin', 'pays.CM'])
-      ParamPack.fromJson(jsonDecode(File('assets/packs/$n.json').readAsStringSync()) as Map<String, dynamic>),
-  ];
+  packs ??= bundledPacks();
   final selected = Resolver.selectPacks(packs, FarmScope(country: country, speculations: speculations));
   return Resolver.resolve(selected);
 }

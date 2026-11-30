@@ -66,7 +66,8 @@ void main() {
       expect(await repo.subjects(kFarmId), hasLength(2));
       final dog = (await repo.subject(kFarmId, 'dog', 'd1'))! as Dog;
       expect(dog.productionType, 'reproducteur');
-      expect(dog.species, 'chien');
+      expect(dog.speciesColumn, isNull, reason: 'a dog has no species column: its species is the entity (R-SPEC-8)');
+      expect(speciesFor(const ['canin']).of(dog), 'chien');
     });
 
     test('RG-JOU-05: a second entry the same day for the same subject updates the first', () async {
@@ -181,8 +182,8 @@ void main() {
       expect(b.currentCount, 0);
       expect(b.isActive, isTrue);
       expect(b.referenceDate, '2026-11-01');
-      expect(b.toContext()['current_count'], 0);
-      expect(b.toContext()['species'], 'volaille');
+      expect(b.toContext(species: 'volaille')['current_count'], 0);
+      expect(b.toContext(species: 'volaille')['species'], 'volaille');
       expect(Batch({'id': 'x'}).ageDays(), 0);
       expect(Batch({'id': 'x', 'code': 'C-1'}).name, 'C-1');
     });
@@ -278,14 +279,14 @@ void main() {
       Map<String, Map<String, dynamic>> overrides = const {},
       String today = '2026-11-10',
     }) =>
-        ReminderService.build(res: res, subjects: subjects ?? [batch], events: events, serverReminders: server, overrides: overrides, today: today);
+        ReminderService.build(res: res, species: speciesFor(const ['volaille', 'canin']), subjects: subjects ?? [batch], events: events, serverReminders: server, overrides: overrides, today: today);
 
     test('protocol resolution: exact production type, generic fallback, none', () {
-      expect(ReminderService.protocolFor(res, batch)!['code'], 'volaille_chair_cm');
+      expect(ReminderService.protocolFor(res, batch, 'volaille')!['code'], 'volaille_chair_cm');
       final dog = Dog({'id': 'd'});
-      expect(ReminderService.protocolFor(res, dog)!['code'], 'chien_cm');
+      expect(ReminderService.protocolFor(res, dog, 'chien')!['code'], 'chien_cm');
       final other = Batch({'id': 'x', 'species': 'volaille', 'production_type': 'inconnu'});
-      expect(ReminderService.protocolFor(res, other), isNull);
+      expect(ReminderService.protocolFor(res, other, 'volaille'), isNull);
       expect(ReminderService.diseases(res), contains('newcastle'));
     });
 

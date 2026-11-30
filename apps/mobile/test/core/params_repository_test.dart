@@ -121,22 +121,33 @@ void main() {
           }),
         );
 
-    test('the latest version of an organisation pack is the one applied', () async {
+    /// Manifest of farm [farmId]: the bundled packs plus the org pack [orgVersion] (ENGINES.md section 4.6).
+    Future<void> manifestWithOrg(String farmId, String orgVersion) async {
+      final entries = <Map<String, String>>[];
+      for (final c in const ['global.core', 'filiere.volaille', 'pays.CM']) {
+        final j = jsonDecode(await bundled(c)) as Map<String, dynamic>;
+        entries.add({'pack': c, 'version': j['version'] as String});
+      }
+      entries.add({'pack': 'org.coop', 'version': orgVersion});
+      await db.setKv(ParamsRepository.manifestKey(farmId), jsonEncode(entries));
+    }
+
+    test('the org pack applied is the version named by the farm manifest, not the highest installed', () async {
       await repo.ensureBundled(load: bundled);
       await org('1.2.0', 'v-new');
       await org('1.0.0', 'v-old');
+      await manifestWithOrg('f1', '1.0.0');
       repo.invalidate();
-      final res = await repo.resolve(country: 'CM', speculations: ['volaille'], organisationId: 'o1');
-      expect(res.get('stock_item', 'org_item')!['unit'], 'v-new');
+      final res = await repo.resolve(country: 'CM', speculations: ['volaille'], organisationId: 'o1', farmId: 'f1');
+      expect(res.get('stock_item', 'org_item')!['unit'], 'v-old');
     });
 
-    test('BOGUE CONNU (requests.md 2026-11-29) : organisationId ne filtre pas les packs org installes', () async {
+    test('without a manifest no installed org pack applies (the pack does not name its organisation)', () async {
       await repo.ensureBundled(load: bundled);
       await org('1.0.0', 'v1');
       repo.invalidate();
       final res = await repo.resolve(country: 'CM', speculations: ['volaille']);
-      // Devrait etre null : sans organisation, le pack d'une cooperative ne doit pas s'appliquer.
-      expect(res.get('stock_item', 'org_item'), isNotNull);
+      expect(res.get('stock_item', 'org_item'), isNull);
     });
   });
 

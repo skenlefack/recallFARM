@@ -37,24 +37,25 @@ void main() {
   tearDownAll(() => Dates.clock = DateTime.now);
 
   group('RabiesState', () {
+    final sp = speciesFor(const ['canin']);
     final dog = Dog({'id': 'd1'});
     HealthEvent ev(String date, {String disease = 'rage', String subject = 'd1'}) =>
         HealthEvent({'id': date, 'subject_id': subject, 'disease': disease, 'event_date': date});
 
     test('no rabies act: unknown', () {
-      expect(RabiesState.of(dog, [ev('2026-01-01', disease: 'chppil'), ev('2026-01-01', subject: 'other')], 365).status, 'inconnu');
+      expect(RabiesState.of(dog, [ev('2026-01-01', disease: 'chppil'), ev('2026-01-01', subject: 'other')], sp, today: '2026-11-10').status, 'inconnu');
     });
 
     test('the latest act counts; valid until act + recurrence', () {
-      final s = RabiesState.of(dog, [ev('2025-12-01'), ev('2026-06-01')], 365);
+      final s = RabiesState.of(dog, [ev('2025-12-01'), ev('2026-06-01')], sp, today: '2026-11-10');
       expect(s.status, 'a_jour');
       expect(s.validUntil, '2027-06-01');
       expect(s.lastEvent!.eventDate, '2026-06-01');
     });
 
     test('expired once the validity date is past; valid on the last day', () {
-      expect(RabiesState.of(dog, [ev('2025-11-09')], 365).status, 'expire');
-      expect(RabiesState.of(dog, [ev('2025-11-10')], 365).status, 'a_jour');
+      expect(RabiesState.of(dog, [ev('2025-11-09')], sp, today: '2026-11-10').status, 'expire');
+      expect(RabiesState.of(dog, [ev('2025-11-10')], sp, today: '2026-11-10').status, 'a_jour');
     });
   });
 

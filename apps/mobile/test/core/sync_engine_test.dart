@@ -30,12 +30,13 @@ class _Adapter implements HttpClientAdapter {
   void close({bool force = false}) {}
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? s, Future<void>? c) async =>
-      ResponseBody.fromString(jsonEncode(<Object>[]), 200, headers: {
+      ResponseBody.fromString(jsonEncode([{'pack': 'global.g', 'version': '1.0.0'}]), 200, headers: {
         Headers.contentTypeHeader: ['application/json']
       });
 }
 
-/// FakeApi whose raw Dio answers an empty manifest.
+/// FakeApi whose raw Dio answers a one-entry manifest: an empty or unreadable answer no longer replaces the
+/// stored manifest (revue v11 B2) and fails the pull, so the 6 h pull of the key would run again.
 class _DioApi extends FakeApi {
   _DioApi(super.handler);
   final Dio _dio = Dio()..httpClientAdapter = _Adapter();
