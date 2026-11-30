@@ -268,6 +268,9 @@ class FakeSession extends ChangeNotifier implements AppSession {
   @override
   String? farmId = kFarmId;
 
+  /// Simulates an interruption (app killed) at `setFarm`.
+  bool failSetFarm = false;
+
   /// Switches the active farm and notifies listeners (what `AppSession.setFarm` does).
   void switchFarm(String? id) {
     farmId = id;
@@ -332,6 +335,7 @@ class FakeSession extends ChangeNotifier implements AppSession {
 
   @override
   Future<void> setFarm(String id) async {
+    if (failSetFarm) throw StateError('killed before setFarm completed');
     farmId = id;
     farms.add(id);
     notifyListeners();
