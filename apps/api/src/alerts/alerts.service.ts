@@ -320,7 +320,8 @@ export class AlertsService {
       const orgIds = orgs.map((o) => o.organisation_id);
       if (!ids.length && !orgIds.length) return [];
       qb.where(
-        `(${ids.length ? 'a.farm_id IN (:...ids)' : 'FALSE'} OR ${orgIds.length ? 'a.organisation_id IN (:...orgIds)' : 'FALSE'})`,
+        // An alert of a farm carries the organisation of the farm: it is org-visible only while the farm is shared (D1).
+        `(${ids.length ? 'a.farm_id IN (:...ids)' : 'FALSE'} OR ${orgIds.length ? `(a.organisation_id IN (:...orgIds) AND (a.farm_id IS NULL OR EXISTS (SELECT 1 FROM farms f WHERE f.id = a.farm_id AND ${orgSharedFarm('f')})))` : 'FALSE'})`,
         { ids, orgIds },
       );
     }

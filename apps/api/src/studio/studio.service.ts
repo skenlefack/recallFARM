@@ -513,18 +513,27 @@ export class StudioService {
     return { review: r, version: this.serialize(v, pack) };
   }
 
-  /** Does [v] add, change or remove a mandatory vaccination protocol compared with the pack's published version (RG-PAR-05)? */
+  /**
+   * Does [v] add, change or remove a mandatory vaccination protocol as the farms RESOLVE it (RG-PAR-05)? The comparison is made on the
+   * resolved stack before (published version of the pack, or nothing) and after (this version), country by country: an override
+   * that omits `mandatory` still changes the protocol the base pack declared mandatory.
+   */
   private async touchesMandatoryProtocol(v: ParamPackVersion, pack: ParamPack): Promise<boolean> {
-    const published = await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } });
-    const before = new Map<string, unknown>();
-    for (const p of published) for (const o of (p.content as unknown as PackDoc).objects ?? []) if (o.kind === 'vaccination_protocol') before.set(String(o.code), o);
-    const after = new Map<string, unknown>();
-    for (const o of (v.content as unknown as PackDoc).objects ?? []) if (o.kind === 'vaccination_protocol') after.set(String(o.code), o);
-    const isMandatory = (o: unknown) => !!o && (o as { mandatory?: unknown }).mandatory === true;
-    for (const code of new Set([...before.keys(), ...after.keys()])) {
-      const a = before.get(code);
-      const b = after.get(code);
-      if ((isMandatory(a) || isMandatory(b)) && !isDeepStrictEqual(a, b)) return true;
+    const after = v.content as unknown as PackDoc;
+    const publishedSelf = await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } });
+    const current = publishedSelf.map((p) => p.content as unknown as PackDoc).sort((x, y) => compareSemver(y.version, x.version))[0];
+    const before: PackDoc = current ?? ({ ...after, objects: [] } as PackDoc);
+    const { stacks } = await this.draftStacks(pack, after);
+    const protocols = (d: PackDoc, stackWith: (d: PackDoc) => PackDoc[]) =>
+      new Map(objectsOfKind<{ code: string; mandatory?: unknown }>(resolvePacks(stackWith(d)), 'vaccination_protocol').map((o) => [String(o.code), o]));
+    for (const { stackWith } of stacks) {
+      const b = protocols(before, stackWith);
+      const a = protocols(after, stackWith);
+      for (const code of new Set([...a.keys(), ...b.keys()])) {
+        const x = b.get(code);
+        const y = a.get(code);
+        if ((x?.mandatory === true || y?.mandatory === true) && !isDeepStrictEqual(x, y)) return true;
+      }
     }
     return false;
   }

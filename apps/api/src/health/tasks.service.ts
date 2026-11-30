@@ -67,7 +67,7 @@ export class TasksService {
   }
 
   private async write(user: AuthUser, farmId: string, input: TaskInput, opts: SyncWriteOpts): Promise<void> {
-    await this.access.farm(user, farmId, 'write');
+    const farm = await this.access.farm(user, farmId, 'write');
     const fields: Record<string, string> = {};
     if (!isDateString(input.due_date)) fields.due_date = 'date attendue (AAAA-MM-JJ)';
     if (input.category && !TASK_CATEGORIES.includes(input.category)) fields.category = 'catégorie inconnue';
@@ -76,6 +76,7 @@ export class TasksService {
     const repo = this.db.getRepository(Task);
     const existing = (opts.existing !== undefined ? opts.existing : await repo.findOne({ where: { id: input.id }, withDeleted: true })) as Record<string, unknown> | null;
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
+    await this.access.assertMayRestore(user, farm, existing as { deleted_at?: Date | null } | null);
     const status = input.status ?? (existing?.status as string | undefined) ?? 'a_faire';
     const patch: Record<string, unknown> = {
       title: input.title,

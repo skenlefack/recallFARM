@@ -102,6 +102,7 @@ export class LivestockService {
     const repo = this.db.getRepository(Batch);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
+    await this.access.assertMayRestore(user, farm, existing);
     // Derived aggregates are ignored on write (RG-SYN-01).
     // Partial update: fields absent from the request (undefined) never overwrite stored values.
     const clean: Record<string, unknown> = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
@@ -262,6 +263,7 @@ export class LivestockService {
     const repo = this.db.getRepository(Dog);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
+    await this.access.assertMayRestore(user, farm, existing);
     // Partial update: fields absent from the request (undefined) never overwrite stored values.
     const clean: Record<string, unknown> = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
     delete clean.rabies_status;
@@ -321,6 +323,7 @@ export class LivestockService {
     const repo = this.db.getRepository(Animal);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
+    await this.access.assertMayRestore(user, farm, existing);
     const merged: Record<string, unknown> = { ...(existing ?? {}), ...input, attributes: { ...(existing?.attributes ?? {}), ...(input.attributes ?? {}) } };
     const resolved = await this.params.resolveFarm(farm);
     const { errors, attributes } = this.formErrors(resolved, 'animal', merged.species as string, merged, !!existing);

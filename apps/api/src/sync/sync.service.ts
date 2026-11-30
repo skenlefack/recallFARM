@@ -642,6 +642,24 @@ export class SyncService {
    * a later change of the row (another device, server recount) has a newer version and is delivered. A full pull
    * (since = 0, e.g. after a reinstall) always returns everything.
    */
+  /**
+   * Farms of other owners that an agent (in scope) or a vétérinaire received while the owner shared them and that they no longer see:
+   * withdrawn consent, or membership removed (owner's or caller's). The device purges them (EF-CON-02, M6 D3). Bounded to 1000.
+   */
+  private async revokedFarmIds(user: AuthUser, visible: string[]): Promise<string[]> {
+    const rows: Array<{ id: string }> = await this.ds.query(
+      `SELECT DISTINCT f.id FROM farms f
+         JOIN memberships m ON m.user_id = $1 AND m.organisation_id = f.organisation_id AND m.role IN ('agent','veterinaire')
+              AND (m.role = 'veterinaire' OR m.farmer_scope ? f.id::text)
+        WHERE f.owner_id <> $1 AND f.deleted_at IS NULL AND f.id <> ALL($2::uuid[])
+          AND EXISTS (SELECT 1 FROM consents c WHERE c.user_id = f.owner_id AND c.organisation_id = f.organisation_id AND c.granted
+                        AND c.scope = CASE WHEN m.role = 'veterinaire' THEN 'partage_veterinaire' ELSE 'partage_organisation' END)
+        LIMIT 1000`,
+      [user.id, visible],
+    );
+    return rows.map((r) => r.id);
+  }
+
   async pull(user: AuthUser, since: number, entities: string[], limit: number, deviceId?: string) {
     const unknown = entities.filter((e) => !(PULL_ENTITIES as readonly string[]).includes(e) && e !== 'ref');
     if (unknown.length) throw Errors.validation({ entities: `entités inconnues : ${unknown.join(', ')}` });
@@ -689,6 +707,7 @@ export class SyncService {
     const page = all.slice(0, limit);
     if (all.length > limit) more = true;
     const serverVersion = more && page.length ? page[page.length - 1].sync_version : cap;
-    return { changes: page, server_version: serverVersion, has_more: more, ...(manifest ? { params_manifest: manifest } : {}) };
+    const revoked = since > 0 ? await this.revokedFarmIds(user, farmIds) : [];
+    return { changes: page, server_version: serverVersion, has_more: more, revoked_farm_ids: revoked, ...(manifest ? { params_manifest: manifest } : {}) };
   }
 }

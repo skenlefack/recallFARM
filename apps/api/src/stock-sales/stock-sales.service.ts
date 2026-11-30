@@ -161,6 +161,7 @@ export class StockSalesService {
     const repo = this.db.getRepository(StockMovement);
     const existing = opts.existing !== undefined ? (opts.existing as unknown as StockMovement | null) : await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
+    await this.access.assertMayRestore(user, farm, existing as unknown as { deleted_at?: Date | null } | null);
     const patch = {
       item_id: input.item_id,
       movement_date: input.movement_date,
@@ -267,6 +268,7 @@ export class StockSalesService {
     const repo = this.db.getRepository(Sale);
     const existing = opts.existing !== undefined ? (opts.existing as unknown as Sale | null) : await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
+    await this.access.assertMayRestore(user, farm, existing as unknown as { deleted_at?: Date | null } | null);
     const patch = {
       product: input.product,
       species: input.species ?? null,
@@ -324,6 +326,7 @@ export class StockSalesService {
     const repo = this.db.getRepository(Expense);
     const existing = opts.existing !== undefined ? (opts.existing as unknown as Expense | null) : await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
+    await this.access.assertMayRestore(user, farm, existing as unknown as { deleted_at?: Date | null } | null);
     const patch = {
       category: input.category,
       description: input.description ?? null,
