@@ -22,6 +22,13 @@ export type BatchInput = { id: string; attributes?: Record<string, unknown> } & 
 export type DogInput = { id: string; attributes?: Record<string, unknown> } & Partial<Record<(typeof DOG_COLUMNS)[number], any>>;
 export type AnimalInput = { id: string; attributes?: Record<string, unknown> } & Partial<Record<(typeof ANIMAL_COLUMNS)[number], any>>;
 
+/** Species column of a request: normalised (ENGINES.md §1); empty after normalisation = absent (null), else the normalised value is kept and stored. */
+export function columnSpecies(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const n = normalise(v);
+  return n === '' ? null : n;
+}
+
 function pick<T extends string>(src: Record<string, unknown>, keys: readonly T[]): Partial<Record<T, unknown>> {
   const out: Partial<Record<T, unknown>> = {};
   for (const k of keys) if (src[k] !== undefined) out[k] = src[k];
@@ -103,7 +110,7 @@ export class LivestockService {
     const resolved = await this.params.resolveFarm(farm);
     // Species: the provided column first, else the farm's batch entity (ENGINES.md §4.3); never a coded default.
     // A column made of blanks counts as absent (normalise, ENGINES.md §1, never trim()).
-    const column = typeof merged.species === 'string' && normalise(merged.species) !== '' ? merged.species : null;
+    const column = columnSpecies(merged.species);
     const species = column ?? (await this.params.entityOf('batch', farm, resolved))?.species ?? null;
     const { errors, attributes } = species
       ? this.formErrors(resolved, 'batch', species, { ...merged, species }, !!opts.partial && !!existing)

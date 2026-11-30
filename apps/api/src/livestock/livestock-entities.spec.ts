@@ -2,7 +2,7 @@
  * LivestockService : sans espece resolue pour l'entite, 422 sur fields.species, sans repli code en dur
  * (R-SPEC-3, ENGINES.md 4.3). Dependances simulees : aucun nom d'espece dans ce test.
  */
-import { LivestockService } from './livestock.service';
+import { columnSpecies, LivestockService } from './livestock.service';
 
 const farm = { id: 'f1', speculations: ['s_inconnue'] };
 
@@ -26,4 +26,17 @@ describe('LivestockService without a resolved species (R-SPEC-3)', () => {
   it('batch: 422 fields.species when neither the column nor the farm entity gives a species', async () => {
     await expect(service().upsertBatch(user, 'f1', { id: 'b1', name: 'N', start_date: '2026-01-01', initial_count: 3 })).rejects.toMatchObject({ response: { error: { fields: { species: expect.any(String) } } } });
   });
+});
+
+describe('columnSpecies (normalise, ENGINES.md 1; same results as the mobile)', () => {
+  it.each([
+    ['', null],
+    [' ', null],
+    [' \t\r\n ', null],
+    [' \tESP_Col\n', 'esp_col'],
+    [' ESP ', ' esp '],
+    ['  ', '  '],
+  ])('%j -> %j', (input, out) => expect(columnSpecies(input)).toBe(out));
+
+  it('non-string -> absent', () => expect(columnSpecies(undefined)).toBeNull());
 });
