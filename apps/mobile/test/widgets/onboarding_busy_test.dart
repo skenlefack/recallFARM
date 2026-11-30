@@ -217,4 +217,12 @@ class _FailingDb extends FakeDb {
     if (key == 'consents') throw StateError('disk full');
     return super.setKvJson(key, value);
   }
+
+  // The consent state and its POST are written in one transaction (LocalDb.setKvAndQueueAction).
+  @override
+  Future<void> setKvAndQueueAction(String key, String? value, String method, String path,
+      [Map<String, dynamic>? body]) async {
+    if (key == 'consents') throw StateError('disk full');
+    return super.setKvAndQueueAction(key, value, method, path, body);
+  }
 }

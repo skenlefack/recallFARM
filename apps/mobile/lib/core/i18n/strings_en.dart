@@ -152,7 +152,6 @@ const Map<String, String> kStringsEn = {
   'reminder_of': '{disease} reminder',
   'batch_named': 'Batch {name}',
   'dog_quoted': '“{name}”',
-  'n_birds': '{n} birds',
   'n_heads': '{n} head',
   'recurrent_reminder': 'Annual booster',
   'manual_reminder': 'Manual reminder',

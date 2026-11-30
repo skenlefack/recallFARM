@@ -163,7 +163,6 @@ const Map<String, String> kStringsFr = {
   'reminder_of': 'Rappel {disease}',
   'batch_named': 'Bande {name}',
   'dog_quoted': '« {name} »',
-  'n_birds': '{n} poulets',
   'n_heads': '{n} têtes',
   'recurrent_reminder': 'Rappel annuel',
   'manual_reminder': 'Rappel saisi à la main',
