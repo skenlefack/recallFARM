@@ -12,10 +12,10 @@ import { coancestry, Pedigree, pedigreeComplete, verdict } from './genealogy';
 
 export class MatingCheckDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() id?: string;
-  @ApiProperty({ example: 'chien' }) @IsString() species: string;
-  @ApiPropertyOptional({ enum: ['dog', 'animal'] }) @IsOptional() @IsIn(['dog', 'animal']) sire_type?: 'dog' | 'animal';
+  @ApiProperty({ example: 'chien', description: "Espèce du couple, requise et enregistrée telle quelle ; elle ne choisit pas la table des reproducteurs (c'est sire_type/dam_type, ou la recherche de l'UUID)." }) @IsString() species: string;
+  @ApiPropertyOptional({ enum: ['dog', 'animal'], description: "Table du père ; absent : l'UUID est cherché dans les chiens puis dans les animaux." }) @IsOptional() @IsIn(['dog', 'animal']) sire_type?: 'dog' | 'animal';
   @ApiProperty() @IsUUID() sire_id: string;
-  @ApiPropertyOptional({ enum: ['dog', 'animal'] }) @IsOptional() @IsIn(['dog', 'animal']) dam_type?: 'dog' | 'animal';
+  @ApiPropertyOptional({ enum: ['dog', 'animal'], description: "Table de la mère ; absent : l'UUID est cherché dans les chiens puis dans les animaux." }) @IsOptional() @IsIn(['dog', 'animal']) dam_type?: 'dog' | 'animal';
   @ApiProperty() @IsUUID() dam_id: string;
   @ApiPropertyOptional({ default: 4 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(8) generations?: number;
   @ApiPropertyOptional({ default: 0.0625 }) @IsOptional() @IsNumber() @Min(0) @Max(1) threshold?: number;
@@ -49,11 +49,25 @@ export class GenealogyController {
     return ped;
   }
 
+  /** Table of a parent: the declared type, else the UUID is looked up in dogs, then in animals (null: unknown). */
+  private async tableOf(id: string, type?: 'dog' | 'animal'): Promise<'dogs' | 'animals' | null> {
+    if (type) return type === 'dog' ? 'dogs' : 'animals';
+    for (const t of ['dogs', 'animals'] as const) {
+      const rows: unknown[] = await this.ds.query(`SELECT 1 FROM ${t} WHERE id = $1 AND deleted_at IS NULL`, [id]);
+      if (rows.length) return t;
+    }
+    return null;
+  }
+
   /** POST /mating-checks — expected F of the offspring (Wright), verdict ok | attention | a_eviter. */
   @Post('mating-checks')
   @HttpCode(200)
   async check(@CurrentUser() user: AuthUser, @Body() dto: MatingCheckDto) {
-    const table = dto.species === 'chien' || dto.sire_type === 'dog' ? 'dogs' : 'animals';
+    const sireTable = await this.tableOf(dto.sire_id, dto.sire_type);
+    const damTable = await this.tableOf(dto.dam_id, dto.dam_type);
+    if (!sireTable || !damTable) throw Errors.notFound('Reproducteur');
+    if (sireTable !== damTable) throw Errors.validation({ dam_id: 'les deux reproducteurs doivent être de même type (chien ou animal)' });
+    const table = sireTable;
     const generations = dto.generations ?? 4;
     const threshold = dto.threshold ?? 0.0625;
     const rows: Array<{ id: string; farm_id: string; sex: string }> = await this.ds.query(`SELECT id, farm_id, sex FROM ${table} WHERE id = ANY($1) AND deleted_at IS NULL`, [
