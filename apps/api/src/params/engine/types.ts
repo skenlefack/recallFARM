@@ -28,6 +28,8 @@ export interface PackDoc {
   languages?: string[];
   /** Country packs: `{ calling_code, national_numbers: [{ prefixes, length }], national_example? }`, checked by params/phone.ts (ENGINES.md §3). */
   phone?: unknown;
+  /** Country packs: IANA time zone of the business dates (ENGINES.md §6). */
+  timezone?: unknown;
   /** Filiere packs: speculation aliases, first = canonical (ENGINES.md §4.1). */
   speculations?: unknown;
   /** Filiere packs: `{ <batch|dog|animal>: { species, validity_rule? } }` (ENGINES.md §4.2). */

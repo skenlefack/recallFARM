@@ -4,6 +4,7 @@ import { objectKey, resolvePacks } from '../params/engine/resolution';
 import { PackDoc } from '../params/engine/types';
 import { isPackVersion } from '../params/engine/semver';
 import { countryPhoneOf, phoneBlockErrors } from '../params/phone';
+import { isTimeZone } from '../common/dates';
 
 export interface ValidationIssue {
   path: string;
@@ -174,6 +175,28 @@ export function countryPhoneIssues(doc: PackDoc, published: PackDoc[], served: P
 export function rollbackPhoneError(next: PackDoc, served: PackDoc | null): string | null {
   if (next.level !== 'pays' || !served || !countryPhoneOf(served) || countryPhoneOf(next)) return null;
   return `bloc phone obligatoire : la version servie ${served.pack}@${served.version} en porte un (indicatif +${countryPhoneOf(served)!.calling_code}) ; le reprendre dans cette version`;
+}
+
+/**
+ * Time zone of a country pack (ENGINES.md §6): unknown to the runtime -> error; absent -> warning (business dates of
+ * the country in the deployment's zone); absent while the served version has one -> error, at publication and
+ * rollback alike (like `phone`).
+ */
+export function countryTimezoneIssues(doc: PackDoc, served: PackDoc | null): { errors: ValidationIssue[]; warnings: ValidationIssue[] } {
+  if (doc.level !== 'pays') return { errors: [], warnings: [] };
+  if (doc.timezone === undefined || doc.timezone === null) {
+    const lost = rollbackTimezoneError(doc, served);
+    if (lost) return { errors: [{ path: 'timezone', message: lost }], warnings: [] };
+    return { errors: [], warnings: [{ path: 'timezone', message: 'aucun fuseau : les dates metier de ce pays suivront le fuseau du deploiement (TZ)' }] };
+  }
+  if (!isTimeZone(doc.timezone)) return { errors: [{ path: 'timezone', message: `fuseau inconnu : ${String(doc.timezone)} (nom IANA attendu, ex. Region/Ville)` }], warnings: [] };
+  return { errors: [], warnings: [] };
+}
+
+/** Refusal reason when [next] (draft or rollback target) of a country pack has no valid timezone while [served] has one. */
+export function rollbackTimezoneError(next: PackDoc, served: PackDoc | null): string | null {
+  if (next.level !== 'pays' || !served || !isTimeZone(served.timezone) || isTimeZone(next.timezone)) return null;
+  return `fuseau obligatoire : la version servie ${served.pack}@${served.version} en porte un (${served.timezone}) ; le reprendre dans cette version`;
 }
 
 export interface DiffEntry {

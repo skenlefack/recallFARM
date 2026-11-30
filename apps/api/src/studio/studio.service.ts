@@ -19,7 +19,7 @@ import { speculationIndex } from '../params/engine/entities';
 import { protocolsToRecomputeFrom } from '../params/engine/recompute-scope';
 import { ParamsService, RecomputeOutcome } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
-import { countryPhoneIssues, diffPacks, rollbackPhoneError, validatePack, ValidationIssue } from './pack-validation';
+import { countryPhoneIssues, countryTimezoneIssues, diffPacks, rollbackPhoneError, rollbackTimezoneError, validatePack, ValidationIssue } from './pack-validation';
 
 const HIGH_LEVELS = ['global', 'filiere', 'pays'];
 const AUTHOR_ROLES = ['param_author', 'param_publisher', 'referent_sanitaire'];
@@ -259,7 +259,9 @@ export class StudioService {
     const served = pack.level === 'pays' ? await this.params.countryPack(doc.country ?? pack.scope_ref) : null;
     const phone = countryPhoneIssues(doc, (await this.params.publishedPacks()).map((p) => p.doc), served);
     errors.push(...phone.errors);
-    const warnings = [...phone.warnings];
+    const zone = countryTimezoneIssues(doc, served);
+    errors.push(...zone.errors);
+    const warnings = [...phone.warnings, ...zone.warnings];
     // Filiere metadata (ENGINES.md §4.5): same function as the import of the sources at startup.
     const filiere = await this.params.filiereCheck(doc, { isNew: !['publie', 'retire'].includes(v.status) });
     errors.push(...filiere.errors);
@@ -557,7 +559,8 @@ export class StudioService {
     }
     // A country pack never goes back to a version without the phone block the served one has (contre-revue v7 B1).
     if (pack.level === 'pays') {
-      const lost = rollbackPhoneError(target.content as unknown as PackDoc, await this.params.countryPack(pack.scope_ref));
+      const servedCountry = await this.params.countryPack(pack.scope_ref);
+      const lost = rollbackPhoneError(target.content as unknown as PackDoc, servedCountry) ?? rollbackTimezoneError(target.content as unknown as PackDoc, servedCountry);
       if (lost) throw Errors.validation({ to_version: lost });
     }
     // Filiere metadata of the restored version against what is served (ENGINES.md §4.5, corrections en avant).

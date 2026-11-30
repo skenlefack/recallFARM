@@ -16,6 +16,17 @@ import { check, response } from './openapi-contract';
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const SOURCE_PACKS = resolve(__dirname, '../../../packages/params/packs');
 const PUBLISHED_1_0_0 = resolve(__dirname, 'fixtures/packs-published/pays.CM@1.0.0.json');
+const PUBLISHED_1_1_0 = resolve(__dirname, 'fixtures/packs-published/pays.CM@1.1.0.json');
+/**
+ * Repository sources with pays.CM as published in 1.1.0 (phone block, before the time zone of 1.2.0): the base the phone
+ * and recomputation scenarios below were written against (R-SPEC-6). Built once, read-only.
+ */
+const PHONE_SOURCES = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-1.1.0-'));
+  for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json') && n !== 'pays.CM.json')) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
+  copyFileSync(PUBLISHED_1_1_0, join(dir, 'pays.CM.json'));
+  return dir;
+})();
 Object.assign(process.env, {
   NODE_ENV: 'test',
   TZ: 'Africa/Douala',
@@ -111,7 +122,7 @@ describe('Q-PAR-PHONE-01 — base deja installee avec pays.CM@1.0.0 sans bloc ph
 
   it('fixture: pays.CM@1.0.0 is the published 1.0.0 (no phone block) and the source is 1.1.0 = 1.0.0 + phone', () => {
     const published = JSON.parse(readFileSync(PUBLISHED_1_0_0, 'utf8'));
-    const source = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    const source = JSON.parse(readFileSync(PUBLISHED_1_1_0, 'utf8'));
     expect(published).toMatchObject({ pack: 'pays.CM', version: '1.0.0' });
     expect(published.phone).toBeUndefined();
     expect(source.version).toBe('1.1.0');
@@ -139,7 +150,7 @@ describe('Q-PAR-PHONE-01 — base deja installee avec pays.CM@1.0.0 sans bloc ph
   });
 
   it('after a restart on the repository sources: pays.CM@1.1.0 is published, 1.0.0 is retired with its content untouched, the +237 OTP works', async () => {
-    app = await start(SOURCE_PACKS);
+    app = await start(PHONE_SOURCES);
     const rows = await sql(
       `SELECT v.version, v.status, v.content_hash, v.content->'phone' AS phone FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
         WHERE p.code = 'pays.CM' ORDER BY v.published_at`,
@@ -183,7 +194,7 @@ describe('M3 — la version servie est la plus haute (semver), jamais une source
   it('studio published pays.CM@1.2.0, then a restart on the 1.1.0 sources: 1.1.0 is ignored, 1.2.0 stays served', async () => {
     app = await start(previousPacksDir());
     // What a full studio publication does (studio.service.ts publish): retire the published versions, publish 1.2.0 signed.
-    const source = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    const source = JSON.parse(readFileSync(PUBLISHED_1_1_0, 'utf8'));
     const studio120 = {
       ...source,
       version: '1.2.0',
@@ -202,7 +213,7 @@ describe('M3 — la version servie est la plus haute (semver), jamais une source
     await app.close();
     app = undefined;
 
-    app = await start(SOURCE_PACKS);
+    app = await start(PHONE_SOURCES);
     expect((await paysCmVersions()).map((r) => [r.version, r.status])).toEqual([
       ['1.0.0', 'retire'],
       ['1.2.0', 'publie'],
@@ -291,7 +302,7 @@ describe('M-A — un demarrage ne defait jamais une publication du studio (compl
     app = undefined;
     const journalBefore = await sql(`SELECT action, reason FROM param_publications ORDER BY at, action`);
 
-    app = await start(SOURCE_PACKS);
+    app = await start(PHONE_SOURCES);
     const rows = await sql(
       `SELECT v.version, v.status, v.rollout, v.signature, v.published_at FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
         WHERE p.code = 'pays.CM' ORDER BY v.version`,
@@ -324,7 +335,7 @@ describe('M-A — un demarrage ne defait jamais une publication du studio (compl
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { StudioService } = require('../src/studio/studio.service');
     const recompute = jest.spyOn(app.get(StudioService), 'recomputeAffectedReminders');
-    process.env.PACKS_DIR = SOURCE_PACKS;
+    process.env.PACKS_DIR = PHONE_SOURCES;
     reloadConfig();
     expect(await params().ensureSourcePacks()).toBe(1);
     expect(await sql(`SELECT 1 FROM param_publications WHERE action LIKE 'recompute%'`)).toEqual([]);
@@ -335,10 +346,10 @@ describe('M-A — un demarrage ne defait jamais une publication du studio (compl
 });
 
 /** Packs dir = repository sources with [file] (default pays.CM) replaced by [transform] of its source. */
-function sourcesWith(transform: (doc: any) => any, file = 'pays.CM.json'): string {
+function sourcesWith(transform: (doc: any) => any, file = 'pays.CM.json', base = file === 'pays.CM.json' ? PHONE_SOURCES : SOURCE_PACKS): string {
   const dir = mkdtempSync(join(tmpdir(), 'rf-packs-next-'));
-  for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json'))) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
-  writeFileSync(join(dir, file), JSON.stringify(transform(JSON.parse(readFileSync(join(SOURCE_PACKS, file), 'utf8')))));
+  for (const f of readdirSync(base).filter((n) => n.endsWith('.json'))) copyFileSync(join(base, f), join(dir, f));
+  writeFileSync(join(dir, file), JSON.stringify(transform(JSON.parse(readFileSync(join(base, file), 'utf8')))));
   return dir;
 }
 
@@ -357,7 +368,7 @@ describe('M-2 — recalcul des rappels limite aux protocoles changes, en tache d
 
   beforeAll(async () => {
     await resetDatabase();
-    app = await start(SOURCE_PACKS);
+    app = await start(PHONE_SOURCES);
     const http = request(app.getHttpServer());
     const r1 = await http.post('/v1/auth/otp/request').send({ phone: '+237690009301' }).expect(200);
     const r2 = await http.post('/v1/auth/otp/verify').send({ phone: '+237690009301', code: r1.body.dev_code }).expect(200);
@@ -548,7 +559,7 @@ describe('v10 — publication et retour arriere du studio : marqueur durable et 
 
   beforeAll(async () => {
     await resetDatabase();
-    app = await start(SOURCE_PACKS);
+    app = await start(PHONE_SOURCES);
     const http = request(app.getHttpServer());
     const r1 = await http.post('/v1/auth/otp/request').send({ phone: '+237690009510' }).expect(200);
     const r2 = await http.post('/v1/auth/otp/verify').send({ phone: '+237690009510', code: r1.body.dev_code }).expect(200);
@@ -1048,5 +1059,40 @@ describe('Q-PAR-SPEC-01 — contre-revue v11 (M1 approbations du tour courant, M
     expect((await versionsOf('filiere.qm')).map((r) => r.status)).toEqual(['teste']);
     process.env.PACKS_DIR = SOURCE_PACKS;
     reloadConfig();
+  });
+});
+
+describe('R-SPEC-6 — pays.CM@1.1.0 publie, demarrage sur les sources 1.2.0 (fuseau des dates metier, ENGINES.md §6)', () => {
+  it('fixture: pays.CM@1.1.0 is the published 1.1.0 and the source is 1.2.0 = 1.1.0 + timezone', () => {
+    const published = JSON.parse(readFileSync(PUBLISHED_1_1_0, 'utf8'));
+    const source = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    expect(published).toMatchObject({ pack: 'pays.CM', version: '1.1.0' });
+    expect(published.timezone).toBeUndefined();
+    const { timezone, version, ...rest } = source;
+    expect(version).toBe('1.2.0');
+    expect(typeof timezone).toBe('string');
+    const { version: _v, ...published110 } = published;
+    expect(rest).toEqual(published110);
+  });
+
+  it('restart on the sources: 1.2.0 published, 1.1.0 retired untouched, no recomputation; /plans gives the zone of the pack', async () => {
+    await resetDatabase();
+    app = await start(PHONE_SOURCES);
+    const [old] = await sql(`SELECT v.content_hash FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' AND v.version = '1.1.0'`);
+    await app.close();
+    app = undefined;
+    app = await start(SOURCE_PACKS);
+    expect((await paysCmVersions()).map((r) => [r.version, r.status])).toEqual([
+      ['1.1.0', 'retire'],
+      ['1.2.0', 'publie'],
+    ]);
+    expect((await paysCmVersions())[0].content_hash).toBe(old.content_hash);
+    expect(await sql(`SELECT 1 FROM param_publications WHERE action LIKE 'recompute%'`)).toEqual([]);
+    const source = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    const plans = await request(app.getHttpServer()).get('/v1/plans?country=CM').expect(200);
+    expect(plans.body.timezone).toBe(source.timezone);
+    expect(check(plans.body, response('/v1/plans', 'get', '200'))).toEqual([]);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    expect(await app.get(require('../src/params/params.service').ParamsService).countryTimezone('CM')).toBe(source.timezone);
   });
 });

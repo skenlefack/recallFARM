@@ -229,7 +229,8 @@ export class BillingService implements OnApplicationBootstrap {
           ? { monthly: { amount_minor: 0, currency: p.prices.monthly.currency }, yearly: { amount_minor: 0, currency: p.prices.monthly.currency }, from: false }
           : null,
     }));
-    return { country, currency: countryCurrency, data, plans, payment_methods: methods };
+    // Time zone of the business dates of the country, read from its pack (ENGINES.md §6; web request of 2026-11-13).
+    return { country, currency: countryCurrency, timezone: await this.params.countryTimezone(country), data, plans, payment_methods: methods };
   }
 
   async checkout(user: AuthUser, input: CheckoutInput) {

@@ -4,8 +4,7 @@ import { createApp, prepareRuntime, startBackgroundJobs } from './bootstrap';
 import { config } from './config';
 
 async function main() {
-  const cfg = config();
-  process.env.TZ = cfg.tz;
+  const cfg = config(); // checks TZ (mandatory in production, IANA) before anything else (ENGINES.md §6)
   const app = await createApp();
   await prepareRuntime(app);
   await app.listen(cfg.port, '0.0.0.0');

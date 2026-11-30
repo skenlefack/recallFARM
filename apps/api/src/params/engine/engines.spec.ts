@@ -52,7 +52,7 @@ describe('vectors/resolution.json', () => {
 
   it('records provenance per property', () => {
     const r = resolvePacks(selectPacks(basePacks, { country: 'CM', speculations: ['chien'] }));
-    expect(r.provenance['vaccination_protocol:chien_cm'].steps).toBe('pays.CM@1.1.0');
+    expect(r.provenance['vaccination_protocol:chien_cm'].steps).toBe('pays.CM@1.2.0');
     expect(r.provenance['species_profile:chien'].gestation_days).toBe('global.core@1.0.0');
   });
 });

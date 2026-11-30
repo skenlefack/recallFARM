@@ -2531,11 +2531,17 @@
               "$ref": "#/components/schemas/PlanView"
             },
             "type": "array"
+          },
+          "timezone": {
+            "description": "Fuseau IANA des dates metier du pays : `timezone` du pack pays, sinon celui du deploiement (ENGINES.md §6)",
+            "example": "Region/Ville",
+            "type": "string"
           }
         },
         "required": [
           "country",
           "currency",
+          "timezone",
           "data",
           "plans",
           "payment_methods"

@@ -4,6 +4,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import { canonicalJson, KeysService } from '../common/keys.service';
 import { RequestMemo } from '../common/request-memo';
 import { dbOf } from '../common/tx-context';
+import { deploymentZone, isTimeZone, setDeploymentZoneFromPack } from '../common/dates';
 import { Errors } from '../common/errors';
 import { config } from '../config';
 import { Farm, FarmSettings, ParamPack, ParamPackVersion, ParamPublication } from '../database/entities';
@@ -370,7 +371,39 @@ export class ParamsService {
       });
     }
     if (inserted) this.invalidate();
+    await this.checkDeploymentZone();
     return inserted;
+  }
+
+  /** `timezone` of the served country pack of [country] when it is a zone known to the runtime, else null. */
+  async packTimezone(country: string | null | undefined): Promise<string | null> {
+    const zone = (await this.countryPack(country))?.timezone;
+    return isTimeZone(zone) ? zone : null;
+  }
+
+  /**
+   * Time zone of the business dates of [country] (ENGINES.md §6): `timezone` of its served pack, else the deployment's
+   * (deploymentZone). Callers: Q-PAR-SPEC-04.
+   */
+  async countryTimezone(country: string | null | undefined): Promise<string> {
+    return (await this.packTimezone(country)) ?? deploymentZone();
+  }
+
+  /**
+   * Deployment time zone once the packs are read (ENGINES.md §6): without TZ (outside production), the pack of
+   * DEFAULT_COUNTRY, else UTC with a warning; a TZ different from that pack is an error in the journal.
+   */
+  async checkDeploymentZone(): Promise<void> {
+    const country = config().defaultCountry;
+    const packZone = country ? await this.packTimezone(country) : null;
+    const tz = process.env.TZ;
+    if (tz) {
+      if (packZone && packZone !== tz) this.logger.error(`TZ=${tz} differe du fuseau du pack pays.${country} (${packZone}) : dates metier du deploiement et du pays decalees`);
+      return;
+    }
+    setDeploymentZoneFromPack(packZone);
+    if (packZone) this.logger.log(`TZ absente : fuseau du deploiement = ${packZone} (pack pays.${country})`);
+    else this.logger.warn(`TZ absente et aucun fuseau dans le pack de DEFAULT_COUNTRY${country ? ` (${country})` : ''} : dates metier en UTC`);
   }
 
   /** Published or retired versions of a pack (status, rollout, published_by), for the fate of a source. */

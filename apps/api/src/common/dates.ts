@@ -32,18 +32,47 @@ export function daysBetween(d1: string, d2: string): number {
   return r === 0 ? 0 : r;
 }
 
-/** Today's business date in the given IANA time zone (default Africa/Douala). */
-export function todayIn(tz = process.env.TZ || 'Africa/Douala', at: Date = new Date()): string {
+/** True when [tz] is a time zone known to the runtime (IANA name or UTC). */
+export function isTimeZone(tz: unknown): tz is string {
+  if (typeof tz !== 'string' || !tz) return false;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: tz });
+    return true;
+  } catch {
+    return false; // RangeError: unknown zone (the only error Intl raises here)
+  }
+}
+
+let packZone: string | null = null;
+
+/**
+ * Time zone read from the country pack of DEFAULT_COUNTRY when TZ is absent (outside production, ENGINES.md §6);
+ * set by ParamsService once the packs are read. Null: none.
+ */
+export function setDeploymentZoneFromPack(zone: string | null): void {
+  packZone = zone;
+}
+
+/**
+ * Time zone of the deployment (ENGINES.md §6): TZ (mandatory in production, checked by config.ts), else the
+ * `timezone` of the pack of DEFAULT_COUNTRY once read, else UTC. No zone is written in the code.
+ */
+export function deploymentZone(): string {
+  return process.env.TZ || packZone || 'UTC';
+}
+
+/** Today's business date in the given IANA time zone (default: the deployment's, see deploymentZone). */
+export function todayIn(tz = deploymentZone(), at: Date = new Date()): string {
   return dateIn(at, tz);
 }
 
-export function dateIn(at: Date, tz = process.env.TZ || 'Africa/Douala'): string {
+export function dateIn(at: Date, tz = deploymentZone()): string {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
   return parts;
 }
 
 /** Local "HH:MM" in the time zone. */
-export function timeIn(at: Date, tz = process.env.TZ || 'Africa/Douala'): string {
+export function timeIn(at: Date, tz = deploymentZone()): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(at);
 }
 

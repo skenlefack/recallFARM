@@ -340,5 +340,5 @@ dates `YYYY-MM-DD` dans le fuseau du pays ; horodatages UTC). Aucun fuseau n'est
   arrière d'un pack pays sans `timezone` alors que la version servie en porte un → erreur (comme `phone`).
 - Mobile : « aujourd'hui » se calcule aujourd'hui au fuseau de l'appareil (écart possible autour de minuit avec le serveur) :
   Q-PAR-SPEC-04.
-- Le champ arrivera dans `pays.CM@1.2.0` (= 1.1.0 + `"timezone": "Africa/Douala"`), livré **avec** le code qui le lit
+- Le champ est livré dans `pays.CM@1.2.0` (= 1.1.0 + `"timezone": "Africa/Douala"`), **avec** le code qui le lit (R-SPEC-6 : `config.tz`, `todayIn`, `ParamsService.countryTimezone`, `/plans`)
   (fixture `pays.CM@1.1.0` publiée, vecteur `param_version` adapté : accord architecte donné d'avance, Q-PAR-SPEC-01).
