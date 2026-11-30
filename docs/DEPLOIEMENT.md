@@ -302,7 +302,7 @@ donnaient acces aux secrets du serveur (pgBackRest, `/proc/self/environ`). Maint
 |---|---|---|
 | `POSTGRES_USER` (superutilisateur) | exploitation seulement : sauvegardes (`backup`), pgBackRest | tout ; **jamais utilise par l'API** |
 | `rf_owner` | migrations (DDL), au demarrage seulement, puis abandonne | proprietaire de la base et des objets ; ni superutilisateur ni CREATEROLE |
-| `rf_app` | l'API (`DATABASE_URL`) | SELECT/INSERT/UPDATE/DELETE sur les tables metier ; **INSERT (par colonnes, sans `id` ni `at` : une ligne ne s'antidate pas) et SELECT seulement sur `audit_log`** (et les tables marquees `COMMENT ... 'rf:append-only'`) ; USAGE/SELECT sur les sequences ; lecture seule de `typeorm_migrations` et de `membership_scope_history` (migration 018, m-7 : ecrite seulement par la fonction du pull) ; EXECUTE nominatif des fonctions `rf_purge_audit_log`, `rf_sync_cursor_hold_age`, `rf_sync_revoked_farm_ids` et `rf_purge_membership_scope_history` (SECURITY DEFINER, `search_path` epingle) ; **pas** de `pg_read_all_stats` (il est reserve a `rf_owner`, dont la fonction lit l'age de la transaction qui retient le curseur) ; ni superutilisateur, ni BYPASSRLS, ni proprietaire |
+| `rf_app` | l'API (`DATABASE_URL`) | SELECT/INSERT/UPDATE/DELETE sur les tables metier ; **INSERT (par colonnes, sans `id` ni `at` : une ligne ne s'antidate pas) et SELECT seulement sur `audit_log`** (et les tables marquees `COMMENT ... 'rf:append-only'`) ; USAGE/SELECT sur les sequences ; lecture seule de `typeorm_migrations` et de `membership_scope_history` (migration 018, m-7 : ecrite seulement par les fonctions du pull ; l'API refuse de demarrer en production si son role peut ecrire dans une de ces tables) ; EXECUTE nominatif des fonctions `rf_purge_audit_log`, `rf_sync_cursor_hold_age`, `rf_sync_record_visible` et `rf_sync_revoked_farm_ids` (SECURITY DEFINER, `search_path` epingle) ; **pas** la purge de `membership_scope_history`, reservee a `rf_owner` ; **pas** de `pg_read_all_stats` (il est reserve a `rf_owner`, dont la fonction lit l'age de la transaction qui retient le curseur) ; ni superutilisateur, ni BYPASSRLS, ni proprietaire |
 | `rf_monitor` (facultatif) | postgres-exporter | `pg_monitor` : statistiques seulement |
 Les roles sont crees par `infra/postgres/init/02-roles.sh` (creation du volume, ou rejeu idempotent). Les droits de `rf_app` sont (re)appliques
 **a chaque demarrage** par la fin du script de migration (`DB_APP_ROLE`, `apps/api/src/database/app-role.ts`) et `ALTER DEFAULT PRIVILEGES`
@@ -322,11 +322,17 @@ BYPASSRLS, CREATEROLE, proprietaire de tables, vues, sequences ou fonctions, ou 
    un compte de test, la synchro d'un mobile ; `psql -U rf_app -c "UPDATE audit_log SET action='x'"` doit repondre `permission denied`.
 4b. **Apres la migration 017** : rejouer `02-roles.sh` (il retire `pg_read_all_stats` a `rf_app` et l'accorde a `rf_owner`) ; sinon `rf_sync_cursor_hold_age()` echoue bruyamment (jauge en NaN, `MetricsCollectFailing`).
    Remplacer le `env_file: .env` d'un compose personnalise par la liste explicite (`docker-compose.yml`) et deplacer les secrets de connecteurs dans `infra/providers/connectors.env`.
-4c. **Migration 018 (`MembershipScopeHistory`, m-7)** : rien a faire a la main. Le service `migrate` cree la table, l'amorce (visibilite actuelle de chaque
-   agent et veterinaire + ce que l'ancienne requete nommait, lu une derniere fois dans `audit_log`) et rejoue les droits : `rf_app` n'y a que SELECT.
-   Controler : `psql -U rf_app -c "INSERT INTO membership_scope_history (user_id, farm_id, organisation_id, role) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'x')"`
-   doit repondre `permission denied`. Duree de l'amorce : proportionnelle a adhesions x fermes (quelques secondes au pilote). Retour : `down` de la migration
-   (supprime la table et ses fonctions, donnee derivee ; le code d'avant relit `audit_log`).
+4c. **Migration 018 (`MembershipScopeHistory`, m-7)** : le service `migrate` cree la table, retire aussitot a `rf_app` tout droit d'ecriture,
+   l'amorce (visibilite actuelle de chaque agent et veterinaire + ce que l'ancienne requete nommait, restreint a la meme organisation et a un
+   consentement en vigueur pendant l'adhesion, lu une derniere fois dans `audit_log`) et rejoue les droits : `rf_app` n'y a que SELECT.
+   Controler : `psql -U rf_app -c "INSERT INTO membership_scope_history (user_id, farm_id, organisation_id, first_role) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'x')"`
+   et `psql -U rf_app -c "SELECT rf_purge_membership_scope_history()"` doivent repondre `permission denied`. Duree de l'amorce : proportionnelle a
+   adhesions x fermes d'une meme organisation (quelques secondes au pilote ; a mesurer sur une copie avant la production).
+   **Cron de purge a installer** (compte proprietaire, l'API ne peut pas la lancer) : `15 3 * * * cd <dossier du depot> && make purge-scope-history >> /var/log/recallfarm-purge.log 2>&1`
+   (`docker compose run --rm migrate purge-scope-history`). Sans ce cron, rien ne casse : l'historique n'est simplement pas purge (registre T-12).
+   Retour : `down` de la migration supprime fonctions et triggers et **deplace** la table dans le schema `rf_backup` (sans USAGE pour `rf_app`) :
+   aucune ligne perdue, le `up` suivant la reprend. Le code d'avant relit `audit_log`. Pendant ce retour, les fermes vues seulement par un pull
+   (veterinaire repasse membre, portee videe hors de l'API) ne sont pas nommees ; elles le sont de nouveau apres le `up`.
 5. Postgres-exporter : `OBS_PG_USER=rf_monitor`, `OBS_PG_PASSWORD=$RF_MONITOR_PASSWORD` (plus le superutilisateur).
 6. pgBackRest et `backup` gardent `POSTGRES_USER` (operations de sauvegarde, `pg_backup_start`) ; les secrets du depot (fichier `PITR_SECRETS_FILE`) ne sont
    plus lisibles depuis l'API (`pg_read_file`, `COPY PROGRAM` refuses).
@@ -420,14 +426,18 @@ redémarrer, puis publier au studio la source restée en `teste` (ou lui donner 
 ## Conservation des données et journal d'audit (loi 2024/017)
 
 - Tâche nocturne `RetentionService` (03:00) : suppressions de comptes échues, exports de plus de 7 jours, journaux d'envoi de plus de 24 mois,
-  prospects, événements analytiques, audit de plus de 5 ans, historique de portée des appareils (`membership_scope_history` : compte clôturé,
-  ferme supprimée depuis plus de 5 ans ; registre T-12). Variables : `EXPORT_RETENTION_DAYS`, `LEADS_RETENTION_MONTHS`,
+  prospects, événements analytiques, audit de plus de 5 ans. L'historique de portée des appareils (`membership_scope_history`, registre T-12)
+  est purgé à part, par le compte propriétaire : `make purge-scope-history` (cron de l'hôte, étape 4c de 6.6). Variables : `EXPORT_RETENTION_DAYS`, `LEADS_RETENTION_MONTHS`,
   `ANALYTICS_RETENTION_MONTHS`. Dans `EXPORTS_DIR`, seuls `csv/` et `account/` sont purgés.
 - `audit_log` est en ajout seul (trigger). Correction exceptionnelle : migration `down` de `AuditLogAppendOnly`, correction, `up`, et noter
   l'intervention. Ne jamais retirer le trigger sans cette trace.
-- `membership_scope_history` (migration 018) est en ajout seul (trigger) et `rf_app` n'y a que SELECT : elle seule decide des fermes que le pull
-  demande a un telephone de purger (`revoked_farm_ids`). Elle n'est ecrite que par `rf_sync_revoked_farm_ids` (appelee a chaque pull) et purgee
-  par `rf_purge_membership_scope_history` (tache nocturne). Correction exceptionnelle : meme procedure que `audit_log` (`down`, correction, `up`).
+- `membership_scope_history` (migration 018) est en ajout seul (trigger) et `rf_app` n'y a que SELECT : c'est elle, et non plus `audit_log`, qui
+  dit quelles fermes le pull demande a un telephone de purger (`revoked_farm_ids`). Elle est ecrite par `rf_sync_record_visible` (la meme
+  instruction choisit les fermes livrees et les enregistre) et purgee par `rf_purge_membership_scope_history`, que seul `rf_owner` peut lancer :
+  compte clos depuis plus de 35 jours ou ferme supprimee depuis plus de 5 ans, preuve par la date d'`audit_log` ; chaque couple purge est ecrit
+  dans `audit_log` (`entity = 'membership_scope_history'`, `action = 'purge'`). Residu : `rf_app` ecrit les adhesions, consentements et fermes ;
+  il peut faire enregistrer une visibilite reelle passagere, ou supprimer physiquement une ferme (docs/security/modele-menace-revocation.md).
+  Correction exceptionnelle : meme procedure que `audit_log` (`down`, correction, `up`).
 - Après une restauration PITR, rejouer la suppression des comptes déjà exécutés : les sauvegardes (35 jours) contiennent encore leurs données.
 
 ## Recette sur le serveur partagé avec RecallVet (Infomaniak, décision D-01 du 2026-11-10)
