@@ -190,8 +190,8 @@ describe('contrat sync (openapi.json)', () => {
       expect(doc.components.schemas.AppliedDto.properties).toHaveProperty('server_fields');
       expect(doc.components.schemas.AppliedDto.required).toEqual(['id', 'sync_version']);
       // Additive contract: a null column the device did not send is absent (absent reads as null).
-      expect(doc.components.schemas.AppliedDto.properties.server_fields.description).toContain("Une colonne nulle que l'appareil n'a pas envoyée n'est pas renvoyée");
-      expect(doc.components.schemas.AppliedDto.properties.server_fields.description).toContain('absente se lit comme null');
+      expect(doc.components.schemas.AppliedDto.properties.server_fields.description).toContain('colonne inchangée');
+      expect(doc.components.schemas.AppliedDto.properties.server_fields.description).toContain('une colonne ramenée à null est toujours renvoyée');
     }
   });
 });
@@ -1251,4 +1251,186 @@ describe('RG-SYN-01 curseur de pull : une ecriture encore en cours n est jamais 
       await a.end();
     }
   });
+});
+
+describe('migration 013 : robustesse du curseur (annulation, fenetre, savepoint, charge, autre base)', () => {
+  const connect = async (extra: Record<string, unknown> = {}): Promise<Client> => {
+    const c = new Client({ connectionString: TEST_DB, ...extra });
+    await c.connect();
+    return c;
+  };
+  const lastValue = async (c: Client): Promise<number> => Number((await c.query(`SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS v FROM sync_version_seq`)).rows[0].v);
+  const safe = async (c: Client): Promise<number> => Number((await c.query(`SELECT rf_sync_safe_cursor() AS v`)).rows[0].v);
+  const ownAdvisory = async (c: Client, pid: number): Promise<number> =>
+    (await c.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND pid = $1`, [pid])).rows[0].n;
+  const pidOf = async (c: Client): Promise<number> => (await c.query('SELECT pg_backend_pid() AS p')).rows[0].p;
+  async function newExpense(): Promise<string> {
+    const id = randomUUID();
+    await push('dev-robust', [expense(id, 1, 100)]).expect(200);
+    return id;
+  }
+  const insertExpense = (c: Client, id: string) =>
+    c.query(`INSERT INTO expenses (id, farm_id, category, amount_minor, currency, expense_date) VALUES ($1, $2, 'aliment', 1, 'XAF', $3)`, [id, farmId, today]);
+
+  for (const how of ['statement_timeout', 'pg_cancel_backend'] as const) {
+    it(`B1 annulation (${how}) pendant la premiere ecriture d une transaction : aucun verrou ne reste, une autre session ecrit et tire normalement`, async () => {
+      const e = await newExpense();
+      const x = await connect();
+      const y = await connect(how === 'statement_timeout' ? { statement_timeout: 600 } : {});
+      const z = await connect({ lock_timeout: 2000 });
+      const ypid = await pidOf(y);
+      try {
+        // X holds the exclusive lock on the key the trigger of Y is about to take (the last version handed out): Y waits inside its first write.
+        await x.query('BEGIN');
+        await x.query(`SELECT pg_advisory_xact_lock($1)`, [await lastValue(x)]);
+        const blocked = y.query(`UPDATE expenses SET description = 'annule' WHERE id = $1`, [e]).then(
+          () => 'ok',
+          (err: { code?: string }) => err.code,
+        );
+        for (let i = 0; i < 200; i++) {
+          const waiting = (await z.query(`SELECT count(*)::int AS n FROM pg_locks WHERE pid = $1 AND NOT granted`, [ypid])).rows[0].n;
+          if (waiting) break;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        if (how === 'pg_cancel_backend') await z.query('SELECT pg_cancel_backend($1)', [ypid]);
+        expect(await blocked).toBe('57014');
+        expect(await ownAdvisory(z, ypid)).toBe(0); // nothing survives the cancelled statement (no session lock)
+        await x.query('ROLLBACK');
+        const t0 = Date.now();
+        await z.query(`UPDATE expenses SET description = 'ecrit apres annulation' WHERE id = $1`, [e]);
+        const r = await http.get('/v1/sync/pull?since=0&entities=farms').set(auth()).expect(200);
+        expect(Date.now() - t0).toBeLessThan(2000);
+        expect(r.body.server_version).toBe(await lastValue(z));
+        expect(await safe(z)).toBe(await lastValue(z));
+      } finally {
+        await x.query('ROLLBACK').catch(() => undefined);
+        await Promise.all([x.end(), y.end(), z.end()]);
+      }
+    });
+  }
+
+  it('fenetre verrou -> nextval : une transaction qui a pris son verrou mais pas encore sa version retient deja le curseur ; une ecriture validee entre les deux attend', async () => {
+    const s = await connect();
+    const b = await connect();
+    try {
+      await s.query('BEGIN');
+      const k = await lastValue(s);
+      await s.query(`SELECT pg_advisory_xact_lock_shared($1)`, [k]); // what the trigger does first
+      const f = await newExpense(); // another writer takes its version v > k and commits
+      expect(await safe(b)).toBeLessThanOrEqual(k);
+      const during = await http.get(`/v1/sync/pull?since=${k}&entities=expenses`).set(auth()).expect(200);
+      expect(during.body.changes.map((c: { id: string }) => c.id)).not.toContain(f);
+      expect(during.body.server_version).toBeLessThanOrEqual(k);
+      await s.query(`SELECT nextval('sync_version_seq')`); // the version of S, above k
+      await s.query('COMMIT');
+      const after = await http.get(`/v1/sync/pull?since=${during.body.server_version}&entities=expenses`).set(auth()).expect(200);
+      expect(after.body.changes.map((c: { id: string }) => c.id)).toContain(f);
+    } finally {
+      await s.query('ROLLBACK').catch(() => undefined);
+      await Promise.all([s.end(), b.end()]);
+    }
+  });
+
+  it('savepoint : ROLLBACK TO rend le verrou et l indicateur de la transaction (le curseur n est plus retenu), la reecriture reprend un verrou', async () => {
+    const e = await newExpense();
+    const s = await connect();
+    const o = await connect();
+    const spid = await pidOf(s);
+    try {
+      await s.query('BEGIN');
+      await s.query('SAVEPOINT a');
+      await s.query(`UPDATE expenses SET description = 'sp1' WHERE id = $1`, [e]);
+      expect(await ownAdvisory(o, spid)).toBe(1);
+      expect(await safe(o)).toBeLessThan(await lastValue(o));
+      await s.query('ROLLBACK TO a');
+      expect(await ownAdvisory(o, spid)).toBe(0);
+      expect((await s.query(`SELECT coalesce(current_setting('rf.sync_locked', true), '') AS g`)).rows[0].g).not.toBe('on');
+      expect(await safe(o)).toBe(await lastValue(o)); // nothing in flight any more
+      await s.query(`UPDATE expenses SET description = 'sp2' WHERE id = $1`, [e]);
+      expect(await ownAdvisory(o, spid)).toBe(1);
+      expect(await safe(o)).toBeLessThan(await lastValue(o));
+      await s.query('COMMIT');
+      expect(await ownAdvisory(o, spid)).toBe(0);
+      expect(await safe(o)).toBe(await lastValue(o));
+    } finally {
+      await s.query('ROLLBACK').catch(() => undefined);
+      await Promise.all([s.end(), o.end()]);
+    }
+  });
+
+  it('M1 un verrou consultatif partage tenu dans une AUTRE base de l instance ne retient pas le curseur', async () => {
+    await newExpense();
+    const url = new URL(TEST_DB);
+    url.pathname = '/postgres';
+    const other = new Client({ connectionString: url.toString() });
+    await other.connect();
+    const me = await connect();
+    try {
+      await other.query('BEGIN');
+      await other.query('SELECT pg_advisory_xact_lock_shared(1)'); // same shape as a version lock, key far below every version
+      const last = await lastValue(me);
+      expect(last).toBeGreaterThan(1);
+      expect(await safe(me)).toBe(last);
+      const r = await http.get('/v1/sync/pull?since=0&entities=farms').set(auth()).expect(200);
+      expect(r.body.server_version).toBe(last);
+    } finally {
+      await other.query('ROLLBACK').catch(() => undefined);
+      await Promise.all([other.end(), me.end()]);
+    }
+  });
+
+  it('m4 charge : 5 ecrivains concurrents (delais aleatoires, 20 % de ROLLBACK) et un puller en boucle : l union des pulls est exactement l ensemble des lignes validees', async () => {
+    const start = (await http.get('/v1/sync/pull?since=0&entities=farms').set(auth()).expect(200)).body.server_version as number;
+    const committed = new Set<string>();
+    const rolledBack = new Set<string>();
+    const delivered = new Set<string>();
+    let running = 5;
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const writer = async (): Promise<void> => {
+      const c = await connect();
+      try {
+        for (let i = 0; i < 12; i++) {
+          const ids = Array.from({ length: 1 + Math.floor(Math.random() * 3) }, () => randomUUID());
+          await c.query('BEGIN');
+          for (const id of ids) {
+            await insertExpense(c, id);
+            await sleep(Math.random() * 8);
+          }
+          await sleep(Math.random() * 15);
+          if (Math.random() < 0.2) {
+            await c.query('ROLLBACK');
+            ids.forEach((id) => rolledBack.add(id));
+          } else {
+            await c.query('COMMIT');
+            ids.forEach((id) => committed.add(id));
+          }
+        }
+      } finally {
+        await c.end();
+        running--;
+      }
+    };
+    let cursorNow = start;
+    const pullOnce = async (): Promise<boolean> => {
+      const r = await http.get(`/v1/sync/pull?since=${cursorNow}&entities=expenses&limit=100`).set(auth()).expect(200);
+      for (const ch of r.body.changes as Array<{ id: string }>) delivered.add(ch.id);
+      cursorNow = r.body.server_version;
+      return r.body.has_more as boolean;
+    };
+    const writers = Array.from({ length: 5 }, () => writer());
+    while (running > 0) {
+      while (await pullOnce()) {
+        /* next page */
+      }
+      await sleep(3);
+    }
+    await Promise.all(writers);
+    while (await pullOnce()) {
+      /* drain */
+    }
+    await pullOnce();
+    expect([...committed].filter((id) => !delivered.has(id))).toEqual([]); // nothing skipped
+    expect([...rolledBack].filter((id) => delivered.has(id))).toEqual([]); // nothing rolled back is delivered
+    expect(committed.size).toBeGreaterThan(20);
+  }, 120_000);
 });
