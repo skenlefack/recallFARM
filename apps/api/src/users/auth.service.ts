@@ -13,6 +13,7 @@ import { UsersService } from './users.service';
 
 const OTP_TTL_MS = 10 * 60_000; // RG-AUT-01
 const OTP_MAX_ATTEMPTS = 5;
+const DAY_MS = 24 * 60 * 60_000;
 
 @Injectable()
 export class AuthService {
@@ -65,6 +66,9 @@ export class AuthService {
     const cfg = config();
     const hit = await this.kv.hit(`otp:req:${phone}`, cfg.otpWindowS * 1000);
     if (hit.count > cfg.otpMaxPerWindow) throw Errors.rateLimited(Math.ceil(hit.ttlMs / 1000));
+    // Plafond sur 24 h par numero (SMS bombing etale dans le temps) : meme reponse 429, que le compte existe ou non.
+    const day = await this.kv.hit(`otp:reqday:${phone}`, DAY_MS);
+    if (day.count > cfg.otpMaxRequestsPerDay) throw Errors.rateLimited(Math.ceil(day.ttlMs / 1000));
     const answer = { sent: true, retry_after_s: 60 };
     const user = await this.ds.getRepository(User).findOne({ where: { phone } });
     const country = user ? user.country : await this.params.countryOfPhone(phone);
@@ -92,17 +96,24 @@ export class AuthService {
   }
 
   /** POST /auth/otp/verify — the code is checked first (401, decoy codes included); the country only matters to create an account. */
-  async verifyOtp(rawPhone: string, code: string, provisionalUserId?: string) {
+  async verifyOtp(rawPhone: string, code: string, provisionalUserId?: string, ip?: string) {
     const phone = this.phone(rawPhone);
+    // Garde-fous (force brute repartie) AVANT tout acces au code : memes reponses que le compte existe ou non (cles par numero).
+    await this.assertNotBlocked(phone, ip);
     const repo = this.ds.getRepository(OtpCode);
     const otp = await repo.findOne({ where: { phone, consumed_at: IsNull() }, order: { created_at: 'DESC' } });
-    if (!otp || otp.expires_at < new Date()) throw Errors.unauthenticated('Code expiré ou inconnu, demandez un nouveau code');
+    if (!otp || otp.expires_at < new Date()) {
+      await this.registerFailure(phone, ip);
+      throw Errors.unauthenticated('Code expiré ou inconnu, demandez un nouveau code');
+    }
     if (otp.attempts >= OTP_MAX_ATTEMPTS) throw Errors.rateLimited(15 * 60);
     if (otp.code_hash !== this.hash(phone, code)) {
       otp.attempts += 1;
       await repo.save(otp);
+      await this.registerFailure(phone, ip);
       throw Errors.unauthenticated('Code invalide');
     }
+    await this.clearFailures(phone);
     // Only once the code is right: a new account takes the country of its calling code, never a coded one
     // (checked before the code is consumed, so that it stays usable if the country pack is missing).
     const users = this.ds.getRepository(User);
@@ -130,21 +141,66 @@ export class AuthService {
 
   /**
    * Proof of possession of the number for a sensitive action (account deletion, 05 section 3 `DELETE /me {otp_code}`): the latest
-   * unexpired code of the account's own number, consumed on success. No token is issued, no account is created.
+   * unexpired code of the account's own number, consumed on success. No token is issued, no account is created. Same brute-force
+   * guards as the verification (failures counted per number, progressive lock).
    */
-  async confirmOtp(rawPhone: string, code: string): Promise<void> {
+  async confirmOtp(rawPhone: string, code: string, ip?: string): Promise<void> {
     const phone = this.phone(rawPhone);
+    await this.assertNotBlocked(phone, ip);
     const repo = this.ds.getRepository(OtpCode);
     const otp = await repo.findOne({ where: { phone, consumed_at: IsNull() }, order: { created_at: 'DESC' } });
-    if (!otp || otp.expires_at < new Date()) throw Errors.unauthenticated('Code expiré ou inconnu, demandez un nouveau code');
+    if (!otp || otp.expires_at < new Date()) {
+      await this.registerFailure(phone, ip);
+      throw Errors.unauthenticated('Code expiré ou inconnu, demandez un nouveau code');
+    }
     if (otp.attempts >= OTP_MAX_ATTEMPTS) throw Errors.rateLimited(15 * 60);
     if (otp.code_hash !== this.hash(phone, code)) {
       otp.attempts += 1;
       await repo.save(otp);
+      await this.registerFailure(phone, ip);
       throw Errors.unauthenticated('Code invalide');
     }
+    await this.clearFailures(phone);
     otp.consumed_at = new Date();
     await repo.save(otp);
+  }
+
+  /**
+   * Force brute repartie : le compteur de code (5 essais) repartait a zero a chaque nouveau code, soit ~15 essais par quart d'heure
+   * et par numero. Les echecs sont donc comptes PAR NUMERO d'un code a l'autre (cle `otp:fail:<numero>`, 24 h), verrouillage
+   * progressif (15 min, 1 h, 24 h par defaut) apres chaque serie, plafond de verifications par numero sur 24 h et plafond
+   * d'echecs par IP. Les cles ne dependent pas de l'existence du compte (pas d'oracle).
+   */
+  private async assertNotBlocked(phone: string, ip?: string): Promise<void> {
+    const cfg = config();
+    const lockedUntil = Number((await this.kv.get(`otp:lock:${phone}`)) ?? 0);
+    if (lockedUntil > Date.now()) throw Errors.rateLimited(Math.ceil((lockedUntil - Date.now()) / 1000));
+    if (ip) {
+      const ipFails = Number((await this.kv.get(`otp:ipfail:${ip}`)) ?? 0);
+      if (ipFails >= cfg.otpIpMaxFails) {
+        this.logger.warn(`OTP : IP ${ip} bloquee (${ipFails} echecs en ${cfg.otpIpWindowS} s)`);
+        throw Errors.rateLimited(cfg.otpIpWindowS);
+      }
+    }
+    const day = await this.kv.hit(`otp:verday:${phone}`, DAY_MS);
+    if (day.count > cfg.otpMaxVerifyPerDay) throw Errors.rateLimited(Math.ceil(day.ttlMs / 1000));
+  }
+
+  private async registerFailure(phone: string, ip?: string): Promise<void> {
+    const cfg = config();
+    if (ip) await this.kv.hit(`otp:ipfail:${ip}`, cfg.otpIpWindowS * 1000);
+    const fails = await this.kv.hit(`otp:fail:${phone}`, DAY_MS);
+    if (fails.count % cfg.otpLockAfterFails !== 0) return;
+    const level = (await this.kv.hit(`otp:lvl:${phone}`, DAY_MS)).count;
+    const minutes = cfg.otpLockMinutes[Math.min(level, cfg.otpLockMinutes.length) - 1];
+    await this.kv.set(`otp:lock:${phone}`, String(Date.now() + minutes * 60_000), minutes * 60_000);
+    this.logger.warn(`OTP verrouille : ${maskPhone(phone)} palier ${level} pour ${minutes} min apres ${fails.count} echecs cumules${ip ? ` (dernier echec depuis ${ip})` : ''}`);
+  }
+
+  private async clearFailures(phone: string): Promise<void> {
+    await this.kv.del(`otp:fail:${phone}`);
+    await this.kv.del(`otp:lvl:${phone}`);
+    await this.kv.del(`otp:lock:${phone}`);
   }
 
   async issue(user: User) {

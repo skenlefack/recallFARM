@@ -11,6 +11,8 @@ import { RemindersService } from '../health/reminders.service';
 import { LivestockService } from '../livestock/livestock.service';
 import { PackDoc } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
+import { isProductionEnv } from '../common/env';
+import { E164 } from '../common/text';
 import { DEMO, demoId } from './demo';
 
 const log = new Logger('Seed');
@@ -80,19 +82,30 @@ export async function runSeed(app: INestApplicationContext, opts: { today?: stri
   const today = opts.today ?? todayIn();
 
   // ---- 2. Demo accounts ----------------------------------------------------------------------
+  // Les numeros de demonstration (+237 6 90 00 00 0x) sont de vrais numeros du plan camerounais : en PRODUCTION (recette avec
+  // ALLOW_DEMO_SEED), aucun privilege plateforme n'est donne a un numero code en dur. Le platform_admin est le numero fourni par
+  // DEMO_ADMIN_PHONE (obligatoire), les autres comptes prives (auteur, relecteur, publieur) n'ont aucun role de plateforme.
+  const production = isProductionEnv();
+  const adminPhone = (process.env.DEMO_ADMIN_PHONE ?? '').trim();
+  if (production && !E164.test(adminPhone)) {
+    throw new Error('Seed de demonstration en production : DEMO_ADMIN_PHONE (numero E.164 fourni par vous) est obligatoire, aucun numero reel n\'est code en dur');
+  }
+  if (adminPhone && !E164.test(adminPhone)) throw new Error('DEMO_ADMIN_PHONE invalide (format E.164 attendu, ex. +33600000000)');
+  const privileged = <T extends string[]>(roles: T): string[] => (production ? [] : roles);
   const users: Array<Partial<User>> = [
     { id: demoId('user:marthe'), phone: DEMO.phones.marthe, full_name: 'Marthe Ngo Bayiha', platform_roles: [], last_active_at: now },
     { id: demoId('user:aicha'), phone: DEMO.phones.aicha, full_name: 'Aïcha Nana', platform_roles: [], last_active_at: now },
-    { id: demoId('user:jean-marc'), phone: DEMO.phones.jeanMarc, full_name: 'Jean-Marc', platform_roles: ['param_author'], last_active_at: now },
-    { id: demoId('user:mbarga'), phone: DEMO.phones.mbarga, full_name: 'Dr Mbarga', platform_roles: ['param_reviewer', 'param_publisher'], last_active_at: now },
+    { id: demoId('user:jean-marc'), phone: DEMO.phones.jeanMarc, full_name: 'Jean-Marc', platform_roles: privileged(['param_author']), last_active_at: now },
+    { id: demoId('user:mbarga'), phone: DEMO.phones.mbarga, full_name: 'Dr Mbarga', platform_roles: privileged(['param_reviewer', 'param_publisher']), last_active_at: now },
     { id: demoId('user:paul'), phone: DEMO.phones.paul, full_name: 'Paul Mballa', platform_roles: [], last_active_at: new Date(now.getTime() - 3 * 86400_000) },
-    { id: demoId('user:admin'), phone: DEMO.phones.admin, full_name: 'Super admin', platform_roles: ['platform_admin'], last_active_at: now },
+    { id: demoId('user:admin'), phone: adminPhone || DEMO.phones.admin, full_name: 'Super admin', platform_roles: ['platform_admin'], last_active_at: now },
   ].map((u) => ({ ...u, otp_verified: true, account_status: 'actif', locale: 'fr', country: 'CM', default_currency: 'XAF' }));
   for (const u of users) {
-    const existing = await ds.getRepository(User).findOne({ where: { phone: u.phone! } });
+    // Par id d'abord (stable) : un DEMO_ADMIN_PHONE qui change met a jour le numero au lieu de heurter la cle primaire ; sinon par numero.
+    const existing = (await ds.getRepository(User).findOne({ where: { id: u.id! } })) ?? (await ds.getRepository(User).findOne({ where: { phone: u.phone! } }));
     if (existing) {
-      // Keep roles in sync with the documented demo accounts.
-      await ds.getRepository(User).update({ id: existing.id }, { platform_roles: u.platform_roles, full_name: u.full_name });
+      // Keep roles (and the admin number) in sync with the documented demo accounts.
+      await ds.getRepository(User).update({ id: existing.id }, { platform_roles: u.platform_roles, full_name: u.full_name, phone: u.phone! });
       u.id = existing.id;
     } else await ins(ds, User, u);
   }

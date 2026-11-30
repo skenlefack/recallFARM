@@ -1,7 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { PageQuery } from '../common/pagination';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
@@ -91,8 +91,8 @@ export class AuthController {
   @Throttle({ default: { limit: () => Math.max(20, Math.floor(config().throttleLimit / 15)), ttl: 60_000 } })
   @Post('otp/verify')
   @HttpCode(200)
-  verify(@Body() dto: OtpVerifyDto) {
-    return this.auth.verifyOtp(dto.phone, dto.code, dto.provisional_user_id);
+  verify(@Body() dto: OtpVerifyDto, @Req() req: Request) {
+    return this.auth.verifyOtp(dto.phone, dto.code, dto.provisional_user_id, req.ip);
   }
 
   @Public()

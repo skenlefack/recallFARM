@@ -1,4 +1,5 @@
 import { resolve } from 'path';
+import { isProductionEnv } from './common/env';
 import { configuredTz, deploymentZone, isTimeZone } from './common/dates';
 import { defaultPacksDir, defaultVectorsDir } from './params/engine/packs-loader';
 
@@ -22,6 +23,14 @@ function bounded(name: string, v: string | undefined, def: number, min: number, 
 
 const DEV_SECRET = 'dev-only-change-me';
 
+/** Paliers de verrouillage OTP en minutes (defaut 15 min, 1 h, 24 h) ; le dernier palier se repete. */
+function lockSteps(v: string | undefined): number[] {
+  if (v === undefined || v === '') return [15, 60, 1440];
+  const steps = v.split(',').map((x) => Number(x.trim()));
+  if (!steps.length || steps.some((n) => !Number.isInteger(n) || n < 1 || n > 10_080)) throw new Error(`OTP_LOCK_MINUTES invalide : "${v}" (minutes entieres separees par des virgules, ex. 15,60,1440)`);
+  return steps;
+}
+
 /** Valeurs d'exemple (.env.example, docs) : jamais acceptees comme secret de production. */
 const EXAMPLE_SECRET = /change[-_]?me|dev-only|example|exemple|placeholder|secret123|password/i;
 /** Longueur minimale des secrets de signature en production (JWT, webhook de paiement, entrant). */
@@ -30,8 +39,9 @@ export const MIN_SECRET_LENGTH = 32;
 /** Typed application configuration, read once from the environment. */
 export function loadConfig() {
   const env = process.env;
-  const nodeEnv = env.NODE_ENV || 'development';
-  const production = nodeEnv === 'production';
+  // Liste blanche (common/env.ts) : seuls `development` et `test` activent les fonctions de dev ; toute autre valeur = production.
+  const nodeEnv = env.NODE_ENV === undefined ? 'production' : env.NODE_ENV.trim().toLowerCase(); // absent = production (common/env.ts)
+  const production = isProductionEnv(env);
   const cfg = {
     nodeEnv,
     production,
@@ -109,6 +119,15 @@ export function loadConfig() {
     throttleTtlMs: int(env.THROTTLE_TTL_S, 60) * 1000,
     otpMaxPerWindow: int(env.OTP_MAX_PER_WINDOW, 3),
     otpWindowS: int(env.OTP_WINDOW_S, 900),
+    /** Force brute repartie (revue securite) : echecs comptes PAR NUMERO d'un code a l'autre, verrouillage progressif. */
+    otpLockAfterFails: bounded('OTP_LOCK_AFTER_FAILS', env.OTP_LOCK_AFTER_FAILS, 5, 1, 100),
+    otpLockMinutes: lockSteps(env.OTP_LOCK_MINUTES),
+    otpMaxRequestsPerDay: bounded('OTP_MAX_REQUESTS_PER_DAY', env.OTP_MAX_REQUESTS_PER_DAY, 10, 1, 10_000),
+    otpMaxVerifyPerDay: bounded('OTP_MAX_VERIFY_PER_DAY', env.OTP_MAX_VERIFY_PER_DAY, 30, 1, 10_000),
+    otpIpMaxFails: bounded('OTP_IP_MAX_FAILS', env.OTP_IP_MAX_FAILS, 100, 1, 100_000),
+    /** Nombre de PROXYS de la pile devant l'API (le gateway nginx = 1) dont on croit X-Forwarded-For : jamais `true`, jamais de confiance illimitee. 0 = API exposee directement. */
+    trustProxyHops: bounded('TRUST_PROXY_HOPS', env.TRUST_PROXY_HOPS, 1, 0, 5),
+    otpIpWindowS: bounded('OTP_IP_WINDOW_S', env.OTP_IP_WINDOW_S, 3600, 60, 86_400),
     inboundSecret: env.INBOUND_SECRET || '',
     /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
     metricsToken: (env.METRICS_TOKEN || '').trim(),
@@ -147,6 +166,9 @@ export function loadConfig() {
     }
     if (cfg.seedOnStart && !cfg.allowDemoSeed) {
       throw new Error('SEED_ON_START=true refuse en production : le seed de demonstration cree des comptes connus (dont un platform_admin). Recette fictive seulement : poser ALLOW_DEMO_SEED=1 en plus');
+    }
+    if (cfg.seedOnStart && cfg.allowDemoSeed && !/^\+[1-9][0-9]{7,14}$/.test((env.DEMO_ADMIN_PHONE ?? '').trim())) {
+      throw new Error('ALLOW_DEMO_SEED=1 en production exige DEMO_ADMIN_PHONE (numero E.164 fourni par vous) : le seed ne donne jamais platform_admin a un numero reel code en dur');
     }
     const secrets: Array<[string, string]> = [
       ['JWT_ACCESS_SECRET', cfg.jwtAccessSecret],

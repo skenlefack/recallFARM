@@ -6,7 +6,7 @@ Contract: `docs/MVP-SCOPE.md` §4 (+ dossier v2.2 `05`). OpenAPI 3.1: `GET /v1/d
 ## Run locally
 
 ```bash
-cp .env.example .env            # optional: every variable has a dev default
+cp .env.example .env            # optional (the app does not read .env itself: export the variables you need). The dev npm scripts (start:dev, seed, migration:*, simulate:iot, openapi) set NODE_ENV=development via scripts/dev-env.cjs ; ABSENT NODE_ENV = production (secure default), so `node dist/main.js` needs NODE_ENV and the production secrets
 npm ci
 npm run migration:run           # DATABASE_URL (default postgres://recallfarm:recallfarm@localhost:5432/recallfarm)
 npm run seed                    # idempotent demo data (can be re-run)
