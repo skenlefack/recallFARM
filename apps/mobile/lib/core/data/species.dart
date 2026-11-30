@@ -34,9 +34,14 @@ class SubjectSpecies {
 
   /// Species of a subject to create (or of a stored row) of [type]: the filled [column] first for a type
   /// with a species column (ignored otherwise), else the entity's; null when unknown.
-  String? forType(String type, {String? column}) {
-    if (kSpeciesColumnTypes.contains(type) && column != null && column.trim().isNotEmpty) return column;
-    return entity(type)?.species;
+  String? forType(String type, {String? column}) => _column(type, column) ?? entity(type)?.species;
+
+  /// Column of a type that has one, normalised as on the server (ENGINES.md §1 `normalise`: the four ASCII
+  /// spaces at both ends, A-Z -> a-z, nothing else); empty after normalisation = absent.
+  static String? _column(String type, String? column) {
+    if (!kSpeciesColumnTypes.contains(type) || column == null) return null;
+    final n = normaliseSpeculation(column);
+    return n.isEmpty ? null : n;
   }
 
   /// Species of a stored subject (its column, else the farm's entity), or null.
@@ -45,9 +50,7 @@ class SubjectSpecies {
   /// `param_version` recorded for a new subject of [type] (RG-PAR-03): the farm's, plus the fallback pack
   /// when the entity comes from it. A filled [column] does not use the entity.
   String paramVersionFor(String type, {String? column}) {
-    if (kSpeciesColumnTypes.contains(type) && column != null && column.trim().isNotEmpty) {
-      return resolution.paramVersion;
-    }
+    if (_column(type, column) != null) return resolution.paramVersion;
     return subjectParamVersion(resolution.paramVersion, entity(type));
   }
 }

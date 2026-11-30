@@ -163,12 +163,29 @@ void main() {
       expect(sp.of(_batch('esp_col')), 'esp_col');
       expect(sp.forType('batch', column: 'esp_col'), 'esp_col');
       expect(sp.paramVersionFor('batch', column: 'esp_col'), sp.resolution.paramVersion);
-      expect(_batch('  ').speciesColumn, isNull);
+      expect(_batch('  ').speciesColumn, '  ');
       expect(sp.of(_batch('  ')), 'esp_v');
       expect(sp.forType('batch', column: ''), 'esp_v');
       // a dog has no species column: a stray value is ignored
       expect(sp.forType('dog', column: 'esp_col'), 'esp_d');
       expect(sp.paramVersionFor('dog', column: 'esp_col'), endsWith('+filiere.d@1.0.0'));
+    });
+
+    test('column normalised as on the server (ENGINES.md §1): empty after normalise = absent, nothing else stripped', () {
+      final sp = _farm(['v']);
+      // the four ASCII spaces only: empty -> entityOf, and the param_version of the entity
+      for (final c in ['', ' ', ' \t\r\n ']) {
+        expect(sp.of(_batch(c)), 'esp_v', reason: jsonEncode(c));
+        expect(sp.forType('batch', column: c), 'esp_v', reason: jsonEncode(c));
+        expect(sp.paramVersionFor('batch', column: c), sp.resolution.paramVersion);
+      }
+      // trimmed and A-Z lowered, like the speculations
+      expect(sp.of(_batch(' \tESP_Col\n')), 'esp_col');
+      // non-ASCII spaces (U+00A0, U+2003, U+3000) and the vertical tab / form feed are kept, not stripped (no trim())
+      for (final c in [' ', ' ', '　', '\u000b', '\u000c']) {
+        expect(sp.of(_batch(c)), c, reason: jsonEncode(c));
+      }
+      expect(sp.of(_batch(' ESP ')), ' esp ');
     });
 
     test('a lot of a farm without lot entity: its speculation when it is a species_profile', () {
