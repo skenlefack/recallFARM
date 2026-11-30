@@ -6,6 +6,7 @@ import '../../core/theme/typography.dart';
 import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../business_day.dart';
 
 const kPaymentMethods = ['orange_money', 'mtn_momo', 'especes', 'credit'];
 
@@ -131,9 +132,9 @@ class DateFieldTile extends StatelessWidget {
       onTap: () async {
         final picked = await showDatePicker(
           context: context,
-          initialDate: Dates.toLocal(value) ?? DateTime.now(),
+          initialDate: Dates.toLocal(value) ?? businessDay(),
           firstDate: DateTime(2000),
-          lastDate: future ? DateTime.now().add(const Duration(days: 365 * 5)) : DateTime.now(),
+          lastDate: future ? businessDay().add(const Duration(days: 365 * 5)) : businessDay(),
         );
         if (picked != null) onChanged(Dates.ymd(picked));
       },

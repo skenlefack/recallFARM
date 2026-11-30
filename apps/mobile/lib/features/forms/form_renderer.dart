@@ -9,6 +9,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/glyphs.dart';
+import '../business_day.dart';
 
 /// Option of a `subject_ref` field.
 class SubjectOption {
@@ -398,12 +399,12 @@ class _FormRendererState extends State<FormRenderer> {
       child: InkWell(
         borderRadius: BorderRadius.circular(RfRadii.field),
         onTap: () async {
-          final initial = Dates.toLocal(v) ?? DateTime.now();
+          final initial = Dates.toLocal(v) ?? businessDay();
           final picked = await showDatePicker(
             context: context,
             initialDate: initial,
             firstDate: DateTime(1990),
-            lastDate: DateTime.now().add(const Duration(days: 365 * 3)),
+            lastDate: businessDay().add(const Duration(days: 365 * 3)),
           );
           if (picked != null) _set(f.code, Dates.ymd(picked));
         },

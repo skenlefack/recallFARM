@@ -89,8 +89,6 @@ void main() {
     });
 
     testWidgets('a first vaccination writes the disease, the step and the next due date of the entity rule', (t) async {
-      Dates.clock = DateTime.now; // the date picker proposes the real today
-      addTearDown(() => Dates.clock = () => DateTime(2026, 11, 10, 12));
       final rig = synthDogRig();
       await _pumpRouted(t, const SubjectFormScreen(type: 'dog'), rig);
       await t.enterText(_input(0), 'Bella');
@@ -106,6 +104,24 @@ void main() {
       expect(acts.single['disease'], kSynthDisease);
       expect(acts.single['protocol_step'], kSynthStep);
       expect(acts.single['next_due'], Dates.addDays(acts.single['event_date'] as String, kSynthEvery));
+    });
+
+    testWidgets('business clock one day behind the device: the picker proposes the business day and the act has a validity', (t) async {
+      // Fixed business day 2026-11-10; the device clock (DateTime.now) is later. Before the fix the picker proposed
+      // the device date, which is "future" for the business day and gave no validity (ENGINES.md section 5.3).
+      expect(DateTime.now().isAfter(DateTime(2026, 11, 11)), isTrue, reason: 'the device is ahead of the business day');
+      final rig = synthDogRig();
+      await _pumpRouted(t, const SubjectFormScreen(type: 'dog'), rig);
+      await t.enterText(_input(0), 'Bella');
+      await _choose(t, find.byType(DropdownButtonFormField<String>).first, 'M');
+      await t.tap(find.text('Dernière vaccination antirabique'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('OK'));
+      await t.pumpAndSettle();
+      await _save(t);
+      final act = (rig.db.tables['health_events'] ?? const []).single;
+      expect(act['event_date'], '2026-11-10', reason: 'the business day, not the device date');
+      expect(act['next_due'], '2027-05-29', reason: '2026-11-10 + 200 days: the act counts');
     });
 
     testWidgets('a batch is saved with the species of its form and the farm param_version', (t) async {

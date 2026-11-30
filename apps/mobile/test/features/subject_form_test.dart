@@ -68,10 +68,6 @@ void main() {
   });
 
   testWidgets('dog: saved with its sex, pedigree and a first rabies vaccination that fulfils the primo step', (t) async {
-    // The date picker proposes the device date: the business clock must be the same, else the act is in the
-    // future and gives no validity (ENGINES.md section 5.3).
-    Dates.clock = DateTime.now;
-    addTearDown(() => Dates.clock = () => DateTime(2026, 11, 10, 12));
     final rig = Rig(speculations: const ['volaille', 'chien']);
     rig.db.seed('dogs', [
       {'id': 'sire1', 'farm_id': kFarmId, 'name': 'Papa', 'sex': 'M', 'created_at': '2020-01-01T00:00:00Z'},

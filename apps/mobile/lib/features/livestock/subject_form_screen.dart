@@ -16,6 +16,7 @@ import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import '../forms/form_renderer.dart';
 import '../species_ui.dart';
+import '../business_day.dart';
 
 /// Finds the resolved form for an entity kind and species. A null [species] means "unknown", never "any":
 /// no form (revue R-SPEC-8 m1). A form without `species` applies to every species.
@@ -288,9 +289,9 @@ class _DateTile extends StatelessWidget {
       onTap: () async {
         final picked = await showDatePicker(
           context: context,
-          initialDate: Dates.toLocal(value) ?? DateTime.now(),
+          initialDate: Dates.toLocal(value) ?? businessDay(),
           firstDate: DateTime(2000),
-          lastDate: DateTime.now(),
+          lastDate: businessDay(),
         );
         if (picked != null) onPicked(Dates.ymd(picked));
       },

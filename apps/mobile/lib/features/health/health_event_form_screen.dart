@@ -18,6 +18,7 @@ import '../../core/widgets/common.dart';
 import '../home/home_data.dart' show farmCurrencyProvider;
 import '../species_ui.dart';
 import 'reminder_actions.dart';
+import '../business_day.dart';
 
 const kEventTypes = ['vaccination', 'traitement', 'deparasitage', 'vitamines'];
 
@@ -314,7 +315,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
                         _DateField(
                           label: '${context.tr('date')} *',
                           value: _date,
-                          lastDate: DateTime.now(),
+                          lastDate: businessDay(),
                           onChanged: (v) => setState(() => _date = v ?? Dates.today()),
                         ),
                         const SizedBox(height: 14),
@@ -440,9 +441,9 @@ class _DateField extends StatelessWidget {
       onTap: () async {
         final picked = await showDatePicker(
           context: context,
-          initialDate: Dates.toLocal(value) ?? DateTime.now(),
+          initialDate: Dates.toLocal(value) ?? businessDay(),
           firstDate: DateTime(2000),
-          lastDate: lastDate ?? DateTime.now().add(const Duration(days: 365 * 3)),
+          lastDate: lastDate ?? businessDay().add(const Duration(days: 365 * 3)),
         );
         if (picked != null) onChanged(Dates.ymd(picked));
       },
