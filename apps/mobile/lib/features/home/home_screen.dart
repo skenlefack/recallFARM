@@ -12,6 +12,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../health/reminder_actions.dart';
+import '../species_ui.dart' show countLabel;
 import 'home_data.dart';
 
 /// Labels shared by home, health and notifications.
@@ -34,8 +35,7 @@ class ReminderTexts {
   String subtitle(BuildContext context, ReminderView r) {
     final parts = <String>[subjectDisplay(context, r)];
     if (r.subjectCount != null) {
-      parts.add(context.tr(r.speciesLabel == 'volaille' ? 'n_birds' : 'n_heads',
-          {'n': Fmt.integer(r.subjectCount, lang)}));
+      parts.add(countLabel(context, r.speciesLabel, Fmt.integer(r.subjectCount, lang)));
     }
     if (r.route != null) parts.add(label(r.route));
     return parts.join(' · ');

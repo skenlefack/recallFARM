@@ -91,7 +91,8 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
     if (_calendar) {
       // EF-ONB-04: activate the speculation's standard calendar (pack task templates).
       final res = await paramsRepo.resolve(country: country, speculations: session.speculations, farmId: farmId);
-      final hasChair = session.speculations.contains('volaille');
+      // Templates of batch production only when the farm's resolution declares the batch entity (pack, not name).
+      final hasChair = res.entities.containsKey('batch');
       var index = 0;
       for (final t in res.ofKind('task_template')) {
         final key = '${index++}:${t['code']}';

@@ -4,6 +4,7 @@ import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../../core/params/resolution.dart';
 import '../../core/util/dates.dart';
+import '../species_ui.dart' show validityDisease;
 
 class HomeKpi {
   const HomeKpi({required this.labelKey, required this.value, this.unit, this.trend = const [], this.footer});
@@ -74,6 +75,7 @@ final homeDataProvider = FutureProvider<HomeData>((ref) async {
   ref.watch(dbRevisionProvider);
   final farm = await ref.watch(currentFarmProvider.future);
   final reminders = await ref.watch(remindersProvider.future);
+  final species = await ref.watch(subjectSpeciesProvider.future);
   final tasks = await ref.watch(tasksProvider.future);
   final repo = ref.read(repositoryProvider);
   final farmId = farm?.id ?? ref.read(sessionProvider).farmId!;
@@ -131,13 +133,16 @@ final homeDataProvider = FutureProvider<HomeData>((ref) async {
     );
   } else {
     final dogs = await repo.dogs(farmId);
+    // Disease of the dog entity's validity rule (pack), not a constant.
+    final validityOf = validityDisease(species, 'dog');
     final overdueRabies = reminders
-        .where((r) => r.subjectType == 'dog' && r.disease == 'rage' && r.status == 'en_retard')
+        .where((r) => r.subjectType == 'dog' && validityOf != null && r.disease == validityOf && r.status == 'en_retard')
         .map((r) => r.subjectId)
         .toSet();
     kpi = HomeKpi(
       labelKey: 'kpi_dogs_rabies_ok',
-      value: (dogs.length - overdueRabies.length).toDouble(),
+      // No validity rule for the dog entity: nothing to count, "—" rather than "N / N".
+      value: validityOf == null ? null : (dogs.length - overdueRabies.length).toDouble(),
       unit: '/ ${dogs.length}',
     );
   }

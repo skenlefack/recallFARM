@@ -354,6 +354,17 @@ celui du pack `pays.<DEFAULT_COUNTRY>` dès que les packs sont lus, sinon UTC (j
 règle : toujours fixer `TZ` hors poste de développement. Une publication ou un retour arrière du pack de
 `DEFAULT_COUNTRY` au studio met à jour ce fuseau sans redémarrage ; un `TZ` différent du pack est un journal `error`.
 
+**Ordre de déploiement des packs filière et de l'espèce des sujets (R-SPEC-1, R-SPEC-8, contrainte bloquante).**
+Déployer **l'API v5 (R-SPEC-1) avant de distribuer l'appli v5** (R-SPEC-8). L'appli v5 tire l'espèce d'un chien des
+packs du dernier manifeste de sa ferme (ENGINES.md §4.3, §4.6) ; l'API v5 ajoute au manifeste d'une ferme sans filière
+canine la filière qui fournit le chien (`filiere.canin`). Une API plus ancienne ne l'y met pas : après le premier tirage,
+le chien d'une ferme « volaille » n'a plus d'espèce, donc plus de protocole rage ni de rappel calculé sur le téléphone
+(journal « SubjectSpecies: no species for entity "dog" »). Aucun repli d'amorçage n'est gardé (il contredirait §4.6).
+Avant la distribution de l'APK : vérifier que le manifeste d'une ferme volaille contient la filière de repli, par exemple
+`curl -sf -H "$AUTH" "$API/params/manifest?farm_id=<ferme volaille>" | grep -c filiere.canin` (attendu `1`). Une
+installation existante mise à jour n'a pas de manifeste enregistré pour sa ferme : elle résout avec les packs installés
+(le chien garde son espèce par `filiere.canin` embarqué) jusqu'au premier sync, qui tire le manifeste avant tout envoi.
+
 **Sources de packs au démarrage (ENGINES.md §4.5).** Le sort de chaque source est décidé avant toute comparaison, puis
 les sources publiables sont comparées entre elles et aux versions servies jusqu'à ce qu'aucune nouvelle erreur
 n'apparaisse. Cette boucle est **conservatrice** : une source mise en `teste` à cause d'une autre source qui échoue

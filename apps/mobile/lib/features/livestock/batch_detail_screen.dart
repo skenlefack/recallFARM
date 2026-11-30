@@ -13,6 +13,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../home/home_screen.dart' show ReminderTexts;
+import '../species_ui.dart';
 
 class _BatchDetail {
   _BatchDetail(this.batch, this.logs, this.events);
@@ -59,6 +60,7 @@ class BatchDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final detail = ref.watch(_batchDetailProvider(id));
     final res = ref.watch(resolutionProvider).valueOrNull;
+    final speciesAsync = ref.watch(farmSpeciesProvider);
     final reminders = ref.watch(remindersProvider).valueOrNull ?? const <ReminderView>[];
     final lang = context.lang;
     return Scaffold(
@@ -103,7 +105,7 @@ class BatchDetailScreen extends ConsumerWidget {
                         ),
                         const SizedBox(height: RfSpace.gap),
                       ],
-                      _kpiGrid(context, res, b, d.logs, lang),
+                      _kpiGrid(context, res, b, d.logs, lang, speciesAsync.valueOrNull?.of(b)),
                       const SizedBox(height: RfSpace.gap),
                       SectionLabel(context.tr('health')),
                       const SizedBox(height: 4),
@@ -174,7 +176,7 @@ class BatchDetailScreen extends ConsumerWidget {
     );
   }
 
-  Widget _kpiGrid(BuildContext context, Resolution? res, Batch b, List<Map<String, dynamic>> logs, String lang) {
+  Widget _kpiGrid(BuildContext context, Resolution? res, Batch b, List<Map<String, dynamic>> logs, String lang, String? species) {
     final tiles = <Widget>[
       KpiTile(label: context.tr('current_count'), value: Fmt.integer(b.currentCount, lang)),
     ];
@@ -182,7 +184,7 @@ class BatchDetailScreen extends ConsumerWidget {
       final lastLog = logs.isEmpty ? null : logs.first;
       final ctx = <String, Object?>{
         'now': Dates.today(),
-        'subject': b.toContext(),
+        'subject': b.toContext(species: species),
         'log': lastLog,
       };
       for (final k in res.ofKind('kpi')) {

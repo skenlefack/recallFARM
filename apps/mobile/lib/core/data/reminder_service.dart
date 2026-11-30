@@ -1,6 +1,7 @@
 import '../params/reminder_engine.dart';
 import '../params/resolution.dart';
 import 'models.dart';
+import 'species.dart';
 
 /// Merges locally computed reminders (shared engine, works offline) with the
 /// server rows (`reminders`, pull only) and local overrides (snooze/cancel).
@@ -9,11 +10,13 @@ class ReminderService {
 
   static const _closedServerStatuses = {'confirme', 'annule', 'clos'};
 
-  /// Resolved vaccination protocol applying to [s] (species + production type).
-  static Map<String, dynamic>? protocolFor(Resolution res, Subject s) {
+  /// Resolved vaccination protocol applying to [s] of [species] (`SubjectSpecies.of(s)`) and its
+  /// production type; none for an unknown species (ENGINES.md §4.3 step 4).
+  static Map<String, dynamic>? protocolFor(Resolution res, Subject s, String? species) {
+    if (species == null) return null;
     Map<String, dynamic>? generic;
     for (final p in res.ofKind('vaccination_protocol')) {
-      if (p['species'] != s.species) continue;
+      if (p['species'] != species) continue;
       final pt = p['production_type'];
       if (pt == null) {
         generic ??= p;
@@ -30,6 +33,7 @@ class ReminderService {
 
   static List<ReminderView> build({
     required Resolution res,
+    required SubjectSpecies species,
     required List<Subject> subjects,
     required List<HealthEvent> events,
     required List<Map<String, dynamic>> serverReminders,
@@ -46,7 +50,8 @@ class ReminderService {
 
     for (final s in subjects) {
       if (s is Batch && !s.isActive) continue;
-      final protocol = protocolFor(res, s);
+      final sp = species.of(s);
+      final protocol = protocolFor(res, s, sp);
       final evs = bySubject[s.id] ?? const <HealthEvent>[];
       final computed = protocol == null
           ? ReminderEngine.compute(
@@ -79,7 +84,7 @@ class ReminderService {
           route: c.route,
           certificate: c.certificate,
           subjectCount: s is Batch ? s.currentCount : null,
-          speciesLabel: s.species,
+          speciesLabel: sp,
         );
       }
     }
@@ -116,7 +121,7 @@ class ReminderService {
         kind: r['source_type']?.toString() ?? 'serveur',
         serverId: r['id']?.toString(),
         subjectCount: s is Batch ? s.currentCount : null,
-        speciesLabel: s?.species,
+        speciesLabel: s == null ? null : species.of(s),
       );
     }
 

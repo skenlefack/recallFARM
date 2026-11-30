@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/api/api_client.dart';
 import 'package:recallfarm/core/data/providers.dart';
+import 'package:recallfarm/core/data/species.dart';
 import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/entitlements/entitlements.dart';
 import 'package:recallfarm/core/params/params_repository.dart';
@@ -266,6 +267,13 @@ class FakeSession extends ChangeNotifier implements AppSession {
   bool consentsDone = true;
   @override
   String? farmId = kFarmId;
+
+  /// Switches the active farm and notifies listeners (what `AppSession.setFarm` does).
+  void switchFarm(String? id) {
+    farmId = id;
+    notifyListeners();
+  }
+
   @override
   String language = 'fr';
   @override
@@ -365,8 +373,12 @@ class FakeSync extends ChangeNotifier implements SyncEngine {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 }
 
-Resolution loadResolution({String country = 'CM', List<String> speculations = const ['volaille', 'canin']}) {
-  final packs = [
+Resolution loadResolution({
+  String country = 'CM',
+  List<String> speculations = const ['volaille', 'canin'],
+  List<ParamPack>? packs,
+}) {
+  packs ??= [
     for (final n in const ['global.core', 'filiere.volaille', 'filiere.canin', 'pays.CM'])
       ParamPack.fromJson(jsonDecode(File('assets/packs/$n.json').readAsStringSync()) as Map<String, dynamic>),
   ];
@@ -384,17 +396,24 @@ Map<String, dynamic> farmRow() => {
     };
 
 class Rig {
-  Rig({this.resolutionError = false, FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements, Map<String, dynamic>? farm, List<String>? speculations})
-      : resolution = speculations == null ? loadResolution() : loadResolution(speculations: speculations),
-        db = db ?? FakeDb(),
+  /// [speculations]: those of the farm row, of the session and of the resolution (default `volaille` + `canin`).
+  Rig({
+    this.resolutionError = false,
+    FakeDb? db,
+    FakeApi? api,
+    bool online = true,
+    EntitlementState? entitlements,
+    Map<String, dynamic>? farm,
+    List<String> speculations = const ['volaille', 'canin'],
+    this.packs,
+  })  : db = db ?? FakeDb(),
+        resolution = loadResolution(speculations: speculations, packs: packs),
         api = api ?? FakeApi((m, p, b) => throw offlineError()),
         connectivity = FakeConnectivity(isOnline: online),
         entitlements = FakeEntitlements(entitlements),
-        session = FakeSession(),
+        session = FakeSession()..speculations = speculations,
         sync = FakeSync() {
-    // When the speculations are given, session, farm row and resolution agree (defaults unchanged otherwise).
-    if (speculations != null) session.speculations = speculations;
-    this.db.seed('farms', [farm ?? {...farmRow(), if (speculations != null) 'speculations': speculations}]);
+    this.db.seed('farms', [farm ?? {...farmRow(), 'speculations': speculations}]);
     this.db.kv['consents_synced'] = '1'; // normal state: consents read from the server once
   }
 
@@ -407,6 +426,13 @@ class Rig {
   final Resolution resolution;
   final bool resolutionError;
 
+  /// Packs of the farm's `lastManifest` instead of the bundled ones (synthetic species in tests): the resolution
+  /// and the species provider are built from them, `speculations` select among them.
+  final List<ParamPack>? packs;
+
+  /// Extra provider overrides of a test (applied last).
+  final List<Override> extraOverrides = [];
+
   List<Override> get overrides => [
         localDbProvider.overrideWithValue(db),
         paramsRepositoryProvider.overrideWithValue(ParamsRepository(db, api)),
@@ -416,6 +442,13 @@ class Rig {
         entitlementsProvider.overrideWith((ref) => entitlements),
         syncEngineProvider.overrideWith((ref) => sync),
         resolutionProvider.overrideWith((ref) async => resolutionError ? throw StateError('packs') : resolution),
+        if (packs != null)
+          subjectSpeciesProvider.overrideWith((ref) async => SubjectSpecies(
+                resolution: await ref.watch(resolutionProvider.future),
+                speculations: session.speculations,
+                available: packs!,
+              )),
+        ...extraOverrides,
       ];
 }
 

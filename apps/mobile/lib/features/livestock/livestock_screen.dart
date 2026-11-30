@@ -11,6 +11,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/glyphs.dart';
+import '../species_ui.dart';
 
 /// E11 — Cheptel (lots and dogs).
 class LivestockScreen extends ConsumerWidget {
@@ -20,7 +21,11 @@ class LivestockScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final subjects = ref.watch(subjectsProvider);
     final res = ref.watch(resolutionProvider).valueOrNull;
-    final specs = ref.watch(sessionProvider.select((s) => s.speculations));
+    final speciesAsync = ref.watch(farmSpeciesProvider);
+    final species = speciesAsync.valueOrNull;
+    // Choices come from the entities of the farm's resolution, never from its speculation names.
+    final hasBatch = farmHasEntity(species, 'batch');
+    final hasDog = farmHasEntity(species, 'dog');
     final lang = context.lang;
     String label(String? code) => code == null ? '' : (res?.label(code, lang) ?? code);
 
@@ -45,16 +50,17 @@ class LivestockScreen extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: RfSpace.gap),
+        if (speciesAsync.hasError && species == null) const SpeciesErrorView(),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
-            if (specs.contains('volaille'))
+            if (hasBatch)
               PillButton(label: context.tr('add_batch'), onPressed: () => context.push('/livestock/add/batch')),
-            if (specs.contains('chien'))
+            if (hasDog)
               PillButton(
                 label: context.tr('add_dog'),
-                kind: specs.contains('volaille') ? PillKind.outline : PillKind.lime,
+                kind: hasBatch ? PillKind.outline : PillKind.lime,
                 onPressed: () => context.push('/livestock/add/dog'),
               ),
             PillButton(
@@ -86,7 +92,7 @@ class LivestockScreen extends ConsumerWidget {
                       title: context.tr('batch_named', {'name': b.name}),
                       subtitle: [
                         label(b.productionType),
-                        context.tr('n_birds', {'n': Fmt.integer(b.currentCount, lang)}),
+                        countLabel(context, species?.of(b), Fmt.integer(b.currentCount, lang)),
                         context.tr('week_n', {'n': b.ageDays() ~/ 7 + 1}),
                       ].where((e) => e.isNotEmpty).join(' · '),
                       status: b.isActive ? null : context.tr('batch_status_${b.status}'),
