@@ -89,6 +89,13 @@ describe('workflow engine: behaviour outside the vectors', () => {
     const perCallUs = Number(process.hrtime.bigint() - t0) / 1000 / n;
     // eslint-disable-next-line no-console
     console.log(`workflows TS: availableTransitions(pension, demande) = ${perCallUs.toFixed(1)} us par appel (${n} appels)`);
+    // Worst case of one guard, close to the 10 000 operation budget (the TS evaluator parses at every call).
+    const big = { ...wf, transitions: [{ code: 'lourde', from: ['demande'], to: 'admis', guard: `size([${Array(9990).fill('1').join(', ')}]) > 0` }] };
+    const t1 = process.hrtime.bigint();
+    const r = availableTransitions(big, 'demande', {});
+    // eslint-disable-next-line no-console
+    console.log(`workflows TS: garde proche du budget : analyse + evaluation = ${(Number(process.hrtime.bigint() - t1) / 1000).toFixed(0)} us`);
+    expect(r).toEqual({ ok: true, transitions: [{ code: 'lourde', to: 'admis', allowed: true }] });
     expect(perCallUs).toBeGreaterThan(0);
   });
 });

@@ -1,6 +1,6 @@
 # Moteurs partagés — contrat MVP (serveur TypeScript ↔ mobile Dart)
 
-Les deux implémentations doivent passer `vectors/resolution.json` et `vectors/reminders.json`.
+Les deux implémentations doivent passer `vectors/resolution.json`, `vectors/reminders.json` et `vectors/workflows.json` (§7).
 
 ## 1. Résolution des packs (dossier `12` §2)
 
@@ -350,3 +350,140 @@ dates `YYYY-MM-DD` dans le fuseau du pays ; horodatages UTC). Aucun fuseau n'est
   Q-PAR-SPEC-04.
 - Le champ est livré dans `pays.CM@1.2.0` (= 1.1.0 + `"timezone": "Africa/Douala"`), **avec** le code qui le lit (R-SPEC-6 : `config.tz`, `todayIn`, `ParamsService.countryTimezone`, `/plans`)
   (fixture `pays.CM@1.1.0` publiée, vecteur `param_version` adapté : accord architecte donné d'avance, Q-PAR-SPEC-01).
+
+## 7. États et workflows (`workflow`, EF-PAR-08, TS et Dart)
+
+> **En attente de contre-signature de l'architecte** (demande du 2026-12-01 dans `docs/plan/requests.md`, branche
+> `feat/P2-v8-workflows`). Dossier `12` §3 (type `workflow`, niveaux global et org), §6 (moteur « États et workflows » :
+> serveur autorité, mobile anticipation hors ligne), `01` §5.3 et §5.5 (demande de service, séjour en pension).
+
+Moteur générique : il décrit les états et transitions d'une entité configurable (séjour en pension, campagne, demande
+de service). Le code ne connaît ni l'entité, ni ses états, ni ses règles : tout vient du pack. Implémentations :
+`apps/api/src/params/engine/workflows.ts` et `apps/mobile/lib/core/params/workflow_engine.dart` (fonctions pures, sans
+espèce ni pays, sans E/S). Vecteurs : `vectors/workflows.json` (groupes `structure`, `available`, `validate`,
+`resolution`). Schéma de saisie : `schemas/workflow.schema.json` (draft 2020-12). Exemple non servi :
+`examples/global.workflows_exemple.json` (pension, demande de service, campagne de vaccination).
+
+### 7.1 Objet `workflow` dans un pack
+
+```json
+{ "kind": "workflow", "code": "sejour_pension", "entity": "boarding_stay",
+  "states": ["demande", "admis", "differe", "refuse", "sorti"],
+  "initial": "demande",
+  "final": ["refuse", "sorti"],
+  "transitions": [
+    { "code": "admettre", "from": ["demande", "differe"], "to": "admis",
+      "guard": "subject.rabies_status == 'a_jour'",
+      "actions": [{ "type": "notify", "template": "pension_admission", "recipients": ["client"] }] },
+    { "code": "differer", "from": ["demande"], "to": "differe", "guard": "subject.rabies_status != 'a_jour'",
+      "actions": [{ "type": "create_task", "task_template": "vaccin_avant_pension" }] },
+    { "code": "refuser", "from": ["demande", "differe"], "to": "refuse" },
+    { "code": "sortir", "from": ["admis"], "to": "sorti", "actions": [{ "type": "emit_event", "event": "pension_sortie" }] }
+  ],
+  "override": { "states": { "policy": "verrouillee" }, "transitions": { "policy": "ajout_seulement" },
+                "transitions.guard": { "policy": "verrouillee" } } }
+```
+
+| Champ | Règle |
+|---|---|
+| `states` | liste de 1 à 100 codes snake_case (`[a-z0-9_]`, 1 à 50 caractères), uniques |
+| `initial` | un des `states` (obligatoire) |
+| `final` | liste non vide d'éléments de `states` (doublons tolérés) ; aucune transition ne part d'un état final |
+| `transitions` | liste de 0 à 200 transitions ; ordre significatif (ordre de restitution) |
+| `transitions[].code` | snake_case, unique dans le workflow ; clé de la transition demandée et de la surcharge |
+| `transitions[].from` | liste non vide d'états de départ connus et non finaux (pas de joker : « tout état » s'écrit en clair) |
+| `transitions[].to` | un des `states` |
+| `transitions[].guard` | facultatif (absent ou `null` = toujours vrai) ; expression du langage commun (`EXPRESSIONS.md`) |
+| `transitions[].actions` | facultatif (absent ou `null` = aucune) ; liste de 0 à 20 actions déclaratives (§7.3) |
+| `entity` | facultatif, informatif : type d'entité du code qui porte l'état (`boarding_stay`, `service_request`, `campaign`) |
+
+Les autres propriétés sont ignorées par le moteur (libellés : `i18n` du pack, clés = codes d'états et de transitions).
+
+### 7.2 Gardes
+- Une garde est évaluée avec le **contexte fourni par l'appelant**, inchangé (le moteur n'ajoute aucune variable) :
+  par convention `subject` (l'entité, ex. séjour avec `rabies_status` du chien), `farm`, `params`, `now` (date métier
+  `YYYY-MM-DD` du fuseau du pays, §6) et `input` (corps de la demande).
+- Budget : celui du langage, 10 000 opérations **par garde** (au plus 200 gardes par appel : borne de `transitions`).
+- Seule la valeur booléenne `true` laisse passer. `false` → `guard_failed`. Toute autre valeur (nombre, `null`...) →
+  `guard_error` avec `expr_error: "type"`. Une erreur d'évaluation → `guard_error` avec son code (`syntax`,
+  `unknown_function`, `null_operand`, `division_by_zero`, `budget`, `arity`, `type`).
+- Un champ absent vaut `null` (EXPRESSIONS.md) : `subject.x == 'v'` est faux et `subject.x != 'v'` est vrai sans
+  `subject`. Les packs écrivent donc les gardes « positives » sur ce qui autorise (`== 'a_jour'`), pas sur ce qui interdit.
+
+### 7.3 Actions déclaratives
+Le moteur **ne les exécute pas** : il rend une copie de la liste, dans l'ordre, quand la transition est validée.
+L'exécutant est le serveur (autorité) lors de l'écriture de la transition ; le mobile peut les anticiper hors ligne
+(tâche locale, message différé) mais le serveur les rejoue à la synchronisation et fait foi.
+
+| `type` | Paramètres obligatoires | Facultatifs |
+|---|---|---|
+| `notify` | `template` (code d'un `message_template`) | `recipients` : liste non vide de codes (`owner`, `client`, `veterinaire`, `organisation`, `requester`...) |
+| `create_task` | `task_template` (code d'un `task_template`) | — |
+| `set_field` | `field` (`colonne` ou `attributes.cle`), `value` (toute valeur JSON, `null` compris) | — |
+| `emit_event` | `event` (code snake_case) | — |
+
+Autres paramètres : ignorés par le moteur. Type inconnu → erreur `action_unknown` (la liste est fermée ; l'étendre est
+une évolution de ce contrat, des deux moteurs et des vecteurs).
+
+### 7.4 Erreurs de structure (`workflowErrors` / `WorkflowEngine.errors`)
+Liste ordonnée de `{ path, code }` (vide = exécutable), vérifiée dans cet ordre :
+1. pas un objet → `{ path: "", code: "not_object" }` seul ;
+2. `states` : pas une liste, vide ou plus de 100 → `states_invalid` (aucun état n'est alors connu) ; sinon par
+   élément `states[i]` : `state_invalid` (pas snake_case), `state_duplicate` ;
+3. `initial` : pas une chaîne → `initial_missing` ; hors des états connus → `initial_unknown` ;
+4. `final` : pas une liste ou vide → `final_invalid` ; élément non texte ou inconnu → `final[i]` `final_unknown` ;
+5. `transitions` : pas une liste ou plus de 200 → `transitions_invalid` et **arrêt** ; sinon pour chaque
+   `transitions[i]` : `transition_invalid` (pas un objet, élément suivant) ; `.code` : `transition_code_invalid`,
+   `transition_duplicate` ; `.from` : `from_invalid` (pas une liste non vide), puis par élément `from[j]` :
+   `from_unknown`, `from_final` ; `.to` : `to_unknown` (absent, non texte ou inconnu) ; `.guard` : `guard_invalid`
+   (présent, non nul, non texte) ; `.actions` : `actions_invalid` (pas une liste ou plus de 20, aucune action lue),
+   puis par action `actions[j]` : `action_invalid` (pas un objet), `.type` `action_unknown`, `.<paramètre>`
+   `action_param` (manquant ou invalide).
+
+La syntaxe des gardes n'est pas une erreur de structure (elle se signale à l'évaluation, `guard_error` / `syntax`) ;
+le studio la contrôle en plus (§7.6).
+
+### 7.5 Fonctions du moteur
+- `availableTransitions(def, state, ctx)` (Dart `WorkflowEngine.available`) :
+  `{ ok: true, transitions: [{ code, to, allowed, reason?, expr_error? }] }` — toutes les transitions dont `from`
+  contient `state`, dans l'ordre de déclaration, **bloquées comprises** (`allowed: false`, `reason` `guard_failed` ou
+  `guard_error` + `expr_error`) pour qu'un écran les montre avec leur motif ; un état final rend `[]`.
+  Erreurs : `{ ok: false, error }` avec `invalid_workflow` (structure en erreur, §7.4), puis `unknown_state` (état non
+  texte ou absent de `states`).
+- `validateTransition(def, state, transition, ctx)` (Dart `WorkflowEngine.validate`) : transition demandée par son
+  **code**. `{ ok: true, to, actions }` (copie des actions, `[]` sans actions) ou la première erreur dans l'ordre :
+  `invalid_workflow`, `unknown_state`, `unknown_transition` (code non déclaré ou non texte), `not_from_state` (la
+  transition ne part pas de cet état, état final compris), `guard_failed`, `guard_error` (+ `expr_error`).
+- Aucune date, aucun identifiant, aucun effet : l'appelant enregistre le nouvel état, l'historique (`status_history`)
+  et la version de pack utilisée (`param_version`, RG-PAR-03).
+- Serveur autorité : une transition anticipée hors ligne par le mobile est **revalidée** par le serveur à la
+  synchronisation avec le workflow résolu du serveur ; en cas de refus, l'état serveur l'emporte (conflit signalé à
+  l'utilisateur par l'écran consommateur, hors de ce contrat).
+
+### 7.6 Résolution par niveau et contrôles du studio
+- **Niveaux** : `global` et `org` (dossier `12` §3). Un workflow d'un autre niveau est accepté avec un
+  **avertissement** tant que Q-PAR-WF-01 est ouverte (`filiere.canin` 1.0.0 et 1.1.0 portent `boarding_admission`).
+- **Résolution** : la résolution générique (§1), clé `workflow:<code>`, sans règle propre. Le workflow résolu est ce
+  qu'exécutent les deux moteurs. Le niveau qui définit le workflow déclare ses politiques ; recommandé : `states`,
+  `initial`, `final` en `verrouillee`, `transitions` en `ajout_seulement` (une organisation ajoute des transitions et
+  remplace, par code, les propriétés non verrouillées d'une transition : actions, garde si non verrouillée), et
+  `transitions.from`, `transitions.to`, `transitions.guard` en `verrouillee` pour les règles sanitaires. **Sans
+  politique, une organisation remplace toute la liste `transitions`** (`libre`) : le studio le révèle par les
+  avertissements de graphe ci-dessous. Une organisation peut aussi définir son propre workflow (code absent du global).
+- **Exécution** : un workflow résolu invalide (ex. transition ajoutée vers un état inconnu) n'est jamais exécuté
+  partiellement : `invalid_workflow` sur toute demande, des deux côtés.
+- **Studio** (`workflowIssues`, `apps/api/src/studio/pack-validation.ts`, appelé par `validatePack` et la validation
+  des brouillons ; ses erreurs bloquent la soumission et la publication) :
+  - erreurs : celles du moteur (§7.4) sur chaque objet `workflow` du pack (chemins `objects[i]...`, messages en
+    français) ; gardes qui ne s'analysent pas ou appellent une fonction inconnue ; `entity` non snake_case ; erreurs
+    du **workflow résolu** dans chaque pile contrôlée (chemins `workflow:<code>...`, « après résolution ») quand
+    l'objet du pack est valide ou est une surcharge partielle d'un niveau supérieur (contrôlée une fois résolue) ;
+  - avertissements : niveau hors `global`/`org` ; état inaccessible depuis l'état initial ; état accessible sans aucun
+    chemin vers un état final (impasse ou cycle sans sortie ; gardes ignorées). Le dossier n'interdit pas ces formes :
+    simple avertissement ;
+  - **forme antérieure** : un objet `workflow` strictement identique (égalité profonde) à l'objet de même code de la
+    **version servie du même pack** garde ses erreurs en avertissements préfixés « forme antérieure tolérée » (versions
+    publiées immuables, ADR-007) ; tout workflow nouveau ou modifié doit être conforme.
+- **Suite (hors de ce contrat)** : écrans S01-S07 du studio (édition des workflows), endpoints métier qui consomment le
+  moteur (pension EF-DRE-04, campagnes, demandes de service), conversion de `boarding_admission` dans une future
+  version de `filiere.canin` ou son déplacement au niveau global (Q-PAR-WF-01).
