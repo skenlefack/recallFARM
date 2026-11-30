@@ -195,6 +195,12 @@ envoi (dès que le réseau le permet) ; rien à faire côté serveur. Contrôle 
 premier sync, le libellé ou le rappel propre à l'organisation réapparaît. Une réponse 200 qui n'est pas le manifeste
 (portail wifi, corps vide) est refusée et l'ancien manifeste est gardé (journal « params manifest pull failed »).
 
+**Sources de packs au démarrage (ENGINES.md §4.5).** Le sort de chaque source est décidé avant toute comparaison, puis
+les sources publiables sont comparées entre elles et aux versions servies jusqu'à ce qu'aucune nouvelle erreur
+n'apparaisse. Cette boucle est **conservatrice** : une source mise en `teste` à cause d'une autre source qui échoue
+ensuite pour une autre raison reste en `teste` (journal `error` qui nomme l'autre source). Corriger la source fautive,
+redémarrer, puis publier au studio la source restée en `teste` (ou lui donner un nouveau numéro).
+
 ## Recette sur le serveur partagé avec RecallVet (Infomaniak, décision D-01 du 2026-11-10)
 
 Hébergement **provisoire** : recette et démonstration avec données fictives. Le pilote réel sera

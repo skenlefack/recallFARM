@@ -614,7 +614,10 @@ export class StudioService {
     // the version (GET /studio/versions/{id}, `force_request`); only an approval given AFTER it, by another person, counts.
     const subjects = check.forced_counts ?? {};
     let request = await this.forceRequest(version.id);
-    if (!request || request.reason !== force.reason || JSON.stringify(request.subjects) !== JSON.stringify(subjects)) {
+    // A new request only when the motive or the SET of forced types changes: counts move on a live base (dogs pulled by
+    // the sync between approval and publication) and the real counts are journalled in force_entities (revue v11).
+    const types = (o: Record<string, number>) => JSON.stringify(Object.keys(o).sort());
+    if (!request || request.reason !== force.reason || types(request.subjects) !== types(subjects)) {
       const row = await this.ds
         .getRepository(ParamPublication)
         .save({ version_id: version.id, action: 'force_requested', actor_id: user.id, reason: JSON.stringify({ reason: force.reason, subjects }) });

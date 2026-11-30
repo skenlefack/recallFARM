@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
-import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiExtraModels, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse, getSchemaPath } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
@@ -27,6 +27,55 @@ export class ForceEntitiesDto {
   @IsString() @MinLength(10) @MaxLength(1000) reason: string;
 }
 
+/** Forcing request recorded by the first forced publication or rollback attempt, shown to the reviewer (ENGINES.md §4.5). */
+export class ForceRequestView {
+  @ApiProperty({ example: 'Entite chien deplacee vers filiere.canin_bis' }) reason: string;
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'integer' }, example: { dog: 41 }, description: 'Sujets concernes par type au moment de la demande (les comptes reels sont journalises a la publication)' })
+  subjects: Record<string, number>;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true }) requested_by: string | null;
+  @ApiProperty({ type: String, format: 'date-time' }) at: string;
+}
+
+const FORCE_REQUEST_REF = { $ref: getSchemaPath(ForceRequestView) };
+
+/** Version of the studio: documented here for its forcing request only (the rest of the payload is open). */
+const VERSION_RESPONSE = {
+  type: 'object',
+  additionalProperties: true,
+  required: ['force_request'],
+  properties: { force_request: { oneOf: [FORCE_REQUEST_REF, { type: 'null' }], description: 'Derniere demande de forcage (motif, sujets, demandeur) ; null sans demande' } },
+};
+
+/** 422 of a publication or rollback: business rule (RG-PAR-01, RG-PAR-04) with its details. */
+const PUBLICATION_422 = {
+  description: "Regle metier : RG-PAR-01 (erreurs de validation ; `forcible` si seules des erreurs de retrait d'entite restent) ou RG-PAR-04 (quatre yeux ; `force_request` : demande de forcage a faire approuver)",
+  schema: {
+    type: 'object',
+    required: ['error'],
+    properties: {
+      error: {
+        type: 'object',
+        required: ['code', 'message'],
+        additionalProperties: true,
+        properties: {
+          code: { type: 'string', example: 'BUSINESS_RULE' },
+          message: { type: 'string' },
+          details: {
+            type: 'object',
+            additionalProperties: true,
+            properties: {
+              rule: { type: 'string', enum: ['RG-PAR-01', 'RG-PAR-04', 'RG-PAR-06'] },
+              errors: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, message: { type: 'string' } } } },
+              forcible: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, message: { type: 'string' } } } },
+              force_request: FORCE_REQUEST_REF,
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
 const FORCE_DESCRIPTION =
   "Force la publication malgre l'erreur « type d'entite retire ou change d'espece » (ENGINES.md §4.5) ; exige l'approbation d'une autre personne de role relecteur (publication : relecture de la version ; retour arriere : relecture de la version cible enregistree apres son retrait). Trace : ligne force_entities de param_publications. Aucune autre erreur ne se force.";
 
@@ -48,6 +97,7 @@ export class SimulateProtocolDto {
   @ApiProperty({ example: '2026-11-01' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) birth_or_start_date: string;
 }
 
+@ApiExtraModels(ForceRequestView)
 @ApiTags('studio')
 @ApiBearerAuth()
 @Controller('studio')
@@ -71,11 +121,13 @@ export class StudioController {
 
   @Post('packs/:code/rollback')
   @HttpCode(200)
+  @ApiUnprocessableEntityResponse(PUBLICATION_422)
   rollback(@CurrentUser() u: AuthUser, @Param('code') code: string, @Body() dto: RollbackDto) {
     return this.studio.rollback(u, code, dto);
   }
 
   @Get('versions/:id')
+  @ApiOkResponse({ description: 'Version, revues, tests et demande de forcage', schema: VERSION_RESPONSE })
   get(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.studio.get(u, id);
   }
@@ -110,6 +162,7 @@ export class StudioController {
 
   @Post('versions/:id/publish')
   @HttpCode(200)
+  @ApiUnprocessableEntityResponse(PUBLICATION_422)
   publish(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PublishDto) {
     return this.studio.publish(u, id, dto);
   }

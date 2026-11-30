@@ -1570,6 +1570,42 @@
         ],
         "type": "object"
       },
+      "ForceRequestView": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reason": {
+            "example": "Entite chien deplacee vers filiere.canin_bis",
+            "type": "string"
+          },
+          "requested_by": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subjects": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Sujets concernes par type au moment de la demande (les comptes reels sont journalises a la publication)",
+            "example": {
+              "dog": 41
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "reason",
+          "subjects",
+          "requested_by",
+          "at"
+        ],
+        "type": "object"
+      },
       "HealthEventBodyDto": {
         "properties": {
           "active_substance_code": {
@@ -7792,8 +7828,82 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": ""
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "code": {
+                          "example": "BUSINESS_RULE",
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "errors": {
+                              "items": {
+                                "properties": {
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "force_request": {
+                              "$ref": "#/components/schemas/ForceRequestView"
+                            },
+                            "forcible": {
+                              "items": {
+                                "properties": {
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "rule": {
+                              "enum": [
+                                "RG-PAR-01",
+                                "RG-PAR-04",
+                                "RG-PAR-06"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Regle metier : RG-PAR-01 (erreurs de validation ; `forcible` si seules des erreurs de retrait d'entite restent) ou RG-PAR-04 (quatre yeux ; `force_request` : demande de forcage a faire approuver)"
           }
         },
         "security": [
@@ -7914,7 +8024,31 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "force_request": {
+                      "description": "Derniere demande de forcage (motif, sujets, demandeur) ; null sans demande",
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/ForceRequestView"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "force_request"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Version, revues, tests et demande de forcage"
           }
         },
         "security": [
@@ -8015,8 +8149,82 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": ""
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "code": {
+                          "example": "BUSINESS_RULE",
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "errors": {
+                              "items": {
+                                "properties": {
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "force_request": {
+                              "$ref": "#/components/schemas/ForceRequestView"
+                            },
+                            "forcible": {
+                              "items": {
+                                "properties": {
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "rule": {
+                              "enum": [
+                                "RG-PAR-01",
+                                "RG-PAR-04",
+                                "RG-PAR-06"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Regle metier : RG-PAR-01 (erreurs de validation ; `forcible` si seules des erreurs de retrait d'entite restent) ou RG-PAR-04 (quatre yeux ; `force_request` : demande de forcage a faire approuver)"
           }
         },
         "security": [

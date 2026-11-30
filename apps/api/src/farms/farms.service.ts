@@ -88,8 +88,6 @@ export class FarmsService {
     this.validate(input);
     const repo = this.db.getRepository(Farm);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
-    // Only the values added to the stored row are checked, through the packs (ENGINES.md §4.1, revue v11 M2).
-    if ((await this.params.unknownSpeculations(input.speculations, input.country, existing?.speculations)).length) throw Errors.validation({ speculations: 'spéculation inconnue' });
     if (existing) {
       if (!(await this.access.canAccessFarm(user, existing))) throw Errors.forbidden();
     } else {
@@ -98,6 +96,11 @@ export class FarmsService {
       const max = ent.quotas.farms ?? 1;
       if (owned[0].n >= max) throw Errors.quota(`Votre formule ${ent.plan} permet ${max} exploitation(s)`, { quota: 'farms', max, required_plan: 'pro' });
     }
+    // Only the values added to the stored row are checked, through the packs (ENGINES.md §4.1, revue v11 M2), after the
+    // access control (a foreign farm never reveals its stored values through a 422).
+    const farmCountry = input.country ?? existing?.country; // a PATCH may carry `country: undefined`
+    const unknown = await this.params.unknownSpeculations(input.speculations, farmCountry, existing?.speculations);
+    if (unknown.length) throw Errors.validation({ speculations: await this.params.speculationError(unknown, farmCountry) });
     if (input.organisation_id && input.organisation_id !== existing?.organisation_id) {
       const m = await this.access.membership(user, input.organisation_id);
       if (!m) throw Errors.forbidden("Vous n'êtes pas membre de cette organisation");

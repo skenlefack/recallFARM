@@ -90,7 +90,14 @@ export class ImportsExportsController {
     const seen = new Set<string>();
     // New farms: every value checked through the packs of the cooperative's country (ENGINES.md §4.1, revue v11 M2).
     const allSpecs = records.flatMap((r) => (r.speculations ?? '').split(/[|;/ ]+/).map((s) => s.trim()).filter(Boolean));
-    const unknown = new Set(await this.params.unknownSpeculations(allSpecs, org?.country));
+    const unknownList = await this.params.unknownSpeculations(allSpecs, org?.country);
+    const unknown = new Set(unknownList);
+    const unknownMessage = (specs: string[]) => this.params.speculationError(specs.filter((s) => unknown.has(s)), org?.country);
+    const messages = new Map<number, string>();
+    for (const [i, r] of records.entries()) {
+      const specs = (r.speculations ?? '').split(/[|;/ ]+/).map((s) => s.trim()).filter(Boolean);
+      if (specs.some((s) => unknown.has(s))) messages.set(i, await unknownMessage(specs));
+    }
     records.forEach((r, i) => {
       const row = i + 2; // header is line 1
       const phone = normalisePhone(r.phone ?? '', countryPhone);
@@ -101,7 +108,7 @@ export class ImportsExportsController {
       if (!r.name) errors.push({ row, field: 'name', message: 'obligatoire' });
       if (!r.farm_name) errors.push({ row, field: 'farm_name', message: 'obligatoire' });
       if (!specs.length) errors.push({ row, field: 'speculations', message: 'obligatoire' });
-      else if (specs.some((s) => unknown.has(s))) errors.push({ row, field: 'speculations', message: 'spéculation inconnue' });
+      else if (messages.has(i)) errors.push({ row, field: 'speculations', message: messages.get(i)! });
       if (errors.length === before) {
         seen.add(phone);
         rows.push({ row, phone, name: r.name, farm_name: r.farm_name, region: r.region || null, locality: r.locality || null, speculations: specs });

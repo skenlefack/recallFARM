@@ -11,6 +11,7 @@ import { join, resolve } from 'path';
 import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { check, response } from './openapi-contract';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const SOURCE_PACKS = resolve(__dirname, '../../../packages/params/packs');
@@ -639,6 +640,13 @@ async function startLegacyBase(): Promise<void> {
   app.get(require('../src/params/params.service').ParamsService).invalidate();
 }
 
+/** Account [phone] with the platform [roles] (set before its login); returns the auth header. */
+async function withRoles(phone: string, roles: string[]): Promise<Record<string, string>> {
+  await login(phone);
+  await sql(`UPDATE users SET platform_roles = $2 WHERE phone = $1`, [phone, roles]);
+  return login(phone);
+}
+
 /** Logs in [phone] (one account per farm: plan quota); returns the auth header. */
 async function login(phone: string): Promise<Record<string, string>> {
   const http = request(app!.getHttpServer());
@@ -938,7 +946,7 @@ describe('Q-PAR-SPEC-01 — contre-revue v11 (M1 approbations du tour courant, M
 
   it('M1: the forcing motive is shown with the version; an approval given before the request does not count', async () => {
     const farm = '00000000-0000-4000-8000-00000000f401';
-    await farmWithDog('+237690009811', farm, '00000000-0000-4000-8000-00000000d401', ['chien']);
+    const owner = await farmWithDog('+237690009811', farm, '00000000-0000-4000-8000-00000000d401', ['chien']);
     const draft = await studio().createDraft(author, 'filiere.canin', {});
     await studio().patch(author, draft.id, { content: { ...draft.content, entities: {} } });
     await studio().submit(author, draft.id);
@@ -948,25 +956,43 @@ describe('Q-PAR-SPEC-01 — contre-revue v11 (M1 approbations du tour courant, M
       extra: { details: { rule: 'RG-PAR-04', force_request: { reason, subjects: { dog: 1 }, requested_by: publisher.id } } },
     });
     expect((await studio().get(reviewer, draft.id)).force_request).toMatchObject({ reason, subjects: { dog: 1 } });
+    // Contract (openapi.json): the version with its forcing request, and the 422 that carries it.
+    const http = request(app!.getHttpServer());
+    const reviewerHttp = await withRoles('+237690009812', ['param_reviewer']);
+    const got = await http.get(`/v1/studio/versions/${draft.id}`).set(reviewerHttp).expect(200);
+    expect(check(got.body, response('/v1/studio/versions/{id}', 'get', '200'))).toEqual([]);
+    expect(got.body.force_request).toMatchObject({ reason, subjects: { dog: 1 }, requested_by: publisher.id });
+    const publisherHttp = await withRoles('+237690009813', ['param_publisher']);
+    const refused = await http.post(`/v1/studio/versions/${draft.id}/publish`).set(publisherHttp).send({ force_entities: { reason } }).expect(422);
+    expect(check(refused.body, response('/v1/studio/versions/{id}/publish', 'post', '422'))).toEqual([]);
+    expect(refused.body.error.details).toMatchObject({ rule: 'RG-PAR-04', force_request: { reason, subjects: { dog: 1 } } });
     await studio().review(reviewer, draft.id, { decision: 'approuve', comments: 'forcage relu' });
+    // A dog arrives (sync) between the approval and the publication: same motive, same forced types, approval kept;
+    // the real count is the one journalled.
+    await http.post(`/v1/farms/${farm}/dogs`).set(owner).send({ id: '00000000-0000-4000-8000-00000000d402', name: 'Max', sex: 'F', birth_date: '2025-02-01' }).expect(201);
     expect((await studio().publish(publisher, draft.id, { force_entities: { reason } })).status).toBe('publie');
+    const [line] = await sql(`SELECT reason FROM param_publications WHERE version_id = $1 AND action = 'force_entities'`, [draft.id]);
+    expect(JSON.parse(line.reason).subjects).toEqual({ dog: 2 });
   });
 
-  it('M2: an old farm whose value no pack carries keeps it (only added values are checked); porcine farm and CSV import accepted', async () => {
+  it('M2: only added values are checked, through the packs; plural values of dossier 03 refused (no coded species)', async () => {
     const http = request(app!.getHttpServer());
     const auth = await login('+237690009821');
     const farm = '00000000-0000-4000-8000-00000000f421';
-    await http.post('/v1/farms').set(auth).send({ id: farm, name: 'Porcs', speculations: ['porcin'], country: 'CM' }).expect(201);
-    await sql(`UPDATE farms SET speculations = ARRAY['porcin', 'valeur_ancienne'] WHERE id = $1`, [farm]);
-    // Offline modification (renamed, the stored values sent back, case changed): accepted.
-    await http.patch(`/v1/farms/${farm}`).set(auth).send({ name: 'Porcs renommee', speculations: ['Porcin', 'valeur_ancienne'] }).expect(200);
-    // A value added that no pack, species_profile or activity knows: refused.
-    const bad = await http.patch(`/v1/farms/${farm}`).set(auth).send({ speculations: ['porcin', 'licorne'] }).expect(422);
-    expect(bad.body.error.fields).toEqual({ speculations: 'spéculation inconnue' });
-    // Values of the former table pending the product owner (Q-PAR-SPEC-03): unchanged, accepted.
+    // species_profile of the stack (porcin) and activity (cooperative): accepted.
+    await http.post('/v1/farms').set(auth).send({ id: farm, name: 'Porcs', speculations: ['porcin', 'cooperative'], country: 'CM' }).expect(201);
+    await sql(`UPDATE farms SET speculations = ARRAY['porcin', 'porcins'] WHERE id = $1`, [farm]);
+    // Offline modification of an old farm (stored values sent back, case changed): accepted, the stored value is kept.
+    await http.patch(`/v1/farms/${farm}`).set(auth).send({ name: 'Porcs renommee', speculations: ['Porcin', 'porcins'] }).expect(200);
+    expect((await sql(`SELECT speculations FROM farms WHERE id = $1`, [farm]))[0].speculations).toEqual(['Porcin', 'porcins']);
+    // Added values that no pack, species_profile or activity knows: refused, the message lists the data.
+    for (const added of ['cuniculture', 'bovins']) {
+      const bad = await http.patch(`/v1/farms/${farm}`).set(auth).send({ speculations: ['porcin', added] }).expect(422);
+      expect(bad.body.error.fields.speculations).toMatch(new RegExp(`^spéculation inconnue : ${added} \\(valeurs acceptées : chien, volaille, .*porcin.*cooperative, veterinaire\\)$`));
+    }
     const a2 = await login('+237690009822');
-    await http.post('/v1/farms').set(a2).send({ id: '00000000-0000-4000-8000-00000000f422', name: 'Lapins', speculations: ['cuniculture', 'cooperative'], country: 'CM' }).expect(201);
-    // CSV import of a porcine farmer by a cooperative of CM.
+    await http.post('/v1/farms').set(a2).send({ id: '00000000-0000-4000-8000-00000000f422', name: 'Porcs 2', speculations: ['porcins'], country: 'CM' }).expect(422);
+    // CSV import by a cooperative of CM: porcin accepted, porcins and cuniculture rows in error.
     const manager = await login('+237690009823');
     const [u] = await sql(`SELECT id FROM users WHERE phone = '+237690009823'`);
     const orgId = '00000000-0000-4000-8000-0000000004a1';
@@ -975,10 +1001,17 @@ describe('Q-PAR-SPEC-01 — contre-revue v11 (M1 approbations du tour courant, M
     const imp = await http
       .post('/v1/imports')
       .set(manager)
-      .send({ kind: 'farmers', organisation_id: orgId, csv: 'phone,name,farm_name,region,speculations\n+237690009824,Awa,Porcherie,Centre,porcin|porcins\n+237690009825,Ali,X,Centre,licorne\n' })
+      .send({
+        kind: 'farmers',
+        organisation_id: orgId,
+        csv: 'phone,name,farm_name,region,speculations\n+237690009824,Awa,Porcherie,Centre,porcin\n+237690009825,Ali,X,Centre,porcins\n+237690009826,Ada,Y,Centre,cuniculture\n',
+      })
       .expect(201);
     expect(imp.body.valid_rows).toBe(1);
-    expect(imp.body.errors).toEqual([expect.objectContaining({ row: 3, field: 'speculations', message: 'spéculation inconnue' })]);
+    expect(imp.body.errors.map((e: any) => [e.row, e.field, e.message.split(' (')[0]])).toEqual([
+      [3, 'speculations', 'spéculation inconnue : porcins'],
+      [4, 'speculations', 'spéculation inconnue : cuniculture'],
+    ]);
   });
 
   it('M3: the fate of every source is decided first; a source compared to a candidate that fails is checked again', async () => {

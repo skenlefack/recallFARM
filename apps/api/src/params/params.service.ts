@@ -40,11 +40,10 @@ export interface RecomputeOutcome {
 }
 
 /**
- * Speculation values accepted without a pack, pending the product owner (Q-PAR-SPEC-03, open): activities without a
- * filiere, and the values the former coded table accepted that no pack carries yet. TRANSITIONAL: no behaviour change
- * until the decision (revue v11 M2); to move to the packs or remove when Q-PAR-SPEC-03 is decided.
+ * Activities without a filiere, tolerated as farm speculations by ADR-011 until Q-PAR-SPEC-03 is decided (they are
+ * neither species nor countries). Nothing else is accepted without a pack.
  */
-const TRANSITIONAL_SPECULATIONS: readonly string[] = ['cooperative', 'veterinaire', 'porcins', 'bovins', 'cuniculture'];
+const ACTIVITY_SPECULATIONS: readonly string[] = ['cooperative', 'veterinaire'];
 
 /** Canonical fingerprint of a pack content (same canonical JSON as the signature, KeysService.signPack). */
 function fingerprint(content: unknown): string {
@@ -605,7 +604,7 @@ export class ParamsService {
    * Values of [values] refused as farm speculations (ENGINES.md §4.1, revue v11 M2), as given: only the values ADDED to
    * [stored] are checked, both sides normalised (a stored value is never refused, so an offline modification of an
    * old farm is kept). Accepted: an alias of the served filiere packs, the code of a species_profile of the stack
-   * without farm of [country], an activity or a value pending the product owner (TRANSITIONAL_SPECULATIONS).
+   * without farm of [country], or an activity (ACTIVITY_SPECULATIONS, Q-PAR-SPEC-03).
    */
   async unknownSpeculations(values: string[], country: string | null | undefined, stored: string[] | null = []): Promise<string[]> {
     const kept = new Set((stored ?? []).map(normalise));
@@ -615,8 +614,19 @@ export class ParamsService {
     const profiles = country ? new Set(objectsOfKind(await this.resolveBase(country), 'species_profile').map((o) => o.code)) : new Set<string>();
     return added.filter((v) => {
       const n = normalise(v);
-      return !index.aliases[n] && !profiles.has(n) && !TRANSITIONAL_SPECULATIONS.includes(n);
+      return !index.aliases[n] && !profiles.has(n) && !ACTIVITY_SPECULATIONS.includes(n);
     });
+  }
+
+  /**
+   * Refusal message of [unknown] speculations, built from the data (no table): canonical aliases of the served
+   * filiere packs, species_profile codes of the stack without farm of [country], activities.
+   */
+  async speculationError(unknown: string[], country: string | null | undefined): Promise<string> {
+    const index = await this.speculationIndex();
+    const profiles = country ? objectsOfKind(await this.resolveBase(country), 'species_profile').map((o) => o.code) : [];
+    const accepted = [...new Set([...Object.keys(index.canonical).sort(compareCode).map((p) => index.canonical[p]), ...profiles, ...ACTIVITY_SPECULATIONS])];
+    return `spéculation inconnue : ${unknown.join(', ')} (valeurs acceptées : ${accepted.join(', ')})`;
   }
 
   async speculationIndex(farm?: FarmLike | null): Promise<SpeculationIndex> {
