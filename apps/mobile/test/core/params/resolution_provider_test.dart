@@ -96,7 +96,14 @@ void main() {
     ];
     await params.pullManifest(farmId: _farmId, publicKey: null);
     final kept = await params.lastManifest(_farmId);
-    for (final body in <Object>['<html><body>Portail wifi</body></html>', const <Object>[], {'data': []}, ['x']]) {
+    for (final body in <Object>[
+      '<html><body>Portail wifi</body></html>',
+      const <Object>[],
+      {'data': []},
+      ['x'],
+      [{'status': 'ok'}],
+      [{'pack': 'global.g', 'version': '1.0'}],
+    ]) {
       server.body = body;
       await expectLater(params.pullManifest(farmId: _farmId, publicKey: null), throwsA(isA<FormatException>()));
       expect(await params.lastManifest(_farmId), kept);

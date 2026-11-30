@@ -403,9 +403,11 @@ Validity? entityValidity(
 /// They come after the country pack, in the order of the manifest.
 List<ParamPack> pinnedOrgPacks(List<ParamPack> available, List<({String pack, String version})>? manifest) {
   if (manifest == null) return const [];
+  final seen = <String>{};
   return [
     for (final m in manifest)
-      for (final p in available)
-        if (p.level == 'org' && p.code == m.pack) p
+      if (seen.add(m.pack))
+        for (final p in available)
+          if (p.level == 'org' && p.code == m.pack) p
   ];
 }

@@ -168,7 +168,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     _notify();
     try {
       // No manifest stored for the farm (update of an existing install): pulled before anything else (ENGINES.md §4.6).
-      if (await params.lastManifest(session.farmId) == null) await _refreshParamsAndEntitlements(force: true);
+      if (await params.lastManifest(session.farmId) == null) await _pullManifestFirst();
       await _push();
       await _replayActions();
       await _pull();
@@ -372,6 +372,24 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // ------------------------------------------------------------------ params & entitlements
+
+  /// Public key and manifest only, before the push of a farm without stored manifest (update of an existing
+  /// install, ENGINES.md §4.6). Never stops the push: any failure is logged and the push goes on (`/me` and the
+  /// rest of the refresh stay after the pull).
+  Future<void> _pullManifestFirst() async {
+    try {
+      final key = await params.fetchPublicKey();
+      if (key != null) await entitlements.setPublicKey(key);
+    } catch (e) {
+      debugPrint('params public key before push failed: $e');
+    }
+    try {
+      await params.pullManifest(farmId: session.farmId, publicKey: entitlements.publicKey);
+      await db.setKv(_kLastManifest, DateTime.now().toUtc().toIso8601String());
+    } catch (e) {
+      debugPrint('params manifest pull before push failed: $e');
+    }
+  }
 
   Future<void> _refreshParamsAndEntitlements({bool force = false}) async {
     final now = DateTime.now();

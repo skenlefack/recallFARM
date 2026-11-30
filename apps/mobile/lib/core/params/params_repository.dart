@@ -224,6 +224,8 @@ class ParamsRepository {
     }
     // Last manifest of the farm, replaced at each successful pull: the phone resolves with these
     // versions from now on (ENGINES.md §4.6), so a server rollback or retired pack is followed.
+    // Nothing retained (entries without pack, every version invalid, `[{"status":"ok"}]`): not a manifest either.
+    if (pinned.isEmpty) throw const FormatException('params manifest: no valid entry, previous manifest kept');
     await db.setKv(manifestKey(farmId), jsonEncode(pinned));
     invalidate();
     return (installed: installed, rejected: rejected);
