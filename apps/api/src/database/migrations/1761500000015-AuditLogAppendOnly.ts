@@ -6,13 +6,21 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *  - a trigger that refuses UPDATE and TRUNCATE, and DELETE except for a line older than 5 years (GOV-07, dossier 08 section 7),
  *    which is the only purge the nightly retention job may do;
  *  - the indexes of the three reads (history of an entity, actions of an actor, writes made on behalf of a farm) and of the purge.
- * Additive. Return plan (down): drops the trigger, its function and the indexes. The table and its lines are kept, so a rollback
+ * Data cleanup: old `conflict_merge` lines lose their values (irreversible by design: `down` cannot give them back, and must not).
+ * Otherwise additive. Return plan (down): drops the trigger, its function and the indexes. The table and its lines are kept, so a rollback
  * never loses evidence; the guard is then to be restored by the next `up`.
  */
 export class AuditLogAppendOnly1761500000015 implements MigrationInterface {
   name = 'AuditLogAppendOnly1761500000015';
 
   async up(q: QueryRunner): Promise<void> {
+    // Lines written before this migration by the sync merge copied the whole server row and the whole incoming row (names, places, notes):
+    // once the trigger is in place they could never be anonymised. Keep the names of the fields in conflict, drop every value.
+    await q.query(`UPDATE audit_log SET diff = jsonb_strip_nulls(jsonb_build_object(
+        'incoming_id', diff->'incoming_id',
+        'fields', COALESCE((SELECT jsonb_agg(k ORDER BY k) FROM jsonb_object_keys(diff->'incoming') k
+                             WHERE diff->'incoming'->k IS DISTINCT FROM diff->'server'->k), '[]'::jsonb)))
+      WHERE action = 'conflict_merge' AND jsonb_typeof(diff->'incoming') = 'object'`);
     await q.query(`CREATE INDEX audit_log_entity_idx ON audit_log (entity, entity_id)`);
     await q.query(`CREATE INDEX audit_log_actor_at_idx ON audit_log (actor_id, at)`);
     await q.query(`CREATE INDEX audit_log_farm_at_idx ON audit_log (on_behalf_of_farm_id, at) WHERE on_behalf_of_farm_id IS NOT NULL`);

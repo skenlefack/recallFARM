@@ -259,7 +259,16 @@ describe('migration SyncPushLocks (up / down / up)', () => {
       expect(await idx()).toEqual([]);
       // Down keeps the evidence: the lines are still there (and can be corrected by an operator, which is the point of the return plan).
       expect((await q(`SELECT 1 FROM audit_log WHERE entity_id = $1`, [id])).length).toBe(1);
+      // A line written by the former sync merge (whole rows, names and places) is cleaned by `up`, before the trigger exists: names of fields only.
+      const old = randomUUID();
+      await q(`INSERT INTO audit_log (entity, entity_id, action, diff) VALUES ('farms', $1, 'conflict_merge', $2::jsonb)`, [
+        old,
+        JSON.stringify({ server: { name: 'Ferme Secrete', locality: 'Quartier Secret', region: 'Centre' }, incoming: { name: 'Autre Nom', locality: 'Quartier Secret', region: 'Centre' } }),
+      ]);
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
+      const cleaned = (await q<{ diff: unknown }>(`SELECT diff FROM audit_log WHERE entity_id = $1`, [old]))[0].diff;
+      expect(cleaned).toEqual({ fields: ['name'] });
+      expect(JSON.stringify(cleaned)).not.toMatch(/Secret|Autre/);
     } finally {
       await ds.destroy();
     }

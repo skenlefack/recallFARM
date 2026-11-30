@@ -595,7 +595,7 @@ export class SyncService {
         const input = { ...merged, id: server.id, subject_type: serverData!.subject_type, subject_id: serverData!.subject_id, log_date: serverData!.log_date, farm_id: serverData!.farm_id };
         await this.journal.saveForSync(user, null, input as unknown as DailyLogInput, { ...opts, existing: serverData });
         await this.db.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ('daily_logs', $1, 'conflict_merge', $2, $3)`, [
-          server.id, user.id, JSON.stringify({ incoming_id: ch.id, server: serverData, incoming: data }),
+          server.id, user.id, JSON.stringify({ incoming_id: ch.id, fields: conflictFields(serverData, data) }),
         ]);
         return { kind: 'conflict', id: ch.id, rowId: server.id as string, entity: 'daily_logs', serverData };
       }
@@ -604,7 +604,7 @@ export class SyncService {
       // Field-level last-write-wins: the incoming fields (latest write) win, the others keep the server value.
       const id = await this.apply(user, ch.entity, data, opts, { existing });
       await this.db.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ($1, $2, 'conflict_merge', $3, $4)`, [
-        ch.entity, id, user.id, JSON.stringify({ server: existing, incoming: data }),
+        ch.entity, id, user.id, JSON.stringify({ fields: conflictFields(existing, data) }),
       ]);
       return { kind: 'conflict', id: ch.id, rowId: id, entity: ch.entity, serverData: existing };
     }
@@ -688,4 +688,14 @@ export class SyncService {
     const serverVersion = more && page.length ? page[page.length - 1].sync_version : cap;
     return { changes: page, server_version: serverVersion, has_more: more, ...(manifest ? { params_manifest: manifest } : {}) };
   }
+}
+
+/**
+ * Names of the fields on which an incoming change and the server row differ. The audit trail keeps NAMES only, never values: a value
+ * can be a name, a place or a free text, and the trail cannot be anonymised afterwards (append only, loi 2024/017).
+ */
+export function conflictFields(server: Record<string, unknown> | null | undefined, incoming: Record<string, unknown>): string[] {
+  return Object.keys(incoming)
+    .filter((k) => JSON.stringify(incoming[k]) !== JSON.stringify(server?.[k]))
+    .sort();
 }
