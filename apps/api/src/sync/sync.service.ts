@@ -647,30 +647,40 @@ export class SyncService {
    */
   /**
    * Farms of other owners that the caller (agent, vétérinaire) may hold on the phone and no longer sees; the device purges them
-   * (EF-CON-02, M6 D3, m-5). Stateless: the server does not know what a device holds, so it names every farm the caller's membership
-   * (any status, any role kept in the row) could have delivered and that is not visible now. Five causes:
-   *  1. consent withdrawn (the owner's latest consent is a withdrawal, but one was granted once);
-   *  2. membership removed (the owner's, or the caller's: the row stays, soft-deleted);
-   *  3. agent out of scope, or no longer an agent (the `farmer_scope` kept in the row is the trace of the former scope; a vétérinaire is
-   *     only tied to the organisation);
-   *  4. farm deleted by its owner since the last pull (`sync_version` > since: the deletion bumped it);
-   *  5. farm detached from the organisation, or moved to another one, by its owner since the last pull. For an agent the farm must have
-   *     been in the kept scope, so that the owner's other farms are not named.
-   * Never a farm the caller owns. Bounded to 1000, returned at every pull while it applies (the purge is idempotent).
+   * (EF-CON-02, M6 D3, m-5, F2). Stateless: the server does not know what a device holds, so it names the farms the caller's
+   * membership (any status; the rows stay, soft-deleted) could have delivered and that are not visible now:
+   *  - AGENT: only a farm of his scope, kept in the row (`farmer_scope`) or removed from it (the audit line of the change lists
+   *    `removed_farm_ids`). A farm that was never in his scope is never named (F2). The owner must have consented to the organisation once.
+   *  - VÉTÉRINAIRE: only a farm whose owner's `partage_veterinaire` was in force while he was a member: granted after his membership was
+   *    created, or already in force when it was. A farm withdrawn before his arrival is not named (F2).
+   * Causes: consent withdrawn, membership removed (owner's or caller's), agent out of scope or no longer an agent, farm deleted by its
+   * owner or detached/moved since the last pull (`sync_version` > since). Never a farm the caller owns. Bounded to 1000, returned at
+   * every pull while the cause holds (the purge is idempotent).
+   * Variant "no leak by construction" (to study, NOT coded): the phone sends the farm ids it holds and the server answers with those
+   * it no longer shows; the list can then only name what the caller already holds.
    */
   private async revokedFarmIds(user: AuthUser, visible: string[], since: number): Promise<string[]> {
     const rows: Array<{ id: string }> = await this.ds.query(
       `SELECT DISTINCT f.id FROM farms f
          JOIN memberships m ON m.user_id = $1
         WHERE f.owner_id <> $1 AND f.id <> ALL($2::uuid[])
-          AND (m.role IN ('agent','veterinaire') OR m.farmer_scope ? f.id::text)
-          AND EXISTS (SELECT 1 FROM consents c WHERE c.user_id = f.owner_id AND c.organisation_id = m.organisation_id AND c.granted
-                        AND c.scope = CASE WHEN m.role = 'veterinaire' THEN 'partage_veterinaire' ELSE 'partage_organisation' END)
+          AND (
+            ((m.farmer_scope ? f.id::text
+                OR EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'memberships' AND a.entity_id = m.id AND a.diff->'removed_farm_ids' ? f.id::text))
+              AND EXISTS (SELECT 1 FROM consents c WHERE c.user_id = f.owner_id AND c.organisation_id = m.organisation_id
+                            AND c.scope = 'partage_organisation' AND c.granted))
+            OR (m.role = 'veterinaire' AND EXISTS (
+                  SELECT 1 FROM consents c WHERE c.user_id = f.owner_id AND c.organisation_id = m.organisation_id
+                     AND c.scope = 'partage_veterinaire' AND c.granted
+                     AND (c.created_at >= m.created_at
+                          OR COALESCE((SELECT c2.granted FROM consents c2 WHERE c2.user_id = c.user_id AND c2.organisation_id = c.organisation_id
+                                          AND c2.scope = c.scope AND c2.created_at <= m.created_at
+                                        ORDER BY c2.created_at DESC, c2.granted ASC, c2.id DESC LIMIT 1), false))))
+          )
           AND (
             (f.organisation_id = m.organisation_id AND f.deleted_at IS NULL)
             OR (f.organisation_id = m.organisation_id AND f.deleted_at IS NOT NULL AND f.sync_version > $3)
-            OR (f.organisation_id IS DISTINCT FROM m.organisation_id AND f.deleted_at IS NULL AND f.sync_version > $3
-                AND (m.role = 'veterinaire' OR m.farmer_scope ? f.id::text))
+            OR (f.organisation_id IS DISTINCT FROM m.organisation_id AND f.deleted_at IS NULL AND f.sync_version > $3)
           )
         LIMIT 1000`,
       [user.id, visible, since],
