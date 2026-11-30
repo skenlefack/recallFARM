@@ -1,4 +1,4 @@
-import { addDays, daysBetween, isDateString, parseDateMs } from '../../common/dates';
+import { addDaysTo, daysBetweenInstants, ExprInstant, isExprYmd, parseExprDate } from './dates';
 import { ExprError } from './errors';
 import { Node, parse } from './parser';
 
@@ -47,10 +47,12 @@ function bool(v: unknown): boolean {
   return v;
 }
 
-function dateArg(v: unknown): string {
+/** A date argument, read by the strict grammar of EXPRESSIONS.md ("Dates"): anything else is `type`. */
+function dateArg(v: unknown): ExprInstant {
   if (v === null || v === undefined) throw new ExprError('null_operand');
-  if (typeof v !== 'string' || Number.isNaN(parseDateMs(v))) throw new ExprError('type', 'date expected');
-  return v;
+  const d = typeof v === 'string' ? parseExprDate(v) : null;
+  if (d === null) throw new ExprError('type', 'date expected');
+  return d;
 }
 
 /** "Half up in absolute value" rounding to n decimals (EXPRESSIONS.md). */
@@ -268,13 +270,16 @@ function evalCall(node: Extract<Node, { t: 'call' }>, s: State): unknown {
     }
     case 'days_between':
       arity(name, a, 2);
-      return daysBetween(dateArg(ev(0)), dateArg(ev(1)));
+      return daysBetweenInstants(dateArg(ev(0)), dateArg(ev(1)));
     case 'add_days': {
       arity(name, a, 2);
       const d = dateArg(ev(0));
       const n = num(ev(1));
       if (!Number.isInteger(n)) throw new ExprError('type', 'add_days expects an integer');
-      return addDays(d, n);
+      // Day WRITTEN in the argument, shifted; a result outside 0000-01-01..9999-12-31 is not a date of the grammar.
+      const r = addDaysTo(d, n);
+      if (r === null) throw new ExprError('type', 'add_days: date out of range');
+      return r;
     }
     case 'age_days': {
       arity(name, a, 1);
@@ -282,8 +287,8 @@ function evalCall(node: Extract<Node, { t: 'call' }>, s: State): unknown {
       const now = s.ctx.now;
       // Absent, or not starting with a date: null_operand. Starts with a date but unreadable beyond: type, like any
       // date argument (EXPRESSIONS.md, Q-EXPR-01) - never NaN.
-      if (typeof now !== 'string' || !isDateString(now.slice(0, 10))) throw new ExprError('null_operand', 'now is not set');
-      return daysBetween(d, dateArg(now));
+      if (typeof now !== 'string' || !isExprYmd(now.slice(0, 10))) throw new ExprError('null_operand', 'now is not set');
+      return daysBetweenInstants(d, dateArg(now));
     }
     default:
       throw new ExprError('unknown_function', `unknown function ${name}`);
