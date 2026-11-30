@@ -9,11 +9,11 @@ import { addDays, todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
 import { b64url, KeysService } from '../common/keys.service';
 import { config } from '../config';
-import { Farm, HealthEvent } from '../database/entities';
+import { HealthEvent } from '../database/entities';
 import { ParamsService } from '../params/params.service';
 import { SubjectsService } from './subjects.service';
 
-interface CertPayload {
+export interface CertPayload {
   v: 1;
   id: string;
   animal_name: string;
@@ -100,17 +100,21 @@ export class CertificatesService {
   }
 
   async pdf(user: AuthUser, id: string): Promise<Buffer> {
-    const { ev, farm, payload } = await this.load(user, id);
+    const { ev, payload } = await this.load(user, id);
     const qr = this.sign(payload);
     const url = `${config().publicVerifyUrl}?payload=${encodeURIComponent(qr)}`;
     const png = await QRCode.toBuffer(url, { errorCorrectionLevel: 'M', margin: 1, width: 220 });
-    return renderPdf(farm, ev, payload, png);
+    return renderPdf(ev, payload, png);
   }
 }
 
-function renderPdf(farm: Farm, ev: HealthEvent, p: CertPayload, qrPng: Buffer): Promise<Buffer> {
+/**
+ * Server-side PDF (web, support, printing by a vet). Shared with third parties: no owner phone, no owner name, and not the
+ * farm name either (it can be a person's name) - GOV-06, T-35. The phone app builds its own PDF offline (ADR-014).
+ */
+export function renderPdf(ev: Pick<HealthEvent, 'product' | 'product_batch_no' | 'performed_by'>, p: CertPayload, qrPng: Buffer, compress = true): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A5', margin: 36, info: { Title: `Certificat ${p.disease_label} — ${p.animal_name}`, Author: 'RecallFarm' } });
+    const doc = new PDFDocument({ size: 'A5', margin: 36, info: { Title: `Certificat ${p.disease_label} — ${p.animal_name}`, Author: 'RecallFarm' }, compress });
     const chunks: Buffer[] = [];
     doc.on('data', (c: Buffer) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
@@ -128,7 +132,6 @@ function renderPdf(farm: Farm, ev: HealthEvent, p: CertPayload, qrPng: Buffer): 
     line('Produit / lot', [ev.product, ev.product_batch_no].filter(Boolean).join(' · ') || null);
     line('Réalisé par', ev.performed_by);
     line('Valide jusqu’au', p.valid_until);
-    line('Exploitation', `${farm.name} (${farm.country})`);
     doc.moveDown(0.5);
     doc.image(qrPng, { fit: [150, 150] });
     doc.moveDown(0.3);
