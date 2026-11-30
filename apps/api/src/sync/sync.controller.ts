@@ -27,7 +27,7 @@ export class AppliedDto {
     type: 'object',
     additionalProperties: true,
     description:
-      "Champs que le serveur a calculés ou normalisés et que l'appareil n'a pas envoyés tels quels (effectif, attributs normalisés, horodatages, version des paramètres...). À fusionner dans la ligne locale : le pull ne renvoie plus à l'appareil ses propres changements. Une colonne nulle que l'appareil n'a pas envoyée n'est pas renvoyée : une clé absente se lit comme null (une colonne que l'appareil a envoyée et que le serveur a normalisée à null reste présente).",
+      "Champs que le serveur a calculés ou normalisés et que l'appareil n'a pas envoyés tels quels (effectif, attributs normalisés, horodatages, version des paramètres...). À fusionner dans la ligne locale : le pull ne renvoie plus à l'appareil ses propres changements. Une clé absente signifie « colonne inchangée » pour l'appareil (il fusionne les clés reçues dans sa ligne locale). Une colonne nulle n'est omise que si l'appareil ne l'a pas envoyée et que la ligne serveur ne la détenait pas avant l'écriture ; une colonne ramenée à null est toujours renvoyée.",
   })
   server_fields?: Record<string, unknown>;
 }

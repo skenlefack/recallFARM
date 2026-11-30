@@ -58,7 +58,7 @@ interface Stored {
 /** Result of one change before the final rows are read back (one query per entity for a whole segment). */
 type Pending =
   | { kind: 'done'; outcome: Outcome }
-  | { kind: 'applied'; rowId: string; entity: string; sent: Record<string, unknown> | undefined }
+  | { kind: 'applied'; rowId: string; entity: string; sent: Record<string, unknown> | undefined; before?: Record<string, unknown> | null }
   | { kind: 'applied_now'; id: string }
   | { kind: 'conflict'; id: string; rowId: string; entity: string; serverData: unknown }
   | { kind: 'replay'; entity: string; stored: Stored };
@@ -100,14 +100,18 @@ function errorBody(e: unknown): unknown {
   return e instanceof AppError ? (e.getResponse() as { error: unknown }).error : { code: 'SERVER_ERROR', message: 'Erreur interne' };
 }
 
-/** Columns whose server value differs from what the device sent (or that it did not send): computed fields, normalised attributes, timestamps. */
-function serverFields(row: Record<string, unknown>, sent: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Columns whose server value differs from what the device sent (or that it did not send): computed fields, normalised attributes, timestamps.
+ * A missing key means "unchanged" for the device (the Dart client merges the keys it receives into its local row). So a null column is
+ * left out only when it really is unchanged: the device did not send it AND the row did not hold a value for it before this write
+ * (`before`: the row as read before the write, null for a new row). A column brought back to null is always sent.
+ */
+export function serverFields(row: Record<string, unknown>, sent: Record<string, unknown>, before: Record<string, unknown> | null = null): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(row)) {
     if (ACK_SKIP.has(k)) continue;
     if (k in sent && JSON.stringify(sent[k]) === JSON.stringify(v)) continue;
-    // A column the device did not send and that is null stays out of the acknowledgement: the device reads absent as null.
-    if (v === null && !(k in sent)) continue;
+    if (v === null && !(k in sent) && (before === null || before[k] === null || before[k] === undefined)) continue;
     out[k] = v;
   }
   return out;
@@ -488,7 +492,7 @@ export class SyncService {
         }
       } else {
         const row = rows.get(`${p.entity}:${p.rowId}`);
-        const fields = row && p.sent ? serverFields(row, p.sent) : undefined;
+        const fields = row && p.sent ? serverFields(row, p.sent, p.before ?? null) : undefined;
         const sv = row ? Number(row.sync_version) : await now();
         const names = fields ? Object.keys(fields) : [];
         push(
@@ -604,7 +608,7 @@ export class SyncService {
     this.assertLease(lease);
     // The log of the same subject and date was read above (daily logs only): the journal does not read it again.
     const id = await this.apply(user, ch.entity, data, opts, { existing: existing ?? null, ...(sameKey ? { bySubjectDate: other } : {}) });
-    return { kind: 'applied', rowId: id, entity: ch.entity, sent: ch.data ?? {} };
+    return { kind: 'applied', rowId: id, entity: ch.entity, sent: ch.data ?? {}, before: existing ?? null };
   }
 
   /** A newer revision written by this same device is already stored: this change is a leftover (stale) and must not be written. */
