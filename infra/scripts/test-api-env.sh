@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Prouve que l'API ne recoit AUCUN secret d'exploitation (revue securite vague 7, V7-1) :
-#   1. docker compose config : l'environnement du service `api` = liste explicite, sans POSTGRES_PASSWORD (superutilisateur), RF_*_PASSWORD
-#      hors de MIGRATION_DATABASE_URL, Grafana, SMTP, PITR, sauvegardes... meme quand .env les contient tous ;
-#   2. l'entrypoint (simule : faux `node`) retire AVANT le seed et le lancement de l'API toutes les variables de migration et de superutilisateur,
-#      meme si une configuration trop large les a transmises, et conserve celles dont l'API a besoin.
-#   bash infra/scripts/test-api-env.sh      (Docker Compose requis pour la partie 1)
+# Prouve que l'API ne recoit AUCUN secret d'exploitation ni identifiant du proprietaire (revue securite vague 7, V7-1 et F1) :
+#   1. docker compose config : `api` = liste explicite, sans POSTGRES_PASSWORD, RF_*_PASSWORD, MIGRATION_DATABASE_URL, DB_APP_ROLE... meme quand .env les
+#      contient tous ; `api` depend du service a execution unique `migrate` (service_completed_successfully), qui est le SEUL a recevoir rf_owner ;
+#   2. l'entrypoint (simule : faux `node`) : mode `migrate` = migrations avec le proprietaire puis seed SANS lui ; mode API = aucune migration et REFUS de
+#      demarrer si une variable du proprietaire ou du superutilisateur est presente (le PID 1 la garderait lisible par /proc/1/environ).
+#   bash infra/scripts/test-api-env.sh      (Docker Compose requis pour la partie 1 ; le controle dans un conteneur reel : test-api-container.sh)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -35,28 +35,38 @@ CORS_ORIGINS=https://exemple.org
 EOF
 command -v docker >/dev/null && docker compose version >/dev/null 2>&1 || ko "docker compose requis"
 docker compose --env-file "$T/env" -f docker-compose.yml config --format json > "$T/cfg.json" 2>"$T/cfg.err" || { cat "$T/cfg.err" >&2; ko "docker compose config"; }
-python - "$T/cfg.json" <<'PYEOF' || ko "environnement du service api"
+python - "$T/cfg.json" <<'PYEOF' || ko "environnement des services api et migrate"
 import json, sys
-cfg = json.load(open(sys.argv[1]))
-env = {k: v for k, v in cfg['services']['api'].get('environment', {}).items() if v is not None}  # null = entree sans valeur : non transmise
-must_absent = ['POSTGRES_PASSWORD', 'POSTGRES_USER', 'RF_OWNER_PASSWORD', 'RF_APP_PASSWORD', 'RF_MONITOR_PASSWORD', 'REDIS_PASSWORD', 'GRAFANA_ADMIN_PASSWORD',
-               'OBS_PG_PASSWORD', 'SMTP_PASSWORD', 'ALERT_TELEGRAM_BOT_TOKEN', 'ALERT_SMS_WEBHOOK_TOKEN', 'PITR_SECRETS_FILE', 'BACKUP_PASSPHRASE_HOST_FILE']
-bad = [k for k in must_absent if k in env]
-assert not bad, 'variables d exploitation transmises a l API : %s' % bad
-values = [str(v) for k, v in env.items() if k != 'MIGRATION_DATABASE_URL']
-assert not any('SUPERUSER_SECRET' in v for v in list(env.values())), 'mot de passe du superutilisateur dans l environnement de l API'
-assert not any('OWNER_SECRET' in v for v in values), 'mot de passe du proprietaire hors de MIGRATION_DATABASE_URL'
-assert 'OWNER_SECRET' in env['MIGRATION_DATABASE_URL'], 'MIGRATION_DATABASE_URL attendu pour l entrypoint'
+cfg = json.load(open(sys.argv[1]))['services']
+def env_of(name):
+    return {k: v for k, v in cfg[name].get('environment', {}).items() if v is not None}  # null = entree sans valeur : non transmise
+api, mig = env_of('api'), env_of('migrate')
+forbidden = ['POSTGRES_PASSWORD', 'POSTGRES_USER', 'RF_OWNER_PASSWORD', 'RF_APP_PASSWORD', 'RF_MONITOR_PASSWORD', 'REDIS_PASSWORD', 'GRAFANA_ADMIN_PASSWORD',
+             'OBS_PG_PASSWORD', 'SMTP_PASSWORD', 'ALERT_TELEGRAM_BOT_TOKEN', 'ALERT_SMS_WEBHOOK_TOKEN', 'PITR_SECRETS_FILE', 'BACKUP_PASSPHRASE_HOST_FILE']
+for name, env in (('api', api), ('migrate', mig)):
+    bad = [k for k in forbidden if k in env]
+    assert not bad, 'variables d exploitation transmises au service %s : %s' % (name, bad)
+    assert not any('SUPERUSER_SECRET' in str(v) for v in env.values()), 'mot de passe du superutilisateur dans le service %s' % name
+# F1 : l'API ne recoit RIEN du proprietaire
+assert 'MIGRATION_DATABASE_URL' not in api and 'DB_APP_ROLE' not in api, 'l API recoit MIGRATION_DATABASE_URL ou DB_APP_ROLE'
+assert not any('OWNER_SECRET' in str(v) for v in api.values()), 'mot de passe du proprietaire dans l environnement de l API'
+dep = cfg['api'].get('depends_on', {})
+assert dep.get('migrate', {}).get('condition') == 'service_completed_successfully', 'api doit dependre de migrate (service_completed_successfully)'
+# le service migrate, lui, a le proprietaire (et lui seul)
+assert 'OWNER_SECRET' in mig['MIGRATION_DATABASE_URL'] and mig['DB_APP_ROLE'] == 'rf_app', 'migrate doit recevoir MIGRATION_DATABASE_URL et DB_APP_ROLE'
+assert mig['DATABASE_URL'].startswith('postgres://rf_app:APP_SECRET'), 'migrate : le seed utilise le role applicatif'
+assert cfg['migrate'].get('restart') in ('no', None) and cfg['migrate'].get('command') == ['migrate'], 'migrate : execution unique'
+assert not any('OWNER_SECRET' in str(v) for n, c in cfg.items() if n not in ('migrate', 'postgres') for v in (c.get('environment') or {}).values() if v), 'le proprietaire fuit dans un autre service'
 need = {'JWT_ACCESS_SECRET': 'JWT_ACCESS_', 'JWT_REFRESH_SECRET': 'JWT_REFRESH_', 'PAYMENT_WEBHOOK_SECRET': 'PAYHOOK_', 'METRICS_TOKEN': 'METRICS_', 'SMS_HTTP_TOKEN': 'SMS_AGGREGATOR', 'CORS_ORIGINS': 'https://exemple.org'}
 for k, p in need.items():
-    assert k in env and str(env[k]).startswith(p), 'variable utile a l API absente : %s' % k
-assert env['DATABASE_URL'].startswith('postgres://rf_app:APP_SECRET'), 'DATABASE_URL doit utiliser le role applicatif'
-assert 'JWT_ACCESS_TTL' not in env, 'une variable non definie ne doit pas etre transmise (le defaut du code s applique)'
-print('%d variables transmises a l API (liste explicite) ; aucune variable d exploitation' % len(env))
+    assert k in api and str(api[k]).startswith(p), 'variable utile a l API absente : %s' % k
+assert api['DATABASE_URL'].startswith('postgres://rf_app:APP_SECRET'), 'DATABASE_URL doit utiliser le role applicatif'
+assert 'JWT_ACCESS_TTL' not in api, 'une variable non definie ne doit pas etre transmise (le defaut du code s applique)'
+print('api : %d variables (liste explicite), migrate : %d ; l API ne recoit rien du proprietaire' % (len(api), len(mig)))
 PYEOF
-ok "compose : l'API ne recoit que la liste explicite (pas de POSTGRES_PASSWORD, RF_*, Grafana, SMTP, PITR...) ; secrets utiles presents"
+ok "compose : api = liste explicite sans variable d'exploitation ni identifiant du proprietaire ; migrate (execution unique) est le seul a recevoir rf_owner ; api en depend (service_completed_successfully)"
 
-# ---- 2. entrypoint simule : variables de migration et de superutilisateur retirees avant le seed et le lancement ----------------------
+# ---- 2. entrypoint simule (faux node) ---------------------------------------------------------------------------------------------------
 mkdir -p "$T/bin"
 cat > "$T/bin/node" <<'EOF'
 #!/bin/sh
@@ -64,19 +74,42 @@ cat > "$T/bin/node" <<'EOF'
 echo "== $1" >> "$NODE_LOG"; env | sort >> "$NODE_LOG"
 EOF
 chmod +x "$T/bin/node"
-HOSTILE="MIGRATION_DATABASE_URL=postgres://rf_owner:OWNER_SECRET@db/x DB_APP_ROLE=rf_app POSTGRES_PASSWORD=SUPERUSER_SECRET POSTGRES_USER=recallfarm POSTGRES_DB=recallfarm PGPASSWORD=PGPW PGUSER=recallfarm RF_OWNER_PASSWORD=OWNER_SECRET RF_APP_PASSWORD=APP_SECRET RF_MONITOR_PASSWORD=MON_SECRET REDIS_PASSWORD=REDIS_SECRET GRAFANA_ADMIN_PASSWORD=GR_SECRET OBS_PG_PASSWORD=OBS_SECRET BACKUP_PASSPHRASE_HOST_FILE=/x PITR_SECRETS_FILE=/y PGBACKREST_REPO1_CIPHER_PASS=CIPHER SMTP_PASSWORD=SMTP_SECRET ALERT_TELEGRAM_BOT_TOKEN=TG_SECRET"
-KEEP="DATABASE_URL=postgres://rf_app:APP_SECRET@db/x JWT_ACCESS_SECRET=KEEP_JWT NODE_ENV=development SEED_ON_START=true"
-# shellcheck disable=SC2086
-env -i $HOSTILE $KEEP "PATH=$T/bin:$PATH" "NODE_LOG=$T/node.log" sh apps/api/docker-entrypoint.sh env > "$T/final.env" 2>"$T/entry.err" || { cat "$T/entry.err" >&2; ko "entrypoint"; }
+OWNER="MIGRATION_DATABASE_URL=postgres://rf_owner:OWNER_SECRET@db/x DB_APP_ROLE=rf_app"
+OPS="POSTGRES_PASSWORD=SUPERUSER_SECRET POSTGRES_USER=recallfarm POSTGRES_DB=recallfarm PGPASSWORD=PGPW RF_OWNER_PASSWORD=OWNER_SECRET RF_APP_PASSWORD=APP_SECRET RF_MONITOR_PASSWORD=MON_SECRET REDIS_PASSWORD=REDIS_SECRET GRAFANA_ADMIN_PASSWORD=GR_SECRET OBS_PG_PASSWORD=OBS_SECRET BACKUP_PASSPHRASE_HOST_FILE=/x PITR_SECRETS_FILE=/y PGBACKREST_REPO1_CIPHER_PASS=CIPHER SMTP_PASSWORD=SMTP_SECRET ALERT_TELEGRAM_BOT_TOKEN=TG_SECRET"
+APPENV="DATABASE_URL=postgres://rf_app:APP_SECRET@db/x JWT_ACCESS_SECRET=KEEP_JWT NODE_ENV=development"
 FORBIDDEN='^(MIGRATION_DATABASE_URL|DB_APP_ROLE|POSTGRES_[A-Z]+|PG(USER|PASSWORD)|RF_OWNER_PASSWORD|RF_APP_PASSWORD|RF_MONITOR_PASSWORD|REDIS_PASSWORD|GRAFANA_[A-Z_]+|OBS_[A-Z_]+|BACKUP_[A-Z_]+|PITR_[A-Z_]+|PGBACKREST_[A-Z0-9_]+|SMTP_[A-Z_]+|ALERT_[A-Z_]+)='
-if grep -E "$FORBIDDEN" "$T/final.env" | cut -d= -f1 | grep -q .; then ko "variables interdites dans le processus lance apres l'entrypoint : $(grep -E "$FORBIDDEN" "$T/final.env" | cut -d= -f1 | tr '\n' ' ')"; fi
-grep -q '^DATABASE_URL=postgres://rf_app' "$T/final.env" && grep -q '^JWT_ACCESS_SECRET=KEEP_JWT' "$T/final.env" || ko "variables utiles a l'API perdues"
-# le seed s'execute apres le retrait : il ne voit pas non plus le proprietaire
-SEED_ENV=$(awk '/^== dist\/scripts\/seed.js/{f=1;next} /^== /{f=0} f' "$T/node.log")
-[ -n "$SEED_ENV" ] || ko "le seed n'a pas ete execute (SEED_ON_START=true attendu)"
-if echo "$SEED_ENV" | grep -E "$FORBIDDEN" | grep -q .; then ko "le seed voit des variables interdites"; fi
-# et la migration, elle, voit bien le proprietaire (c'est son role)
-MIG_ENV=$(awk '/^== dist\/scripts\/migrate.js/{f=1;next} /^== /{f=0} f' "$T/node.log")
+run_entry() { # $1 = fichier de log node ; $2 = variables ; $3... = arguments de l'entrypoint
+  local log="$1" vars="$2"; shift 2
+  # shellcheck disable=SC2086
+  env -i $vars "PATH=$T/bin:$PATH" "NODE_LOG=$log" sh apps/api/docker-entrypoint.sh "$@"
+}
+# a. mode migrate : migrations avec le proprietaire ; le seed (autorise en developpement) ne le voit plus
+: > "$T/mig.log"
+run_entry "$T/mig.log" "$OWNER $OPS $APPENV SEED_ON_START=true" migrate > "$T/mig.out" 2>&1 || { cat "$T/mig.out" >&2; ko "mode migrate"; }
+MIG_ENV=$(awk '/^== dist\/scripts\/migrate.js/{f=1;next} /^== /{f=0} f' "$T/mig.log")
 echo "$MIG_ENV" | grep -q '^MIGRATION_DATABASE_URL=' || ko "la migration doit recevoir MIGRATION_DATABASE_URL"
-ok "entrypoint : migrations avec le proprietaire, puis MIGRATION_*, DB_APP_ROLE, POSTGRES_*, RF_*_PASSWORD, REDIS_PASSWORD, GRAFANA_*, OBS_*, BACKUP_*, PITR_*, PGBACKREST_*, SMTP_*, ALERT_* retires avant le seed et le lancement de l'API"
+SEED_ENV=$(awk '/^== dist\/scripts\/seed.js/{f=1;next} /^== /{f=0} f' "$T/mig.log")
+[ -n "$SEED_ENV" ] || ko "le seed n'a pas ete execute (SEED_ON_START=true attendu)"
+echo "$SEED_ENV" | grep -q '^MIGRATION_DATABASE_URL=' && ko "le seed voit MIGRATION_DATABASE_URL"
+echo "$SEED_ENV" | grep -q '^DB_APP_ROLE=' && ko "le seed voit DB_APP_ROLE"
+# seed refuse en production sans ALLOW_DEMO_SEED (meme regle que config.ts) : les migrations ont lieu, le seed non
+: > "$T/mig2.log"
+if run_entry "$T/mig2.log" "$OWNER $APPENV NODE_ENV=production SEED_ON_START=true" migrate >/dev/null 2>"$T/mig2.err"; then ko "seed accepte en production sans ALLOW_DEMO_SEED"; fi
+grep -q "REFUS" "$T/mig2.err" || ko "message de refus du seed absent"
+ok "mode migrate : migrations avec le proprietaire ; seed sans lui ; seed refuse en production sans ALLOW_DEMO_SEED"
+# b. mode API : refus de demarrer si le conteneur recoit une variable du proprietaire ou du superutilisateur (valeurs jamais affichees)
+for bad in "MIGRATION_DATABASE_URL=postgres://rf_owner:OWNER_SECRET@db/x" "POSTGRES_PASSWORD=SUPERUSER_SECRET" "RF_OWNER_PASSWORD=OWNER_SECRET" "DB_APP_ROLE=rf_app" "GRAFANA_ADMIN_PASSWORD=GR_SECRET"; do
+  : > "$T/api.log"
+  if run_entry "$T/api.log" "$APPENV $bad" env >"$T/api.out" 2>"$T/api.err"; then ko "l'API demarre avec ${bad%%=*}"; fi
+  grep -q "REFUS" "$T/api.err" && grep -q "${bad%%=*}" "$T/api.err" || ko "message de refus pour ${bad%%=*}"
+  grep -q "SECRET" "$T/api.err" && ko "une valeur secrete est affichee dans le message"
+  [ ! -s "$T/api.log" ] || ko "le mode API a lance node (migration ?) avec ${bad%%=*}"
+done
+# c. mode API avec un environnement propre : aucune migration, exec direct, variables utiles conservees
+: > "$T/api.log"
+run_entry "$T/api.log" "$APPENV EXTRA=1" env > "$T/final.env" 2>"$T/api.err" || { cat "$T/api.err" >&2; ko "mode API avec environnement propre"; }
+[ ! -s "$T/api.log" ] || ko "le mode API ne doit lancer ni migration ni seed"
+grep -q '^DATABASE_URL=postgres://rf_app' "$T/final.env" && grep -q '^JWT_ACCESS_SECRET=KEEP_JWT' "$T/final.env" || ko "variables utiles a l'API perdues"
+grep -E "$FORBIDDEN" "$T/final.env" | cut -d= -f1 | grep -q . && ko "variables interdites dans le processus API"
+ok "mode API : aucune migration, refus de demarrer avec la moindre variable du proprietaire ou du superutilisateur (noms seulement dans le message), environnement propre accepte"
 echo "[test-api-env] OK"

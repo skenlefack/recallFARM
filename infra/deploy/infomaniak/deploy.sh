@@ -62,7 +62,7 @@ chmod 700 /home/ubuntu/backups/recallfarm
 bash infra/deploy/infomaniak/ensure-backup-passphrase.sh .env /home/ubuntu/recallfarm-backup.pass
 REMOTE
 
-echo "==> 5/6 Demarrage"
+echo "==> 5/6 Demarrage (postgres, roles, puis migrate a execution unique, puis api : l'API ne recoit jamais les identifiants du proprietaire)"
 # Roles de la base AVANT l'API (idempotent ; base existante : transfert de propriete a rf_owner, ADR-012) : postgres d'abord.
 "${SSH[@]}" "cd '$REMOTE_DIR' && TAG='$TAG' $COMPOSE up -d --no-build postgres"
 for i in $(seq 1 30); do
@@ -81,5 +81,5 @@ for i in $(seq 1 36); do
   fi
   sleep 5
 done
-echo "L'API ne repond pas apres 3 minutes. Journaux : ssh $SERVER 'cd $REMOTE_DIR && $COMPOSE logs --tail=80 api'" >&2
+echo "L'API ne repond pas apres 3 minutes. Si elle n'a pas demarre, le service d'execution unique migrate (migrations, droits, seed) a peut-etre echoue : ssh $SERVER 'cd $REMOTE_DIR && $COMPOSE logs --tail=80 migrate api'" >&2
 exit 1
