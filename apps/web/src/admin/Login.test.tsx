@@ -35,4 +35,23 @@ describe('OTP login', () => {
     expect(await screen.findByText('Tableau atteint')).toBeInTheDocument();
     expect(session.isAuthenticated).toBe(true);
   });
+
+  it.each([
+    ['//evil.com', 'Tableau atteint'],
+    ['https://x', 'Tableau atteint'],
+    ['/admin/studio', 'Studio atteint'],
+  ])('apres connexion, ?next=%s mene a un ecran interne', async (next, expected) => {
+    setTransport(mockTransport);
+    session.setTokens('mock-at.u-aicha.1', 'mock-rt.u-aicha.1', 'login');
+    renderApp(
+      <Routes>
+        <Route path="/admin/login" element={<Login />} />
+        <Route path="/admin" element={<p>Tableau atteint</p>} />
+        <Route path="/admin/studio" element={<p>Studio atteint</p>} />
+        <Route path="*" element={<p>Hors application</p>} />
+      </Routes>,
+      `/admin/login?next=${encodeURIComponent(next)}`,
+    );
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+  });
 });
