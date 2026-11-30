@@ -177,7 +177,7 @@ describe('config : METRICS_TOKEN en production', () => {
     process.env = { ...env };
   });
   const prod = (token?: string) => {
-    Object.assign(process.env, { NODE_ENV: 'production', JWT_ACCESS_SECRET: 'a', JWT_REFRESH_SECRET: 'b', PAYMENT_WEBHOOK_SECRET: 'c' });
+    Object.assign(process.env, { NODE_ENV: 'production', JWT_ACCESS_SECRET: 'a', JWT_REFRESH_SECRET: 'b', PAYMENT_WEBHOOK_SECRET: 'c', TZ: 'Africa/Douala' });
     if (token === undefined) delete process.env.METRICS_TOKEN;
     else process.env.METRICS_TOKEN = token;
     // eslint-disable-next-line @typescript-eslint/no-var-requires

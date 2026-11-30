@@ -5,7 +5,7 @@
  * Runs against TEST_DATABASE_URL (schema reset + migrations, sans seed).
  */
 import { randomUUID } from 'crypto';
-import { copyFileSync, mkdtempSync, writeFileSync } from 'fs';
+import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { Client } from 'pg';
@@ -14,6 +14,11 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const SOURCE_PACKS = resolve(__dirname, '../../../packages/params/packs');
+// Versions of the repository sources copied below (global.core, pays.CM): read, not hard-coded, so a source bump
+// (pays.CM 1.2.0, R-SPEC-6) keeps the param_version expectations exact.
+const srcVersion = (f: string): string => (JSON.parse(readFileSync(join(SOURCE_PACKS, f), 'utf8')) as { version: string }).version;
+const CORE = `global.core@${srcVersion('global.core.json')}`;
+const CM = `pays.CM@${srcVersion('pays.CM.json')}`;
 
 /** Real global and country packs, plus fictitious filieres. */
 function packsDir(): string {
@@ -188,7 +193,7 @@ describe('dog entity and validity (R-SPEC-3)', () => {
   it('RG-PAR-03 : ferme sans filiere du chien (repli) : chien accepte, param_version exact avec le pack de repli, validite par la regle declaree du repli', async () => {
     const id = randomUUID();
     const r = await dog(alpha, alphaOwner, { id }).expect(201);
-    expect(r.body.param_version).toBe('global.core@1.0.0+filiere.alpha@1.0.0+pays.CM@1.1.0+filiere.zeta@1.0.0');
+    expect(r.body.param_version).toBe(`${CORE}+filiere.alpha@1.0.0+${CM}+filiere.zeta@1.0.0`);
     expect((await http.get(`/v1/dogs/${id}`).set(auth(alphaOwner)).expect(200)).body.rabies_status).toBe('inconnu');
     // The fallback disease is not in the farm's own stack (the API refuses the act): the act is stored directly.
     const date = addDays(today, -40);
@@ -200,7 +205,7 @@ describe('dog entity and validity (R-SPEC-3)', () => {
   it('filiere servie sans entities (implicite) : chien accepte, validite par la recurrence a certificat', async () => {
     const id = randomUUID();
     const r = await dog(omega, omegaOwner, { id }).expect(201);
-    expect(r.body.param_version).toBe('global.core@1.0.0+filiere.zomega@1.0.0+pays.CM@1.1.0');
+    expect(r.body.param_version).toBe(`${CORE}+filiere.zomega@1.0.0+${CM}`);
     const date = addDays(today, -20);
     await act(omegaOwner, id, 'mal_o', date).expect(201);
     expect((await http.get(`/v1/dogs/${id}`).set(auth(omegaOwner)).expect(200)).body).toMatchObject({ rabies_status: 'a_jour', rabies_valid_until: addDays(date, 50) });
