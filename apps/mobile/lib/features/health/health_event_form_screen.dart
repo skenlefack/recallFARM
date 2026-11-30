@@ -16,6 +16,7 @@ import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import '../home/home_data.dart' show farmCurrencyProvider;
+import '../species_ui.dart';
 import 'reminder_actions.dart';
 
 const kEventTypes = ['vaccination', 'traitement', 'deparasitage', 'vitamines'];
@@ -92,9 +93,9 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
 
   /// RG-VAC-01: next due from the protocol (recurrence of the same disease, or
   /// the next protocol step of the same disease).
-  String? _computedNextDue(Resolution res, Subject? s) {
+  String? _computedNextDue(Resolution res, Subject? s, String? species) {
     if (s == null || _disease == null) return null;
-    final protocol = ReminderService.protocolFor(res, s, ref.read(subjectSpeciesProvider).valueOrNull?.of(s));
+    final protocol = ReminderService.protocolFor(res, s, species);
     if (protocol == null) return null;
     final rec = protocol['recurring'];
     if (rec is Map && rec['disease'] == _disease && rec['every_days'] is num) {
@@ -117,7 +118,14 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
       setState(() => _error = context.tr('err_disease_required'));
       return;
     }
-    final next = _nextDueTouched ? _nextDue : (_nextDue ?? _computedNextDue(res, s));
+    // Fresh species of the current farm (waits for a rebuild); never a write on an unknown protocol.
+    final sp = await freshSpecies(ref);
+    if (!mounted) return;
+    if (sp == null) {
+      setState(() => _error = context.trSp('species_unavailable'));
+      return;
+    }
+    final next = _nextDueTouched ? _nextDue : (_nextDue ?? _computedNextDue(res, s, sp.of(s)));
     if (next != null && next.compareTo(_date) <= 0) {
       setState(() => _error = context.tr('err_next_due'));
       return;
@@ -195,10 +203,23 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
   Widget build(BuildContext context) {
     final subjects = ref.watch(subjectsProvider).valueOrNull;
     final res = ref.watch(resolutionProvider).valueOrNull;
-    final reminders = ref.watch(remindersProvider).valueOrNull;
+    final speciesAsync = ref.watch(farmSpeciesProvider);
+    final remindersAsync = ref.watch(remindersProvider);
+    final reminders = remindersAsync.valueOrNull;
     final ent = ref.watch(entitlementsProvider);
     final lang = context.lang;
-    if (subjects == null || res == null || reminders == null) {
+    // A failed species or reminders provider is an error with a retry, not an endless skeleton (R-SPEC-8 m2).
+    if ((speciesAsync.hasError && !speciesAsync.hasValue) || (remindersAsync.hasError && reminders == null)) {
+      return Scaffold(
+        body: SafeArea(
+          child: Column(children: [
+            ScreenHeader(title: context.tr('record_act'), close: true),
+            const SpeciesErrorView(),
+          ]),
+        ),
+      );
+    }
+    if (subjects == null || res == null || reminders == null || !speciesAsync.hasValue) {
       return const Scaffold(body: SafeArea(child: SkeletonList()));
     }
     _prefill(reminders, res);
@@ -208,18 +229,13 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
       if ('${s.subjectType}:${s.id}' == _subjectKey) subject = s;
     }
     subject ??= active.isEmpty ? null : active.first;
-    final species = subject == null ? null : ref.watch(subjectSpeciesProvider).valueOrNull?.of(subject);
-    final diseases = res
-        .ofKind('disease')
-        .where((d) => species == null || (d['species'] is List && (d['species'] as List).contains(species)))
-        .map((d) => d['code'].toString())
-        .toList();
-    final stockItems = res
-        .ofKind('stock_item')
-        .where((i) => species == null || (i['species'] is List && (i['species'] as List).contains(species)))
-        .map((i) => i['code'].toString())
-        .toList();
-    final suggestedNext = _nextDueTouched ? _nextDue : _computedNextDue(res, subject);
+    final species = subject == null ? null : speciesAsync.requireValue.of(subject);
+    // Unknown species (null): empty lists, never "every disease / every stock item" (revue R-SPEC-8 m1).
+    bool forSpecies(Map<String, dynamic> d) =>
+        species != null && d['species'] is List && (d['species'] as List).contains(species);
+    final diseases = res.ofKind('disease').where(forSpecies).map((d) => d['code'].toString()).toList();
+    final stockItems = res.ofKind('stock_item').where(forSpecies).map((i) => i['code'].toString()).toList();
+    final suggestedNext = _nextDueTouched ? _nextDue : _computedNextDue(res, subject, species);
     final plan = res.ofKind('reminder_plan').isEmpty ? null : res.ofKind('reminder_plan').first;
     final channels = <String>{};
     if (plan != null && suggestedNext != null) {

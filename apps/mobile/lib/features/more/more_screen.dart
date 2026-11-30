@@ -7,6 +7,7 @@ import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/widgets/common.dart';
+import '../species_ui.dart';
 
 String? _lockedLabel(BuildContext context, String? feature, bool Function(String) has) =>
     feature != null && !has(feature) ? context.tr('pro_badge') : null;
@@ -18,7 +19,9 @@ class MoreScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ent = ref.watch(entitlementsProvider).state;
-    final specs = ref.watch(sessionProvider.select((s) => s.speculations));
+    // Genealogy exists when the farm's resolution declares an entity that has pedigree (the dog), whatever the
+    // speculation name (pension, breeding...).
+    final hasDog = farmHasEntity(ref.watch(farmSpeciesProvider).valueOrNull, 'dog');
     final items = <(String, String, IconData, String?)>[
       ('health', '/health', Icons.vaccines_outlined, null),
       ('tasks', '/tasks', Icons.check_circle_outline, null),
@@ -26,7 +29,7 @@ class MoreScreen extends ConsumerWidget {
       ('sales', '/sales', Icons.sell_outlined, null),
       ('expenses', '/expenses', Icons.receipt_long_outlined, null),
       ('alerts', '/alerts', Icons.notification_important_outlined, null),
-      if (specs.contains('chien')) ('genealogy', '/genealogy', Icons.account_tree_outlined, 'genealogie'),
+      if (hasDog) ('genealogy', '/genealogy', Icons.account_tree_outlined, 'genealogie'),
       ('plans', '/subscription', Icons.workspace_premium_outlined, null),
       ('my_data', '/my-data', Icons.privacy_tip_outlined, null),
       ('settings', '/settings', Icons.settings_outlined, null),

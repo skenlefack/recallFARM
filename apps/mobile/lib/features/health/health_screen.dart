@@ -10,6 +10,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../home/home_screen.dart' show ReminderTexts;
+import '../species_ui.dart';
 
 /// E20 — health & vaccination: upcoming reminders (coloured) and recent history.
 class HealthScreen extends ConsumerWidget {
@@ -28,9 +29,12 @@ class HealthScreen extends ConsumerWidget {
     final events = ref.watch(healthEventsProvider).valueOrNull ?? const <HealthEvent>[];
     final subjects = ref.watch(subjectsProvider).valueOrNull ?? const <Subject>[];
     final res = ref.watch(resolutionProvider).valueOrNull;
+    final species = ref.watch(farmSpeciesProvider).valueOrNull;
     final lang = context.lang;
     final names = {for (final s in subjects) s.id: s.name};
     String label(String? c) => c == null ? '' : (res?.label(c, lang) ?? c);
+    // Certificate for an act of the disease of the subject's regulatory validity (`validity_rule` of its entity).
+    bool certified(HealthEvent e) => e.disease != null && e.disease == validityDisease(species, e.subjectType);
 
     return Scaffold(
       body: SafeArea(
@@ -83,8 +87,8 @@ class HealthScreen extends ConsumerWidget {
                         if (e.product != null) e.product!,
                         if (e.isDirty) context.tr('pending_sync_item'),
                       ].join(' · '),
-                      trailing: e.disease == 'rage' ? null : const SizedBox.shrink(),
-                      onTap: e.disease == 'rage' ? () => context.push('/health/certificate/${e.id}') : null,
+                      trailing: certified(e) ? null : const SizedBox.shrink(),
+                      onTap: certified(e) ? () => context.push('/health/certificate/${e.id}') : null,
                     ),
                 ],
               ),

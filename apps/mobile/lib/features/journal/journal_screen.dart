@@ -18,6 +18,7 @@ import '../../core/widgets/glyphs.dart';
 import '../farm_live/farm_live_screen.dart' show cachedLiveTiles;
 import '../forms/form_renderer.dart';
 import '../livestock/subject_form_screen.dart' show findForm;
+import '../species_ui.dart';
 
 /// E13 — daily journal, reproduced from MobileJournal.dc.html.
 class JournalScreen extends ConsumerStatefulWidget {
@@ -99,9 +100,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     });
   }
 
-  Map<String, Object?> _ctx(Subject s, Resolution res) => {
+  Map<String, Object?> _ctx(Subject s, Resolution res, String? species) => {
         'now': _date,
-        'subject': s.toContext(species: ref.read(subjectSpeciesProvider).valueOrNull?.of(s)),
+        'subject': s.toContext(species: species),
         'log': {'present_count': _presentCount(s), 'log_date': _date},
         'params': _ruleParams(res),
       };
@@ -116,7 +117,14 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
   }
 
   Future<void> _save(Subject s, FormEngine engine, Resolution res) async {
-    final ctx = _ctx(s, res);
+    // Fresh species of the current farm (waits for a rebuild); never a write on an unknown species.
+    final sp = await freshSpecies(ref);
+    if (!mounted) return;
+    if (sp == null) {
+      showSnack(context, context.trSp('species_unavailable'));
+      return;
+    }
+    final ctx = _ctx(s, res, sp.of(s));
     final ev = engine.evaluate(_values, context: ctx);
     final present = _presentCount(s);
     final mortality = (FormEngine.normalise(
@@ -237,6 +245,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
   Widget build(BuildContext context) {
     final subjectsAsync = ref.watch(subjectsProvider);
     final resAsync = ref.watch(resolutionProvider);
+    final speciesAsync = ref.watch(farmSpeciesProvider);
     final online = ref.watch(connectivityProvider.select((c) => c.online));
     final lang = context.lang;
     final subjects = subjectsAsync.valueOrNull;
@@ -245,7 +254,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     Widget body;
     Subject? subject;
     FormEngine? engine;
-    if (subjects == null || res == null) {
+    if (speciesAsync.hasError && !speciesAsync.hasValue) {
+      body = const SpeciesErrorView();
+    } else if (subjects == null || res == null || !speciesAsync.hasValue) {
       body = const SkeletonList();
     } else {
       subject = _pick(subjects);
@@ -256,7 +267,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
           onAction: () => context.go('/livestock'),
         );
       } else {
-        final spec = findForm(res, 'daily_log', ref.watch(subjectSpeciesProvider).valueOrNull?.of(subject));
+        final speciesOf = speciesAsync.requireValue.of(subject);
+        // Unknown species (null): no form, never "any form" (revue R-SPEC-8 m1).
+        final spec = findForm(res, 'daily_log', speciesOf);
         if (spec == null) {
           body = EmptyState(message: context.tr('form_unavailable'));
         } else {
@@ -274,7 +287,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                 values: _values,
                 onChanged: (v) => setState(() => _values = v),
                 label: (k) => res.label(k, lang),
-                exprContext: _ctx(subject, res),
+                exprContext: _ctx(subject, res, speciesOf),
                 showErrors: _showErrors,
                 iotValues: _iot,
                 hiddenFields: const {'notes'},

@@ -218,6 +218,13 @@ class FakeSession extends ChangeNotifier implements AppSession {
   bool consentsDone = true;
   @override
   String? farmId = kFarmId;
+
+  /// Switches the active farm and notifies listeners (what `AppSession.setFarm` does).
+  void switchFarm(String? id) {
+    farmId = id;
+    notifyListeners();
+  }
+
   @override
   String language = 'fr';
   @override
@@ -269,14 +276,23 @@ Map<String, dynamic> farmRow() => {
     };
 
 class Rig {
-  Rig({this.resolutionError = false, FakeDb? db, FakeApi? api, bool online = true, EntitlementState? entitlements, Map<String, dynamic>? farm})
-      : db = db ?? FakeDb(),
+  /// [speculations]: those of the farm row, of the session and of the resolution (default `volaille` + `canin`).
+  Rig({
+    this.resolutionError = false,
+    FakeDb? db,
+    FakeApi? api,
+    bool online = true,
+    EntitlementState? entitlements,
+    Map<String, dynamic>? farm,
+    List<String> speculations = const ['volaille', 'canin'],
+  })  : db = db ?? FakeDb(),
+        resolution = loadResolution(speculations: speculations),
         api = api ?? FakeApi((m, p, b) => throw offlineError()),
         connectivity = FakeConnectivity(isOnline: online),
         entitlements = FakeEntitlements(entitlements),
-        session = FakeSession(),
+        session = FakeSession()..speculations = speculations,
         sync = FakeSync() {
-    this.db.seed('farms', [farm ?? farmRow()]);
+    this.db.seed('farms', [farm ?? {...farmRow(), 'speculations': speculations}]);
   }
 
   final FakeDb db;
@@ -285,8 +301,11 @@ class Rig {
   final FakeEntitlements entitlements;
   final FakeSession session;
   final FakeSync sync;
-  final Resolution resolution = loadResolution();
+  final Resolution resolution;
   final bool resolutionError;
+
+  /// Extra provider overrides of a test (applied last).
+  final List<Override> extraOverrides = [];
 
   List<Override> get overrides => [
         localDbProvider.overrideWithValue(db),
@@ -297,6 +316,7 @@ class Rig {
         entitlementsProvider.overrideWith((ref) => entitlements),
         syncEngineProvider.overrideWith((ref) => sync),
         resolutionProvider.overrideWith((ref) async => resolutionError ? throw StateError('packs') : resolution),
+        ...extraOverrides,
       ];
 }
 

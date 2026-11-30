@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
-import '../../core/data/reminder_service.dart';
+import '../../core/data/species.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
@@ -15,29 +15,31 @@ import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/glyphs.dart';
 import '../health/certificate_screen.dart';
+import '../species_ui.dart';
 
-/// Rabies state of a dog (E30): valid until last rabies act + protocol recurrence.
+/// Regulatory validity of a dog (E30, ENGINES.md §5 `entityValidity`): the disease and the recurrence come from
+/// the `validity_rule` of the dog entity effective for the farm, never from the code.
 class RabiesState {
-  const RabiesState({required this.status, this.validUntil, this.lastEvent});
+  const RabiesState({required this.status, this.disease, this.validUntil, this.lastEvent});
 
   /// a_jour | expire | inconnu
   final String status;
+
+  /// `validity_rule.disease` of the entity (null when it has no rule).
+  final String? disease;
   final String? validUntil;
   final HealthEvent? lastEvent;
 
-  static RabiesState of(Dog dog, List<HealthEvent> events, int everyDays) {
+  static RabiesState of(Dog dog, List<HealthEvent> events, SubjectSpecies species, {required String today}) {
+    final disease = validityDisease(species, 'dog');
+    final mine = events.where((e) => e.subjectId == dog.id).toList();
+    final v = dogValidity(species, [for (final e in mine) {'disease': e.disease, 'event_date': e.eventDate}], today);
+    if (v == null) return RabiesState(status: 'inconnu', disease: disease);
     HealthEvent? last;
-    for (final e in events) {
-      if (e.subjectId != dog.id || e.disease != 'rage') continue;
-      if (last == null || e.eventDate.compareTo(last.eventDate) > 0) last = e;
+    for (final e in mine) {
+      if (e.disease == disease && e.eventDate == v.lastDate) last = e;
     }
-    if (last == null) return const RabiesState(status: 'inconnu');
-    final until = Dates.addDays(last.eventDate, everyDays);
-    return RabiesState(
-      status: until.compareTo(Dates.today()) >= 0 ? 'a_jour' : 'expire',
-      validUntil: until,
-      lastEvent: last,
-    );
+    return RabiesState(status: v.status, disease: disease, validUntil: v.validUntil, lastEvent: last);
   }
 }
 
@@ -63,6 +65,7 @@ class DogProfileScreen extends ConsumerWidget {
     final events = ref.watch(healthEventsProvider).valueOrNull ?? const <HealthEvent>[];
     final reminders = ref.watch(remindersProvider).valueOrNull ?? const <ReminderView>[];
     final res = ref.watch(resolutionProvider).valueOrNull;
+    final speciesAsync = ref.watch(farmSpeciesProvider);
     final ent = ref.watch(entitlementsProvider);
     final lang = context.lang;
 
@@ -80,13 +83,9 @@ class DogProfileScreen extends ConsumerWidget {
               }
               if (dog == null) return EmptyState(message: context.tr('not_found'));
               final dg = dog;
-              var every = 365;
-              if (res != null) {
-                final p = ReminderService.protocolFor(res, dg, ref.read(subjectSpeciesProvider).valueOrNull?.of(dg));
-                final rec = p?['recurring'];
-                if (rec is Map && rec['every_days'] is num) every = (rec['every_days'] as num).toInt();
-              }
-              final rabies = RabiesState.of(dg, events, every);
+              final sp = speciesAsync.valueOrNull;
+              if (sp == null) return speciesAsync.hasError ? const SpeciesErrorView() : const SkeletonList();
+              final rabies = RabiesState.of(dg, events, sp, today: Dates.today());
               final mine = events.where((e) => e.subjectId == dg.id).toList()
                 ..sort((a, b) => a.eventDate.compareTo(b.eventDate));
               final upcoming = reminders.where((r) => r.subjectId == dg.id).toList();
@@ -244,7 +243,7 @@ class DogProfileScreen extends ConsumerWidget {
         : (rabies.status == 'expire' ? RfColors.coral : RfColors.amber);
     ReminderView? next;
     for (final r in upcoming) {
-      if (r.disease == 'rage') {
+      if (rabies.disease != null && r.disease == rabies.disease) {
         next = r;
         break;
       }

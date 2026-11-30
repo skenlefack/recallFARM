@@ -16,6 +16,7 @@ import '../../core/widgets/common.dart';
 import '../health/health_event_form_screen.dart' show parseSubjectRef;
 import '../home/home_data.dart' show farmCurrencyProvider;
 import '../livestock/batch_detail_screen.dart' show activeWithdrawal;
+import '../species_ui.dart';
 import 'economy_common.dart';
 
 /// Product codes (dossier 03 `product`) with default units, by species.
@@ -130,6 +131,18 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
       return;
     }
     final p = parseSubjectRef(_subjectKey);
+    // The species of the sold subject comes from the FRESH farm resolution: while it loads or when it fails,
+    // nothing is saved with a missing species (revue R-SPEC-8 m2).
+    String? saleSpecies;
+    if (p != null) {
+      final sp = await freshSpecies(ref);
+      if (!mounted) return;
+      if (sp == null) {
+        showSnack(context, context.trSp('species_unavailable'));
+        return;
+      }
+      saleSpecies = subjects.where((s) => s.id == p.$2).map(sp.of).firstOrNull;
+    }
     if (p != null && kWithdrawalProducts.contains(_product)) {
       final events = await ref.read(repositoryProvider).healthEvents(ref.read(sessionProvider).farmId!, subjectId: p.$2);
       final until = activeWithdrawal(events);
@@ -149,7 +162,7 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
       'id': Ids.newId(),
       'farm_id': ref.read(sessionProvider).farmId,
       'product': _product,
-      if (p != null) 'species': subjects.where((s) => s.id == p.$2).map((s) => ref.read(subjectSpeciesProvider).valueOrNull?.of(s)).firstOrNull,
+      if (saleSpecies != null) 'species': saleSpecies,
       'quantity': parseAmount(_qty.text),
       'unit': _unit ?? kProducts[_product]?.$1 ?? 'unite',
       'unit_price': {'amount_minor': parseAmount(_price.text)?.round() ?? 0, 'currency': currency},
@@ -174,6 +187,7 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
   Widget build(BuildContext context) {
     final farm = ref.watch(currentFarmProvider).valueOrNull;
     final subjects = ref.watch(subjectsProvider).valueOrNull ?? const <Subject>[];
+    final speciesAsync = ref.watch(farmSpeciesProvider);
     final specs = farm?.speculations ?? const <String>[];
     final lang = context.lang;
     final cur = ref.watch(farmCurrencyProvider).valueOrNull;
@@ -266,6 +280,11 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
           },
           onChanged: (v) => setState(() => _subjectKey = v),
         ),
+        if (speciesAsync.hasError && !speciesAsync.hasValue)
+          Semantics(
+            liveRegion: true,
+            child: Text(context.trSp('species_error'), style: RfType.body(size: 13, color: RfColors.coral)),
+          ),
         DateFieldTile(label: '${context.tr('date')} *', value: _date, onChanged: (v) => setState(() => _date = v)),
       ],
     );

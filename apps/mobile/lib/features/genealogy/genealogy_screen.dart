@@ -14,6 +14,7 @@ import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
+import '../species_ui.dart';
 
 /// E16 — mating simulation & inbreeding, reproduced from MobileGenealogie.dc.html.
 /// Uses `POST /mating-checks` online; computed locally (Wright) from the cached
@@ -54,11 +55,14 @@ class _GenealogyScreenState extends ConsumerState<GenealogyScreen> {
     final online = ref.read(connectivityProvider).online;
     MatingCheckResult? result;
     var local = false;
-    if (online) {
+    // Species of the dog entity (pack); unknown or provider failed: no server call, the local Wright
+    // computation does not depend on the species.
+    final species = (await freshSpecies(ref))?.entity('dog')?.species;
+    if (online && species != null) {
       try {
         final r = await api.post('/mating-checks', {
           'id': Ids.newId(),
-          'species': 'chien',
+          'species': species,
           'sire_type': 'dog',
           'sire_id': sire,
           'dam_type': 'dog',

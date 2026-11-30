@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
+import '../../core/data/species.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/params/form_engine.dart';
 import '../../core/params/resolution.dart';
@@ -14,12 +15,15 @@ import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import '../forms/form_renderer.dart';
+import '../species_ui.dart';
 
-/// Finds the resolved form for an entity kind and species.
+/// Finds the resolved form for an entity kind and species. A null [species] means "unknown", never "any":
+/// no form (revue R-SPEC-8 m1). A form without `species` applies to every species.
 FormSpec? findForm(Resolution res, String appliesTo, String? species) {
+  if (species == null) return null;
   for (final f in res.ofKind('form')) {
     if (f['applies_to'] != appliesTo) continue;
-    if (species != null && f['species'] != null && f['species'] != species) continue;
+    if (f['species'] != null && f['species'] != species) continue;
     return FormSpec.fromJson(f);
   }
   return null;
@@ -73,7 +77,21 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
   }
 
   Future<void> _save(FormEngine engine, Resolution res) async {
-    final ev = engine.evaluate(_values, context: _context());
+    // Fresh species of the current farm (waits for a rebuild); never a write on a guessed species.
+    final sp = await freshSpecies(ref);
+    if (!mounted) return;
+    if (sp == null) {
+      showSnack(context, context.trSp('species_unavailable'));
+      return;
+    }
+    final column = engine.spec.species;
+    final speciesCode = sp.forType(widget.type, column: column);
+    if (speciesCode == null) {
+      // 422 `fields.species` (ENGINES.md section 4.3 step 4): the species cannot be resolved.
+      showSnack(context, context.trSp('err_species_unknown'));
+      return;
+    }
+    final ev = engine.evaluate(_values, context: _context(speciesCode));
     if (!ev.isValid) {
       setState(() => _showErrors = true);
       return;
@@ -102,28 +120,32 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
       },
       'id': _existing?['id'] ?? Ids.newId(),
       'farm_id': farmId,
-      'param_version': res.paramVersion,
+      // RG-PAR-03: the farm's versions, plus the fallback pack when the dog's entity comes from it.
+      'param_version': sp.paramVersionFor(widget.type, column: column),
     };
     if (_isDog) {
       data['sire_id'] = _sireId;
       data['dam_id'] = _damId;
     } else {
-      data['species'] = engine.spec.species ?? 'volaille';
+      data['species'] = speciesCode;
       data.putIfAbsent('status', () => 'en_cours');
     }
     final saved = await repo.saveSubject(widget.type, data);
-    if (_isDog && _lastRabies != null) {
+    final disease = _isDog ? validityDisease(sp, 'dog') : null;
+    if (disease != null && _lastRabies != null) {
       final events = await repo.healthEvents(farmId, subjectId: saved['id'].toString());
-      final hadRabies = events.any((e) => e.disease == 'rage');
+      final hadAct = events.any((e) => e.disease == disease);
+      final primo = primoStep(sp, 'dog', disease);
+      final next = _nextValidity(sp, disease);
       await repo.saveHealthEvent(farmId, {
         'subject_type': 'dog',
         'subject_id': saved['id'],
         'event_type': 'vaccination',
-        'disease': 'rage',
+        'disease': disease,
         'event_date': _lastRabies,
-        // The first recorded rabies vaccination fulfils the primo step of the protocol.
-        if (!hadRabies) 'protocol_step': 'rage_m3',
-        'next_due': Dates.addDays(_lastRabies!, 365),
+        // The first recorded act of the validity disease fulfils the primo step of the protocol.
+        if (!hadAct && primo != null) 'protocol_step': primo,
+        if (next != null) 'next_due': next,
       });
     }
     messenger.showSnackBar(SnackBar(content: Text(msg)));
@@ -134,10 +156,17 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
     }
   }
 
-  Map<String, Object?> _context() => {
+  Map<String, Object?> _context(String? species) => {
         'now': Dates.today(),
-        if (!_isDog) 'subject': {'species': 'volaille'},
+        if (species != null) 'subject': {'species': species},
       };
+
+  /// Next due date of the validity disease after the last act entered (engine `entityValidity`).
+  String? _nextValidity(SubjectSpecies sp, String disease) {
+    final last = _lastRabies;
+    if (last == null) return null;
+    return dogValidity(sp, [{'disease': disease, 'event_date': last}], Dates.today())?.validUntil;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -147,8 +176,17 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
       body: SafeArea(
         child: AsyncBuilder<Resolution>(
           value: resAsync,
-          builder: (res) {
-            final spec = findForm(res, widget.type, _isDog ? 'chien' : null);
+          builder: (res) => SpeciesGate(builder: (species) {
+            final disease = validityDisease(species, 'dog');
+            final speciesCode = species.forType(widget.type);
+            if (speciesCode == null) {
+              // `fields.species` (ENGINES.md section 4.3 step 4): unknown species, nothing can be created.
+              return Column(children: [
+                ScreenHeader(title: context.tr(_isDog ? 'add_dog' : 'add_batch'), close: true),
+                Semantics(liveRegion: true, child: EmptyState(message: context.trSp('err_species_unknown'))),
+              ]);
+            }
+            final spec = findForm(res, widget.type, speciesCode);
             if (spec == null) {
               return Column(children: [
                 ScreenHeader(title: context.tr(_isDog ? 'add_dog' : 'add_batch'), close: true),
@@ -176,10 +214,11 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
                         values: _values,
                         onChanged: (v) => setState(() => _values = v),
                         label: (k) => res.label(k, lang),
-                        exprContext: _context(),
+                        exprContext: _context(speciesCode),
                         showErrors: _showErrors,
                       ),
                       if (_isDog) ...[
+                        if (disease != null) ...[
                         const SizedBox(height: 24),
                         SectionLabel(context.tr('health_block')),
                         const SizedBox(height: 8),
@@ -193,10 +232,11 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
                             padding: const EdgeInsets.only(top: 6),
                             child: Text(
                               context.tr('next_rabies_computed',
-                                  {'date': Fmt.date(Dates.addDays(_lastRabies!, 365), lang)}),
+                                  {'date': Fmt.date(_nextValidity(species, disease), lang)}),
                               style: RfType.body(size: 12, color: RfColors.lime),
                             ),
                           ),
+                        ],
                         const SizedBox(height: 20),
                         _PedigreePickers(
                           currentId: widget.editId,
@@ -229,7 +269,7 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
                 ),
               ],
             );
-          },
+          }),
         ),
       ),
     );
