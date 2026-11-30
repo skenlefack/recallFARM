@@ -4,7 +4,7 @@ import { hashKey } from '../alerts/alerts.service';
 import { addDays, todayIn } from '../common/dates';
 import { KeysService } from '../common/keys.service';
 import {
-  AlertEvent, Batch, DailyLog, Device, Dog, Expense, Farm, FarmSettings, FeatureFlag, HealthEvent, Membership, Organisation, ParamPack,
+  AlertEvent, Batch, DailyLog, Device, Dog, Expense, Farm, FarmSettings, FeatureFlag, HealthEvent, Consent, Membership, Organisation, ParamPack,
   ParamPackVersion, ParamPublication, ParamReview, Reminder, Sale, StockMovement, StockThreshold, Subscription, Task, Telemetry, User,
 } from '../database/entities';
 import { RemindersService } from '../health/reminders.service';
@@ -202,6 +202,10 @@ async function resetDemoOrg(ds: DataSource, today: string): Promise<void> {
     }
   }
   await ds.query(`UPDATE memberships SET status = 'actif', deleted_at = NULL WHERE organisation_id = $1`, [DEMO.orgId]);
+  // The demo farmers share with the cooperative: a revocation recorded during a demo is undone by the next reset.
+  await ds.query(`DELETE FROM consents WHERE organisation_id = $1 AND user_id IN (SELECT id FROM users WHERE phone LIKE '+237677%') AND NOT (id = ANY($2))`, [
+    DEMO.orgId, Array.from({ length: 312 }, (_, i) => demoId(`consent:org:${i}`)),
+  ]);
   await ds.query(`UPDATE memberships SET role = 'admin' WHERE id = $1`, [demoId('member:aicha')]);
   await ds.query(`UPDATE memberships SET role = 'agent' WHERE id = $1`, [demoId('member:paul')]);
   await ds.query(`UPDATE organisations SET name = 'Coop. avicole du Centre', plan = 'structure', settings = '{"target_rate":85}'::jsonb, deleted_at = NULL WHERE id = $1`, [DEMO.orgId]);
@@ -453,6 +457,7 @@ async function seedCoop(ds: DataSource, params: ParamsService, today: string, no
   inactive.delete(1);
   if (inactive.size < 71) inactive.add(311);
   const overThreshold = new Set([0, 57]);
+  const consentRows: Array<Partial<Consent>> = [];
 
   for (let i = 0; i < 312; i++) {
     const s = special[i];
@@ -470,6 +475,8 @@ async function seedCoop(ds: DataSource, params: ParamsService, today: string, no
       gps_lat: Math.round((zone.lat + (rnd() - 0.5) * 0.06) * 1e6) / 1e6, gps_lng: Math.round((zone.lng + (rnd() - 0.5) * 0.06) * 1e6) / 1e6, created_by: userId,
     });
     memberRows.push({ id: demoId(`member:farmer:${i}`), user_id: userId, organisation_id: DEMO.orgId, role: 'membre', status: 'actif' });
+    // Each demo farmer shares their farm with the cooperative (EF-CON-02): without this record the organisation sees nothing of it.
+    consentRows.push({ id: demoId(`consent:org:${i}`), user_id: userId, organisation_id: DEMO.orgId, scope: 'partage_organisation', granted: true, text_version: 'v1', granted_at: new Date(), revoked_at: null, channel: 'agent' });
     const ponte = rnd() < 0.35;
     const initial = i === 1 ? 1200 : Math.round((ponte ? 500 + rnd() * 1500 : 200 + rnd() * 900) / 10) * 10;
     const pct = i === 0 ? 6.8 : overThreshold.has(i) ? 5.4 : Math.max(0.6, Math.min(4.8, 3.2 + (rnd() - 0.5) * 3));
@@ -488,6 +495,7 @@ async function seedCoop(ds: DataSource, params: ParamsService, today: string, no
   await insertIgnore(ds, User, usersRows);
   await insertIgnore(ds, Farm, farmRows);
   await insertIgnore(ds, Membership, memberRows);
+  await insertIgnore(ds, Consent, consentRows);
   await insertIgnore(ds, Batch, batchRows);
   await insertIgnore(ds, DailyLog, logRows);
 

@@ -238,7 +238,7 @@ export class BillingService implements OnApplicationBootstrap {
     if (input.account_type === 'user') {
       if (input.account_id !== user.id && !hasPlatformRole(user)) throw Errors.forbidden('Vous ne pouvez payer que pour votre propre compte');
     } else {
-      // 'read': a checkout on behalf of an organisation by `support` is a designed flow (audited as support, PAY-RECENT); it writes no farm, setting or role (Q-SEC-01).
+      // 'read': a checkout on behalf of an organisation by `support` is a designed flow (audited as support, PAY-RECENT); it writes no farm, setting or role (Q-SEC-02).
       await this.access.assertOrgManager(user, input.account_id, 'read');
     }
     const repo = this.ds.getRepository(Payment);

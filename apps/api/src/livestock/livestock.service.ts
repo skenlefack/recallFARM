@@ -163,11 +163,11 @@ export class LivestockService {
   }
 
   async removeBatch(user: AuthUser, id: string) {
-    const b = await this.getBatch(user, id, 'write');
+    const b = await this.getBatch(user, id, 'delete');
     await this.audit.atomic(async () => {
       await this.db.getRepository(Batch).softDelete({ id: b.id });
       await this.reminders.recompute('batch', b.id);
-      await this.audit.recordOnFarm(user, await this.access.farm(user, b.farm_id, 'write'), { entity: 'batches', entity_id: b.id, action: 'delete' });
+      await this.audit.recordOnFarm(user, await this.access.farm(user, b.farm_id, 'delete'), { entity: 'batches', entity_id: b.id, action: 'delete' });
     });
   }
 
@@ -305,11 +305,11 @@ export class LivestockService {
   }
 
   async removeDog(user: AuthUser, id: string) {
-    const d = await this.getDog(user, id, 'write');
+    const d = await this.getDog(user, id, 'delete');
     await this.audit.atomic(async () => {
       await this.db.getRepository(Dog).softDelete({ id: d.id });
       await this.reminders.recompute('dog', d.id);
-      await this.audit.recordOnFarm(user, await this.access.farm(user, d.farm_id, 'write'), { entity: 'dogs', entity_id: d.id, action: 'delete' });
+      await this.audit.recordOnFarm(user, await this.access.farm(user, d.farm_id, 'delete'), { entity: 'dogs', entity_id: d.id, action: 'delete' });
     });
   }
 
@@ -361,11 +361,10 @@ export class LivestockService {
   }
 
   async removeAnimal(user: AuthUser, id: string) {
-    const a = await this.getAnimal(user, id, 'write');
+    const a = await this.getAnimal(user, id, 'delete');
     await this.audit.atomic(async () => {
       await this.db.getRepository(Animal).softDelete({ id: a.id });
-      
-      await this.audit.recordOnFarm(user, await this.access.farm(user, a.farm_id, 'write'), { entity: 'animals', entity_id: a.id, action: 'delete' });
+      await this.audit.recordOnFarm(user, await this.access.farm(user, a.farm_id, 'delete'), { entity: 'animals', entity_id: a.id, action: 'delete' });
     });
   }
 }

@@ -13,7 +13,7 @@ export class FarmCommonDto {
   @ApiPropertyOptional() @IsOptional() @IsNumber() gps_lng?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() area_ha?: number;
   @ApiPropertyOptional() @IsOptional() @IsString() manager_name?: string;
-  @ApiPropertyOptional({ type: String, nullable: true, description: "Organisation de rattachement. Seul le propriétaire de l'exploitation la change ou la remet à null (403 sinon). PROVISOIRE, Q-SEC-01." }) @IsOptional() @IsUUID() organisation_id?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, description: "Organisation de rattachement. Seul le propriétaire de l'exploitation la change ou la remet à null (403 sinon). PROVISOIRE, Q-SEC-02." }) @IsOptional() @IsUUID() organisation_id?: string | null;
 }
 
 export class FarmPatchDto extends FarmCommonDto {
@@ -63,13 +63,13 @@ export class FarmsController {
     return this.farms.serialize(await this.farms.get(user, id));
   }
 
-  @ApiOperation({ description: "Écriture : propriétaire, gestionnaires de l'organisation, agent de sa portée ; jamais `support` (lecture seule). Changer `organisation_id` est réservé au propriétaire. PROVISOIRE, Q-SEC-01." })
+  @ApiOperation({ description: "Écriture (01 §3.2) : propriétaire, administrateur ou proprietaire de l'organisation, agent de sa portée, tant que l'éleveur partage l'exploitation avec l'organisation (consentement partage_organisation, le dernier enregistrement par organisation fait foi) ; jamais le vétérinaire ni `support`. Changer `organisation_id` est réservé au propriétaire et exige son consentement pour l'organisation cible (422 RG-CON-01). Q-SEC-02." })
   @Patch(':id')
   async patch(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FarmPatchDto) {
     return this.farms.serialize(await this.farms.patch(user, id, dto));
   }
 
-  @ApiOperation({ description: "Réservé au propriétaire de l'exploitation : ni un agent ni un gestionnaire de l'organisation ne la supprime (403). PROVISOIRE, Q-SEC-01." })
+  @ApiOperation({ description: "Réservé au propriétaire de l'exploitation : ni un agent, ni un gestionnaire de l'organisation, ni `support` ne la supprime (403). Q-SEC-02." })
   @Delete(':id')
   @HttpCode(204)
   async remove(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
@@ -81,7 +81,7 @@ export class FarmsController {
     return this.farms.settings(user, id);
   }
 
-  @ApiOperation({ description: "Réglages d'astreinte et seuils : réservés au propriétaire et à l'admin de l'organisation de l'exploitation (403 pour les autres rôles, `support` compris). PROVISOIRE, Q-SEC-01." })
+  @ApiOperation({ description: "Seuils et objectifs (overrides, targets, dashboard_kpis) : propriétaire, administrateur de l'organisation et agent dans sa portée. Téléphone d'astreinte (oncall_default) : propriétaire et administrateur seulement (403 pour l'agent). Le vétérinaire et `support` n'écrivent rien. Q-SEC-02." })
   @Put(':id/settings')
   putSettings(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FarmSettingsDto) {
     return this.farms.putSettings(user, id, dto);
