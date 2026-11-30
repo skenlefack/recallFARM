@@ -294,6 +294,40 @@ mettre a jour chaque extension par `ALTER EXTENSION ... UPDATE` (le test le fait
 sur un volume vierge avec l'ancienne image : un volume dont l'extension est en 3.5.2 ne se rouvre pas en 16-3.4. Preuve rejouable :
 `bash infra/scripts/test-image-upgrade.sh`.
 
+### 6.6 Role applicatif de l'API : deux comptes, sans superutilisateur (ADR-012, revue v7-audit M-A2)
+Avant : l'API se connectait en **superutilisateur proprietaire des tables** ; `ALTER TABLE ... DISABLE TRIGGER` et
+`SET session_replication_role = replica` contournaient donc les triggers et le journal d'audit, et `pg_read_file` / `COPY ... PROGRAM`
+donnaient acces aux secrets du serveur (pgBackRest, `/proc/self/environ`). Maintenant :
+| Role | Sert a | Droits |
+|---|---|---|
+| `POSTGRES_USER` (superutilisateur) | exploitation seulement : sauvegardes (`backup`), pgBackRest | tout ; **jamais utilise par l'API** |
+| `rf_owner` | migrations (DDL), au demarrage seulement, puis abandonne | proprietaire de la base et des objets ; ni superutilisateur ni CREATEROLE |
+| `rf_app` | l'API (`DATABASE_URL`) | SELECT/INSERT/UPDATE/DELETE sur les tables metier ; **INSERT et SELECT seulement sur `audit_log`** (et les tables marquees `COMMENT ... 'rf:append-only'`) ; USAGE/SELECT sur les sequences ; lecture seule de `typeorm_migrations` ; `pg_read_all_stats` (metriques) ; ni superutilisateur, ni BYPASSRLS, ni proprietaire |
+| `rf_monitor` (facultatif) | postgres-exporter | `pg_monitor` : statistiques seulement |
+Les roles sont crees par `infra/postgres/init/02-roles.sh` (creation du volume, ou rejeu idempotent). Les droits de `rf_app` sont (re)appliques
+**a chaque demarrage** par la fin du script de migration (`DB_APP_ROLE`, `apps/api/src/database/app-role.ts`) et `ALTER DEFAULT PRIVILEGES`
+couvre les tables que les migrations futures creeront (un test generique le prouve). Une migration qui cree un journal en ajout seul le
+marque : `COMMENT ON TABLE x IS 'rf:append-only'`. Au demarrage en production l'API **refuse de demarrer** si son role est superutilisateur,
+BYPASSRLS, CREATEROLE ou proprietaire de tables (`ALLOW_PRIVILEGED_DB_ROLE=1` tolere la periode de migration, avec un avertissement).
+L'entrypoint joue les migrations avec `MIGRATION_DATABASE_URL` (proprietaire) puis `unset` cette variable avant de lancer l'API.
+
+**Migrer une base EXISTANTE** (recette Infomaniak, anciens deploiements) :
+1. `.env` : ajouter `RF_OWNER_PASSWORD`, `RF_APP_PASSWORD` (16 caracteres au moins, differents entre eux et de `POSTGRES_PASSWORD` : `openssl rand -hex 24` ;
+   `deploy.sh` / `check-env.sh --fix-missing` les generent) et eventuellement `RF_MONITOR_PASSWORD`. Ranger les nouveaux secrets au coffre.
+2. **Sauvegarde complete d'abord** (6.1/6.2) et `make restore-verify` : le plan de retour s'appuie dessus.
+3. `deploy.sh` demarre postgres, rejoue `02-roles.sh` (a la main : `docker compose exec -T postgres sh /docker-entrypoint-initdb.d/02-roles.sh`) :
+   creation des roles, **transfert de propriete** des tables, sequences et fonctions du schema `public` a `rf_owner` (objets des extensions
+   exclus), `REVOKE CONNECT ... FROM PUBLIC`, droits par defaut. Aucune donnee n'est modifiee.
+4. L'API demarre avec `rf_app` ; son entrypoint rejoue les migrations en `rf_owner` et applique les droits. Controler : journaux `[roles] ... configures`, `GET /v1/ready`,
+   un compte de test, la synchro d'un mobile ; `psql -U rf_app -c "UPDATE audit_log SET action='x'"` doit repondre `permission denied`.
+5. Postgres-exporter : `OBS_PG_USER=rf_monitor`, `OBS_PG_PASSWORD=$RF_MONITOR_PASSWORD` (plus le superutilisateur).
+6. pgBackRest et `backup` gardent `POSTGRES_USER` (operations de sauvegarde, `pg_backup_start`) ; les secrets du depot (fichier `PITR_SECRETS_FILE`) ne sont
+   plus lisibles depuis l'API (`pg_read_file`, `COPY PROGRAM` refuses).
+**Retour arriere** (si l'API ne demarre pas avec `rf_app`) : remettre l'ancien `DATABASE_URL` (superutilisateur) dans le compose, poser `ALLOW_PRIVILEGED_DB_ROLE=1`, puis
+`REASSIGN OWNED BY rf_owner TO <POSTGRES_USER>` si l'on veut aussi rendre la propriete (attention : `REASSIGN OWNED` agit aussi sur les BASES appartenant a `rf_owner` ; pour y revenir, rejouer `02-roles.sh`) (teste : `test-app-role.sh`, section « plan de retour »). Les donnees ne sont jamais touchees ;
+les roles `rf_*` peuvent rester. **Preuve rejouable** : `bash infra/scripts/test-app-role.sh` (postgis jetable initialise comme la production, migrations par `rf_owner`, essais
+d'attaque avec `rf_app`, base existante, retour). Les e2e tournent avec les deux roles : `TEST_DATABASE_URL` (proprietaire), `TEST_APP_DATABASE_URL` (`rf_app`), `DB_APP_ROLE=rf_app`.
+
 ## 7. Supervision et alertes
 - Pile Prometheus + Alertmanager + Grafana + Loki : `make obs-min` (VM de 2 Go) ou `make obs`
   (`infra/observability/README.md`) ; 32 regles d'alerte testees (dossier 15 §2 et §8) ; ADR-009.

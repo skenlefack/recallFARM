@@ -8,6 +8,8 @@ NODE_ENV=production
 TZ=Africa/Douala
 POSTGRES_PASSWORD=$(printf 'p%.0s' {1..24})
 REDIS_PASSWORD=$(printf 'r%.0s' {1..24})
+RF_OWNER_PASSWORD=$(printf 'o%.0s' {1..24})
+RF_APP_PASSWORD=$(printf 'x%.0s' {1..24})
 JWT_ACCESS_SECRET=$(printf 'a%.0s' {1..48})
 JWT_REFRESH_SECRET=$(printf 'b%.0s' {1..48})
 PAYMENT_WEBHOOK_SECRET=$(printf 'c%.0s' {1..48})
@@ -33,6 +35,9 @@ expect_refuse exemple 's/^JWT_ACCESS_SECRET=.*/JWT_ACCESS_SECRET=CHANGE_ME_acces
 expect_refuse court 's/^JWT_REFRESH_SECRET=.*/JWT_REFRESH_SECRET=trop-court/' '32 caracteres au moins'
 expect_refuse vide 's/^PAYMENT_WEBHOOK_SECRET=.*/PAYMENT_WEBHOOK_SECRET=/' 'PAYMENT_WEBHOOK_SECRET vide'
 expect_refuse identiques "s/^JWT_REFRESH_SECRET=.*/JWT_REFRESH_SECRET=$(printf 'a%.0s' {1..48})/" 'identique a un autre secret'
+expect_refuse owner_exemple 's/^RF_OWNER_PASSWORD=.*/RF_OWNER_PASSWORD=CHANGE_ME_owner_password/' 'RF_OWNER_PASSWORD'
+expect_refuse app_identique "s/^RF_APP_PASSWORD=.*/RF_APP_PASSWORD=$(printf 'o%.0s' {1..24})/" 'identique a un autre secret'
+expect_refuse app_manquant '/^RF_APP_PASSWORD=/d' 'RF_APP_PASSWORD vide'
 expect_refuse inbound 's/^INBOUND_SECRET=.*/INBOUND_SECRET=CHANGE_ME_inbound/' 'INBOUND_SECRET'
 good | sed 's/^SEED_ON_START=.*/SEED_ON_START=true/' > "$T/recette"; echo "ALLOW_DEMO_SEED=1" >> "$T/recette"; run "$T/recette"
 [ "$rc" = 0 ] || ko "seed de recette explicite refuse : $out"; echo "[test] ok : seed accepte avec ALLOW_DEMO_SEED=1 (recette)"

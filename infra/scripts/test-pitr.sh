@@ -12,7 +12,7 @@ rnd() { head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 T="$(mktemp -d)"; CERTS="$T/certs"; BK="$T/bk"; mkdir -p "$CERTS" "$BK/.metrics"; chmod 1777 "$BK/.metrics"
 CREATED_ENV=0; [ -f .env ] || { : > .env; CREATED_ENV=1; }
 export PITR_S3_ENDPOINT=minio:9000 PITR_S3_BUCKET=rf-pitr PITR_S3_KEY="k$(rnd)" PITR_S3_KEY_SECRET="s$(rnd)" PITR_S3_VERIFY_TLS=n \
-  POSTGRES_PASSWORD="$(rnd)" REDIS_PASSWORD="$(rnd)" POSTGRES_USER=recallfarm POSTGRES_DB=recallfarm \
+  POSTGRES_PASSWORD="$(rnd)" RF_OWNER_PASSWORD="$(rnd)" RF_APP_PASSWORD="$(rnd)" REDIS_PASSWORD="$(rnd)" POSTGRES_USER=recallfarm POSTGRES_DB=recallfarm \
   PITR_TEST_CERTS="$(hostpath "$CERTS")" BACKUP_DIR="$(hostpath "$BK")" PITR_FULL_EVERY_DAYS=7
 # Secrets du depot dans un FICHIER (comme en production), pas dans l'environnement des conteneurs.
 CIPHER_PASS="$(rnd)$(rnd)"
@@ -62,6 +62,10 @@ for _ in $(seq 1 30); do grep -q '^rf_pitr_backups_count [1-9]' "$BK/.metrics/re
 grep -q '^rf_pitr_backups_count [1-9]' "$BK/.metrics/recallfarm_pitr.prom" || ko "metriques PITR absentes"
 log "metriques du sidecar : $(grep -v '^#' "$BK/.metrics/recallfarm_pitr.prom" | tr '
 ' ' ')"
+# role applicatif (ADR-012) : l'API ne peut PAS lire le fichier de secrets de pgBackRest (pg_read_file refuse), le superutilisateur d'exploitation le peut
+if "${D[@]}" exec -T -e PGPASSWORD="$RF_APP_PASSWORD" postgres psql -X -At -h 127.0.0.1 -U rf_app -d recallfarm -c "SELECT pg_read_file('/etc/pgbackrest/pgbackrest.conf')" >/dev/null 2>&1; then ko "rf_app lit le fichier de secrets de pgBackRest"; fi
+"${D[@]}" exec -T postgres psql -X -At -U recallfarm -d recallfarm -c "SELECT length(pg_read_file('/etc/pgbackrest/pgbackrest.conf')) > 0" | grep -q t || ko "contre-epreuve : le superutilisateur doit pouvoir lire le fichier"
+log "role applicatif : pg_read_file du fichier de secrets pgBackRest REFUSE a rf_app (permis au superutilisateur d'exploitation)"
 log "ecritures : A, instant T, B"
 sql "CREATE TABLE pitr_probe (id int PRIMARY KEY, note text, written_at timestamptz DEFAULT clock_timestamp())" >/dev/null
 sql "INSERT INTO pitr_probe VALUES (1, 'A avant T')" >/dev/null

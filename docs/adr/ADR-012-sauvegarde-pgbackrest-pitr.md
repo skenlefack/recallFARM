@@ -69,11 +69,9 @@ retention aussi fine. Les deux sont open source (MIT).
 - **N19 charge S3** : `verify` ne relit plus que le dernier jeu, un seul `info` par decision (10 min), l'etat d'archivage est lu
   localement chaque minute. Reste : surveiller le nombre d'appels S3 au pilote ; proposition : `archive-async` + `spool-path` si la
   latence S3 devient un goulot.
-- **N21 secrets dans l'environnement de postgres** : `PITR_CIPHER_PASS` et la cle S3 sont dans l'environnement du serveur ; un
-  superuser SQL (l'API se connecte en superuser) peut les lire (`pg_read_file('/proc/self/environ')`, `COPY ... PROGRAM`) et la cle
-  S3 pourrait effacer le depot. Propositions : (1) role applicatif NON superuser (migration `donnees-interop`, hors de ce lot) ;
-  (2) bucket avec **versionnage ou object lock** et cle sans droit de suppression (fournisseur) ; (3) `archive-push` avec une
-  cle limitee a l'ecriture, la cle de restauration restant au coffre.
+- **N21 / M-A2 secrets dans l'environnement de postgres et API en superutilisateur : TRAITE.** Les secrets du depot passent par un fichier
+  (`PITR_SECRETS_FILE`) et l'API ne se connecte plus en superutilisateur : voir la section « Role applicatif » ci-dessous. Reste : bucket S3 avec
+  versionnage ou object lock et cle sans droit de suppression (fournisseur).
 - **N23 chaine d'approvisionnement du Dockerfile** : cle PGDG verifiee par son empreinte ; `Check-Valid-Until=false` reste
   necessaire tant que l'image est bullseye (archives figees). Disparait avec une base Debian 12.
 - **R7 correctifs de securite PostgreSQL** : 16-3.5 apporte PostgreSQL 16.9 alors que l'archive PGDG bullseye va jusqu'a 16.15 : des
@@ -89,3 +87,20 @@ Image maison **`FROM postgres:16-bookworm` epinglee par condensat**, avec PostGI
 base Debian 12 maintenue (correctifs PostgreSQL a jour, plus de sources d'archive). De preference lors du **demenagement vers
 l'hebergement camerounais** : la migration se fait alors par **restauration logique** (dump/restore sur un volume neuf), donc sans
 `REINDEX` ni collation heritee de Debian 11 (glibc 2.31 -> 2.36 sinon). Remplace `postgis/postgis:16-3.5`.
+
+## Role applicatif sans superutilisateur (revue v7-audit M-A2)
+**Constat** : l'API se connectait en superutilisateur proprietaire des tables ; `DISABLE TRIGGER` et `SET session_replication_role = replica` contournaient donc les
+triggers et le journal d'audit, et un superutilisateur SQL lit les fichiers du serveur (`pg_read_file`, `COPY ... PROGRAM`), donc les secrets de pgBackRest.
+**Decision** : deux roles distincts. `rf_owner` (proprietaire, DDL) joue les migrations au demarrage dans l'entrypoint puis est abandonne ; `rf_app` (API) n'est ni
+superutilisateur, ni BYPASSRLS, ni proprietaire : CRUD sur les tables metier, **INSERT + SELECT seulement sur `audit_log`** et sur les tables marquees `rf:append-only`,
+USAGE/SELECT sur les sequences, membre de `pg_read_all_stats` pour les metriques (`pg_stat_activity` ne montre les transactions d'autres sessions qu'avec ce droit ;
+`pg_locks`, lu par `rf_sync_safe_cursor`, est lisible par tous). Le superutilisateur d'exploitation (`POSTGRES_USER`) ne sert plus qu'aux sauvegardes et a pgBackRest.
+Mise en oeuvre : `infra/postgres/init/02-roles.sh` (roles, propriete, rejouable sur une base existante), `apps/api/src/database/app-role.ts` (droits rejoues a chaque demarrage
+apres les migrations, `ALTER DEFAULT PRIVILEGES` pour les tables futures, garde de demarrage en production), compose, entrypoint, `deploy.sh`, `check-env.sh`.
+**Verifie** (`infra/scripts/test-app-role.sh`, 12 groupes, et la suite e2e complete rejouee avec les deux roles) : avec `rf_app`, `ALTER TABLE ... DISABLE TRIGGER`,
+`SET session_replication_role`, `UPDATE`/`DELETE`/`TRUNCATE` sur `audit_log`, `pg_read_file('/proc/self/environ')`, `COPY ... PROGRAM`, DDL, `DROP`, `CREATE EXTENSION`, `ALTER SYSTEM`
+sont refuses ; `rf_sync_safe_cursor`, `pg_locks`, les verrous consultatifs, les metriques, le CRUD metier fonctionnent ; une table future creee par `rf_owner` est accessible
+(droits par defaut), une table marquee `rf:append-only` devient INSERT/SELECT ; la migration d'une base existante conserve les donnees et le retour arriere est prouve.
+**Consequences** : les migrations futures sont jouees par `rf_owner` (jamais par l'API) ; un journal en ajout seul se declare par `COMMENT ON TABLE ... IS 'rf:append-only'` (les
+migrations de la branche audit-retention 015 doivent le faire pour leurs tables) ; le trigger d'audit lui-meme n'est pas dans cette base : sa protection (propriete de `rf_owner`)
+est acquise des qu'il existe. Le proprietaire reste un compte puissant sur la base (DDL) : ses identifiants ne sont lus que par l'entrypoint.
