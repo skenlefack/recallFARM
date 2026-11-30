@@ -26,10 +26,10 @@ fi
 
 echo "==> 1/6 Construction des images (tag $TAG)"
 # Les mots de passe ne servent qu aux conteneurs du serveur : valeurs factices pour lire le compose au build.
-POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}" REDIS_PASSWORD="${REDIS_PASSWORD:-build-only}" TAG="$TAG" docker compose build api web
+POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}" REDIS_PASSWORD="${REDIS_PASSWORD:-build-only}" TAG="$TAG" docker compose build api web postgres
 
 echo "==> 2/6 Transfert des images vers $SERVER"
-docker save "recallfarm/api:$TAG" "recallfarm/web:$TAG" | gzip -1 | "${SSH[@]}" 'gunzip | docker load'
+docker save "recallfarm/api:$TAG" "recallfarm/web:$TAG" "recallfarm/postgres:16-3.5-bookworm" | gzip -1 | "${SSH[@]}" 'gunzip | docker load'
 
 echo "==> 3/6 Envoi des fichiers de deploiement"
 tar czf - --exclude='infra/providers/providers.json' --exclude='infra/providers/connectors.env' docker-compose.yml docker-compose.pitr.yml Makefile .env.example infra apps/api/src/database/migrations \

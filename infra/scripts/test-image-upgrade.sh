@@ -4,13 +4,13 @@
 #   B. montee EN PLACE : le meme volume de donnees est ouvert par la nouvelle image, puis
 #      ALTER EXTENSION postgis UPDATE, controle de version de glibc et de collation, requete spatiale
 #   usage : bash infra/scripts/test-image-upgrade.sh [ANCIENNE_IMAGE] [NOUVELLE_IMAGE]
-# Defauts : postgis/postgis:16-3.4 -> image de production epinglee (docker-compose.yml).
+# Defauts : ancienne production (postgis 16-3.5, Debian 11, condensat) -> image de production Debian 12 (infra/postgres/Dockerfile).
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 hostpath() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); }
-OLD="${1:-postgis/postgis:16-3.4}"
-NEW="${2:-$(sed -n 's/^ *image: \(postgis\/postgis:[^ ]*\)$/\1/p' docker-compose.yml | head -1)}"
+OLD="${1:-postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07}"
+. "$ROOT/infra/scripts/pg-image.sh"; NEW="${2:-$(rf_pg_image)}"
 T="$(mktemp -d)"; mkdir -p "$T/bk"; (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$T/pass")
 VOL="rf-upgrade-vol-$$"; C="rf-upgrade-$$"
 cleanup() { docker rm -f "$C" >/dev/null 2>&1 || true; docker volume rm "$VOL" >/dev/null 2>&1 || true; rm -rf "$T"; }
@@ -19,7 +19,7 @@ log() { echo "[test-upgrade] $*"; }
 ko() { echo "[test-upgrade] ECHEC : $*" >&2; exit 1; }
 start() { # $1 image
   docker rm -f "$C" >/dev/null 2>&1 || true
-  docker run -d --name "$C" -e POSTGRES_PASSWORD=x -e POSTGRES_USER=recallfarm -e POSTGRES_HOST_AUTH_METHOD=trust --memory 768m \
+  docker run -d --name "$C" -e POSTGRES_PASSWORD=x -e POSTGRES_USER=recallfarm -e POSTGRES_HOST_AUTH_METHOD=trust -e RF_OWNER_PASSWORD=upg-owner -e RF_APP_PASSWORD=upg-app --memory 768m \
     -v "$VOL:/var/lib/postgresql/data" -v "$(hostpath "$ROOT/infra/scripts"):/scripts:ro" -v "$(hostpath "$ROOT/infra/postgres/init"):/docker-entrypoint-initdb.d:ro" -v "$(hostpath "$T/bk"):/backups" \
     -v "$(hostpath "$T"):/run/p:ro" "$1" >/dev/null
   for _ in $(seq 1 60); do docker exec "$C" pg_isready -h 127.0.0.1 -U recallfarm >/dev/null 2>&1 && return 0; sleep 1; done
@@ -65,7 +65,15 @@ log "APRES ALTER EXTENSION postgis UPDATE : $(info)"
 log "collation : $(sql "SELECT datname || ' ' || coalesce(datcollversion,'-') || ' -> ' || coalesce(pg_database_collation_actual_version(oid),'-') FROM pg_database WHERE datname='recallfarm'")"
 OLDGLIBC=$(docker run --rm --entrypoint sh "$OLD" -c 'ldd --version | head -1 | grep -o "[0-9.]*$"'); NEWGLIBC=$(docker exec "$C" sh -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')
 if [ "$OLDGLIBC" != "$NEWGLIBC" ]; then
-  log "glibc $OLDGLIBC -> $NEWGLIBC : REINDEX DATABASE obligatoire"; sql "REINDEX DATABASE recallfarm" >/dev/null; sql "ALTER DATABASE recallfarm REFRESH COLLATION VERSION" >/dev/null
+  log "glibc $OLDGLIBC -> $NEWGLIBC : REINDEX DATABASE obligatoire"
+  # Controle AVANT reindexation (informatif : un index trie avec l'ancienne glibc peut etre faux sans que rien ne le signale) :
+  AM=$(docker exec -e PGUSER=recallfarm "$C" pg_amcheck -d recallfarm --install-missing --heapallindexed 2>&1 | grep -c -iE "^(btree|heap) index|ERROR|corrupt" || true)
+  log "pg_amcheck avant REINDEX : $AM anomalie(s) signalee(s) (0 = les donnees de ce test ne depassent pas les cas ou la glibc change l'ordre)"
+  sql "REINDEX DATABASE recallfarm" >/dev/null; sql "ALTER DATABASE recallfarm REFRESH COLLATION VERSION" >/dev/null
+  # Collations ICU explicites (cas general ; RecallFarm n'en declare pas) : rafraichir la version APRES le REINDEX.
+  sql "SELECT format('ALTER COLLATION %s REFRESH VERSION', oid::regcollation) FROM pg_collation WHERE collprovider = 'i' AND collversion IS DISTINCT FROM pg_collation_actual_version(oid)" | while read -r q; do [ -z "$q" ] || sql "$q" >/dev/null 2>&1; done
+  docker exec -e PGUSER=recallfarm "$C" pg_amcheck -d recallfarm --heapallindexed >/dev/null 2>&1 || ko "pg_amcheck en echec APRES REINDEX"
+  log "pg_amcheck apres REINDEX : propre ; collation : $(sql "SELECT coalesce(datcollversion,'-') || ' = ' || coalesce(pg_database_collation_actual_version(oid),'-') FROM pg_database WHERE datname='recallfarm'")"
 else
   log "glibc inchangee ($NEWGLIBC) : pas de REINDEX necessaire"
 fi

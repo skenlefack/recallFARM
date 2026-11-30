@@ -19,24 +19,16 @@ permissions:
 jobs:
   drill:
     runs-on: ubuntu-latest
-    container: postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07
-    services:
-      db:
-        image: postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07
-        env:
-          POSTGRES_USER: recallfarm
-          POSTGRES_PASSWORD: drill
-        options: >-
-          --health-cmd "pg_isready -U recallfarm" --health-interval 5s --health-timeout 5s --health-retries 20
-    env:
-      PGHOST: db
-      PGUSER: recallfarm
-      PGPASSWORD: drill
-      RESTORE_TARGET_EPHEMERAL: "1"   # le service db est jetable
     steps:
-      - run: apt-get update -qq && apt-get install -y -qq git >/dev/null
       - uses: actions/checkout@v4
-      - run: sh infra/scripts/test-backup-restore.sh
+      # Image de production (Debian 12, ADR-012) : le drill tourne dans l'image qui sert la base, sur un service jetable.
+      - run: docker build -q -t recallfarm/postgres:16-3.5-bookworm infra/postgres
+      - name: Drill backup.sh -> restore-verify.sh dans l'image de production
+        run: |
+          docker network create drill
+          docker run -d --name db --network drill -e POSTGRES_USER=recallfarm -e POSTGRES_PASSWORD=drill recallfarm/postgres:16-3.5-bookworm
+          for i in $(seq 1 40); do docker exec db pg_isready -U recallfarm && break; sleep 2; done
+          docker run --rm --network drill -v "$PWD:/w" -w /w -u root             -e PGHOST=db -e PGUSER=recallfarm -e PGPASSWORD=drill -e RESTORE_TARGET_EPHEMERAL=1             --entrypoint sh recallfarm/postgres:16-3.5-bookworm infra/scripts/test-backup-restore.sh
 
   pitr:
     runs-on: ubuntu-latest

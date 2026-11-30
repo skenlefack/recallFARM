@@ -37,7 +37,7 @@ ENVF="$(cygpath -m "$T/env" 2>/dev/null || echo "$T/env")"   # chemin natif pour
 D=(docker compose -p $P --env-file "$ENVF" -f docker-compose.yml)
 cleanup() {
   "${D[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-  docker rmi "$REG/api:$TAG" "$REG/web:$TAG" >/dev/null 2>&1 || true
+  docker rmi "$REG/api:$TAG" "$REG/web:$TAG" "$REG/postgres:16-3.5-bookworm" >/dev/null 2>&1 || true
   rm -rf "$T"
 }
 trap cleanup EXIT

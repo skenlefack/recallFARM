@@ -15,7 +15,7 @@ restauration a un instant donne (PITR), avec un depot hors de la VM.
   provisoire, D-01).
 - Configuration **uniquement par variables `PGBACKREST_*`** (aucun fichier de configuration, aucun secret dans l'image
   ni le depot).
-- Image `infra/postgres/Dockerfile` (postgis 16-3.5 epinglee par condensat + pgBackRest 2.59 + jq) ; sidecar `pgbackrest` qui planifie
+- Image `infra/postgres/Dockerfile` (postgres:16-bookworm epinglee par condensat + PostGIS 3.5.3 + pgBackRest 2.60 + jq, Debian 12 : voir « amendement 2026-12 » ci-dessous) ; sidecar `pgbackrest` qui planifie
   les sauvegardes et ecrit des metriques (alertes `PitrArchiveFailing`, `PitrBackupStale`). Activation :
   `docker compose -f docker-compose.yml -f docker-compose.pitr.yml up -d --build`.
 - On **garde** le `pg_dump` quotidien chiffre (`backup.sh`) comme seconde couche logique : il survit a une corruption
@@ -32,7 +32,7 @@ retention aussi fine. Les deux sont open source (MIT).
 - Replication en continu vers un second serveur : bon pour la disponibilite, ne protege pas d'une suppression accidentelle.
 - `pg_basebackup` + `archive_command=cp` : memes manques, plus de scripts a maintenir.
 
-## Image de base : montee vers postgis 16-3.5 epinglee par condensat (Q-OBS-05, decision orchestrateur 2026-11-30)
+## Image de base : montee vers postgis 16-3.5 epinglee par condensat (Q-OBS-05, decision orchestrateur 2026-11-30) [HISTORIQUE : remplacee par l'amendement Debian 12 ci-dessous]
 - `postgis/postgis:16-3.4` n'est plus construit depuis 2024-10-14 (PostgreSQL 16.4, PostGIS 3.4.3, Debian 11). La production
   passe a **`postgis/postgis:16-3.5@sha256:94146ac3...`** (PostgreSQL 16.9, PostGIS 3.5.2), **epinglee par condensat** dans
   `docker-compose.yml`, `infra/postgres/Dockerfile`, `ephemeral-pg.sh` et les workflows : aucune derive silencieuse. Mise a jour
@@ -72,21 +72,36 @@ retention aussi fine. Les deux sont open source (MIT).
 - **N21 / M-A2 secrets dans l'environnement de postgres et API en superutilisateur : TRAITE.** Les secrets du depot passent par un fichier
   (`PITR_SECRETS_FILE`) et l'API ne se connecte plus en superutilisateur : voir la section « Role applicatif » ci-dessous. Reste : bucket S3 avec
   versionnage ou object lock et cle sans droit de suppression (fournisseur).
-- **N23 chaine d'approvisionnement du Dockerfile** : cle PGDG verifiee par son empreinte ; `Check-Valid-Until=false` reste
-  necessaire tant que l'image est bullseye (archives figees). Disparait avec une base Debian 12.
-- **R7 correctifs de securite PostgreSQL** : 16-3.5 apporte PostgreSQL 16.9 alors que l'archive PGDG bullseye va jusqu'a 16.15 : des
-  versions mineures de correctifs manquent encore. Au registre des risques ; Trivy le signalera. Proposition : l'image maison ci-dessous.
+- **N23 chaine d'approvisionnement du Dockerfile : TRAITE.** Plus de base bullseye ni de depot Debian archive. Reste `Check-Valid-Until=false` pour le seul depot `apt-archive.postgresql.org` (PostGIS 3.5.3, voir amendement), cle PGDG deja approuvee dans l'image officielle, versions epinglees, paquets PostGIS en `apt-mark hold`.
+- **R7 correctifs de securite PostgreSQL : TRAITE.** L'image Debian 12 apporte PostgreSQL 16.16 et un `apt-get upgrade` a la construction ; Trivy : 0 HIGH/CRITICAL corrigeable.
 - **A1 sequence de synchro apres restauration (RG-SYN-01)** : toute restauration (dump, PITR, retour arriere d'image) fait reculer
   `sync_version_seq` ; un appareil ayant deja tire des versions plus hautes que le point restaure sauterait les nouvelles ecritures.
   Regle : api, worker et gateway arretes pendant toute la fenetre ; apres restauration, `infra/scripts/post-restore-sync-seq.sh`
   (`setval('sync_version_seq', GREATEST(last_value, SYNC_SEQ_MIN) + SYNC_SEQ_MARGIN)`, marge 10^9 par defaut) AVANT de redemarrer ;
   a defaut, forcer un pull complet des appareils. Teste dans `test-backup-restore.sh`. Voir DEPLOIEMENT 6.3, 6.4, 6.5.
 
-## Suite prevue (a faire au plus tard au lot suivant, et AVANT toute donnee reelle ; pas dans ce lot)
+## Suite prevue : FAITE (amendement 2026-12 ci-dessous ; texte d'origine conserve)
 Image maison **`FROM postgres:16-bookworm` epinglee par condensat**, avec PostGIS de PGDG, pgBackRest et jq, et sa propre ADR :
 base Debian 12 maintenue (correctifs PostgreSQL a jour, plus de sources d'archive). De preference lors du **demenagement vers
 l'hebergement camerounais** : la migration se fait alors par **restauration logique** (dump/restore sur un volume neuf), donc sans
 `REINDEX` ni collation heritee de Debian 11 (glibc 2.31 -> 2.36 sinon). Remplace `postgis/postgis:16-3.5`.
+
+## ADR-012 amendement 2026-12 : image maison Debian 12 (dette « Debian 11 en fin de vie » SOLDEE)
+Statut : ACCEPTE (chore/P0-v8-pg-debian12). La dette annoncee (« Suite prevue ») est payee : `postgis/postgis:16-3.5` (bullseye) n'est plus utilise nulle part.
+- **Image** : `infra/postgres/Dockerfile`, `FROM postgres:16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37` (PostgreSQL 16.16, glibc 2.36),
+  nom `recallfarm/postgres:16-3.5-bookworm` partout (compose `postgres` et `backup`, surcharge PITR, `ephemeral-pg.sh`, scripts de test, CI, `deploy.sh`).
+- **PostGIS 3.5.3 et non 3.7** : aucune image `postgis/postgis` n'existe en bookworm pour 3.5 (le tag 16-3.5 reste bullseye) et le depot PGDG courant ne sert plus que 3.7 pour bookworm.
+  La 3.5.3 est prise a version exacte (`3.5.3+dfsg-2.pgdg12+1`) dans `apt-archive.postgresql.org` (suite `bookworm-pgdg-archive`), en `Pin-Priority 1001` pour ces deux paquets seulement
+  (100 pour le reste de l'archive), `apt-mark hold`. Choix : rester sur la branche 3.5 deja validee (pas de saut 3.5 -> 3.7 en meme temps que la glibc). Passage a 3.7 = ADR a part
+  (`ALTER EXTENSION postgis UPDATE`, retour par restauration). Compromis : l'archive PGDG est un depot fige que PGDG pourrait retirer ; plan : construire alors sur 3.7 (meme Dockerfile, `POSTGIS_VERSION`).
+- **pgBackRest 2.60.1** (depot PGDG courant ; 2.59 etait en production) : un depot cree par une version plus ancienne reste lisible ; pas de retour a une version plus ancienne apres une sauvegarde faite par 2.60 (retour d'image par restauration, DEPLOIEMENT 6.5).
+- **Securite** : `apt-get upgrade` a la construction (correctifs bookworm), utilisateur final `postgres` non root (entrypoint officiel), `gosu` (binaire Go 1.24.6 : 1 CRITICAL + 25 HIGH) remplace par un script `setpriv` dans une couche a part.
+  Trivy `--severity HIGH,CRITICAL --ignore-unfixed` : 0 (ancienne image bullseye : 45 + 60).
+- **Volume existant Debian 11 -> 12** : glibc 2.31 -> 2.36, les index de texte sont a refaire. Procedure complete (chemin A restauration logique recommandee ; chemin B ouverture en place + `pg_amcheck` + `REINDEX DATABASE` +
+  `REFRESH COLLATION VERSION` ; plan de retour) : DEPLOIEMENT 6.5. Mesure (`test-image-upgrade.sh`) : `datcollversion 2.31 -> 2.36` detecte, REINDEX et rafraichissement appliques, `pg_amcheck` propre ensuite.
+  Une collation ICU explicite (`fr-x-icu`, ICU 153.14 -> 153.120) change aussi : le script la rafraichit ; RecallFarm n'en declare aucune.
+- **Correctifs de pas** : `restore-verify.sh` restaure avec `--no-privileges` (la base jetable n'a pas `rf_app` et les `GRANT` ne sont pas de la donnee : le drill echouait sur toute base avec roles) ; `test-image-upgrade.sh` fournit les mots de passe de `02-roles.sh`.
+- **Risque ouvert** : le condensat de base se tient a la main (pas de Dependabot/Renovate) : rescanner et mettre a jour au moins chaque mois (le drill mensuel reconstruit l'image).
 
 ## Role applicatif sans superutilisateur (revue v7-audit M-A2)
 **Constat** : l'API se connectait en superutilisateur proprietaire des tables ; `DISABLE TRIGGER` et `SET session_replication_role = replica` contournaient donc les

@@ -12,16 +12,6 @@ concurrency:
 jobs:
   api:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07
-        env:
-          POSTGRES_USER: recallfarm
-          POSTGRES_PASSWORD: recallfarm
-          POSTGRES_DB: recallfarm_test
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U recallfarm" --health-interval 5s --health-timeout 5s --health-retries 20
     defaults:
       run:
         working-directory: apps/api
@@ -35,6 +25,14 @@ jobs:
       OTP_DEV_ECHO: "true"
     steps:
       - uses: actions/checkout@v4
+      # Base de test = image de production (Debian 12, PostGIS 3.5.3, ADR-012), construite depuis infra/postgres.
+      - name: PostgreSQL de production (construit, demarre)
+        working-directory: .
+        run: |
+          docker build -q -t recallfarm/postgres:16-3.5-bookworm infra/postgres
+          docker run -d --name pg -p 5432:5432 -e POSTGRES_USER=recallfarm -e POSTGRES_PASSWORD=recallfarm -e POSTGRES_DB=recallfarm_test recallfarm/postgres:16-3.5-bookworm
+          for i in $(seq 1 40); do docker exec pg pg_isready -U recallfarm && break; sleep 2; done
+          docker exec pg pg_isready -U recallfarm
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: apps/api/package-lock.json }
       - run: npm ci

@@ -85,7 +85,11 @@ x-api-env: &api-env
 services:
   postgres:
     <<: *restart
-    image: postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07
+    # Image maison Debian 12 (ADR-012) : postgres:16-bookworm@sha256 + PostGIS 3.5.3 + pgBackRest. Construite par `up --build`.
+    build:
+      context: .
+      dockerfile: infra/postgres/Dockerfile
+    image: ${REGISTRY:-recallfarm}/postgres:16-3.5-bookworm
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-recallfarm}
       POSTGRES_USER: ${POSTGRES_USER:-recallfarm}
@@ -211,7 +215,7 @@ services:
   backup:
     <<: *restart
     profiles: ["backup"]
-    image: postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07
+    image: ${REGISTRY:-recallfarm}/postgres:16-3.5-bookworm
     entrypoint: ["/bin/sh", "/scripts/backup-loop.sh"]
     environment:
       PGHOST: postgres

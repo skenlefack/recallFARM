@@ -33,7 +33,7 @@ ko() { echo "[test-pitr] ECHEC : $*" >&2; exit 1; }
 sql() { "${D[@]}" exec -T postgres psql -U recallfarm -d recallfarm -At -v ON_ERROR_STOP=1 -c "$1"; }
 
 log "certificat TLS auto-signe pour MinIO"
-docker run --rm -v "$(hostpath "$CERTS"):/c" postgis/postgis:16-3.4 \
+docker run --rm -v "$(hostpath "$CERTS"):/c" postgres:16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37 \
   openssl req -x509 -newkey rsa:2048 -nodes -keyout /c/private.key -out /c/public.crt -days 2 -subj "/CN=minio" -addext "subjectAltName=DNS:minio" >/dev/null 2>&1
 chmod 644 "$CERTS"/*
 

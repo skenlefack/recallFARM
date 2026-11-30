@@ -1,37 +1,43 @@
 # PostgreSQL 16 + PostGIS 3.5 + pgBackRest (archivage continu des WAL, sauvegardes, PITR). ADR-012.
-# Base epinglee par CONDENSAT (reproductible, aucune derive silencieuse) : meme image que docker-compose.yml.
-# Pour la mettre a jour : docker pull postgis/postgis:16-3.5 puis reporter le nouveau condensat ici, dans
-# docker-compose.yml, ephemeral-pg.sh et les workflows (ADR-012 : plan de mise a jour et de retour).
-ARG BASE_IMAGE=postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07
+# Base Debian 12 (bookworm, glibc 2.36, maintenue) : image officielle postgres:16-bookworm epinglee par CONDENSAT.
+# Aucune image postgis/postgis n'existe en bookworm pour PostGIS 3.5 (16-3.5 est bullseye) : PostGIS vient de PGDG.
+# PGDG ne sert plus que PostGIS 3.7 sur bookworm ; la 3.5.3 est dans apt-archive.postgresql.org. On l'y prend a
+# version exacte (meme version d'extension que la production actuelle : pas de ALTER EXTENSION UPDATE a risque).
+# Mise a jour : docker pull postgres:16-bookworm, reporter le condensat ici, dans docker-compose.yml, ephemeral-pg.sh
+# et les workflows, puis rejouer infra/scripts/test-image-upgrade.sh (ADR-012).
+ARG BASE_IMAGE=postgres:16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
 FROM ${BASE_IMAGE}
 
-# pgBackRest >= 2.46 (seul a gerer PostgreSQL 16) et jq. Le script suit la distribution REELLE de la base :
-#  - bullseye (Debian 11, fin de vie : cas de postgis 16-3.5 aujourd'hui) : les depots standard ne sont plus servis, on
-#    pointe sur archive.debian.org et apt-archive.postgresql.org (cle PGDG verifiee par son empreinte) ;
-#  - toute distribution maintenue : depots deja configures dans l'image, rien d'a-cote.
-# curl et gnupg ne restent pas dans l'image.
+ARG POSTGIS_VERSION=3.5.3+dfsg-2.pgdg12+1
+
+# PostGIS (version exacte, depot d'archive PGDG, cle deja approuvee dans l'image de base), pgBackRest (>= 2.46,
+# seul a gerer PostgreSQL 16 ; version du depot PGDG courant) et jq. L'archive n'est utilisee QUE pour postgis :
+# priorite basse (100) sauf pour ces deux paquets (1001).
 RUN set -eux; \
-    . /etc/os-release; \
-    if [ "${VERSION_CODENAME}" = bullseye ]; then \
-      rm -f /etc/apt/sources.list.d/pgdg.list; \
-      printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list; \
-      apt-get -o Acquire::Check-Valid-Until=false update; \
-      apt-get install -y --no-install-recommends ca-certificates curl gnupg; \
-      curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc; \
-      gpg --show-keys --with-colons /tmp/pgdg.asc | grep -q '^fpr:::::::::B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8:'; \
-      gpg --dearmor < /tmp/pgdg.asc > /usr/share/keyrings/pgdg.gpg; rm -f /tmp/pgdg.asc; \
-      echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt-archive.postgresql.org/pub/repos/apt bullseye-pgdg main" > /etc/apt/sources.list.d/pgdg.list; \
-      apt-get -o Acquire::Check-Valid-Until=false update; \
-      apt-get install -y --no-install-recommends pgbackrest jq; \
-      apt-get purge -y --auto-remove curl gnupg; \
-    else \
-      apt-get update; \
-      apt-get install -y --no-install-recommends pgbackrest jq; \
-    fi; \
+    . /etc/os-release; test "${VERSION_CODENAME}" = bookworm; \
+    apt-get update; apt-get -y upgrade; apt-get install -y --no-install-recommends ca-certificates; \
+    echo "deb [signed-by=/usr/local/share/keyrings/postgres.gpg.asc] https://apt-archive.postgresql.org/pub/repos/apt bookworm-pgdg-archive main" > /etc/apt/sources.list.d/pgdg-archive.list; \
+    { echo "Package: *"; echo "Pin: origin apt-archive.postgresql.org"; echo "Pin-Priority: 100"; echo; \
+      echo "Package: postgresql-16-postgis-3 postgresql-16-postgis-3-scripts"; echo "Pin: version ${POSTGIS_VERSION}"; echo "Pin-Priority: 1001"; \
+    } > /etc/apt/preferences.d/postgis-archive; \
+    apt-get -o Acquire::Check-Valid-Until=false update; \
+    apt-get install -y --no-install-recommends "postgresql-16-postgis-3=${POSTGIS_VERSION}" "postgresql-16-postgis-3-scripts=${POSTGIS_VERSION}" pgbackrest jq; \
+    apt-mark hold postgresql-16-postgis-3 postgresql-16-postgis-3-scripts; \
     pgbackrest version; \
     rm -rf /var/lib/apt/lists/*; \
     mkdir -p /tmp/pgbackrest /etc/pgbackrest; \
     chown postgres:postgres /tmp/pgbackrest /etc/pgbackrest
+
+# gosu (binaire Go de l'image officielle, bibliotheque standard 1.24.6 : 1 CRITICAL + 25 HIGH au scan Trivy) n'est utilise
+# qu'UNE fois, par docker-entrypoint.sh, pour passer de root a l'utilisateur postgres. On le remplace par un script court
+# (deux RUN : la suppression doit etre une couche a part, sinon Trivy voit encore le binaire de la couche de base)
+# au-dessus de setpriv (util-linux, Debian) : meme interface (`gosu <utilisateur> <commande...>`), aucun binaire a tenir a jour.
+RUN rm -f /usr/local/bin/gosu
+RUN set -eux; \
+    printf '%s\n' '#!/bin/sh' 'set -e' 'u="$1"; shift' \
+      'HOME="$(getent passwd "$u" | cut -d: -f6)"; export HOME' \
+      'exec setpriv --reuid="$u" --regid="$u" --init-groups -- "$@"' > /usr/local/bin/gosu; \
+    chmod 0755 /usr/local/bin/gosu
 
 # Pas de pgbackrest.conf : toute la configuration vient des variables PGBACKREST_* (docker-compose.pitr.yml),
 # donc aucun secret dans l'image ni dans le depot. L'utilisateur reste `postgres` (non root) via l'entrypoint de l'image.

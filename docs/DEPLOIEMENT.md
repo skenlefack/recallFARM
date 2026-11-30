@@ -28,10 +28,10 @@ Ce guide couvre le **MVP et le pilote de Yaoundé** : une seule machine virtuell
 | `gateway` | nginx:1.27-alpine | point d'entrée unique, limitation de débit, en-têtes de sécurité | — |
 | `web` | `recallfarm/web` | site public, administration, studio (SPA + PWA) | — |
 | `api` | `recallfarm/api` | API, migrations au démarrage, ordonnanceur | volume `apikeys` (clés Ed25519), `exports` |
-| `postgres` | postgis/postgis:16-3.5 (condensat, voir ADR-012) | base principale | volume `pgdata` |
+| `postgres` | `recallfarm/postgres:16-3.5-bookworm` (Debian 12, construite par `infra/postgres/Dockerfile`, ADR-012) | base principale | volume `pgdata` |
 | `redis` | redis:7-alpine | verrous de l'ordonnanceur, débit | volume `redisdata` |
 | `iot-simulator` *(profil demo)* | `recallfarm/api` | mesures de capteurs simulées | — |
-| `backup` *(profil backup)* | postgis/postgis:16-3.5 (condensat, voir ADR-012) | `pg_dump` quotidien, rétention | dossier `BACKUP_DIR` |
+| `backup` *(profil backup)* | `recallfarm/postgres:16-3.5-bookworm` | `pg_dump` quotidien, rétention | dossier `BACKUP_DIR` |
 
 ## 2. Dimensionnement du pilote
 300 utilisateurs, ~50 000 rappels par an : **2 vCPU, 4 Go de RAM, 40 Go SSD** suffisent largement (pic mesuré < 5 % CPU).
@@ -282,17 +282,38 @@ A utiliser si le depot PITR est inutilisable ou si la corruption est dans les WA
 5. Effacer le clair : `shred -u "$D/db.dump"; rm -rf "$D"`.
 6. **Avancer `sync_version_seq` (RG-SYN-01)** comme en 6.3.7 (`post-restore-sync-seq.sh`), puis redemarrer `api`, `gateway` et controler comme en 6.3.7.
 
-### 6.5 Mise a jour de l'image PostgreSQL/PostGIS (ADR-012)
-Image de production : `postgis/postgis:16-3.5@sha256:94146ac3...` (PostgreSQL 16.9, PostGIS 3.5.2), epinglee par condensat. Montee depuis
-16-3.4, **dans cet ordre** : (1) sauvegarde complete (6.1, 6.2) puis `make restore-verify` ; (2) remplacer l'image, `docker compose up -d postgres` (meme
-volume, meme version majeure : pas de `pg_upgrade`) ; (3) `ALTER EXTENSION postgis UPDATE;` ; (4) comparer
-`SELECT datcollversion, pg_database_collation_actual_version(oid) FROM pg_database;` : si les versions different, `REINDEX DATABASE recallfarm;` puis
-`ALTER DATABASE recallfarm REFRESH COLLATION VERSION;` (mesure : glibc 2.31 des deux cotes, aucun REINDEX necessaire pour 16-3.4 -> 16-3.5) ;
-(5) controler `GET /v1/ready` et une requete geographique. **Arreter `api` et `gateway` pendant toute la fenetre** ; apres un retour arriere
-par restauration, appliquer `post-restore-sync-seq.sh` (RG-SYN-01, voir 6.3.7) avant de les redemarrer. **Ne pas lancer `update-postgis.sh` de l'image** :
-mettre a jour chaque extension par `ALTER EXTENSION ... UPDATE` (le test le fait pour toutes et verifie `extversion = default_version`). **Retour** : avant l'etape 3, rouvrir l'ancien condensat ; apres, **restaurer** (6.4 ou 6.3)
-sur un volume vierge avec l'ancienne image : un volume dont l'extension est en 3.5.2 ne se rouvre pas en 16-3.4. Preuve rejouable :
-`bash infra/scripts/test-image-upgrade.sh`.
+### 6.5 Image PostgreSQL/PostGIS Debian 12 et migration d'un volume cree sous Debian 11 (ADR-012, RB-03)
+**Image de production** : `recallfarm/postgres:16-3.5-bookworm`, construite par `infra/postgres/Dockerfile` (`make up` / `docker compose build postgres` ;
+`deploy.sh` la construit et la transfere avec api et web) : `postgres:16-bookworm@sha256:cd0e9518...` (PostgreSQL 16.16, Debian 12, glibc 2.36)
++ PostGIS **3.5.3** (version exacte, depot d'archive PGDG : PGDG ne sert plus que 3.7 sur bookworm) + pgBackRest 2.60.1 + jq ; `gosu` (binaire Go, vulnerable)
+remplace par un script sur `setpriv`. Scan Trivy (`--severity HIGH,CRITICAL --ignore-unfixed`) : **0 vulnerabilite**. Le condensat de base est reporte dans
+`infra/postgres/Dockerfile` seul ; les scripts, la CI et le compose utilisent le nom `recallfarm/postgres:16-3.5-bookworm` (`infra/scripts/pg-image.sh`).
+Rescan : `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 recallfarm/postgres:16-3.5-bookworm`.
+
+**Le piege** : un volume cree sous Debian 11 (glibc 2.31) contient des index B-tree tries avec les regles de l'ancienne glibc. Sous glibc 2.36 le serveur
+affiche `database "recallfarm" has a collation version mismatch` et un index peut renvoyer des resultats faux ou accepter un doublon, sans erreur. Deux chemins :
+
+**Chemin A (recommande, deja prevu au demenagement d'hebergement) : restauration logique sur un volume neuf.** Les index sont reconstruits par `pg_restore` avec la
+glibc du serveur : ni REINDEX ni collation heritee. (1) Arreter `api`, `worker`, `gateway` ; sauvegarde (6.2) ; `make restore-verify FILE=...` sur la nouvelle image ;
+(2) `docker compose stop postgres`, **conserver l'ancien volume** (`docker volume ls`, ne pas le supprimer) et en creer un neuf (`pgdata` renomme ou autre nom de projet) ;
+(3) demarrer la nouvelle image : `02-roles.sh` cree `rf_owner`/`rf_app`, puis restaurer le dump (6.4) ; (4) `post-restore-sync-seq.sh` (RG-SYN-01) ; (5) `docker compose up -d`
+(le service `migrate` rejoue droits et migrations), controler `GET /v1/ready`.
+
+**Chemin B (meme volume, rapide) : ouverture en place puis REINDEX.** (1) Sauvegarde complete (6.1, 6.2) + `make restore-verify` ; **api, worker et gateway arretes pendant toute la fenetre** ;
+(2) remplacer l'image, `docker compose up -d postgres` (meme version majeure 16 : pas de `pg_upgrade`) ; (3) `ALTER EXTENSION postgis UPDATE;` puis, pour chaque autre extension, `ALTER EXTENSION ... UPDATE`
+(3.5.2 -> 3.5.3 ; **ne pas lancer `update-postgis.sh`** de l'image) ; (4) detecter : `SELECT datcollversion, pg_database_collation_actual_version(oid) FROM pg_database WHERE datname = 'recallfarm';`
+(2.31 contre 2.36) et, avant de corriger, `pg_amcheck -U <superutilisateur> -d recallfarm --install-missing --heapallindexed` (signale les index devenus faux) ; (5) corriger :
+`REINDEX DATABASE recallfarm;` (verrouille les ecritures : prevoir quelques minutes par Go) puis `ALTER DATABASE recallfarm REFRESH COLLATION VERSION;` et, si des collations ICU explicites existent
+(RecallFarm n'en declare aucune), `ALTER COLLATION ... REFRESH VERSION` ; (6) `pg_amcheck -d recallfarm --heapallindexed` doit etre propre, puis `docker compose up -d`, `GET /v1/ready`, une requete geographique.
+Un depot pgBackRest cree sous Debian 11 reste lisible (2.59 -> 2.60.1) ; **apres** la bascule, faire une **nouvelle sauvegarde complete** : une restauration physique d'une sauvegarde anterieure
+(glibc 2.31) sur la nouvelle image impose le meme REINDEX (etape 5). Une restauration PITR dont `--type=time` precede la bascule rejoue des WAL de l'ancien jeu de collations : meme regle.
+
+**Plan de retour.** Chemin A : rien n'a ete modifie sur l'ancien volume ; rouvrir l'ancienne image (condensat `postgis/postgis:16-3.5@sha256:94146ac3...`, historique git) sur l'ancien volume, puis `post-restore-sync-seq.sh`
+si des ecritures ont eu lieu sur le nouveau. Chemin B : **avant** l'etape 3, rouvrir l'ancienne image ; **apres** (extension en 3.5.3, index reconstruits en 2.36), le volume ne se rouvre plus sous Debian 11 :
+**restaurer** (6.4 ou PITR 6.3 a l'instant precedant l'etape 3) sur un volume vierge de l'ancienne image, puis `post-restore-sync-seq.sh`. D'ou la regle : ne passer l'etape 3 qu'apres validation en recette.
+
+**Preuves rejouables** : `bash infra/scripts/test-image-upgrade.sh` (dump Debian 11 restaure sur la nouvelle image ; volume Debian 11 ouvert en place ; detection glibc 2.31 -> 2.36, `pg_amcheck`, REINDEX, rafraichissement de collation,
+ordre et plages de noms identiques), `bash infra/scripts/test-pitr.sh` (sauvegarde complete chiffree puis PITR sur cette image), `bash infra/scripts/test-api-container.sh` (migrate avec `rf_owner`, API avec `rf_app`).
 
 ### 6.6 Role applicatif de l'API : deux comptes, sans superutilisateur (ADR-012, revue v7-audit M-A2)
 Avant : l'API se connectait en **superutilisateur proprietaire des tables** ; `ALTER TABLE ... DISABLE TRIGGER` et
