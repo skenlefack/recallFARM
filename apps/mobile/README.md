@@ -121,6 +121,25 @@ test/widgets/    renderer de formulaires, accessibilité 360×640 ×1.3, garde d
 
 Les moteurs de `lib/core/params/` (hors `params_repository.dart`) n'importent pas Flutter.
 
+### Espèce d'un sujet (R-SPEC-8, ENGINES.md §4.3 et §4.6)
+Le code ne connaît aucune espèce : les modèles (`Batch`, `Dog`) ne portent que la colonne brute
+(`Subject.speciesColumn`). L'espèce se lit par ferme avec `ref.watch(subjectSpeciesProvider)`
+(`lib/core/data/species.dart`, `SubjectSpecies`), construit sur la résolution de la ferme, ses spéculations et
+les packs de son **dernier manifeste** (`ParamsRepository.availableFor(farmId)`) :
+- `species.of(subject)` : lot (ou animal) = colonne renseignée, sinon `entityOf('batch')` ; chien =
+  `entityOf('dog')`, filière de repli comprise (`from: base`) ; inconnue = `null` (aucun protocole, une ligne de
+  journal par type), jamais d'espèce par défaut ;
+- `species.entity(type)` (`EntityDecl` : `species`, `validityRule`, `pack`, `source`, `from`),
+  `species.forType(type, column:)` pour un nouveau sujet, `species.paramVersionFor(type)` (RG-PAR-03 :
+  `+pack@version` du repli) ;
+- `Subject.toContext(species:)`, `ReminderService.protocolFor(res, s, species)` et `ReminderService.build(species:)`
+  prennent l'espèce résolue.
+Le provider n'est pas reconstruit à chaque écriture en base : la même instance est gardée tant que la résolution
+(mise en cache par `ParamsRepository` jusqu'à un changement de packs ou de manifeste) est la même.
+**Ordre de déploiement** : l'API v5 (R-SPEC-1 : manifeste avec la filière de repli du chien) avant l'appli v5 ;
+avec un manifeste plus ancien, le chien d'une ferme sans filière canine n'a plus d'espèce (voir
+`docs/DEPLOIEMENT.md` §9). Tests : `test/core/data/subject_species_test.dart`, `subject_species_real_packs_test.dart`.
+
 ### Moteur de formulaires
 `FormEngine` (pur Dart) évalue `visible_if`, `required_if`, les champs `computed`, `min/max/pattern`, le
 format puce (15 chiffres) et mappe vers l'entité via `maps_to` (`name` → racine, `attributes.x` → attributs ;
