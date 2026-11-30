@@ -26,7 +26,7 @@ export class InboxController {
 
   @Get()
   async inbox(@CurrentUser() user: AuthUser, @Query() q: InboxQuery) {
-    const farm = await this.access.farm(user, q.farm_id);
+    const farm = await this.access.farm(user, q.farm_id, 'read');
     const today = todayIn();
     const resolved = await this.params.resolveFarm(farm);
     const open = await this.ds.getRepository(Reminder).find({

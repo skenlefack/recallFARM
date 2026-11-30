@@ -410,7 +410,7 @@ export class SyncService {
           const again = await this.row(ch.entity, ch.id);
           if (again) {
             try {
-              await this.access.farm(user, (ch.entity === 'farms' ? again.id : again.farm_id) as string);
+              await this.access.farm(user, (ch.entity === 'farms' ? again.id : again.farm_id) as string, 'write');
               // The failed transaction is rolled back: the row written by the other push is acknowledged outside it.
               return await this.settle(user, deviceId, ch, { kind: 'applied', rowId: ch.id, entity: ch.entity, sent: ch.data ?? {} }, lease);
             } catch (denied) {
@@ -476,7 +476,7 @@ export class SyncService {
         const row = rows.get(`${p.entity}:${rid}`);
         try {
           // The caller must still have access to the farm of the row before anything about it is returned.
-          if (row) await this.access.farm(user, (p.entity === 'farms' ? row.id : row.farm_id) as string);
+          if (row) await this.access.farm(user, (p.entity === 'farms' ? row.id : row.farm_id) as string, 'read');
         } catch (denied) {
           if (isInfrastructureError(denied)) throw denied; // never a verdict on the change: 503, the device resends
           push({ kind: 'rejected', entry: { id: changes[i].id, error: errorBody(denied) } });
@@ -508,7 +508,7 @@ export class SyncService {
     const existing = await this.row(ch.entity, ch.id);
     if (!existing) return { kind: 'applied_now', id: ch.id };
     const farmId = (ch.entity === 'farms' ? existing.id : existing.farm_id) as string;
-    const farm = await this.access.farm(user, farmId);
+    const farm = await this.access.farm(user, farmId, ch.entity === 'farms' ? 'delete' : 'write');
     if (ch.entity === 'farms' && farm.owner_id !== user.id) throw Errors.forbidden('Seul le propriétaire peut supprimer');
     if (this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
     this.assertLease(lease);
@@ -558,14 +558,14 @@ export class SyncService {
     const existing = await this.row(ch.entity, ch.id);
     state.existed = !!existing;
     // Never merge with, nor answer from, a row of a farm the caller cannot access.
-    if (existing) await this.access.farm(user, (ch.entity === 'farms' ? existing.id : existing.farm_id) as string);
+    if (existing) await this.access.farm(user, (ch.entity === 'farms' ? existing.id : existing.farm_id) as string, 'write');
     // Stale write: the row already holds a newer revision from this very device (a push that stalled past its lease, a resend
     // after a lost receipt). Acknowledge without writing, so that an old revision never overwrites a newer one.
     if (existing && this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
     let farmCurrency: string | undefined;
     if (needsFarmCurrency(ch.entity, raw)) {
       const fid = (raw.farm_id ?? existing?.farm_id) as string | undefined;
-      farmCurrency = fid ? ((await this.access.farm(user, fid)).currency ?? undefined) : undefined;
+      farmCurrency = fid ? ((await this.access.farm(user, fid, 'write')).currency ?? undefined) : undefined;
       if (!farmCurrency) throw Errors.validation({ currency: 'devise introuvable : précisez la devise ou l’exploitation' });
     }
     let data = normaliseMoney(ch.entity, { ...raw, id: ch.id }, farmCurrency);
@@ -583,7 +583,7 @@ export class SyncService {
       // Same subject and date under another id (two devices): merge into the server log.
       sameKey = !!(data.subject_type && data.subject_id && data.log_date);
       other = sameKey ? await this.journal.findBySubjectDate(String(data.subject_type), String(data.subject_id), String(data.log_date)) : null;
-      if (other) await this.access.farm(user, other.farm_id);
+      if (other) await this.access.farm(user, other.farm_id, 'write');
       this.assertLease(lease); // after the reads, before any write
       const server = other && other.id !== ch.id ? (other as unknown as Record<string, unknown>) : existing && this.isConflict(existing, ch, deviceId) ? existing : null;
       if (server) {
@@ -665,7 +665,7 @@ export class SyncService {
     }
     let manifest: Awaited<ReturnType<ParamsService['manifest']>> | undefined;
     if (entities.includes('params') || entities.includes('ref')) {
-      const farms = farmIds.length ? await Promise.all(farmIds.map((id) => this.access.farm(user, id))) : [];
+      const farms = farmIds.length ? await Promise.all(farmIds.map((id) => this.access.farm(user, id, 'read'))) : [];
       const entries = new Map<string, Awaited<ReturnType<ParamsService['manifest']>>[number]>();
       const manifests = farms.length
         ? await Promise.all(farms.map((f) => this.params.manifest(f)))

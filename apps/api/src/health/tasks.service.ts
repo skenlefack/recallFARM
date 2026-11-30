@@ -49,7 +49,7 @@ export class TasksService {
   ) {}
 
   async list(user: AuthUser, farmId: string, status?: string): Promise<Task[]> {
-    await this.access.farm(user, farmId);
+    await this.access.farm(user, farmId, 'read');
     const where: Record<string, unknown> = { farm_id: farmId };
     if (status) where.status = status;
     return this.db.getRepository(Task).find({ where, order: { due_date: 'ASC' } });
@@ -67,7 +67,7 @@ export class TasksService {
   }
 
   private async write(user: AuthUser, farmId: string, input: TaskInput, opts: SyncWriteOpts): Promise<void> {
-    await this.access.farm(user, farmId);
+    await this.access.farm(user, farmId, 'write');
     const fields: Record<string, string> = {};
     if (!isDateString(input.due_date)) fields.due_date = 'date attendue (AAAA-MM-JJ)';
     if (input.category && !TASK_CATEGORIES.includes(input.category)) fields.category = 'catégorie inconnue';
@@ -101,7 +101,7 @@ export class TasksService {
     const repo = this.db.getRepository(Task);
     const t = await repo.findOne({ where: { id } });
     if (!t) throw Errors.notFound('Tâche');
-    await this.access.farm(user, t.farm_id);
+    await this.access.farm(user, t.farm_id, 'write');
     if (t.status === 'fait') return { task: t, next: null };
     t.status = 'fait';
     t.done_at = new Date();

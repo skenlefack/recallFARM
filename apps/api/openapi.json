@@ -2053,7 +2053,11 @@
             "type": "string"
           },
           "organisation_id": {
-            "type": "string"
+            "description": "Organisation de rattachement. Seul le propriétaire de l'exploitation la change ou la remet à null (403 sinon). PROVISOIRE, Q-SEC-01.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "region": {
             "type": "string"
@@ -2105,7 +2109,11 @@
             "type": "string"
           },
           "organisation_id": {
-            "type": "string"
+            "description": "Organisation de rattachement. Seul le propriétaire de l'exploitation la change ou la remet à null (403 sinon). PROVISOIRE, Q-SEC-01.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "region": {
             "type": "string"
@@ -2474,7 +2482,7 @@
             "type": "string"
           },
           "provisional_user_id": {
-            "description": "Offline provisional account to attach",
+            "description": "Deprecated and ignored: an identifier is no proof of possession, so no account is merged. Accounts created by an invitation or an import are claimed by the OTP of their own number; offline data reaches the account through /sync/push.",
             "type": "string"
           }
         },
@@ -6567,6 +6575,7 @@
     },
     "/v1/farms/{id}": {
       "delete": {
+        "description": "Réservé au propriétaire de l'exploitation : ni un agent ni un gestionnaire de l'organisation ne la supprime (403). PROVISOIRE, Q-SEC-01.",
         "operationId": "Farms_remove",
         "parameters": [
           {
@@ -6588,6 +6597,7 @@
             "bearer": []
           }
         ],
+        "summary": "",
         "tags": [
           "farms"
         ]
@@ -6619,6 +6629,7 @@
         ]
       },
       "patch": {
+        "description": "Écriture : propriétaire, gestionnaires de l'organisation, agent de sa portée ; jamais `support` (lecture seule). Changer `organisation_id` est réservé au propriétaire. PROVISOIRE, Q-SEC-01.",
         "operationId": "Farms_patch",
         "parameters": [
           {
@@ -6650,6 +6661,7 @@
             "bearer": []
           }
         ],
+        "summary": "",
         "tags": [
           "farms"
         ]
@@ -6683,6 +6695,7 @@
         ]
       },
       "put": {
+        "description": "Réglages d'astreinte et seuils : réservés au propriétaire et à l'admin de l'organisation de l'exploitation (403 pour les autres rôles, `support` compris). PROVISOIRE, Q-SEC-01.",
         "operationId": "Farms_putSettings",
         "parameters": [
           {
@@ -6714,6 +6727,7 @@
             "bearer": []
           }
         ],
+        "summary": "",
         "tags": [
           "farms"
         ]
@@ -7533,6 +7547,7 @@
     },
     "/v1/members/{id}": {
       "delete": {
+        "description": "403 : retrait d'un rôle supérieur au sien (seul un admin retire un admin), `support`. 409 : le dernier admin actif ne peut être retiré.",
         "operationId": "Organisations_removeMember",
         "parameters": [
           {
@@ -7554,11 +7569,13 @@
             "bearer": []
           }
         ],
+        "summary": "",
         "tags": [
           "organisations"
         ]
       },
       "patch": {
+        "description": "403 : rôle supérieur au sien (cible ou rôle demandé), modification de sa propre adhésion, `support`. 409 : le dernier admin actif ne peut être ni rétrogradé ni retiré.",
         "operationId": "Organisations_patchMember",
         "parameters": [
           {
@@ -7590,6 +7607,7 @@
             "bearer": []
           }
         ],
+        "summary": "",
         "tags": [
           "organisations"
         ]
@@ -7781,6 +7799,7 @@
     },
     "/v1/organisations/{id}/members": {
       "get": {
+        "description": "Gestionnaires de l'organisation (admin, proprietaire, veterinaire) et rôle plateforme `support` : toute la liste avec user_id et phone. Tout autre membre : uniquement sa propre ligne (jamais le user_id ni le téléphone d'un autre) ; le nombre de membres est dans GET /organisations/{id}.",
         "operationId": "Organisations_members",
         "parameters": [
           {
@@ -7822,11 +7841,13 @@
             "bearer": []
           }
         ],
+        "summary": "",
         "tags": [
           "organisations"
         ]
       },
       "post": {
+        "description": "Personne n'accorde un rôle supérieur au sien (admin > proprietaire > veterinaire > agent, membre, prestataire) : 403. `support` est en lecture seule : 403.",
         "operationId": "Organisations_addMember",
         "parameters": [
           {
@@ -7858,6 +7879,7 @@
             "bearer": []
           }
         ],
+        "summary": "",
         "tags": [
           "organisations"
         ]

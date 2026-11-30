@@ -41,7 +41,7 @@ export class CertificatesService {
   private async load(user: AuthUser, id: string) {
     const ev = await this.ds.getRepository(HealthEvent).findOne({ where: { id } });
     if (!ev) throw Errors.notFound('Acte');
-    const farm = await this.access.farm(user, ev.farm_id);
+    const farm = await this.access.farm(user, ev.farm_id, 'read');
     await this.entitlements.assertFeature(await this.entitlements.forFarm(farm), 'certificat_qr', farm.country);
     const subject = await this.subjects.load(ev.subject_type, ev.subject_id, { withDeleted: true });
     const resolved = await this.params.resolveFarm(farm);

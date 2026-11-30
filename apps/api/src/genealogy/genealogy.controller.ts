@@ -74,8 +74,8 @@ export class GenealogyController {
     const dam = await one(damTable, dto.dam_id);
     if (!sire || !dam) throw Errors.notFound('Reproducteur');
     // Access first on every row found: nothing about the other table is revealed before authorisation.
-    await this.access.farm(user, sire.farm_id);
-    if (dam.farm_id !== sire.farm_id) await this.access.farm(user, dam.farm_id);
+    await this.access.farm(user, sire.farm_id, 'write');
+    if (dam.farm_id !== sire.farm_id) await this.access.farm(user, dam.farm_id, 'read');
     if (sireTable !== damTable) throw Errors.validation({ dam_id: 'les deux reproducteurs doivent être de même type (chien ou animal)' });
     const table = sireTable;
     const generations = dto.generations ?? 4;
@@ -130,7 +130,7 @@ export class GenealogyController {
 
   @Get('farms/:farmId/mating-checks')
   async list(@CurrentUser() user: AuthUser, @Param('farmId', ParseUUIDPipe) farmId: string) {
-    await this.access.farm(user, farmId);
+    await this.access.farm(user, farmId, 'read');
     return { data: await this.ds.getRepository(MatingCheck).find({ where: { farm_id: farmId }, order: { checked_at: 'DESC' }, take: 100 }), next_cursor: null };
   }
 
@@ -138,14 +138,23 @@ export class GenealogyController {
   async dogPedigree(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query() q: PedigreeQuery) {
     const rows: Array<{ farm_id: string }> = await this.ds.query(`SELECT farm_id FROM dogs WHERE id = $1`, [id]);
     if (!rows.length) throw Errors.notFound('Chien');
-    await this.access.farm(user, rows[0].farm_id);
+    await this.access.farm(user, rows[0].farm_id, 'read');
     const g = q.generations ?? 3;
     const ped = await this.loadPedigree('dogs', [id], g);
+    // Ancestors of a farm the caller cannot read keep their place in the tree but never their name (revue securite v5 m1).
+    const farms: Array<{ id: string; farm_id: string }> = await this.ds.query(`SELECT id, farm_id FROM dogs WHERE id = ANY($1)`, [[...ped.keys()]]);
+    const readable = new Map<string, boolean>();
+    const hidden = new Set<string>();
+    for (const r of farms) {
+      if (!readable.has(r.farm_id)) readable.set(r.farm_id, await this.access.canAccessFarmId(user, r.farm_id, 'read'));
+      if (!readable.get(r.farm_id)) hidden.add(r.id);
+    }
+    const nameOf = (n: { id: string; name?: string | null }) => (hidden.has(n.id) ? null : n.name);
     const tree = (nid: string | null, depth: number): unknown => {
       if (!nid) return null;
       const n = ped.get(nid);
       if (!n) return { id: nid, name: null, unknown: true };
-      return depth >= g ? { id: n.id, name: n.name } : { id: n.id, name: n.name, sire: tree(n.sire_id, depth + 1), dam: tree(n.dam_id, depth + 1) };
+      return depth >= g ? { id: n.id, name: nameOf(n) } : { id: n.id, name: nameOf(n), sire: tree(n.sire_id, depth + 1), dam: tree(n.dam_id, depth + 1) };
     };
     return { tree: tree(id, 0), complete: pedigreeComplete(ped, id, g), inconsistencies: [] };
   }
