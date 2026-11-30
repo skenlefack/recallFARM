@@ -39,6 +39,11 @@ export interface RecomputeOutcome {
   failed: string[];
 }
 
+/** Refusal message of [unknown] speculations given the [accepted] values (ParamsService.acceptedSpeculations). */
+export function speculationMessage(unknown: string[], accepted: string[]): string {
+  return `spéculation inconnue : ${unknown.join(', ')} (valeurs acceptées : ${accepted.join(', ')})`;
+}
+
 /**
  * Activities without a filiere, tolerated as farm speculations by ADR-011 until Q-PAR-SPEC-03 is decided (they are
  * neither species nor countries). Nothing else is accepted without a pack.
@@ -623,10 +628,14 @@ export class ParamsService {
    * filiere packs, species_profile codes of the stack without farm of [country], activities.
    */
   async speculationError(unknown: string[], country: string | null | undefined): Promise<string> {
+    return speculationMessage(unknown, await this.acceptedSpeculations(country));
+  }
+
+  /** Accepted values for a new speculation (canonical aliases, species_profile codes of the stack, activities), from the data. */
+  async acceptedSpeculations(country: string | null | undefined): Promise<string[]> {
     const index = await this.speculationIndex();
     const profiles = country ? objectsOfKind(await this.resolveBase(country), 'species_profile').map((o) => o.code) : [];
-    const accepted = [...new Set([...Object.keys(index.canonical).sort(compareCode).map((p) => index.canonical[p]), ...profiles, ...ACTIVITY_SPECULATIONS])];
-    return `spéculation inconnue : ${unknown.join(', ')} (valeurs acceptées : ${accepted.join(', ')})`;
+    return [...new Set([...Object.keys(index.canonical).sort(compareCode).map((p) => index.canonical[p]), ...profiles, ...ACTIVITY_SPECULATIONS])];
   }
 
   async speculationIndex(farm?: FarmLike | null): Promise<SpeculationIndex> {

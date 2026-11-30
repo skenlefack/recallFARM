@@ -23,13 +23,13 @@ export class ReviewDto {
 
 /** Lifts the error "entity type removed or changed species while subjects use it" (ENGINES.md §4.5, four eyes). */
 export class ForceEntitiesDto {
-  @ApiProperty({ minLength: 10, maxLength: 1000, example: 'Entite chien deplacee vers filiere.canin_bis, sujets repris par le repli' })
+  @ApiProperty({ minLength: 10, maxLength: 1000, example: 'Entite dog deplacee vers filiere.b, sujets repris par le repli' })
   @IsString() @MinLength(10) @MaxLength(1000) reason: string;
 }
 
 /** Forcing request recorded by the first forced publication or rollback attempt, shown to the reviewer (ENGINES.md §4.5). */
 export class ForceRequestView {
-  @ApiProperty({ example: 'Entite chien deplacee vers filiere.canin_bis' }) reason: string;
+  @ApiProperty({ example: 'Entite dog deplacee vers filiere.b' }) reason: string;
   @ApiProperty({ type: 'object', additionalProperties: { type: 'integer' }, example: { dog: 41 }, description: 'Sujets concernes par type au moment de la demande (les comptes reels sont journalises a la publication)' })
   subjects: Record<string, number>;
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) requested_by: string | null;
@@ -93,7 +93,7 @@ export class RollbackDto {
 
 export class SimulateProtocolDto {
   @ApiProperty() @IsUUID() version_id: string;
-  @ApiProperty({ example: 'volaille_chair_cm' }) @IsString() protocol_code: string;
+  @ApiProperty({ example: 'protocole_a' }) @IsString() protocol_code: string;
   @ApiProperty({ example: '2026-11-01' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) birth_or_start_date: string;
 }
 
