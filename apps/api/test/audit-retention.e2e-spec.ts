@@ -72,6 +72,9 @@ async function farm(owner: Who, extra: Record<string, unknown> = {}): Promise<st
   await http.post('/v1/farms').set(owner.h).send({ id, name: 'Ferme', speculations: ['chien'], country: 'CM', ...extra }).expect(201);
   return id;
 }
+/** The owner consents to the sharing with the organisation (needed before attaching a farm, EF-CON-02). */
+const consent = (owner: Who, organisationId: string) =>
+  http.post('/v1/me/consents').set(owner.h).send({ scope: 'partage_organisation', granted: true, text_version: 'v1', organisation_id: organisationId }).expect(201);
 const dog = async (who: Who, farmId: string, expected = 201): Promise<string> => {
   const id = randomUUID();
   await http.post(`/v1/farms/${farmId}/dogs`).set(who.h).send({ id, name: 'Rex', sex: 'M', birth_date: '2024-01-01' }).expect(expected);
@@ -169,6 +172,7 @@ describe('M11 : journal d audit, une ligne par action sensible, dans la transact
     const owner = await login();
     const o = await org('Coop audit rattachement');
     await member(owner.id, o, 'membre');
+    await consent(owner, o);
     const f = await farm(owner);
     const att = await http.patch(`/v1/farms/${f}`).set(owner.h).send({ organisation_id: o, speculations: ['chien'] });
     expect(att.status).toBe(200);
@@ -199,6 +203,7 @@ describe('M11 : journal d audit, une ligne par action sensible, dans la transact
     const admin = await login();
     const o = await org('Coop audit export');
     await member(admin.id, o, 'admin');
+    await consent(admin, o);
     await farm(admin, { organisation_id: o, manager_name: 'Gerant Secret' });
     const mine = await http.post('/v1/exports').set(admin.h).send({ kind: 'csv', scope: 'farms' }).expect(200);
     const orgs = await http.post('/v1/exports').set(admin.h).send({ kind: 'csv', scope: 'farms', organisation_id: o }).expect(200);
@@ -218,13 +223,15 @@ describe('M11 : journal d audit, une ligne par action sensible, dans la transact
 
   it('lectures du role support : une ligne par requete GET (acteur support), aucune pour un autre role ni pour une ecriture', async () => {
     const owner = await login();
+    const o = await org('Coop audit support');
+    await member(owner.id, o, 'admin');
     const f = await farm(owner);
     const support = await login(['support']);
-    const res = await http.get(`/v1/farms/${f}`).set(support.h);
-    expect(res.status).toBe(200);
-    const rows = await trail(`action = 'access' AND actor_id = $1 AND entity_id = $2`, [support.id, f]);
+    // Whatever the access matrix answers (Q-SEC-02), the read of `support` is traced once, before the answer.
+    await http.get(`/v1/organisations/${o}`).set(support.h);
+    const rows = await trail(`action = 'access' AND actor_id = $1 AND entity_id = $2`, [support.id, o]);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ actor_role: 'support', entity: 'farms/:id', diff: { method: 'GET' } });
+    expect(rows[0]).toMatchObject({ actor_role: 'support', entity: 'organisations/:id', diff: { method: 'GET' } });
     await http.get(`/v1/farms/${f}`).set(owner.h).expect(200);
     expect(await trail(`action = 'access' AND actor_id = $1`, [owner.id])).toHaveLength(0);
     // A refused read is traced too (an attempt), and the query keeps identifiers only, with a request id sent back in the header.
@@ -242,6 +249,7 @@ describe('M11 : journal d audit, une ligne par action sensible, dans la transact
     const owner = await login();
     const o = await org('Coop audit agent');
     await member(owner.id, o, 'membre');
+    await consent(owner, o);
     const f = await farm(owner, { organisation_id: o });
     const agent = await login();
     await member(agent.id, o, 'agent', [f]);

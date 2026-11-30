@@ -222,6 +222,8 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     const idx = async () =>
       (await q<{ indexname: string }>(`SELECT indexname FROM pg_indexes WHERE tablename = 'audit_log' AND indexname LIKE 'audit_log_%' AND indexname <> 'audit_log_pkey' ORDER BY indexname`)).map((r) => r.indexname);
     const wanted = ['audit_log_actor_at_idx', 'audit_log_at_idx', 'audit_log_entity_idx', 'audit_log_farm_at_idx'];
+    const marker = async () => (await q<{ c: string | null }>(`SELECT obj_description('audit_log'::regclass) AS c`))[0].c;
+    expect(await marker()).toBe('rf:append-only');
     expect(await guard()).toBe(2);
     expect(await idx()).toEqual(wanted);
 
@@ -256,6 +258,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
       const undone = await undoThrough(ds, 'AuditLogAppendOnly1761500000015');
       expect(undone).toEqual(['AuditLogAppendOnly1761500000015']);
       expect(await guard()).toBe(0);
+      expect(await marker()).toBeNull();
       expect(await idx()).toEqual([]);
       // Down keeps the evidence: the lines are still there (and can be corrected by an operator, which is the point of the return plan).
       expect((await q(`SELECT 1 FROM audit_log WHERE entity_id = $1`, [id])).length).toBe(1);
@@ -273,6 +276,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
       await ds.destroy();
     }
     expect(await guard()).toBe(2);
+    expect(await marker()).toBe('rf:append-only');
     expect(await idx()).toEqual(wanted);
     await expect(q(`UPDATE audit_log SET action = 'create' WHERE entity_id = $1`, [id])).rejects.toThrow(/ajout seul/);
   });
