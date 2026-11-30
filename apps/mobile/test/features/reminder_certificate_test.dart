@@ -127,7 +127,7 @@ void main() {
   });
 
   group('loadCertificate', () {
-    test('cache first, no request offline, tolerant to server failures and malformed answers', () async {
+    test('cache serves offline only, no request offline, tolerant to server failures and malformed answers', () async {
       final db = await memoryLocalDb();
       final api = FakeApi((m, p, b) => throw ApiException(code: 'X', message: 'x', status: 500));
       expect(await loadCertificate(db, api, 'e', online: false), isNull);
@@ -136,11 +136,11 @@ void main() {
       api.handler = (m, p, b) => {'nope': 1};
       expect(await loadCertificate(db, api, 'e'), isNull);
       api.handler = (m, p, b) => {'qr_payload': 'P', 'valid_until': '2027-01-01'};
-      final c = (await loadCertificate(db, api, 'e'))!;
-      expect([c.payload, c.validUntil], ['P', '2027-01-01']);
+      final c = (await loadCertificate(db, api, 'e', eventDate: '2026-10-25'))!;
+      expect([c.payload, c.validUntil, c.eventDate], ['P', '2027-01-01', '2026-10-25']);
       api.calls.clear();
-      expect((await loadCertificate(db, api, 'e', online: false))!.payload, 'P');
-      expect(api.calls, isEmpty, reason: 'served from the cache');
+      expect((await loadCertificate(db, api, 'e', online: false, eventDate: '2026-10-25'))!.payload, 'P');
+      expect(api.calls, isEmpty, reason: 'offline: served from the cache');
       await db.close();
     });
   });

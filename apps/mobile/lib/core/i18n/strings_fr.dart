@@ -588,4 +588,6 @@ const Map<String, String> kStringsFr = {
   'cert_privacy_note': 'Ce document ne contient ni le numéro de téléphone ni le nom complet du propriétaire.',
   'cert_generated_on': 'Document créé le {date} sur le téléphone du propriétaire.',
   'cert_share_subject': 'Certificat de vaccination : {animal}',
+  'cert_expired': 'Expiré depuis le {date}',
+  'cert_stale': 'Ce certificat n\'est plus à jour. Reconnectez-vous pour le renouveler.',
 };

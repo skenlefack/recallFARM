@@ -135,6 +135,7 @@ void main() {
   });
 
   group('buildCertificatePdf', () {
+    Future<(ByteData, ByteData)> fontBytes() => loadCertificateFontBytes(load: (p) async => ByteData.sublistView(File(p).readAsBytesSync()));
     Future<(pw.Font, pw.Font)> fonts() => loadCertificateFonts(load: (p) async => ByteData.sublistView(File(p).readAsBytesSync()));
 
     test('produces a valid A5 PDF with the embedded fonts, a QR and the metadata; no network involved', () async {
@@ -144,11 +145,18 @@ void main() {
       expect(raw.trimRight().endsWith('%%EOF'), isTrue);
       expect(raw, contains('/MediaBox[0 0 419.52'));
       expect(raw, contains('/FontFile2'), reason: 'TTF embedded (accents)');
-      expect(raw, contains('Certificat de vaccination - Rage'));
-      expect(raw, isNot(contains('+237')));
-      expect(raw, isNot(contains('Nkoa')));
+      expect(raw, contains('Certificat de vaccination - Rage')); // metadata: disease and no personal data
+      expect(raw, isNot(contains('Author(Awa')));
+      // The text of the page is TrueType glyph ids, not searchable: what the document says is asserted on
+      // CertificatePdfData.plainText (composeCertificate tests above), which is exactly what is laid out.
       // QR modules are drawn as filled rectangles (" re" operators): a QR for this URL has hundreds.
       expect(RegExp(r' re\b').allMatches(raw).length, greaterThan(200));
+    });
+
+    test('built in an isolate (off the UI thread) gives a valid PDF', () async {
+      final bytes = await buildCertificatePdfInIsolate(_data(), await fontBytes());
+      expect(latin1.decode(bytes.sublist(0, 5)), '%PDF-');
+      expect(bytes.length, greaterThan(1000));
     });
 
     test('compressed output stays light; a long verification url still renders', () async {
@@ -231,7 +239,7 @@ void main() {
         ..seed('health_events', [
           {'id': _evId, 'farm_id': kFarmId, 'subject_type': 'dog', 'subject_id': 'd1', 'event_type': 'vaccination', 'disease': 'rage', 'event_date': '2026-10-25'},
         ]);
-      r.db.kv['cert.$_evId'] = jsonEncode({'qr_payload': 'abc.def', 'valid_until': '2027-10-25'});
+      r.db.kv['cert.$_evId'] = jsonEncode({'qr_payload': 'abc.def', 'valid_until': '2027-10-25', 'event_date': '2026-10-25'});
       final sharer = _FakeSharer();
       await pumpRouted(t, const CertificateScreen(eventId: _evId), r, size: const Size(400, 1600), extraOverrides: [pdfSharerProvider.overrideWithValue(sharer)]);
       await _tapShare(t);

@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
@@ -67,6 +68,16 @@ Future<(pw.Font, pw.Font)> loadCertificateFonts({Future<ByteData> Function(Strin
   final l = load ?? rootBundle.load;
   return (pw.Font.ttf(await l(_fontRegular)), pw.Font.ttf(await l(_fontBold)));
 }
+
+/// Octets des deux polices : lus sur le fil principal (`rootBundle`), le document est ensuite mis en page dans un isolate.
+Future<(ByteData, ByteData)> loadCertificateFontBytes({Future<ByteData> Function(String)? load}) async {
+  final l = load ?? rootBundle.load;
+  return (await l(_fontRegular), await l(_fontBold));
+}
+
+/// Meme document que [buildCertificatePdf], construit hors du fil de l'interface (Android d'entree de gamme : pas de gel).
+Future<Uint8List> buildCertificatePdfInIsolate(CertificatePdfData d, (ByteData, ByteData) fontBytes, {bool compress = true}) =>
+    Isolate.run(() => buildCertificatePdf(d, fonts: (pw.Font.ttf(fontBytes.$1), pw.Font.ttf(fontBytes.$2)), compress: compress));
 
 /// Construit le PDF (A5 portrait). `compress: false` pour les tests : le contenu reste inspectable (metadonnees).
 Future<Uint8List> buildCertificatePdf(CertificatePdfData d, {required (pw.Font, pw.Font) fonts, bool compress = true}) async {
