@@ -1,13 +1,16 @@
 # RecallFarm — Tableau d'avancement
 
-Derniere mise a jour : 2026-11-30 (precedente : 2026-11-22). Mesures sur la branche d'integration
-`int/phase1-vague5` (dca3fad, 156 commits au-dessus de `int/phase1-vague3`), **pas encore fusionnee sur `main` ni
-poussee** (accord du PO attendu).
+Derniere mise a jour : 2026-11-30, soir (precedente : 2026-11-30 matin, 2026-11-22). Mesures sur la branche
+d'integration `int/phase1-vague7` (c3865a6), **pas encore fusionnee sur `main` ni poussee** (accord du PO attendu).
 
-> Vague 5 integree : couverture Web et Mobile, observabilite et sauvegardes (PITR), metriques de l'API, synchro 2G
-> (mobile et serveur, curseur de pull sur), et tout le chantier « especes dans les packs » (Q-PAR-SPEC-01, R-SPEC-0 a
-> R-SPEC-10 : plus aucune espece, maladie ni fuseau ecrits dans le code). Chaque branche a eu sa revue independante
-> et ses contre-revues ; plus aucun point BLOQUANT ni MAJEUR ouvert.
+> Vague 5 : couverture Web et Mobile, observabilite et sauvegardes (PITR), metriques, synchro 2G, especes dans les
+> packs (R-SPEC-0 a 10). Vague 6 : synchro des actes de sante et taches (6,4 allers-retours par changement), contrats
+> openapi (validate, consentements, tableau de bord), grammaire stricte des dates dans les trois moteurs (TS, Dart,
+> web). Vague 7 (revue de securite) : prise de controle de compte, fuite des telephones, elevation de role, droits
+> alignes sur le dossier 01 §3.2 (Q-SEC-02), consentement par organisation verifie partout (RG-CON-01), studio a quatre
+> yeux, journal d'audit en ajout seul, suppression de compte complete (loi 2024/017), role applicatif PostgreSQL sans
+> superutilisateur, service de migration separe, configuration de production durcie, verrouillage OTP, purge mobile
+> des fermes revoquees. Revue de securite finale : aucun BLOQUANT ni MAJEUR ouvert dans le code.
 
 ## Progression par phase
 
@@ -78,28 +81,27 @@ RG-ABO-01 (lecture seule, Q-QA-03). Le dossier v2.2 (`docs/dossier/`) est absent
 
 | ID | Sujet | Bloque |
 |----|-------|--------|
-| **D-07** | Agregateur SMS / paiement | P1.1, P1.2, P1.6, SMS d'alerte d'exploitation |
+| **D-07** | Agregateur SMS / paiement (aussi : SMS d'alerte, connexion OTP de recette sans echo) | P1.1, P1.2, P1.6 |
 | **D-03** | Code court USSD | P1.1, P1.6 |
 | **D-10** | Tests sur appareils reels | P1.6, demarrage a froid, synchro 2G reelle |
 | D-01 | Hebergement et depot S3 (provisoire : Infomaniak) | production reelle, PITR en recette |
-| **Q-PAR-SPEC-03** | Accepter les fermes porcines, bovines et cunicoles (pluriels du dossier 03 refuses pour l'instant) | P2.2 |
-| **Q-SUR-01** | Tableau de bord d'organisation montre hors de l'organisation ? (masquage de tous les agregats sous k) | P2.x |
-| Q-CONSENT-ORG-01 | Un consentement `partage_organisation` par organisation ? | — |
-| Q-PAR-SPEC-02, 04 a 07 | Libelles et maladies portes par les packs, fuseau du telephone, etape 3 de l'entite lot, filtres a plusieurs filieres | architecte |
-| Q-SYNC-04 | Garder la date de creation hors ligne (`created_at`) ? | architecte |
-| Q-QA-03, Q-INT-01, 03, 06 | Lecture seule apres grace ; remboursement ; mortalite USSD ponte ; textes USSD | PO |
+| **Q-SEC-02** | Matrice des droits : support et imports/exports, lignee entre elevages, lecture par support (R2-f), designation individuelle du veterinaire (RG-VTR-01), role `proprietaire` d'organisation | pilote |
+| **Q-RET-01** | Durees de conservation non fixees par le dossier (exports, prospects, evenements, purge des fermes d'un compte supprime) | pilote |
+| **Q-PAR-SPEC-03** | Fermes porcines, bovines, cunicoles | P2.2 |
+| **Q-SUR-01** | Tableau de bord d'organisation montre hors de l'organisation ? | P2.x |
+| Q-PAR-SPEC-02, 04 a 07, Q-EXPR-02, Q-SYNC-04, Q-SYNC-05 | Libelles et maladies des packs, fuseau du telephone, lectures de dates hors moteur, tolerance J+1 | architecte |
 
-## 6. Indicateurs de sante (2026-11-30, `int/phase1-vague5` dca3fad)
+## 6. Indicateurs de sante (2026-11-30, `int/phase1-vague7` c3865a6)
 
 | Indicateur | Cible | Mesure | Etat |
 |------------|-------|--------|------|
 | Lint / typage / build API | 0 | 0 / 0 / OK | OK |
 | Lint / typage / build Web | 0 | 0 / 0 / OK | OK |
 | flutter analyze | 0 | 0 | OK |
-| Tests API unitaires | 100 % | **605/605** (42 suites) | OK |
-| Tests API e2e | 100 % | **276/276** (14 suites) | OK |
-| Tests Web | 100 % | **378/378** | OK |
-| Tests Mobile (Linux, goldens stricts) | 100 % | **704/704** (+2 bancs sans API, ignores) | OK |
+| Tests API unitaires | 100 % | **736/736** | OK |
+| Tests API e2e | 100 % | **379/379** (21 suites, role applicatif `rf_app`) | OK |
+| Tests Web | 100 % | **485/485** | OK |
+| Tests Mobile (Linux, goldens stricts) | 100 % | **846/846** (+2 bancs sans API, ignores) | OK |
 | Tests instables | 0 | 0 connu (params-upgrade m-5 rendu deterministe) | OK |
 | Couverture Web (lignes / branches) | >= 80 % | **92,8 % / 82,9 %** (seuils 91 / 80) | OK |
 | Couverture Mobile (lignes) | >= 80 % | **94,1 %** (mesure du 29/11, avant R-SPEC-8/9) | OK |
@@ -107,14 +109,15 @@ RG-ABO-01 (lecture seule, Q-QA-03). Le dossier v2.2 (`docs/dossier/`) est absent
 | Couverture moteurs | 100 % branches | TS 100 % ; Dart lignes (Q-QA-04) | OK / a trancher |
 | Parite TS/Dart | 100 % | OK, 6 fichiers de vecteurs | OK |
 | Temps de CI | < 15 min | Non mesurable (rien de pousse) | ? |
-| CVE critiques / elevees | 0 | 0 / 0 corrigeables (mesure du 22/11) | a remesurer |
-| Anomalies BLOQUANT / MAJEUR ouvertes | 0 | 0 / 0 | OK |
+| CVE critiques / elevees | 0 | API 0 / 0 (13 moderees) ; Web 0 / 0 (2 moderees react-router 6, correctif en v7) | OK |
+| Anomalies BLOQUANT / MAJEUR ouvertes | 0 | 0 / 0 (revue de securite finale du 30/11) ; mineurs suivis : m-4 verrou OTP d'un tiers, m-7 audit falsifiable par rf_app | OK |
 | Dette suivie | — | Multi-instance (ADR-007) ; image Debian 11 (ADR-012) ; budget synchro 10,6 ms/changement non prouve sur Linux au calme | suivie |
 
 ## Actions recommandees
 
-1. **PO : autoriser la fusion de `int/phase1-vague5` sur `main` et le premier push** (CI, temps de CI mesure).
-2. **PO : trancher D-07, D-03, D-10**, puis Q-PAR-SPEC-03 et Q-SUR-01.
-3. Avant le deploiement de recette : lire docs/DEPLOIEMENT.md (§5 packs et ordre « API v5 avant appli v5 », §6
-   sauvegardes, migration 013, TZ obligatoire, METRICS_TOKEN).
-4. Remesurer la couverture API et les CVE sur la branche d'integration ; mesurer la synchro sur Linux au calme.
+1. **PO : autoriser la fusion de `int/phase1-vague7` sur `main` et le premier push** (CI, temps de CI mesure).
+2. **PO : trancher D-07, D-03, D-10**, puis Q-SEC-02 et Q-RET-01 (necessaires avant toute donnee reelle).
+3. Avant tout deploiement : lire docs/DEPLOIEMENT.md (service `migrate`, roles `rf_owner`/`rf_app` §6.6, ordre
+   « API v5 avant appli v5 », TZ, secrets generes par check-env.sh, pas d'echo OTP en production).
+4. Ensuite : image PostgreSQL Debian 12 (ADR-012), m-7 (historique de portee hors de audit_log), mesure de la synchro
+   sur Linux au calme.
