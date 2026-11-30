@@ -646,19 +646,34 @@ export class SyncService {
    * (since = 0, e.g. after a reinstall) always returns everything.
    */
   /**
-   * Farms of other owners that an agent (in scope) or a vétérinaire received while the owner shared them and that they no longer see:
-   * withdrawn consent, or membership removed (owner's or caller's). The device purges them (EF-CON-02, M6 D3). Bounded to 1000.
+   * Farms of other owners that the caller (agent, vétérinaire) may hold on the phone and no longer sees; the device purges them
+   * (EF-CON-02, M6 D3, m-5). Stateless: the server does not know what a device holds, so it names every farm the caller's membership
+   * (any status, any role kept in the row) could have delivered and that is not visible now. Five causes:
+   *  1. consent withdrawn (the owner's latest consent is a withdrawal, but one was granted once);
+   *  2. membership removed (the owner's, or the caller's: the row stays, soft-deleted);
+   *  3. agent out of scope, or no longer an agent (the `farmer_scope` kept in the row is the trace of the former scope; a vétérinaire is
+   *     only tied to the organisation);
+   *  4. farm deleted by its owner since the last pull (`sync_version` > since: the deletion bumped it);
+   *  5. farm detached from the organisation, or moved to another one, by its owner since the last pull. For an agent the farm must have
+   *     been in the kept scope, so that the owner's other farms are not named.
+   * Never a farm the caller owns. Bounded to 1000, returned at every pull while it applies (the purge is idempotent).
    */
-  private async revokedFarmIds(user: AuthUser, visible: string[]): Promise<string[]> {
+  private async revokedFarmIds(user: AuthUser, visible: string[], since: number): Promise<string[]> {
     const rows: Array<{ id: string }> = await this.ds.query(
       `SELECT DISTINCT f.id FROM farms f
-         JOIN memberships m ON m.user_id = $1 AND m.organisation_id = f.organisation_id AND m.role IN ('agent','veterinaire')
-              AND (m.role = 'veterinaire' OR m.farmer_scope ? f.id::text)
-        WHERE f.owner_id <> $1 AND f.deleted_at IS NULL AND f.id <> ALL($2::uuid[])
-          AND EXISTS (SELECT 1 FROM consents c WHERE c.user_id = f.owner_id AND c.organisation_id = f.organisation_id AND c.granted
+         JOIN memberships m ON m.user_id = $1
+        WHERE f.owner_id <> $1 AND f.id <> ALL($2::uuid[])
+          AND (m.role IN ('agent','veterinaire') OR m.farmer_scope ? f.id::text)
+          AND EXISTS (SELECT 1 FROM consents c WHERE c.user_id = f.owner_id AND c.organisation_id = m.organisation_id AND c.granted
                         AND c.scope = CASE WHEN m.role = 'veterinaire' THEN 'partage_veterinaire' ELSE 'partage_organisation' END)
+          AND (
+            (f.organisation_id = m.organisation_id AND f.deleted_at IS NULL)
+            OR (f.organisation_id = m.organisation_id AND f.deleted_at IS NOT NULL AND f.sync_version > $3)
+            OR (f.organisation_id IS DISTINCT FROM m.organisation_id AND f.deleted_at IS NULL AND f.sync_version > $3
+                AND (m.role = 'veterinaire' OR m.farmer_scope ? f.id::text))
+          )
         LIMIT 1000`,
-      [user.id, visible],
+      [user.id, visible, since],
     );
     return rows.map((r) => r.id);
   }
@@ -710,7 +725,7 @@ export class SyncService {
     const page = all.slice(0, limit);
     if (all.length > limit) more = true;
     const serverVersion = more && page.length ? page[page.length - 1].sync_version : cap;
-    const revoked = since > 0 ? await this.revokedFarmIds(user, farmIds) : [];
+    const revoked = since > 0 ? await this.revokedFarmIds(user, farmIds, since) : [];
     return { changes: page, server_version: serverVersion, has_more: more, revoked_farm_ids: revoked, ...(manifest ? { params_manifest: manifest } : {}) };
   }
 }
