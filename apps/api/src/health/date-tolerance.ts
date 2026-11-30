@@ -12,3 +12,8 @@ export const FUTURE_TOLERANCE_DAYS = 1;
 export async function latestEntryDate(params: Pick<ParamsService, 'countryTimezone'>, country: string | null | undefined): Promise<string> {
   return addDays(todayIn(await params.countryTimezone(country)), FUTURE_TOLERANCE_DAYS);
 }
+
+/** "Today" of a farm: the business date in the zone of its country (ENGINES.md §6, Q-PAR-SPEC-04), the one the reminder and validity engines judge on. */
+export async function todayOfFarm(params: Pick<ParamsService, 'countryTimezone'>, farm: { country?: string | null }): Promise<string> {
+  return todayIn(await params.countryTimezone(farm.country));
+}

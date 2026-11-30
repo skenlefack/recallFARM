@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { dbOf } from '../common/tx-context';
+import { dbOf, TxContext } from '../common/tx-context';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { AccessService } from '../common/access.service';
@@ -109,10 +109,12 @@ export class HealthEventsService {
   }
 
   /**
-   * Sync push (one transaction per change, Q-SYNC-01): same validations and effects (reminders recomputed), without the
+   * Sync push (one transaction per change, Q-SYNC-01; throws outside a TxContext transaction): same validations and effects (reminders recomputed), without the
    * round trips the push does not need: the row read by the push, no savepoint, no SELECT-before-save, no read-back.
    */
   async upsertForSync(user: AuthUser, input: HealthEventInput, opts: SyncWriteOpts): Promise<{ id: string }> {
+    // The act and its stock movement are only atomic inside the change's transaction (no savepoint of its own here).
+    if (!TxContext.current()) throw new Error('upsertForSync exige la transaction du changement (TxContext)');
     const w = await this.write(user, input, opts, true);
     await this.reminders.recompute(w.subject.type, w.subject.id, { subject: w.subject, farm: w.farm, open: false });
     return { id: input.id };

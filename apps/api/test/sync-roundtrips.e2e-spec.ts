@@ -34,6 +34,7 @@ const { runMigrations } = require('../src/database/data-source');
 const { createApp } = require('../src/bootstrap');
 const { runSeed } = require('../src/seed/seed');
 const { todayIn, addDays } = require('../src/common/dates');
+const { RemindersService } = require('../src/health/reminders.service');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 /** Aller-retours SQL (pg Client.query) : metrique independante de la latence de la machine. */
@@ -59,6 +60,7 @@ let http: ReturnType<typeof request>;
 let token = '';
 const farmId = randomUUID();
 const batches = [randomUUID(), randomUUID()];
+const vaccBatch = randomUUID();
 const auth = () => ({ authorization: `Bearer ${token}` });
 
 type Change = { entity: string; op: 'upsert'; id: string; client_rev: number; data: Record<string, unknown> };
@@ -96,7 +98,15 @@ beforeAll(async () => {
   const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
   const r2 = await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.dev_code }).expect(200);
   token = r2.body.access_token;
+  // Deterministic short codes (no random draw, so no collision lookup): the exact round-trip counts stay reproducible.
+  let code = 1000;
+  app.get(RemindersService).randomCode = () => code++;
   await http.post('/v1/farms').set(auth()).send({ id: farmId, name: 'Ferme bench', speculations: ['volaille'], country: 'CM' }).expect(201);
+  await http
+    .post(`/v1/farms/${farmId}/batches`)
+    .set(auth())
+    .send({ id: vaccBatch, name: 'BV', production_type: 'chair', start_date: addDays(today, -5), initial_count: 1000, attributes: { strain: 'Cobb 500' } })
+    .expect(201);
   for (const [i, id] of batches.entries()) {
     await http
       .post(`/v1/farms/${farmId}/batches`)
@@ -113,6 +123,8 @@ afterAll(async () => {
 /** Upper bounds of SQL round trips per change, lease statements excluded (measured exactly, N = 20: expense 5.2, sale 5.2, daily log 8.25, task 5.2, health event 8.25; mean 6.38 <= 8, Q-SYNC-03). */
 const BOUND: Record<(typeof TYPES)[number], number> = { expenses: 5.2, sales: 5.2, daily_logs: 8.25, tasks: 5.2, health_events: 8.25 };
 const N = 20;
+/** Vaccination with protocol: reminders created then updated (measured exactly, N = 20). */
+const VACCINATION_BOUND = 10.4;
 const measured: number[] = [];
 
 describe('sync : allers-retours SQL par changement (borne superieure)', () => {
@@ -130,6 +142,23 @@ describe('sync : allers-retours SQL par changement (borne superieure)', () => {
       measured.push(per);
     });
   }
+
+  it('acte de vaccination avec protocole (cree et met a jour des rappels) : au plus 10,4 allers-retours par changement (hors bail)', async () => {
+    const changes: Change[] = Array.from({ length: N }, (_, k) => ({
+      entity: 'health_events', op: 'upsert', id: randomUUID(), client_rev: 1,
+      data: { farm_id: farmId, subject_type: 'batch', subject_id: vaccBatch, event_type: 'vaccination', protocol_step: 'marek_j1', event_date: addDays(today, -(k % 3)) },
+    }));
+    const before = roundTrips;
+    const r = await http.post('/v1/sync/push').set(auth()).send({ device_id: 'rt-vacc', changes }).expect(200);
+    expect(r.body.rejected).toEqual([]);
+    expect(r.body.applied).toHaveLength(N);
+    const per = (roundTrips - before) / N;
+    // eslint-disable-next-line no-console
+    console.log(`SYNC-RT vaccination ${per}`);
+    const rem = await http.get(`/v1/reminders?farm_id=${farmId}`).set(auth()).expect(200);
+    expect(rem.body.data.some((x: { subject_id: string }) => x.subject_id === vaccBatch)).toBe(true);
+    expect(per).toBeLessThanOrEqual(VACCINATION_BOUND);
+  });
 
   it('moyenne des cinq types : au plus 8 allers-retours par changement (Q-SYNC-03, budget 10,6 ms)', () => {
     expect(measured).toHaveLength(TYPES.length);

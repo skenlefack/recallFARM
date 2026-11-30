@@ -10,6 +10,7 @@ import {
 } from '../params/engine/reminders';
 import { Resolved } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
+import { todayOfFarm } from './date-tolerance';
 import { SubjectInfo, SubjectsService } from './subjects.service';
 
 export const OPEN_STATUSES = ['a_venir', 'envoye'];
@@ -43,9 +44,12 @@ export class RemindersService {
     return out;
   }
 
+  /** Source of the 4-digit short codes; replaceable in tests (deterministic round-trip counts). */
+  randomCode: () => number = () => randomInt(1000, 10000);
+
   private async shortCode(m: EntityManager, ownerId: string): Promise<string> {
     for (let i = 0; i < 20; i++) {
-      const code = String(randomInt(1000, 10000));
+      const code = String(this.randomCode());
       const rows = await m.query(
         `SELECT 1 FROM reminders r JOIN farms f ON f.id = r.farm_id
           WHERE f.owner_id = $1 AND r.short_code = $2 AND r.status IN ('a_venir','envoye') LIMIT 1`,
@@ -67,11 +71,11 @@ export class RemindersService {
     opts: { today?: string; manager?: EntityManager; speciesCache?: Map<string, string | null>; subject?: SubjectInfo; farm?: Farm; open?: boolean } = {},
   ): Promise<Reminder[]> {
     const m = opts.manager ?? this.db;
-    const today = opts.today ?? todayIn();
     const subject = opts.subject ?? (await this.subjects.load(subjectType, subjectId, { withDeleted: true, speciesCache: opts.speciesCache }));
     const repo = m.getRepository(Reminder);
     const farm = opts.farm ?? (await m.getRepository(Farm).findOne({ where: { id: subject.farm_id }, withDeleted: true }));
     if (!farm) return [];
+    const today = opts.today ?? (await todayOfFarm(this.params, farm));
     const existing = await repo.find({ where: { subject_type: subject.type, subject_id: subject.id, status: In(OPEN_STATUSES) } });
     if ((subject.entity as { deleted_at?: Date | null }).deleted_at || (subject.entity as { status?: string }).status === 'terminee') {
       for (const e of existing) {
