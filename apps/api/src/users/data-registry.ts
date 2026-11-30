@@ -67,4 +67,10 @@ export const DATA_REGISTRY = [
     data_categories: ['telephone', 'nom', 'empreinte IP'], recipients: ['RecallFarm'],
     retention: '13 mois (PROVISOIRE, question Q-RET-01 au proprietaire du produit)',
   },
+  {
+    id: 'T-12', purpose: 'Historique de portee des appareils : dire au telephone d un agent ou d un veterinaire quelles fermes il ne voit plus (purge, EF-CON-02)',
+    legal_basis: 'Interet legitime (cesser un partage retire) et obligation de moyens (loi 2024/017)',
+    data_categories: ['identifiants (compte, ferme, organisation, adhesion)', 'role', 'date'], recipients: ['RecallFarm'],
+    retention: 'Jusqu a la cloture du compte (purge nocturne) ; lignes d une ferme supprimee depuis plus de 5 ans purgees ; ajout seul, sans telephone ni nom',
+  },
 ];

@@ -21,11 +21,15 @@ export const APPEND_ONLY_MARKER = 'rf:append-only';
  */
 export const APPEND_ONLY_SERVER_COLUMNS: readonly string[] = ['id', 'at', 'created_at'];
 
-/** Tables que le role applicatif ne peut que lire. */
-export const READ_ONLY_TABLES: readonly string[] = ['typeorm_migrations'];
+/**
+ * Tables que le role applicatif ne peut que LIRE. `membership_scope_history` (migration 018, m-7) n'est ecrite que par la fonction SECURITY
+ * DEFINER du pull : une table en ajout seul ecrite par le role applicatif ne suffit pas quand une decision d'acces en depend.
+ * Une table de cette liste n'est pas traitee comme « ajout seul » (aucun INSERT par colonnes), meme si elle porte le marqueur.
+ */
+export const READ_ONLY_TABLES: readonly string[] = ['typeorm_migrations', 'membership_scope_history'];
 
-/** Fonctions SECURITY DEFINER (migration 017) : EXECUTE retire a PUBLIC, accorde nommement au role applicatif. */
-export const DEFINER_FUNCTIONS: readonly string[] = ['rf_purge_audit_log', 'rf_sync_cursor_hold_age'];
+/** Fonctions SECURITY DEFINER (migrations 017, 018) : EXECUTE retire a PUBLIC, accorde nommement au role applicatif. */
+export const DEFINER_FUNCTIONS: readonly string[] = ['rf_purge_audit_log', 'rf_sync_cursor_hold_age', 'rf_sync_revoked_farm_ids', 'rf_purge_membership_scope_history'];
 
 const ROLE = /^[a-z_][a-z0-9_]{0,62}$/;
 
@@ -62,6 +66,7 @@ BEGIN
   -- INSERT accorde COLONNE PAR COLONNE sans id ni date : une ligne ne peut pas etre antidatee.
   FOR r IN SELECT c.oid, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND pg_get_userbyid(c.relowner) = current_user
+              AND c.relname <> ALL (ARRAY[${list(READ_ONLY_TABLES)}])
               AND (c.relname = ANY (ARRAY[${list(APPEND_ONLY_TABLES)}])
                    OR coalesce(obj_description(c.oid, 'pg_class'), '') LIKE '%${APPEND_ONLY_MARKER}%') LOOP
     EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON public.%I FROM %I', r.relname, app);

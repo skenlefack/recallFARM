@@ -127,6 +127,8 @@ const N = 20;
 /** Vaccination with protocol: reminders created then updated (measured exactly, N = 20). */
 const VACCINATION_BOUND = 10.4;
 const measured: number[] = [];
+/** Pull: round trips per request (measured exactly; m-7: full 7 -> 8, the scope history is recorded at every pull; incremental 8 -> 8). */
+const PULL_BOUND = { full: 8, incremental: 8 };
 
 describe('sync : allers-retours SQL par changement (borne superieure)', () => {
   for (const type of TYPES) {
@@ -173,6 +175,20 @@ describe('sync : allers-retours SQL par changement (borne superieure)', () => {
     expect(r.body.applied).toHaveLength(120);
     // 120 receipts + acquire + 2 checks (segments 2 and 3) + release = 124
     expect(leaseTrips - before).toBeLessThanOrEqual(124);
+  });
+
+  it('pull : allers-retours SQL d un pull complet et d un pull incremental (revoked_farm_ids compris, m-7)', async () => {
+    const trips = async (since: number) => {
+      const before = roundTrips;
+      const r = await http.get(`/v1/sync/pull?since=${since}&entities=farms,batches,expenses`).set(auth()).expect(200);
+      return { n: roundTrips - before, sv: r.body.server_version as number };
+    };
+    const full = await trips(0);
+    const incr = await trips(full.sv);
+    // eslint-disable-next-line no-console
+    console.log(`SYNC-RT pull full ${full.n} incremental ${incr.n}`);
+    expect(full.n).toBeLessThanOrEqual(PULL_BOUND.full);
+    expect(incr.n).toBeLessThanOrEqual(PULL_BOUND.incremental);
   });
 
   it('rejeu : un lot deja acquitte coute au plus 2 allers-retours par changement et n ouvre aucune transaction', async () => {

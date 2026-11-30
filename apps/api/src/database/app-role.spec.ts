@@ -5,6 +5,7 @@ import {
   APPEND_ONLY_SERVER_COLUMNS,
   APPEND_ONLY_TABLES,
   DEFINER_FUNCTIONS,
+  READ_ONLY_TABLES,
   appRoleGrantsSql,
   assertLeastPrivilegeRole,
   assertRoleName,
@@ -57,9 +58,29 @@ describe('INSERT par colonnes, fonctions SECURITY DEFINER (vague 7 m-2, m-6)', (
   });
 
   it('EXECUTE des fonctions SECURITY DEFINER retire a PUBLIC et accorde au role applicatif', () => {
-    expect(DEFINER_FUNCTIONS).toEqual(['rf_purge_audit_log', 'rf_sync_cursor_hold_age']);
+    expect(DEFINER_FUNCTIONS).toEqual(['rf_purge_audit_log', 'rf_sync_cursor_hold_age', 'rf_sync_revoked_farm_ids', 'rf_purge_membership_scope_history']);
     expect(sql).toContain('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC');
     expect(sql).toContain('GRANT EXECUTE ON FUNCTION %s TO %I');
+  });
+});
+
+describe('historique de portee en lecture seule pour le role applicatif (m-7)', () => {
+  const sql = appRoleGrantsSql('rf_app');
+
+  it('membership_scope_history : SELECT seulement (ni INSERT par colonnes, ni UPDATE, ni DELETE), meme marquee rf:append-only', () => {
+    expect(READ_ONLY_TABLES).toEqual(expect.arrayContaining(['typeorm_migrations', 'membership_scope_history']));
+    expect(APPEND_ONLY_TABLES).not.toContain('membership_scope_history');
+    expect(sql).toContain("c.relname <> ALL (ARRAY['typeorm_migrations', 'membership_scope_history'])");
+    expect(sql).toContain("AND c.relname = ANY (ARRAY['typeorm_migrations', 'membership_scope_history'])");
+    expect(sql).toContain('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.%I FROM %I');
+    // The append-only loop (which grants INSERT by columns) skips the read-only tables, and runs before the read-only loop.
+    expect(sql.indexOf('c.relname <> ALL')).toBeLessThan(sql.indexOf('GRANT INSERT (%s)'));
+    expect(sql.indexOf('GRANT INSERT (%s)')).toBeLessThan(sql.indexOf('REVOKE INSERT, UPDATE, DELETE, TRUNCATE'));
+  });
+
+  it('les fonctions du pull et de la purge de l historique sont accordees nommement', () => {
+    expect(sql).toContain("'rf_sync_revoked_farm_ids', 'rf_purge_membership_scope_history'");
+    expect(DEFINER_FUNCTIONS).not.toContain('rf_scope_visible_farms');
   });
 });
 
