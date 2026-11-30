@@ -302,14 +302,14 @@ donnaient acces aux secrets du serveur (pgBackRest, `/proc/self/environ`). Maint
 |---|---|---|
 | `POSTGRES_USER` (superutilisateur) | exploitation seulement : sauvegardes (`backup`), pgBackRest | tout ; **jamais utilise par l'API** |
 | `rf_owner` | migrations (DDL), au demarrage seulement, puis abandonne | proprietaire de la base et des objets ; ni superutilisateur ni CREATEROLE |
-| `rf_app` | l'API (`DATABASE_URL`) | SELECT/INSERT/UPDATE/DELETE sur les tables metier ; **INSERT et SELECT seulement sur `audit_log`** (et les tables marquees `COMMENT ... 'rf:append-only'`) ; USAGE/SELECT sur les sequences ; lecture seule de `typeorm_migrations` ; `pg_read_all_stats` (metriques) ; ni superutilisateur, ni BYPASSRLS, ni proprietaire |
+| `rf_app` | l'API (`DATABASE_URL`) | SELECT/INSERT/UPDATE/DELETE sur les tables metier ; **INSERT (par colonnes, sans `id` ni `at` : une ligne ne s'antidate pas) et SELECT seulement sur `audit_log`** (et les tables marquees `COMMENT ... 'rf:append-only'`) ; USAGE/SELECT sur les sequences ; lecture seule de `typeorm_migrations` ; EXECUTE nominatif des fonctions `rf_purge_audit_log` et `rf_sync_cursor_hold_age` (SECURITY DEFINER, `search_path` epingle) ; **pas** de `pg_read_all_stats` (il est reserve a `rf_owner`, dont la fonction lit l'age de la transaction qui retient le curseur) ; ni superutilisateur, ni BYPASSRLS, ni proprietaire |
 | `rf_monitor` (facultatif) | postgres-exporter | `pg_monitor` : statistiques seulement |
 Les roles sont crees par `infra/postgres/init/02-roles.sh` (creation du volume, ou rejeu idempotent). Les droits de `rf_app` sont (re)appliques
 **a chaque demarrage** par la fin du script de migration (`DB_APP_ROLE`, `apps/api/src/database/app-role.ts`) et `ALTER DEFAULT PRIVILEGES`
 couvre les tables que les migrations futures creeront (un test generique le prouve). Une migration qui cree un journal en ajout seul le
 marque : `COMMENT ON TABLE x IS 'rf:append-only'`. Au demarrage en production l'API **refuse de demarrer** si son role est superutilisateur,
-BYPASSRLS, CREATEROLE ou proprietaire de tables (`ALLOW_PRIVILEGED_DB_ROLE=1` tolere la periode de migration, avec un avertissement).
-L'entrypoint joue les migrations avec `MIGRATION_DATABASE_URL` (proprietaire) puis `unset` cette variable avant de lancer l'API.
+BYPASSRLS, CREATEROLE, proprietaire de tables, vues, sequences ou fonctions, ou **membre** (herite ou non : `SET ROLE`) d'un role proprietaire, du proprietaire de la base ou du schema. Derogation de migration d'une base existante : `ALLOW_PRIVILEGED_DB_ROLE=1` **et** `ALLOW_PRIVILEGED_DB_ROLE_UNTIL=AAAA-MM-JJ` (30 jours au plus) ; elle expire seule (l'API refuse alors de demarrer) et chaque demarrage journalise une ERREUR avec les jours restants. Un drapeau booleen sans date est refuse : oublie, il rouvrirait le contournement du journal d'audit pour toujours.
+L'entrypoint joue les migrations avec `MIGRATION_DATABASE_URL` (proprietaire) puis retire de l'environnement **toutes** les variables de migration et de superutilisateur (`MIGRATION_*`, `POSTGRES_*`, `PG*`, `RF_*_PASSWORD`, `REDIS_PASSWORD`, `GRAFANA_*`, `OBS_*`, `BACKUP_*`, `PITR_*`, `SMTP_*`, `ALERT_*`) avant le seed et le lancement de l'API. **Le service `api` ne charge plus `.env`** (`env_file` retire) : liste explicite de variables dans `docker-compose.yml` (les entrees sans valeur ne sont transmises que si elles sont definies) ; les secrets des descripteurs de connecteurs (`${env:NOM}`) vont dans `infra/providers/connectors.env` (facultatif, `chmod 600`, hors depot). Sinon `POSTGRES_PASSWORD` (superutilisateur) et le reste de `.env` se retrouvaient dans le processus Node. Preuve : `bash infra/scripts/test-api-env.sh`.
 
 **Migrer une base EXISTANTE** (recette Infomaniak, anciens deploiements) :
 1. `.env` : ajouter `RF_OWNER_PASSWORD`, `RF_APP_PASSWORD` (16 caracteres au moins, differents entre eux et de `POSTGRES_PASSWORD` : `openssl rand -hex 24` ;
@@ -320,6 +320,8 @@ L'entrypoint joue les migrations avec `MIGRATION_DATABASE_URL` (proprietaire) pu
    exclus), `REVOKE CONNECT ... FROM PUBLIC`, droits par defaut. Aucune donnee n'est modifiee.
 4. L'API demarre avec `rf_app` ; son entrypoint rejoue les migrations en `rf_owner` et applique les droits. Controler : journaux `[roles] ... configures`, `GET /v1/ready`,
    un compte de test, la synchro d'un mobile ; `psql -U rf_app -c "UPDATE audit_log SET action='x'"` doit repondre `permission denied`.
+4b. **Apres la migration 017** : rejouer `02-roles.sh` (il retire `pg_read_all_stats` a `rf_app` et l'accorde a `rf_owner`) ; sinon `rf_sync_cursor_hold_age()` echoue bruyamment (jauge en NaN, `MetricsCollectFailing`).
+   Remplacer le `env_file: .env` d'un compose personnalise par la liste explicite (`docker-compose.yml`) et deplacer les secrets de connecteurs dans `infra/providers/connectors.env`.
 5. Postgres-exporter : `OBS_PG_USER=rf_monitor`, `OBS_PG_PASSWORD=$RF_MONITOR_PASSWORD` (plus le superutilisateur).
 6. pgBackRest et `backup` gardent `POSTGRES_USER` (operations de sauvegarde, `pg_backup_start`) ; les secrets du depot (fichier `PITR_SECRETS_FILE`) ne sont
    plus lisibles depuis l'API (`pg_read_file`, `COPY PROGRAM` refuses).

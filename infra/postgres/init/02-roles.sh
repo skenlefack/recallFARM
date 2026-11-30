@@ -6,7 +6,7 @@
 #   rf_owner   : proprietaire de la base et des objets, LOGIN, NI superutilisateur. Sert aux seules migrations (DDL), au demarrage.
 #   rf_app     : role de l'API : ni superutilisateur, ni BYPASSRLS, ni proprietaire. Ses droits sont accordes par les migrations
 #                (apps/api/src/database/app-role.ts : CRUD sur les tables metier, INSERT+SELECT sur audit_log, USAGE sur les sequences,
-#                ALTER DEFAULT PRIVILEGES pour les tables futures). Membre de pg_read_all_stats (metriques : pg_stat_activity).
+#                ALTER DEFAULT PRIVILEGES pour les tables futures). SANS pg_read_all_stats (l'age de la transaction qui retient le curseur est lu par une fonction SECURITY DEFINER du proprietaire).
 #   rf_monitor : (facultatif, RF_MONITOR_PASSWORD) role de postgres-exporter, membre de pg_monitor.
 # Les mots de passe viennent de l'environnement (RF_OWNER_PASSWORD, RF_APP_PASSWORD) lu par psql (\getenv) : jamais en argument.
 # Le superutilisateur POSTGRES_USER n'est plus utilise que par l'exploitation (sauvegardes, pgBackRest), jamais par l'API.
@@ -29,7 +29,10 @@ SELECT 'CREATE ROLE rf_owner LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHE
 SELECT 'CREATE ROLE rf_app LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rf_app') \gexec
 ALTER ROLE rf_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'owner_pw';
 ALTER ROLE rf_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'app_pw';
-GRANT pg_read_all_stats TO rf_app;
+-- pg_read_all_stats : au PROPRIETAIRE seulement (fonction SECURITY DEFINER rf_sync_cursor_hold_age, migration 017). rf_app ne voit plus la requete
+-- ni la transaction des autres sessions (retire aussi sur une base existante).
+REVOKE pg_read_all_stats FROM rf_app;
+GRANT pg_read_all_stats TO rf_owner;
 \if :{?mon_pw}
 SELECT 'CREATE ROLE rf_monitor LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rf_monitor') \gexec
 ALTER ROLE rf_monitor LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'mon_pw';

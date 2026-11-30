@@ -129,14 +129,8 @@ export class MetricsService {
    * Alert on this age, not on the lag in versions: under continuous traffic the lag is positive without any transaction being stuck.
    */
   private async syncCursorHoldAge(): Promise<number | null> {
-    const rows = await this.bounded<Array<{ age: string | null }>>(
-      'sync_cursor_hold',
-      `SELECT EXTRACT(EPOCH FROM (now() - a.xact_start))::text AS age
-         FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-        WHERE l.locktype = 'advisory' AND l.mode = 'ShareLock' AND l.granted AND l.objsubid = 1
-          AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-        ORDER BY (l.classid::bigint << 32) | l.objid::bigint LIMIT 1`,
-    );
+    // Fonction SECURITY DEFINER (migration 017) : le role applicatif n'a pas pg_read_all_stats, il ne recoit qu'un nombre de secondes.
+    const rows = await this.bounded<Array<{ age: string | null }>>('sync_cursor_hold', `SELECT rf_sync_cursor_hold_age()::text AS age`);
     return rows && Math.max(0, Number(rows[0]?.age ?? 0));
   }
 
