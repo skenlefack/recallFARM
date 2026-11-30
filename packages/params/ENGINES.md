@@ -353,7 +353,10 @@ dates `YYYY-MM-DD` dans le fuseau du pays ; horodatages UTC). Aucun fuseau n'est
 
 ## 7. États et workflows (`workflow`, EF-PAR-08, TS et Dart)
 
-> **Contre-signé par l'architecte le 2026-12-01** (demande du 2026-12-01 dans `docs/plan/requests.md`, branche
+> **Contre-signé par l'architecte le 2026-12-01, contre-signature renouvelée le même jour** après la revue v8-workflows
+> (`vectors/workflows.json` : 2 cas `resolution` ajoutés ; pension en `transitions` `verrouillee` ; `expr_error: "internal"`
+> propre au moteur de workflows, hors de la liste fermée du langage, jamais dans un vecteur ; avertissement du studio
+> sur le contournement d'une garde). Contre-signature initiale (demande du 2026-12-01 dans `docs/plan/requests.md`, branche
 > `feat/P2-v8-workflows`) : schéma, actions en liste fermée rendues sans exécution, limites, codes d'erreur, résolution
 > générique global/org, ajout de `vectors/workflows.json` ; décisions Q-PAR-WF-01 à 04 dans `docs/plan/questions.md`
 > (niveau hors global/org en avertissement jusqu'à la décision du PO ; forme antérieure tolérée ; graphe en
