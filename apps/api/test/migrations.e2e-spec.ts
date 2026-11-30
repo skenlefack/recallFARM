@@ -152,7 +152,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'MetricsPartialIndexes1761500000011');
-      expect(undone[0]).toBe('MetricsPartialIndexes1761500000011'); // later migrations (013...) are undone with it and replayed below
+      expect(undone).toEqual(['MetricsPartialIndexes1761500000011', 'SyncCursorSafe1761500000013']); // undoThrough also undoes the later migration, replayed below
       expect(await defs()).toEqual({});
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -180,6 +180,9 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     const trigger = async () => (await q<{ src: string }>(`SELECT prosrc AS src FROM pg_proc WHERE proname = 'rf_bump_sync_version'`))[0].src;
     expect(await hasFn('rf_sync_safe_cursor')).toBe(1);
     expect(await trigger()).toContain('pg_advisory_xact_lock_shared');
+    // The proof of the cursor (comment of the migration) assumes CACHE 1: with a cache, a backend serves values below last_value.
+    expect((await q<{ cache_size: string }>(`SELECT cache_size::text FROM pg_sequences WHERE sequencename = 'sync_version_seq'`))[0].cache_size).toBe('1');
+    expect(await trigger()).not.toContain('pg_advisory_lock(-1)'); // no session lock: nothing can outlive a cancelled statement
     const ds = createDataSource(TEST_DB);
     await ds.initialize();
     try {

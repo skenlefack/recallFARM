@@ -40,7 +40,7 @@ export function dataSourceOptions(url: string, extra: Partial<DataSourceOptions>
     extra: {
       max: Number(process.env.DB_POOL_MAX || 10),
       connectionTimeoutMillis: config().dbConnectTimeoutMs,
-      options: `-c statement_timeout=${config().dbStatementTimeoutMs} -c lock_timeout=${config().dbLockTimeoutMs}`,
+      options: `-c statement_timeout=${config().dbStatementTimeoutMs} -c lock_timeout=${config().dbLockTimeoutMs} -c idle_in_transaction_session_timeout=${config().dbIdleInTxTimeoutMs}`,
     },
     ...extra,
   } as DataSourceOptions;
