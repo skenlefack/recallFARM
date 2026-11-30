@@ -332,10 +332,11 @@ export function isoWeek(d = new Date()): { year: number; week: number } {
   return { year: y, week: w };
 }
 
-export function dashboard(speculation?: string): Dashboard {
+/** `sel` : filiere choisie (part des exploitations, maladie suivie) ; absent = toutes les filieres. */
+export function dashboard(sel?: { share: number; disease: string | null }): Dashboard {
   const { year, week } = isoWeek();
-  const canin = speculation === 'chien';
-  const k = canin ? 0.18 : speculation === 'volaille' ? 0.9 : 1;
+  const canin = !!sel && sel.share < 0.5;
+  const k = sel ? sel.share : 1;
   return {
     kpis: {
       confirmed_rate: canin ? 91.2 : 87.4,
@@ -356,7 +357,7 @@ export function dashboard(speculation?: string): Dashboard {
       confirmed: Math.round(W_CONF[i] * k),
     })),
     coverage: {
-      disease: canin ? 'rage' : 'newcastle',
+      disease: sel?.disease ?? 'rage',
       window_days: 30,
       cells: [
         { zone: 'Okola', rate: 0.93, masked: false, q: 0, r: 0, farms: 21 },

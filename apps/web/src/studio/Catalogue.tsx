@@ -1,13 +1,14 @@
 /** S01 — Catalogue des packs. */
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, listOf } from '../api/endpoints';
 import type { PackLevel, StudioPack } from '../api/types';
 import { IconBack, IconFarm, IconGlobe, IconPackages, IconPaw, IconUsers } from '../components/icons';
-import { EmptyState, ErrorState, FieldErrors, Pill, SkeletonRows } from '../components/ui';
+import { EmptyState, ErrorState, Pill, SkeletonRows } from '../components/ui';
 import { num, since } from '../lib/format';
 import { StudioShell, STATUS_CHIP } from './StudioShell';
+import { NewDraftDialog } from './NewDraftDialog';
 import { useDocumentTitle } from '../pages/public/SiteChrome';
 
 const LEVELS: { value: PackLevel | 'all'; label: string; icon: React.ReactNode }[] = [
@@ -61,17 +62,8 @@ export default function Catalogue() {
   const level = (params.get('niveau') as PackLevel | 'all') ?? 'all';
   const onlyReview = params.get('statut') === 'en_revue';
   const navigate = useNavigate();
-  const qc = useQueryClient();
   const packs = useQuery({ queryKey: ['studio-packs'], queryFn: api.studioPacks, select: listOf });
   const [creating, setCreating] = useState<string | null>(null);
-  const create = useMutation({
-    mutationFn: (code: string) => api.createDraft(code),
-    onSuccess: (v) => {
-      qc.invalidateQueries({ queryKey: ['studio-packs'] });
-      navigate(`/admin/studio/v/${v.id}/protocoles`);
-    },
-    onSettled: () => setCreating(null),
-  });
 
   const rows = (packs.data ?? []).filter((p) => (level === 'all' || p.level === level) && (!onlyReview || p.draft?.status === 'en_revue'));
   const counts = (lv: string) => (packs.data ?? []).filter((p) => lv === 'all' || p.level === lv).length;
@@ -185,8 +177,8 @@ export default function Catalogue() {
                         <Link to={`/admin/studio/p/${p.code}`} className="btn btn-ghost btn-sm">
                           Consulter
                         </Link>
-                        <button type="button" className="btn btn-ghost btn-sm" disabled={create.isPending} onClick={() => (setCreating(p.code), create.mutate(p.code))}>
-                          {creating === p.code ? 'Création…' : 'Nouveau brouillon'}
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCreating(p.code)}>
+                          Nouveau brouillon
                         </button>
                         </span>
                       )}
@@ -198,7 +190,17 @@ export default function Catalogue() {
           </div>
         )}
       </section>
-      {create.isError && <FieldErrors error={create.error} />}
+      {creating && (
+        <NewDraftDialog
+          code={creating}
+          open
+          onClose={() => setCreating(null)}
+          onCreated={(v) => {
+            setCreating(null);
+            navigate(`/admin/studio/v/${v.id}/protocoles`);
+          }}
+        />
+      )}
       <p className="footnote">
         <Pill tone="info">S02 – S07</Pill> Éditeurs de formulaires, protocoles, indicateurs, messages et circuit de publication : ouvrez un brouillon.
       </p>

@@ -125,7 +125,8 @@ export interface Dashboard {
 
 /* ------------------------------------------------------------ farms */
 
-export type Speculation = 'volaille' | 'chien' | 'porcin' | 'petits_ruminants' | 'bovin' | 'lapin';
+/** Alias de speculation : un texte, declare par un pack filiere (ENGINES.md §4.1), jamais une liste du code. */
+export type Speculation = string;
 
 export interface Farm {
   id: UUID;
@@ -423,7 +424,34 @@ export interface PackContent {
   objects: PackObject[];
   i18n?: Record<string, Record<string, string>>;
   tests?: unknown[];
+  /** Pack filiere : alias de speculation, le premier est canonique (ENGINES.md §4). */
+  speculations?: string[];
+  /** Pack filiere : entites par type (`batch`, `dog`, `animal`). */
+  entities?: Record<string, PackEntity>;
+  /** Pack pays : fuseau IANA des dates metier (ENGINES.md §6). */
+  timezone?: string;
   [k: string]: unknown;
+}
+
+export interface PackEntity {
+  species: string;
+  validity_rule?: { disease: string; default_every_days: number };
+}
+
+/** openapi.json : ForceRequestView (demande de forcage a faire approuver par une autre personne). */
+export interface ForceRequestView {
+  reason: string;
+  /** Sujets concernes par type au moment de la demande. */
+  subjects: Record<string, number>;
+  requested_by: UUID | null;
+  at: ISODateTime;
+}
+
+/** openapi.json : GET /params/resolved (partie utilisee par le web). */
+export interface ResolvedParams {
+  entities: Record<string, { species: string; pack: string; source: 'declaree' | 'implicite'; validity_rule?: { disease: string; default_every_days: number } }>;
+  i18n?: Record<string, Record<string, string>>;
+  param_version?: string;
 }
 
 /** ASSUMPTION: catalogue row of GET /studio/packs */
@@ -462,6 +490,8 @@ export interface PackVersion {
   rollout_pct?: number | null;
   reviews: Review[];
   content?: PackContent;
+  /** Derniere demande de forcage ; null sans demande (openapi.json, GET /studio/versions/{id}). */
+  force_request?: ForceRequestView | null;
 }
 
 /** ASSUMPTION: GET /studio/versions/:id/diff */
@@ -501,6 +531,16 @@ export interface PackTestRun {
   engines?: string;
 }
 
+export interface ValidationIssue {
+  path: string;
+  message: string;
+}
+
 export interface ValidationResult {
-  errors: { path: string; message: string }[];
+  errors: ValidationIssue[];
+  /** ENGINES.md §4.5 : avertissements (n'empechent rien). */
+  warnings?: ValidationIssue[];
+  /** Erreurs de retrait d'entite que `force_entities` peut lever, avec le nombre de sujets par type. */
+  forcible?: ValidationIssue[];
+  forced_counts?: Record<string, number>;
 }

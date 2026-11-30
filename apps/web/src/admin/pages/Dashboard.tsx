@@ -5,11 +5,13 @@ import { api } from '../../api/endpoints';
 import type { Dashboard as DashboardData } from '../../api/types';
 import { GaugeBar, HexMap, WeeklyChart } from '../../components/charts';
 import { Card, Dialog, EmptyState, ErrorState, Seg, SeverityDot, Skeleton, SkeletonRows, useToast } from '../../components/ui';
+import { useFilieres } from '../../lib/filieres';
 import { DISEASE_LABEL, num, pct, shortWeek, since, weekCode, weekLabel } from '../../lib/format';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
 
-type Filter = 'all' | 'volaille' | 'chien';
+/** 'all' ou l'alias canonique d'une filiere publiee (lue des packs, jamais ecrite ici). */
+type Filter = string;
 
 const STATUS_LABEL: Record<string, { label: string; cls: string }> = {
   publie: { label: 'publié', cls: 'tone-ok' },
@@ -204,6 +206,7 @@ export default function Dashboard() {
   usePageMeta('Tableau de bord', weekLabel());
   const { orgId } = useAuth();
   const [filter, setFilter] = useState<Filter>('all');
+  const filieres = useFilieres();
   const [v2, setV2] = useState(false);
   const q = useQuery({
     queryKey: ['dashboard', orgId, filter],
@@ -228,8 +231,7 @@ export default function Dashboard() {
           onChange={setFilter}
           options={[
             { value: 'all', label: 'Toutes filières' },
-            { value: 'volaille', label: 'Volaille' },
-            { value: 'chien', label: 'Canin' },
+            ...filieres.options.map((o) => ({ value: o.value, label: o.label })),
           ]}
         />
         <button type="button" className="btn btn-primary" onClick={() => setV2(true)}>

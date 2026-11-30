@@ -4,6 +4,7 @@
  */
 import type { Transport } from '../api/client';
 import type { PackContent, PackObject, ProtocolSimulation, ReconciliationReport, Reminder } from '../api/types';
+import { acceptedSpeculations, adoptionShare, defaultDisease, filiereOfAlias, mockFilieres } from './filieres';
 import {
   ORG_ID,
   addDays,
@@ -162,7 +163,11 @@ on('GET', '/organisations/:id', ({ user }, p) => {
 });
 on('GET', '/organisations/:id/dashboard', ({ user, query }, p) => {
   orgGuard(need(user), p.id);
-  return dashboard(query.get('speculation') ?? undefined);
+  const alias = query.get('speculation');
+  const f = filiereOfAlias(alias);
+  if (alias && !f) throw new HttpError(422, 'VALIDATION_ERROR', 'Spéculation inconnue.', { speculation: 'inconnue' });
+  const disease = query.get('disease') ?? (f ? defaultDisease(f) : mockFilieres().map(defaultDisease).find((d) => d));
+  return dashboard({ share: f ? adoptionShare(f) : 1, disease: disease ?? null });
 });
 on('GET', '/organisations/:id/farms', ({ user, query }, p) => {
   orgGuard(need(user), p.id);
@@ -464,7 +469,8 @@ on('POST', '/imports', async ({ form }) => {
     if (!r.name) errors.push({ row: n, field: 'name', message: 'Nom obligatoire' });
     if (!r.farm_name) errors.push({ row: n, field: 'farm_name', message: "Nom d'exploitation obligatoire" });
     const sp = (r.speculations ?? '').split(/[|/ ]+/).filter(Boolean);
-    const bad = sp.filter((s) => !['volaille', 'chien', 'porcin', 'petits_ruminants', 'bovin', 'lapin'].includes(s));
+    const accepted = acceptedSpeculations();
+    const bad = sp.filter((s) => !accepted.has(s));
     if (!sp.length || bad.length) errors.push({ row: n, field: 'speculations', message: bad.length ? `Filière inconnue : ${bad.join(', ')}` : 'Au moins une filière' });
   });
   const id = uid();
@@ -489,6 +495,19 @@ on('POST', '/exports', ({ body }) => {
 
 /* --------------------------------------------------------------- studio */
 
+on('GET', '/params/resolved', ({ user }) => {
+  need(user);
+  const entities: Record<string, { species: string; pack: string; source: 'declaree' | 'implicite'; validity_rule?: { disease: string; default_every_days: number } }> = {};
+  for (const f of mockFilieres()) {
+    for (const [type, e] of Object.entries(f.entities)) {
+      if (!entities[type]) entities[type] = { ...e, pack: `${f.code}@${f.version}`, source: f.content.entities ? 'declaree' : 'implicite' };
+    }
+  }
+  const fr: Record<string, string> = {};
+  for (const v of versions) if (v.status === 'publie') Object.assign(fr, v.content.i18n?.fr ?? {});
+  return { entities, i18n: { fr }, param_version: 'mock' };
+});
+
 on('GET', '/params/packs/:code/versions/:version', (_c, p) => {
   const v = versions.find((x) => x.pack === p.code && x.version === p.version);
   if (!v) throw notFound();
@@ -501,7 +520,7 @@ const studioGuard = (u: MockUser) => {
     throw new HttpError(403, 'FORBIDDEN', 'Le studio est réservé aux référents de paramétrage.');
 };
 const findVersion = (id: string) => versions.find((v) => v.id === id) ?? (() => { throw notFound(); })();
-const strip = <T extends { content?: unknown }>(v: T) => v; // content kept: GET /studio/versions/:id returns it
+const strip = <T extends { content?: unknown }>(v: T) => ({ ...v, force_request: null }); // content kept: GET /studio/versions/:id returns it
 
 on('GET', '/studio/packs', ({ user }) => {
   studioGuard(need(user));
@@ -526,16 +545,19 @@ on('GET', '/studio/packs/:code/versions', ({ user }, p) => {
   studioGuard(need(user));
   return page(versions.filter((v) => v.pack === p.code).map(({ content: _c, ...v }) => v));
 });
-on('POST', '/studio/packs/:code/versions', ({ user }, p) => {
+on('POST', '/studio/packs/:code/versions', ({ user, body }, p) => {
   const u = need(user);
   studioGuard(u);
   const vs = versions.filter((v) => v.pack === p.code);
   if (vs.some((v) => ['brouillon', 'en_revue', 'teste'].includes(v.status))) throw new HttpError(409, 'CONFLICT', 'Un brouillon existe déjà pour ce pack.');
   const last = vs[vs.length - 1];
   if (!last) throw notFound();
-  const [a, b] = last.version.split('.').map(Number);
+  const [a, b, c] = last.version.split('.').map(Number);
+  const asked = (body as { version?: string } | undefined)?.version;
+  const proposed = `${a}.${b}.${c + 1}`;
+  if (asked && asked !== proposed && versions.some((v) => v.pack === p.code && v.version === asked)) throw new HttpError(409, 'CONFLICT', `La version ${asked} existe déjà`);
   const nv = {
-    ...structuredClone(last), id: uid(), version: `${a}.${b + 1}.0`, status: 'brouillon' as const, author_id: u.id, author_name: u.name,
+    ...structuredClone(last), id: uid(), version: asked ?? proposed, status: 'brouillon' as const, author_id: u.id, author_name: u.name,
     reviews: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString(), published_at: null, rollout_pct: null,
   };
   nv.content.version = nv.version;
@@ -556,6 +578,38 @@ on('PATCH', '/studio/versions/:id', ({ user, body }, p) => {
   return v;
 });
 
+/** Controles de metadonnees (ENGINES.md §4.5, §6), formes seulement : le vrai serveur compare aussi avec les versions servies. */
+function metadataIssues(c: PackContent) {
+  const errors: { path: string; message: string }[] = [];
+  const warnings: { path: string; message: string }[] = [];
+  if (c.level === 'filiere') {
+    const sp = c.speculations;
+    if (!Array.isArray(sp) || sp.length === 0) errors.push({ path: 'speculations', message: 'obligatoire pour une nouvelle version filiere (liste des alias, le premier est canonique)' });
+    else {
+      sp.forEach((a, i) => {
+        if (!/^[a-z0-9_]{1,50}$/.test(a)) errors.push({ path: `speculations[${i}]`, message: `alias ${a} : codes snake_case attendus` });
+        const other = mockFilieres().find((f) => f.code !== c.pack && f.aliases.includes(a));
+        if (other) errors.push({ path: `speculations[${i}]`, message: `alias ${a} deja declare par ${other.code}` });
+      });
+    }
+    if (!c.entities || typeof c.entities !== 'object') errors.push({ path: 'entities', message: 'obligatoire pour une nouvelle version filiere ({} si le pack ne fournit aucune entite)' });
+    else {
+      const species = new Set(acceptedSpeculations());
+      for (const [type, e] of Object.entries(c.entities)) if (!species.has(e.species)) errors.push({ path: `entities.${type}.species`, message: `espece ${e.species} absente de la pile (species_profile)` });
+    }
+  } else if (c.level === 'pays') {
+    if (!c.timezone) warnings.push({ path: 'timezone', message: 'aucun fuseau : les dates metier suivent le fuseau du deploiement' });
+    else {
+      try {
+        new Intl.DateTimeFormat('fr', { timeZone: c.timezone });
+      } catch {
+        errors.push({ path: 'timezone', message: `fuseau ${c.timezone} inconnu` });
+      }
+    }
+  }
+  return { errors, warnings };
+}
+
 function validateContent(c: PackContent) {
   const errors: { path: string; message: string }[] = [];
   c.objects.forEach((o, i) => {
@@ -571,7 +625,11 @@ function validateContent(c: PackContent) {
   });
   return errors;
 }
-on('POST', '/studio/versions/:id/validate', (_c, p) => ({ errors: validateContent(findVersion(p.id).content) }));
+on('POST', '/studio/versions/:id/validate', (_c, p) => {
+  const c = findVersion(p.id).content;
+  const meta = metadataIssues(c);
+  return { errors: [...validateContent(c), ...meta.errors], ...(meta.warnings.length ? { warnings: meta.warnings } : {}) };
+});
 on('POST', '/studio/versions/:id/test', (_c, p) => {
   const v = findVersion(p.id);
   const errs = validateContent(v.content);

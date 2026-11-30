@@ -245,6 +245,8 @@ export function porcinPack(draft: boolean): PackContent {
     version: draft ? '2.0.0' : '1.4.0',
     level: 'filiere',
     requires: { 'global.core': '^1.4.0' },
+    speculations: ['porcin'],
+    entities: { animal: { species: 'porcin' } },
     objects,
     i18n: { fr: i18n(objects) },
     tests: Array.from({ length: 24 }, (_, i) => ({ kind: i < 18 ? 'reminder_vector' : 'projection_golden', name: `cas_${i + 1}` })),
