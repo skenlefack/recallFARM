@@ -97,7 +97,9 @@ void main() {
       expect(find.text('Partager avec Coopérative de Mfou'), findsOneWidget);
       expect(find.text('Partager avec Projet Elevage Nord'), findsOneWidget);
       expect(find.text('Partager avec les vétérinaires de Projet Elevage Nord'), findsOneWidget);
-      expect(find.textContaining("l'effet est immédiat"), findsNWidgets(4), reason: 'withdrawal is immediate, said for each box');
+      expect(find.textContaining('dès que le téléphone se synchronise'), findsNWidgets(4),
+          reason: 'withdrawal counts at the next sync (also offline), said for each box');
+      expect(find.textContaining('effet est immédiat'), findsNothing);
       await t.tap(find.byType(CheckboxListTile).first); // CGU
       await t.tap(find.text('Partager avec Projet Elevage Nord'));
       await t.pumpAndSettle();
@@ -129,7 +131,15 @@ void main() {
       await t.pumpAndSettle();
       final posts = [for (final q in rig.db.queued) q.$3 as Map];
       expect([for (final p in posts) (p['organisation_id'], p['granted'])], [(kOrgId2, true), (kOrgId2, false)]);
-      expect(rig.sync.syncCalls, [false, false], reason: 'each change is sent at once');
+      expect(rig.sync.syncCalls, [false, false], reason: 'each change is sent at once when online');
+      // FakeSync sends nothing: the queue still holds the change, so the box says it waits to be sent.
+      expect(find.text("En attente d'envoi"), findsOneWidget);
+    });
+
+    testWidgets('E65: no mention of waiting when nothing is queued', (t) async {
+      await pumpRouted(t, const MyDataScreen(), twoOrgs(), size: const Size(400, 2400));
+      await t.pumpAndSettle();
+      expect(find.text("En attente d'envoi"), findsNothing);
     });
 
     testWidgets('Settings: a farm attachment refused with RG-CON-01 sends the farmer to the consent', (t) async {

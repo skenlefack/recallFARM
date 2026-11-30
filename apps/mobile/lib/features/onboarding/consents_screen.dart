@@ -137,6 +137,18 @@ class ConsentStore {
     return true;
   }
 
+  /// Keys (scope, or scope@organisation) whose consent is queued and not yet sent.
+  Future<Set<String>> pendingKeys() async {
+    final out = <String>{};
+    for (final a in await db.pendingActions()) {
+      final body = a.payload['body'];
+      if (a.payload['path'] == '/me/consents' && body is Map) {
+        out.add(consentKey(body['scope'].toString(), body['organisation_id']?.toString()));
+      }
+    }
+    return out;
+  }
+
   Future<bool> _hasQueuedConsents() async {
     for (final a in await db.pendingActions()) {
       if (a.payload['path'] == '/me/consents') return true;
