@@ -76,6 +76,12 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
     final draft = await db.getKvJson(_draftKey) ?? {};
     final farmId = (draft['farm_id'] as String?) ?? Ids.newId();
     final taskIds = {...?(draft['task_ids'] as Map?)?.cast<String, String>()};
+    if (draft['farm_id'] != null && session.farmId == farmId && await repo.farm(farmId) != null) {
+      // The app was killed after `setFarm` and before the draft was erased: the farm of the draft is already
+      // the session's, it is not created again.
+      await db.setKv(_draftKey, null);
+      return;
+    }
     await db.setKvJson(_draftKey, {'farm_id': farmId, 'task_ids': taskIds});
     final area = double.tryParse(_area.text.replaceAll(',', '.'));
     await repo.saveFarm({
@@ -115,8 +121,10 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
         });
       }
     }
-    await db.setKv(_draftKey, null);
+    // The farm becomes the session's first, then the draft is erased: killed in between, the next launch finds
+    // the draft (same id, upsert) or the farm already set, never a second farm.
     await session.setFarm(farmId);
+    await db.setKv(_draftKey, null);
   }
 
   @override

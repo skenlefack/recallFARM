@@ -171,6 +171,48 @@ void main() {
     expect(rig2.session.farms, [draftId]);
   });
 
+  testWidgets('E04: killed between setFarm and the draft erasure, the next launch creates no second farm', (t) async {
+    // Order of the end of the save: setFarm first, then the draft is erased. Interruption simulated after setFarm
+    // (farm set on the session, draft still there).
+    final rig = partialFailureRig();
+    (rig.db as _FailingDb).failTasksOnce = false;
+    await pumpScreen(t, const FarmSetupScreen(), rig);
+    await fillAndSave(t);
+    final draftId = (jsonDecode(rig.db.kv['farm_setup_draft'] ?? 'null') as Map?)?['farm_id'] ?? rig.session.farms.single;
+    // put the interruption back: draft present, session has the farm
+    rig.db.kv['farm_setup_draft'] = jsonEncode({'farm_id': draftId, 'task_ids': <String, String>{}});
+    await t.pumpWidget(const SizedBox());
+    final farms = rig.db.tables['farms']!.toList();
+    final tasks = (rig.db.tables['tasks'] ?? const []).toList();
+    final rig2 = Rig(db: rig.db);
+    rig2.db.tables['farms'] = farms;
+    rig2.session.farmId = draftId as String;
+    await pumpScreen(t, const FarmSetupScreen(), rig2);
+    await fillAndSave(t);
+    expect(rig2.db.tables['farms']!.where((f) => f['name'] == 'Ferme de Mfou'), hasLength(1));
+    expect((rig2.db.tables['tasks'] ?? const []), hasLength(tasks.length), reason: 'no second set of tasks');
+    expect(rig2.db.kv['farm_setup_draft'], isNull, reason: 'draft erased');
+    expect(rig2.session.farms, isEmpty, reason: 'setFarm is not called again: the farm is already the session');
+  });
+
+  testWidgets('E04: setFarm interrupted (killed) keeps the draft; the next launch reuses the same farm id', (t) async {
+    final rig = partialFailureRig();
+    (rig.db as _FailingDb).failTasksOnce = false;
+    rig.session.failSetFarm = true;
+    await pumpScreen(t, const FarmSetupScreen(), rig);
+    await fillAndSave(t);
+    final draftId = (jsonDecode(rig.db.kv['farm_setup_draft']!) as Map)['farm_id'];
+    await t.pumpWidget(const SizedBox());
+    final farms = rig.db.tables['farms']!.toList();
+    final rig2 = Rig(db: rig.db);
+    rig2.db.tables['farms'] = farms;
+    await pumpScreen(t, const FarmSetupScreen(), rig2);
+    await fillAndSave(t);
+    expect(rig2.db.tables['farms']!.where((f) => f['name'] == 'Ferme de Mfou'), hasLength(1), reason: 'same id, upsert');
+    expect(rig2.session.farms, [draftId]);
+    expect(rig2.db.kv['farm_setup_draft'], isNull);
+  });
+
   testWidgets('back arrow of the onboarding scaffold is announced as "Retour"', (t) async {
     final handle = t.ensureSemantics();
     var backs = 0;
