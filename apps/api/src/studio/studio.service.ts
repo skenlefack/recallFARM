@@ -39,6 +39,17 @@ function bumpPatch(v: string): string {
   return `${a}.${b}.${(c || 0) + 1}`;
 }
 
+/**
+ * Cases of vectors/expressions.json the shared evaluator fails (studio test `cross_engine`). A case may carry its own
+ * `context` (vectors version 2, Q-EXPR-01): its keys replace those of the common context, as engines.spec.ts reads them.
+ */
+export function expressionVectorFailures(ev: { context: Record<string, unknown>; cases: Array<{ expr: string; context?: Record<string, unknown>; value?: unknown; error?: string }> }) {
+  return ev.cases.filter((c) => {
+    const r = evaluate(c.expr, { ...ev.context, ...(c.context ?? {}) });
+    return c.error ? r.ok || (r as { error: string }).error !== c.error : !r.ok || JSON.stringify(r.value) !== JSON.stringify(c.value);
+  });
+}
+
 /** Parameter studio: drafts, validation, tests, four-eyes review (RG-PAR-04), publication, rollback (RG-PAR-06). */
 @Injectable()
 export class StudioService {
@@ -77,6 +88,30 @@ export class StudioService {
       return;
     }
     throw Errors.forbidden('Rôle param_author requis');
+  }
+
+  /**
+   * Reading and running the studio on [pack] (revue securite v5 M5): a platform studio role (author, reviewer, publisher),
+   * or an organisation manager: its own organisation's packs and the packs of the base (as GET /studio/packs lists them),
+   * never the pack of another organisation.
+   */
+  private async assertCanRead(user: AuthUser, pack: ParamPack): Promise<void> {
+    if (hasPlatformRole(user, ...AUTHOR_ROLES, ...REVIEWER_ROLES)) return;
+    if (pack.level === 'org' && pack.scope_ref) {
+      await this.access.assertOrgManager(user, pack.scope_ref);
+      return;
+    }
+    const orgs: Array<{ n: number }> = await this.ds.query(`SELECT count(*)::int AS n FROM memberships WHERE user_id = $1 AND status = 'actif' AND role = 'admin'`, [user.id]);
+    if (!orgs[0]?.n) throw Errors.forbidden('Accès au studio réservé');
+  }
+
+  /** Everyone who wrote the content of [v] (author and every edit, revue securite v5 M4): none of them reviews or publishes it. */
+  private async editors(v: ParamPackVersion): Promise<Set<string>> {
+    const rows: Array<{ actor_id: string }> = await this.ds.query(
+      `SELECT DISTINCT actor_id FROM param_publications WHERE version_id = $1 AND action = 'edit' AND actor_id IS NOT NULL`,
+      [v.id],
+    );
+    return new Set([...(v.author_id ? [v.author_id] : []), ...rows.map((r) => r.actor_id)]);
   }
 
   /** Org packs: review required when the pack or its organisation (settings.review_required) asks for it. */
@@ -122,6 +157,7 @@ export class StudioService {
 
   async versions(user: AuthUser, code: string) {
     const pack = await this.pack(code);
+    await this.assertCanRead(user, pack);
     const list = await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id }, order: { created_at: 'DESC' } });
     return list.map((v) => this.serialize(v, pack));
   }
@@ -147,8 +183,9 @@ export class StudioService {
     };
   }
 
-  async get(_user: AuthUser, id: string) {
+  async get(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
+    await this.assertCanRead(user, pack);
     const reviews: Array<Record<string, unknown>> = await this.ds.query(
       `SELECT r.*, u.full_name AS reviewer_name FROM param_reviews r LEFT JOIN users u ON u.id = r.reviewer_id WHERE r.version_id = $1 ORDER BY r.reviewed_at`,
       [id],
@@ -212,11 +249,16 @@ export class StudioService {
   async patch(user: AuthUser, id: string, body: { content: Record<string, unknown>; changelog?: string }) {
     const { v, pack } = await this.version(id);
     if (v.status !== 'brouillon') throw Errors.business('RG-PAR-03', 'Seul un brouillon est modifiable (contenu publié immuable)', { status: v.status });
-    if (v.author_id !== user.id && !hasPlatformRole(user)) await this.assertCanAuthor(user, pack);
+    // The author, or an authoring role of the pack (platform author roles, manager of the organisation of an org pack).
+    if (v.author_id !== user.id) await this.assertCanAuthor(user, pack);
     v.content = { ...body.content, pack: pack.code, version: v.version, level: pack.level };
     v.requires = (body.content.requires as Record<string, string>) ?? v.requires;
     if (body.changelog !== undefined) v.changelog = body.changelog;
-    await this.ds.getRepository(ParamPackVersion).save(v);
+    await this.ds.transaction(async (m) => {
+      await m.getRepository(ParamPackVersion).save(v);
+      // Every edit is journalled: its author becomes an editor of the version, excluded from its review and publication.
+      await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'edit', actor_id: user.id });
+    });
     return this.serialize(v, pack, true);
   }
 
@@ -239,8 +281,9 @@ export class StudioService {
     };
   }
 
-  async validate(_user: AuthUser, id: string) {
+  async validate(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
+    await this.assertCanRead(user, pack);
     const published = (await this.params.publishedPacks()).map((p) => ({ pack: p.doc.pack, version: p.doc.version }));
     const doc = v.content as unknown as PackDoc;
     const { stacks } = await this.draftStacks(pack, doc);
@@ -281,6 +324,7 @@ export class StudioService {
   /** Runs the shared vectors with the draft in the stack + a protocol timeline simulation. */
   async test(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
+    await this.assertCanRead(user, pack);
     const doc = v.content as unknown as PackDoc;
     const { published, stacks } = await this.draftStacks(pack, doc);
     const runs: Array<{ kind: string; passed: boolean; report: Record<string, unknown> }> = [];
@@ -290,10 +334,7 @@ export class StudioService {
     const vdir = config().vectorsDir;
     // Expression vectors: the evaluator is shared, they guard engine parity (cross_engine).
     const ev = loadVectors('expressions', vdir);
-    const exprFails = (ev.cases as Array<{ expr: string; value?: unknown; error?: string }>).filter((c) => {
-      const r = evaluate(c.expr, ev.context);
-      return c.error ? r.ok || (r as { error: string }).error !== c.error : !r.ok || JSON.stringify(r.value) !== JSON.stringify(c.value);
-    });
+    const exprFails = expressionVectorFailures(ev);
     runs.push({ kind: 'cross_engine', passed: exprFails.length === 0, report: { total: ev.cases.length, failed: exprFails.map((c) => c.expr) } });
 
     // Resolution vectors with the candidate replacing its published version.
@@ -386,8 +427,9 @@ export class StudioService {
     }));
   }
 
-  async simulateProtocol(_user: AuthUser, body: { version_id: string; protocol_code: string; birth_or_start_date: string }) {
+  async simulateProtocol(user: AuthUser, body: { version_id: string; protocol_code: string; birth_or_start_date: string }) {
     const { v, pack } = await this.version(body.version_id);
+    await this.assertCanRead(user, pack);
     const doc = v.content as unknown as PackDoc;
     const resolved = resolvePacks((await this.draftStacks(pack, doc)).stacks[0].stackWith(doc));
     const p = getObject<Protocol>(resolved, 'vaccination_protocol', body.protocol_code);
@@ -428,7 +470,7 @@ export class StudioService {
   async submit(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
     if (v.status !== 'brouillon') throw Errors.business('RG-PAR-04', 'Seul un brouillon peut être soumis', { status: v.status });
-    if (v.author_id !== user.id && !hasPlatformRole(user)) await this.assertCanAuthor(user, pack);
+    if (v.author_id !== user.id) await this.assertCanAuthor(user, pack);
     const check = await this.validate(user, id);
     // An error that force_entities may lift is decided at publication (four eyes), not at submission.
     const blocking = check.errors.filter((e) => !(check.forcible ?? []).includes(e));
@@ -445,9 +487,9 @@ export class StudioService {
     // A retired version may be approved (status unchanged): approval of a forced rollback to it (ENGINES.md §4.5).
     const retired = v.status === 'retire' && body.decision === 'approuve';
     if (!['en_revue', 'teste'].includes(v.status) && !retired) throw Errors.business('RG-PAR-04', 'La version n’est pas en revue', { status: v.status });
-    if (v.author_id === user.id) {
-      // RG-PAR-04: an author never reviews their own version, whatever the level.
-      throw Errors.business('RG-PAR-04', 'L’auteur ne peut pas relire son propre pack (règle des quatre yeux)');
+    if ((await this.editors(v)).has(user.id)) {
+      // RG-PAR-04: whoever wrote the version (author or any edit) never reviews it, whatever the level.
+      throw Errors.business('RG-PAR-04', 'Un auteur ou un éditeur de la version ne peut pas la relire (règle des quatre yeux)');
     }
     if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, ...REVIEWER_ROLES)) await this.access.assertOrgManager(user, pack.scope_ref);
     else if (pack.level !== 'org' && !hasPlatformRole(user, ...REVIEWER_ROLES)) throw Errors.forbidden('Rôle param_reviewer requis');
@@ -468,8 +510,9 @@ export class StudioService {
     const { v, pack } = await this.version(id);
     // RG-PAR-04 first: an author never publishes alone a global/filière/pays pack, nor an org pack whose review is required.
     const reviewRequired = HIGH_LEVELS.includes(pack.level) || (await this.reviewRequired(pack));
-    if (reviewRequired && v.author_id === user.id) {
-      throw Errors.business('RG-PAR-04', 'L’auteur ne peut pas publier seul un pack global, filière ou pays (règle des quatre yeux)');
+    const editors = await this.editors(v);
+    if (reviewRequired && editors.has(user.id)) {
+      throw Errors.business('RG-PAR-04', 'Un auteur ou un éditeur de la version ne peut pas la publier seul (règle des quatre yeux)');
     }
     if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, 'param_publisher')) await this.access.assertOrgManager(user, pack.scope_ref);
     else if (pack.level !== 'org' && !hasPlatformRole(user, 'param_publisher')) throw Errors.forbidden('Rôle param_publisher requis');
@@ -478,8 +521,9 @@ export class StudioService {
     }
     if (reviewRequired) {
       const approvals = await this.currentApprovals(v);
-      // A version without author (source proposed at startup, ADR-007): the approving reviewer is not the publisher.
-      if (!approvals.some((a) => a.reviewer_id !== v.author_id && (v.author_id !== null || a.reviewer_id !== user.id))) {
+      // An approval of the current round by someone who wrote nothing of the version. A version nobody wrote (source
+      // proposed at startup, ADR-007): the approving reviewer is not the publisher either.
+      if (!approvals.some((a) => !editors.has(a.reviewer_id) && (editors.size > 0 || a.reviewer_id !== user.id))) {
         throw Errors.business(
           'RG-PAR-04',
           v.author_id === null
@@ -674,8 +718,9 @@ export class StudioService {
     return (await this.ds.getRepository(ParamReview).find({ where: { version_id: v.id, decision: 'approuve' } })).filter((a) => a.reviewed_at > since);
   }
 
-  async diff(_user: AuthUser, id: string) {
+  async diff(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
+    await this.assertCanRead(user, pack);
     // Base of the diff = the version served (same rule as ParamsService.pickVersions: highest semver outside rollout).
     const published = (await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } }))
       .filter((p) => !p.rollout)
