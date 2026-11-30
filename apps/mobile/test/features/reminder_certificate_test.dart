@@ -102,7 +102,7 @@ void main() {
       expect(find.byType(CertificateQr), findsNothing);
     });
 
-    testWidgets('Pro plan online: fetches the QR payload, caches it, masks the chip, copies on share', (t) async {
+    testWidgets('Pro plan online: fetches the QR payload, caches it, masks the chip, offers the PDF share and the link copy', (t) async {
       final rig = _rig(ent: _pro, handler: (m, p, b) {
         if (p == '/health-events/$_evId/certificate.json') return {'qr_payload': 'https://v.rf/abc', 'valid_until': '2027-10-25'};
         throw offlineError();
@@ -113,7 +113,9 @@ void main() {
       expect(find.text('Rabisin'), findsOneWidget);
       expect(find.text('Dr Ba'), findsOneWidget);
       expect(rig.db.kv['cert.$_evId'], contains('https://v.rf/abc'));
-      await t.tap(find.text('Partager le certificat'));
+      expect(find.text('Partager le certificat (PDF)'), findsOneWidget);
+      expect(find.text('Copier le lien de vérification'), findsOneWidget);
+      await t.tap(find.text('Copier le lien de vérification'));
       await t.pumpAndSettle();
     });
 

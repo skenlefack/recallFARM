@@ -11,28 +11,38 @@ import '../../core/db/local_db.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
+import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import 'certificate_compose.dart';
+import 'certificate_pdf.dart';
+import 'certificate_share.dart';
 
 /// Certificate QR data: `GET /health-events/:id/certificate.json` → `{qr_payload, valid_until}`,
 /// cached locally so the QR is available offline once fetched.
 class CertificateData {
-  const CertificateData({required this.payload, required this.validUntil});
+  const CertificateData({required this.payload, required this.validUntil, this.verifyUrl});
   final String payload;
   final String? validUntil;
+
+  /// URL publique de verification (API `verify_url`) : ce que le QR du PDF encode, pour qu'un tiers l'ouvre avec
+  /// n'importe quel lecteur de QR. A defaut (cache ancien), la charge utile signee.
+  final String? verifyUrl;
+  String get qrData => verifyUrl ?? payload;
 }
 
 Future<CertificateData?> loadCertificate(LocalDb db, ApiClient api, String eventId, {bool online = true}) async {
   final cached = await db.getKvJson('cert.$eventId');
   if (cached != null && cached['qr_payload'] is String) {
-    return CertificateData(payload: cached['qr_payload'] as String, validUntil: cached['valid_until']?.toString());
+    return CertificateData(
+        payload: cached['qr_payload'] as String, validUntil: cached['valid_until']?.toString(), verifyUrl: cached['verify_url']?.toString());
   }
   if (!online) return null;
   try {
     final j = await api.get('/health-events/$eventId/certificate.json');
     if (j['qr_payload'] is! String) return null;
     await db.setKvJson('cert.$eventId', j);
-    return CertificateData(payload: j['qr_payload'] as String, validUntil: j['valid_until']?.toString());
+    return CertificateData(payload: j['qr_payload'] as String, validUntil: j['valid_until']?.toString(), verifyUrl: j['verify_url']?.toString());
   } on ApiException {
     return null;
   }
@@ -142,12 +152,19 @@ class CertificateScreen extends ConsumerWidget {
                                 ),
                                 const SizedBox(height: 12),
                                 PillButton(
-                                  label: context.tr('share_certificate'),
+                                  label: context.tr('cert_share_pdf'),
+                                  onPressed: event == null || subject == null
+                                      ? null
+                                      : () => _sharePdf(context, ref, c, event!, subject!),
+                                ),
+                                const SizedBox(height: 8),
+                                PillButton(
+                                  label: context.tr('cert_copy_link'),
                                   kind: PillKind.outline,
                                   onPressed: () async {
                                     final messenger = ScaffoldMessenger.of(context);
                                     final msg = context.tr('payload_copied');
-                                    await Clipboard.setData(ClipboardData(text: c.payload));
+                                    await Clipboard.setData(ClipboardData(text: c.qrData));
                                     messenger.showSnackBar(SnackBar(content: Text(msg)));
                                   },
                                 ),
@@ -177,6 +194,39 @@ class CertificateScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  /// EF-VAC-06 : PDF produit ici, depuis les donnees locales (aucun appel reseau), puis feuille de partage Android.
+  Future<void> _sharePdf(BuildContext context, WidgetRef ref, CertificateData cert, HealthEvent event, Subject subject) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final tr = context.tr;
+    final lang = context.lang;
+    final res = ref.read(resolutionProvider).valueOrNull;
+    final session = ref.read(sessionProvider);
+    final farm = ref.read(currentFarmProvider).valueOrNull;
+    // Le nom n'est lu que si ce telephone est celui du proprietaire (pas d'agent ni de veterinaire).
+    final mine = farm != null && (farm.ownerId == null || farm.ownerId == session.userId);
+    final diseaseLabel = event.disease == null ? tr('vaccine') : (res?.label(event.disease!, lang) ?? event.disease!);
+    try {
+      final data = composeCertificate(
+        tr: (k, [p = const {}]) => tr(k, p),
+        lang: lang,
+        event: event,
+        subject: subject,
+        diseaseLabel: diseaseLabel,
+        cert: cert,
+        today: Dates.today(),
+        ownerName: mine ? session.name : null,
+      );
+      final bytes = await buildCertificatePdf(data, fonts: await loadCertificateFonts());
+      await ref.read(pdfSharerProvider).sharePdf(
+            bytes,
+            fileName: certificateFileName(tr('cert_pdf_name'), diseaseLabel, subject.name),
+            subject: tr('cert_share_subject', {'animal': subject.name}),
+          );
+    } on Exception catch (_) {
+      messenger.showSnackBar(SnackBar(content: Text(tr('cert_pdf_error'))));
+    }
   }
 
   Widget _row(String k, String v) => Padding(

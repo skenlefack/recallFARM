@@ -202,6 +202,7 @@ calculé » sous les œufs, comme la maquette), puce RFID, `subject_ref`, et les
 | E11 / E12 / E14 | Cheptel, formulaire adaptatif lot/chien (+ dernière rage, pedigree), fiche lot | `features/livestock/*` |
 | E13 | Journal du jour (maquette MobileJournal) | `features/journal/journal_screen.dart` |
 | E20–E23 | Santé, détail de rappel, acte (vaccination/soin), certificat QR | `features/health/*` |
+| E23 (EF-VAC-06) | Certificat PDF produit sur le téléphone (`certificate_pdf.dart`, contenu dans `certificate_compose.dart`), partagé par la feuille de partage Android (`certificate_share.dart`, `share_plus`, ADR-014). Hors ligne dès que le QR signé a été chargé une fois (cache `cert.<id>`). Ni téléphone ni nom complet du propriétaire (initiales seulement), puce masquée ; libellés de maladie et validité viennent des packs / du serveur. | `features/health/certificate_*.dart` |
 | E25–E27 | Ventes, dépenses, stocks | `features/economy/*` |
 | E30 | Fiche chien (maquette MobileChien, thème crème) | `features/dogs/dog_profile_screen.dart` |
 | E44 | Tâches | `features/tasks/tasks_screen.dart` |
