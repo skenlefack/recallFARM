@@ -172,6 +172,28 @@ mois) rejoue la chaine sur des donnees de test et verifie que les 4 cas d'echec 
   de Docker (`max-size: 50m`, a regler dans `/etc/docker/daemon.json`).
 - Indicateurs metier : journal des envois (`/admin/messages`), tableau de bord de l'organisation.
 
+### Curseur de synchro et migration 013 (RG-SYN-01)
+Le curseur que le serveur renvoie a un appareil (`server_version` du pull) s'arrete sous la plus basse version encore detenue par une
+transaction d'ecriture ouverte : une ecriture validee plus tard ne peut plus etre sautee. Contrepartie : une transaction d'ecriture
+`ouverte longtemps` (session psql oubliee, import, requete bloquee) retient le curseur de **tous** les appareils : ils se croient a jour
+(`has_more = false`, `server_version` inchange) et ne recoivent plus rien de nouveau jusqu'a sa fin.
+- **Detecter** : jauge `rf_sync_cursor_lag` (versions distribuees au-dessus du curseur) ; alerte demandee a devops (docs/plan/requests.md).
+  Elle reste a 0 en regime normal (une transaction de synchro dure quelques ms).
+- **Filet** : `DB_IDLE_IN_TX_TIMEOUT_MS` (defaut 60000) : PostgreSQL ferme une session de l'API restee inactive dans une transaction.
+  Il ne couvre pas une session hors API (psql) ni une transaction qui travaille longtemps : voir ci-dessous.
+- **Trouver et lever la retenue** (base de l'API) :
+  ```sql
+  SELECT l.pid, (l.classid::bigint << 32 | l.objid::bigint) AS cle, a.state, now() - a.xact_start AS age, a.usename, left(a.query, 80)
+    FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+   WHERE l.locktype = 'advisory' AND l.mode = 'ShareLock' AND l.granted AND l.objsubid = 1
+     AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+   ORDER BY cle LIMIT 5;   -- la plus petite cle retient le curseur
+  SELECT pg_terminate_backend(<pid>);   -- apres verification : la transaction est annulee, rien n'est perdu (l'appareil renvoie)
+  ```
+- **Migration 013** : remplace la fonction du trigger `rf_bump_sync_version()` et ajoute `rf_sync_safe_cursor()` ; aucune donnee touchee, aucun
+  verrou de table. `down` restaure la fonction d'origine (retour a l'ancien comportement, sans retenue). Le retour a l'image precedente de l'API
+  avec 013 appliquee est compatible. Hypotheses : `sync_version_seq` en CACHE 1 ; pas de `session_replication_role = replica` sur les ecritures.
+
 ## 8. Brancher les vrais fournisseurs
 | Variable | Valeur | Effet |
 |---|---|---|
