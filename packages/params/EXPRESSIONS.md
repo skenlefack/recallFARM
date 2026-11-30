@@ -21,6 +21,9 @@ primary   := NUMBER | STRING | 'true' | 'false' | 'null' | IDENT | '(' expr ')' 
 args      := expr ( ',' expr )*
 ```
 
+- Appel : seul un **identifiant nu** est appelable (`size(x)`). Tout autre appelant (`a.b()`, `l[0](1)`, `subject.s.size()`)
+  est une erreur `syntax` à l'analyse, dans les trois moteurs (vecteurs `expressions.json`, revue v8-workflows M3).
+
 - Nombres : entiers ou décimaux (`12`, `0.5`). **Tous les nombres sont des flottants 64 bits** ;
   `7 / 2 == 3.5` (écart volontaire à CEL, plus intuitif pour les référents).
 - Chaînes : guillemets simples ou doubles, échappements `\\`, `\'`, `\"`, `\n`.

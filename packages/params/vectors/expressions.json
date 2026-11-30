@@ -52,6 +52,8 @@
     { "expr": "false && (1 / 0 > 0)", "value": false },
     { "expr": "1 +", "error": "syntax" },
     { "expr": "foo(1)", "error": "unknown_function" },
+    { "expr": "log.notes.size() > 0", "error": "syntax" },
+    { "expr": "[1, 2][0](1)", "error": "syntax" },
     { "expr": "1 / 0", "error": "division_by_zero" },
     { "expr": "log.notes + 1", "error": "null_operand" },
     { "expr": "'a' + 1", "error": "type" },
