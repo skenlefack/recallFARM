@@ -1,4 +1,4 @@
-# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (30), avec les bornes de `for:`
+# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (32), avec les bornes de `for:`
 # (jamais avant, toujours apres) et un cas negatif lorsque le seuil le permet.
 rule_files:
   - ../alerts.yml
@@ -459,6 +459,60 @@ tests:
             exp_annotations:
               summary: "Plus de 1 % de changements de synchro rejetes"
               action: "Regarder la version d'appli concernee ; geler le deploiement mobile"
+
+  - name: "SyncCursorStalled : lag > 0 pendant 10 min"
+    interval: 1m
+    input_series:
+      - series: "rf_sync_cursor_lag"
+        values: "0 0 5+0x40"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SyncCursorStalled
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: SyncCursorStalled
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Le curseur de synchro ne rattrape pas son retard depuis 10 min (transaction d'ecriture ouverte ?)"
+              action: "Chercher une transaction longue (pg_stat_activity, state idle in transaction) ; voir DEPLOIEMENT.md, section Curseur de synchro et migration 013"
+
+  - name: "SyncCursorStalled : un lag qui redescend a 0 ne declenche pas"
+    interval: 1m
+    input_series:
+      - series: "rf_sync_cursor_lag"
+        values: "3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SyncCursorStalled
+        exp_alerts: []
+
+  - name: "SyncCursorStalled : lag inconnu (NaN), pas d alerte"
+    interval: 1m
+    input_series:
+      - series: "rf_sync_cursor_lag"
+        values: "stale"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SyncCursorStalled
+        exp_alerts: []
+
+  - name: "SyncCursorStalledCritical : gele depuis 30 min"
+    interval: 1m
+    input_series:
+      - series: "rf_sync_cursor_lag"
+        values: "0 0 5+0x60"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: SyncCursorStalledCritical
+        exp_alerts: []
+      - eval_time: 34m
+        alertname: SyncCursorStalledCritical
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations:
+              summary: "Le curseur de synchro est gele depuis 30 min : aucun appareil ne recoit les changements des autres"
+              action: "Terminer la transaction qui bloque (pg_terminate_backend) ; voir DEPLOIEMENT.md, section Curseur de synchro et migration 013"
 
   - name: "OutboundQueueBacklog : 1200 messages"
     interval: 1m

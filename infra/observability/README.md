@@ -32,14 +32,14 @@ l'adresse publique.
 Le gateway nginx repond **404** a `/v1/metrics` (insensible a la casse, `/` final, doubles barres) : les metriques ne
 sont joignables que par le reseau interne.
 
-## Alertes (prometheus/alerts.yml : 30 regles, toutes testees par `promtool test rules`, bornes `for:` comprises)
+## Alertes (prometheus/alerts.yml : 32 regles, toutes testees par `promtool test rules`, bornes `for:` comprises)
 | Groupe | Alertes | Gravite |
 |---|---|---|
 | disponibilite | ApiDown (interne), PublicEndpointDown (publique), ProbeAbsent, TargetDown, ApiMetricsDown, PostgresDown, PostgresExporterAbsent, TlsCertificateExpiresSoon (< 14 j, sonde publique), DiskUsageHigh (> 75 %) | critical/warning |
 | sauvegardes | BackupStale (> 26 h), BackupMetricsAbsent, BackupLastAttemptFailed, PitrArchiveFailing, PitrBackupStale, PitrSidecarStale, PitrVerifyFailing, PitrVerifyStale, RestoreDrillStale (> 35 j) | critical/warning |
 | notification | AucunCanalAlerte, AlertmanagerDown | warning |
 | SLO | ApiErrorRateHigh (> 2 % sur 5 min, volume > 0,2 req/s), SyncPushLatencyHigh (p95 > 800 ms), SyncRejectedRateHigh | critical/warning |
-| messagerie | OutboundQueueBacklog (> 1000), SmsFailureRateHigh (> 5 %), SmsQueueLagHigh (> 15 min), PaymentWebhookPending (> 30 min), RemindersRecomputeFailing, MetricsCollectFailing, QueueGaugesAbsent | critical/warning |
+| messagerie | OutboundQueueBacklog (> 1000), SmsFailureRateHigh (> 5 %), SmsQueueLagHigh (> 15 min), PaymentWebhookPending (> 30 min), RemindersRecomputeFailing, MetricsCollectFailing, QueueGaugesAbsent, SyncCursorStalled (warning > 10 min) / SyncCursorStalledCritical (> 30 min : curseur de synchro gele, transaction d'ecriture ouverte) | critical/warning |
 
 Non couverts (Q-OBS-03) : passerelles IoT hors ligne, alertes critiques non acquittees, echecs de synchro par
 version d'appli (metriques applicatives a definir). Le disque est celui de la machine (`/`), pas de la base seule.

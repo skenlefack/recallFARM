@@ -46,4 +46,4 @@ Risque suivi N13 : `docker-socket-proxy` avec `CONTAINERS=1` autorise `GET /cont
 l'environnement de TOUS les conteneurs (mots de passe, jetons, cles S3). Proposition : lire les fichiers `json-file` de Docker
 (`/var/lib/docker/containers/*/*-json.log`) en lecture seule plutot que l'API, au prix d'un montage plus large mais sans acces a
 `inspect` ; ou limiter la lecture aux conteneurs de la pile par un reseau dedie. A decider avec securite-conformite.
-Le test unitaire des 30 regles est dans `prometheus/tests/` (promtool).
+Le test unitaire des 32 regles est dans `prometheus/tests/` (promtool).

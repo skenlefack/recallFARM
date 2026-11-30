@@ -189,6 +189,22 @@ groups:
         annotations:
           summary: "POST /v1/sync/push p95 superieur a 800 ms (SLO)"
           action: "Verifier la base (verrous, index) et la taille des lots"
+      - alert: SyncCursorStalled
+        # rf_sync_cursor_lag = ecart entre sync_version_seq et le curseur de pull sur. NaN si inconnu (comparaison fausse : pas d'alerte).
+        # Une transaction d'ecriture restee ouverte gele le curseur de TOUS les appareils.
+        expr: min_over_time(rf_sync_cursor_lag[10m]) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Le curseur de synchro ne rattrape pas son retard depuis 10 min (transaction d'ecriture ouverte ?)"
+          action: "Chercher une transaction longue (pg_stat_activity, state idle in transaction) ; voir DEPLOIEMENT.md, section Curseur de synchro et migration 013"
+      - alert: SyncCursorStalledCritical
+        expr: min_over_time(rf_sync_cursor_lag[30m]) > 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "Le curseur de synchro est gele depuis 30 min : aucun appareil ne recoit les changements des autres"
+          action: "Terminer la transaction qui bloque (pg_terminate_backend) ; voir DEPLOIEMENT.md, section Curseur de synchro et migration 013"
       - alert: SyncRejectedRateHigh
         # "replayed" (renvoi d'un changement deja acquitte) est exclu du denominateur : il ne dit rien de la qualite des changements neufs.
         expr: |
