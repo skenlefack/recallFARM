@@ -14,6 +14,7 @@ import { PostgresQueryRunner } from 'typeorm/driver/postgres/PostgresQueryRunner
 import { Logger } from '@nestjs/common';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { RESET_SQL, appUrl } from './db-harness';
 
 /** Sends an already encoded body (gzip) as is: superagent types a serializer as returning a string, a Buffer works at runtime. */
 const rawBody = ((b: Buffer) => b) as unknown as (obj: unknown) => string;
@@ -86,10 +87,10 @@ beforeAll(async () => {
   reloadConfig();
   const c = new Client({ connectionString: TEST_DB });
   await c.connect();
-  await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await c.query(RESET_SQL);
   await c.end();
   await runMigrations(TEST_DB);
-  app = await createApp({ databaseUrl: TEST_DB, logger: false });
+  app = await createApp({ databaseUrl: appUrl(TEST_DB), logger: false });
   await app.init();
   await runSeed(app);
   http = request(app.getHttpServer()) as unknown as ReturnType<typeof request>;

@@ -11,6 +11,7 @@ import { join, resolve } from 'path';
 import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { RESET_SQL, appUrl } from './db-harness';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const SOURCE_PACKS = resolve(__dirname, '../../../packages/params/packs');
@@ -124,9 +125,9 @@ async function sql(query: string, params: unknown[] = []): Promise<any[]> {
 beforeAll(async () => {
   process.env.PACKS_DIR = packsDir();
   reloadConfig();
-  await sql('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await sql(RESET_SQL);
   await runMigrations(TEST_DB);
-  app = await createApp({ databaseUrl: TEST_DB, logger: false });
+  app = await createApp({ databaseUrl: appUrl(TEST_DB), logger: false });
   await app.init();
   await prepareRuntime(app);
   // A filiere published BEFORE `entities` existed (the startup import now requires the field): served without entities.

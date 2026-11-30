@@ -11,8 +11,8 @@ val() { sed -n "s/^$1=//p" "$ENV" | tail -1 | sed 's/^["'"'"']//; s/["'"'"']$//'
 bad=0
 err() { echo "REFUSE : $*" >&2; bad=1; }
 EXAMPLE='change[-_]?me|dev-only|example|exemple|placeholder'
-declare -A MIN=( [JWT_ACCESS_SECRET]=32 [JWT_REFRESH_SECRET]=32 [PAYMENT_WEBHOOK_SECRET]=32 [METRICS_TOKEN]=16 [POSTGRES_PASSWORD]=16 [REDIS_PASSWORD]=16 )
-OPTIONAL_MIN=( INBOUND_SECRET:32 )
+declare -A MIN=( [JWT_ACCESS_SECRET]=32 [JWT_REFRESH_SECRET]=32 [PAYMENT_WEBHOOK_SECRET]=32 [METRICS_TOKEN]=16 [POSTGRES_PASSWORD]=16 [REDIS_PASSWORD]=16 [RF_OWNER_PASSWORD]=16 [RF_APP_PASSWORD]=16 )
+OPTIONAL_MIN=( INBOUND_SECRET:32 RF_MONITOR_PASSWORD:16 )
 if [ "$FIX" = --fix-missing ]; then
   for k in "${!MIN[@]}"; do grep -q "^$k=" "$ENV" || { echo "$k=$(openssl rand -hex 24)" >> "$ENV"; echo "secret ajoute : $k"; }; done
 fi

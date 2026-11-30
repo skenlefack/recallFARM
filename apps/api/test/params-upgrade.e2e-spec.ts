@@ -12,6 +12,7 @@ import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { check, response } from './openapi-contract';
+import { RESET_SQL, appUrl } from './db-harness';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const SOURCE_PACKS = resolve(__dirname, '../../../packages/params/packs');
@@ -59,7 +60,7 @@ async function sql(query: string, params: unknown[] = []): Promise<any[]> {
 async function start(packsDir: string): Promise<NestExpressApplication> {
   process.env.PACKS_DIR = packsDir;
   reloadConfig();
-  const app: NestExpressApplication = await createApp({ databaseUrl: TEST_DB, logger: false });
+  const app: NestExpressApplication = await createApp({ databaseUrl: appUrl(TEST_DB), logger: false });
   await app.init();
   try {
     await prepareRuntime(app);
@@ -87,7 +88,7 @@ async function resetDatabase(): Promise<void> {
   app = undefined;
   const c = new Client({ connectionString: TEST_DB });
   await c.connect();
-  await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await c.query(RESET_SQL);
   await c.end();
   await runMigrations(TEST_DB);
 }

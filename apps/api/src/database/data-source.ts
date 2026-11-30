@@ -1,5 +1,6 @@
 import { types } from 'pg';
 import { DataSource, DataSourceOptions } from 'typeorm';
+import { applyAppRoleGrants } from './app-role';
 import { ENTITIES } from './entities';
 import { InitSchema1761500000000 } from './migrations/1761500000000-InitSchema';
 import { OptionalPostgis1761500000001 } from './migrations/1761500000001-OptionalPostgis';
@@ -54,12 +55,16 @@ export function createDataSource(url = process.env.DATABASE_URL || 'postgres://r
   return new DataSource(dataSourceOptions(url, { extra: { max: 2 } }));
 }
 
-/** Runs pending migrations on the given database URL. */
+/**
+ * Runs pending migrations. Connection = the OWNER account: MIGRATION_DATABASE_URL, else the given url / DATABASE_URL (single-account
+ * development). With DB_APP_ROLE set, the grants of the application role are (re)applied afterwards, idempotently (app-role.ts).
+ */
 export async function runMigrations(url?: string): Promise<string[]> {
-  const ds = createDataSource(url);
+  const ds = createDataSource(url ?? (process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL));
   await ds.initialize();
   try {
     const done = await ds.runMigrations({ transaction: 'each' });
+    if (process.env.DB_APP_ROLE) await applyAppRoleGrants(ds, process.env.DB_APP_ROLE);
     return done.map((m) => m.name);
   } finally {
     await ds.destroy();

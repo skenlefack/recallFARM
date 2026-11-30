@@ -10,6 +10,7 @@ import type { DataSource } from 'typeorm';
 import { OPEN_PAYMENT_STATUSES } from '../src/billing/billing.service';
 import { executedMigrations, undoThrough } from './migration-steps';
 import { OPENAPI, response } from './openapi-contract';
+import { RESET_SQL } from './db-harness';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 
@@ -35,7 +36,7 @@ beforeAll(async () => {
   /* eslint-enable @typescript-eslint/no-var-requires */
   db = new Client({ connectionString: TEST_DB });
   await db.connect();
-  await db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await db.query(RESET_SQL);
   await runMigrations(TEST_DB);
   ds = createDataSource(TEST_DB);
   await ds.initialize();

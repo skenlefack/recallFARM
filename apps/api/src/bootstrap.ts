@@ -6,7 +6,9 @@ import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/error.filter';
 import { Errors } from './common/errors';
+import { DataSource } from 'typeorm';
 import { config } from './config';
+import { assertLeastPrivilegeRole } from './database/app-role';
 import { httpMetricsMiddleware } from './metrics/http-metrics.middleware';
 import { MetricsService } from './metrics/metrics.service';
 import { ParamsService } from './params/params.service';
@@ -81,6 +83,8 @@ export async function startBackgroundJobs(app: NestExpressApplication): Promise<
 
 /** Loads source packs on start (idempotent, never recomputes reminders itself) and mounts Swagger UI on /v1/docs. */
 export async function prepareRuntime(app: NestExpressApplication): Promise<void> {
+  // Production : le role de connexion doit etre le role applicatif (ni superutilisateur, ni proprietaire des tables), revue v7-audit M-A2.
+  if (config().production && !config().openapiExport) await assertLeastPrivilegeRole(app.get(DataSource));
   await app.get(ParamsService).ensureSourcePacks();
   // Swagger UI et openapi.json decrivent toute la surface de l'API : jamais publics en production (ENABLE_SWAGGER=1 pour une recette
   // fermee, derriere un acces restreint). Le contrat reste exporte dans apps/api/openapi.json par le script export-openapi.
