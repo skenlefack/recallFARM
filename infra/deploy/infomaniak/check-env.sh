@@ -32,6 +32,9 @@ low() { printf '%s' "$(val "$1")" | tr 'A-Z' 'a-z'; }
 if [ "$(low SEED_ON_START)" = true ] && [ "$(val ALLOW_DEMO_SEED)" != 1 ]; then
   err "SEED_ON_START=true sans ALLOW_DEMO_SEED=1 : le seed cree des comptes de demonstration connus (recette fictive seulement)"
 fi
+if [ "$(low SEED_ON_START)" = true ] && [ "$(val ALLOW_DEMO_SEED)" = 1 ] && ! printf '%s' "$(val DEMO_ADMIN_PHONE)" | grep -Eq '^\+[1-9][0-9]{7,14}$'; then
+  err "ALLOW_DEMO_SEED=1 exige DEMO_ADMIN_PHONE (numero E.164 qui vous appartient) : aucun numero reel n'est code en dur"
+fi
 [ "$(val NODE_ENV)" != production ] || [ -n "$(val TZ)" ] || err "TZ absent (obligatoire en production)"
 if [ "$bad" = 1 ]; then echo "Deploiement refuse : corriger $ENV (aucune valeur n'est affichee)." >&2; exit 1; fi
 echo ".env verifie : secrets valides, pas d'echo OTP, pas de seed de demonstration"

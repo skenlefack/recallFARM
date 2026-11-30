@@ -35,7 +35,9 @@ expect_refuse vide 's/^PAYMENT_WEBHOOK_SECRET=.*/PAYMENT_WEBHOOK_SECRET=/' 'PAYM
 expect_refuse identiques "s/^JWT_REFRESH_SECRET=.*/JWT_REFRESH_SECRET=$(printf 'a%.0s' {1..48})/" 'identique a un autre secret'
 expect_refuse inbound 's/^INBOUND_SECRET=.*/INBOUND_SECRET=CHANGE_ME_inbound/' 'INBOUND_SECRET'
 good | sed 's/^SEED_ON_START=.*/SEED_ON_START=true/' > "$T/recette"; echo "ALLOW_DEMO_SEED=1" >> "$T/recette"; run "$T/recette"
-[ "$rc" = 0 ] || ko "seed de recette explicite refuse : $out"; echo "[test] ok : seed accepte avec ALLOW_DEMO_SEED=1 (recette)"
+[ "$rc" = 1 ] && echo "$out" | grep -q DEMO_ADMIN_PHONE || ko "seed de recette sans DEMO_ADMIN_PHONE doit etre refuse : $out"; echo "[test] ok : ALLOW_DEMO_SEED=1 sans DEMO_ADMIN_PHONE refuse"
+echo "DEMO_ADMIN_PHONE=+33600000000" >> "$T/recette"; run "$T/recette"
+[ "$rc" = 0 ] || ko "seed de recette complet refuse : $out"; echo "[test] ok : seed accepte avec ALLOW_DEMO_SEED=1 et DEMO_ADMIN_PHONE (recette)"
 good | grep -v '^METRICS_TOKEN=' > "$T/manque"; before=$(grep -c . "$T/manque"); bash "$H" "$T/manque" --fix-missing >/dev/null 2>&1; rc=$?
 [ "$rc" = 0 ] && grep -q '^METRICS_TOKEN=' "$T/manque" && [ "$(grep -c '^JWT_ACCESS_SECRET=' "$T/manque")" = 1 ] || ko "--fix-missing"
 echo "[test] ok : --fix-missing ajoute le secret absent sans toucher aux autres"

@@ -1,3 +1,4 @@
+import { isProductionEnv } from '../common/env';
 import { readFileSync } from 'fs';
 import { ConnectorHttp, FetchFn } from './connector-http';
 import { ConnectorSpec, ProvidersConfig } from './connector.types';
@@ -86,7 +87,7 @@ export class ConnectorRegistry {
  * (payment webhooks included). Production therefore requires REDIS_URL as soon as a connector serves USSD.
  */
 export function assertUssdLockBackend(registry: ConnectorRegistry, env: NodeJS.ProcessEnv = process.env): void {
-  const production = (env.NODE_ENV || 'development') === 'production';
+  const production = isProductionEnv(env);
   const ussd = Object.entries(registry.config.connectors).filter(([, c]) => !!c.ussd).map(([n]) => n);
   if (production && ussd.length && !env.REDIS_URL) {
     throw new ConnectorConfigError(`REDIS_URL requis en production : le connecteur ${ussd.join(', ')} sert l'USSD (verrous de session)`);
