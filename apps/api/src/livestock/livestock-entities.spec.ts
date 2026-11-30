@@ -19,6 +19,8 @@ describe('LivestockService without a resolved species (R-SPEC-3)', () => {
 
   it('dog: 422 fields.species when no filiere defines the dog entity', async () => {
     await expect(service().upsertDog(user, 'f1', { id: 'd1', name: 'N', sex: 'M' })).rejects.toMatchObject({ response: { error: { fields: { species: expect.any(String) } } } });
+    // species joins the other errors instead of hiding them
+    await expect(service().upsertDog(user, 'f1', { id: 'd1', sex: 'X' })).rejects.toMatchObject({ response: { error: { fields: { species: expect.any(String), name: expect.any(String), sex: expect.any(String) } } } });
   });
 
   it('batch: 422 fields.species when neither the column nor the farm entity gives a species', async () => {

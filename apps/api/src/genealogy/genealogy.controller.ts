@@ -66,18 +66,20 @@ export class GenealogyController {
     const sireTable = await this.tableOf(dto.sire_id, dto.sire_type);
     const damTable = await this.tableOf(dto.dam_id, dto.dam_type);
     if (!sireTable || !damTable) throw Errors.notFound('Reproducteur');
+    const one = async (table: 'dogs' | 'animals', id: string) => {
+      const found: Array<{ id: string; farm_id: string; sex: string }> = await this.ds.query(`SELECT id, farm_id, sex FROM ${table} WHERE id = $1 AND deleted_at IS NULL`, [id]);
+      return found[0];
+    };
+    const sire = await one(sireTable, dto.sire_id);
+    const dam = await one(damTable, dto.dam_id);
+    if (!sire || !dam) throw Errors.notFound('Reproducteur');
+    // Access first on every row found: nothing about the other table is revealed before authorisation.
+    await this.access.farm(user, sire.farm_id);
+    if (dam.farm_id !== sire.farm_id) await this.access.farm(user, dam.farm_id);
     if (sireTable !== damTable) throw Errors.validation({ dam_id: 'les deux reproducteurs doivent être de même type (chien ou animal)' });
     const table = sireTable;
     const generations = dto.generations ?? 4;
     const threshold = dto.threshold ?? 0.0625;
-    const rows: Array<{ id: string; farm_id: string; sex: string }> = await this.ds.query(`SELECT id, farm_id, sex FROM ${table} WHERE id = ANY($1) AND deleted_at IS NULL`, [
-      [dto.sire_id, dto.dam_id],
-    ]);
-    const sire = rows.find((r) => r.id === dto.sire_id);
-    const dam = rows.find((r) => r.id === dto.dam_id);
-    if (!sire || !dam) throw Errors.notFound('Reproducteur');
-    await this.access.farm(user, sire.farm_id);
-    if (dam.farm_id !== sire.farm_id) await this.access.farm(user, dam.farm_id);
     const fields: Record<string, string> = {};
     if (sire.sex !== 'M') fields.sire_id = 'le père doit être un mâle';
     if (dam.sex !== 'F') fields.dam_id = 'la mère doit être une femelle';

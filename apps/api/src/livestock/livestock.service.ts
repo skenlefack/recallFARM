@@ -9,6 +9,7 @@ import { Animal, Batch, Dog, Farm, HealthEvent } from '../database/entities';
 import { WriteOpts } from '../health/health-events.service';
 import { RemindersService } from '../health/reminders.service';
 import { entityValidity } from '../params/engine/validity';
+import { normalise } from '../params/engine/entities';
 import { validateForm } from '../params/engine/forms';
 import { Resolved } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
@@ -101,9 +102,12 @@ export class LivestockService {
     const merged = existing ? { ...this.serializeBatch(existing), ...clean, attributes: { ...existing.attributes, ...(input.attributes ?? {}) } } : clean;
     const resolved = await this.params.resolveFarm(farm);
     // Species: the provided column first, else the farm's batch entity (ENGINES.md §4.3); never a coded default.
-    const species = typeof merged.species === 'string' && merged.species ? merged.species : (await this.params.entityOf('batch', farm, resolved))?.species;
-    if (!species) throw Errors.validation({ species: "espèce à préciser : aucune filière de la ferme n'en définit pour les lots" });
-    const { errors, attributes } = this.formErrors(resolved, 'batch', species, { ...merged, species }, !!opts.partial && !!existing);
+    // A column made of blanks counts as absent (normalise, ENGINES.md §1, never trim()).
+    const column = typeof merged.species === 'string' && normalise(merged.species) !== '' ? merged.species : null;
+    const species = column ?? (await this.params.entityOf('batch', farm, resolved))?.species ?? null;
+    const { errors, attributes } = species
+      ? this.formErrors(resolved, 'batch', species, { ...merged, species }, !!opts.partial && !!existing)
+      : { errors: { species: "espèce à préciser : aucune filière de la ferme n'en définit pour les lots" } as Record<string, string>, attributes: (merged.attributes ?? {}) as Record<string, unknown> };
     if (!merged.name) errors.name = errors.name ?? 'obligatoire';
     if (!merged.start_date || !isDateString(merged.start_date)) errors.start_date = errors.start_date ?? 'date attendue (AAAA-MM-JJ)';
     if (!Number.isInteger(merged.initial_count) || (merged.initial_count as number) < 1) errors.initial_count = errors.initial_count ?? 'entier ≥ 1';
@@ -255,8 +259,9 @@ export class LivestockService {
     const merged = existing ? { ...this.serializeDog(existing), ...clean, attributes: { ...existing.attributes, ...(input.attributes ?? {}) } } : clean;
     const resolved = await this.params.resolveFarm(farm);
     const entity = await this.params.entityOf('dog', farm, resolved);
-    if (!entity) throw Errors.validation({ species: "espèce à préciser : aucune filière disponible ne définit le chien" });
-    const { errors, attributes } = this.formErrors(resolved, 'dog', entity.species, merged, !!opts.partial && !!existing);
+    const { errors, attributes } = entity
+      ? this.formErrors(resolved, 'dog', entity.species, merged, !!opts.partial && !!existing)
+      : { errors: { species: "espèce à préciser : aucune filière disponible ne définit le chien" } as Record<string, string>, attributes: (merged.attributes ?? {}) as Record<string, unknown> };
     if (!merged.name) errors.name = errors.name ?? 'obligatoire';
     if (!['M', 'F'].includes(merged.sex as string)) errors.sex = errors.sex ?? 'M ou F';
     if (merged.birth_date && (!isDateString(merged.birth_date) || (merged.birth_date as string) > todayIn())) errors.birth_date = 'date passée attendue';
@@ -267,7 +272,7 @@ export class LivestockService {
     Object.assign(row, pick(merged as Record<string, unknown>, DOG_COLUMNS), {
       identification_type: (merged.identification_type as string) ?? (merged.chip_number ? 'puce' : null),
       attributes,
-      param_version: this.params.subjectParamVersion(resolved, entity),
+      param_version: this.params.subjectParamVersion(resolved, entity ?? null),
       updated_by: user.id,
       deleted_at: null,
       last_device_id: opts.deviceId ?? null,

@@ -53,7 +53,7 @@ function packsDir(): string {
     },
     {
       ...base,
-      pack: 'filiere.omega',
+      pack: 'filiere.zomega',
       speculations: ['omega'],
       objects: [
         { kind: 'species_profile', code: 'esp_o', management: 'individuel', categories: ['adulte'] },
@@ -125,7 +125,7 @@ beforeAll(async () => {
   await prepareRuntime(app);
   // A filiere published BEFORE `entities` existed (the startup import now requires the field): served without entities.
   await sql(`UPDATE param_pack_versions SET status = 'publie', published_at = now()
-              WHERE pack_id = (SELECT id FROM param_packs WHERE code = 'filiere.omega')`);
+              WHERE pack_id = (SELECT id FROM param_packs WHERE code = 'filiere.zomega')`);
   app.get(ParamsService).invalidate();
   http = request(app.getHttpServer()) as unknown as ReturnType<typeof request>;
 });
@@ -185,17 +185,22 @@ describe('dog entity and validity (R-SPEC-3)', () => {
     expect((await http.get(`/v1/dogs/${id}`).set(auth(owner)).expect(200)).body).toMatchObject({ rabies_status: 'expire', rabies_valid_until: addDays(today, -50) });
   });
 
-  it('RG-PAR-03 : ferme sans filiere du chien (repli) : chien accepte, param_version avec le pack de repli (premier par code)', async () => {
+  it('RG-PAR-03 : ferme sans filiere du chien (repli) : chien accepte, param_version exact avec le pack de repli, validite par la regle declaree du repli', async () => {
     const id = randomUUID();
     const r = await dog(alpha, alphaOwner, { id }).expect(201);
-    expect(r.body.param_version).toMatch(/\+filiere\.omega@1\.0\.0$/);
+    expect(r.body.param_version).toBe('global.core@1.0.0+filiere.alpha@1.0.0+pays.CM@1.1.0+filiere.zeta@1.0.0');
     expect((await http.get(`/v1/dogs/${id}`).set(auth(alphaOwner)).expect(200)).body.rabies_status).toBe('inconnu');
+    // The fallback disease is not in the farm's own stack (the API refuses the act): the act is stored directly.
+    const date = addDays(today, -40);
+    const farmRow = await sql('SELECT farm_id FROM dogs WHERE id = $1', [id]);
+    await sql(`INSERT INTO health_events (id, farm_id, subject_type, subject_id, event_type, event_date, disease) VALUES ($1, $2, 'dog', $3, 'vaccination', $4, 'mal_z')`, [randomUUID(), farmRow[0].farm_id, id, date]);
+    expect((await http.get(`/v1/dogs/${id}`).set(auth(alphaOwner)).expect(200)).body).toMatchObject({ rabies_status: 'a_jour', rabies_valid_until: addDays(date, 200) });
   });
 
   it('filiere servie sans entities (implicite) : chien accepte, validite par la recurrence a certificat', async () => {
     const id = randomUUID();
     const r = await dog(omega, omegaOwner, { id }).expect(201);
-    expect(r.body.param_version).not.toContain('filiere.zeta');
+    expect(r.body.param_version).toBe('global.core@1.0.0+filiere.zomega@1.0.0+pays.CM@1.1.0');
     const date = addDays(today, -20);
     await act(omegaOwner, id, 'mal_o', date).expect(201);
     expect((await http.get(`/v1/dogs/${id}`).set(auth(omegaOwner)).expect(200)).body).toMatchObject({ rabies_status: 'a_jour', rabies_valid_until: addDays(date, 50) });
@@ -213,6 +218,10 @@ describe('dog entity and validity (R-SPEC-3)', () => {
     expect((await mk(alpha, { species: 'esp_x' }, alphaOwner).expect(201)).body.species).toBe('esp_x');
     const none = await mk(omega, {}, omegaOwner).expect(422);
     expect(none.body.error.fields).toHaveProperty('species');
+    // blank column = absent (m4); species joins the other errors (m5)
+    expect((await mk(alpha, { species: '   ' }, alphaOwner).expect(201)).body.species).toBe('esp_a');
+    const both = await mk(omega, { species: '   ', name: '' }, omegaOwner).expect(422);
+    expect(Object.keys(both.body.error.fields)).toEqual(expect.arrayContaining(['species', 'name']));
   });
 });
 
@@ -224,8 +233,11 @@ describe('sujets du recalcul (R-SPEC-4)', () => {
     const id = randomUUID();
     await http.post(`/v1/farms/${f}/dogs`).set(auth(token)).send({ id, name: 'R1', sex: 'M', attributes: { taille_z: 'x' } }).expect(201);
     const cache = new Map<string, string | null>();
+    const spy = jest.spyOn(ParamsService.prototype, 'entityOf');
     const a = await subjects.load('dog', id, { speciesCache: cache });
     const b = await subjects.load('dog', id, { speciesCache: cache });
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
     expect([a.species, b.species]).toEqual(['esp_z', 'esp_z']);
     expect([...cache.entries()]).toEqual([[f, 'esp_z']]);
     expect(subjects.fromDog(a.entity, null)).toMatchObject({ species: '', type: 'dog' });
@@ -268,5 +280,7 @@ describe('mating-check sans sire_type (R-SPEC-4)', () => {
     expect(mixed.body.error.fields).toHaveProperty('dam_id');
     await http.post('/v1/mating-checks').set(auth(owner)).send({ sire_id: ids.m, dam_id: ids.f }).expect(422);
     await http.post('/v1/mating-checks').set(auth(other)).send({ species: 'x', sire_id: ids.m, dam_id: ids.f }).expect(403);
+    // access is checked on every row found before the mixed-types 422 (m1)
+    await http.post('/v1/mating-checks').set(auth(other)).send({ species: 'x', sire_id: ids.m, dam_id: ids.af }).expect(403);
   });
 });
