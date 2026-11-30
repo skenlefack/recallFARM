@@ -248,28 +248,35 @@ class Evaluator {
         }
       case 'days_between':
         {
-          final a = _date(eval(args[0]));
-          final b = _date(eval(args[1]));
+          // Whole days between the two INSTANTS, truncated toward zero (TS `daysBetween`): a time of day counts.
+          final a = _instant(eval(args[0]));
+          final b = _instant(eval(args[1]));
           return b.difference(a).inDays.toDouble();
         }
       case 'add_days':
         {
-          final d = _date(eval(args[0]));
+          // Calendar day written in the argument (its first 10 characters, TS `addDays`), not the UTC day.
+          final raw = eval(args[0]);
+          _date(raw);
+          final s = raw as String;
+          final d = parseDateLoose(s.length > 10 ? s.substring(0, 10) : s);
+          if (d == null) throw const ExprError('type');
           final n = _num(eval(args[1]));
           if (n != n.truncateToDouble()) throw const ExprError('type');
           return formatDate(DateTime.utc(d.year, d.month, d.day + n.toInt()));
         }
       case 'age_days':
         {
-          final d = _date(eval(args[0]));
+          final d0 = eval(args[0]);
+          _date(d0);
           // `now` is a context variable (EXPRESSIONS.md): the engine reads no clock, like the TS twin. The
           // caller passes the business date (`Dates.today()`, server `todayIn()`); absent or not a date: null_operand.
           final nowRaw = context['now'];
           if (nowRaw is! String || !_isDateString(nowRaw.length > 10 ? nowRaw.substring(0, 10) : nowRaw)) {
             throw const ExprError('null_operand');
           }
-          final now = _date(nowRaw);
-          return now.difference(d).inDays.toDouble();
+          // Same as days_between(d, now): instants, a time of day in `now` counts (TS `daysBetween(d, now)`).
+          return _instant(nowRaw).difference(_instant(d0)).inDays.toDouble();
         }
     }
     throw const ExprError('unknown_function');
@@ -304,6 +311,17 @@ class Evaluator {
   }
 
   static final RegExp _strictYmd = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+
+  /// Instant of a date argument, like TS `parseDateMs`: `YYYY-MM-DD` = UTC midnight, otherwise the ISO
+  /// timestamp itself (time and offset kept). Not a date: `type`.
+  static DateTime _instant(Object? v) {
+    if (v == null) throw const ExprError('null_operand');
+    if (v is! String) throw const ExprError('type');
+    if (_strictYmd.hasMatch(v)) return _date(v);
+    final t = DateTime.tryParse(v);
+    if (t == null) throw const ExprError('type');
+    return t.toUtc();
+  }
 
   static DateTime _date(Object? v) {
     if (v == null) throw const ExprError('null_operand');

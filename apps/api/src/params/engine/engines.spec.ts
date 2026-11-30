@@ -8,9 +8,10 @@ const basePacks = loadPacksFromDir();
 
 describe('vectors/expressions.json', () => {
   const v = loadVectors('expressions');
-  for (const c of v.cases as Array<{ expr: string; value?: unknown; error?: string }>) {
-    it(`${c.expr}`, () => {
-      const r = evaluate(c.expr, v.context);
+  // A case may carry its own `context` (version 2): its keys replace those of the common context (shallow).
+  for (const c of v.cases as Array<{ expr: string; context?: Record<string, unknown>; value?: unknown; error?: string }>) {
+    it(c.context ? `${c.expr} ${JSON.stringify(c.context)}` : c.expr, () => {
+      const r = evaluate(c.expr, { ...v.context, ...(c.context ?? {}) });
       if (c.error) {
         expect(r).toMatchObject({ ok: false, error: c.error });
       } else {

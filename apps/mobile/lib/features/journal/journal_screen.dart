@@ -255,6 +255,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     Widget body;
     Subject? subject;
     FormEngine? engine;
+    Map<String, Object?> exprContext = const {};
     if (speciesAsync.hasError && !speciesAsync.hasValue) {
       body = const SpeciesErrorView();
     } else if (subjects == null || res == null || !speciesAsync.hasValue) {
@@ -276,6 +277,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
         } else {
           final e = FormEngine(spec);
           engine = e;
+          exprContext = _ctx(subject, res, speciesOf);
           final s = subject;
           Future.microtask(() => _loadExisting(s, e));
           body = ListView(
@@ -288,7 +290,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                 values: _values,
                 onChanged: (v) => setState(() => _values = v),
                 label: (k) => res.label(k, lang),
-                exprContext: _ctx(subject, res, speciesOf),
+                exprContext: exprContext,
                 showErrors: _showErrors,
                 iotValues: _iot,
                 hiddenFields: const {'notes'},
@@ -301,7 +303,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       }
     }
 
-    final filled = engine == null ? 0 : _completion(engine);
+    final filled = engine == null ? 0 : journalCompletion(engine, _values, exprContext);
     final saveSubject = subject;
     final saveEngine = engine;
     return Scaffold(
@@ -365,14 +367,6 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     );
   }
 
-  /// 0..3 segments: share of visible fields filled in.
-  int _completion(FormEngine engine) {
-    final ev = engine.evaluate(_values, validate: false);
-    final fields = engine.spec.fields.where((f) => f.type != 'computed' && ev.isVisible(f.code)).toList();
-    if (fields.isEmpty) return 0;
-    final filled = fields.where((f) => _values[f.code] != null && _values[f.code].toString().isNotEmpty).length;
-    return (filled / fields.length * 3).ceil().clamp(0, 3).toInt();
-  }
 
   Widget _subjectAndDate(BuildContext context, List<Subject> subjects, Subject current, String lang) {
     final active = subjects.where((s) => s is! Batch || s.isActive).toList();
@@ -439,4 +433,15 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       ),
     );
   }
+}
+
+/// 0..3 segments: share of visible fields filled in. Visibility is evaluated with the SAME context as the
+/// form ([context] = journal date as `now`, subject, log), not the device day.
+@visibleForTesting
+int journalCompletion(FormEngine engine, Map<String, Object?> values, Map<String, Object?> context) {
+  final ev = engine.evaluate(values, context: context, validate: false);
+  final fields = engine.spec.fields.where((f) => f.type != 'computed' && ev.isVisible(f.code)).toList();
+  if (fields.isEmpty) return 0;
+  final filled = fields.where((f) => values[f.code] != null && values[f.code].toString().isNotEmpty).length;
+  return (filled / fields.length * 3).ceil().clamp(0, 3).toInt();
 }

@@ -280,8 +280,10 @@ function evalCall(node: Extract<Node, { t: 'call' }>, s: State): unknown {
       arity(name, a, 1);
       const d = dateArg(ev(0));
       const now = s.ctx.now;
+      // Absent, or not starting with a date: null_operand. Starts with a date but unreadable beyond: type, like any
+      // date argument (EXPRESSIONS.md, Q-EXPR-01) - never NaN.
       if (typeof now !== 'string' || !isDateString(now.slice(0, 10))) throw new ExprError('null_operand', 'now is not set');
-      return daysBetween(d, now);
+      return daysBetween(d, dateArg(now));
     }
     default:
       throw new ExprError('unknown_function', `unknown function ${name}`);

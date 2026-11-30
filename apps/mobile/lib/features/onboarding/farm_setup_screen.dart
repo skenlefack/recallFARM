@@ -121,10 +121,9 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
         });
       }
     }
-    // The farm becomes the session's first, then the draft is erased: killed in between, the next launch finds
-    // the draft (same id, upsert) or the farm already set, never a second farm.
-    await session.setFarm(farmId);
-    await db.setKv(_draftKey, null);
+    // The farm becomes the session's and the draft is erased in ONE transaction: killed before, the next launch
+    // finds the draft (same id, upsert); after, the farm is set and the draft gone. Never a second farm.
+    await session.setFarm(farmId, clearKv: const [_draftKey]);
   }
 
   @override

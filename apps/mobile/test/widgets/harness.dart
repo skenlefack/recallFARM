@@ -54,6 +54,14 @@ class FakeDb implements LocalDb {
     }
   }
 
+  /// All or nothing, like `LocalDb.setKvAll` (one SQLite transaction).
+  @override
+  Future<void> setKvAll(Map<String, String?> entries) async {
+    for (final e in entries.entries) {
+      await setKv(e.key, e.value);
+    }
+  }
+
   @override
   Future<Map<String, dynamic>?> getKvJson(String key) async {
     final v = kv[key];
@@ -341,11 +349,17 @@ class FakeSession extends ChangeNotifier implements AppSession {
     notifyListeners();
   }
 
+  /// Database of the rig: `setFarm(clearKv:)` erases those keys with the farm, all or nothing (one transaction).
+  FakeDb? db;
+
   @override
-  Future<void> setFarm(String id) async {
+  Future<void> setFarm(String id, {List<String> clearKv = const []}) async {
     if (failSetFarm) throw StateError('killed before setFarm completed');
     farmId = id;
     farms.add(id);
+    for (final k in clearKv) {
+      db?.kv.remove(k);
+    }
     notifyListeners();
   }
 
@@ -435,6 +449,7 @@ class Rig {
         entitlements = FakeEntitlements(entitlements),
         session = FakeSession()..speculations = speculations,
         sync = FakeSync() {
+    session.db = this.db;
     this.db.seed('farms', [farm ?? {...farmRow(), 'speculations': speculations}]);
     this.db.kv['consents_synced'] = '1'; // normal state: consents read from the server once
   }

@@ -11,8 +11,11 @@ void main() {
   group('expressions.json (shared vectors)', () {
     for (final c in cases) {
       final expr = c['expr'] as String;
-      test(expr, () {
-        final r = Expressions.evaluate(expr, context);
+      // A case may carry its own `context` (version 2): its keys replace those of the common context (shallow).
+      final own = c['context'] as Map?;
+      final ctx = own == null ? context : {...context, ...Map<String, Object?>.from(own)};
+      test(own == null ? expr : '$expr $own', () {
+        final r = Expressions.evaluate(expr, ctx);
         if (c.containsKey('error')) {
           expect(r.ok, isFalse, reason: 'expected error ${c['error']}, got $r');
           expect(r.error, c['error']);
