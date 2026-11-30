@@ -101,11 +101,22 @@ export class GenealogyController {
       common_ancestors: r.common,
       threshold,
     };
-    await this.ds.getRepository(MatingCheck).save({
-      id: result.id, farm_id: sire.farm_id, species: dto.species, sire_type: table === 'dogs' ? 'dog' : 'animal', sire_id: dto.sire_id,
-      dam_type: table === 'dogs' ? 'dog' : 'animal', dam_id: dto.dam_id, expected_coef: coef, complete, generations_used: generations,
-      threshold, verdict: complete ? result.verdict : `minore_${result.verdict}`, common_ancestors: r.common, checked_by: user.id,
-    });
+    // Never an UPDATE through a client id (revue contrats v6 M1 sweep): insert or nothing; a replay of the same farm keeps
+    // the stored check, an id already used by another farm is a 409 that reveals nothing of it.
+    await this.ds
+      .getRepository(MatingCheck)
+      .createQueryBuilder()
+      .insert()
+      .into(MatingCheck)
+      .values({
+        id: result.id, farm_id: sire.farm_id, species: dto.species, sire_type: table === 'dogs' ? 'dog' : 'animal', sire_id: dto.sire_id,
+        dam_type: table === 'dogs' ? 'dog' : 'animal', dam_id: dto.dam_id, expected_coef: coef, complete, generations_used: generations,
+        threshold, verdict: complete ? result.verdict : `minore_${result.verdict}`, common_ancestors: r.common, checked_by: user.id,
+      })
+      .orIgnore()
+      .execute();
+    const stored = await this.ds.getRepository(MatingCheck).findOne({ where: { id: result.id } });
+    if (!stored || stored.farm_id !== sire.farm_id) throw Errors.conflict('Identifiant de vérification déjà utilisé : en générer un autre');
     return result;
   }
 

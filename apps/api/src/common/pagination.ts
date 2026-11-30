@@ -4,7 +4,7 @@ import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { Errors } from './errors';
 
 export class PageQuery {
-  @ApiPropertyOptional({ default: 50, maximum: 500 })
+  @ApiPropertyOptional({ type: 'integer', default: 50, minimum: 1, maximum: 500 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -27,9 +27,28 @@ export function decodeCursor(cursor?: string): number {
   if (!cursor) return 0;
   try {
     const o = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    if (typeof o.o === 'number' && o.o >= 0) return o.o;
+    // A forged offset (1e300, Infinity, 1.5, -1) is a 422, never a 500 of the database (revue contrats v6 M2).
+    if (Number.isSafeInteger(o?.o) && o.o >= 0) return o.o;
   } catch {
-    /* fallthrough */
+    /* unreadable cursor: refused below */
+  }
+  throw Errors.validation({ cursor: 'curseur invalide' });
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PG_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+
+/** Keyset cursor (timestamp with microseconds, id) of a list ordered by (created_at DESC, id DESC). */
+export function encodeKeyset(at: string, id: string): string {
+  return Buffer.from(JSON.stringify({ k: at, i: id })).toString('base64url');
+}
+
+export function decodeKeyset(cursor: string): { at: string; id: string } {
+  try {
+    const o = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (typeof o?.k === 'string' && PG_TIMESTAMP.test(o.k) && !Number.isNaN(Date.parse(o.k)) && typeof o.i === 'string' && UUID.test(o.i)) return { at: o.k, id: o.i };
+  } catch {
+    /* unreadable cursor: refused below */
   }
   throw Errors.validation({ cursor: 'curseur invalide' });
 }

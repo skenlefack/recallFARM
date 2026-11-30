@@ -1,8 +1,9 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
-import { DashboardErrorView, DashboardView } from './organisations.views';
+import { ApiBearerAuth, ApiExtraModels, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
+import { CoverageCellMaskedView, CoverageCellShownView, DashboardErrorView, DashboardView } from './organisations.views';
 import { IsArray, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
+import { Errors } from '../common/errors';
 import { decodeCursor, encodeCursor, PageQuery } from '../common/pagination';
 import { OrganisationsService } from './organisations.service';
 
@@ -43,6 +44,7 @@ async function page<T>(q: PageQuery, fetch: (offset: number, take: number) => Pr
   return { data: rows.slice(0, limit), next_cursor: rows.length > limit ? encodeCursor(offset + limit) : null };
 }
 
+@ApiExtraModels(CoverageCellMaskedView, CoverageCellShownView)
 @ApiTags('organisations')
 @ApiBearerAuth()
 @Controller()
@@ -77,8 +79,8 @@ export class OrganisationsController {
 
   @Get('organisations/:id/dashboard')
   @ApiOkResponse({ type: DashboardView })
-  @ApiUnprocessableEntityResponse({ type: DashboardErrorView, description: 'VALIDATION_ERROR : fields.disease (aucune maladie par defaut ou maladie inconnue des packs resolus), fields.week' })
-  dashboard(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query() q: DashboardQuery) {
+  @ApiUnprocessableEntityResponse({ type: DashboardErrorView, description: 'VALIDATION_ERROR : fields.disease (aucune maladie par defaut ou maladie inconnue des packs resolus), fields.week, fields.id (identifiant d organisation qui n est pas un UUID)' })
+  dashboard(@CurrentUser() u: AuthUser, @Param('id', new ParseUUIDPipe({ exceptionFactory: () => Errors.validation({ id: 'UUID attendu' }) })) id: string, @Query() q: DashboardQuery) {
     return this.orgs.dashboard(u, id, q.week, q.speculation, q.disease);
   }
 

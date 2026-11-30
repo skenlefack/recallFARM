@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
 
 /**
  * Response of GET /organisations/{id}/dashboard (OrganisationsService.dashboard), described for the contract tests
@@ -36,14 +36,26 @@ export class DashboardWeekView {
   @ApiProperty() confirmed: number;
 }
 
-export class CoverageCellView {
+/** Cell under k_min farms (RG-SUR-02): neither rate nor farm count, by contract. */
+export class CoverageCellMaskedView {
   @ApiProperty({ description: 'Localite' }) zone: string;
-  @ApiProperty({ type: Number, nullable: true, description: 'Taux de couverture (%) ; null si la cellule est masquee' }) rate: number | null;
-  @ApiProperty({ description: 'Moins de k_min fermes : taux et nombre de fermes caches (RG-SUR-02)' }) masked: boolean;
+  @ApiProperty({ type: 'null', description: 'Toujours null : taux cache' }) rate: null;
+  @ApiProperty({ allOf: [{ type: 'boolean', enum: [true] }] }) masked: true;
   @ApiProperty() q: number;
   @ApiProperty() r: number;
-  @ApiPropertyOptional({ description: 'Nombre de fermes ; absent si la cellule est masquee' }) farms?: number;
 }
+
+/** Cell of k_min farms or more: rate and farm count shown. */
+export class CoverageCellShownView {
+  @ApiProperty({ description: 'Localite' }) zone: string;
+  @ApiProperty({ description: 'Taux de couverture (%)' }) rate: number;
+  @ApiProperty({ allOf: [{ type: 'boolean', enum: [false] }] }) masked: false;
+  @ApiProperty() q: number;
+  @ApiProperty() r: number;
+  @ApiProperty({ description: 'Nombre de fermes (au moins k_min)' }) farms: number;
+}
+
+export type CoverageCellView = CoverageCellMaskedView | CoverageCellShownView;
 
 export class DashboardCoverageView {
   @ApiProperty({ example: 'maladie_a', description: 'Maladie couverte : ?disease=, sinon celle tiree des packs servis' }) disease: string;
@@ -51,7 +63,12 @@ export class DashboardCoverageView {
   @ApiProperty() period_days: number;
   @ApiProperty() window_days: number;
   @ApiProperty({ description: 'Seuil de k-anonymat (RG-SUR-02)' }) k_min: number;
-  @ApiProperty({ type: [CoverageCellView] }) cells: CoverageCellView[];
+  @ApiProperty({
+    type: 'array',
+    items: { oneOf: [{ $ref: getSchemaPath(CoverageCellMaskedView) }, { $ref: getSchemaPath(CoverageCellShownView) }] },
+    description: 'Cellule masquee (moins de k_min fermes : rate null, sans farms) ou visible (rate et farms), RG-SUR-02',
+  })
+  cells: CoverageCellView[];
 }
 
 export class DashboardTodoView {

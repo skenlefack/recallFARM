@@ -944,15 +944,17 @@
         ],
         "type": "object"
       },
-      "CoverageCellView": {
+      "CoverageCellMaskedView": {
         "properties": {
-          "farms": {
-            "description": "Nombre de fermes ; absent si la cellule est masquee",
-            "type": "number"
-          },
           "masked": {
-            "description": "Moins de k_min fermes : taux et nombre de fermes caches (RG-SUR-02)",
-            "type": "boolean"
+            "allOf": [
+              {
+                "enum": [
+                  true
+                ],
+                "type": "boolean"
+              }
+            ]
           },
           "q": {
             "type": "number"
@@ -961,11 +963,8 @@
             "type": "number"
           },
           "rate": {
-            "description": "Taux de couverture (%) ; null si la cellule est masquee",
-            "type": [
-              "number",
-              "null"
-            ]
+            "description": "Toujours null : taux cache",
+            "type": "null"
           },
           "zone": {
             "description": "Localite",
@@ -978,6 +977,47 @@
           "masked",
           "q",
           "r"
+        ],
+        "type": "object"
+      },
+      "CoverageCellShownView": {
+        "properties": {
+          "farms": {
+            "description": "Nombre de fermes (au moins k_min)",
+            "type": "number"
+          },
+          "masked": {
+            "allOf": [
+              {
+                "enum": [
+                  false
+                ],
+                "type": "boolean"
+              }
+            ]
+          },
+          "q": {
+            "type": "number"
+          },
+          "r": {
+            "type": "number"
+          },
+          "rate": {
+            "description": "Taux de couverture (%)",
+            "type": "number"
+          },
+          "zone": {
+            "description": "Localite",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone",
+          "rate",
+          "masked",
+          "q",
+          "r",
+          "farms"
         ],
         "type": "object"
       },
@@ -1322,8 +1362,16 @@
       "DashboardCoverageView": {
         "properties": {
           "cells": {
+            "description": "Cellule masquee (moins de k_min fermes : rate null, sans farms) ou visible (rate et farms), RG-SUR-02",
             "items": {
-              "$ref": "#/components/schemas/CoverageCellView"
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CoverageCellMaskedView"
+                },
+                {
+                  "$ref": "#/components/schemas/CoverageCellShownView"
+                }
+              ]
             },
             "type": "array"
           },
@@ -4130,7 +4178,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -4612,7 +4661,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -5622,7 +5672,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -5712,7 +5763,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -5795,7 +5847,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -5878,7 +5931,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -5993,7 +6047,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -6076,7 +6131,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -6255,7 +6311,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -6338,7 +6395,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -6705,7 +6763,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -7253,7 +7312,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -7650,7 +7710,7 @@
                 }
               }
             },
-            "description": "VALIDATION_ERROR : fields.disease (aucune maladie par defaut ou maladie inconnue des packs resolus), fields.week"
+            "description": "VALIDATION_ERROR : fields.disease (aucune maladie par defaut ou maladie inconnue des packs resolus), fields.week, fields.id (identifiant d organisation qui n est pas un UUID)"
           }
         },
         "security": [
@@ -7682,7 +7742,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -7737,7 +7798,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -7820,7 +7882,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
@@ -8269,7 +8332,8 @@
             "schema": {
               "default": 50,
               "maximum": 500,
-              "type": "number"
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
