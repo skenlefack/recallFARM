@@ -1559,7 +1559,7 @@
       "ForceEntitiesDto": {
         "properties": {
           "reason": {
-            "example": "Entite chien deplacee vers filiere.canin_bis, sujets repris par le repli",
+            "example": "Entite dog deplacee vers filiere.b, sujets repris par le repli",
             "maxLength": 1000,
             "minLength": 10,
             "type": "string"
@@ -1577,7 +1577,7 @@
             "type": "string"
           },
           "reason": {
-            "example": "Entite chien deplacee vers filiere.canin_bis",
+            "example": "Entite dog deplacee vers filiere.b",
             "type": "string"
           },
           "requested_by": {
@@ -3081,7 +3081,7 @@
             "type": "string"
           },
           "protocol_code": {
-            "example": "volaille_chair_cm",
+            "example": "protocole_a",
             "type": "string"
           },
           "version_id": {
@@ -7278,7 +7278,7 @@
             "name": "code",
             "required": false,
             "schema": {
-              "example": "chien_cm",
+              "example": "protocole_a",
               "type": "string"
             }
           }
@@ -7293,7 +7293,7 @@
                       "additionalProperties": {
                         "properties": {
                           "pack": {
-                            "example": "filiere.canin@1.1.0",
+                            "example": "filiere.a@1.1.0",
                             "type": "string"
                           },
                           "source": {
@@ -7304,7 +7304,7 @@
                             "type": "string"
                           },
                           "species": {
-                            "example": "chien",
+                            "example": "espece_a",
                             "type": "string"
                           },
                           "validity_rule": {
@@ -7316,7 +7316,7 @@
                                 "type": "integer"
                               },
                               "disease": {
-                                "example": "rage",
+                                "example": "maladie_a",
                                 "type": "string"
                               }
                             },
@@ -7355,7 +7355,7 @@
                       "type": "object"
                     },
                     "param_version": {
-                      "example": "global.core@1.0.0+filiere.canin@1.1.0+pays.CM@1.1.0",
+                      "example": "global.core@1.0.0+filiere.a@1.1.0+pays.XA@1.0.0",
                       "type": "string"
                     },
                     "provenance": {

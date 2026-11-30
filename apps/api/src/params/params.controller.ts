@@ -17,7 +17,7 @@ export class ResolvedQuery {
   @ApiPropertyOptional() @IsOptional() @IsUUID() farm_id?: string;
   @ApiPropertyOptional({ example: 'CM' }) @IsOptional() @Matches(/^[A-Z]{2}$/) country?: string;
   @ApiPropertyOptional({ example: 'vaccination_protocol' }) @IsOptional() @IsString() kind?: string;
-  @ApiPropertyOptional({ example: 'chien_cm' }) @IsOptional() @IsString() code?: string;
+  @ApiPropertyOptional({ example: 'protocole_a' }) @IsOptional() @IsString() code?: string;
 }
 
 @ApiTags('params')
@@ -78,7 +78,7 @@ export class ParamsController {
       type: 'object',
       required: ['param_version', 'objects', 'provenance', 'rejected', 'entities'],
       properties: {
-        param_version: { type: 'string', example: 'global.core@1.0.0+filiere.canin@1.1.0+pays.CM@1.1.0' },
+        param_version: { type: 'string', example: 'global.core@1.0.0+filiere.a@1.1.0+pays.XA@1.0.0' },
         objects: { type: 'object', additionalProperties: { type: 'object', additionalProperties: true } },
         provenance: { type: 'object', additionalProperties: { type: 'object', additionalProperties: { type: 'string' } } },
         rejected: { type: 'array', items: { type: 'object', additionalProperties: true } },
@@ -90,13 +90,13 @@ export class ParamsController {
             type: 'object',
             required: ['species', 'pack', 'source'],
             properties: {
-              species: { type: 'string', example: 'chien' },
+              species: { type: 'string', example: 'espece_a' },
               validity_rule: {
                 type: 'object',
                 required: ['disease', 'default_every_days'],
-                properties: { disease: { type: 'string', example: 'rage' }, default_every_days: { type: 'integer', minimum: 1, maximum: 3650, example: 365 } },
+                properties: { disease: { type: 'string', example: 'maladie_a' }, default_every_days: { type: 'integer', minimum: 1, maximum: 3650, example: 365 } },
               },
-              pack: { type: 'string', example: 'filiere.canin@1.1.0' },
+              pack: { type: 'string', example: 'filiere.a@1.1.0' },
               source: { type: 'string', enum: ['declaree', 'implicite'] },
             },
           },
