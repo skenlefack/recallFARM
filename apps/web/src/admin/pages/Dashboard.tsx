@@ -5,11 +5,14 @@ import { api } from '../../api/endpoints';
 import type { Dashboard as DashboardData } from '../../api/types';
 import { GaugeBar, HexMap, WeeklyChart } from '../../components/charts';
 import { Card, Dialog, EmptyState, ErrorState, Seg, SeverityDot, Skeleton, SkeletonRows, useToast } from '../../components/ui';
-import { DISEASE_LABEL, num, pct, shortWeek, since, weekCode, weekLabel } from '../../lib/format';
+import { useFilieres } from '../../lib/filieres';
+import { t } from '../../lib/i18n';
+import { num, pct, shortWeek, since, weekCode, weekLabel } from '../../lib/format';
 import { useAuth } from '../auth';
-import { usePageMeta } from '../hooks';
+import { useOrganisation, usePageMeta } from '../hooks';
 
-type Filter = 'all' | 'volaille' | 'chien';
+/** 'all' ou l'alias canonique d'une filiere publiee (lue des packs, jamais ecrite ici). */
+type Filter = string;
 
 const STATUS_LABEL: Record<string, { label: string; cls: string }> = {
   publie: { label: 'publié', cls: 'tone-ok' },
@@ -70,11 +73,11 @@ export function KpiCards({ data }: { data: DashboardData }) {
 export function CoverageCard({ data, title = 'Couverture par zone', id = 'map' }: { data: DashboardData; title?: string; id?: string }) {
   const c = data.coverage;
   return (
-    <Card id={id} title={title} actions={<span className="card-meta">{c.disease_label ?? DISEASE_LABEL[c.disease] ?? c.disease} · {c.window_days ?? 30} j</span>}>
+    <Card id={id} title={title} actions={<span className="card-meta">{c.disease_label ?? c.disease} · {c.window_days ?? 30} j</span>}>
       {c.cells.length === 0 ? (
         <EmptyState title="Pas encore de données de couverture">Les zones apparaissent dès que 5 exploitations y ont confirmé un rappel.</EmptyState>
       ) : (
-        <HexMap cells={c.cells} disease={DISEASE_LABEL[c.disease] ?? c.disease} />
+        <HexMap cells={c.cells} disease={c.disease_label ?? c.disease} />
       )}
       <div className="coverage-scale" aria-hidden="true">
         <span>&lt;50 %</span>
@@ -202,8 +205,12 @@ function DashboardSkeleton() {
 
 export default function Dashboard() {
   usePageMeta('Tableau de bord', weekLabel());
-  const { orgId } = useAuth();
+  const auth = useAuth();
+  const orgId = auth.orgId;
   const [filter, setFilter] = useState<Filter>('all');
+  const org = useOrganisation();
+  // meme pays que le tableau de bord du serveur (celui de l'organisation) ; on attend de le connaitre
+  const filieres = useFilieres(org.data?.country, !auth.isLoading && (!orgId || !org.isLoading));
   const [v2, setV2] = useState(false);
   const q = useQuery({
     queryKey: ['dashboard', orgId, filter],
@@ -228,10 +235,17 @@ export default function Dashboard() {
           onChange={setFilter}
           options={[
             { value: 'all', label: 'Toutes filières' },
-            { value: 'volaille', label: 'Volaille' },
-            { value: 'chien', label: 'Canin' },
+            ...filieres.options.map((o) => ({ value: o.value, label: o.label })),
           ]}
         />
+        {filieres.isError && (
+          <span className="muted small" role="status">
+            {t('filters.error')}{' '}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => filieres.refetch()}>
+              {t('filters.retry')}
+            </button>
+          </span>
+        )}
         <button type="button" className="btn btn-primary" onClick={() => setV2(true)}>
           Nouvelle campagne
         </button>

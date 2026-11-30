@@ -4,9 +4,10 @@ import { Link } from 'react-router-dom';
 import { api } from '../../api/endpoints';
 import { coverageColor } from '../../components/charts';
 import { Card, EmptyState, ErrorState, Pill, Seg, Skeleton, SkeletonRows } from '../../components/ui';
-import { asPercent, DISEASE_LABEL, num, weekCode } from '../../lib/format';
+import { useFilieres } from '../../lib/filieres';
+import { asPercent, num, weekCode } from '../../lib/format';
 import { useAuth } from '../auth';
-import { usePageMeta } from '../hooks';
+import { useOrganisation, usePageMeta } from '../hooks';
 import { CoverageCard } from './Dashboard';
 
 export function Campaigns() {
@@ -58,13 +59,18 @@ type Sort = 'rate' | 'zone';
 
 export function Surveillance() {
   usePageMeta('Surveillance', 'Couverture vaccinale par zone · V2 en préparation');
-  const { orgId } = useAuth();
-  const [spec, setSpec] = useState<'volaille' | 'chien'>('volaille');
+  const auth = useAuth();
+  const orgId = auth.orgId;
+  const org = useOrganisation();
+  const filieres = useFilieres(org.data?.country, !auth.isLoading && (!orgId || !org.isLoading));
+  const [picked, setPicked] = useState<string | null>(null);
+  // la premiere filiere publiee tant que l'utilisateur n'en a pas choisi une
+  const spec = picked ?? filieres.options[0]?.value ?? '';
   const [sort, setSort] = useState<Sort>('rate');
   const q = useQuery({
     queryKey: ['dashboard', orgId, spec],
     queryFn: () => api.dashboard(orgId!, { week: weekCode(), speculation: spec }),
-    enabled: !!orgId,
+    enabled: !!orgId && !!spec,
   });
   const cells = useMemo(() => {
     const c = [...(q.data?.coverage.cells ?? [])];
@@ -82,15 +88,16 @@ export function Surveillance() {
         <Seg
           label="Filière"
           value={spec}
-          onChange={setSpec}
-          options={[
-            { value: 'volaille', label: 'Volaille · Newcastle' },
-            { value: 'chien', label: 'Canin · rage' },
-          ]}
+          onChange={setPicked}
+          options={filieres.options.map((o) => ({ value: o.value, label: o.label }))}
         />
         <Pill tone="blue">Aperçu V2</Pill>
       </div>
-      {q.isLoading ? (
+      {filieres.isError ? (
+        <ErrorState error={filieres.error} onRetry={() => filieres.refetch()} />
+      ) : !spec && !filieres.isLoading ? (
+        <EmptyState title="Aucune filière publiée">La surveillance apparaît dès qu'une filière est publiée dans le studio.</EmptyState>
+      ) : q.isLoading || (!spec && filieres.isLoading) ? (
         <div className="grid-main">
           <div className="card">
             <SkeletonRows rows={6} cols={4} />
@@ -105,7 +112,7 @@ export function Surveillance() {
         <div className="grid-main">
           <Card
             id="zones"
-            title={`Couverture ${DISEASE_LABEL[q.data.coverage.disease] ?? q.data.coverage.disease} par zone`}
+            title={`Couverture ${q.data.coverage.disease_label ?? q.data.coverage.disease} par zone`}
             actions={
               <Seg<Sort>
                 label="Tri"

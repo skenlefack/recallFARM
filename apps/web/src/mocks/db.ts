@@ -298,7 +298,7 @@ export const alerts: Alert[] = [
   },
   {
     id: uid(), farm_id: 'f-essomba', farm_name: 'Élevage Essomba', rule_code: 'stock_peremption', title: 'Vaccin bientôt périmé',
-    message: 'Stock vaccin Newcastle périmé dans 4 j', severity: 'info', status: 'acquittee', opened_at: hoursAgo(30), acked_at: hoursAgo(20), acked_by: 'Aïcha Nana',
+    message: 'Stock de vaccin périmé dans 4 j', severity: 'info', status: 'acquittee', opened_at: hoursAgo(30), acked_at: hoursAgo(20), acked_by: 'Aïcha Nana',
   },
   {
     id: uid(), farm_id: 'f-12', farm_name: farms[6].name, rule_code: 'mortalite_journaliere', title: 'Mortalité anormale',
@@ -332,22 +332,22 @@ export function isoWeek(d = new Date()): { year: number; week: number } {
   return { year: y, week: w };
 }
 
-export function dashboard(speculation?: string): Dashboard {
+/** `sel` : filiere choisie (part des exploitations, maladie suivie) ; absent = toutes les filieres. */
+export function dashboard(sel?: { share: number; disease: string | null; disease_label?: string }): Dashboard {
   const { year, week } = isoWeek();
-  const canin = speculation === 'chien';
-  const k = canin ? 0.18 : speculation === 'volaille' ? 0.9 : 1;
+  const k = sel ? sel.share : 1;
   return {
     kpis: {
-      confirmed_rate: canin ? 91.2 : 87.4,
-      confirmed_rate_delta_pts: canin ? 2.3 : 4.1,
+      confirmed_rate: 87.4,
+      confirmed_rate_delta_pts: 4.1,
       target_rate: 85,
       active_farmers_7d: Math.round(241 * k),
       total_farmers: Math.round(312 * k),
       farmers_without_smartphone: Math.round(64 * k),
       overdue_reminders: Math.round(48 * k),
       overdue_j3: Math.round(17 * k),
-      avg_mortality_pct: canin ? 0.4 : 3.2,
-      batches_over_threshold: canin ? 0 : 2,
+      avg_mortality_pct: 3.2,
+      batches_over_threshold: 2,
       mortality_threshold_pct: 5,
     },
     weekly: W_DUE.map((due, i) => ({
@@ -356,7 +356,8 @@ export function dashboard(speculation?: string): Dashboard {
       confirmed: Math.round(W_CONF[i] * k),
     })),
     coverage: {
-      disease: canin ? 'rage' : 'newcastle',
+      disease: sel?.disease ?? '',
+      ...(sel?.disease_label ? { disease_label: sel.disease_label } : {}),
       window_days: 30,
       cells: [
         { zone: 'Okola', rate: 0.93, masked: false, q: 0, r: 0, farms: 21 },
@@ -376,20 +377,13 @@ export function dashboard(speculation?: string): Dashboard {
         { zone: 'Akono', rate: 0.85, masked: false, q: 2, r: 3, farms: 11 },
       ],
     },
-    todo: canin
-      ? [{ id: 't-c1', severity: 'elevee', farm_name: 'Ferme de Mfou', reason: 'Rage « Bella » expirée depuis 45 j', since: hoursAgo(24 * 45), action: 'Appeler', farm_id: 'f-mfou' }]
-      : [
+    todo: [
           { id: 't1', severity: 'critique', farm_name: 'Ferme Biyong, Obala', reason: 'Mortalité 6,8 % en 48 h · suspicion', since: hoursAgo(2), action: 'Envoyer un vétérinaire', farm_id: 'f-biyong' },
-          { id: 't2', severity: 'elevee', farm_name: 'GIC Les Pionniers', reason: 'Gumboro J+3 non confirmé · 1 200 sujets', since: hoursAgo(72), action: 'Appeler', farm_id: 'f-pionniers' },
-          { id: 't3', severity: 'elevee', farm_name: 'M. Essomba, Mfou', reason: 'Stock vaccin Newcastle périmé dans 4 j', since: hoursAgo(24), action: 'Réaffecter', farm_id: 'f-essomba' },
+          { id: 't2', severity: 'elevee', farm_name: 'GIC Les Pionniers', reason: 'Rappel J+3 non confirmé · 1 200 sujets', since: hoursAgo(72), action: 'Appeler', farm_id: 'f-pionniers' },
+          { id: 't3', severity: 'elevee', farm_name: 'M. Essomba, Mfou', reason: 'Stock de vaccin périmé dans 4 j', since: hoursAgo(24), action: 'Réaffecter', farm_id: 'f-essomba' },
           { id: 't4', severity: 'info', farm_name: 'Agent : Paul M.', reason: '14 saisies non synchronisées depuis 3 j', since: hoursAgo(72), action: 'Relancer' },
         ],
-    params: [
-      { pack: 'global.core', version: '1.4.0', status: 'publie' },
-      { pack: 'filiere.volaille', version: '2.1.0', status: 'publie' },
-      { pack: 'pays.CM', version: '1.3.2', status: 'publie' },
-      { pack: 'org.coop-centre', version: '0.3.0', status: 'en_revue' },
-    ],
+    params: versions.filter((v) => v.status !== 'brouillon' && v.status !== 'teste').map((v) => ({ pack: v.pack, version: v.version, status: v.status })),
     pending_change: { summary: "2 champs ajoutés au journal (poids d'œuf, lot d'aliment).", reviewer_name: 'Dr Mbarga', pack: 'org.coop-centre' },
     sms: { used: 3412, quota: 5000 },
   };

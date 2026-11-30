@@ -26,6 +26,7 @@ import type {
   PackDiff,
   PackTestRun,
   PackVersion,
+  ResolvedParams,
   Page,
   Payment,
   PlansResponse,
@@ -38,6 +39,11 @@ import type {
   VerifyResponse,
   PackContent,
 } from './types';
+
+/** openapi.json : ForceEntitiesDto (motif de 10 a 1000 caracteres). */
+export interface ForceEntities {
+  reason: string;
+}
 
 /** Studio actions may answer `{ version, review }` instead of the bare version (real API). */
 async function asVersion(x: Promise<PackVersion | { version: PackVersion }>): Promise<PackVersion> {
@@ -120,20 +126,23 @@ export const api = {
     request<Response>('POST', '/exports', { body, raw: true }),
 
   /* params */
+  /** Entites des filieres publiees (sans ferme : la pile du pays de l'utilisateur). */
+  resolvedParams: (q: { country?: string } = {}) => http.get<ResolvedParams>('/params/resolved', q),
   packContent: (code: string, version: string) => http.get<{ pack: string; version: string; content: PackContent }>(`/params/packs/${code}/versions/${version}`),
 
   /* studio */
   studioPacks: () => http.get<Page<StudioPack>>('/studio/packs'),
   packVersions: (code: string) => http.get<Page<PackVersion>>(`/studio/packs/${code}/versions`),
-  createDraft: (code: string) => http.post<PackVersion>(`/studio/packs/${code}/versions`, {}),
+  /** Sans `version`, le serveur propose le numero au-dessus de toutes les versions connues et de la source du depot. */
+  createDraft: (code: string, version?: string) => http.post<PackVersion>(`/studio/packs/${code}/versions`, version ? { version } : {}),
   version: (id: string) => http.get<PackVersion>(`/studio/versions/${id}`),
   patchVersion: (id: string, content: PackContent) => asVersion(http.patch(`/studio/versions/${id}`, { content })),
   validateVersion: (id: string) => http.post<ValidationResult>(`/studio/versions/${id}/validate`, {}),
   testVersion: (id: string) => http.post<PackTestRun>(`/studio/versions/${id}/test`, {}),
   submitVersion: (id: string) => asVersion(http.post(`/studio/versions/${id}/submit`, {})),
   reviewVersion: (id: string, body: { decision: 'approuve' | 'refuse'; comments: string }) => asVersion(http.post(`/studio/versions/${id}/reviews`, body)),
-  publishVersion: (id: string, rollout_pct?: number) => asVersion(http.post(`/studio/versions/${id}/publish`, { rollout_pct })),
-  rollback: (code: string, body: { to_version: string; reason: string }) => http.post<PackVersion>(`/studio/packs/${code}/rollback`, body),
+  publishVersion: (id: string, rollout_pct?: number, force_entities?: ForceEntities) => asVersion(http.post(`/studio/versions/${id}/publish`, { rollout_pct, ...(force_entities ? { force_entities } : {}) })),
+  rollback: (code: string, body: { to_version: string; reason: string; force_entities?: ForceEntities }) => http.post<PackVersion>(`/studio/packs/${code}/rollback`, body),
   diff: (id: string) => http.get<PackDiff>(`/studio/versions/${id}/diff`),
   simulateProtocol: (body: { version_id: string; protocol_code: string; birth_or_start_date: string }) =>
     http.post<ProtocolSimulation>('/studio/simulate-protocol', body),
