@@ -1,10 +1,11 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
-import { ApiBearerAuth, ApiExtraModels, ApiOkResponse, ApiParam, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse, getSchemaPath } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiExtraModels, ApiOkResponse, ApiParam, ApiProperty, ApiPropertyOptional, ApiTags, ApiTooManyRequestsResponse, ApiUnprocessableEntityResponse, getSchemaPath } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
 import { PACK_VERSION } from '../params/engine/semver';
 import { StudioService } from './studio.service';
+import { StudioRunThrottlerGuard, StudioTestThrottlerGuard } from './studio-throttler.guard';
 
 export class CreateDraftDto {
   @ApiPropertyOptional({ example: '1.0.1' }) @IsOptional() @Matches(PACK_VERSION, { message: 'version MAJOR.MINOR.PATCH numérique attendue (ex. 1.2.0)' }) version?: string;
@@ -174,6 +175,8 @@ export class StudioController {
 
   @Post('versions/:id/validate')
   @HttpCode(200)
+  @UseGuards(StudioRunThrottlerGuard)
+  @ApiTooManyRequestsResponse({ description: 'RATE_LIMITED : trop de validations ou simulations par utilisateur et par minute' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ description: 'Resultat de la validation (schema, surcharges, telephone, fuseau, metadonnees filiere)', schema: VALIDATION_RESPONSE })
   validate(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<ValidationResultDto> {
@@ -182,6 +185,9 @@ export class StudioController {
 
   @Post('versions/:id/test')
   @HttpCode(200)
+  @UseGuards(StudioTestThrottlerGuard)
+  @ApiTooManyRequestsResponse({ description: 'RATE_LIMITED : trop de jeux de tests par utilisateur et par minute' })
+  @ApiOkResponse({ description: 'Resultats des jeux de tests (schema, moteurs croises, resolution, dores, simulation)' })
   test(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.studio.test(u, id);
   }
@@ -211,6 +217,9 @@ export class StudioController {
 
   @Post('simulate-protocol')
   @HttpCode(200)
+  @UseGuards(StudioRunThrottlerGuard)
+  @ApiTooManyRequestsResponse({ description: 'RATE_LIMITED : trop de validations ou simulations par utilisateur et par minute' })
+  @ApiOkResponse({ description: 'Calendrier simule du protocole' })
   simulate(@CurrentUser() u: AuthUser, @Body() dto: SimulateProtocolDto) {
     return this.studio.simulateProtocol(u, dto);
   }

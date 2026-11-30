@@ -8752,7 +8752,10 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "description": "Calendrier simule du protocole"
+          },
+          "429": {
+            "description": "RATE_LIMITED : trop de validations ou simulations par utilisateur et par minute"
           }
         },
         "security": [
@@ -9074,7 +9077,10 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Resultats des jeux de tests (schema, moteurs croises, resolution, dores, simulation)"
+          },
+          "429": {
+            "description": "RATE_LIMITED : trop de jeux de tests par utilisateur et par minute"
           }
         },
         "security": [
@@ -9147,6 +9153,9 @@
               }
             },
             "description": "Resultat de la validation (schema, surcharges, telephone, fuseau, metadonnees filiere)"
+          },
+          "429": {
+            "description": "RATE_LIMITED : trop de validations ou simulations par utilisateur et par minute"
           }
         },
         "security": [
