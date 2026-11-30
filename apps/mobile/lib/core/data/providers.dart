@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
@@ -82,16 +83,37 @@ final resolutionProvider = FutureProvider<Resolution>((ref) async {
 /// Species of the active farm's subjects (ENGINES.md §4.3, R-SPEC-8): its resolution, speculations and
 /// the packs of its last manifest (§4.6, fallback filieres of `entityOf`). `species.of(subject)`,
 /// `species.entity('dog')`, `species.forType('batch', column: ...)`, `species.paramVersionFor(type)`.
+/// Not rebuilt on every DB write: the same instance is kept while the resolution instance is the same
+/// (`ParamsRepository` caches it until packs or the farm manifest change), so the manifest is not re-read
+/// and an unknown species is logged once per type.
 final subjectSpeciesProvider = FutureProvider<SubjectSpecies>((ref) async {
   final res = await ref.watch(resolutionProvider.future);
   final farm = await ref.watch(currentFarmProvider.future);
   final session = ref.read(sessionProvider);
-  return SubjectSpecies(
+  final farmId = farm?.id ?? session.farmId;
+  final speculations = farm?.speculations ?? session.speculations;
+  final memo = ref.read(_subjectSpeciesMemoProvider);
+  final last = memo.last;
+  if (last != null && identical(last.resolution, res) && memo.farmId == farmId && listEquals(last.speculations, speculations)) {
+    return last;
+  }
+  final built = SubjectSpecies(
     resolution: res,
-    speculations: farm?.speculations ?? session.speculations,
-    available: await ref.read(paramsRepositoryProvider).availableFor(farm?.id ?? session.farmId),
+    speculations: speculations,
+    available: await ref.read(paramsRepositoryProvider).availableFor(farmId),
   );
+  memo
+    ..last = built
+    ..farmId = farmId;
+  return built;
 });
+
+class _SubjectSpeciesMemo {
+  SubjectSpecies? last;
+  String? farmId;
+}
+
+final _subjectSpeciesMemoProvider = Provider<_SubjectSpeciesMemo>((ref) => _SubjectSpeciesMemo());
 
 final subjectsProvider = FutureProvider<List<Subject>>((ref) async {
   ref.watch(dbRevisionProvider);

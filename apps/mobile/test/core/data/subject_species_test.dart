@@ -186,7 +186,6 @@ void main() {
       expect(sp.of(_dog), isNull);
       expect(sp.forType('chat'), isNull);
       expect(sp.paramVersionFor('dog'), sp.resolution.paramVersion);
-      expect(ReminderService.protocolFor(sp.resolution, _dog, null), isNull);
       final views = ReminderService.build(
         res: sp.resolution,
         species: sp,
@@ -199,6 +198,37 @@ void main() {
         today: '2026-02-01',
       );
       expect([for (final v in views) (v.key, v.speciesLabel)], [('dog-1:s', null)]);
+    });
+
+    test('unknown species gets no protocol, even a protocol without species (the guard, not a mismatch)', () {
+      final res = Resolver.resolve([
+        ParamPack.fromJson({
+          'pack': 'pays.XB',
+          'version': '1.0.0',
+          'level': 'pays',
+          'objects': [
+            {'kind': 'vaccination_protocol', 'code': 'p_none', 'steps': []},
+          ],
+        }),
+      ]);
+      expect(ReminderService.protocolFor(res, _dog, null), isNull);
+      // the same protocol is generic for a known species: without the guard, null would match it too
+      expect(ReminderService.protocolFor(res, _dog, 'esp_x'), isNull);
+      expect(res.ofKind('vaccination_protocol').single['species'], isNull);
+    });
+
+    test('an unknown species is logged once per type for one instance', () {
+      final logs = <String?>[];
+      final saved = debugPrint;
+      debugPrint = (String? m, {int? wrapWidth}) => logs.add(m);
+      addTearDown(() => debugPrint = saved);
+      final sp = _farm(['u'], available: ['global.g', 'pays.XA', 'filiere.u']);
+      for (var i = 0; i < 3; i++) {
+        expect(sp.of(_dog), isNull);
+        expect(sp.of(_batch()), isNull);
+      }
+      expect(logs.where((l) => l!.contains('"dog"')).length, 1);
+      expect(logs.where((l) => l!.contains('"batch"')).length, 1);
     });
 
     test('reminders: the protocol of the resolved species, labelled with it (local and server rows)', () {
@@ -273,6 +303,23 @@ void main() {
       final sp = await container.read(subjectSpeciesProvider.future);
       expect(sp.entity('dog'), isNull);
       expect(sp.of(_batch()), 'esp_v');
+    });
+
+    test('m6: a DB write keeps the same instance (no manifest re-read); a manifest pull rebuilds it', () async {
+      final first = await container.read(subjectSpeciesProvider.future);
+      await FarmRepository(db).saveSubject('dog', {'id': 'dog-2', 'farm_id': _farmId, 'name': 'Max'});
+      await Future<void>.delayed(Duration.zero);
+      expect(identical(await container.read(subjectSpeciesProvider.future), first), isTrue);
+      server.entries = [
+        {'pack': 'global.g', 'version': '1.0.0'},
+        {'pack': 'filiere.v', 'version': '1.0.0'},
+        {'pack': 'pays.XA', 'version': '1.0.0'},
+      ];
+      await params.pullManifest(farmId: _farmId, publicKey: null);
+      await Future<void>.delayed(Duration.zero);
+      final after = await container.read(subjectSpeciesProvider.future);
+      expect(identical(after, first), isFalse);
+      expect(after.entity('dog'), isNull);
     });
 
     test('remindersProvider uses it: the dog of a lot-only farm gets the protocol of its fallback species', () async {
