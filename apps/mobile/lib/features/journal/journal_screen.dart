@@ -19,6 +19,7 @@ import '../farm_live/farm_live_screen.dart' show cachedLiveTiles;
 import '../forms/form_renderer.dart';
 import '../livestock/subject_form_screen.dart' show findForm;
 import '../species_ui.dart';
+import '../business_day.dart';
 
 /// E13 — daily journal, reproduced from MobileJournal.dc.html.
 class JournalScreen extends ConsumerStatefulWidget {
@@ -397,11 +398,13 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
           avatar: const Icon(Icons.calendar_today_outlined, size: 16, color: RfColors.textMuted),
           label: Text(Fmt.date(_date, lang), style: RfType.mono(size: 13, color: RfColors.text)),
           onPressed: () async {
+            final first = businessDay().subtract(const Duration(days: 365));
+            final last = businessDay(); // E13: date ≤ today
             final picked = await showDatePicker(
               context: context,
-              initialDate: Dates.toLocal(_date) ?? DateTime.now(),
-              firstDate: DateTime.now().subtract(const Duration(days: 365)),
-              lastDate: DateTime.now(), // E13: date ≤ today
+              initialDate: inBounds(Dates.toLocal(_date) ?? businessDay(), first, last),
+              firstDate: first,
+              lastDate: last,
             );
             if (picked != null && mounted) {
               setState(() {

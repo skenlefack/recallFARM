@@ -67,11 +67,23 @@ void main() {
     expect(rig.db.tables['batches']!.single['start_date'], '2099-01-01', reason: 'not overwritten');
   });
 
+  testWidgets('date picker: a stored date outside the bounds is clamped, no assertion', (t) async {
+    final rig = Rig();
+    rig.db.seed('batches', [
+      {'id': 'b1', 'farm_id': kFarmId, 'name': 'Bande Z', 'species': 'volaille', 'production_type': 'chair', 'initial_count': 100, 'start_date': '2099-01-01', 'status': 'en_cours'}
+    ]);
+    await pumpRouted(t, const SubjectFormScreen(type: 'batch', editId: 'b1'), rig, size: const Size(400, 1600));
+    await t.tap(find.byIcon(Icons.calendar_today_outlined).first);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull, reason: 'initialDate 2099 is after lastDate (business day + 3 years)');
+    await t.tap(find.text('OK'));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(find.textContaining('2029'), findsOneWidget, reason: 'clamped to the last allowed day (business day + 3 years)');
+    expect(find.textContaining('2099'), findsNothing);
+  });
+
   testWidgets('dog: saved with its sex, pedigree and a first rabies vaccination that fulfils the primo step', (t) async {
-    // The date picker proposes the device date: the business clock must be the same, else the act is in the
-    // future and gives no validity (ENGINES.md section 5.3).
-    Dates.clock = DateTime.now;
-    addTearDown(() => Dates.clock = () => DateTime(2026, 11, 10, 12));
     final rig = Rig(speculations: const ['volaille', 'chien']);
     rig.db.seed('dogs', [
       {'id': 'sire1', 'farm_id': kFarmId, 'name': 'Papa', 'sex': 'M', 'created_at': '2020-01-01T00:00:00Z'},

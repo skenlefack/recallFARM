@@ -13,6 +13,7 @@ import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../home/home_screen.dart' show ReminderTexts;
 import 'reminder_actions.dart';
+import '../business_day.dart';
 
 /// E21 — reminder detail: subject, disease, due date, status, planned channels;
 /// actions Confirmer / Reporter (≤ +14 d) / Demander un vétérinaire / Annuler.
@@ -21,13 +22,13 @@ class ReminderDetailScreen extends ConsumerWidget {
   final String reminderKey;
 
   Future<void> _snooze(BuildContext context, WidgetRef ref, ReminderView r) async {
-    final today = DateTime.now();
+    final today = businessDay();
     final actions = ReminderActions(ref);
     final msg = context.tr('postponed');
     final messenger = ScaffoldMessenger.of(context);
     final picked = await showDatePicker(
       context: context,
-      initialDate: today.add(const Duration(days: 1)),
+      initialDate: inBounds(today.add(const Duration(days: 1)), today, today.add(const Duration(days: 14))),
       firstDate: today,
       lastDate: today.add(const Duration(days: 14)),
     );
