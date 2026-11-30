@@ -241,15 +241,9 @@ function transitionsOf(wf: unknown): Array<[Tr, number]> {
   return Array.isArray(t) ? t.map((x, j): [unknown, number] => [x, j]).filter((e): e is [Tr, number] => isTr(e[0])) : [];
 }
 
-const noGuard = (t: Tr) => typeof t.guard !== 'string';
 const fromList = (t: Tr): string[] => (Array.isArray(t.from) ? t.from.filter((f): f is string => typeof f === 'string') : []);
-const sameFrom = (a: Tr, b: Tr) => {
-  const x = new Set(fromList(a));
-  const y = new Set(fromList(b));
-  return x.size === y.size && [...x].every((f) => y.has(f));
-};
 
-/** States reachable from [start] (included) through [edges] of the upper graph. */
+/** States reachable from [start] (included) through [edges]. */
 function reachable(start: string, edges: Tr[]): Set<string> {
   const seen = new Set([start]);
   const todo = [start];
@@ -264,48 +258,60 @@ function reachable(start: string, edges: Tr[]): Set<string> {
   return seen;
 }
 
+const statesOf = (wf: unknown): string[] => {
+  const s = (wf as { states?: unknown }).states;
+  return Array.isArray(s) ? s.filter((x): x is string => typeof x === 'string') : [];
+};
+
+const ADVICE = 'pour une règle qui ne doit pas être contournée, le niveau supérieur déclare transitions en verrouillee (ENGINES.md §7.6)';
+
 /**
- * Override [o] of the workflow [up] defined by an upper level: paths it opens (ENGINES.md §7.6; revue v8-workflows M2,
- * N1, then the architect's path rule). Every transition r of the RESOLVED workflow that is new, or whose `from`, `to`
- * or `guard` differs from the upper transition of the same code, is checked for each departure state f (f != r.to) on
- * the upper graph: U(f) = states reachable from f through unguarded transitions (f included), A(f) = through all.
- * - r.to in U(f): f already led there freely, nothing to report;
- * - r.to in A(f) \ U(f): every upper path from f crosses a guard: warning, unless r.guard repeats the text of the guard
- *   of a guarded transition lying on a path from f to r.to;
- * - r.to not in A(f): warning when the upper level reaches r.to through a guarded transition (from another state).
- * An aid only: `transitions: verrouillee` above is the sole guarantee that a guard cannot be bypassed.
+ * Guards of the upper level that an override makes avoidable ("mandatory guard" rule, ENGINES.md §7.6; revue
+ * v8-workflows M2, N1, then the reviewer's rule replacing the path heuristics). On the upper graph, a guard g (same text)
+ * is mandatory from f to T when T is reachable from f, and no longer once the transitions guarded by g are removed.
+ * Warning when the RESOLVED workflow, deprived of the transitions guarded by g, still reaches T from f: every
+ * combination of added or changed transitions is covered (several steps, an upper unguarded continuation, another guard
+ * of the path). Also: T not reachable from f above, but reached above through guarded transitions from other states,
+ * and reachable from f in the resolved workflow without any of those guards. Cost: at most 200 guards x 100 states, one
+ * graph walk each. An aid only: `transitions: verrouillee` above is the sole guarantee.
  */
-function bypassWarnings(o: Record<string, unknown>, up: unknown, resolved: unknown, key: string, path: string): ValidationIssue[] {
+function bypassWarnings(up: unknown, resolved: unknown, path: string): ValidationIssue[] {
   const above = transitionsOf(up).map(([t]) => t);
-  const free = above.filter(noGuard);
-  const mine = transitionsOf(o);
+  const below = transitionsOf(resolved).map(([t]) => t);
+  const states = [...new Set([...statesOf(up), ...statesOf(resolved)])];
+  const guards = [...new Set(above.map((t) => t.guard).filter((g): g is string => typeof g === 'string'))];
   const out: ValidationIssue[] = [];
-  for (const [r, k] of transitionsOf(resolved)) {
-    if (typeof r.code !== 'string' || typeof r.to !== 'string') continue;
-    const target = r.to;
-    const u = above.find((x) => x.code === r.code);
-    if (u && sameFrom(u, r) && u.to === target && u.guard === r.guard) continue;
-    const guardedInto = above.filter((x) => x.to === target && !noGuard(x));
-    const crossed = new Set<string>();
-    const opened = fromList(r).filter((f) => {
-      if (f === target || reachable(f, free).has(target)) return false;
-      const all = reachable(f, above);
-      if (!all.has(target)) {
-        guardedInto.forEach((x) => crossed.add(String(x.code)));
-        return guardedInto.length > 0;
+  const without = (edges: Tr[], gs: Set<string>) => edges.filter((t) => typeof t.guard !== 'string' || !gs.has(t.guard));
+  const allGuards = new Set(guards);
+  for (const f of states) {
+    const reachAbove = reachable(f, above);
+    const reported = new Set<string>();
+    for (const g of guards) {
+      const freeAbove = reachable(f, without(above, new Set([g])));
+      const mandatory = [...reachAbove].filter((t) => !freeAbove.has(t));
+      if (!mandatory.length) continue;
+      const freeBelow = reachable(f, without(below, new Set([g])));
+      const bypassed = mandatory.filter((t) => freeBelow.has(t));
+      bypassed.forEach((t) => reported.add(t));
+      if (bypassed.length) {
+        out.push({ path, message: `garde « ${g} » contournée : depuis ${f}, ${bypassed.join(', ')} reste atteignable sans elle, alors que le niveau supérieur l'exige ; ${ADVICE}` });
       }
-      // Guarded transitions on a path from f to the target: their guard text, repeated by r, exempts it.
-      const onPath = above.filter((x) => !noGuard(x) && typeof x.to === 'string' && fromList(x).some((s) => all.has(s)) && reachable(x.to, above).has(target));
-      if (onPath.some((x) => x.guard === r.guard)) return false;
-      onPath.forEach((x) => crossed.add(String(x.code)));
-      return true;
-    });
-    if (!opened.length) continue;
-    const own = mine.find(([t]) => t.code === r.code);
-    out.push({
-      path: own ? `${path}.transitions[${own[1]}]` : `${key}.transitions[${k}]`,
-      message: `transition ${r.code} vers ${target} depuis ${opened.join(', ')} : le niveau supérieur n'y mène que par une transition gardée (${[...crossed].join(', ')}) ; la garde peut être contournée ; pour une règle qui ne doit pas l'être, le niveau supérieur déclare transitions en verrouillee (ENGINES.md §7.6)`,
-    });
+    }
+    // Every upper path from f to T crosses SOME guard (none mandatory alone: several guarded paths), and the resolved
+    // workflow reaches T from f without any upper guard (U(f) / A(f) rule of the architect).
+    const freeAboveAll = reachable(f, without(above, allGuards));
+    const freeBelowAll = reachable(f, without(below, allGuards));
+    const anyGuard = [...reachAbove].filter((t) => !freeAboveAll.has(t) && !reported.has(t) && freeBelowAll.has(t));
+    if (anyGuard.length) {
+      out.push({ path, message: `gardes contournées : depuis ${f}, ${anyGuard.join(', ')} reste atteignable sans aucune garde, alors que chaque chemin du niveau supérieur en franchit une ; ${ADVICE}` });
+    }
+    // Targets the upper level does not reach from f, but reaches through guarded transitions from other states.
+    for (const t of states) {
+      if (reachAbove.has(t)) continue;
+      const into = new Set(above.filter((x) => x.to === t && typeof x.guard === 'string').map((x) => x.guard as string));
+      if (!into.size || !reachable(f, without(below, into)).has(t)) continue;
+      out.push({ path, message: `garde contournée : depuis ${f}, ${t} devient atteignable sans les gardes qui seules y mènent au niveau supérieur (« ${[...into].join(' », « ')} ») ; ${ADVICE}` });
+    }
   }
   return out;
 }
@@ -358,7 +364,7 @@ export function workflowIssues(doc: PackDoc, resolved: Resolved | null, upper: R
     for (const e of resolvedErrors) errors.push({ path: `${key}.${e.path}`, message: `après résolution : ${WORKFLOW_MESSAGES[e.code]}` });
     if (resolvedErrors.length) return;
     warnings.push(...workflowGraphWarnings(r, key));
-    if (!own) warnings.push(...bypassWarnings(o, up, r, key, p));
+    if (!own) warnings.push(...bypassWarnings(up, r, p));
   });
   if (hasWorkflow && !WORKFLOW_LEVELS.includes(doc.level)) {
     warnings.push({ path: 'level', message: `workflow au niveau ${doc.level} : le dossier (12 §3) les réserve aux niveaux global et org (Q-PAR-WF-01)` });

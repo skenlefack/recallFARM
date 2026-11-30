@@ -506,23 +506,27 @@ le studio la contrôle en plus (§7.6).
     qui n'est pas une chaîne snake_case ;
   - avertissements : niveau hors `global`/`org` ; propriété racine inconnue ; état inaccessible depuis l'état initial ;
     état accessible sans aucun chemin vers un état final (impasse ou cycle sans sortie ; gardes ignorées). Le dossier
-    n'interdit pas ces formes : simple avertissement ; **chemin ouvert par une surcharge** (limite de
-    `ajout_seulement` ci-dessus) : chaque transition `r` du workflow **résolu** qui est nouvelle, ou dont le `from`, le
-    `to` ou la `guard` diffère de la transition de même code du niveau supérieur (un code repris avec un autre `to`
-    compte), est examinée sur le **graphe du niveau supérieur**, pour chaque état de départ `f` de `r.from` autre que
-    `r.to` : `U(f)` = états atteignables depuis `f` par les seules transitions sans garde (`f` compris), `A(f)` = par
-    toutes les transitions.
-    - `r.to` ∈ `U(f)` : `f` y menait déjà librement, rien à signaler ;
-    - `r.to` ∈ `A(f)` sans être dans `U(f)` : tout chemin de `f` à `r.to` franchit une garde : **avertissement**
-      (raccourci à plusieurs étapes compris, ex. `demande` → `sorti` alors que `admettre` est gardée et `sortir` libre) ;
-    - `r.to` ∉ `A(f)` : **avertissement** si le niveau supérieur atteint `r.to` par une transition gardée (depuis un
-      autre état) ;
-    - exemption : `r.guard` reprend le texte exact de la garde d'une transition gardée située sur un chemin de `f` à
-      `r.to`.
-    Cet avertissement n'est qu'une **aide** (gardes comparées au texte près, sans analyse de leur sens) : seul
-    `transitions: verrouillee` au niveau qui définit le workflow garantit qu'une garde ne peut pas être contournée.
-    *[Modifié après la contre-revue v8-workflows (N1, puis règle de chemin demandée par l'architecte) : texte
-    contresigné, à revalider par l'architecte.]*
+    n'interdit pas ces formes : simple avertissement ; **garde contournée par une surcharge** (règle de la « garde
+    obligatoire », limite de `ajout_seulement` ci-dessus), calculée sur les graphes du niveau supérieur et du workflow
+    **résolu**, gardes comparées au texte près :
+    - une garde `g` est **obligatoire de `f` vers `T`** au niveau supérieur si `T` est atteignable depuis `f`, mais plus
+      quand on retire les transitions gardées par `g` ; pour chaque garde `g` et chaque couple (`f`, `T`) où elle est
+      obligatoire, **avertissement** si le workflow résolu, privé des transitions gardées par `g`, atteint encore `T`
+      depuis `f` (le message cite `g`, `f` et `T`). Toute combinaison est couverte : transition ajoutée ou modifiée (code
+      repris compris), chemin à plusieurs étapes, suite sans garde déjà présente au niveau supérieur, autre garde du
+      chemin reprise à la place de `g` ;
+    - **ensemble de gardes** : si tout chemin du niveau supérieur de `f` vers `T` franchit une garde sans qu'aucune ne
+      soit obligatoire seule (plusieurs chemins gardés), avertissement quand le workflow résolu atteint `T` depuis `f`
+      sans aucune garde du niveau supérieur ;
+    - **cible nouvelle depuis `f`** : `T` non atteignable depuis `f` au niveau supérieur, mais atteinte par des
+      transitions gardées depuis d'autres états : avertissement si le workflow résolu atteint `T` depuis `f` sans ces
+      gardes ;
+    - coût borné : au plus 200 gardes × 100 états, un parcours du graphe chacun.
+    Cet avertissement n'est qu'une **aide** (gardes comparées au texte près, sans analyse de leur sens : une garde
+    équivalente écrite autrement est signalée, une garde affaiblie aussi) : seul `transitions: verrouillee` au niveau
+    qui définit le workflow garantit qu'une garde ne peut pas être contournée.
+    *[Modifié après la contre-revue v8-workflows (N1, règle de la garde obligatoire du relecteur, qui englobe la règle
+    de chemin de l'architecte) : texte contresigné, à revalider par l'architecte.]*
   - robustesse : la validation ne lève jamais sur un brouillon mal formé (objet non objet, résolution impossible) ;
     les tests et simulations du studio portent sur les objets lisibles (`resolvableDoc`), les autres sont signalés ;
   - **forme antérieure** : un objet `workflow` strictement identique (égalité profonde) à l'objet de même code de la
