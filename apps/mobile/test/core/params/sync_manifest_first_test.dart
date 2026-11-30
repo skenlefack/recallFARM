@@ -40,13 +40,8 @@ class _Server implements HttpClientAdapter {
 
 const _farmId = '00000000-0000-4000-8000-0000000000bb';
 
-class _Entitlements extends FakeEntitlements {
-  List<int>? key;
-  @override
-  List<int>? get publicKey => key;
-  @override
-  Future<void> setPublicKey(List<int> k) async => key = k;
-}
+// FakeEntitlements (harness) already keeps the public key.
+class _Entitlements extends FakeEntitlements {}
 
 /// Update of an existing install without stored manifest (ENGINES.md §4.6, contre-revue v11 M4): the manifest is
 /// pulled before the push, and neither a failing manifest nor a failing /me ever keeps the offline entries back.

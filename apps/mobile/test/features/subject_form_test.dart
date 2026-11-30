@@ -68,6 +68,10 @@ void main() {
   });
 
   testWidgets('dog: saved with its sex, pedigree and a first rabies vaccination that fulfils the primo step', (t) async {
+    // The date picker proposes the device date: the business clock must be the same, else the act is in the
+    // future and gives no validity (ENGINES.md section 5.3).
+    Dates.clock = DateTime.now;
+    addTearDown(() => Dates.clock = () => DateTime(2026, 11, 10, 12));
     final rig = Rig(speculations: const ['volaille', 'chien']);
     rig.db.seed('dogs', [
       {'id': 'sire1', 'farm_id': kFarmId, 'name': 'Papa', 'sex': 'M', 'created_at': '2020-01-01T00:00:00Z'},
@@ -103,7 +107,8 @@ void main() {
   test('findForm: species filter and unknown kinds', () {
     expect(findForm(res, 'dog', 'chien'), isNotNull);
     expect(findForm(res, 'dog', 'volaille'), isNull);
-    expect(findForm(res, 'batch', null), isNotNull);
+    expect(findForm(res, 'batch', 'volaille'), isNotNull);
+    expect(findForm(res, 'batch', null), isNull, reason: 'null = unknown species, never any form (R-SPEC-9, revue R-SPEC-8 m1)');
     expect(findForm(res, 'nothing', null), isNull);
   });
 }
