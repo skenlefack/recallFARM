@@ -104,6 +104,7 @@ async function farm(org: Org, zone: string, speculations: string[], vaccinated?:
   await sql(`INSERT INTO users (id, phone, full_name, country) VALUES ($1, $2, 'Eleveur', 'CM')`, [owner, `+23769200${String(++phoneSeq).padStart(4, '0')}`]);
   await sql(`INSERT INTO farms (id, owner_id, organisation_id, name, speculations, country, locality, currency) VALUES ($1, $2, $3, 'Ferme', $4, 'CM', $5, 'XAF')`, [farmId, owner, org.id, speculations, zone]);
   // The farm is shared with the organisation (EF-CON-02): without this record the dashboard counts nothing of it.
+  await sql(`INSERT INTO memberships (user_id, organisation_id, role, status) VALUES ($1, $2, 'membre', 'actif')`, [owner, org.id]);
   await sql(`INSERT INTO consents (user_id, organisation_id, scope, granted, text_version, granted_at, channel) VALUES ($1, $2, 'partage_organisation', true, 'v1', now(), 'agent')`, [owner, org.id]);
   if (vaccinated) {
     await sql(`INSERT INTO health_events (id, farm_id, subject_type, subject_id, event_type, disease, event_date) VALUES ($1, $2, 'batch', $3, 'vaccination', $4, CURRENT_DATE)`, [randomUUID(), farmId, randomUUID(), vaccinated]);

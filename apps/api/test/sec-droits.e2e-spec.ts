@@ -398,3 +398,44 @@ describe('contrat openapi', () => {
     expect(op('/v1/organisations/{id}/members', 'post')).toContain("le vétérinaire n'en est pas un");
   });
 });
+
+describe('M6 : adhesion retiree (EF-CON-02)', () => {
+  it('when the organisation removes the farmer, the farm leaves the list, dashboard, export and sync at once; it stays attached and returns with a readmission', async () => {
+    const o = await org('Coop retrait');
+    const admin = await login();
+    const agent = await login();
+    const owner = await login();
+    await member(admin.id, o, 'admin');
+    const memberId = await member(owner.id, o, 'membre');
+    expect((await consent(owner, o)).status).toBe(201);
+    const farmId = randomUUID();
+    await http.post('/v1/farms').set(owner.h).send({ id: farmId, name: 'Ferme retrait', speculations: ['volaille'], country: 'CM', organisation_id: o }).expect(201);
+    await member(agent.id, o, 'agent', [farmId]);
+    const view = async () => ({
+      list: (await http.get(`/v1/organisations/${o}/farms`).set(admin.h).expect(200)).body.data.length,
+      farmers: (await http.get(`/v1/organisations/${o}/dashboard?speculation=volaille&disease=newcastle`).set(admin.h)).body.kpis?.total_farmers ?? 0,
+      exported: (await http.post('/v1/exports').set(admin.h).send({ kind: 'csv', organisation_id: o, scope: 'farms' }).expect(200)).text.includes('Ferme retrait'),
+      pulled: (await http.get('/v1/sync/pull?since=0&entities=farms').set(agent.h).expect(200)).body.changes.length,
+    });
+    expect(await view()).toEqual({ list: 1, farmers: 1, exported: true, pulled: 1 });
+    await http.delete(`/v1/members/${memberId}`).set(admin.h).expect(204);
+    expect(await view()).toEqual({ list: 0, farmers: 0, exported: false, pulled: 0 });
+    expect((await sql(`SELECT organisation_id FROM farms WHERE id = $1`, [farmId]))[0].organisation_id).toBe(o);
+    // Readmitted: the sharing resumes (the latest consent still counts).
+    await member(owner.id, o, 'membre');
+    expect((await view()).list).toBe(1);
+  });
+
+  it('a removed member can still withdraw the consent (201); a grant without an active membership is refused (403)', async () => {
+    const o = await org('Coop retrait consentement');
+    const owner = await login();
+    const mid = await member(owner.id, o, 'membre');
+    expect((await consent(owner, o)).status).toBe(201);
+    await sql(`UPDATE memberships SET status = 'retire', deleted_at = now() WHERE id = $1`, [mid]);
+    expect((await consent(owner, o, true)).status).toBe(403);
+    expect((await consent(owner, o, false)).status).toBe(201);
+    const stranger = await login();
+    expect((await consent(stranger, o, true)).status).toBe(403);
+    expect((await consent(stranger, o, false)).status).toBe(201);
+  });
+});

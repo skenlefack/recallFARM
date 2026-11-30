@@ -36,13 +36,15 @@ export const consentScopeOf = (role: string): string => (role === 'veterinaire' 
 
 /**
  * SQL: the farm `f` (alias) whose owner has an active consent (latest record per user, scope, organisation: granted, not revoked)
- * for the organisation of the farm and the scope `scopeSql`. The single rule behind org_shared_farms (access, dashboard, exports, alerts).
+ * for the organisation of the farm and the scope `scopeSql`, and who is still an active member of that organisation (a removed member
+ * cuts the sharing at once; the farm stays attached and the sharing resumes if they are readmitted and consent). The single rule behind org_shared_farms (access, dashboard, exports, alerts).
  */
 export const sharedWith = (f: string, scopeSql: string): string =>
-  `EXISTS (SELECT 1 FROM (SELECT DISTINCT ON (c.user_id, c.scope, c.organisation_id) c.granted, c.revoked_at FROM consents c
+  `(EXISTS (SELECT 1 FROM (SELECT DISTINCT ON (c.user_id, c.scope, c.organisation_id) c.granted, c.revoked_at FROM consents c
             WHERE c.user_id = ${f}.owner_id AND c.scope = ${scopeSql} AND c.organisation_id = ${f}.organisation_id
             ORDER BY c.user_id, c.scope, c.organisation_id, c.created_at DESC, c.id DESC) l
-          WHERE l.granted AND l.revoked_at IS NULL)`;
+          WHERE l.granted AND l.revoked_at IS NULL)
+   AND EXISTS (SELECT 1 FROM memberships om WHERE om.user_id = ${f}.owner_id AND om.organisation_id = ${f}.organisation_id AND om.status = 'actif' AND om.deleted_at IS NULL))`;
 /** Farms of an organisation shared by their owner (partage_organisation): `f` must be the farms alias. */
 export const orgSharedFarm = (f = 'f'): string => `(${f}.organisation_id IS NOT NULL AND ${sharedWith(f, "'partage_organisation'")})`;
 
