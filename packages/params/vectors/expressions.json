@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "context": {
     "now": "2026-10-27",
     "log": { "mortality": 3, "present_count": 197, "eggs": 1512, "feed_kg": 236, "notes": null },
@@ -56,6 +56,14 @@
     { "expr": "log.notes + 1", "error": "null_operand" },
     { "expr": "'a' + 1", "error": "type" },
     { "expr": "1 && true", "error": "type" },
-    { "expr": "round()", "error": "arity" }
+    { "expr": "round()", "error": "arity" },
+    { "expr": "age_days('2026-01-12')", "context": { "now": "2026-01-11T10:00Z" }, "value": 0 },
+    { "expr": "age_days('2026-01-10')", "context": { "now": "2026-01-11T10:00Z" }, "value": 1 },
+    { "expr": "age_days('2026-01-01')", "context": { "now": "2026-01-11xx" }, "error": "type" },
+    { "expr": "age_days('2026-01-01')", "context": { "now": "11/01/2026" }, "error": "null_operand" },
+    { "expr": "days_between('2026-01-10T23:00-05:00', '2026-01-12')", "value": 0 },
+    { "expr": "days_between('2026-01-12', '2026-01-11T10:00Z')", "value": 0 },
+    { "expr": "days_between('2026-01-11xx', '2026-01-12')", "error": "type" },
+    { "expr": "add_days('2026-01-11T23:00-05:00', 1)", "value": "2026-01-12" }
   ]
 }
