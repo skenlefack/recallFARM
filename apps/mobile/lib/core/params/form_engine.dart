@@ -2,6 +2,7 @@
 // Form engine (dossier 12 §6): visibility, requirement, computed fields, validation,
 // and mapping to entity payloads via `maps_to`.
 import '../util/dates.dart';
+import 'expr/dates.dart' show isExprYmd;
 import 'expr/expression.dart';
 
 class FieldSpec {
@@ -132,7 +133,6 @@ class FormEvaluation {
 }
 
 final RegExp _rfid15 = RegExp(r'^[0-9]{15}$');
-final RegExp _ymd = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
 class FormEngine {
   FormEngine(this.spec) : _byCode = {for (final f in spec.fields) f.code: f};
@@ -280,7 +280,8 @@ class FormEngine {
       case 'date':
         {
           final s = value.toString();
-          if (!_ymd.hasMatch(s) || parseDateLoose(s) == null) return const FieldError('date');
+          // An existing day only, like TS `isDateString` (2026-02-30 is refused, not moved to March).
+          if (!isExprYmd(s)) return const FieldError('date');
           return null;
         }
       case 'select':

@@ -1,7 +1,7 @@
-// Dates with a time of day (fix/P2-v6-mobile-socle2): same results as apps/api/src/common/dates.ts.
-// `days_between`/`age_days` count whole days between INSTANTS, truncated toward zero (TS `daysBetween`);
-// `add_days` shifts the calendar day written in the argument (TS `addDays`, first 10 characters).
-// No shared vector covers these cases yet (proposed in docs/plan/requests.md).
+// Dates with a time of day (fix/P2-v6-mobile-socle2): same results as apps/api/src/params/expr/dates.ts.
+// `days_between`/`age_days` count whole days between INSTANTS, truncated toward zero (TS `daysBetweenInstants`);
+// `add_days` shifts the calendar day written in the argument (TS `addDaysTo`, first 10 characters).
+// Shared vectors cover these cases since expressions.json v2 (strict grammar: EXPRESSIONS.md, "Dates").
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/params/expr/expression.dart';
 

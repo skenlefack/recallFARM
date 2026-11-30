@@ -1,5 +1,6 @@
 // Pure Dart — no Flutter imports. Semantics: packages/params/EXPRESSIONS.md
 import 'ast.dart';
+import 'dates.dart';
 import 'errors.dart';
 
 const int kExprBudget = 10000;
@@ -248,35 +249,33 @@ class Evaluator {
         }
       case 'days_between':
         {
-          // Whole days between the two INSTANTS, truncated toward zero (TS `daysBetween`): a time of day counts.
-          final a = _instant(eval(args[0]));
-          final b = _instant(eval(args[1]));
-          return b.difference(a).inDays.toDouble();
+          // Whole days between the two INSTANTS, truncated toward zero (TS `daysBetweenInstants`).
+          final a = _dateArg(eval(args[0]));
+          final b = _dateArg(eval(args[1]));
+          return daysBetweenInstants(a, b).toDouble();
         }
       case 'add_days':
         {
-          // Calendar day written in the argument (its first 10 characters, TS `addDays`), not the UTC day.
-          final raw = eval(args[0]);
-          _date(raw);
-          final s = raw as String;
-          final d = parseDateLoose(s.length > 10 ? s.substring(0, 10) : s);
-          if (d == null) throw const ExprError('type');
+          // Calendar day WRITTEN in the argument (its first 10 characters), not the UTC day; a result outside
+          // 0000-01-01..9999-12-31 is not a date of the grammar (TS `addDaysTo`).
+          final d = _dateArg(eval(args[0]));
           final n = _num(eval(args[1]));
           if (n != n.truncateToDouble()) throw const ExprError('type');
-          return formatDate(DateTime.utc(d.year, d.month, d.day + n.toInt()));
+          final r = addDaysTo(d, n);
+          if (r == null) throw const ExprError('type');
+          return r;
         }
       case 'age_days':
         {
-          final d0 = eval(args[0]);
-          _date(d0);
+          final d0 = _dateArg(eval(args[0]));
           // `now` is a context variable (EXPRESSIONS.md): the engine reads no clock, like the TS twin. The
-          // caller passes the business date (`Dates.today()`, server `todayIn()`); absent or not a date: null_operand.
+          // caller passes the business date (`Dates.today()`, server `todayIn()`). Absent, or its first 10
+          // characters not a date: null_operand; a date followed by anything outside the grammar: type.
           final nowRaw = context['now'];
-          if (nowRaw is! String || !_isDateString(nowRaw.length > 10 ? nowRaw.substring(0, 10) : nowRaw)) {
+          if (nowRaw is! String || !isExprYmd(nowRaw.length > 10 ? nowRaw.substring(0, 10) : nowRaw)) {
             throw const ExprError('null_operand');
           }
-          // Same as days_between(d, now): instants, a time of day in `now` counts (TS `daysBetween(d, now)`).
-          return _instant(nowRaw).difference(_instant(d0)).inDays.toDouble();
+          return daysBetweenInstants(d0, _dateArg(nowRaw)).toDouble();
         }
     }
     throw const ExprError('unknown_function');
@@ -303,30 +302,11 @@ class Evaluator {
     return [for (final a in args) _num(eval(a))];
   }
 
-  /// Strict `YYYY-MM-DD` of an existing calendar day (TS `isDateString`).
-  static bool _isDateString(String s) {
-    if (s.length != 10 || _strictYmd.firstMatch(s) == null) return false;
-    final d = parseDateLoose(s);
-    return d != null && formatDate(d) == s;
-  }
-
-  static final RegExp _strictYmd = RegExp(r'^\d{4}-\d{2}-\d{2}$');
-
-  /// Instant of a date argument, like TS `parseDateMs`: `YYYY-MM-DD` = UTC midnight, otherwise the ISO
-  /// timestamp itself (time and offset kept). Not a date: `type`.
-  static DateTime _instant(Object? v) {
+  /// A date argument, read by the strict grammar of EXPRESSIONS.md ("Dates", TS `dateArg`): anything else is
+  /// `type`.
+  static ExprInstant _dateArg(Object? v) {
     if (v == null) throw const ExprError('null_operand');
-    if (v is! String) throw const ExprError('type');
-    if (_strictYmd.hasMatch(v)) return _date(v);
-    final t = DateTime.tryParse(v);
-    if (t == null) throw const ExprError('type');
-    return t.toUtc();
-  }
-
-  static DateTime _date(Object? v) {
-    if (v == null) throw const ExprError('null_operand');
-    if (v is! String) throw const ExprError('type');
-    final d = parseDateLoose(v);
+    final d = v is String ? parseExprDate(v) : null;
     if (d == null) throw const ExprError('type');
     return d;
   }
@@ -338,6 +318,8 @@ final RegExp _ymd = RegExp(r'^(\d{4})-(\d{2})-(\d{2})');
 
 /// Parses `YYYY-MM-DD` or an ISO timestamp; returns the calendar date at UTC midnight.
 /// For timestamps carrying an offset/`Z`, the UTC calendar date is used.
+/// Lenient helper of the app (display, reminders, `Dates`): the expression engine never uses it, it reads its date
+/// arguments with the strict grammar of `dates.dart` (EXPRESSIONS.md, "Dates").
 DateTime? parseDateLoose(String s) {
   if (s.length > 10) {
     final dt = DateTime.tryParse(s);
