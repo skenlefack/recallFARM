@@ -152,7 +152,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'MetricsPartialIndexes1761500000011');
-      expect(undone).toEqual(['MetricsPartialIndexes1761500000011', 'SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014']); // undoThrough also undoes the later migrations, replayed below
+      expect(undone).toEqual(['MetricsPartialIndexes1761500000011', 'SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'ConsentsSharedIndex1761500000016']); // undoThrough also undoes the later migrations, replayed below
       expect(await defs()).toEqual({});
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -188,7 +188,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'SyncCursorSafe1761500000013');
-      expect(undone).toEqual(['SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014']); // the later migration too, replayed below
+      expect(undone).toEqual(['SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'ConsentsSharedIndex1761500000016']); // the later migration too, replayed below
       expect(await hasFn('rf_sync_safe_cursor')).toBe(0);
       expect(await trigger()).not.toContain('advisory');
       expect(await trigger()).toContain("nextval('sync_version_seq')");
@@ -208,12 +208,28 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'ConsentsKeysetIndex1761500000014');
-      expect(undone).toEqual(['ConsentsKeysetIndex1761500000014']);
+      expect(undone).toEqual(['ConsentsKeysetIndex1761500000014', 'ConsentsSharedIndex1761500000016']);
       expect(await def()).toBeNull();
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
       await ds.destroy();
     }
     expect(await def()).toContain('(user_id, created_at DESC, id DESC)');
+  });
+
+  it('ConsentsSharedIndex: up, down, up ; index of the latest consent per (user, scope, organisation)', async () => {
+    const def = async () => (await q<{ indexdef: string }>(`SELECT indexdef FROM pg_indexes WHERE indexname = 'consents_shared_idx'`))[0]?.indexdef ?? null;
+    expect(await def()).toContain('(user_id, scope, organisation_id, created_at DESC, id DESC)');
+    const ds = createDataSource(TEST_DB);
+    await ds.initialize();
+    try {
+      const undone = await undoThrough(ds, 'ConsentsSharedIndex1761500000016');
+      expect(undone).toEqual(['ConsentsSharedIndex1761500000016']);
+      expect(await def()).toBeNull();
+      expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
+    } finally {
+      await ds.destroy();
+    }
+    expect(await def()).toContain('(user_id, scope, organisation_id, created_at DESC, id DESC)');
   });
 });
