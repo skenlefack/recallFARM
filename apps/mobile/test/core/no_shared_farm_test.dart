@@ -72,7 +72,10 @@ void main() {
 
   test('router: empty state instead of « create a farm », Settings and My data reachable', () {
     expect(onboardingRedirect(OnboardingStage.noSharedFarm, '/home'), '/no-farm');
-    expect(onboardingRedirect(OnboardingStage.noSharedFarm, '/onboarding/farm'), '/no-farm');
+    // never landed on by default (target above), reachable when chosen (« Create my own farm »)
+    expect(onboardingRedirect(OnboardingStage.noSharedFarm, '/onboarding/farm'), isNull);
+    expect(onboardingRedirect(OnboardingStage.noSharedFarm, '/onboarding/speculation'), isNull);
+    expect(onboardingRedirect(OnboardingStage.noSharedFarm, '/'), '/no-farm');
     expect(onboardingRedirect(OnboardingStage.noSharedFarm, '/no-farm'), isNull);
     expect(onboardingRedirect(OnboardingStage.noSharedFarm, '/settings'), isNull);
     expect(onboardingRedirect(OnboardingStage.noSharedFarm, '/my-data'), isNull);
@@ -89,7 +92,9 @@ void main() {
     await _pump(t, visited: visited);
     expect(find.text("Aucune ferme ne vous est partagée pour l'instant"), findsOneWidget);
     expect(find.textContaining('Quand un éleveur partagera sa ferme'), findsOneWidget);
-    expect(find.textContaining('Créer'), findsNothing);
+    // « create a farm » is never the main action: only the secondary link
+    expect(find.textContaining('Créer'), findsOneWidget);
+    expect(find.text('Créer ma propre ferme'), findsOneWidget);
     await expectLater(t, meetsGuideline(textContrastGuideline));
     await expectLater(t, meetsGuideline(androidTapTargetGuideline));
     await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
@@ -110,5 +115,6 @@ void main() {
     expect(find.text('No farm is shared with you yet'), findsOneWidget);
     expect(find.text('Settings'), findsOneWidget);
     expect(find.text('My data'), findsOneWidget);
+    expect(find.text('Create my own farm'), findsOneWidget);
   });
 }

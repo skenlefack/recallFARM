@@ -37,6 +37,21 @@ class NoSharedFarmScreen extends StatelessWidget {
                 const SizedBox(height: 12),
                 PillButton(
                     label: context.tr('my_data'), kind: PillKind.outline, expand: true, onPressed: () => context.push('/my-data')),
+                const SizedBox(height: 16),
+                // Secondary: an agent or a vétérinaire may also farm (member elsewhere, farmer too). Once the farm
+                // is saved the session is ready and the router goes to the home screen.
+                TextButton(
+                  onPressed: () => context.push('/onboarding/farm'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: RfColors.lime,
+                    minimumSize: const Size(48, 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  ),
+                  child: Text(context.tr('create_own_farm'),
+                      textAlign: TextAlign.center,
+                      style: RfType.body(size: 14, weight: FontWeight.w600, color: RfColors.lime)
+                          .copyWith(decoration: TextDecoration.underline, decorationColor: RfColors.lime)),
+                ),
               ],
             ),
           ),
