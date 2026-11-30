@@ -59,7 +59,7 @@ export class MetricsService {
   constructor(private readonly ds: DataSource) {
     collectDefaultMetrics({ register: this.registry });
     // Known series start at 0: a counter that first appears at 1 makes increase() blind to an isolated event.
-    for (const gauge of ['outbound_queue', 'payments_pending'] as const) this.collectFailures.inc({ gauge }, 0);
+    for (const gauge of ['outbound_queue', 'payments_pending', 'sync_cursor'] as const) this.collectFailures.inc({ gauge }, 0);
     for (const result of ['applied', 'conflict', 'rejected', 'replayed']) this.syncPushChanges.inc({ result }, 0);
     this.remindersRecomputed.inc({ trigger: 'pack_publish' }, 0);
     // Gauges computed at collection time: read-only, bounded SQL, never fatal for the scrape.
@@ -92,6 +92,14 @@ export class MetricsService {
       },
     });
     new Gauge({
+      name: 'rf_sync_cursor_lag',
+      help: 'Versions de synchro distribuees au-dessus du curseur de pull : une transaction d ecriture ouverte retient le curseur de tous les appareils (NaN = inconnu)',
+      registers: [this.registry],
+      async collect() {
+        this.set((await self.syncCursorLag()) ?? Number.NaN);
+      },
+    });
+    new Gauge({
       name: 'rf_payments_pending_webhook_oldest_seconds',
       help: 'Age du plus ancien paiement ouvert, en attente de confirmation (0 si aucun)',
       registers: [this.registry],
@@ -100,6 +108,12 @@ export class MetricsService {
         this.set((await self.oldestOpenPayment()) ?? Number.NaN);
       },
     });
+  }
+
+  /** SQL of rf_sync_cursor_lag: versions handed out but not yet below the pull cursor (a write transaction in flight holds it back). */
+  private async syncCursorLag(): Promise<number | null> {
+    const rows = await this.bounded<Array<{ lag: string }>>('sync_cursor', `SELECT (CASE WHEN is_called THEN last_value ELSE 0 END - rf_sync_safe_cursor())::text AS lag FROM sync_version_seq`);
+    return rows && Math.max(0, Number(rows[0]?.lag ?? 0));
   }
 
   /** The SQL shared by the two outbound gauges: one run per collection (the gauges are collected together). */
@@ -133,7 +147,7 @@ export class MetricsService {
   }
 
   /** Read-only query with its own statement_timeout; on failure null: the series is left absent (never a false 0), counted, logged. */
-  private async bounded<T extends unknown[]>(gauge: 'outbound_queue' | 'payments_pending', sql: string): Promise<T | null> {
+  private async bounded<T extends unknown[]>(gauge: 'outbound_queue' | 'payments_pending' | 'sync_cursor', sql: string): Promise<T | null> {
     try {
       return await this.ds.transaction(async (m) => {
         await m.query(`SET LOCAL statement_timeout = ${COLLECT_TIMEOUT_MS}`);

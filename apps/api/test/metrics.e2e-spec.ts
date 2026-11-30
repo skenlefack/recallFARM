@@ -93,6 +93,7 @@ describe('GET /v1/metrics', () => {
       'rf_reminders_recomputed_total',
       'rf_reminders_recompute_failures_total',
       'rf_payments_pending_webhook_oldest_seconds',
+      'rf_sync_cursor_lag',
       'process_cpu_user_seconds_total',
     ]) {
       expect(r.text).toContain(`# TYPE ${n} `);
@@ -103,6 +104,24 @@ describe('GET /v1/metrics', () => {
     }
     expect(sample(r.text, 'rf_outbound_queue_depth', { channel: 'sms' })).toBe(0);
     expect(sample(r.text, 'rf_payments_pending_webhook_oldest_seconds')).toBe(0);
+    expect(sample(r.text, 'rf_sync_cursor_lag')).toBe(0); // initialised: no write transaction in flight
+    expect(sample(r.text, 'rf_metrics_collect_failures_total', { gauge: 'sync_cursor' })).toBe(0);
+  });
+
+  it('rf_sync_cursor_lag : une transaction d ecriture ouverte retient le curseur de pull (lag > 0), 0 des qu elle se termine', async () => {
+    const db = new Client({ connectionString: TEST_DB });
+    await db.connect();
+    try {
+      await db.query('BEGIN');
+      await db.query(`UPDATE farms SET name = name WHERE id = $1`, [farmId]);
+      await db.query(`UPDATE farms SET name = name WHERE id = $1`, [farmId]); // second write: no second lock
+      const during = await scrape().expect(200);
+      expect(sample(during.text, 'rf_sync_cursor_lag')).toBeGreaterThan(0);
+      await db.query('COMMIT');
+    } finally {
+      await db.end();
+    }
+    expect(sample((await scrape().expect(200)).text, 'rf_sync_cursor_lag')).toBe(0);
   });
 
   it('est decrit dans openapi.json (contrat)', () => {
