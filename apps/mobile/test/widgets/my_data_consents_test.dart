@@ -15,13 +15,14 @@ void main() {
         return {
           'data': [
             {'scope': 'cgu_confidentialite', 'granted': true},
-            {'scope': 'partage_veterinaire', 'granted': true},
+            {'scope': 'partage_veterinaire', 'granted': true, 'organisation_id': kOrgId},
           ],
           'next_cursor': null,
         };
       }
       throw offlineError();
     }));
+    rig.session.memberships = [orgMembership()];
     await pumpScreen(t, const MyDataScreen(), rig);
     await t.pumpAndSettle();
     final switches = t.widgetList<SwitchListTile>(find.byType(SwitchListTile)).toList();
@@ -29,6 +30,8 @@ void main() {
     await t.scrollUntilVisible(find.text('Recevoir des SMS'), 100);
     final sms = find.widgetWithText(SwitchListTile, 'Recevoir des SMS');
     expect(sms, findsOneWidget);
+    await t.ensureVisible(sms); // the org boxes added above push it to the screen edge
+    await t.pumpAndSettle();
     await t.tap(sms);
     await t.pumpAndSettle();
     final posts = rig.db.queued.where((q) => q.$1 == 'POST' && q.$2 == '/me/consents').toList();

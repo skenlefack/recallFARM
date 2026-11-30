@@ -8,6 +8,7 @@ import 'package:recallfarm/core/api/api_client.dart';
 import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/params/params_repository.dart';
 import 'package:recallfarm/core/sync/sync_engine.dart';
+import 'package:recallfarm/features/onboarding/consents_screen.dart' show ConsentStore;
 
 import '../widgets/harness.dart';
 import 'memory_db.dart';
@@ -44,6 +45,7 @@ class _DioApi extends FakeApi {
   Dio get dio => _dio;
 }
 
+const _org = '55555555-0000-4000-8000-000000000001';
 const _b1 = '33333333-3333-4333-8333-333333333333';
 const _b2 = '44444444-4444-4444-8444-444444444444';
 
@@ -273,6 +275,22 @@ void main() {
     expect((await db.list('alerts')).map((a) => a['id']), ['a1'], reason: 'a2 is not listed any more');
     expect(await db.list('batches'), isEmpty, reason: 'entry without id skipped');
     expect(alerts.map((a) => a['id']), isNot(contains('a2')));
+  });
+
+  test('consent replayed with another content (409): dropped once, never looped, nothing kept', () async {
+    await setUpEngine((m, p, b) {
+      if (p == '/me/consents') {
+        throw ApiException(code: 'CONFLICT', message: 'Identifiant de consentement deja utilise pour un autre contenu', status: 409);
+      }
+      return ok(m, p, b);
+    });
+    await ConsentStore(db).record({'partage_organisation@$_org': true});
+    expect(await db.pendingActions(), hasLength(1));
+    await engine.sync();
+    await engine.sync();
+    expect(api.count('POST', '/me/consents'), 1, reason: 'one attempt, then dropped: no loop');
+    expect(await db.pendingActions(), isEmpty);
+    expect(await db.rejectedEntries(), isEmpty);
   });
 
   test('manifest: public key fetched once, not refetched within 6 h unless manual', () async {

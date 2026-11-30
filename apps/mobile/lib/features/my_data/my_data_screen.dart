@@ -58,6 +58,7 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
   }
 
   Future<void> _toggle(String scope, bool value) async {
+    // `scope` is a consent key (scope, or scope@organisation): a withdrawal is queued and synced at once.
     if (scope == 'cgu_confidentialite' && !value) {
       showSnack(context, context.tr('cgu_required'));
       return;
@@ -160,13 +161,13 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
                           style: RfType.body(size: 12, color: RfColors.textMuted)),
                     ),
                   if (consents != null)
-                    for (final s in kConsentScopes)
+                    for (final item in consentItems(ref.watch(sessionProvider.select((s) => s.memberships))))
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        value: consents[s] ?? false,
-                        onChanged: _refreshing ? null : (v) => _toggle(s, v),
-                        title: Text(context.tr('consent_$s'), style: RfType.body(size: 14, color: RfColors.text)),
-                        subtitle: Text(context.tr('consent_${s}_desc'),
+                        value: consents[item.key] ?? false,
+                        onChanged: _refreshing ? null : (v) => _toggle(item.key, v),
+                        title: Text(consentTitle(context, item), style: RfType.body(size: 14, color: RfColors.text)),
+                        subtitle: Text(consentDescription(context, item),
                             style: RfType.body(size: 12, color: RfColors.textMuted)),
                       ),
                   const SizedBox(height: RfSpace.gap),
