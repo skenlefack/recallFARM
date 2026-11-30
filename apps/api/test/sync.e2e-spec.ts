@@ -189,6 +189,9 @@ describe('contrat sync (openapi.json)', () => {
       expect(pullParams.map((p) => p.name)).toContain('device_id');
       expect(doc.components.schemas.AppliedDto.properties).toHaveProperty('server_fields');
       expect(doc.components.schemas.AppliedDto.required).toEqual(['id', 'sync_version']);
+      // Additive contract: a null column the device did not send is absent (absent reads as null).
+      expect(doc.components.schemas.AppliedDto.properties.server_fields.description).toContain('colonne inchangée');
+      expect(doc.components.schemas.AppliedDto.properties.server_fields.description).toContain('une colonne ramenée à null est toujours renvoyée');
     }
   });
 });
@@ -232,6 +235,25 @@ describe('sync pull : pas de renvoi des changements propres a l appareil', () =>
     const row = full.changes.find((c) => c.id === l)!;
     expect(row.sync_version).toBe(a.sync_version);
     for (const [k, v] of Object.entries(a.server_fields)) expect(JSON.parse(JSON.stringify(row.data[k]))).toEqual(v);
+  });
+
+  it('RG-SYN-01 contrat : server_fields ne contient aucune colonne nulle non envoyee (journal : eggs, milk_l, water_l, notes... absents), mais garde les valeurs calculees, y compris au rejeu', async () => {
+    const l = randomUUID();
+    const p = await push('dev-A-nulls', [log(l, addDays(today, -5), 1)]).expect(200);
+    const sf = p.body.applied[0].server_fields;
+    expect(Object.entries(sf).filter(([, v]) => v === null)).toEqual([]);
+    for (const k of ['eggs', 'milk_l', 'water_l', 'notes']) expect(sf).not.toHaveProperty(k);
+    expect(sf.present_count).toEqual(expect.any(Number));
+    // the pull of another device still carries the row with its null columns (the full row is unchanged)
+    const row = (await pull(0)).changes.find((c) => c.id === l)!;
+    expect(row.data).toHaveProperty('eggs', null);
+    // a replay answers the same fields
+    const again = await push('dev-A-nulls', [log(l, addDays(today, -5), 1)]).expect(200);
+    expect(again.body.applied[0].server_fields).toEqual(sf);
+    // a null the device sent itself is not echoed either
+    const e = randomUUID();
+    const r = await push('dev-A-nulls', [{ ...expense(e, 1, 4000), data: { ...expense(e, 1, 4000).data, description: null } }]).expect(200);
+    expect(Object.entries(r.body.applied[0].server_fields ?? {}).filter(([, v]) => v === null)).toEqual([]);
   });
 
   it('EF-SYN-03 : la revision plus recente d un autre appareil (fusion par champ) est livree meme si l appareil a pousse la ligne', async () => {
@@ -564,7 +586,7 @@ describe('C2 violation d unicite', () => {
       };
       const before = await snapshot();
       const journal = app.get(JournalService);
-      const spy = jest.spyOn(journal, 'save').mockRejectedValueOnce(
+      const spy = jest.spyOn(journal, 'saveForSync').mockRejectedValueOnce(
         new QueryFailedError('INSERT', [], Object.assign(new Error('duplicate key'), { code: '23505', constraint })),
       );
       try {
@@ -719,10 +741,10 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
   it('23505 sur la cle primaire dont la relecture / controle d acces tombe en panne : 503, pas de rejet', async () => {
     const svc = app.get(StockSalesService);
     const access = app.get(AccessService);
-    const origUpsert = asFn(svc.upsertExpense.bind(svc));
+    const origUpsert = asFn(svc.upsertExpenseForSync.bind(svc));
     const origFarm = asFn(access.farm.bind(access));
     let armed = false;
-    const upSpy = jest.spyOn(svc, 'upsertExpense').mockImplementationOnce(async (...a: unknown[]) => {
+    const upSpy = jest.spyOn(svc, 'upsertExpenseForSync').mockImplementationOnce(async (...a: unknown[]) => {
       // another push "inserted" the row first: on its own connection and committed, i.e. outside this change's transaction
       await TxContext.outside(() => origUpsert(...a) as Promise<unknown>);
       armed = true;
@@ -750,10 +772,10 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
 
   it('abandon en milieu de segment (le 3e changement leve 57P01) : 503, exactement 2 recus, puis rejeu en 200 avec tout applique une fois', async () => {
     const svc = app.get(StockSalesService);
-    const orig = asFn(svc.upsertExpense.bind(svc));
+    const orig = asFn(svc.upsertExpenseForSync.bind(svc));
     const changes = Array.from({ length: 5 }, (_, i) => expense(randomUUID(), 1, 800 + i));
     let n = 0;
-    const spy = jest.spyOn(svc, 'upsertExpense').mockImplementation((async (...a: unknown[]) => {
+    const spy = jest.spyOn(svc, 'upsertExpenseForSync').mockImplementation((async (...a: unknown[]) => {
       if (++n === 3) throw Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' });
       return orig(...a);
     }) as never);
@@ -779,13 +801,13 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
     for (const ch of changes) expect(pulled.body.changes.filter((x: { id: string }) => x.id === ch.id)).toHaveLength(1);
   });
 
-  it('panne de la verification du bail au 3e changement : 503 et les recus du travail deja fait sont ecrits (2)', async () => {
+  it('panne de la verification du bail au 2e segment (une fois par segment de 50) : 503 et les recus du 1er segment sont ecrits (50)', async () => {
     const service = app.get(SyncService);
     const origHold = asFn(service.holdLease.bind(service));
-    const changes = Array.from({ length: 5 }, (_, i) => expense(randomUUID(), 1, 900 + i));
+    const changes = Array.from({ length: 60 }, (_, i) => expense(randomUUID(), 1, 900 + i));
     let n = 0;
     const spy = jest.spyOn(service, 'holdLease').mockImplementation((async (...a: unknown[]) => {
-      if (++n === 3) throw timeoutError();
+      if (++n === 1) throw timeoutError(); // the first segment follows the acquisition of the lease: its first check is the 2nd segment's
       return origHold(...a);
     }) as never);
     let r;
@@ -799,17 +821,65 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
     await c.connect();
     const rc = (await c.query(`SELECT count(*)::int AS n FROM sync_receipts WHERE device_id = 'dev-abort-hold'`)).rows[0].n;
     await c.end();
-    expect(rc).toBe(2);
+    expect(rc).toBe(50);
     const replay = await push('dev-abort-hold', changes).expect(200);
+    expect(replay.body.applied).toHaveLength(60);
+  });
+
+  it('bail verifie une fois par segment de 50, pas avant chaque changement : 120 changements = 2 verifications (segments 2 et 3)', async () => {
+    const service = app.get(SyncService);
+    const origHold = asFn(service.holdLease.bind(service));
+    const spy = jest.spyOn(service, 'holdLease').mockImplementation((async (...a: unknown[]) => origHold(...a)) as never);
+    try {
+      const r = await push('dev-hold-seg', Array.from({ length: 120 }, (_, i) => expense(randomUUID(), 1, 1300 + i))).expect(200);
+      expect(r.body.applied).toHaveLength(120);
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('bail perdu EN COURS de segment (repris par un autre envoi apres le 2e changement) : le 3e changement n est jamais valide (annule avant COMMIT, sans recu), 409 SYNC-BUSY, le suivant n est pas tente, le rejeu applique tout une fois', async () => {
+    const svc = app.get(StockSalesService);
+    const orig = asFn(svc.upsertExpenseForSync.bind(svc));
+    const changes = Array.from({ length: 5 }, (_, i) => expense(randomUUID(), 1, 1400 + i));
+    let n = 0;
+    const attempted: number[] = [];
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    const spy = jest.spyOn(svc, 'upsertExpenseForSync').mockImplementation((async (...a: unknown[]) => {
+      attempted.push(++n);
+      if (n === 3) await c.query(`UPDATE sync_push_locks SET owner = gen_random_uuid(), expires_at = now() + interval '2 minutes' WHERE device_id = 'dev-lost-mid'`);
+      return orig(...a);
+    }) as never);
+    let r;
+    try {
+      r = await push('dev-lost-mid', changes);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(r.status).toBe(409);
+    expect(r.body.error.details.rule).toBe('SYNC-BUSY');
+    expect(attempted).toEqual([1, 2, 3]); // the write of the 3rd was done, then rolled back with its receipt: the 4th is not tried
+    const rc = (await c.query(`SELECT count(*)::int AS n FROM sync_receipts WHERE device_id = 'dev-lost-mid'`)).rows[0].n;
+    const rows = (await c.query('SELECT id FROM expenses WHERE id = ANY($1::uuid[])', [changes.map((x) => x.id)])).rows.map((x: { id: string }) => x.id);
+    expect(rc).toBe(2);
+    expect(rows.sort()).toEqual([changes[0].id, changes[1].id].sort());
+    await c.query(`UPDATE sync_push_locks SET expires_at = now() - interval '1 second' WHERE device_id = 'dev-lost-mid'`);
+    const replay = await push('dev-lost-mid', changes).expect(200);
+    expect(replay.body.rejected).toEqual([]);
     expect(replay.body.applied).toHaveLength(5);
+    const count = (await c.query('SELECT count(*)::int AS n FROM expenses WHERE id = ANY($1::uuid[])', [changes.map((x) => x.id)])).rows[0].n;
+    await c.end();
+    expect(count).toBe(5);
   });
 
   it('un interblocage (40P01) n est jamais rejoue en interne : 503, le changement deja acquitte reste acquitte, le renvoi applique la suite', async () => {
     const svc = app.get(StockSalesService);
-    const orig = asFn(svc.upsertExpense.bind(svc));
+    const orig = asFn(svc.upsertExpenseForSync.bind(svc));
     const changes = Array.from({ length: 3 }, (_, i) => expense(randomUUID(), 1, 950 + i));
     let n = 0;
-    const spy = jest.spyOn(svc, 'upsertExpense').mockImplementation((async (...a: unknown[]) => {
+    const spy = jest.spyOn(svc, 'upsertExpenseForSync').mockImplementation((async (...a: unknown[]) => {
       if (++n === 2) throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
       return orig(...a);
     }) as never);
@@ -832,12 +902,12 @@ describe('B-B1 une panne d infrastructure n est jamais un rejet', () => {
 
   it('SYNC-STUCK : un changement qui depasse 3 fois le delai de la base (57014) est rejete pour ne pas bloquer la file', async () => {
     const svc = app.get(StockSalesService);
-    const orig = asFn(svc.upsertExpense.bind(svc));
+    const orig = asFn(svc.upsertExpenseForSync.bind(svc));
     const okA = expense(randomUUID(), 1, 111);
     const stuck = expense(randomUUID(), 1, 222);
     const okB = expense(randomUUID(), 1, 333);
     const changes = [okA, stuck, okB];
-    const spy = jest.spyOn(svc, 'upsertExpense').mockImplementation((async (...a: unknown[]) => {
+    const spy = jest.spyOn(svc, 'upsertExpenseForSync').mockImplementation((async (...a: unknown[]) => {
       if ((a[2] as { id: string }).id === stuck.id) throw Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
       return orig(...a);
     }) as never);
@@ -1107,4 +1177,260 @@ describe('bail court : un changement qui cale plus longtemps que le bail', () =>
     expect(Number(row.amount_minor)).toBe(999);
     expect(row.client_rev).toBe(2);
   });
+});
+
+describe('RG-SYN-01 curseur de pull : une ecriture encore en cours n est jamais depassee', () => {
+  /** A committed expense (through the API): the rows the test writes by SQL, in a transaction or not. */
+  async function newExpense(): Promise<string> {
+    const id = randomUUID();
+    await push('dev-cursor', [expense(id, 1, 100)]).expect(200);
+    return id;
+  }
+
+  /** The head of the log as the cursor sees it (farms: a handful of rows, one page, so the cursor is the bound itself, not the end of a page). */
+  async function head(): Promise<number> {
+    const r = await http.get('/v1/sync/pull?since=0&entities=farms').set(auth()).expect(200);
+    expect(r.body.has_more).toBe(false);
+    return r.body.server_version as number;
+  }
+
+  it('transaction A ouverte (version prise, non validee), ecriture B validee apres avec une version plus haute : le pull pendant A ne passe pas A, et apres le commit de A la ligne de A arrive', async () => {
+    const fa = await newExpense(); // written by A
+    const fb = await newExpense(); // written by B
+    const since = await head();
+    const a = new Client({ connectionString: TEST_DB });
+    const b = new Client({ connectionString: TEST_DB });
+    await a.connect();
+    await b.connect();
+    try {
+      await a.query('BEGIN');
+      await a.query(`UPDATE expenses SET description = 'ecrit par A' WHERE id = $1`, [fa]); // takes version vA, not committed
+      await b.query(`UPDATE expenses SET description = 'ecrit par B' WHERE id = $1`, [fb]); // autocommit, version vB > vA
+      const first = await http.get(`/v1/sync/pull?since=${since}&entities=expenses`).set(auth()).expect(200);
+      const ids1 = first.body.changes.map((c: { id: string }) => c.id);
+      // B committed with a version above A's: it waits for A (the cursor may not pass A), nothing is lost and nothing is skipped
+      expect(ids1).not.toContain(fa);
+      expect(ids1).not.toContain(fb);
+      const vA = Number((await a.query(`SELECT sync_version FROM expenses WHERE id = $1`, [fa])).rows[0].sync_version);
+      // the cursor stays strictly below the version held by A (before the fix: the last version handed out, above it)
+      expect(first.body.server_version).toBeLessThan(vA);
+      await a.query('COMMIT');
+      const second = await http.get(`/v1/sync/pull?since=${first.body.server_version}&entities=expenses`).set(auth()).expect(200);
+      const rowA = second.body.changes.find((c: { id: string }) => c.id === fa);
+      expect(rowA).toBeDefined();
+      expect(rowA.data.description).toBe('ecrit par A');
+      expect(second.body.changes.map((c: { id: string }) => c.id)).toContain(fb);
+      expect(second.body.server_version).toBeGreaterThanOrEqual(vA);
+    } finally {
+      await a.query('ROLLBACK').catch(() => undefined);
+      await a.end();
+      await b.end();
+    }
+  });
+
+  it('transaction annulee (ROLLBACK) : le curseur n est pas bloque ; plusieurs ecritures dans la meme transaction : un seul verrou, le curseur passe quand elle se termine', async () => {
+    const f1 = await newExpense();
+    const f2 = await newExpense();
+    const since = await head();
+    const a = new Client({ connectionString: TEST_DB });
+    await a.connect();
+    try {
+      await a.query('BEGIN');
+      await a.query(`UPDATE expenses SET description = 'x1' WHERE id = $1`, [f1]);
+      await a.query(`UPDATE expenses SET description = 'x2' WHERE id = $1`, [f2]);
+      const locks = (await a.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND mode = 'ShareLock' AND pid = pg_backend_pid()`)).rows[0].n;
+      expect(locks).toBe(1); // one lock per transaction, never per row
+      const during = await http.get(`/v1/sync/pull?since=${since}&entities=expenses`).set(auth()).expect(200);
+      expect(during.body.changes).toEqual([]);
+      expect(during.body.server_version).toBe(since); // nothing advances while it is in flight
+      await a.query('ROLLBACK');
+      const after = await http.get(`/v1/sync/pull?since=${since}&entities=expenses`).set(auth()).expect(200);
+      expect(after.body.changes).toEqual([]);
+      expect(after.body.server_version).toBeGreaterThan(since); // the cursor is free again
+    } finally {
+      await a.end();
+    }
+  });
+});
+
+describe('migration 013 : robustesse du curseur (annulation, fenetre, savepoint, charge, autre base)', () => {
+  const connect = async (extra: Record<string, unknown> = {}): Promise<Client> => {
+    const c = new Client({ connectionString: TEST_DB, ...extra });
+    await c.connect();
+    return c;
+  };
+  const lastValue = async (c: Client): Promise<number> => Number((await c.query(`SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS v FROM sync_version_seq`)).rows[0].v);
+  const safe = async (c: Client): Promise<number> => Number((await c.query(`SELECT rf_sync_safe_cursor() AS v`)).rows[0].v);
+  const ownAdvisory = async (c: Client, pid: number): Promise<number> =>
+    (await c.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND pid = $1`, [pid])).rows[0].n;
+  const pidOf = async (c: Client): Promise<number> => (await c.query('SELECT pg_backend_pid() AS p')).rows[0].p;
+  async function newExpense(): Promise<string> {
+    const id = randomUUID();
+    await push('dev-robust', [expense(id, 1, 100)]).expect(200);
+    return id;
+  }
+  const insertExpense = (c: Client, id: string) =>
+    c.query(`INSERT INTO expenses (id, farm_id, category, amount_minor, currency, expense_date) VALUES ($1, $2, 'aliment', 1, 'XAF', $3)`, [id, farmId, today]);
+
+  for (const how of ['statement_timeout', 'pg_cancel_backend'] as const) {
+    it(`B1 annulation (${how}) pendant la premiere ecriture d une transaction : aucun verrou ne reste, une autre session ecrit et tire normalement`, async () => {
+      const e = await newExpense();
+      const x = await connect();
+      const y = await connect(how === 'statement_timeout' ? { statement_timeout: 600 } : {});
+      const z = await connect({ lock_timeout: 2000 });
+      const ypid = await pidOf(y);
+      try {
+        // X holds the exclusive lock on the key the trigger of Y is about to take (the last version handed out): Y waits inside its first write.
+        await x.query('BEGIN');
+        await x.query(`SELECT pg_advisory_xact_lock($1)`, [await lastValue(x)]);
+        const blocked = y.query(`UPDATE expenses SET description = 'annule' WHERE id = $1`, [e]).then(
+          () => 'ok',
+          (err: { code?: string }) => err.code,
+        );
+        for (let i = 0; i < 200; i++) {
+          const waiting = (await z.query(`SELECT count(*)::int AS n FROM pg_locks WHERE pid = $1 AND NOT granted`, [ypid])).rows[0].n;
+          if (waiting) break;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        if (how === 'pg_cancel_backend') await z.query('SELECT pg_cancel_backend($1)', [ypid]);
+        expect(await blocked).toBe('57014');
+        expect(await ownAdvisory(z, ypid)).toBe(0); // nothing survives the cancelled statement (no session lock)
+        await x.query('ROLLBACK');
+        const t0 = Date.now();
+        await z.query(`UPDATE expenses SET description = 'ecrit apres annulation' WHERE id = $1`, [e]);
+        const r = await http.get('/v1/sync/pull?since=0&entities=farms').set(auth()).expect(200);
+        expect(Date.now() - t0).toBeLessThan(2000);
+        expect(r.body.server_version).toBe(await lastValue(z));
+        expect(await safe(z)).toBe(await lastValue(z));
+      } finally {
+        await x.query('ROLLBACK').catch(() => undefined);
+        await Promise.all([x.end(), y.end(), z.end()]);
+      }
+    });
+  }
+
+  it('fenetre verrou -> nextval : une transaction qui a pris son verrou mais pas encore sa version retient deja le curseur ; une ecriture validee entre les deux attend', async () => {
+    const s = await connect();
+    const b = await connect();
+    try {
+      await s.query('BEGIN');
+      const k = await lastValue(s);
+      await s.query(`SELECT pg_advisory_xact_lock_shared($1)`, [k]); // what the trigger does first
+      const f = await newExpense(); // another writer takes its version v > k and commits
+      expect(await safe(b)).toBeLessThanOrEqual(k);
+      const during = await http.get(`/v1/sync/pull?since=${k}&entities=expenses`).set(auth()).expect(200);
+      expect(during.body.changes.map((c: { id: string }) => c.id)).not.toContain(f);
+      expect(during.body.server_version).toBeLessThanOrEqual(k);
+      await s.query(`SELECT nextval('sync_version_seq')`); // the version of S, above k
+      await s.query('COMMIT');
+      const after = await http.get(`/v1/sync/pull?since=${during.body.server_version}&entities=expenses`).set(auth()).expect(200);
+      expect(after.body.changes.map((c: { id: string }) => c.id)).toContain(f);
+    } finally {
+      await s.query('ROLLBACK').catch(() => undefined);
+      await Promise.all([s.end(), b.end()]);
+    }
+  });
+
+  it('savepoint : ROLLBACK TO rend le verrou et l indicateur de la transaction (le curseur n est plus retenu), la reecriture reprend un verrou', async () => {
+    const e = await newExpense();
+    const s = await connect();
+    const o = await connect();
+    const spid = await pidOf(s);
+    try {
+      await s.query('BEGIN');
+      await s.query('SAVEPOINT a');
+      await s.query(`UPDATE expenses SET description = 'sp1' WHERE id = $1`, [e]);
+      expect(await ownAdvisory(o, spid)).toBe(1);
+      expect(await safe(o)).toBeLessThan(await lastValue(o));
+      await s.query('ROLLBACK TO a');
+      expect(await ownAdvisory(o, spid)).toBe(0);
+      expect((await s.query(`SELECT coalesce(current_setting('rf.sync_locked', true), '') AS g`)).rows[0].g).not.toBe('on');
+      expect(await safe(o)).toBe(await lastValue(o)); // nothing in flight any more
+      await s.query(`UPDATE expenses SET description = 'sp2' WHERE id = $1`, [e]);
+      expect(await ownAdvisory(o, spid)).toBe(1);
+      expect(await safe(o)).toBeLessThan(await lastValue(o));
+      await s.query('COMMIT');
+      expect(await ownAdvisory(o, spid)).toBe(0);
+      expect(await safe(o)).toBe(await lastValue(o));
+    } finally {
+      await s.query('ROLLBACK').catch(() => undefined);
+      await Promise.all([s.end(), o.end()]);
+    }
+  });
+
+  it('M1 un verrou consultatif partage tenu dans une AUTRE base de l instance ne retient pas le curseur', async () => {
+    await newExpense();
+    const url = new URL(TEST_DB);
+    url.pathname = '/postgres';
+    const other = new Client({ connectionString: url.toString() });
+    await other.connect();
+    const me = await connect();
+    try {
+      await other.query('BEGIN');
+      await other.query('SELECT pg_advisory_xact_lock_shared(1)'); // same shape as a version lock, key far below every version
+      const last = await lastValue(me);
+      expect(last).toBeGreaterThan(1);
+      expect(await safe(me)).toBe(last);
+      const r = await http.get('/v1/sync/pull?since=0&entities=farms').set(auth()).expect(200);
+      expect(r.body.server_version).toBe(last);
+    } finally {
+      await other.query('ROLLBACK').catch(() => undefined);
+      await Promise.all([other.end(), me.end()]);
+    }
+  });
+
+  it('m4 charge : 5 ecrivains concurrents (delais aleatoires, 20 % de ROLLBACK) et un puller en boucle : l union des pulls est exactement l ensemble des lignes validees', async () => {
+    const start = (await http.get('/v1/sync/pull?since=0&entities=farms').set(auth()).expect(200)).body.server_version as number;
+    const committed = new Set<string>();
+    const rolledBack = new Set<string>();
+    const delivered = new Set<string>();
+    let running = 5;
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const writer = async (): Promise<void> => {
+      const c = await connect();
+      try {
+        for (let i = 0; i < 12; i++) {
+          const ids = Array.from({ length: 1 + Math.floor(Math.random() * 3) }, () => randomUUID());
+          await c.query('BEGIN');
+          for (const id of ids) {
+            await insertExpense(c, id);
+            await sleep(Math.random() * 8);
+          }
+          await sleep(Math.random() * 15);
+          if (Math.random() < 0.2) {
+            await c.query('ROLLBACK');
+            ids.forEach((id) => rolledBack.add(id));
+          } else {
+            await c.query('COMMIT');
+            ids.forEach((id) => committed.add(id));
+          }
+        }
+      } finally {
+        await c.end();
+        running--;
+      }
+    };
+    let cursorNow = start;
+    const pullOnce = async (): Promise<boolean> => {
+      const r = await http.get(`/v1/sync/pull?since=${cursorNow}&entities=expenses&limit=100`).set(auth()).expect(200);
+      for (const ch of r.body.changes as Array<{ id: string }>) delivered.add(ch.id);
+      cursorNow = r.body.server_version;
+      return r.body.has_more as boolean;
+    };
+    const writers = Array.from({ length: 5 }, () => writer());
+    while (running > 0) {
+      while (await pullOnce()) {
+        /* next page */
+      }
+      await sleep(3);
+    }
+    await Promise.all(writers);
+    while (await pullOnce()) {
+      /* drain */
+    }
+    await pullOnce();
+    expect([...committed].filter((id) => !delivered.has(id))).toEqual([]); // nothing skipped
+    expect([...rolledBack].filter((id) => delivered.has(id))).toEqual([]); // nothing rolled back is delivered
+    expect(committed.size).toBeGreaterThan(20);
+  }, 120_000);
 });

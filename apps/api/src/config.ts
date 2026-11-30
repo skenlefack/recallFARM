@@ -79,6 +79,8 @@ export function loadConfig() {
     dbConnectTimeoutMs: bounded('DB_CONNECT_TIMEOUT_MS', env.DB_CONNECT_TIMEOUT_MS, 10_000, 100, 120_000),
     dbStatementTimeoutMs: bounded('DB_STATEMENT_TIMEOUT_MS', env.DB_STATEMENT_TIMEOUT_MS, 30_000, 1_000, 600_000),
     dbLockTimeoutMs: bounded('DB_LOCK_TIMEOUT_MS', env.DB_LOCK_TIMEOUT_MS, 10_000, 1_000, 600_000),
+    /** A session idle inside a transaction longer than this is closed by PostgreSQL: it would hold back the pull cursor of every device (migration 013, DEPLOIEMENT 013). */
+    dbIdleInTxTimeoutMs: bounded('DB_IDLE_IN_TX_TIMEOUT_MS', env.DB_IDLE_IN_TX_TIMEOUT_MS, 60_000, 5_000, 3_600_000),
     /** Pool size (same variable as database/data-source.ts) and the push transactions allowed at the same time: the pool minus 2, so that other routes keep a connection. */
     dbPoolMax: bounded('DB_POOL_MAX', env.DB_POOL_MAX, 10, 1, 200),
     // Partial reminder recomputations retried at most this many times, then closed as failed (revue v10 m-6).
@@ -92,6 +94,8 @@ export function loadConfig() {
     otpMaxPerWindow: int(env.OTP_MAX_PER_WINDOW, 3),
     otpWindowS: int(env.OTP_WINDOW_S, 900),
     inboundSecret: env.INBOUND_SECRET || '',
+    /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
+    metricsToken: (env.METRICS_TOKEN || '').trim(),
     publicVerifyUrl: env.PUBLIC_VERIFY_URL || 'http://localhost:8080/verifier',
     devEndpoints: !production,
     openapiExport: bool(env.OPENAPI_EXPORT, false),
@@ -111,6 +115,9 @@ export function loadConfig() {
   }
   if (production && !cfg.openapiExport && (cfg.paymentProvider === 'connector' || cfg.smsProvider === 'connector') && !env.PUBLIC_API_URL) {
     throw new Error('PUBLIC_API_URL requis en production avec des connecteurs (URL de rappel des agregateurs)');
+  }
+  if (production && (cfg.metricsToken.length < 16 || /^change-?me/i.test(cfg.metricsToken))) {
+    throw new Error('METRICS_TOKEN requis en production (16 caracteres au moins, pas une valeur exemple `change-me...`) : jeton Bearer de GET /v1/metrics, le meme que celui du job Prometheus');
   }
   if (production) {
     const missing = ['jwtAccessSecret', 'jwtRefreshSecret', 'paymentWebhookSecret'].filter((k) => !(cfg as any)[k]);

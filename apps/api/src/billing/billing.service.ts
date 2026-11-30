@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
+import { OPEN_PAYMENT_STATUSES } from './billing.constants';
 import { DataSource, EntityManager } from 'typeorm';
 import { AccessService, ORG_MANAGER_ROLES } from '../common/access.service';
 import { AuthUser, hasPlatformRole } from '../common/auth';
@@ -34,7 +35,7 @@ const REFUND_STATUSES = ['remboursement_en_cours', 'rembourse'];
  * unique index payments_open_payer_uq (migration 1761500000005), which makes the rule hold under
  * concurrent requests (checked against pg_indexes by test/payment-open-migration.e2e-spec.ts).
  */
-export const OPEN_PAYMENT_STATUSES = ['initie', 'en_attente', 'a_verifier'];
+export { OPEN_PAYMENT_STATUSES };
 
 /** Inserts ignored without a readable open payment before answering 409 PAY-RETRY. */
 const MAX_INSERT_ATTEMPTS = 3;

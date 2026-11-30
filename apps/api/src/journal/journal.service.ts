@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
-import { DataSource } from 'typeorm';
+import { DataSource, DeepPartial } from 'typeorm';
+import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { AlertsService } from '../alerts/alerts.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
@@ -17,6 +18,13 @@ export const LOG_COLUMNS = [
   'present_count', 'mortality', 'culled', 'eggs', 'eggs_broken', 'milk_l', 'milk_sold_l', 'feed_kg', 'feed_item_id', 'water_l', 'temperature_c', 'notes',
 ] as const;
 const NUMERIC = ['present_count', 'mortality', 'culled', 'eggs', 'eggs_broken', 'milk_l', 'milk_sold_l', 'feed_kg', 'water_l', 'temperature_c'];
+
+/** Options of a write: `mode`, and what the sync push has already read (undefined = the service reads it). */
+export interface SyncSaveOpts extends WriteOpts {
+  mode?: 'create' | 'upsert';
+  existing?: Record<string, unknown> | null;
+  bySubjectDate?: { id: string } | null;
+}
 
 export interface DailyLogInput {
   id: string;
@@ -111,14 +119,28 @@ export class JournalService {
    * with 409 CONFLICT + details.existing_id (RG-JOU-05); `mode = 'upsert'` is used by PATCH and sync.
    */
   async save(user: AuthUser, farmId: string | null, input: DailyLogInput, opts: WriteOpts & { mode?: 'create' | 'upsert' } = {}) {
+    const { row, alerts, computed } = await this.persist(user, farmId, input, opts);
+    const saved = (await this.db.getRepository(DailyLog).findOne({ where: { id: row.id } }))!;
+    return { ...this.serialize(saved, computed), alerts: alerts.map((a) => this.alerts.serialize(a)) };
+  }
+
+  /**
+   * Sync push: the same write, nothing read back (the push reads the rows of a segment once). The caller hands over what it has already
+   * read: the row of this id (`existing`, raw columns, null = absent) and the log of the same subject and date (`bySubjectDate`).
+   */
+  async saveForSync(user: AuthUser, farmId: string | null, input: DailyLogInput, opts: SyncSaveOpts): Promise<{ id: string }> {
+    return { id: (await this.persist(user, farmId, input, { ...opts, mode: 'upsert' })).row.id };
+  }
+
+  private async persist(user: AuthUser, farmId: string | null, input: DailyLogInput, opts: SyncSaveOpts) {
     const subject = await this.subjects.load(input.subject_type, input.subject_id);
     if (farmId && subject.farm_id !== farmId) throw Errors.validation({ subject_id: 'sujet d’une autre exploitation' });
     const farm = await this.access.farm(user, subject.farm_id);
     if (!isDateString(input.log_date)) throw Errors.validation({ log_date: 'date attendue (AAAA-MM-JJ)' });
     if (input.log_date > todayIn()) throw Errors.validation({ log_date: 'date future interdite' });
     const repo = this.db.getRepository(DailyLog);
-    const byId = await repo.findOne({ where: { id: input.id }, withDeleted: true });
-    const bySubjectDate = await this.findBySubjectDate(subject.type, subject.id, input.log_date);
+    const byId = opts.existing !== undefined ? (opts.existing as unknown as DailyLog | null) : await repo.findOne({ where: { id: input.id }, withDeleted: true });
+    const bySubjectDate = opts.bySubjectDate !== undefined ? opts.bySubjectDate : await this.findBySubjectDate(subject.type, subject.id, input.log_date);
     if (bySubjectDate && bySubjectDate.id !== input.id) {
       throw Errors.conflict('Un journal existe déjà pour ce sujet et cette date', { existing_id: bySubjectDate.id, rule: 'RG-JOU-05' });
     }
@@ -154,9 +176,9 @@ export class JournalService {
       throw Errors.business('RG-JOU-03', 'La mortalité du jour dépasse l’effectif présent', { present_count: present, mortality: merged.mortality });
     }
 
-    const row = existing ?? repo.create({ id: input.id, created_by: user.id });
-    for (const k of LOG_COLUMNS) if (merged[k] !== undefined) (row as unknown as Record<string, unknown>)[k] = merged[k];
-    Object.assign(row, {
+    const patch: Record<string, unknown> = {};
+    for (const k of LOG_COLUMNS) if (merged[k] !== undefined) patch[k] = merged[k];
+    Object.assign(patch, {
       farm_id: subject.farm_id,
       subject_type: subject.type,
       subject_id: subject.id,
@@ -169,16 +191,23 @@ export class JournalService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     });
-    await repo.save(row);
+    // INSERT for a new id, UPDATE for a known one: no SELECT-before-save.
+    let row: DailyLog;
+    if (existing) {
+      await repo.update(input.id, patch as QueryDeepPartialEntity<DailyLog>);
+      row = { ...existing, ...patch } as DailyLog; // a copy: the caller keeps the row as it was (conflict audit, server_data)
+    } else {
+      row = repo.create({ id: input.id, created_by: user.id, ...patch } as DeepPartial<DailyLog>);
+      await repo.insert(row as QueryDeepPartialEntity<DailyLog>);
+    }
     if (subject.type === 'batch') await this.livestock.recount(subject.id);
     const alerts: AlertEvent[] = await this.alerts.evaluateDailyLog(farm, subject, row, present);
     const critical = alerts.find((a) => a.severity === 'critique');
     if (critical && row.alert_event_id !== critical.id) {
       row.alert_event_id = critical.id;
-      await repo.save(row);
+      await repo.update(row.id, { alert_event_id: critical.id });
     }
-    const saved = (await repo.findOne({ where: { id: row.id } }))!;
-    return { ...this.serialize(saved, computed), alerts: alerts.map((a) => this.alerts.serialize(a)) };
+    return { row, alerts, computed };
   }
 
   async get(user: AuthUser, id: string): Promise<DailyLog> {

@@ -37,7 +37,7 @@ non-root user, healthcheck `wget /v1/health`, volumes `/app/keys` (Ed25519 key p
 
 ## Environment
 
-See `.env.example` (every variable documented). Required in production: `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `PAYMENT_WEBHOOK_SECRET`.
+See `.env.example` (every variable documented). Required in production: `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `PAYMENT_WEBHOOK_SECRET`, `METRICS_TOKEN` (Bearer of `GET /v1/metrics`, 16 characters minimum; the API refuses to start without it; the Prometheus `api` job sends the same value, ADR-010).
 `REDIS_URL` empty → in-memory locks / OTP rate limit (fine for one instance). `PACKS_DIR` points to `packages/params/packs`.
 
 ## Module map (`src/`)
@@ -188,6 +188,11 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
     `SYNC_BENCH_MAX_RT` to make the bench fail above a value (the architect decides the value, proposal 11 or 12; the previous ceiling of 10 is no longer met, see Q-SYNC-02).
     **With one transaction per change (Q-SYNC-01)**, same machine and same run: 10.86 before, **11.06** after (200 changes; expense 8.8 and journal 13 unchanged,
     health event 17 -> 19: the BEGIN/COMMIT of the change). Within the ~13 budget set by the orchestrator.
+    **P0 sync-api (Q-SYNC-03, budget serveur <= 11 ms par changement)**: statements per change without the lease 11.04 -> **7.99** (expense and sale 8.8 -> 5.8, daily log 13 -> 9;
+    health event 19 and task 8.8 unchanged: their services are owned elsewhere), lease statements 2.3 -> 1.2 per change. The lease is checked **once per segment of 50** (and again at half of the
+    lease), not before each change: a lease lost in between is still caught before the COMMIT of any later change (the receipt is written in the change's own transaction under
+    `FOR SHARE` of the lock row we own, and the share lock keeps a take-over out until that COMMIT), so at most one extra change is attempted and it is rolled back with its receipt.
+    `test/sync-roundtrips.e2e-spec.ts` fails above an upper bound of SQL statements per change. `server_fields` no longer carries a null column the device did not send and the row did not hold before (a missing key = unchanged, like the Dart client merges it; a column brought back to null is always sent).
     `SYNC_BENCH_MAX_MS_200` adds a time ceiling. TypeORM pitfall: `query()` of an `UPDATE`/`DELETE ... RETURNING` resolves to `[rows, rowCount]` (never empty),
     read the rows through `WITH x AS (UPDATE ... RETURNING ...) SELECT ... FROM x`.
 - **Migration `SyncPushLocks` down (runbook)**: it keeps one receipt per `(entity_id, client_rev)` and prints
@@ -210,7 +215,7 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
 ## Known limitations
 
 - Single-instance caches (resolved packs: 30 s TTL); the global throttler storage is in memory even with Redis (OTP limiter uses Redis).
-- Pull ordering relies on a sequence: a long concurrent transaction may commit a lower `sync_version` after a pull (rare; clients re-pull).
+- Pull cursor (RG-SYN-01, migration 013): `server_version` is bounded by the versions still held by transactions in flight (`rf_sync_safe_cursor()`). The first write of a transaction takes a shared advisory lock keyed by the last version handed out, then calls `nextval`; the function returns `min(last version, lowest locked key of this database)`. No session lock, a pull never blocks a writer, a cancelled statement leaves nothing behind. The invariant and its assumption (`sync_version_seq` CACHE 1, tested) are in the comment of the migration. A long write transaction (an import, a forgotten psql) holds the cursor of every device back: `DB_IDLE_IN_TX_TIMEOUT_MS` (default 60000) closes idle sessions of the API, gauge `rf_sync_cursor_lag` shows the retention, runbook `docs/DEPLOIEMENT.md` (« Curseur de synchro »). Advisory key space: version locks are SHARED locks with a bigint key (`objsubid = 1`); other uses must take exclusive locks or the two-int4 form. The `server_version` returned by push is not a pull cursor. Known limit: the published packs cache (`publishedPacks`, 30 s per instance) can delay a params entry, which `params_manifest` (complete at every pull) makes up for: « never skipped » holds for the synchronised tables, not for that cache.
 - Same-day reminders are not yet grouped into one SMS (RG-NOT-02 grouping); quiet hours skip the whole run.
 - Publishing a protocol does not proactively recompute existing reminders (they are recomputed at the next write on the subject).
 - Telemetry is stored in PostgreSQL (no TimescaleDB); MQTT ingestion is out of scope (HTTP fallback only).

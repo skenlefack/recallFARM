@@ -79,6 +79,14 @@ le temps de la construction : quelques secondes pour 1 M de rappels ; au-delà d
 lignes, créer l'index à la main avec `CREATE INDEX CONCURRENTLY` avant le déploiement (la migration
 échouera alors sur l'index existant : la marquer exécutée). Les numéros 008 et 009 sont sautés
 volontairement (`data-source.ts`) : toute nouvelle migration prend un numéro supérieur à 010.
+Migration `MetricsPartialIndexes1761500000011` (deux index partiels lus par `GET /v1/metrics` : messages
+`en_file` de `outbound_messages` et paiements ouverts de `payments`) : même régime que 010, `CREATE INDEX` simple
+dans la transaction ; elle parcourt toute la table `outbound_messages` (la plus grosse) et bloque ses écritures
+pendant la construction (quelques secondes pour 1 M de lignes). Au-delà de quelques millions de lignes, avant le
+déploiement : `CREATE INDEX CONCURRENTLY outbound_pending_idx ON outbound_messages (channel, queued_at) WHERE status = 'en_file';`
+et `CREATE INDEX CONCURRENTLY payments_open_age_idx ON payments (created_at) WHERE status IN ('initie', 'en_attente', 'a_verifier');`
+puis laisser la migration échouer sur « existe déjà » et la marquer exécutée (`INSERT INTO typeorm_migrations`).
+
 Les recalculs partiels sont repris au plus `RECOMPUTE_MAX_RETRIES` fois (3 par défaut), puis abandonnés
 (`recompute_failed`, log error). File de recalcul sûre pour une seule instance d'API (dette Q-PAR-RECOMP-02).
 
@@ -240,12 +248,38 @@ sur un volume vierge avec l'ancienne image : un volume dont l'extension est en 3
   masque telephones et IPv4 avant Loki. Rotation `json-file` de Docker (`max-size: 50m`, `/etc/docker/daemon.json`).
 - Indicateurs metier : journal des envois (`/admin/messages`), tableau de bord de l'organisation.
 
+### Curseur de synchro et migration 013 (RG-SYN-01)
+Le curseur que le serveur renvoie a un appareil (`server_version` du pull) s'arrete sous la plus basse version encore detenue par une
+transaction d'ecriture ouverte : une ecriture validee plus tard ne peut plus etre sautee. Contrepartie : une transaction d'ecriture
+`ouverte longtemps` (session psql oubliee, import, requete bloquee) retient le curseur de **tous** les appareils : ils se croient a jour
+(`has_more = false`, `server_version` inchange) et ne recoivent plus rien de nouveau jusqu'a sa fin.
+- **Detecter** : jauge `rf_sync_cursor_hold_age_seconds` (age de la transaction qui retient le curseur, 0 si aucune) ; alertes demandees a devops :
+  > 600 s warning, > 1800 s critical (docs/plan/requests.md). `rf_sync_cursor_lag` (versions) sert au tableau de bord seulement : sous trafic continu
+  il est positif sans transaction bloquee.
+- **Replica** : `rf_sync_safe_cursor()` refuse de s'executer sur un replica (`pg_is_in_recovery()`, erreur 55000) : les verrous ne sont pas visibles, le curseur
+  n'y serait pas sur. Le pull lit toujours le primaire ; ne pas pointer l'API (ni la jauge) vers un replica.
+- **Filet** : `DB_IDLE_IN_TX_TIMEOUT_MS` (defaut 60000) : PostgreSQL ferme une session de l'API restee inactive dans une transaction.
+  Il ne couvre pas une session hors API (psql) ni une transaction qui travaille longtemps : voir ci-dessous.
+- **Trouver et lever la retenue** (base de l'API) :
+  ```sql
+  SELECT l.pid, (l.classid::bigint << 32 | l.objid::bigint) AS cle, a.state, now() - a.xact_start AS age, a.usename, left(a.query, 80)
+    FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+   WHERE l.locktype = 'advisory' AND l.mode = 'ShareLock' AND l.granted AND l.objsubid = 1
+     AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+   ORDER BY cle LIMIT 5;   -- la plus petite cle retient le curseur
+  SELECT pg_terminate_backend(<pid>);   -- apres verification : la transaction est annulee, rien n'est perdu (l'appareil renvoie)
+  ```
+- **Migration 013** : remplace la fonction du trigger `rf_bump_sync_version()` et ajoute `rf_sync_safe_cursor()` ; aucune donnee touchee, aucun
+  verrou de table. `down` restaure la fonction d'origine (retour a l'ancien comportement, sans retenue). Le retour a l'image precedente de l'API
+  avec 013 appliquee est compatible. Hypotheses : `sync_version_seq` en CACHE 1 ; pas de `session_replication_role = replica` sur les ecritures.
+
 ## 8. Brancher les vrais fournisseurs
 | Variable | Valeur | Effet |
 |---|---|---|
 | `SMS_PROVIDER=connector` + `PROVIDERS_CONFIG_FILE` (ou `http` + `SMS_HTTP_URL`) | agrégateur SMS (D-07) décrit en JSON | envois réels des OTP et rappels |
 | `PAYMENT_PROVIDER=connector` + `PROVIDERS_CONFIG_FILE` | n'importe quel agrégateur décrit en JSON (ADR-002, `infra/providers/README.md`) | paiement réel |
 | `PAYMENT_WEBHOOK_SECRET` | secret HMAC fourni par l'agrégateur | vérification des webhooks |
+| `METRICS_TOKEN` | jeton aléatoire de 16 caractères au moins (`openssl rand -hex 24`), le même que celui du job Prometheus `api` | obligatoire en production : l'API refuse de démarrer sans lui ; protège `GET /v1/metrics` (Bearer) |
 Désactiver `OTP_DEV_ECHO` et `SEED_ON_START` avant toute ouverture au public.
 
 ## 9. Application mobile

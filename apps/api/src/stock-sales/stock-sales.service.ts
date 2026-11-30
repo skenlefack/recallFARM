@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
-import { DataSource } from 'typeorm';
+import { DataSource, DeepPartial, Repository } from 'typeorm';
+import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { addDays, isDateString, todayIn } from '../common/dates';
@@ -12,6 +13,20 @@ import { SubjectsService } from '../health/subjects.service';
 import { evaluate } from '../params/expr';
 import { objectsOfKind } from '../params/engine/resolution';
 import { ParamsService } from '../params/params.service';
+
+/** Write options of the sync push: the caller may hand over the row it has already read (raw columns; null = absent), which spares one lookup. */
+export interface SyncWriteOpts extends WriteOpts {
+  existing?: Record<string, unknown> | null;
+}
+
+/**
+ * Writes one row with the fewest round trips: INSERT for a new id, UPDATE for a known one (no SELECT-before-save, no re-read).
+ * `existing` is the row as it is now (or null); `patch` the columns to set; `create` the columns only a new row gets.
+ */
+async function persistRow<T extends { id: string }>(repo: Repository<T>, existing: T | null, id: string, create: Record<string, unknown>, patch: Record<string, unknown>): Promise<void> {
+  if (existing) await repo.update(id, patch as QueryDeepPartialEntity<T>);
+  else await repo.insert(repo.create({ id, ...create, ...patch } as DeepPartial<T>) as QueryDeepPartialEntity<T>);
+}
 
 /** Products affected by each withdrawal period (RG-VEN-02). */
 const WITHDRAWAL_BY_PRODUCT: Record<string, 'withdrawal_meat_until' | 'withdrawal_milk_until' | 'withdrawal_eggs_until'> = {
@@ -125,6 +140,16 @@ export class StockSalesService {
   }
 
   async upsertMovement(user: AuthUser, farmId: string, input: MovementInput, opts: WriteOpts = {}) {
+    const id = await this.writeMovement(user, farmId, input, opts);
+    return this.serializeMovement((await this.db.getRepository(StockMovement).findOne({ where: { id } }))!);
+  }
+
+  /** Sync push: the same write, nothing read back (the push reads the rows of a segment once). */
+  async upsertMovementForSync(user: AuthUser, farmId: string, input: MovementInput, opts: SyncWriteOpts): Promise<{ id: string }> {
+    return { id: await this.writeMovement(user, farmId, input, opts) };
+  }
+
+  private async writeMovement(user: AuthUser, farmId: string, input: MovementInput, opts: SyncWriteOpts): Promise<string> {
     const farm = await this.access.farm(user, farmId);
     const items = await this.stockItems(user, farmId);
     const fields: Record<string, string> = {};
@@ -134,10 +159,9 @@ export class StockSalesService {
     if (input.expiry_date && !isDateString(input.expiry_date)) fields.expiry_date = 'date attendue (AAAA-MM-JJ)';
     if (Object.keys(fields).length) throw Errors.validation(fields);
     const repo = this.db.getRepository(StockMovement);
-    const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
+    const existing = opts.existing !== undefined ? (opts.existing as unknown as StockMovement | null) : await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
-    const row = existing ?? repo.create({ id: input.id, farm_id: farmId, created_by: user.id });
-    Object.assign(row, {
+    const patch = {
       item_id: input.item_id,
       movement_date: input.movement_date,
       direction: input.direction,
@@ -154,9 +178,9 @@ export class StockSalesService {
       deleted_at: null,
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
-    });
-    await repo.save(row);
-    return this.serializeMovement((await repo.findOne({ where: { id: row.id } }))!);
+    };
+    await persistRow(repo, existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+    return input.id;
   }
 
   /** RG-STK-01 stock = Σ entries − Σ outputs ± adjustments; autonomy from the last 14 days of outputs. */
@@ -206,6 +230,16 @@ export class StockSalesService {
   }
 
   async upsertSale(user: AuthUser, farmId: string, input: SaleInput, opts: WriteOpts = {}) {
+    const id = await this.writeSale(user, farmId, input, opts);
+    return this.serializeSale((await this.db.getRepository(Sale).findOne({ where: { id } }))!);
+  }
+
+  /** Sync push: the same write, nothing read back (the push reads the rows of a segment once). */
+  async upsertSaleForSync(user: AuthUser, farmId: string, input: SaleInput, opts: SyncWriteOpts): Promise<{ id: string }> {
+    return { id: await this.writeSale(user, farmId, input, opts) };
+  }
+
+  private async writeSale(user: AuthUser, farmId: string, input: SaleInput, opts: SyncWriteOpts): Promise<string> {
     const farm = await this.access.farm(user, farmId);
     const fields: Record<string, string> = {};
     if (!PRODUCTS.includes(input.product)) fields.product = 'produit inconnu';
@@ -231,10 +265,9 @@ export class StockSalesService {
       }
     }
     const repo = this.db.getRepository(Sale);
-    const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
+    const existing = opts.existing !== undefined ? (opts.existing as unknown as Sale | null) : await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
-    const row = existing ?? repo.create({ id: input.id, farm_id: farmId, created_by: user.id });
-    Object.assign(row, {
+    const patch = {
       product: input.product,
       species: input.species ?? null,
       quantity: input.quantity,
@@ -254,9 +287,9 @@ export class StockSalesService {
       deleted_at: null,
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
-    });
-    await repo.save(row);
-    return this.serializeSale((await repo.findOne({ where: { id: row.id } }))!);
+    };
+    await persistRow(repo, existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+    return input.id;
   }
 
   // ---- Expenses ------------------------------------------------------------------------
@@ -271,6 +304,16 @@ export class StockSalesService {
   }
 
   async upsertExpense(user: AuthUser, farmId: string, input: ExpenseInput, opts: WriteOpts = {}) {
+    const id = await this.writeExpense(user, farmId, input, opts);
+    return this.serializeExpense((await this.db.getRepository(Expense).findOne({ where: { id } }))!);
+  }
+
+  /** Sync push: the same write, nothing read back (the push reads the rows of a segment once). */
+  async upsertExpenseForSync(user: AuthUser, farmId: string, input: ExpenseInput, opts: SyncWriteOpts): Promise<{ id: string }> {
+    return { id: await this.writeExpense(user, farmId, input, opts) };
+  }
+
+  private async writeExpense(user: AuthUser, farmId: string, input: ExpenseInput, opts: SyncWriteOpts): Promise<string> {
     const farm = await this.access.farm(user, farmId);
     const fields: Record<string, string> = {};
     if (!EXPENSE_CATEGORIES.includes(input.category)) fields.category = 'catégorie inconnue';
@@ -279,10 +322,9 @@ export class StockSalesService {
     if (input.amount.currency !== farm.currency) fields['amount.currency'] = `devise de l’exploitation attendue (${farm.currency})`;
     if (Object.keys(fields).length) throw Errors.validation(fields);
     const repo = this.db.getRepository(Expense);
-    const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
+    const existing = opts.existing !== undefined ? (opts.existing as unknown as Expense | null) : await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
-    const row = existing ?? repo.create({ id: input.id, farm_id: farmId, created_by: user.id });
-    Object.assign(row, {
+    const patch = {
       category: input.category,
       description: input.description ?? null,
       quantity: input.quantity ?? null,
@@ -298,9 +340,9 @@ export class StockSalesService {
       deleted_at: null,
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
-    });
-    await repo.save(row);
-    return this.serializeExpense((await repo.findOne({ where: { id: row.id } }))!);
+    };
+    await persistRow(repo, existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+    return input.id;
   }
 
   // ---- KPIs ----------------------------------------------------------------------------

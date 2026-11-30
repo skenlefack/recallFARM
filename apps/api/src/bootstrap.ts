@@ -7,6 +7,8 @@ import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/error.filter';
 import { Errors } from './common/errors';
 import { config } from './config';
+import { httpMetricsMiddleware } from './metrics/http-metrics.middleware';
+import { MetricsService } from './metrics/metrics.service';
 import { ParamsService } from './params/params.service';
 
 function flatten(errors: ValidationError[], prefix = '', out: Record<string, string> = {}): Record<string, string> {
@@ -35,6 +37,8 @@ export function configureApp(app: NestExpressApplication): void {
   const cfg = config();
   app.set('trust proxy', 1);
   app.setGlobalPrefix('v1');
+  // First middleware: also observes what the body parser refuses (400 invalid JSON, 413) and the requests dropped by the client.
+  app.use(httpMetricsMiddleware(app.get(MetricsService)));
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.enableCors({ origin: cfg.corsOrigins, credentials: true, exposedHeaders: ['x-export-job-id', 'content-disposition'] });
   app.useBodyParser('json', { limit: '2mb' });

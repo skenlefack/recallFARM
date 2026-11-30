@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { dbOf, TxContext } from '../common/tx-context';
 import { OutboundMessage } from '../database/entities';
+import { MetricsService } from '../metrics/metrics.service';
 import { SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
 
 export type DeliveryStatus = 'delivre' | 'echoue' | 'envoye';
@@ -32,7 +33,11 @@ export class MessagingService {
     private readonly ds: DataSource,
     @Inject(SMS_PROVIDER) private readonly sms: SmsProvider,
     @Inject(WHATSAPP_PROVIDER) private readonly whatsapp: WhatsAppProvider,
-  ) {}
+    private readonly metrics: MetricsService,
+  ) {
+    // The series of the active SMS provider start at 0 (see MetricsService).
+    for (const status of ['sent', 'failed']) this.metrics.smsSent.inc({ provider: this.sms.name, status }, 0);
+  }
 
   get smsProviderName(): string {
     return this.sms.name;
@@ -75,6 +80,7 @@ export class MessagingService {
     const deliver = async (): Promise<OutboundMessage> => {
       const res = await provider.send(input.phone, input.text, { message_id: row.id });
       const sent = res.status === 'envoye';
+      if (input.channel === 'sms') this.metrics.smsSent.inc({ provider: provider.name, status: sent ? 'sent' : 'failed' });
       Object.assign(row, {
         status: res.status,
         provider_ref: res.provider_ref ?? null,

@@ -1,0 +1,194 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { OPEN_PAYMENT_STATUSES } from '../billing/billing.constants';
+import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from 'prom-client';
+
+/** Channels reported even when empty, so that the series exist (a missing series hides an alert). */
+const CHANNELS = ['sms', 'whatsapp', 'push', 'voice', 'ussd'];
+/** Upper bound of the SQL run at each scrape (a heavy query must never slow the API down). */
+const COLLECT_TIMEOUT_MS = 2000;
+
+/**
+ * Prometheus registry of the API (ADR-010). One registry per instance (never the global one: several Nest applications
+ * coexist in tests). No label carries a phone number, an identifier or a farm: only bounded vocabularies.
+ */
+@Injectable()
+export class MetricsService {
+  private readonly logger = new Logger('Metrics');
+  readonly registry = new Registry();
+
+  readonly httpDuration = new Histogram({
+    name: 'http_request_duration_seconds',
+    help: 'Duree des requetes HTTP (route = modele de route, jamais l URL)',
+    labelNames: ['method', 'route', 'status_code'] as const,
+    buckets: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
+    registers: [this.registry],
+  });
+  readonly syncPushChanges = new Counter({
+    name: 'rf_sync_push_changes_total',
+    help: 'Changements recus par POST /v1/sync/push, par resultat',
+    labelNames: ['result'] as const,
+    registers: [this.registry],
+  });
+  readonly smsSent = new Counter({
+    name: 'rf_sms_sent_total',
+    help: 'SMS remis a un fournisseur, par fournisseur et statut',
+    labelNames: ['provider', 'status'] as const,
+    registers: [this.registry],
+  });
+  readonly remindersRecomputed = new Counter({
+    name: 'rf_reminders_recomputed_total',
+    help: 'Sujets dont les rappels ont ete recalcules, par declencheur',
+    labelNames: ['trigger'] as const,
+    registers: [this.registry],
+  });
+  readonly remindersRecomputeFailures = new Counter({
+    name: 'rf_reminders_recompute_failures_total',
+    help: 'Recalculs de rappels en echec',
+    registers: [this.registry],
+  });
+
+  /** Collections that failed (bounded SQL error or timeout), per gauge: a silent series must be visible (alert on it). */
+  readonly collectFailures = new Counter({
+    name: 'rf_metrics_collect_failures_total',
+    help: 'Collectes de jauges en echec (SQL en erreur ou delai depasse), par jauge',
+    labelNames: ['gauge'] as const,
+    registers: [this.registry],
+  });
+
+  constructor(private readonly ds: DataSource) {
+    collectDefaultMetrics({ register: this.registry });
+    // Known series start at 0: a counter that first appears at 1 makes increase() blind to an isolated event.
+    for (const gauge of ['outbound_queue', 'payments_pending', 'sync_cursor', 'sync_cursor_hold'] as const) this.collectFailures.inc({ gauge }, 0);
+    for (const result of ['applied', 'conflict', 'rejected', 'replayed']) this.syncPushChanges.inc({ result }, 0);
+    this.remindersRecomputed.inc({ trigger: 'pack_publish' }, 0);
+    // Gauges computed at collection time: read-only, bounded SQL, never fatal for the scrape.
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const self = this;
+    new Gauge({
+      name: 'rf_outbound_queue_depth',
+      help: 'Messages sortants en attente d envoi, par canal',
+      labelNames: ['channel'] as const,
+      registers: [this.registry],
+      async collect() {
+        this.reset();
+        const rows = await self.outbound();
+        if (!rows) return;
+        for (const c of CHANNELS) this.set({ channel: c }, rows.get(c)?.depth ?? 0);
+        for (const [c, v] of rows) if (!CHANNELS.includes(c)) this.set({ channel: c }, v.depth);
+      },
+    });
+    new Gauge({
+      name: 'rf_outbound_oldest_pending_seconds',
+      help: 'Age du plus ancien message sortant en attente, par canal (0 si aucun)',
+      labelNames: ['channel'] as const,
+      registers: [this.registry],
+      async collect() {
+        this.reset();
+        const rows = await self.outbound();
+        if (!rows) return;
+        for (const c of CHANNELS) this.set({ channel: c }, rows.get(c)?.oldest ?? 0);
+        for (const [c, v] of rows) if (!CHANNELS.includes(c)) this.set({ channel: c }, v.oldest);
+      },
+    });
+    new Gauge({
+      name: 'rf_sync_cursor_lag',
+      help: 'Versions de synchro distribuees au-dessus du curseur de pull : une transaction d ecriture ouverte retient le curseur de tous les appareils (NaN = inconnu)',
+      registers: [this.registry],
+      async collect() {
+        this.set((await self.syncCursorLag()) ?? Number.NaN);
+      },
+    });
+    new Gauge({
+      name: 'rf_sync_cursor_hold_age_seconds',
+      help: 'Age de la transaction qui retient le curseur de pull (plus petite cle de version verrouillee), 0 si aucune (NaN = inconnu)',
+      registers: [this.registry],
+      async collect() {
+        this.set((await self.syncCursorHoldAge()) ?? Number.NaN);
+      },
+    });
+    new Gauge({
+      name: 'rf_payments_pending_webhook_oldest_seconds',
+      help: 'Age du plus ancien paiement ouvert, en attente de confirmation (0 si aucun)',
+      registers: [this.registry],
+      async collect() {
+        // Unlabelled series cannot be omitted: NaN = unknown (no alert fires on it, never a false 0).
+        this.set((await self.oldestOpenPayment()) ?? Number.NaN);
+      },
+    });
+  }
+
+  /** SQL of rf_sync_cursor_lag: versions handed out but not yet below the pull cursor (a write transaction in flight holds it back). */
+  private async syncCursorLag(): Promise<number | null> {
+    const rows = await this.bounded<Array<{ lag: string }>>('sync_cursor', `SELECT (CASE WHEN is_called THEN last_value ELSE greatest(last_value - 1, 0) END - rf_sync_safe_cursor())::text AS lag FROM sync_version_seq`);
+    return rows && Math.max(0, Number(rows[0]?.lag ?? 0));
+  }
+
+  /**
+   * Age of the transaction that holds the lowest shared version lock of this database (the one holding the pull cursor back); 0 when none.
+   * Alert on this age, not on the lag in versions: under continuous traffic the lag is positive without any transaction being stuck.
+   */
+  private async syncCursorHoldAge(): Promise<number | null> {
+    const rows = await this.bounded<Array<{ age: string | null }>>(
+      'sync_cursor_hold',
+      `SELECT EXTRACT(EPOCH FROM (now() - a.xact_start))::text AS age
+         FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE l.locktype = 'advisory' AND l.mode = 'ShareLock' AND l.granted AND l.objsubid = 1
+          AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        ORDER BY (l.classid::bigint << 32) | l.objid::bigint LIMIT 1`,
+    );
+    return rows && Math.max(0, Number(rows[0]?.age ?? 0));
+  }
+
+  /** The SQL shared by the two outbound gauges: one run per collection (the gauges are collected together). */
+  private outboundInFlight: Promise<Map<string, { depth: number; oldest: number }> | null> | null = null;
+
+  private outbound(): Promise<Map<string, { depth: number; oldest: number }> | null> {
+    if (this.outboundInFlight) return this.outboundInFlight;
+    // Served by the partial index outbound_pending_idx (channel, queued_at) WHERE status = 'en_file': no time window,
+    // an old orphan stays visible until it is settled.
+    const run = this.bounded<Array<{ channel: string; depth: string; oldest: string }>>(
+      'outbound_queue',
+      `SELECT channel, count(*)::text AS depth, EXTRACT(EPOCH FROM (now() - min(queued_at)))::text AS oldest
+         FROM outbound_messages WHERE status = 'en_file' GROUP BY channel`,
+    )
+      .then((rows) => rows && new Map(rows.map((r) => [r.channel, { depth: Number(r.depth), oldest: Math.max(0, Number(r.oldest)) }])))
+      .finally(() => {
+        this.outboundInFlight = null;
+      });
+    this.outboundInFlight = run;
+    return run;
+  }
+
+  private async oldestOpenPayment(): Promise<number | null> {
+    // Statuses come from the code constant (never from a request); the literal list lets the planner use payments_open_age_idx.
+    const list = OPEN_PAYMENT_STATUSES.map((st) => `'${st}'`).join(', ');
+    const rows = await this.bounded<Array<{ age: string }>>(
+      'payments_pending',
+      `SELECT EXTRACT(EPOCH FROM (now() - created_at))::text AS age FROM payments WHERE status IN (${list}) ORDER BY created_at LIMIT 1`,
+    );
+    return rows && Math.max(0, Number(rows[0]?.age ?? 0));
+  }
+
+  /** Read-only query with its own statement_timeout; on failure null: the series is left absent (never a false 0), counted, logged. */
+  private async bounded<T extends unknown[]>(gauge: 'outbound_queue' | 'payments_pending' | 'sync_cursor' | 'sync_cursor_hold', sql: string): Promise<T | null> {
+    try {
+      return await this.ds.transaction(async (m) => {
+        await m.query(`SET LOCAL statement_timeout = ${COLLECT_TIMEOUT_MS}`);
+        return (await m.query(sql)) as T;
+      });
+    } catch (e) {
+      this.collectFailures.inc({ gauge });
+      this.logger.warn(`collecte de metrique impossible (${gauge}) : ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  contentType(): string {
+    return 'text/plain; version=0.0.4; charset=utf-8';
+  }
+
+  render(): Promise<string> {
+    return this.registry.metrics();
+  }
+}
