@@ -582,12 +582,13 @@ describe('A-2 : corps absent, un autre onglet envoie peut-etre', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      pollTiming.maxMs = 2000;
       seed({ paymentId: null, unsent: true });
       setTransport(backend({}).transport);
       renderApp(<Subscriptions />);
       await user.click(await screen.findByRole('button', { name: 'Voir le paiement' }));
       expect(screen.queryByRole('button', { name: 'Abandonner' })).toBeNull();
-      await act(() => vi.advanceTimersByTimeAsync(pollTiming.maxMs + 100));
+      await act(() => vi.advanceTimersByTimeAsync(2100));
       expect(await screen.findByRole('button', { name: 'Abandonner' })).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

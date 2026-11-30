@@ -48,7 +48,8 @@ describe('Rappels', () => {
     await screen.findAllByRole('button', { name: /^Confirmer le rappel/ });
     await userEvent.click(screen.getByRole('button', { name: 'Confirmés' }));
     expect(await screen.findByRole('button', { name: 'Confirmés', pressed: true })).toBeInTheDocument();
-    // les rappels confirmes n'ont plus d'action : la liste a bien ete filtree
+    // d'abord la preuve que des rappels confirmes sont affiches, puis qu'ils n'ont plus d'action
+    expect((await screen.findAllByText('Confirmé')).length).toBeGreaterThan(0);
     await waitFor(() => expect(screen.queryAllByRole('button', { name: /^Confirmer le rappel/ })).toHaveLength(0));
   });
 

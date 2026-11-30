@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import { setTransport } from '../api/client';
@@ -83,7 +83,13 @@ describe('Studio workspace', () => {
   });
 
   it('a country pack with a phone block gets no warning', async () => {
-    setTransport(mockTransport);
+    // on attend la reponse reelle de POST /studio/versions/:id/validate, pas un delai fixe
+    let validated = false;
+    setTransport(async (method, url, init) => {
+      const res = await mockTransport(method, url, init);
+      if (method === 'POST' && /\/studio\/versions\/[^/]+\/validate/.test(url)) validated = true;
+      return res;
+    });
     session.setTokens('mock-at.u-jeanmarc.1', 'mock-rt.u-jeanmarc.1', 'login');
     const cm = versions.find((v) => v.pack === 'pays.CM');
     renderApp(
@@ -93,7 +99,8 @@ describe('Studio workspace', () => {
       `/admin/studio/v/${cm?.id}/protocoles`,
     );
     expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
-    await new Promise((r) => setTimeout(r, 200));
+    await waitFor(() => expect(validated).toBe(true));
+    await act(async () => undefined);
     expect(screen.queryByTestId('validation-warnings')).not.toBeInTheDocument();
   });
 

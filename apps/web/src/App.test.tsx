@@ -1,13 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
 import { setTransport } from './api/client';
 import { mockTransport } from './mocks/server';
 import { session } from './api/session';
 import { renderApp } from './test/utils';
 import App from './App';
-
-// ecrans entiers + axe-core : lents sous la mesure de couverture (v8) ; timeout releve pour CE fichier seulement
-vi.setConfig({ testTimeout: 15_000 });
 
 afterEach(() => {
   setTransport(null);

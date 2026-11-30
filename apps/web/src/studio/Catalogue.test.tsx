@@ -8,7 +8,7 @@ import { versions } from '../mocks/db';
 import { failingTransport, login, logout } from '../admin/testkit';
 import { renderApp } from '../test/utils';
 import { expectNoSeriousViolations } from '../test/a11y';
-import Catalogue, { OpenPack, StudioIndex, pickDefaultPack } from './Catalogue';
+import Catalogue, { OpenPack, StudioIndex, pickDefaultPack, pickOpenVersion } from './Catalogue';
 
 // ecrans entiers + axe-core : lents sous la mesure de couverture (v8) ; timeout releve pour CE fichier seulement
 vi.setConfig({ testTimeout: 15_000 });
@@ -43,6 +43,16 @@ describe('pickDefaultPack', () => {
     expect(pickDefaultPack([pack({ code: 'a', level: 'global' }), pack({ code: 'd', level: 'filiere', draft: draft('en_revue') })])?.code).toBe('d');
     expect(pickDefaultPack([pack({ code: 'e' }), pack({ code: 'f' })])?.code).toBe('e');
     expect(pickDefaultPack([])).toBeUndefined();
+  });
+});
+
+describe('pickOpenVersion', () => {
+  it('prefere la premiere version en cours, sinon la derniere publiee, sinon la derniere', () => {
+    const v = (id: string, status: string) => ({ id, status });
+    expect(pickOpenVersion([v('a', 'publie'), v('b', 'en_revue'), v('c', 'brouillon')])?.id).toBe('b');
+    expect(pickOpenVersion([v('a', 'publie'), v('b', 'retire'), v('c', 'publie')])?.id).toBe('c');
+    expect(pickOpenVersion([v('a', 'retire'), v('b', 'retire')])?.id).toBe('b');
+    expect(pickOpenVersion([])).toBeUndefined();
   });
 });
 
@@ -110,8 +120,9 @@ describe('Entrees du studio', () => {
     login('u-jeanmarc');
     studio('/admin/studio/p/pays.CM');
     expect(await screen.findByText('Espace de travail')).toBeInTheDocument();
-    const cm = versions.filter((v) => v.pack === 'pays.CM').pop();
-    expect(screen.getByTestId('where')).toHaveTextContent(`/admin/studio/v/${cm?.id}/protocoles`);
+    const expected = pickOpenVersion(versions.filter((v) => v.pack === 'pays.CM'));
+    expect(expected).toBeDefined();
+    expect(screen.getByTestId('where')).toHaveTextContent(`/admin/studio/v/${expected?.id}/protocoles`);
   });
 
   it('un pack inconnu renvoie au catalogue', async () => {
