@@ -29,7 +29,7 @@ function setup(opts: { diseaseSpecies?: unknown; aliases?: string[]; forSpecies?
     baseStack: async () => [],
     get: () => undefined,
     label: (_r: unknown, c: string) => c,
-    diseases: () => ({ mal_a: { code: 'mal_a', species: opts.diseaseSpecies ?? ['esp_a'] } }),
+    diseases: () => ({ mal_a: { code: 'mal_a', species: opts.diseaseSpecies ?? ['esp_a'] }, mal_z: { code: 'mal_z', species: ['esp_a'] } }),
     aliasesOf: jest.fn(async () => opts.aliases ?? []),
     speculationsForSpecies: jest.fn(async () => opts.forSpecies ?? []),
     defaultDisease: jest.fn(async () => (opts.defaultDisease === undefined ? 'mal_a' : opts.defaultDisease)),
@@ -96,6 +96,20 @@ describe('dashboard filter and coverage from the served packs (R-SPEC-5)', () =>
   it('no default disease: 422 fields.disease, nothing queried', async () => {
     const t = setup({ defaultDisease: null });
     await expect(t.svc.dashboard(user, 'org', undefined, 'alpha')).rejects.toMatchObject({ code: 'VALIDATION_ERROR', extra: { fields: { disease: expect.any(String) } } });
+  });
+
+  it('disease outside the resolved packs (unknown, constructor, __proto__): 422 fields.disease', async () => {
+    for (const d of ['mal_inconnue', 'constructor', 'toString', '__proto__']) {
+      const t = setup({ forSpecies: ['alpha'] });
+      await expect(t.svc.dashboard(user, 'org', undefined, 'alpha', d)).rejects.toMatchObject({ extra: { fields: { disease: expect.any(String) } } });
+    }
+  });
+
+  it('farm speculations are compared normalised on the SQL side (ASCII fold, 4 blanks trimmed)', async () => {
+    const t = setup({ aliases: ['alpha'], forSpecies: ['alpha'] });
+    await t.svc.dashboard(user, 'org', undefined, 'alpha', 'mal_a');
+    expect(t.farmCall().sql).toContain('translate(btrim(sp');
+    expect(t.covCall().sql).toContain('translate(btrim(sp');
   });
 
   it('RG-SUR-02: cells under K farms are masked, without rate nor farms; K = 5', async () => {

@@ -12,6 +12,12 @@ import { ParamsService } from '../params/params.service';
 export const K_ANONYMITY_MIN = 5; // RG-SUR-02
 const ROLES = ['proprietaire', 'membre', 'agent', 'veterinaire', 'admin', 'prestataire'];
 
+/**
+ * Farm speculations compared in the normalised form of the engines (ENGINES.md §4.1: trim of the 4 ASCII blanks,
+ * ASCII upper-case folded; translate() rather than lower(), which is not limited to ASCII).
+ */
+const NORMALISED_SPECULATIONS = `ARRAY(SELECT translate(btrim(sp, E' \t\n\r'), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz') FROM unnest(f.speculations) AS sp)`;
+
 const DB_STATUSES = ['a_venir', 'envoye', 'confirme', 'manque', 'annule', 'clos'];
 
 /** Status filter accepting a comma list of stored statuses and engine timings (en_retard, aujourdhui, a_venir, ouvert). */
@@ -193,7 +199,10 @@ export class OrganisationsService {
     const specs = speculation ? await this.params.aliasesOf(speculation) : null;
     const disease = diseaseParam || (await this.params.defaultDisease(speculation, org.country, orgId));
     if (!disease) throw Errors.validation({ disease: 'aucune maladie à déclaration obligatoire pour cette filière : précisez la maladie' });
-    const farmCond = `f.organisation_id = $1 AND f.deleted_at IS NULL AND ($2::text[] IS NULL OR f.speculations && $2::text[])`;
+    const resolved = await this.params.resolveBase(org.country, orgId);
+    const diseases = this.params.diseases(resolved);
+    if (!Object.hasOwn(diseases, disease)) throw Errors.validation({ disease: 'maladie inconnue du référentiel' });
+    const farmCond = `f.organisation_id = $1 AND f.deleted_at IS NULL AND ($2::text[] IS NULL OR ${NORMALISED_SPECULATIONS} && $2::text[])`;
 
     // 12-week series (due = reminders whose due date has arrived in that week).
     const weekly: Array<{ week_start: string; due: number; confirmed: number }> = await this.ds.query(
@@ -228,7 +237,6 @@ export class OrganisationsService {
         WHERE ${farmCond} AND r.deleted_at IS NULL AND r.status IN ('a_venir','envoye') AND r.due_date < $3::date`,
       [orgId, specs, today],
     );
-    const resolved = await this.params.resolveBase(org.country, orgId);
     const mortKpi = this.params.get<{ thresholds?: { red?: string } }>(resolved, 'kpi', 'mortalite_cumulee');
     const mortThreshold = Number(/(\d+(\.\d+)?)/.exec(mortKpi?.thresholds?.red ?? '5')?.[1] ?? 5);
     const mort: Array<{ avg: number | null; over: number }> = await this.ds.query(
@@ -240,7 +248,7 @@ export class OrganisationsService {
     );
 
     // Coverage by zone over 30 days, cells with fewer than K farms masked (RG-SUR-02).
-    const rawSpecies = this.params.diseases(resolved)[disease]?.species;
+    const rawSpecies = diseases[disease].species;
     const diseaseSpecies = (Array.isArray(rawSpecies) ? rawSpecies : [rawSpecies]).filter((x): x is string => typeof x === 'string');
     const covAliases = diseaseSpecies.length ? await this.params.speculationsForSpecies(diseaseSpecies) : [];
     const covSpecs = covAliases.length ? covAliases : specs;
@@ -251,7 +259,7 @@ export class OrganisationsService {
               OR EXISTS (
                  SELECT 1 FROM reminders r WHERE r.farm_id = f.id AND r.disease = $3 AND r.status = 'confirme' AND r.due_date > $4::date - 30))::int AS vaccinated
          FROM farms f
-        WHERE f.organisation_id = $1 AND f.deleted_at IS NULL AND ($2::text[] IS NULL OR f.speculations && $2::text[])
+        WHERE f.organisation_id = $1 AND f.deleted_at IS NULL AND ($2::text[] IS NULL OR ${NORMALISED_SPECULATIONS} && $2::text[])
         GROUP BY 1 ORDER BY 1`,
       [orgId, covSpecs, disease, today],
     );

@@ -47,8 +47,14 @@ async function sql(query: string, params: unknown[] = []): Promise<any[]> {
   }
 }
 
-async function start(packsDir: string): Promise<void> {
+/** Lets the fire-and-forget `last_active_at` updates of the last requests finish before the pool closes. */
+async function stop(): Promise<void> {
+  await new Promise((r) => setTimeout(r, 500));
   await app?.close();
+}
+
+async function start(packsDir: string): Promise<void> {
+  await stop();
   app = undefined;
   const c = new Client({ connectionString: TEST_DB });
   await c.connect();
@@ -64,7 +70,7 @@ async function start(packsDir: string): Promise<void> {
 }
 
 afterAll(async () => {
-  await app?.close();
+  await stop();
   delete process.env.PACKS_DIR;
   reloadConfig();
 });
@@ -158,16 +164,36 @@ describe("R-SPEC-5 — tableau de bord d'organisation, packs fictifs", () => {
     await farm(org, 'Z5', ['alpha']);
     for (let i = 0; i < 4; i++) await farm(org, 'Z4', ['alpha'], 'mal_a');
     for (let i = 0; i < 5; i++) await farm(org, 'ZB', ['beta'], 'mal_b');
+    await farm(org, 'ZN', [' Alpha_Bis	'], 'mal_a'); // stored as typed: counted by the normalised comparison (m4)
     for (let i = 0; i < 5; i++) await farm(org, 'ZG', ['esp_g'], i === 0 ? 'mal_g' : undefined);
   });
 
-  it('the filter is every alias of the pack: alpha_bis and commun keep the alpha, alpha_bis and commun farms (9), not beta', async () => {
+  it('the filter is every alias of the pack: alpha_bis and commun keep the alpha, alpha_bis and commun farms (10), not beta', async () => {
     const r = await dashboard(org, '?speculation=alpha_bis').expect(200);
-    expect(r.body.kpis.total_farmers).toBe(9);
+    expect(r.body.kpis.total_farmers).toBe(10);
     expect(r.body.speculation).toBe('alpha_bis');
-    expect((await dashboard(org).expect(200)).body.kpis.total_farmers).toBe(19);
+    expect((await dashboard(org).expect(200)).body.kpis.total_farmers).toBe(20);
     expect((await dashboard(org, '?speculation=beta').expect(200)).body.kpis.total_farmers).toBe(5);
-    expect((await dashboard(org, '?speculation=commun').expect(200)).body.kpis.total_farmers).toBe(9);
+    expect((await dashboard(org, '?speculation=commun').expect(200)).body.kpis.total_farmers).toBe(10);
+  });
+
+  it('M2: a disease outside the resolved packs is a 422 fields.disease, constructor and prototype names included', async () => {
+    for (const d of ['mal_inconnue', 'constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      const r = await dashboard(org, `?disease=${d}`).expect(422);
+      expect(r.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { disease: expect.any(String) } });
+    }
+  });
+
+  it('m1: disease and speculation are strict snake ASCII codes of at most 64 characters', async () => {
+    for (const q of ['disease=mal%20a', 'disease=mal-a', `disease=${'a'.repeat(65)}`, 'speculation=al%27pha', `speculation=${'a'.repeat(65)}`, 'speculation=%C3%A9', 'disease=1a']) {
+      await dashboard(org, `?${q}`).expect(422);
+    }
+  });
+
+  it('m4: farms stored as typed (blanks, upper case) are counted by the filter and the coverage', async () => {
+    const r = await dashboard(org, '?speculation=alpha&disease=mal_a').expect(200);
+    expect(cell(r.body, 'ZN')).toMatchObject({ masked: true });
+    expect(r.body.kpis.total_farmers).toBe(10);
   });
 
   it('an unknown speculation filters on itself only (no farm), never on a hard-coded list', async () => {
@@ -255,8 +281,13 @@ describe("R-SPEC-5 — tableau de bord d'organisation, packs CM du depot", () =>
     expect(cell(r.body, 'Bikok')).toBeUndefined();
   });
 
-  it('403 for a member without administration role (scope unchanged)', async () => {
-    const other = await login('+237691009999');
-    await http.get(`/v1/organisations/${org.id}/dashboard`).set(auth(other.token)).expect(403);
+  it('403 for a member without administration role, 403 for a non-member (scope unchanged)', async () => {
+    for (const role of ['membre', 'agent']) {
+      const member = await login(`+23769300${String(++phoneSeq).padStart(4, '0')}`);
+      await sql(`INSERT INTO memberships (user_id, organisation_id, role, status) VALUES ($1, $2, $3, 'actif')`, [member.user.id, org.id, role]);
+      await http.get(`/v1/organisations/${org.id}/dashboard`).set(auth(member.token)).expect(403);
+    }
+    const stranger = await login(`+23769300${String(++phoneSeq).padStart(4, '0')}`);
+    await http.get(`/v1/organisations/${org.id}/dashboard`).set(auth(stranger.token)).expect(403);
   });
 });
