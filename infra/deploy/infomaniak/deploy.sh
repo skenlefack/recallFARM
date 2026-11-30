@@ -5,7 +5,8 @@
 #   SSH_KEY=/c/dev/recallvet/key/recallVETServerKey infra/deploy/infomaniak/deploy.sh
 #
 # Variables : SERVER (ubuntu@179.237.97.57), SSH_KEY (obligatoire), REMOTE_DIR (/home/ubuntu/recallfarm),
-#             DOMAIN (recallfarm.com), TAG (sha git court).
+#             DOMAIN (recallfarm.com), TAG (sha git court), CONFIRM_PASSPHRASE_SAVED=1 (apres copie de la
+#             phrase des sauvegardes au coffre : le premier deploiement s'arrete tant que ce n'est pas fait).
 set -euo pipefail
 
 SERVER="${SERVER:-ubuntu@179.237.97.57}"
@@ -31,16 +32,16 @@ echo "==> 2/6 Transfert des images vers $SERVER"
 docker save "recallfarm/api:$TAG" "recallfarm/web:$TAG" | gzip -1 | "${SSH[@]}" 'gunzip | docker load'
 
 echo "==> 3/6 Envoi des fichiers de deploiement"
-tar czf - --exclude='infra/providers/providers.json' docker-compose.yml .env.example infra \
+tar czf - --exclude='infra/providers/providers.json' docker-compose.yml docker-compose.pitr.yml Makefile .env.example infra apps/api/src/database/migrations \
   | "${SSH[@]}" "mkdir -p '$REMOTE_DIR' && tar xzf - -C '$REMOTE_DIR'"
 
 echo "==> 4/6 Fichier .env du serveur (cree une seule fois, secrets aleatoires)"
-"${SSH[@]}" "DOMAIN='$DOMAIN' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
+"${SSH[@]}" "DOMAIN='$DOMAIN' REMOTE_DIR='$REMOTE_DIR' CONFIRM_PASSPHRASE_SAVED='${CONFIRM_PASSPHRASE_SAVED:-0}' bash -s" <<'REMOTE'
 set -euo pipefail
 cd "$REMOTE_DIR"
 if [ ! -f .env ]; then
   cp .env.example .env
-  for k in POSTGRES_PASSWORD REDIS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET PAYMENT_WEBHOOK_SECRET INBOUND_SECRET; do
+  for k in POSTGRES_PASSWORD REDIS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET PAYMENT_WEBHOOK_SECRET INBOUND_SECRET METRICS_TOKEN; do
     sed -i "s|^$k=.*|$k=$(openssl rand -hex 24)|" .env
   done
   sed -i "s|^CORS_ORIGINS=.*|CORS_ORIGINS=https://$DOMAIN,https://www.$DOMAIN|" .env
@@ -52,7 +53,12 @@ if [ ! -f .env ]; then
 else
   echo ".env existant conserve"
 fi
+# Serveur deja installe : METRICS_TOKEN manquant (l API refuse de demarrer en production sans lui).
+if ! grep -q '^METRICS_TOKEN=' .env; then echo "METRICS_TOKEN=$(openssl rand -hex 24)" >> .env; fi
 mkdir -p /home/ubuntu/backups/recallfarm
+chmod 700 /home/ubuntu/backups/recallfarm
+# Phrase de passe des sauvegardes : jamais changee en silence ; arret tant que la copie au coffre n'est pas confirmee.
+bash infra/deploy/infomaniak/ensure-backup-passphrase.sh .env /home/ubuntu/recallfarm-backup.pass
 REMOTE
 
 echo "==> 5/6 Demarrage"

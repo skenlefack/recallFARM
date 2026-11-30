@@ -1,0 +1,854 @@
+{
+ "uid": "recallfarm-slo",
+ "title": "RecallFarm - SLO et exploitation",
+ "tags": [
+  "recallfarm",
+  "slo"
+ ],
+ "timezone": "browser",
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "30s",
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "editable": false,
+ "panels": [
+  {
+   "id": 1,
+   "title": "API disponible (/v1/ready)",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "SLO 99,5 % par mois. 1 = pret.",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 4,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "min(probe_success{job=\"api-ready\"})",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "colorMode": "background"
+   }
+  },
+  {
+   "id": 2,
+   "title": "Disponibilite 30 j (un trou de mesure compte comme une panne)",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 4,
+    "y": 0,
+    "w": 4,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "clamp_max(sum_over_time(probe_success{job=\"api-ready\"}[30d]) / (30*86400/15), 1)*100",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 99.5
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 3,
+   "title": "PostgreSQL up",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 8,
+    "y": 0,
+    "w": 4,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "pg_up",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 4,
+   "title": "Metriques API collectees",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "0 tant que GET /v1/metrics n'est pas livre (docs/plan/requests.md).",
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 4,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "up{job=\"api\"}",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "orange",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 5,
+   "title": "Alertes en cours",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 4,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 6,
+   "title": "Latence de la sonde /ready",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 20,
+    "y": 0,
+    "w": 4,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "probe_duration_seconds{job=\"api-ready\"}",
+     "legendFormat": "sonde",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 7,
+   "title": "Latence API p95 par route",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "Histogramme http_request_duration_seconds (route = modele, pas l'URL).",
+   "gridPos": {
+    "x": 0,
+    "y": 5,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_bucket{job=\"api\"}[5m])))",
+     "legendFormat": "{{route}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 8,
+   "title": "POST /v1/sync/push p95 (SLO < 800 ms)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 12,
+    "y": 5,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job=\"api\",route=\"/v1/sync/push\"}[10m])))",
+     "legendFormat": "p95",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 0.8
+       }
+      ]
+     },
+     "custom": {
+      "thresholdsStyle": {
+       "mode": "line"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 9,
+   "title": "Erreurs 5xx (% des requetes, seuil 2 %)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 0,
+    "y": 13,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "100*sum(rate(http_request_duration_seconds_count{job=\"api\",status_code=~\"5..\"}[5m])) / clamp_min(sum(rate(http_request_duration_seconds_count{job=\"api\"}[5m])),0.001)",
+     "legendFormat": "5xx %",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 10,
+   "title": "Debit par code HTTP",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 8,
+    "y": 13,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (status_code) (rate(http_request_duration_seconds_count{job=\"api\"}[5m]))",
+     "legendFormat": "{{status_code}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 11,
+   "title": "Synchro : changements par resultat",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 16,
+    "y": 13,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (result) (rate(rf_sync_push_changes_total[5m]))",
+     "legendFormat": "{{result}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 12,
+   "title": "File d'envoi par canal (seuil 1000)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "Messages en attente (SMS, USSD, WhatsApp, voix).",
+   "gridPos": {
+    "x": 0,
+    "y": 21,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (channel) (rf_outbound_queue_depth)",
+     "legendFormat": "{{channel}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 13,
+   "title": "Plus ancien SMS en attente (SLO 15 min)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 8,
+    "y": 21,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(rf_outbound_oldest_pending_seconds{channel=\"sms\"})",
+     "legendFormat": "sms",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 14,
+   "title": "Envois SMS par statut",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "Par minute.",
+   "gridPos": {
+    "x": 16,
+    "y": 21,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (status) (rate(rf_sms_sent_total[15m]))*60",
+     "legendFormat": "{{status}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 15,
+   "title": "Echecs SMS (% sur 15 min, seuil 5 %)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 0,
+    "y": 29,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "100*sum(rate(rf_sms_sent_total{status=\"failed\"}[15m])) / clamp_min(sum(rate(rf_sms_sent_total[15m])),0.001)",
+     "legendFormat": "echecs %",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 16,
+   "title": "Recalcul de rappels",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "Par heure.",
+   "gridPos": {
+    "x": 8,
+    "y": 29,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (trigger) (increase(rf_reminders_recomputed_total[1h]))",
+     "legendFormat": "{{trigger}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "increase(rf_reminders_recompute_failures_total[1h])",
+     "legendFormat": "echecs",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 17,
+   "title": "Paiement en attente de webhook (seuil 30 min)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 16,
+    "y": 29,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(rf_payments_pending_webhook_oldest_seconds)",
+     "legendFormat": "plus ancien",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 18,
+   "title": "Erreurs dans les journaux (par service)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "loki",
+    "uid": "rf-loki"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 0,
+    "y": 37,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (service) (count_over_time({service=~\".+\",level=~\"ERROR|FATAL\"} [5m]))",
+     "legendFormat": "{{service}}",
+     "datasource": {
+      "type": "loki",
+      "uid": "rf-loki"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 19,
+   "title": "Journaux recents (ERROR, WARN, FATAL)",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "rf-loki"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 12,
+    "y": 37,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "{service=~\".+\",level=~\"ERROR|WARN|FATAL\"}",
+     "legendFormat": "",
+     "datasource": {
+      "type": "loki",
+      "uid": "rf-loki"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "showTime": true,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending"
+   }
+  },
+  {
+   "id": 20,
+   "title": "Alertes en cours (detail)",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "x": 0,
+    "y": 45,
+    "w": 24,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "ALERTS{alertstate=\"firing\"}",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true
+   },
+   "transformations": [
+    {
+     "id": "labelsToFields",
+     "options": {}
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "title": "Curseur de synchro : age de la transaction qui le retient (s) et ecart (versions)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "Une transaction d'ecriture ouverte gele le curseur de tous les appareils. L'ecart seul n'alerte pas (depend de la charge).",
+   "gridPos": {
+    "x": 0,
+    "y": 52,
+    "w": 24,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(rf_sync_cursor_hold_age_seconds)",
+     "legendFormat": "age (s) : alerte > 600 / 1800",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "max(rf_sync_cursor_lag)",
+     "legendFormat": "ecart en versions (information)",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {}
+  }
+ ],
+ "templating": {
+  "list": []
+ },
+ "annotations": {
+  "list": []
+ }
+}

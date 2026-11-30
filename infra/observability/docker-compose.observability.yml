@@ -1,0 +1,196 @@
+# Observabilite RecallFarm : Prometheus + Alertmanager + sondes (defaut) ; Grafana (profil ui) ; Loki + Promtail (profil logs).
+#   make obs-min    # Prometheus, Alertmanager, sondes, exporters : ~0,5 Go, convient a une VM de 2 Go partagee
+#   make obs        # + Grafana et journaux (Loki) : ~1,1 Go, VM de 4 Go minimum
+#   docker compose -f infra/observability/docker-compose.observability.yml --env-file .env --profile ui --profile logs up -d
+# Se branche sur le reseau de la pile applicative (OBS_COMPOSE_NETWORK, defaut recallfarm_backend) : la pile
+# `docker compose up` doit tourner (sinon les cibles sont DOWN et l'alerte ApiDown se declenche : c'est voulu).
+# Ports lies a 127.0.0.1 (Prometheus, Alertmanager, Grafana) ; Loki n'est pas publie. Aucun port ouvert sur Internet.
+name: recallfarm-obs
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  prometheus:
+    <<: *restart
+    image: prom/prometheus:v3.1.0
+    # Le script genere la cible de sonde publique (OBS_PUBLIC_PROBE_URL) puis lance Prometheus.
+    entrypoint: ["/bin/sh", "/etc/prometheus/entrypoint.sh"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
+    environment:
+      OBS_PUBLIC_PROBE_URL: ${OBS_PUBLIC_PROBE_URL:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    mem_limit: 256m
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    volumes:
+      - ./prometheus/entrypoint.sh:/etc/prometheus/entrypoint.sh:ro
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [obs, app]
+
+  alertmanager:
+    <<: *restart
+    image: prom/alertmanager:v0.28.0
+    # Configuration generee au demarrage depuis les reglages (.env) : alertmanager/README.md. Aucun canal en dur.
+    entrypoint: ["/bin/sh", "/usr/local/bin/entrypoint.sh"]
+    mem_limit: 64m
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      ALERT_EMAIL_TO_CRITICAL: ${ALERT_EMAIL_TO_CRITICAL:-}
+      ALERT_EMAIL_TO_WARNING: ${ALERT_EMAIL_TO_WARNING:-}
+      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-true}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_SMS_WEBHOOK_URL: ${ALERT_SMS_WEBHOOK_URL:-}
+      ALERT_SMS_WEBHOOK_TOKEN: ${ALERT_SMS_WEBHOOK_TOKEN:-}
+      ALERT_SMS_TO: ${ALERT_SMS_TO:-}
+      ALERT_TELEGRAM_BOT_TOKEN: ${ALERT_TELEGRAM_BOT_TOKEN:-}
+      ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:-}
+      ALERT_CHANNELS_CRITICAL: ${ALERT_CHANNELS_CRITICAL:-email,webhook,sms,telegram}
+      ALERT_CHANNELS_WARNING: ${ALERT_CHANNELS_WARNING:-email,webhook,telegram}
+      ALERT_REPEAT_CRITICAL: ${ALERT_REPEAT_CRITICAL:-1h}
+      ALERT_REPEAT_WARNING: ${ALERT_REPEAT_WARNING:-12h}
+      ALERT_GROUP_WAIT: ${ALERT_GROUP_WAIT:-30s}
+    volumes:
+      - ./alertmanager/render-config.sh:/usr/local/bin/render-config.sh:ro
+      - ./alertmanager/render-checked.sh:/usr/local/bin/render-checked.sh:ro
+      - ./alertmanager/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
+      - alertdata:/alertmanager
+    ports: ["127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    # Reseau obs seul : un conteneur applicatif compromis ne peut pas poser de silence (/api/v2/silences).
+    networks: [obs]
+
+  blackbox:
+    <<: *restart
+    image: prom/blackbox-exporter:v0.25.0
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    mem_limit: 32m
+    volumes:
+      - ./blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    # "obs" (non interne) donne la sortie vers Internet pour la sonde publique ; "app" donne api:3000.
+    networks: [obs, app]
+
+  postgres-exporter:
+    <<: *restart
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    mem_limit: 48m
+    environment:
+      # Pas d'URL avec mot de passe : un mot de passe contenant / @ : # ? la casserait.
+      # Role dedie en lecture seule recommande (pg_monitor) : voir README.
+      DATA_SOURCE_URI: ${OBS_PG_HOST:-postgres}:5432/${POSTGRES_DB:-recallfarm}?sslmode=disable
+      DATA_SOURCE_USER: ${OBS_PG_USER:-${POSTGRES_USER:-recallfarm}}
+      DATA_SOURCE_PASS: ${OBS_PG_PASSWORD:-${POSTGRES_PASSWORD:?définir POSTGRES_PASSWORD}}
+    networks: [obs, app]
+
+  node-exporter:
+    <<: *restart
+    image: prom/node-exporter:v1.8.2
+    mem_limit: 48m
+    command:
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/textfile
+      - --collector.disable-defaults
+      - --collector.filesystem
+      - --collector.textfile
+      - --collector.meminfo
+      - --collector.loadavg
+    volumes:
+      - /:/host:ro
+      # Metriques ecrites par backup.sh et ephemeral-pg.sh (BACKUP_DIR/.metrics) : fraicheur des sauvegardes.
+      - ${BACKUP_DIR:?BACKUP_DIR doit etre un chemin absolu (ex. /home/ubuntu/backups/recallfarm)}/.metrics:/textfile:ro
+    networks: [obs]
+
+  # Profil ui : tableau de bord.
+  grafana:
+    <<: *restart
+    profiles: ["ui"]
+    image: grafana/grafana:11.4.0
+    mem_limit: 192m
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?définir GRAFANA_ADMIN_PASSWORD dans .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/recallfarm-slo.json
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3001}:3000"]
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health | grep -q ok"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [obs]
+
+  # Profil logs : journaux des conteneurs. Promtail n'a PAS le socket Docker : il passe par un proxy qui
+  # n'autorise que la lecture des conteneurs et des reseaux (POST refuse), pas d'acces root a l'hote.
+  docker-socket-proxy:
+    <<: *restart
+    profiles: ["logs"]
+    image: tecnativa/docker-socket-proxy:0.3.0
+    mem_limit: 32m
+    environment:
+      CONTAINERS: "1"
+      NETWORKS: "1"
+      POST: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [logs]
+
+  loki:
+    <<: *restart
+    profiles: ["logs"]
+    image: grafana/loki:3.3.2
+    command: ["-config.file=/etc/loki/loki.yml"]
+    mem_limit: 256m
+    volumes:
+      - ./loki/loki.yml:/etc/loki/loki.yml:ro
+      - lokidata:/loki
+    networks: [obs, logs]
+
+  promtail:
+    <<: *restart
+    profiles: ["logs"]
+    image: grafana/promtail:3.3.2
+    command: ["-config.file=/etc/promtail/promtail.yml"]
+    mem_limit: 96m
+    volumes:
+      - ./promtail/promtail.yml:/etc/promtail/promtail.yml:ro
+      - promtaildata:/promtail
+    depends_on: [loki, docker-socket-proxy]
+    networks: [logs]
+
+volumes:
+  promdata:
+  alertdata:
+  lokidata:
+  grafanadata:
+  promtaildata:
+
+networks:
+  obs:
+  logs:
+    internal: true
+  app:
+    external: true
+    name: ${OBS_COMPOSE_NETWORK:-recallfarm_backend}

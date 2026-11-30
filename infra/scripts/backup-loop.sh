@@ -1,19 +1,14 @@
 #!/bin/sh
-# Sauvegarde quotidienne de la base (profil docker compose "backup").
-# Format custom (pg_restore), rétention BACKUP_RETENTION_DAYS jours. Procédure de restauration : docs/DEPLOIEMENT.md §6.
-set -eu
-RETENTION="${BACKUP_RETENTION_DAYS:-14}"
+# Sauvegarde logique quotidienne (profil docker compose "backup") : backup.sh toutes les 24 h.
+# Un echec est journalise ET expose en metrique (rf_backup_last_attempt_success, alerte BackupStale).
+# Restauration et preuve : make restore-verify ; procedure : docs/DEPLOIEMENT.md §6.
+set -u
+# docker stop envoie TERM au PID 1 : on le relaie a la sauvegarde en cours pour que son nettoyage s'execute.
+CHILD=""
+trap '[ -z "$CHILD" ] || kill -TERM "$CHILD" 2>/dev/null; wait; exit 143' TERM INT
 while true; do
-  STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-  FILE="/backups/recallfarm-${STAMP}.dump"
-  echo "[backup] ${STAMP} -> ${FILE}"
-  if pg_dump -Fc -Z 6 -f "${FILE}.part"; then
-    mv "${FILE}.part" "${FILE}"
-    sha256sum "${FILE}" > "${FILE}.sha256"
-    find /backups -name 'recallfarm-*.dump*' -mtime "+${RETENTION}" -delete
-  else
-    echo "[backup] ÉCHEC" >&2
-    rm -f "${FILE}.part"
-  fi
-  sleep 86400
+  /bin/sh /scripts/backup.sh & CHILD=$!
+  wait "$CHILD" || echo "[backup] ECHEC (voir ci-dessus) : nouvelle tentative dans 24 h" >&2
+  CHILD=""
+  sleep 86400 & wait $!
 done

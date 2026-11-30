@@ -11,7 +11,7 @@ x-restart: &restart
 services:
   postgres:
     <<: *restart
-    image: postgis/postgis:16-3.4
+    image: postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-recallfarm}
       POSTGRES_USER: ${POSTGRES_USER:-recallfarm}
@@ -57,6 +57,7 @@ services:
       PACKS_DIR: /app/packages/params/packs
       DEFAULT_COUNTRY: ${DEFAULT_COUNTRY:-CM}
       KEYS_DIR: /app/keys
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
     volumes:
       - apikeys:/app/keys
       - exports:/app/var
@@ -112,16 +113,22 @@ services:
   backup:
     <<: *restart
     profiles: ["backup"]
-    image: postgis/postgis:16-3.4
+    image: postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07
     entrypoint: ["/bin/sh", "/scripts/backup-loop.sh"]
     environment:
       PGHOST: postgres
       PGUSER: ${POSTGRES_USER:-recallfarm}
       PGPASSWORD: ${POSTGRES_PASSWORD}
       PGDATABASE: ${POSTGRES_DB:-recallfarm}
-      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-35}
+      BACKUP_PASSPHRASE_FILE: /run/secrets/backup_passphrase
+      NODE_ENV: ${NODE_ENV:-production}
+      BACKUP_ALLOW_PLAINTEXT: ${BACKUP_ALLOW_PLAINTEXT:-0}
     volumes:
       - ./infra/scripts:/scripts:ro
+      # Phrase de passe du chiffrement (fichier hors depot, chmod 600). OBLIGATOIRE : sans fichier valide la
+      # sauvegarde refuse de s'executer (jamais de dump en clair par defaut, dossier 15 §7).
+      - ${BACKUP_PASSPHRASE_HOST_FILE:-/dev/null}:/run/secrets/backup_passphrase:ro
       - ${BACKUP_DIR:-./backups}:/backups
     depends_on:
       postgres: { condition: service_healthy }

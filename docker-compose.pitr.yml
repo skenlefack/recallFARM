@@ -1,0 +1,73 @@
+# Archivage continu des WAL et sauvegardes PITR avec pgBackRest (dossier 15 §7, ADR-012) : RPO cible <= 5 min.
+#   docker compose -f docker-compose.yml -f docker-compose.pitr.yml up -d --build
+# Depot : stockage objet S3 compatible HORS de la VM, chiffre AES-256 (variables PITR_* du .env). On garde en plus le
+# pg_dump chiffre quotidien (profil `backup`) comme seconde couche logique.
+# Attention : ce fichier remplace `command` du service postgres ; avec docker-compose.infomaniak.yml (qui le
+# remplace aussi) lister ce fichier EN DERNIER et y reporter les reglages de memoire.
+x-pitr-env: &pitr-env
+  PGBACKREST_STANZA: ${PITR_STANZA:-recallfarm}
+  PGBACKREST_REPO1_TYPE: s3
+  PGBACKREST_REPO1_PATH: ${PITR_REPO_PATH:-/recallfarm}
+  PGBACKREST_REPO1_S3_ENDPOINT: ${PITR_S3_ENDPOINT:?définir PITR_S3_ENDPOINT (ex. s3.pub1.infomaniak.cloud)}
+  PGBACKREST_REPO1_S3_BUCKET: ${PITR_S3_BUCKET:?définir PITR_S3_BUCKET}
+  PGBACKREST_REPO1_S3_REGION: ${PITR_S3_REGION:-us-east-1}
+  PGBACKREST_REPO1_S3_KEY: ${PITR_S3_KEY:?définir PITR_S3_KEY}
+  PGBACKREST_REPO1_S3_KEY_SECRET: ${PITR_S3_KEY_SECRET:?définir PITR_S3_KEY_SECRET}
+  PGBACKREST_REPO1_S3_URI_STYLE: ${PITR_S3_URI_STYLE:-path}
+  PGBACKREST_REPO1_STORAGE_VERIFY_TLS: ${PITR_S3_VERIFY_TLS:-y}
+  PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
+  PGBACKREST_REPO1_CIPHER_PASS: ${PITR_CIPHER_PASS:?définir PITR_CIPHER_PASS (openssl rand -base64 48), a mettre aussi au coffre}
+  # Conservation en jours de sauvegardes COMPLETES (WAL conserves en consequence) : 35 j (dossier 15 §7).
+  PGBACKREST_REPO1_RETENTION_FULL_TYPE: time
+  PGBACKREST_REPO1_RETENTION_FULL: ${PITR_RETENTION_DAYS:-35}
+  PGBACKREST_PG1_PATH: /var/lib/postgresql/data
+  PGBACKREST_PG1_SOCKET_PATH: /var/run/postgresql
+  PGBACKREST_PG1_USER: ${POSTGRES_USER:-recallfarm}
+  PGBACKREST_LOG_PATH: /tmp/pgbackrest
+  PGBACKREST_LOCK_PATH: /tmp/pgbackrest
+  PGBACKREST_COMPRESS_TYPE: zst
+  PGBACKREST_ARCHIVE_ASYNC: "n"
+
+services:
+  postgres:
+    build:
+      context: .
+      dockerfile: infra/postgres/Dockerfile
+    image: ${REGISTRY:-recallfarm}/postgres-pitr:16-3.5
+    # archive_timeout=60 : un segment WAL est archive au plus tard 60 s apres une ecriture (RPO cible <= 5 min).
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=pgbackrest --stanza=${PITR_STANZA:-recallfarm} archive-push %p
+      - -c
+      - archive_timeout=60
+    environment: *pitr-env
+    volumes:
+      - pgsock:/var/run/postgresql
+
+  pgbackrest:
+    restart: unless-stopped
+    image: ${REGISTRY:-recallfarm}/postgres-pitr:16-3.5
+    user: postgres
+    entrypoint: ["/bin/sh", "/scripts/pgbackrest-loop.sh"]
+    mem_limit: 256m
+    environment:
+      <<: *pitr-env
+      PITR_FULL_EVERY_DAYS: ${PITR_FULL_EVERY_DAYS:-7}
+      PITR_METRICS_DIR: /metrics
+    volumes:
+      - pgdata:/var/lib/postgresql/data:ro
+      - pgsock:/var/run/postgresql
+      - ./infra/postgres/pgbackrest-loop.sh:/scripts/pgbackrest-loop.sh:ro
+      # Metriques lues par node-exporter (alertes PitrArchiveFailing, PitrBackupStale).
+      - ${BACKUP_DIR:-./backups}/.metrics:/metrics
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+
+volumes:
+  pgsock:
