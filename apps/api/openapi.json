@@ -6938,20 +6938,22 @@
             }
           },
           {
+            "description": "Alias de spéculation déclaré par un pack filière (tous ses alias sont retenus)",
             "in": "query",
             "name": "speculation",
             "required": false,
             "schema": {
-              "example": "volaille",
+              "example": "speculation_a",
               "type": "string"
             }
           },
           {
+            "description": "Code de maladie. Absent : première maladie à déclaration obligatoire des packs servis dont l’espèce est portée par une entité de la filière retenue (toutes les filières sans filtre) ; aucune : 422 fields.disease",
             "in": "query",
             "name": "disease",
             "required": false,
             "schema": {
-              "example": "newcastle",
+              "example": "maladie_a",
               "type": "string"
             }
           }

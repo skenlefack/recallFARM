@@ -12,13 +12,6 @@ import { ParamsService } from '../params/params.service';
 export const K_ANONYMITY_MIN = 5; // RG-SUR-02
 const ROLES = ['proprietaire', 'membre', 'agent', 'veterinaire', 'admin', 'prestataire'];
 
-function speculationFilter(spec?: string): string[] | null {
-  if (!spec) return null;
-  if (['volaille', 'aviculture'].includes(spec)) return ['volaille', 'aviculture'];
-  if (['chien', 'canin', 'elevage_canin'].includes(spec)) return ['chien', 'elevage_canin', 'dressage', 'pension_canine'];
-  return [spec];
-}
-
 const DB_STATUSES = ['a_venir', 'envoye', 'confirme', 'manque', 'annule', 'clos'];
 
 /** Status filter accepting a comma list of stored statuses and engine timings (en_retard, aujourdhui, a_venir, ouvert). */
@@ -184,7 +177,7 @@ export class OrganisationsService {
   }
 
   /** Structure dashboard (Admin mock): KPIs, 12-week series, k-anonymised coverage, to-do, params, SMS usage. */
-  async dashboard(user: AuthUser, orgId: string, weekParam?: string, speculation?: string, disease = 'newcastle') {
+  async dashboard(user: AuthUser, orgId: string, weekParam?: string, speculation?: string, diseaseParam?: string) {
     await this.access.assertOrgManager(user, orgId);
     const org = await this.ds.getRepository(Organisation).findOne({ where: { id: orgId } });
     if (!org) throw Errors.notFound('Organisation');
@@ -196,7 +189,10 @@ export class OrganisationsService {
     } catch {
       throw Errors.validation({ week: 'format AAAA-Wss attendu' });
     }
-    const specs = speculationFilter(speculation);
+    // Filter and default disease come from the packs served without farm (ENGINES.md §4.1, ADR-011), never from the code.
+    const specs = speculation ? await this.params.aliasesOf(speculation) : null;
+    const disease = diseaseParam || (await this.params.defaultDisease(speculation, org.country, orgId));
+    if (!disease) throw Errors.validation({ disease: 'aucune maladie à déclaration obligatoire pour cette filière : précisez la maladie' });
     const farmCond = `f.organisation_id = $1 AND f.deleted_at IS NULL AND ($2::text[] IS NULL OR f.speculations && $2::text[])`;
 
     // 12-week series (due = reminders whose due date has arrived in that week).
@@ -244,8 +240,10 @@ export class OrganisationsService {
     );
 
     // Coverage by zone over 30 days, cells with fewer than K farms masked (RG-SUR-02).
-    const diseaseSpecies = (this.params.diseases(resolved)[disease]?.species as string[] | undefined) ?? [];
-    const covSpecs = diseaseSpecies.includes('volaille') ? ['volaille', 'aviculture'] : diseaseSpecies.includes('chien') ? ['chien', 'elevage_canin'] : specs;
+    const rawSpecies = this.params.diseases(resolved)[disease]?.species;
+    const diseaseSpecies = (Array.isArray(rawSpecies) ? rawSpecies : [rawSpecies]).filter((x): x is string => typeof x === 'string');
+    const covAliases = diseaseSpecies.length ? await this.params.speculationsForSpecies(diseaseSpecies) : [];
+    const covSpecs = covAliases.length ? covAliases : specs;
     const cov: Array<{ zone: string; farms: number; vaccinated: number }> = await this.ds.query(
       `SELECT COALESCE(f.locality, 'Inconnue') AS zone, count(*)::int AS farms,
               count(*) FILTER (WHERE EXISTS (
