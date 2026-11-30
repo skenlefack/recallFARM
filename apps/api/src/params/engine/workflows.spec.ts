@@ -5,7 +5,7 @@
 import { loadVectors } from './packs-loader';
 import { resolvePacks } from './resolution';
 import { PackDoc } from './types';
-import { availableTransitions, validateTransition, workflowErrors, WORKFLOW_ACTION_TYPES } from './workflows';
+import { AvailableResult, availableTransitions, logGuardException, validateTransition, ValidateResult, workflowErrors, WorkflowIssue, WORKFLOW_ACTION_TYPES } from './workflows';
 
 interface WfCase {
   name: string;
@@ -17,6 +17,23 @@ interface WfCase {
   errors?: unknown;
   expect?: unknown;
 }
+
+/** A case of the `resolution` group (typed: no `any`, revue v8-workflows m8). */
+interface ResolutionCase {
+  name: string;
+  packs: PackDoc[];
+  code: string;
+  expect: {
+    rejected: unknown[];
+    transition_codes: string[];
+    errors: WorkflowIssue[];
+    available: { state: unknown; context: Record<string, unknown>; result: AvailableResult };
+    validate: { state: unknown; transition: unknown; context: Record<string, unknown>; result: ValidateResult };
+  };
+}
+
+/** Opt-in benches (like test/perf): WORKFLOWS_BENCH=1 npx jest src/params/engine/workflows.spec.ts */
+const bench = process.env.WORKFLOWS_BENCH === '1' ? it : it.skip;
 
 const v = loadVectors('workflows');
 const def = (c: WfCase): unknown => (c.ref !== undefined ? v.workflows[c.ref] : c.inline);
@@ -48,7 +65,7 @@ describe('workflows.json (shared vectors, TS)', () => {
   });
 
   describe('resolution (generic resolution, then the engine on the resolved workflow)', () => {
-    it.each((v.resolution as Array<{ name: string; packs: PackDoc[]; code: string; expect: any }>).map((c) => [c.name, c] as const))('%s', (_n, c) => {
+    it.each((v.resolution as ResolutionCase[]).map((c) => [c.name, c] as const))('%s', (_n, c) => {
       const r = resolvePacks(c.packs);
       const wf = r.objects[`workflow:${c.code}`];
       expect(r.rejected).toEqual(c.expect.rejected);
@@ -81,7 +98,47 @@ describe('workflow engine: behaviour outside the vectors', () => {
     expect([...WORKFLOW_ACTION_TYPES]).toEqual(['notify', 'create_task', 'set_field', 'emit_event']);
   });
 
-  it('measures the evaluation of every transition of a state (EF-PAR-08 budget, mesure)', () => {
+  it('an exception outside the language blocks that transition only, as guard_error / internal, and is logged (m5)', () => {
+    const hostile = { subject: Object.defineProperty({}, 'rabies_status', { get: () => { throw new Error('boom'); }, enumerable: true }) };
+    const logged: Array<[string, unknown]> = [];
+    const log = (t: string, e: unknown) => logged.push([t, e]);
+    expect(availableTransitions(wf, 'demande', hostile, log)).toEqual({
+      ok: true,
+      transitions: [
+        { code: 'admettre', to: 'admis', allowed: false, reason: 'guard_error', expr_error: 'internal' },
+        { code: 'differer', to: 'differe', allowed: false, reason: 'guard_error', expr_error: 'internal' },
+        { code: 'refuser', to: 'refuse', allowed: true },
+      ],
+    });
+    expect(logged.map(([t, e]) => [t, (e as Error).message])).toEqual([['admettre', 'boom'], ['differer', 'boom']]);
+    expect(validateTransition(wf, 'demande', 'admettre', hostile, log)).toEqual({ ok: false, error: 'guard_error', expr_error: 'internal' });
+  });
+
+  it('the default logger writes one structured line on stderr', () => {
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const hostile = { subject: Object.defineProperty({}, 'rabies_status', { get: () => { throw 'pas une Error'; } }) };
+      expect(validateTransition(wf, 'demande', 'admettre', hostile)).toEqual({ ok: false, error: 'guard_error', expr_error: 'internal' });
+      logGuardException('t', new Error('e'));
+      expect(spy.mock.calls.map((c) => JSON.parse(String(c[0])))).toEqual([
+        { msg: 'workflow_guard_exception', transition: 'admettre', error: 'pas une Error' },
+        { msg: 'workflow_guard_exception', transition: 't', error: 'e' },
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('realistic workflow: every transition of a state under 1 ms per call (10 ms budget, dossier 12 §5; margin for a slow phone)', () => {
+    const ctx = { subject: { rabies_status: 'a_jour' } };
+    const n = 2_000;
+    const t0 = process.hrtime.bigint();
+    for (let i = 0; i < n; i++) availableTransitions(wf, 'demande', ctx);
+    const perCallUs = Number(process.hrtime.bigint() - t0) / 1000 / n;
+    expect(perCallUs).toBeLessThan(1000);
+  });
+
+  bench('bench: realistic workflow and a guard close to the operation budget (figures printed)', () => {
     const ctx = { subject: { rabies_status: 'a_jour' } };
     const n = 10_000;
     const t0 = process.hrtime.bigint();
@@ -89,13 +146,13 @@ describe('workflow engine: behaviour outside the vectors', () => {
     const perCallUs = Number(process.hrtime.bigint() - t0) / 1000 / n;
     // eslint-disable-next-line no-console
     console.log(`workflows TS: availableTransitions(pension, demande) = ${perCallUs.toFixed(1)} us par appel (${n} appels)`);
-    // Worst case of one guard, close to the 10 000 operation budget (the TS evaluator parses at every call).
+    // Worst case of one guard, close to the 10 000 operation budget (the TS evaluator parses at every call); bounded by
+    // the 1 000 character limit of Q-PAR-WF-03 once delivered.
     const big = { ...wf, transitions: [{ code: 'lourde', from: ['demande'], to: 'admis', guard: `size([${Array(9990).fill('1').join(', ')}]) > 0` }] };
     const t1 = process.hrtime.bigint();
     const r = availableTransitions(big, 'demande', {});
     // eslint-disable-next-line no-console
     console.log(`workflows TS: garde proche du budget : analyse + evaluation = ${(Number(process.hrtime.bigint() - t1) / 1000).toFixed(0)} us`);
     expect(r).toEqual({ ok: true, transitions: [{ code: 'lourde', to: 'admis', allowed: true }] });
-    expect(perCallUs).toBeGreaterThan(0);
   });
 });

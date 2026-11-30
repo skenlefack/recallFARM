@@ -1,6 +1,8 @@
 // packages/params/vectors/workflows.json (version 1), every group: ENGINES.md §7, EF-PAR-08, RG-PAR-02.
 // The TypeScript twin (apps/api/src/params/engine/workflows.spec.ts) reads the same file: a divergence
 // fails one of them.
+import 'dart:collection';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/params/resolution.dart';
 import 'package:recallfarm/core/params/workflow_engine.dart';
@@ -92,7 +94,60 @@ void main() {
       expect(kWorkflowActionTypes, ['notify', 'create_task', 'set_field', 'emit_event']);
     });
 
-    test('measures the evaluation of every transition of a state (budget 10 ms, mesure)', () {
+    test('an exception outside the language blocks that transition only, as guard_error / internal, and is logged (m5)',
+        () {
+      final logged = <List<Object>>[];
+      void log(String t, Object e) => logged.add([t, e]);
+      final hostile = <String, Object?>{'subject': _Hostile()};
+      expect(WorkflowEngine.available(wf, 'demande', hostile, log).toJson(), {
+        'ok': true,
+        'transitions': [
+          {'code': 'admettre', 'to': 'admis', 'allowed': false, 'reason': 'guard_error', 'expr_error': 'internal'},
+          {'code': 'differer', 'to': 'differe', 'allowed': false, 'reason': 'guard_error', 'expr_error': 'internal'},
+          {'code': 'refuser', 'to': 'refuse', 'allowed': true},
+        ],
+      });
+      expect([for (final l in logged) l[0]], ['admettre', 'differer']);
+      expect(WorkflowEngine.validate(wf, 'demande', 'admettre', hostile, log).toJson(),
+          {'ok': false, 'error': 'guard_error', 'expr_error': 'internal'});
+      // Default logger (dart:developer): no exception either.
+      expect(WorkflowEngine.validate(wf, 'demande', 'admettre', hostile).toJson()['expr_error'], 'internal');
+    });
+
+    test('a stack overflow while parsing a guard is guard_error / budget for that transition only (m5)', () {
+      final logged = <String>[];
+      final deep = {
+        ...wf,
+        'transitions': [
+          {'code': 'profonde', 'from': ['demande'], 'to': 'admis', 'guard': '${'(' * 200000}true${')' * 200000}'},
+          {'code': 'refuser', 'from': ['demande'], 'to': 'refuse'},
+        ],
+      };
+      expect(WorkflowEngine.available(deep, 'demande', const {}, (t, e) => logged.add('$t ${e.runtimeType}')).toJson(), {
+        'ok': true,
+        'transitions': [
+          {'code': 'profonde', 'to': 'admis', 'allowed': false, 'reason': 'guard_error', 'expr_error': 'budget'},
+          {'code': 'refuser', 'to': 'refuse', 'allowed': true},
+        ],
+      });
+      expect(logged, ['profonde StackOverflowError']);
+    });
+
+    test('realistic workflow: every transition of a state under 1 ms per call (10 ms budget, margin for a slow phone)', () {
+      final c = <String, Object?>{
+        'subject': {'rabies_status': 'a_jour'},
+      };
+      const n = 2000;
+      final sw = Stopwatch()..start();
+      for (var i = 0; i < n; i++) {
+        WorkflowEngine.available(wf, 'demande', c);
+      }
+      sw.stop();
+      expect(sw.elapsedMicroseconds / n, lessThan(1000));
+    });
+
+    // Opt-in bench (like test/core/bench): flutter test test/engines/workflows_test.dart --dart-define=BENCH_WORKFLOWS=true
+    test('bench: realistic workflow and a guard close to the operation budget (figures printed)', () {
       final c = <String, Object?>{
         'subject': {'rabies_status': 'a_jour'},
       };
@@ -102,11 +157,9 @@ void main() {
         WorkflowEngine.available(wf, 'demande', c);
       }
       sw.stop();
-      final perCallUs = sw.elapsedMicroseconds / n;
       // ignore: avoid_print
-      print('workflows Dart: available(pension, demande) = ${perCallUs.toStringAsFixed(1)} us par appel ($n appels)');
-      // Worst case of one guard: close to the 10 000 operation budget. First call = parse (about 20 000 characters)
-      // + evaluation; later calls reuse the compiled expression (Expressions cache) = evaluation only.
+      print('workflows Dart: available(pension, demande) = ${(sw.elapsedMicroseconds / n).toStringAsFixed(1)} us par appel ($n appels)');
+      // First call = parse (about 20 000 characters) + evaluation; later calls reuse the compiled expression.
       final big = {
         ...wf,
         'transitions': [
@@ -130,7 +183,20 @@ void main() {
           {'code': 'lourde', 'to': 'admis', 'allowed': true},
         ],
       });
-      expect(perCallUs, greaterThan(0));
-    });
+    }, skip: const bool.fromEnvironment('BENCH_WORKFLOWS') ? false : 'banc : --dart-define=BENCH_WORKFLOWS=true');
   });
+}
+
+/// A subject whose fields cannot be read: an exception outside the expression language (m5).
+class _Hostile extends MapBase<String, Object?> {
+  @override
+  Object? operator [](Object? key) => throw StateError('boom');
+  @override
+  void operator []=(String key, Object? value) {}
+  @override
+  void clear() {}
+  @override
+  Iterable<String> get keys => const ['rabies_status'];
+  @override
+  Object? remove(Object? key) => null;
 }

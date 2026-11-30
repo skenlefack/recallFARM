@@ -3,6 +3,7 @@
 // (RG-PAR-02). The server is the authority; this engine anticipates the transitions offline.
 // No species, no country, no I/O: a resolved `workflow` object and a caller-provided context.
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'expr/expression.dart';
 
@@ -12,6 +13,16 @@ const int kWorkflowMaxActions = 20;
 
 /// Declarative actions (ENGINES.md §7.3). The engine returns them, never runs them.
 const List<String> kWorkflowActionTypes = ['notify', 'create_task', 'set_field', 'emit_event'];
+
+/// Receives an exception raised outside the expression language while a guard was evaluated (never thrown further).
+typedef GuardExceptionLogger = void Function(String transition, Object error);
+
+/// Default logger: one structured entry in the `dart:developer` log (pure Dart, no Flutter import).
+void logGuardException(String transition, Object error) => developer.log(
+      jsonEncode({'msg': 'workflow_guard_exception', 'transition': transition, 'error': error.toString()}),
+      name: 'workflows',
+      level: 1000,
+    );
 
 /// A structural error of a workflow object: [path] in the object and [code] (ENGINES.md §7.4).
 class WorkflowIssue {
@@ -208,11 +219,22 @@ abstract final class WorkflowEngine {
   }
 
   /// `null` when the guard lets the transition pass; otherwise `''` (guard false) or the expression error code.
-  /// Only a boolean `true` passes (EXPRESSIONS.md).
-  static String? _runGuard(Map t, Map<String, Object?> ctx) {
+  /// Only a boolean `true` passes (EXPRESSIONS.md). An exception outside the language blocks this transition only and
+  /// is logged: a stack overflow while parsing is `budget` (as the TS engine's RangeError), anything else `internal`
+  /// (ENGINES.md §7.2; revue v8-workflows m5).
+  static String? _runGuard(Map t, Map<String, Object?> ctx, GuardExceptionLogger log) {
     final guard = t['guard'];
     if (guard == null) return null;
-    final r = Expressions.evaluate(guard as String, ctx);
+    final ExprResult r;
+    try {
+      r = Expressions.evaluate(guard as String, ctx);
+    } on StackOverflowError catch (e) {
+      log(t['code'] as String, e);
+      return 'budget';
+    } catch (e) {
+      log(t['code'] as String, e);
+      return 'internal';
+    }
     if (!r.ok) return r.error!;
     if (r.value is! bool) return 'type';
     return r.value == true ? null : '';
@@ -230,7 +252,8 @@ abstract final class WorkflowEngine {
 
   /// Transitions leaving [state], in declaration order, each with its guard outcome (ENGINES.md §7.5). A final
   /// state has none. Blocked transitions are listed too (`allowed: false`) for the screens.
-  static AvailableResult available(Object? def, Object? state, Map<String, Object?> ctx) {
+  static AvailableResult available(Object? def, Object? state, Map<String, Object?> ctx,
+      [GuardExceptionLogger log = logGuardException]) {
     final p = _prepare(def, state);
     if (p.error != null) return AvailableResult.err(p.error!);
     final out = <TransitionOption>[];
@@ -238,7 +261,7 @@ abstract final class WorkflowEngine {
       if (!(t['from'] as List).contains(state)) continue;
       final code = t['code'] as String;
       final to = t['to'] as String;
-      final g = _runGuard(t, ctx);
+      final g = _runGuard(t, ctx, log);
       if (g == null) {
         out.add(TransitionOption(code: code, to: to, allowed: true));
       } else if (g.isEmpty) {
@@ -253,7 +276,8 @@ abstract final class WorkflowEngine {
   /// Validates the transition of code [transition] requested from [state] (ENGINES.md §7.5): the target state and
   /// a copy of the declarative actions, or the first error in the order invalid_workflow, unknown_state,
   /// unknown_transition, not_from_state, guard_failed / guard_error.
-  static ValidateResult validate(Object? def, Object? state, Object? transition, Map<String, Object?> ctx) {
+  static ValidateResult validate(Object? def, Object? state, Object? transition, Map<String, Object?> ctx,
+      [GuardExceptionLogger log = logGuardException]) {
     final p = _prepare(def, state);
     if (p.error != null) return ValidateResult.err(p.error!);
     Map? t;
@@ -265,7 +289,7 @@ abstract final class WorkflowEngine {
     }
     if (t == null) return const ValidateResult.err('unknown_transition');
     if (!(t['from'] as List).contains(state)) return const ValidateResult.err('not_from_state');
-    final g = _runGuard(t, ctx);
+    final g = _runGuard(t, ctx, log);
     if (g != null) return g.isEmpty ? const ValidateResult.err('guard_failed') : ValidateResult.err('guard_error', g);
     final actions = t['actions'] == null
         ? <Map<String, dynamic>>[]

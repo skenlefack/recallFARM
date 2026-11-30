@@ -181,10 +181,29 @@ interface Transition {
 
 type GuardOutcome = { pass: true } | { pass: false; error?: string };
 
-/** A guard is a CEL expression of the shared language (EXPRESSIONS.md); only a boolean `true` lets the transition pass. */
-function runGuard(t: Transition, ctx: Record<string, unknown>): GuardOutcome {
+/** Receives an exception raised outside the expression language while a guard was evaluated (never thrown further). */
+export type GuardExceptionLogger = (transition: string, error: unknown) => void;
+
+/** Default logger: one structured line on stderr (the engine has no framework; callers may pass their own). */
+export const logGuardException: GuardExceptionLogger = (transition, error) => {
+  // eslint-disable-next-line no-console
+  console.error(JSON.stringify({ msg: 'workflow_guard_exception', transition, error: error instanceof Error ? error.message : String(error) }));
+};
+
+/**
+ * A guard is a CEL expression of the shared language (EXPRESSIONS.md); only a boolean `true` lets the transition pass.
+ * An exception outside the language (a bug, a hostile context) blocks this transition only, as `guard_error` /
+ * `internal`, and is logged (ENGINES.md §7.2; revue v8-workflows m5).
+ */
+function runGuard(t: Transition, ctx: Record<string, unknown>, log: GuardExceptionLogger): GuardOutcome {
   if (t.guard === undefined || t.guard === null) return { pass: true };
-  const r = evaluate(t.guard, ctx);
+  let r: ReturnType<typeof evaluate>;
+  try {
+    r = evaluate(t.guard, ctx);
+  } catch (e) {
+    log(t.code, e);
+    return { pass: false, error: 'internal' };
+  }
   if (!r.ok) return { pass: false, error: r.error };
   if (typeof r.value !== 'boolean') return { pass: false, error: 'type' };
   return r.value ? { pass: true } : { pass: false };
@@ -202,13 +221,13 @@ function prepare(def: unknown, state: unknown): { error: 'invalid_workflow' | 'u
  * Transitions leaving [state], in declaration order, each with its guard outcome (ENGINES.md §7.5). A final state has
  * none. Blocked transitions are listed too (`allowed: false`) so that a screen can show them with their reason.
  */
-export function availableTransitions(def: unknown, state: unknown, ctx: Record<string, unknown>): AvailableResult {
+export function availableTransitions(def: unknown, state: unknown, ctx: Record<string, unknown>, log: GuardExceptionLogger = logGuardException): AvailableResult {
   const p = prepare(def, state);
   if ('error' in p) return { ok: false, error: p.error };
   const transitions: TransitionOption[] = [];
   for (const t of p.transitions) {
     if (!t.from.includes(p.state)) continue;
-    const g = runGuard(t, ctx);
+    const g = runGuard(t, ctx, log);
     if (g.pass) transitions.push({ code: t.code, to: t.to, allowed: true });
     else if (g.error === undefined) transitions.push({ code: t.code, to: t.to, allowed: false, reason: 'guard_failed' });
     else transitions.push({ code: t.code, to: t.to, allowed: false, reason: 'guard_error', expr_error: g.error });
@@ -221,13 +240,13 @@ export function availableTransitions(def: unknown, state: unknown, ctx: Record<s
  * copy of the declarative actions, or the first error in the order invalid_workflow, unknown_state,
  * unknown_transition, not_from_state, guard_failed / guard_error.
  */
-export function validateTransition(def: unknown, state: unknown, transition: unknown, ctx: Record<string, unknown>): ValidateResult {
+export function validateTransition(def: unknown, state: unknown, transition: unknown, ctx: Record<string, unknown>, log: GuardExceptionLogger = logGuardException): ValidateResult {
   const p = prepare(def, state);
   if ('error' in p) return { ok: false, error: p.error };
   const t = p.transitions.find((x) => x.code === transition);
   if (!t) return { ok: false, error: 'unknown_transition' };
   if (!t.from.includes(p.state)) return { ok: false, error: 'not_from_state' };
-  const g = runGuard(t, ctx);
+  const g = runGuard(t, ctx, log);
   if (!g.pass) return g.error === undefined ? { ok: false, error: 'guard_failed' } : { ok: false, error: 'guard_error', expr_error: g.error };
   return { ok: true, to: t.to, actions: JSON.parse(JSON.stringify(t.actions ?? [])) as WorkflowAction[] };
 }
