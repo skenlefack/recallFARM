@@ -71,12 +71,13 @@ export async function runSeed(app: INestApplicationContext, opts: { today?: stri
   const reminders = app.get(RemindersService);
   const livestock = app.get(LivestockService);
   const keys = app.get(KeysService);
-  const today = opts.today ?? todayIn();
   const now = new Date();
   const report: SeedReport = { packs: 0, users: 0, coopFarms: 0, historyReminders: 0 };
 
   // ---- 1. Parameter packs (signed) ---------------------------------------------------------
   report.packs = await params.ensureSourcePacks();
+  // After the packs: without TZ (outside production) the business date follows the zone of the country pack (ENGINES.md §6).
+  const today = opts.today ?? todayIn();
 
   // ---- 2. Demo accounts ----------------------------------------------------------------------
   const users: Array<Partial<User>> = [
@@ -128,7 +129,7 @@ export async function runSeed(app: INestApplicationContext, opts: { today?: stri
   // ---- 5. Coop: 312 simulated farmers / farms + 12 weeks of reminders ------------------------
   const coopCount: Array<{ n: number }> = await ds.query(`SELECT count(*)::int AS n FROM farms WHERE organisation_id = $1`, [DEMO.orgId]);
   if (coopCount[0].n < 312) {
-    const r = await seedCoop(ds, today, now, paul.id!);
+    const r = await seedCoop(ds, params, today, now, paul.id!);
     report.coopFarms = r.farms;
     report.historyReminders = r.reminders;
   }
@@ -267,9 +268,12 @@ async function seedMarthe(ds: DataSource, params: ParamsService, owner: string, 
     },
   ]);
 
+  // Dogs: entity of the farm (or of the fallback filiere) and its param_version (RG-PAR-03, ENGINES.md §4.3).
+  const farmResolution = await params.resolve(farmScope);
+  const dogVersion = params.subjectParamVersion(farmResolution, await params.entityOf('dog', farmScope, farmResolution));
   // Dogs: Rex + a small pedigree (Rex × Nala are half first cousins → F = 3.125 %).
   const dog = (slug: string, name: string, sex: 'M' | 'F', birth: string, extra: Partial<Dog> = {}): Partial<Dog> => ({
-    id: demoId(`dog:${slug}`), farm_id: M.farmId, name, breed: 'Berger allemand', sex, birth_date: birth, status: 'reproducteur', created_by: owner, attributes: {}, ...extra,
+    id: demoId(`dog:${slug}`), farm_id: M.farmId, name, breed: 'Berger allemand', sex, birth_date: birth, status: 'reproducteur', created_by: owner, attributes: {}, param_version: dogVersion, ...extra,
   });
   await ins(ds, Dog, [
     dog('atlas', 'Atlas', 'M', '2016-03-02', { status: 'decede' }),
@@ -421,7 +425,9 @@ async function seedMarthe(ds: DataSource, params: ParamsService, owner: string, 
   await insertIgnore(ds, Telemetry, tel);
 }
 
-async function seedCoop(ds: DataSource, today: string, now: Date, _paulId: string): Promise<{ farms: number; reminders: number }> {
+async function seedCoop(ds: DataSource, params: ParamsService, today: string, now: Date, _paulId: string): Promise<{ farms: number; reminders: number }> {
+  // One resolution for every cooperative farm (same country, speculations and organisation): param_version (RG-PAR-03).
+  const coopVersion = (await params.resolve({ country: 'CM', speculations: ['volaille'], organisation_id: DEMO.orgId })).param_version;
   const rnd = prng(2026);
   const pick = <T>(l: T[]) => l[Math.floor(rnd() * l.length)];
   const usersRows: Array<Partial<User>> = [];
@@ -471,7 +477,7 @@ async function seedCoop(ds: DataSource, today: string, now: Date, _paulId: strin
     const start = addDays(today, -(ponte ? 60 + Math.floor(rnd() * 200) : 22 + Math.floor(rnd() * 20)));
     batchRows.push({
       id: batchId, farm_id: farmId, code: 'L1', name: `L1-${zone.name.slice(0, 3).toUpperCase()}`, species: 'volaille', production_type: ponte ? 'ponte' : 'chair', initial_count: initial,
-      current_count: initial - mortality, mortality_total: mortality, start_date: start, attributes: {}, created_by: userId,
+      current_count: initial - mortality, mortality_total: mortality, start_date: start, attributes: {}, created_by: userId, param_version: coopVersion,
     });
     logRows.push({
       id: demoId(`coop-log:${i}`), farm_id: farmId, subject_type: 'batch', subject_id: batchId, log_date: i === 0 ? addDays(today, -1) : addDays(start, 10), present_count: initial,

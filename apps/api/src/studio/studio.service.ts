@@ -509,6 +509,8 @@ export class StudioService {
       await this.params.scheduleRecompute(m, v.id, befores, v.content as unknown as PackDoc);
     });
     this.params.invalidate();
+    // The zone of pays.<DEFAULT_COUNTRY> may have changed (ENGINES.md §6, revue R-SPEC-6 m3).
+    if (pack.level === 'pays') await this.params.checkDeploymentZone();
 
     // Background: recompute the open reminders scheduled above (resumed at the next start if interrupted).
     this.params.runPendingRecomputes().catch((e) => this.logger.error(`Reminder recomputation failed: ${(e as Error).message}`));
@@ -590,6 +592,7 @@ export class StudioService {
       if (befores.length) await this.params.scheduleRecompute(m, target.id, befores, target.content as unknown as PackDoc);
     });
     this.params.invalidate();
+    if (pack.level === 'pays') await this.params.checkDeploymentZone();
     this.params.runPendingRecomputes().catch((e) => this.logger.error(`Reminder recomputation failed: ${(e as Error).message}`));
     return this.serialize(target, pack);
   }

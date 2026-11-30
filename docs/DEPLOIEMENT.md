@@ -195,6 +195,14 @@ envoi (dès que le réseau le permet) ; rien à faire côté serveur. Contrôle 
 premier sync, le libellé ou le rappel propre à l'organisation réapparaît. Une réponse 200 qui n'est pas le manifeste
 (portail wifi, corps vide) est refusée et l'ancien manifeste est gardé (journal « params manifest pull failed »).
 
+**Fuseau du déploiement (ENGINES.md §6).** `TZ` est obligatoire en production (nom IANA canonique, ex. `Africa/Douala` ;
+ni décalage `+01:00`, ni abréviation `CET` : l'API s'arrête au démarrage). Sans `TZ` (hors production), le fuseau est
+celui du pack `pays.<DEFAULT_COUNTRY>` dès que les packs sont lus, sinon UTC (journal `warn`) ; avant cette lecture
+(quelques secondes au démarrage), les calculs faits — crons enregistrés avant `prepareRuntime`, seed lancé sans `TZ` —
+sont en UTC ; les crons à heure fixe (`0 3 * * *` : agrégats, rétention) suivent l'heure locale du processus. D'où la
+règle : toujours fixer `TZ` hors poste de développement. Une publication ou un retour arrière du pack de
+`DEFAULT_COUNTRY` au studio met à jour ce fuseau sans redémarrage ; un `TZ` différent du pack est un journal `error`.
+
 **Sources de packs au démarrage (ENGINES.md §4.5).** Le sort de chaque source est décidé avant toute comparaison, puis
 les sources publiables sont comparées entre elles et aux versions servies jusqu'à ce qu'aucune nouvelle erreur
 n'apparaisse. Cette boucle est **conservatrice** : une source mise en `teste` à cause d'une autre source qui échoue

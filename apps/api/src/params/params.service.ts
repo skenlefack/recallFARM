@@ -4,7 +4,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import { canonicalJson, KeysService } from '../common/keys.service';
 import { RequestMemo } from '../common/request-memo';
 import { dbOf } from '../common/tx-context';
-import { deploymentZone, isTimeZone, setDeploymentZoneFromPack } from '../common/dates';
+import { configuredTz, deploymentZone, isTimeZone, setDeploymentZoneFromPack } from '../common/dates';
 import { Errors } from '../common/errors';
 import { config } from '../config';
 import { Farm, FarmSettings, ParamPack, ParamPackVersion, ParamPublication } from '../database/entities';
@@ -272,6 +272,9 @@ export class ParamsService {
       else if (byStudio.length) fates.set(doc, { kind: 'studio', byStudio });
       else if (!Array.isArray(doc.objects) || !doc.objects.every((o) => typeof o === 'object' && o !== null && !Array.isArray(o))) {
         fates.set(doc, { kind: 'errors', list: 'objects : liste d objets attendue' });
+      } else if (doc.level === 'pays' && doc.timezone !== undefined && !isTimeZone(doc.timezone)) {
+        // Same rule as the studio (ENGINES.md §6): an unknown or non-canonical zone is never published at startup.
+        fates.set(doc, { kind: 'errors', list: `timezone : fuseau IANA canonique attendu (${String(doc.timezone)})` });
       } else fates.set(doc, { kind: 'publish' });
     }
     for (let changed = true; changed; ) {
@@ -396,7 +399,7 @@ export class ParamsService {
   async checkDeploymentZone(): Promise<void> {
     const country = config().defaultCountry;
     const packZone = country ? await this.packTimezone(country) : null;
-    const tz = process.env.TZ;
+    const tz = configuredTz();
     if (tz) {
       if (packZone && packZone !== tz) this.logger.error(`TZ=${tz} differe du fuseau du pack pays.${country} (${packZone}) : dates metier du deploiement et du pays decalees`);
       return;

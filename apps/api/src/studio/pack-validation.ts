@@ -189,7 +189,7 @@ export function countryTimezoneIssues(doc: PackDoc, served: PackDoc | null): { e
     if (lost) return { errors: [{ path: 'timezone', message: lost }], warnings: [] };
     return { errors: [], warnings: [{ path: 'timezone', message: 'aucun fuseau : les dates metier de ce pays suivront le fuseau du deploiement (TZ)' }] };
   }
-  if (!isTimeZone(doc.timezone)) return { errors: [{ path: 'timezone', message: `fuseau inconnu : ${String(doc.timezone)} (nom IANA attendu, ex. Region/Ville)` }], warnings: [] };
+  if (!isTimeZone(doc.timezone)) return { errors: [{ path: 'timezone', message: `fuseau inconnu : ${String(doc.timezone)} (nom IANA canonique attendu, ex. Region/Ville ; ni decalage ni abreviation)` }], warnings: [] };
   return { errors: [], warnings: [] };
 }
 
