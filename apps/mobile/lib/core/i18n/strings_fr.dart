@@ -241,7 +241,7 @@ const Map<String, String> kStringsFr = {
   'err_item': 'Choisissez un intrant.',
   'err_disease_required': 'La maladie est obligatoire pour une vaccination.',
   'err_next_due': 'Le prochain rappel doit être après la date de l\'acte.',
-  'err_withdrawal': "Vente bloquée : délai d'attente jusqu'au {date} (RG-VEN-02).",
+  'err_withdrawal': "Vente bloquée : délai d'attente jusqu'au {date}.",
 
   // Health
   'health_subtitle': 'Rappels et historique',
@@ -544,6 +544,7 @@ const Map<String, String> kStringsFr = {
   'my_data': 'Mes données',
   'my_data_subtitle': 'Consentements, export, suppression',
   'consents': 'Consentements',
+  'consents_unsynced': "Choix non synchronisés : ils s'afficheront à la prochaine connexion.",
   'cgu_required': "Les conditions d'utilisation sont nécessaires au service.",
   'export_my_data': 'Exporter mes données',
   'export_desc': 'Vous recevrez un lien de téléchargement valable 7 jours.',

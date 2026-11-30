@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/features/onboarding/consents_screen.dart';
 
 import '../core/memory_db.dart';
+import '../widgets/harness.dart' show FakeApi, FakeDb, offlineError;
 
 void main() {
   // EF-CON / RG-CON-01: the queued body must match POST /me/consents (dossier 05):
@@ -18,7 +20,8 @@ void main() {
     await store.record({'cgu_confidentialite': true, 'messages_sms': true});
 
     final queued = await db.pendingActions();
-    expect(queued, hasLength(3));
+    // 'messages_sms: false' on a scope never recorded is not a change: no implicit refusal queued.
+    expect(queued, hasLength(2));
     for (final a in queued) {
       expect(a.payload['method'], 'POST');
       expect(a.payload['path'], '/me/consents');
@@ -30,10 +33,165 @@ void main() {
       for (final a in queued) ((a.payload['body'] as Map)['scope'], (a.payload['body'] as Map)['granted'])
     ], [
       ('cgu_confidentialite', true),
-      ('messages_sms', false),
       ('messages_sms', true),
     ]);
     expect(await store.load(), containsPair('messages_sms', true));
+    await db.close();
+  });
+
+  // Dossier 05 §2: one POST /me/consents per real change (one scope toggled in E65 = one call).
+  test('toggling one scope queues one POST, a revocation queues granted:false', () async {
+    final db = await memoryLocalDb();
+    final store = ConsentStore(db);
+    // E65 sends the whole map: every scope false except the one just switched on.
+    await store.record({for (final s in kConsentScopes) s: s == 'messages_sms'});
+    expect(await db.pendingActions(), hasLength(1));
+    await store.record({for (final s in kConsentScopes) s: false}); // revoke
+    final bodies = [for (final a in await db.pendingActions()) Map<String, dynamic>.from(a.payload['body'] as Map)];
+    expect(bodies, hasLength(2));
+    expect(bodies.last['scope'], 'messages_sms');
+    expect(bodies.last['granted'], false);
+    await store.record({for (final s in kConsentScopes) s: false}); // unchanged
+    expect(await db.pendingActions(), hasLength(2));
+    await db.close();
+  });
+
+  // New phone: the server already holds consents granted elsewhere. They must be shown as
+  // granted and never withdrawn by a toggle of another scope (EF-CON-01, RG-CON-01).
+  test('new phone: server consents are adopted (newest per scope) and preserved by a toggle', () async {
+    final db = await memoryLocalDb();
+    final store = ConsentStore(db);
+    final api = FakeApi((m, p, b) => {
+          'data': [
+            // newest first, as GET /me/consents
+            {'scope': 'partage_veterinaire', 'granted': false},
+            {'scope': 'cgu_confidentialite', 'granted': true},
+            {'scope': 'partage_veterinaire', 'granted': true},
+          ],
+          'next_cursor': null,
+        });
+    expect(await store.refreshFromServer(api), isTrue);
+    final shown = await store.load();
+    expect(shown['cgu_confidentialite'], isTrue);
+    expect(shown['partage_veterinaire'], isFalse);
+    await store.record({...shown, 'messages_sms': true});
+    final bodies = [for (final a in await db.pendingActions()) Map<String, dynamic>.from(a.payload['body'] as Map)];
+    expect(bodies, hasLength(1));
+    expect(bodies.single['scope'], 'messages_sms');
+    expect(bodies.single['granted'], true);
+    await db.close();
+  });
+
+  test('refreshFromServer: offline keeps the local copy; queued local changes win', () async {
+    final db = await memoryLocalDb();
+    final store = ConsentStore(db);
+    await store.record({'messages_sms': true});
+    expect(await store.refreshFromServer(FakeApi((m, p, b) => throw offlineError())), isFalse);
+    // a change is still queued: the server copy (older) must not overwrite it
+    final api = FakeApi((m, p, b) => {'data': <Map<String, dynamic>>[]});
+    expect(await store.refreshFromServer(api), isFalse);
+    expect(api.calls, isEmpty);
+    expect((await store.load())['messages_sms'], isTrue);
+    await db.close();
+  });
+
+  // The contract does not write the order of GET /me/consents: the latest is the greatest date.
+  test('refreshFromServer: latest per scope by date (order-independent), follows next_cursor', () async {
+    final db = await memoryLocalDb();
+    final store = ConsentStore(db);
+    final api = FakeApi((m, p, b) {
+      final cursor = (b as Map?)?['cursor'];
+      if (cursor == null) {
+        return {
+          'data': [
+            // oldest first (ASC): a naive "first row wins" would adopt the old refusal
+            {'scope': 'messages_sms', 'granted': false, 'created_at': '2026-01-01T00:00:00Z'},
+            {'scope': 'messages_sms', 'granted': true, 'created_at': '2026-02-01T00:00:00Z'},
+          ],
+          'next_cursor': 'c2',
+        };
+      }
+      return {
+        'data': [
+          {'scope': 'cgu_confidentialite', 'granted': true, 'granted_at': '2026-03-01T00:00:00Z'},
+        ],
+        'next_cursor': null,
+      };
+    });
+    expect(await store.refreshFromServer(api), isTrue);
+    expect(api.calls, hasLength(2));
+    final shown = await store.load();
+    expect(shown['messages_sms'], isTrue);
+    expect(shown['cgu_confidentialite'], isTrue);
+    expect(await store.isSynced(), isTrue);
+    await db.close();
+  });
+
+  // Race: a toggle made while the GET is in flight is newer than the server's answer.
+  test('refreshFromServer: a change made during the GET is not overwritten', () async {
+    final db = await memoryLocalDb();
+    final store = ConsentStore(db);
+    final gate = Completer<void>();
+    final api = FakeApi((m, p, b) async {
+      await gate.future;
+      return {
+        'data': [
+          {'scope': 'messages_sms', 'granted': false, 'created_at': '2026-01-01T00:00:00Z'}
+        ],
+        'next_cursor': null,
+      };
+    });
+    final refresh = store.refreshFromServer(api);
+    await Future<void>.delayed(Duration.zero);
+    await store.record({'messages_sms': true}); // the farmer toggles meanwhile
+    gate.complete();
+    expect(await refresh, isFalse);
+    expect((await store.load())['messages_sms'], isTrue);
+    expect(await db.pendingActions(), hasLength(1));
+    await db.close();
+  });
+
+  // The POST is queued first (a kill between the two writes loses nothing); a retry does not queue it twice.
+  test('record: queue failure then retry queues the change exactly once', () async {
+    final db = _Flaky(failQueue: true);
+    final store = ConsentStore(db);
+    await expectLater(store.record({'cgu_confidentialite': true}), throwsStateError);
+    expect(db.queued, isEmpty);
+    expect((await store.load())['cgu_confidentialite'], isFalse);
+    await store.record({'cgu_confidentialite': true});
+    await store.record({'cgu_confidentialite': true}); // idempotent
+    expect(db.queued, hasLength(1));
+  });
+
+  test('record: state write failure after the POST was queued, then retry: still one POST', () async {
+    final db = _Flaky(failKv: true);
+    final store = ConsentStore(db);
+    await expectLater(store.record({'messages_sms': true}), throwsStateError);
+    expect(db.queued, hasLength(1), reason: 'the consent is not lost');
+    await store.record({'messages_sms': true});
+    expect(db.queued, hasLength(1), reason: 'same change already queued: not queued again');
+    expect((await store.load())['messages_sms'], isTrue);
+  });
+
+  test('record: grant, revoke, grant again before any sync queues the three changes', () async {
+    final db = _Flaky();
+    final store = ConsentStore(db);
+    await store.record({'messages_sms': true});
+    await store.record({'messages_sms': false});
+    await store.record({'messages_sms': true});
+    expect([for (final q in db.queued) (q.$3 as Map)['granted']], [true, false, true]);
+  });
+
+  test('refreshFromServer: a cursor that does not advance or endless pages are abandoned, not marked synced', () async {
+    final db = await memoryLocalDb();
+    final store = ConsentStore(db);
+    final stuck = FakeApi((m, p, b) => {'data': <Map<String, dynamic>>[], 'next_cursor': 'same'});
+    expect(await store.refreshFromServer(stuck), isFalse);
+    var n = 0;
+    final endless = FakeApi((m, p, b) => {'data': <Map<String, dynamic>>[], 'next_cursor': 'c${n++}'});
+    expect(await store.refreshFromServer(endless), isFalse);
+    expect(endless.calls.length, 20);
+    expect(await store.isSynced(), isFalse);
     await db.close();
   });
 
@@ -63,4 +221,29 @@ void main() {
     }
     await db.close();
   });
+}
+
+/// First queueAction (or first `consents` state write) fails, then behaves like the fake database.
+class _Flaky extends FakeDb {
+  _Flaky({this.failQueue = false, this.failKv = false});
+  bool failQueue;
+  bool failKv;
+
+  @override
+  Future<void> queueAction(String method, String path, [Map<String, dynamic>? body]) async {
+    if (failQueue) {
+      failQueue = false;
+      throw StateError('disk full');
+    }
+    return super.queueAction(method, path, body);
+  }
+
+  @override
+  Future<void> setKvJson(String key, Object? value) async {
+    if (failKv && key == 'consents') {
+      failKv = false;
+      throw StateError('disk full');
+    }
+    return super.setKvJson(key, value);
+  }
 }

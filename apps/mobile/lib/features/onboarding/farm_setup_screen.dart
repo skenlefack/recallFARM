@@ -11,6 +11,8 @@ import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import 'onboarding_scaffold.dart';
 
+const _draftKey = 'farm_setup_draft';
+
 /// E04 — farm creation (works offline; pushed by the sync engine).
 class FarmSetupScreen extends ConsumerStatefulWidget {
   const FarmSetupScreen({super.key});
@@ -49,13 +51,32 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
     if (!(_form.currentState?.validate() ?? false)) return;
     final country = _country;
     if (country == null) return;
+    final currency = countryCurrency(packs, country);
+    if (currency == null) return; // the server refuses a farm without currency (422); button is disabled then
     setState(() => _busy = true);
+    try {
+      await _persist(country, currency);
+    } catch (e, st) {
+      // saveFarm / resolve / saveTask failed: log the cause, say so, unlock the button.
+      debugPrint('FarmSetupScreen: $e\n$st');
+      if (mounted) showSnack(context, context.tr('error_generic'));
+    } finally {
+      // Success without a step change, or an error: the button must never stay locked.
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _persist(String country, String currency) async {
     final session = ref.read(sessionProvider);
     final repo = ref.read(repositoryProvider);
     final paramsRepo = ref.read(paramsRepositoryProvider);
-    final currency = countryCurrency(packs, country);
-    if (currency == null) return; // the server refuses a farm without currency (422)
-    final farmId = Ids.newId();
+    final db = ref.read(localDbProvider);
+    // Id draft (kv): a retry after a partial failure, a rebuilt screen or a killed app
+    // upserts the same farm and the same tasks (UUID v4 created once, erased on success).
+    final draft = await db.getKvJson(_draftKey) ?? {};
+    final farmId = (draft['farm_id'] as String?) ?? Ids.newId();
+    final taskIds = {...?(draft['task_ids'] as Map?)?.cast<String, String>()};
+    await db.setKvJson(_draftKey, {'farm_id': farmId, 'task_ids': taskIds});
     final area = double.tryParse(_area.text.replaceAll(',', '.'));
     await repo.saveFarm({
       'id': farmId,
@@ -71,12 +92,18 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
       // EF-ONB-04: activate the speculation's standard calendar (pack task templates).
       final res = await paramsRepo.resolve(country: country, speculations: session.speculations);
       final hasChair = session.speculations.contains('volaille');
+      var index = 0;
       for (final t in res.ofKind('task_template')) {
+        final key = '${index++}:${t['code']}';
         if (t['production_type'] == 'chair' && !hasChair) continue;
+        if (!taskIds.containsKey(key)) {
+          taskIds[key] = Ids.newId();
+          await db.setKvJson(_draftKey, {'farm_id': farmId, 'task_ids': taskIds});
+        }
         final trigger = t['trigger'];
         final every = trigger is Map ? (trigger['every_days'] as num?)?.toInt() : null;
         await repo.saveTask({
-          'id': Ids.newId(),
+          'id': taskIds[key],
           'farm_id': farmId,
           'template_id': t['code'],
           'title': res.label(t['code'].toString(), session.language),
@@ -87,6 +114,7 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
         });
       }
     }
+    await db.setKv(_draftKey, null);
     await session.setFarm(farmId);
   }
 

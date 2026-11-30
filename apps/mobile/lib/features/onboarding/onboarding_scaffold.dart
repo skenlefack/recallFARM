@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 
@@ -62,7 +63,8 @@ class OnboardingScaffold extends StatelessWidget {
                         child: TextButton(
                           onPressed: onBack,
                           style: TextButton.styleFrom(padding: EdgeInsets.zero, foregroundColor: RfColors.textMuted),
-                          child: const Text('←'),
+                          // The arrow alone would be read as "arrow"; the button keeps its tap action.
+                          child: Semantics(label: context.tr('back'), excludeSemantics: true, child: const Text('←')),
                         ),
                       ),
                     Text('RecallFarm', style: RfType.mono(size: 11, color: RfColors.lime, letterSpacing: 0.66)),

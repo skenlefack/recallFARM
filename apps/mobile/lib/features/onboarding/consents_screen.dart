@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/data/providers.dart';
 import '../../core/db/local_db.dart';
 import '../../core/i18n/strings.dart';
@@ -22,6 +23,8 @@ const kConsentScopes = [
 const kConsentTextVersion = 'cgu-2026-10';
 
 /// Local copy of the latest consent per scope (kv `consents`) + queued POST /me/consents.
+const _maxPages = 20;
+
 class ConsentStore {
   ConsentStore(this.db);
   final LocalDb db;
@@ -31,21 +34,92 @@ class ConsentStore {
     return {for (final s in kConsentScopes) s: j[s] == true};
   }
 
+  /// kv flag: the local copy was read from the server at least once (E65 shows a notice otherwise).
+  Future<bool> isSynced() async => await db.getKv('consents_synced') == '1';
+
+  /// Adopts the server's latest consent per scope (GET /me/consents), so a new phone starts
+  /// from what was granted elsewhere and a toggle only sends its own change. The latest is the
+  /// greatest `granted_at` / `created_at` (the order of the list is not relied upon) and
+  /// `next_cursor` is followed. Nothing is written if a consent was changed or is still queued
+  /// (before or DURING the read: the local choice is newer than the server's answer).
+  /// Returns false when the server could not be read (offline: the local copy stays).
+  Future<bool> refreshFromServer(ApiClient api) async {
+    if (await _hasQueuedConsents()) return false;
+    final before = await db.getKv('consents');
+    final latest = <String, (bool, DateTime?)>{};
+    try {
+      String? cursor;
+      var done = false;
+      for (var page = 0; page < _maxPages && !done; page++) {
+        final body = await api.get('/me/consents', query: cursor == null ? null : {'cursor': cursor});
+        for (final r in ApiClient.asList(body)) {
+          final scope = r['scope']?.toString();
+          if (scope == null) continue;
+          final at = DateTime.tryParse((r['granted_at'] ?? r['created_at'] ?? '').toString());
+          final known = latest[scope];
+          final newer = known == null || (at != null && (known.$2 == null || at.isAfter(known.$2!)));
+          if (newer) latest[scope] = (r['granted'] == true, at);
+        }
+        final next = body['next_cursor']?.toString();
+        if (next == null || next.isEmpty) {
+          done = true;
+        } else if (next == cursor) {
+          debugPrint('ConsentStore: next_cursor does not advance ($next), refresh abandoned');
+          return false;
+        } else {
+          cursor = next;
+        }
+      }
+      if (!done) {
+        debugPrint('ConsentStore: more than $_maxPages pages of consents, refresh abandoned');
+        return false;
+      }
+    } on ApiException {
+      return false;
+    }
+    if (await _hasQueuedConsents() || await db.getKv('consents') != before) return false;
+    final current = await db.getKvJson('consents') ?? {};
+    await db.setKvJson('consents', {...current, for (final e in latest.entries) e.key: e.value.$1});
+    await db.setKv('consents_synced', '1');
+    return true;
+  }
+
+  Future<bool> _hasQueuedConsents() async {
+    for (final a in await db.pendingActions()) {
+      if (a.payload['path'] == '/me/consents') return true;
+    }
+    return false;
+  }
+
+  /// One POST per real change. The POST is queued FIRST, then the local state is written: a
+  /// kill in between loses nothing (the retry sees the same change already queued and only
+  /// writes the state). A queued change equal to the LAST queued one for the scope is not
+  /// queued again.
   Future<void> record(Map<String, bool> choices) async {
     final current = await db.getKvJson('consents') ?? {};
     for (final e in choices.entries) {
-      if (current[e.key] == e.value) continue;
+      // A scope never recorded counts as "not granted": an untouched box is not a change,
+      // so it must not stack an implicit refusal (dossier 05 §2).
+      if ((current[e.key] == true) == e.value) continue;
+      bool? lastQueued;
+      for (final a in await db.pendingActions()) {
+        final body = a.payload['body'];
+        if (a.payload['path'] == '/me/consents' && body is Map && body['scope'] == e.key) {
+          lastQueued = body['granted'] == true;
+        }
+      }
+      if (lastQueued != e.value) {
+        await db.queueAction('POST', '/me/consents', {
+          'id': Ids.newId(),
+          'scope': e.key,
+          'granted': e.value,
+          'text_version': kConsentTextVersion,
+          'channel': 'app',
+        });
+      }
       current[e.key] = e.value;
-      // Every change is a new record (dossier 05 §2); replayed when online.
-      await db.queueAction('POST', '/me/consents', {
-        'id': Ids.newId(),
-        'scope': e.key,
-        'granted': e.value,
-        'text_version': kConsentTextVersion,
-        'channel': 'app',
-      });
+      await db.setKvJson('consents', current);
     }
-    await db.setKvJson('consents', current);
   }
 }
 
@@ -61,11 +135,36 @@ class _ConsentsScreenState extends ConsumerState<ConsentsScreen> {
   final Map<String, bool> _choices = {for (final s in kConsentScopes) s: false};
   bool _busy = false;
 
+  @override
+  void initState() {
+    super.initState();
+    _prefill();
+  }
+
+  /// Consents already known locally (read from the server at sign-in) are shown ticked.
+  Future<void> _prefill() async {
+    final known = await ConsentStore(ref.read(localDbProvider)).load();
+    if (!mounted) return;
+    setState(() {
+      for (final e in known.entries) {
+        if (e.value) _choices[e.key] = true;
+      }
+    });
+  }
+
   Future<void> _continue() async {
     setState(() => _busy = true);
-    final session = ref.read(sessionProvider);
-    await ConsentStore(ref.read(localDbProvider)).record(_choices);
-    await session.setConsentsDone();
+    try {
+      final session = ref.read(sessionProvider);
+      await ConsentStore(ref.read(localDbProvider)).record(_choices);
+      await session.setConsentsDone();
+    } catch (e, st) {
+      // Local write failed: log the cause, tell the farmer and keep the button usable.
+      debugPrint('ConsentsScreen: $e\n$st');
+      if (mounted) showSnack(context, context.tr('error_generic'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
