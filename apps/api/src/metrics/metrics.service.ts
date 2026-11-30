@@ -59,7 +59,7 @@ export class MetricsService {
   constructor(private readonly ds: DataSource) {
     collectDefaultMetrics({ register: this.registry });
     // Known series start at 0: a counter that first appears at 1 makes increase() blind to an isolated event.
-    for (const gauge of ['outbound_queue', 'payments_pending', 'sync_cursor'] as const) this.collectFailures.inc({ gauge }, 0);
+    for (const gauge of ['outbound_queue', 'payments_pending', 'sync_cursor', 'sync_cursor_hold'] as const) this.collectFailures.inc({ gauge }, 0);
     for (const result of ['applied', 'conflict', 'rejected', 'replayed']) this.syncPushChanges.inc({ result }, 0);
     this.remindersRecomputed.inc({ trigger: 'pack_publish' }, 0);
     // Gauges computed at collection time: read-only, bounded SQL, never fatal for the scrape.
@@ -100,6 +100,14 @@ export class MetricsService {
       },
     });
     new Gauge({
+      name: 'rf_sync_cursor_hold_age_seconds',
+      help: 'Age de la transaction qui retient le curseur de pull (plus petite cle de version verrouillee), 0 si aucune (NaN = inconnu)',
+      registers: [this.registry],
+      async collect() {
+        this.set((await self.syncCursorHoldAge()) ?? Number.NaN);
+      },
+    });
+    new Gauge({
       name: 'rf_payments_pending_webhook_oldest_seconds',
       help: 'Age du plus ancien paiement ouvert, en attente de confirmation (0 si aucun)',
       registers: [this.registry],
@@ -112,8 +120,24 @@ export class MetricsService {
 
   /** SQL of rf_sync_cursor_lag: versions handed out but not yet below the pull cursor (a write transaction in flight holds it back). */
   private async syncCursorLag(): Promise<number | null> {
-    const rows = await this.bounded<Array<{ lag: string }>>('sync_cursor', `SELECT (CASE WHEN is_called THEN last_value ELSE 0 END - rf_sync_safe_cursor())::text AS lag FROM sync_version_seq`);
+    const rows = await this.bounded<Array<{ lag: string }>>('sync_cursor', `SELECT (CASE WHEN is_called THEN last_value ELSE greatest(last_value - 1, 0) END - rf_sync_safe_cursor())::text AS lag FROM sync_version_seq`);
     return rows && Math.max(0, Number(rows[0]?.lag ?? 0));
+  }
+
+  /**
+   * Age of the transaction that holds the lowest shared version lock of this database (the one holding the pull cursor back); 0 when none.
+   * Alert on this age, not on the lag in versions: under continuous traffic the lag is positive without any transaction being stuck.
+   */
+  private async syncCursorHoldAge(): Promise<number | null> {
+    const rows = await this.bounded<Array<{ age: string | null }>>(
+      'sync_cursor_hold',
+      `SELECT EXTRACT(EPOCH FROM (now() - a.xact_start))::text AS age
+         FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE l.locktype = 'advisory' AND l.mode = 'ShareLock' AND l.granted AND l.objsubid = 1
+          AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        ORDER BY (l.classid::bigint << 32) | l.objid::bigint LIMIT 1`,
+    );
+    return rows && Math.max(0, Number(rows[0]?.age ?? 0));
   }
 
   /** The SQL shared by the two outbound gauges: one run per collection (the gauges are collected together). */
@@ -147,7 +171,7 @@ export class MetricsService {
   }
 
   /** Read-only query with its own statement_timeout; on failure null: the series is left absent (never a false 0), counted, logged. */
-  private async bounded<T extends unknown[]>(gauge: 'outbound_queue' | 'payments_pending' | 'sync_cursor', sql: string): Promise<T | null> {
+  private async bounded<T extends unknown[]>(gauge: 'outbound_queue' | 'payments_pending' | 'sync_cursor' | 'sync_cursor_hold', sql: string): Promise<T | null> {
     try {
       return await this.ds.transaction(async (m) => {
         await m.query(`SET LOCAL statement_timeout = ${COLLECT_TIMEOUT_MS}`);

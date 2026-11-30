@@ -182,7 +182,8 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     expect(await trigger()).toContain('pg_advisory_xact_lock_shared');
     // The proof of the cursor (comment of the migration) assumes CACHE 1: with a cache, a backend serves values below last_value.
     expect((await q<{ cache_size: string }>(`SELECT cache_size::text FROM pg_sequences WHERE sequencename = 'sync_version_seq'`))[0].cache_size).toBe('1');
-    expect(await trigger()).not.toContain('pg_advisory_lock(-1)'); // no session lock: nothing can outlive a cancelled statement
+    expect(await trigger()).not.toContain('pg_advisory_lock(-1)');
+    expect((await q<{ src: string }>(`SELECT prosrc AS src FROM pg_proc WHERE proname = 'rf_sync_safe_cursor'`))[0].src).toContain('pg_is_in_recovery()'); // not safe on a replica: it refuses // no session lock: nothing can outlive a cancelled statement
     const ds = createDataSource(TEST_DB);
     await ds.initialize();
     try {

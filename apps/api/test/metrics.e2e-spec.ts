@@ -94,6 +94,7 @@ describe('GET /v1/metrics', () => {
       'rf_reminders_recompute_failures_total',
       'rf_payments_pending_webhook_oldest_seconds',
       'rf_sync_cursor_lag',
+      'rf_sync_cursor_hold_age_seconds',
       'process_cpu_user_seconds_total',
     ]) {
       expect(r.text).toContain(`# TYPE ${n} `);
@@ -105,6 +106,8 @@ describe('GET /v1/metrics', () => {
     expect(sample(r.text, 'rf_outbound_queue_depth', { channel: 'sms' })).toBe(0);
     expect(sample(r.text, 'rf_payments_pending_webhook_oldest_seconds')).toBe(0);
     expect(sample(r.text, 'rf_sync_cursor_lag')).toBe(0); // initialised: no write transaction in flight
+    expect(sample(r.text, 'rf_sync_cursor_hold_age_seconds')).toBe(0);
+    expect(sample(r.text, 'rf_metrics_collect_failures_total', { gauge: 'sync_cursor_hold' })).toBe(0);
     expect(sample(r.text, 'rf_metrics_collect_failures_total', { gauge: 'sync_cursor' })).toBe(0);
   });
 
@@ -117,11 +120,16 @@ describe('GET /v1/metrics', () => {
       await db.query(`UPDATE farms SET name = name WHERE id = $1`, [farmId]); // second write: no second lock
       const during = await scrape().expect(200);
       expect(sample(during.text, 'rf_sync_cursor_lag')).toBeGreaterThan(0);
+      await new Promise((r) => setTimeout(r, 1200));
+      // The age of the holder, not the lag in versions, is what to alert on (under continuous traffic the lag is positive without a stuck transaction).
+      expect(sample((await scrape().expect(200)).text, 'rf_sync_cursor_hold_age_seconds')).toBeGreaterThanOrEqual(1);
       await db.query('COMMIT');
     } finally {
       await db.end();
     }
-    expect(sample((await scrape().expect(200)).text, 'rf_sync_cursor_lag')).toBe(0);
+    const after = (await scrape().expect(200)).text;
+    expect(sample(after, 'rf_sync_cursor_lag')).toBe(0);
+    expect(sample(after, 'rf_sync_cursor_hold_age_seconds')).toBe(0);
   });
 
   it('est decrit dans openapi.json (contrat)', () => {

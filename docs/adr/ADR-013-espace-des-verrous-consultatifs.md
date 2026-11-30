@@ -60,4 +60,5 @@ Registre des espaces (forme a deux int4, premier argument) :
 - Revue : tout `pg_advisory` dans un diff est confronte a R1-R4 (relecteur, architecte).
 - Test conseille (api) : un test qui parcourt `apps/api/src` et refuse `advisory_.*lock_shared(` hors migration 013.
 - Le partage de l'espace de cles avec une autre base du meme cluster est neutralise par le filtre `database`.
+- `rf_sync_safe_cursor()` refuse de s'executer sur un replica (`pg_is_in_recovery()`, erreur 55000) : les verrous d'un primaire n'y sont pas visibles, le curseur n'y serait pas sur. Lecture du curseur et des lignes : toujours sur le primaire.
 - Changer le mecanisme du curseur (autre source que pg_locks) rendrait R1 caduque : nouvelle ADR qui remplace celle-ci.

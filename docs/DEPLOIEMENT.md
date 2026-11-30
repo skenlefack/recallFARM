@@ -177,8 +177,11 @@ Le curseur que le serveur renvoie a un appareil (`server_version` du pull) s'arr
 transaction d'ecriture ouverte : une ecriture validee plus tard ne peut plus etre sautee. Contrepartie : une transaction d'ecriture
 `ouverte longtemps` (session psql oubliee, import, requete bloquee) retient le curseur de **tous** les appareils : ils se croient a jour
 (`has_more = false`, `server_version` inchange) et ne recoivent plus rien de nouveau jusqu'a sa fin.
-- **Detecter** : jauge `rf_sync_cursor_lag` (versions distribuees au-dessus du curseur) ; alerte demandee a devops (docs/plan/requests.md).
-  Elle reste a 0 en regime normal (une transaction de synchro dure quelques ms).
+- **Detecter** : jauge `rf_sync_cursor_hold_age_seconds` (age de la transaction qui retient le curseur, 0 si aucune) ; alertes demandees a devops :
+  > 600 s warning, > 1800 s critical (docs/plan/requests.md). `rf_sync_cursor_lag` (versions) sert au tableau de bord seulement : sous trafic continu
+  il est positif sans transaction bloquee.
+- **Replica** : `rf_sync_safe_cursor()` refuse de s'executer sur un replica (`pg_is_in_recovery()`, erreur 55000) : les verrous ne sont pas visibles, le curseur
+  n'y serait pas sur. Le pull lit toujours le primaire ; ne pas pointer l'API (ni la jauge) vers un replica.
 - **Filet** : `DB_IDLE_IN_TX_TIMEOUT_MS` (defaut 60000) : PostgreSQL ferme une session de l'API restee inactive dans une transaction.
   Il ne couvre pas une session hors API (psql) ni une transaction qui travaille longtemps : voir ci-dessous.
 - **Trouver et lever la retenue** (base de l'API) :

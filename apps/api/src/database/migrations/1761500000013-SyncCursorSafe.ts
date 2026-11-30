@@ -6,7 +6,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * cursor already reached 11. The cursor sent by pull is therefore bounded by the versions still held by transactions in flight.
  *
  * Mechanism (no session lock, no mutex: nothing survives a cancelled statement, a pull never blocks a writer):
- * - the first write of a transaction reads k = last version handed out (0 when none), takes the SHARED transaction advisory lock whose
+ * - the first write of a transaction reads k = last version handed out (none yet: start - 1, at least 0), takes the SHARED transaction advisory lock whose
  *   bigint key is k, THEN calls nextval. So every version v of that transaction is > k, and the lock exists before v does.
  *   One lock per transaction (guc rf.sync_locked, local to the transaction and to its savepoints), never one per row.
  * - rf_sync_safe_cursor() reads L = last version handed out, THEN m = lowest key among the granted ShareLock advisory locks of THIS
@@ -36,7 +36,7 @@ export class SyncCursorSafe1761500000013 implements MigrationInterface {
       DECLARE k bigint;
       BEGIN
         IF coalesce(current_setting('rf.sync_locked', true), '') <> 'on' THEN
-          SELECT CASE WHEN is_called THEN last_value ELSE 0 END INTO k FROM sync_version_seq;
+          SELECT CASE WHEN is_called THEN last_value ELSE greatest(last_value - 1, 0) END INTO k FROM sync_version_seq;
           PERFORM pg_advisory_xact_lock_shared(k);
           PERFORM set_config('rf.sync_locked', 'on', true);
         END IF;
@@ -48,7 +48,10 @@ export class SyncCursorSafe1761500000013 implements MigrationInterface {
       CREATE OR REPLACE FUNCTION rf_sync_safe_cursor() RETURNS bigint AS $$
       DECLARE l bigint; m bigint;
       BEGIN
-        SELECT CASE WHEN is_called THEN last_value ELSE 0 END INTO l FROM sync_version_seq;
+        IF pg_is_in_recovery() THEN
+          RAISE EXCEPTION 'rf_sync_safe_cursor: curseur non sur sur un replica (les verrous ne sont pas visibles)' USING ERRCODE = '55000';
+        END IF;
+        SELECT CASE WHEN is_called THEN last_value ELSE greatest(last_value - 1, 0) END INTO l FROM sync_version_seq;
         SELECT min((classid::bigint << 32) | objid::bigint) INTO m
           FROM pg_locks
          WHERE locktype = 'advisory' AND mode = 'ShareLock' AND granted AND objsubid = 1
