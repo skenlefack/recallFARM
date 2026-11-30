@@ -25,6 +25,7 @@ import '../../features/my_data/my_data_screen.dart';
 import '../../features/onboarding/account_screen.dart';
 import '../../features/onboarding/consents_screen.dart';
 import '../../features/onboarding/farm_setup_screen.dart';
+import '../../features/onboarding/no_shared_farm_screen.dart';
 import '../../features/onboarding/speculation_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/subscription/subscription_screen.dart';
@@ -36,8 +37,12 @@ const _stagePaths = {
   OnboardingStage.speculation: '/onboarding/speculation',
   OnboardingStage.account: '/onboarding/account',
   OnboardingStage.consents: '/onboarding/consents',
+  OnboardingStage.noSharedFarm: '/no-farm',
   OnboardingStage.farm: '/onboarding/farm',
 };
+
+/// Reachable without a farm by an agent or a vétérinaire (stage `noSharedFarm`).
+const _withoutFarm = {'/settings', '/my-data'};
 
 /// Onboarding/auth guard: the user is sent to the first unfinished onboarding
 /// step; earlier steps stay reachable (back navigation), later ones are not.
@@ -45,6 +50,7 @@ String? onboardingRedirect(OnboardingStage stage, String location) {
   final inOnboarding = location.startsWith('/onboarding');
   if (stage != OnboardingStage.ready) {
     final target = _stagePaths[stage]!;
+    if (stage == OnboardingStage.noSharedFarm && _withoutFarm.contains(location)) return null;
     if (inOnboarding) {
       final requested = _stagePaths.entries
           .where((e) => e.value == location)
@@ -54,7 +60,7 @@ String? onboardingRedirect(OnboardingStage stage, String location) {
     }
     return location == target ? null : target;
   }
-  if (inOnboarding || location == '/') return '/home';
+  if (inOnboarding || location == '/' || location == '/no-farm') return '/home';
   return null;
 }
 
@@ -95,6 +101,7 @@ GoRouter buildRouter(AppSession session, GlobalKey<NavigatorState> rootKey) {
       GoRoute(path: '/onboarding/account', builder: (_, __) => const AccountScreen()),
       GoRoute(path: '/onboarding/consents', builder: (_, __) => const ConsentsScreen()),
       GoRoute(path: '/onboarding/farm', builder: (_, __) => const FarmSetupScreen()),
+      GoRoute(path: '/no-farm', builder: (_, __) => const NoSharedFarmScreen()),
       ShellRoute(
         navigatorKey: shellKey,
         builder: (context, state, child) => AppShell(location: state.uri.path, child: child),

@@ -77,9 +77,10 @@ class _RecallFarmAppState extends ConsumerState<RecallFarmApp> {
     if (r.seq <= _shownRevocation) return;
     _shownRevocation = r.seq;
     final s = S(lang);
+    final named = r.farmName.isNotEmpty;
     final text = r.switchedTo == null
-        ? s.t('farm_revoked_none', {'name': r.farmName})
-        : s.t('farm_revoked_switched', {'name': r.farmName, 'other': r.switchedToName ?? ''});
+        ? s.t(named ? 'farm_revoked_none' : 'farm_revoked_gone_none', {'name': r.farmName})
+        : s.t(named ? 'farm_revoked_switched' : 'farm_revoked_gone_switched', {'name': r.farmName, 'other': r.switchedToName ?? ''});
     _messengerKey.currentState?.showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 8)));
     if (r.switchedTo == null) {
       unawaited(ref.read(notificationServiceProvider).scheduleReminders(const [], title: (_, __) => '', body: (_, __) => ''));
