@@ -376,6 +376,15 @@ n'apparaisse. Cette boucle est **conservatrice** : une source mise en `teste` à
 ensuite pour une autre raison reste en `teste` (journal `error` qui nomme l'autre source). Corriger la source fautive,
 redémarrer, puis publier au studio la source restée en `teste` (ou lui donner un nouveau numéro).
 
+## Conservation des données et journal d'audit (loi 2024/017)
+
+- Tâche nocturne `RetentionService` (03:00) : suppressions de comptes échues, exports de plus de 7 jours, journaux d'envoi de plus de 24 mois,
+  prospects, événements analytiques, audit de plus de 5 ans. Variables : `EXPORT_RETENTION_DAYS`, `LEADS_RETENTION_MONTHS`,
+  `ANALYTICS_RETENTION_MONTHS`. Dans `EXPORTS_DIR`, seuls `csv/` et `account/` sont purgés.
+- `audit_log` est en ajout seul (trigger). Correction exceptionnelle : migration `down` de `AuditLogAppendOnly`, correction, `up`, et noter
+  l'intervention. Ne jamais retirer le trigger sans cette trace.
+- Après une restauration PITR, rejouer la suppression des comptes déjà exécutés : les sauvegardes (35 jours) contiennent encore leurs données.
+
 ## Recette sur le serveur partagé avec RecallVet (Infomaniak, décision D-01 du 2026-11-10)
 
 Hébergement **provisoire** : recette et démonstration avec données fictives. Le pilote réel sera
