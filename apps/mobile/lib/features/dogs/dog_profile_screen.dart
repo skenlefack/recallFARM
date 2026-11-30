@@ -100,8 +100,11 @@ class DogProfileScreen extends ConsumerWidget {
                       children: [
                         _header(context, dg, label, lang),
                         const SizedBox(height: RfSpace.gap),
-                        _rabiesCard(context, ref, rabies, upcoming, ent.has('certificat_qr'), lang),
-                        const SizedBox(height: RfSpace.gap),
+                        // No validity rule for the dog entity: no regulatory card (nothing to certify).
+                        if (rabies.disease != null) ...[
+                          _rabiesCard(context, ref, rabies, upcoming, ent.has('certificat_qr'), lang, label(rabies.disease)),
+                          const SizedBox(height: RfSpace.gap),
+                        ],
                         SectionLabel(context.tr('health_book'), color: RfColors.creamMuted),
                         const SizedBox(height: 10),
                         _timeline(context, mine.reversed.take(3).toList().reversed.toList(), upcoming.take(2).toList(), label, lang),
@@ -237,7 +240,7 @@ class DogProfileScreen extends ConsumerWidget {
   }
 
   Widget _rabiesCard(BuildContext context, WidgetRef ref, RabiesState rabies, List<ReminderView> upcoming,
-      bool pro, String lang) {
+      bool pro, String lang, String diseaseLabel) {
     final statusColor = rabies.status == 'a_jour'
         ? RfColors.lime
         : (rabies.status == 'expire' ? RfColors.coral : RfColors.amber);
@@ -262,7 +265,7 @@ class DogProfileScreen extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${context.tr('rabies').toUpperCase()} · ${context.tr('rabies_${rabies.status}').toUpperCase()}',
+                  '${diseaseLabel.toUpperCase()} · ${context.tr('rabies_${rabies.status}').toUpperCase()}',
                   style: RfType.mono(size: 11, color: statusColor, letterSpacing: 0.66),
                 ),
                 const SizedBox(height: 8),

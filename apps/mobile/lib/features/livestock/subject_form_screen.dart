@@ -81,7 +81,7 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
     final sp = await freshSpecies(ref);
     if (!mounted) return;
     if (sp == null) {
-      showSnack(context, context.trSp('species_unavailable'));
+      showSnack(context, context.trSp('species_error'));
       return;
     }
     final column = engine.spec.species;

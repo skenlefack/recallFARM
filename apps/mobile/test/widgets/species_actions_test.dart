@@ -20,6 +20,7 @@ import 'package:recallfarm/features/livestock/subject_form_screen.dart';
 
 import 'harness.dart';
 import 'screens_golden_test.dart' show kBatchId, kDogId, richRig;
+import 'synthetic_packs.dart';
 
 const _tall = Size(412, 2400);
 const _kDam = '88888888-8888-4888-8888-888888888888';
@@ -72,49 +73,49 @@ void main() {
   tearDownAll(() => Dates.clock = DateTime.now);
 
   group('subject form', () {
-    testWidgets('a dog is saved with the farm param_version, without a species column', (t) async {
-      final rig = richRig();
+    // Farm without speculation: the dog form is in global.core, the dog entity comes from the fallback filiere.
+    Rig synthDogRig() => Rig(speculations: const [], packs: syntheticPacks());
+
+    testWidgets('a dog of the fallback filiere is saved with +filiere.synth@1.0.0 (RG-PAR-03), without species column', (t) async {
+      final rig = synthDogRig();
       await _pumpRouted(t, const SubjectFormScreen(type: 'dog'), rig);
       await t.enterText(_input(0), 'Bella');
-      await _choose(t, find.byType(DropdownButtonFormField<String>).first, 'Mâle');
+      await _choose(t, find.byType(DropdownButtonFormField<String>).first, 'M');
       await _save(t);
-      final dogs = (rig.db.tables['dogs'] ?? const []).where((d) => d['name'] == 'Bella').toList();
+      final dogs = rig.db.tables['dogs'] ?? const [];
       expect(dogs, hasLength(1));
-      expect(dogs.single['param_version'], rig.resolution.paramVersion, reason: 'the entity is in the farm stack');
+      expect(dogs.single['param_version'], '${rig.resolution.paramVersion}+filiere.synth@1.0.0');
       expect(dogs.single.containsKey('species'), isFalse);
     });
 
-    testWidgets('a first vaccination of the validity disease writes the protocol step and the next due date', (t) async {
+    testWidgets('a first vaccination writes the disease, the step and the next due date of the entity rule', (t) async {
       Dates.clock = DateTime.now; // the date picker proposes the real today
       addTearDown(() => Dates.clock = () => DateTime(2026, 11, 10, 12));
-      final rig = richRig();
-      final rule = rig.resolution.entities['dog']!.validityRule!;
+      final rig = synthDogRig();
       await _pumpRouted(t, const SubjectFormScreen(type: 'dog'), rig);
       await t.enterText(_input(0), 'Bella');
-      await _choose(t, find.byType(DropdownButtonFormField<String>).first, 'Mâle');
+      await _choose(t, find.byType(DropdownButtonFormField<String>).first, 'M');
       await t.tap(find.text('Dernière vaccination antirabique'));
       await t.pumpAndSettle();
       await t.tap(find.text('OK'));
       await t.pumpAndSettle();
       expect(find.textContaining('Prochain rappel calculé'), findsOneWidget);
       await _save(t);
-      final bella = (rig.db.tables['dogs'] ?? const []).firstWhere((d) => d['name'] == 'Bella');
-      final acts = (rig.db.tables['health_events'] ?? const []).where((e) => e['subject_id'] == bella['id']).toList();
+      final acts = rig.db.tables['health_events'] ?? const [];
       expect(acts, hasLength(1));
-      expect(acts.single['disease'], rule['disease']);
-      expect(acts.single['protocol_step'], isNotNull, reason: 'after_step of the recurring rule');
-      expect(acts.single['next_due'], Dates.addDays(acts.single['event_date'] as String, rule['default_every_days'] as int));
+      expect(acts.single['disease'], kSynthDisease);
+      expect(acts.single['protocol_step'], kSynthStep);
+      expect(acts.single['next_due'], Dates.addDays(acts.single['event_date'] as String, kSynthEvery));
     });
 
     testWidgets('a batch is saved with the species of its form and the farm param_version', (t) async {
-      final rig = richRig();
+      final rig = Rig(speculations: const [kSynthEntityBatch], packs: syntheticPacks());
       await _pumpRouted(t, const SubjectFormScreen(type: 'batch'), rig);
-      await _choose(t, find.byType(DropdownButtonFormField<String>).first, 'Chair');
       await t.enterText(find.byWidgetPredicate((w) => w is TextField && w.keyboardType == TextInputType.number).first, '300');
       await _save(t);
-      final created = (rig.db.tables['batches'] ?? const []).where((b) => b['id'] != kBatchId).toList();
+      final created = rig.db.tables['batches'] ?? const [];
       expect(created, hasLength(1));
-      expect(created.single['species'], rig.resolution.entities['batch']!.species);
+      expect(created.single['species'], kSynthEntityBatch);
       expect(created.single['param_version'], rig.resolution.paramVersion);
     });
   });
@@ -137,10 +138,10 @@ void main() {
       await _choose(t, _dropdown('maladie'), 'Newcastle');
       await _save(t);
       final acts = (rig.db.tables['health_events'] ?? const []).where((e) => e['disease'] == 'newcastle').toList();
-      expect(acts.length, greaterThanOrEqualTo(2), reason: 'the seeded one and the new one');
+      expect(acts, hasLength(2), reason: 'the seeded one and the new one');
     });
 
-    testWidgets('an act is not saved when the species provider fails after the form was shown', (t) async {
+    testWidgets('a failure after the form was shown: error and retry, nothing written', (t) async {
       final rig = richRig();
       var fail = false;
       rig.extraOverrides.add(subjectSpeciesProvider.overrideWith((ref) async {
@@ -154,15 +155,15 @@ void main() {
       fail = true;
       ProviderScope.containerOf(t.element(find.byType(HealthEventFormScreen))).invalidate(subjectSpeciesProvider);
       await t.pumpAndSettle();
-      await _save(t);
-      expect(find.textContaining('en cours de chargement'), findsOneWidget);
+      expect(find.text('Les règles de votre élevage n\'ont pas pu être chargées.'), findsOneWidget);
+      expect(find.text('Réessayer'), findsOneWidget);
       expect((rig.db.tables['health_events'] ?? const []).length, before, reason: 'nothing written');
     });
   });
 
   group('genealogy', () {
     Rig pairRig({bool failing = false}) {
-      final rig = Rig(entitlements: const EntitlementState(plan: 'pro', features: {'*'}, quotas: {}, status: 'active', verified: true));
+      final rig = Rig(speculations: const [], packs: syntheticPacks(), entitlements: const EntitlementState(plan: 'pro', features: {'*'}, quotas: {}, status: 'active', verified: true));
       rig.db.seed('dogs', [
         {'id': kDogId, 'farm_id': kFarmId, 'name': 'Rex', 'sex': 'M', 'breed': 'Berger', 'created_at': '2026-01-02T08:00:00Z'},
         {'id': _kDam, 'farm_id': kFarmId, 'name': 'Luna', 'sex': 'F', 'breed': 'Berger', 'created_at': '2026-01-02T08:00:00Z'},
@@ -180,7 +181,7 @@ void main() {
       await t.pumpAndSettle();
       final calls = rig.api.calls.where((c) => c.$2 == '/mating-checks').toList();
       expect(calls, hasLength(1));
-      expect((calls.single.$3 as Map)['species'], rig.resolution.entities['dog']!.species);
+      expect((calls.single.$3 as Map)['species'], kSynthEntityDog);
     });
 
     testWidgets('no server call without a resolved species: the local computation answers', (t) async {
@@ -195,8 +196,7 @@ void main() {
   });
 
   group('home', () {
-    testWidgets('dogs KPI counts the overdue acts of the disease of the entity rule', (t) async {
-      final rig = Rig(speculations: const ['canin']);
+    Future<HomeData> homeOf(WidgetTester t, Rig rig) async {
       rig.db.seed('dogs', [
         {'id': kDogId, 'farm_id': kFarmId, 'name': 'Rex', 'sex': 'M', 'birth_date': '2026-07-25', 'created_at': '2026-01-02T08:00:00Z'},
       ]);
@@ -208,10 +208,19 @@ void main() {
             return const SizedBox();
           }),
           rig);
-      final home = await captured.read(homeDataProvider.future);
+      return captured.read(homeDataProvider.future);
+    }
+
+    testWidgets('dogs KPI counts the overdue acts of the disease of the entity rule', (t) async {
+      final home = await homeOf(t, Rig(speculations: const [], packs: syntheticPacks()));
       expect(home.kpi.labelKey, 'kpi_dogs_rabies_ok');
       expect(home.kpi.unit, '/ 1');
-      expect(home.kpi.value, 0, reason: 'its recurring act is overdue');
+      expect(home.kpi.value, 0, reason: 'its step $kSynthStep is overdue');
+    });
+
+    testWidgets('without validity rule the KPI has no value (dash), never N / N', (t) async {
+      final home = await homeOf(t, Rig(speculations: const [], packs: syntheticPacks(withFiliere: false)));
+      expect(home.kpi.value, isNull);
     });
   });
 }

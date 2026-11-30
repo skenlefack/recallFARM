@@ -25,6 +25,7 @@ import 'package:recallfarm/features/livestock/livestock_screen.dart';
 import 'package:recallfarm/features/livestock/subject_form_screen.dart';
 import 'package:recallfarm/features/more/more_screen.dart';
 import 'package:recallfarm/features/species_ui.dart';
+import 'synthetic_packs.dart';
 
 import 'harness.dart';
 import 'screens_golden_test.dart' show kBatchId, kDogId, richRig;
@@ -180,6 +181,54 @@ void main() {
       expect(find.text(_kErrorText), findsOneWidget, reason: 'still failing: the error stays, no crash');
     });
 
+    testWidgets('retry reloads the resolution too: once the packs are back the screen recovers', (t) async {
+      final rig = richRig();
+      var broken = true;
+      rig.extraOverrides.add(resolutionProvider.overrideWith((ref) async {
+        if (broken) throw StateError('packs unreadable');
+        return rig.resolution;
+      }));
+      await pumpScreen(t, const LivestockScreen(), rig);
+      await t.pumpAndSettle();
+      expect(find.text(_kErrorText), findsOneWidget);
+      expect(find.text('Ajouter un lot'), findsNothing);
+      broken = false;
+      await t.tap(find.text('Réessayer'));
+      await t.pumpAndSettle();
+      expect(find.text(_kErrorText), findsNothing);
+      expect(find.text('Ajouter un lot'), findsOneWidget);
+    });
+
+    testWidgets('farm change then error: the error and the retry show, nothing of the previous farm', (t) async {
+      final rig = richRig();
+      rig.extraOverrides.add(subjectSpeciesProvider.overrideWith((ref) async {
+        final farmId = ref.watch(sessionProvider.select((s) => s.farmId));
+        if (farmId != kFarmId) throw StateError('packs of the new farm unreadable');
+        return SubjectSpecies(
+            resolution: await ref.watch(resolutionProvider.future), speculations: const ['volaille', 'canin'], available: const []);
+      }));
+      await pumpScreen(t, const LivestockScreen(), rig);
+      await t.pumpAndSettle();
+      expect(find.text('Ajouter un lot'), findsOneWidget, reason: 'first farm');
+      rig.session.switchFarm('99999999-9999-4999-8999-999999999999');
+      await t.pumpAndSettle();
+      expect(find.text(_kErrorText), findsOneWidget);
+      expect(find.text('Réessayer'), findsOneWidget);
+      expect(find.text('Ajouter un lot'), findsNothing, reason: 'the previous farm is not shown');
+    });
+
+    testWidgets('freshSpecies is null when the provider fails, never a guessed species', (t) async {
+      late WidgetRef captured;
+      await pumpScreen(
+          t,
+          Consumer(builder: (c, ref, _) {
+            captured = ref;
+            return const SizedBox();
+          }),
+          _failingRig());
+      expect(await freshSpecies(captured), isNull);
+    });
+
     testWidgets('journal, livestock, subject form and dog profile show the error', (t) async {
       for (final screen in <Widget>[
         const JournalScreen(),
@@ -206,7 +255,7 @@ void main() {
       await t.enterText(find.byType(TextFormField).at(1), '2500');
       await t.tap(find.widgetWithText(PillButton, 'Enregistrer'));
       await t.pumpAndSettle();
-      expect(find.text('Règles de l\'élevage en cours de chargement. Réessayez dans un instant.'), findsOneWidget);
+      expect(find.text(_kErrorText), findsWidgets, reason: 'an error, not loading');
       expect(rig.db.tables['sales'] ?? const [], isEmpty, reason: 'nothing saved with a missing species');
     });
 
@@ -293,6 +342,29 @@ void main() {
       final sp = _speciesOf(const ['canin']);
       expect(primoStep(sp, 'dog', validityDisease(sp, 'dog')!), isNotNull);
       expect(primoStep(sp, 'dog', 'maladie_inconnue'), isNull);
+    });
+  });
+
+  group('dog profile without validity rule', () {
+    Future<void> pumpDog(WidgetTester t, {required bool withFiliere}) async {
+      final rig = Rig(speculations: const [], packs: syntheticPacks(withFiliere: withFiliere));
+      rig.db.seed('dogs', [
+        {'id': kDogId, 'farm_id': kFarmId, 'name': 'Rex', 'sex': 'M', 'birth_date': '2026-07-25', 'created_at': '2026-01-02T08:00:00Z'}
+      ]);
+      await pumpScreen(t, const DogProfileScreen(id: kDogId), rig, size: _tall);
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('the regulatory card is hidden', (t) async {
+      await pumpDog(t, withFiliere: false);
+      expect(find.text('Rex'), findsWidgets);
+      expect(find.textContaining('INCONNUE'), findsNothing);
+      expect(find.text('Aucune vaccination antirabique enregistrée'), findsNothing);
+    });
+
+    testWidgets('with a rule the card is titled with the label of the rule disease', (t) async {
+      await pumpDog(t, withFiliere: true);
+      expect(find.textContaining('${kSynthDisease.toUpperCase()} · '), findsOneWidget);
     });
   });
 

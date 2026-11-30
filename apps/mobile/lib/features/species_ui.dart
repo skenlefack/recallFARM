@@ -12,18 +12,14 @@ import '../core/widgets/common.dart';
 /// French, then to the core catalogue.
 const Map<String, String> kSpeciesStringsFr = {
   'species_error': 'Les règles de votre élevage n\'ont pas pu être chargées.',
-  'species_unavailable': 'Règles de l\'élevage en cours de chargement. Réessayez dans un instant.',
   'err_species_unknown': 'Espèce inconnue pour cet élevage : enregistrement impossible.',
-  'count_heads': '{n} têtes',
   // `count_<species code>`: wording of a count per species (data of the catalogue, not a branch of the code).
   'count_volaille': '{n} poulets',
 };
 
 const Map<String, String> kSpeciesStringsEn = {
   'species_error': 'Your farm rules could not be loaded.',
-  'species_unavailable': 'Farm rules are still loading. Try again in a moment.',
   'err_species_unknown': 'Unknown species for this farm: cannot save.',
-  'count_heads': '{n} head',
   'count_volaille': '{n} birds',
 };
 
@@ -51,13 +47,18 @@ final farmSpeciesProvider = Provider<AsyncValue<SubjectSpecies>>((ref) {
   final v = ref.watch(subjectSpeciesProvider);
   final farmId = ref.watch(sessionProvider.select((s) => s.farmId));
   final settled = ref.read(_settledProvider);
-  if (v.hasValue && !v.isLoading) settled.farmId = farmId;
-  if (v.hasValue && v.isLoading && settled.farmId != farmId) return const AsyncLoading<SubjectSpecies>();
+  // Riverpod keeps the previous value on an error and on a reload: only a settled AsyncData proves the value
+  // belongs to the current farm.
+  if (v is AsyncData<SubjectSpecies>) settled.farmId = farmId;
+  final stale = settled.farmId != farmId;
+  if (stale && v.isLoading) return const AsyncLoading<SubjectSpecies>();
+  // An error never exposes a value (the previous farm's, or a stale one): the screens show the error and a retry.
+  if (v.hasError) return AsyncError<SubjectSpecies>(v.error!, v.stackTrace ?? StackTrace.empty);
   return v;
 });
 
 /// Species of the farm, fresh, for a write: waits for the rebuild when there is one. Null when the
-/// provider fails (the caller shows `species_unavailable`, it never writes an unknown species).
+/// provider fails (the caller shows `species_error`, it never writes an unknown species).
 Future<SubjectSpecies?> freshSpecies(WidgetRef ref) async {
   try {
     return await ref.read(subjectSpeciesProvider.future);
@@ -76,11 +77,11 @@ String? validityDisease(SubjectSpecies? species, String type) {
 /// True when the farm's resolution declares the entity [type] (onboarding choices, tabs, menus).
 bool farmHasEntity(SubjectSpecies? species, String type) => species?.resolution.entities.containsKey(type) ?? false;
 
-/// Count label of a subject group: `count_<species>` when the catalogue has it, else `count_heads`.
+/// Count label of a subject group: `count_<species>` when the catalogue has it, else the neutral `n_heads`.
 String countLabel(BuildContext context, String? species, String formatted) {
   final key = species == null ? null : 'count_$species';
   final own = key == null ? null : (context.lang == 'en' ? kSpeciesStringsEn[key] : null) ?? kSpeciesStringsFr[key];
-  return context.trSp(own == null ? 'count_heads' : key!, {'n': formatted});
+  return own == null ? context.tr('n_heads', {'n': formatted}) : context.trSp(key!, {'n': formatted});
 }
 
 /// Clear error with a retry (species provider failed): never an endless skeleton.
@@ -93,7 +94,11 @@ class SpeciesErrorView extends ConsumerWidget {
         child: EmptyState(
           message: context.trSp('species_error'),
           actionLabel: context.tr('retry'),
-          onAction: () => ref.invalidate(subjectSpeciesProvider),
+          onAction: () {
+            // The failure usually comes from the resolution (packs missing or unreadable), cached in error.
+            ref.invalidate(resolutionProvider);
+            ref.invalidate(subjectSpeciesProvider);
+          },
         ),
       );
 }

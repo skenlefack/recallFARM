@@ -122,7 +122,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
     final sp = await freshSpecies(ref);
     if (!mounted) return;
     if (sp == null) {
-      setState(() => _error = context.trSp('species_unavailable'));
+      setState(() => _error = context.trSp('species_error'));
       return;
     }
     final next = _nextDueTouched ? _nextDue : (_nextDue ?? _computedNextDue(res, s, sp.of(s)));

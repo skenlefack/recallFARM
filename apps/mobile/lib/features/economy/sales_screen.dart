@@ -138,7 +138,7 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
       final sp = await freshSpecies(ref);
       if (!mounted) return;
       if (sp == null) {
-        showSnack(context, context.trSp('species_unavailable'));
+        showSnack(context, context.trSp('species_error'));
         return;
       }
       saleSpecies = subjects.where((s) => s.id == p.$2).map(sp.of).firstOrNull;

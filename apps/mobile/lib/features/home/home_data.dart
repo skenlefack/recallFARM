@@ -141,7 +141,8 @@ final homeDataProvider = FutureProvider<HomeData>((ref) async {
         .toSet();
     kpi = HomeKpi(
       labelKey: 'kpi_dogs_rabies_ok',
-      value: (dogs.length - overdueRabies.length).toDouble(),
+      // No validity rule for the dog entity: nothing to count, "—" rather than "N / N".
+      value: validityOf == null ? null : (dogs.length - overdueRabies.length).toDouble(),
       unit: '/ ${dogs.length}',
     );
   }

@@ -121,7 +121,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     final sp = await freshSpecies(ref);
     if (!mounted) return;
     if (sp == null) {
-      showSnack(context, context.trSp('species_unavailable'));
+      showSnack(context, context.trSp('species_error'));
       return;
     }
     final ctx = _ctx(s, res, sp.of(s));
