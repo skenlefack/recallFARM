@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Refuse un .env de production dangereux (revue securite M8) ; ne montre JAMAIS la valeur d'un secret.
+#   check-env.sh <fichier .env> [--fix-missing]
+# Refuse : OTP_DEV_ECHO=true ; SEED_ON_START=true sans ALLOW_DEMO_SEED=1 ; secret vide, d'exemple (CHANGE_ME, change-me...) ou trop
+# court (JWT_*, PAYMENT_WEBHOOK_SECRET, INBOUND_SECRET : 32 caracteres ; METRICS_TOKEN : 16 ; mots de passe : 16) ; secrets identiques.
+# --fix-missing : ajoute (openssl rand -hex 24) les secrets ABSENTS du fichier (serveur deja installe) mais ne touche jamais une valeur existante.
+set -uo pipefail
+ENV="${1:?fichier .env}"; FIX="${2:-}"
+[ -f "$ENV" ] || { echo "ERREUR : $ENV introuvable" >&2; exit 1; }
+val() { sed -n "s/^$1=//p" "$ENV" | tail -1 | sed 's/^["'"'"']//; s/["'"'"']$//'; }
+bad=0
+err() { echo "REFUSE : $*" >&2; bad=1; }
+EXAMPLE='change[-_]?me|dev-only|example|exemple|placeholder'
+declare -A MIN=( [JWT_ACCESS_SECRET]=32 [JWT_REFRESH_SECRET]=32 [PAYMENT_WEBHOOK_SECRET]=32 [METRICS_TOKEN]=16 [POSTGRES_PASSWORD]=16 [REDIS_PASSWORD]=16 )
+OPTIONAL_MIN=( INBOUND_SECRET:32 )
+if [ "$FIX" = --fix-missing ]; then
+  for k in "${!MIN[@]}"; do grep -q "^$k=" "$ENV" || { echo "$k=$(openssl rand -hex 24)" >> "$ENV"; echo "secret ajoute : $k"; }; done
+fi
+seen=""
+check_secret() { # nom min obligatoire
+  local v; v=$(val "$1")
+  if [ -z "$v" ]; then [ "$3" = 1 ] && err "$1 vide ou absent"; return; fi
+  [ "${#v}" -ge "$2" ] || err "$1 : $2 caracteres au moins (recu ${#v})"
+  if printf '%s' "$v" | grep -Eqi "$EXAMPLE"; then err "$1 : valeur d'exemple (CHANGE_ME...) : generer avec openssl rand -hex 24"; fi
+  case "$seen" in *"|$v|"*) err "$1 est identique a un autre secret (un secret par usage)" ;; esac
+  seen="$seen|$v|"
+}
+for k in "${!MIN[@]}"; do check_secret "$k" "${MIN[$k]}" 1; done
+for o in "${OPTIONAL_MIN[@]}"; do check_secret "${o%%:*}" "${o##*:}" 0; done
+low() { printf '%s' "$(val "$1")" | tr 'A-Z' 'a-z'; }
+[ "$(low OTP_DEV_ECHO)" != true ] || err "OTP_DEV_ECHO=true : le code OTP serait renvoye par l'API (n'importe qui se connecte avec un numero connu)"
+if [ "$(low SEED_ON_START)" = true ] && [ "$(val ALLOW_DEMO_SEED)" != 1 ]; then
+  err "SEED_ON_START=true sans ALLOW_DEMO_SEED=1 : le seed cree des comptes de demonstration connus (recette fictive seulement)"
+fi
+[ "$(val NODE_ENV)" != production ] || [ -n "$(val TZ)" ] || err "TZ absent (obligatoire en production)"
+if [ "$bad" = 1 ]; then echo "Deploiement refuse : corriger $ENV (aucune valeur n'est affichee)." >&2; exit 1; fi
+echo ".env verifie : secrets valides, pas d'echo OTP, pas de seed de demonstration"

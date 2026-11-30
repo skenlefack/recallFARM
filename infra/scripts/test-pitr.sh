@@ -12,8 +12,15 @@ rnd() { head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 T="$(mktemp -d)"; CERTS="$T/certs"; BK="$T/bk"; mkdir -p "$CERTS" "$BK/.metrics"; chmod 1777 "$BK/.metrics"
 CREATED_ENV=0; [ -f .env ] || { : > .env; CREATED_ENV=1; }
 export PITR_S3_ENDPOINT=minio:9000 PITR_S3_BUCKET=rf-pitr PITR_S3_KEY="k$(rnd)" PITR_S3_KEY_SECRET="s$(rnd)" PITR_S3_VERIFY_TLS=n \
-  PITR_CIPHER_PASS="$(rnd)$(rnd)" POSTGRES_PASSWORD="$(rnd)" REDIS_PASSWORD="$(rnd)" POSTGRES_USER=recallfarm POSTGRES_DB=recallfarm \
+  POSTGRES_PASSWORD="$(rnd)" REDIS_PASSWORD="$(rnd)" POSTGRES_USER=recallfarm POSTGRES_DB=recallfarm \
   PITR_TEST_CERTS="$(hostpath "$CERTS")" BACKUP_DIR="$(hostpath "$BK")" PITR_FULL_EVERY_DAYS=7
+# Secrets du depot dans un FICHIER (comme en production), pas dans l'environnement des conteneurs.
+CIPHER_PASS="$(rnd)$(rnd)"
+( umask 022; printf '[global]
+repo1-s3-key-secret=%s
+repo1-cipher-pass=%s
+' "$PITR_S3_KEY_SECRET" "$CIPHER_PASS" > "$T/pgbackrest.secrets" )
+export PITR_SECRETS_FILE="$(hostpath "$T")/pgbackrest.secrets"
 D=(docker compose -p rfpitr -f docker-compose.yml -f docker-compose.pitr.yml -f infra/postgres/pitr-test/docker-compose.test.yml)
 cleanup() {
   "${D[@]}" down -v --remove-orphans >/dev/null 2>&1 || true

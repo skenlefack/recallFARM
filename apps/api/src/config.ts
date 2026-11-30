@@ -22,6 +22,11 @@ function bounded(name: string, v: string | undefined, def: number, min: number, 
 
 const DEV_SECRET = 'dev-only-change-me';
 
+/** Valeurs d'exemple (.env.example, docs) : jamais acceptees comme secret de production. */
+const EXAMPLE_SECRET = /change[-_]?me|dev-only|example|exemple|placeholder|secret123|password/i;
+/** Longueur minimale des secrets de signature en production (JWT, webhook de paiement, entrant). */
+export const MIN_SECRET_LENGTH = 32;
+
 /** Typed application configuration, read once from the environment. */
 export function loadConfig() {
   const env = process.env;
@@ -78,6 +83,8 @@ export function loadConfig() {
       return deploymentZone();
     },
     seedOnStart: bool(env.SEED_ON_START, false),
+    /** Seed de DEMONSTRATION (comptes connus, numeros publics) en production : refuse sauf recette explicite. */
+    allowDemoSeed: env.ALLOW_DEMO_SEED === '1',
     schedulerEnabled: bool(env.SCHEDULER_ENABLED, true),
     // Database safety nets (ms): never wait forever for a connection, a statement or a lock. They stay well under the push lease.
     dbConnectTimeoutMs: bounded('DB_CONNECT_TIMEOUT_MS', env.DB_CONNECT_TIMEOUT_MS, 10_000, 100, 120_000),
@@ -120,7 +127,7 @@ export function loadConfig() {
   if (production && !cfg.openapiExport && (cfg.paymentProvider === 'connector' || cfg.smsProvider === 'connector') && !env.PUBLIC_API_URL) {
     throw new Error('PUBLIC_API_URL requis en production avec des connecteurs (URL de rappel des agregateurs)');
   }
-  if (production && (cfg.metricsToken.length < 16 || /^change-?me/i.test(cfg.metricsToken))) {
+  if (production && (cfg.metricsToken.length < 16 || EXAMPLE_SECRET.test(cfg.metricsToken))) {
     throw new Error('METRICS_TOKEN requis en production (16 caracteres au moins, pas une valeur exemple `change-me...`) : jeton Bearer de GET /v1/metrics, le meme que celui du job Prometheus');
   }
   // ENGINES.md §6: TZ mandatory in production (the country pack is read after the database, too late for the first
@@ -129,10 +136,32 @@ export function loadConfig() {
   if (production && !cfg.openapiExport && !configuredTz()) throw new Error('TZ obligatoire en production (fuseau IANA du deploiement, ex. celui du pays de DEFAULT_COUNTRY)');
   if (env.TZ && !isTimeZone(env.TZ)) throw new Error(`TZ invalide : "${env.TZ}" (nom de fuseau IANA attendu)`);
   if (production) {
-    const missing = ['jwtAccessSecret', 'jwtRefreshSecret', 'paymentWebhookSecret'].filter((k) => !(cfg as any)[k]);
-    if (missing.length && !cfg.openapiExport) {
-      throw new Error(`Missing required secrets in production: ${missing.join(', ')}`);
+    // Sans contournement (pas d'OPENAPI_EXPORT) : un demarrage reel ne doit jamais passer ces controles par une variable.
+    if (cfg.otpDevEcho) {
+      throw new Error('OTP_DEV_ECHO=true interdit en production : le code OTP serait renvoye dans la reponse et tout le monde se connecterait avec un numero connu');
     }
+    if (cfg.seedOnStart && !cfg.allowDemoSeed) {
+      throw new Error('SEED_ON_START=true refuse en production : le seed de demonstration cree des comptes connus (dont un platform_admin). Recette fictive seulement : poser ALLOW_DEMO_SEED=1 en plus');
+    }
+    const secrets: Array<[string, string]> = [
+      ['JWT_ACCESS_SECRET', cfg.jwtAccessSecret],
+      ['JWT_REFRESH_SECRET', cfg.jwtRefreshSecret],
+      ['PAYMENT_WEBHOOK_SECRET', cfg.paymentWebhookSecret],
+    ];
+    if (cfg.inboundSecret) secrets.push(['INBOUND_SECRET', cfg.inboundSecret]);
+    const problems: string[] = [];
+    for (const [name, v] of secrets) {
+      if (!v) problems.push(`${name} manquant`);
+      else if (v.length < MIN_SECRET_LENGTH) problems.push(`${name} : ${MIN_SECRET_LENGTH} caracteres au moins (recu ${v.length})`);
+      else if (EXAMPLE_SECRET.test(v)) problems.push(`${name} : valeur d'exemple (change-me...) refusee`);
+    }
+    const distinct = [...secrets, ['METRICS_TOKEN', cfg.metricsToken] as [string, string]].filter(([, v]) => v);
+    for (let i = 0; i < distinct.length; i++) {
+      for (let j = i + 1; j < distinct.length; j++) {
+        if (distinct[i][1] === distinct[j][1]) problems.push(`${distinct[i][0]} et ${distinct[j][0]} sont identiques : un secret par usage`);
+      }
+    }
+    if (problems.length) throw new Error(`Secrets invalides en production : ${problems.join(' ; ')} (generer avec : openssl rand -hex 32)`);
   }
   return cfg;
 }

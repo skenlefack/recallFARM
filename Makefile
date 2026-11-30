@@ -9,7 +9,7 @@ help: ## Afficher cette aide
 
 env: ## Créer .env à partir du modèle avec des secrets aléatoires
 	@test -f .env && echo ".env existe déjà" || ( cp .env.example .env && \
-	  for k in POSTGRES_PASSWORD REDIS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET PAYMENT_WEBHOOK_SECRET METRICS_TOKEN; do \
+	  for k in POSTGRES_PASSWORD REDIS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET PAYMENT_WEBHOOK_SECRET INBOUND_SECRET METRICS_TOKEN; do \
 	    v=$$(openssl rand -hex 24); sed -i "s|^$$k=.*|$$k=$$v|" .env; done && echo ".env créé" )
 
 up: env ## Construire et démarrer la pile

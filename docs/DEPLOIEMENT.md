@@ -186,8 +186,9 @@ Sans la couche 1 (profil non active), le RPO reel retombe a 24 h : c'est l'etat 
 ### 6.1 Activer le PITR (couche 1)
 1. Provisionner un bucket S3 (Infomaniak en provisoire ; tout fournisseur compatible S3) **dans une autre zone que la VM**,
    avec une cle dediee limitee a ce bucket.
-2. `.env` : `PITR_S3_ENDPOINT`, `PITR_S3_BUCKET`, `PITR_S3_REGION`, `PITR_S3_KEY`, `PITR_S3_KEY_SECRET`,
-   `PITR_CIPHER_PASS` (`openssl rand -base64 48`, **a copier au coffre : sans elle le depot est illisible**).
+2. `.env` : `PITR_S3_ENDPOINT`, `PITR_S3_BUCKET`, `PITR_S3_REGION`, `PITR_S3_KEY`, `PITR_SECRETS_FILE`. Les **secrets** (cle secrete S3 et phrase de chiffrement du depot,
+   `openssl rand -base64 48`, **a copier au coffre : sans elle le depot est illisible**) sont dans ce fichier (`[global]` `repo1-s3-key-secret=`, `repo1-cipher-pass=`), `chmod 600`, `chown 999`, hors
+   depot : plus dans l'environnement du conteneur (`docker inspect`, `/proc/<pid>/environ`). Un superuser SQL peut encore lire un fichier lisible par l'uid postgres : voir ADR-012 (role applicatif non superuser).
 3. `docker compose -f docker-compose.yml -f docker-compose.pitr.yml up -d --build`. Au premier demarrage le sidecar
    `pgbackrest` cree la stanza, verifie l'archivage (`check`), fait une sauvegarde complete puis `verify`.
    (Avec `docker-compose.infomaniak.yml`, lister le fichier PITR en dernier : il remplace `command` de postgres.)
@@ -269,6 +270,10 @@ A utiliser si le depot PITR est inutilisable ou si la corruption est dans les WA
 3. Dechiffrer et extraire dans un repertoire prive, sans laisser de clair :
    ```bash
    umask 077; D=$(mktemp -d)
+   # chiffrement AUTHENTIFIE (encrypt-then-MAC) : verifier le HMAC AVANT de dechiffrer (restore-verify le fait deja)
+   K=$( { printf 'rf-backup-mac-v1
+'; cat backup.pass; } | openssl dgst -sha256 -r | cut -d' ' -f1 )
+   [ "$(openssl dgst -sha256 -mac HMAC -macopt hexkey:$K -r recallfarm-....bundle.enc | cut -d' ' -f1)" = "$(cat recallfarm-....bundle.enc.hmac)" ] || { echo "archive alteree ou mauvaise phrase"; exit 1; }
    openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:backup.pass -in recallfarm-....bundle.enc | tar -xf - -C "$D" db.dump
    ```
 4. Restaurer sur une base **vierge** (volume neuf) en une transaction et en s'arretant a la premiere erreur :
@@ -333,7 +338,7 @@ transaction d'ecriture ouverte : une ecriture validee plus tard ne peut plus etr
 | `PAYMENT_PROVIDER=connector` + `PROVIDERS_CONFIG_FILE` | n'importe quel agrégateur décrit en JSON (ADR-002, `infra/providers/README.md`) | paiement réel |
 | `PAYMENT_WEBHOOK_SECRET` | secret HMAC fourni par l'agrégateur | vérification des webhooks |
 | `METRICS_TOKEN` | jeton aléatoire de 16 caractères au moins (`openssl rand -hex 24`), le même que celui du job Prometheus `api` | obligatoire en production : l'API refuse de démarrer sans lui ; protège `GET /v1/metrics` (Bearer) |
-Désactiver `OTP_DEV_ECHO` et `SEED_ON_START` avant toute ouverture au public.
+**L'API refuse de démarrer en production** avec `OTP_DEV_ECHO=true`, avec `SEED_ON_START=true` (sauf recette fictive : `ALLOW_DEMO_SEED=1` en plus, et l'entrypoint du conteneur applique la même règle avant le seed), avec un secret JWT / `PAYMENT_WEBHOOK_SECRET` / `INBOUND_SECRET` de moins de 32 caractères, identique à un autre ou contenant `change-me`. `deploy.sh` génère les secrets absents et **refuse** un `.env` dangereux (`infra/deploy/infomaniak/check-env.sh`, test : `test-check-env.sh`). Swagger (`/v1/docs`, `/v1/openapi.json`) est coupé en production (`ENABLE_SWAGGER=1` pour une recette fermée). Sans écho OTP, une recette se connecte avec de vrais SMS ou un fournisseur de test, pas avec `dev_code`.
 
 ## 9. Application mobile
 L'APK est produit par la CI (job `mobile`, artefact `recallfarm-apk`) avec `API_BASE_URL` = URL publique `/v1`.

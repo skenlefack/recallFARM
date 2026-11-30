@@ -51,8 +51,17 @@ mv "$F.sha256.bak" "$F.sha256"; cp "$WORK/autre.bundle.enc" "$F"; ok "empreinte 
 
 # 3. mauvaise phrase de passe
 printf 'mauvaise\n' > "$WORK/bad"
-refuse "dechiffrement impossible" env BACKUP_PASSPHRASE_FILE="$WORK/bad" sh "$D/restore-verify.sh" "$F"
+refuse "authentification (HMAC) invalide" env BACKUP_PASSPHRASE_FILE="$WORK/bad" sh "$D/restore-verify.sh" "$F"
 ok "mauvaise phrase de passe"
+
+# 3b. alteration CIBLEE du chiffre avec .sha256 recalcule par l'attaquant : seul le HMAC (authentifie) l'arrete
+cp "$F" "$F.orig"; printf 'Y' | dd of="$F" bs=1 seek=200 conv=notrunc 2>/dev/null
+( cd "$(dirname "$F")" && sha256sum "$(basename "$F")" > "$(basename "$F").sha256" )
+refuse "authentification (HMAC) invalide" env BACKUP_PASSPHRASE_FILE="$WORK/pass" sh "$D/restore-verify.sh" "$F"
+mv "$F.orig" "$F"; ( cd "$(dirname "$F")" && sha256sum "$(basename "$F")" > "$(basename "$F").sha256" )
+# 3c. HMAC absent : refuse
+mv "$F.hmac" "$F.hmac.bak"; refuse "authentification (HMAC) absente" env BACKUP_PASSPHRASE_FILE="$WORK/pass" sh "$D/restore-verify.sh" "$F"; mv "$F.hmac.bak" "$F.hmac"
+ok "chiffrement authentifie : alteration avec .sha256 recalcule et HMAC absent refuses avant dechiffrement"
 
 # 4. migrations attendues plus nombreuses
 refuse "migrations restaurees (3) inferieures a l'attendu (4)" env MIN_MIGRATIONS=4 BACKUP_PASSPHRASE_FILE="$WORK/pass" sh "$D/restore-verify.sh" "$F"

@@ -164,8 +164,17 @@ describe('apps/api/.env.example : demarre en production', () => {
     );
     expect(vars.METRICS_TOKEN).toBeDefined();
     for (const k of Object.keys(env)) if (/^(METRICS_|JWT_|PAYMENT_|NODE_ENV|OPENAPI_EXPORT)/.test(k)) delete process.env[k];
-    // The placeholder of METRICS_TOKEN is refused in production on purpose (n7): the operator replaces it.
-    Object.assign(process.env, vars, { NODE_ENV: 'production', METRICS_TOKEN: 'a'.repeat(16) });
+    // Les valeurs d'exemple des secrets (change-me...) sont refusees en production A DESSEIN : l'operateur les remplace.
+    // Les autres valeurs de .env.example (echo OTP et seed coupes) doivent en revanche suffire au demarrage.
+    expect(vars.OTP_DEV_ECHO).toBe('false');
+    expect(vars.SEED_ON_START).toBe('false');
+    Object.assign(process.env, vars, {
+      NODE_ENV: 'production',
+      JWT_ACCESS_SECRET: 'a'.repeat(32),
+      JWT_REFRESH_SECRET: 'b'.repeat(32),
+      PAYMENT_WEBHOOK_SECRET: 'c'.repeat(32),
+      METRICS_TOKEN: 'd'.repeat(16),
+    });
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     expect(() => require('../config').loadConfig()).not.toThrow();
   });
@@ -177,7 +186,7 @@ describe('config : METRICS_TOKEN en production', () => {
     process.env = { ...env };
   });
   const prod = (token?: string) => {
-    Object.assign(process.env, { NODE_ENV: 'production', JWT_ACCESS_SECRET: 'a', JWT_REFRESH_SECRET: 'b', PAYMENT_WEBHOOK_SECRET: 'c', TZ: 'Africa/Douala' });
+    Object.assign(process.env, { NODE_ENV: 'production', JWT_ACCESS_SECRET: 'a'.repeat(32), JWT_REFRESH_SECRET: 'b'.repeat(32), PAYMENT_WEBHOOK_SECRET: 'c'.repeat(32), TZ: 'Africa/Douala' });
     if (token === undefined) delete process.env.METRICS_TOKEN;
     else process.env.METRICS_TOKEN = token;
     // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -189,6 +198,7 @@ describe('config : METRICS_TOKEN en production', () => {
     expect(prod('                ')).toThrow(/METRICS_TOKEN requis/);
     expect(prod('change-me-metrics-token-16-chars-min')).toThrow(/METRICS_TOKEN requis/);
     expect(prod('CHANGEME-0123456789abcdef')).toThrow(/METRICS_TOKEN requis/);
+    expect(prod('CHANGE_ME_metrics_token')).toThrow(/METRICS_TOKEN requis/);
     expect(prod('0123456789abcdef')()).toMatchObject({ metricsToken: '0123456789abcdef' });
     // No bypass by OPENAPI_EXPORT for a real start.
     process.env.OPENAPI_EXPORT = 'true';

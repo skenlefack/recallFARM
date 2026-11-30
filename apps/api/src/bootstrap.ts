@@ -80,6 +80,10 @@ export async function startBackgroundJobs(app: NestExpressApplication): Promise<
 /** Loads source packs on start (idempotent, never recomputes reminders itself) and mounts Swagger UI on /v1/docs. */
 export async function prepareRuntime(app: NestExpressApplication): Promise<void> {
   await app.get(ParamsService).ensureSourcePacks();
-  const doc = buildOpenApi(app);
-  SwaggerModule.setup('v1/docs', app, doc, { jsonDocumentUrl: 'v1/openapi.json' });
+  // Swagger UI et openapi.json decrivent toute la surface de l'API : jamais publics en production (ENABLE_SWAGGER=1 pour une recette
+  // fermee, derriere un acces restreint). Le contrat reste exporte dans apps/api/openapi.json par le script export-openapi.
+  if (!config().production || process.env.ENABLE_SWAGGER === '1') {
+    const doc = buildOpenApi(app);
+    SwaggerModule.setup('v1/docs', app, doc, { jsonDocumentUrl: 'v1/openapi.json' });
+  }
 }
