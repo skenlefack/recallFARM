@@ -625,10 +625,18 @@ function validateContent(c: PackContent) {
   });
   return errors;
 }
+function warnContent(c: PackContent) {
+  const warnings: { path: string; message: string }[] = [];
+  if (c.level === 'pays' && c.phone == null)
+    warnings.push({ path: 'phone', message: 'aucun bloc phone : les inscriptions par SMS (OTP) de nouveaux numéros de ce pays seront refusées' });
+  return warnings;
+}
 on('POST', '/studio/versions/:id/validate', (_c, p) => {
-  const c = findVersion(p.id).content;
-  const meta = metadataIssues(c);
-  return { errors: [...validateContent(c), ...meta.errors], ...(meta.warnings.length ? { warnings: meta.warnings } : {}) };
+  const content = findVersion(p.id).content;
+  const meta = metadataIssues(content);
+  const errors = [...validateContent(content), ...meta.errors];
+  const warnings = [...warnContent(content), ...meta.warnings];
+  return warnings.length ? { valid: errors.length === 0, errors, warnings } : { valid: errors.length === 0, errors };
 });
 on('POST', '/studio/versions/:id/test', (_c, p) => {
   const v = findVersion(p.id);

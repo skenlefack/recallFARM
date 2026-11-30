@@ -537,10 +537,12 @@ export interface ValidationIssue {
 }
 
 export interface ValidationResult {
+  valid?: boolean;
   errors: ValidationIssue[];
-  /** ENGINES.md §4.5 : avertissements (n'empechent rien). */
+  /** Avertissements non bloquants (ENGINES.md §4.5) ; absent s'il n'y en a pas. */
   warnings?: ValidationIssue[];
-  /** Erreurs de retrait d'entite que `force_entities` peut lever, avec le nombre de sujets par type. */
+  /** Erreurs de retrait d'entite que `force_entities` peut lever (aussi presentes dans `errors`). */
   forcible?: ValidationIssue[];
+  /** Sujets concernes par type d'entite, pour les erreurs forcables. */
   forced_counts?: Record<string, number>;
 }

@@ -42,6 +42,13 @@ export function StudioIndex() {
   return <Navigate to={p.draft && p.draft.status === 'brouillon' ? `/admin/studio/v/${p.draft.id}/protocoles` : `/admin/studio/p/${p.code}`} replace />;
 }
 
+/** Version a ouvrir pour un pack : la premiere version en cours (brouillon, relecture, approuvee), sinon la derniere publiee, sinon la derniere. */
+export function pickOpenVersion<T extends { status: string }>(list: T[]): T | undefined {
+  const open = list.find((v) => ['brouillon', 'en_revue', 'teste'].includes(v.status));
+  const pub = [...list].reverse().find((v) => v.status === 'publie') ?? list[list.length - 1];
+  return open ?? pub;
+}
+
 /** /admin/studio/p/:code → the open version of a pack, or its latest published one. */
 export function OpenPack() {
   const { code = '' } = useParams();
@@ -49,9 +56,7 @@ export function OpenPack() {
   if (versions.isLoading) return <StudioShell crumbs={<span>Packs</span>} nav={null} main={<SkeletonRows rows={6} cols={4} />} />;
   if (versions.isError) return <StudioShell crumbs={<span>Packs</span>} nav={null} main={<ErrorState error={versions.error} onRetry={() => versions.refetch()} />} />;
   const list = versions.data ?? [];
-  const open = list.find((v) => ['brouillon', 'en_revue', 'teste'].includes(v.status));
-  const pub = [...list].reverse().find((v) => v.status === 'publie') ?? list[list.length - 1];
-  const v = open ?? pub;
+  const v = pickOpenVersion(list);
   if (!v) return <Navigate to="/admin/studio/packs" replace />;
   return <Navigate to={`/admin/studio/v/${v.id}/protocoles`} replace />;
 }

@@ -20,6 +20,7 @@ import {
   IconSyringe,
   IconTrend,
 } from '../components/icons';
+import { t } from '../lib/i18n';
 import { Dialog, EmptyState, ErrorState, Skeleton, SkeletonRows, useToast } from '../components/ui';
 import { check } from '../lib/expr';
 import { dateShort, num } from '../lib/format';
@@ -161,20 +162,23 @@ function ValidationNotice({ errors }: { errors: ExplainedError[] }) {
   );
 }
 
-function WarningNotice({ warnings }: { warnings: ValidationIssue[] }) {
-  if (!warnings.length) return null;
+/** Region `status` toujours montee (les lecteurs d'ecran annoncent ce qui s'y ajoute) ; le bloc visible n'existe que s'il y a des avertissements. */
+export function WarningsNotice({ warnings }: { warnings: { path: string; message: string }[] }) {
   return (
-    <div className="notice notice-warn" role="status">
-      <b>
-        Avertissements du serveur : {warnings.length}
-      </b>
-      <ul className="help-list" style={{ marginTop: 6 }}>
-        {warnings.map((w, i) => (
-          <li key={i}>
-            {w.message} <span className="muted mono small">· {w.path}</span>
-          </li>
-        ))}
-      </ul>
+    <div role="status">
+      {warnings.length > 0 && (
+        <div className="notice notice-warn" data-testid="validation-warnings">
+          <b>{warnings.length > 1 ? t('studio.warnings.title.many', { count: String(warnings.length) }) : t('studio.warnings.title.one')}</b>
+          <ul className="help-list" style={{ marginTop: 6 }}>
+            {warnings.map((w, i) => (
+              <li key={i}>
+                {w.message}
+                <span className="muted mono small"> · {w.path}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -1251,7 +1255,7 @@ export default function Workspace() {
           {save === 'error' && <span className="tone-crit small">Échec de l'enregistrement : {errorMessage(saveErr)}</span>}
         </div>
         <ValidationNotice errors={explained} />
-        <WarningNotice warnings={valWarnings} />
+        <WarningsNotice warnings={validation.data?.warnings ?? []} />
         {sec.key === 'metadonnees' ? (
           <MetadataEditor key={version.id} content={content} editable={editable} update={update} species={codesOf('species_profile')} diseases={codesOf('disease')} i18n={inherited.i18n} errors={valErrors} warnings={valWarnings} />
         ) : sec.key === 'protocoles' ? (
