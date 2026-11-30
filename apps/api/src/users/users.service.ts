@@ -6,6 +6,7 @@ import { EntitlementsService } from '../billing/entitlements.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
+import { paginate } from '../common/pagination';
 import { config } from '../config';
 import { ParamsService } from '../params/params.service';
 import { toCsv } from '../common/text';
@@ -88,7 +89,12 @@ export class UsersService {
   }
 
   async consents(user: AuthUser) {
-    return this.ds.getRepository(Consent).find({ where: { user_id: user.id }, order: { created_at: 'DESC' } });
+    return this.ds.getRepository(Consent).find({ where: { user_id: user.id }, order: { created_at: 'DESC', id: 'DESC' } });
+  }
+
+  /** GET /me/consents: same order, in pages (`limit`, opaque `next_cursor`), revue M4 of the mobile. */
+  async consentsPage(user: AuthUser, q: { limit?: number; cursor?: string }) {
+    return paginate(q, (skip, take) => this.ds.getRepository(Consent).find({ where: { user_id: user.id }, order: { created_at: 'DESC', id: 'DESC' }, skip, take }));
   }
 
   async addConsent(user: AuthUser, body: { id?: string; scope: string; granted: boolean; text_version: string; organisation_id?: string; farm_id?: string; channel?: string }) {

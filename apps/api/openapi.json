@@ -821,6 +821,112 @@
         ],
         "type": "object"
       },
+      "ConsentView": {
+        "properties": {
+          "channel": {
+            "enum": [
+              "app",
+              "ussd",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "farm_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "granted": {
+            "type": "boolean"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "organisation_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revoked_at": {
+            "description": "Date du retrait (consentement refuse ou retire)",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "enum": [
+              "cgu_confidentialite",
+              "surveillance_agregats",
+              "partage_organisation",
+              "partage_veterinaire",
+              "partage_prestataire",
+              "messages_whatsapp",
+              "messages_sms"
+            ],
+            "type": "string"
+          },
+          "text_version": {
+            "example": "2026-10",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "scope",
+          "granted",
+          "text_version",
+          "channel",
+          "organisation_id",
+          "farm_id",
+          "granted_at",
+          "revoked_at",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ConsentsPageView": {
+        "properties": {
+          "data": {
+            "description": "Plus recent d abord : created_at decroissant, puis id decroissant",
+            "items": {
+              "$ref": "#/components/schemas/ConsentView"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Curseur opaque de la page suivante ; null : derniere page",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
       "ConsumeStockDto": {
         "properties": {
           "item_id": {
@@ -835,6 +941,43 @@
         "required": [
           "item_id",
           "quantity"
+        ],
+        "type": "object"
+      },
+      "CoverageCellView": {
+        "properties": {
+          "farms": {
+            "description": "Nombre de fermes ; absent si la cellule est masquee",
+            "type": "number"
+          },
+          "masked": {
+            "description": "Moins de k_min fermes : taux et nombre de fermes caches (RG-SUR-02)",
+            "type": "boolean"
+          },
+          "q": {
+            "type": "number"
+          },
+          "r": {
+            "type": "number"
+          },
+          "rate": {
+            "description": "Taux de couverture (%) ; null si la cellule est masquee",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "zone": {
+            "description": "Localite",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone",
+          "rate",
+          "masked",
+          "q",
+          "r"
         ],
         "type": "object"
       },
@@ -1174,6 +1317,407 @@
             "type": "number"
           }
         },
+        "type": "object"
+      },
+      "DashboardCoverageView": {
+        "properties": {
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageCellView"
+            },
+            "type": "array"
+          },
+          "disease": {
+            "description": "Maladie couverte : ?disease=, sinon celle tiree des packs servis",
+            "example": "maladie_a",
+            "type": "string"
+          },
+          "disease_label": {
+            "type": "string"
+          },
+          "k_min": {
+            "description": "Seuil de k-anonymat (RG-SUR-02)",
+            "type": "number"
+          },
+          "period_days": {
+            "type": "number"
+          },
+          "window_days": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "disease",
+          "disease_label",
+          "period_days",
+          "window_days",
+          "k_min",
+          "cells"
+        ],
+        "type": "object"
+      },
+      "DashboardErrorView": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/DashboardFieldsErrorView"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "DashboardFieldsErrorView": {
+        "properties": {
+          "code": {
+            "example": "VALIDATION_ERROR",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "fields.disease : aucune maladie par defaut tiree des packs, ou maladie hors des packs resolus ; fields.week : semaine mal formee",
+            "example": {
+              "disease": "aucune maladie à déclaration obligatoire pour cette filière : précisez la maladie"
+            },
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "DashboardKpisView": {
+        "properties": {
+          "active_farmers_7d": {
+            "type": "number"
+          },
+          "avg_mortality_pct": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "batches_over_threshold": {
+            "type": "number"
+          },
+          "confirmed": {
+            "type": "number"
+          },
+          "confirmed_rate": {
+            "description": "Taux de rappels confirmes de la semaine (%), null sans rappel du",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "confirmed_rate_delta_pts": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "due": {
+            "type": "number"
+          },
+          "farmers_without_smartphone": {
+            "type": "number"
+          },
+          "mortality_threshold_pct": {
+            "type": "number"
+          },
+          "overdue_j3": {
+            "type": "number"
+          },
+          "overdue_reminders": {
+            "type": "number"
+          },
+          "target_rate": {
+            "type": "number"
+          },
+          "total_farmers": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "confirmed_rate",
+          "confirmed_rate_delta_pts",
+          "target_rate",
+          "confirmed",
+          "due",
+          "active_farmers_7d",
+          "total_farmers",
+          "farmers_without_smartphone",
+          "overdue_reminders",
+          "overdue_j3",
+          "avg_mortality_pct",
+          "batches_over_threshold",
+          "mortality_threshold_pct"
+        ],
+        "type": "object"
+      },
+      "DashboardOrganisationView": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "DashboardParamView": {
+        "properties": {
+          "pack": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "publie",
+              "en_revue",
+              "teste",
+              "brouillon"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pack",
+          "version",
+          "status"
+        ],
+        "type": "object"
+      },
+      "DashboardPendingChangeView": {
+        "properties": {
+          "pack": {
+            "type": "string"
+          },
+          "reviewer_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          },
+          "version_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "pack",
+          "version",
+          "status",
+          "summary",
+          "reviewer_name"
+        ],
+        "type": "object"
+      },
+      "DashboardPeriodView": {
+        "properties": {
+          "from": {
+            "example": "2026-11-23",
+            "type": "string"
+          },
+          "to": {
+            "example": "2026-11-29",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "DashboardSmsView": {
+        "properties": {
+          "quota": {
+            "type": "number"
+          },
+          "used": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "used",
+          "quota"
+        ],
+        "type": "object"
+      },
+      "DashboardTodoView": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "farm_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "farm_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "severity": {
+            "enum": [
+              "critique",
+              "elevee",
+              "info"
+            ],
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "since_label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "severity",
+          "farm_id",
+          "farm_name",
+          "reason",
+          "since",
+          "since_label",
+          "action"
+        ],
+        "type": "object"
+      },
+      "DashboardView": {
+        "properties": {
+          "coverage": {
+            "$ref": "#/components/schemas/DashboardCoverageView"
+          },
+          "kpis": {
+            "$ref": "#/components/schemas/DashboardKpisView"
+          },
+          "organisation": {
+            "$ref": "#/components/schemas/DashboardOrganisationView"
+          },
+          "params": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardParamView"
+            },
+            "type": "array"
+          },
+          "pending_change": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DashboardPendingChangeView"
+              }
+            ],
+            "description": "Version du pack de l organisation en cours de revue ; absent sinon"
+          },
+          "period": {
+            "$ref": "#/components/schemas/DashboardPeriodView"
+          },
+          "sms": {
+            "$ref": "#/components/schemas/DashboardSmsView"
+          },
+          "speculation": {
+            "description": "Filtre ?speculation= (alias), null sans filtre",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "todo": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardTodoView"
+            },
+            "type": "array"
+          },
+          "week": {
+            "example": "2026-W48",
+            "type": "string"
+          },
+          "weekly": {
+            "description": "12 semaines, la plus ancienne d abord",
+            "items": {
+              "$ref": "#/components/schemas/DashboardWeekView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "organisation",
+          "week",
+          "period",
+          "speculation",
+          "kpis",
+          "weekly",
+          "coverage",
+          "todo",
+          "params",
+          "sms"
+        ],
+        "type": "object"
+      },
+      "DashboardWeekView": {
+        "properties": {
+          "confirmed": {
+            "type": "number"
+          },
+          "due": {
+            "type": "number"
+          },
+          "week": {
+            "example": "2026-W48",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week",
+          "due",
+          "confirmed"
+        ],
         "type": "object"
       },
       "DeleteMeDto": {
@@ -3366,6 +3910,66 @@
           "device_id",
           "metric",
           "value"
+        ],
+        "type": "object"
+      },
+      "ValidationIssueDto": {
+        "properties": {
+          "message": {
+            "example": "condition obligatoire",
+            "type": "string"
+          },
+          "path": {
+            "example": "objects[2].when",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "message"
+        ],
+        "type": "object"
+      },
+      "ValidationResultDto": {
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationIssueDto"
+            },
+            "type": "array"
+          },
+          "forced_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Sujets concernes par type, present avec forcible",
+            "example": {
+              "dog": 41
+            },
+            "type": "object"
+          },
+          "forcible": {
+            "description": "Erreurs de retrait d'entite que force_entities peut lever (aussi dans errors) ; absent s'il n'y en a pas (ENGINES.md §4.5)",
+            "items": {
+              "$ref": "#/components/schemas/ValidationIssueDto"
+            },
+            "type": "array"
+          },
+          "valid": {
+            "description": "Aucune erreur (les erreurs forcables comptent)",
+            "type": "boolean"
+          },
+          "warnings": {
+            "description": "Avertissements non bloquants ; absent s il n y en a pas",
+            "items": {
+              "$ref": "#/components/schemas/ValidationIssueDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "valid",
+          "errors"
         ],
         "type": "object"
       },
@@ -6641,10 +7245,37 @@
     "/v1/me/consents": {
       "get": {
         "operationId": "Me_consents",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "type": "number"
+            }
+          },
+          {
+            "description": "Opaque cursor returned as next_cursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentsPageView"
+                }
+              }
+            },
+            "description": "Consentements du compte, plus recent d abord (created_at DESC, id DESC), pages de `limit` (50 par defaut, 500 au plus) suivies par next_cursor"
           }
         },
         "security": [
@@ -6671,6 +7302,13 @@
         },
         "responses": {
           "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentView"
+                }
+              }
+            },
             "description": ""
           }
         },
@@ -6995,7 +7633,24 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardView"
+                }
+              }
+            },
             "description": ""
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardErrorView"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR : fields.disease (aucune maladie par defaut ou maladie inconnue des packs resolus), fields.week"
           }
         },
         "security": [
@@ -8377,13 +9032,57 @@
             "name": "id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "errors": {
+                      "items": {
+                        "$ref": "#/components/schemas/ValidationIssueDto"
+                      },
+                      "type": "array"
+                    },
+                    "forced_counts": {
+                      "additionalProperties": {
+                        "type": "integer"
+                      },
+                      "description": "Sujets concernes par type, present avec forcible",
+                      "type": "object"
+                    },
+                    "forcible": {
+                      "description": "Erreurs de retrait d'entite que force_entities peut lever (aussi dans errors) ; absent s'il n'y en a pas",
+                      "items": {
+                        "$ref": "#/components/schemas/ValidationIssueDto"
+                      },
+                      "type": "array"
+                    },
+                    "valid": {
+                      "type": "boolean"
+                    },
+                    "warnings": {
+                      "description": "Absent s'il n'y en a pas",
+                      "items": {
+                        "$ref": "#/components/schemas/ValidationIssueDto"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "valid",
+                    "errors"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Resultat de la validation (schema, surcharges, telephone, fuseau, metadonnees filiere)"
           }
         },
         "security": [

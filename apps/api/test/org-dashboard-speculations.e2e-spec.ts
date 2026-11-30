@@ -12,6 +12,7 @@ import { join, resolve } from 'path';
 import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { check, response } from './openapi-contract';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const SOURCE_PACKS = resolve(__dirname, '../../../packages/params/packs');
@@ -255,6 +256,17 @@ describe("R-SPEC-5 — tableau de bord d'organisation, packs fictifs", () => {
     const r = await dashboard(org, '?speculation=gamma').expect(422);
     expect(r.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { disease: expect.any(String) } });
     await dashboard(org, '?speculation=gamma&disease=mal_g').expect(200);
+  });
+
+  it('contract (openapi.json): the 200 (masked and shown cells) and the 422 fields.disease conform to the documented schemas', async () => {
+    const ok = await dashboard(org, '?disease=mal_a').expect(200);
+    expect(ok.body.coverage.cells.some((c: any) => c.masked) && ok.body.coverage.cells.some((c: any) => !c.masked)).toBe(true);
+    expect(check(ok.body, response('/v1/organisations/{id}/dashboard', 'get', '200'))).toEqual([]);
+    for (const q of ['?speculation=gamma', '?disease=maladie_absente']) {
+      const bad = await dashboard(org, q).expect(422);
+      expect(check(bad.body, response('/v1/organisations/{id}/dashboard', 'get', '422'))).toEqual([]);
+      expect(Object.keys(bad.body.error.fields)).toEqual(['disease']);
+    }
   });
 });
 

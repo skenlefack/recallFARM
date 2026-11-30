@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
-import { ApiBearerAuth, ApiExtraModels, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse, getSchemaPath } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiExtraModels, ApiOkResponse, ApiParam, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse, getSchemaPath } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
@@ -37,6 +37,41 @@ export class ForceRequestView {
 }
 
 const FORCE_REQUEST_REF = { $ref: getSchemaPath(ForceRequestView) };
+
+/** One issue of a validation (path in the pack, message for the author). */
+export class ValidationIssueDto {
+  @ApiProperty({ example: 'objects[2].when' }) path: string;
+  @ApiProperty({ example: 'condition obligatoire' }) message: string;
+}
+
+/** Answer of POST /studio/versions/{id}/validate (StudioService.validate). */
+export class ValidationResultDto {
+  @ApiProperty({ description: 'Aucune erreur (les erreurs forcables comptent)' }) valid: boolean;
+  @ApiProperty({ type: [ValidationIssueDto] }) errors: ValidationIssueDto[];
+  @ApiPropertyOptional({ type: [ValidationIssueDto], description: 'Avertissements non bloquants ; absent s il n y en a pas' }) warnings?: ValidationIssueDto[];
+  @ApiPropertyOptional({ type: [ValidationIssueDto], description: "Erreurs de retrait d'entite que force_entities peut lever (aussi dans errors) ; absent s'il n'y en a pas (ENGINES.md §4.5)" })
+  forcible?: ValidationIssueDto[];
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'integer' }, example: { dog: 41 }, description: 'Sujets concernes par type, present avec forcible' })
+  forced_counts?: Record<string, number>;
+}
+
+const ISSUES = { type: 'array', items: { $ref: getSchemaPath(ValidationIssueDto) } };
+
+/**
+ * Schema of the validation answer, written out (same properties as ValidationResultDto, checked by the contract test) so
+ * that a client reading the response schema finds its properties without resolving a $ref.
+ */
+const VALIDATION_RESPONSE = {
+  type: 'object',
+  required: ['valid', 'errors'],
+  properties: {
+    valid: { type: 'boolean' },
+    errors: ISSUES,
+    warnings: { ...ISSUES, description: "Absent s'il n'y en a pas" },
+    forcible: { ...ISSUES, description: "Erreurs de retrait d'entite que force_entities peut lever (aussi dans errors) ; absent s'il n'y en a pas" },
+    forced_counts: { type: 'object', additionalProperties: { type: 'integer' }, description: 'Sujets concernes par type, present avec forcible' },
+  },
+};
 
 /** Version of the studio: documented here for its forcing request only (the rest of the payload is open). */
 const VERSION_RESPONSE = {
@@ -97,7 +132,7 @@ export class SimulateProtocolDto {
   @ApiProperty({ example: '2026-11-01' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) birth_or_start_date: string;
 }
 
-@ApiExtraModels(ForceRequestView)
+@ApiExtraModels(ForceRequestView, ValidationIssueDto, ValidationResultDto)
 @ApiTags('studio')
 @ApiBearerAuth()
 @Controller('studio')
@@ -139,7 +174,9 @@ export class StudioController {
 
   @Post('versions/:id/validate')
   @HttpCode(200)
-  validate(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ description: 'Resultat de la validation (schema, surcharges, telephone, fuseau, metadonnees filiere)', schema: VALIDATION_RESPONSE })
+  validate(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<ValidationResultDto> {
     return this.studio.validate(u, id);
   }
 
