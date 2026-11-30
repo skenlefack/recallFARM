@@ -34,7 +34,7 @@ ok "1 canal (webhook)"
 render multi \
   ALERT_EMAIL_TO=equipe@exemple.org ALERT_EMAIL_TO_CRITICAL="astreinte@exemple.org,chef@exemple.org" \
   SMTP_HOST=smtp.exemple.org:587 ALERT_EMAIL_FROM=alertes@exemple.org SMTP_USER=u SMTP_PASSWORD="p'ass\"word" \
-  ALERT_WEBHOOK_URL=http://recepteur:9000/a ALERT_SMS_WEBHOOK_URL=https://sms.exemple.org/send ALERT_SMS_WEBHOOK_TOKEN=tok \
+  ALERT_WEBHOOK_URL=http://recepteur:9000/a ALERT_SMS_WEBHOOK_URL=https://sms.exemple.org/send ALERT_SMS_TO=+237690000001,+237690000002 ALERT_SMS_WEBHOOK_TOKEN=tok \
   ALERT_TELEGRAM_BOT_TOKEN=123:abc ALERT_TELEGRAM_CHAT_ID=-100123456 \
   ALERT_REPEAT_CRITICAL=30m ALERT_REPEAT_WARNING=6h ALERT_CHANNELS_WARNING=email
 has multi "to: 'astreinte@exemple.org,chef@exemple.org'"
@@ -43,6 +43,7 @@ has multi "smarthost: 'smtp.exemple.org:587'"
 has multi "auth_password: 'p''ass\"word'"
 has multi "chat_id: -100123456"
 has multi "credentials: 'tok'"
+has multi "sms.exemple.org/send?to=%2B237690000001,%2B237690000002"
 has multi "repeat_interval: 30m"; has multi "repeat_interval: 6h"
 # le recepteur warning ne reçoit que l'email (ALERT_CHANNELS_WARNING=email)
 awk '/- name: .warning./{f=1} f' "$W/multi.yml" | grep -q "webhook_configs" && ko "multi : warning ne doit pas avoir de webhook"
@@ -56,7 +57,7 @@ ok "entrees invalides ignorees avec avertissement"
 
 # 5. secret lu dans un fichier (NOM_FILE)
 printf 'secret-fichier' > "$W/tok"
-render fichier ALERT_SMS_WEBHOOK_URL=https://sms.exemple.org/send ALERT_SMS_WEBHOOK_TOKEN_FILE="$W/tok"
+render fichier ALERT_SMS_WEBHOOK_URL=https://sms.exemple.org/send ALERT_SMS_TO=+237690000001 ALERT_SMS_WEBHOOK_TOKEN_FILE="$W/tok"
 has fichier "credentials: 'secret-fichier'"
 ok "secret lu depuis NOM_FILE"
 
@@ -65,4 +66,36 @@ render inj ALERT_WEBHOOK_URL="http://x/a'
   - name: pirate"
 grep -q "3 receivers" "$W/inj.check" || { cat "$W/inj.check" >&2; ko "inj : le nombre de recepteurs a change (injection ?)"; }
 ok "pas d'injection YAML par une valeur (toujours 3 recepteurs)"
+
+# 7. fautes de frappe courantes : chaque valeur est refusee a la source (avertissement), la config reste valide
+render typo1 ALERT_EMAIL_TO=a@b.c ALERT_EMAIL_FROM=x@b.c SMTP_HOST=smtp.exemple.org
+log_has typo1 "hote:port"; has typo1 "aucun-canal"; ok "SMTP_HOST sans port refuse"
+render typo2 ALERT_TELEGRAM_BOT_TOKEN=1:a ALERT_TELEGRAM_CHAT_ID=12-34
+log_has typo2 "ALERT_TELEGRAM_CHAT_ID"; has typo2 "aucun-canal"; ok "chat_id 12-34 refuse"
+render typo3 ALERT_TELEGRAM_BOT_TOKEN=1:a ALERT_TELEGRAM_CHAT_ID=12345678901234567890123
+log_has typo3 "ALERT_TELEGRAM_CHAT_ID"; ok "chat_id de 23 chiffres refuse"
+render typo4 ALERT_WEBHOOK_URL=http://r:9/a ALERT_REPEAT_CRITICAL=0h ALERT_REPEAT_WARNING=1hd
+log_has typo4 "ALERT_REPEAT_CRITICAL='0h' invalide"; log_has typo4 "ALERT_REPEAT_WARNING='1hd' invalide"; has typo4 "repeat_interval: 1h"; has typo4 "repeat_interval: 12h"
+ok "durees 0h et 1hd remplacees par les defauts"
+render typo5 ALERT_WEBHOOK_URL="http://r:9/a b"
+log_has typo5 "canal webhook ignore"; has typo5 "aucun-canal"; ok "URL avec espace refusee"
+render typo6 ALERT_SMS_WEBHOOK_URL=https://sms.exemple.org/send
+log_has typo6 "ALERT_SMS_TO"; ok "canal SMS sans destinataires refuse"
+
+# 8. repli : si Alertmanager refuse quand meme la config (faux amtool qui rejette telegram), le canal fautif est
+#    retire, les autres restent ; si tout est refuse, repli zero canal
+mkdir -p "$W/fake"
+printf '#!/bin/sh
+if grep -q "$FAKE_REJECT" "$2"; then echo "rejet simule" >&2; exit 1; fi
+exec /bin/amtool "$@"
+' > "$W/fake/amtool"; chmod +x "$W/fake/amtool"
+checked() { name="$1"; shift
+  env -i PATH="$W/fake:$PATH" RENDER_SCRIPT="$R" ALERTMANAGER_CONFIG_OUT="$W/$name.yml" "$@" sh /a/render-checked.sh 2> "$W/$name.log" || { cat "$W/$name.log" >&2; ko "$name : render-checked en erreur"; }
+  /bin/amtool check-config "$W/$name.yml" >/dev/null 2>&1 || ko "$name : config finale invalide"; }
+checked repli1 FAKE_REJECT=telegram_configs ALERT_WEBHOOK_URL=http://r:9/a ALERT_TELEGRAM_BOT_TOKEN=1:a ALERT_TELEGRAM_CHAT_ID=-100123
+has repli1 "http://r:9/a"; hasnt repli1 "telegram_configs"; log_has repli1 "CANAL RETIRE : 'telegram'"
+ok "canal fautif retire, webhook conserve"
+checked repli2 FAKE_REJECT="_configs:" ALERT_WEBHOOK_URL=http://r:9/a ALERT_TELEGRAM_BOT_TOKEN=1:a ALERT_TELEGRAM_CHAT_ID=-100123
+has repli2 "aucun-canal"; log_has repli2 "CANAUX RETIRES"; ok "tout refuse : repli zero canal (AucunCanalAlerte reste vivante)"
+
 echo "[test-render] OK : $n groupes de cas, toutes les configs validees par amtool"

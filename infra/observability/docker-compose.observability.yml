@@ -55,6 +55,7 @@ services:
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
       ALERT_SMS_WEBHOOK_URL: ${ALERT_SMS_WEBHOOK_URL:-}
       ALERT_SMS_WEBHOOK_TOKEN: ${ALERT_SMS_WEBHOOK_TOKEN:-}
+      ALERT_SMS_TO: ${ALERT_SMS_TO:-}
       ALERT_TELEGRAM_BOT_TOKEN: ${ALERT_TELEGRAM_BOT_TOKEN:-}
       ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:-}
       ALERT_CHANNELS_CRITICAL: ${ALERT_CHANNELS_CRITICAL:-email,webhook,sms,telegram}
@@ -64,6 +65,7 @@ services:
       ALERT_GROUP_WAIT: ${ALERT_GROUP_WAIT:-30s}
     volumes:
       - ./alertmanager/render-config.sh:/usr/local/bin/render-config.sh:ro
+      - ./alertmanager/render-checked.sh:/usr/local/bin/render-checked.sh:ro
       - ./alertmanager/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
       - alertdata:/alertmanager
     ports: ["127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"]
@@ -72,7 +74,8 @@ services:
       interval: 15s
       timeout: 5s
       retries: 10
-    networks: [obs, app]
+    # Reseau obs seul : un conteneur applicatif compromis ne peut pas poser de silence (/api/v2/silences).
+    networks: [obs]
 
   blackbox:
     <<: *restart

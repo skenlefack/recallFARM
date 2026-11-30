@@ -6,6 +6,7 @@
 # Sortie : $ALERTMANAGER_CONFIG_OUT (defaut /alertmanager/alertmanager.yml). Messages sur stderr.
 # Les secrets peuvent venir de NOM ou de NOM_FILE (chemin d'un fichier monte, ex. secret Docker).
 set -eu
+umask 077   # le fichier genere contient des secrets (SMTP, jetons)
 OUT="${ALERTMANAGER_CONFIG_OUT:-/alertmanager/alertmanager.yml}"
 
 log() { echo "[alertmanager-render] $*" >&2; }
@@ -27,15 +28,22 @@ q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 duree() {
   d=$(val "$1")
   [ -n "$d" ] || d="$2"
-  case "$d" in
-    *[!0-9smhd]*|"") log "AVERTISSEMENT : $1='$d' invalide, valeur par defaut $2"; d="$2" ;;
-    [0-9]*[smhd]) ;;
-    *) log "AVERTISSEMENT : $1='$d' invalide, valeur par defaut $2"; d="$2" ;;
-  esac
+  # ^([0-9]+[smhdwy])+$ et au moins un chiffre non nul (Alertmanager refuse une repetition de 0).
+  if ! printf '%s' "$d" | grep -Eq '^([0-9]+[smhdwy])+$' || ! printf '%s' "$d" | grep -Eq '[1-9]'; then
+    log "AVERTISSEMENT : $1='$d' invalide (ex. 30m, 1h, 12h), valeur par defaut $2"; d="$2"
+  fi
   printf '%s' "$d"
 }
 
-url_ok() { case "$1" in http://?*|https://?*) return 0 ;; *) return 1 ;; esac; }
+# URL http(s) sans espace ni caractere de controle.
+url_ok() {
+  case "$1" in *[[:space:]]*|*[[:cntrl:]]*) return 1 ;; esac
+  case "$1" in http://?*|https://?*) return 0 ;; *) return 1 ;; esac
+}
+in_list() { case ",$2," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+# Canaux coupes par render-checked.sh quand Alertmanager refuse la configuration (liste separee par des virgules).
+DISABLED=$(val ALERT_FORCE_DISABLE)
+disabled() { in_list "$1" "$DISABLED"; }
 
 # ---- lecture des reglages -------------------------------------------------------------------------
 EMAIL_TO=$(val ALERT_EMAIL_TO)
@@ -49,6 +57,7 @@ SMTP_TLS=$(val SMTP_REQUIRE_TLS); [ -n "$SMTP_TLS" ] || SMTP_TLS=true
 WEBHOOK_URL=$(val ALERT_WEBHOOK_URL)
 SMS_URL=$(val ALERT_SMS_WEBHOOK_URL)
 SMS_TOKEN=$(val ALERT_SMS_WEBHOOK_TOKEN)
+SMS_TO=$(val ALERT_SMS_TO)
 TG_TOKEN=$(val ALERT_TELEGRAM_BOT_TOKEN)
 TG_CHAT=$(val ALERT_TELEGRAM_CHAT_ID)
 CH_CRIT=$(val ALERT_CHANNELS_CRITICAL); [ -n "$CH_CRIT" ] || CH_CRIT="email,webhook,sms,telegram"
@@ -60,24 +69,31 @@ GROUP_WAIT=$(duree ALERT_GROUP_WAIT 30s)
 # ---- quels canaux sont utilisables ? ----------------------------------------------------------------
 HAS_EMAIL=0; HAS_WEBHOOK=0; HAS_SMS=0; HAS_TG=0
 if [ -n "$EMAIL_TO_CRIT$EMAIL_TO_WARN" ]; then
-  if [ -n "$SMTP_HOST" ] && [ -n "$SMTP_FROM" ]; then HAS_EMAIL=1
-  else log "AVERTISSEMENT : destinataires email definis mais SMTP_HOST ou ALERT_EMAIL_FROM manque : canal email ignore"; fi
+  if [ -z "$SMTP_HOST" ] || [ -z "$SMTP_FROM" ]; then
+    log "AVERTISSEMENT : destinataires email definis mais SMTP_HOST ou ALERT_EMAIL_FROM manque : canal email ignore"
+  elif ! printf '%s' "$SMTP_HOST" | grep -Eq '^[A-Za-z0-9._-]+:[0-9]{1,5}$'; then
+    log "AVERTISSEMENT : SMTP_HOST doit etre de la forme hote:port (ex. smtp.exemple.org:587) : canal email ignore"
+  elif disabled email; then :
+  else HAS_EMAIL=1; fi
 fi
 if [ -n "$WEBHOOK_URL" ]; then
-  if url_ok "$WEBHOOK_URL"; then HAS_WEBHOOK=1; else log "AVERTISSEMENT : ALERT_WEBHOOK_URL n'est pas une URL http(s) : canal webhook ignore"; fi
+  if url_ok "$WEBHOOK_URL"; then disabled webhook || HAS_WEBHOOK=1; else log "AVERTISSEMENT : ALERT_WEBHOOK_URL n'est pas une URL http(s) : canal webhook ignore"; fi
 fi
 if [ -n "$SMS_URL" ]; then
-  if url_ok "$SMS_URL"; then HAS_SMS=1; else log "AVERTISSEMENT : ALERT_SMS_WEBHOOK_URL n'est pas une URL http(s) : canal sms ignore"; fi
+  if ! url_ok "$SMS_URL"; then log "AVERTISSEMENT : ALERT_SMS_WEBHOOK_URL n'est pas une URL http(s) sans espace : canal sms ignore"
+  elif ! printf '%s' "$SMS_TO" | grep -Eq '^\+?[0-9]{6,15}(,\+?[0-9]{6,15})*$'; then
+    log "AVERTISSEMENT : ALERT_SMS_TO absent ou invalide (numeros internationaux separes par des virgules, ex. +237690000001,+237690000002) : canal sms ignore"
+  elif disabled sms; then :
+  else HAS_SMS=1; fi
 fi
 if [ -n "$TG_TOKEN$TG_CHAT" ]; then
-  case "$TG_CHAT" in
-    ""|*[!0-9-]*|-) log "AVERTISSEMENT : ALERT_TELEGRAM_CHAT_ID doit etre numerique : canal telegram ignore" ;;
-    *) if [ -n "$TG_TOKEN" ]; then HAS_TG=1; else log "AVERTISSEMENT : ALERT_TELEGRAM_BOT_TOKEN manque : canal telegram ignore"; fi ;;
-  esac
+  if ! printf '%s' "$TG_CHAT" | grep -Eq '^-?[0-9]{1,18}$'; then
+    log "AVERTISSEMENT : ALERT_TELEGRAM_CHAT_ID doit etre un entier (18 chiffres au plus) : canal telegram ignore"
+  elif [ -z "$TG_TOKEN" ]; then log "AVERTISSEMENT : ALERT_TELEGRAM_BOT_TOKEN manque : canal telegram ignore"
+  elif disabled telegram; then :
+  else HAS_TG=1; fi
 fi
 TOTAL=$((HAS_EMAIL + HAS_WEBHOOK + HAS_SMS + HAS_TG))
-
-in_list() { case ",$2," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 
 # receiver NOM LISTE_CANAUX EMAIL_DESTINATAIRES : ecrit un recepteur avec les canaux voulus ET configures.
 receiver() {
@@ -106,7 +122,7 @@ receiver() {
     fi
     if [ "$HAS_SMS" = 1 ] && in_list sms "$list"; then
       n=$((n+1))
-      echo "      - url: $(q "$SMS_URL")"
+      echo "      - url: $(q "$SMS_URL$(case "$SMS_URL" in *\?*) printf '&' ;; *) printf '?' ;; esac)to=$(printf '%s' "$SMS_TO" | sed 's/+/%2B/g')")"
       echo "        send_resolved: false"
       if [ -n "$SMS_TOKEN" ]; then
         echo "        http_config:"
