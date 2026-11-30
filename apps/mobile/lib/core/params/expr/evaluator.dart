@@ -262,8 +262,13 @@ class Evaluator {
       case 'age_days':
         {
           final d = _date(eval(args[0]));
+          // `now` is a context variable (EXPRESSIONS.md): the engine reads no clock, like the TS twin. The
+          // caller passes the business date (`Dates.today()`, server `todayIn()`); absent or not a date: null_operand.
           final nowRaw = context['now'];
-          final now = nowRaw == null ? _today() : _date(nowRaw);
+          if (nowRaw is! String || !_isDateString(nowRaw.length > 10 ? nowRaw.substring(0, 10) : nowRaw)) {
+            throw const ExprError('null_operand');
+          }
+          final now = _date(nowRaw);
           return now.difference(d).inDays.toDouble();
         }
     }
@@ -291,10 +296,14 @@ class Evaluator {
     return [for (final a in args) _num(eval(a))];
   }
 
-  static DateTime _today() {
-    final n = DateTime.now();
-    return DateTime.utc(n.year, n.month, n.day);
+  /// Strict `YYYY-MM-DD` of an existing calendar day (TS `isDateString`).
+  static bool _isDateString(String s) {
+    if (s.length != 10 || _strictYmd.firstMatch(s) == null) return false;
+    final d = parseDateLoose(s);
+    return d != null && formatDate(d) == s;
   }
+
+  static final RegExp _strictYmd = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
   static DateTime _date(Object? v) {
     if (v == null) throw const ExprError('null_operand');

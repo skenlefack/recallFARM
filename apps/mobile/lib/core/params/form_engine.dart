@@ -1,6 +1,7 @@
 // Pure Dart — no Flutter imports.
 // Form engine (dossier 12 §6): visibility, requirement, computed fields, validation,
 // and mapping to entity payloads via `maps_to`.
+import '../util/dates.dart';
 import 'expr/expression.dart';
 
 class FieldSpec {
@@ -176,6 +177,9 @@ class FormEngine {
     });
     nsMap.addAll(computed);
     return <String, Object?>{
+      // `now` = business date of the business clock (`Dates.clock`) unless the caller gives one (journal date);
+      // the expression engine reads no clock (EXPRESSIONS.md, TS twin). The server callers pass `todayIn()`.
+      'now': Dates.today(),
       ...base,
       ns: nsMap,
       'form': <String, Object?>{...typed, ...computed},
