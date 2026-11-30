@@ -120,6 +120,9 @@ void main() {
     });
     expect(await store.refreshFromServer(api), isTrue);
     expect(api.calls, hasLength(2));
+    // Largest page of the API on every call (revue contrats v6 m2): 20 pages of 500 lines at most.
+    expect([for (final c in api.calls) (c.$3 as Map)['limit']], [500, 500]);
+    expect([for (final c in api.calls) (c.$3 as Map)['cursor']], [null, 'c2']);
     final shown = await store.load();
     expect(shown['messages_sms'], isTrue);
     expect(shown['cgu_confidentialite'], isTrue);

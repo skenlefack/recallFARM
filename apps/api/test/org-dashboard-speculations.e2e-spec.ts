@@ -267,6 +267,24 @@ describe("R-SPEC-5 — tableau de bord d'organisation, packs fictifs", () => {
       expect(check(bad.body, response('/v1/organisations/{id}/dashboard', 'get', '422'))).toEqual([]);
       expect(Object.keys(bad.body.error.fields)).toEqual(['disease']);
     }
+    // m3: an id that is not a UUID is a 422 with fields too.
+    const badId = await http.get('/v1/organisations/pas-un-uuid/dashboard').set(auth(org.token)).expect(422);
+    expect(check(badId.body, response('/v1/organisations/{id}/dashboard', 'get', '422'))).toEqual([]);
+    expect(badId.body.error.fields).toEqual({ id: 'UUID attendu' });
+    // m4: the cells are a oneOf: a masked cell that exposed its rate or its farm count would break the contract.
+    const cells = response('/v1/organisations/{id}/dashboard', 'get', '200');
+    const masked = ok.body.coverage.cells.find((c: any) => c.masked);
+    expect(check({ ...ok.body, coverage: { ...ok.body.coverage, cells: [{ ...masked, farms: 4 }] } }, cells)).not.toEqual([]);
+    expect(check({ ...ok.body, coverage: { ...ok.body.coverage, cells: [{ ...masked, rate: 50 }] } }, cells)).not.toEqual([]);
+  });
+
+  it('contract: pending_change of the organisation pack under review conforms to the schema', async () => {
+    const [p] = await sql(`INSERT INTO param_packs (code, level, scope_ref, title) VALUES ($1, 'org', $2, 'Pack org') RETURNING id`, [`org.contrat-${org.id.slice(0, 8)}`, org.id]);
+    const content = { pack: `org.contrat-${org.id.slice(0, 8)}`, version: '0.1.0', level: 'org', objects: [] };
+    await sql(`INSERT INTO param_pack_versions (pack_id, version, status, content, changelog) VALUES ($1, '0.1.0', 'en_revue', $2, 'Relecture demandée à Dr Test.')`, [p.id, content]);
+    const r = await dashboard(org, '?disease=mal_a').expect(200);
+    expect(r.body.pending_change).toMatchObject({ version: '0.1.0', status: 'en_revue', reviewer_name: 'Dr Test' });
+    expect(check(r.body, response('/v1/organisations/{id}/dashboard', 'get', '200'))).toEqual([]);
   });
 });
 

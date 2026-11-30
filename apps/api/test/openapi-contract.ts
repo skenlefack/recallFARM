@@ -62,7 +62,12 @@ export function check(value: unknown, schema: Schema, path = '$'): string[] {
     for (const [k, v] of Object.entries(o)) {
       if (s.properties[k]) errs.push(...check(v, s.properties[k], `${path}.${k}`));
       else if (s.additionalProperties === undefined || s.additionalProperties === false) errs.push(`${path}.${k}: non documente`);
+      else if (typeof s.additionalProperties === 'object') errs.push(...check(v, s.additionalProperties, `${path}.${k}`));
     }
+  }
+  // A map without declared properties (forced_counts, error.fields): every value against additionalProperties.
+  if (typeOf(value) === 'object' && !s.properties && s.additionalProperties && typeof s.additionalProperties === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) errs.push(...check(v, s.additionalProperties, `${path}.${k}`));
   }
   return errs;
 }

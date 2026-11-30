@@ -127,3 +127,108 @@ describe('Me_consents', () => {
     await http.get('/v1/me/consents?limit=501').set(auth).expect(422);
   });
 });
+
+describe('revue contrats v6 : POST idempotents sans reecriture, curseurs forges, pagination par cles', () => {
+  const forge = (raw: string) => Buffer.from(raw).toString('base64url');
+
+  it('M1: replaying a consent POST returns the stored line unchanged (dates included)', async () => {
+    const auth = await login('+237690008811');
+    const body = { id: randomUUID(), scope: 'messages_sms', granted: false, text_version: '2026-10' };
+    const first = await http.post('/v1/me/consents').set(auth).send(body).expect(201);
+    await new Promise((r) => setTimeout(r, 30));
+    const again = await http.post('/v1/me/consents').set(auth).send({ ...body, granted: true }).expect(201);
+    expect(again.body).toEqual(first.body);
+    const [row] = await sql(`SELECT granted, granted_at, revoked_at FROM consents WHERE id = $1`, [body.id]);
+    expect(row.granted).toBe(false);
+    expect(new Date(row.granted_at).toISOString()).toBe(first.body.granted_at);
+    expect(new Date(row.revoked_at).toISOString()).toBe(first.body.revoked_at);
+  });
+
+  it("M1: the id of another account's consent is a 409 revealing nothing; that line stays intact", async () => {
+    const a = await login('+237690008812');
+    const b = await login('+237690008813');
+    const id = randomUUID();
+    await http.post('/v1/me/consents').set(a).send({ id, scope: 'cgu_confidentialite', granted: true, text_version: '2026-10' }).expect(201);
+    const before = await sql(`SELECT * FROM consents WHERE id = $1`, [id]);
+    const r = await http.post('/v1/me/consents').set(b).send({ id, scope: 'partage_organisation', granted: true, text_version: '2026-10' }).expect(409);
+    expect(r.body.error.code).toBe('CONFLICT');
+    expect(JSON.stringify(r.body)).not.toContain('cgu_confidentialite');
+    expect(await sql(`SELECT * FROM consents WHERE id = $1`, [id])).toEqual(before);
+    expect((await http.get('/v1/me/consents').set(b).expect(200)).body.data).toEqual([]);
+  });
+
+  it("M1 (sweep): the id of another farm's mating check is a 409, its check stays intact; a replay of the same farm keeps the stored check", async () => {
+    const farmer = async (phone: string) => {
+      const auth = await login(phone);
+      const farm = randomUUID();
+      await http.post('/v1/farms').set(auth).send({ id: farm, name: 'F', speculations: ['chien'], country: 'CM' }).expect(201);
+      const dog = async (sex: 'M' | 'F') => {
+        const id = randomUUID();
+        await http.post(`/v1/farms/${farm}/dogs`).set(auth).send({ id, name: sex, sex, birth_date: '2023-01-01' }).expect(201);
+        return id;
+      };
+      return { auth, farm, sire: await dog('M'), dam: await dog('F') };
+    };
+    const a = await farmer('+237690008814');
+    const b = await farmer('+237690008815');
+    const id = randomUUID();
+    await http.post('/v1/mating-checks').set(a.auth).send({ id, species: 'chien', sire_id: a.sire, dam_id: a.dam }).expect(200);
+    const before = await sql(`SELECT * FROM mating_checks WHERE id = $1`, [id]);
+    expect(before[0].farm_id).toBe(a.farm);
+    await http.post('/v1/mating-checks').set(b.auth).send({ id, species: 'chien', sire_id: b.sire, dam_id: b.dam }).expect(409);
+    expect(await sql(`SELECT * FROM mating_checks WHERE id = $1`, [id])).toEqual(before);
+    await http.post('/v1/mating-checks').set(a.auth).send({ id, species: 'chien', sire_id: a.sire, dam_id: a.dam, threshold: 0.5 }).expect(200);
+    expect(await sql(`SELECT * FROM mating_checks WHERE id = $1`, [id])).toEqual(before);
+  });
+
+  it('M2: forged offset cursors (1e300, 1e400, 1.5, -1) and keyset cursors are 422 fields.cursor, never 500', async () => {
+    const auth = await login('+237690008816');
+    for (const raw of ['{"o":1e300}', '{"o":1e400}', '{"o":1.5}', '{"o":-1}']) {
+      const r = await http.get(`/v1/farms?cursor=${forge(raw)}`).set(auth).expect(422);
+      expect(r.body.error.fields).toEqual({ cursor: 'curseur invalide' });
+    }
+    for (const raw of ['{"o":10}', '{"k":"2026-11-30T08:00:00Z","i":"x"}']) {
+      const r = await http.get(`/v1/me/consents?cursor=${forge(raw)}`).set(auth).expect(422);
+      expect(r.body.error.fields).toEqual({ cursor: 'curseur invalide' });
+    }
+  });
+
+  it('m1: a consent recorded between two pages repeats no line and loses none (keyset on created_at, id)', async () => {
+    const auth = await login('+237690008817');
+    const ids: string[] = [];
+    for (const scope of ['cgu_confidentialite', 'partage_organisation', 'partage_veterinaire', 'messages_sms']) {
+      const id = randomUUID();
+      await http.post('/v1/me/consents').set(auth).send({ id, scope, granted: true, text_version: '2026-10' }).expect(201);
+      ids.push(id);
+    }
+    const page1 = await http.get('/v1/me/consents?limit=2').set(auth).expect(200);
+    await http.post('/v1/me/consents').set(auth).send({ id: randomUUID(), scope: 'messages_whatsapp', granted: true, text_version: '2026-10' }).expect(201);
+    const page2 = await http.get(`/v1/me/consents?limit=2&cursor=${page1.body.next_cursor}`).set(auth).expect(200);
+    const seen = [...page1.body.data, ...page2.body.data].map((c: any) => c.id);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen).toEqual([...ids].reverse());
+    expect(page2.body.next_cursor).toBeNull();
+    const [idx] = await sql(`SELECT indexdef FROM pg_indexes WHERE indexname = 'consents_user_created_id_idx'`);
+    expect(idx.indexdef).toContain('(user_id, created_at DESC, id DESC)');
+  });
+
+  it('m5: validate with warnings, forcible and forced_counts conforms to the schema (types of the map values included)', async () => {
+    const owner = await login('+237690008818');
+    const farm = randomUUID();
+    await http.post('/v1/farms').set(owner).send({ id: farm, name: 'Chiens', speculations: ['chien'], country: 'CM' }).expect(201);
+    await http.post(`/v1/farms/${farm}/dogs`).set(owner).send({ id: randomUUID(), name: 'Rex', sex: 'M', birth_date: '2024-01-01' }).expect(201);
+    const author = await login('+237690008819', ['param_author']);
+    const draft = await http.post('/v1/studio/packs/filiere.canin/versions').set(author).send({}).expect(201);
+    const content = { ...draft.body.content, entities: {}, speculations: draft.body.content.speculations.filter((s: string) => s !== 'dressage') };
+    await http.patch(`/v1/studio/versions/${draft.body.id}`).set(author).send({ content }).expect(200);
+    const v = await http.post(`/v1/studio/versions/${draft.body.id}/validate`).set(author).expect(200);
+    // Every dog of the base depends on filiere.canin (the mating-check test created some): the exact count of the base.
+    const [{ n }] = await sql(`SELECT count(*)::int AS n FROM dogs WHERE deleted_at IS NULL`);
+    expect(v.body).toMatchObject({ valid: false, forced_counts: { dog: n } });
+    expect(v.body.warnings.map((w: any) => w.path)).toContain('speculations');
+    expect(v.body.forcible.map((e: any) => e.path)).toEqual(['entities.dog']);
+    expect(check(v.body, response('/v1/studio/versions/{id}/validate', 'post', '200'))).toEqual([]);
+    // The checker reads the values of forced_counts (integer): a forged answer would be reported.
+    expect(check({ ...v.body, forced_counts: { dog: 'x' } }, response('/v1/studio/versions/{id}/validate', 'post', '200'))).toEqual(['$.forced_counts.dog: type string, attendu integer']);
+  });
+});
