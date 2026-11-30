@@ -5,10 +5,10 @@
  * Runs against TEST_DATABASE_URL (schema reset + migrations + seed).
  */
 import { createHmac, randomUUID } from 'crypto';
-import { mkdtempSync } from 'fs';
+import { mkdtempSync, readFileSync } from 'fs';
 import { importJWK, jwtVerify } from 'jose';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import { Client } from 'pg';
 import request from 'supertest';
 import { deflatedZip, workbookEntries } from './xlsx-fixtures';
@@ -132,7 +132,10 @@ describe('pilot journey', () => {
     // RG-PAR-03: the version SERVED to the farm (its manifest), never a number written here (ENGINES.md v3, R-SPEC-7).
     const manifest = await http.get(`/v1/params/manifest?farm_id=${farmId}`).set(auth(token)).expect(200);
     const served = manifest.body.find((m: any) => m.pack === 'filiere.volaille').version;
-    expect(r.body.param_version).toContain(`filiere.volaille@${served}`);
+    // ...and the version of the repository source the base was started on (an independent reference, revue m6).
+    const source = JSON.parse(readFileSync(resolve(__dirname, '../../../packages/params/packs/filiere.volaille.json'), 'utf8')).version;
+    expect(served).toBe(source);
+    expect(r.body.param_version.split('+').filter((p: string) => p.startsWith('filiere.volaille@'))).toEqual([`filiere.volaille@${source}`]);
 
     const rem = await http.get(`/v1/reminders?farm_id=${farmId}`).set(auth(token)).expect(200);
     const steps = rem.body.data.map((x: any) => x.step);

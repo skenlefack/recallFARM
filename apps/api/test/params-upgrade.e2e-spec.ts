@@ -1095,4 +1095,37 @@ describe('R-SPEC-6 — pays.CM@1.1.0 publie, demarrage sur les sources 1.2.0 (fu
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     expect(await app.get(require('../src/params/params.service').ParamsService).countryTimezone('CM')).toBe(source.timezone);
   });
+
+  it('m4: a studio rollback 1.2.0 -> 1.1.0 (no zone) is refused, 422 « fuseau obligatoire »; a draft without zone fails validation', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const studio = app!.get(require('../src/studio/studio.service').StudioService);
+    const publisher = { id: '00000000-0000-4000-8000-0000000002a3', phone: '+237690009903', platform_roles: ['param_publisher'] };
+    const author = { id: '00000000-0000-4000-8000-0000000002a1', phone: '+237690009901', platform_roles: ['param_author'] };
+    await expect(studio.rollback(publisher, 'pays.CM', { to_version: '1.1.0', reason: 'retour sans fuseau' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      extra: { fields: { to_version: expect.stringContaining('fuseau obligatoire') } },
+    });
+    expect((await paysCmVersions()).find((r) => r.status === 'publie')!.version).toBe('1.2.0');
+    const draft = await studio.createDraft(author, 'pays.CM', {});
+    const { timezone: _tz, ...content } = draft.content;
+    await studio.patch(author, draft.id, { content });
+    const v = await studio.validate(author, draft.id);
+    expect(v.errors).toEqual([expect.objectContaining({ path: 'timezone', message: expect.stringContaining('fuseau obligatoire') })]);
+    await studio.patch(author, draft.id, { content: { ...content, timezone: '+01:00' } });
+    expect((await studio.validate(author, draft.id)).errors).toEqual([expect.objectContaining({ path: 'timezone', message: expect.stringContaining('fuseau inconnu') })]);
+  });
+
+  it('M1: a country source whose zone is not a canonical IANA name is never published: teste + journal error', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const errors = jest.spyOn(require('@nestjs/common').Logger.prototype, 'error');
+    process.env.PACKS_DIR = sourcesWith((d) => ({ ...d, version: '1.3.0', timezone: '+01:00' }), 'pays.CM.json', SOURCE_PACKS);
+    reloadConfig();
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    expect(await app!.get(require('../src/params/params.service').ParamsService).ensureSourcePacks()).toBe(1);
+    expect((await paysCmVersions()).filter((r) => r.version === '1.3.0').map((r) => r.status)).toEqual(['teste']);
+    expect(errors.mock.calls.map((c) => String(c[0])).some((l) => l.startsWith('pays.CM@1.3.0') && l.includes('timezone : fuseau IANA canonique attendu (+01:00)'))).toBe(true);
+    errors.mockRestore();
+    process.env.PACKS_DIR = SOURCE_PACKS;
+    reloadConfig();
+  });
 });
