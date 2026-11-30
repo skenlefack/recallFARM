@@ -140,12 +140,37 @@ void main() {
     expect((await db.getKvJson('session'))?['farm_id'], isNull);
   });
 
-  test('idempotent: the list comes again at every pull', () async {
-    await db.purgeFarms({_fA}, ownerUserId: kUserId);
+  test('m3: the same list at the next pull deletes nothing, returns nothing and notifies nothing', () async {
     expect(await db.purgeFarms({_fA}, ownerUserId: kUserId), {_fA});
+    final seen = <String>[];
+    final sub = db.changes.listen(seen.add);
+    expect(await db.purgeFarms({_fA}, ownerUserId: kUserId), isEmpty);
+    await Future<void>.delayed(Duration.zero);
+    expect(seen, isEmpty);
+    await sub.cancel();
     expect(await _rowsOf(db, _fA, 'a'), 0);
     expect(await _rowsOf(db, _fB, 'b'), 14);
   });
+
+  test('m1: cached certificates of its acts and reminder overrides of its subjects go in the same purge', () async {
+    for (final e in ['a-h1', 'a-h2', 'a-h3', 'b-h1']) {
+      await db.setKv('cert.$e', '{"qr":"x"}');
+    }
+    await db.setKvJson(kReminderOverridesKey, {
+      'a-d1:rage_1': {'snoozed_until': '2026-03-01'},
+      'a-b1:newcastle_1': {'cancelled': true},
+      'b-d1:rage_1': {'snoozed_until': '2026-03-02'},
+    });
+    await db.purgeFarms({_fA}, ownerUserId: kUserId);
+    for (final e in ['a-h1', 'a-h2', 'a-h3']) {
+      expect(await db.getKv('cert.$e'), isNull, reason: e);
+    }
+    expect(await db.getKv('cert.b-h1'), isNotNull);
+    expect(await db.getKvJson(kReminderOverridesKey), {
+      'b-d1:rage_1': {'snoozed_until': '2026-03-02'},
+    });
+  });
+
 
   group('SyncEngine', () {
     late FakeSession session;
@@ -202,6 +227,33 @@ void main() {
       expect(engine.lastRevocation!.seq, seq);
     });
 
+    test('m3: a second pull with the same id notifies nothing and switches nothing', () async {
+      await engine.applyRevocations({_fA});
+      final seq = engine.lastRevocation!.seq;
+      var notified = 0;
+      void count() => notified++;
+      engine.addListener(count);
+      final dbChanges = <String>[];
+      final sub = db.changes.listen(dbChanges.add);
+      session.farms.clear();
+      await engine.applyRevocations({_fA});
+      await Future<void>.delayed(Duration.zero);
+      expect(notified, 0);
+      expect(dbChanges, isEmpty);
+      expect(session.farms, isEmpty, reason: 'no new switch');
+      expect(engine.lastRevocation!.seq, seq);
+      engine.removeListener(count);
+      await sub.cancel();
+    });
+
+    test('m3: the active farm is revoked and already absent (earlier purge, switch not done): switch now', () async {
+      await db.purgeFarms({_fA}, ownerUserId: kUserId);
+      session.farmId = _fA;
+      await engine.applyRevocations({_fA});
+      expect(session.farmId, _fOwn);
+      expect(engine.lastRevocation!.farmName, '', reason: 'name unknown: the app says « a farm »');
+    });
+
     test('a revoked farm that is not the active one: purged, the session stays', () async {
       session.farmId = _fB;
       await engine.applyRevocations({_fA});
@@ -232,7 +284,7 @@ void main() {
       expect(rejected['b-b2']!.status, 'deleted');
       expect(rejected['b-b2']!.lastError, 'Supprimé par le propriétaire : cette modification n\'a pas été envoyée.');
       expect(rejected['b-h3']!.status, 'rejected');
-      expect(rejected['b-h3']!.lastError, 'Votre rôle ne permet pas de décompter le stock');
+      expect(rejected['b-h3']!.lastError, 'FORBIDDEN: Votre rôle ne permet pas de décompter le stock');
       await db.retryRejected();
       push = const {'applied': [], 'conflicts': [], 'rejected': []};
       pushes.clear();
@@ -244,11 +296,12 @@ void main() {
     });
   });
 
-  test('rejectedLabel: message, else code, else the raw value', () {
-    expect(SyncEngine.rejectedLabel({'code': 'X', 'message': 'Texte'}), 'Texte');
-    expect(SyncEngine.rejectedLabel({'code': 'X'}), 'X');
-    expect(SyncEngine.rejectedLabel('brut'), 'brut');
-    expect(SyncEngine.rejectedLabel(null), 'rejected');
+  test('rejectionText: CODE: message (Settings recognises RG-CON-01:), else code, else message, else raw', () {
+    expect(SyncEngine.rejectionText({'code': 'X', 'message': 'Texte'}), 'X: Texte');
+    expect(SyncEngine.rejectionText({'code': 'X'}), 'X');
+    expect(SyncEngine.rejectionText({'message': 'Texte'}), 'Texte');
+    expect(SyncEngine.rejectionText('brut'), 'brut');
+    expect(SyncEngine.rejectionText(null), 'rejected');
   });
 
   test('canWriteFinance: the vétérinaire of the farm organisation is not offered stock; owner and others are', () {
