@@ -31,9 +31,9 @@ x-pitr-env: &pitr-env
 services:
   postgres:
     build:
-      context: .
-      dockerfile: infra/postgres/Dockerfile
-    image: ${REGISTRY:-recallfarm}/postgres:16-3.5-bookworm
+      context: infra/postgres
+      dockerfile: Dockerfile
+    image: ${REGISTRY:-recallfarm}/postgres:${PG_IMAGE_TAG:-16.16-pg3.5.3-r1}
     # archive_timeout=60 : un segment WAL est archive au plus tard 60 s apres une ecriture (RPO cible <= 5 min).
     command:
       - postgres
@@ -52,7 +52,7 @@ services:
 
   pgbackrest:
     restart: unless-stopped
-    image: ${REGISTRY:-recallfarm}/postgres:16-3.5-bookworm
+    image: ${REGISTRY:-recallfarm}/postgres:${PG_IMAGE_TAG:-16.16-pg3.5.3-r1}
     user: postgres
     entrypoint: ["/bin/sh", "/scripts/pgbackrest-loop.sh"]
     mem_limit: 256m

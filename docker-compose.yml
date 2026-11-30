@@ -87,9 +87,10 @@ services:
     <<: *restart
     # Image maison Debian 12 (ADR-012) : postgres:16-bookworm@sha256 + PostGIS 3.5.3 + pgBackRest. Construite par `up --build`.
     build:
-      context: .
-      dockerfile: infra/postgres/Dockerfile
-    image: ${REGISTRY:-recallfarm}/postgres:16-3.5-bookworm
+      context: infra/postgres
+      dockerfile: Dockerfile
+    # Tag versionne (revue M6) : monter le suffixe -rN a chaque reconstruction voulue ; l'image precedente reste sur le serveur.
+    image: ${REGISTRY:-recallfarm}/postgres:${PG_IMAGE_TAG:-16.16-pg3.5.3-r1}
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-recallfarm}
       POSTGRES_USER: ${POSTGRES_USER:-recallfarm}
@@ -104,7 +105,8 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      # Sonde de l'image (infra/postgres/healthcheck.sh) : serveur pret ET aucune collation perimee (volume Debian 11 : migrate et api ne demarrent pas).
+      test: ["CMD-SHELL", "rf-healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -215,7 +217,7 @@ services:
   backup:
     <<: *restart
     profiles: ["backup"]
-    image: ${REGISTRY:-recallfarm}/postgres:16-3.5-bookworm
+    image: ${REGISTRY:-recallfarm}/postgres:${PG_IMAGE_TAG:-16.16-pg3.5.3-r1}
     entrypoint: ["/bin/sh", "/scripts/backup-loop.sh"]
     environment:
       PGHOST: postgres
@@ -238,6 +240,8 @@ services:
 
 volumes:
   pgdata:
+    # Nom explicite : permet un volume neuf pour la migration (PGDATA_VOLUME=recallfarm_pgdata_deb12) sans toucher a apikeys (DEPLOIEMENT 6.5).
+    name: ${PGDATA_VOLUME:-recallfarm_pgdata}
   redisdata:
   apikeys:
   exports:

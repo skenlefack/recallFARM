@@ -4,14 +4,14 @@
 #   ephemeral-pg.sh verify <recallfarm-....bundle[.enc]>   # restore-verify.sh dans le conteneur jetable
 #   ephemeral-pg.sh selftest                               # test-backup-restore.sh (cas nominal + echecs)
 # Variables : BACKUP_PASSPHRASE_FILE (chemin HOTE, archive chiffree), MIN_MIGRATIONS, RESTORE_PG_IMAGE
-#   (defaut : image de production recallfarm/postgres:16-3.5-bookworm, construite au besoin par infra/postgres/Dockerfile), RESTORE_MEM (1g),
+#   (defaut : image de production recallfarm/postgres:<PG_IMAGE_TAG de docker-compose.yml>, construite au besoin par infra/postgres/Dockerfile), RESTORE_MEM (1g),
 #   BACKUP_METRICS_DIR (chemin hote ; defaut <dossier de l'archive>/.metrics) pour la metrique de drill.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash sous Windows : ne pas convertir les chemins passes a docker
 umask 077
 HERE="$(cd "$(dirname "$0")" && pwd)"
 hostpath() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); }
-. "$HERE/pg-image.sh"; IMAGE="$(rf_pg_image)"
+. "$HERE/pg-image.sh"; IMAGE="$(rf_pg_image)" || exit 1
 NAME="rf-restore-eph-$$"
 MODE="${1:?usage: ephemeral-pg.sh verify <fichier> | selftest}"
 ARGS=(-v "$(hostpath "$HERE"):/scripts:ro")

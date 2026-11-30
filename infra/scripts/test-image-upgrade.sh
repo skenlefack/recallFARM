@@ -10,7 +10,7 @@ export MSYS_NO_PATHCONV=1
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 hostpath() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); }
 OLD="${1:-postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07}"
-. "$ROOT/infra/scripts/pg-image.sh"; NEW="${2:-$(rf_pg_image)}"
+. "$ROOT/infra/scripts/pg-image.sh"; NEW="${2:-$(rf_pg_image)}" || exit 1
 T="$(mktemp -d)"; mkdir -p "$T/bk"; (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$T/pass")
 VOL="rf-upgrade-vol-$$"; C="rf-upgrade-$$"
 cleanup() { docker rm -f "$C" >/dev/null 2>&1 || true; docker volume rm "$VOL" >/dev/null 2>&1 || true; rm -rf "$T"; }
@@ -25,6 +25,14 @@ start() { # $1 image
   for _ in $(seq 1 60); do docker exec "$C" pg_isready -h 127.0.0.1 -U recallfarm >/dev/null 2>&1 && return 0; sleep 1; done
   ko "demarrage de $1"
 }
+# Locale suedoise generee dans le conteneur (le test, pas la production : RecallFarm ne declare aucune collation libc explicite).
+# Mesure : sv_SE ordonne autrement sous glibc 2.31 et 2.36 (ex. 'W1' < 'v2' sous 2.31, l'inverse sous 2.36) ; en_US, fr_FR, cs_CZ, tr_TR, da_DK,
+# pl_PL, hu_HU et et_EE donnent le MEME ordre sur 1,7 million de chaines : sans cette locale, aucun index libc ne peut etre rendu faux.
+ensure_sv() { docker exec -u root "$C" localedef -i sv_SE -f UTF-8 sv_SE.UTF-8; docker restart "$C" >/dev/null
+  for _ in $(seq 1 60); do docker exec "$C" pg_isready -h 127.0.0.1 -U recallfarm >/dev/null 2>&1 && return 0; sleep 1; done; ko "redemarrage"; }
+amcheck_sv() { local rc=0; docker exec "$C" pg_amcheck -U recallfarm -d recallfarm --install-missing --heapallindexed -i rf_sv_idx 2>&1 || rc=$?
+  docker exec "$C" psql -U recallfarm -d recallfarm -At -c "DROP EXTENSION IF EXISTS amcheck" >/dev/null 2>&1   # --install-missing l'installe : ne pas la laisser
+  return $rc; }
 sql() { docker exec "$C" psql -U recallfarm -d recallfarm -At -v ON_ERROR_STOP=1 -c "$1"; }
 info() { echo "$(docker exec "$C" postgres --version) | $(docker exec "$C" sh -c 'ldd --version | head -1') | postgis ext $(sql "SELECT extversion FROM pg_extension WHERE extname='postgis'")"; }
 
@@ -45,12 +53,32 @@ DIST_OLD=$(sql "SELECT round(ST_Distance((SELECT location FROM farms WHERE id=1)
 log "A. dump chiffre fait sur l'ancienne image"
 docker exec -e PGUSER=recallfarm -e PGHOST=127.0.0.1 -e PGDATABASE=recallfarm -e BACKUP_DIR=/backups -e BACKUP_PASSPHRASE_FILE=/run/p/pass "$C" sh /scripts/backup.sh
 F=$(ls "$T/bk"/*.bundle.enc)
+OLDGLIBC=$(docker exec "$C" sh -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')
+[ "$(sql "SELECT datcollversion FROM pg_database WHERE datname='recallfarm'")" = "$OLDGLIBC" ] || ko "datcollversion de l'ancien volume devrait etre $OLDGLIBC"
+log "M8 : ancien volume, datcollversion = $OLDGLIBC (assertion)"
+ensure_sv
+sql "CREATE COLLATION rf_sv (provider = libc, locale = 'sv_SE.utf8'); CREATE TABLE sv (s text COLLATE rf_sv NOT NULL);   INSERT INTO sv SELECT chr(a) || chr(b) FROM generate_series(32,126) a, generate_series(32,126) b; CREATE UNIQUE INDEX rf_sv_idx ON sv (s)" >/dev/null
+SV_N=$(sql "SELECT count(*) FROM sv"); SV_MD5=$(sql "SELECT md5(string_agg(s, '|' ORDER BY s COLLATE \"C\")) FROM sv")
+amcheck_sv >/dev/null || ko "pg_amcheck doit etre propre sur l'ancien volume avant la montee"
+log "M8 : index unique libc sv_SE sur $SV_N chaines, pg_amcheck propre sur l'ancienne image"
 docker rm -f "$C" >/dev/null   # un seul conteneur lourd a la fois
 log "A. restauration verifiee sur la NOUVELLE image"
 RESTORE_PG_IMAGE="$NEW" MIN_MIGRATIONS=3 BACKUP_PASSPHRASE_FILE="$T/pass" bash "$ROOT/infra/scripts/ephemeral-pg.sh" verify "$F" || ko "restauration sur la nouvelle image"
 
 log "B. montee en place : meme volume, nouvelle image"
 start "$NEW"
+ensure_sv
+NEWGLIBC=$(docker exec "$C" sh -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')
+[ "$OLDGLIBC" != "$NEWGLIBC" ] || ko "glibc identique ($NEWGLIBC) : ce test suppose un changement de glibc"
+DBV="$(sql "SELECT datcollversion || ' ' || pg_database_collation_actual_version(oid) FROM pg_database WHERE datname='recallfarm'")"
+[ "$DBV" = "$OLDGLIBC $NEWGLIBC" ] || ko "apres ouverture : datcollversion/actuelle attendues '$OLDGLIBC $NEWGLIBC', recu '$DBV'"
+log "M8 : apres ouverture par la nouvelle image : datcollversion $OLDGLIBC, version reelle $NEWGLIBC (assertions)"
+docker exec "$C" rf-healthcheck >/dev/null 2>&1 && ko "B1 : la sonde de sante devrait etre en echec (collation perimee)"
+log "B1 : rf-healthcheck en echec sur le volume ouvert en place (attendu)"
+if AM_OUT=$(amcheck_sv); then ko "M8 : pg_amcheck devrait detecter l'index sv_SE devenu faux apres glibc $OLDGLIBC -> $NEWGLIBC"; fi
+log "M8 : pg_amcheck DETECTE l'index perime ($(echo "$AM_OUT" | grep -ciE 'order|violat|ERROR') ligne(s) d'erreur ; ex. : $(echo "$AM_OUT" | grep -iE 'ERROR|order' | head -1 | cut -c1-150))"
+MISS=$(sql "SET enable_seqscan=off; SET enable_hashjoin=off; SET enable_mergejoin=off; SET enable_bitmapscan=off; SELECT count(*) FROM sv a WHERE NOT EXISTS (SELECT 1 FROM sv b WHERE b.s = a.s)" | tail -1)
+log "M8 : lignes introuvables par l'index (recherche par egalite, sans erreur) AVANT REINDEX : $MISS sur $SV_N"
 log "APRES ouverture : $(info)"
 sql "SELECT extversion FROM pg_extension WHERE extname='postgis'" | grep -q . || ko "extension absente"
 # NE PAS lancer update-postgis.sh de l'image : on met a jour explicitement CHAQUE extension installee (ALTER EXTENSION ... UPDATE).
@@ -63,20 +91,25 @@ BADEXT=$(sql "SELECT string_agg(e.extname || ' ' || e.extversion || ' <> ' || a.
 log "extversion = default_version pour toutes les extensions : $(sql "SELECT string_agg(extname || ' ' || extversion, ', ' ORDER BY extname) FROM pg_extension")"
 log "APRES ALTER EXTENSION postgis UPDATE : $(info)"
 log "collation : $(sql "SELECT datname || ' ' || coalesce(datcollversion,'-') || ' -> ' || coalesce(pg_database_collation_actual_version(oid),'-') FROM pg_database WHERE datname='recallfarm'")"
-OLDGLIBC=$(docker run --rm --entrypoint sh "$OLD" -c 'ldd --version | head -1 | grep -o "[0-9.]*$"'); NEWGLIBC=$(docker exec "$C" sh -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')
-if [ "$OLDGLIBC" != "$NEWGLIBC" ]; then
-  log "glibc $OLDGLIBC -> $NEWGLIBC : REINDEX DATABASE obligatoire"
-  # Controle AVANT reindexation (informatif : un index trie avec l'ancienne glibc peut etre faux sans que rien ne le signale) :
-  AM=$(docker exec -e PGUSER=recallfarm "$C" pg_amcheck -d recallfarm --install-missing --heapallindexed 2>&1 | grep -c -iE "^(btree|heap) index|ERROR|corrupt" || true)
-  log "pg_amcheck avant REINDEX : $AM anomalie(s) signalee(s) (0 = les donnees de ce test ne depassent pas les cas ou la glibc change l'ordre)"
-  sql "REINDEX DATABASE recallfarm" >/dev/null; sql "ALTER DATABASE recallfarm REFRESH COLLATION VERSION" >/dev/null
-  # Collations ICU explicites (cas general ; RecallFarm n'en declare pas) : rafraichir la version APRES le REINDEX.
-  sql "SELECT format('ALTER COLLATION %s REFRESH VERSION', oid::regcollation) FROM pg_collation WHERE collprovider = 'i' AND collversion IS DISTINCT FROM pg_collation_actual_version(oid)" | while read -r q; do [ -z "$q" ] || sql "$q" >/dev/null 2>&1; done
-  docker exec -e PGUSER=recallfarm "$C" pg_amcheck -d recallfarm --heapallindexed >/dev/null 2>&1 || ko "pg_amcheck en echec APRES REINDEX"
-  log "pg_amcheck apres REINDEX : propre ; collation : $(sql "SELECT coalesce(datcollversion,'-') || ' = ' || coalesce(pg_database_collation_actual_version(oid),'-') FROM pg_database WHERE datname='recallfarm'")"
-else
-  log "glibc inchangee ($NEWGLIBC) : pas de REINDEX necessaire"
-fi
+log "glibc $OLDGLIBC -> $NEWGLIBC : REINDEX DATABASE obligatoire"
+sql "REINDEX DATABASE recallfarm" >/dev/null
+for d in recallfarm postgres template1; do
+  docker exec "$C" psql -U recallfarm -d "$d" -At -v ON_ERROR_STOP=1 -c "ALTER DATABASE \"$d\" REFRESH COLLATION VERSION" >/dev/null || ko "REFRESH COLLATION VERSION $d"
+done
+# Collations explicites (libc ou ICU ; RecallFarm n'en declare aucune) : rafraichir la version APRES le REINDEX.
+# (un seul bloc SQL : initdb importe ~800 collations ICU, une commande par collation serait tres lente)
+sql "DO \$\$ DECLARE r record; BEGIN FOR r IN SELECT oid::regcollation AS c FROM pg_collation WHERE collprovider IN ('i','c') AND collversion IS NOT NULL AND collversion IS DISTINCT FROM pg_collation_actual_version(oid) LOOP EXECUTE format('ALTER COLLATION %s REFRESH VERSION', r.c); END LOOP; END \$\$" >/dev/null || ko "ALTER COLLATION ... REFRESH VERSION"
+amcheck_sv >/dev/null || ko "pg_amcheck en echec APRES REINDEX"
+sql "DROP EXTENSION IF EXISTS amcheck" >/dev/null   # installee par pg_amcheck --install-missing : ne pas la laisser
+DBV="$(sql "SELECT datcollversion || ' ' || pg_database_collation_actual_version(oid) FROM pg_database WHERE datname='recallfarm'")"
+[ "$DBV" = "$NEWGLIBC $NEWGLIBC" ] || ko "apres correction : datcollversion devrait valoir la version reelle ($DBV)"
+[ "$(sql "SELECT count(*) FROM pg_collation WHERE collversion IS DISTINCT FROM pg_collation_actual_version(oid) AND collversion IS NOT NULL")" = 0 ] || ko "collation explicite encore perimee"
+[ "$(sql "SELECT count(*) FROM pg_index WHERE NOT indisvalid")" = 0 ] || ko "index invalide apres REINDEX"
+MISS=$(sql "SET enable_seqscan=off; SET enable_hashjoin=off; SET enable_mergejoin=off; SET enable_bitmapscan=off; SELECT count(*) FROM sv a WHERE NOT EXISTS (SELECT 1 FROM sv b WHERE b.s = a.s)" | tail -1)
+[ "$MISS" = 0 ] || ko "lignes introuvables par l'index apres REINDEX : $MISS"
+[ "$(sql "SELECT md5(string_agg(s, '|' ORDER BY s COLLATE \"C\")) FROM sv")" = "$SV_MD5" ] || ko "donnees de sv alterees"
+docker exec "$C" rf-healthcheck >/dev/null 2>&1 || ko "B1 : la sonde de sante devrait etre OK apres correction"
+log "M8 : apres REINDEX + REFRESH : datcollversion $NEWGLIBC = $NEWGLIBC, indisvalid partout, pg_amcheck propre, 0 ligne introuvable, sonde de sante OK (assertions)"
 [ "$(sql 'SELECT count(*) FROM farms')" = 200 ] || ko "lignes perdues"
 [ "$(sql "SELECT round(ST_Distance((SELECT location FROM farms WHERE id=1),(SELECT location FROM farms WHERE id=2)))")" = "$DIST_OLD" ] || ko "distance differente apres montee"
 [ "$(sql "SELECT count(*) FROM farms WHERE name > 'Ferme 5' AND name < 'Ferme 6'")" = "$RANGE_OLD" ] || ko "compte de la plage de noms different apres montee"

@@ -11,7 +11,7 @@ on:
     - cron: "17 3 1 * *"
   workflow_dispatch:
   pull_request:
-    paths: ["infra/scripts/**", "infra/postgres/**", "docker-compose.pitr.yml", ".github/workflows/restore-drill.yml"]
+    paths: ["infra/scripts/**", "infra/postgres/**", "docker-compose.yml", "docker-compose.pitr.yml", ".github/workflows/restore-drill.yml"]
 
 permissions:
   contents: read
@@ -21,14 +21,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Image de production (Debian 12, ADR-012) : le drill tourne dans l'image qui sert la base, sur un service jetable.
-      - run: docker build -q -t recallfarm/postgres:16-3.5-bookworm infra/postgres
+      # Image de production (Debian 12, ADR-012), RECONSTRUITE chaque mois sans cache et en retirant la base a jour (--pull --no-cache) :
+      # c'est la reconstruction volontaire qui detecte une archive PGDG retiree ou une base disparue (ADR-012, risque ouvert).
+      - run: |
+          TAG="recallfarm/postgres:$(sed -n 's/.*PG_IMAGE_TAG:-\([^}]*\)}.*/\1/p' docker-compose.yml | head -1)"
+          echo "PGIMG=$TAG" >> "$GITHUB_ENV"
+          docker build --pull --no-cache -q -t "$TAG" infra/postgres
       - name: Drill backup.sh -> restore-verify.sh dans l'image de production
         run: |
           docker network create drill
-          docker run -d --name db --network drill -e POSTGRES_USER=recallfarm -e POSTGRES_PASSWORD=drill recallfarm/postgres:16-3.5-bookworm
-          for i in $(seq 1 40); do docker exec db pg_isready -U recallfarm && break; sleep 2; done
-          docker run --rm --network drill -v "$PWD:/w" -w /w -u root             -e PGHOST=db -e PGUSER=recallfarm -e PGPASSWORD=drill -e RESTORE_TARGET_EPHEMERAL=1             --entrypoint sh recallfarm/postgres:16-3.5-bookworm infra/scripts/test-backup-restore.sh
+          docker run -d --name db --network drill -e POSTGRES_USER=recallfarm -e POSTGRES_PASSWORD=drill "$PGIMG"
+          for i in $(seq 1 60); do docker exec db pg_isready -q -h 127.0.0.1 -U recallfarm && break; sleep 2; done
+          docker exec db rf-healthcheck
+          docker run --rm --network drill -v "$PWD:/w" -w /w -u root             -e PGHOST=db -e PGUSER=recallfarm -e PGPASSWORD=drill -e RESTORE_TARGET_EPHEMERAL=1             --entrypoint sh "$PGIMG" infra/scripts/test-backup-restore.sh
 
   pitr:
     runs-on: ubuntu-latest
@@ -37,8 +42,18 @@ jobs:
       - uses: actions/checkout@v4
       - run: bash infra/scripts/test-pitr.sh
 
+  # Migration Debian 11 -> 12 (ADR-012, DEPLOIEMENT 6.5) : verrou de collation, chemin A (roles, stanza, depot ancien), montee en place.
+  migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash infra/scripts/test-collation-guard.sh
+      - run: bash infra/scripts/test-migration-path-a.sh
+      - run: bash infra/scripts/test-image-upgrade.sh
+
   alert:
-    needs: [drill, pitr]
+    needs: [drill, pitr, migration]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     permissions:

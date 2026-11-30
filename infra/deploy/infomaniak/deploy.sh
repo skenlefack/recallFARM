@@ -24,12 +24,20 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
-echo "==> 1/6 Construction des images (tag $TAG)"
+echo "==> 0/6 Garde image PostgreSQL (Debian 11 -> 12 : DEPLOIEMENT 6.5, PG_DEB12_MIGRATED=1 apres la procedure)"
+"${SSH[@]}" "PG_DEB12_MIGRATED='${PG_DEB12_MIGRATED:-0}' bash -s" < infra/deploy/infomaniak/check-pg-image.sh
+
+# Tag versionne de l'image postgres (docker-compose.yml, PG_IMAGE_TAG) : docker load n'ecrase donc pas l'image precedente, qui reste
+# sur le serveur pour un retour. Ne JAMAIS supprimer l'ancienne image avant validation (DEPLOIEMENT 6.5).
+PGTAG="$(sed -n 's/.*PG_IMAGE_TAG:-\([^}]*\)}.*/\1/p' docker-compose.yml | head -1)"
+[ -n "$PGTAG" ] || { echo "PG_IMAGE_TAG introuvable dans docker-compose.yml" >&2; exit 1; }
+
+echo "==> 1/6 Construction des images (tag $TAG, postgres $PGTAG)"
 # Les mots de passe ne servent qu aux conteneurs du serveur : valeurs factices pour lire le compose au build.
 POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}" REDIS_PASSWORD="${REDIS_PASSWORD:-build-only}" TAG="$TAG" docker compose build api web postgres
 
 echo "==> 2/6 Transfert des images vers $SERVER"
-docker save "recallfarm/api:$TAG" "recallfarm/web:$TAG" "recallfarm/postgres:16-3.5-bookworm" | gzip -1 | "${SSH[@]}" 'gunzip | docker load'
+docker save "recallfarm/api:$TAG" "recallfarm/web:$TAG" "recallfarm/postgres:$PGTAG" | gzip -1 | "${SSH[@]}" 'gunzip | docker load'
 
 echo "==> 3/6 Envoi des fichiers de deploiement"
 tar czf - --exclude='infra/providers/providers.json' --exclude='infra/providers/connectors.env' docker-compose.yml docker-compose.pitr.yml Makefile .env.example infra apps/api/src/database/migrations \

@@ -7,11 +7,12 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
+. "$ROOT/infra/scripts/pg-image.sh"
 hostpath() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); }
 rnd() { head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 T="$(mktemp -d)"; CERTS="$T/certs"; BK="$T/bk"; mkdir -p "$CERTS" "$BK/.metrics"; chmod 1777 "$BK/.metrics"
 CREATED_ENV=0; [ -f .env ] || { : > .env; CREATED_ENV=1; }
-export PITR_S3_ENDPOINT=minio:9000 PITR_S3_BUCKET=rf-pitr PITR_S3_KEY="k$(rnd)" PITR_S3_KEY_SECRET="s$(rnd)" PITR_S3_VERIFY_TLS=n \
+export PGDATA_VOLUME=rfpitr_pgdata PITR_S3_ENDPOINT=minio:9000 PITR_S3_BUCKET=rf-pitr PITR_S3_KEY="k$(rnd)" PITR_S3_KEY_SECRET="s$(rnd)" PITR_S3_VERIFY_TLS=n \
   POSTGRES_PASSWORD="$(rnd)" RF_OWNER_PASSWORD="$(rnd)" RF_APP_PASSWORD="$(rnd)" REDIS_PASSWORD="$(rnd)" POSTGRES_USER=recallfarm POSTGRES_DB=recallfarm \
   PITR_TEST_CERTS="$(hostpath "$CERTS")" BACKUP_DIR="$(hostpath "$BK")" PITR_FULL_EVERY_DAYS=7
 # Secrets du depot dans un FICHIER (comme en production), pas dans l'environnement des conteneurs.
@@ -33,7 +34,7 @@ ko() { echo "[test-pitr] ECHEC : $*" >&2; exit 1; }
 sql() { "${D[@]}" exec -T postgres psql -U recallfarm -d recallfarm -At -v ON_ERROR_STOP=1 -c "$1"; }
 
 log "certificat TLS auto-signe pour MinIO"
-docker run --rm -v "$(hostpath "$CERTS"):/c" postgres:16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37 \
+docker run --rm -v "$(hostpath "$CERTS"):/c" "$(rf_pg_image)" \
   openssl req -x509 -newkey rsa:2048 -nodes -keyout /c/private.key -out /c/public.crt -days 2 -subj "/CN=minio" -addext "subjectAltName=DNS:minio" >/dev/null 2>&1
 chmod 644 "$CERTS"/*
 
@@ -92,7 +93,7 @@ log "RPO observe : la ligne C est devenue recuperable $RPO s apres son commit (a
 
 log "SINISTRE : arret et destruction du volume de donnees (perte totale de la base)"
 "${D[@]}" rm -sf postgres pgbackrest >/dev/null
-docker volume rm rfpitr_pgdata >/dev/null
+docker volume rm "$PGDATA_VOLUME" >/dev/null
 
 log "restauration PITR a T=$TARGET dans un volume vierge"
 S=$(date +%s)
