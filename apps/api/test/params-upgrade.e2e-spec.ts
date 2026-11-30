@@ -489,12 +489,21 @@ describe('M-2 — recalcul des rappels limite aux protocoles changes, en tache d
   it('m-5: an unreadable marker is closed (recompute_failed) and never blocks the next ones', async () => {
     const [v] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' AND v.status = 'publie'`);
     const [g] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'global.core' AND v.status = 'publie'`);
-    await sql(`INSERT INTO param_publications (version_id, action, reason, at) VALUES ($1, 'recompute_pending', 'pas du json', now() - interval '1 second')`, [g.id]);
-    await sql(`INSERT INTO param_publications (version_id, action, reason) VALUES ($1, 'recompute_pending', '["volaille_ponte_cm"]')`, [v.id]);
+    // Deterministic, isolated from the markers of the previous tests (m-6 closes a pays.CM job just before): both pending
+    // markers are dated explicitly AFTER every earlier marker (an earlier outcome never closes them) and before now()
+    // (their own outcomes, written at now(), come after them), the unreadable one first; only THEIR outcomes are read.
+    const [{ t0 }] = await sql(`SELECT max(at) AS t0 FROM param_publications`);
+    await new Promise((r) => setTimeout(r, 50));
+    await sql(`INSERT INTO param_publications (version_id, action, reason, at) VALUES ($1, 'recompute_pending', 'pas du json', $2::timestamptz + interval '10 milliseconds')`, [g.id, t0]);
+    await sql(`INSERT INTO param_publications (version_id, action, reason, at) VALUES ($1, 'recompute_pending', '["volaille_ponte_cm"]', $2::timestamptz + interval '20 milliseconds')`, [v.id, t0]);
     expect(await params().runPendingRecomputes()).toBe(1);
-    const rows = await sql(`SELECT v.content->>'pack' AS pack, pub.action FROM param_publications pub JOIN param_pack_versions v ON v.id = pub.version_id
-      WHERE pub.action IN ('recompute_failed', 'recompute_done') ORDER BY pub.at DESC LIMIT 2`);
-    expect(rows).toEqual([{ pack: 'pays.CM', action: 'recompute_done' }, { pack: 'global.core', action: 'recompute_failed' }]);
+    const rows = await sql(
+      `SELECT v.content->>'pack' AS pack, pub.action FROM param_publications pub JOIN param_pack_versions v ON v.id = pub.version_id
+        WHERE pub.action IN ('recompute_failed', 'recompute_done') AND pub.version_id IN ($1, $2) AND pub.at > $3::timestamptz + interval '20 milliseconds' ORDER BY pub.at, pub.action`,
+      [g.id, v.id, t0],
+    );
+    // The unreadable job (older) is closed first, the next one still runs: in that order.
+    expect(rows).toEqual([{ pack: 'global.core', action: 'recompute_failed' }, { pack: 'pays.CM', action: 'recompute_done' }]);
     expect(await params().runPendingRecomputes()).toBe(0);
   });
 
