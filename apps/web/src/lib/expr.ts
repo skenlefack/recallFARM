@@ -5,6 +5,8 @@
  * (live syntax check of step conditions).
  */
 
+import { addDaysTo, daysBetweenInstants, isExprYmd, parseExprDate, type ExprInstant } from './exprDates';
+
 export type ExprErrorCode =
   | 'syntax'
   | 'unknown_function'
@@ -263,20 +265,16 @@ function deepEq(a: ExprValue, b: ExprValue): boolean {
 export function roundHalfUp(x: number, n = 0): number {
   const f = 10 ** n;
   const v = Number((Math.abs(x) * f).toPrecision(15));
-  const r = Math.round(v) / f;
-  return x < 0 ? -r : r;
+  const r = (Math.sign(x) * Math.floor(v + 0.5)) / f;
+  return r === 0 ? 0 : r;
 }
 
-const DAY = 86_400_000;
-function toDay(v: ExprValue): number {
+/** A date argument, read by the strict grammar of EXPRESSIONS.md ("Dates"): anything else is `type`. */
+function dateArg(v: ExprValue): ExprInstant {
   if (v === null) throw new ExprError('null_operand');
-  if (typeof v !== 'string') throw new ExprError('type', 'date attendue');
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
-  if (!m) throw new ExprError('type', `date invalide « ${v} »`);
-  return Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY;
-}
-function fromDay(d: number): string {
-  return new Date(d * DAY).toISOString().slice(0, 10);
+  const d = typeof v === 'string' ? parseExprDate(v) : null;
+  if (d === null) throw new ExprError('type', 'date attendue');
+  return d;
 }
 
 function numList(v: ExprValue): number[] {
@@ -323,14 +321,14 @@ class Evaluator {
       case 'lit':
         return n.v;
       case 'id':
-        return normalize(this.ctx[n.name]);
+        return Object.prototype.hasOwnProperty.call(this.ctx, n.name) ? normalize(this.ctx[n.name]) : null;
       case 'list':
         return n.items.map((x) => this.ev(x));
       case 'member': {
         const o = this.ev(n.obj);
         if (o === null) return null;
         if (!isObj(o)) throw new ExprError('type', `accès à « ${n.name} » sur une valeur non objet`);
-        return normalize(o[n.name]);
+        return Object.prototype.hasOwnProperty.call(o, n.name) ? normalize(o[n.name]) : null;
       }
       case 'index': {
         const o = this.ev(n.obj);
@@ -338,18 +336,20 @@ class Evaluator {
         if (o === null) return null;
         if (Array.isArray(o)) {
           const k = needNum(i);
-          return normalize(o[k]);
+          if (!Number.isInteger(k)) throw new ExprError('type', 'index entier attendu');
+          return k >= 0 && k < o.length ? normalize(o[k]) : null;
         }
         if (isObj(o)) {
           if (typeof i !== 'string') throw new ExprError('type', 'clé texte attendue');
-          return normalize(o[i]);
+          return Object.prototype.hasOwnProperty.call(o, i) ? normalize(o[i]) : null;
         }
         throw new ExprError('type', 'indexation invalide');
       }
       case 'un': {
         const a = this.ev(n.a);
         if (n.op === '!') return !needBool(a);
-        return -needNum(a);
+        const r = -needNum(a);
+        return r === 0 ? 0 : r;
       }
       case 'tern':
         return needBool(this.ev(n.c)) ? this.ev(n.a) : this.ev(n.b);
@@ -437,6 +437,7 @@ class Evaluator {
         arity(1, 2);
         const x = needNum(this.ev(args[0]));
         const d = args[1] ? needNum(this.ev(args[1])) : 0;
+        if (!Number.isInteger(d) || d < 0 || d > 15) throw new ExprError('type', 'round : décimales invalides');
         return roundHalfUp(x, d);
       }
       case 'abs':
@@ -467,13 +468,23 @@ class Evaluator {
       }
       case 'days_between':
         arity(2);
-        return Math.round(toDay(this.ev(args[1])) - toDay(this.ev(args[0])));
-      case 'add_days':
+        return daysBetweenInstants(dateArg(this.ev(args[0])), dateArg(this.ev(args[1])));
+      case 'add_days': {
         arity(2);
-        return fromDay(toDay(this.ev(args[0])) + Math.trunc(needNum(this.ev(args[1]))));
-      case 'age_days':
+        const d = dateArg(this.ev(args[0]));
+        const n = needNum(this.ev(args[1]));
+        if (!Number.isInteger(n)) throw new ExprError('type', 'add_days attend un entier');
+        const r = addDaysTo(d, n);
+        if (r === null) throw new ExprError('type', 'add_days : date hors limites');
+        return r;
+      }
+      case 'age_days': {
         arity(1);
-        return Math.round(toDay(normalize(this.ctx.now)) - toDay(this.ev(args[0])));
+        const d = dateArg(this.ev(args[0]));
+        const now = this.ctx.now;
+        if (typeof now !== 'string' || !isExprYmd(now.slice(0, 10))) throw new ExprError('null_operand', 'now absent');
+        return daysBetweenInstants(d, dateArg(now));
+      }
     }
     throw new ExprError('unknown_function');
   }

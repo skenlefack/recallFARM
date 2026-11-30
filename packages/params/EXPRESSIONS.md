@@ -1,7 +1,7 @@
 # Langage d'expressions RecallFarm — sous-ensemble CEL (MVP)
 
 Référence : dossier `12` §5 (décision D-02 : CEL). Ce document est le **contrat commun** aux deux
-implémentations : `apps/api/src/params/expr` (TypeScript) et `apps/mobile/lib/core/params/expr` (Dart).
+implémentations : `apps/api/src/params/expr` (TypeScript), `apps/mobile/lib/core/params/expr` (Dart) et `apps/web/src/lib/expr.ts` (TypeScript, aperçu du studio et formulaires ; ses dates viennent de `exprDates.ts`, copie de `dates.ts` de l'API gardée identique par un test de parité).
 Les deux doivent passer **tous** les cas de `vectors/expressions.json` (RG-PAR-02).
 
 ## Grammaire (précédence croissante)
@@ -42,21 +42,36 @@ args      := expr ( ',' expr )*
 | `round(x)` / `round(x, n)` | arrondi « demi vers le haut en valeur absolue » à n décimales |
 | `abs(x)`, `min(a, b, …)`, `max(a, b, …)` | usuels ; `min`/`max` acceptent aussi une liste unique |
 | `sum(list)`, `avg(list)`, `count(list)` | agrégats sur une liste de nombres (`avg([])` → `null`) |
-| `days_between(d1, d2)` | nombre de jours entiers de `d1` à `d2` (dates `YYYY-MM-DD` ou ISO) |
+| `days_between(d1, d2)` | nombre de jours entiers de `d1` à `d2` (dates de la grammaire ci-dessous) |
 | `add_days(d, n)` | date `YYYY-MM-DD` décalée de n jours |
-| `age_days(d)` | `days_between(d, now)` ; `now` est une variable de contexte `YYYY-MM-DD` (ou horodatage ISO) |
+| `age_days(d)` | `days_between(d, now)` ; `now` est une variable de contexte `YYYY-MM-DD` (ou horodatage de la grammaire ci-dessous) |
 
-Dates (vecteurs `expressions.json`, Q-EXPR-01) :
-- `YYYY-MM-DD` vaut minuit UTC de ce jour ; un horodatage ISO **avec décalage** (`Z` ou `±hh:mm`) vaut son instant.
+Dates (vecteurs `expressions.json`, Q-EXPR-01 ; grammaire stricte, accord architecte 2026-11-30) :
+- Grammaire **unique** des arguments date (et de `now`), lue à l'identique par les trois moteurs
+  (`apps/api/src/params/expr/dates.ts`, `apps/mobile/lib/core/params/expr/dates.dart`, `apps/web/src/lib/exprDates.ts` (copie de la première), lecteurs écrits à la main,
+  jamais `Date.parse` ni `DateTime.tryParse`) ; **rien d'autre** n'est une date :
+  - `YYYY-MM-DD` ;
+  - `YYYY-MM-DDTHH:MM[:SS[.f]](Z|+HH:MM|-HH:MM)`, `f` de 1 à 6 chiffres.
+
+  Chiffres ASCII seulement, `T` et `Z` majuscules, aucun espace. Contrôle calendaire réel : année 0000 à 9999
+  (calendrier grégorien proleptique), mois 01-12, jour existant dans le mois (années bissextiles : `2024-02-29`
+  valide, `2025-02-29` et `1900-02-29` refusés), heure 00-23, minutes et secondes 00-59 (pas de seconde
+  intercalaire), décalage : heures 00-23, minutes 00-59. Tout autre texte (`'2026-01-11T10:00'` sans décalage, `'1'`,
+  `'20260111'`, `'2026-01-11 10:00Z'`, `'2026-02-30'`, `'2026-01-11T24:00Z'`, fraction de 7 chiffres, `'+0100'`)
+  donne `type`, sauf dans `now` (voir `age_days` ci-dessous). Une date impossible n'est **jamais** reportée sur le mois
+  suivant.
+- `YYYY-MM-DD` vaut minuit UTC de ce jour ; un horodatage vaut son instant (heure moins décalage).
 - `days_between` compte les jours entiers entre les deux **instants**, tronqués vers zéro : 22 h = 0 jour, dans les
   deux sens (jamais `-0`).
 - `add_days` décale le jour **écrit** dans les 10 premiers caractères de `d` (`'2026-01-11T23:00-05:00'` + 1 =
-  `'2026-01-12'`), pas le jour UTC de l'instant.
-- `age_days` : `now` absent, non texte, ou dont les 10 premiers caractères ne sont pas une date → `null_operand`
-  (« contexte non fourni ») ; `now` qui commence par une date mais n'est pas lisible au-delà (`'2026-01-11xx'`) → `type`,
-  comme tout argument date illisible. Une fonction de date ne rend **jamais** `NaN` : c'est une valeur ou un code.
-- Les appelants passent des dates `YYYY-MM-DD` ou des horodatages avec décalage. Un horodatage **sans** décalage est
-  interprété dans le fuseau de l'hôte par les deux moteurs (résultat non garanti identique) : à ne pas utiliser.
+  `'2026-01-12'`), pas le jour UTC de l'instant. Un résultat hors de 0000-01-01..9999-12-31 (ou `n` infini) → `type`.
+- `age_days` : `now` absent, non texte, ou dont les 10 premiers caractères ne sont pas une date `YYYY-MM-DD` existante
+  (`'20260111'`, `'2026-02-30'`, `'1'`) → `null_operand` (« contexte non fourni ») ; `now` qui commence par une date
+  mais sort de la grammaire au-delà (`'2026-01-11xx'`, `'2026-01-11T10:00'`, `'2026-01-11 10:00Z'`) → `type`, comme
+  tout argument date illisible. Une fonction de date ne rend **jamais** `NaN` : c'est une valeur ou un code.
+- Les appelants passent des dates `YYYY-MM-DD` (date métier dans le fuseau du pays) ou des instants UTC avec `Z`
+  (`toUtc().toIso8601String()`, `toISOString()`). Un horodatage **sans** décalage n'est plus lu dans le fuseau de
+  l'hôte : il donne `type` des deux côtés.
 
 ## Budget
 10 000 opérations par évaluation (chaque nœud évalué compte 1). Dépassement → erreur `budget`.
