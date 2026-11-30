@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'util';
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource, In } from 'typeorm';
 import { AccessService } from '../common/access.service';
@@ -23,6 +24,8 @@ import { draftCountries, draftStack } from './draft-stack';
 import { countryPhoneIssues, countryTimezoneIssues, diffPacks, rollbackPhoneError, rollbackTimezoneError, validatePack, ValidationIssue } from './pack-validation';
 
 const HIGH_LEVELS = ['global', 'filiere', 'pays'];
+/** A rollback publishes a version already published once: its protocols were validated then. */
+const retiredRollback = (v: ParamPackVersion): boolean => v.status === 'retire';
 const AUTHOR_ROLES = ['param_author', 'param_publisher', 'referent_sanitaire'];
 const REVIEWER_ROLES = ['param_reviewer', 'referent_sanitaire', 'param_publisher'];
 
@@ -84,7 +87,7 @@ export class StudioService {
   private async assertCanAuthor(user: AuthUser, pack: ParamPack): Promise<void> {
     if (hasPlatformRole(user, ...AUTHOR_ROLES)) return;
     if (pack.level === 'org' && pack.scope_ref) {
-      await this.access.assertOrgManager(user, pack.scope_ref);
+      await this.access.assertOrgAdmin(user, pack.scope_ref);
       return;
     }
     throw Errors.forbidden('Rôle param_author requis');
@@ -92,13 +95,13 @@ export class StudioService {
 
   /**
    * Reading and running the studio on [pack] (revue securite v5 M5): a platform studio role (author, reviewer, publisher),
-   * or an organisation manager: its own organisation's packs and the packs of the base (as GET /studio/packs lists them),
+   * or the admin of the organisation: its own organisation's packs and the packs of the base (as GET /studio/packs lists them),
    * never the pack of another organisation.
    */
   private async assertCanRead(user: AuthUser, pack: ParamPack): Promise<void> {
     if (hasPlatformRole(user, ...AUTHOR_ROLES, ...REVIEWER_ROLES)) return;
     if (pack.level === 'org' && pack.scope_ref) {
-      await this.access.assertOrgManager(user, pack.scope_ref);
+      await this.access.assertOrgAdmin(user, pack.scope_ref);
       return;
     }
     const orgs: Array<{ n: number }> = await this.ds.query(`SELECT count(*)::int AS n FROM memberships WHERE user_id = $1 AND status = 'actif' AND role = 'admin'`, [user.id]);
@@ -491,9 +494,13 @@ export class StudioService {
       // RG-PAR-04: whoever wrote the version (author or any edit) never reviews it, whatever the level.
       throw Errors.business('RG-PAR-04', 'Un auteur ou un éditeur de la version ne peut pas la relire (règle des quatre yeux)');
     }
-    if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, ...REVIEWER_ROLES)) await this.access.assertOrgManager(user, pack.scope_ref);
+    if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, ...REVIEWER_ROLES)) await this.access.assertOrgAdmin(user, pack.scope_ref);
     else if (pack.level !== 'org' && !hasPlatformRole(user, ...REVIEWER_ROLES)) throw Errors.forbidden('Rôle param_reviewer requis');
     const r = await this.ds.getRepository(ParamReview).save({ version_id: v.id, reviewer_id: user.id, decision: body.decision, comments: body.comments ?? null });
+    // RG-PAR-05: an approval given as `referent_sanitaire` is logged, publish() looks for it when a mandatory protocol changes.
+    if (body.decision === 'approuve' && hasPlatformRole(user, 'referent_sanitaire')) {
+      await this.ds.getRepository(ParamPublication).save({ version_id: v.id, action: 'referent_review', actor_id: user.id });
+    }
     if (retired) {
       // Recorded only: the version stays retired until a rollback restores it.
     } else if (body.decision === 'refuse') {
@@ -506,6 +513,22 @@ export class StudioService {
     return { review: r, version: this.serialize(v, pack) };
   }
 
+  /** Does [v] add, change or remove a mandatory vaccination protocol compared with the pack's published version (RG-PAR-05)? */
+  private async touchesMandatoryProtocol(v: ParamPackVersion, pack: ParamPack): Promise<boolean> {
+    const published = await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } });
+    const before = new Map<string, unknown>();
+    for (const p of published) for (const o of (p.content as unknown as PackDoc).objects ?? []) if (o.kind === 'vaccination_protocol') before.set(String(o.code), o);
+    const after = new Map<string, unknown>();
+    for (const o of (v.content as unknown as PackDoc).objects ?? []) if (o.kind === 'vaccination_protocol') after.set(String(o.code), o);
+    const isMandatory = (o: unknown) => !!o && (o as { mandatory?: unknown }).mandatory === true;
+    for (const code of new Set([...before.keys(), ...after.keys()])) {
+      const a = before.get(code);
+      const b = after.get(code);
+      if ((isMandatory(a) || isMandatory(b)) && !isDeepStrictEqual(a, b)) return true;
+    }
+    return false;
+  }
+
   async publish(user: AuthUser, id: string, body: { rollout_pct?: number; force_entities?: { reason: string } }) {
     const { v, pack } = await this.version(id);
     // RG-PAR-04 first: an author never publishes alone a global/filière/pays pack, nor an org pack whose review is required.
@@ -514,7 +537,7 @@ export class StudioService {
     if (reviewRequired && editors.has(user.id)) {
       throw Errors.business('RG-PAR-04', 'Un auteur ou un éditeur de la version ne peut pas la publier seul (règle des quatre yeux)');
     }
-    if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, 'param_publisher')) await this.access.assertOrgManager(user, pack.scope_ref);
+    if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, 'param_publisher')) await this.access.assertOrgAdmin(user, pack.scope_ref);
     else if (pack.level !== 'org' && !hasPlatformRole(user, 'param_publisher')) throw Errors.forbidden('Rôle param_publisher requis');
     if (!['en_revue', 'teste'].includes(v.status) && !(pack.level === 'org' && !reviewRequired && v.status === 'brouillon')) {
       throw Errors.business('RG-PAR-04', 'La version doit être en revue avant publication', { status: v.status });
@@ -530,6 +553,18 @@ export class StudioService {
             ? 'Version proposée par les sources : une relecture approuvée par une autre personne que le publieur est requise'
             : 'Une relecture approuvée par une autre personne que l’auteur est requise',
         );
+      }
+    }
+    // RG-PAR-05 (12 §7): a pack that changes a mandatory health protocol needs an approval given by a `referent_sanitaire`.
+    if (!retiredRollback(v) && (await this.touchesMandatoryProtocol(v, pack))) {
+      const approvals = await this.currentApprovals(v);
+      // The role is the one the reviewer held when approving (logged at review time), not the one held today.
+      const referentIds = new Set(
+        (await this.ds.getRepository(ParamPublication).find({ where: { version_id: v.id, action: 'referent_review' } })).map((p) => p.actor_id),
+      );
+      const referent = approvals.some((a) => a.decision === 'approuve' && !editors.has(a.reviewer_id) && referentIds.has(a.reviewer_id));
+      if (!referent) {
+        throw Errors.business('RG-PAR-05', 'Ce pack modifie un protocole sanitaire obligatoire : la validation d’un référent sanitaire (rôle referent_sanitaire) est requise');
       }
     }
     const check = await this.validate(user, id);
@@ -609,7 +644,7 @@ export class StudioService {
 
   async rollback(user: AuthUser, code: string, body: { to_version: string; reason: string; force_entities?: { reason: string } }) {
     const pack = await this.pack(code);
-    if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, 'param_publisher')) await this.access.assertOrgManager(user, pack.scope_ref);
+    if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, 'param_publisher')) await this.access.assertOrgAdmin(user, pack.scope_ref);
     else if (pack.level !== 'org' && !hasPlatformRole(user, 'param_publisher')) throw Errors.forbidden('Rôle param_publisher requis');
     const repo = this.ds.getRepository(ParamPackVersion);
     const target = await repo.findOne({ where: { pack_id: pack.id, version: body.to_version } });

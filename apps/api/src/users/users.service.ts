@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { DataSource } from 'typeorm';
 import { EntitlementsService } from '../billing/entitlements.service';
+import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
@@ -28,6 +29,7 @@ export class UsersService {
     private readonly access: AccessService,
     private readonly entitlements: EntitlementsService,
     private readonly params: ParamsService,
+    private readonly audit: AuditService,
   ) {}
 
   /** GET /me payload (MVP-SCOPE §4). */
@@ -117,7 +119,8 @@ export class UsersService {
   async addConsent(user: AuthUser, body: { id?: string; scope: string; granted: boolean; text_version: string; organisation_id?: string; farm_id?: string; channel?: string }) {
     const repo = this.ds.getRepository(Consent);
     // The consent only refers to an organisation the user belongs to and to a farm the user owns (revue securite v5 m6).
-    if (body.organisation_id) {
+    // A withdrawal (granted: false) is always accepted, even after the organisation removed the member (EF-CON-02); a grant needs an active membership.
+    if (body.organisation_id && body.granted) {
       const m = await this.ds.query(`SELECT 1 FROM memberships WHERE user_id = $1 AND organisation_id = $2 AND status = 'actif' AND deleted_at IS NULL`, [user.id, body.organisation_id]);
       if (!m.length) throw Errors.forbidden("Vous n'êtes pas membre de cette organisation");
     }
@@ -177,7 +180,10 @@ export class UsersService {
     req.status = 'prete';
     req.export_uri = `file://${file}`;
     req.completed_at = new Date();
-    await repo.save(req);
+    await this.ds.transaction(async (m) => {
+      await m.getRepository(AccountRequest).save(req);
+      await this.audit.record({ entity: 'account_requests', entity_id: req.id, action: 'export', actor: user, actor_role: 'eleveur', diff: { type: 'export', files: EXPORT_CSV_TABLES.length + 1 } }, m);
+    });
     return { request_id: req.id, status: req.status, export_uri: req.export_uri, csv_uris: csvUris };
   }
 

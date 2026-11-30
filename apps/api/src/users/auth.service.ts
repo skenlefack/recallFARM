@@ -128,6 +128,25 @@ export class AuthService {
     return this.issue(user);
   }
 
+  /**
+   * Proof of possession of the number for a sensitive action (account deletion, 05 section 3 `DELETE /me {otp_code}`): the latest
+   * unexpired code of the account's own number, consumed on success. No token is issued, no account is created.
+   */
+  async confirmOtp(rawPhone: string, code: string): Promise<void> {
+    const phone = this.phone(rawPhone);
+    const repo = this.ds.getRepository(OtpCode);
+    const otp = await repo.findOne({ where: { phone, consumed_at: IsNull() }, order: { created_at: 'DESC' } });
+    if (!otp || otp.expires_at < new Date()) throw Errors.unauthenticated('Code expiré ou inconnu, demandez un nouveau code');
+    if (otp.attempts >= OTP_MAX_ATTEMPTS) throw Errors.rateLimited(15 * 60);
+    if (otp.code_hash !== this.hash(phone, code)) {
+      otp.attempts += 1;
+      await repo.save(otp);
+      throw Errors.unauthenticated('Code invalide');
+    }
+    otp.consumed_at = new Date();
+    await repo.save(otp);
+  }
+
   async issue(user: User) {
     const access = await this.tokens.signAccess({ id: user.id, phone: user.phone, platform_roles: user.platform_roles ?? [] });
     const refresh = await this.tokens.signRefresh(user.id);

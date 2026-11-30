@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { EntitlementsService } from '../billing/entitlements.service';
-import { AccessService, ORG_MANAGER_ROLES, ROLE_RANK } from '../common/access.service';
+import { AuditService } from '../audit/audit.service';
+import { AccessService, ORG_MANAGER_ROLES, ROLE_RANK, orgSharedFarm } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { addDays, isoWeek, isoWeekMonday, todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
@@ -70,6 +71,7 @@ export class OrganisationsService {
     private readonly access: AccessService,
     private readonly params: ParamsService,
     private readonly entitlements: EntitlementsService,
+    private readonly audit: AuditService,
   ) {}
 
   async get(user: AuthUser, id: string) {
@@ -132,18 +134,25 @@ export class OrganisationsService {
     if (!E164.test(phone)) throw Errors.validation({ phone: phoneFormatError(countryPhone) });
     if (!ROLES.includes(body.role)) throw Errors.validation({ role: 'rôle inconnu' });
     this.assertOutranks(actor, body.role, 'accorder');
-    const users = this.ds.getRepository(User);
-    let u = await users.findOne({ where: { phone } });
-    if (!u) {
-      // An invited account belongs to the organisation's country (catalogue, currency), never a coded one.
-      // It is claimed by the OTP of its own number, never merged into another account (revue securite v5 B1).
-      u = await users.save(users.create({ phone, full_name: body.name ?? null, country: org.country, account_status: 'provisoire' }));
-    }
-    const repo = this.ds.getRepository(Membership);
-    const existing = await repo.findOne({ where: { user_id: u.id, organisation_id: orgId } });
-    if (existing) throw Errors.conflict('Déjà membre', { existing_id: existing.id });
-    const m = await repo.save(repo.create({ user_id: u.id, organisation_id: orgId, role: body.role, farmer_scope: body.farmer_scope ?? [], status: 'actif' }));
-    return { ...m, phone: u.phone, name: u.full_name };
+    return this.ds.transaction(async (mgr) => {
+      const users = mgr.getRepository(User);
+      let u = await users.findOne({ where: { phone } });
+      if (!u) {
+        // An invited account belongs to the organisation's country (catalogue, currency), never a coded one.
+        // It is claimed by the OTP of its own number, never merged into another account (revue securite v5 B1).
+        u = await users.save(users.create({ phone, full_name: body.name ?? null, country: org.country, account_status: 'provisoire' }));
+      }
+      const repo = mgr.getRepository(Membership);
+      const existing = await repo.findOne({ where: { user_id: u.id, organisation_id: orgId } });
+      if (existing) throw Errors.conflict('Déjà membre', { existing_id: existing.id });
+      const m = await repo.save(repo.create({ user_id: u.id, organisation_id: orgId, role: body.role, farmer_scope: body.farmer_scope ?? [], status: 'actif' }));
+      // Ids and role only: no phone, no name in the trail (loi 2024/017, minimisation).
+      await this.audit.record(
+        { entity: 'memberships', entity_id: m.id, action: 'create', actor: user, actor_role: actor.role, diff: { organisation_id: orgId, user_id: u.id, role: m.role, farm_scope_count: m.farmer_scope.length } },
+        mgr,
+      );
+      return { ...m, phone: u.phone, name: u.full_name };
+    });
   }
 
   async patchMember(user: AuthUser, id: string, body: { role?: string; farmer_scope?: string[]; status?: string }) {
@@ -159,8 +168,24 @@ export class OrganisationsService {
     this.assertOutranks(actor, m.role, 'modifier'); // the current role of the target
     if (body.role) this.assertOutranks(actor, body.role, 'accorder');
     if ((body.role !== undefined && body.role !== 'admin') || (body.status !== undefined && body.status !== 'actif')) await this.assertNotLastAdmin(m);
+    const before = { role: m.role, status: m.status, farm_scope_count: m.farmer_scope.length };
     Object.assign(m, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
-    return repo.save(m);
+    return this.ds.transaction(async (mgr) => {
+      const saved = await mgr.getRepository(Membership).save(m);
+      const after = { role: saved.role, status: saved.status, farm_scope_count: saved.farmer_scope.length };
+      await this.audit.record(
+        {
+          entity: 'memberships',
+          entity_id: saved.id,
+          action: before.role !== after.role ? 'role_change' : 'update',
+          actor: user,
+          actor_role: actor.role,
+          diff: { organisation_id: saved.organisation_id, user_id: saved.user_id, before, after },
+        },
+        mgr,
+      );
+      return saved;
+    });
   }
 
   async removeMember(user: AuthUser, id: string) {
@@ -170,9 +195,13 @@ export class OrganisationsService {
     const actor = (await this.access.assertOrgManager(user, m.organisation_id))!;
     this.assertOutranks(actor, m.role, 'retirer');
     await this.assertNotLastAdmin(m);
+    const role = m.role;
     m.status = 'retire';
-    await repo.save(m);
-    await repo.softDelete({ id });
+    await this.ds.transaction(async (mgr) => {
+      await mgr.getRepository(Membership).save(m);
+      await mgr.getRepository(Membership).softDelete({ id });
+      await this.audit.record({ entity: 'memberships', entity_id: id, action: 'delete', actor: user, actor_role: actor.role, diff: { organisation_id: m.organisation_id, user_id: m.user_id, role } }, mgr);
+    });
   }
 
   async farms(user: AuthUser, orgId: string, q: string | undefined, offset: number, take: number) {
@@ -186,7 +215,7 @@ export class OrganisationsService {
               (SELECT count(*)::int FROM alert_events a WHERE a.farm_id = f.id AND a.status IN ('ouverte','escaladee','acquittee')) AS open_alerts,
               (SELECT COALESCE(sum(b.current_count),0)::int FROM batches b WHERE b.farm_id = f.id AND b.deleted_at IS NULL AND b.status = 'en_cours') AS animals
          FROM farms f JOIN users u ON u.id = f.owner_id
-        WHERE f.organisation_id = $1 AND f.deleted_at IS NULL
+        WHERE f.organisation_id = $1 AND f.deleted_at IS NULL AND ${orgSharedFarm('f')}
           AND ($3::text IS NULL OR f.name ILIKE '%' || $3 || '%' OR f.locality ILIKE '%' || $3 || '%' OR u.full_name ILIKE '%' || $3 || '%')
         ORDER BY f.name OFFSET $4 LIMIT $5`,
       [orgId, today, q ?? null, offset, take],
@@ -202,7 +231,7 @@ export class OrganisationsService {
               r.due_date::text AS due_date, r.status, r.priority, r.short_code, r.confirmed_at, r.confirmed_via, ($2::date - r.due_date) AS days_late,
               CASE WHEN r.status IN ('a_venir','envoye') THEN CASE WHEN r.due_date < $2::date THEN 'en_retard' WHEN r.due_date = $2::date THEN 'aujourdhui' ELSE 'a_venir' END END AS timing
          FROM reminders r JOIN farms f ON f.id = r.farm_id
-        WHERE f.organisation_id = $1 AND r.deleted_at IS NULL AND ${cond.sql}
+        WHERE f.organisation_id = $1 AND ${orgSharedFarm('f')} AND r.deleted_at IS NULL AND ${cond.sql}
         ORDER BY r.due_date ASC OFFSET $4 LIMIT $5`,
       [orgId, today, cond.statuses, offset, take],
     );
@@ -215,7 +244,9 @@ export class OrganisationsService {
 
   /** Structure dashboard (Admin mock): KPIs, 12-week series, k-anonymised coverage, to-do, params, SMS usage. */
   async dashboard(user: AuthUser, orgId: string, weekParam?: string, speculation?: string, diseaseParam?: string) {
-    await this.access.assertOrgManager(user, orgId, 'read');
+    // Managers and `support` read the farms shared with the organisation; an agent reads the surveillance inside their scope (01 §3.2).
+    const reader = await this.access.assertOrgSurveillance(user, orgId);
+    const scopeCond = reader.scope ? `AND f.id IN (${reader.scope.map((id) => `'${id}'`).join(',') || 'NULL'})` : '';
     const org = await this.ds.getRepository(Organisation).findOne({ where: { id: orgId } });
     if (!org) throw Errors.notFound('Organisation');
     const today = todayIn();
@@ -233,7 +264,7 @@ export class OrganisationsService {
     const resolved = await this.params.resolveBase(org.country, orgId);
     const diseases = this.params.diseases(resolved);
     if (!Object.hasOwn(diseases, disease)) throw Errors.validation({ disease: 'maladie inconnue du référentiel' });
-    const farmCond = `f.organisation_id = $1 AND f.deleted_at IS NULL AND ($2::text[] IS NULL OR ${NORMALISED_SPECULATIONS} && $2::text[])`;
+    const farmCond = `f.organisation_id = $1 AND f.deleted_at IS NULL AND ${orgSharedFarm('f')} ${scopeCond} AND ($2::text[] IS NULL OR ${NORMALISED_SPECULATIONS} && $2::text[])`;
 
     // 12-week series (due = reminders whose due date has arrived in that week).
     const weekly: Array<{ week_start: string; due: number; confirmed: number }> = await this.ds.query(
@@ -290,7 +321,7 @@ export class OrganisationsService {
               OR EXISTS (
                  SELECT 1 FROM reminders r WHERE r.farm_id = f.id AND r.disease = $3 AND r.status = 'confirme' AND r.due_date > $4::date - 30))::int AS vaccinated
          FROM farms f
-        WHERE f.organisation_id = $1 AND f.deleted_at IS NULL AND ($2::text[] IS NULL OR ${NORMALISED_SPECULATIONS} && $2::text[])
+        WHERE f.organisation_id = $1 AND f.deleted_at IS NULL AND ${orgSharedFarm('f')} ${scopeCond} AND ($2::text[] IS NULL OR ${NORMALISED_SPECULATIONS} && $2::text[])
         GROUP BY 1 ORDER BY 1`,
       [orgId, covSpecs, disease, today],
     );
@@ -303,7 +334,7 @@ export class OrganisationsService {
     const alerts: Array<{ id: string; severity: string; farm_name: string | null; reason: string | null; title: string | null; opened_at: Date; action_label: string | null; farm_id: string | null }> = await this.ds.query(
       `SELECT a.id, a.severity, COALESCE(f.name, a.title) AS farm_name, a.reason, a.title, a.opened_at, a.action_label, a.farm_id
          FROM alert_events a LEFT JOIN farms f ON f.id = a.farm_id
-        WHERE (a.organisation_id = $1 OR f.organisation_id = $1) AND a.status IN ('ouverte','escaladee','acquittee')
+        WHERE (a.organisation_id = $1 OR (f.organisation_id = $1 AND ${orgSharedFarm('f')} ${scopeCond})) AND a.status IN ('ouverte','escaladee','acquittee')
         ORDER BY CASE a.severity WHEN 'critique' THEN 0 WHEN 'attention' THEN 1 ELSE 2 END, a.opened_at DESC LIMIT 20`,
       [orgId],
     );

@@ -152,7 +152,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'MetricsPartialIndexes1761500000011');
-      expect(undone).toEqual(['MetricsPartialIndexes1761500000011', 'SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014']); // undoThrough also undoes the later migrations, replayed below
+      expect(undone).toEqual(['MetricsPartialIndexes1761500000011', 'SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015']); // undoThrough also undoes the later migrations, replayed below
       expect(await defs()).toEqual({});
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -188,7 +188,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'SyncCursorSafe1761500000013');
-      expect(undone).toEqual(['SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014']); // the later migration too, replayed below
+      expect(undone).toEqual(['SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015']); // the later migration too, replayed below
       expect(await hasFn('rf_sync_safe_cursor')).toBe(0);
       expect(await trigger()).not.toContain('advisory');
       expect(await trigger()).toContain("nextval('sync_version_seq')");
@@ -208,12 +208,76 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'ConsentsKeysetIndex1761500000014');
-      expect(undone).toEqual(['ConsentsKeysetIndex1761500000014']);
+      expect(undone).toEqual(['ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015']);
       expect(await def()).toBeNull();
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
       await ds.destroy();
     }
     expect(await def()).toContain('(user_id, created_at DESC, id DESC)');
+  });
+
+  it('AuditLogAppendOnly (M11) : up, down, up ; UPDATE, TRUNCATE et DELETE recent refuses, DELETE de plus de 5 ans permis ; index prouves par EXPLAIN', async () => {
+    const guard = async () => (await q<{ n: number }>(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgrelid = 'audit_log'::regclass AND NOT tgisinternal`))[0].n;
+    const idx = async () =>
+      (await q<{ indexname: string }>(`SELECT indexname FROM pg_indexes WHERE tablename = 'audit_log' AND indexname LIKE 'audit_log_%' AND indexname <> 'audit_log_pkey' ORDER BY indexname`)).map((r) => r.indexname);
+    const wanted = ['audit_log_actor_at_idx', 'audit_log_at_idx', 'audit_log_entity_idx', 'audit_log_farm_at_idx'];
+    const marker = async () => (await q<{ c: string | null }>(`SELECT obj_description('audit_log'::regclass) AS c`))[0].c;
+    expect(await marker()).toBe('rf:append-only');
+    expect(await guard()).toBe(2);
+    expect(await idx()).toEqual(wanted);
+
+    const id = randomUUID();
+    await q(`INSERT INTO audit_log (entity, entity_id, action, actor_id) VALUES ('farms', $1, 'delete', $2)`, [id, randomUUID()]);
+    await expect(q(`UPDATE audit_log SET action = 'create' WHERE entity_id = $1`, [id])).rejects.toThrow(/ajout seul/);
+    await expect(q(`DELETE FROM audit_log WHERE entity_id = $1`, [id])).rejects.toThrow(/ajout seul/);
+    await expect(q(`TRUNCATE audit_log`)).rejects.toThrow(/ajout seul/);
+    expect((await q(`SELECT 1 FROM audit_log WHERE entity_id = $1`, [id])).length).toBe(1);
+    // Retention (GOV-07: 5 years) is the only way out, enforced by the trigger itself.
+    const old = randomUUID();
+    await q(`INSERT INTO audit_log (entity, entity_id, action, at) VALUES ('farms', $1, 'delete', now() - interval '5 years 1 day')`, [old]);
+    await q(`DELETE FROM audit_log WHERE entity_id = $1`, [old]);
+    expect((await q(`SELECT 1 FROM audit_log WHERE entity_id = $1`, [old])).length).toBe(0);
+
+    // Indexes justified by EXPLAIN on a realistic volume: the plans use them (no sequential scan).
+    await q(`INSERT INTO audit_log (entity, entity_id, action, actor_id, on_behalf_of_farm_id, at)
+             SELECT 'farms', gen_random_uuid(), 'update', gen_random_uuid(), CASE WHEN g % 50 = 0 THEN gen_random_uuid() END, now() - (g || ' minutes')::interval
+               FROM generate_series(1, 30000) g`);
+    await q(`ANALYZE audit_log`);
+    const plan = async (sql: string, p: unknown[]) => (await q<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, p)).map((r) => r['QUERY PLAN']).join(' ');
+    expect(await plan(`SELECT * FROM audit_log WHERE entity = 'farms' AND entity_id = $1`, [id])).toMatch(/audit_log_entity_idx/);
+    const actor = (await q<{ actor_id: string }>(`SELECT actor_id FROM audit_log WHERE actor_id IS NOT NULL LIMIT 1`))[0].actor_id;
+    expect(await plan(`SELECT * FROM audit_log WHERE actor_id = $1 ORDER BY at DESC LIMIT 50`, [actor])).toMatch(/audit_log_actor_at_idx/);
+    const farmId = (await q<{ f: string }>(`SELECT on_behalf_of_farm_id AS f FROM audit_log WHERE on_behalf_of_farm_id IS NOT NULL LIMIT 1`))[0].f;
+    expect(await plan(`SELECT * FROM audit_log WHERE on_behalf_of_farm_id = $1 ORDER BY at DESC`, [farmId])).toMatch(/audit_log_farm_at_idx/);
+    expect(await plan(`SELECT id FROM audit_log WHERE at < now() - interval '5 years' LIMIT 1000`, [])).toMatch(/audit_log_at_idx/);
+
+    const ds = createDataSource(TEST_DB);
+    await ds.initialize();
+    try {
+      const undone = await undoThrough(ds, 'AuditLogAppendOnly1761500000015');
+      expect(undone).toEqual(['AuditLogAppendOnly1761500000015']);
+      expect(await guard()).toBe(0);
+      expect(await marker()).toBeNull();
+      expect(await idx()).toEqual([]);
+      // Down keeps the evidence: the lines are still there (and can be corrected by an operator, which is the point of the return plan).
+      expect((await q(`SELECT 1 FROM audit_log WHERE entity_id = $1`, [id])).length).toBe(1);
+      // A line written by the former sync merge (whole rows, names and places) is cleaned by `up`, before the trigger exists: names of fields only.
+      const old = randomUUID();
+      await q(`INSERT INTO audit_log (entity, entity_id, action, diff) VALUES ('farms', $1, 'conflict_merge', $2::jsonb)`, [
+        old,
+        JSON.stringify({ server: { name: 'Ferme Secrete', locality: 'Quartier Secret', region: 'Centre' }, incoming: { name: 'Autre Nom', locality: 'Quartier Secret', region: 'Centre' } }),
+      ]);
+      expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
+      const cleaned = (await q<{ diff: unknown }>(`SELECT diff FROM audit_log WHERE entity_id = $1`, [old]))[0].diff;
+      expect(cleaned).toEqual({ fields: ['name'] });
+      expect(JSON.stringify(cleaned)).not.toMatch(/Secret|Autre/);
+    } finally {
+      await ds.destroy();
+    }
+    expect(await guard()).toBe(2);
+    expect(await marker()).toBe('rf:append-only');
+    expect(await idx()).toEqual(wanted);
+    await expect(q(`UPDATE audit_log SET action = 'create' WHERE entity_id = $1`, [id])).rejects.toThrow(/ajout seul/);
   });
 });

@@ -56,13 +56,13 @@ export class OrganisationsController {
     return this.orgs.get(u, id);
   }
 
-  @ApiOperation({ description: "Gestionnaires de l'organisation (admin, proprietaire, veterinaire) et rôle plateforme `support` : toute la liste avec user_id et phone. Tout autre membre : uniquement sa propre ligne (jamais le user_id ni le téléphone d'un autre) ; le nombre de membres est dans GET /organisations/{id}." })
+  @ApiOperation({ description: "Gestionnaires de l'organisation (admin, proprietaire) et rôle plateforme `support` : toute la liste avec user_id et phone. Tout autre membre, le vétérinaire compris : uniquement sa propre ligne (jamais le user_id ni le téléphone d'un autre) ; le nombre de membres est dans GET /organisations/{id}." })
   @Get('organisations/:id/members')
   members(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query() q: PageQuery) {
     return page(q, (o, t) => this.orgs.members(u, id, o, t));
   }
 
-  @ApiOperation({ description: "Personne n'accorde un rôle supérieur au sien (admin > proprietaire > veterinaire > agent, membre, prestataire) : 403. `support` est en lecture seule : 403." })
+  @ApiOperation({ description: "Gestionnaires d'organisation (admin, proprietaire) seulement, le vétérinaire n'en est pas un (01 §3.2). Personne n'accorde un rôle supérieur au sien (admin > proprietaire > veterinaire > agent, membre, prestataire) : 403. `support` est en lecture seule : 403." })
   @Post('organisations/:id/members')
   addMember(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AddMemberDto) {
     return this.orgs.addMember(u, id, dto);

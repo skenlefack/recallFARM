@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
 import { DataSource, DeepPartial, Repository } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
+import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { addDays, isDateString, todayIn } from '../common/dates';
@@ -114,11 +115,12 @@ export class StockSalesService {
     private readonly access: AccessService,
     private readonly params: ParamsService,
     private readonly subjects: SubjectsService,
+    private readonly audit: AuditService,
   ) {}
 
   // ---- Stock ---------------------------------------------------------------------------
   async stockItems(user: AuthUser, farmId?: string) {
-    const r = farmId ? await this.params.resolveFarm(await this.access.farm(user, farmId, 'read')) : await this.params.resolveBase(await this.params.contextCountry({ userId: user.id }));
+    const r = farmId ? await this.params.resolveFarm(await this.access.farm(user, farmId, 'read_finance')) : await this.params.resolveBase(await this.params.contextCountry({ userId: user.id }));
     return objectsOfKind<{ code: string; category: string; unit: string; species?: string[] }>(r, 'stock_item').map((i) => ({
       id: i.code,
       code: i.code,
@@ -135,7 +137,7 @@ export class StockSalesService {
   }
 
   async listMovements(user: AuthUser, farmId: string, offset: number, take: number) {
-    await this.access.farm(user, farmId, 'read');
+    await this.access.farm(user, farmId, 'read_finance');
     return this.db.getRepository(StockMovement).find({ where: { farm_id: farmId }, order: { movement_date: 'DESC', created_at: 'DESC' }, skip: offset, take });
   }
 
@@ -150,7 +152,7 @@ export class StockSalesService {
   }
 
   private async writeMovement(user: AuthUser, farmId: string, input: MovementInput, opts: SyncWriteOpts): Promise<string> {
-    const farm = await this.access.farm(user, farmId, 'write');
+    const farm = await this.access.farm(user, farmId, 'write_finance');
     const items = await this.stockItems(user, farmId);
     const fields: Record<string, string> = {};
     if (!items.some((i) => i.id === input.item_id)) fields.item_id = 'intrant inconnu du référentiel';
@@ -179,13 +181,16 @@ export class StockSalesService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     };
-    await persistRow(repo, existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+    await this.audit.atomic(async () => {
+      await persistRow(this.db.getRepository(StockMovement), existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+      await this.audit.recordWrite(user, farm, 'stock_movements', input.id, !!existing);
+    });
     return input.id;
   }
 
   /** RG-STK-01 stock = Σ entries − Σ outputs ± adjustments; autonomy from the last 14 days of outputs. */
   async summary(user: AuthUser, farmId: string) {
-    await this.access.farm(user, farmId, 'read');
+    await this.access.farm(user, farmId, 'read_finance');
     const items = await this.stockItems(user, farmId);
     const today = todayIn();
     const rows: Array<{ item_id: string; qty: number; out14: number }> = await this.db.query(
@@ -225,7 +230,7 @@ export class StockSalesService {
   }
 
   async listSales(user: AuthUser, farmId: string, offset: number, take: number) {
-    await this.access.farm(user, farmId, 'read');
+    await this.access.farm(user, farmId, 'read_finance');
     return this.db.getRepository(Sale).find({ where: { farm_id: farmId }, order: { sale_date: 'DESC', created_at: 'DESC' }, skip: offset, take });
   }
 
@@ -240,7 +245,7 @@ export class StockSalesService {
   }
 
   private async writeSale(user: AuthUser, farmId: string, input: SaleInput, opts: SyncWriteOpts): Promise<string> {
-    const farm = await this.access.farm(user, farmId, 'write');
+    const farm = await this.access.farm(user, farmId, 'write_finance');
     const fields: Record<string, string> = {};
     if (!PRODUCTS.includes(input.product)) fields.product = 'produit inconnu';
     if (!UNITS.includes(input.unit)) fields.unit = 'unité inconnue';
@@ -288,7 +293,10 @@ export class StockSalesService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     };
-    await persistRow(repo, existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+    await this.audit.atomic(async () => {
+      await persistRow(this.db.getRepository(Sale), existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+      await this.audit.recordWrite(user, farm, 'products_sales', input.id, !!existing);
+    });
     return input.id;
   }
 
@@ -299,7 +307,7 @@ export class StockSalesService {
   }
 
   async listExpenses(user: AuthUser, farmId: string, offset: number, take: number) {
-    await this.access.farm(user, farmId, 'read');
+    await this.access.farm(user, farmId, 'read_finance');
     return this.db.getRepository(Expense).find({ where: { farm_id: farmId }, order: { expense_date: 'DESC', created_at: 'DESC' }, skip: offset, take });
   }
 
@@ -314,7 +322,7 @@ export class StockSalesService {
   }
 
   private async writeExpense(user: AuthUser, farmId: string, input: ExpenseInput, opts: SyncWriteOpts): Promise<string> {
-    const farm = await this.access.farm(user, farmId, 'write');
+    const farm = await this.access.farm(user, farmId, 'write_finance');
     const fields: Record<string, string> = {};
     if (!EXPENSE_CATEGORIES.includes(input.category)) fields.category = 'catégorie inconnue';
     if (!isDateString(input.expense_date)) fields.expense_date = 'date attendue (AAAA-MM-JJ)';
@@ -341,7 +349,10 @@ export class StockSalesService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     };
-    await persistRow(repo, existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+    await this.audit.atomic(async () => {
+      await persistRow(this.db.getRepository(Expense), existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+      await this.audit.recordWrite(user, farm, 'expenses', input.id, !!existing);
+    });
     return input.id;
   }
 
@@ -360,7 +371,7 @@ export class StockSalesService {
 
   /** Pack `kpi` objects evaluated server-side per subject over the period, plus the month margin. */
   async kpis(user: AuthUser, farmId: string, period: '7d' | '30d' = '7d') {
-    const farm = await this.access.farm(user, farmId, 'read');
+    const farm = await this.access.farm(user, farmId, 'read_finance');
     const resolved = await this.params.resolveFarm(farm);
     const days = period === '30d' ? 30 : 7;
     const today = todayIn();

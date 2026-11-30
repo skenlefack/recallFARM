@@ -3,7 +3,7 @@ import { dbOf } from '../common/tx-context';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { createHash, randomUUID } from 'crypto';
 import { DataSource, In } from 'typeorm';
-import { AccessService } from '../common/access.service';
+import { AccessService, ORG_MANAGER_ROLES, orgSharedFarm } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
@@ -305,7 +305,9 @@ export class AlertsService {
     const qb = this.db.getRepository(AlertEvent).createQueryBuilder('a');
     if (q.organisation_id) {
       await this.access.assertOrgManager(user, q.organisation_id, 'read');
+      // Alerts of a farm only when its owner shares it with the organisation (partage_organisation, latest record).
       qb.where('a.organisation_id = :org', { org: q.organisation_id });
+      qb.andWhere(`(a.farm_id IS NULL OR EXISTS (SELECT 1 FROM farms f WHERE f.id = a.farm_id AND ${orgSharedFarm('f')}))`);
     } else if (q.farm_id) {
       qb.where('a.farm_id = :fid', { fid: (await this.access.farm(user, q.farm_id, 'read')).id });
     } else {
@@ -313,7 +315,7 @@ export class AlertsService {
       const ids = await this.access.farmIds(user, { includeOrgManaged: true });
       const orgs: Array<{ organisation_id: string }> = await this.db.query(
         `SELECT organisation_id FROM memberships WHERE user_id = $1 AND status = 'actif' AND deleted_at IS NULL AND role = ANY($2)`,
-        [user.id, ['admin', 'proprietaire', 'veterinaire']],
+        [user.id, ORG_MANAGER_ROLES],
       );
       const orgIds = orgs.map((o) => o.organisation_id);
       if (!ids.length && !orgIds.length) return [];

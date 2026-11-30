@@ -8,7 +8,8 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { DataSource } from 'typeorm';
 import * as XLSX from 'xlsx';
-import { AccessService } from '../common/access.service';
+import { AuditService } from '../audit/audit.service';
+import { AccessService, orgSharedFarm } from '../common/access.service';
 import { AuthUser, CurrentUser } from '../common/auth';
 import { SafeFileInterceptor } from '../common/security/multipart';
 import { addDays, todayIn } from '../common/dates';
@@ -42,6 +43,7 @@ export class ImportsExportsController {
     private readonly ds: DataSource,
     private readonly access: AccessService,
     private readonly params: ParamsService,
+    private readonly audit: AuditService,
   ) {}
 
   /** POST /imports — CSV of farmers (phone,name,farm_name,region,speculations); validated, then committed separately. */
@@ -122,7 +124,7 @@ export class ImportsExportsController {
   async commit(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     const job = await this.ds.getRepository(ImportJob).findOne({ where: { id } });
     if (!job) throw Errors.notFound('Import');
-    await this.access.assertOrgManager(user, job.organisation_id!);
+    const actor = await this.access.assertOrgManager(user, job.organisation_id!);
     if (job.status === 'importe') return { job_id: job.id, status: job.status, created: 0, updated: 0, skipped: job.rows.length, created_farms: 0, already_committed: true };
     let created = 0;
     let linked = 0;
@@ -140,26 +142,40 @@ export class ImportsExportsController {
       for (const r of job.rows) {
         const users = m.getRepository(User);
         let u = await users.findOne({ where: { phone: r.phone } });
-        if (!u) u = await users.save(users.create({ phone: r.phone, full_name: r.name, country: org.country, account_status: 'provisoire', has_smartphone: false }));
+        // What this import creates is recorded on its row: the cancellation removes those ids and nothing else (revue securite R1).
+        const made: { user_id?: string; membership_id?: string; farm_id?: string } = {};
+        const isNew = !u;
+        if (!u) {
+          u = await users.save(users.create({ phone: r.phone, full_name: r.name, country: org.country, account_status: 'provisoire', has_smartphone: false }));
+          made.user_id = u.id;
+        }
         const mem = await m.getRepository(Membership).findOne({ where: { user_id: u.id, organisation_id: job.organisation_id! } });
         if (!mem) {
-          await m.getRepository(Membership).save({ user_id: u.id, organisation_id: job.organisation_id!, role: 'membre', status: 'actif' });
+          const saved = await m.getRepository(Membership).save({ user_id: u.id, organisation_id: job.organisation_id!, role: 'membre', status: 'actif' });
+          made.membership_id = saved.id;
           linked++;
         } else updated++;
-        const exists = await m.getRepository(Farm).findOne({ where: { owner_id: u.id, name: r.farm_name } });
+        // An account that already exists is invited, never given a farm it did not ask for: it claims the membership by its own OTP.
+        const exists = isNew ? await m.getRepository(Farm).findOne({ where: { owner_id: u.id, name: r.farm_name } }) : true;
         if (!exists) {
-          await m.getRepository(Farm).save(
+          const farm = await m.getRepository(Farm).save(
             m.getRepository(Farm).create({
               id: randomUUID(), owner_id: u.id, organisation_id: job.organisation_id, name: r.farm_name, speculations: r.speculations,
               country: org.country, region: r.region, locality: r.locality, currency, created_by: user.id,
             }),
           );
+          made.farm_id = farm.id;
           created++;
         } else skipped++;
+        r.created = made;
       }
       job.status = 'importe';
       job.committed_at = new Date();
       await m.getRepository(ImportJob).save(job);
+      await this.audit.record(
+        { entity: 'import_jobs', entity_id: job.id, action: 'import', actor: user, actor_role: actor?.role, diff: { step: 'commit', organisation_id: job.organisation_id, rows: job.rows.length, created_farms: created, new_members: linked } },
+        m,
+      );
     });
     return { job_id: job.id, status: job.status, created, updated: Math.min(updated, job.rows.length - created), skipped, created_farms: created, new_members: linked };
   }
@@ -170,29 +186,30 @@ export class ImportsExportsController {
   async cancel(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     const job = await this.ds.getRepository(ImportJob).findOne({ where: { id } });
     if (!job) throw Errors.notFound('Import');
-    await this.access.assertOrgManager(user, job.organisation_id!);
+    const actor = await this.access.assertOrgManager(user, job.organisation_id!);
     if (job.status !== 'importe') throw Errors.validation({ status: 'import non encore commite ou deja annule' });
     const committedAt = job.committed_at ?? job.created_at;
     const hoursElapsed = (Date.now() - new Date(committedAt).getTime()) / (1000 * 60 * 60);
     if (hoursElapsed > 24) throw Errors.validation({ status: 'annulation impossible apres 24 heures' });
 
     await this.ds.transaction(async (m) => {
-      // Soft-delete farms and memberships created by this import
+      // Only what this import created (ids recorded at the commit): memberships, farms and accounts that existed before stay (R1).
       for (const r of job.rows) {
-        const u = await m.getRepository(User).findOne({ where: { phone: r.phone } });
-        if (!u) continue;
-        // Remove membership from this org
-        await m.getRepository(Membership).softDelete({ user_id: u.id, organisation_id: job.organisation_id! });
-        // Soft-delete farms created by this import (same owner + name + org)
-        await m.getRepository(Farm).softDelete({ owner_id: u.id, name: r.farm_name, organisation_id: job.organisation_id! });
-        // If user was created as provisoire and has no other farms, soft-delete
-        const farmCount = await m.getRepository(Farm).count({ where: { owner_id: u.id } });
-        if (farmCount === 0 && u.account_status === 'provisoire') {
-          await m.getRepository(User).softDelete({ id: u.id });
+        const made = (r.created ?? {}) as { user_id?: string; membership_id?: string; farm_id?: string };
+        if (made.membership_id) await m.getRepository(Membership).softDelete({ id: made.membership_id, organisation_id: job.organisation_id! });
+        if (made.farm_id) await m.getRepository(Farm).softDelete({ id: made.farm_id, organisation_id: job.organisation_id! });
+        if (made.user_id) {
+          const stillUsed = (await m.getRepository(Farm).count({ where: { owner_id: made.user_id } })) + (await m.getRepository(Membership).count({ where: { user_id: made.user_id } }));
+          const u = await m.getRepository(User).findOne({ where: { id: made.user_id } });
+          if (u && !stillUsed && u.account_status === 'provisoire') await m.getRepository(User).softDelete({ id: u.id });
         }
       }
       job.status = 'annule';
       await m.getRepository(ImportJob).save(job);
+      await this.audit.record(
+        { entity: 'import_jobs', entity_id: job.id, action: 'import', actor: user, actor_role: actor?.role, diff: { step: 'cancel', organisation_id: job.organisation_id, rows: job.rows.length } },
+        m,
+      );
     });
     return { job_id: job.id, status: 'annule', message: 'Import annule avec succes' };
   }
@@ -204,7 +221,8 @@ export class ImportsExportsController {
     let farmIds: string[];
     if (dto.organisation_id) {
       await this.access.assertOrgManager(user, dto.organisation_id);
-      farmIds = (await this.ds.query(`SELECT id FROM farms WHERE organisation_id = $1 AND deleted_at IS NULL`, [dto.organisation_id])).map((r: { id: string }) => r.id);
+      // Only the farms their owner shares with the organisation (consent): nothing else leaves in an export (EF-CON-02).
+      farmIds = (await this.ds.query(`SELECT f.id FROM farms f WHERE f.organisation_id = $1 AND f.deleted_at IS NULL AND ${orgSharedFarm('f')}`, [dto.organisation_id])).map((r: { id: string }) => r.id);
     } else farmIds = await this.access.farmIds(user);
     const today = todayIn();
     const period = dto.period ?? '30d';
@@ -238,12 +256,29 @@ export class ImportsExportsController {
       );
     }
     const csv = toCsv(headers, rows);
-    const job = await this.ds.getRepository(ExportJob).save({ kind: 'csv', requested_by: user.id, scope: { ...dto, from, to }, status: 'pret', rows: rows.length });
+    const hash = createHash('sha256').update(csv).digest('hex');
+    const orgRole = dto.organisation_id ? (await this.access.membership(user, dto.organisation_id))?.role : undefined;
+    // The export and its trace commit together: who, when, what, which file (hash), never the content (dossier 14 section 4).
+    const job = await this.ds.transaction(async (m) => {
+      const saved = await m.getRepository(ExportJob).save({ kind: 'csv', requested_by: user.id, scope: { ...dto, from, to }, status: 'pret', rows: rows.length });
+      await this.audit.record(
+        {
+          entity: 'export_jobs',
+          entity_id: saved.id,
+          action: 'export',
+          actor: user,
+          actor_role: orgRole ?? (dto.organisation_id ? user.platform_roles.join(',') : 'eleveur'),
+          diff: { scope: dto.scope, organisation_id: dto.organisation_id ?? null, from, to, rows: rows.length, farms: farmIds.length, file_hash: hash },
+        },
+        m,
+      );
+      return saved;
+    });
     const dir = join(config().exportsDir, 'csv');
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${dto.scope}-${job.id}.csv`);
     writeFileSync(file, csv);
-    await this.ds.getRepository(ExportJob).update({ id: job.id }, { file_uri: `file://${file}`, file_hash: createHash('sha256').update(csv).digest('hex'), completed_at: new Date() });
+    await this.ds.getRepository(ExportJob).update({ id: job.id }, { file_uri: `file://${file}`, file_hash: hash, completed_at: new Date() });
     res.setHeader('content-type', 'text/csv; charset=utf-8');
     res.setHeader('content-disposition', `attachment; filename="recallfarm-${dto.scope}-${today}.csv"`);
     res.setHeader('x-export-job-id', job.id);

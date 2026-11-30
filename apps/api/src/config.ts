@@ -44,6 +44,11 @@ export function loadConfig() {
     jwtRefreshTtl: env.JWT_REFRESH_TTL || '30d',
     keysDir: env.KEYS_DIR || resolve(process.cwd(), 'var/keys'),
     exportsDir: env.EXPORTS_DIR || resolve(process.cwd(), 'var/exports'),
+    /** Days an export file (organisation CSV, data portability) is kept before the nightly purge (03 section 8: limited-time link). */
+    exportRetentionDays: int(env.EXPORT_RETENTION_DAYS, 7),
+    /** PROVISIONAL (Q-RET-01, to be validated by the PO): months before leads and analytics events are purged. */
+    leadsRetentionMonths: int(env.LEADS_RETENTION_MONTHS, 13),
+    analyticsRetentionMonths: int(env.ANALYTICS_RETENTION_MONTHS, 24),
     packsDir: defaultPacksDir(),
     vectorsDir: defaultVectorsDir(),
     otpDevEcho: bool(env.OTP_DEV_ECHO, !production),

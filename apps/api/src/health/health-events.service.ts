@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { dbOf, TxContext } from '../common/tx-context';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
+import { AuditService } from '../audit/audit.service';
 import { AccessService, FarmAction } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { isDateString, todayIn } from '../common/dates';
@@ -67,6 +68,7 @@ export class HealthEventsService {
     private readonly subjects: SubjectsService,
     private readonly reminders: RemindersService,
     private readonly params: ParamsService,
+    private readonly audit: AuditService,
   ) {}
 
   serialize(e: HealthEvent) {
@@ -122,7 +124,7 @@ export class HealthEventsService {
 
   private async write(user: AuthUser, input: HealthEventInput, opts: SyncWriteOpts, forSync: boolean) {
     const subject = await this.subjects.load(input.subject_type, input.subject_id);
-    const farm = await this.access.farm(user, subject.farm_id, 'write');
+    const farm = await this.access.farm(user, subject.farm_id, 'write_health');
     const resolved = await this.params.resolveFarm(farm);
     const fields: Record<string, string> = {};
     if (!EVENT_TYPES.includes(input.event_type)) fields.event_type = 'type d’acte inconnu';
@@ -188,6 +190,7 @@ export class HealthEventsService {
     };
     const save = async (m: EntityManager) => {
       await persistRow(m.getRepository(HealthEvent), existing, input.id, { created_by: user.id }, patch);
+      await this.audit.recordWrite(user, farm, 'health_events', input.id, !!existing, m);
       if (input.consume_stock && !existing?.stock_movement_id) {
         const mv = m.getRepository(StockMovement).create({
           id: randomUUID(),
@@ -213,9 +216,12 @@ export class HealthEventsService {
   }
 
   async remove(user: AuthUser, id: string): Promise<void> {
-    const e = await this.get(user, id, 'write');
-    await this.db.getRepository(HealthEvent).softDelete({ id: e.id });
-    await this.reminders.recompute(e.subject_type, e.subject_id);
+    const e = await this.get(user, id, 'delete');
+    await this.audit.atomic(async () => {
+      await this.db.getRepository(HealthEvent).softDelete({ id: e.id });
+      await this.reminders.recompute(e.subject_type, e.subject_id);
+      await this.audit.recordOnFarm(user, await this.access.farm(user, e.farm_id, 'delete'), { entity: 'health_events', entity_id: e.id, action: 'delete' });
+    });
   }
 
   /** POST /reminders/:id/confirm — closes the reminder and plans the next occurrence (05 §7). */
@@ -223,7 +229,7 @@ export class HealthEventsService {
     const repo = this.db.getRepository(Reminder);
     const r = await repo.findOne({ where: { id: reminderId } });
     if (!r) throw Errors.notFound('Rappel');
-    await this.access.farm(user, r.farm_id, 'write');
+    await this.access.farm(user, r.farm_id, 'write_health');
     if (r.status === 'confirme') return { reminder: this.reminders.serialize(r), health_event: null, next: [] };
     if (!OPEN_STATUSES.includes(r.status)) throw Errors.business('RG-VAC-02', 'Ce rappel n’est plus ouvert', { status: r.status });
     if (!r.subject_type || !r.subject_id) {

@@ -1,22 +1,37 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { DataSource } from 'typeorm';
+import { existsSync, readdirSync, rmSync, statSync } from 'fs';
+import { join, resolve, sep } from 'path';
+import { DataSource, EntityManager } from 'typeorm';
+import { AuditService } from '../audit/audit.service';
+import { config } from '../config';
+
+/** Rows touched by an UPDATE or DELETE run through `query` (node-postgres returns [rows, count] with TypeORM). */
+const affected = (result: unknown): number => (typeof result === 'number' ? result : ((result as [unknown, number])?.[1] ?? 0));
 
 /**
- * Nightly job: purge expired deletion requests and anonymize old outbound logs.
- * Runs daily at 03:00.
+ * Nightly job (03:00): account deletions whose 30-day withdrawal period is over (EF-CON-04), purge of exports, anonymisation of
+ * old delivery logs, purge of leads, analytics events and audit lines past their retention (dossier 08 GOV-07, registry in
+ * data-registry.ts, loi 2024/017).
  */
 @Injectable()
 export class RetentionService {
   private readonly logger = new Logger(RetentionService.name);
 
-  constructor(private readonly ds: DataSource) {}
+  constructor(
+    private readonly ds: DataSource,
+    private readonly audit: AuditService,
+  ) {}
 
   @Cron('0 3 * * *')
   async run() {
     await this.purgeExpiredDeletions();
+    await this.purgeExports();
     await this.anonymizeOldLogs();
     await this.purgeOtpCodes();
+    await this.purgeLeads();
+    await this.purgeAnalyticsEvents();
+    await this.purgeAuditLog();
   }
 
   /**
@@ -25,8 +40,7 @@ export class RetentionService {
    * no longer than needed and bounds the table (decoy codes included).
    */
   async purgeOtpCodes(): Promise<number> {
-    const result = await this.ds.query(`DELETE FROM otp_codes WHERE expires_at < now() - interval '1 day'`);
-    const count = typeof result === 'number' ? result : (result as [unknown, number])?.[1] ?? 0;
+    const count = affected(await this.ds.query(`DELETE FROM otp_codes WHERE expires_at < now() - interval '1 day'`));
     this.logger.log(`purgeOtpCodes: ${count} code(s) supprime(s)`);
     return count;
   }
@@ -36,42 +50,176 @@ export class RetentionService {
     const requests: Array<{ id: string; user_id: string }> = await this.ds.query(
       `SELECT id, user_id FROM account_requests WHERE type = 'suppression' AND status = 'recue' AND scheduled_for < now()`,
     );
-
     for (const req of requests) {
-      await this.ds.transaction(async (em) => {
-        // Soft-delete user
-        await em.query(`UPDATE users SET deleted_at = now(), account_status = 'cloture' WHERE id = $1`, [req.user_id]);
-
-        // Soft-delete user's farms and all farm-dependent data
-        const farms: Array<{ id: string }> = await em.query(`SELECT id FROM farms WHERE owner_id = $1 AND deleted_at IS NULL`, [req.user_id]);
-        const farmIds = farms.map((f) => f.id);
-
-        if (farmIds.length) {
-          for (const table of ['batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'reminders', 'tasks', 'stock_movements', 'products_sales', 'expenses']) {
-            await em.query(`UPDATE ${table} SET deleted_at = now() WHERE farm_id = ANY($1) AND deleted_at IS NULL`, [farmIds]);
-          }
-          await em.query(`UPDATE farms SET deleted_at = now() WHERE id = ANY($1) AND deleted_at IS NULL`, [farmIds]);
-        }
-
-        // Soft-delete consents
-        await em.query(`UPDATE consents SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [req.user_id]);
-
-        // Mark request as completed
-        await em.query(`UPDATE account_requests SET status = 'executee', completed_at = now() WHERE id = $1`, [req.id]);
-      });
+      const paths = await this.ds.transaction((em) => this.executeDeletion(em, req));
+      // Files are removed once the transaction is committed: a rollback must not lose them, and a missing file is not an error.
+      for (const path of paths) this.removePath(path);
     }
-
     this.logger.log(`purgeExpiredDeletions: ${requests.length} account(s) purged`);
     return requests.length;
   }
 
-  /** Anonymize outbound messages older than 3 years (RGPD retention limit for messaging). */
-  async anonymizeOldLogs(): Promise<number> {
-    const result = await this.ds.query(
-      `UPDATE outbound_messages SET recipient_phone = '***', body = NULL WHERE queued_at < now() - interval '3 years' AND recipient_phone <> '***'`,
+  /**
+   * One account deletion, in ONE transaction with its audit line (EF-CON-04, loi 2024/017 right to erasure): the account is
+   * anonymised (no phone, no name), its tokens, OTP codes, analytics events and export files are deleted, the messages sent to it
+   * are anonymised at once, its farms are closed and stripped of what identifies a person. Kept, on purpose: consents (proof),
+   * payments (accounting duty, 10 years, registry T-04), sync receipts and the audit trail (ids only).
+   * Returns the export files and directories to remove after the COMMIT.
+   */
+  private async executeDeletion(em: EntityManager, req: { id: string; user_id: string }): Promise<string[]> {
+    const rows: Array<{ id: string; phone: string }> = await em.query(`SELECT id, phone FROM users WHERE id = $1 FOR UPDATE`, [req.user_id]);
+    const u = rows[0];
+    if (!u) {
+      await em.query(`UPDATE account_requests SET status = 'executee', completed_at = now() WHERE id = $1`, [req.id]);
+      return [];
+    }
+    const phone = u.phone;
+
+    // Farms and everything attached to them: closed, then stripped of the free text and the places that identify a person.
+    const farms: Array<{ id: string }> = await em.query(`SELECT id FROM farms WHERE owner_id = $1`, [u.id]);
+    const farmIds = farms.map((f) => f.id);
+    if (farmIds.length) {
+      for (const table of ['batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'reminders', 'tasks', 'stock_movements', 'products_sales', 'expenses']) {
+        await em.query(`UPDATE ${table} SET deleted_at = now() WHERE farm_id = ANY($1) AND deleted_at IS NULL`, [farmIds]);
+      }
+      await em.query(`UPDATE health_events SET performed_by = NULL, notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+      await em.query(`UPDATE daily_logs SET notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+      await em.query(`UPDATE tasks SET notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+      await em.query(`UPDATE stock_movements SET supplier = NULL, notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+      await em.query(`UPDATE products_sales SET client_name = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+      await em.query(`UPDATE expenses SET supplier = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+      await em.query(`UPDATE farm_settings SET oncall_default = '{}'::jsonb WHERE farm_id = ANY($1)`, [farmIds]);
+      const hasLocation: Array<{ n: number }> = await em.query(
+        `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'farms' AND column_name = 'location'`,
+      );
+      await em.query(
+        `UPDATE farms SET name = 'Exploitation supprimee', manager_name = NULL, locality = NULL, gps_lat = NULL, gps_lng = NULL${hasLocation[0].n ? ', location = NULL' : ''}, deleted_at = COALESCE(deleted_at, now())
+          WHERE id = ANY($1)`,
+        [farmIds],
+      );
+    }
+
+    // Export files of the account: its data portability requests and its CSV exports.
+    const paths: string[] = [];
+    const requests: Array<{ id: string }> = await em.query(`SELECT id FROM account_requests WHERE user_id = $1 AND type = 'export'`, [u.id]);
+    for (const r of requests) paths.push(join(config().exportsDir, 'account', r.id));
+    const jobs: Array<{ file_uri: string }> = await em.query(`SELECT file_uri FROM export_jobs WHERE requested_by = $1 AND file_uri IS NOT NULL`, [u.id]);
+    for (const j of jobs) paths.push(j.file_uri.replace(/^file:\/\//, ''));
+    await em.query(`UPDATE account_requests SET export_uri = NULL WHERE user_id = $1`, [u.id]);
+    await em.query(`UPDATE export_jobs SET file_uri = NULL WHERE requested_by = $1`, [u.id]);
+
+    // Personal traces: tokens, one-time codes, analytics events, leads of the same number; messages anonymised at once.
+    await em.query(`DELETE FROM refresh_tokens WHERE user_id = $1`, [u.id]);
+    await em.query(`DELETE FROM otp_codes WHERE phone = $1`, [phone]);
+    await em.query(`DELETE FROM analytics_events WHERE user_id = $1`, [u.id]);
+    await em.query(`DELETE FROM leads WHERE phone = $1`, [phone]);
+    await em.query(`UPDATE outbound_messages SET recipient_phone = '***', body = NULL WHERE recipient_user_id = $1 OR recipient_phone = $2`, [u.id, phone]);
+    await em.query(`UPDATE memberships SET status = 'retire', deleted_at = COALESCE(deleted_at, now()) WHERE user_id = $1`, [u.id]);
+    await em.query(`UPDATE consents SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [u.id]);
+
+    // Other places that kept the number or the name. The pseudonym is the one of the account (`users.phone`), so that the cancellation of an
+    // import (which finds its accounts by phone) still works and the ids of what the import created stay.
+    const pseudonym = `supprime:${u.id}`;
+    await em.query(
+      `UPDATE import_jobs SET rows = (
+         SELECT COALESCE(jsonb_agg(CASE WHEN e->>'phone' = $1 THEN (e - 'name' - 'farm_name' - 'locality' - 'region') || jsonb_build_object('phone', $2::text) ELSE e END), '[]'::jsonb)
+           FROM jsonb_array_elements(rows) e)
+       WHERE rows @> jsonb_build_array(jsonb_build_object('phone', $1::text))`,
+      [phone, pseudonym],
     );
-    const count = typeof result === 'number' ? result : (result as [unknown, number])?.[1] ?? 0;
+    if (farmIds.length) {
+      await em.query(
+        `UPDATE alert_events SET escalation = (SELECT COALESCE(jsonb_agg(e - 'name' - 'phone'), '[]'::jsonb) FROM jsonb_array_elements(escalation) e) WHERE farm_id = ANY($1)`,
+        [farmIds],
+      );
+    }
+    // Payments stay 10 years (accounting duty, T-04) without the number of the payer.
+    await em.query(`UPDATE payments SET phone = $2 WHERE phone = $1 OR (payer_type = 'user' AND payer_id = $3)`, [phone, pseudonym, u.id]);
+
+    // The account itself: nothing that identifies the person remains (the phone is unique, so it is replaced by a token).
+    await em.query(
+      `UPDATE users SET phone = 'supprime:' || id::text, full_name = NULL, email = NULL, otp_verified = false, platform_roles = '{}',
+              has_smartphone = false, account_status = 'cloture', deleted_at = now(), last_active_at = NULL WHERE id = $1`,
+      [u.id],
+    );
+    await em.query(`UPDATE account_requests SET status = 'executee', completed_at = now() WHERE id = $1`, [req.id]);
+    await this.audit.record(
+      { entity: 'users', entity_id: u.id, action: 'delete', actor: null, actor_role: 'systeme', diff: { request_id: req.id, farms: farmIds.length, step: 'anonymised' } },
+      em,
+    );
+    return paths;
+  }
+
+  /** Deletes a file or a directory under EXPORTS_DIR only; a path that is already gone is the expected case, anything else is logged. */
+  private removePath(path: string): void {
+    const root = resolve(config().exportsDir) + sep;
+    const target = resolve(path);
+    if (!target.startsWith(root)) {
+      this.logger.error(`suppression refusee hors de EXPORTS_DIR : ${target}`);
+      return;
+    }
+    try {
+      rmSync(target, { recursive: true, force: true });
+    } catch (e) {
+      this.logger.error(`suppression de ${target} impossible : ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * Export files older than EXPORT_RETENTION_DAYS (7 by default) are deleted from EXPORTS_DIR/csv/* and EXPORTS_DIR/account/*,
+   * and their links are cleared (`export_jobs.file_uri`, `account_requests.export_uri`). The link is of limited duration (03 section 8).
+   */
+  async purgeExports(now = new Date()): Promise<number> {
+    const limit = now.getTime() - config().exportRetentionDays * 86400_000;
+    let files = 0;
+    for (const sub of ['csv', 'account']) {
+      const dir = join(config().exportsDir, sub);
+      if (!existsSync(dir)) continue;
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).mtimeMs < limit) {
+          this.removePath(path);
+          files++;
+        }
+      }
+    }
+    const cut = new Date(limit);
+    const jobs = affected(await this.ds.query(`UPDATE export_jobs SET file_uri = NULL WHERE file_uri IS NOT NULL AND created_at < $1`, [cut]));
+    const reqs = affected(await this.ds.query(`UPDATE account_requests SET export_uri = NULL WHERE export_uri IS NOT NULL AND requested_at < $1`, [cut]));
+    this.logger.log(`purgeExports: ${files} fichier(s) ou dossier(s) supprime(s), ${jobs + reqs} lien(s) efface(s)`);
+    return files;
+  }
+
+  /**
+   * Delivery logs: the dossier keeps them 24 months (GOV-07). After that the number and the text are erased
+   * (the line, its cost and its status stay for billing statistics).
+   */
+  async anonymizeOldLogs(): Promise<number> {
+    const count = affected(
+      await this.ds.query(`UPDATE outbound_messages SET recipient_phone = '***', body = NULL WHERE queued_at < now() - interval '24 months' AND (recipient_phone <> '***' OR body IS NOT NULL)`),
+    );
     this.logger.log(`anonymizeOldLogs: ${count} message(s) anonymized`);
+    return count;
+  }
+
+  /** Prospects (POST /leads): PROVISIONAL duration, not fixed by the dossier (Q-RET-01). */
+  async purgeLeads(): Promise<number> {
+    const count = affected(await this.ds.query(`DELETE FROM leads WHERE created_at < now() - make_interval(months => $1)`, [config().leadsRetentionMonths]));
+    this.logger.log(`purgeLeads: ${count} prospect(s) supprime(s)`);
+    return count;
+  }
+
+  /** Analytics events: 24 months (registry T-07); the daily aggregates in analytics_daily carry no person. */
+  async purgeAnalyticsEvents(): Promise<number> {
+    const count = affected(await this.ds.query(`DELETE FROM analytics_events WHERE received_at < now() - make_interval(months => $1)`, [config().analyticsRetentionMonths]));
+    this.logger.log(`purgeAnalyticsEvents: ${count} evenement(s) supprime(s)`);
+    return count;
+  }
+
+  /** Audit trail: 5 years (GOV-07). The only DELETE the append-only trigger lets through (rows older than 5 years). */
+  async purgeAuditLog(): Promise<number> {
+    const count = affected(await this.ds.query(`DELETE FROM audit_log WHERE at < now() - interval '5 years'`));
+    this.logger.log(`purgeAuditLog: ${count} ligne(s) supprimee(s)`);
     return count;
   }
 }

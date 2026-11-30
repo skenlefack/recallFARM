@@ -103,6 +103,9 @@ async function farm(org: Org, zone: string, speculations: string[], vaccinated?:
   const farmId = randomUUID();
   await sql(`INSERT INTO users (id, phone, full_name, country) VALUES ($1, $2, 'Eleveur', 'CM')`, [owner, `+23769200${String(++phoneSeq).padStart(4, '0')}`]);
   await sql(`INSERT INTO farms (id, owner_id, organisation_id, name, speculations, country, locality, currency) VALUES ($1, $2, $3, 'Ferme', $4, 'CM', $5, 'XAF')`, [farmId, owner, org.id, speculations, zone]);
+  // The farm is shared with the organisation (EF-CON-02): without this record the dashboard counts nothing of it.
+  await sql(`INSERT INTO memberships (user_id, organisation_id, role, status) VALUES ($1, $2, 'membre', 'actif')`, [owner, org.id]);
+  await sql(`INSERT INTO consents (user_id, organisation_id, scope, granted, text_version, granted_at, channel) VALUES ($1, $2, 'partage_organisation', true, 'v1', now(), 'agent')`, [owner, org.id]);
   if (vaccinated) {
     await sql(`INSERT INTO health_events (id, farm_id, subject_type, subject_id, event_type, disease, event_date) VALUES ($1, $2, 'batch', $3, 'vaccination', $4, CURRENT_DATE)`, [randomUUID(), farmId, randomUUID(), vaccinated]);
   }
@@ -331,8 +334,9 @@ describe("R-SPEC-5 — tableau de bord d'organisation, packs CM du depot", () =>
     expect(cell(r.body, 'Bikok')).toBeUndefined();
   });
 
-  it('403 for a member without administration role, 403 for a non-member (scope unchanged)', async () => {
-    for (const role of ['membre', 'agent']) {
+  it('403 for a member, a veterinaire and a prestataire, 403 for a non-member (scope unchanged)', async () => {
+    // The agent reads the surveillance inside their scope (01 §3.2, R2-d): an agent without scope reads nothing, but is not refused.
+    for (const role of ['membre', 'veterinaire', 'prestataire']) {
       const member = await login(`+23769300${String(++phoneSeq).padStart(4, '0')}`);
       await sql(`INSERT INTO memberships (user_id, organisation_id, role, status) VALUES ($1, $2, $3, 'actif')`, [member.user.id, org.id, role]);
       await http.get(`/v1/organisations/${org.id}/dashboard`).set(auth(member.token)).expect(403);

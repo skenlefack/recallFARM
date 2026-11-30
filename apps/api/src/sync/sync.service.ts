@@ -1,6 +1,7 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DataSource, QueryFailedError } from 'typeorm';
+import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { AppError, Errors } from '../common/errors';
@@ -20,6 +21,10 @@ import { ExpenseInput, MovementInput, SaleInput, StockSalesService } from '../st
 
 export const PUSH_ENTITIES = ['farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'tasks', 'stock_movements', 'sales', 'expenses'] as const;
 export const PULL_ENTITIES = [...PUSH_ENTITIES, 'reminders', 'alerts', 'params'] as const;
+/** Farm action needed to write an entity (01 §3.2): acts of health for the vétérinaire, stocks and sales are not his. */
+const writeActionOf = (entity: string): 'write' | 'write_health' | 'write_finance' =>
+  entity === 'health_events' ? 'write_health' : ['stock_movements', 'sales', 'expenses'].includes(entity) ? 'write_finance' : 'write';
+const readActionOf = (entity: string): 'read' | 'read_finance' => (['stock_movements', 'sales', 'expenses'].includes(entity) ? 'read_finance' : 'read');
 const TABLE: Record<string, string> = {
   farms: 'farms', batches: 'batches', dogs: 'dogs', animals: 'animals', daily_logs: 'daily_logs', health_events: 'health_events', tasks: 'tasks',
   stock_movements: 'stock_movements', sales: 'products_sales', expenses: 'expenses', reminders: 'reminders', alerts: 'alert_events',
@@ -175,6 +180,7 @@ export class SyncService {
     private readonly stock: StockSalesService,
     private readonly params: ParamsService,
     private readonly metrics: MetricsService,
+    private readonly audit: AuditService,
   ) {}
 
   private get db() {
@@ -410,7 +416,7 @@ export class SyncService {
           const again = await this.row(ch.entity, ch.id);
           if (again) {
             try {
-              await this.access.farm(user, (ch.entity === 'farms' ? again.id : again.farm_id) as string, 'write');
+              await this.access.farm(user, (ch.entity === 'farms' ? again.id : again.farm_id) as string, writeActionOf(ch.entity));
               // The failed transaction is rolled back: the row written by the other push is acknowledged outside it.
               return await this.settle(user, deviceId, ch, { kind: 'applied', rowId: ch.id, entity: ch.entity, sent: ch.data ?? {} }, lease);
             } catch (denied) {
@@ -476,7 +482,7 @@ export class SyncService {
         const row = rows.get(`${p.entity}:${rid}`);
         try {
           // The caller must still have access to the farm of the row before anything about it is returned.
-          if (row) await this.access.farm(user, (p.entity === 'farms' ? row.id : row.farm_id) as string, 'read');
+          if (row) await this.access.farm(user, (p.entity === 'farms' ? row.id : row.farm_id) as string, readActionOf(p.entity));
         } catch (denied) {
           if (isInfrastructureError(denied)) throw denied; // never a verdict on the change: 503, the device resends
           push({ kind: 'rejected', entry: { id: changes[i].id, error: errorBody(denied) } });
@@ -508,11 +514,12 @@ export class SyncService {
     const existing = await this.row(ch.entity, ch.id);
     if (!existing) return { kind: 'applied_now', id: ch.id };
     const farmId = (ch.entity === 'farms' ? existing.id : existing.farm_id) as string;
-    const farm = await this.access.farm(user, farmId, ch.entity === 'farms' ? 'delete' : 'write');
+    const farm = await this.access.farm(user, farmId, ch.entity === 'farms' ? 'delete_farm' : 'delete');
     if (ch.entity === 'farms' && farm.owner_id !== user.id) throw Errors.forbidden('Seul le propriétaire peut supprimer');
     if (this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
     this.assertLease(lease);
     await this.db.query(`UPDATE ${TABLE[ch.entity]} SET deleted_at = now(), updated_by = $2, client_rev = GREATEST(client_rev, $3) WHERE id = $1`, [ch.id, user.id, ch.client_rev]);
+    await this.audit.recordOnFarm(user, farm, { entity: ch.entity, entity_id: ch.id, action: 'delete' });
     if (ch.entity === 'batches' || ch.entity === 'dogs') {
       // Close reminders of removed subjects.
       await this.db.query(`UPDATE reminders SET status = 'clos', cancel_reason = 'sujet supprimé' WHERE subject_id = $1 AND status IN ('a_venir','envoye')`, [ch.id]);
@@ -558,14 +565,14 @@ export class SyncService {
     const existing = await this.row(ch.entity, ch.id);
     state.existed = !!existing;
     // Never merge with, nor answer from, a row of a farm the caller cannot access.
-    if (existing) await this.access.farm(user, (ch.entity === 'farms' ? existing.id : existing.farm_id) as string, 'write');
+    if (existing) await this.access.farm(user, (ch.entity === 'farms' ? existing.id : existing.farm_id) as string, writeActionOf(ch.entity));
     // Stale write: the row already holds a newer revision from this very device (a push that stalled past its lease, a resend
     // after a lost receipt). Acknowledge without writing, so that an old revision never overwrites a newer one.
     if (existing && this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
     let farmCurrency: string | undefined;
     if (needsFarmCurrency(ch.entity, raw)) {
       const fid = (raw.farm_id ?? existing?.farm_id) as string | undefined;
-      farmCurrency = fid ? ((await this.access.farm(user, fid, 'write')).currency ?? undefined) : undefined;
+      farmCurrency = fid ? ((await this.access.farm(user, fid, writeActionOf(ch.entity))).currency ?? undefined) : undefined;
       if (!farmCurrency) throw Errors.validation({ currency: 'devise introuvable : précisez la devise ou l’exploitation' });
     }
     let data = normaliseMoney(ch.entity, { ...raw, id: ch.id }, farmCurrency);
@@ -583,7 +590,7 @@ export class SyncService {
       // Same subject and date under another id (two devices): merge into the server log.
       sameKey = !!(data.subject_type && data.subject_id && data.log_date);
       other = sameKey ? await this.journal.findBySubjectDate(String(data.subject_type), String(data.subject_id), String(data.log_date)) : null;
-      if (other) await this.access.farm(user, other.farm_id, 'write');
+      if (other) await this.access.farm(user, other.farm_id, writeActionOf(ch.entity));
       this.assertLease(lease); // after the reads, before any write
       const server = other && other.id !== ch.id ? (other as unknown as Record<string, unknown>) : existing && this.isConflict(existing, ch, deviceId) ? existing : null;
       if (server) {
@@ -592,7 +599,7 @@ export class SyncService {
         const input = { ...merged, id: server.id, subject_type: serverData!.subject_type, subject_id: serverData!.subject_id, log_date: serverData!.log_date, farm_id: serverData!.farm_id };
         await this.journal.saveForSync(user, null, input as unknown as DailyLogInput, { ...opts, existing: serverData });
         await this.db.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ('daily_logs', $1, 'conflict_merge', $2, $3)`, [
-          server.id, user.id, JSON.stringify({ incoming_id: ch.id, server: serverData, incoming: data }),
+          server.id, user.id, JSON.stringify({ incoming_id: ch.id, fields: conflictFields(serverData, data) }),
         ]);
         return { kind: 'conflict', id: ch.id, rowId: server.id as string, entity: 'daily_logs', serverData };
       }
@@ -601,7 +608,7 @@ export class SyncService {
       // Field-level last-write-wins: the incoming fields (latest write) win, the others keep the server value.
       const id = await this.apply(user, ch.entity, data, opts, { existing });
       await this.db.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ($1, $2, 'conflict_merge', $3, $4)`, [
-        ch.entity, id, user.id, JSON.stringify({ server: existing, incoming: data }),
+        ch.entity, id, user.id, JSON.stringify({ fields: conflictFields(existing, data) }),
       ]);
       return { kind: 'conflict', id: ch.id, rowId: id, entity: ch.entity, serverData: existing };
     }
@@ -645,18 +652,20 @@ export class SyncService {
     // Read BEFORE the rows, so that whatever is at or below the bound has committed and is visible to the queries below.
     const cap = Math.max(since, await this.safeCursor());
     const farmIds = await this.access.farmIds(user);
+    const financeIds = await this.access.farmIds(user, { finance: true });
     type Change = { entity: string; op: 'upsert' | 'delete'; id: string; sync_version: number; data: Record<string, unknown> };
     const all: Change[] = [];
     let more = false;
     for (const e of entities.filter((x) => TABLE[x])) {
-      if (!farmIds.length) break;
+      const ids = readActionOf(e) === 'read_finance' ? financeIds : farmIds;
+      if (!ids.length) continue;
       const col = e === 'farms' ? 'id' : 'farm_id';
       const skipOwn = !!deviceId && since > 0 && (PUSH_ENTITIES as readonly string[]).includes(e);
       const rows: Array<Record<string, unknown>> = await this.ds.query(
         `SELECT t.* FROM ${TABLE[e]} t WHERE t.${col} = ANY($1) AND t.sync_version > $2 AND t.sync_version <= ${skipOwn ? "$6" : "$4"}
            ${skipOwn ? RECEIVED_BY_DEVICE : ''}
          ORDER BY t.sync_version LIMIT $3`,
-        skipOwn ? [farmIds, since, limit + 1, deviceId, user.id, cap] : [farmIds, since, limit + 1, cap],
+        skipOwn ? [ids, since, limit + 1, deviceId, user.id, cap] : [ids, since, limit + 1, cap],
       );
       if (rows.length > limit) more = true;
       for (const r of rows) {
@@ -685,4 +694,14 @@ export class SyncService {
     const serverVersion = more && page.length ? page[page.length - 1].sync_version : cap;
     return { changes: page, server_version: serverVersion, has_more: more, ...(manifest ? { params_manifest: manifest } : {}) };
   }
+}
+
+/**
+ * Names of the fields on which an incoming change and the server row differ. The audit trail keeps NAMES only, never values: a value
+ * can be a name, a place or a free text, and the trail cannot be anonymised afterwards (append only, loi 2024/017).
+ */
+export function conflictFields(server: Record<string, unknown> | null | undefined, incoming: Record<string, unknown>): string[] {
+  return Object.keys(incoming)
+    .filter((k) => JSON.stringify(incoming[k]) !== JSON.stringify(server?.[k]))
+    .sort();
 }
