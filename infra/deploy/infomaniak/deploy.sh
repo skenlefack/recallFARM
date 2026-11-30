@@ -5,7 +5,8 @@
 #   SSH_KEY=/c/dev/recallvet/key/recallVETServerKey infra/deploy/infomaniak/deploy.sh
 #
 # Variables : SERVER (ubuntu@179.237.97.57), SSH_KEY (obligatoire), REMOTE_DIR (/home/ubuntu/recallfarm),
-#             DOMAIN (recallfarm.com), TAG (sha git court).
+#             DOMAIN (recallfarm.com), TAG (sha git court), CONFIRM_PASSPHRASE_SAVED=1 (apres copie de la
+#             phrase des sauvegardes au coffre : le premier deploiement s'arrete tant que ce n'est pas fait).
 set -euo pipefail
 
 SERVER="${SERVER:-ubuntu@179.237.97.57}"
@@ -35,7 +36,7 @@ tar czf - --exclude='infra/providers/providers.json' docker-compose.yml .env.exa
   | "${SSH[@]}" "mkdir -p '$REMOTE_DIR' && tar xzf - -C '$REMOTE_DIR'"
 
 echo "==> 4/6 Fichier .env du serveur (cree une seule fois, secrets aleatoires)"
-"${SSH[@]}" "DOMAIN='$DOMAIN' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
+"${SSH[@]}" "DOMAIN='$DOMAIN' REMOTE_DIR='$REMOTE_DIR' CONFIRM_PASSPHRASE_SAVED='${CONFIRM_PASSPHRASE_SAVED:-0}' bash -s" <<'REMOTE'
 set -euo pipefail
 cd "$REMOTE_DIR"
 if [ ! -f .env ]; then
@@ -56,17 +57,8 @@ fi
 if ! grep -q '^METRICS_TOKEN=' .env; then echo "METRICS_TOKEN=$(openssl rand -hex 24)" >> .env; fi
 mkdir -p /home/ubuntu/backups/recallfarm
 chmod 700 /home/ubuntu/backups/recallfarm
-# Phrase de passe du chiffrement des sauvegardes (hors depot, jamais ecrasee). A COPIER AU COFFRE :
-# sans elle les sauvegardes sont inutilisables ; avec elle seule, sans les dumps, rien n'est lisible.
-if [ ! -s /home/ubuntu/recallfarm-backup.pass ]; then
-  ( umask 077; openssl rand -base64 48 > /home/ubuntu/recallfarm-backup.pass )
-  echo "phrase de passe des sauvegardes creee : /home/ubuntu/recallfarm-backup.pass (a copier au coffre)"
-fi
-if grep -q '^BACKUP_PASSPHRASE_HOST_FILE=' .env; then
-  sed -i "s|^BACKUP_PASSPHRASE_HOST_FILE=.*|BACKUP_PASSPHRASE_HOST_FILE=/home/ubuntu/recallfarm-backup.pass|" .env
-else
-  echo "BACKUP_PASSPHRASE_HOST_FILE=/home/ubuntu/recallfarm-backup.pass" >> .env
-fi
+# Phrase de passe des sauvegardes : jamais changee en silence ; arret tant que la copie au coffre n'est pas confirmee.
+bash infra/deploy/infomaniak/ensure-backup-passphrase.sh .env /home/ubuntu/recallfarm-backup.pass
 REMOTE
 
 echo "==> 5/6 Demarrage"
