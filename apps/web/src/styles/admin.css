@@ -737,6 +737,10 @@
     background: var(--amber-50);
     color: var(--amber-800);
   }
+  .notice-warn .muted,
+  .notice-crit .muted {
+    color: inherit;
+  }
   .notice-crit {
     background: var(--coral-50);
     color: #8a2412;
