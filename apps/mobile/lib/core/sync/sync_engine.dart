@@ -7,11 +7,14 @@ import '../api/api_client.dart';
 import '../config/app_config.dart';
 import '../db/local_db.dart';
 import '../entitlements/entitlements.dart';
+import '../i18n/strings.dart';
 import '../params/params_repository.dart';
 import '../session/session.dart';
 import 'connectivity_service.dart';
 
-enum SyncPhase { idle, syncing, error, offline }
+/// `busy`: the server answered « retry later » (409 SYNC-BUSY / 503) for 10 min
+/// in a row. Not an error: entries are kept and sent as soon as it answers.
+enum SyncPhase { idle, syncing, error, offline, busy }
 
 /// Delta sync (dossier 04 §4, 05 §20):
 /// 1. push the outbox in batches of 200, parents first, idempotent by (id, client_rev);
@@ -27,7 +30,13 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     required this.connectivity,
     required this.params,
     required this.entitlements,
-  });
+    DateTime Function()? clock,
+    Random? random,
+  })  : _clock = clock ?? DateTime.now,
+        _random = random ?? Random();
+
+  final DateTime Function() _clock;
+  final Random _random;
 
   final LocalDb db;
   final ApiClient api;
@@ -132,13 +141,88 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     if (_disposed) return;
     _failures++;
     final seconds = min(15 * 60, 30 * pow(2, _failures - 1).toInt());
+    _retryIn(Duration(seconds: seconds));
+  }
+
+  void _retryIn(Duration delay) {
+    if (_disposed) return;
+    scheduledRetry = delay;
     _retry?.cancel();
-    _retry = Timer(Duration(seconds: seconds), () => unawaited(sync()));
+    _retry = Timer(delay, () {
+      _notBefore = null; // the wait is over (a timer never fires before its delay)
+      unawaited(sync());
+    });
+  }
+
+  /// Delay of the next automatic retry (null: none scheduled yet).
+  @visibleForTesting
+  Duration? scheduledRetry;
+
+  /// Consecutive « retry later » answers (409 SYNC-BUSY / 503) and since when.
+  int _busyRetries = 0;
+  DateTime? _busySince;
+  DateTime? _lastBusyAt;
+
+  /// Two busy answers further apart than this are not the same streak (the
+  /// longest wait is 15 min): a busy answer, 6 h offline, a busy answer = 1 + 1.
+  static const Duration busyStreakGap = Duration(minutes: 20);
+
+  /// The server answered « retry later » for [busyAlertAfter] in a row.
+  bool get serverBusy => phase == SyncPhase.busy;
+
+  /// A queued action is given up (marked rejected, visible and resendable from
+  /// Settings) only when the API answered it with another 5xx (500, 502, 504...)
+  /// at least this many times AND for at least [actionGiveUpAfter] since the
+  /// first of them. 503 and 409 SYNC-BUSY (« retry later ») never count: a
+  /// server outage never loses a farmer's action (orchestrator decision).
+  static const int maxActionAttempts = 8;
+  static const Duration actionGiveUpAfter = Duration(hours: 24);
+
+  static String _firstFailureKey(int seq) => 'outbox.first_failure.$seq';
+
+  /// Resource of a queued call (`/reminders/r1/confirm` -> `/reminders/r1`): the
+  /// calls of one resource keep their order, so a deferred call defers the next
+  /// calls of the same resource within the cycle.
+  @visibleForTesting
+  static String actionResource(String path) {
+    final parts = path.split('/').where((p) => p.isNotEmpty).toList();
+    return '/${parts.take(2).join('/')}';
+  }
+
+  void _endBusyStreak() {
+    _busyRetries = 0;
+    _busySince = null;
+    _lastBusyAt = null;
+  }
+
+  /// No sync request before this time (Retry-After), whatever triggers the sync
+  /// (timer, network back, app resumed, pull-to-refresh).
+  DateTime? _notBefore;
+
+  /// After this long of consecutive « server busy » answers the farmer is told.
+  static const Duration busyAlertAfter = Duration(minutes: 10);
+
+  /// Wait before resending after 409 SYNC-BUSY / 503 (review v11 M1): the
+  /// larger of the server's Retry-After (5 s without one) and a back-off that
+  /// doubles from 5 s with each consecutive answer, plus 0-20 % jitter so that
+  /// devices do not all come back at once, at most 15 min. The 15-min cap wins
+  /// over a longer Retry-After (a phone must not stay silent for hours on a
+  /// wrong header); the server answers 409 again if it is still busy.
+  static Duration retryLaterDelay(Duration? retryAfter, {int attempt = 1, double jitter = 0}) {
+    const cap = Duration(minutes: 15);
+    final backoffS = 5 * pow(2, (attempt - 1).clamp(0, 20)).toInt();
+    var base = Duration(seconds: backoffS);
+    final asked = retryAfter ?? const Duration(seconds: 5);
+    if (asked > base) base = asked;
+    final total = base + Duration(milliseconds: (base.inMilliseconds * 0.2 * jitter.clamp(0, 1)).round());
+    return total > cap ? cap : total;
   }
 
   /// Runs a full sync cycle. Safe to call concurrently (single flight).
   Future<bool> sync({bool manual = false}) async {
     if (_running || _disposed) return false;
+    final notBefore = _notBefore;
+    if (notBefore != null && _clock().isBefore(notBefore)) return false; // Retry-After not over yet
     final run = _run(manual: manual);
     _inFlight = run;
     return run;
@@ -168,25 +252,50 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     _notify();
     try {
       await _push();
-      await _replayActions();
+      final deferred = await _replayActions();
       await _pull();
       await _refreshParamsAndEntitlements(force: manual);
+      // an action kept for later: the cycle ends as « retry later » / failure,
+      // after the pull (the queue never starves the pull)
+      if (deferred != null) throw deferred;
       lastSyncAt = DateTime.now();
       await db.setKv(_kLastSync, lastSyncAt!.toUtc().toIso8601String());
       lastError = null;
       phase = SyncPhase.idle;
       _failures = 0;
+      _endBusyStreak();
+      _notBefore = null;
       _retry?.cancel();
       connectivity.reportSuccess();
       onSynced?.call();
       return true;
     } on ApiException catch (e) {
+      if (e.isRetryLater) {
+        // 409 SYNC-BUSY / 503 (push, actions, pull or /me): not a failure and not
+        // a verdict on the changes. The whole cycle is run again later; the same
+        // batch is resent (what was applied is replayed identically).
+        final now = _clock();
+        final last = _lastBusyAt;
+        if (last != null && now.difference(last) > busyStreakGap) _endBusyStreak();
+        _busyRetries++;
+        _busySince ??= now;
+        _lastBusyAt = now;
+        final delay = retryLaterDelay(e.retryAfter, attempt: _busyRetries, jitter: _random.nextDouble());
+        _notBefore = now.add(delay);
+        // Shown from i18n keys at display time (sync_phase_busy, pastille, bandeau).
+        lastError = null;
+        phase = now.difference(_busySince!) >= busyAlertAfter ? SyncPhase.busy : SyncPhase.idle;
+        _retryIn(delay);
+        return false;
+      }
+      _endBusyStreak(); // any other outcome ends the « busy » streak
       lastError = e.isNetwork ? null : '${e.code}: ${e.message}';
       phase = e.isNetwork ? SyncPhase.offline : SyncPhase.error;
       if (e.isNetwork) connectivity.reportFailure();
       _scheduleRetry();
       return false;
     } catch (e) {
+      _endBusyStreak();
       lastError = e.toString();
       phase = SyncPhase.error;
       _scheduleRetry();
@@ -217,7 +326,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
               'op': e.op,
               'id': e.entityId,
               'client_rev': e.clientRev,
-              'data': e.payload,
+              'data': pushData(e.payload),
             }
         ],
       };
@@ -238,9 +347,11 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         final entry = byId[id];
         if (id == null || entry == null) continue;
         handled.add(id);
-        acks.add(PushAck(entry.entity, id, entry.clientRev, (a['sync_version'] as num?)?.toInt() ?? 0));
+        acks.add(PushAck(entry.entity, id, entry.clientRev, (a['sync_version'] as num?)?.toInt() ?? 0,
+            serverData: serverFieldsOf(a, entry.payload)));
       }
       await db.markPushedAll(acks); // one transaction per batch of 200
+      if (acks.isNotEmpty) _endBusyStreak(); // the server answers again: progress
       for (final c in ApiClient.asList(res['conflicts'])) {
         final id = c['id']?.toString();
         final entry = byId[id];
@@ -250,6 +361,8 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         final merged = c['merged_data'] is Map
             ? Map<String, dynamic>.from(c['merged_data'] as Map)
             : (c['server_data'] is Map ? Map<String, dynamic>.from(c['server_data'] as Map) : null);
+        // The merged row is not pulled back (its receipt excludes it): local form now.
+        if (merged != null) normaliseMoney(merged, fallbackCurrency: currencyOf(entry.payload));
         final version = (merged?['sync_version'] as num?)?.toInt() ?? 0;
         final mergedId = merged?['id']?.toString();
         if (merged != null && mergedId != null && mergedId != id) {
@@ -278,7 +391,13 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   // ------------------------------------------------------------------ actions
 
-  Future<void> _replayActions() async {
+  /// Replays the queued REST calls. A call the server cannot take now (503,
+  /// 409 SYNC-BUSY, other 5xx) is kept and skipped with the later calls of the
+  /// same resource; the other calls and the pull go on. Returns the « retry
+  /// later » / server error to report at the end of the cycle, if any.
+  Future<ApiException?> _replayActions() async {
+    ApiException? deferred;
+    final blocked = <String>{};
     for (final a in await db.pendingActions()) {
       final method = (a.payload['method'] ?? 'POST').toString();
       final path = a.payload['path']?.toString();
@@ -286,11 +405,35 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         await db.removeOutbox(a.seq);
         continue;
       }
+      final resource = actionResource(path);
+      if (blocked.contains(resource)) continue; // keep the order within a resource
       try {
         await api.send(method, path, a.payload['body']);
         await db.removeOutbox(a.seq);
+        if (a.attempts > 0) await db.setKv(_firstFailureKey(a.seq), null);
       } on ApiException catch (e) {
-        if (e.isNetwork || e.status == null || (e.status ?? 500) >= 500) rethrow;
+        // No network: not counted, the cycle stops (offline).
+        if (e.isNetwork || e.status == null) rethrow;
+        if (e.isRetryLater) {
+          // 503 / 409 SYNC-BUSY: kept, never counted, never given up.
+          blocked.add(resource);
+          deferred ??= e;
+          continue;
+        }
+        if ((e.status ?? 500) >= 500) {
+          final now = _clock();
+          if (a.attempts == 0) await db.setKv(_firstFailureKey(a.seq), now.toUtc().toIso8601String());
+          final first = DateTime.tryParse(await db.getKv(_firstFailureKey(a.seq)) ?? '') ?? now;
+          if (a.attempts + 1 >= maxActionAttempts && now.difference(first) >= actionGiveUpAfter) {
+            await db.markRejected(a.seq, S(session.language).t('action_gave_up', {'n': a.attempts + 1}));
+            await db.setKv(_firstFailureKey(a.seq), null);
+            continue;
+          }
+          await db.markAttempt(a.seq, '${e.status} ${e.code}');
+          blocked.add(resource);
+          deferred ??= e;
+          continue;
+        }
         if (e.status == 409 || e.status == 404) {
           // already applied / no longer relevant
           await db.removeOutbox(a.seq);
@@ -299,6 +442,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
     }
+    return deferred;
   }
 
   // ------------------------------------------------------------------ pull
@@ -313,6 +457,10 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
           'since': since,
           'entities': entities,
           'limit': _pullLimit,
+          // The server skips the rows this device pushed and got acknowledged at
+          // their current version: their computed columns came in `server_fields`
+          // (merged by markPushedAll). 2G: 500 own changes are not downloaded back.
+          if (session.deviceId.isNotEmpty) 'device_id': session.deviceId,
         });
         _pullLimit = nextPageSize(_pullLimit, timedOut: false, minimum: 50, maximum: AppConfig.pullLimit);
       } on ApiException catch (e) {
@@ -333,7 +481,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         final id = (c['id'] ?? data['id'])?.toString();
         if (id == null) continue;
         data['id'] = id;
-        _normaliseMoney(data);
+        normaliseMoney(data);
         final Object? version = c['sync_version'] ?? data['sync_version'];
         final deleted = c['op'] == 'delete' || data['deleted_at'] != null;
         rows.add(RemoteRow(entity, data, syncVersion: version is num ? version.toInt() : 0, deleted: deleted));
@@ -349,24 +497,57 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// The server pulls raw table rows (`unit_price_minor` + `currency`); the app
-  /// stores money as `{amount_minor, currency}` maps (`unit_price`). Add the map
-  /// form next to each `*_minor` column when it is missing.
-  static void _normaliseMoney(Map<String, dynamic> data) {
-    final currency = data['currency']?.toString();
-    if (currency == null) return;
+  /// Row fields not sent in a push: the server overwrites them anyway (`id` is
+  /// the change id, `created_at` is set by the server and comes back in
+  /// `server_fields`). 2G: ~20 % fewer compressed bytes per change. The outbox
+  /// and the local row keep them; `updated_at` and `deleted_at` are sent.
+  static const Set<String> kNotPushed = {'id', 'created_at'};
+
+  @visibleForTesting
+  static Map<String, dynamic> pushData(Map<String, dynamic> payload) =>
+      {for (final e in payload.entries) if (!kNotPushed.contains(e.key)) e.key: e.value};
+
+  /// Columns the server computed or normalised for an applied change
+  /// (`applied[].server_fields`), in the local form (money maps added as after a
+  /// pull, the currency taken from what was pushed when the server did not
+  /// repeat it). Null when the server sent none.
+  @visibleForTesting
+  static Map<String, dynamic>? serverFieldsOf(Map<String, dynamic> applied, Map<String, dynamic> pushed) {
+    final raw = applied['server_fields'];
+    if (raw is! Map || raw.isEmpty) return null;
+    final fields = Map<String, dynamic>.from(raw);
+    normaliseMoney(fields, fallbackCurrency: currencyOf(pushed));
+    return fields;
+  }
+
+  /// The server sends raw table rows (`unit_price_minor` + `currency`); the app
+  /// stores money as `{amount_minor, currency}` maps (`unit_price`). Each
+  /// `*_minor` column of a server row (pull, conflict merge, push
+  /// acknowledgement) REPLACES the map of the same name: the server amount is
+  /// the truth, a stale local map must never survive it (review v11 B1).
+  /// [fallbackCurrency]: when the row has no `currency` column.
+  static void normaliseMoney(Map<String, dynamic> data, {String? fallbackCurrency}) {
+    final currency = data['currency']?.toString() ?? fallbackCurrency;
     for (final key in data.keys.toList()) {
-      if (!key.endsWith('_minor') || key == 'amount_minor') continue;
+      if (!key.endsWith('_minor')) continue;
       final base = key.substring(0, key.length - '_minor'.length);
       final v = data[key];
-      if (v is num && data[base] is! Map) {
+      if (v == null) {
+        data[base] = null; // amount cleared on the server: no stale local map
+      } else if (v is num && currency != null) {
         data[base] = {'amount_minor': v.toInt(), 'currency': currency};
       }
     }
-    final total = data['amount_minor'];
-    if (total is num && data['amount'] is! Map) {
-      data['amount'] = {'amount_minor': total.toInt(), 'currency': currency};
+  }
+
+  /// Currency of a pushed row: its `currency` column, else the first money map.
+  static String? currencyOf(Map<String, dynamic> row) {
+    final c = row['currency'];
+    if (c is String && c.isNotEmpty) return c;
+    for (final v in row.values) {
+      if (v is Map && v['currency'] is String && v.containsKey('amount_minor')) return v['currency'] as String;
     }
+    return null;
   }
 
   // ------------------------------------------------------------------ params & entitlements

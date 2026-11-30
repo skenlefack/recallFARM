@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HttpDate, gzip;
+import 'dart:io' show HttpDate, HttpException, gzip;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -17,7 +17,59 @@ class ApiException implements Exception {
     this.fields = const {},
     this.details = const {},
     this.isTimeout = false,
+    this.retryAfter,
   });
+
+  /// `Retry-After` of the response (seconds or HTTP date), when present.
+  final Duration? retryAfter;
+
+  /// « Try again later with the same request » (contract of /sync/push): 409
+  /// SYNC-BUSY (a push of this device is still running) or a 503 of the API
+  /// (database saturated or down). Never a verdict on the changes sent. A 503
+  /// that is neither an API error nor carries Retry-After (captive portal,
+  /// proxy) is not an API answer: [fromDio] reports it as a network failure.
+  bool get isRetryLater => !isNetwork && (status == 503 || (status == 409 && details['rule'] == 'SYNC-BUSY'));
+
+  /// Shortest wait honoured for an HTTP-date Retry-After (review v11 M2).
+  static const Duration minDateRetryAfter = Duration(seconds: 5);
+
+  /// Parses a `Retry-After` value: delay in seconds, or HTTP date measured
+  /// against [serverNow] (the `Date` header of the same response, so that the
+  /// phone clock does not matter; the phone clock only without it), at least
+  /// [minDateRetryAfter]. Null if absent or unreadable.
+  static Duration? parseRetryAfter(String? value, {DateTime? serverNow}) {
+    if (value == null) return null;
+    final v = value.trim();
+    final seconds = int.tryParse(v);
+    if (seconds != null) return seconds < 0 ? null : Duration(seconds: seconds);
+    final DateTime at;
+    try {
+      at = HttpDate.parse(v);
+    } on HttpException {
+      return null; // unreadable header: the caller uses its default wait
+    } on FormatException {
+      return null;
+    }
+    final d = at.difference((serverNow ?? DateTime.now()).toUtc());
+    return d < minDateRetryAfter ? minDateRetryAfter : d;
+  }
+
+  static Duration? _retryAfterOf(Response<dynamic>? res) {
+    final value = res?.headers.value('retry-after');
+    if (value == null) return null;
+    DateTime? serverNow;
+    final date = res?.headers.value('date');
+    if (date != null) {
+      try {
+        serverNow = HttpDate.parse(date);
+      } on HttpException {
+        serverNow = null; // no usable server clock: the phone clock is the reference
+      } on FormatException {
+        serverNow = null;
+      }
+    }
+    return parseRetryAfter(value, serverNow: serverNow);
+  }
 
   /// The link was up but too slow (connect/send/receive timeout), as opposed
   /// to no network at all: the sync engine shrinks its batches only then.
@@ -59,13 +111,20 @@ class ApiException implements Exception {
         status: res?.statusCode,
         fields: err['fields'] is Map ? Map<String, dynamic>.from(err['fields'] as Map) : const {},
         details: err['details'] is Map ? Map<String, dynamic>.from(err['details'] as Map) : const {},
+        retryAfter: _retryAfterOf(res),
       );
     }
     if (res == null) return ApiException(code: 'NETWORK', message: e.message ?? 'network');
+    final retryAfter = _retryAfterOf(res);
+    if (res.statusCode == 503 && retryAfter == null) {
+      // Not the API (no error body, no Retry-After): portal or proxy, as no network.
+      return ApiException(code: 'NETWORK', message: e.message ?? 'HTTP 503', status: 503);
+    }
     return ApiException(
       code: res.statusCode == 401 ? 'UNAUTHENTICATED' : 'SERVER_ERROR',
       message: e.message ?? 'HTTP ${res.statusCode}',
       status: res.statusCode,
+      retryAfter: retryAfter,
     );
   }
 }
