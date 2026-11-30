@@ -17,7 +17,7 @@ PROM="$M/recallfarm_pitr.prom"
 SOCK="${PGBACKREST_PG1_SOCKET_PATH:-/var/run/postgresql}"
 PGU="${PGBACKREST_PG1_USER:-postgres}"
 LAST=0; LASTFULL=0; NB=0; LABEL=""
-LAST_VERIFY_OK=0; VERIFY_FAILING=0; OP=1
+LAST_VERIFY_OK=0; LAST_VERIFY_TRY=0; VERIFY_FAILING=0; OP=1
 # le dernier verify reussi survit a un redemarrage du sidecar
 [ -r "$PROM" ] && LAST_VERIFY_OK=$(sed -n 's/^rf_pitr_last_verify_timestamp_seconds //p' "$PROM" | head -1)
 [ -n "$LAST_VERIFY_OK" ] || LAST_VERIFY_OK=0
@@ -75,7 +75,11 @@ while true; do
       if pgbackrest --stanza="$STANZA" --type="$type" backup; then OP=1; else log "ECHEC sauvegarde $type"; OP=0; fi
       refresh_info || true
     fi
-    if [ "$type" = full ] || [ $((now - LAST_VERIFY_OK)) -ge "$VERIFY_EVERY" ]; then
+    # Un verify en echec n'est relance qu'a distance (6 h) : pas de relecture S3 toutes les 10 min ; une NOUVELLE complete le relance aussitot.
+    RETRY_OK=1
+    [ "$VERIFY_FAILING" = 1 ] && [ "$type" != full ] && [ $((now - LAST_VERIFY_TRY)) -lt 21600 ] && RETRY_OK=0
+    if [ "$RETRY_OK" = 1 ] && { [ "$type" = full ] || [ $((now - LAST_VERIFY_OK)) -ge "$VERIFY_EVERY" ]; }; then
+      LAST_VERIFY_TRY=$now
       # verify du DERNIER jeu seulement (pas de relecture de tout le depot depuis S3)
       if [ -n "$LABEL" ] && pgbackrest --stanza="$STANZA" --set="$LABEL" verify; then
         LAST_VERIFY_OK=$(date +%s); VERIFY_FAILING=0

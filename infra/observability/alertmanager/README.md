@@ -16,7 +16,7 @@ demarrage depuis les variables du `.env`. Chaque canal est facultatif.
 | `ALERT_REPEAT_CRITICAL` (1h), `ALERT_REPEAT_WARNING` (12h), `ALERT_GROUP_WAIT` (30s) | rythme des rappels |
 Un secret peut aussi venir d'un fichier : `NOM_FILE=/chemin` (ex. `SMTP_PASSWORD_FILE`) si le fichier est monte dans le conteneur.
 
-Comportement sur valeur invalide : le canal est **ignore avec un avertissement** dans les journaux (SMTP_HOST sans `hote:port`, chat_id non entier de 18 chiffres au plus, duree nulle ou mal formee, URL avec espace, SMS sans numeros). Si malgre tout Alertmanager refuse la configuration, `render-checked.sh` (`amtool check-config`) **retire le canal fautif et journalise `CANAL RETIRE`**, puis a defaut tous les canaux : Alertmanager demarre toujours et `AucunCanalAlerte` reste vivante. **Zero canal** : demarrage normal, bandeau d'avertissement dans `docker compose logs alertmanager`, et
+Comportement sur valeur invalide : le canal est **ignore avec un avertissement** dans les journaux (SMTP_HOST sans `hote:port`, chat_id non entier de 18 chiffres au plus, duree nulle ou mal formee, URL avec espace, SMS sans numeros). Si malgre tout Alertmanager refuse la configuration, `render-checked.sh` (`amtool check-config`) **retire le canal fautif et journalise `CANAUX RETIRES`**, puis a defaut tous les canaux : Alertmanager demarre toujours et `AucunCanalAlerte` reste vivante. **Zero canal** : demarrage normal, bandeau d'avertissement dans `docker compose logs alertmanager`, et
 l'alerte `AucunCanalAlerte` est visible dans Prometheus et dans Grafana (panneau « Alertes en cours »).
 
 ## Canal SMS : webhook vers un pont (D-07 non tranche)

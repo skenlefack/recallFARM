@@ -15,7 +15,7 @@ restauration a un instant donne (PITR), avec un depot hors de la VM.
   provisoire, D-01).
 - Configuration **uniquement par variables `PGBACKREST_*`** (aucun fichier de configuration, aucun secret dans l'image
   ni le depot).
-- Image `infra/postgres/Dockerfile` (postgis 16-3.4 + pgBackRest 2.59 + jq) ; sidecar `pgbackrest` qui planifie
+- Image `infra/postgres/Dockerfile` (postgis 16-3.5 epinglee par condensat + pgBackRest 2.59 + jq) ; sidecar `pgbackrest` qui planifie
   les sauvegardes et ecrit des metriques (alertes `PitrArchiveFailing`, `PitrBackupStale`). Activation :
   `docker compose -f docker-compose.yml -f docker-compose.pitr.yml up -d --build`.
 - On **garde** le `pg_dump` quotidien chiffre (`backup.sh`) comme seconde couche logique : il survit a une corruption
@@ -76,3 +76,16 @@ retention aussi fine. Les deux sont open source (MIT).
   cle limitee a l'ecriture, la cle de restauration restant au coffre.
 - **N23 chaine d'approvisionnement du Dockerfile** : cle PGDG verifiee par son empreinte ; `Check-Valid-Until=false` reste
   necessaire tant que l'image est bullseye (archives figees). Disparait avec une base Debian 12.
+- **R7 correctifs de securite PostgreSQL** : 16-3.5 apporte PostgreSQL 16.9 alors que l'archive PGDG bullseye va jusqu'a 16.15 : des
+  versions mineures de correctifs manquent encore. Au registre des risques ; Trivy le signalera. Proposition : l'image maison ci-dessous.
+- **A1 sequence de synchro apres restauration (RG-SYN-01)** : toute restauration (dump, PITR, retour arriere d'image) fait reculer
+  `sync_version_seq` ; un appareil ayant deja tire des versions plus hautes que le point restaure sauterait les nouvelles ecritures.
+  Regle : api, worker et gateway arretes pendant toute la fenetre ; apres restauration, `infra/scripts/post-restore-sync-seq.sh`
+  (`setval('sync_version_seq', GREATEST(last_value, SYNC_SEQ_MIN) + SYNC_SEQ_MARGIN)`, marge 10^9 par defaut) AVANT de redemarrer ;
+  a defaut, forcer un pull complet des appareils. Teste dans `test-backup-restore.sh`. Voir DEPLOIEMENT 6.3, 6.4, 6.5.
+
+## Suite prevue (a faire au plus tard au lot suivant, et AVANT toute donnee reelle ; pas dans ce lot)
+Image maison **`FROM postgres:16-bookworm` epinglee par condensat**, avec PostGIS de PGDG, pgBackRest et jq, et sa propre ADR :
+base Debian 12 maintenue (correctifs PostgreSQL a jour, plus de sources d'archive). De preference lors du **demenagement vers
+l'hebergement camerounais** : la migration se fait alors par **restauration logique** (dump/restore sur un volume neuf), donc sans
+`REINDEX` ni collation heritee de Debian 11 (glibc 2.31 -> 2.36 sinon). Remplace `postgis/postgis:16-3.5`.

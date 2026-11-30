@@ -262,7 +262,7 @@ tests:
   - name: "PitrSidecarStale : fichier fige depuis 1000 s"
     interval: 1m
     input_series:
-      - series: "node_textfile_mtime_seconds{file=\"recallfarm_pitr.prom\"}"
+      - series: "node_textfile_mtime_seconds{file=\"/textfile/recallfarm_pitr.prom\"}"
         values: "1000+0x60"
     alert_rule_test:
       - eval_time: 30m
@@ -271,7 +271,7 @@ tests:
       - eval_time: 45m
         alertname: PitrSidecarStale
         exp_alerts:
-          - exp_labels: { severity: "critical", file: "recallfarm_pitr.prom" }
+          - exp_labels: { severity: "critical", file: "/textfile/recallfarm_pitr.prom" }
             exp_annotations:
               summary: "Le sidecar pgBackRest n'ecrit plus ses metriques depuis plus de 10 minutes : sauvegardes PITR non pilotees"
               action: "docker compose -f docker-compose.yml -f docker-compose.pitr.yml logs pgbackrest ; relancer le sidecar"
@@ -460,13 +460,13 @@ tests:
               summary: "Plus de 1 % de changements de synchro rejetes"
               action: "Regarder la version d'appli concernee ; geler le deploiement mobile"
 
-  - name: "SyncCursorStalled : lag > 0 pendant 10 min"
+  - name: "SyncCursorStalled : age qui monte de 60 s par minute"
     interval: 1m
     input_series:
-      - series: "rf_sync_cursor_lag"
-        values: "0 0 5+0x40"
+      - series: "rf_sync_cursor_hold_age_seconds"
+        values: "0+60x60"
     alert_rule_test:
-      - eval_time: 9m
+      - eval_time: 12m
         alertname: SyncCursorStalled
         exp_alerts: []
       - eval_time: 13m
@@ -474,45 +474,89 @@ tests:
         exp_alerts:
           - exp_labels: { severity: "warning" }
             exp_annotations:
-              summary: "Le curseur de synchro ne rattrape pas son retard depuis 10 min (transaction d'ecriture ouverte ?)"
-              action: "Chercher une transaction longue (pg_stat_activity, state idle in transaction) ; voir DEPLOIEMENT.md, section Curseur de synchro et migration 013"
+              summary: "Une transaction d'ecriture retient le curseur de synchro depuis plus de 10 min"
+              action: "Chercher une transaction longue (pg_stat_activity, idle in transaction) ; voir DEPLOIEMENT.md, section Curseur de synchro et migration 013"
 
-  - name: "SyncCursorStalled : un lag qui redescend a 0 ne declenche pas"
+  - name: "SyncCursorStalledCritical : age au-dela de 1800 s"
     interval: 1m
     input_series:
-      - series: "rf_sync_cursor_lag"
-        values: "3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0 3 0"
+      - series: "rf_sync_cursor_hold_age_seconds"
+        values: "0+60x60"
     alert_rule_test:
-      - eval_time: 20m
-        alertname: SyncCursorStalled
-        exp_alerts: []
-
-  - name: "SyncCursorStalled : lag inconnu (NaN), pas d alerte"
-    interval: 1m
-    input_series:
-      - series: "rf_sync_cursor_lag"
-        values: "stale"
-    alert_rule_test:
-      - eval_time: 20m
-        alertname: SyncCursorStalled
-        exp_alerts: []
-
-  - name: "SyncCursorStalledCritical : gele depuis 30 min"
-    interval: 1m
-    input_series:
-      - series: "rf_sync_cursor_lag"
-        values: "0 0 5+0x60"
-    alert_rule_test:
-      - eval_time: 29m
+      - eval_time: 32m
         alertname: SyncCursorStalledCritical
         exp_alerts: []
-      - eval_time: 34m
+      - eval_time: 33m
         alertname: SyncCursorStalledCritical
         exp_alerts:
           - exp_labels: { severity: "critical" }
             exp_annotations:
-              summary: "Le curseur de synchro est gele depuis 30 min : aucun appareil ne recoit les changements des autres"
+              summary: "Le curseur de synchro est retenu depuis plus de 30 min : aucun appareil ne recoit les changements des autres"
               action: "Terminer la transaction qui bloque (pg_terminate_backend) ; voir DEPLOIEMENT.md, section Curseur de synchro et migration 013"
+
+  - name: "SyncCursorStalled : retour a 0 (transaction terminee), plus d alerte"
+    interval: 1m
+    input_series:
+      - series: "rf_sync_cursor_hold_age_seconds"
+        values: "0+60x14 0+0x20"
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: SyncCursorStalled
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Une transaction d'ecriture retient le curseur de synchro depuis plus de 10 min"
+              action: "Chercher une transaction longue (pg_stat_activity, idle in transaction) ; voir DEPLOIEMENT.md, section Curseur de synchro et migration 013"
+      - eval_time: 20m
+        alertname: SyncCursorStalled
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SyncCursorStalledCritical
+        exp_alerts: []
+
+  - name: "SyncCursorStalled : trou de collecte (un seul echantillon eleve), pas d alerte"
+    interval: 1m
+    input_series:
+      - series: "rf_sync_cursor_hold_age_seconds"
+        values: "_ _ _ _ _ 900 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: SyncCursorStalled
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SyncCursorStalled
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: SyncCursorStalledCritical
+        exp_alerts: []
+
+  - name: "SyncCursorStalled : age inconnu NaN, pas d alerte"
+    interval: 1m
+    input_series:
+      - series: "rf_sync_cursor_hold_age_seconds"
+        values: "NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SyncCursorStalled
+        exp_alerts: []
+      - eval_time: 34m
+        alertname: SyncCursorStalledCritical
+        exp_alerts: []
+
+  - name: "SyncCursorStalled : un lag eleve sans transaction ouverte (age 0) ne declenche pas"
+    interval: 1m
+    input_series:
+      - series: "rf_sync_cursor_lag"
+        values: "500+0x60"
+      - series: "rf_sync_cursor_hold_age_seconds"
+        values: "0+0x60"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: SyncCursorStalled
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: SyncCursorStalledCritical
+        exp_alerts: []
 
   - name: "OutboundQueueBacklog : 1200 messages"
     interval: 1m

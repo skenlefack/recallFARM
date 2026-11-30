@@ -110,6 +110,13 @@ BACKUP_DIR="$WORK/b4" PGDATABASE="$SRC" BACKUP_ALLOW_PLAINTEXT=1 BACKUP_RETENTIO
 refuse "BACKUP_RETENTION_DAYS doit etre un entier" env BACKUP_DIR="$WORK/b4" PGDATABASE="$SRC" BACKUP_ALLOW_PLAINTEXT=1 BACKUP_RETENTION_DAYS=abc sh "$D/backup.sh"
 ok "rotation limitee au repertoire ; retention invalide refusee avant tout dump"
 
+# 11. post-restore-sync-seq.sh (RG-SYN-01) : la sequence avance de last_value + marge, jamais en arriere
+psql -X -q -d "$SRC" -c "CREATE SEQUENCE sync_version_seq; SELECT setval('sync_version_seq', 500)" >/dev/null
+OUT=$(PGDATABASE="$SRC" SYNC_SEQ_MARGIN=1000 sh "$D/post-restore-sync-seq.sh" 2>&1) || { echo "$OUT" >&2; ko "post-restore-sync-seq"; }
+[ "$(psql -X -At -d "$SRC" -c "SELECT last_value FROM sync_version_seq")" = 1500 ] || ko "sequence attendue a 1500 : $OUT"
+refuse "doivent etre des entiers" env PGDATABASE="$SRC" SYNC_SEQ_MARGIN="1;DROP" sh "$D/post-restore-sync-seq.sh"
+ok "post-restore : sync_version_seq 500 -> 1500 (marge 1000), marge non numerique refusee"
+
 LEFT=$(psql -X -At -d postgres -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'rf_restore_check_%'")
 [ "$LEFT" = 0 ] || ko "$LEFT base(s) jetable(s) non nettoyee(s)"
 echo "[test] OK : $n groupes de cas, tous verifies par leur cause"

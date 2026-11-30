@@ -50,15 +50,20 @@ START=$(date +%s)
 RC=0
 docker exec -e PGUSER=postgres -e PGHOST=127.0.0.1 -e RESTORE_TARGET_EPHEMERAL=1 \
   -e MIN_MIGRATIONS="${MIN_MIGRATIONS:-1}" "$NAME" "${INNER[@]}" || RC=$?
+# Metrique de drill (alerte RestoreDrillStale). Ecrite par un conteneur ROOT sur le montage : .metrics appartient a l'uid du
+# sidecar (999, 755) et l'operateur qui lance ce script n'y a pas le droit d'ecrire. Un echec d'ECRITURE de la metrique n'est
+# jamais fatal (avertissement) ; un echec de la VERIFICATION, lui, reste fatal (RC).
+write_drill_metric() {
+  local mdir="${BACKUP_METRICS_DIR:-$(dirname "$FILE")/.metrics}"
+  mkdir -p "$mdir" 2>/dev/null || true
+  [ -d "$mdir" ] || return 1
+  docker run --rm --network none --entrypoint sh -v "$(hostpath "$mdir"):/m"     -e TS="$(date +%s)" -e DUR="$(( $(date +%s) - START ))" "$IMAGE" -c     'umask 022; printf "# TYPE rf_restore_verify_last_success_timestamp_seconds gauge
+rf_restore_verify_last_success_timestamp_seconds %s
+# TYPE rf_restore_verify_last_duration_seconds gauge
+rf_restore_verify_last_duration_seconds %s
+" "$TS" "$DUR" > /m/recallfarm_restore_verify.prom.tmp && mv /m/recallfarm_restore_verify.prom.tmp /m/recallfarm_restore_verify.prom'
+}
 if [ "$MODE" = verify ] && [ "$RC" = 0 ]; then
-  MDIR="${BACKUP_METRICS_DIR:-$(dirname "$FILE")/.metrics}"
-  if mkdir -p "$MDIR" 2>/dev/null; then
-    printf '# TYPE rf_restore_verify_last_success_timestamp_seconds gauge\nrf_restore_verify_last_success_timestamp_seconds %s\n# TYPE rf_restore_verify_last_duration_seconds gauge\nrf_restore_verify_last_duration_seconds %s\n' \
-      "$(date +%s)" "$(( $(date +%s) - START ))" > "$MDIR/recallfarm_restore_verify.prom.tmp"
-    chmod 644 "$MDIR/recallfarm_restore_verify.prom.tmp"
-    mv "$MDIR/recallfarm_restore_verify.prom.tmp" "$MDIR/recallfarm_restore_verify.prom"
-  else
-    echo "ATTENTION : metrique de drill non ecrite ($MDIR)" >&2
-  fi
+  write_drill_metric >/dev/null 2>&1 || echo "ATTENTION : metrique de drill non ecrite (RestoreDrillStale pourrait se declencher a tort)" >&2
 fi
 exit "$RC"

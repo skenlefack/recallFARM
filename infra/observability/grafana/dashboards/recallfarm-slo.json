@@ -800,6 +800,49 @@
      "options": {}
     }
    ]
+  },
+  {
+   "id": 21,
+   "title": "Curseur de synchro : age de la transaction qui le retient (s) et ecart (versions)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "rf-prom"
+   },
+   "description": "Une transaction d'ecriture ouverte gele le curseur de tous les appareils. L'ecart seul n'alerte pas (depend de la charge).",
+   "gridPos": {
+    "x": 0,
+    "y": 52,
+    "w": 24,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(rf_sync_cursor_hold_age_seconds)",
+     "legendFormat": "age (s) : alerte > 600 / 1800",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "max(rf_sync_cursor_lag)",
+     "legendFormat": "ecart en versions (information)",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "rf-prom"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {}
   }
  ],
  "templating": {

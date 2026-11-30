@@ -20,7 +20,7 @@ ko() { echo "[test-upgrade] ECHEC : $*" >&2; exit 1; }
 start() { # $1 image
   docker rm -f "$C" >/dev/null 2>&1 || true
   docker run -d --name "$C" -e POSTGRES_PASSWORD=x -e POSTGRES_USER=recallfarm -e POSTGRES_HOST_AUTH_METHOD=trust --memory 768m \
-    -v "$VOL:/var/lib/postgresql/data" -v "$(hostpath "$ROOT/infra/scripts"):/scripts:ro" -v "$(hostpath "$T/bk"):/backups" \
+    -v "$VOL:/var/lib/postgresql/data" -v "$(hostpath "$ROOT/infra/scripts"):/scripts:ro" -v "$(hostpath "$ROOT/infra/postgres/init"):/docker-entrypoint-initdb.d:ro" -v "$(hostpath "$T/bk"):/backups" \
     -v "$(hostpath "$T"):/run/p:ro" "$1" >/dev/null
   for _ in $(seq 1 60); do docker exec "$C" pg_isready -h 127.0.0.1 -U recallfarm >/dev/null 2>&1 && return 0; sleep 1; done
   ko "demarrage de $1"
@@ -37,6 +37,9 @@ sql "CREATE TABLE farms (id serial PRIMARY KEY, name text COLLATE \"fr-x-icu\", 
 sql "INSERT INTO farms (name, location) SELECT 'Ferme ' || g || chr(233), ST_SetSRID(ST_MakePoint(9.7 + g/100.0, 4.05), 4326)::geography FROM generate_series(1,200) g" >/dev/null
 log "AVANT : $(info)"
 log "lignes : farms=$(sql 'SELECT count(*) FROM farms'), distance Ferme 1 -> 2 = $(sql "SELECT round(ST_Distance((SELECT location FROM farms WHERE id=1),(SELECT location FROM farms WHERE id=2)))") m"
+ORDER_OLD=$(sql "SELECT md5(string_agg(name, ',' ORDER BY name)) FROM farms")
+RANGE_OLD=$(sql "SELECT count(*) FROM farms WHERE name > 'Ferme 5' AND name < 'Ferme 6'")
+EXT_OLD=$(sql "SELECT string_agg(extname, ',' ORDER BY extname) FROM pg_extension")
 DIST_OLD=$(sql "SELECT round(ST_Distance((SELECT location FROM farms WHERE id=1),(SELECT location FROM farms WHERE id=2)))")
 
 log "A. dump chiffre fait sur l'ancienne image"
@@ -50,7 +53,14 @@ log "B. montee en place : meme volume, nouvelle image"
 start "$NEW"
 log "APRES ouverture : $(info)"
 sql "SELECT extversion FROM pg_extension WHERE extname='postgis'" | grep -q . || ko "extension absente"
-sql "ALTER EXTENSION postgis UPDATE" >/dev/null || ko "ALTER EXTENSION postgis UPDATE"
+# NE PAS lancer update-postgis.sh de l'image : on met a jour explicitement CHAQUE extension installee (ALTER EXTENSION ... UPDATE).
+for ext in $(sql "SELECT extname FROM pg_extension WHERE extname <> 'plpgsql' ORDER BY extname"); do
+  sql "ALTER EXTENSION \"$ext\" UPDATE" >/dev/null || ko "ALTER EXTENSION $ext UPDATE"
+done
+BADEXT=$(sql "SELECT string_agg(e.extname || ' ' || e.extversion || ' <> ' || a.default_version, ', ') FROM pg_extension e JOIN pg_available_extensions a ON a.name = e.extname WHERE e.extversion <> a.default_version")
+[ -z "$BADEXT" ] || ko "extensions pas a la version par defaut apres mise a jour : $BADEXT"
+[ "$(sql "SELECT string_agg(extname, ',' ORDER BY extname) FROM pg_extension")" = "$EXT_OLD" ] || ko "liste d'extensions differente"
+log "extversion = default_version pour toutes les extensions : $(sql "SELECT string_agg(extname || ' ' || extversion, ', ' ORDER BY extname) FROM pg_extension")"
 log "APRES ALTER EXTENSION postgis UPDATE : $(info)"
 log "collation : $(sql "SELECT datname || ' ' || coalesce(datcollversion,'-') || ' -> ' || coalesce(pg_database_collation_actual_version(oid),'-') FROM pg_database WHERE datname='recallfarm'")"
 OLDGLIBC=$(docker run --rm --entrypoint sh "$OLD" -c 'ldd --version | head -1 | grep -o "[0-9.]*$"'); NEWGLIBC=$(docker exec "$C" sh -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')
@@ -61,5 +71,6 @@ else
 fi
 [ "$(sql 'SELECT count(*) FROM farms')" = 200 ] || ko "lignes perdues"
 [ "$(sql "SELECT round(ST_Distance((SELECT location FROM farms WHERE id=1),(SELECT location FROM farms WHERE id=2)))")" = "$DIST_OLD" ] || ko "distance differente apres montee"
-[ "$(sql "SELECT count(*) FROM farms WHERE name > 'Ferme 5' AND name < 'Ferme 6'")" -ge 0 ] || ko "requete d'ordre"
+[ "$(sql "SELECT count(*) FROM farms WHERE name > 'Ferme 5' AND name < 'Ferme 6'")" = "$RANGE_OLD" ] || ko "compte de la plage de noms different apres montee"
+[ "$(sql "SELECT md5(string_agg(name, ',' ORDER BY name)) FROM farms")" = "$ORDER_OLD" ] || ko "ordre des noms different apres montee (collation ?)"
 log "OK : dump $OLD restaure et verifie sur $NEW ; volume $OLD ouvert par $NEW, PostGIS mis a jour, donnees et requetes spatiales identiques"

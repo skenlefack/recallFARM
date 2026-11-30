@@ -39,7 +39,7 @@ sont joignables que par le reseau interne.
 | sauvegardes | BackupStale (> 26 h), BackupMetricsAbsent, BackupLastAttemptFailed, PitrArchiveFailing, PitrBackupStale, PitrSidecarStale, PitrVerifyFailing, PitrVerifyStale, RestoreDrillStale (> 35 j) | critical/warning |
 | notification | AucunCanalAlerte, AlertmanagerDown | warning |
 | SLO | ApiErrorRateHigh (> 2 % sur 5 min, volume > 0,2 req/s), SyncPushLatencyHigh (p95 > 800 ms), SyncRejectedRateHigh | critical/warning |
-| messagerie | OutboundQueueBacklog (> 1000), SmsFailureRateHigh (> 5 %), SmsQueueLagHigh (> 15 min), PaymentWebhookPending (> 30 min), RemindersRecomputeFailing, MetricsCollectFailing, QueueGaugesAbsent, SyncCursorStalled (warning > 10 min) / SyncCursorStalledCritical (> 30 min : curseur de synchro gele, transaction d'ecriture ouverte) | critical/warning |
+| messagerie | OutboundQueueBacklog (> 1000), SmsFailureRateHigh (> 5 %), SmsQueueLagHigh (> 15 min), PaymentWebhookPending (> 30 min), RemindersRecomputeFailing, MetricsCollectFailing, QueueGaugesAbsent, SyncCursorStalled (age de la transaction qui retient le curseur > 600 s, `for: 2m`) / SyncCursorStalledCritical (> 1800 s) sur `rf_sync_cursor_hold_age_seconds` ; `rf_sync_cursor_lag` reste une information du tableau de bord (depend de la charge) | critical/warning |
 
 Non couverts (Q-OBS-03) : passerelles IoT hors ligne, alertes critiques non acquittees, echecs de synchro par
 version d'appli (metriques applicatives a definir). Le disque est celui de la machine (`/`), pas de la base seule.

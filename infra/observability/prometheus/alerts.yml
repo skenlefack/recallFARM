@@ -122,8 +122,8 @@ groups:
           summary: "Aucune metrique de sauvegarde depuis 26 h : le service backup n'a jamais reussi ou BACKUP_DIR/.metrics est illisible"
           action: "make backup ; verifier que BACKUP_DIR est un chemin absolu et que node-exporter le monte"
       - alert: PitrSidecarStale
-        # Le sidecar ecrit son fichier chaque minute ; un fichier fige laisserait rf_pitr_archive_failing a 0.
-        expr: time() - node_textfile_mtime_seconds{file="recallfarm_pitr.prom"} > 600
+        # node-exporter publie le chemin COMPLET (file="/textfile/recallfarm_pitr.prom"). Le sidecar ecrit son fichier chaque minute ; un fichier fige laisserait rf_pitr_archive_failing a 0.
+        expr: time() - node_textfile_mtime_seconds{file=~".*/recallfarm_pitr.prom"} > 600
         for: 10m
         labels: { severity: critical }
         annotations:
@@ -190,20 +190,21 @@ groups:
           summary: "POST /v1/sync/push p95 superieur a 800 ms (SLO)"
           action: "Verifier la base (verrous, index) et la taille des lots"
       - alert: SyncCursorStalled
-        # rf_sync_cursor_lag = ecart entre sync_version_seq et le curseur de pull sur. NaN si inconnu (comparaison fausse : pas d'alerte).
-        # Une transaction d'ecriture restee ouverte gele le curseur de TOUS les appareils.
-        expr: min_over_time(rf_sync_cursor_lag[10m]) > 0
-        for: 0m
+        # rf_sync_cursor_hold_age_seconds = age (s) de la transaction d'ecriture qui retient le curseur de pull (0 si aucune,
+        # NaN si inconnu : comparaison fausse, pas d'alerte). On n'alerte PAS sur rf_sync_cursor_lag (ecart en versions, qui
+        # depend de la charge et peut rester > 0 sous trafic continu) : il reste une information du tableau de bord.
+        expr: rf_sync_cursor_hold_age_seconds > 600
+        for: 2m
         labels: { severity: warning }
         annotations:
-          summary: "Le curseur de synchro ne rattrape pas son retard depuis 10 min (transaction d'ecriture ouverte ?)"
-          action: "Chercher une transaction longue (pg_stat_activity, state idle in transaction) ; voir DEPLOIEMENT.md, section Curseur de synchro et migration 013"
+          summary: "Une transaction d'ecriture retient le curseur de synchro depuis plus de 10 min"
+          action: "Chercher une transaction longue (pg_stat_activity, idle in transaction) ; voir DEPLOIEMENT.md, section Curseur de synchro et migration 013"
       - alert: SyncCursorStalledCritical
-        expr: min_over_time(rf_sync_cursor_lag[30m]) > 0
-        for: 0m
+        expr: rf_sync_cursor_hold_age_seconds > 1800
+        for: 2m
         labels: { severity: critical }
         annotations:
-          summary: "Le curseur de synchro est gele depuis 30 min : aucun appareil ne recoit les changements des autres"
+          summary: "Le curseur de synchro est retenu depuis plus de 30 min : aucun appareil ne recoit les changements des autres"
           action: "Terminer la transaction qui bloque (pg_terminate_backend) ; voir DEPLOIEMENT.md, section Curseur de synchro et migration 013"
       - alert: SyncRejectedRateHigh
         # "replayed" (renvoi d'un changement deja acquitte) est exclu du denominateur : il ne dit rien de la qualite des changements neufs.

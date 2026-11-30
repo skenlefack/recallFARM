@@ -86,16 +86,19 @@ log_has typo6 "ALERT_SMS_TO"; ok "canal SMS sans destinataires refuse"
 #    retire, les autres restent ; si tout est refuse, repli zero canal
 mkdir -p "$W/fake"
 printf '#!/bin/sh
-if grep -q "$FAKE_REJECT" "$2"; then echo "rejet simule" >&2; exit 1; fi
+if grep -Eq "$FAKE_REJECT" "$2"; then echo "rejet simule" >&2; exit 1; fi
 exec /bin/amtool "$@"
 ' > "$W/fake/amtool"; chmod +x "$W/fake/amtool"
 checked() { name="$1"; shift
   env -i PATH="$W/fake:$PATH" RENDER_SCRIPT="$R" ALERTMANAGER_CONFIG_OUT="$W/$name.yml" "$@" sh /a/render-checked.sh 2> "$W/$name.log" || { cat "$W/$name.log" >&2; ko "$name : render-checked en erreur"; }
   /bin/amtool check-config "$W/$name.yml" >/dev/null 2>&1 || ko "$name : config finale invalide"; }
 checked repli1 FAKE_REJECT=telegram_configs ALERT_WEBHOOK_URL=http://r:9/a ALERT_TELEGRAM_BOT_TOKEN=1:a ALERT_TELEGRAM_CHAT_ID=-100123
-has repli1 "http://r:9/a"; hasnt repli1 "telegram_configs"; log_has repli1 "CANAL RETIRE : 'telegram'"
+has repli1 "http://r:9/a"; hasnt repli1 "telegram_configs"; log_has repli1 "CANAUX RETIRES : 'telegram'"
 ok "canal fautif retire, webhook conserve"
 checked repli2 FAKE_REJECT="_configs:" ALERT_WEBHOOK_URL=http://r:9/a ALERT_TELEGRAM_BOT_TOKEN=1:a ALERT_TELEGRAM_CHAT_ID=-100123
 has repli2 "aucun-canal"; log_has repli2 "CANAUX RETIRES"; ok "tout refuse : repli zero canal (AucunCanalAlerte reste vivante)"
 
+checked repli3 FAKE_REJECT="telegram_configs|sms\.exemple" ALERT_WEBHOOK_URL=http://r:9/a ALERT_EMAIL_TO=a@b.c ALERT_EMAIL_FROM=x@b.c SMTP_HOST=smtp.exemple.org:587 ALERT_SMS_WEBHOOK_URL=https://sms.exemple.org/send ALERT_SMS_TO=+237690000001 ALERT_TELEGRAM_BOT_TOKEN=1:a ALERT_TELEGRAM_CHAT_ID=-100123
+has repli3 "http://r:9/a"; has repli3 "email_configs"; hasnt repli3 "telegram_configs"; hasnt repli3 "sms.exemple"; log_has repli3 "CANAUX RETIRES : 'sms,telegram'"
+ok "deux canaux refuses (sms, telegram) : email et webhook valides conserves"
 echo "[test-render] OK : $n groupes de cas, toutes les configs validees par amtool"
