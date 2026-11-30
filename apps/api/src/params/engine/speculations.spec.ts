@@ -5,7 +5,7 @@
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { aliasesOf, defaultDisease, entityOf, filierePackFor, speculationIndex, speculationsForSpecies, subjectParamVersion } from './entities';
+import { aliasesOf, coverageSpeculations, defaultDisease, entityOf, filierePackFor, speculationIndex, speculationsForSpecies, subjectParamVersion } from './entities';
 import { defaultVectorsDir, loadPacksFromDir, loadVectors } from './packs-loader';
 import { objectsOfKind, resolvePacks, selectBaseStack, selectPacks } from './resolution';
 import { PackDoc } from './types';
@@ -64,6 +64,7 @@ describe('server_only', () => {
       const index = speculationIndex(available);
       for (const [s, exp] of Object.entries(c.expect.aliases_of ?? {})) expect([s, aliasesOf(s, index)]).toEqual([s, exp]);
       for (const [s, exp] of Object.entries(c.expect.speculations_for_species ?? {})) expect([s, speculationsForSpecies(s.split('+'), available)]).toEqual([s, exp]);
+      for (const [s, exp] of Object.entries(c.expect.coverage_speculations ?? {})) expect([s, coverageSpeculations(s === '' ? [] : s.split('+'), available)]).toEqual([s, exp]);
       if (c.expect.default_disease) {
         const base = resolvePacks(selectBaseStack(available, c.country));
         for (const [s, exp] of Object.entries(c.expect.default_disease)) expect([s, defaultDisease(s, base, available)]).toEqual([s, exp]);

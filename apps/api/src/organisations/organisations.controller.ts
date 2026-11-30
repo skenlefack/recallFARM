@@ -5,10 +5,13 @@ import { AuthUser, CurrentUser } from '../common/auth';
 import { decodeCursor, encodeCursor, PageQuery } from '../common/pagination';
 import { OrganisationsService } from './organisations.service';
 
+/** Codes and aliases of the packs: ASCII, snake case (ENGINES §4: 1 to 50 characters, may start with a digit; letters of either case accepted, aliases are normalised server side). */
+const SNAKE_ASCII = /^[A-Za-z0-9_]{1,50}$/;
+
 export class DashboardQuery {
   @ApiPropertyOptional({ example: '2026-W44' }) @IsOptional() @Matches(/^\d{4}-W\d{2}$/) week?: string;
-  @ApiPropertyOptional({ example: 'volaille' }) @IsOptional() @IsString() speculation?: string;
-  @ApiPropertyOptional({ example: 'newcastle' }) @IsOptional() @IsString() disease?: string;
+  @ApiPropertyOptional({ description: 'Alias de spéculation déclaré par un pack filière (tous ses alias sont retenus)', example: 'speculation_a' }) @IsOptional() @IsString() @MaxLength(64) @Matches(SNAKE_ASCII) speculation?: string;
+  @ApiPropertyOptional({ description: 'Code de maladie. Absent : première maladie à déclaration obligatoire des packs servis dont l’espèce est portée par une entité de la filière retenue (toutes les filières sans filtre) ; aucune : 422 fields.disease', example: 'maladie_a' }) @IsOptional() @IsString() @MaxLength(64) @Matches(SNAKE_ASCII) disease?: string;
 }
 
 export class OrgFarmsQuery extends PageQuery {

@@ -1813,6 +1813,27 @@
       "gamma"
      ],
      "esp_x": []
+    },
+    "coverage_speculations": {
+     "esp_b": [
+      "beta",
+      "esp_b"
+     ],
+     "esp_g": [
+      "esp_g",
+      "gamma"
+     ],
+     "esp_a+esp_x": [
+      "alpha",
+      "alpha_bis",
+      "commun",
+      "esp_a",
+      "esp_x"
+     ],
+     "esp_x": [
+      "esp_x"
+     ],
+     "": null
     }
    }
   },
