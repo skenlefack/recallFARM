@@ -166,7 +166,7 @@ Variables : `DC="docker compose -f docker-compose.yml -f docker-compose.pitr.yml
 ses reglages de memoire. Ajouter `--profile backup` pour que `$DC` voie le service `backup`.
 1. Decider et noter l'heure ; ouvrir l'incident ; prevenir les eleveurs si la coupure depasse 30 min (SMS de service).
 2. Choisir l'instant cible **T en UTC**, juste avant l'incident (dernier moment connu sain) : `'2026-11-29 20:00:14+00'`.
-3. Arreter l'ecriture ET les sauvegardes, **pendant toute la fenetre de restauration** : `$DC stop api worker gateway backup pgbackrest postgres` (`worker` si le service existe) (le service `backup` tourne sous le profil
+3. Arreter l'ecriture ET les sauvegardes, **pendant toute la fenetre de restauration** : `$DC stop api gateway backup pgbackrest postgres` (le service `backup` tourne sous le profil
    `backup` : `--profile backup`).
 4. Si le disque est lisible, **garder une copie du volume actuel** avant d'ecraser :
    `( umask 077; docker run --rm -v recallfarm_pgdata:/d:ro alpine tar cz -C /d . > pgdata-avant-restauration.tgz )` (cree en 0600 des
@@ -180,11 +180,11 @@ ses reglages de memoire. Ajouter `--profile backup` pour que `$DC` voie le servi
    `--type=immediate`/defaut restaure jusqu'a la fin des WAL archives (derniere minute avant la panne).
 7. `$DC up -d postgres` : PostgreSQL rejoue les WAL jusqu'a T puis sort de la restauration (`pg_is_in_recovery() = f`).
    Controler les donnees (derniere ligne attendue presente, lignes posterieures a T absentes).
-   **Avant de redemarrer api/worker/gateway (RG-SYN-01)** : avancer la sequence de synchro, qui a recule avec la restauration :
-   `$DC exec -T -e PGUSER=recallfarm -e PGDATABASE=recallfarm postgres sh < infra/scripts/post-restore-sync-seq.sh` (marge `SYNC_SEQ_MARGIN`, 10^9 par defaut ;
+   **Avant de redemarrer api/gateway (RG-SYN-01)** : avancer la sequence de synchro, qui a recule avec la restauration :
+   `$DC exec -T -e PGUSER=recallfarm -e PGDATABASE=recallfarm postgres sh < infra/scripts/post-restore-sync-seq.sh` (marge `SYNC_SEQ_MARGIN` >= 1, 10^9 par defaut ; a passer par `-e`, ex. `$DC exec -T -e PGUSER=recallfarm -e PGDATABASE=recallfarm -e SYNC_SEQ_MARGIN=2000000000 -e SYNC_SEQ_MIN=<plus haute version connue> postgres sh < infra/scripts/post-restore-sync-seq.sh` ;
    `SYNC_SEQ_MIN` = plus haute version distribuee connue : journal de l'API, derniere valeur de `rf_sync_*`, si on la possede). Sans cette etape un appareil qui a deja tire
    des versions plus hautes que le point restaure sauterait les nouvelles ecritures ; a defaut, forcer un pull complet des appareils.
-   Puis `$DC up -d pgbackrest api worker gateway`.
+   Puis `$DC up -d pgbackrest api gateway`.
    L'API applique les migrations manquantes au demarrage ; verifier `GET /v1/ready`, un compte de test et la synchro d'un mobile.
    Le sidecar prend une nouvelle sauvegarde sur la nouvelle timeline.
 8. **Messages sortants** : l'etat de `outbound_messages` revient a T. Les messages envoyes apres T redeviennent « en attente » et
@@ -203,7 +203,7 @@ Exercice complet (etapes 1 a 10) a faire sur la recette avant le pilote.
 
 ### 6.4 Restauration depuis le dump chiffre (couche 2)
 A utiliser si le depot PITR est inutilisable ou si la corruption est dans les WAL. Perte jusqu'a 24 h.
-1. Arreter `api`, `worker` (s'il existe) et `gateway` pendant toute la fenetre. Recuperer l'archive `.bundle.enc` et son `.sha256` depuis la copie hors machine, et la phrase au coffre.
+1. Arreter `api` et `gateway` pendant toute la fenetre. Recuperer l'archive `.bundle.enc` et son `.sha256` depuis la copie hors machine, et la phrase au coffre.
 2. **Prouver d'abord** : `make restore-verify FILE=...` (base jetable).
 3. Dechiffrer et extraire dans un repertoire prive, sans laisser de clair :
    ```bash
@@ -214,7 +214,7 @@ A utiliser si le depot PITR est inutilisable ou si la corruption est dans les WA
    `docker compose exec -T postgres pg_restore -U recallfarm -d recallfarm --no-owner --single-transaction --exit-on-error < "$D/db.dump"`
    (sur une base non vierge : la recreer d'abord ; ne pas utiliser `--clean` sans copie du volume).
 5. Effacer le clair : `shred -u "$D/db.dump"; rm -rf "$D"`.
-6. **Avancer `sync_version_seq` (RG-SYN-01)** comme en 6.3.7 (`post-restore-sync-seq.sh`), puis redemarrer `api`, `worker`, `gateway` et controler comme en 6.3.7.
+6. **Avancer `sync_version_seq` (RG-SYN-01)** comme en 6.3.7 (`post-restore-sync-seq.sh`), puis redemarrer `api`, `gateway` et controler comme en 6.3.7.
 
 ### 6.5 Mise a jour de l'image PostgreSQL/PostGIS (ADR-012)
 Image de production : `postgis/postgis:16-3.5@sha256:94146ac3...` (PostgreSQL 16.9, PostGIS 3.5.2), epinglee par condensat. Montee depuis
@@ -222,7 +222,7 @@ Image de production : `postgis/postgis:16-3.5@sha256:94146ac3...` (PostgreSQL 16
 volume, meme version majeure : pas de `pg_upgrade`) ; (3) `ALTER EXTENSION postgis UPDATE;` ; (4) comparer
 `SELECT datcollversion, pg_database_collation_actual_version(oid) FROM pg_database;` : si les versions different, `REINDEX DATABASE recallfarm;` puis
 `ALTER DATABASE recallfarm REFRESH COLLATION VERSION;` (mesure : glibc 2.31 des deux cotes, aucun REINDEX necessaire pour 16-3.4 -> 16-3.5) ;
-(5) controler `GET /v1/ready` et une requete geographique. **Arreter `api`, `worker` et `gateway` pendant toute la fenetre** ; apres un retour arriere
+(5) controler `GET /v1/ready` et une requete geographique. **Arreter `api` et `gateway` pendant toute la fenetre** ; apres un retour arriere
 par restauration, appliquer `post-restore-sync-seq.sh` (RG-SYN-01, voir 6.3.7) avant de les redemarrer. **Ne pas lancer `update-postgis.sh` de l'image** :
 mettre a jour chaque extension par `ALTER EXTENSION ... UPDATE` (le test le fait pour toutes et verifie `extversion = default_version`). **Retour** : avant l'etape 3, rouvrir l'ancien condensat ; apres, **restaurer** (6.4 ou 6.3)
 sur un volume vierge avec l'ancienne image : un volume dont l'extension est en 3.5.2 ne se rouvre pas en 16-3.4. Preuve rejouable :

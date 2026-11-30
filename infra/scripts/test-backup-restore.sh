@@ -115,7 +115,9 @@ psql -X -q -d "$SRC" -c "CREATE SEQUENCE sync_version_seq; SELECT setval('sync_v
 OUT=$(PGDATABASE="$SRC" SYNC_SEQ_MARGIN=1000 sh "$D/post-restore-sync-seq.sh" 2>&1) || { echo "$OUT" >&2; ko "post-restore-sync-seq"; }
 [ "$(psql -X -At -d "$SRC" -c "SELECT last_value FROM sync_version_seq")" = 1500 ] || ko "sequence attendue a 1500 : $OUT"
 refuse "doivent etre des entiers" env PGDATABASE="$SRC" SYNC_SEQ_MARGIN="1;DROP" sh "$D/post-restore-sync-seq.sh"
-ok "post-restore : sync_version_seq 500 -> 1500 (marge 1000), marge non numerique refusee"
+refuse "doit etre >= 1" env PGDATABASE="$SRC" SYNC_SEQ_MARGIN=0 sh "$D/post-restore-sync-seq.sh"
+[ "$(psql -X -At -d "$SRC" -c "SELECT last_value FROM sync_version_seq")" = 1500 ] || ko "marge nulle : la sequence a bouge"
+ok "post-restore : sync_version_seq 500 -> 1500 (marge 1000), marge non numerique et marge 0 refusees"
 
 LEFT=$(psql -X -At -d postgres -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'rf_restore_check_%'")
 [ "$LEFT" = 0 ] || ko "$LEFT base(s) jetable(s) non nettoyee(s)"

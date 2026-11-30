@@ -10,6 +10,7 @@ set -eu
 MARGIN="${SYNC_SEQ_MARGIN:-1000000000}"
 MIN="${SYNC_SEQ_MIN:-0}"
 case "$MARGIN$MIN" in *[!0-9]*|"") echo "SYNC_SEQ_MARGIN et SYNC_SEQ_MIN doivent etre des entiers" >&2; exit 1 ;; esac
+[ "$MARGIN" -ge 1 ] 2>/dev/null || { echo "SYNC_SEQ_MARGIN doit etre >= 1 (marge nulle = les appareils sauteraient des ecritures)" >&2; exit 1; }
 NEW=$(psql -X -At -v ON_ERROR_STOP=1 -c "SELECT setval('sync_version_seq', GREATEST(last_value, ${MIN}) + ${MARGIN}) FROM sync_version_seq") \
   || { echo "ECHEC : sequence sync_version_seq introuvable ou inaccessible" >&2; exit 1; }
 echo "sync_version_seq avancee a ${NEW} (marge ${MARGIN})"
