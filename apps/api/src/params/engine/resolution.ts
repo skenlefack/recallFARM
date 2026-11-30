@@ -1,5 +1,4 @@
 import { computeEntities, filierePackFor as packOf, latestByCode, SpeculationIndex, speculationIndex } from './entities';
-import { defaultPacksDir, loadPacksFromDir } from './packs-loader';
 import { FarmSettingsOverrides, OverridePolicy, PackDoc, ParamObject, Rejection, Resolved } from './types';
 
 /**
@@ -29,22 +28,10 @@ function isCodedList(v: unknown): v is Array<Record<string, unknown>> {
 
 /**
  * Filiere pack of a farm speculation through the alias index of the available packs (ENGINES.md §4.1). No
- * correspondence is written in the code (Q-PAR-SPEC-01, ADR-011).
- *
- * @deprecated without [index]: transitional form for the callers not migrated yet (farms, imports, livestock:
- * requests R-SPEC-3 and R-SPEC-7), which then read the index of the SOURCE packs (PACKS_DIR, the ones imported at
- * startup), not the served versions. To be removed with those requests; every new caller passes an index.
+ * correspondence is written in the code (Q-PAR-SPEC-01, ADR-011): the index is always passed by the caller.
  */
-export function filierePackFor(speculation: string, index: SpeculationIndex = sourceIndex()): string | null {
+export function filierePackFor(speculation: string, index: SpeculationIndex): string | null {
   return packOf(speculation, index);
-}
-
-let sourceIndexCache: { dir: string; index: SpeculationIndex } | null = null;
-
-function sourceIndex(): SpeculationIndex {
-  const dir = defaultPacksDir();
-  if (sourceIndexCache?.dir !== dir) sourceIndexCache = { dir, index: speculationIndex(loadPacksFromDir(dir)) };
-  return sourceIndexCache.index;
 }
 
 export { speculationIndex };
