@@ -21,7 +21,7 @@ import { MetricsService } from '../metrics/metrics.service';
 import { protocolsToRecomputeFrom } from '../params/engine/recompute-scope';
 import { ParamsService, RecomputeOutcome } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
-import { countryPhoneIssues, countryTimezoneIssues, diffPacks, rollbackPhoneError, rollbackTimezoneError, validatePack, ValidationIssue, workflowIssues } from './pack-validation';
+import { countryPhoneIssues, countryTimezoneIssues, diffPacks, rollbackPhoneError, rollbackTimezoneError, resolvableDoc, validatePack, ValidationIssue } from './pack-validation';
 
 const HIGH_LEVELS = ['global', 'filiere', 'pays'];
 /** A rollback publishes a version already published once: its protocols were validated then. */
@@ -287,42 +287,39 @@ export class StudioService {
   async validate(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
     await this.assertCanRead(user, pack);
-    const published = (await this.params.publishedPacks()).map((p) => ({ pack: p.doc.pack, version: p.doc.version }));
+    const all = await this.params.publishedPacks();
+    const published = all.map((p) => ({ pack: p.doc.pack, version: p.doc.version }));
     const doc = v.content as unknown as PackDoc;
     const { stacks } = await this.draftStacks(pack, doc);
-    // Checked against every country stack of the draft; errors are merged (each reported once).
     // Served version of the same pack (highest published outside rollouts), the origin of a draft (ENGINES.md §4.5, §7.6).
-    const servedSame = latestByCode((await this.params.publishedPacks()).filter((p) => !p.rollout).map((p) => p.doc)).find((d) => d.pack === doc.pack) ?? null;
+    const servedSame = latestByCode(all.filter((p) => !p.rollout).map((p) => p.doc)).find((d) => d.pack === doc.pack) ?? null;
+    // Checked against every country stack of the draft; errors and warnings are merged (each reported once). One
+    // validatePack per stack: it resolves the stack itself and never throws on a malformed draft (revue v8-workflows M1).
     const seen = new Set<string>();
-    const errors: ReturnType<typeof validatePack> = [];
-    const seenWarnings = new Set<string>();
-    const workflowWarnings: ValidationIssue[] = [];
-    for (const { stackWith } of stacks) {
-      // Objects already defined by upper levels are overrides: only the properties they change are checked.
-      const inherited = new Set(Object.keys(resolvePacks(stackWith(doc).filter((p) => p.pack !== doc.pack)).objects));
-      for (const e of validatePack(doc, { code: pack.code, level: pack.level }, stackWith, published, inherited, servedSame)) {
-        const k = JSON.stringify(e);
+    const errors: ValidationIssue[] = [];
+    const stackWarnings: ValidationIssue[] = [];
+    const once = (list: ValidationIssue[], into: ValidationIssue[], tag: string) => {
+      for (const e of list) {
+        const k = tag + JSON.stringify(e);
         if (seen.has(k)) continue;
         seen.add(k);
-        errors.push(e);
+        into.push(e);
       }
-      // Workflow warnings (ENGINES.md §7.6: level, unreachable states, no way out), errors being in validatePack.
-      for (const w of workflowIssues(doc, resolvePacks(stackWith(doc)), inherited, servedSame).warnings) {
-        const k = JSON.stringify(w);
-        if (seenWarnings.has(k)) continue;
-        seenWarnings.add(k);
-        workflowWarnings.push(w);
-      }
+    };
+    for (const { stackWith } of stacks) {
+      const r = validatePack(doc, { code: pack.code, level: pack.level }, stackWith, published, servedSame);
+      once(r.errors, errors, 'e');
+      once(r.warnings, stackWarnings, 'w');
     }
     // Phone block of a country pack against every other published country pack (ENGINES.md §3).
     const served = pack.level === 'pays' ? await this.params.countryPack(doc.country ?? pack.scope_ref) : null;
-    const phone = countryPhoneIssues(doc, (await this.params.publishedPacks()).map((p) => p.doc), served);
+    const phone = countryPhoneIssues(doc, all.map((p) => p.doc), served);
     errors.push(...phone.errors);
     const zone = countryTimezoneIssues(doc, served);
     errors.push(...zone.errors);
-    const warnings = [...phone.warnings, ...zone.warnings, ...workflowWarnings];
-    // Filiere metadata (ENGINES.md §4.5): same function as the import of the sources at startup.
-    const filiere = await this.params.filiereCheck(doc, { isNew: !['publie', 'retire'].includes(v.status) });
+    const warnings = [...phone.warnings, ...zone.warnings, ...stackWarnings];
+    // Filiere metadata (ENGINES.md §4.5): same function as the import of the sources at startup (readable objects only).
+    const filiere = await this.params.filiereCheck(resolvableDoc(doc), { isNew: !['publie', 'retire'].includes(v.status) });
     errors.push(...filiere.errors);
     warnings.push(...filiere.warnings);
     await this.ds.getRepository(ParamTestRun).save({ version_id: v.id, kind: 'schema', passed: errors.length === 0, report: { errors, warnings } });
@@ -339,7 +336,8 @@ export class StudioService {
   async test(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
     await this.assertCanRead(user, pack);
-    const doc = v.content as unknown as PackDoc;
+    // Vectors and simulations run on the readable objects; the schema run reports the others (revue v8-workflows M1).
+    const doc = resolvableDoc(v.content as unknown as PackDoc);
     const { published, stacks } = await this.draftStacks(pack, doc);
     const runs: Array<{ kind: string; passed: boolean; report: Record<string, unknown> }> = [];
     const schema = await this.validate(user, id);
@@ -530,7 +528,7 @@ export class StudioService {
    * that omits `mandatory` still changes the protocol the base pack declared mandatory.
    */
   private async touchesMandatoryProtocol(v: ParamPackVersion, pack: ParamPack): Promise<boolean> {
-    const after = v.content as unknown as PackDoc;
+    const after = resolvableDoc(v.content as unknown as PackDoc);
     const publishedSelf = await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } });
     const current = publishedSelf.map((p) => p.content as unknown as PackDoc).sort((x, y) => compareSemver(y.version, x.version))[0];
     const before: PackDoc = current ?? ({ ...after, objects: [] } as PackDoc);

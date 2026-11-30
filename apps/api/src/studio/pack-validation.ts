@@ -44,29 +44,57 @@ export function semverSatisfies(version: string, range: string): boolean {
   return version === range.replace(/^=/, '');
 }
 
+export interface PackIssues {
+  errors: ValidationIssue[];
+  warnings: ValidationIssue[];
+}
+
 /**
- * Static validation of a pack (schema, expression types, override policies — RG-PAR-01).
- * `stackWith(doc)` returns the resolution stack with the candidate inserted at its level.
+ * The document reduced to what the resolution can read: its objects that are plain objects (the Dart reader keeps only
+ * those too). Validation reports the others ("objet attendu"); the studio's tests and simulations run on the rest.
+ */
+export function resolvableDoc(doc: PackDoc): PackDoc {
+  const objects = Array.isArray(doc.objects) ? doc.objects.filter((o) => o !== null && typeof o === 'object' && !Array.isArray(o)) : [];
+  return { ...doc, objects };
+}
+
+/**
+ * Static validation of a pack (schema, expression types, override policies — RG-PAR-01), errors and warnings.
+ * `stackWith(doc)` returns the resolution stack with the candidate inserted at its level; objects already defined by
+ * the other packs of that stack (upper levels) are overrides: only the properties they change are checked.
+ * [served]: served version of the same pack (workflows of an earlier form, ENGINES.md §7.6).
+ * Never throws on a malformed document: every problem is an issue (revue v8-workflows M1).
  */
 export function validatePack(
   doc: PackDoc,
   expected: { code: string; level: string },
   stackWith: (doc: PackDoc) => PackDoc[],
   published: Array<{ pack: string; version: string }>,
-  inherited: Set<string> = new Set(),
   served: PackDoc | null = null,
-): ValidationIssue[] {
+): PackIssues {
   const out: ValidationIssue[] = [];
-  if (!doc || typeof doc !== 'object') return [{ path: '', message: 'document JSON attendu' }];
+  if (!doc || typeof doc !== 'object') return { errors: [{ path: '', message: 'document JSON attendu' }], warnings: [] };
   if (doc.pack !== expected.code) out.push({ path: 'pack', message: `doit valoir ${expected.code}` });
   if (!isPackVersion(doc.version)) out.push({ path: 'version', message: 'version MAJOR.MINOR.PATCH numérique attendue (x.y.z, sans zéro de tête)' });
   if (doc.level !== expected.level) out.push({ path: 'level', message: `doit valoir ${expected.level}` });
-  if (!Array.isArray(doc.objects)) return [...out, { path: 'objects', message: 'liste attendue' }];
+  if (!Array.isArray(doc.objects)) return { errors: [...out, { path: 'objects', message: 'liste attendue' }], warnings: [] };
   for (const [dep, range] of Object.entries(doc.requires ?? {})) {
     if (!published.some((p) => p.pack === dep && semverSatisfies(p.version, String(range)))) {
       out.push({ path: `requires.${dep}`, message: `dépendance non satisfaite (${range})` });
     }
   }
+  // Upper levels of the stack (the candidate removed) and the full resolution, both on the readable objects only.
+  const candidate = resolvableDoc(doc);
+  let upper: Resolved | null = null;
+  let resolved: Resolved | null = null;
+  try {
+    const stack = stackWith(candidate);
+    upper = resolvePacks(stack.filter((p) => p !== candidate));
+    resolved = resolvePacks(stack);
+  } catch (e) {
+    out.push({ path: '', message: `résolution impossible : ${(e as Error).message}` });
+  }
+  const inherited = new Set(Object.keys(upper?.objects ?? {}));
   const seen = new Set<string>();
   doc.objects.forEach((o, i) => {
     const p = `objects[${i}]`;
@@ -132,18 +160,12 @@ export function validatePack(
     }
   });
   // Override policies of upper levels (RG-PAR-01): refused at publication.
-  let resolved: Resolved | null = null;
-  try {
-    resolved = resolvePacks(stackWith(doc));
-    for (const rej of resolved.rejected.filter((x) => x.by_pack === `${doc.pack}@${doc.version}`)) {
-      out.push({ path: `${rej.kind}:${rej.code}.${rej.property}`, message: `surcharge refusée (${rej.reason})` });
-    }
-  } catch (e) {
-    out.push({ path: '', message: `résolution impossible : ${(e as Error).message}` });
+  for (const rej of resolved?.rejected.filter((x) => x.by_pack === `${doc.pack}@${doc.version}`) ?? []) {
+    out.push({ path: `${rej.kind}:${rej.code}.${rej.property}`, message: `surcharge refusée (${rej.reason})` });
   }
   // Workflows (ENGINES.md §7.6): the engine's structural errors on the pack's own objects and on the resolved ones.
-  out.push(...workflowIssues(doc, resolved, inherited, served).errors);
-  return out;
+  const wf = workflowIssues(doc, resolved, upper, served);
+  return { errors: [...out, ...wf.errors], warnings: wf.warnings };
 }
 
 const WORKFLOW_MESSAGES: Record<WorkflowErrorCode, string> = {
@@ -204,40 +226,76 @@ function workflowGraphWarnings(wf: Record<string, unknown>, path: string): Valid
   return out;
 }
 
+/** Root properties of a `workflow` object (ENGINES.md §7.1, schemas/workflow.schema.json). */
+const WORKFLOW_KEYS = ['kind', 'code', 'entity', 'states', 'initial', 'final', 'transitions', 'override'];
+
+type Tr = { code?: unknown; from?: unknown; to?: unknown; guard?: unknown };
+
+function isTr(x: unknown): x is Tr {
+  return x !== null && typeof x === 'object' && !Array.isArray(x);
+}
+
+/** Transitions of [wf], with their index, that are objects (the structure check reports the others). */
+function transitionsOf(wf: unknown): Array<[Tr, number]> {
+  const t = (wf as { transitions?: unknown }).transitions;
+  return Array.isArray(t) ? t.map((x, j): [unknown, number] => [x, j]).filter((e): e is [Tr, number] => isTr(e[0])) : [];
+}
+
+/**
+ * Override [o] of the workflow [up] defined by an upper level: transitions it adds (code absent above) that the
+ * resolution kept ([resolved]), towards a state the upper level reaches only through guarded transitions, without one
+ * of their guards: the guard can be bypassed (ENGINES.md §7.6, limit of ajout_seulement; revue v8-workflows M2).
+ */
+function bypassWarnings(o: Record<string, unknown>, up: unknown, resolved: unknown, path: string): ValidationIssue[] {
+  const above = transitionsOf(up).map(([t]) => t);
+  const kept = new Set(transitionsOf(resolved).map(([t]) => t.code));
+  const out: ValidationIssue[] = [];
+  for (const [t, j] of transitionsOf(o)) {
+    if (typeof t.code !== 'string' || above.some((u) => u.code === t.code) || !kept.has(t.code)) continue;
+    // A loop on the target state itself (prolonger: admis -> admis) reaches nothing new.
+    if (Array.isArray(t.from) && t.from.every((f) => f === t.to)) continue;
+    const into = above.filter((u) => u.to === t.to);
+    if (!into.length || into.some((u) => typeof u.guard !== 'string') || into.some((u) => u.guard === t.guard)) continue;
+    out.push({
+      path: `${path}.transitions[${j}]`,
+      message: `transition ${t.code} ajoutée vers ${String(t.to)}, état que le niveau supérieur n'atteint que par une transition gardée (${into.map((u) => String(u.code)).join(', ')}) : la garde peut être contournée ; pour une règle qui ne doit pas l'être, le niveau supérieur déclare transitions en verrouillee (ENGINES.md §7.6)`,
+    });
+  }
+  return out;
+}
+
 /**
  * Workflow objects of a pack (ENGINES.md §7.6). Errors: the engine's structural errors (`workflowErrors`) on each own
- * object (paths `objects[i]...`), guards that do not parse or call an unknown function, and the errors of the resolved
- * workflow (paths `workflow:<code>...`) when the pack's own object is valid or is an override of an upper level.
- * Warnings: a workflow outside the levels of dossier 12 §3 (global, org; Q-PAR-WF-01), unreachable states, states
- * without any path to a final state (the dossier does not forbid them: warning only). [inherited]: keys already
- * defined by upper levels (overrides are checked once resolved). [served]: served version of the same pack; a
- * workflow object identical to its object of the same code keeps its errors as warnings (published versions are
- * immutable, ADR-007: `boarding_admission` of filiere.canin 1.0.0/1.1.0 predates §7 and does not block a new draft
- * that leaves it untouched; a new or modified workflow must conform).
+ * object (paths `objects[i]...`), guards that do not parse or call an unknown function, a `guard` at the root (ignored by
+ * the engine), a non snake_case `entity`, and the errors of the resolved workflow (paths `workflow:<code>...`) when the
+ * pack's own object is valid or is an override of an upper level.
+ * Warnings: a workflow outside the levels of dossier 12 §3 (global, org; Q-PAR-WF-01), unknown root properties,
+ * unreachable states, states without any path to a final state (the dossier does not forbid them: warning only), and an
+ * override adding a transition that bypasses a guarded one. [upper]: resolution of the upper levels (keys already
+ * defined there are overrides, checked once resolved). [served]: served version of the same pack; a workflow object
+ * identical to its object of the same code keeps its errors as warnings (published versions are immutable, ADR-007:
+ * `boarding_admission` of filiere.canin 1.0.0/1.1.0 predates §7 and does not block a new draft that leaves it untouched;
+ * a new or modified workflow must conform).
  */
-export function workflowIssues(
-  doc: PackDoc,
-  resolved: Resolved | null,
-  inherited: Set<string> = new Set(),
-  served: PackDoc | null = null,
-): { errors: ValidationIssue[]; warnings: ValidationIssue[] } {
+export function workflowIssues(doc: PackDoc, resolved: Resolved | null, upper: Resolved | null = null, served: PackDoc | null = null): PackIssues {
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
-  let any = false;
+  let hasWorkflow = false;
   (Array.isArray(doc.objects) ? doc.objects : []).forEach((o, i) => {
     if (!o || typeof o !== 'object' || o.kind !== 'workflow' || typeof o.code !== 'string') return;
-    any = true;
+    hasWorkflow = true;
     const p = `objects[${i}]`;
     const key = `workflow:${o.code}`;
-    const own = !inherited.has(key);
+    const up = upper?.objects[key];
+    const own = up === undefined;
     const mine: ValidationIssue[] = [];
     const ownErrors = own ? workflowErrors(o) : [];
     for (const e of ownErrors) mine.push({ path: e.path ? `${p}.${e.path}` : p, message: WORKFLOW_MESSAGES[e.code] });
-    if (o.entity !== undefined && !/^[a-z0-9_]{1,50}$/.test(String(o.entity))) mine.push({ path: `${p}.entity`, message: "type d'entité snake_case attendu" });
-    (Array.isArray(o.transitions) ? o.transitions : []).forEach((t: unknown, j: number) => {
-      const g = (t as { guard?: unknown } | null)?.guard;
-      if (typeof g === 'string') checkExpr(g, `${p}.transitions[${j}].guard`, mine);
-    });
+    if (o.entity !== undefined && (typeof o.entity !== 'string' || !/^[a-z0-9_]{1,50}$/.test(o.entity))) {
+      mine.push({ path: `${p}.entity`, message: "type d'entité snake_case attendu" });
+    }
+    if (o.guard !== undefined) mine.push({ path: `${p}.guard`, message: 'garde à la racine ignorée par le moteur : la porter par une transition (transitions[].guard)' });
+    for (const [t, j] of transitionsOf(o)) if (typeof t.guard === 'string') checkExpr(t.guard, `${p}.transitions[${j}].guard`, mine);
     const before = served?.pack === doc.pack ? served.objects?.find((x) => x?.kind === 'workflow' && x.code === o.code) : undefined;
     if (mine.length && before && isDeepStrictEqual(before, o)) {
       const from = `${served!.pack}@${served!.version}`;
@@ -245,13 +303,18 @@ export function workflowIssues(
       return;
     }
     errors.push(...mine);
+    for (const k of Object.keys(o)) {
+      if (!WORKFLOW_KEYS.includes(k) && k !== 'guard') warnings.push({ path: `${p}.${k}`, message: `propriété inconnue, ignorée par le moteur : ${k}` });
+    }
     const r = resolved?.objects[key];
     if (!r || ownErrors.length) return;
     const resolvedErrors = workflowErrors(r);
     for (const e of resolvedErrors) errors.push({ path: `${key}.${e.path}`, message: `après résolution : ${WORKFLOW_MESSAGES[e.code]}` });
-    if (!resolvedErrors.length) warnings.push(...workflowGraphWarnings(r, key));
+    if (resolvedErrors.length) return;
+    warnings.push(...workflowGraphWarnings(r, key));
+    if (!own) warnings.push(...bypassWarnings(o, up, r, p));
   });
-  if (any && !WORKFLOW_LEVELS.includes(doc.level)) {
+  if (hasWorkflow && !WORKFLOW_LEVELS.includes(doc.level)) {
     warnings.push({ path: 'level', message: `workflow au niveau ${doc.level} : le dossier (12 §3) les réserve aux niveaux global et org (Q-PAR-WF-01)` });
   }
   return { errors, warnings };
