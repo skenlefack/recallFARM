@@ -277,7 +277,7 @@ void main() {
     expect(alerts.map((a) => a['id']), isNot(contains('a2')));
   });
 
-  test('consent replayed with another content (409): dropped once, never looped, nothing kept', () async {
+  test('consent replayed with another content (409): rejected once and visible, never looped', () async {
     await setUpEngine((m, p, b) {
       if (p == '/me/consents') {
         throw ApiException(code: 'CONFLICT', message: 'Identifiant de consentement deja utilise pour un autre contenu', status: 409);
@@ -288,9 +288,34 @@ void main() {
     expect(await db.pendingActions(), hasLength(1));
     await engine.sync();
     await engine.sync();
-    expect(api.count('POST', '/me/consents'), 1, reason: 'one attempt, then dropped: no loop');
+    expect(api.count('POST', '/me/consents'), 1, reason: 'one attempt, then no replay: no loop');
     expect(await db.pendingActions(), isEmpty);
-    expect(await db.rejectedEntries(), isEmpty);
+    final rejected = await db.rejectedEntries();
+    expect(rejected, hasLength(1), reason: 'not recorded by the server: visible in Settings, never lost in silence');
+    expect(rejected.single.lastError, startsWith('CONFLICT: '));
+  });
+
+  test('push rejection of an API error object is stored as CODE: message (RG-CON-01 recognisable), a string stays', () async {
+    const farmId = '66666666-0000-4000-8000-000000000001';
+    await setUpEngine((m, p, b) {
+      if (p == '/sync/push') {
+        return {
+          'applied': [],
+          'conflicts': [],
+          'rejected': [
+            {'id': farmId, 'error': {'code': 'RG-CON-01', 'message': 'Le consentement de partage avec cette organisation est requis avant le rattachement'}},
+            {'id': 'bad', 'error': 'invalid'},
+          ],
+        };
+      }
+      return ok(m, p, b);
+    });
+    await db.saveLocal('farms', {'id': farmId, 'name': 'F', 'organisation_id': _org});
+    await addBatch('bad', 'C');
+    await engine.sync();
+    final byEntity = {for (final e in await db.rejectedEntries()) e.entity: e.lastError};
+    expect(byEntity['farms'], startsWith('RG-CON-01: Le consentement'));
+    expect(byEntity['batches'], 'invalid');
   });
 
   test('manifest: public key fetched once, not refetched within 6 h unless manual', () async {

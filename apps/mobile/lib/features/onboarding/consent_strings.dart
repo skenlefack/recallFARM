@@ -14,6 +14,8 @@ const Map<String, String> kConsentStringsFr = {
       'Ils voient mes actes de santé et mes rappels. Je peux retirer mon accord à tout moment : le retrait est pris en compte dès que le téléphone se synchronise.',
   'consent_org_unnamed': 'ma structure',
   'consent_pending': "En attente d'envoi",
+  'consent_former_partage_organisation': 'Partager avec une ancienne organisation',
+  'consent_former_partage_veterinaire': "Partager avec les vétérinaires d'une ancienne organisation",
   'err_consent_required':
       "Autorisez d'abord le partage avec cette structure dans Mes données (Consentements), puis recommencez le rattachement.",
 };
@@ -27,6 +29,8 @@ const Map<String, String> kConsentStringsEn = {
       'They see my health acts and my reminders. I can withdraw at any time: it counts as soon as the phone syncs.',
   'consent_org_unnamed': 'my organisation',
   'consent_pending': 'Waiting to be sent',
+  'consent_former_partage_organisation': 'Share with a former organisation',
+  'consent_former_partage_veterinaire': 'Share with the vets of a former organisation',
   'err_consent_required':
       'First allow sharing with this organisation in My data (Consents), then attach the farm again.',
 };

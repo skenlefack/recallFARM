@@ -104,7 +104,7 @@ class SettingsScreen extends ConsumerWidget {
                           Text(context.tr('rejected_n', {'n': rejected.length}),
                               style: RfType.body(size: 14, color: RfColors.coral)),
                           for (final r in rejected.take(5))
-                            if ((r.lastError ?? '').startsWith('RG-CON-01'))
+                            if (r.entity == 'farms' && (r.lastError ?? '').startsWith('RG-CON-01:'))
                               // Attaching a farm to an organisation needs the consent for this organisation first.
                               Semantics(
                                 liveRegion: true,
@@ -121,7 +121,7 @@ class SettingsScreen extends ConsumerWidget {
                                 ),
                               )
                             else
-                              Text('${r.entity} · ${r.lastError ?? ''}',
+                              Text('${r.payload['path'] == '/me/consents' ? context.tr('consents') : r.entity} · ${r.lastError ?? ''}',
                                   style: RfType.mono(size: 11, color: RfColors.textMuted)),
                           TextButton(
                             onPressed: () async {

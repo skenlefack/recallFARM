@@ -35,17 +35,24 @@ String consentKey(String scope, [String? organisationId]) =>
 
 /// One consent box: a global scope, or an organisation scope of ONE organisation the farmer belongs to.
 class ConsentItem {
-  const ConsentItem(this.scope, {this.organisationId, this.organisationName});
+  const ConsentItem(this.scope, {this.organisationId, this.organisationName, this.former = false});
   final String scope;
   final String? organisationId;
   final String? organisationName;
+
+  /// Organisation the farmer no longer belongs to, consent still granted.
+  final bool former;
   String get key => consentKey(scope, organisationId);
 }
 
 /// The boxes to show: every scope once, and the organisation scopes once per organisation of the memberships
 /// (`GET /me`: `organisation_id`, `organisation_name`). A farmer without organisation has no organisation box:
 /// there is nobody to share with.
-List<ConsentItem> consentItems(List<Map<String, dynamic>> memberships) {
+///
+/// [stored] (optional): the stored state (`ConsentStore.load`). An organisation scope still granted for an organisation
+/// that is no longer in the memberships (membership withdrawn) keeps its box, named "former organisation", so that
+/// the farmer can still withdraw it (M2): the consent stays true on the server until it is withdrawn.
+List<ConsentItem> consentItems(List<Map<String, dynamic>> memberships, {Map<String, bool> stored = const {}}) {
   final orgs = <String, String>{};
   for (final m in memberships) {
     final id = m['organisation_id']?.toString();
@@ -54,9 +61,12 @@ List<ConsentItem> consentItems(List<Map<String, dynamic>> memberships) {
   }
   return [
     for (final scope in kConsentScopes)
-      if (kOrgConsentScopes.contains(scope))
-        for (final o in orgs.entries) ConsentItem(scope, organisationId: o.key, organisationName: o.value)
-      else
+      if (kOrgConsentScopes.contains(scope)) ...[
+        for (final o in orgs.entries) ConsentItem(scope, organisationId: o.key, organisationName: o.value),
+        for (final e in stored.entries)
+          if (e.value && e.key.startsWith('$scope@') && !orgs.containsKey(e.key.substring(scope.length + 1)))
+            ConsentItem(scope, organisationId: e.key.substring(scope.length + 1), former: true),
+      ] else
         ConsentItem(scope),
   ];
 }
@@ -199,7 +209,9 @@ class ConsentStore {
 /// Title of a consent box: the organisation scopes name the organisation.
 String consentTitle(BuildContext context, ConsentItem item) => item.organisationId == null
     ? context.tr('consent_${item.scope}')
-    : context.trCo('consent_org_${item.scope}', {'org': _orgName(context, item)});
+    : item.former
+        ? context.trCo('consent_former_${item.scope}')
+        : context.trCo('consent_org_${item.scope}', {'org': _orgName(context, item)});
 
 String consentDescription(BuildContext context, ConsentItem item) => item.organisationId == null
     ? context.tr('consent_${item.scope}_desc')

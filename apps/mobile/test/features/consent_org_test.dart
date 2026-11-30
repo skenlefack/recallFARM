@@ -1,10 +1,16 @@
 // EF-CON-02, RG-CON-01, dossier 03 section 8: a consent per organisation. The phone sends `organisation_id` for
 // `partage_organisation` and `partage_veterinaire`, keeps one state per (scope, organisation), withdraws at once and
 // sends the farmer to the consent when the server answers 422 RG-CON-01.
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/api/api_client.dart';
 import 'package:recallfarm/core/db/local_db.dart';
+import 'package:recallfarm/core/params/params_repository.dart';
+import 'package:recallfarm/core/sync/sync_engine.dart';
 import 'package:recallfarm/features/my_data/my_data_screen.dart';
 import 'package:recallfarm/features/onboarding/consents_screen.dart';
 import 'package:recallfarm/features/settings/settings_screen.dart';
@@ -12,6 +18,23 @@ import 'package:recallfarm/features/settings/settings_screen.dart';
 import '../core/memory_db.dart';
 import '../widgets/harness.dart';
 import 'support.dart';
+
+/// FakeApi whose raw Dio answers a one-entry manifest (the pull of the manifest before the push is best effort).
+class _Adapter implements HttpClientAdapter {
+  @override
+  void close({bool force = false}) {}
+  @override
+  Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? s, Future<void>? c) async =>
+      ResponseBody.fromString(jsonEncode([{'pack': 'global.g', 'version': '1.0.0'}]), 200,
+          headers: {Headers.contentTypeHeader: ['application/json']});
+}
+
+class _EngineApi extends FakeApi {
+  _EngineApi(super.handler);
+  final Dio _dio = Dio()..httpClientAdapter = _Adapter();
+  @override
+  Dio get dio => _dio;
+}
 
 Map<String, dynamic> _body(OutboxEntry a) => Map<String, dynamic>.from(a.payload['body'] as Map);
 
@@ -142,20 +165,59 @@ void main() {
       expect(find.text("En attente d'envoi"), findsNothing);
     });
 
-    testWidgets('Settings: a farm attachment refused with RG-CON-01 sends the farmer to the consent', (t) async {
+    testWidgets('E65: an organisation left (membership withdrawn) with the consent still granted keeps a withdrawal box', (t) async {
       final rig = Rig();
-      rig.db.rejected.add(OutboxEntry(
-          seq: 1,
-          entity: 'farms',
-          entityId: 'f1',
-          op: 'upsert',
-          clientRev: 1,
-          payload: const {},
-          attempts: 1,
-          status: 'rejected',
-          lastError: 'RG-CON-01: Le consentement de partage avec cette organisation est requis avant le rattachement'));
+      rig.session.memberships = [orgMembership()];
+      rig.db.kv['consents'] = jsonEncode({'partage_veterinaire@$kOrgId': true, 'partage_veterinaire@$kOrgId2': true, 'partage_organisation@$kOrgId2': false});
+      await pumpRouted(t, const MyDataScreen(), rig, size: const Size(400, 2400));
+      await t.pumpAndSettle();
+      final former = find.widgetWithText(SwitchListTile, "Partager avec les vétérinaires d'une ancienne organisation");
+      expect(former, findsOneWidget);
+      expect(find.text('Partager avec une ancienne organisation'), findsNothing, reason: 'consent false: nothing to withdraw');
+      await t.tap(former);
+      await t.pumpAndSettle();
+      final post = rig.db.queued.single.$3 as Map;
+      expect((post['scope'], post['organisation_id'], post['granted']), ('partage_veterinaire', kOrgId2, false));
+    });
+
+    testWidgets('Settings: a REAL push rejection RG-CON-01 of a farm sends the farmer to the consent; other entities keep the raw text',
+        (t) async {
+      // The rejection goes through SyncEngine (push -> markRejected), the screen reads what the engine stored.
+      final real = (await t.runAsync(() async {
+        final db = await memoryLocalDb();
+        const farmId = '66666666-0000-4000-8000-000000000001';
+        final api = _EngineApi((m, p, b) {
+          if (p == '/sync/push') {
+            const text = 'Le consentement de partage avec cette organisation est requis avant le rattachement';
+            return {
+              'applied': [],
+              'conflicts': [],
+              'rejected': [
+                {'id': farmId, 'error': {'code': 'RG-CON-01', 'message': text}},
+                {'id': 'b1', 'error': {'code': 'RG-CON-01', 'message': 'Demande déjà traitée'}},
+              ],
+            };
+          }
+          if (p == '/sync/pull') return {'changes': [], 'server_version': 1, 'has_more': false};
+          if (p == '/me') return {'user': 'u', 'entitlements': {'plan': 'free'}};
+          return {};
+        });
+        final engine = SyncEngine(
+            db: db, api: api, session: FakeSession(), connectivity: FakeConnectivity(), params: ParamsRepository(db, api), entitlements: FakeEntitlements());
+        await db.saveLocal('farms', {'id': farmId, 'farm_id': farmId, 'name': 'F', 'organisation_id': kOrgId});
+        await db.saveLocal('batches', {'id': 'b1', 'farm_id': farmId, 'name': 'B'});
+        await engine.sync();
+        final real = await db.rejectedEntries();
+        expect(real.map((e) => e.entity).toSet(), {'farms', 'batches'});
+        engine.dispose();
+        await db.close();
+        return real;
+      }))!;
+      final rig = Rig();
+      rig.db.rejected.addAll(real);
       final router = await pumpRouted(t, const SettingsScreen(), rig, size: const Size(400, 2200));
-      expect(find.textContaining("Autorisez d'abord le partage"), findsOneWidget);
+      expect(find.textContaining("Autorisez d'abord le partage"), findsOneWidget, reason: 'only for the farm entry');
+      expect(find.textContaining('batches · RG-CON-01: Demande déjà traitée'), findsOneWidget);
       await t.tap(find.text('Mes données'));
       await t.pumpAndSettle();
       expect(location(router), '/my-data');
