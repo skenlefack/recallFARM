@@ -7,9 +7,7 @@ import 'package:recallfarm/core/i18n/strings_fr.dart';
 import 'package:recallfarm/features/onboarding/consent_strings.dart';
 
 void main() {
-  // E03 only: my_data_screen.dart and settings_screen.dart still use French-only keys of core/i18n (cgu_required,
-  // delete_account*, export_*, my_data_subtitle, request_export, account, allow_notifications, logout_*,
-  // notifications*): they belong to the core catalogue, listed in docs/plan/requests.md.
+  // E03 only; the parity of every catalogue (keys, placeholders, no empty text) is test/core/i18n_parity_test.dart.
   const files = ['lib/features/onboarding/consents_screen.dart'];
 
   test('keys of the consent screens exist in French and in English', () {
