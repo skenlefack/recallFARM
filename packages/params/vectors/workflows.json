@@ -1,0 +1,409 @@
+{
+  "version": 1,
+  "note": "Moteur de workflows (ENGINES.md §7, EF-PAR-08, RG-PAR-02). Lu a l'identique par apps/api/src/params/engine/workflows.spec.ts et apps/mobile/test/engines/workflows_test.dart. Chaque cas designe son workflow par `ref` (cle de `workflows`) ou le porte en ligne (`inline`). `structure` : erreurs de workflowErrors dans l'ordre. `available` : availableTransitions. `validate` : validateTransition. `resolution` : packs resolus par la resolution generique (ENGINES.md §1), puis le moteur applique au workflow resolu `workflow:<code>`.",
+  "workflows": {
+    "pension": {
+      "kind": "workflow",
+      "code": "sejour_pension",
+      "entity": "boarding_stay",
+      "states": ["demande", "admis", "differe", "refuse", "sorti"],
+      "initial": "demande",
+      "final": ["refuse", "sorti"],
+      "transitions": [{"code": "admettre", "from": ["demande", "differe"], "to": "admis", "guard": "subject.rabies_status == 'a_jour'", "actions": [{"type": "notify", "template": "pension_admission", "recipients": ["client"]}]}, {"code": "differer", "from": ["demande"], "to": "differe", "guard": "subject.rabies_status != 'a_jour'", "actions": [{"type": "create_task", "task_template": "vaccin_avant_pension"}, {"type": "set_field", "field": "admission_status", "value": "differe"}]}, {"code": "refuser", "from": ["demande", "differe"], "to": "refuse"}, {"code": "sortir", "from": ["admis"], "to": "sorti", "actions": [{"type": "emit_event", "event": "pension_sortie"}]}]
+    },
+    "demande_service": {
+      "kind": "workflow",
+      "code": "demande_service",
+      "entity": "service_request",
+      "states": ["envoyee", "vue", "acceptee", "refusee", "cloturee", "expiree"],
+      "initial": "envoyee",
+      "final": ["refusee", "cloturee", "expiree"],
+      "transitions": [{"code": "voir", "from": ["envoyee"], "to": "vue"}, {"code": "accepter", "from": ["envoyee", "vue"], "to": "acceptee", "actions": [{"type": "notify", "template": "demande_acceptee", "recipients": ["requester"]}]}, {"code": "refuser", "from": ["envoyee", "vue"], "to": "refusee", "actions": [{"type": "notify", "template": "demande_refusee", "recipients": ["requester"]}]}, {"code": "cloturer", "from": ["acceptee"], "to": "cloturee"}, {"code": "expirer", "from": ["envoyee", "vue"], "to": "expiree", "guard": "days_between(subject.sent_on, now) >= 7", "actions": [{"type": "notify", "template": "demande_expiree", "recipients": ["requester"]}]}]
+    },
+    "gardes_en_erreur": {
+      "kind": "workflow",
+      "code": "gardes_en_erreur",
+      "states": ["a", "b", "c"],
+      "initial": "a",
+      "final": ["c"],
+      "transitions": [{"code": "t_null", "from": ["a"], "to": "b", "guard": "subject.age + 1 > 2"}, {"code": "t_div", "from": ["a"], "to": "b", "guard": "1 / 0 > 1"}, {"code": "t_type", "from": ["a"], "to": "b", "guard": "size('abc')"}, {"code": "t_null_result", "from": ["a"], "to": "b", "guard": "subject.age"}, {"code": "t_syntax", "from": ["a"], "to": "b", "guard": "subject.("}, {"code": "t_fn", "from": ["a"], "to": "b", "guard": "inconnue(1)"}, {"code": "t_ok", "from": ["a"], "to": "c", "guard": "true"}, {"code": "t_from_b", "from": ["b"], "to": "c"}]
+    }
+  },
+  "structure": [
+    {
+      "name": "pension : workflow valide",
+      "ref": "pension",
+      "errors": []
+    },
+    {
+      "name": "demande de service : workflow valide",
+      "ref": "demande_service",
+      "errors": []
+    },
+    {
+      "name": "gardes en erreur : la structure ne lit pas les gardes",
+      "ref": "gardes_en_erreur",
+      "errors": []
+    },
+    {
+      "name": "pas un objet (liste)",
+      "inline": [],
+      "errors": [{"path": "", "code": "not_object"}]
+    },
+    {
+      "name": "pas un objet (null)",
+      "inline": null,
+      "errors": [{"path": "", "code": "not_object"}]
+    },
+    {
+      "name": "forme ancienne de filiere.canin 1.0.0/1.1.0 (etats + garde par etat)",
+      "inline": {"kind": "workflow", "code": "boarding_admission", "states": ["demande", "admis", "differe", "sorti"], "guard": {"admis": "subject.rabies_status == 'a_jour'"}},
+      "errors": [{"path": "initial", "code": "initial_missing"}, {"path": "final", "code": "final_invalid"}, {"path": "transitions", "code": "transitions_invalid"}]
+    },
+    {
+      "name": "etats : liste vide, aucun etat connu",
+      "inline": {"kind": "workflow", "code": "w", "states": [], "initial": "a", "final": ["a"], "transitions": []},
+      "errors": [{"path": "states", "code": "states_invalid"}, {"path": "initial", "code": "initial_unknown"}, {"path": "final[0]", "code": "final_unknown"}]
+    },
+    {
+      "name": "etats : pas une liste",
+      "inline": {"kind": "workflow", "code": "w", "states": "a,b", "initial": "a", "final": ["b"], "transitions": []},
+      "errors": [{"path": "states", "code": "states_invalid"}, {"path": "initial", "code": "initial_unknown"}, {"path": "final[0]", "code": "final_unknown"}]
+    },
+    {
+      "name": "etats : element non snake_case, doublon, non texte",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "A b", "a", 3, "b"], "initial": "a", "final": ["b"], "transitions": [{"code": "t", "from": ["a"], "to": "b"}]},
+      "errors": [{"path": "states[1]", "code": "state_invalid"}, {"path": "states[2]", "code": "state_duplicate"}, {"path": "states[3]", "code": "state_invalid"}]
+    },
+    {
+      "name": "etats : code de 51 caracteres refuse",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "b"], "initial": "a", "final": ["b"], "transitions": []},
+      "errors": [{"path": "states[1]", "code": "state_invalid"}]
+    },
+    {
+      "name": "etats : code de 50 caracteres accepte",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "b"], "initial": "a", "final": ["b"], "transitions": []},
+      "errors": []
+    },
+    {
+      "name": "etat initial inconnu",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "z", "final": ["b"], "transitions": []},
+      "errors": [{"path": "initial", "code": "initial_unknown"}]
+    },
+    {
+      "name": "etat initial non texte",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": 3, "final": ["b"], "transitions": []},
+      "errors": [{"path": "initial", "code": "initial_missing"}]
+    },
+    {
+      "name": "etats finaux : liste vide",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": [], "transitions": []},
+      "errors": [{"path": "final", "code": "final_invalid"}]
+    },
+    {
+      "name": "etats finaux : pas une liste",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": "b", "transitions": []},
+      "errors": [{"path": "final", "code": "final_invalid"}]
+    },
+    {
+      "name": "etats finaux : inconnu et non texte",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": ["z", 2, "b"], "transitions": []},
+      "errors": [{"path": "final[0]", "code": "final_unknown"}, {"path": "final[1]", "code": "final_unknown"}]
+    },
+    {
+      "name": "etats finaux : doublon tolere",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": ["b", "b"], "transitions": []},
+      "errors": []
+    },
+    {
+      "name": "transitions : pas une liste",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": ["b"], "transitions": "x"},
+      "errors": [{"path": "transitions", "code": "transitions_invalid"}]
+    },
+    {
+      "name": "transitions : null",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": ["b"], "transitions": null},
+      "errors": [{"path": "transitions", "code": "transitions_invalid"}]
+    },
+    {
+      "name": "transitions : liste vide acceptee (le studio avertit)",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": ["b"], "transitions": []},
+      "errors": []
+    },
+    {
+      "name": "transitions : formes invalides, orphelines, depuis un etat final",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b", "c"], "initial": "a", "final": ["c"], "transitions": ["t", {"from": ["a"], "to": "b"}, {"code": "Go", "from": ["a"], "to": "b"}, {"code": "go", "from": ["a"], "to": "b"}, {"code": "go", "from": ["b"], "to": "c"}, {"code": "t5", "from": [], "to": "b"}, {"code": "t6", "from": "a", "to": "b"}, {"code": "t7", "from": ["z", 1, "c", "b"], "to": "c"}, {"code": "t8", "from": ["a"], "to": "z"}, {"code": "t9", "from": ["a"]}, {"code": "t10", "from": ["a"], "to": "b", "guard": 3}, {"code": "t11", "from": ["a"], "to": "b", "guard": null}, {"code": "t12", "from": ["a"], "to": "b", "guard": "subject.("}]},
+      "errors": [{"path": "transitions[0]", "code": "transition_invalid"}, {"path": "transitions[1].code", "code": "transition_code_invalid"}, {"path": "transitions[2].code", "code": "transition_code_invalid"}, {"path": "transitions[4].code", "code": "transition_duplicate"}, {"path": "transitions[5].from", "code": "from_invalid"}, {"path": "transitions[6].from", "code": "from_invalid"}, {"path": "transitions[7].from[0]", "code": "from_unknown"}, {"path": "transitions[7].from[1]", "code": "from_unknown"}, {"path": "transitions[7].from[2]", "code": "from_final"}, {"path": "transitions[8].to", "code": "to_unknown"}, {"path": "transitions[9].to", "code": "to_unknown"}, {"path": "transitions[10].guard", "code": "guard_invalid"}]
+    },
+    {
+      "name": "actions : formes, types inconnus, parametres",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": ["b"], "transitions": [{"code": "t0", "from": ["a"], "to": "b", "actions": "x"}, {"code": "t1", "from": ["a"], "to": "b", "actions": null}, {"code": "t2", "from": ["a"], "to": "b", "actions": ["notify", {"template": "x"}, {"type": "delete_farm"}, {"type": "notify"}, {"type": "notify", "template": "Mauvais modele"}, {"type": "notify", "template": "ok_t", "recipients": "client"}, {"type": "notify", "template": "ok_t", "recipients": ["client", "Vet!"]}, {"type": "notify", "template": "ok_t", "recipients": []}, {"type": "notify", "template": "ok_t", "recipients": ["client", "owner"]}, {"type": "create_task"}, {"type": "create_task", "task_template": "vaccin"}, {"type": "set_field", "value": 1}, {"type": "set_field", "field": "attributes.box"}, {"type": "set_field", "field": "attributes.box", "value": null}, {"type": "set_field", "field": "a.b.c", "value": 1}, {"type": "set_field", "field": "status", "value": "x"}, {"type": "emit_event"}, {"type": "emit_event", "event": "fin"}, {"type": "set_field", "field": "a.", "value": 1}, {"type": "notify", "template": 3}]}]},
+      "errors": [{"path": "transitions[0].actions", "code": "actions_invalid"}, {"path": "transitions[2].actions[0]", "code": "action_invalid"}, {"path": "transitions[2].actions[1].type", "code": "action_unknown"}, {"path": "transitions[2].actions[2].type", "code": "action_unknown"}, {"path": "transitions[2].actions[3].template", "code": "action_param"}, {"path": "transitions[2].actions[4].template", "code": "action_param"}, {"path": "transitions[2].actions[5].recipients", "code": "action_param"}, {"path": "transitions[2].actions[6].recipients", "code": "action_param"}, {"path": "transitions[2].actions[7].recipients", "code": "action_param"}, {"path": "transitions[2].actions[9].task_template", "code": "action_param"}, {"path": "transitions[2].actions[11].field", "code": "action_param"}, {"path": "transitions[2].actions[12].value", "code": "action_param"}, {"path": "transitions[2].actions[14].field", "code": "action_param"}, {"path": "transitions[2].actions[16].event", "code": "action_param"}, {"path": "transitions[2].actions[18].field", "code": "action_param"}, {"path": "transitions[2].actions[19].template", "code": "action_param"}]
+    },
+    {
+      "name": "limite : 100 etats acceptes",
+      "inline": {"kind": "workflow", "code": "w", "states": ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12", "s13", "s14", "s15", "s16", "s17", "s18", "s19", "s20", "s21", "s22", "s23", "s24", "s25", "s26", "s27", "s28", "s29", "s30", "s31", "s32", "s33", "s34", "s35", "s36", "s37", "s38", "s39", "s40", "s41", "s42", "s43", "s44", "s45", "s46", "s47", "s48", "s49", "s50", "s51", "s52", "s53", "s54", "s55", "s56", "s57", "s58", "s59", "s60", "s61", "s62", "s63", "s64", "s65", "s66", "s67", "s68", "s69", "s70", "s71", "s72", "s73", "s74", "s75", "s76", "s77", "s78", "s79", "s80", "s81", "s82", "s83", "s84", "s85", "s86", "s87", "s88", "s89", "s90", "s91", "s92", "s93", "s94", "s95", "s96", "s97", "s98", "s99"], "initial": "s0", "final": ["s99"], "transitions": []},
+      "errors": []
+    },
+    {
+      "name": "limite : 101 etats refuses, aucun etat connu",
+      "inline": {"kind": "workflow", "code": "w", "states": ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12", "s13", "s14", "s15", "s16", "s17", "s18", "s19", "s20", "s21", "s22", "s23", "s24", "s25", "s26", "s27", "s28", "s29", "s30", "s31", "s32", "s33", "s34", "s35", "s36", "s37", "s38", "s39", "s40", "s41", "s42", "s43", "s44", "s45", "s46", "s47", "s48", "s49", "s50", "s51", "s52", "s53", "s54", "s55", "s56", "s57", "s58", "s59", "s60", "s61", "s62", "s63", "s64", "s65", "s66", "s67", "s68", "s69", "s70", "s71", "s72", "s73", "s74", "s75", "s76", "s77", "s78", "s79", "s80", "s81", "s82", "s83", "s84", "s85", "s86", "s87", "s88", "s89", "s90", "s91", "s92", "s93", "s94", "s95", "s96", "s97", "s98", "s99", "s100"], "initial": "s0", "final": ["s100"], "transitions": []},
+      "errors": [{"path": "states", "code": "states_invalid"}, {"path": "initial", "code": "initial_unknown"}, {"path": "final[0]", "code": "final_unknown"}]
+    },
+    {
+      "name": "limite : 200 transitions acceptees",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": ["b"], "transitions": [{"code": "t0", "from": ["a"], "to": "b"}, {"code": "t1", "from": ["a"], "to": "b"}, {"code": "t2", "from": ["a"], "to": "b"}, {"code": "t3", "from": ["a"], "to": "b"}, {"code": "t4", "from": ["a"], "to": "b"}, {"code": "t5", "from": ["a"], "to": "b"}, {"code": "t6", "from": ["a"], "to": "b"}, {"code": "t7", "from": ["a"], "to": "b"}, {"code": "t8", "from": ["a"], "to": "b"}, {"code": "t9", "from": ["a"], "to": "b"}, {"code": "t10", "from": ["a"], "to": "b"}, {"code": "t11", "from": ["a"], "to": "b"}, {"code": "t12", "from": ["a"], "to": "b"}, {"code": "t13", "from": ["a"], "to": "b"}, {"code": "t14", "from": ["a"], "to": "b"}, {"code": "t15", "from": ["a"], "to": "b"}, {"code": "t16", "from": ["a"], "to": "b"}, {"code": "t17", "from": ["a"], "to": "b"}, {"code": "t18", "from": ["a"], "to": "b"}, {"code": "t19", "from": ["a"], "to": "b"}, {"code": "t20", "from": ["a"], "to": "b"}, {"code": "t21", "from": ["a"], "to": "b"}, {"code": "t22", "from": ["a"], "to": "b"}, {"code": "t23", "from": ["a"], "to": "b"}, {"code": "t24", "from": ["a"], "to": "b"}, {"code": "t25", "from": ["a"], "to": "b"}, {"code": "t26", "from": ["a"], "to": "b"}, {"code": "t27", "from": ["a"], "to": "b"}, {"code": "t28", "from": ["a"], "to": "b"}, {"code": "t29", "from": ["a"], "to": "b"}, {"code": "t30", "from": ["a"], "to": "b"}, {"code": "t31", "from": ["a"], "to": "b"}, {"code": "t32", "from": ["a"], "to": "b"}, {"code": "t33", "from": ["a"], "to": "b"}, {"code": "t34", "from": ["a"], "to": "b"}, {"code": "t35", "from": ["a"], "to": "b"}, {"code": "t36", "from": ["a"], "to": "b"}, {"code": "t37", "from": ["a"], "to": "b"}, {"code": "t38", "from": ["a"], "to": "b"}, {"code": "t39", "from": ["a"], "to": "b"}, {"code": "t40", "from": ["a"], "to": "b"}, {"code": "t41", "from": ["a"], "to": "b"}, {"code": "t42", "from": ["a"], "to": "b"}, {"code": "t43", "from": ["a"], "to": "b"}, {"code": "t44", "from": ["a"], "to": "b"}, {"code": "t45", "from": ["a"], "to": "b"}, {"code": "t46", "from": ["a"], "to": "b"}, {"code": "t47", "from": ["a"], "to": "b"}, {"code": "t48", "from": ["a"], "to": "b"}, {"code": "t49", "from": ["a"], "to": "b"}, {"code": "t50", "from": ["a"], "to": "b"}, {"code": "t51", "from": ["a"], "to": "b"}, {"code": "t52", "from": ["a"], "to": "b"}, {"code": "t53", "from": ["a"], "to": "b"}, {"code": "t54", "from": ["a"], "to": "b"}, {"code": "t55", "from": ["a"], "to": "b"}, {"code": "t56", "from": ["a"], "to": "b"}, {"code": "t57", "from": ["a"], "to": "b"}, {"code": "t58", "from": ["a"], "to": "b"}, {"code": "t59", "from": ["a"], "to": "b"}, {"code": "t60", "from": ["a"], "to": "b"}, {"code": "t61", "from": ["a"], "to": "b"}, {"code": "t62", "from": ["a"], "to": "b"}, {"code": "t63", "from": ["a"], "to": "b"}, {"code": "t64", "from": ["a"], "to": "b"}, {"code": "t65", "from": ["a"], "to": "b"}, {"code": "t66", "from": ["a"], "to": "b"}, {"code": "t67", "from": ["a"], "to": "b"}, {"code": "t68", "from": ["a"], "to": "b"}, {"code": "t69", "from": ["a"], "to": "b"}, {"code": "t70", "from": ["a"], "to": "b"}, {"code": "t71", "from": ["a"], "to": "b"}, {"code": "t72", "from": ["a"], "to": "b"}, {"code": "t73", "from": ["a"], "to": "b"}, {"code": "t74", "from": ["a"], "to": "b"}, {"code": "t75", "from": ["a"], "to": "b"}, {"code": "t76", "from": ["a"], "to": "b"}, {"code": "t77", "from": ["a"], "to": "b"}, {"code": "t78", "from": ["a"], "to": "b"}, {"code": "t79", "from": ["a"], "to": "b"}, {"code": "t80", "from": ["a"], "to": "b"}, {"code": "t81", "from": ["a"], "to": "b"}, {"code": "t82", "from": ["a"], "to": "b"}, {"code": "t83", "from": ["a"], "to": "b"}, {"code": "t84", "from": ["a"], "to": "b"}, {"code": "t85", "from": ["a"], "to": "b"}, {"code": "t86", "from": ["a"], "to": "b"}, {"code": "t87", "from": ["a"], "to": "b"}, {"code": "t88", "from": ["a"], "to": "b"}, {"code": "t89", "from": ["a"], "to": "b"}, {"code": "t90", "from": ["a"], "to": "b"}, {"code": "t91", "from": ["a"], "to": "b"}, {"code": "t92", "from": ["a"], "to": "b"}, {"code": "t93", "from": ["a"], "to": "b"}, {"code": "t94", "from": ["a"], "to": "b"}, {"code": "t95", "from": ["a"], "to": "b"}, {"code": "t96", "from": ["a"], "to": "b"}, {"code": "t97", "from": ["a"], "to": "b"}, {"code": "t98", "from": ["a"], "to": "b"}, {"code": "t99", "from": ["a"], "to": "b"}, {"code": "t100", "from": ["a"], "to": "b"}, {"code": "t101", "from": ["a"], "to": "b"}, {"code": "t102", "from": ["a"], "to": "b"}, {"code": "t103", "from": ["a"], "to": "b"}, {"code": "t104", "from": ["a"], "to": "b"}, {"code": "t105", "from": ["a"], "to": "b"}, {"code": "t106", "from": ["a"], "to": "b"}, {"code": "t107", "from": ["a"], "to": "b"}, {"code": "t108", "from": ["a"], "to": "b"}, {"code": "t109", "from": ["a"], "to": "b"}, {"code": "t110", "from": ["a"], "to": "b"}, {"code": "t111", "from": ["a"], "to": "b"}, {"code": "t112", "from": ["a"], "to": "b"}, {"code": "t113", "from": ["a"], "to": "b"}, {"code": "t114", "from": ["a"], "to": "b"}, {"code": "t115", "from": ["a"], "to": "b"}, {"code": "t116", "from": ["a"], "to": "b"}, {"code": "t117", "from": ["a"], "to": "b"}, {"code": "t118", "from": ["a"], "to": "b"}, {"code": "t119", "from": ["a"], "to": "b"}, {"code": "t120", "from": ["a"], "to": "b"}, {"code": "t121", "from": ["a"], "to": "b"}, {"code": "t122", "from": ["a"], "to": "b"}, {"code": "t123", "from": ["a"], "to": "b"}, {"code": "t124", "from": ["a"], "to": "b"}, {"code": "t125", "from": ["a"], "to": "b"}, {"code": "t126", "from": ["a"], "to": "b"}, {"code": "t127", "from": ["a"], "to": "b"}, {"code": "t128", "from": ["a"], "to": "b"}, {"code": "t129", "from": ["a"], "to": "b"}, {"code": "t130", "from": ["a"], "to": "b"}, {"code": "t131", "from": ["a"], "to": "b"}, {"code": "t132", "from": ["a"], "to": "b"}, {"code": "t133", "from": ["a"], "to": "b"}, {"code": "t134", "from": ["a"], "to": "b"}, {"code": "t135", "from": ["a"], "to": "b"}, {"code": "t136", "from": ["a"], "to": "b"}, {"code": "t137", "from": ["a"], "to": "b"}, {"code": "t138", "from": ["a"], "to": "b"}, {"code": "t139", "from": ["a"], "to": "b"}, {"code": "t140", "from": ["a"], "to": "b"}, {"code": "t141", "from": ["a"], "to": "b"}, {"code": "t142", "from": ["a"], "to": "b"}, {"code": "t143", "from": ["a"], "to": "b"}, {"code": "t144", "from": ["a"], "to": "b"}, {"code": "t145", "from": ["a"], "to": "b"}, {"code": "t146", "from": ["a"], "to": "b"}, {"code": "t147", "from": ["a"], "to": "b"}, {"code": "t148", "from": ["a"], "to": "b"}, {"code": "t149", "from": ["a"], "to": "b"}, {"code": "t150", "from": ["a"], "to": "b"}, {"code": "t151", "from": ["a"], "to": "b"}, {"code": "t152", "from": ["a"], "to": "b"}, {"code": "t153", "from": ["a"], "to": "b"}, {"code": "t154", "from": ["a"], "to": "b"}, {"code": "t155", "from": ["a"], "to": "b"}, {"code": "t156", "from": ["a"], "to": "b"}, {"code": "t157", "from": ["a"], "to": "b"}, {"code": "t158", "from": ["a"], "to": "b"}, {"code": "t159", "from": ["a"], "to": "b"}, {"code": "t160", "from": ["a"], "to": "b"}, {"code": "t161", "from": ["a"], "to": "b"}, {"code": "t162", "from": ["a"], "to": "b"}, {"code": "t163", "from": ["a"], "to": "b"}, {"code": "t164", "from": ["a"], "to": "b"}, {"code": "t165", "from": ["a"], "to": "b"}, {"code": "t166", "from": ["a"], "to": "b"}, {"code": "t167", "from": ["a"], "to": "b"}, {"code": "t168", "from": ["a"], "to": "b"}, {"code": "t169", "from": ["a"], "to": "b"}, {"code": "t170", "from": ["a"], "to": "b"}, {"code": "t171", "from": ["a"], "to": "b"}, {"code": "t172", "from": ["a"], "to": "b"}, {"code": "t173", "from": ["a"], "to": "b"}, {"code": "t174", "from": ["a"], "to": "b"}, {"code": "t175", "from": ["a"], "to": "b"}, {"code": "t176", "from": ["a"], "to": "b"}, {"code": "t177", "from": ["a"], "to": "b"}, {"code": "t178", "from": ["a"], "to": "b"}, {"code": "t179", "from": ["a"], "to": "b"}, {"code": "t180", "from": ["a"], "to": "b"}, {"code": "t181", "from": ["a"], "to": "b"}, {"code": "t182", "from": ["a"], "to": "b"}, {"code": "t183", "from": ["a"], "to": "b"}, {"code": "t184", "from": ["a"], "to": "b"}, {"code": "t185", "from": ["a"], "to": "b"}, {"code": "t186", "from": ["a"], "to": "b"}, {"code": "t187", "from": ["a"], "to": "b"}, {"code": "t188", "from": ["a"], "to": "b"}, {"code": "t189", "from": ["a"], "to": "b"}, {"code": "t190", "from": ["a"], "to": "b"}, {"code": "t191", "from": ["a"], "to": "b"}, {"code": "t192", "from": ["a"], "to": "b"}, {"code": "t193", "from": ["a"], "to": "b"}, {"code": "t194", "from": ["a"], "to": "b"}, {"code": "t195", "from": ["a"], "to": "b"}, {"code": "t196", "from": ["a"], "to": "b"}, {"code": "t197", "from": ["a"], "to": "b"}, {"code": "t198", "from": ["a"], "to": "b"}, {"code": "t199", "from": ["a"], "to": "b"}]},
+      "errors": []
+    },
+    {
+      "name": "limite : 201 transitions refusees, aucune lue",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": ["b"], "transitions": [{"code": "t0", "from": ["a"], "to": "b"}, {"code": "t1", "from": ["a"], "to": "b"}, {"code": "t2", "from": ["a"], "to": "b"}, {"code": "t3", "from": ["a"], "to": "b"}, {"code": "t4", "from": ["a"], "to": "b"}, {"code": "t5", "from": ["a"], "to": "b"}, {"code": "t6", "from": ["a"], "to": "b"}, {"code": "t7", "from": ["a"], "to": "b"}, {"code": "t8", "from": ["a"], "to": "b"}, {"code": "t9", "from": ["a"], "to": "b"}, {"code": "t10", "from": ["a"], "to": "b"}, {"code": "t11", "from": ["a"], "to": "b"}, {"code": "t12", "from": ["a"], "to": "b"}, {"code": "t13", "from": ["a"], "to": "b"}, {"code": "t14", "from": ["a"], "to": "b"}, {"code": "t15", "from": ["a"], "to": "b"}, {"code": "t16", "from": ["a"], "to": "b"}, {"code": "t17", "from": ["a"], "to": "b"}, {"code": "t18", "from": ["a"], "to": "b"}, {"code": "t19", "from": ["a"], "to": "b"}, {"code": "t20", "from": ["a"], "to": "b"}, {"code": "t21", "from": ["a"], "to": "b"}, {"code": "t22", "from": ["a"], "to": "b"}, {"code": "t23", "from": ["a"], "to": "b"}, {"code": "t24", "from": ["a"], "to": "b"}, {"code": "t25", "from": ["a"], "to": "b"}, {"code": "t26", "from": ["a"], "to": "b"}, {"code": "t27", "from": ["a"], "to": "b"}, {"code": "t28", "from": ["a"], "to": "b"}, {"code": "t29", "from": ["a"], "to": "b"}, {"code": "t30", "from": ["a"], "to": "b"}, {"code": "t31", "from": ["a"], "to": "b"}, {"code": "t32", "from": ["a"], "to": "b"}, {"code": "t33", "from": ["a"], "to": "b"}, {"code": "t34", "from": ["a"], "to": "b"}, {"code": "t35", "from": ["a"], "to": "b"}, {"code": "t36", "from": ["a"], "to": "b"}, {"code": "t37", "from": ["a"], "to": "b"}, {"code": "t38", "from": ["a"], "to": "b"}, {"code": "t39", "from": ["a"], "to": "b"}, {"code": "t40", "from": ["a"], "to": "b"}, {"code": "t41", "from": ["a"], "to": "b"}, {"code": "t42", "from": ["a"], "to": "b"}, {"code": "t43", "from": ["a"], "to": "b"}, {"code": "t44", "from": ["a"], "to": "b"}, {"code": "t45", "from": ["a"], "to": "b"}, {"code": "t46", "from": ["a"], "to": "b"}, {"code": "t47", "from": ["a"], "to": "b"}, {"code": "t48", "from": ["a"], "to": "b"}, {"code": "t49", "from": ["a"], "to": "b"}, {"code": "t50", "from": ["a"], "to": "b"}, {"code": "t51", "from": ["a"], "to": "b"}, {"code": "t52", "from": ["a"], "to": "b"}, {"code": "t53", "from": ["a"], "to": "b"}, {"code": "t54", "from": ["a"], "to": "b"}, {"code": "t55", "from": ["a"], "to": "b"}, {"code": "t56", "from": ["a"], "to": "b"}, {"code": "t57", "from": ["a"], "to": "b"}, {"code": "t58", "from": ["a"], "to": "b"}, {"code": "t59", "from": ["a"], "to": "b"}, {"code": "t60", "from": ["a"], "to": "b"}, {"code": "t61", "from": ["a"], "to": "b"}, {"code": "t62", "from": ["a"], "to": "b"}, {"code": "t63", "from": ["a"], "to": "b"}, {"code": "t64", "from": ["a"], "to": "b"}, {"code": "t65", "from": ["a"], "to": "b"}, {"code": "t66", "from": ["a"], "to": "b"}, {"code": "t67", "from": ["a"], "to": "b"}, {"code": "t68", "from": ["a"], "to": "b"}, {"code": "t69", "from": ["a"], "to": "b"}, {"code": "t70", "from": ["a"], "to": "b"}, {"code": "t71", "from": ["a"], "to": "b"}, {"code": "t72", "from": ["a"], "to": "b"}, {"code": "t73", "from": ["a"], "to": "b"}, {"code": "t74", "from": ["a"], "to": "b"}, {"code": "t75", "from": ["a"], "to": "b"}, {"code": "t76", "from": ["a"], "to": "b"}, {"code": "t77", "from": ["a"], "to": "b"}, {"code": "t78", "from": ["a"], "to": "b"}, {"code": "t79", "from": ["a"], "to": "b"}, {"code": "t80", "from": ["a"], "to": "b"}, {"code": "t81", "from": ["a"], "to": "b"}, {"code": "t82", "from": ["a"], "to": "b"}, {"code": "t83", "from": ["a"], "to": "b"}, {"code": "t84", "from": ["a"], "to": "b"}, {"code": "t85", "from": ["a"], "to": "b"}, {"code": "t86", "from": ["a"], "to": "b"}, {"code": "t87", "from": ["a"], "to": "b"}, {"code": "t88", "from": ["a"], "to": "b"}, {"code": "t89", "from": ["a"], "to": "b"}, {"code": "t90", "from": ["a"], "to": "b"}, {"code": "t91", "from": ["a"], "to": "b"}, {"code": "t92", "from": ["a"], "to": "b"}, {"code": "t93", "from": ["a"], "to": "b"}, {"code": "t94", "from": ["a"], "to": "b"}, {"code": "t95", "from": ["a"], "to": "b"}, {"code": "t96", "from": ["a"], "to": "b"}, {"code": "t97", "from": ["a"], "to": "b"}, {"code": "t98", "from": ["a"], "to": "b"}, {"code": "t99", "from": ["a"], "to": "b"}, {"code": "t100", "from": ["a"], "to": "b"}, {"code": "t101", "from": ["a"], "to": "b"}, {"code": "t102", "from": ["a"], "to": "b"}, {"code": "t103", "from": ["a"], "to": "b"}, {"code": "t104", "from": ["a"], "to": "b"}, {"code": "t105", "from": ["a"], "to": "b"}, {"code": "t106", "from": ["a"], "to": "b"}, {"code": "t107", "from": ["a"], "to": "b"}, {"code": "t108", "from": ["a"], "to": "b"}, {"code": "t109", "from": ["a"], "to": "b"}, {"code": "t110", "from": ["a"], "to": "b"}, {"code": "t111", "from": ["a"], "to": "b"}, {"code": "t112", "from": ["a"], "to": "b"}, {"code": "t113", "from": ["a"], "to": "b"}, {"code": "t114", "from": ["a"], "to": "b"}, {"code": "t115", "from": ["a"], "to": "b"}, {"code": "t116", "from": ["a"], "to": "b"}, {"code": "t117", "from": ["a"], "to": "b"}, {"code": "t118", "from": ["a"], "to": "b"}, {"code": "t119", "from": ["a"], "to": "b"}, {"code": "t120", "from": ["a"], "to": "b"}, {"code": "t121", "from": ["a"], "to": "b"}, {"code": "t122", "from": ["a"], "to": "b"}, {"code": "t123", "from": ["a"], "to": "b"}, {"code": "t124", "from": ["a"], "to": "b"}, {"code": "t125", "from": ["a"], "to": "b"}, {"code": "t126", "from": ["a"], "to": "b"}, {"code": "t127", "from": ["a"], "to": "b"}, {"code": "t128", "from": ["a"], "to": "b"}, {"code": "t129", "from": ["a"], "to": "b"}, {"code": "t130", "from": ["a"], "to": "b"}, {"code": "t131", "from": ["a"], "to": "b"}, {"code": "t132", "from": ["a"], "to": "b"}, {"code": "t133", "from": ["a"], "to": "b"}, {"code": "t134", "from": ["a"], "to": "b"}, {"code": "t135", "from": ["a"], "to": "b"}, {"code": "t136", "from": ["a"], "to": "b"}, {"code": "t137", "from": ["a"], "to": "b"}, {"code": "t138", "from": ["a"], "to": "b"}, {"code": "t139", "from": ["a"], "to": "b"}, {"code": "t140", "from": ["a"], "to": "b"}, {"code": "t141", "from": ["a"], "to": "b"}, {"code": "t142", "from": ["a"], "to": "b"}, {"code": "t143", "from": ["a"], "to": "b"}, {"code": "t144", "from": ["a"], "to": "b"}, {"code": "t145", "from": ["a"], "to": "b"}, {"code": "t146", "from": ["a"], "to": "b"}, {"code": "t147", "from": ["a"], "to": "b"}, {"code": "t148", "from": ["a"], "to": "b"}, {"code": "t149", "from": ["a"], "to": "b"}, {"code": "t150", "from": ["a"], "to": "b"}, {"code": "t151", "from": ["a"], "to": "b"}, {"code": "t152", "from": ["a"], "to": "b"}, {"code": "t153", "from": ["a"], "to": "b"}, {"code": "t154", "from": ["a"], "to": "b"}, {"code": "t155", "from": ["a"], "to": "b"}, {"code": "t156", "from": ["a"], "to": "b"}, {"code": "t157", "from": ["a"], "to": "b"}, {"code": "t158", "from": ["a"], "to": "b"}, {"code": "t159", "from": ["a"], "to": "b"}, {"code": "t160", "from": ["a"], "to": "b"}, {"code": "t161", "from": ["a"], "to": "b"}, {"code": "t162", "from": ["a"], "to": "b"}, {"code": "t163", "from": ["a"], "to": "b"}, {"code": "t164", "from": ["a"], "to": "b"}, {"code": "t165", "from": ["a"], "to": "b"}, {"code": "t166", "from": ["a"], "to": "b"}, {"code": "t167", "from": ["a"], "to": "b"}, {"code": "t168", "from": ["a"], "to": "b"}, {"code": "t169", "from": ["a"], "to": "b"}, {"code": "t170", "from": ["a"], "to": "b"}, {"code": "t171", "from": ["a"], "to": "b"}, {"code": "t172", "from": ["a"], "to": "b"}, {"code": "t173", "from": ["a"], "to": "b"}, {"code": "t174", "from": ["a"], "to": "b"}, {"code": "t175", "from": ["a"], "to": "b"}, {"code": "t176", "from": ["a"], "to": "b"}, {"code": "t177", "from": ["a"], "to": "b"}, {"code": "t178", "from": ["a"], "to": "b"}, {"code": "t179", "from": ["a"], "to": "b"}, {"code": "t180", "from": ["a"], "to": "b"}, {"code": "t181", "from": ["a"], "to": "b"}, {"code": "t182", "from": ["a"], "to": "b"}, {"code": "t183", "from": ["a"], "to": "b"}, {"code": "t184", "from": ["a"], "to": "b"}, {"code": "t185", "from": ["a"], "to": "b"}, {"code": "t186", "from": ["a"], "to": "b"}, {"code": "t187", "from": ["a"], "to": "b"}, {"code": "t188", "from": ["a"], "to": "b"}, {"code": "t189", "from": ["a"], "to": "b"}, {"code": "t190", "from": ["a"], "to": "b"}, {"code": "t191", "from": ["a"], "to": "b"}, {"code": "t192", "from": ["a"], "to": "b"}, {"code": "t193", "from": ["a"], "to": "b"}, {"code": "t194", "from": ["a"], "to": "b"}, {"code": "t195", "from": ["a"], "to": "b"}, {"code": "t196", "from": ["a"], "to": "b"}, {"code": "t197", "from": ["a"], "to": "b"}, {"code": "t198", "from": ["a"], "to": "b"}, {"code": "t199", "from": ["a"], "to": "b"}, {"code": "t200", "from": ["a"], "to": "b"}]},
+      "errors": [{"path": "transitions", "code": "transitions_invalid"}]
+    },
+    {
+      "name": "limite : 20 actions acceptees",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": ["b"], "transitions": [{"code": "t", "from": ["a"], "to": "b", "actions": [{"type": "emit_event", "event": "e0"}, {"type": "emit_event", "event": "e1"}, {"type": "emit_event", "event": "e2"}, {"type": "emit_event", "event": "e3"}, {"type": "emit_event", "event": "e4"}, {"type": "emit_event", "event": "e5"}, {"type": "emit_event", "event": "e6"}, {"type": "emit_event", "event": "e7"}, {"type": "emit_event", "event": "e8"}, {"type": "emit_event", "event": "e9"}, {"type": "emit_event", "event": "e10"}, {"type": "emit_event", "event": "e11"}, {"type": "emit_event", "event": "e12"}, {"type": "emit_event", "event": "e13"}, {"type": "emit_event", "event": "e14"}, {"type": "emit_event", "event": "e15"}, {"type": "emit_event", "event": "e16"}, {"type": "emit_event", "event": "e17"}, {"type": "emit_event", "event": "e18"}, {"type": "emit_event", "event": "e19"}]}]},
+      "errors": []
+    },
+    {
+      "name": "limite : 21 actions refusees, aucune lue",
+      "inline": {"kind": "workflow", "code": "w", "states": ["a", "b"], "initial": "a", "final": ["b"], "transitions": [{"code": "t", "from": ["a"], "to": "b", "actions": [{"type": "emit_event", "event": "e0"}, {"type": "emit_event", "event": "e1"}, {"type": "emit_event", "event": "e2"}, {"type": "emit_event", "event": "e3"}, {"type": "emit_event", "event": "e4"}, {"type": "emit_event", "event": "e5"}, {"type": "emit_event", "event": "e6"}, {"type": "emit_event", "event": "e7"}, {"type": "emit_event", "event": "e8"}, {"type": "emit_event", "event": "e9"}, {"type": "emit_event", "event": "e10"}, {"type": "emit_event", "event": "e11"}, {"type": "emit_event", "event": "e12"}, {"type": "emit_event", "event": "e13"}, {"type": "emit_event", "event": "e14"}, {"type": "emit_event", "event": "e15"}, {"type": "emit_event", "event": "e16"}, {"type": "emit_event", "event": "e17"}, {"type": "emit_event", "event": "e18"}, {"type": "emit_event", "event": "e19"}, {"type": "emit_event", "event": "e20"}]}]},
+      "errors": [{"path": "transitions[0].actions", "code": "actions_invalid"}]
+    }
+  ],
+  "available": [
+    {
+      "name": "pension, demande, rage a jour",
+      "ref": "pension",
+      "state": "demande",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": true, "transitions": [{"code": "admettre", "to": "admis", "allowed": true}, {"code": "differer", "to": "differe", "allowed": false, "reason": "guard_failed"}, {"code": "refuser", "to": "refuse", "allowed": true}]}
+    },
+    {
+      "name": "pension, demande, rage expiree",
+      "ref": "pension",
+      "state": "demande",
+      "context": {"subject": {"rabies_status": "expire"}},
+      "expect": {"ok": true, "transitions": [{"code": "admettre", "to": "admis", "allowed": false, "reason": "guard_failed"}, {"code": "differer", "to": "differe", "allowed": true}, {"code": "refuser", "to": "refuse", "allowed": true}]}
+    },
+    {
+      "name": "pension, demande, contexte vide : champ absent = null",
+      "ref": "pension",
+      "state": "demande",
+      "context": {},
+      "expect": {"ok": true, "transitions": [{"code": "admettre", "to": "admis", "allowed": false, "reason": "guard_failed"}, {"code": "differer", "to": "differe", "allowed": true}, {"code": "refuser", "to": "refuse", "allowed": true}]}
+    },
+    {
+      "name": "pension, differe puis rage a jour",
+      "ref": "pension",
+      "state": "differe",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": true, "transitions": [{"code": "admettre", "to": "admis", "allowed": true}, {"code": "refuser", "to": "refuse", "allowed": true}]}
+    },
+    {
+      "name": "pension, admis",
+      "ref": "pension",
+      "state": "admis",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": true, "transitions": [{"code": "sortir", "to": "sorti", "allowed": true}]}
+    },
+    {
+      "name": "pension, etat final sorti : aucune transition",
+      "ref": "pension",
+      "state": "sorti",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": true, "transitions": []}
+    },
+    {
+      "name": "etat inconnu",
+      "ref": "pension",
+      "state": "perdu",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": false, "error": "unknown_state"}
+    },
+    {
+      "name": "etat non texte",
+      "ref": "pension",
+      "state": null,
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": false, "error": "unknown_state"}
+    },
+    {
+      "name": "workflow invalide (forme ancienne)",
+      "inline": {"kind": "workflow", "code": "boarding_admission", "states": ["demande", "admis", "differe", "sorti"], "guard": {"admis": "subject.rabies_status == 'a_jour'"}},
+      "state": "demande",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": false, "error": "invalid_workflow"}
+    },
+    {
+      "name": "gardes en erreur : code de l'expression rendu",
+      "ref": "gardes_en_erreur",
+      "state": "a",
+      "context": {"subject": {}},
+      "expect": {"ok": true, "transitions": [{"code": "t_null", "to": "b", "allowed": false, "reason": "guard_error", "expr_error": "null_operand"}, {"code": "t_div", "to": "b", "allowed": false, "reason": "guard_error", "expr_error": "division_by_zero"}, {"code": "t_type", "to": "b", "allowed": false, "reason": "guard_error", "expr_error": "type"}, {"code": "t_null_result", "to": "b", "allowed": false, "reason": "guard_error", "expr_error": "type"}, {"code": "t_syntax", "to": "b", "allowed": false, "reason": "guard_error", "expr_error": "syntax"}, {"code": "t_fn", "to": "b", "allowed": false, "reason": "guard_error", "expr_error": "unknown_function"}, {"code": "t_ok", "to": "c", "allowed": true}]}
+    },
+    {
+      "name": "demande vue depuis 7 jours : expirer possible",
+      "ref": "demande_service",
+      "state": "vue",
+      "context": {"subject": {"sent_on": "2026-03-01"}, "now": "2026-03-08"},
+      "expect": {"ok": true, "transitions": [{"code": "accepter", "to": "acceptee", "allowed": true}, {"code": "refuser", "to": "refusee", "allowed": true}, {"code": "expirer", "to": "expiree", "allowed": true}]}
+    },
+    {
+      "name": "demande vue depuis 6 jours : expirer refuse",
+      "ref": "demande_service",
+      "state": "vue",
+      "context": {"subject": {"sent_on": "2026-03-01"}, "now": "2026-03-07"},
+      "expect": {"ok": true, "transitions": [{"code": "accepter", "to": "acceptee", "allowed": true}, {"code": "refuser", "to": "refusee", "allowed": true}, {"code": "expirer", "to": "expiree", "allowed": false, "reason": "guard_failed"}]}
+    },
+    {
+      "name": "demande sans date d'envoi : garde en erreur",
+      "ref": "demande_service",
+      "state": "envoyee",
+      "context": {"subject": {}, "now": "2026-03-07"},
+      "expect": {"ok": true, "transitions": [{"code": "voir", "to": "vue", "allowed": true}, {"code": "accepter", "to": "acceptee", "allowed": true}, {"code": "refuser", "to": "refusee", "allowed": true}, {"code": "expirer", "to": "expiree", "allowed": false, "reason": "guard_error", "expr_error": "null_operand"}]}
+    }
+  ],
+  "validate": [
+    {
+      "name": "admettre, rage a jour : actions rendues",
+      "ref": "pension",
+      "state": "demande",
+      "transition": "admettre",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": true, "to": "admis", "actions": [{"type": "notify", "template": "pension_admission", "recipients": ["client"]}]}
+    },
+    {
+      "name": "admettre, rage expiree : garde refusee",
+      "ref": "pension",
+      "state": "demande",
+      "transition": "admettre",
+      "context": {"subject": {"rabies_status": "expire"}},
+      "expect": {"ok": false, "error": "guard_failed"}
+    },
+    {
+      "name": "differer, rage expiree : deux actions dans l'ordre",
+      "ref": "pension",
+      "state": "demande",
+      "transition": "differer",
+      "context": {"subject": {"rabies_status": "expire"}},
+      "expect": {"ok": true, "to": "differe", "actions": [{"type": "create_task", "task_template": "vaccin_avant_pension"}, {"type": "set_field", "field": "admission_status", "value": "differe"}]}
+    },
+    {
+      "name": "admettre depuis differe apres vaccination",
+      "ref": "pension",
+      "state": "differe",
+      "transition": "admettre",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": true, "to": "admis", "actions": [{"type": "notify", "template": "pension_admission", "recipients": ["client"]}]}
+    },
+    {
+      "name": "refuser : sans garde ni action",
+      "ref": "pension",
+      "state": "demande",
+      "transition": "refuser",
+      "context": {},
+      "expect": {"ok": true, "to": "refuse", "actions": []}
+    },
+    {
+      "name": "sortir depuis demande : pas depuis cet etat",
+      "ref": "pension",
+      "state": "demande",
+      "transition": "sortir",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": false, "error": "not_from_state"}
+    },
+    {
+      "name": "sortir depuis l'etat final sorti",
+      "ref": "pension",
+      "state": "sorti",
+      "transition": "sortir",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": false, "error": "not_from_state"}
+    },
+    {
+      "name": "transition inconnue",
+      "ref": "pension",
+      "state": "demande",
+      "transition": "voler",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": false, "error": "unknown_transition"}
+    },
+    {
+      "name": "transition non texte",
+      "ref": "pension",
+      "state": "demande",
+      "transition": null,
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": false, "error": "unknown_transition"}
+    },
+    {
+      "name": "etat inconnu avant transition inconnue",
+      "ref": "pension",
+      "state": "perdu",
+      "transition": "voler",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": false, "error": "unknown_state"}
+    },
+    {
+      "name": "workflow invalide avant tout",
+      "inline": {"kind": "workflow", "code": "boarding_admission", "states": ["demande", "admis", "differe", "sorti"], "guard": {"admis": "subject.rabies_status == 'a_jour'"}},
+      "state": "perdu",
+      "transition": "voler",
+      "context": {"subject": {"rabies_status": "a_jour"}},
+      "expect": {"ok": false, "error": "invalid_workflow"}
+    },
+    {
+      "name": "garde non booleenne",
+      "ref": "gardes_en_erreur",
+      "state": "a",
+      "transition": "t_type",
+      "context": {"subject": {}},
+      "expect": {"ok": false, "error": "guard_error", "expr_error": "type"}
+    },
+    {
+      "name": "garde en erreur de syntaxe",
+      "ref": "gardes_en_erreur",
+      "state": "a",
+      "transition": "t_syntax",
+      "context": {"subject": {}},
+      "expect": {"ok": false, "error": "guard_error", "expr_error": "syntax"}
+    },
+    {
+      "name": "garde vraie, transition sans action",
+      "ref": "gardes_en_erreur",
+      "state": "a",
+      "transition": "t_ok",
+      "context": {"subject": {}},
+      "expect": {"ok": true, "to": "c", "actions": []}
+    },
+    {
+      "name": "demande : expirer apres 7 jours",
+      "ref": "demande_service",
+      "state": "envoyee",
+      "transition": "expirer",
+      "context": {"subject": {"sent_on": "2026-03-01"}, "now": "2026-03-08T09:00Z"},
+      "expect": {"ok": true, "to": "expiree", "actions": [{"type": "notify", "template": "demande_expiree", "recipients": ["requester"]}]}
+    }
+  ],
+  "resolution": [
+    {
+      "name": "org : ajoute une transition et des actions, garde et etats verrouilles",
+      "packs": [{"pack": "global.wf_demo", "version": "1.0.0", "level": "global", "objects": [{"kind": "workflow", "code": "sejour_pension", "entity": "boarding_stay", "states": ["demande", "admis", "differe", "refuse", "sorti"], "initial": "demande", "final": ["refuse", "sorti"], "transitions": [{"code": "admettre", "from": ["demande", "differe"], "to": "admis", "guard": "subject.rabies_status == 'a_jour'", "actions": [{"type": "notify", "template": "pension_admission", "recipients": ["client"]}]}, {"code": "differer", "from": ["demande"], "to": "differe", "guard": "subject.rabies_status != 'a_jour'", "actions": [{"type": "create_task", "task_template": "vaccin_avant_pension"}, {"type": "set_field", "field": "admission_status", "value": "differe"}]}, {"code": "refuser", "from": ["demande", "differe"], "to": "refuse"}, {"code": "sortir", "from": ["admis"], "to": "sorti", "actions": [{"type": "emit_event", "event": "pension_sortie"}]}], "override": {"states": {"policy": "verrouillee"}, "initial": {"policy": "verrouillee"}, "final": {"policy": "verrouillee"}, "transitions": {"policy": "ajout_seulement"}, "transitions.from": {"policy": "verrouillee"}, "transitions.to": {"policy": "verrouillee"}, "transitions.guard": {"policy": "verrouillee"}}}]}, {"pack": "org.demo_wf", "version": "0.1.0", "level": "org", "objects": [{"kind": "workflow", "code": "sejour_pension", "states": ["demande", "admis", "sorti"], "transitions": [{"code": "admettre", "guard": "true"}, {"code": "sortir", "actions": [{"type": "emit_event", "event": "pension_sortie"}, {"type": "notify", "template": "pension_sortie_org", "recipients": ["client"]}]}, {"code": "prolonger", "from": ["admis"], "to": "admis", "actions": [{"type": "notify", "template": "pension_prolongee", "recipients": ["client"]}]}]}]}],
+      "code": "sejour_pension",
+      "expect": {"rejected": [{"kind": "workflow", "code": "sejour_pension", "property": "states", "by_pack": "org.demo_wf@0.1.0", "reason": "verrouillee"}, {"kind": "workflow", "code": "sejour_pension", "property": "transitions.admettre.guard", "by_pack": "org.demo_wf@0.1.0", "reason": "verrouillee"}], "transition_codes": ["admettre", "differer", "refuser", "sortir", "prolonger"], "errors": [], "available": {"state": "admis", "context": {"subject": {"rabies_status": "a_jour"}}, "result": {"ok": true, "transitions": [{"code": "sortir", "to": "sorti", "allowed": true}, {"code": "prolonger", "to": "admis", "allowed": true}]}}, "validate": {"state": "admis", "transition": "sortir", "context": {"subject": {"rabies_status": "a_jour"}}, "result": {"ok": true, "to": "sorti", "actions": [{"type": "emit_event", "event": "pension_sortie"}, {"type": "notify", "template": "pension_sortie_org", "recipients": ["client"]}]}}}
+    },
+    {
+      "name": "org : transition vers un etat inconnu, le workflow resolu est invalide",
+      "packs": [{"pack": "global.wf_demo", "version": "1.0.0", "level": "global", "objects": [{"kind": "workflow", "code": "sejour_pension", "entity": "boarding_stay", "states": ["demande", "admis", "differe", "refuse", "sorti"], "initial": "demande", "final": ["refuse", "sorti"], "transitions": [{"code": "admettre", "from": ["demande", "differe"], "to": "admis", "guard": "subject.rabies_status == 'a_jour'", "actions": [{"type": "notify", "template": "pension_admission", "recipients": ["client"]}]}, {"code": "differer", "from": ["demande"], "to": "differe", "guard": "subject.rabies_status != 'a_jour'", "actions": [{"type": "create_task", "task_template": "vaccin_avant_pension"}, {"type": "set_field", "field": "admission_status", "value": "differe"}]}, {"code": "refuser", "from": ["demande", "differe"], "to": "refuse"}, {"code": "sortir", "from": ["admis"], "to": "sorti", "actions": [{"type": "emit_event", "event": "pension_sortie"}]}], "override": {"states": {"policy": "verrouillee"}, "initial": {"policy": "verrouillee"}, "final": {"policy": "verrouillee"}, "transitions": {"policy": "ajout_seulement"}, "transitions.from": {"policy": "verrouillee"}, "transitions.to": {"policy": "verrouillee"}, "transitions.guard": {"policy": "verrouillee"}}}]}, {"pack": "org.demo_wf", "version": "0.2.0", "level": "org", "objects": [{"kind": "workflow", "code": "sejour_pension", "transitions": [{"code": "perdre", "from": ["admis"], "to": "perdu"}]}]}],
+      "code": "sejour_pension",
+      "expect": {"rejected": [], "transition_codes": ["admettre", "differer", "refuser", "sortir", "perdre"], "errors": [{"path": "transitions[4].to", "code": "to_unknown"}], "available": {"state": "admis", "context": {"subject": {"rabies_status": "a_jour"}}, "result": {"ok": false, "error": "invalid_workflow"}}, "validate": {"state": "demande", "transition": "admettre", "context": {"subject": {"rabies_status": "a_jour"}}, "result": {"ok": false, "error": "invalid_workflow"}}}
+    },
+    {
+      "name": "org : workflow propre a l'organisation, absent du global",
+      "packs": [{"pack": "global.wf_demo", "version": "1.0.0", "level": "global", "objects": [{"kind": "workflow", "code": "sejour_pension", "entity": "boarding_stay", "states": ["demande", "admis", "differe", "refuse", "sorti"], "initial": "demande", "final": ["refuse", "sorti"], "transitions": [{"code": "admettre", "from": ["demande", "differe"], "to": "admis", "guard": "subject.rabies_status == 'a_jour'", "actions": [{"type": "notify", "template": "pension_admission", "recipients": ["client"]}]}, {"code": "differer", "from": ["demande"], "to": "differe", "guard": "subject.rabies_status != 'a_jour'", "actions": [{"type": "create_task", "task_template": "vaccin_avant_pension"}, {"type": "set_field", "field": "admission_status", "value": "differe"}]}, {"code": "refuser", "from": ["demande", "differe"], "to": "refuse"}, {"code": "sortir", "from": ["admis"], "to": "sorti", "actions": [{"type": "emit_event", "event": "pension_sortie"}]}], "override": {"states": {"policy": "verrouillee"}, "initial": {"policy": "verrouillee"}, "final": {"policy": "verrouillee"}, "transitions": {"policy": "ajout_seulement"}, "transitions.from": {"policy": "verrouillee"}, "transitions.to": {"policy": "verrouillee"}, "transitions.guard": {"policy": "verrouillee"}}}]}, {"pack": "org.demo_wf", "version": "0.3.0", "level": "org", "objects": [{"kind": "workflow", "code": "demande_maison", "entity": "service_request", "states": ["envoyee", "vue", "acceptee", "refusee", "cloturee", "expiree"], "initial": "envoyee", "final": ["refusee", "cloturee", "expiree"], "transitions": [{"code": "voir", "from": ["envoyee"], "to": "vue"}, {"code": "accepter", "from": ["envoyee", "vue"], "to": "acceptee", "actions": [{"type": "notify", "template": "demande_acceptee", "recipients": ["requester"]}]}, {"code": "refuser", "from": ["envoyee", "vue"], "to": "refusee", "actions": [{"type": "notify", "template": "demande_refusee", "recipients": ["requester"]}]}, {"code": "cloturer", "from": ["acceptee"], "to": "cloturee"}, {"code": "expirer", "from": ["envoyee", "vue"], "to": "expiree", "guard": "days_between(subject.sent_on, now) >= 7", "actions": [{"type": "notify", "template": "demande_expiree", "recipients": ["requester"]}]}]}]}],
+      "code": "demande_maison",
+      "expect": {"rejected": [], "transition_codes": ["voir", "accepter", "refuser", "cloturer", "expirer"], "errors": [], "available": {"state": "acceptee", "context": {}, "result": {"ok": true, "transitions": [{"code": "cloturer", "to": "cloturee", "allowed": true}]}}, "validate": {"state": "acceptee", "transition": "accepter", "context": {}, "result": {"ok": false, "error": "not_from_state"}}}
+    }
+  ]
+}
