@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { EntitlementsService } from '../billing/entitlements.service';
+import { AuditService } from '../audit/audit.service';
 import { AccessService, ORG_MANAGER_ROLES, ROLE_RANK } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { addDays, isoWeek, isoWeekMonday, todayIn } from '../common/dates';
@@ -70,6 +71,7 @@ export class OrganisationsService {
     private readonly access: AccessService,
     private readonly params: ParamsService,
     private readonly entitlements: EntitlementsService,
+    private readonly audit: AuditService,
   ) {}
 
   async get(user: AuthUser, id: string) {
@@ -132,18 +134,25 @@ export class OrganisationsService {
     if (!E164.test(phone)) throw Errors.validation({ phone: phoneFormatError(countryPhone) });
     if (!ROLES.includes(body.role)) throw Errors.validation({ role: 'rôle inconnu' });
     this.assertOutranks(actor, body.role, 'accorder');
-    const users = this.ds.getRepository(User);
-    let u = await users.findOne({ where: { phone } });
-    if (!u) {
-      // An invited account belongs to the organisation's country (catalogue, currency), never a coded one.
-      // It is claimed by the OTP of its own number, never merged into another account (revue securite v5 B1).
-      u = await users.save(users.create({ phone, full_name: body.name ?? null, country: org.country, account_status: 'provisoire' }));
-    }
-    const repo = this.ds.getRepository(Membership);
-    const existing = await repo.findOne({ where: { user_id: u.id, organisation_id: orgId } });
-    if (existing) throw Errors.conflict('Déjà membre', { existing_id: existing.id });
-    const m = await repo.save(repo.create({ user_id: u.id, organisation_id: orgId, role: body.role, farmer_scope: body.farmer_scope ?? [], status: 'actif' }));
-    return { ...m, phone: u.phone, name: u.full_name };
+    return this.ds.transaction(async (mgr) => {
+      const users = mgr.getRepository(User);
+      let u = await users.findOne({ where: { phone } });
+      if (!u) {
+        // An invited account belongs to the organisation's country (catalogue, currency), never a coded one.
+        // It is claimed by the OTP of its own number, never merged into another account (revue securite v5 B1).
+        u = await users.save(users.create({ phone, full_name: body.name ?? null, country: org.country, account_status: 'provisoire' }));
+      }
+      const repo = mgr.getRepository(Membership);
+      const existing = await repo.findOne({ where: { user_id: u.id, organisation_id: orgId } });
+      if (existing) throw Errors.conflict('Déjà membre', { existing_id: existing.id });
+      const m = await repo.save(repo.create({ user_id: u.id, organisation_id: orgId, role: body.role, farmer_scope: body.farmer_scope ?? [], status: 'actif' }));
+      // Ids and role only: no phone, no name in the trail (loi 2024/017, minimisation).
+      await this.audit.record(
+        { entity: 'memberships', entity_id: m.id, action: 'create', actor: user, actor_role: actor.role, diff: { organisation_id: orgId, user_id: u.id, role: m.role, farm_scope_count: m.farmer_scope.length } },
+        mgr,
+      );
+      return { ...m, phone: u.phone, name: u.full_name };
+    });
   }
 
   async patchMember(user: AuthUser, id: string, body: { role?: string; farmer_scope?: string[]; status?: string }) {
@@ -159,8 +168,24 @@ export class OrganisationsService {
     this.assertOutranks(actor, m.role, 'modifier'); // the current role of the target
     if (body.role) this.assertOutranks(actor, body.role, 'accorder');
     if ((body.role !== undefined && body.role !== 'admin') || (body.status !== undefined && body.status !== 'actif')) await this.assertNotLastAdmin(m);
+    const before = { role: m.role, status: m.status, farm_scope_count: m.farmer_scope.length };
     Object.assign(m, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
-    return repo.save(m);
+    return this.ds.transaction(async (mgr) => {
+      const saved = await mgr.getRepository(Membership).save(m);
+      const after = { role: saved.role, status: saved.status, farm_scope_count: saved.farmer_scope.length };
+      await this.audit.record(
+        {
+          entity: 'memberships',
+          entity_id: saved.id,
+          action: before.role !== after.role ? 'role_change' : 'update',
+          actor: user,
+          actor_role: actor.role,
+          diff: { organisation_id: saved.organisation_id, user_id: saved.user_id, before, after },
+        },
+        mgr,
+      );
+      return saved;
+    });
   }
 
   async removeMember(user: AuthUser, id: string) {
@@ -170,9 +195,13 @@ export class OrganisationsService {
     const actor = (await this.access.assertOrgManager(user, m.organisation_id))!;
     this.assertOutranks(actor, m.role, 'retirer');
     await this.assertNotLastAdmin(m);
+    const role = m.role;
     m.status = 'retire';
-    await repo.save(m);
-    await repo.softDelete({ id });
+    await this.ds.transaction(async (mgr) => {
+      await mgr.getRepository(Membership).save(m);
+      await mgr.getRepository(Membership).softDelete({ id });
+      await this.audit.record({ entity: 'memberships', entity_id: id, action: 'delete', actor: user, actor_role: actor.role, diff: { organisation_id: m.organisation_id, user_id: m.user_id, role } }, mgr);
+    });
   }
 
   async farms(user: AuthUser, orgId: string, q: string | undefined, offset: number, take: number) {

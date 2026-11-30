@@ -4,6 +4,7 @@ import { dbOf } from '../common/tx-context';
 import { DataSource, DeepPartial } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { AlertsService } from '../alerts/alerts.service';
+import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { isDateString, todayIn } from '../common/dates';
@@ -81,6 +82,7 @@ export class JournalService {
     private readonly params: ParamsService,
     private readonly livestock: LivestockService,
     private readonly alerts: AlertsService,
+    private readonly audit: AuditService,
   ) {}
 
   serialize(l: DailyLog, computed: Record<string, unknown> = {}) {
@@ -195,11 +197,17 @@ export class JournalService {
     // INSERT for a new id, UPDATE for a known one: no SELECT-before-save.
     let row: DailyLog;
     if (existing) {
-      await repo.update(input.id, patch as QueryDeepPartialEntity<DailyLog>);
       row = { ...existing, ...patch } as DailyLog; // a copy: the caller keeps the row as it was (conflict audit, server_data)
+      await this.audit.atomic(async () => {
+        await repo.update(input.id, patch as QueryDeepPartialEntity<DailyLog>);
+        await this.audit.recordWrite(user, farm, 'daily_logs', input.id, true);
+      });
     } else {
       row = repo.create({ id: input.id, created_by: user.id, ...patch } as DeepPartial<DailyLog>);
-      await repo.insert(row as QueryDeepPartialEntity<DailyLog>);
+      await this.audit.atomic(async () => {
+        await repo.insert(row as QueryDeepPartialEntity<DailyLog>);
+        await this.audit.recordWrite(user, farm, 'daily_logs', input.id, false);
+      });
     }
     if (subject.type === 'batch') await this.livestock.recount(subject.id);
     const alerts: AlertEvent[] = await this.alerts.evaluateDailyLog(farm, subject, row, present);

@@ -10,6 +10,7 @@ import { PaymentsScheduler } from './billing/payments.scheduler';
 import { ConnectorPaymentProvider, PAYMENT_PROVIDER, SimulatorPaymentProvider } from './billing/payment.providers';
 import { assertUssdLockBackend, CONNECTOR_REGISTRY, ConnectorRegistry } from './connectors/connector-registry';
 import { ConnectorsController } from './connectors/connectors.controller';
+import { AuditService } from './audit/audit.service';
 import { AccessService } from './common/access.service';
 import { TokenService } from './common/auth';
 import { KeysService } from './common/keys.service';
@@ -65,7 +66,7 @@ import { UsersService } from './users/users.service';
 
 /** Cross-cutting services: KV/locks (Redis or memory), Ed25519 keys, JWT, access control. */
 @Global()
-@Module({ providers: [KvService, KeysService, TokenService, AccessService], exports: [KvService, KeysService, TokenService, AccessService] })
+@Module({ providers: [KvService, KeysService, TokenService, AccessService, AuditService], exports: [KvService, KeysService, TokenService, AccessService, AuditService] })
 export class CommonModule {}
 
 /** Parameter packs: loading, signature, resolution with provenance, manifest. */

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { dbOf, TxContext } from '../common/tx-context';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
+import { AuditService } from '../audit/audit.service';
 import { AccessService, FarmAction } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { isDateString, todayIn } from '../common/dates';
@@ -67,6 +68,7 @@ export class HealthEventsService {
     private readonly subjects: SubjectsService,
     private readonly reminders: RemindersService,
     private readonly params: ParamsService,
+    private readonly audit: AuditService,
   ) {}
 
   serialize(e: HealthEvent) {
@@ -188,6 +190,7 @@ export class HealthEventsService {
     };
     const save = async (m: EntityManager) => {
       await persistRow(m.getRepository(HealthEvent), existing, input.id, { created_by: user.id }, patch);
+      await this.audit.recordWrite(user, farm, 'health_events', input.id, !!existing, m);
       if (input.consume_stock && !existing?.stock_movement_id) {
         const mv = m.getRepository(StockMovement).create({
           id: randomUUID(),
@@ -214,8 +217,11 @@ export class HealthEventsService {
 
   async remove(user: AuthUser, id: string): Promise<void> {
     const e = await this.get(user, id, 'write');
-    await this.db.getRepository(HealthEvent).softDelete({ id: e.id });
-    await this.reminders.recompute(e.subject_type, e.subject_id);
+    await this.audit.atomic(async () => {
+      await this.db.getRepository(HealthEvent).softDelete({ id: e.id });
+      await this.reminders.recompute(e.subject_type, e.subject_id);
+      await this.audit.recordOnFarm(user, await this.access.farm(user, e.farm_id, 'write'), { entity: 'health_events', entity_id: e.id, action: 'delete' });
+    });
   }
 
   /** POST /reminders/:id/confirm — closes the reminder and plans the next occurrence (05 §7). */

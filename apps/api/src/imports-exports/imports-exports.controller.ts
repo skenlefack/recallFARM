@@ -8,6 +8,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { DataSource } from 'typeorm';
 import * as XLSX from 'xlsx';
+import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser, CurrentUser } from '../common/auth';
 import { SafeFileInterceptor } from '../common/security/multipart';
@@ -42,6 +43,7 @@ export class ImportsExportsController {
     private readonly ds: DataSource,
     private readonly access: AccessService,
     private readonly params: ParamsService,
+    private readonly audit: AuditService,
   ) {}
 
   /** POST /imports — CSV of farmers (phone,name,farm_name,region,speculations); validated, then committed separately. */
@@ -122,7 +124,7 @@ export class ImportsExportsController {
   async commit(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     const job = await this.ds.getRepository(ImportJob).findOne({ where: { id } });
     if (!job) throw Errors.notFound('Import');
-    await this.access.assertOrgManager(user, job.organisation_id!);
+    const actor = await this.access.assertOrgManager(user, job.organisation_id!);
     if (job.status === 'importe') return { job_id: job.id, status: job.status, created: 0, updated: 0, skipped: job.rows.length, created_farms: 0, already_committed: true };
     let created = 0;
     let linked = 0;
@@ -160,6 +162,10 @@ export class ImportsExportsController {
       job.status = 'importe';
       job.committed_at = new Date();
       await m.getRepository(ImportJob).save(job);
+      await this.audit.record(
+        { entity: 'import_jobs', entity_id: job.id, action: 'import', actor: user, actor_role: actor?.role, diff: { step: 'commit', organisation_id: job.organisation_id, rows: job.rows.length, created_farms: created, new_members: linked } },
+        m,
+      );
     });
     return { job_id: job.id, status: job.status, created, updated: Math.min(updated, job.rows.length - created), skipped, created_farms: created, new_members: linked };
   }
@@ -170,7 +176,7 @@ export class ImportsExportsController {
   async cancel(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     const job = await this.ds.getRepository(ImportJob).findOne({ where: { id } });
     if (!job) throw Errors.notFound('Import');
-    await this.access.assertOrgManager(user, job.organisation_id!);
+    const actor = await this.access.assertOrgManager(user, job.organisation_id!);
     if (job.status !== 'importe') throw Errors.validation({ status: 'import non encore commite ou deja annule' });
     const committedAt = job.committed_at ?? job.created_at;
     const hoursElapsed = (Date.now() - new Date(committedAt).getTime()) / (1000 * 60 * 60);
@@ -193,6 +199,10 @@ export class ImportsExportsController {
       }
       job.status = 'annule';
       await m.getRepository(ImportJob).save(job);
+      await this.audit.record(
+        { entity: 'import_jobs', entity_id: job.id, action: 'import', actor: user, actor_role: actor?.role, diff: { step: 'cancel', organisation_id: job.organisation_id, rows: job.rows.length } },
+        m,
+      );
     });
     return { job_id: job.id, status: 'annule', message: 'Import annule avec succes' };
   }
@@ -238,12 +248,29 @@ export class ImportsExportsController {
       );
     }
     const csv = toCsv(headers, rows);
-    const job = await this.ds.getRepository(ExportJob).save({ kind: 'csv', requested_by: user.id, scope: { ...dto, from, to }, status: 'pret', rows: rows.length });
+    const hash = createHash('sha256').update(csv).digest('hex');
+    const orgRole = dto.organisation_id ? (await this.access.membership(user, dto.organisation_id))?.role : undefined;
+    // The export and its trace commit together: who, when, what, which file (hash), never the content (dossier 14 section 4).
+    const job = await this.ds.transaction(async (m) => {
+      const saved = await m.getRepository(ExportJob).save({ kind: 'csv', requested_by: user.id, scope: { ...dto, from, to }, status: 'pret', rows: rows.length });
+      await this.audit.record(
+        {
+          entity: 'export_jobs',
+          entity_id: saved.id,
+          action: 'export',
+          actor: user,
+          actor_role: orgRole ?? (dto.organisation_id ? user.platform_roles.join(',') : 'eleveur'),
+          diff: { scope: dto.scope, organisation_id: dto.organisation_id ?? null, from, to, rows: rows.length, farms: farmIds.length, file_hash: hash },
+        },
+        m,
+      );
+      return saved;
+    });
     const dir = join(config().exportsDir, 'csv');
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${dto.scope}-${job.id}.csv`);
     writeFileSync(file, csv);
-    await this.ds.getRepository(ExportJob).update({ id: job.id }, { file_uri: `file://${file}`, file_hash: createHash('sha256').update(csv).digest('hex'), completed_at: new Date() });
+    await this.ds.getRepository(ExportJob).update({ id: job.id }, { file_uri: `file://${file}`, file_hash: hash, completed_at: new Date() });
     res.setHeader('content-type', 'text/csv; charset=utf-8');
     res.setHeader('content-disposition', `attachment; filename="recallfarm-${dto.scope}-${today}.csv"`);
     res.setHeader('x-export-job-id', job.id);

@@ -36,7 +36,7 @@ function setup(opts: { diseaseSpecies?: unknown; aliases?: string[]; forSpecies?
   };
   const access = { assertOrgManager: async () => undefined } as unknown as AccessService;
   const ent = { forOrganisation: async () => ({ quotas: {}, plan: 'x', status: 'actif' }) } as unknown as EntitlementsService;
-  const svc = new OrganisationsService(ds, access, params as unknown as ParamsService, ent);
+  const svc = new OrganisationsService(ds, access, params as unknown as ParamsService, ent, {} as never);
   const covCall = () => calls.find((c) => c.sql.includes('GROUP BY 1 ORDER BY 1'))!;
   const farmCall = () => calls.find((c) => c.sql.includes('count(DISTINCT f.owner_id)'))!;
   return { svc, params, covCall, farmCall };

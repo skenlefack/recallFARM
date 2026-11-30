@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { DataSource } from 'typeorm';
 import { EntitlementsService } from '../billing/entitlements.service';
+import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
@@ -28,6 +29,7 @@ export class UsersService {
     private readonly access: AccessService,
     private readonly entitlements: EntitlementsService,
     private readonly params: ParamsService,
+    private readonly audit: AuditService,
   ) {}
 
   /** GET /me payload (MVP-SCOPE §4). */
@@ -177,7 +179,10 @@ export class UsersService {
     req.status = 'prete';
     req.export_uri = `file://${file}`;
     req.completed_at = new Date();
-    await repo.save(req);
+    await this.ds.transaction(async (m) => {
+      await m.getRepository(AccountRequest).save(req);
+      await this.audit.record({ entity: 'account_requests', entity_id: req.id, action: 'export', actor: user, actor_role: 'eleveur', diff: { type: 'export', files: EXPORT_CSV_TABLES.length + 1 } }, m);
+    });
     return { request_id: req.id, status: req.status, export_uri: req.export_uri, csv_uris: csvUris };
   }
 
