@@ -549,9 +549,11 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     final active = session.farmId;
     final activeRow = active == null ? null : await db.get('farms', active);
     final purged = await db.purgeFarms(revoked, ownerUserId: session.userId);
-    if (purged.isEmpty) return;
-    debugPrint('SyncEngine: ${purged.length} farm(s) no longer shared, purged');
-    if (active == null || !purged.contains(active)) return;
+    if (purged.isNotEmpty) debugPrint('SyncEngine: ${purged.length} farm(s) no longer shared, purged');
+    // Switch when the active farm was purged now, or is revoked and already gone (purged by an earlier pull
+    // whose switch did not complete). Nothing purged and the active farm untouched: nothing happens.
+    if (active == null || !revoked.contains(active)) return;
+    if (!purged.contains(active) && activeRow != null) return; // kept: owned by this user
     final others = await db.list('farms', orderBy: 'created_at ASC');
     final next = others.isEmpty ? null : others.first;
     final nextId = next?['id']?.toString();

@@ -42,6 +42,9 @@ const Map<String, Set<String>> kDerivedSources = {
   'sales': {'quantity', 'unit_price', 'unit_price_minor'},
 };
 
+/// kv key of the local reminder overrides (snooze, cancel), keyed `<subjectId>:<step>` (FarmRepository).
+const String kReminderOverridesKey = 'reminder_overrides';
+
 /// Local-only bookkeeping keys never sent to the server.
 const Set<String> kLocalOnlyFields = {'_local'};
 
@@ -822,66 +825,80 @@ class LocalDb {
   /// Purges the farms the server no longer shares with this user (`revoked_farm_ids` of the pull, EF-CON-02):
   /// the farm row, every row of the synced tables carrying its `farm_id` (or a subject of it), their outbox
   /// entries (pending or rejected: never sent), the queued REST calls about them (reminders, alerts, farm
-  /// paths, acts of their subjects) and the kv keys of the farm (`...<farmId>`). One transaction; idempotent.
-  /// A farm OWNED by [ownerUserId] is never purged, nor a local farm whose owner is unknown (created on this
-  /// phone, not yet acknowledged). Returns the farm ids actually purged.
+  /// paths, acts of their subjects), the kv keys of the farm (`...<farmId>`), the cached certificates of its
+  /// acts (`cert.<eventId>`) and the reminder overrides of its subjects (`reminder_overrides`). One
+  /// transaction. A farm OWNED by [ownerUserId] is never purged, nor a local farm whose owner is unknown
+  /// (created on this phone, not yet acknowledged). Returns the farms of which something was actually
+  /// deleted: the same list at the next pull deletes nothing, returns nothing and notifies nothing.
   Future<Set<String>> purgeFarms(Iterable<String> farmIds, {required String? ownerUserId}) async {
     final requested = farmIds.where((id) => id.isNotEmpty).toSet();
     if (requested.isEmpty) return const {};
     final purged = <String>{};
     await _db.transaction((txn) async {
+      String marks(int n) => List.filled(n, '?').join(',');
+      final overridesRow = await txn.query('kv', where: 'key = ?', whereArgs: [kReminderOverridesKey], limit: 1);
+      final overrides = overridesRow.isEmpty || overridesRow.first['value'] == null
+          ? <String, dynamic>{}
+          : Map<String, dynamic>.from(jsonDecode(overridesRow.first['value'] as String) as Map);
+      var overridesChanged = false;
       for (final id in requested) {
-        final rows = await txn.query('farms', columns: ['data'], where: 'id = ?', whereArgs: [id], limit: 1);
-        if (rows.isNotEmpty) {
-          final owner = (jsonDecode(rows.first['data'] as String) as Map)['owner_id']?.toString();
+        final farmRow = await txn.query('farms', columns: ['data'], where: 'id = ?', whereArgs: [id], limit: 1);
+        if (farmRow.isNotEmpty) {
+          final owner = (jsonDecode(farmRow.first['data'] as String) as Map)['owner_id']?.toString();
           if (owner == null || owner.isEmpty || owner == ownerUserId) {
             debugPrint('LocalDb.purgeFarms: farm $id kept (owned by this user or owner unknown)');
             continue;
           }
         }
-        purged.add(id);
-      }
-      if (purged.isEmpty) return;
-      final ids = purged.toList();
-      String marks(int n) => List.filled(n, '?').join(',');
-      // Subjects of the purged farms: rows of other tables may point at them without their own farm_id.
-      final subjects = <String>{
-        for (final t in const ['batches', 'dogs'])
-          for (final r in await txn.query(t, columns: ['id'], where: 'farm_id IN (${marks(ids.length)})', whereArgs: ids))
-            r['id'] as String,
-      };
-      final removed = <String, Set<String>>{};
-      for (final t in kSyncedEntities) {
-        final where = StringBuffer('farm_id IN (${marks(ids.length)})');
-        final args = <Object?>[...ids];
-        if (subjects.isNotEmpty) {
-          where.write(' OR subject_id IN (${marks(subjects.length)})');
-          args.addAll(subjects);
+        var deleted = 0;
+        // Subjects of the farm: rows of other tables may point at them without their own farm_id.
+        final subjects = <String>{
+          for (final t in const ['batches', 'dogs'])
+            for (final r in await txn.query(t, columns: ['id'], where: 'farm_id = ?', whereArgs: [id])) r['id'] as String,
+        };
+        final removed = <String, Set<String>>{};
+        for (final t in kSyncedEntities) {
+          final where = StringBuffer('farm_id = ?');
+          final args = <Object?>[id];
+          if (subjects.isNotEmpty) {
+            where.write(' OR subject_id IN (${marks(subjects.length)})');
+            args.addAll(subjects);
+          }
+          final found = await txn.query(t, columns: ['id'], where: where.toString(), whereArgs: args);
+          removed[t] = {for (final r in found) r['id'] as String};
+          deleted += await txn.delete(t, where: where.toString(), whereArgs: args);
         }
-        final found = await txn.query(t, columns: ['id'], where: where.toString(), whereArgs: args);
-        removed[t] = {for (final r in found) r['id'] as String};
-        await txn.delete(t, where: where.toString(), whereArgs: args);
-      }
-      final gone = <String>{for (final s in removed.values) ...s};
-      for (final o in await txn.query('outbox')) {
-        final entity = o['entity'] as String;
-        final entityId = o['entity_id'] as String;
-        final payload = o['payload'] == null ? const <String, dynamic>{} : jsonDecode(o['payload'] as String);
-        bool drop;
-        if (entity == '_action') {
-          drop = _actionTouches(payload is Map ? payload : const {}, purged, gone, subjects);
-        } else {
+        final gone = <String>{for (final s in removed.values) ...s};
+        for (final o in await txn.query('outbox')) {
+          final entity = o['entity'] as String;
+          final entityId = o['entity_id'] as String;
+          final payload = o['payload'] == null ? const <String, dynamic>{} : jsonDecode(o['payload'] as String);
           final p = payload is Map ? payload : const {};
-          final local = p['_local'];
-          final farm = entity == 'farms' ? entityId : (p['farm_id'] ?? (local is Map ? local['farm_id'] : null))?.toString();
-          drop = (removed[entity]?.contains(entityId) ?? false) ||
-              (farm != null && purged.contains(farm)) ||
-              subjects.contains(p['subject_id']?.toString());
+          bool drop;
+          if (entity == '_action') {
+            drop = _actionTouches(p, {id}, gone, subjects);
+          } else {
+            final local = p['_local'];
+            final farm = entity == 'farms' ? entityId : (p['farm_id'] ?? (local is Map ? local['farm_id'] : null))?.toString();
+            drop = (removed[entity]?.contains(entityId) ?? false) || farm == id || subjects.contains(p['subject_id']?.toString());
+          }
+          if (drop) deleted += await txn.delete('outbox', where: 'seq = ?', whereArgs: [o['seq']]);
         }
-        if (drop) await txn.delete('outbox', where: 'seq = ?', whereArgs: [o['seq']]);
+        deleted += await txn.delete('kv', where: 'key LIKE ?', whereArgs: ['%$id']);
+        for (final e in removed['health_events'] ?? const <String>{}) {
+          deleted += await txn.delete('kv', where: 'key = ?', whereArgs: ['cert.$e']);
+        }
+        final before = overrides.length;
+        overrides.removeWhere((key, _) => subjects.contains(key.split(':').first));
+        if (overrides.length != before) {
+          overridesChanged = true;
+          deleted += before - overrides.length;
+        }
+        if (deleted > 0) purged.add(id);
       }
-      for (final id in ids) {
-        await txn.delete('kv', where: 'key LIKE ?', whereArgs: ['%$id']);
+      if (overridesChanged) {
+        await txn.insert('kv', {'key': kReminderOverridesKey, 'value': jsonEncode(overrides)},
+            conflictAlgorithm: ConflictAlgorithm.replace);
       }
     });
     if (purged.isNotEmpty) {
