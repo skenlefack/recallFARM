@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
-import { ApiBearerAuth, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { PageQuery } from '../common/pagination';
 import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
@@ -47,6 +48,26 @@ export class ConsentDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() organisation_id?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() farm_id?: string;
   @ApiPropertyOptional({ enum: ['app', 'ussd', 'agent'] }) @IsOptional() @IsIn(['app', 'ussd', 'agent']) channel?: string;
+}
+
+/** A consent line (dossier 03, EF-CON-01). */
+export class ConsentView {
+  @ApiProperty({ format: 'uuid' }) id: string;
+  @ApiProperty({ format: 'uuid' }) user_id: string;
+  @ApiProperty({ enum: CONSENT_SCOPES }) scope: string;
+  @ApiProperty() granted: boolean;
+  @ApiProperty({ example: '2026-10' }) text_version: string;
+  @ApiProperty({ enum: ['app', 'ussd', 'agent'] }) channel: string;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true }) organisation_id: string | null;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true }) farm_id: string | null;
+  @ApiProperty({ type: String, format: 'date-time' }) granted_at: string;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Date du retrait (consentement refuse ou retire)' }) revoked_at: string | null;
+  @ApiProperty({ type: String, format: 'date-time' }) created_at: string;
+}
+
+export class ConsentsPageView {
+  @ApiProperty({ type: [ConsentView], description: 'Plus recent d abord : created_at decroissant, puis id decroissant' }) data: ConsentView[];
+  @ApiProperty({ type: String, nullable: true, description: 'Curseur opaque de la page suivante ; null : derniere page' }) next_cursor: string | null;
 }
 
 export class DeleteMeDto {
@@ -127,11 +148,13 @@ export class MeController {
   }
 
   @Get('consents')
-  async consents(@CurrentUser() u: AuthUser) {
-    return { data: await this.users.consents(u), next_cursor: null };
+  @ApiOkResponse({ type: ConsentsPageView, description: 'Consentements du compte, plus recent d abord (created_at DESC, id DESC), pages de `limit` (50 par defaut, 500 au plus) suivies par next_cursor' })
+  async consents(@CurrentUser() u: AuthUser, @Query() q: PageQuery) {
+    return this.users.consentsPage(u, q);
   }
 
   @Post('consents')
+  @ApiCreatedResponse({ type: ConsentView })
   addConsent(@CurrentUser() u: AuthUser, @Body() dto: ConsentDto) {
     return this.users.addConsent(u, dto);
   }

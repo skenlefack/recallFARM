@@ -12,6 +12,7 @@ import { join, resolve } from 'path';
 import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { check, response } from './openapi-contract';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const SOURCE_PACKS = resolve(__dirname, '../../../packages/params/packs');
@@ -255,6 +256,35 @@ describe("R-SPEC-5 — tableau de bord d'organisation, packs fictifs", () => {
     const r = await dashboard(org, '?speculation=gamma').expect(422);
     expect(r.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { disease: expect.any(String) } });
     await dashboard(org, '?speculation=gamma&disease=mal_g').expect(200);
+  });
+
+  it('contract (openapi.json): the 200 (masked and shown cells) and the 422 fields.disease conform to the documented schemas', async () => {
+    const ok = await dashboard(org, '?disease=mal_a').expect(200);
+    expect(ok.body.coverage.cells.some((c: any) => c.masked) && ok.body.coverage.cells.some((c: any) => !c.masked)).toBe(true);
+    expect(check(ok.body, response('/v1/organisations/{id}/dashboard', 'get', '200'))).toEqual([]);
+    for (const q of ['?speculation=gamma', '?disease=maladie_absente']) {
+      const bad = await dashboard(org, q).expect(422);
+      expect(check(bad.body, response('/v1/organisations/{id}/dashboard', 'get', '422'))).toEqual([]);
+      expect(Object.keys(bad.body.error.fields)).toEqual(['disease']);
+    }
+    // m3: an id that is not a UUID is a 422 with fields too.
+    const badId = await http.get('/v1/organisations/pas-un-uuid/dashboard').set(auth(org.token)).expect(422);
+    expect(check(badId.body, response('/v1/organisations/{id}/dashboard', 'get', '422'))).toEqual([]);
+    expect(badId.body.error.fields).toEqual({ id: 'UUID attendu' });
+    // m4: the cells are a oneOf: a masked cell that exposed its rate or its farm count would break the contract.
+    const cells = response('/v1/organisations/{id}/dashboard', 'get', '200');
+    const masked = ok.body.coverage.cells.find((c: any) => c.masked);
+    expect(check({ ...ok.body, coverage: { ...ok.body.coverage, cells: [{ ...masked, farms: 4 }] } }, cells)).not.toEqual([]);
+    expect(check({ ...ok.body, coverage: { ...ok.body.coverage, cells: [{ ...masked, rate: 50 }] } }, cells)).not.toEqual([]);
+  });
+
+  it('contract: pending_change of the organisation pack under review conforms to the schema', async () => {
+    const [p] = await sql(`INSERT INTO param_packs (code, level, scope_ref, title) VALUES ($1, 'org', $2, 'Pack org') RETURNING id`, [`org.contrat-${org.id.slice(0, 8)}`, org.id]);
+    const content = { pack: `org.contrat-${org.id.slice(0, 8)}`, version: '0.1.0', level: 'org', objects: [] };
+    await sql(`INSERT INTO param_pack_versions (pack_id, version, status, content, changelog) VALUES ($1, '0.1.0', 'en_revue', $2, 'Relecture demandée à Dr Test.')`, [p.id, content]);
+    const r = await dashboard(org, '?disease=mal_a').expect(200);
+    expect(r.body.pending_change).toMatchObject({ version: '0.1.0', status: 'en_revue', reviewer_name: 'Dr Test' });
+    expect(check(r.body, response('/v1/organisations/{id}/dashboard', 'get', '200'))).toEqual([]);
   });
 });
 

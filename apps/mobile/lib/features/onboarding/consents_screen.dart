@@ -26,6 +26,7 @@ const kConsentTextVersion = 'cgu-2026-10';
 
 /// Local copy of the latest consent per scope (kv `consents`) + queued POST /me/consents.
 const _maxPages = 20;
+const _pageLimit = 500;
 
 class ConsentStore {
   ConsentStore(this.db);
@@ -53,7 +54,8 @@ class ConsentStore {
       String? cursor;
       var done = false;
       for (var page = 0; page < _maxPages && !done; page++) {
-        final body = await api.get('/me/consents', query: cursor == null ? null : {'cursor': cursor});
+        // Largest page of the API (500): _maxPages pages cover 10 000 consent lines (agent or USSD accounts).
+        final body = await api.get('/me/consents', query: {'limit': _pageLimit, if (cursor != null) 'cursor': cursor});
         for (final r in ApiClient.asList(body)) {
           final scope = r['scope']?.toString();
           if (scope == null) continue;

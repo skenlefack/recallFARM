@@ -6,6 +6,7 @@ import { EntitlementsService } from '../billing/entitlements.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
+import { decodeKeyset, encodeKeyset } from '../common/pagination';
 import { config } from '../config';
 import { ParamsService } from '../params/params.service';
 import { toCsv } from '../common/text';
@@ -88,14 +89,35 @@ export class UsersService {
   }
 
   async consents(user: AuthUser) {
-    return this.ds.getRepository(Consent).find({ where: { user_id: user.id }, order: { created_at: 'DESC' } });
+    return this.ds.getRepository(Consent).find({ where: { user_id: user.id }, order: { created_at: 'DESC', id: 'DESC' } });
+  }
+
+  /**
+   * GET /me/consents: same order (created_at DESC, id DESC), in pages of `limit` by keyset (revue contrats v6 m1): a consent
+   * recorded between two pages never repeats a line. The cursor keeps the microseconds of created_at.
+   */
+  async consentsPage(user: AuthUser, q: { limit?: number; cursor?: string }) {
+    const limit = Math.min(q.limit ?? 50, 500);
+    const after = q.cursor ? decodeKeyset(q.cursor) : null;
+    const rows: Array<Consent & { _k: string }> = await this.ds.query(
+      `SELECT c.*, to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS _k
+         FROM consents c
+        WHERE c.user_id = $1 AND ($2::timestamptz IS NULL OR (c.created_at, c.id) < ($2::timestamptz, $3::uuid))
+        ORDER BY c.created_at DESC, c.id DESC LIMIT $4`,
+      [user.id, after?.at ?? null, after?.id ?? null, limit + 1],
+    );
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    return {
+      data: page.map(({ _k, ...c }) => c),
+      next_cursor: rows.length > limit && last ? encodeKeyset(last._k, last.id) : null,
+    };
   }
 
   async addConsent(user: AuthUser, body: { id?: string; scope: string; granted: boolean; text_version: string; organisation_id?: string; farm_id?: string; channel?: string }) {
     const repo = this.ds.getRepository(Consent);
     const now = new Date();
-    return repo.save(
-      repo.create({
+    const row = repo.create({
         ...(body.id ? { id: body.id } : {}),
         user_id: user.id,
         scope: body.scope,
@@ -106,8 +128,23 @@ export class UsersService {
         channel: body.channel ?? 'app',
         granted_at: now,
         revoked_at: body.granted ? null : now,
-      }),
-    );
+      });
+    if (!body.id) return repo.save(row);
+    // Idempotent POST with a client id (revue contrats v6 M1, EF-CON-01): never an UPDATE. A replay returns the stored line
+    // unchanged (its dates are the proof of the consent); an id of another account is a 409 that reveals nothing of it.
+    await repo.createQueryBuilder().insert().into(Consent).values(row).orIgnore().execute();
+    const stored = await repo.findOne({ where: { id: body.id } });
+    if (!stored || stored.user_id !== user.id) throw Errors.conflict('Identifiant de consentement déjà utilisé : en générer un autre');
+    // Same id, another content (e.g. a withdrawal): never answered as recorded (contre-revue n1), like a payment replay.
+    const same =
+      stored.scope === row.scope &&
+      stored.granted === row.granted &&
+      stored.text_version === row.text_version &&
+      stored.channel === row.channel &&
+      stored.organisation_id === row.organisation_id &&
+      stored.farm_id === row.farm_id;
+    if (!same) throw Errors.conflict('Identifiant de consentement déjà utilisé pour un autre contenu : en générer un autre', { existing_id: stored.id });
+    return stored;
   }
 
   /**
