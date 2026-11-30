@@ -535,9 +535,9 @@ export class SyncService {
       case 'animals':
         return (await this.livestock.upsertAnimal(user, farmId, data as AnimalInput, opts)).id;
       case 'health_events':
-        return (await this.health.upsert(user, data as unknown as HealthEventInput, opts)).id;
+        return (await this.health.upsertForSync(user, data as unknown as HealthEventInput, withRow)).id;
       case 'tasks':
-        return (await this.tasks.upsert(user, farmId, data as unknown as TaskInput, opts)).id;
+        return (await this.tasks.upsertForSync(user, farmId, data as unknown as TaskInput, withRow)).id;
       case 'stock_movements':
         return (await this.stock.upsertMovementForSync(user, farmId, data as unknown as MovementInput, withRow)).id;
       case 'sales':

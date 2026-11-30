@@ -289,3 +289,38 @@ describe('mating-check sans sire_type (R-SPEC-4)', () => {
     await http.post('/v1/mating-checks').set(auth(other)).send({ species: 'x', sire_id: ids.m, dam_id: ids.af }).expect(403);
   });
 });
+
+describe('date future : tolerance J+1 dans le fuseau du pays (Q-SYNC-05)', () => {
+  let token = '';
+  let farmId = '';
+  const batchId = randomUUID();
+
+  beforeAll(async () => {
+    token = await login('+237690010008');
+    farmId = await farm(token, ['alpha']);
+    await http.post(`/v1/farms/${farmId}/batches`).set(auth(token)).send({ id: batchId, name: 'L', start_date: addDays(today, -3), initial_count: 10 }).expect(201);
+  });
+
+  const act = (date: string) =>
+    http.post('/v1/health-events').set(auth(token)).send({ id: randomUUID(), subject_type: 'batch', subject_id: batchId, event_type: 'traitement', event_date: date });
+  const log = (date: string) =>
+    http.post(`/v1/farms/${farmId}/daily-logs`).set(auth(token)).send({ id: randomUUID(), subject_type: 'batch', subject_id: batchId, log_date: date, mortality: 0 });
+
+  it('acte de sante : demain (fuseau du pays) accepte, apres-demain refuse (422 fields.event_date)', async () => {
+    await act(addDays(today, 1)).expect(201);
+    const r = await act(addDays(today, 2)).expect(422);
+    expect(r.body.error.fields).toHaveProperty('event_date');
+  });
+
+  it('journal : demain accepte, apres-demain refuse (422 fields.log_date) ; validation : date mal formee 422', async () => {
+    await log(addDays(today, 1)).expect(201);
+    const r = await log(addDays(today, 2)).expect(422);
+    expect(r.body.error.fields).toHaveProperty('log_date');
+    await log('demain').expect(422);
+  });
+
+  it('autorisation : un autre compte ne saisit pas dans ce lot', async () => {
+    const other = await login('+237690010009');
+    await http.post('/v1/health-events').set(auth(other)).send({ id: randomUUID(), subject_type: 'batch', subject_id: batchId, event_type: 'traitement', event_date: today }).expect(403);
+  });
+});

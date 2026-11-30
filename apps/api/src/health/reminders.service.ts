@@ -29,10 +29,10 @@ export class RemindersService {
   ) {}
 
   /** Engine output for a subject (pure computation, nothing persisted). */
-  async compute(subject: SubjectInfo, farm: Farm, today = todayIn(), resolved?: Resolved): Promise<ComputedReminder[]> {
+  async compute(subject: SubjectInfo, farm: Farm, today = todayIn(), resolved?: Resolved, known?: HealthEvent[]): Promise<ComputedReminder[]> {
     const r = resolved ?? (await this.params.resolveFarm(farm));
     const diseases = this.params.diseases(r);
-    const events = await this.db.getRepository(HealthEvent).find({ where: { subject_type: subject.type, subject_id: subject.id } });
+    const events = known ?? (await this.db.getRepository(HealthEvent).find({ where: { subject_type: subject.type, subject_id: subject.id } }));
     const engineEvents = events.map((e) => ({ protocol_step: e.protocol_step, disease: e.disease, event_date: e.event_date, next_due: e.next_due }));
     const engineSubject = { type: subject.type, start_date: subject.start_date, birth_date: subject.birth_date, created_at: subject.created_date };
     const out: ComputedReminder[] = [];
@@ -57,12 +57,20 @@ export class RemindersService {
   }
 
   /** Recomputes and upserts open reminders for one subject. Returns the open reminders. */
-  async recompute(subjectType: string, subjectId: string, opts: { today?: string; manager?: EntityManager; speciesCache?: Map<string, string | null> } = {}): Promise<Reminder[]> {
+  /**
+   * [opts.subject] / [opts.farm]: what the caller has just read in the same transaction (the sync push: spares two lookups).
+   * [opts.open] = false: the open reminders are not read back at the end (the sync push does not return them).
+   */
+  async recompute(
+    subjectType: string,
+    subjectId: string,
+    opts: { today?: string; manager?: EntityManager; speciesCache?: Map<string, string | null>; subject?: SubjectInfo; farm?: Farm; open?: boolean } = {},
+  ): Promise<Reminder[]> {
     const m = opts.manager ?? this.db;
     const today = opts.today ?? todayIn();
-    const subject = await this.subjects.load(subjectType, subjectId, { withDeleted: true, speciesCache: opts.speciesCache });
+    const subject = opts.subject ?? (await this.subjects.load(subjectType, subjectId, { withDeleted: true, speciesCache: opts.speciesCache }));
     const repo = m.getRepository(Reminder);
-    const farm = await m.getRepository(Farm).findOne({ where: { id: subject.farm_id }, withDeleted: true });
+    const farm = opts.farm ?? (await m.getRepository(Farm).findOne({ where: { id: subject.farm_id }, withDeleted: true }));
     if (!farm) return [];
     const existing = await repo.find({ where: { subject_type: subject.type, subject_id: subject.id, status: In(OPEN_STATUSES) } });
     if ((subject.entity as { deleted_at?: Date | null }).deleted_at || (subject.entity as { status?: string }).status === 'terminee') {
@@ -74,16 +82,17 @@ export class RemindersService {
       return [];
     }
     const resolved = await this.params.resolveFarm(farm);
-    const computed = await this.compute(subject, farm, today, resolved);
-    const ent = await this.entitlements.forFarm(farm);
-    const plan = this.params.reminderPlan(resolved);
     const events = await m.getRepository(HealthEvent).find({ where: { subject_type: subject.type, subject_id: subject.id } });
+    const computed = await this.compute(subject, farm, today, resolved, events);
+    // Entitlements only serve the notification plan of the computed reminders: not read when there is none.
+    const ent = computed.length ? await this.entitlements.forFarm(farm) : null;
+    const plan = this.params.reminderPlan(resolved);
     const byStep = new Map(existing.map((e) => [e.step ?? '', e]));
     const keep = new Set<string>();
     const toSave: Reminder[] = [];
 
     for (const c of computed) {
-      const channelPlan = plan ? notificationPlan(plan, c.due_date, ent.features) : [];
+      const channelPlan = plan && ent ? notificationPlan(plan, c.due_date, ent.features) : [];
       const cur = byStep.get(c.step);
       if (cur && cur.due_date !== c.due_date) {
         // Same step with a new date (recurrence moved by a new act): close the old occurrence.
@@ -150,6 +159,7 @@ export class RemindersService {
     const open = toSave.filter((r) => OPEN_STATUSES.includes(r.status));
     if (closing.length) await repo.save(closing);
     if (open.length) await repo.save(open);
+    if (opts.open === false) return [];
     return repo.find({ where: { subject_type: subject.type, subject_id: subject.id, status: In(OPEN_STATUSES) }, order: { due_date: 'ASC' } });
   }
 

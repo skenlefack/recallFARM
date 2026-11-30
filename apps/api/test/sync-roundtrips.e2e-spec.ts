@@ -2,7 +2,7 @@
  * Garde-fou de cout SQL du push (lot P0, Q-SYNC-03 : <= 11 ms par changement cote serveur) : borne SUPERIEURE du nombre d'allers-retours
  * SQL (pg Client.query, BEGIN et COMMIT inclus) par changement et par entite, independante de la vitesse de la machine.
  * Les instructions du bail (sync_push_locks, dont le recu) sont comptees a part. Une regression (relecture apres save, SELECT avant save,
- * verification du bail avant chaque changement) fait echouer ce test. Les bornes sont mesurees + 0,7 de marge ; les abaisser quand le cout baisse.
+ * verification du bail avant chaque changement) fait echouer ce test. Les bornes sont les mesures exactes (le compte est deterministe) ; les abaisser quand le cout baisse.
  * Lancer : npx jest --config test/jest-e2e.config.js --runInBand test/sync-roundtrips
  */
 import { mkdtempSync } from 'fs';
@@ -110,9 +110,10 @@ afterAll(async () => {
   await app?.close();
 });
 
-/** Upper bounds of SQL round trips per change, lease statements excluded (measured: expense 5.8, sale 5.8, daily log 9, task 8.8, health event 19). */
-const BOUND: Record<(typeof TYPES)[number], number> = { expenses: 6.5, sales: 6.5, daily_logs: 9.7, tasks: 9.5, health_events: 19.7 };
+/** Upper bounds of SQL round trips per change, lease statements excluded (measured exactly, N = 20: expense 5.2, sale 5.2, daily log 8.25, task 5.2, health event 8.25; mean 6.38 <= 8, Q-SYNC-03). */
+const BOUND: Record<(typeof TYPES)[number], number> = { expenses: 5.2, sales: 5.2, daily_logs: 8.25, tasks: 5.2, health_events: 8.25 };
 const N = 20;
+const measured: number[] = [];
 
 describe('sync : allers-retours SQL par changement (borne superieure)', () => {
   for (const type of TYPES) {
@@ -126,8 +127,14 @@ describe('sync : allers-retours SQL par changement (borne superieure)', () => {
       // eslint-disable-next-line no-console
       console.log(`SYNC-RT ${type} ${per}`);
       expect(per).toBeLessThanOrEqual(BOUND[type]);
+      measured.push(per);
     });
   }
+
+  it('moyenne des cinq types : au plus 8 allers-retours par changement (Q-SYNC-03, budget 10,6 ms)', () => {
+    expect(measured).toHaveLength(TYPES.length);
+    expect(measured.reduce((a, b) => a + b, 0) / measured.length).toBeLessThanOrEqual(8);
+  });
 
   it('bail : au plus 1,2 instruction de bail par changement pour 120 changements (verification par segment de 50, un recu par changement)', async () => {
     const changes = Array.from({ length: 120 }, (_, k) => makeOne('expenses', 4000 + k));
