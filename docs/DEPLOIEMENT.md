@@ -400,7 +400,7 @@ règle : toujours fixer `TZ` hors poste de développement. Une publication ou un
 encodée dans le QR de chaque certificat, imprimé dans les PDF et conservé dans les téléphones : une valeur fausse ne se
 corrige pas rétroactivement. La charge signée du QR ne contient ni numéro de puce ni donnée du propriétaire ; les QR émis
 avant ce correctif contiennent encore la puce dans leur charge (signée, donc non modifiable) : ils restent vérifiables,
-`/certificates/verify` ne la renvoie jamais, et les téléphones les remplacent à la prochaine ouverture en ligne.
+`/certificates/verify` ne la renvoie jamais, et les téléphones les remplacent à la prochaine ouverture en ligne. **Note de version (app mobile)** : les caches de certificat écrits par une version antérieure (sans date d'acte signée) ne sont plus servis hors ligne ; le QR se recharge à la première ouverture en ligne. Valeur d'exemple `example.*` refusée en production.
 
 **Ordre de déploiement des packs filière et de l'espèce des sujets (R-SPEC-1, R-SPEC-8, contrainte bloquante).**
 Déployer **l'API v5 (R-SPEC-1) avant de distribuer l'appli v5** (R-SPEC-8). L'appli v5 tire l'espèce d'un chien des

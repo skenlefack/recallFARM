@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,13 +46,26 @@ class CertificateData {
 /// The certificate may only be printed when it was issued for the act as it is NOW.
 bool certificateMatchesEvent(CertificateData cert, HealthEvent event) => cert.eventDate != null && cert.eventDate == event.eventDate;
 
+/// `event_date` of the act as the SERVER signed it: read in the signed payload (base64url JSON before the dot), never taken
+/// from the local act (an offline correction not pushed yet would otherwise be recorded as if signed, revue M-A).
+String? signedEventDate(String payload) {
+  try {
+    final body = payload.split('.').first;
+    final j = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(body))));
+    final d = j is Map ? j['event_date'] : null;
+    return d is String ? d : null;
+  } on FormatException {
+    return null;
+  }
+}
+
 CertificateData? _fromJson(Map<String, dynamic> j) => j['qr_payload'] is! String
     ? null
     : CertificateData(
         payload: j['qr_payload'] as String,
         validUntil: j['valid_until']?.toString(),
         verifyUrl: j['verify_url']?.toString(),
-        eventDate: j['event_date']?.toString(),
+        eventDate: signedEventDate(j['qr_payload'] as String),
       );
 
 /// Cached certificate first (when it matches the act), then the server's (online). A 404/403 from the server (act deleted,
@@ -66,16 +81,17 @@ Stream<CertificateData?> watchCertificate(LocalDb db, ApiClient api, String even
   }
   try {
     final j = await api.get('/health-events/$eventId/certificate.json');
-    final fresh = _fromJson({...j, 'event_date': eventDate});
+    final fresh = _fromJson(j);
     if (fresh == null) {
       if (cached == null) yield null;
       return;
     }
-    await db.setKvJson('cert.$eventId', {...j, 'event_date': eventDate, 'fetched_at': Dates.nowIso()});
+    // Quiet write: no global revision bump, or the providers that watch the db would re-run this fetch forever (B-A).
+    await db.setKvJson('cert.$eventId', {...j, 'fetched_at': Dates.nowIso()}, notify: false);
     yield fresh;
   } on ApiException catch (e) {
     if (e.status == 404 || e.status == 403) {
-      await db.setKvJson('cert.$eventId', null);
+      await db.setKvJson('cert.$eventId', null, notify: false);
       yield null;
     } else if (cached == null) {
       yield null;
@@ -94,7 +110,8 @@ Future<CertificateData?> loadCertificate(LocalDb db, ApiClient api, String event
 
 final certificateProvider = StreamProvider.autoDispose.family<CertificateData?, String>((ref, eventId) async* {
   final online = ref.watch(connectivityProvider.select((c) => c.online));
-  final events = await ref.watch(healthEventsProvider.future);
+  // Read ONCE, not watched: the acts list follows every db write, including the cache write below (infinite GET loop, B-A).
+  final events = await ref.read(healthEventsProvider.future);
   String? date;
   for (final e in events) {
     if (e.id == eventId) date = e.eventDate;

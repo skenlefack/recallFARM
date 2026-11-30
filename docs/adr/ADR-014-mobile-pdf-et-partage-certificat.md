@@ -31,6 +31,6 @@ puis telecharge (inutilisable hors ligne : contraire a EF-VAC-06 et a « hors li
 - Le PDF mobile ne contient jamais le telephone ; le proprietaire n'y figure que par ses initiales (le PDF serveur aussi),
   et la puce y est masquee. La charge signee du QR ne contient ni puce ni donnee du proprietaire (lisible en base64url dans l'URL).
   Decision des initiales : Q-CERT-01 (docs/plan/questions.md).
-- Le PDF est ecrit dans `<tmp>/certs/`, partage par son chemin puis supprime ; le dossier est purge a la deconnexion.
+- Le PDF est ecrit dans `<tmp>/certs/`, partage par son chemin puis supprime ; la copie que `share_plus` fait dans `cacheDir/share_plus` est supprimee aussi (apres le partage et a la deconnexion, `Directory.systemTemp` etant le cache de l'application sur Android) ; le dossier est purge a la deconnexion.
 - `image` est fige a `<4.11.0` (pubspec) : retirer le plafond quand `pdf` >= 3.13 relachera sa borne sur `archive`.
 - Retour arriere : retirer les deux dependances et `certificate_pdf.dart` ; le QR et la copie du lien restent.

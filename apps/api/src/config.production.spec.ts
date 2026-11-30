@@ -5,7 +5,7 @@ const KEYS = /^(NODE_ENV|JWT_|PAYMENT_|METRICS_|INBOUND_|OTP_DEV_ECHO|SEED_ON_ST
 const VALID = {
   NODE_ENV: 'production',
   TZ: 'Africa/Douala',
-  PUBLIC_VERIFY_URL: 'https://app.example.org/verifier',
+  PUBLIC_VERIFY_URL: 'https://pilote.recallfarm.app/verifier',
   JWT_ACCESS_SECRET: 'a'.repeat(32),
   JWT_REFRESH_SECRET: 'b'.repeat(32),
   PAYMENT_WEBHOOK_SECRET: 'c'.repeat(32),
@@ -35,7 +35,9 @@ describe('config : production', () => {
     expect(prod({ PUBLIC_VERIFY_URL: undefined })).toThrow(/PUBLIC_VERIFY_URL requis en production/);
     expect(prod({ PUBLIC_VERIFY_URL: 'http://app.example.org/verifier' })).toThrow(/https/);
     expect(prod({ PUBLIC_VERIFY_URL: 'https://' })).toThrow(/PUBLIC_VERIFY_URL/);
-    expect(prod({ PUBLIC_VERIFY_URL: 'https://app.example.org/verifier' })().publicVerifyUrl).toBe('https://app.example.org/verifier');
+    expect(prod({ PUBLIC_VERIFY_URL: 'https://app.example.org/verifier' })).toThrow(/valeur d'exemple/);
+    expect(prod({ PUBLIC_VERIFY_URL: 'https://example.com/verifier' })).toThrow(/valeur d'exemple/);
+    expect(prod({ PUBLIC_VERIFY_URL: 'https://pilote.recallfarm.app/verifier' })().publicVerifyUrl).toBe('https://pilote.recallfarm.app/verifier');
     // Hors production la valeur par defaut (localhost) reste permise.
     const dev = prod({ PUBLIC_VERIFY_URL: undefined, NODE_ENV: 'development' });
     expect(dev().publicVerifyUrl).toContain('localhost');

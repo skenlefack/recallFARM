@@ -164,6 +164,9 @@ export function loadConfig() {
   if (production && !cfg.openapiExport && !/^https:\/\/[^\s/]+\S*$/.test(env.PUBLIC_VERIFY_URL ?? '')) {
     throw new Error('PUBLIC_VERIFY_URL requis en production, en https (page de verification ouverte par le QR des certificats)');
   }
+  if (production && !cfg.openapiExport && /^https:\/\/([^/]*\.)?example\./i.test(env.PUBLIC_VERIFY_URL ?? '')) {
+    throw new Error('PUBLIC_VERIFY_URL est une valeur d\'exemple (example.*) : mettre le vrai domaine de la page de verification');
+  }
   if (production) {
     // Sans contournement (pas d'OPENAPI_EXPORT) : un demarrage reel ne doit jamais passer ces controles par une variable.
     if (cfg.otpDevEcho) {

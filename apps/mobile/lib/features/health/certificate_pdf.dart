@@ -53,6 +53,29 @@ String ownerInitials(String? fullName) {
   return parts.map((p) => '${String.fromCharCode(p.runes.first).toUpperCase()}.').join(' ');
 }
 
+/// Minuscules sans accents (Latin-1 + oe/ae) : comparaison de noms et noms de fichiers.
+String foldAccents(String s) {
+  const from = 'àâäáãåçéèêëíìîïñóòôöõúùûüýÿœæ';
+  const to = 'aaaaaaceeeeiiiinooooouuuuyyoa';
+  final b = StringBuffer();
+  for (final r in s.toLowerCase().runes) {
+    final c = String.fromCharCode(r);
+    final i = from.indexOf(c);
+    b.write(i >= 0 ? to[i] : c);
+  }
+  return b.toString();
+}
+
+/// Texte libre (`performed_by`) : chaque MOT du nom du proprietaire (3 lettres ou plus, sans casse ni accents) est ramene a son
+/// initiale (« Mme Nkoa » -> « Mme N. », « Awa Nkoa » -> « A. N. ») ; les autres mots (« Dr Ba ») restent. Jumeau de maskNameWords (API).
+String maskNameWords(String? text, String? fullName) {
+  final words = {for (final w in RegExp(r'\p{L}+', unicode: true).allMatches(fullName ?? '')) if (w.group(0)!.length >= 3) foldAccents(w.group(0)!)};
+  return (text ?? '').replaceAllMapped(RegExp(r'\p{L}+', unicode: true), (m) {
+    final w = m.group(0)!;
+    return words.contains(foldAccents(w)) ? '${String.fromCharCode(w.runes.first).toUpperCase()}.' : w;
+  });
+}
+
 /// Identification masquee : `120 ••• ••• 271`.
 String maskChip(String? chip) {
   if (chip == null || chip.isEmpty) return '—';

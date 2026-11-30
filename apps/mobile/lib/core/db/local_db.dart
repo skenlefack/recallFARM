@@ -330,13 +330,15 @@ class LocalDb {
     return rows.isEmpty ? null : rows.first['value'] as String?;
   }
 
-  Future<void> setKv(String key, String? value) async {
+  /// [notify] false: a cache key that no screen derives data from (e.g. `cert.<id>`) is written without bumping the global
+  /// revision (`dbRevisionProvider`), otherwise a provider that fetches then caches would rebuild itself and loop.
+  Future<void> setKv(String key, String? value, {bool notify = true}) async {
     if (value == null) {
       await _db.delete('kv', where: 'key = ?', whereArgs: [key]);
     } else {
       await _db.insert('kv', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
     }
-    _notify('kv');
+    if (notify) _notify('kv');
   }
 
   /// Writes several kv keys in ONE transaction (null = delete): all or none.
@@ -360,8 +362,8 @@ class LocalDb {
     return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
   }
 
-  Future<void> setKvJson(String key, Object? value) =>
-      setKv(key, value == null ? null : jsonEncode(value));
+  Future<void> setKvJson(String key, Object? value, {bool notify = true}) =>
+      setKv(key, value == null ? null : jsonEncode(value), notify: notify);
 
   // ------------------------------------------------------------------ entities
 

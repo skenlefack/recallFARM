@@ -27,12 +27,18 @@ class CertTempFiles {
     }
   }
 
-  /// Supprime tout le dossier (deconnexion).
+  /// Copie que `share_plus` fait de chaque fichier partage (Android : `cacheDir/share_plus`, videe seulement au partage suivant).
+  /// `Directory.systemTemp` est le cache de l'application sur Android (TMPDIR fixe par Flutter).
+  static Directory get sharePlusCache => Directory('${root().path}${Platform.pathSeparator}share_plus');
+
+  /// Supprime nos fichiers et la copie de share_plus (deconnexion).
   static Future<void> purge() async {
-    try {
-      if (await dir.exists()) await dir.delete(recursive: true);
-    } on FileSystemException catch (e) {
-      debugPrint('CertTempFiles: purge failed: $e');
+    for (final d in [dir, sharePlusCache]) {
+      try {
+        if (await d.exists()) await d.delete(recursive: true);
+      } on FileSystemException catch (e) {
+        debugPrint('CertTempFiles: purge failed: $e');
+      }
     }
   }
 }

@@ -15,7 +15,7 @@ const { reloadConfig } = require('../config');
 /* eslint-enable @typescript-eslint/no-var-requires */
 import { AppError } from '../common/errors';
 import { b64url, KeysService } from '../common/keys.service';
-import { certificateLines, certificateValidUntil, maskChip, ownerInitials } from './certificate-lines';
+import { certificateLines, certificateValidUntil, maskChip, maskNameWords, ownerInitials } from './certificate-lines';
 import { CertificatesService, CertPayload, renderPdf } from './certificates.service';
 
 const CHIP = '120093000418271';
@@ -77,8 +77,19 @@ describe('certificateLines', () => {
   });
   it('m2 : a performed_by that carries the owner full name is reduced to initials', () => {
     const lines = certificateLines({ ...base, owner_full_name: OWNER, performed_by: 'Awa Nkoa Mballa (moi-même)' });
-    expect(lines).toContainEqual(['Réalisé par', 'A. N. M.']);
+    expect(lines).toContainEqual(['Réalisé par', 'A. N. M. (moi-même)']);
     expect(certificateLines({ ...base, performed_by: 'Dr Ba', owner_full_name: OWNER })).toContainEqual(['Réalisé par', 'Dr Ba']);
+  });
+  it('m-B : performed_by is masked word by word (whole words of 3+ letters, accents ignored)', () => {
+    expect(maskNameWords('Awa Nkoa', 'Awa Nkoa Mballa')).toBe('A. N.');
+    expect(maskNameWords('Mme Nkoa', 'Awa Nkoa Mballa')).toBe('Mme N.');
+    expect(maskNameWords('Dr Ba', 'Awa Nkoa Mballa')).toBe('Dr Ba');
+    expect(maskNameWords('Dr Ba', 'Ba')).toBe('Dr Ba'); // 2-letter names are never matched
+    expect(maskNameWords('Émilie vaccine', 'emilie Tchinda')).toBe('É. vaccine');
+    expect(maskNameWords('Nkoaa', 'Nkoa')).toBe('Nkoaa'); // whole words only
+    expect(maskNameWords(null, 'Awa')).toBe('');
+    expect(maskNameWords('Awa', null)).toBe('Awa');
+    expect(certificateLines({ ...base, owner_full_name: OWNER, performed_by: 'Mme Nkoa' })).toContainEqual(['Réalisé par', 'Mme N.']);
   });
   it('no chip, no owner, no validity, expired mention', () => {
     const lines = certificateLines({ ...base, valid_until: null });

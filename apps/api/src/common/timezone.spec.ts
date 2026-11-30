@@ -57,7 +57,7 @@ describe('deployment zone', () => {
   });
 
   it('config: TZ mandatory in production (startup stops); a set TZ must be a canonical IANA name everywhere', () => {
-    Object.assign(process.env, { NODE_ENV: 'production', JWT_ACCESS_SECRET: 'a'.repeat(32), JWT_REFRESH_SECRET: 'b'.repeat(32), PAYMENT_WEBHOOK_SECRET: 'c'.repeat(32), METRICS_TOKEN: '0123456789abcdef', PUBLIC_VERIFY_URL: 'https://app.example.org/verifier' });
+    Object.assign(process.env, { NODE_ENV: 'production', JWT_ACCESS_SECRET: 'a'.repeat(32), JWT_REFRESH_SECRET: 'b'.repeat(32), PAYMENT_WEBHOOK_SECRET: 'c'.repeat(32), METRICS_TOKEN: '0123456789abcdef', PUBLIC_VERIFY_URL: 'https://pilote.recallfarm.app/verifier' });
     delete process.env.TZ;
     expect(() => reloadConfig()).toThrow(/TZ obligatoire en production/);
     for (const bad of NOT_IANA.filter(Boolean)) {

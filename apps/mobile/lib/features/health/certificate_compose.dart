@@ -27,9 +27,8 @@ CertificatePdfData composeCertificate({
   final dog = subject is Dog ? subject : null;
   final validUntil = cert.validUntil ?? event.nextDue;
   final owner = ownerInitials(ownerName);
-  final name = (ownerName ?? '').trim().toLowerCase();
   final by = event.str('performed_by');
-  final performedBy = name.isNotEmpty && by != null && by.toLowerCase().contains(name) ? owner : by;
+  final performedBy = by == null ? null : maskNameWords(by, ownerName);
   final expired = validUntil != null && validUntil.compareTo(today) < 0;
   String orDash(String? v) => v == null || v.isEmpty ? '—' : v;
   return CertificatePdfData(

@@ -37,5 +37,6 @@ if [ "$(low SEED_ON_START)" = true ] && [ "$(val ALLOW_DEMO_SEED)" = 1 ] && ! pr
 fi
 [ "$(val NODE_ENV)" != production ] || [ -n "$(val TZ)" ] || err "TZ absent (obligatoire en production)"
 [ "$(val NODE_ENV)" != production ] || printf '%s' "$(val PUBLIC_VERIFY_URL)" | grep -Eq '^https://[^/ ]+' || err "PUBLIC_VERIFY_URL absent ou pas en https (obligatoire en production : le QR des certificats est fige)"
+[ "$(val NODE_ENV)" != production ] || ! printf '%s' "$(val PUBLIC_VERIFY_URL)" | grep -Eiq '^https://([^/]*\.)?example\.' || err "PUBLIC_VERIFY_URL est une valeur d'exemple (example.*) : mettre le vrai domaine"
 if [ "$bad" = 1 ]; then echo "Deploiement refuse : corriger $ENV (aucune valeur n'est affichee)." >&2; exit 1; fi
 echo ".env verifie : secrets valides, pas d'echo OTP, pas de seed de demonstration"

@@ -104,7 +104,7 @@ void main() {
 
     testWidgets('Pro plan online: fetches the QR payload, caches it, masks the chip, offers the PDF share and the link copy', (t) async {
       final rig = _rig(ent: _pro, handler: (m, p, b) {
-        if (p == '/health-events/$_evId/certificate.json') return {'qr_payload': 'https://v.rf/abc', 'valid_until': '2027-10-25'};
+        if (p == '/health-events/$_evId/certificate.json') return {'qr_payload': signedPayload('2026-10-25'), 'valid_until': '2027-10-25', 'verify_url': 'https://v.rf/abc'};
         throw offlineError();
       });
       await pumpRouted(t, const CertificateScreen(eventId: _evId), rig, size: const Size(400, 1600));
@@ -113,6 +113,7 @@ void main() {
       expect(find.text('Rabisin'), findsOneWidget);
       expect(find.text('Dr Ba'), findsOneWidget);
       expect(rig.db.kv['cert.$_evId'], contains('https://v.rf/abc'));
+      expect(rig.db.kv['cert.$_evId'], contains('fetched_at'));
       expect(find.text('Partager le certificat (PDF)'), findsOneWidget);
       expect(find.text('Copier le lien de vérification'), findsOneWidget);
       await t.tap(find.text('Copier le lien de vérification'));
@@ -135,11 +136,11 @@ void main() {
       expect(await loadCertificate(db, api, 'e'), isNull);
       api.handler = (m, p, b) => {'nope': 1};
       expect(await loadCertificate(db, api, 'e'), isNull);
-      api.handler = (m, p, b) => {'qr_payload': 'P', 'valid_until': '2027-01-01'};
+      api.handler = (m, p, b) => {'qr_payload': signedPayload('2026-10-25', 'P'), 'valid_until': '2027-01-01'};
       final c = (await loadCertificate(db, api, 'e', eventDate: '2026-10-25'))!;
-      expect([c.payload, c.validUntil, c.eventDate], ['P', '2027-01-01', '2026-10-25']);
+      expect([c.payload, c.validUntil, c.eventDate], [signedPayload('2026-10-25', 'P'), '2027-01-01', '2026-10-25']);
       api.calls.clear();
-      expect((await loadCertificate(db, api, 'e', online: false, eventDate: '2026-10-25'))!.payload, 'P');
+      expect((await loadCertificate(db, api, 'e', online: false, eventDate: '2026-10-25'))!.payload, signedPayload('2026-10-25', 'P'));
       expect(api.calls, isEmpty, reason: 'offline: served from the cache');
       await db.close();
     });

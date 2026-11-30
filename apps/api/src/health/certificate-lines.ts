@@ -18,6 +18,17 @@ export function ownerInitials(fullName: string | null | undefined): string {
     .join(' ');
 }
 
+const plain = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/**
+ * performed_by is free text: every WORD of the owner's name (3 letters or more, accents and case ignored) is reduced to its
+ * initial ("Mme Nkoa" -> "Mme N.", "Awa Nkoa" -> "A. N."); other words ("Dr Ba") are left alone (twin of maskNameWords in the app).
+ */
+export function maskNameWords(text: string | null | undefined, fullName: string | null | undefined): string {
+  const words = new Set((fullName ?? '').split(/[^\p{L}]+/u).filter((w) => w.length >= 3).map(plain));
+  return (text ?? '').replace(/\p{L}+/gu, (w) => (words.has(plain(w)) ? `${String.fromCodePoint(w.codePointAt(0) as number).toUpperCase()}.` : w));
+}
+
 interface ProtoLike {
   species?: unknown;
   recurring?: unknown;
@@ -66,9 +77,8 @@ export function certificateLines(input: {
   expired?: boolean;
 }): Array<[string, string]> {
   const owner = ownerInitials(input.owner_full_name);
-  // performed_by is free text: an owner who vaccinates alone often types their full name there (revue m2).
-  const name = (input.owner_full_name ?? '').trim().toLowerCase();
-  const by = name && (input.performed_by ?? '').toLowerCase().includes(name) ? owner : input.performed_by;
+  // performed_by is free text: an owner who vaccinates alone often types their name there (revue m2, m-B).
+  const by = maskNameWords(input.performed_by, input.owner_full_name);
   return [
     ['Sujet', input.animal_name],
     ['Espèce', input.species],

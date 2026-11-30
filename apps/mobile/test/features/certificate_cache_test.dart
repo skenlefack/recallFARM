@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:recallfarm/core/api/api_client.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:recallfarm/core/data/providers.dart';
 import 'package:recallfarm/core/data/models.dart';
 import 'package:recallfarm/core/entitlements/entitlements.dart';
 import 'package:recallfarm/core/i18n/strings.dart';
@@ -24,7 +26,9 @@ import 'support.dart';
 /// EF-VAC-06 : cache du certificat (rafraichi, invalide, jamais perime), fichiers temporaires, proprietaire, expiration.
 const _ev = '55555555-5555-4555-8555-555555555555';
 const _pro = EntitlementState(plan: 'pro', features: {'certificat_qr'}, quotas: {}, status: 'active', verified: true);
-Map<String, dynamic> _cert(String payload, {String until = '2027-10-25'}) => {'qr_payload': payload, 'valid_until': until, 'verify_url': 'https://v.rf/$payload'};
+Map<String, dynamic> _cert(String tag, {String until = '2027-10-25', String date = '2026-10-25'}) =>
+    {'qr_payload': signedPayload(date, tag), 'valid_until': until, 'verify_url': 'https://v.rf/$tag'};
+String _tag(CertificateData? c) => c?.verifyUrl?.split('/').last ?? 'null';
 
 class _SlowSharer implements PdfSharer {
   int started = 0;
@@ -46,36 +50,35 @@ void main() {
   group('watchCertificate (M1)', () {
     test('online: serves the cache first, then the server answer which replaces it (stale-while-revalidate)', () async {
       final db = await memoryLocalDb();
-      await db.setKvJson('cert.e', {..._cert('OLD'), 'event_date': '2026-10-25'});
+      await db.setKvJson('cert.e', _cert('OLD', date: '2026-10-25'));
       final api = FakeApi((m, p, b) => _cert('NEW', until: '2026-12-31'));
       final seen = await watchCertificate(db, api, 'e', eventDate: '2026-10-25').toList();
-      expect(seen.map((c) => c!.payload), ['OLD', 'NEW']);
-      expect((await db.getKvJson('cert.e'))!['qr_payload'], 'NEW');
-      expect((await db.getKvJson('cert.e'))!['event_date'], '2026-10-25');
+      expect(seen.map(_tag), ['OLD', 'NEW']);
+      expect((await db.getKvJson('cert.e'))!['verify_url'], 'https://v.rf/NEW');
       expect((await db.getKvJson('cert.e'))!['fetched_at'], isNotNull);
       await db.close();
     });
 
     test('a cache issued for another date of the act, or by an older version (no event_date), is never served', () async {
       final db = await memoryLocalDb();
-      await db.setKvJson('cert.e', {..._cert('OLD'), 'event_date': '2026-10-20'});
+      await db.setKvJson('cert.e', _cert('OLD', date: '2026-10-20'));
       final off = FakeApi((m, p, b) => throw offlineError());
       expect(await loadCertificate(db, off, 'e', online: false, eventDate: '2026-10-25'), isNull);
-      await db.setKvJson('cert.e', _cert('LEGACY'));
+      await db.setKvJson('cert.e', {'qr_payload': 'LEGACY', 'valid_until': '2027-10-25'}); // older app: no signed date
       expect(await loadCertificate(db, off, 'e', online: false, eventDate: '2026-10-25'), isNull);
       await db.close();
     });
 
     test('404/403 from the server (act deleted, access withdrawn) drops the cache; a 500 keeps it', () async {
       final db = await memoryLocalDb();
-      await db.setKvJson('cert.e', {..._cert('KEEP'), 'event_date': '2026-10-25'});
+      await db.setKvJson('cert.e', _cert('KEEP', date: '2026-10-25'));
       final err = FakeApi((m, p, b) => throw ApiException(code: 'X', message: 'x', status: 500));
-      expect((await watchCertificate(db, err, 'e', eventDate: '2026-10-25').toList()).map((c) => c!.payload), ['KEEP']);
+      expect((await watchCertificate(db, err, 'e', eventDate: '2026-10-25').toList()).map(_tag), ['KEEP']);
       expect(await db.getKvJson('cert.e'), isNotNull);
       for (final status in [404, 403]) {
-        await db.setKvJson('cert.e', {..._cert('KEEP'), 'event_date': '2026-10-25'});
+        await db.setKvJson('cert.e', _cert('KEEP', date: '2026-10-25'));
         final gone = FakeApi((m, p, b) => throw ApiException(code: 'X', message: 'x', status: status));
-        expect((await watchCertificate(db, gone, 'e', eventDate: '2026-10-25').toList()).map((c) => c?.payload), ['KEEP', null]);
+        expect((await watchCertificate(db, gone, 'e', eventDate: '2026-10-25').toList()).map(_tag), ['KEEP', 'null']);
         expect(await db.getKvJson('cert.e'), isNull);
       }
       await db.close();
@@ -83,23 +86,37 @@ void main() {
 
     test('a malformed answer keeps what is cached', () async {
       final db = await memoryLocalDb();
-      await db.setKvJson('cert.e', {..._cert('KEEP'), 'event_date': '2026-10-25'});
+      await db.setKvJson('cert.e', _cert('KEEP', date: '2026-10-25'));
       final api = FakeApi((m, p, b) => {'nope': 1});
-      expect((await watchCertificate(db, api, 'e', eventDate: '2026-10-25').toList()).map((c) => c!.payload), ['KEEP']);
+      expect((await watchCertificate(db, api, 'e', eventDate: '2026-10-25').toList()).map(_tag), ['KEEP']);
       await db.close();
     });
 
     test('a pulled change of the act drops its certificate cache; other acts keep theirs', () async {
       final db = await memoryLocalDb();
-      await db.setKvJson('cert.$_ev', {..._cert('A'), 'event_date': '2026-10-25'});
-      await db.setKvJson('cert.other', {..._cert('B'), 'event_date': '2026-10-25'});
+      await db.setKvJson('cert.$_ev', _cert('A', date: '2026-10-25'));
+      await db.setKvJson('cert.other', _cert('B', date: '2026-10-25'));
       final row = {'id': _ev, 'farm_id': 'f', 'subject_type': 'dog', 'subject_id': 'd', 'event_type': 'vaccination', 'event_date': '2026-10-26'};
       await db.applyRemote('health_events', row, syncVersion: 3);
       expect(await db.getKvJson('cert.$_ev'), isNull);
       expect(await db.getKvJson('cert.other'), isNotNull);
-      await db.setKvJson('cert.$_ev', {..._cert('A'), 'event_date': '2026-10-26'});
+      await db.setKvJson('cert.$_ev', _cert('A', date: '2026-10-26'));
       await db.applyRemote('health_events', {...row, 'deleted_at': '2026-11-01T00:00:00Z'}, syncVersion: 4, deleted: true);
       expect(await db.getKvJson('cert.$_ev'), isNull);
+      await db.close();
+    });
+
+    test('M-A : the date comes from the SIGNED payload; a date corrected offline (not pushed) is refused', () async {
+      expect(signedEventDate(signedPayload('2026-10-25')), '2026-10-25');
+      expect(signedEventDate('not-base64!.sig'), isNull);
+      expect(signedEventDate(base64Url.encode(utf8.encode('[1]'))), isNull);
+      final db = await memoryLocalDb();
+      // The server signs 25/10; the owner corrected the act to 25/09 offline, not pushed yet: the local act says 25/09.
+      final api = FakeApi((m, p, b) => _cert('S', date: '2026-10-25'));
+      final c = (await loadCertificate(db, api, 'e', eventDate: '2026-09-25'))!;
+      expect(c.eventDate, '2026-10-25', reason: 'what the server signed, not the local date');
+      expect(certificateMatchesEvent(c, HealthEvent({'id': 'e', 'event_date': '2026-09-25'})), isFalse);
+      expect((await db.getKvJson('cert.e'))!['qr_payload'], c.payload);
       await db.close();
     });
 
@@ -112,6 +129,37 @@ void main() {
       expect(c.expiredOn('2026-11-10'), isTrue);
       expect(c.expiredOn('2026-11-09'), isFalse);
       expect(const CertificateData(payload: 'p', validUntil: null).expiredOn('2026-11-10'), isFalse);
+    });
+  });
+
+  group('B-A : one request per opening, with a REAL LocalDb (it notifies on every write)', () {
+    Future<(Rig, dynamic)> realRig() async {
+      final db = await memoryLocalDb();
+      final rig = Rig(entitlements: _pro, api: FakeApi((m, p, b) => _cert('abc.def')));
+      for (final e in [
+        ('dogs', {'id': 'd1', 'farm_id': kFarmId, 'name': 'Rex', 'sex': 'M', 'created_at': '2026-09-02T08:00:00Z'}),
+        ('health_events', {'id': _ev, 'farm_id': kFarmId, 'subject_type': 'dog', 'subject_id': 'd1', 'event_type': 'vaccination', 'disease': 'rage', 'event_date': '2026-10-25'}),
+      ]) {
+        await db.applyRemote(e.$1, e.$2, syncVersion: 1);
+      }
+      rig.extraOverrides.add(localDbProvider.overrideWithValue(db));
+      return (rig, db);
+    }
+
+    int certCalls(Rig r) => r.api.calls.where((c) => c.$2.contains('certificate.json')).length;
+
+    test('E23 and E30 (dog profile) both read certificateProvider: one GET while it is watched, despite the cache write and a global revision watcher', () async {
+      final (rig, db) = await realRig();
+      final c = ProviderContainer(overrides: rig.overrides);
+      c.listen(dbRevisionProvider, (_, __) {}); // what every data provider follows: it bumps on each LocalDb write
+      final sub = c.listen(certificateProvider(_ev), (_, __) {});
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(certCalls(rig), 1);
+      expect(sub.read().valueOrNull?.verifyUrl, 'https://v.rf/abc.def');
+      expect(await db.getKvJson('cert.$_ev'), isNotNull, reason: 'cached, quietly');
+      sub.close();
+      c.dispose();
+      await db.close();
     });
   });
 
@@ -156,6 +204,22 @@ void main() {
       await db.close();
     });
 
+    test('m-A : share_plus own copy (cacheDir/share_plus) is removed after a share and purged at logout', () async {
+      Future<void> leftover() async {
+        await CertTempFiles.sharePlusCache.create(recursive: true);
+        await File('${CertTempFiles.sharePlusCache.path}/copy.pdf').writeAsBytes([1]);
+      }
+
+      await leftover();
+      await SystemPdfSharer(send: (path, {required mimeType, required subject}) async {}).sharePdf(Uint8List.fromList([1]), fileName: 'c.pdf', subject: 's');
+      expect(CertTempFiles.sharePlusCache.existsSync(), isFalse);
+      await leftover();
+      final db = await memoryLocalDb();
+      await db.wipeUserData();
+      expect(CertTempFiles.sharePlusCache.existsSync(), isFalse);
+      await db.close();
+    });
+
     test('delete tolerates a missing file', () async {
       await CertTempFiles.delete(File('${tmp.path}/absent.pdf'));
     });
@@ -193,9 +257,17 @@ void main() {
       expect(make().validUntilText, startsWith('Valide jusqu'));
     });
 
-    test('performed_by carrying the owner full name is reduced to initials; a vet name stays', () {
+    test('m-B : performed_by is masked word by word; a vet name stays', () {
       expect(make(by: 'Awa Nkoa Mballa (moi)').plainText, isNot(contains('Nkoa')));
       expect(make(by: 'Awa Nkoa Mballa').rows, contains(('Réalisé par', 'A. N. M.')));
+      expect(make(by: 'Awa Nkoa').rows, contains(('Réalisé par', 'A. N.')));
+      expect(make(by: 'Mme Nkoa').rows, contains(('Réalisé par', 'Mme N.')));
+      expect(make(by: 'Dr Ba').rows, contains(('Réalisé par', 'Dr Ba')));
+      expect(maskNameWords('Dr Ba', 'Ba'), 'Dr Ba', reason: 'names of 2 letters are never matched');
+      expect(maskNameWords('Émilie vaccine', 'emilie Tchinda'), 'É. vaccine');
+      expect(maskNameWords('Nkoaa', 'Nkoa'), 'Nkoaa', reason: 'whole words only');
+      expect(maskNameWords(null, 'Awa'), '');
+      expect(maskNameWords('Awa', null), 'Awa');
       expect(make().rows, contains(('Réalisé par', 'Dr Ba')));
       expect(make(owner: null, by: 'Awa').rows, contains(('Réalisé par', 'Awa')));
     });
@@ -216,13 +288,23 @@ void main() {
     }
 
     testWidgets('offline with a cache issued for another date of the act: no QR, no share', (t) async {
-      await pumpRouted(t, const CertificateScreen(eventId: _ev), rig(online: false, cache: {..._cert('OLD'), 'event_date': '2026-10-20'}), size: const Size(400, 1600));
+      await pumpRouted(t, const CertificateScreen(eventId: _ev), rig(online: false, cache: _cert('OLD', date: '2026-10-20')), size: const Size(400, 1600));
+      expect(find.byType(CertificateQr), findsNothing);
+      expect(find.text('Partager le certificat (PDF)'), findsNothing);
+    });
+
+    testWidgets('M-A : a date corrected offline (not pushed) while the server signed the old one: no QR, no PDF', (t) async {
+      final r = rig(api: (m, p, b) => _cert('S', date: '2026-10-25'));
+      r.db.seed('health_events', [
+        {'id': _ev, 'farm_id': kFarmId, 'subject_type': 'dog', 'subject_id': 'd1', 'event_type': 'vaccination', 'disease': 'rage', 'event_date': '2026-09-25'},
+      ]);
+      await pumpRouted(t, const CertificateScreen(eventId: _ev), r, size: const Size(400, 1600));
       expect(find.byType(CertificateQr), findsNothing);
       expect(find.text('Partager le certificat (PDF)'), findsNothing);
     });
 
     testWidgets('an expired certificate says so on screen', (t) async {
-      await pumpRouted(t, const CertificateScreen(eventId: _ev), rig(online: false, cache: {..._cert('P', until: '2026-11-01'), 'event_date': '2026-10-25'}), size: const Size(400, 1600));
+      await pumpRouted(t, const CertificateScreen(eventId: _ev), rig(online: false, cache: _cert('P', until: '2026-11-01', date: '2026-10-25')), size: const Size(400, 1600));
       expect(find.textContaining('Expiré depuis le'), findsOneWidget);
     });
 
