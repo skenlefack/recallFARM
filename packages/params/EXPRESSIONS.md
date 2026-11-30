@@ -1,7 +1,7 @@
 # Langage d'expressions RecallFarm — sous-ensemble CEL (MVP)
 
 Référence : dossier `12` §5 (décision D-02 : CEL). Ce document est le **contrat commun** aux deux
-implémentations : `apps/api/src/params/expr` (TypeScript) et `apps/mobile/lib/core/params/expr` (Dart).
+implémentations : `apps/api/src/params/expr` (TypeScript), `apps/mobile/lib/core/params/expr` (Dart) et `apps/web/src/lib/expr.ts` (TypeScript, aperçu du studio et formulaires ; ses dates viennent de `exprDates.ts`, copie de `dates.ts` de l'API gardée identique par un test de parité).
 Les deux doivent passer **tous** les cas de `vectors/expressions.json` (RG-PAR-02).
 
 ## Grammaire (précédence croissante)
@@ -47,8 +47,8 @@ args      := expr ( ',' expr )*
 | `age_days(d)` | `days_between(d, now)` ; `now` est une variable de contexte `YYYY-MM-DD` (ou horodatage de la grammaire ci-dessous) |
 
 Dates (vecteurs `expressions.json`, Q-EXPR-01 ; grammaire stricte, accord architecte 2026-11-30) :
-- Grammaire **unique** des arguments date (et de `now`), lue à l'identique par les deux moteurs
-  (`apps/api/src/params/expr/dates.ts`, `apps/mobile/lib/core/params/expr/dates.dart`, lecteurs écrits à la main,
+- Grammaire **unique** des arguments date (et de `now`), lue à l'identique par les trois moteurs
+  (`apps/api/src/params/expr/dates.ts`, `apps/mobile/lib/core/params/expr/dates.dart`, `apps/web/src/lib/exprDates.ts` (copie de la première), lecteurs écrits à la main,
   jamais `Date.parse` ni `DateTime.tryParse`) ; **rien d'autre** n'est une date :
   - `YYYY-MM-DD` ;
   - `YYYY-MM-DDTHH:MM[:SS[.f]](Z|+HH:MM|-HH:MM)`, `f` de 1 à 6 chiffres.
