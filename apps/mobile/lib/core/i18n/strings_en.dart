@@ -9,6 +9,7 @@ const Map<String, String> kStringsEn = {
   'nav_more': 'More',
   'back': 'Back',
   'err_withdrawal': 'Sale blocked: withdrawal period until {date}.',
+  'consents': 'Consents',
   'consents_unsynced': 'Choices not synced yet: they will show at the next connection.',
   'close': 'Close',
   'more_options': 'More options',

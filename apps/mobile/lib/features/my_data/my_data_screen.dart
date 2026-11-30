@@ -174,7 +174,7 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
                           style: RfType.body(size: 12, color: RfColors.textMuted)),
                     ),
                   if (consents != null)
-                    for (final item in consentItems(ref.watch(sessionProvider.select((s) => s.memberships)), stored: consents))
+                    for (final item in consentItems(ref.watch(sessionProvider.select((s) => s.memberships)), stored: consents, pending: _pending))
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         value: consents[item.key] ?? false,

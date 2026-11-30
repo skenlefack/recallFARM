@@ -51,8 +51,8 @@ class ConsentItem {
 ///
 /// [stored] (optional): the stored state (`ConsentStore.load`). An organisation scope still granted for an organisation
 /// that is no longer in the memberships (membership withdrawn) keeps its box, named "former organisation", so that
-/// the farmer can still withdraw it (M2): the consent stays true on the server until it is withdrawn.
-List<ConsentItem> consentItems(List<Map<String, dynamic>> memberships, {Map<String, bool> stored = const {}}) {
+/// the farmer can still withdraw it (M2); [pending]: keys with a change not sent yet: the consent stays true on the server until it is withdrawn.
+List<ConsentItem> consentItems(List<Map<String, dynamic>> memberships, {Map<String, bool> stored = const {}, Set<String> pending = const {}}) {
   final orgs = <String, String>{};
   for (final m in memberships) {
     final id = m['organisation_id']?.toString();
@@ -63,9 +63,12 @@ List<ConsentItem> consentItems(List<Map<String, dynamic>> memberships, {Map<Stri
     for (final scope in kConsentScopes)
       if (kOrgConsentScopes.contains(scope)) ...[
         for (final o in orgs.entries) ConsentItem(scope, organisationId: o.key, organisationName: o.value),
-        for (final e in stored.entries)
-          if (e.value && e.key.startsWith('$scope@') && !orgs.containsKey(e.key.substring(scope.length + 1)))
-            ConsentItem(scope, organisationId: e.key.substring(scope.length + 1), former: true),
+        // Still granted, or a withdrawal not sent yet (the box stays, with its "waiting to be sent" mention).
+        for (final key in {...stored.keys, ...pending})
+          if (key.startsWith('$scope@') &&
+              (stored[key] == true || pending.contains(key)) &&
+              !orgs.containsKey(key.substring(scope.length + 1)))
+            ConsentItem(scope, organisationId: key.substring(scope.length + 1), former: true),
       ] else
         ConsentItem(scope),
   ];

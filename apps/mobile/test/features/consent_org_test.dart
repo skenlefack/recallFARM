@@ -180,6 +180,20 @@ void main() {
       expect((post['scope'], post['organisation_id'], post['granted']), ('partage_veterinaire', kOrgId2, false));
     });
 
+    testWidgets('E65: a withdrawal of a former organisation not sent yet keeps its box, with the waiting mention', (t) async {
+      final rig = Rig();
+      rig.session.memberships = [orgMembership()];
+      rig.db.kv['consents'] = jsonEncode({'partage_veterinaire@$kOrgId2': true});
+      await pumpRouted(t, const MyDataScreen(), rig, size: const Size(400, 2400));
+      await t.pumpAndSettle();
+      final former = find.widgetWithText(SwitchListTile, "Partager avec les vétérinaires d'une ancienne organisation");
+      await t.tap(former);
+      await t.pumpAndSettle();
+      expect(former, findsOneWidget, reason: 'the box stays while its change is queued');
+      expect(t.widget<SwitchListTile>(former).value, isFalse);
+      expect(find.text("En attente d'envoi"), findsOneWidget);
+    });
+
     testWidgets('Settings: a REAL push rejection RG-CON-01 of a farm sends the farmer to the consent; other entities keep the raw text',
         (t) async {
       // The rejection goes through SyncEngine (push -> markRejected), the screen reads what the engine stored.
