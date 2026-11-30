@@ -167,7 +167,9 @@ on('GET', '/organisations/:id/dashboard', ({ user, query }, p) => {
   const f = filiereOfAlias(alias);
   if (alias && !f) throw new HttpError(422, 'VALIDATION_ERROR', 'Spéculation inconnue.', { speculation: 'inconnue' });
   const disease = query.get('disease') ?? (f ? defaultDisease(f) : mockFilieres().map(defaultDisease).find((d) => d));
-  return dashboard({ share: f ? adoptionShare(f) : 1, disease: disease ?? null });
+  const fr = new Map<string, string>();
+  for (const v of versions) if (v.status === 'publie') for (const [k, x] of Object.entries(v.content.i18n?.fr ?? {})) fr.set(k, x);
+  return dashboard({ share: f ? adoptionShare(f) : 1, disease: disease ?? null, disease_label: disease ? fr.get(disease) : undefined });
 });
 on('GET', '/organisations/:id/farms', ({ user, query }, p) => {
   orgGuard(need(user), p.id);
@@ -789,7 +791,9 @@ export const mockTransport: Transport = async (method, url, init) => {
 /** Sample signed payload for the /verifier demo (mock only). */
 export function sampleCertificatePayload(): string {
   const u = addDays(today(), 3);
-  const data = { a: 'Rex', s: 'chien', d: 'rage', e: addDays(u, -365), u };
+  // espece et maladie tirees de la premiere entite a regle de validite des packs publies
+  const rule = mockFilieres().flatMap((f) => Object.values(f.entities)).find((e) => e.validity_rule);
+  const data = { a: 'Rex', s: rule?.species ?? '', d: rule?.validity_rule?.disease ?? '', e: addDays(u, -(rule?.validity_rule?.default_every_days ?? 365)), u };
   const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(data)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return `${b64}.demo-ed25519-signature`;
 }

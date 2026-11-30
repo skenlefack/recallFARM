@@ -4,7 +4,8 @@ import { useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import { api } from '../../api/endpoints';
 import { Check, Close } from '../../components/icons';
-import { dateShort, DISEASE_LABEL, relDays, todayISO } from '../../lib/format';
+import { dateShort, relDays, todayISO } from '../../lib/format';
+import { humanize } from '../../lib/labels';
 import { SiteFooter, SiteHeader, useDocumentTitle } from './SiteChrome';
 
 const REASONS: Record<string, string> = {
@@ -106,7 +107,7 @@ export default function Verify() {
                     <h2 id="verdict-title">{r.valid ? 'Certificat valide' : 'Certificat non valide'}</h2>
                     <p className="lead-dark">
                       {r.valid
-                        ? `Vaccination ${DISEASE_LABEL[r.disease ?? ''] ?? r.disease ?? ''} à jour${r.valid_until ? `, ${relDays(r.valid_until) === "aujourd'hui" ? "expire aujourd'hui" : `valable jusqu'au ${dateShort(r.valid_until)}`}` : ''}.`
+                        ? `Vaccination ${r.disease ? humanize(r.disease) : ''} à jour${r.valid_until ? `, ${relDays(r.valid_until) === "aujourd'hui" ? "expire aujourd'hui" : `valable jusqu'au ${dateShort(r.valid_until)}`}` : ''}.`
                         : `Ce certificat ne peut pas être accepté${r.reason ? ` : ${REASONS[r.reason] ?? r.reason.replace(/_/g, ' ')}` : ''}.`}
                     </p>
                   </div>
@@ -122,7 +123,7 @@ export default function Verify() {
                     </div>
                     <div>
                       <dt>Vaccination</dt>
-                      <dd>{DISEASE_LABEL[r.disease ?? ''] ?? r.disease ?? '—'}</dd>
+                      <dd>{r.disease ? humanize(r.disease) : '—'}</dd>
                     </div>
                     <div>
                       <dt>Acte du</dt>

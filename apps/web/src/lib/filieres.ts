@@ -7,6 +7,7 @@ import { useMemo } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { api } from '../api/endpoints';
 import type { PackContent, ResolvedParams } from '../api/types';
+import { getLocale } from './i18n';
 
 export interface FiliereOption {
   /** Alias canonique, valeur du filtre `speculation`. */
@@ -38,22 +39,28 @@ export function buildFilieres(resolved: ResolvedParams | undefined, contents: (P
     const c = contents[i];
     const own = c?.i18n?.[lang] ?? c?.i18n?.fr ?? {};
     const alias = c?.speculations?.[0] ?? p.species;
+    if (out.some((o) => o.value === alias)) return;
     out.push({ value: alias, label: own[alias] ?? labels[alias] ?? own[p.species] ?? labels[p.species] ?? alias, pack: `${p.code}@${p.version}` });
   });
   return out;
 }
 
-export function useFilieres() {
-  const resolved = useQuery({ queryKey: ['params-resolved'], queryFn: () => api.resolvedParams(), staleTime: 5 * 60_000 });
+/**
+ * `country` : le pays de l'organisation (comme le tableau de bord, qui lit les packs de ce pays) ; absent = pays du compte.
+ * Le contenu d'une version publiee est immuable (RG-PAR-03) : il reste en cache pour la session.
+ */
+export function useFilieres(country?: string, enabled = true) {
+  const lang = getLocale();
+  const resolved = useQuery({ queryKey: ['params-resolved', country ?? null], queryFn: () => api.resolvedParams({ country }), staleTime: 5 * 60_000, enabled });
   const packs = packsOf(resolved.data);
   const contents = useQueries({
-    queries: packs.map((p) => ({ queryKey: ['pack-content', p.code, p.version], queryFn: () => api.packContent(p.code, p.version), staleTime: 10 * 60_000 })),
+    queries: packs.map((p) => ({ queryKey: ['pack-content', p.code, p.version], queryFn: () => api.packContent(p.code, p.version), staleTime: Infinity })),
   });
   const stamp = contents.map((q) => q.dataUpdatedAt).join(',');
   const options = useMemo(
-    () => buildFilieres(resolved.data, contents.map((q) => q.data?.content)),
+    () => buildFilieres(resolved.data, contents.map((q) => q.data?.content), lang),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [resolved.data, stamp],
+    [resolved.data, stamp, lang],
   );
   return {
     options,

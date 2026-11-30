@@ -75,7 +75,8 @@ describe('fonctions pures des metadonnees (ENGINES.md §4)', () => {
     expect(validForceReason('  un motif suffisant ')).toBe(true);
     expect(validForceReason('x'.repeat(1001))).toBe(false);
     expect(subjectsText({})).toBe('aucun sujet compté');
-    expect(subjectsText({ dog: 41 })).toBe('41 dog');
+    expect(subjectsText({ dog: 41 })).toBe('41 chiens');
+    expect(subjectsText({ inconnu: 2 })).toBe('2 inconnu');
   });
 });
 
@@ -83,7 +84,7 @@ describe('composants', () => {
   it('ForceRequestPanel : motif, sujets par type, demandeur, date, et le libelle de l\'approbation posterieure', async () => {
     const { container } = render(<ForceRequestPanel request={FR} meId="u-autre" />);
     expect(screen.getByText(/Entite dog deplacee vers filiere.b/)).toBeInTheDocument();
-    expect(screen.getByText(/41 dog, 2 batch/)).toBeInTheDocument();
+    expect(screen.getByText(/41 chiens, 2 lots/)).toBeInTheDocument();
     expect(screen.getByText('u-jeanmarc')).toBeInTheDocument();
     expect(screen.getByText(/Seule une approbation donnée après cette demande, par une autre personne/)).toBeInTheDocument();
     await expectNoSeriousViolations(container);
@@ -107,11 +108,10 @@ describe('composants', () => {
     const update = vi.fn();
     const content = { pack: 'p', version: '1.0.0', level: 'pays', objects: [], timezone: 'Nulle/Part' } as PackContent;
     const { container } = render(
-      <MetadataEditor content={content} editable update={update} species={[]} diseases={[]} i18n={{}} errors={[{ path: 'timezone', message: 'fuseau inconnu du runtime' }]} warnings={[{ path: 'timezone', message: 'avertissement fuseau' }]} />,
+      <MetadataEditor content={content} editable update={update} species={[]} diseases={[]} i18n={{}} errors={[{ path: 'timezone', message: 'fuseau inconnu du runtime' }]} />,
     );
-    expect(screen.getByRole('alert')).toHaveTextContent(/Fuseau inconnu/);
+    expect(screen.getByText(/Fuseau inconnu de ce navigateur/)).toBeInTheDocument();
     expect(screen.getByText('fuseau inconnu du runtime')).toBeInTheDocument();
-    expect(screen.getByText('avertissement fuseau')).toBeInTheDocument();
     await userEvent.type(screen.getByRole('combobox', { name: 'Fuseau horaire' }), 'x');
     const apply = update.mock.calls.at(-1)![0] as (c: PackContent) => void;
     const c = structuredClone(content);
@@ -125,7 +125,7 @@ describe('composants', () => {
   });
 
   it('MetadataEditor autre niveau : message neutre', () => {
-    render(<MetadataEditor content={{ pack: 'o', version: '1.0.0', level: 'org', objects: [] }} editable update={vi.fn()} species={[]} diseases={[]} i18n={{}} errors={[]} warnings={[]} />);
+    render(<MetadataEditor content={{ pack: 'o', version: '1.0.0', level: 'org', objects: [] }} editable update={vi.fn()} species={[]} diseases={[]} i18n={{}} errors={[]} />);
     expect(screen.getByText(/dans un pack filière ou un pack pays/)).toBeInTheDocument();
   });
 
@@ -140,7 +140,7 @@ describe('composants', () => {
         calls.push(next);
         setContent(next);
       };
-      return <MetadataEditor content={content} editable update={update} species={['sp1', 'sp2']} diseases={['m1']} i18n={{ sp1: 'Espece un' }} errors={[]} warnings={[]} />;
+      return <MetadataEditor content={content} editable update={update} species={['sp1', 'sp2']} diseases={['m1']} i18n={{ sp1: 'Espece un' }} errors={[]} />;
     }
     const { container } = render(<Harness />);
     expect(screen.getByLabelText('Spéculation 1 (canonique)')).toHaveValue('a');
@@ -171,7 +171,7 @@ describe('composants', () => {
   });
 
   it('MetadataEditor lecture seule : aucun bouton d\'edition', () => {
-    render(<MetadataEditor content={{ pack: 'f', version: '1.0.0', level: 'filiere', objects: [], speculations: [], entities: {} }} editable={false} update={vi.fn()} species={[]} diseases={[]} i18n={{}} errors={[]} warnings={[]} />);
+    render(<MetadataEditor content={{ pack: 'f', version: '1.0.0', level: 'filiere', objects: [], speculations: [], entities: {} }} editable={false} update={vi.fn()} species={[]} diseases={[]} i18n={{}} errors={[]} />);
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByText(/Aucune spéculation/)).toBeInTheDocument();
     expect(screen.getByText(/n'en fournit pas/)).toBeInTheDocument();
@@ -190,7 +190,8 @@ describe('studio : editeur de metadonnees dans l\'espace de travail', () => {
     expect(await screen.findByRole('heading', { name: 'Spéculations' })).toBeInTheDocument();
     expect(screen.getByLabelText('Spéculation 1 (canonique)')).toHaveValue('porcin');
     const meta = screen.getByRole('heading', { name: 'Entités' }).closest('section')!;
-    await waitFor(() => expect(within(meta).getByText('entite deja fournie par un autre pack')).toBeInTheDocument());
+    // l'avertissement est affiche une seule fois, dans le bandeau commun
+    await waitFor(() => expect(screen.getAllByText('entite deja fournie par un autre pack')).toHaveLength(1));
     expect(screen.getByText('alias porcin deja declare par filiere.x', { selector: 'li.tone-crit' })).toBeInTheDocument();
     // les especes proposees viennent de la pile (species_profile du socle)
     await waitFor(() => expect(within(meta).getByRole('option', { name: /lapin/ })).toBeInTheDocument());
@@ -225,48 +226,93 @@ describe('studio : editeur de metadonnees dans l\'espace de travail', () => {
   });
 });
 
+
+const FORCIBLE = { path: 'entities.animal', message: "type d'entite animal retire alors que 41 sujet(s) en dependent" };
+const draft = () => versions.find((x) => x.id === 'v-porcin-200')!;
+
 describe('studio : demande de forcage et approbation (RG-PAR-04, contre-revue v11 M1)', () => {
-  it('relecture : la demande est affichee AVANT le bouton Approuver', async () => {
+  it('B1 : un brouillon qui ne porte que des erreurs forcables peut etre soumis', async () => {
+    const posted: string[] = [];
     setTransport(
       over((method, url) => {
-        if (method === 'GET' && url.endsWith('/studio/versions/v-org-030')) {
-          const v = versions.find((x) => x.id === 'v-org-030')!;
-          return json(200, { ...v, force_request: FR });
+        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...draft(), status: 'brouillon', force_request: null });
+        if (method === 'POST' && url.endsWith('/validate')) return json(200, { valid: false, errors: [FORCIBLE], forcible: [FORCIBLE], forced_counts: { animal: 41 } });
+        if (method === 'POST' && url.endsWith('/submit')) {
+          posted.push(url);
+          return json(200, { ...draft(), status: 'en_revue' });
         }
         return null;
       }),
     );
-    open('u-mbarga', 'v-org-030', 'protocoles');
-    const btns = await screen.findAllByRole('button', { name: 'Relire et décider' });
-    await userEvent.click(btns[0]);
+    open('u-jeanmarc', 'v-porcin-200', 'protocoles');
+    expect(await screen.findByText(/forçable à la publication/)).toBeInTheDocument();
+    const btn = (await screen.findAllByRole('button', { name: 'Demander la relecture' }))[0];
+    await waitFor(() => expect(btn).toBeEnabled());
+    await userEvent.click(btn);
+    await waitFor(() => expect(posted).toHaveLength(1));
+  });
+
+  it('B1 : une erreur non forcable bloque toujours la demande de relecture', async () => {
+    setTransport(
+      over((method, url) => {
+        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...draft(), status: 'brouillon', force_request: null });
+        if (method === 'POST' && url.endsWith('/validate')) return json(200, { errors: [FORCIBLE, { path: 'entities.animal.species', message: 'espece absente' }], forcible: [FORCIBLE] });
+        return null;
+      }),
+    );
+    open('u-jeanmarc', 'v-porcin-200', 'protocoles');
+    await screen.findByText(/espece absente/);
+    expect((await screen.findAllByRole('button', { name: 'Demander la relecture' }))[0]).toBeDisabled();
+  });
+
+  it('B2 : version approuvee portant une demande de forcage : relire la demande, panneau avant Approuver, POST /reviews', async () => {
+    const reviews: unknown[] = [];
+    setTransport(
+      over((method, url, body) => {
+        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...draft(), status: 'teste', force_request: FR });
+        if (method === 'POST' && url.endsWith('/reviews')) {
+          reviews.push(body);
+          return json(200, { ...draft(), status: 'teste' });
+        }
+        return null;
+      }),
+    );
+    open('u-mbarga', 'v-porcin-200', 'protocoles');
+    await userEvent.click(await screen.findByRole('button', { name: 'Relire la demande de forçage' }));
     const dialog = await screen.findByRole('dialog', { name: 'Relecture vétérinaire' });
     const panel = within(dialog).getByRole('region', { name: 'Demande de forçage' });
     const approve = within(dialog).getByRole('button', { name: 'Approuver' });
     expect(panel.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(panel).toHaveTextContent(/41 dog, 2 batch/);
+    expect(panel).toHaveTextContent(/41 chiens, 2 lots/);
     expect(panel).toHaveTextContent(/Seule une approbation donnée après cette demande/);
+    expect(within(dialog).queryByRole('radio', { name: /Refuser/ })).not.toBeInTheDocument();
     await expectNoSeriousViolations(dialog);
+    await userEvent.click(approve);
+    await waitFor(() => expect(reviews).toEqual([{ decision: 'approuve', comments: '' }]));
   });
 
-  it('publication forcee : motif envoye dans force_entities ; le 422 RG-PAR-04 affiche la demande enregistree', async () => {
+  it('parcours serveur : publication forcee, 422 RG-PAR-04 sans forcible, demande affichee, motif pre-rempli, publication', async () => {
     const sent: unknown[] = [];
+    let requested = false;
     setTransport(
       over((method, url, body) => {
-        const v = versions.find((x) => x.id === 'v-porcin-200')!;
-        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...v, status: 'teste', force_request: null });
-        if (method === 'POST' && url.endsWith('/validate')) {
-          return json(200, { errors: [{ path: 'entities.animal', message: "type d'entite animal retire alors que 41 sujet(s) en dependent" }], forcible: [{ path: 'entities.animal', message: "type d'entite animal retire alors que 41 sujet(s) en dependent" }], forced_counts: { animal: 41 } });
-        }
+        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...draft(), status: 'teste', force_request: null });
+        if (method === 'POST' && url.endsWith('/validate')) return json(200, { errors: [FORCIBLE], forcible: [FORCIBLE], forced_counts: { animal: 41 } });
         if (method === 'POST' && url.endsWith('/publish')) {
           sent.push(body);
-          return json(422, { error: { code: 'BUSINESS_RULE', message: 'Une autre personne doit approuver le forçage.', details: { rule: 'RG-PAR-04', force_request: FR } } });
+          if (!requested) {
+            requested = true;
+            // le vrai 422 RG-PAR-04 : errors + force_request, pas de forcible
+            return json(422, { error: { code: 'BUSINESS_RULE', message: 'Une autre personne doit approuver le forçage.', details: { rule: 'RG-PAR-04', errors: [FORCIBLE], force_request: FR } } });
+          }
+          return json(200, { ...draft(), status: 'publie' });
         }
         return null;
       }),
     );
     open('u-super', 'v-porcin-200', 'protocoles');
     await userEvent.click((await screen.findAllByRole('button', { name: 'Publier' }))[0]);
-    const dialog = await screen.findByRole('dialog', { name: 'Publier la version' });
+    let dialog = await screen.findByRole('dialog', { name: 'Publier la version' });
     const publish = within(dialog).getByRole('button', { name: /Publier à/ });
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /Forcer/ }));
     expect(publish).toBeDisabled();
@@ -275,19 +321,29 @@ describe('studio : demande de forcage et approbation (RG-PAR-04, contre-revue v1
     await userEvent.click(publish);
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ rollout_pct: 10, force_entities: { reason: 'Entite deplacee, sujets repris par le repli' } });
-    const notice = await screen.findByText(/Votre demande de forçage est enregistrée/);
-    expect(notice.closest('[role="alert"]')).toHaveTextContent(/41 dog, 2 batch/);
+    // M3 : il faut l'approbation d'un relecteur, pas « demandez a un publieur »
+    const notice = await screen.findByText(/Demandez à un relecteur d'approuver la demande/);
+    expect(notice.closest('[role="alert"]')).toHaveTextContent(/41 chiens, 2 lots/);
+    expect(notice.closest('[role="alert"]')).not.toHaveTextContent(/rôle publieur/);
+    // M2 : a la reouverture, la case est cochee et le motif est celui de la demande
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Publier' }))[0]);
+    dialog = await screen.findByRole('dialog', { name: 'Publier la version' });
+    expect(within(dialog).getByRole('checkbox', { name: /Forcer/ })).toBeChecked();
+    await waitFor(() => expect(within(dialog).getByLabelText(/Motif du forçage/)).toHaveValue(FR.reason));
+    await userEvent.click(within(dialog).getByRole('button', { name: /Publier à/ }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ force_entities: { reason: FR.reason } });
   });
 
-  it('publication sans forcage : pas de force_entities dans la requete', async () => {
+  it('M1 : sans case visible, aucun force_entities ; l\'etat de forcage repart de zero a la fermeture', async () => {
     const sent: unknown[] = [];
     setTransport(
       over((method, url, body) => {
-        const v = versions.find((x) => x.id === 'v-porcin-200')!;
-        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...v, status: 'teste', force_request: null });
+        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...draft(), status: 'teste', force_request: null });
+        if (method === 'POST' && url.endsWith('/validate')) return json(200, { errors: [], valid: true });
         if (method === 'POST' && url.endsWith('/publish')) {
           sent.push(body);
-          return json(422, { error: { code: 'BUSINESS_RULE', message: 'Erreurs de validation', details: { rule: 'RG-PAR-01', forcible: [{ path: 'entities.animal', message: 'retire' }] } } });
+          return json(422, { error: { code: 'BUSINESS_RULE', message: 'Erreurs de validation', details: { rule: 'RG-PAR-01', forcible: [FORCIBLE] } } });
         }
         return null;
       }),
@@ -295,46 +351,72 @@ describe('studio : demande de forcage et approbation (RG-PAR-04, contre-revue v1
     open('u-super', 'v-porcin-200', 'protocoles');
     await userEvent.click((await screen.findAllByRole('button', { name: 'Publier' }))[0]);
     const dialog = await screen.findByRole('dialog', { name: 'Publier la version' });
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: /Publier à/ }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).not.toHaveProperty('force_entities');
-    // le 422 RG-PAR-01 porte `forcible` : la case apparait
-    expect(await within(dialog).findByRole('checkbox', { name: /Forcer/ })).toBeInTheDocument();
+    // le 422 RG-PAR-01 porte `forcible` : la case apparait, decochee
+    const box = await within(dialog).findByRole('checkbox', { name: /Forcer/ });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Publier' }))[0]);
+    const again = await screen.findByRole('dialog', { name: 'Publier la version' });
+    expect(within(again).getByRole('checkbox', { name: /Forcer/ })).not.toBeChecked();
   });
 
-  it('retour arriere force : raison + motif, et la demande est affichee au refus', async () => {
+  it('retour arriere force : forcable retenu apres le 422 RG-PAR-04, motif pre-rempli, approbation seule', async () => {
     const sent: unknown[] = [];
+    let step = 0;
     setTransport(
       over((method, url, body) => {
-        const v = versions.find((x) => x.id === 'v-porcin-200')!;
-        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...v, status: 'retire', force_request: FR });
+        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...draft(), status: 'retire', force_request: step >= 2 ? FR : null });
         if (method === 'POST' && url.endsWith('/rollback')) {
           sent.push(body);
-          return json(422, { error: { code: 'BUSINESS_RULE', message: 'Approbation requise', details: { rule: 'RG-PAR-04', forcible: [{ path: 'entities.animal', message: 'retire' }], force_request: FR } } });
+          step++;
+          if (step === 1) return json(422, { error: { code: 'BUSINESS_RULE', message: 'Erreurs de validation', details: { rule: 'RG-PAR-01', forcible: [FORCIBLE] } } });
+          return json(422, { error: { code: 'BUSINESS_RULE', message: 'Approbation requise', details: { rule: 'RG-PAR-04', errors: [FORCIBLE], force_request: FR } } });
         }
         return null;
       }),
     );
     open('u-super', 'v-porcin-200', 'protocoles');
     await userEvent.click(await screen.findByRole('button', { name: 'Revenir à cette version' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Revenir à cette version' });
+    let dialog = await screen.findByRole('dialog', { name: 'Revenir à cette version' });
     await userEvent.type(within(dialog).getByLabelText('Raison du retour arrière'), 'regression constatee');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Revenir à cette version' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({ to_version: '2.0.0', reason: 'regression constatee' });
-    expect(await screen.findByText(/Votre demande de forçage est enregistrée/)).toBeInTheDocument();
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: /Forcer/ }));
+    await userEvent.type(within(dialog).getByLabelText(/Motif du forçage/), 'Entite deplacee, repli prevu');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Revenir à cette version' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({ to_version: '2.0.0', reason: 'regression constatee', force_entities: { reason: 'Entite deplacee, repli prevu' } });
+    expect(await screen.findByText(/Demandez à un relecteur d'approuver la demande/)).toBeInTheDocument();
+    // le forcable est retenu et la case est pre-remplie par la demande
+    await userEvent.click(screen.getAllByRole('button', { name: 'Revenir à cette version' })[0]);
+    dialog = await screen.findByRole('dialog', { name: 'Revenir à cette version' });
+    expect(within(dialog).getByRole('checkbox', { name: /Forcer/ })).toBeChecked();
+    expect(within(dialog).getByLabelText(/Motif du forçage/)).toHaveValue(FR.reason);
     // l'approbation d'un retour arriere force ne propose que « Approuver »
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));
     await userEvent.click(screen.getAllByRole('button', { name: 'Relire la demande de forçage' })[0]);
     const review = await screen.findByRole('dialog', { name: 'Relecture vétérinaire' });
     expect(within(review).queryByRole('radio', { name: /Refuser/ })).not.toBeInTheDocument();
+  });
+
+  it('m5 : le retour arriere n\'est pas propose sans le role publieur', async () => {
+    setTransport(over((method, url) => (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200') ? json(200, { ...draft(), status: 'retire', force_request: null }) : null)));
+    open('u-jeanmarc', 'v-porcin-200', 'protocoles');
+    await screen.findAllByRole('button', { name: 'Nouveau brouillon' });
+    expect(screen.queryByRole('button', { name: 'Revenir à cette version' })).not.toBeInTheDocument();
   });
 
   it('nouveau brouillon : numero propose par le serveur, refus affiche sous le champ', async () => {
     const bodies: unknown[] = [];
     setTransport(
       over((method, url, body) => {
-        const v = versions.find((x) => x.id === 'v-porcin-200')!;
-        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...v, status: 'publie', force_request: null });
+        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...draft(), status: 'publie', force_request: null });
         if (method === 'POST' && url.endsWith('/versions')) {
           bodies.push(body);
           return json(422, { error: { code: 'VALIDATION_ERROR', message: 'Version refusée', fields: { version: 'doit être supérieure à 1.4.0 (versions de la base et source du dépôt 1.4.0)' } } });
@@ -346,13 +428,57 @@ describe('studio : demande de forcage et approbation (RG-PAR-04, contre-revue v1
     await userEvent.click(await screen.findByRole('button', { name: 'Nouveau brouillon' }));
     const dialog = await screen.findByRole('dialog', { name: 'Nouveau brouillon' });
     expect(within(dialog).getByText(/source du dépôt comprise/)).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText(/Numéro de version/), '1.0');
+    const field = within(dialog).getByLabelText(/Numéro de version/);
+    await userEvent.type(field, '1.0');
     expect(within(dialog).getByRole('button', { name: 'Créer le brouillon' })).toBeDisabled();
-    await userEvent.clear(within(dialog).getByLabelText(/Numéro de version/));
-    await userEvent.type(within(dialog).getByLabelText(/Numéro de version/), '1.0.0');
+    expect(field).toHaveAccessibleDescription(/Forme attendue/);
+    await userEvent.clear(field);
+    await userEvent.type(field, '1.0.0');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le brouillon' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/source du dépôt 1.4.0/);
+    expect(field).toHaveAccessibleDescription(/source du dépôt 1.4.0/);
     expect(bodies[0]).toEqual({ version: '1.0.0' });
     await expectNoSeriousViolations(dialog);
+  });
+});
+
+describe('studio : saisie des entites conservee entre sections (m3) et focus des fleches (m2)', () => {
+  it('une entite incomplete survit au changement de section', async () => {
+    setTransport(mockTransport);
+    open('u-jeanmarc', 'v-porcin-200', 'metadonnees');
+    await userEvent.click(await screen.findByRole('button', { name: "Ajouter l'entité batch" }, { timeout: 5000 }));
+    expect(screen.getAllByLabelText('Espèce')).toHaveLength(2);
+    await userEvent.click(screen.getByRole('link', { name: /Protocoles/ }));
+    await screen.findByRole('heading', { name: /Porcelets/ }, { timeout: 5000 });
+    await userEvent.click(screen.getByRole('link', { name: /Métadonnées/ }));
+    expect(await screen.findAllByLabelText('Espèce')).toHaveLength(2);
+  });
+
+  it('le focus suit l\'alias deplace', async () => {
+    const content = { pack: 'f', version: '1.0.0', level: 'filiere', objects: [], speculations: ['a', 'b', 'c'], entities: {} } as PackContent;
+    function Harness() {
+      const [c, setC] = useState(content);
+      return (
+        <MetadataEditor
+          content={c}
+          editable
+          update={(fn) =>
+            setC((p) => {
+              const n = structuredClone(p);
+              fn(n);
+              return n;
+            })
+          }
+          species={[]}
+          diseases={[]}
+          i18n={{}}
+          errors={[]}
+        />
+      );
+    }
+    render(<Harness />);
+    await userEvent.click(screen.getByRole('button', { name: 'Descendre la spéculation a' }));
+    expect(screen.getByLabelText('Spéculation 2')).toHaveValue('a');
+    expect(screen.getByRole('button', { name: 'Descendre la spéculation a' })).toHaveFocus();
   });
 });

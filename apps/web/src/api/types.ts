@@ -288,7 +288,11 @@ export interface PaymentMethodOption {
 export interface PlansResponse extends Page<Plan> {
   country?: string;
   currency?: string;
-  /** Fuseau du pays (IANA) s'il est expose par l'API ; sinon l'heure s'affiche dans le fuseau de l'appareil. */
+  /**
+   * Fuseau du pays (IANA), pris du pack pays (ENGINES.md §6). Obligatoire cote API (les autres branches le declarent) :
+   * a passer en `timezone: string` des que l'openapi de la branche d'integration le porte (note R-SPEC-10).
+   * D'ici la, a defaut l'heure s'affiche dans le fuseau de l'appareil.
+   */
   timezone?: string;
   payment_methods?: PaymentMethodOption[];
 }

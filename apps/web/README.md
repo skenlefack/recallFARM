@@ -158,6 +158,7 @@ simulation offsets read from `events[].notifications`; inherited labels fetched 
   l'ecran de relecture affiche `force_request` (motif, sujets par type, demandeur, date) avant « Approuver ».
 - Filtres du tableau de bord : `GET /params/resolved` (`entities`) puis alias canonique du pack ; la maladie n'est jamais envoyee
   (defaut cote serveur). Le serveur simule lit ses filieres des packs (`src/mocks/filieres.ts`).
+- Les textes passent par `lib/i18n.ts` (`lib/i18n-studio.ts`, fr et en) ; le libelle d'une maladie vient de l'i18n des packs (`lib/labels.ts`).
 - Hors perimetre : types de production par defaut (`FarmDetail`, `Workspace`) = Q-PAR-SPEC-02.
 
 ## API assumptions beyond MVP-SCOPE.md

@@ -5,9 +5,9 @@ import { api } from '../../api/endpoints';
 import { coverageColor } from '../../components/charts';
 import { Card, EmptyState, ErrorState, Pill, Seg, Skeleton, SkeletonRows } from '../../components/ui';
 import { useFilieres } from '../../lib/filieres';
-import { asPercent, DISEASE_LABEL, num, weekCode } from '../../lib/format';
+import { asPercent, num, weekCode } from '../../lib/format';
 import { useAuth } from '../auth';
-import { usePageMeta } from '../hooks';
+import { useOrganisation, usePageMeta } from '../hooks';
 import { CoverageCard } from './Dashboard';
 
 export function Campaigns() {
@@ -59,8 +59,10 @@ type Sort = 'rate' | 'zone';
 
 export function Surveillance() {
   usePageMeta('Surveillance', 'Couverture vaccinale par zone · V2 en préparation');
-  const { orgId } = useAuth();
-  const filieres = useFilieres();
+  const auth = useAuth();
+  const orgId = auth.orgId;
+  const org = useOrganisation();
+  const filieres = useFilieres(org.data?.country, !auth.isLoading && (!orgId || !org.isLoading));
   const [picked, setPicked] = useState<string | null>(null);
   // la premiere filiere publiee tant que l'utilisateur n'en a pas choisi une
   const spec = picked ?? filieres.options[0]?.value ?? '';
@@ -91,7 +93,9 @@ export function Surveillance() {
         />
         <Pill tone="blue">Aperçu V2</Pill>
       </div>
-      {!spec && !filieres.isLoading ? (
+      {filieres.isError ? (
+        <ErrorState error={filieres.error} onRetry={() => filieres.refetch()} />
+      ) : !spec && !filieres.isLoading ? (
         <EmptyState title="Aucune filière publiée">La surveillance apparaît dès qu'une filière est publiée dans le studio.</EmptyState>
       ) : q.isLoading || (!spec && filieres.isLoading) ? (
         <div className="grid-main">
@@ -108,7 +112,7 @@ export function Surveillance() {
         <div className="grid-main">
           <Card
             id="zones"
-            title={`Couverture ${DISEASE_LABEL[q.data.coverage.disease] ?? q.data.coverage.disease} par zone`}
+            title={`Couverture ${q.data.coverage.disease_label ?? q.data.coverage.disease} par zone`}
             actions={
               <Seg<Sort>
                 label="Tri"

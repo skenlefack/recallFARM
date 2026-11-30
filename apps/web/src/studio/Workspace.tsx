@@ -26,8 +26,8 @@ import { check } from '../lib/expr';
 import { dateShort, num } from '../lib/format';
 import { useDocumentTitle } from '../pages/public/SiteChrome';
 import { StudioShell, STATUS_CHIP } from './StudioShell';
-import { ForceBox, ForceRequestPanel, forcibleOf, forceRequestOf, validForceReason, type ForceState } from './Force';
-import { MetadataEditor } from './MetadataEditor';
+import { ForceBox, ForceRequestPanel, forceRequestOf, useForce } from './Force';
+import { MetadataEditor, type Row } from './MetadataEditor';
 import { NewDraftDialog } from './NewDraftDialog';
 
 /* ------------------------------------------------------------ sections */
@@ -85,8 +85,8 @@ function firstOfNextMonth(): string {
   return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-01`;
 }
 
-type FourEyes = { message: string; action: 'relire' | 'publier'; forceRequest?: ForceRequestView | null };
-type OnFourEyes = (msg: string, action: 'relire' | 'publier', forceRequest?: ForceRequestView | null) => void;
+type FourEyes = { message: string; action: 'relire' | 'publier' | 'forcer'; forceRequest?: ForceRequestView | null };
+type OnFourEyes = (msg: string, action: 'relire' | 'publier' | 'forcer', forceRequest?: ForceRequestView | null) => void;
 
 /** La demande de forcage du 422 RG-PAR-04 est portee par la version : l'ecran de relecture la lit dans le cache. */
 function keepForceRequest(qc: ReturnType<typeof useQueryClient>, versionId: string, e: unknown) {
@@ -136,7 +136,7 @@ function explainErrors(errors: { path: string; message: string }[], content: Pac
   });
 }
 
-function ValidationNotice({ errors }: { errors: ExplainedError[] }) {
+function ValidationNotice({ errors, forciblePaths }: { errors: ExplainedError[]; forciblePaths?: Set<string> }) {
   if (!errors.length) return null;
   const real = errors.filter((e) => !e.inheritedFrom);
   return (
@@ -155,6 +155,7 @@ function ValidationNotice({ errors }: { errors: ExplainedError[] }) {
               </span>
             )}
             <span className="muted mono small"> · {e.path}</span>
+            {forciblePaths?.has(e.path) && <span className="tone-warn small"> · {t('force.forcible')}</span>}
           </li>
         ))}
       </ul>
@@ -232,8 +233,8 @@ function DiffPanel({ versionId, rev }: { versionId: string; rev: string }) {
 function ReviewDialog({ open, onClose, version, onFourEyes }: { open: boolean; onClose: () => void; version: PackVersion; onFourEyes: OnFourEyes }) {
   const qc = useQueryClient();
   const { me } = useAuth();
-  // une version retiree ne peut qu'etre approuvee (approbation d'un retour arriere force)
-  const retired = version.status === 'retire';
+  // une version retiree ou approuvee (demande de forcage) ne peut qu'etre approuvee ; le serveur n'en change pas le statut
+  const retired = version.status === 'retire' || version.status === 'teste';
   const toast = useToast();
   const [decision, setDecision] = useState<'approuve' | 'refuse'>('approuve');
   const [comments, setComments] = useState('');
@@ -242,7 +243,7 @@ function ReviewDialog({ open, onClose, version, onFourEyes }: { open: boolean; o
     onSuccess: (v) => {
       qc.setQueryData(['studio-version', version.id], (old: PackVersion | undefined) => ({ ...old, ...v, content: old?.content ?? v.content }));
       qc.invalidateQueries({ queryKey: ['studio-packs'] });
-      toast(decision === 'approuve' ? 'Version approuvée : elle peut être publiée.' : 'Version renvoyée à son auteur avec vos commentaires.');
+      toast(version.force_request ? t('force.approved') : decision === 'approuve' ? 'Version approuvée : elle peut être publiée.' : 'Version renvoyée à son auteur avec vos commentaires.');
       onClose();
     },
     onError: (e) => {
@@ -299,9 +300,9 @@ function PublishDialog({ open, onClose, version, onFourEyes, forcible, counts }:
   const qc = useQueryClient();
   const toast = useToast();
   const [pct, setPct] = useState(10);
-  const [force, setForce] = useState<ForceState>({ on: false, reason: '' });
+  const force = useForce(open, version.force_request, forcible);
   const m = useMutation({
-    mutationFn: () => api.publishVersion(version.id, pct, force.on ? { reason: force.reason.trim() } : undefined),
+    mutationFn: () => api.publishVersion(version.id, pct, force.payload),
     onSuccess: (v) => {
       qc.setQueryData(['studio-version', version.id], (old: PackVersion | undefined) => ({ ...old, ...v, content: old?.content ?? v.content }));
       qc.invalidateQueries({ queryKey: ['studio-packs'] });
@@ -309,13 +310,14 @@ function PublishDialog({ open, onClose, version, onFourEyes, forcible, counts }:
       onClose();
     },
     onError: (e) => {
+      force.remember(e);
       if (e instanceof ApiError && e.rule === 'RG-PAR-04') {
-        onFourEyes(e.message, 'publier', keepForceRequest(qc, version.id, e));
+        const fr = keepForceRequest(qc, version.id, e);
+        onFourEyes(e.message, fr ? 'forcer' : 'publier', fr);
         onClose();
       }
     },
   });
-  const allForcible = [...forcible, ...forcibleOf(m.error).filter((f) => !forcible.some((x) => x.path === f.path))];
   return (
     <Dialog
       open={open}
@@ -327,7 +329,7 @@ function PublishDialog({ open, onClose, version, onFourEyes, forcible, counts }:
           <button type="button" className="btn btn-ghost" onClick={onClose}>
             Annuler
           </button>
-          <button type="button" className="btn btn-primary" disabled={m.isPending || (force.on && !validForceReason(force.reason))} onClick={() => m.mutate()}>
+          <button type="button" className="btn btn-primary" disabled={m.isPending || force.blocked} onClick={() => m.mutate()}>
             {m.isPending ? 'Publication…' : `Publier à ${pct} %`}
           </button>
         </>
@@ -342,7 +344,7 @@ function PublishDialog({ open, onClose, version, onFourEyes, forcible, counts }:
           </label>
         ))}
       </fieldset>
-      <ForceBox forcible={allForcible} counts={counts} value={force} onChange={setForce} />
+      <ForceBox forcible={force.forcible} counts={counts} value={force.value} onChange={force.setValue} />
       {m.error && !(m.error instanceof ApiError && m.error.rule === 'RG-PAR-04') && <div style={{ marginTop: 12 }}><ErrorState compact error={m.error} /></div>}
     </Dialog>
   );
@@ -353,18 +355,20 @@ function RollbackDialog({ open, onClose, version, onFourEyes }: { open: boolean;
   const qc = useQueryClient();
   const toast = useToast();
   const [reason, setReason] = useState('');
-  const [force, setForce] = useState<ForceState>({ on: false, reason: '' });
+  const force = useForce(open, version.force_request, []);
   const m = useMutation({
-    mutationFn: () => api.rollback(version.pack, { to_version: version.version, reason: reason.trim(), ...(force.on ? { force_entities: { reason: force.reason.trim() } } : {}) }),
+    mutationFn: () => api.rollback(version.pack, { to_version: version.version, reason: reason.trim(), ...(force.payload ? { force_entities: force.payload } : {}) }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['studio-packs'] });
       qc.invalidateQueries({ queryKey: ['studio-version', version.id] });
-      toast(`${version.pack} revient à la version ${version.version}.`);
+      toast(t('rollback.done', { pack: version.pack, version: version.version }));
       onClose();
     },
     onError: (e) => {
+      force.remember(e);
       if (e instanceof ApiError && e.rule === 'RG-PAR-04') {
-        onFourEyes(e.message, 'publier', keepForceRequest(qc, version.id, e));
+        const fr = keepForceRequest(qc, version.id, e);
+        onFourEyes(e.message, fr ? 'forcer' : 'publier', fr);
         onClose();
       }
     },
@@ -373,30 +377,30 @@ function RollbackDialog({ open, onClose, version, onFourEyes }: { open: boolean;
     <Dialog
       open={open}
       onClose={() => (m.reset(), onClose())}
-      title="Revenir à cette version"
-      description={`${version.pack} ${version.version} redevient la version servie.`}
+      title={t('rollback.title')}
+      description={t('rollback.desc', { pack: version.pack, version: version.version })}
       footer={
         <>
           <button type="button" className="btn btn-ghost" onClick={onClose}>
-            Annuler
+            {t('draft.cancel')}
           </button>
-          <button type="button" className="btn btn-primary" disabled={m.isPending || !reason.trim() || (force.on && !validForceReason(force.reason))} onClick={() => m.mutate()}>
-            {m.isPending ? 'Retour arrière…' : 'Revenir à cette version'}
+          <button type="button" className="btn btn-primary" disabled={m.isPending || !reason.trim() || force.blocked} onClick={() => m.mutate()}>
+            {m.isPending ? t('rollback.busy') : t('rollback.btn')}
           </button>
         </>
       }
     >
       <div className="field">
-        <label htmlFor="rb-reason">Raison du retour arrière</label>
+        <label htmlFor="rb-reason">{t('rollback.reason')}</label>
         <textarea id="rb-reason" className="input" value={reason} onChange={(e) => setReason(e.target.value)} data-autofocus />
       </div>
-      <ForceBox forcible={forcibleOf(m.error)} value={force} onChange={setForce} />
+      <ForceBox forcible={force.forcible} value={force.value} onChange={force.setValue} />
       {m.error && !(m.error instanceof ApiError && m.error.rule === 'RG-PAR-04') && <div style={{ marginTop: 12 }}><ErrorState compact error={m.error} /></div>}
     </Dialog>
   );
 }
 
-export function FourEyesNotice({ message, action, reviewer, onClose, forceRequest }: { message: string; action: 'relire' | 'publier'; reviewer?: string; onClose: () => void; forceRequest?: ForceRequestView | null }) {
+export function FourEyesNotice({ message, action, reviewer, onClose, forceRequest }: { message: string; action: 'relire' | 'publier' | 'forcer'; reviewer?: string; onClose: () => void; forceRequest?: ForceRequestView | null }) {
   const { me } = useAuth();
   return (
     <div className="four-eyes" role="alert">
@@ -410,15 +414,14 @@ export function FourEyesNotice({ message, action, reviewer, onClose, forceReques
       <div>
         <b>Règle des quatre yeux · RG-PAR-04</b>
         <p>{message}</p>
-        <p>
-          Demandez à {reviewer ? <b>{reviewer}</b> : 'un autre référent'} de {action === 'publier' ? 'publier' : 'relire'} cette version{action === 'publier' ? ' (rôle publieur)' : ''}. Cette règle protège les éleveurs d'une erreur de protocole non relue.
-        </p>
-        {forceRequest && (
-          <>
-            <p>Votre demande de forçage est enregistrée. Une autre personne doit l'approuver, puis vous relancez l'action.</p>
-            <ForceRequestPanel request={forceRequest} meId={me?.id} />
-          </>
+        {action === 'forcer' ? (
+          <p>{t('force.ask')}</p>
+        ) : (
+          <p>
+            Demandez à {reviewer ? <b>{reviewer}</b> : 'un autre référent'} de {action === 'publier' ? 'publier' : 'relire'} cette version{action === 'publier' ? ' (rôle publieur)' : ''}. Cette règle protège les éleveurs d'une erreur de protocole non relue.
+          </p>
         )}
+        {forceRequest && <ForceRequestPanel request={forceRequest} meId={me?.id} />}
       </div>
       <button type="button" className="icon-btn-light" aria-label="Fermer le message" onClick={onClose}>
         ×
@@ -428,7 +431,7 @@ export function FourEyesNotice({ message, action, reviewer, onClose, forceReques
 }
 
 function Circuit({ version, onReview, onPublish, onRollback, fourEyes, clearFourEyes, isAuthor }: { version: PackVersion & { assigned_reviewer_name?: string }; onReview: () => void; onPublish: () => void; onRollback: () => void; fourEyes: FourEyes | null; clearFourEyes: () => void; isAuthor: boolean }) {
-  const { me } = useAuth();
+  const { me, can } = useAuth();
   const review = [...version.reviews].reverse()[0];
   const reviewer = review?.reviewer_name ?? version.assigned_reviewer_name;
   const s = version.status;
@@ -475,14 +478,16 @@ function Circuit({ version, onReview, onPublish, onRollback, fourEyes, clearFour
           </div>
         </li>
       </ol>
-      {version.status === 'retire' && (
+      {(version.status === 'retire' || (s === 'teste' && version.force_request)) && (
         <div className="stack" style={{ gap: 8, marginBottom: 8 }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onRollback}>
-            Revenir à cette version
-          </button>
+          {version.status === 'retire' && can('param_publisher') && (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onRollback}>
+              {t('rollback.btn')}
+            </button>
+          )}
           {version.force_request && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onReview}>
-              Relire la demande de forçage
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onReview} title={isAuthor ? 'Relecture réservée à une autre personne que l’auteur' : undefined}>
+              {t('force.review.btn')}
             </button>
           )}
         </div>
@@ -1106,6 +1111,11 @@ export default function Workspace() {
   const [publishing, setPublishing] = useState(false);
   const [fourEyes, setFourEyes] = useState<FourEyes | null>(null);
   const [rollingBack, setRollingBack] = useState(false);
+  // lignes d'entites en cours de saisie : conservees quand on change de section
+  const rowsStore = useRef<Row[] | null>(null);
+  useEffect(() => {
+    rowsStore.current = null;
+  }, [versionId]);
   const [drafting, setDrafting] = useState(false);
 
   useEffect(() => {
@@ -1196,7 +1206,7 @@ export default function Workspace() {
           <li key={s.key} className={s.key === 'libelles' ? 'span2' : undefined}>
             <NavLink to={`/admin/studio/v/${versionId}/${s.key}`} className={({ isActive }) => `tile${s.key === 'libelles' ? ' row' : ''}${isActive || (s.key === 'protocoles' && !section) ? ' active' : ''}`}>
               <span className="tile-icon">{s.icon}</span>
-              <span className="tile-label">{s.label}</span>
+              <span className="tile-label">{s.key === 'metadonnees' ? t('meta.section') : s.label}</span>
               {content && <span className="tile-count">{counts(s)}</span>}
             </NavLink>
           </li>
@@ -1215,11 +1225,12 @@ export default function Workspace() {
     </>
   );
 
-  const valWarnings: ValidationIssue[] = validation.data?.warnings ?? [];
   const codesOf = (kind: string) => [...new Set([...inherited.objects.values()].filter((x) => x.obj.kind === kind).map((x) => x.obj.code).concat((content?.objects ?? []).filter((o) => o.kind === kind).map((o) => o.code)))];
   const valErrors = validation.data?.errors ?? [];
   const explained = content ? explainErrors(valErrors, content, inherited) : [];
-  const blocking = explained.filter((e) => !e.inheritedFrom);
+  const forciblePaths = new Set((validation.data?.forcible ?? []).map((f) => f.path));
+  // une erreur forcable se decide a la publication (le serveur accepte la soumission) : elle ne bloque pas la demande de relecture
+  const blocking = explained.filter((e) => !e.inheritedFrom && !forciblePaths.has(e.path));
   const status = version?.status;
   const primary =
     status === 'brouillon' ? (
@@ -1254,10 +1265,10 @@ export default function Workspace() {
           {editable && save === 'saved' && <span className="tone-ok small">Enregistré · validation en continu</span>}
           {save === 'error' && <span className="tone-crit small">Échec de l'enregistrement : {errorMessage(saveErr)}</span>}
         </div>
-        <ValidationNotice errors={explained} />
+        <ValidationNotice errors={explained} forciblePaths={forciblePaths} />
         <WarningsNotice warnings={validation.data?.warnings ?? []} />
         {sec.key === 'metadonnees' ? (
-          <MetadataEditor key={version.id} content={content} editable={editable} update={update} species={codesOf('species_profile')} diseases={codesOf('disease')} i18n={inherited.i18n} errors={valErrors} warnings={valWarnings} />
+          <MetadataEditor key={version.id} content={content} editable={editable} update={update} species={codesOf('species_profile')} diseases={codesOf('disease')} i18n={inherited.i18n} errors={valErrors} rowsStore={rowsStore} />
         ) : sec.key === 'protocoles' ? (
           <ProtocolEditor version={version} content={content} editable={editable} update={update} rev={rev} validation={valErrors} primary={primary} i18n={inherited.i18n} />
         ) : sec.key === 'formulaires' ? (

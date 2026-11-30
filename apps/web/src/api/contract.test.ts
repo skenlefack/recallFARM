@@ -1,9 +1,9 @@
 /**
  * Tests de contrat (R-SPEC-10) : les types web utilises pour le forcage et les filieres sont alignes sur apps/api/openapi.json,
- * et aucune espece ni maladie n'est ecrite dans le code neuf.
+ * et aucune espece ni maladie n'est ecrite dans le code (garde-fou).
  */
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FORCE_REASON_MAX, FORCE_REASON_MIN } from '../studio/Force';
 import type { ForceRequestView, ResolvedParams, ValidationResult } from './types';
@@ -17,13 +17,15 @@ const schema = (name: string): Schema => doc.components.schemas[name];
 const keys = (o: object) => Object.keys(o).sort();
 
 describe('contrat openapi.json', () => {
-  it('ForceRequestView : meme forme que le type web', () => {
-    const sample: ForceRequestView = { reason: 'Entite dog deplacee', subjects: { dog: 41 }, requested_by: null, at: '2026-11-29T10:00:00Z' };
+  it('ForceRequestView : les cles du type web sont exactement celles de openapi.json', () => {
+    // `satisfies Record<keyof ForceRequestView, ...>` : une cle ajoutee ou retiree au type ne compile plus sans cette liste
+    const typed = { reason: 'string', subjects: 'object', requested_by: 'string|null', at: 'date-time' } satisfies Record<keyof ForceRequestView, string>;
     const s = schema('ForceRequestView');
-    expect(keys(s.properties!)).toEqual(keys(sample));
-    expect([...s.required!].sort()).toEqual(keys(sample));
+    expect(keys(s.properties!)).toEqual(keys(typed));
+    expect([...s.required!].sort()).toEqual(keys(typed));
     expect(s.properties!.requested_by.type).toEqual(['string', 'null']);
     expect(s.properties!.subjects.additionalProperties).toEqual({ type: 'integer' });
+    expect(s.properties!.at.format).toBe('date-time');
   });
 
   it('force_entities : motif de 10 a 1000 caracteres, en publication et en retour arriere', () => {
@@ -71,29 +73,80 @@ describe('contrat openapi.json', () => {
     expect(schema('CreateDraftDto').properties!.version).toBeDefined();
   });
 
-  it('validation : avertissements et forcible sont du type ValidationResult', () => {
-    const v: ValidationResult = { errors: [], warnings: [{ path: 'timezone', message: 'm' }], forcible: [{ path: 'entities.dog', message: 'm' }], forced_counts: { dog: 1 } };
-    expect(keys(v)).toEqual(['errors', 'forced_counts', 'forcible', 'warnings']);
+  it('validation : le type web suit ce que renvoie studio.service.ts (openapi ne decrit pas encore la reponse de /validate)', () => {
+    const typed = { valid: 1, errors: 1, warnings: 1, forcible: 1, forced_counts: 1 } satisfies Record<keyof ValidationResult, 1>;
+    const post = doc.paths['/v1/studio/versions/{id}/validate'].post as { responses: Record<string, { content?: Record<string, { schema: Schema }> }> };
+    const documented = post.responses['200'].content?.['application/json']?.schema;
+    if (documented) {
+      expect(keys(documented.properties!)).toEqual(keys(typed));
+    } else {
+      // pas de schema : la source du serveur fait foi (demande de contrat Studio_validate ouverte dans requests.md)
+      const service = readFileSync(resolve(root, 'apps/api/src/studio/studio.service.ts'), 'utf8');
+      const block = service.slice(service.indexOf('async validate('));
+      const ret = block.slice(block.indexOf('return {'), block.indexOf('};', block.indexOf('return {')));
+      for (const k of keys(typed)) expect(ret).toContain(k === 'valid' ? 'valid:' : k);
+    }
   });
 });
 
-describe('aucune espece ni maladie dans le code neuf (Q-PAR-SPEC-01)', () => {
-  const WORDS = /\b(volaille|chien|porcin|bovin|lapin|petits_ruminants|newcastle|rage|ponte|chair|poulet|canin)\b/i;
-  const QUOTED = /['"`](volaille|chien|porcin|bovin|lapin|petits_ruminants|newcastle|rage)['"`]/;
-  const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '');
-  const read = (rel: string) => strip(readFileSync(resolve(root, 'apps/web', rel), 'utf8'));
+describe('aucune espece ni maladie dans le code (Q-PAR-SPEC-01)', () => {
+  // Garde-fou, pas une preuve : il ne trouve que les mots de cette liste. Il lit TOUS les fichiers source (hors tests et hors
+  // mocks) et ne retire que les commentaires entiers, jamais les chaines. Les fichiers listes ci-dessous sont les seuls a en
+  // contenir : textes de presentation du site public, valeurs d'exemple, et le perimetre de Q-PAR-SPEC-02 (types de production
+  // par defaut). Un nouveau fichier source qui nomme une espece ou une maladie fait echouer ce test.
+  const WORDS = /\b(volaille|chien|chiens|porcin|porcins|bovin|lapin|petits_ruminants|newcastle|rage|ponte|chair|poulet|canin|pondeuses?)\b/i;
+  const LEGACY: Record<string, string> = {
+    'src/admin/pages/Exports.tsx': 'gabarit CSV d\'import (exemple)',
+    'src/admin/pages/FarmDetail.tsx': 'Q-PAR-SPEC-02',
+    'src/admin/pages/V2Pages.tsx': 'texte de presentation de la V2',
+    'src/lib/format.ts': 'SPECULATION_LABEL (libelles d\'affichage), hors perimetre de R-SPEC-10',
+    'src/lib/i18n-studio.ts': 'libelle du type d\'entite `dog` du modele de donnees',
+    'src/pages/public/Home.tsx': 'site public',
+    'src/pages/public/Verify.tsx': 'site public',
+    'src/studio/Workspace.tsx': 'Q-PAR-SPEC-02',
+  };
+  const strip = (s: string) =>
+    s
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .split('\n')
+      .filter((l) => !l.trim().startsWith('//'))
+      .join('\n');
+  const files = (dir: string, out: string[] = []): string[] => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      if (statSync(p).isDirectory()) {
+        if (name !== 'mocks' && name !== 'test') files(p, out);
+      } else if (/\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name)) out.push(p);
+    }
+    return out;
+  };
+  const src = resolve(root, 'apps/web/src');
+  const hits = files(src)
+    .filter((f) => WORDS.test(strip(readFileSync(f, 'utf8'))))
+    .map((f) => `src/${relative(src, f).split(sep).join('/')}`)
+    .sort();
 
-  it.each(['src/studio/Force.tsx', 'src/studio/MetadataEditor.tsx', 'src/studio/NewDraftDialog.tsx', 'src/lib/filieres.ts', 'src/mocks/filieres.ts'])('%s', (f) => {
-    expect(existsSync(resolve(root, 'apps/web', f))).toBe(true);
-    expect(read(f).match(WORDS)).toBeNull();
+  it('seuls les fichiers connus nomment une espece ou une maladie', () => {
+    expect(hits).toEqual(Object.keys(LEGACY).sort());
   });
 
-  it.each(['src/admin/pages/Dashboard.tsx', 'src/admin/pages/V2Pages.tsx', 'src/api/types.ts', 'src/api/endpoints.ts'])('%s : pas de code d\'espece ou de maladie entre guillemets', (f) => {
-    expect(read(f).match(QUOTED)).toBeNull();
+  it('le detecteur reconnait un mot meme dans une chaine apres un commentaire de fin de ligne', () => {
+    expect(WORDS.test(strip("const x = 1; // ok\nconst y = 'newcastle';"))).toBe(true);
+    expect(WORDS.test(strip('// newcastle\n/* rage */\nconst z = 1;'))).toBe(false);
+  });
+
+  it('le serveur simule lit ses filieres des packs : plus de liste fermee ni de maladie par defaut', () => {
+    const server = readFileSync(resolve(src, 'mocks/server.ts'), 'utf8');
+    expect(server).not.toMatch(/petits_ruminants|'lapin'|'bovin'/);
+    const dbSource = readFileSync(resolve(src, 'mocks/db.ts'), 'utf8');
+    const from = dbSource.indexOf('export function dashboard');
+    expect(from).toBeGreaterThan(0);
+    const rest = dbSource.slice(from + 10);
+    const next = rest.search(/\nexport /);
+    expect(rest.slice(0, next > 0 ? next : undefined)).not.toMatch(WORDS);
   });
 
   it('Speculation est un texte, la liste fermee a disparu', () => {
-    expect(read('src/api/types.ts')).toMatch(/export type Speculation = string;/);
-    expect(read('src/mocks/server.ts')).not.toMatch(/petits_ruminants/);
+    expect(readFileSync(resolve(src, 'api/types.ts'), 'utf8')).toMatch(/export type Speculation = string;/);
   });
 });

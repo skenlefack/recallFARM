@@ -166,18 +166,6 @@ export const SPECULATION_LABEL: Record<string, string> = {
   lapin: 'Lapins',
 };
 
-export const DISEASE_LABEL: Record<string, string> = {
-  newcastle: 'Newcastle',
-  gumboro: 'Gumboro',
-  marek: 'Marek',
-  variole_aviaire: 'Variole aviaire',
-  bronchite_infectieuse: 'Bronchite infectieuse',
-  rage: 'Rage',
-  chppil: 'CHPPiL',
-  parvovirose: 'Parvovirose',
-  mycoplasme: 'Mycoplasme',
-};
-
 export const ROLE_LABEL: Record<string, string> = {
   admin: 'Administrateur',
   agent: 'Agent de terrain',

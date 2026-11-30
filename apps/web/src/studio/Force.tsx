@@ -1,12 +1,13 @@
 /**
  * Forcage de l'erreur « type d'entite retire ou change d'espece » (ENGINES.md §4.5, RG-PAR-04, R-SPEC-10).
- * - ForceBox : case « forcer » + motif, en publication comme en retour arriere ;
+ * - useForce + ForceBox : case « forcer » + motif, en publication comme en retour arriere ;
  * - ForceRequestPanel : la demande enregistree (motif, sujets par type, demandeur, date), a lire AVANT d'approuver.
  */
-import { useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { ApiError } from '../api/client';
 import type { ForceRequestView, ValidationIssue } from '../api/types';
 import { dateTime } from '../lib/format';
+import { t } from '../lib/i18n';
 
 export const FORCE_REASON_MIN = 10;
 export const FORCE_REASON_MAX = 1000;
@@ -30,14 +31,48 @@ export function forcibleOf(e: unknown): ValidationIssue[] {
   return Array.isArray(f) ? (f as ValidationIssue[]) : [];
 }
 
+/** « 41 chiens, 2 lots » : libelle du type du modele de donnees, jamais le code. */
 export function subjectsText(subjects: Record<string, number>): string {
-  const parts = Object.entries(subjects).map(([type, n]) => `${n} ${type}`);
-  return parts.length ? parts.join(', ') : 'aucun sujet compté';
+  const parts = Object.entries(subjects).map(([type, n]) => {
+    const key = `entity.type.${type}`;
+    const label = t(key);
+    return `${n} ${label === key ? type : label}`;
+  });
+  return parts.length ? parts.join(', ') : t('entity.none');
 }
 
 export interface ForceState {
   on: boolean;
   reason: string;
+}
+
+/**
+ * Etat du forcage d'un dialogue. Le motif est pre-rempli avec celui de la demande enregistree (une nouvelle demande
+ * naitrait du moindre changement) ; l'etat repart de zero a chaque ouverture ; `payload` n'existe que si la case est visible.
+ */
+export function useForce(open: boolean, request: ForceRequestView | null | undefined, known: ValidationIssue[]) {
+  const [value, setValue] = useState<ForceState>({ on: !!request, reason: request?.reason ?? '' });
+  const [seen, setSeen] = useState<ValidationIssue[]>([]);
+  const requestReason = request?.reason;
+  useEffect(() => {
+    if (open) setValue({ on: requestReason !== undefined, reason: requestReason ?? '' });
+  }, [open, requestReason]);
+  const forcible = [...known, ...seen.filter((f) => !known.some((k) => k.path === f.path))];
+  const visible = forcible.length > 0;
+  return {
+    value,
+    setValue,
+    forcible,
+    /** La case est cochee, visible et le motif valide. */
+    payload: visible && value.on && validForceReason(value.reason) ? { reason: value.reason.trim() } : undefined,
+    /** Case cochee sans motif valide : l'action reste desactivee. */
+    blocked: visible && value.on && !validForceReason(value.reason),
+    /** Retient la liste forcable d'un 422 (le 422 RG-PAR-04 reel n'en porte pas). */
+    remember: (e: unknown) => {
+      const f = forcibleOf(e);
+      if (f.length) setSeen(f);
+    },
+  };
 }
 
 export function ForceBox({ forcible, counts, value, onChange }: { forcible: ValidationIssue[]; counts?: Record<string, number>; value: ForceState; onChange: (v: ForceState) => void }) {
@@ -46,7 +81,7 @@ export function ForceBox({ forcible, counts, value, onChange }: { forcible: Vali
   const bad = value.on && !validForceReason(value.reason);
   return (
     <fieldset className="stack force-box" style={{ border: '1px solid var(--line, #d9dee5)', borderRadius: 10, padding: 12, margin: '12px 0 0', gap: 8 }}>
-      <legend style={{ fontSize: 13, fontWeight: 600, padding: '0 6px' }}>Type d'entité retiré ou changé d'espèce</legend>
+      <legend style={{ fontSize: 13, fontWeight: 600, padding: '0 6px' }}>{t('force.box.legend')}</legend>
       <ul className="help-list">
         {forcible.map((f) => (
           <li key={f.path}>
@@ -54,29 +89,30 @@ export function ForceBox({ forcible, counts, value, onChange }: { forcible: Vali
           </li>
         ))}
       </ul>
-      {counts && Object.keys(counts).length > 0 && <p className="muted small">Sujets concernés : {subjectsText(counts)}.</p>}
+      {counts && Object.keys(counts).length > 0 && <p className="muted small">{t('force.box.subjects', { subjects: subjectsText(counts) })}</p>}
       <label className="method">
         <input type="checkbox" checked={value.on} onChange={(e) => onChange({ ...value, on: e.target.checked })} />
-        Forcer malgré cette erreur
+        {t('force.box.check')}
       </label>
-      <p className="muted small">
-        Le forçage n'est accepté qu'avec l'approbation d'une autre personne, de rôle relecteur, donnée après votre demande. Sans elle, la demande est enregistrée et l'action reste refusée.
-      </p>
+      <p className="muted small">{t('force.box.rule')}</p>
       {value.on && (
         <div className="field">
-          <label htmlFor={`${id}-reason`}>Motif du forçage ({FORCE_REASON_MIN} à {FORCE_REASON_MAX} caractères)</label>
+          <label htmlFor={`${id}-reason`}>{t('force.box.reason', { min: String(FORCE_REASON_MIN), max: String(FORCE_REASON_MAX) })}</label>
           <textarea
             id={`${id}-reason`}
             className="input"
             value={value.reason}
             maxLength={FORCE_REASON_MAX}
             aria-invalid={bad}
-            aria-describedby={bad ? `${id}-err` : undefined}
+            aria-describedby={`${id}-new${bad ? ` ${id}-err` : ''}`}
             onChange={(e) => onChange({ ...value, reason: e.target.value })}
           />
+          <p id={`${id}-new`} className="muted small">
+            {t('force.box.newRequest')}
+          </p>
           {bad && (
             <p id={`${id}-err`} className="form-error" role="alert">
-              Le motif doit faire au moins {FORCE_REASON_MIN} caractères.
+              {t('force.box.reasonBad', { min: String(FORCE_REASON_MIN) })}
             </p>
           )}
         </div>
@@ -88,25 +124,23 @@ export function ForceBox({ forcible, counts, value, onChange }: { forcible: Vali
 export function ForceRequestPanel({ request, meId }: { request: ForceRequestView; meId?: string }) {
   const mine = !!meId && request.requested_by === meId;
   return (
-    <section className="notice notice-warn force-request" aria-label="Demande de forçage">
-      <b>Demande de forçage à examiner avant d'approuver</b>
+    <section className="notice notice-warn force-request" aria-label={t('force.req.aria')}>
+      <b>{t('force.req.title')}</b>
       <ul className="help-list" style={{ margin: '8px 0' }}>
         <li>
-          <b>Motif</b> : « {request.reason} »
+          <b>{t('force.req.reason')}</b> : « {request.reason} »
         </li>
         <li>
-          <b>Sujets concernés</b> : {subjectsText(request.subjects)}
+          <b>{t('force.req.subjects')}</b> : {subjectsText(request.subjects)}
         </li>
         <li>
-          <b>Demandeur</b> : {request.requested_by ? (mine ? 'vous' : <span className="mono">{request.requested_by}</span>) : 'inconnu'}
+          <b>{t('force.req.by')}</b> : {request.requested_by ? (mine ? t('force.req.me') : <span className="mono">{request.requested_by}</span>) : t('force.req.unknown')}
         </li>
         <li>
-          <b>Date</b> : {dateTime(request.at)}
+          <b>{t('force.req.at')}</b> : {dateTime(request.at)}
         </li>
       </ul>
-      <p className="small">
-        Seule une approbation donnée après cette demande, par une autre personne que son auteur, lève l'erreur et autorise le forçage. Une approbation donnée avant ne compte pas ; si le motif ou les types forcés changent, une nouvelle demande est à approuver.
-      </p>
+      <p className="small">{t('force.req.rule')}</p>
     </section>
   );
 }

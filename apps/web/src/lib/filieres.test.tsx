@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import Dashboard from '../admin/pages/Dashboard';
@@ -11,8 +11,10 @@ import { mockTransport } from '../mocks/server';
 import { expectNoSeriousViolations } from '../test/a11y';
 import { renderApp } from '../test/utils';
 import { buildFilieres, packsOf } from './filieres';
+import { setLocale } from './i18n';
 
 afterEach(() => {
+  setLocale('fr');
   setTransport(null);
   session.clear();
 });
@@ -63,7 +65,46 @@ function spy(): { urls: string[]; transport: Transport } {
   };
 }
 
+describe('filtres : doublons, pays et langue', () => {
+  it('deux packs de meme alias canonique donnent une seule option', () => {
+    const res: ResolvedParams = {
+      entities: {
+        batch: { species: 'espece_a', pack: 'filiere.a@1.0.0', source: 'implicite' },
+        animal: { species: 'espece_a', pack: 'filiere.b@1.0.0', source: 'implicite' },
+      },
+    };
+    expect(buildFilieres(res, [undefined, undefined])).toHaveLength(1);
+  });
+});
+
 describe('filtres du tableau de bord', () => {
+  it('suivent le pays de l organisation et la langue courante ; une erreur de lecture est signalee', async () => {
+    setLocale('en');
+    const urls: string[] = [];
+    setTransport(async (m, u, i) => {
+      urls.push(u);
+      if (u.includes('/params/resolved')) {
+        return u.includes('country=CM')
+          ? new Response(JSON.stringify({ entities: { batch: { species: 'espece_a', pack: 'filiere.a@1.0.0', source: 'implicite' } }, i18n: { fr: { espece_a: 'Espèce A' }, en: { espece_a: 'Species A' } } }), { status: 200, headers: { 'content-type': 'application/json' } })
+          : new Response(JSON.stringify({ error: { code: 'SERVER_ERROR', message: 'panne' } }), { status: 500, headers: { 'content-type': 'application/json' } });
+      }
+      if (u.includes('/params/packs/')) return new Response(JSON.stringify({ pack: 'filiere.a', version: '1.0.0', content: { pack: 'filiere.a', version: '1.0.0', level: 'filiere', objects: [] } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return mockTransport(m, u, i);
+    });
+    session.setTokens('mock-at.u-aicha.1', 'mock-rt.u-aicha.1', 'login');
+    renderApp(<Dashboard />);
+    expect(await screen.findByRole('button', { name: 'Species A' }, { timeout: 4000 })).toBeInTheDocument();
+    expect(urls.some((u) => u.includes('/params/resolved') && u.includes('country=CM'))).toBe(true);
+  });
+
+  it('erreur de /params/resolved : message et bouton Reessayer', async () => {
+    setTransport(async (m, u, i) => (u.includes('/params/resolved') ? new Response(JSON.stringify({ error: { code: 'SERVER_ERROR', message: 'panne' } }), { status: 500, headers: { 'content-type': 'application/json' } }) : mockTransport(m, u, i)));
+    session.setTokens('mock-at.u-aicha.1', 'mock-rt.u-aicha.1', 'login');
+    renderApp(<Dashboard />);
+    expect(await screen.findByText(/filières publiées sont indisponibles/, {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Réessayer' })).toBeInTheDocument();
+  });
+
   it('viennent des filieres publiees ; la maladie est laissee au serveur', async () => {
     const s = spy();
     setTransport(s.transport);
@@ -76,10 +117,10 @@ describe('filtres du tableau de bord', () => {
     const group = await screen.findByRole('group', { name: 'Filière' });
     expect(within(group).getByRole('button', { name: 'Toutes filières' })).toBeInTheDocument();
     // libelles = i18n du pack, alias canonique = premiere speculation
-    expect(await within(group).findByRole('button', { name: 'Volaille' }, { timeout: 4000 })).toBeInTheDocument();
-    expect(within(group).getByRole('button', { name: 'Chien' })).toBeInTheDocument();
-    expect(within(group).getByRole('button', { name: 'Porcins' })).toBeInTheDocument();
-    await userEvent.click(within(group).getByRole('button', { name: 'Volaille' }));
+    const filters = () => within(screen.getByRole('group', { name: 'Filière' }));
+    await waitFor(() => expect(filters().getByRole('button', { name: 'Porcins' })).toBeInTheDocument(), { timeout: 5000 });
+    expect(filters().getByRole('button', { name: 'Chien' })).toBeInTheDocument();
+    await userEvent.click(filters().getByRole('button', { name: 'Volaille' }));
     await screen.findByText(/Rappels confirmés/);
     const dash = s.urls.filter((u) => u.includes('/dashboard'));
     expect(dash.some((u) => u.includes('speculation=volaille'))).toBe(true);

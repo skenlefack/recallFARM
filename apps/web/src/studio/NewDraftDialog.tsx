@@ -5,6 +5,7 @@ import { ApiError } from '../api/client';
 import { api } from '../api/endpoints';
 import type { PackVersion } from '../api/types';
 import { Dialog, FieldErrors } from '../components/ui';
+import { t } from '../lib/i18n';
 
 export const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -20,32 +21,37 @@ export function NewDraftDialog({ code, open, onClose, onCreated }: { code: strin
     },
   });
   const refused = m.error instanceof ApiError ? m.error.fields?.version : undefined;
+  const described = ['draft-version-help', bad ? 'draft-version-bad' : '', refused ? 'draft-version-refused' : ''].filter(Boolean).join(' ');
   return (
     <Dialog
       open={open}
       onClose={() => (m.reset(), onClose())}
-      title="Nouveau brouillon"
-      description={`Partir de la version servie de ${code}.`}
+      title={t('draft.title')}
+      description={t('draft.desc', { code })}
       footer={
         <>
           <button type="button" className="btn btn-ghost" onClick={onClose}>
-            Annuler
+            {t('draft.cancel')}
           </button>
           <button type="button" className="btn btn-primary" disabled={m.isPending || bad} onClick={() => m.mutate()}>
-            {m.isPending ? 'Création…' : 'Créer le brouillon'}
+            {m.isPending ? t('draft.busy') : t('draft.create')}
           </button>
         </>
       }
     >
       <div className="field">
-        <label htmlFor="draft-version">Numéro de version (facultatif)</label>
-        <input id="draft-version" className="input mono" value={version} placeholder="proposé automatiquement" aria-invalid={bad || !!refused} aria-describedby="draft-version-help" onChange={(e) => setVersion(e.target.value.trim())} data-autofocus />
+        <label htmlFor="draft-version">{t('draft.version')}</label>
+        <input id="draft-version" className="input mono" value={version} placeholder={t('draft.placeholder')} aria-invalid={bad || !!refused} aria-describedby={described} onChange={(e) => setVersion(e.target.value.trim())} data-autofocus />
         <p id="draft-version-help" className="muted small">
-          Laissé vide, le numéro proposé est le premier au-dessus de toutes les versions connues du pack, source du dépôt comprise (sinon l'application mobile embarquerait une version plus haute que celle servie).
+          {t('draft.help')}
         </p>
-        {bad && <p className="form-error">Forme attendue : 1.2.3</p>}
+        {bad && (
+          <p id="draft-version-bad" className="form-error">
+            {t('draft.bad')}
+          </p>
+        )}
         {refused && (
-          <p className="form-error" role="alert">
+          <p id="draft-version-refused" className="form-error" role="alert">
             {refused}
           </p>
         )}

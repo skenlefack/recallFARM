@@ -83,8 +83,24 @@ describe('Catalogue des packs', () => {
     studio('/admin/studio/packs');
     const row = (await screen.findByText('pays.CM')).closest('tr') as HTMLElement;
     await userEvent.click(within(row).getByRole('button', { name: 'Nouveau brouillon' }));
+    // le numero est laisse au serveur : le dialogue l'explique, le champ est vide
+    const dialog = await screen.findByRole('dialog', { name: 'Nouveau brouillon' });
+    expect(within(dialog).getByLabelText(/Numéro de version/)).toHaveValue('');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le brouillon' }));
     expect(await screen.findByText('Espace de travail')).toBeInTheDocument();
     expect(screen.getByTestId('where')).toHaveTextContent(/^\/admin\/studio\/v\/.+\/protocoles$/);
+  });
+
+  it('nouveau brouillon : Annuler ferme le dialogue sans rien creer', async () => {
+    login('u-jeanmarc');
+    studio('/admin/studio/packs');
+    const row = (await screen.findByText('filiere.canin')).closest('tr') as HTMLElement;
+    const before = versions.length;
+    await userEvent.click(within(row).getByRole('button', { name: 'Nouveau brouillon' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Nouveau brouillon' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(versions).toHaveLength(before);
   });
 
   it('erreur serveur : Reessayer', async () => {

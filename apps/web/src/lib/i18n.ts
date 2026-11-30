@@ -1,5 +1,6 @@
 /** Mini dictionnaire fr/en (le francais est la langue par defaut ; l'anglais est prepare par cles). */
 import { PAYMENT_EN, PAYMENT_FR } from './i18n-payments';
+import { STUDIO_EN, STUDIO_FR } from './i18n-studio';
 
 export type Locale = 'fr' | 'en';
 
@@ -22,6 +23,7 @@ const DICT: Record<Locale, Record<string, string>> = {
     'studio.warnings.title.one': '1 avertissement, qui ne bloque pas la publication',
     'studio.warnings.title.many': '{count} avertissements, qui ne bloquent pas la publication',
     ...PAYMENT_FR,
+    ...STUDIO_FR,
   },
   en: {
     'pay.init.title': 'Payment declined',
@@ -41,6 +43,7 @@ const DICT: Record<Locale, Record<string, string>> = {
     'studio.warnings.title.one': '1 warning, which does not block publishing',
     'studio.warnings.title.many': '{count} warnings, which do not block publishing',
     ...PAYMENT_EN,
+    ...STUDIO_EN,
   },
 };
 

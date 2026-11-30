@@ -5,7 +5,8 @@ import { errorMessage } from '../../api/client';
 import { api, listOf } from '../../api/endpoints';
 import type { Reminder } from '../../api/types';
 import { Dialog, EmptyState, ErrorState, FieldErrors, Pill, Seg, SkeletonRows, useToast } from '../../components/ui';
-import { addDaysISO, dateShort, DISEASE_LABEL, relDays, todayISO } from '../../lib/format';
+import { addDaysISO, dateShort, relDays, todayISO } from '../../lib/format';
+import { useLabels } from '../../lib/labels';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
 
@@ -31,6 +32,7 @@ const STATUS: Record<string, { tone: 'ok' | 'warn' | 'crit' | 'info' | 'neutral'
 };
 
 function useReminderActions() {
+  const label = useLabels();
   const qc = useQueryClient();
   const toast = useToast();
   const refresh = () => {
@@ -41,7 +43,7 @@ function useReminderActions() {
   const confirm = useMutation({
     mutationFn: (r: Reminder) => api.confirmReminder(r.id),
     onSuccess: (_x, r) => {
-      toast(`Rappel ${DISEASE_LABEL[r.disease] ?? r.disease} confirmé pour ${r.subject_ref ?? 'le sujet'}.`);
+      toast(`Rappel ${label(r.disease)} confirmé pour ${r.subject_ref ?? 'le sujet'}.`);
       refresh();
     },
     onError: (e) => toast(errorMessage(e), 'err'),
@@ -57,6 +59,7 @@ function useReminderActions() {
 }
 
 function SnoozeDialog({ reminder, onClose, snooze }: { reminder: Reminder | null; onClose: () => void; snooze: ReturnType<typeof useReminderActions>['snooze'] }) {
+  const label = useLabels();
   const [until, setUntil] = useState(addDaysISO(todayISO(), 3));
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -68,7 +71,7 @@ function SnoozeDialog({ reminder, onClose, snooze }: { reminder: Reminder | null
       open={!!reminder}
       onClose={() => (snooze.reset(), onClose())}
       title="Reporter le rappel"
-      description={reminder ? `${DISEASE_LABEL[reminder.disease] ?? reminder.disease} · ${reminder.subject_ref ?? ''} · ${reminder.farm_name ?? ''}` : undefined}
+      description={reminder ? `${label(reminder.disease)} · ${reminder.subject_ref ?? ''} · ${reminder.farm_name ?? ''}` : undefined}
       size="sm"
       footer={
         <>
@@ -101,6 +104,7 @@ function SnoozeDialog({ reminder, onClose, snooze }: { reminder: Reminder | null
 }
 
 export function ReminderTable({ rows, showFarm = true }: { rows: Reminder[]; showFarm?: boolean }) {
+  const label = useLabels();
   const { confirm, snooze } = useReminderActions();
   const [snoozing, setSnoozing] = useState<Reminder | null>(null);
   const today = todayISO();
@@ -125,7 +129,7 @@ export function ReminderTable({ rows, showFarm = true }: { rows: Reminder[]; sho
               const open = !['confirme', 'annule', 'clos', 'manque'].includes(r.status);
               const shown = open && r.timing ? r.timing : r.status;
               const st = STATUS[shown] ?? { tone: 'neutral' as const, label: shown };
-              const act = DISEASE_LABEL[r.disease] ?? (r.label ? r.label.split(' · ')[0] : r.disease);
+              const act = r.disease ? label(r.disease) : r.label ? r.label.split(' · ')[0] : '—';
               const busy = confirm.isPending && confirm.variables?.id === r.id;
               return (
                 <tr key={r.id}>
