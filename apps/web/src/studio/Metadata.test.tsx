@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import { ApiError, setTransport, type Transport } from '../api/client';
@@ -10,7 +10,8 @@ import { versions } from '../mocks/db';
 import { mockTransport } from '../mocks/server';
 import { expectNoSeriousViolations } from '../test/a11y';
 import { renderApp } from '../test/utils';
-import { ForceBox, ForceRequestPanel, forcibleOf, forceRequestOf, subjectsText, validForceReason } from './Force';
+import { STUDIO_EN, STUDIO_FR } from '../lib/i18n-studio';
+import { ForceBox, ForceRequestPanel, forcibleOf, forceRequestOf, subjectsText, useForce, validForceReason } from './Force';
 import { MetadataEditor, entitiesOf, normalise, rowIssue, rowsOf, timezoneKnown } from './MetadataEditor';
 import Workspace from './Workspace';
 
@@ -26,7 +27,10 @@ const over = (fn: (method: string, url: string, body: unknown) => Response | nul
   return fn(method, url, body) ?? mockTransport(method, url, init);
 };
 
-const FR: ForceRequestView = { reason: 'Entite dog deplacee vers filiere.b', subjects: { dog: 41, batch: 2 }, requested_by: 'u-jeanmarc', at: '2026-11-29T10:00:00Z' };
+const FR_BASE: ForceRequestView = { reason: 'Entite dog deplacee vers filiere.b', subjects: { dog: 41, batch: 2 }, requested_by: 'u-jeanmarc', at: '2026-11-29T10:00:00Z' };
+/** Demande faite par u-super, l'utilisateur connecte des parcours de publication. */
+const FR = { ...FR_BASE, requested_by: 'u-super' };
+const FR_OTHER = FR_BASE;
 
 function open(user: string, versionId: string, section: string) {
   session.setTokens(`mock-at.${user}.1`, `mock-rt.${user}.1`, 'login');
@@ -85,7 +89,7 @@ describe('composants', () => {
     const { container } = render(<ForceRequestPanel request={FR} meId="u-autre" />);
     expect(screen.getByText(/Entite dog deplacee vers filiere.b/)).toBeInTheDocument();
     expect(screen.getByText(/41 chiens, 2 lots/)).toBeInTheDocument();
-    expect(screen.getByText('u-jeanmarc')).toBeInTheDocument();
+    expect(screen.getByText('u-super')).toBeInTheDocument();
     expect(screen.getByText(/Seule une approbation donnée après cette demande, par une autre personne/)).toBeInTheDocument();
     await expectNoSeriousViolations(container);
     render(<ForceRequestPanel request={{ ...FR, requested_by: null }} meId="u-jeanmarc" />);
@@ -180,8 +184,10 @@ describe('composants', () => {
 
 describe('studio : editeur de metadonnees dans l\'espace de travail', () => {
   it('enregistre la liste ordonnee par PATCH (contenu complet) et affiche erreurs et avertissements', async () => {
+    const patches: { content: PackContent }[] = [];
     setTransport(
-      over((method, url) => {
+      over((method, url, body) => {
+        if (method === 'PATCH' && url.endsWith('/studio/versions/v-porcin-200')) patches.push(body as { content: PackContent });
         if (method === 'POST' && url.endsWith('/validate')) return json(200, { errors: [{ path: 'speculations[0]', message: 'alias porcin deja declare par filiere.x' }], warnings: [{ path: 'entities.animal', message: 'entite deja fournie par un autre pack' }] });
         return null;
       }),
@@ -200,10 +206,12 @@ describe('studio : editeur de metadonnees dans l\'espace de travail', () => {
     await userEvent.type(screen.getByLabelText('Spéculation 2'), ' Truie ');
     await userEvent.tab();
     expect(screen.getByLabelText('Spéculation 2')).toHaveValue('truie');
-    await waitFor(() => expect(versions.find((v) => v.id === 'v-porcin-200')!.content.speculations).toEqual(['porcin', 'truie']), { timeout: 4000 });
-    expect(versions.find((v) => v.id === 'v-porcin-200')!.content.objects.length).toBeGreaterThan(5);
+    await waitFor(() => expect(patches.length).toBeGreaterThan(0), { timeout: 3000 });
+    const last = patches[patches.length - 1].content;
+    expect(last.speculations).toEqual(['porcin', 'truie']);
+    expect(last.objects.length).toBeGreaterThan(5);
     await expectNoSeriousViolations(container);
-  });
+  }, 20_000);
 
   it('pack pays publie : fuseau en lecture seule', async () => {
     setTransport(mockTransport);
@@ -480,5 +488,48 @@ describe('studio : saisie des entites conservee entre sections (m3) et focus des
     await userEvent.click(screen.getByRole('button', { name: 'Descendre la spéculation a' }));
     expect(screen.getByLabelText('Spéculation 2')).toHaveValue('a');
     expect(screen.getByRole('button', { name: 'Descendre la spéculation a' })).toHaveFocus();
+  });
+});
+
+describe('forcage : demande d\'une autre personne (c2) et saisie en cours (c3)', () => {
+  it('c2 : la demande d\'un autre est lue en lecture seule, case vide, motif vide', async () => {
+    setTransport(
+      over((method, url) => {
+        if (method === 'GET' && url.endsWith('/studio/versions/v-porcin-200')) return json(200, { ...draft(), status: 'teste', force_request: FR_OTHER });
+        if (method === 'POST' && url.endsWith('/validate')) return json(200, { errors: [FORCIBLE], forcible: [FORCIBLE] });
+        return null;
+      }),
+    );
+    open('u-super', 'v-porcin-200', 'protocoles');
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Publier' }))[0]);
+    const dialog = await screen.findByRole('dialog', { name: 'Publier la version' });
+    expect(await within(dialog).findByRole('region', { name: 'Demande de forçage' })).toHaveTextContent(FR_OTHER.reason);
+    const box = within(dialog).getByRole('checkbox', { name: /Forcer/ });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    expect(within(dialog).getByLabelText(/Motif du forçage/)).toHaveValue('');
+  });
+
+  it('c3 : un rechargement de la demande n\'ecrase pas le motif en cours de saisie', () => {
+    const { result, rerender } = renderHook(({ fr }: { fr: ForceRequestView | null }) => useForce(true, fr, [FORCIBLE], 'u-super'), { initialProps: { fr: null as ForceRequestView | null } });
+    act(() => result.current.setValue({ on: true, reason: 'motif en cours de saisie' }));
+    rerender({ fr: { ...FR, reason: 'un autre motif recharge' } });
+    expect(result.current.value).toEqual({ on: true, reason: 'motif en cours de saisie' });
+    expect(result.current.theirs).toBeNull();
+    rerender({ fr: FR_OTHER });
+    expect(result.current.theirs).toEqual(FR_OTHER);
+  });
+});
+
+describe('i18n du studio (c6)', () => {
+  it('fr et en portent exactement les memes cles et les memes variables', () => {
+    expect(Object.keys(STUDIO_EN).sort()).toEqual(Object.keys(STUDIO_FR).sort());
+    const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+    for (const k of Object.keys(STUDIO_FR)) expect(vars(STUDIO_EN[k]), k).toEqual(vars(STUDIO_FR[k]));
+    for (const k of Object.keys(STUDIO_FR)) expect(STUDIO_EN[k].trim(), k).not.toBe('');
+  });
+  it('force.approved dit la meme chose dans les deux langues : approuvee par un relecteur', () => {
+    expect(STUDIO_FR['force.approved']).toMatch(/approuvée par un relecteur/);
+    expect(STUDIO_EN['force.approved']).toMatch(/approved by a reviewer/);
   });
 });

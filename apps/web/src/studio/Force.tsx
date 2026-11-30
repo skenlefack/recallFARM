@@ -3,7 +3,7 @@
  * - useForce + ForceBox : case « forcer » + motif, en publication comme en retour arriere ;
  * - ForceRequestPanel : la demande enregistree (motif, sujets par type, demandeur, date), a lire AVANT d'approuver.
  */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
 import type { ForceRequestView, ValidationIssue } from '../api/types';
 import { dateTime } from '../lib/format';
@@ -47,22 +47,30 @@ export interface ForceState {
 }
 
 /**
- * Etat du forcage d'un dialogue. Le motif est pre-rempli avec celui de la demande enregistree (une nouvelle demande
- * naitrait du moindre changement) ; l'etat repart de zero a chaque ouverture ; `payload` n'existe que si la case est visible.
+ * Etat du forcage d'un dialogue. La case n'est cochee d'office, avec le motif de la demande, que si la demande est celle de
+ * l'utilisateur connecte (une nouvelle demande naitrait du moindre changement) ; sinon elle est vide et la demande d'un autre
+ * se lit en lecture seule (`theirs`). L'etat repart de zero a chaque ouverture, jamais pendant la saisie ; `payload` n'existe
+ * que si la case est visible.
  */
-export function useForce(open: boolean, request: ForceRequestView | null | undefined, known: ValidationIssue[]) {
-  const [value, setValue] = useState<ForceState>({ on: !!request, reason: request?.reason ?? '' });
+export function useForce(open: boolean, request: ForceRequestView | null | undefined, known: ValidationIssue[], meId?: string) {
+  const mine = (r: ForceRequestView | null | undefined) => (r && meId && r.requested_by === meId ? r : null);
+  const initial = (r: ForceRequestView | null | undefined): ForceState => ({ on: !!mine(r), reason: mine(r)?.reason ?? '' });
+  const [value, setValue] = useState<ForceState>(() => initial(request));
   const [seen, setSeen] = useState<ValidationIssue[]>([]);
-  const requestReason = request?.reason;
+  const latest = useRef({ request, initial });
+  latest.current = { request, initial };
   useEffect(() => {
-    if (open) setValue({ on: requestReason !== undefined, reason: requestReason ?? '' });
-  }, [open, requestReason]);
+    // seule l'ouverture reinitialise : un rechargement de la demande ne touche pas au motif en cours de saisie
+    if (open) setValue(latest.current.initial(latest.current.request));
+  }, [open]);
   const forcible = [...known, ...seen.filter((f) => !known.some((k) => k.path === f.path))];
   const visible = forcible.length > 0;
   return {
     value,
     setValue,
     forcible,
+    /** Demande faite par une autre personne : a afficher en lecture seule. */
+    theirs: request && !mine(request) ? request : null,
     /** La case est cochee, visible et le motif valide. */
     payload: visible && value.on && validForceReason(value.reason) ? { reason: value.reason.trim() } : undefined,
     /** Case cochee sans motif valide : l'action reste desactivee. */

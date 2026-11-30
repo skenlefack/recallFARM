@@ -95,15 +95,16 @@ describe('aucune espece ni maladie dans le code (Q-PAR-SPEC-01)', () => {
   // contenir : textes de presentation du site public, valeurs d'exemple, et le perimetre de Q-PAR-SPEC-02 (types de production
   // par defaut). Un nouveau fichier source qui nomme une espece ou une maladie fait echouer ce test.
   const WORDS = /\b(volaille|chien|chiens|porcin|porcins|bovin|lapin|petits_ruminants|newcastle|rage|ponte|chair|poulet|canin|pondeuses?)\b/i;
-  const LEGACY: Record<string, string> = {
-    'src/admin/pages/Exports.tsx': 'gabarit CSV d\'import (exemple)',
-    'src/admin/pages/FarmDetail.tsx': 'Q-PAR-SPEC-02',
-    'src/admin/pages/V2Pages.tsx': 'texte de presentation de la V2',
-    'src/lib/format.ts': 'SPECULATION_LABEL (libelles d\'affichage), hors perimetre de R-SPEC-10',
-    'src/lib/i18n-studio.ts': 'libelle du type d\'entite `dog` du modele de donnees',
-    'src/pages/public/Home.tsx': 'site public',
-    'src/pages/public/Verify.tsx': 'site public',
-    'src/studio/Workspace.tsx': 'Q-PAR-SPEC-02',
+  // Exceptions par ligne : un fragment (ou une expression) que la ligne doit contenir, jamais un fichier entier.
+  const LEGACY: Record<string, (string | RegExp)[]> = {
+    'src/admin/pages/Exports.tsx': ['TEMPLATE_CSV'], // gabarit CSV d'import (exemple)
+    'src/admin/pages/FarmDetail.tsx': ['Rage à jour', 'Rage expirée', 'Rage inconnue', 'Aucun animal enregistré', "production_type === 'ponte'"], // Q-PAR-SPEC-02
+    'src/admin/pages/V2Pages.tsx': ['RecallFarm programme les rappels', 'Carte de la rage'], // texte de presentation de la V2
+    'src/lib/format.ts': [/^\s+(volaille|chien|porcin|petits_ruminants|bovin|lapin): '/], // SPECULATION_LABEL : Q-PAR-SPEC-02 (Farms.tsx, FarmDetail.tsx)
+    'src/lib/i18n-studio.ts': ["'entity.type.dog'"], // libelle du type d'entite `dog` du modele de donnees
+    'src/pages/public/Home.tsx': ['NEWCASTLE', 'RAGE', '<span>ponte</span>', "'Volaille', 'Porcins'", 'Chiens : élevage', 'Newcastle', 'Professionnels canins', 'carte de la rage'], // site public
+    'src/pages/public/Verify.tsx': ['const SPECIES: Record'], // site public
+    'src/studio/Workspace.tsx': ["production_type: 'ponte'", "useState('ponte')", "['ponte', 'chair']"], // Q-PAR-SPEC-02
   };
   const strip = (s: string) =>
     s
@@ -121,13 +122,24 @@ describe('aucune espece ni maladie dans le code (Q-PAR-SPEC-01)', () => {
     return out;
   };
   const src = resolve(root, 'apps/web/src');
-  const hits = files(src)
-    .filter((f) => WORDS.test(strip(readFileSync(f, 'utf8'))))
-    .map((f) => `src/${relative(src, f).split(sep).join('/')}`)
-    .sort();
+  const allowed = (rel: string, line: string) => (LEGACY[rel] ?? []).some((x) => (typeof x === 'string' ? line.includes(x) : x.test(line)));
+  const offending = files(src).flatMap((f) => {
+    const rel = `src/${relative(src, f).split(sep).join('/')}`;
+    return strip(readFileSync(f, 'utf8'))
+      .split('\n')
+      .filter((l) => WORDS.test(l) && !allowed(rel, l))
+      .map((l) => `${rel}: ${l.trim().slice(0, 100)}`);
+  });
 
-  it('seuls les fichiers connus nomment une espece ou une maladie', () => {
-    expect(hits).toEqual(Object.keys(LEGACY).sort());
+  it('aucune ligne hors exceptions ne nomme une espece ou une maladie', () => {
+    expect(offending).toEqual([]);
+  });
+
+  it('chaque exception sert encore (elle est retiree avec la ligne qu\'elle couvre)', () => {
+    for (const [rel, list] of Object.entries(LEGACY)) {
+      const lines = strip(readFileSync(resolve(root, 'apps/web', rel), 'utf8')).split('\n').filter((l) => WORDS.test(l));
+      for (const x of list) expect(lines.some((l) => (typeof x === 'string' ? l.includes(x) : x.test(l))), `${rel} : ${String(x)}`).toBe(true);
+    }
   });
 
   it('le detecteur reconnait un mot meme dans une chaine apres un commentaire de fin de ligne', () => {

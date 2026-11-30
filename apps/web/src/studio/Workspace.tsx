@@ -300,7 +300,8 @@ function PublishDialog({ open, onClose, version, onFourEyes, forcible, counts }:
   const qc = useQueryClient();
   const toast = useToast();
   const [pct, setPct] = useState(10);
-  const force = useForce(open, version.force_request, forcible);
+  const { me } = useAuth();
+  const force = useForce(open, version.force_request, forcible, me?.id);
   const m = useMutation({
     mutationFn: () => api.publishVersion(version.id, pct, force.payload),
     onSuccess: (v) => {
@@ -344,6 +345,7 @@ function PublishDialog({ open, onClose, version, onFourEyes, forcible, counts }:
           </label>
         ))}
       </fieldset>
+      {force.theirs && force.forcible.length > 0 && <ForceRequestPanel request={force.theirs} meId={me?.id} />}
       <ForceBox forcible={force.forcible} counts={counts} value={force.value} onChange={force.setValue} />
       {m.error && !(m.error instanceof ApiError && m.error.rule === 'RG-PAR-04') && <div style={{ marginTop: 12 }}><ErrorState compact error={m.error} /></div>}
     </Dialog>
@@ -355,7 +357,8 @@ function RollbackDialog({ open, onClose, version, onFourEyes }: { open: boolean;
   const qc = useQueryClient();
   const toast = useToast();
   const [reason, setReason] = useState('');
-  const force = useForce(open, version.force_request, []);
+  const { me } = useAuth();
+  const force = useForce(open, version.force_request, [], me?.id);
   const m = useMutation({
     mutationFn: () => api.rollback(version.pack, { to_version: version.version, reason: reason.trim(), ...(force.payload ? { force_entities: force.payload } : {}) }),
     onSuccess: () => {
@@ -394,6 +397,7 @@ function RollbackDialog({ open, onClose, version, onFourEyes }: { open: boolean;
         <label htmlFor="rb-reason">{t('rollback.reason')}</label>
         <textarea id="rb-reason" className="input" value={reason} onChange={(e) => setReason(e.target.value)} data-autofocus />
       </div>
+      {force.theirs && force.forcible.length > 0 && <ForceRequestPanel request={force.theirs} meId={me?.id} />}
       <ForceBox forcible={force.forcible} value={force.value} onChange={force.setValue} />
       {m.error && !(m.error instanceof ApiError && m.error.rule === 'RG-PAR-04') && <div style={{ marginTop: 12 }}><ErrorState compact error={m.error} /></div>}
     </Dialog>
