@@ -59,7 +59,7 @@
     {
       "name": "param_version reflète la pile",
       "farm": { "country": "CM", "speculations": ["volaille", "chien"] },
-      "expect": { "param_version": "global.core@1.0.0+filiere.volaille@1.0.0+filiere.canin@1.0.0+pays.CM@1.1.0" }
+      "expect": { "param_version": "global.core@1.0.0+filiere.volaille@1.1.0+filiere.canin@1.1.0+pays.CM@1.2.0" }
     }
   ]
 }

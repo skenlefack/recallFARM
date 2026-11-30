@@ -1,4 +1,5 @@
 import { resolve } from 'path';
+import { configuredTz, deploymentZone, isTimeZone } from './common/dates';
 import { defaultPacksDir, defaultVectorsDir } from './params/engine/packs-loader';
 
 function bool(v: string | undefined, def: boolean): boolean {
@@ -72,7 +73,10 @@ export function loadConfig() {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
-    tz: env.TZ || 'Africa/Douala',
+    /** Time zone of the deployment (ENGINES.md §6): TZ, else the pack of DEFAULT_COUNTRY once read, else UTC. */
+    get tz(): string {
+      return deploymentZone();
+    },
     seedOnStart: bool(env.SEED_ON_START, false),
     schedulerEnabled: bool(env.SCHEDULER_ENABLED, true),
     // Database safety nets (ms): never wait forever for a connection, a statement or a lock. They stay well under the push lease.
@@ -119,6 +123,11 @@ export function loadConfig() {
   if (production && (cfg.metricsToken.length < 16 || /^change-?me/i.test(cfg.metricsToken))) {
     throw new Error('METRICS_TOKEN requis en production (16 caracteres au moins, pas une valeur exemple `change-me...`) : jeton Bearer de GET /v1/metrics, le meme que celui du job Prometheus');
   }
+  // ENGINES.md §6: TZ mandatory in production (the country pack is read after the database, too late for the first
+  // computations); a set TZ must be a zone known to the runtime, everywhere.
+  // TZ given by the deployment only: a zone written by the pack (setDeploymentZoneFromPack) never satisfies it.
+  if (production && !cfg.openapiExport && !configuredTz()) throw new Error('TZ obligatoire en production (fuseau IANA du deploiement, ex. celui du pays de DEFAULT_COUNTRY)');
+  if (env.TZ && !isTimeZone(env.TZ)) throw new Error(`TZ invalide : "${env.TZ}" (nom de fuseau IANA attendu)`);
   if (production) {
     const missing = ['jwtAccessSecret', 'jwtRefreshSecret', 'paymentWebhookSecret'].filter((k) => !(cfg as any)[k]);
     if (missing.length && !cfg.openapiExport) {

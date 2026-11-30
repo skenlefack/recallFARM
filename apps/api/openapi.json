@@ -1556,6 +1556,56 @@
         },
         "type": "object"
       },
+      "ForceEntitiesDto": {
+        "properties": {
+          "reason": {
+            "example": "Entite dog deplacee vers filiere.b, sujets repris par le repli",
+            "maxLength": 1000,
+            "minLength": 10,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "ForceRequestView": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reason": {
+            "example": "Entite dog deplacee vers filiere.b",
+            "type": "string"
+          },
+          "requested_by": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subjects": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Sujets concernes par type au moment de la demande (les comptes reels sont journalises a la publication)",
+            "example": {
+              "dog": 41
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "reason",
+          "subjects",
+          "requested_by",
+          "at"
+        ],
+        "type": "object"
+      },
       "HealthEventBodyDto": {
         "properties": {
           "active_substance_code": {
@@ -2481,11 +2531,17 @@
               "$ref": "#/components/schemas/PlanView"
             },
             "type": "array"
+          },
+          "timezone": {
+            "description": "Fuseau IANA des dates metier du pays : `timezone` du pack pays, sinon celui du deploiement (ENGINES.md §6)",
+            "example": "Region/Ville",
+            "type": "string"
           }
         },
         "required": [
           "country",
           "currency",
+          "timezone",
           "data",
           "plans",
           "payment_methods"
@@ -2494,6 +2550,14 @@
       },
       "PublishDto": {
         "properties": {
+          "force_entities": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ForceEntitiesDto"
+              }
+            ],
+            "description": "Force la publication malgre l'erreur « type d'entite retire ou change d'espece » (ENGINES.md §4.5) ; exige l'approbation d'une autre personne de role relecteur (publication : relecture de la version ; retour arriere : relecture de la version cible enregistree apres son retrait). Trace : ligne force_entities de param_publications. Aucune autre erreur ne se force."
+          },
           "rollout_pct": {
             "description": "Progressive rollout percentage (RG-PAR-07); omit or 100 for everyone",
             "example": 10,
@@ -2922,6 +2986,14 @@
       },
       "RollbackDto": {
         "properties": {
+          "force_entities": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ForceEntitiesDto"
+              }
+            ],
+            "description": "Force la publication malgre l'erreur « type d'entite retire ou change d'espece » (ENGINES.md §4.5) ; exige l'approbation d'une autre personne de role relecteur (publication : relecture de la version ; retour arriere : relecture de la version cible enregistree apres son retrait). Trace : ligne force_entities de param_publications. Aucune autre erreur ne se force."
+          },
           "reason": {
             "type": "string"
           },
@@ -3015,7 +3087,7 @@
             "type": "string"
           },
           "protocol_code": {
-            "example": "volaille_chair_cm",
+            "example": "protocole_a",
             "type": "string"
           },
           "version_id": {
@@ -7238,14 +7310,115 @@
             "name": "code",
             "required": false,
             "schema": {
-              "example": "chien_cm",
+              "example": "protocole_a",
               "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "entities": {
+                      "additionalProperties": {
+                        "properties": {
+                          "pack": {
+                            "example": "filiere.a@1.1.0",
+                            "type": "string"
+                          },
+                          "source": {
+                            "enum": [
+                              "declaree",
+                              "implicite"
+                            ],
+                            "type": "string"
+                          },
+                          "species": {
+                            "example": "espece_a",
+                            "type": "string"
+                          },
+                          "validity_rule": {
+                            "properties": {
+                              "default_every_days": {
+                                "example": 365,
+                                "maximum": 3650,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              "disease": {
+                                "example": "maladie_a",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "disease",
+                              "default_every_days"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "species",
+                          "pack",
+                          "source"
+                        ],
+                        "type": "object"
+                      },
+                      "description": "Par type d'entite (batch, dog, animal) : espece, regle de validite, pack (code@version) et source (declaree ou implicite)",
+                      "type": "object"
+                    },
+                    "i18n": {
+                      "additionalProperties": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "description": "Absent avec un filtre kind ou code",
+                      "type": "object"
+                    },
+                    "objects": {
+                      "additionalProperties": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "object"
+                    },
+                    "param_version": {
+                      "example": "global.core@1.0.0+filiere.a@1.1.0+pays.XA@1.0.0",
+                      "type": "string"
+                    },
+                    "provenance": {
+                      "additionalProperties": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "type": "object"
+                    },
+                    "rejected": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "param_version",
+                    "objects",
+                    "provenance",
+                    "rejected",
+                    "entities"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Objets resolus et provenance par propriete ; `entities` : entites fournies par les packs filiere de la pile (ENGINES.md §4.2)."
           }
         },
         "security": [
@@ -7687,8 +7860,82 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": ""
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "code": {
+                          "example": "BUSINESS_RULE",
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "errors": {
+                              "items": {
+                                "properties": {
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "force_request": {
+                              "$ref": "#/components/schemas/ForceRequestView"
+                            },
+                            "forcible": {
+                              "items": {
+                                "properties": {
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "rule": {
+                              "enum": [
+                                "RG-PAR-01",
+                                "RG-PAR-04",
+                                "RG-PAR-06"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Regle metier : RG-PAR-01 (erreurs de validation ; `forcible` si seules des erreurs de retrait d'entite restent) ou RG-PAR-04 (quatre yeux ; `force_request` : demande de forcage a faire approuver)"
           }
         },
         "security": [
@@ -7809,7 +8056,31 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "force_request": {
+                      "description": "Derniere demande de forcage (motif, sujets, demandeur) ; null sans demande",
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/ForceRequestView"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "force_request"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Version, revues, tests et demande de forcage"
           }
         },
         "security": [
@@ -7910,8 +8181,82 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": ""
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "code": {
+                          "example": "BUSINESS_RULE",
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "errors": {
+                              "items": {
+                                "properties": {
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "force_request": {
+                              "$ref": "#/components/schemas/ForceRequestView"
+                            },
+                            "forcible": {
+                              "items": {
+                                "properties": {
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "rule": {
+                              "enum": [
+                                "RG-PAR-01",
+                                "RG-PAR-04",
+                                "RG-PAR-06"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Regle metier : RG-PAR-01 (erreurs de validation ; `forcible` si seules des erreurs de retrait d'entite restent) ou RG-PAR-04 (quatre yeux ; `force_request` : demande de forcage a faire approuver)"
           }
         },
         "security": [

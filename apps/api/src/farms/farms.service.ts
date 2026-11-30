@@ -6,7 +6,7 @@ import { AccessService, ORG_MANAGER_ROLES } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
 import { Farm, FarmSettings } from '../database/entities';
-import { filierePackFor, resolvePacks } from '../params/engine/resolution';
+import { resolvePacks } from '../params/engine/resolution';
 import { ParamsService } from '../params/params.service';
 import { WriteOpts } from '../health/health-events.service';
 
@@ -79,7 +79,6 @@ export class FarmsService {
   private validate(input: FarmInput): void {
     const fields: Record<string, string> = {};
     if (!input.speculations?.length) fields.speculations = 'au moins une spéculation';
-    else if (input.speculations.some((s) => !filierePackFor(s) && !['cooperative', 'veterinaire'].includes(s))) fields.speculations = 'spéculation inconnue';
     if (input.gps_lat !== undefined && input.gps_lat !== null && (input.gps_lat < -90 || input.gps_lat > 90)) fields.gps_lat = 'latitude invalide';
     if (input.gps_lng !== undefined && input.gps_lng !== null && (input.gps_lng < -180 || input.gps_lng > 180)) fields.gps_lng = 'longitude invalide';
     if (Object.keys(fields).length) throw Errors.validation(fields);
@@ -97,6 +96,11 @@ export class FarmsService {
       const max = ent.quotas.farms ?? 1;
       if (owned[0].n >= max) throw Errors.quota(`Votre formule ${ent.plan} permet ${max} exploitation(s)`, { quota: 'farms', max, required_plan: 'pro' });
     }
+    // Only the values added to the stored row are checked, through the packs (ENGINES.md §4.1, revue v11 M2), after the
+    // access control (a foreign farm never reveals its stored values through a 422).
+    const farmCountry = input.country ?? existing?.country; // a PATCH may carry `country: undefined`
+    const unknown = await this.params.unknownSpeculations(input.speculations, farmCountry, existing?.speculations);
+    if (unknown.length) throw Errors.validation({ speculations: await this.params.speculationError(unknown, farmCountry) });
     if (input.organisation_id && input.organisation_id !== existing?.organisation_id) {
       const m = await this.access.membership(user, input.organisation_id);
       if (!m) throw Errors.forbidden("Vous n'êtes pas membre de cette organisation");

@@ -120,6 +120,59 @@ SELECT v.version, pub.action, pub.reason, pub.at FROM param_publications pub
 Comparer avec la `version` des fichiers de `packages/params/packs` : une ligne `studio` servie pour un
 pack dont la source change annonce une publication à faire au studio après le déploiement.
 
+Spéculations et entités des packs filière (ADR-011, `filiere.canin@1.1.0`, `filiere.volaille@1.1.0`) :
+**contrôle bloquant AVANT de déployer le code qui lit ces champs** (demande R-SPEC-1), pas le jour même.
+```bash
+docker compose exec postgres psql -U recallfarm -d recallfarm -c "
+SELECT p.code, v.version, v.status, v.rollout IS NOT NULL AS progressif,
+       CASE WHEN v.published_by IS NULL THEN 'source' ELSE 'studio' END AS origine,
+       v.content ? 'speculations' AS a_les_alias, v.content ? 'entities' AS a_les_entites
+  FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
+ WHERE p.level = 'filiere' ORDER BY p.code, v.created_at;"
+```
+1. Une version `1.1.0` (ou plus haute) d'un de ces packs existe déjà en base (créée au studio) : **ne pas déployer**. La source
+   du dépôt doit prendre un numéro libre (au-dessus de la plus haute version existante) : demande à l'architecte, nouveau
+   commit, vecteur `param_version` adapté. Sinon l'API ignore la source (même numéro, autre contenu : journal `error`) et
+   les téléphones gardent la 1.1.0 embarquée, différente de celle du serveur.
+2. La version servie d'un de ces packs vient du `studio` : avant le déploiement, publier au studio une version qui porte
+   `speculations` et `entities`, numérotée **strictement au-dessus de la source du dépôt** (`1.1.1` pour une source `1.1.0`).
+   Ne jamais accepter le numéro proposé par le studio (il serait `1.0.x`, plus bas que la `1.1.0` embarquée dans l'APK : les
+   téléphones divergeraient du serveur). Au déploiement, la source `1.1.0` est alors ignorée (plus ancienne que la version
+   publiée, journal) et les téléphones tirent `1.1.1`. Commandes (l'éditeur du studio, R-SPEC-10, n'existe pas encore ;
+   `PATCH` remplace tout le contenu, premier niveau compris) :
+```bash
+API=https://<hote>/v1; PACK=filiere.canin; SRC=packages/params/packs/$PACK.json   # refaire pour filiere.volaille
+AUTH="Authorization: Bearer $TOKEN_AUTEUR"; JSON='Content-Type: application/json'
+curl -sf -X POST "$API/studio/packs/$PACK/versions" -H "$AUTH" -H "$JSON" \
+  -d '{"version":"1.1.1","changelog":"ADR-011 : speculations et entities repris de la source 1.1.0"}' > draft.json
+ID=$(jq -r .id draft.json)
+jq --slurpfile src "$SRC" '{content: (.content + {speculations: $src[0].speculations, entities: $src[0].entities})}' draft.json > patch.json
+curl -sf -X PATCH "$API/studio/versions/$ID" -H "$AUTH" -H "$JSON" -d @patch.json > /dev/null
+curl -sf -X POST "$API/studio/versions/$ID/validate" -H "$AUTH" | jq '.errors // .'
+curl -sf -X POST "$API/studio/versions/$ID/submit" -H "$AUTH" > /dev/null
+# relecture par une AUTRE personne (quatre yeux)
+curl -sf -X POST "$API/studio/versions/$ID/reviews" -H "Authorization: Bearer $TOKEN_RELECTEUR" -H "$JSON" -d '{"decision":"approuve"}' > /dev/null
+curl -sf -X POST "$API/studio/versions/$ID/publish" -H "$AUTH" -H "$JSON" -d '{}' | jq '{version, status}'
+```
+   Vérifier avec `diff <(jq -S .content draft.json) <(jq -S .content patch.json)` que seuls `speculations` et `entities`
+   changent. Si une version `1.1.x` existe déjà en base, prendre le numéro libre suivant et le signaler à l'architecte (la source
+   du dépôt devra passer au-dessus).
+3. Fermes qui perdraient leur filière si une version sans alias restait servie (alias explicites seulement) :
+```bash
+docker compose exec postgres psql -U recallfarm -d recallfarm -c "
+SELECT s AS speculation, count(*) AS fermes FROM farms f, unnest(f.speculations) s
+ WHERE f.deleted_at IS NULL AND lower(s) NOT IN ('volaille', 'chien', 'canin')
+ GROUP BY 1 ORDER BY 2 DESC;"
+```
+Corrections en avant : une fois ces versions servies et des fermes rattachées par leurs alias (`aviculture`,
+`pension_canine`...), un retour arrière sous `1.1.0` est refusé par le studio ; corriger par une `1.1.x` plus haute.
+
+4. Après le déploiement : `docker compose logs api | grep -i "source NON publiee\|contenu different"` doit être vide ; la
+   requête du point 1 montre `filiere.canin` et `filiere.volaille` servies en `1.1.0` avec alias et entités.
+
+Fuseau (ENGINES.md §6) : `TZ` est **obligatoire** dans l'environnement de l'API en production (ex. `TZ=Africa/Douala` au
+pilote, comme `apps/api/.env.example`) ; l'API refusera de démarrer sans lui une fois R-SPEC-6 livrée.
+
 ## 6. Sauvegardes et restauration (RB-05, RB-06)
 **Objectifs** (dossier 15 §2) : RPO 1 h, RTO 4 h, conservation 35 jours, copie chiffree hors de la VM.
 **Deux couches** (ADR-012) :
@@ -285,6 +338,27 @@ Désactiver `OTP_DEV_ECHO` et `SEED_ON_START` avant toute ouverture au public.
 ## 9. Application mobile
 L'APK est produit par la CI (job `mobile`, artefact `recallfarm-apk`) avec `API_BASE_URL` = URL publique `/v1`.
 Distribution du pilote : lien direct ou Firebase App Distribution ; Google Play en V1.
+
+**Mise à jour vers une version qui épingle le manifeste (ENGINES.md §4.6, Q-PAR-SPEC-01).** Une installation existante n'a
+encore aucun manifeste enregistré pour sa ferme : jusqu'au premier tirage, elle résout avec les plus hautes versions
+installées et n'applique **aucun** pack d'organisation. Le premier sync après la mise à jour tire le manifeste avant tout
+envoi (dès que le réseau le permet) ; rien à faire côté serveur. Contrôle : sur un téléphone de coopérative, après le
+premier sync, le libellé ou le rappel propre à l'organisation réapparaît. Une réponse 200 qui n'est pas le manifeste
+(portail wifi, corps vide) est refusée et l'ancien manifeste est gardé (journal « params manifest pull failed »).
+
+**Fuseau du déploiement (ENGINES.md §6).** `TZ` est obligatoire en production (nom IANA canonique, ex. `Africa/Douala` ;
+ni décalage `+01:00`, ni abréviation `CET` : l'API s'arrête au démarrage). Sans `TZ` (hors production), le fuseau est
+celui du pack `pays.<DEFAULT_COUNTRY>` dès que les packs sont lus, sinon UTC (journal `warn`) ; avant cette lecture
+(quelques secondes au démarrage), les calculs faits — seed lancé sans `TZ` avant la lecture des packs — sont en UTC
+(les crons ne s'enregistrent qu'à `listen`, après `prepareRuntime`, donc après cette lecture) ; les crons à heure fixe (`0 3 * * *` : agrégats, rétention) suivent l'heure locale du processus. D'où la
+règle : toujours fixer `TZ` hors poste de développement. Une publication ou un retour arrière du pack de
+`DEFAULT_COUNTRY` au studio met à jour ce fuseau sans redémarrage ; un `TZ` différent du pack est un journal `error`.
+
+**Sources de packs au démarrage (ENGINES.md §4.5).** Le sort de chaque source est décidé avant toute comparaison, puis
+les sources publiables sont comparées entre elles et aux versions servies jusqu'à ce qu'aucune nouvelle erreur
+n'apparaisse. Cette boucle est **conservatrice** : une source mise en `teste` à cause d'une autre source qui échoue
+ensuite pour une autre raison reste en `teste` (journal `error` qui nomme l'autre source). Corriger la source fautive,
+redémarrer, puis publier au studio la source restée en `teste` (ou lui donner un nouveau numéro).
 
 ## Recette sur le serveur partagé avec RecallVet (Infomaniak, décision D-01 du 2026-11-10)
 

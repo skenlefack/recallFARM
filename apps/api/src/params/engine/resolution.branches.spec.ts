@@ -2,7 +2,10 @@
  * Moteur de resolution : politiques de surcharge, listes a ajout seul, parametres d'alerte, reglages de ferme
  * (EF-PAR-02, RG-PAR-01, T-42, T-44, T-51). Packs synthetiques : le moteur ne connait aucune espece ni aucun pays.
  */
-import { filierePackFor, getObject, getPath, objectKey, objectsOfKind, resolvePacks, selectPacks } from './resolution';
+import { mkdtempSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { filierePackFor, getObject, getPath, objectKey, objectsOfKind, resolvePacks, selectBaseStack, selectPacks, speculationIndex } from './resolution';
 import { OverridePolicy, PackDoc, ParamObject } from './types';
 
 const pack = (name: string, level: PackDoc['level'], objects: ParamObject[], extra: Partial<PackDoc> = {}): PackDoc => ({
@@ -22,21 +25,48 @@ const resolveTwo = (lower: ParamObject, upper: ParamObject, settings?: Record<st
   resolvePacks([pack('global.a', 'global', [lower]), pack('pays.B', 'pays', [upper])], settings);
 
 describe('selectPacks and filierePackFor', () => {
-  it('maps every speculation alias to its filiere pack (case insensitive)', () => {
-    expect(filierePackFor('Volaille')).toBe('filiere.volaille');
-    expect(filierePackFor('aviculture')).toBe('filiere.volaille');
-    for (const s of ['chien', 'canin', 'elevage_canin', 'dressage', 'pension_canine']) expect(filierePackFor(s)).toBe('filiere.canin');
-    expect(filierePackFor('porcins')).toBe('filiere.porcin');
-    expect(filierePackFor('petits_ruminants')).toBe('filiere.petits_ruminants');
-    expect(filierePackFor('bovin')).toBe('filiere.bovin');
-    expect(filierePackFor('cuniculture')).toBe('filiere.lapin');
-    expect(filierePackFor('licorne')).toBeNull();
+  it('maps a speculation to its filiere pack through the alias index of the packs (no table in the code)', () => {
+    const index = speculationIndex([pack('filiere.f1', 'filiere', [], { speculations: ['s_a', 's_b'] }), pack('filiere.f2', 'filiere', [{ kind: 'form', code: 'x', species: 'esp_2' }])]);
+    expect(filierePackFor(' S_B\n', index)).toBe('filiere.f1');
+    expect(filierePackFor('esp_2', index)).toBe('filiere.f2');
+    expect(filierePackFor('f2', index)).toBe('filiere.f2');
+    expect(filierePackFor('licorne', index)).toBeNull();
+    expect(filierePackFor('constructor', index)).toBeNull();
+  });
+
+  it('without an index (transitional callers, R-SPEC-3/R-SPEC-7): index of the source packs of PACKS_DIR, cached per directory', () => {
+    const before = process.env.PACKS_DIR;
+    try {
+      delete process.env.PACKS_DIR;
+      const fromRepo = filierePackFor('pension_canine');
+      expect(fromRepo).not.toBeNull();
+      expect(filierePackFor('pension_canine')).toBe(fromRepo);
+      process.env.PACKS_DIR = mkdtempSync(join(tmpdir(), 'rf-empty-packs-'));
+      expect(filierePackFor('pension_canine')).toBeNull();
+    } finally {
+      if (before === undefined) delete process.env.PACKS_DIR;
+      else process.env.PACKS_DIR = before;
+    }
+  });
+
+  it('stack without farm: globals, every filiere, packs of the country (country field or code suffix), listed org packs', () => {
+    const available = [
+      pack('pays.B', 'pays', []),
+      pack('filiere.z', 'filiere', []),
+      pack('global.a', 'global', []),
+      pack('pays.X', 'pays', [], { country: 'B' }),
+      pack('pays.C', 'pays', []),
+      pack('org.o', 'org', []),
+      pack('org.p', 'org', []),
+    ];
+    expect(selectBaseStack(available, 'B', ['org.p', 'org.absent']).map((p) => p.pack)).toEqual(['global.a', 'filiere.z', 'pays.B', 'pays.X', 'org.p']);
+    expect(selectBaseStack(available, 'B').map((p) => p.pack)).toEqual(['global.a', 'filiere.z', 'pays.B', 'pays.X']);
   });
 
   it('orders global, filieres, country, organisation packs; ignores unknown and duplicate ones', () => {
     const available = [
       pack('global.core', 'global', []),
-      pack('filiere.volaille', 'filiere', []),
+      pack('filiere.volaille', 'filiere', [], { speculations: ['volaille', 'aviculture'] }),
       pack('pays.CM', 'pays', []),
       pack('org.x', 'org', []),
     ];

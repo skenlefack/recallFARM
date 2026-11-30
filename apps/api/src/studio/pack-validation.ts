@@ -4,6 +4,7 @@ import { objectKey, resolvePacks } from '../params/engine/resolution';
 import { PackDoc } from '../params/engine/types';
 import { isPackVersion } from '../params/engine/semver';
 import { countryPhoneOf, phoneBlockErrors } from '../params/phone';
+import { isTimeZone } from '../common/dates';
 
 export interface ValidationIssue {
   path: string;
@@ -176,6 +177,28 @@ export function rollbackPhoneError(next: PackDoc, served: PackDoc | null): strin
   return `bloc phone obligatoire : la version servie ${served.pack}@${served.version} en porte un (indicatif +${countryPhoneOf(served)!.calling_code}) ; le reprendre dans cette version`;
 }
 
+/**
+ * Time zone of a country pack (ENGINES.md §6): unknown to the runtime -> error; absent -> warning (business dates of
+ * the country in the deployment's zone); absent while the served version has one -> error, at publication and
+ * rollback alike (like `phone`).
+ */
+export function countryTimezoneIssues(doc: PackDoc, served: PackDoc | null): { errors: ValidationIssue[]; warnings: ValidationIssue[] } {
+  if (doc.level !== 'pays') return { errors: [], warnings: [] };
+  if (doc.timezone === undefined || doc.timezone === null) {
+    const lost = rollbackTimezoneError(doc, served);
+    if (lost) return { errors: [{ path: 'timezone', message: lost }], warnings: [] };
+    return { errors: [], warnings: [{ path: 'timezone', message: 'aucun fuseau : les dates metier de ce pays suivront le fuseau du deploiement (TZ)' }] };
+  }
+  if (!isTimeZone(doc.timezone)) return { errors: [{ path: 'timezone', message: `fuseau inconnu : ${String(doc.timezone)} (nom IANA canonique attendu, ex. Region/Ville ; ni decalage ni abreviation)` }], warnings: [] };
+  return { errors: [], warnings: [] };
+}
+
+/** Refusal reason when [next] (draft or rollback target) of a country pack has no valid timezone while [served] has one. */
+export function rollbackTimezoneError(next: PackDoc, served: PackDoc | null): string | null {
+  if (next.level !== 'pays' || !served || !isTimeZone(served.timezone) || isTimeZone(next.timezone)) return null;
+  return `fuseau obligatoire : la version servie ${served.pack}@${served.version} en porte un (${served.timezone}) ; le reprendre dans cette version`;
+}
+
 export interface DiffEntry {
   op: '+' | '-' | '~';
   path: string;
@@ -212,7 +235,9 @@ function diffValues(a: unknown, b: unknown, path: string, out: DiffEntry[]): voi
   out.push({ op: '~', path, from: a, to: b });
 }
 
-/** Changes from `base` (published) to `next` (draft), by object key then property. */
+const DIFF_METADATA = ['speculations', 'entities', 'timezone', 'phone'];
+
+/** Changes from `base` (published) to `next` (draft), by object key then property, then first-level metadata. */
 export function diffPacks(base: PackDoc | null, next: PackDoc): DiffEntry[] {
   const out: DiffEntry[] = [];
   const index = (d: PackDoc | null) => new Map((d?.objects ?? []).map((o) => [objectKey(o), o]));
@@ -224,5 +249,14 @@ export function diffPacks(base: PackDoc | null, next: PackDoc): DiffEntry[] {
     else diffValues(a.get(k), o, k, out);
   }
   diffValues(base?.i18n ?? {}, next.i18n ?? {}, 'i18n', out);
+  // First-level metadata (ENGINES.md §4.5, §3, §6): speculations, entities, timezone, phone.
+  for (const f of DIFF_METADATA) {
+    const a = base?.[f];
+    const b = next[f];
+    if (a === undefined && b === undefined) continue;
+    if (a === undefined) out.push({ op: '+', path: f, to: b });
+    else if (b === undefined) out.push({ op: '-', path: f, from: a });
+    else diffValues(a, b, f, out);
+  }
   return out;
 }

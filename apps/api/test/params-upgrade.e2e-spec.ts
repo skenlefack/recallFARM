@@ -11,10 +11,22 @@ import { join, resolve } from 'path';
 import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { check, response } from './openapi-contract';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const SOURCE_PACKS = resolve(__dirname, '../../../packages/params/packs');
 const PUBLISHED_1_0_0 = resolve(__dirname, 'fixtures/packs-published/pays.CM@1.0.0.json');
+const PUBLISHED_1_1_0 = resolve(__dirname, 'fixtures/packs-published/pays.CM@1.1.0.json');
+/**
+ * Repository sources with pays.CM as published in 1.1.0 (phone block, before the time zone of 1.2.0): the base the phone
+ * and recomputation scenarios below were written against (R-SPEC-6). Built once, read-only.
+ */
+const PHONE_SOURCES = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-1.1.0-'));
+  for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json') && n !== 'pays.CM.json')) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
+  copyFileSync(PUBLISHED_1_1_0, join(dir, 'pays.CM.json'));
+  return dir;
+})();
 Object.assign(process.env, {
   NODE_ENV: 'test',
   TZ: 'Africa/Douala',
@@ -110,7 +122,7 @@ describe('Q-PAR-PHONE-01 — base deja installee avec pays.CM@1.0.0 sans bloc ph
 
   it('fixture: pays.CM@1.0.0 is the published 1.0.0 (no phone block) and the source is 1.1.0 = 1.0.0 + phone', () => {
     const published = JSON.parse(readFileSync(PUBLISHED_1_0_0, 'utf8'));
-    const source = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    const source = JSON.parse(readFileSync(PUBLISHED_1_1_0, 'utf8'));
     expect(published).toMatchObject({ pack: 'pays.CM', version: '1.0.0' });
     expect(published.phone).toBeUndefined();
     expect(source.version).toBe('1.1.0');
@@ -138,7 +150,7 @@ describe('Q-PAR-PHONE-01 — base deja installee avec pays.CM@1.0.0 sans bloc ph
   });
 
   it('after a restart on the repository sources: pays.CM@1.1.0 is published, 1.0.0 is retired with its content untouched, the +237 OTP works', async () => {
-    app = await start(SOURCE_PACKS);
+    app = await start(PHONE_SOURCES);
     const rows = await sql(
       `SELECT v.version, v.status, v.content_hash, v.content->'phone' AS phone FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
         WHERE p.code = 'pays.CM' ORDER BY v.published_at`,
@@ -182,7 +194,7 @@ describe('M3 — la version servie est la plus haute (semver), jamais une source
   it('studio published pays.CM@1.2.0, then a restart on the 1.1.0 sources: 1.1.0 is ignored, 1.2.0 stays served', async () => {
     app = await start(previousPacksDir());
     // What a full studio publication does (studio.service.ts publish): retire the published versions, publish 1.2.0 signed.
-    const source = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    const source = JSON.parse(readFileSync(PUBLISHED_1_1_0, 'utf8'));
     const studio120 = {
       ...source,
       version: '1.2.0',
@@ -201,7 +213,7 @@ describe('M3 — la version servie est la plus haute (semver), jamais une source
     await app.close();
     app = undefined;
 
-    app = await start(SOURCE_PACKS);
+    app = await start(PHONE_SOURCES);
     expect((await paysCmVersions()).map((r) => [r.version, r.status])).toEqual([
       ['1.0.0', 'retire'],
       ['1.2.0', 'publie'],
@@ -290,7 +302,7 @@ describe('M-A — un demarrage ne defait jamais une publication du studio (compl
     app = undefined;
     const journalBefore = await sql(`SELECT action, reason FROM param_publications ORDER BY at, action`);
 
-    app = await start(SOURCE_PACKS);
+    app = await start(PHONE_SOURCES);
     const rows = await sql(
       `SELECT v.version, v.status, v.rollout, v.signature, v.published_at FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
         WHERE p.code = 'pays.CM' ORDER BY v.version`,
@@ -323,7 +335,7 @@ describe('M-A — un demarrage ne defait jamais une publication du studio (compl
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { StudioService } = require('../src/studio/studio.service');
     const recompute = jest.spyOn(app.get(StudioService), 'recomputeAffectedReminders');
-    process.env.PACKS_DIR = SOURCE_PACKS;
+    process.env.PACKS_DIR = PHONE_SOURCES;
     reloadConfig();
     expect(await params().ensureSourcePacks()).toBe(1);
     expect(await sql(`SELECT 1 FROM param_publications WHERE action LIKE 'recompute%'`)).toEqual([]);
@@ -334,10 +346,10 @@ describe('M-A — un demarrage ne defait jamais une publication du studio (compl
 });
 
 /** Packs dir = repository sources with [file] (default pays.CM) replaced by [transform] of its source. */
-function sourcesWith(transform: (doc: any) => any, file = 'pays.CM.json'): string {
+function sourcesWith(transform: (doc: any) => any, file = 'pays.CM.json', base = file === 'pays.CM.json' ? PHONE_SOURCES : SOURCE_PACKS): string {
   const dir = mkdtempSync(join(tmpdir(), 'rf-packs-next-'));
-  for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json'))) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
-  writeFileSync(join(dir, file), JSON.stringify(transform(JSON.parse(readFileSync(join(SOURCE_PACKS, file), 'utf8')))));
+  for (const f of readdirSync(base).filter((n) => n.endsWith('.json'))) copyFileSync(join(base, f), join(dir, f));
+  writeFileSync(join(dir, file), JSON.stringify(transform(JSON.parse(readFileSync(join(base, file), 'utf8')))));
   return dir;
 }
 
@@ -356,7 +368,7 @@ describe('M-2 — recalcul des rappels limite aux protocoles changes, en tache d
 
   beforeAll(async () => {
     await resetDatabase();
-    app = await start(SOURCE_PACKS);
+    app = await start(PHONE_SOURCES);
     const http = request(app.getHttpServer());
     const r1 = await http.post('/v1/auth/otp/request').send({ phone: '+237690009301' }).expect(200);
     const r2 = await http.post('/v1/auth/otp/verify').send({ phone: '+237690009301', code: r1.body.dev_code }).expect(200);
@@ -488,12 +500,21 @@ describe('M-2 — recalcul des rappels limite aux protocoles changes, en tache d
   it('m-5: an unreadable marker is closed (recompute_failed) and never blocks the next ones', async () => {
     const [v] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' AND v.status = 'publie'`);
     const [g] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'global.core' AND v.status = 'publie'`);
-    await sql(`INSERT INTO param_publications (version_id, action, reason, at) VALUES ($1, 'recompute_pending', 'pas du json', now() - interval '1 second')`, [g.id]);
-    await sql(`INSERT INTO param_publications (version_id, action, reason) VALUES ($1, 'recompute_pending', '["volaille_ponte_cm"]')`, [v.id]);
+    // Deterministic, isolated from the markers of the previous tests (m-6 closes a pays.CM job just before): both pending
+    // markers are dated explicitly AFTER every earlier marker (an earlier outcome never closes them) and before now()
+    // (their own outcomes, written at now(), come after them), the unreadable one first; only THEIR outcomes are read.
+    const [{ t0 }] = await sql(`SELECT max(at) AS t0 FROM param_publications`);
+    await new Promise((r) => setTimeout(r, 50));
+    await sql(`INSERT INTO param_publications (version_id, action, reason, at) VALUES ($1, 'recompute_pending', 'pas du json', $2::timestamptz + interval '10 milliseconds')`, [g.id, t0]);
+    await sql(`INSERT INTO param_publications (version_id, action, reason, at) VALUES ($1, 'recompute_pending', '["volaille_ponte_cm"]', $2::timestamptz + interval '20 milliseconds')`, [v.id, t0]);
     expect(await params().runPendingRecomputes()).toBe(1);
-    const rows = await sql(`SELECT v.content->>'pack' AS pack, pub.action FROM param_publications pub JOIN param_pack_versions v ON v.id = pub.version_id
-      WHERE pub.action IN ('recompute_failed', 'recompute_done') ORDER BY pub.at DESC LIMIT 2`);
-    expect(rows).toEqual([{ pack: 'pays.CM', action: 'recompute_done' }, { pack: 'global.core', action: 'recompute_failed' }]);
+    const rows = await sql(
+      `SELECT v.content->>'pack' AS pack, pub.action FROM param_publications pub JOIN param_pack_versions v ON v.id = pub.version_id
+        WHERE pub.action IN ('recompute_failed', 'recompute_done') AND pub.version_id IN ($1, $2) AND pub.at > $3::timestamptz + interval '20 milliseconds' ORDER BY pub.at, pub.action`,
+      [g.id, v.id, t0],
+    );
+    // The unreadable job (older) is closed first, the next one still runs: in that order.
+    expect(rows).toEqual([{ pack: 'global.core', action: 'recompute_failed' }, { pack: 'pays.CM', action: 'recompute_done' }]);
     expect(await params().runPendingRecomputes()).toBe(0);
   });
 
@@ -538,7 +559,7 @@ describe('v10 — publication et retour arriere du studio : marqueur durable et 
 
   beforeAll(async () => {
     await resetDatabase();
-    app = await start(SOURCE_PACKS);
+    app = await start(PHONE_SOURCES);
     const http = request(app.getHttpServer());
     const r1 = await http.post('/v1/auth/otp/request').send({ phone: '+237690009510' }).expect(200);
     const r2 = await http.post('/v1/auth/otp/verify').send({ phone: '+237690009510', code: r1.body.dev_code }).expect(200);
@@ -591,5 +612,520 @@ describe('v10 — publication et retour arriere du studio : marqueur durable et 
     expect(await rabiesDue()).toBe(plusDays(rabiesAct, 365));
     expect((await open(dog)).every((r: any) => r.param_version.includes('pays.CM@1.1.0'))).toBe(true);
     expect(await open(batch)).toEqual(henBefore);
+  });
+});
+
+// ---- Q-PAR-SPEC-01 / ADR-011 / R-SPEC-2 : metadonnees des packs filiere (ENGINES.md §4.4-§4.5) ---------------------
+
+const LEGACY = {
+  'filiere.canin.json': resolve(__dirname, 'fixtures/packs-published/filiere.canin@1.0.0.json'),
+  'filiere.volaille.json': resolve(__dirname, 'fixtures/packs-published/filiere.volaille@1.0.0.json'),
+};
+
+/** Repository sources with the filiere packs replaced by their published 1.0.0 (fixtures = vectors/legacy). */
+function legacyPacksDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-filiere-1.0.0-'));
+  for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json'))) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
+  for (const [f, src] of Object.entries(LEGACY)) copyFileSync(src, join(dir, f));
+  return dir;
+}
+
+/**
+ * Base as left by earlier deployments: filiere.canin / filiere.volaille 1.0.0 PUBLISHED (signed, by the startup), the
+ * other packs from the sources. A 1.0.0 source can no longer be imported (a new filiere version must carry its
+ * metadata, ENGINES.md §4.5), so the published rows are written as the former startup wrote them. PACKS_DIR then points
+ * to the legacy sources (index of the not yet migrated farm validation, requests R-SPEC-3/R-SPEC-7).
+ */
+async function startLegacyBase(): Promise<void> {
+  await resetDatabase();
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-no-filiere-'));
+  for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json') && !(n in LEGACY))) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
+  app = await start(dir);
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const keys = app.get(require('../src/common/keys.service').KeysService);
+  for (const file of Object.values(LEGACY)) {
+    const doc = JSON.parse(readFileSync(file, 'utf8'));
+    const { hash, signature } = keys.signPack(doc);
+    const [p] = await sql(`INSERT INTO param_packs (code, level, scope_ref, title, review_required) VALUES ($1, 'filiere', $2, $1, true) RETURNING id`, [doc.pack, doc.pack.split('.')[1]]);
+    const [v] = await sql(
+      `INSERT INTO param_pack_versions (pack_id, version, status, content, content_hash, signature, requires, changelog, published_at)
+       VALUES ($1, $2, 'publie', $3, $4, $5, '{}', 'Import initial depuis packages/params/packs', now()) RETURNING id`,
+      [p.id, doc.version, doc, hash, signature],
+    );
+    await sql(`INSERT INTO param_publications (version_id, action, reason) VALUES ($1, 'publish', 'seed')`, [v.id]);
+  }
+  process.env.PACKS_DIR = legacyPacksDir();
+  reloadConfig();
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  app.get(require('../src/params/params.service').ParamsService).invalidate();
+}
+
+/** Account [phone] with the platform [roles] (set before its login); returns the auth header. */
+async function withRoles(phone: string, roles: string[]): Promise<Record<string, string>> {
+  await login(phone);
+  await sql(`UPDATE users SET platform_roles = $2 WHERE phone = $1`, [phone, roles]);
+  return login(phone);
+}
+
+/** Logs in [phone] (one account per farm: plan quota); returns the auth header. */
+async function login(phone: string): Promise<Record<string, string>> {
+  const http = request(app!.getHttpServer());
+  const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
+  const r2 = await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.dev_code }).expect(200);
+  return { authorization: `Bearer ${r2.body.access_token}` };
+}
+
+/** Repository sources plus the pack files [extra] (file name -> content). */
+function sourcesPlus(extra: Record<string, unknown>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-plus-'));
+  for (const f of readdirSync(SOURCE_PACKS).filter((n) => n.endsWith('.json'))) copyFileSync(join(SOURCE_PACKS, f), join(dir, f));
+  for (const [f, doc] of Object.entries(extra)) writeFileSync(join(dir, f), JSON.stringify(doc));
+  return dir;
+}
+
+async function versionsOf(code: string): Promise<Array<{ version: string; status: string; content_hash: string | null; content: any }>> {
+  return sql(
+    `SELECT v.version, v.status, v.content_hash, v.content FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = $1 ORDER BY v.version`,
+    [code],
+  );
+}
+
+/** Logs in [phone], creates the farm [farmId] ([speculations], CM) with the dog [dogId]; returns the auth header. */
+async function farmWithDog(phone: string, farmId: string, dogId: string, speculations: string[]): Promise<Record<string, string>> {
+  const http = request(app!.getHttpServer());
+  const auth = await login(phone);
+  await http.post('/v1/farms').set(auth).send({ id: farmId, name: 'Ferme', speculations, country: 'CM' }).expect(201);
+  await http.post(`/v1/farms/${farmId}/dogs`).set(auth).send({ id: dogId, name: 'Rex', sex: 'M', birth_date: '2025-01-01' }).expect(201);
+  return auth;
+}
+
+describe('Q-PAR-SPEC-01 — base avec filiere.*@1.0.0 publiees, demarrage sur les sources 1.1.0', () => {
+  const farm = '00000000-0000-4000-8000-00000000f201';
+  const dog = '00000000-0000-4000-8000-00000000d201';
+  let auth: Record<string, string> = {};
+  let before: Record<string, Array<{ version: string; content_hash: string | null; content: any }>> = {};
+
+  it('fixtures: the published 1.0.0 are the exact bytes of vectors/legacy', () => {
+    for (const name of ['filiere.canin', 'filiere.volaille']) {
+      const fixture = readFileSync(resolve(__dirname, `fixtures/packs-published/${name}@1.0.0.json`));
+      const vector = readFileSync(resolve(__dirname, `../../../packages/params/vectors/legacy/${name}@1.0.0.json`));
+      expect(fixture.equals(vector)).toBe(true);
+    }
+  });
+
+  it('on 1.0.0: implicit entities keep the dog (chien) and the batch (volaille)', async () => {
+    await startLegacyBase();
+    auth = await farmWithDog('+237690009601', farm, dog, ['chien', 'volaille']);
+    const r = await request(app!.getHttpServer()).get(`/v1/params/resolved?farm_id=${farm}`).set(auth).expect(200);
+    expect(r.body.entities).toEqual({
+      batch: { species: 'volaille', pack: 'filiere.volaille@1.0.0', source: 'implicite' },
+      dog: { species: 'chien', validity_rule: { disease: 'rage', default_every_days: 365 }, pack: 'filiere.canin@1.0.0', source: 'implicite' },
+    });
+    before = { canin: await versionsOf('filiere.canin'), volaille: await versionsOf('filiere.volaille') };
+    await app!.close();
+    app = undefined;
+  });
+
+  it('restart on the sources: 1.1.0 published, 1.0.0 retired untouched, no recomputation; entities declared, same species', async () => {
+    app = await start(SOURCE_PACKS);
+    for (const [name, old] of Object.entries(before)) {
+      const rows = await versionsOf(`filiere.${name}`);
+      expect(rows.map((r) => [r.version, r.status])).toEqual([
+        ['1.0.0', 'retire'],
+        ['1.1.0', 'publie'],
+      ]);
+      expect(rows[0].content_hash).toBe(old[0].content_hash);
+      expect(rows[0].content).toEqual(old[0].content);
+    }
+    expect(await sql(`SELECT action FROM param_publications WHERE action LIKE 'recompute%'`)).toEqual([]);
+    const http = request(app.getHttpServer());
+    const r = await http.get(`/v1/params/resolved?farm_id=${farm}`).set(auth).expect(200);
+    expect(r.body.entities.dog).toMatchObject({ species: 'chien', pack: 'filiere.canin@1.1.0', source: 'declaree' });
+    expect(r.body.entities.batch).toMatchObject({ species: 'volaille', pack: 'filiere.volaille@1.1.0', source: 'declaree' });
+    const manifest = await http.get(`/v1/params/manifest?farm_id=${farm}`).set(auth).expect(200);
+    expect(manifest.body.map((m: any) => `${m.pack}@${m.version}`)).toEqual(expect.arrayContaining(['filiere.canin@1.1.0', 'filiere.volaille@1.1.0']));
+  });
+
+  it('a farm without the dog filiere receives the fallback filiere in its manifest (ENGINES.md §4.3)', async () => {
+    const http = request(app!.getHttpServer());
+    const f2 = '00000000-0000-4000-8000-00000000f202';
+    const a2 = await login('+237690009602');
+    await http.post('/v1/farms').set(a2).send({ id: f2, name: 'Volaille seule', speculations: ['aviculture'], country: 'CM' }).expect(201);
+    const manifest = await http.get(`/v1/params/manifest?farm_id=${f2}`).set(a2).expect(200);
+    expect(manifest.body.map((m: any) => m.pack)).toEqual(['global.core', 'filiere.volaille', 'pays.CM', 'filiere.canin']);
+    const r = await http.get(`/v1/params/resolved?farm_id=${f2}`).set(a2).expect(200);
+    expect(Object.keys(r.body.entities)).toEqual(['batch']);
+  });
+
+  it('a further restart imports nothing; a rollback of filiere.canin under 1.1.0 is refused while farms use its new aliases', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    expect(await app!.get(require('../src/params/params.service').ParamsService).ensureSourcePacks()).toBe(0);
+    const http = request(app!.getHttpServer());
+    await http.post('/v1/farms').set(await login('+237690009604')).send({ id: '00000000-0000-4000-8000-00000000f203', name: 'Pension', speculations: ['pension_canine'], country: 'CM' }).expect(201);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const studio = app!.get(require('../src/studio/studio.service').StudioService);
+    const publisher = { id: '00000000-0000-4000-8000-0000000000d3', phone: '+237690009603', platform_roles: ['param_publisher'] };
+    await expect(studio.rollback(publisher, 'filiere.canin', { to_version: '1.0.0', reason: 'essai de retour' })).rejects.toMatchObject({
+      code: 'BUSINESS_RULE',
+      extra: { details: { errors: [{ path: 'speculations', message: "alias pension_canine retire alors que 1 ferme(s) l'utilisent" }] } },
+    });
+  });
+});
+
+describe('Q-PAR-SPEC-01 — version servie sans champs, sources en conflit, meme numero autre contenu', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const params = () => app!.get(require('../src/params/params.service').ParamsService);
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { Logger } = require('@nestjs/common');
+
+  it('studio-served filiere.canin@1.0.1 without fields: source 1.1.0 stays proposed (teste), dogs keep species chien', async () => {
+    await startLegacyBase();
+    const [old] = await sql(`SELECT v.pack_id, v.content FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'filiere.canin'`);
+    await sql(`UPDATE param_pack_versions SET status = 'retire', retired_at = now() WHERE pack_id = $1`, [old.pack_id]);
+    await sql(
+      `INSERT INTO param_pack_versions (pack_id, version, status, content, content_hash, signature, published_by, published_at)
+       VALUES ($1, '1.0.1', 'publie', $2, 'h', 's', '00000000-0000-4000-8000-0000000000e1', now())`,
+      [old.pack_id, { ...old.content, version: '1.0.1' }],
+    );
+    await app!.close();
+    app = undefined;
+    app = await start(SOURCE_PACKS);
+    expect((await versionsOf('filiere.canin')).map((r) => [r.version, r.status])).toEqual([
+      ['1.0.0', 'retire'],
+      ['1.0.1', 'publie'],
+      ['1.1.0', 'teste'],
+    ]);
+    const farm = '00000000-0000-4000-8000-00000000f211';
+    const auth = await farmWithDog('+237690009611', farm, '00000000-0000-4000-8000-00000000d211', ['chien']);
+    const r = await request(app.getHttpServer()).get(`/v1/params/resolved?farm_id=${farm}`).set(auth).expect(200);
+    expect(r.body.entities.dog).toEqual({ species: 'chien', validity_rule: { disease: 'rage', default_every_days: 365 }, pack: 'filiere.canin@1.0.1', source: 'implicite' });
+  });
+
+  it('two new sources claiming the same alias: both proposed (teste), each journal names the other; an alias already served too', async () => {
+    const errors = jest.spyOn(Logger.prototype, 'error');
+    const n = (code: string, speculations: string[]) => ({ pack: code, version: '1.0.0', level: 'filiere', speculations, entities: {}, objects: [] });
+    process.env.PACKS_DIR = sourcesPlus({
+      'filiere.n1.json': n('filiere.n1', ['n1', 'commun']),
+      'filiere.n2.json': n('filiere.n2', ['n2', 'commun']),
+      'filiere.n3.json': n('filiere.n3', ['n3', 'aviculture']),
+      'filiere.n4.json': n('filiere.n4', ['n4']),
+    });
+    reloadConfig();
+    expect(await params().ensureSourcePacks()).toBe(4);
+    for (const [code, status] of [
+      ['filiere.n1', 'teste'],
+      ['filiere.n2', 'teste'],
+      ['filiere.n3', 'teste'],
+      ['filiere.n4', 'publie'],
+    ]) {
+      expect([code, (await versionsOf(code)).map((r) => r.status)]).toEqual([code, [status]]);
+    }
+    const logged = errors.mock.calls.map((c) => String(c[0]));
+    expect(logged.some((l) => l.startsWith('filiere.n1@1.0.0') && l.includes('alias commun deja declare par filiere.n2'))).toBe(true);
+    expect(logged.some((l) => l.startsWith('filiere.n2@1.0.0') && l.includes('alias commun deja declare par filiere.n1'))).toBe(true);
+    expect(logged.some((l) => l.startsWith('filiere.n3@1.0.0') && l.includes('alias aviculture deja declare par filiere.volaille'))).toBe(true);
+    errors.mockRestore();
+  });
+
+  it('a source with the number of an existing version and another content: error journal, nothing imported', async () => {
+    const errors = jest.spyOn(Logger.prototype, 'error');
+    const rowsBefore = await versionsOf('filiere.volaille');
+    process.env.PACKS_DIR = sourcesWith((d) => ({ ...d, speculations: [...d.speculations, 'nouvel_alias'] }), 'filiere.volaille.json');
+    reloadConfig();
+    expect(await params().ensureSourcePacks()).toBe(0);
+    expect(await versionsOf('filiere.volaille')).toEqual(rowsBefore);
+    expect(errors.mock.calls.map((c) => String(c[0]))).toContain(
+      "filiere.volaille@1.1.0 : meme version, contenu different : donner un numero libre a la source (rien n'est importe)",
+    );
+    errors.mockRestore();
+    process.env.PACKS_DIR = SOURCE_PACKS;
+    reloadConfig();
+  });
+});
+
+describe('Q-PAR-SPEC-01 — studio : brouillon depuis la version servie, numerotation, forcage du retrait d entite a quatre yeux', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const studio = () => app!.get(require('../src/studio/studio.service').StudioService);
+  const author = { id: '00000000-0000-4000-8000-0000000000f1', phone: '+237690009701', platform_roles: ['param_author'] };
+  const reviewer = { id: '00000000-0000-4000-8000-0000000000f2', phone: '+237690009702', platform_roles: ['param_reviewer'] };
+  const publisher = { id: '00000000-0000-4000-8000-0000000000f3', phone: '+237690009703', platform_roles: ['param_publisher'] };
+  const reason = 'chien repris par une autre filiere';
+
+  beforeAll(async () => {
+    await startLegacyBase();
+    process.env.PACKS_DIR = SOURCE_PACKS; // repository source = 1.1.0 while the base only has 1.0.0
+    reloadConfig();
+  });
+
+  it('numbering: above the base AND the repository source, else 422 version; content of the served version', async () => {
+    await expect(studio().createDraft(author, 'filiere.canin', { version: '1.0.1' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      extra: { fields: { version: expect.stringContaining('1.1.0') } },
+    });
+    await expect(studio().createDraft(author, 'filiere.canin', { version: '1.0.0' })).rejects.toMatchObject({ code: 'CONFLICT' });
+    const draft = await studio().createDraft(author, 'filiere.canin', {});
+    expect(draft.version).toBe('1.1.1');
+    expect(draft.content.speculations).toBeUndefined(); // content of the served 1.0.0
+    const v = await studio().validate(author, draft.id);
+    expect(v.errors.map((e: any) => e.path)).toEqual(['speculations', 'entities']);
+  });
+
+  it('a draft never starts from a teste / en_revue / brouillon version', async () => {
+    const [open] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'filiere.canin' AND v.version = '1.1.1'`);
+    await sql(`UPDATE param_pack_versions SET content = content || '{"marque": 1}'::jsonb, status = 'teste' WHERE id = $1`, [open.id]);
+    const next = await studio().createDraft(author, 'filiere.canin', { version: '1.2.0' });
+    expect(next.content.marque).toBeUndefined();
+  });
+
+  it('removing the dog entity while a dog depends on it: refused, forced only with the approval of another person; journal force_entities', async () => {
+    await farmWithDog('+237690009711', '00000000-0000-4000-8000-00000000f311', '00000000-0000-4000-8000-00000000d311', ['chien']);
+    const draft = await studio().createDraft(author, 'filiere.canin', { version: '1.3.0' });
+    await studio().patch(author, draft.id, { content: { ...draft.content, speculations: ['chien', 'canin'], entities: {} } });
+    const v = await studio().validate(author, draft.id);
+    expect(v.errors.map((e: any) => e.path)).toEqual(['entities.dog']);
+    expect(v.forced_counts).toEqual({ dog: 1 });
+    await studio().submit(author, draft.id); // a forcible error does not block the submission
+    await expect(studio().publish(publisher, draft.id, { force_entities: { reason } })).rejects.toMatchObject({ extra: { details: { rule: 'RG-PAR-04' } } });
+    await studio().review(reviewer, draft.id, { decision: 'approuve' });
+    await expect(studio().publish(publisher, draft.id, {})).rejects.toMatchObject({ code: 'BUSINESS_RULE', extra: { details: { rule: 'RG-PAR-01' } } });
+    // The approver must be another person than the one who forces.
+    const reviewerPublisher = { ...reviewer, platform_roles: ['param_reviewer', 'param_publisher'] };
+    await expect(studio().publish(reviewerPublisher, draft.id, { force_entities: { reason } })).rejects.toMatchObject({ extra: { details: { rule: 'RG-PAR-04' } } });
+    // That attempt recorded the forcing request: the approval given before it no longer counts (contre-revue v11 M1).
+    await expect(studio().publish(publisher, draft.id, { force_entities: { reason } })).rejects.toMatchObject({ extra: { details: { rule: 'RG-PAR-04' } } });
+    expect((await studio().get(reviewer, draft.id)).force_request).toMatchObject({ reason, subjects: { dog: 1 } });
+    await studio().review(reviewer, draft.id, { decision: 'approuve', comments: 'forcage relu' });
+    expect((await studio().publish(publisher, draft.id, { force_entities: { reason } })).status).toBe('publie');
+    const [line] = await sql(`SELECT actor_id, reason FROM param_publications WHERE version_id = $1 AND action = 'force_entities'`, [draft.id]);
+    expect(line.actor_id).toBe(publisher.id);
+    expect(JSON.parse(line.reason)).toEqual({ reason, subjects: { dog: 1 }, author: publisher.id, approver: reviewer.id });
+    // The effective dog species changed (chien -> none): the dog protocols are scheduled for recomputation.
+    const [pending] = await sql(`SELECT reason FROM param_publications WHERE version_id = $1 AND action = 'recompute_pending'`, [draft.id]);
+    expect(JSON.parse(pending.reason)).toContain('chien_cm');
+  });
+
+  it('diff shows the metadata; rollback to the version that had the dog: no entity error, nothing forced', async () => {
+    const [v100] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'filiere.canin' AND v.version = '1.0.0'`);
+    const d1 = await studio().createDraft(author, 'filiere.canin', { version: '1.4.0' });
+    await studio().patch(author, d1.id, { content: { ...d1.content, speculations: ['chien', 'canin', 'dressage'] } });
+    const d = await studio().diff(author, d1.id);
+    expect(d.changes).toEqual(expect.arrayContaining([{ op: 'change', path: 'speculations', before: ['chien', 'canin'], after: ['chien', 'canin', 'dressage'] }]));
+    expect((await studio().rollback(publisher, 'filiere.canin', { to_version: '1.0.0', reason: 'retour au chien' })).status).toBe('publie');
+    expect(await sql(`SELECT 1 FROM param_publications WHERE version_id = $1 AND action = 'force_entities'`, [v100.id])).toEqual([]);
+  });
+
+  it('rollback removing the dog again: forced only with an approval of the target recorded after its retirement', async () => {
+    const [v130] = await sql(`SELECT v.id FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'filiere.canin' AND v.version = '1.3.0'`);
+    const force = { force_entities: { reason: 'retour a la 1.3.0 sans chien' } };
+    // The approval given before its publication and retirement does not count.
+    await expect(studio().rollback(publisher, 'filiere.canin', { to_version: '1.3.0', reason: 'r', ...force })).rejects.toMatchObject({ extra: { details: { rule: 'RG-PAR-04' } } });
+    await studio().review(reviewer, v130.id, { decision: 'approuve' });
+    expect((await sql(`SELECT status FROM param_pack_versions WHERE id = $1`, [v130.id]))[0].status).toBe('retire');
+    await expect(studio().rollback(publisher, 'filiere.canin', { to_version: '1.3.0', reason: 'r' })).rejects.toMatchObject({ extra: { details: { rule: 'RG-PAR-01' } } });
+    expect((await studio().rollback(publisher, 'filiere.canin', { to_version: '1.3.0', reason: 'r', ...force })).status).toBe('publie');
+    // One line for its forced publication, one for this forced rollback.
+    expect(await sql(`SELECT 1 FROM param_publications WHERE version_id = $1 AND action = 'force_entities'`, [v130.id])).toHaveLength(2);
+  });
+
+  it('studio adoption counts the farms through the effective aliases (no coded list)', async () => {
+    const list = await studio().listPacks(publisher);
+    expect(list.find((p: any) => p.code === 'filiere.canin').adoption_farms).toBe(1);
+    // Let the background recomputations scheduled above finish before the app closes.
+    await eventually(async () => (await sql(
+      `SELECT 1 FROM param_publications p WHERE p.action = 'recompute_pending' AND NOT EXISTS (SELECT 1 FROM param_publications d
+         WHERE d.version_id = p.version_id AND d.action IN ('recompute_done', 'recompute_failed') AND d.at >= p.at)`,
+    )).length === 0);
+  });
+});
+
+describe('Q-PAR-SPEC-01 — contre-revue v11 (M1 approbations du tour courant, M2 validation des fermes, M3 sort des sources)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const studio = () => app!.get(require('../src/studio/studio.service').StudioService);
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const params = () => app!.get(require('../src/params/params.service').ParamsService);
+  const author = { id: '00000000-0000-4000-8000-0000000001a1', phone: '+237690009801', platform_roles: ['param_author'] };
+  const reviewer = { id: '00000000-0000-4000-8000-0000000001a2', phone: '+237690009802', platform_roles: ['param_reviewer'] };
+  const publisher = { id: '00000000-0000-4000-8000-0000000001a3', phone: '+237690009803', platform_roles: ['param_publisher'] };
+
+  beforeAll(async () => {
+    await resetDatabase();
+    app = await start(SOURCE_PACKS);
+  });
+
+  it('M1: approval, then refusal, then modification: the old approval no longer counts (ordinary four eyes)', async () => {
+    const draft = await studio().createDraft(author, 'pays.CM', { changelog: 'v11 M1' });
+    await studio().submit(author, draft.id);
+    await studio().review(reviewer, draft.id, { decision: 'approuve' });
+    await studio().review({ ...reviewer, id: '00000000-0000-4000-8000-0000000001a4' }, draft.id, { decision: 'refuse', comments: 'a revoir' });
+    await studio().patch(author, draft.id, { content: { ...draft.content, objects: [...draft.content.objects] }, changelog: 'corrige' });
+    await studio().submit(author, draft.id);
+    await expect(studio().publish(publisher, draft.id, {})).rejects.toMatchObject({ extra: { details: { rule: 'RG-PAR-04' } } });
+    await studio().review(reviewer, draft.id, { decision: 'approuve' });
+    expect((await studio().publish(publisher, draft.id, {})).status).toBe('publie');
+  });
+
+  it('M1: the forcing motive is shown with the version; an approval given before the request does not count', async () => {
+    const farm = '00000000-0000-4000-8000-00000000f401';
+    const owner = await farmWithDog('+237690009811', farm, '00000000-0000-4000-8000-00000000d401', ['chien']);
+    const draft = await studio().createDraft(author, 'filiere.canin', {});
+    await studio().patch(author, draft.id, { content: { ...draft.content, entities: {} } });
+    await studio().submit(author, draft.id);
+    await studio().review(reviewer, draft.id, { decision: 'approuve' }); // before any forcing request
+    const reason = 'chien fourni par une autre filiere des la 1.2';
+    await expect(studio().publish(publisher, draft.id, { force_entities: { reason } })).rejects.toMatchObject({
+      extra: { details: { rule: 'RG-PAR-04', force_request: { reason, subjects: { dog: 1 }, requested_by: publisher.id } } },
+    });
+    expect((await studio().get(reviewer, draft.id)).force_request).toMatchObject({ reason, subjects: { dog: 1 } });
+    // Contract (openapi.json): the version with its forcing request, and the 422 that carries it.
+    const http = request(app!.getHttpServer());
+    const reviewerHttp = await withRoles('+237690009812', ['param_reviewer']);
+    const got = await http.get(`/v1/studio/versions/${draft.id}`).set(reviewerHttp).expect(200);
+    expect(check(got.body, response('/v1/studio/versions/{id}', 'get', '200'))).toEqual([]);
+    expect(got.body.force_request).toMatchObject({ reason, subjects: { dog: 1 }, requested_by: publisher.id });
+    const publisherHttp = await withRoles('+237690009813', ['param_publisher']);
+    const refused = await http.post(`/v1/studio/versions/${draft.id}/publish`).set(publisherHttp).send({ force_entities: { reason } }).expect(422);
+    expect(check(refused.body, response('/v1/studio/versions/{id}/publish', 'post', '422'))).toEqual([]);
+    expect(refused.body.error.details).toMatchObject({ rule: 'RG-PAR-04', force_request: { reason, subjects: { dog: 1 } } });
+    await studio().review(reviewer, draft.id, { decision: 'approuve', comments: 'forcage relu' });
+    // A dog arrives (sync) between the approval and the publication: same motive, same forced types, approval kept;
+    // the real count is the one journalled.
+    await http.post(`/v1/farms/${farm}/dogs`).set(owner).send({ id: '00000000-0000-4000-8000-00000000d402', name: 'Max', sex: 'F', birth_date: '2025-02-01' }).expect(201);
+    expect((await studio().publish(publisher, draft.id, { force_entities: { reason } })).status).toBe('publie');
+    const [line] = await sql(`SELECT reason FROM param_publications WHERE version_id = $1 AND action = 'force_entities'`, [draft.id]);
+    expect(JSON.parse(line.reason).subjects).toEqual({ dog: 2 });
+  });
+
+  it('M2: only added values are checked, through the packs; plural values of dossier 03 refused (no coded species)', async () => {
+    const http = request(app!.getHttpServer());
+    const auth = await login('+237690009821');
+    const farm = '00000000-0000-4000-8000-00000000f421';
+    // species_profile of the stack (porcin) and activity (cooperative): accepted.
+    await http.post('/v1/farms').set(auth).send({ id: farm, name: 'Porcs', speculations: ['porcin', 'cooperative'], country: 'CM' }).expect(201);
+    await sql(`UPDATE farms SET speculations = ARRAY['porcin', 'porcins'] WHERE id = $1`, [farm]);
+    // Offline modification of an old farm (stored values sent back, case changed): accepted, the stored value is kept.
+    await http.patch(`/v1/farms/${farm}`).set(auth).send({ name: 'Porcs renommee', speculations: ['Porcin', 'porcins'] }).expect(200);
+    expect((await sql(`SELECT speculations FROM farms WHERE id = $1`, [farm]))[0].speculations).toEqual(['Porcin', 'porcins']);
+    // Added values that no pack, species_profile or activity knows: refused, the message lists the data.
+    for (const added of ['cuniculture', 'bovins']) {
+      const bad = await http.patch(`/v1/farms/${farm}`).set(auth).send({ speculations: ['porcin', added] }).expect(422);
+      expect(bad.body.error.fields.speculations).toMatch(new RegExp(`^spéculation inconnue : ${added} \\(valeurs acceptées : chien, volaille, .*porcin.*cooperative, veterinaire\\)$`));
+    }
+    const a2 = await login('+237690009822');
+    await http.post('/v1/farms').set(a2).send({ id: '00000000-0000-4000-8000-00000000f422', name: 'Porcs 2', speculations: ['porcins'], country: 'CM' }).expect(422);
+    // CSV import by a cooperative of CM: porcin accepted, porcins and cuniculture rows in error.
+    const manager = await login('+237690009823');
+    const [u] = await sql(`SELECT id FROM users WHERE phone = '+237690009823'`);
+    const orgId = '00000000-0000-4000-8000-0000000004a1';
+    await sql(`INSERT INTO organisations (id, name, type, country, currency) VALUES ($1, 'Coop', 'cooperative', 'CM', 'XAF')`, [orgId]);
+    await sql(`INSERT INTO memberships (user_id, organisation_id, role, status) VALUES ($1, $2, 'admin', 'actif')`, [u.id, orgId]);
+    const imp = await http
+      .post('/v1/imports')
+      .set(manager)
+      .send({
+        kind: 'farmers',
+        organisation_id: orgId,
+        csv: 'phone,name,farm_name,region,speculations\n+237690009824,Awa,Porcherie,Centre,porcin\n+237690009825,Ali,X,Centre,porcins\n+237690009826,Ada,Y,Centre,cuniculture\n',
+      })
+      .expect(201);
+    expect(imp.body.valid_rows).toBe(1);
+    expect(imp.body.errors.map((e: any) => [e.row, e.field, e.message.split(' (')[0]])).toEqual([
+      [3, 'speculations', 'spéculation inconnue : porcins'],
+      [4, 'speculations', 'spéculation inconnue : cuniculture'],
+    ]);
+  });
+
+  it('M3: the fate of every source is decided first; a source compared to a candidate that fails is checked again', async () => {
+    const pack = (code: string, version: string, speculations: string[], extra: Record<string, unknown> = { entities: {} }) => ({ pack: code, version, level: 'filiere', speculations, ...extra, objects: [] });
+    process.env.PACKS_DIR = sourcesPlus({ 'filiere.qa.json': pack('filiere.qa', '1.0.0', ['qa', 'x']) });
+    reloadConfig();
+    expect(await params().ensureSourcePacks()).toBe(1);
+    // A 1.1.0 drops x but fails (no entities); C declares x: compared to the SERVED A 1.0.0, C fails too.
+    process.env.PACKS_DIR = sourcesPlus({ 'filiere.qa.json': pack('filiere.qa', '1.1.0', ['qa'], {}), 'filiere.qc.json': pack('filiere.qc', '1.0.0', ['qc', 'x']) });
+    reloadConfig();
+    expect(await params().ensureSourcePacks()).toBe(2);
+    expect((await versionsOf('filiere.qa')).map((r) => [r.version, r.status])).toEqual([
+      ['1.0.0', 'publie'],
+      ['1.1.0', 'teste'],
+    ]);
+    expect((await versionsOf('filiere.qc')).map((r) => r.status)).toEqual(['teste']);
+    process.env.PACKS_DIR = SOURCE_PACKS;
+    reloadConfig();
+  });
+
+  it('m2: a malformed source (objects not a list) never stops the startup: proposed (teste) with an error journal', async () => {
+    process.env.PACKS_DIR = sourcesPlus({ 'filiere.qm.json': { pack: 'filiere.qm', version: '1.0.0', level: 'filiere', speculations: ['qm'], entities: {}, objects: { a: 1 } } });
+    reloadConfig();
+    expect(await params().ensureSourcePacks()).toBe(1);
+    expect((await versionsOf('filiere.qm')).map((r) => r.status)).toEqual(['teste']);
+    process.env.PACKS_DIR = SOURCE_PACKS;
+    reloadConfig();
+  });
+});
+
+describe('R-SPEC-6 — pays.CM@1.1.0 publie, demarrage sur les sources 1.2.0 (fuseau des dates metier, ENGINES.md §6)', () => {
+  it('fixture: pays.CM@1.1.0 is the published 1.1.0 and the source is 1.2.0 = 1.1.0 + timezone', () => {
+    const published = JSON.parse(readFileSync(PUBLISHED_1_1_0, 'utf8'));
+    const source = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    expect(published).toMatchObject({ pack: 'pays.CM', version: '1.1.0' });
+    expect(published.timezone).toBeUndefined();
+    const { timezone, version, ...rest } = source;
+    expect(version).toBe('1.2.0');
+    expect(typeof timezone).toBe('string');
+    const { version: _v, ...published110 } = published;
+    expect(rest).toEqual(published110);
+  });
+
+  it('restart on the sources: 1.2.0 published, 1.1.0 retired untouched, no recomputation; /plans gives the zone of the pack', async () => {
+    await resetDatabase();
+    app = await start(PHONE_SOURCES);
+    const [old] = await sql(`SELECT v.content_hash FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = 'pays.CM' AND v.version = '1.1.0'`);
+    await app.close();
+    app = undefined;
+    app = await start(SOURCE_PACKS);
+    expect((await paysCmVersions()).map((r) => [r.version, r.status])).toEqual([
+      ['1.1.0', 'retire'],
+      ['1.2.0', 'publie'],
+    ]);
+    expect((await paysCmVersions())[0].content_hash).toBe(old.content_hash);
+    expect(await sql(`SELECT 1 FROM param_publications WHERE action LIKE 'recompute%'`)).toEqual([]);
+    const source = JSON.parse(readFileSync(join(SOURCE_PACKS, 'pays.CM.json'), 'utf8'));
+    const plans = await request(app.getHttpServer()).get('/v1/plans?country=CM').expect(200);
+    expect(plans.body.timezone).toBe(source.timezone);
+    expect(check(plans.body, response('/v1/plans', 'get', '200'))).toEqual([]);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    expect(await app.get(require('../src/params/params.service').ParamsService).countryTimezone('CM')).toBe(source.timezone);
+  });
+
+  it('m4: a studio rollback 1.2.0 -> 1.1.0 (no zone) is refused, 422 « fuseau obligatoire »; a draft without zone fails validation', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const studio = app!.get(require('../src/studio/studio.service').StudioService);
+    const publisher = { id: '00000000-0000-4000-8000-0000000002a3', phone: '+237690009903', platform_roles: ['param_publisher'] };
+    const author = { id: '00000000-0000-4000-8000-0000000002a1', phone: '+237690009901', platform_roles: ['param_author'] };
+    await expect(studio.rollback(publisher, 'pays.CM', { to_version: '1.1.0', reason: 'retour sans fuseau' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      extra: { fields: { to_version: expect.stringContaining('fuseau obligatoire') } },
+    });
+    expect((await paysCmVersions()).find((r) => r.status === 'publie')!.version).toBe('1.2.0');
+    const draft = await studio.createDraft(author, 'pays.CM', {});
+    const { timezone: _tz, ...content } = draft.content;
+    await studio.patch(author, draft.id, { content });
+    const v = await studio.validate(author, draft.id);
+    expect(v.errors).toEqual([expect.objectContaining({ path: 'timezone', message: expect.stringContaining('fuseau obligatoire') })]);
+    await studio.patch(author, draft.id, { content: { ...content, timezone: '+01:00' } });
+    expect((await studio.validate(author, draft.id)).errors).toEqual([expect.objectContaining({ path: 'timezone', message: expect.stringContaining('fuseau inconnu') })]);
+  });
+
+  it('M1: a country source whose zone is not a canonical IANA name is never published: teste + journal error', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const errors = jest.spyOn(require('@nestjs/common').Logger.prototype, 'error');
+    process.env.PACKS_DIR = sourcesWith((d) => ({ ...d, version: '1.3.0', timezone: '+01:00' }), 'pays.CM.json', SOURCE_PACKS);
+    reloadConfig();
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    expect(await app!.get(require('../src/params/params.service').ParamsService).ensureSourcePacks()).toBe(1);
+    expect((await paysCmVersions()).filter((r) => r.version === '1.3.0').map((r) => r.status)).toEqual(['teste']);
+    expect(errors.mock.calls.map((c) => String(c[0])).some((l) => l.startsWith('pays.CM@1.3.0') && l.includes('timezone : fuseau IANA canonique attendu (+01:00)'))).toBe(true);
+    errors.mockRestore();
+    process.env.PACKS_DIR = SOURCE_PACKS;
+    reloadConfig();
   });
 });

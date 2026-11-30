@@ -1,3 +1,5 @@
+import { computeEntities, filierePackFor as packOf, latestByCode, SpeculationIndex, speculationIndex } from './entities';
+import { defaultPacksDir, loadPacksFromDir } from './packs-loader';
 import { FarmSettingsOverrides, OverridePolicy, PackDoc, ParamObject, Rejection, Resolved } from './types';
 
 /**
@@ -25,36 +27,61 @@ function isCodedList(v: unknown): v is Array<Record<string, unknown>> {
   return Array.isArray(v) && v.every((x) => isPlainObject(x) && typeof x.code === 'string');
 }
 
-/** Maps farm speculations to filière packs. */
-export function filierePackFor(speculation: string): string | null {
-  const s = speculation.toLowerCase();
-  if (['volaille', 'aviculture'].includes(s)) return 'filiere.volaille';
-  if (['chien', 'canin', 'elevage_canin', 'dressage', 'pension_canine'].includes(s)) return 'filiere.canin';
-  if (['porcin', 'porcins'].includes(s)) return 'filiere.porcin';
-  if (['petits_ruminants'].includes(s)) return 'filiere.petits_ruminants';
-  if (['bovin', 'bovins'].includes(s)) return 'filiere.bovin';
-  if (['lapin', 'cuniculture'].includes(s)) return 'filiere.lapin';
-  return null;
+/**
+ * Filiere pack of a farm speculation through the alias index of the available packs (ENGINES.md §4.1). No
+ * correspondence is written in the code (Q-PAR-SPEC-01, ADR-011).
+ *
+ * @deprecated without [index]: transitional form for the callers not migrated yet (farms, imports, livestock:
+ * requests R-SPEC-3 and R-SPEC-7), which then read the index of the SOURCE packs (PACKS_DIR, the ones imported at
+ * startup), not the served versions. To be removed with those requests; every new caller passes an index.
+ */
+export function filierePackFor(speculation: string, index: SpeculationIndex = sourceIndex()): string | null {
+  return packOf(speculation, index);
 }
 
-/** Orders the applicable packs: global → filière(s) (farm speculation order) → pays → org. */
-export function selectPacks(
-  available: PackDoc[],
-  farm: { country?: string | null; speculations?: string[] | null; organisation_id?: string | null },
-  orgPackCodes: string[] = [],
-): PackDoc[] {
-  const byCode = new Map(available.map((p) => [p.pack, p]));
+let sourceIndexCache: { dir: string; index: SpeculationIndex } | null = null;
+
+function sourceIndex(): SpeculationIndex {
+  const dir = defaultPacksDir();
+  if (sourceIndexCache?.dir !== dir) sourceIndexCache = { dir, index: speculationIndex(loadPacksFromDir(dir)) };
+  return sourceIndexCache.index;
+}
+
+export { speculationIndex };
+
+type FarmScope = { country?: string | null; speculations?: string[] | null; organisation_id?: string | null };
+
+/**
+ * Orders the applicable packs (ENGINES.md §1): every global pack (by code), the filiere packs of the farm
+ * speculations (farm order, through the alias index, once each), the country pack, then [orgPackCodes]. Highest
+ * semver per code. [index] defaults to the index of [available].
+ */
+export function selectPacks(available: PackDoc[], farm: FarmScope, orgPackCodes: string[] = [], index: SpeculationIndex = speculationIndex(available)): PackDoc[] {
+  const byCode = new Map(latestByCode(available).map((p) => [p.pack, p]));
   const out: PackDoc[] = [];
   const push = (code: string | null) => {
-    if (!code) return;
-    const p = byCode.get(code);
+    const p = code === null ? undefined : byCode.get(code);
     if (p && !out.includes(p)) out.push(p);
   };
-  available.filter((p) => p.level === 'global').forEach((p) => push(p.pack));
-  for (const s of farm.speculations ?? []) push(filierePackFor(s));
+  latestByCode(available, 'global').forEach((p) => push(p.pack));
+  for (const s of farm.speculations ?? []) push(packOf(s, index));
   if (farm.country) push(`pays.${farm.country}`);
   orgPackCodes.forEach(push);
   return out;
+}
+
+/**
+ * Stack without farm (ENGINES.md §1, server only): every global pack, every filiere pack (by code), the packs of
+ * [country] (level pays), then the org packs of [orgPackCodes]. Highest semver per code.
+ */
+export function selectBaseStack(available: PackDoc[], country: string, orgPackCodes: string[] = []): PackDoc[] {
+  const latest = latestByCode(available);
+  return [
+    ...latest.filter((p) => p.level === 'global'),
+    ...latest.filter((p) => p.level === 'filiere'),
+    ...latest.filter((p) => p.level === 'pays' && (p.country ?? p.pack.slice(p.pack.indexOf('.') + 1)) === country),
+    ...orgPackCodes.flatMap((c) => latest.filter((p) => p.level === 'org' && p.pack === c)),
+  ];
 }
 
 interface Entry {
@@ -214,12 +241,17 @@ export function resolvePacks(packs: PackDoc[], farmSettings?: FarmSettingsOverri
     objects[key] = Object.keys(e.policies).length ? { ...e.obj, override: e.policies } : e.obj;
     provenance[key] = e.provenance;
   }
+  // Entities of the filiere packs of the stack, implicit validity read from this resolution (ENGINES.md §4.2).
+  const ent = computeEntities(packs, { objects });
   return {
     objects,
     provenance,
     rejected,
     param_version: packs.map((p) => `${p.pack}@${p.version}`).join('+'),
     i18n,
+    entities: ent.entities,
+    entities_ignored: ent.ignored,
+    entities_invalid: ent.entities_invalid,
   };
 }
 

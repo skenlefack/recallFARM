@@ -1,19 +1,37 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { DataSource, EntityManager, In } from 'typeorm';
-import { KeysService } from '../common/keys.service';
+import { DataSource, EntityManager } from 'typeorm';
+import { canonicalJson, KeysService } from '../common/keys.service';
 import { RequestMemo } from '../common/request-memo';
 import { dbOf } from '../common/tx-context';
+import { configuredTz, deploymentZone, isTimeZone, setDeploymentZoneFromPack } from '../common/dates';
 import { Errors } from '../common/errors';
 import { config } from '../config';
 import { Farm, FarmSettings, ParamPack, ParamPackVersion, ParamPublication } from '../database/entities';
 import { FormDef } from './engine/forms';
 import { countryPhoneOf, PackPhone } from './phone';
+import { FiliereIssues, filiereMetadataIssues } from '../studio/filiere-metadata';
 import { loadPacksFromDir } from './engine/packs-loader';
 import { compareSemver, isPackVersion } from './engine/semver';
 import { protocolsToRecomputeFrom } from './engine/recompute-scope';
 import { DiseaseInfo, Protocol, ReminderPlan } from './engine/reminders';
 import { getObject, objectsOfKind, resolvePacks, selectPacks } from './engine/resolution';
+import {
+  aliasesOf,
+  compareCode,
+  computeEntities,
+  defaultDisease,
+  ENTITY_TYPES,
+  EntityOf,
+  entityOf,
+  latestByCode,
+  normalise,
+  SPECIES_COLUMN_TYPES,
+  SpeculationIndex,
+  speculationIndex,
+  speculationsForSpecies,
+  subjectParamVersion,
+} from './engine/entities';
 import { FarmSettingsOverrides, PackDoc, ParamObject, Resolved } from './engine/types';
 
 /** Outcome of a recomputation: subjects recomputed, subjects that failed (`type/id`). */
@@ -21,6 +39,25 @@ export interface RecomputeOutcome {
   ok: number;
   failed: string[];
 }
+
+/** Refusal message of [unknown] speculations given the [accepted] values (ParamsService.acceptedSpeculations). */
+export function speculationMessage(unknown: string[], accepted: string[]): string {
+  return `spéculation inconnue : ${unknown.join(', ')} (valeurs acceptées : ${accepted.join(', ')})`;
+}
+
+/**
+ * Activities without a filiere, tolerated as farm speculations by ADR-011 until Q-PAR-SPEC-03 is decided (they are
+ * neither species nor countries). Nothing else is accepted without a pack.
+ */
+const ACTIVITY_SPECULATIONS: readonly string[] = ['cooperative', 'veterinaire'];
+
+/** Canonical fingerprint of a pack content (same canonical JSON as the signature, KeysService.signPack). */
+function fingerprint(content: unknown): string {
+  return createHash('sha256').update(canonicalJson(content)).digest('hex');
+}
+
+/** Table of the subjects of each entity type of the data model (neutral, ENGINES.md §4). */
+const SUBJECT_TABLES: Record<string, string> = { batch: 'batches', dog: 'dogs', animal: 'animals' };
 
 /** Lease of a claimed recomputation job (another instance takes it over after it expires). */
 const RECOMPUTE_LEASE_MIN = 30;
@@ -197,8 +234,75 @@ export class ParamsService {
     if (invalid.length) {
       throw new Error(`Packs sources refuses (${config().packsDir}) : version MAJOR.MINOR.PATCH numerique attendue pour ${invalid.join(', ')}`);
     }
-    let inserted = 0;
+    // Pre-pass (ENGINES.md §4.4-§4.5): a (code, version) already in the database is never imported again; with a
+    // different content (canonical fingerprint, the one signed) it is an error of the deployment, journalled. A source
+    // still proposed (teste) above the served version is recalled at every start (revue v11 m3).
+    const fresh: PackDoc[] = [];
     for (const doc of docs) {
+      const rows: Array<{ content: unknown; status: string }> = await this.ds.query(
+        `SELECT v.content, v.status FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE p.code = $1 AND v.version = $2`,
+        [doc.pack, doc.version],
+      );
+      if (!rows.length) {
+        fresh.push(doc);
+        continue;
+      }
+      if (fingerprint(rows[0].content) !== fingerprint(doc)) {
+        this.logger.error(`${doc.pack}@${doc.version} : meme version, contenu different : donner un numero libre a la source (rien n'est importe)`);
+      } else if (rows[0].status === 'teste') {
+        const served = (await this.releasedVersions(doc.pack)).filter((r) => r.status === 'publie' && !r.rollout).map((r) => r.version);
+        const top = served.sort(compareSemver).at(-1);
+        if (!top || compareSemver(doc.version, top) > 0) {
+          this.logger.warn(`${doc.pack}@${doc.version} : source toujours proposee au studio (statut teste), non publiee ; version servie : ${top ?? 'aucune'}`);
+        }
+      }
+    }
+
+    // Fate of every new source BEFORE any comparison (revue v11 M3): older than a released version (ignored), behind a
+    // studio publication (proposed), or candidate to publication. Candidates are then checked against the published
+    // packs and the OTHER candidates only, until no new error appears: a source that fails is compared as absent (its
+    // served version counts again), and every candidate it was hiding a conflict for fails in turn.
+    type Fate = { kind: 'older'; newer: string } | { kind: 'studio'; byStudio: string[] } | { kind: 'errors'; list: string } | { kind: 'publish' };
+    const fates = new Map<PackDoc, Fate>();
+    for (const doc of fresh) {
+      const released = await this.releasedVersions(doc.pack);
+      const newer = released.filter((r) => compareSemver(r.version, doc.version) > 0).map((r) => r.version);
+      const byStudio = released.filter((r) => r.status === 'publie' && r.published_by !== null).map((r) => (r.rollout ? `${r.version} (deploiement progressif)` : r.version));
+      if (newer.length) fates.set(doc, { kind: 'older', newer: newer.sort(compareSemver).at(-1)! });
+      else if (byStudio.length) fates.set(doc, { kind: 'studio', byStudio });
+      else if (!Array.isArray(doc.objects) || !doc.objects.every((o) => typeof o === 'object' && o !== null && !Array.isArray(o))) {
+        fates.set(doc, { kind: 'errors', list: 'objects : liste d objets attendue' });
+      } else if (doc.level === 'pays' && doc.timezone !== undefined && !isTimeZone(doc.timezone)) {
+        // Same rule as the studio (ENGINES.md §6): an unknown or non-canonical zone is never published at startup.
+        fates.set(doc, { kind: 'errors', list: `timezone : fuseau IANA canonique attendu (${String(doc.timezone)})` });
+      } else fates.set(doc, { kind: 'publish' });
+    }
+    for (let changed = true; changed; ) {
+      changed = false;
+      const publishing = fresh.filter((d) => fates.get(d)!.kind === 'publish');
+      for (const doc of publishing) {
+        let list: string;
+        try {
+          const issues = await this.filiereCheck(doc, { isNew: true, sources: publishing.filter((d) => d !== doc) });
+          list = issues.errors.map((e) => `${e.path} : ${e.message}`).join(' ; ');
+        } catch (e) {
+          // A malformed source never stops the startup (revue v11 m2): kept out of service, journalled.
+          list = `controle impossible : ${(e as Error).message}`;
+        }
+        if (list) {
+          fates.set(doc, { kind: 'errors', list });
+          changed = true;
+        }
+      }
+    }
+
+    let inserted = 0;
+    for (const doc of fresh) {
+      const fate = fates.get(doc)!;
+      if (fate.kind === 'older') {
+        this.logger.log(`${doc.pack}@${doc.version} : source plus ancienne que la version publiee (${fate.newer}) : ignoree`);
+        continue;
+      }
       await this.ds.transaction(async (m) => {
         let pack = await m.getRepository(ParamPack).findOne({ where: { code: doc.pack } });
         if (!pack) {
@@ -212,37 +316,35 @@ export class ParamsService {
             }),
           );
         }
-        const exists = await m.getRepository(ParamPackVersion).findOne({ where: { pack_id: pack.id, version: doc.version } });
-        if (exists) return;
-        // Never publish a source older than a version already published (still served, or retired by a
-        // studio rollback): a deployment must not silently undo the studio (ADR-007, RG-PAR-02).
-        const released = await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: In(['publie', 'retire']) } });
-        const newer = released.filter((r) => compareSemver(r.version, doc.version) > 0).map((r) => r.version);
-        if (newer.length) {
-          this.logger.log(`${doc.pack}@${doc.version} : source plus ancienne que la version publiee (${newer.sort(compareSemver).at(-1)}) : ignoree`);
-          return;
-        }
-        const served = await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } });
-        // A version published by the studio (complete or progressive rollout) is served: a deployment never undoes it
-        // (ADR-007, revue v7 M-A). The source is only proposed to the studio (status teste, four-eyes publication).
-        const byStudio = served.filter((v) => v.published_by !== null).map((v) => (v.rollout ? `${v.version} (deploiement progressif)` : v.version));
-        if (byStudio.length) {
-          await m.getRepository(ParamPackVersion).save(
+        const proposed = (changelog: string) =>
+          m.getRepository(ParamPackVersion).save(
             m.getRepository(ParamPackVersion).create({
-              pack_id: pack.id,
+              pack_id: pack!.id,
               version: doc.version,
               status: 'teste',
               content: doc as unknown as Record<string, unknown>,
               requires: doc.requires ?? {},
-              changelog: `Import depuis packages/params/packs, non publie : ${byStudio.join(', ')} publiee par le studio. A relire et publier au studio.`,
+              changelog: changelog.slice(0, 4000),
             }),
           );
+        if (fate.kind === 'errors') {
+          // Same metadata checks as the studio (ENGINES.md §4.5): an error keeps the source out of service, never forced.
+          await proposed(`Import depuis packages/params/packs, NON publie (controles de publication) : ${fate.list}`);
+          this.logger.error(`${doc.pack}@${doc.version} : source NON publiee, controles de publication en erreur (statut teste) : ${fate.list}`);
+          inserted++;
+          return;
+        }
+        if (fate.kind === 'studio') {
+          // A version published by the studio (complete or progressive rollout) is served: a deployment never undoes it
+          // (ADR-007, revue v7 M-A). The source is only proposed to the studio (status teste, four-eyes publication).
+          await proposed(`Import depuis packages/params/packs, non publie : ${fate.byStudio.join(', ')} publiee par le studio. A relire et publier au studio.`);
           this.logger.error(
-            `${doc.pack}@${doc.version} : source NON publiee, version(s) publiee(s) par le studio servie(s) : ${byStudio.join(', ')} ; proposee au studio (statut teste), a relire et publier`,
+            `${doc.pack}@${doc.version} : source NON publiee, version(s) publiee(s) par le studio servie(s) : ${fate.byStudio.join(', ')} ; proposee au studio (statut teste), a relire et publier`,
           );
           inserted++;
           return;
         }
+        const served = await m.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } });
         // Only source imports so far: same rule as a full studio publication, journalled.
         const now = new Date();
         for (const old of served) {
@@ -272,7 +374,48 @@ export class ParamsService {
       });
     }
     if (inserted) this.invalidate();
+    await this.checkDeploymentZone();
     return inserted;
+  }
+
+  /** `timezone` of the served country pack of [country] when it is a zone known to the runtime, else null. */
+  async packTimezone(country: string | null | undefined): Promise<string | null> {
+    const zone = (await this.countryPack(country))?.timezone;
+    return isTimeZone(zone) ? zone : null;
+  }
+
+  /**
+   * Time zone of the business dates of [country] (ENGINES.md §6): `timezone` of its served pack, else the deployment's
+   * (deploymentZone). Callers: Q-PAR-SPEC-04.
+   */
+  async countryTimezone(country: string | null | undefined): Promise<string> {
+    return (await this.packTimezone(country)) ?? deploymentZone();
+  }
+
+  /**
+   * Deployment time zone once the packs are read (ENGINES.md §6): without TZ (outside production), the pack of
+   * DEFAULT_COUNTRY, else UTC with a warning; a TZ different from that pack is an error in the journal.
+   */
+  async checkDeploymentZone(): Promise<void> {
+    const country = config().defaultCountry;
+    const packZone = country ? await this.packTimezone(country) : null;
+    const tz = configuredTz();
+    if (tz) {
+      if (packZone && packZone !== tz) this.logger.error(`TZ=${tz} differe du fuseau du pack pays.${country} (${packZone}) : dates metier du deploiement et du pays decalees`);
+      return;
+    }
+    setDeploymentZoneFromPack(packZone);
+    if (packZone) this.logger.log(`TZ absente : fuseau du deploiement = ${packZone} (pack pays.${country})`);
+    else this.logger.warn(`TZ absente et aucun fuseau dans le pack de DEFAULT_COUNTRY${country ? ` (${country})` : ''} : dates metier en UTC`);
+  }
+
+  /** Published or retired versions of a pack (status, rollout, published_by), for the fate of a source. */
+  private async releasedVersions(code: string): Promise<Array<{ version: string; status: string; rollout: unknown; published_by: string | null }>> {
+    return this.ds.query(
+      `SELECT v.version, v.status, v.rollout, v.published_by FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
+        WHERE p.code = $1 AND v.status IN ('publie', 'retire')`,
+      [code],
+    );
   }
 
   async publishedPacks(): Promise<PublishedPack[]> {
@@ -421,6 +564,155 @@ export class ParamsService {
   }
 
   /**
+   * Publication checks of a filiere pack's metadata (ENGINES.md §4.5), shared by the studio and ensureSourcePacks.
+   * [sources] = other sources of the same startup (they replace the served version of their pack in the comparison).
+   * Reads the served versions (outside rollouts) and the usage counts through [m] (inside a transaction) or the pool.
+   */
+  async filiereCheck(doc: PackDoc, opts: { isNew: boolean; sources?: PackDoc[]; m?: EntityManager }): Promise<FiliereIssues> {
+    const empty = { isNew: opts.isNew, served: null, others: [], speciesProfiles: [], diseases: [], farmsByAlias: {}, subjectsByType: {} };
+    if (doc.level !== 'filiere') return filiereMetadataIssues(doc, empty);
+    const q = (sql: string) => (opts.m ?? this.db).query(sql);
+    const rows: Array<{ content: PackDoc }> = await q(`SELECT v.content FROM param_pack_versions v WHERE v.status = 'publie' AND v.rollout IS NULL`);
+    const served = latestByCode(rows.map((r) => r.content).filter((d) => d && typeof d.pack === 'string' && isPackVersion(d.version)));
+    const sources = (opts.sources ?? []).filter((d) => d.pack !== doc.pack);
+    const current = [...served.filter((d) => d.pack !== doc.pack && !sources.some((x) => x.pack === d.pack)), ...sources];
+    const before = served.find((d) => d.pack === doc.pack) ?? null;
+    // Species and diseases of the STACK (revue v11 m4): present in the resolution of the stack without farm of every
+    // served country (globals, every filiere with the candidate, the country pack); no country pack: globals + filieres.
+    const withDoc = [...current, doc];
+    const countries = withDoc.filter((d) => d.level === 'pays');
+    const stacks = (countries.length ? countries : [null]).map((c) => [
+      ...withDoc.filter((d) => d.level === 'global').sort((a, b) => compareCode(a.pack, b.pack)),
+      ...withDoc.filter((d) => d.level === 'filiere').sort((a, b) => compareCode(a.pack, b.pack)),
+      ...(c ? [c] : []),
+    ]);
+    const resolvedStacks = stacks.map((st) => resolvePacks(st));
+    const codes = (kind: string) => {
+      const per = resolvedStacks.map((r) => new Set(objectsOfKind(r, kind).map((o) => o.code)));
+      return [...per[0]].filter((c) => per.every((set) => set.has(c)));
+    };
+    const farmsByAlias: Record<string, number> = {};
+    for (const r of (await q(`SELECT speculations, count(*)::int AS n FROM farms WHERE deleted_at IS NULL GROUP BY speculations`)) as Array<{ speculations: string[] | null; n: number }>) {
+      for (const a of new Set((r.speculations ?? []).map(normalise))) farmsByAlias[a] = (farmsByAlias[a] ?? 0) + r.n;
+    }
+    const subjectsByType: Record<string, number> = {};
+    if (before) {
+      const was = computeEntities([before], null).entities;
+      const now = computeEntities([doc], null).entities;
+      const availableBefore = [...current, before];
+      const availableAfter = [...current, doc];
+      // One resolution per group of farms (country, speculations) and side, shared by the entity types (revue v11 m5).
+      const resolutions = new Map<string, { before: ReturnType<typeof resolvePacks>; after: ReturnType<typeof resolvePacks> }>();
+      const resolutionsOf = (g: { country: string | null; speculations: string[] | null }) => {
+        const key = JSON.stringify([g.country, g.speculations]);
+        let hit = resolutions.get(key);
+        if (!hit) {
+          hit = { before: resolvePacks(selectPacks(availableBefore, g)), after: resolvePacks(selectPacks(availableAfter, g)) };
+          resolutions.set(key, hit);
+        }
+        return hit;
+      };
+      for (const type of ENTITY_TYPES.filter((t) => was[t] && now[t]?.species !== was[t].species)) {
+        const groups: Array<{ country: string | null; speculations: string[] | null; n: number }> = await q(
+          `SELECT f.country, f.speculations, count(*)::int AS n FROM ${SUBJECT_TABLES[type]} s JOIN farms f ON f.id = s.farm_id
+            WHERE s.deleted_at IS NULL AND f.deleted_at IS NULL GROUP BY f.country, f.speculations`,
+        );
+        let n = 0;
+        for (const g of groups) {
+          const r = resolutionsOf(g);
+          const mine = (res: ReturnType<typeof resolvePacks>, available: PackDoc[]) => entityOf(type, g, res, available)?.pack?.startsWith(`${doc.pack}@`) ?? false;
+          if (mine(r.before, availableBefore) || mine(r.after, availableAfter)) n += g.n;
+        }
+        subjectsByType[type] = n;
+      }
+    }
+    return filiereMetadataIssues(doc, {
+      isNew: opts.isNew,
+      served: before,
+      others: current.filter((d) => d.level === 'filiere'),
+      speciesProfiles: codes('species_profile'),
+      diseases: codes('disease'),
+      farmsByAlias,
+      subjectsByType,
+    });
+  }
+
+  /**
+   * Alias index of the filiere packs (ENGINES.md §4.1): versions chosen for [farm] (progressive rollouts
+   * included), or, without a farm, the versions served outside any rollout (stack without farm).
+   */
+  /**
+   * Values of [values] refused as farm speculations (ENGINES.md §4.1, revue v11 M2), as given: only the values ADDED to
+   * [stored] are checked, both sides normalised (a stored value is never refused, so an offline modification of an
+   * old farm is kept). Accepted: an alias of the served filiere packs, the code of a species_profile of the stack
+   * without farm of [country], or an activity (ACTIVITY_SPECULATIONS, Q-PAR-SPEC-03).
+   */
+  async unknownSpeculations(values: string[], country: string | null | undefined, stored: string[] | null = []): Promise<string[]> {
+    const kept = new Set((stored ?? []).map(normalise));
+    const added = values.filter((v) => !kept.has(normalise(v)));
+    if (!added.length) return [];
+    const index = await this.speculationIndex();
+    const profiles = country ? new Set(objectsOfKind(await this.resolveBase(country), 'species_profile').map((o) => o.code)) : new Set<string>();
+    return added.filter((v) => {
+      const n = normalise(v);
+      return !index.aliases[n] && !profiles.has(n) && !ACTIVITY_SPECULATIONS.includes(n);
+    });
+  }
+
+  /**
+   * Refusal message of [unknown] speculations, built from the data (no table): canonical aliases of the served
+   * filiere packs, species_profile codes of the stack without farm of [country], activities.
+   */
+  async speculationError(unknown: string[], country: string | null | undefined): Promise<string> {
+    return speculationMessage(unknown, await this.acceptedSpeculations(country));
+  }
+
+  /** Accepted values for a new speculation (canonical aliases, species_profile codes of the stack, activities), from the data. */
+  async acceptedSpeculations(country: string | null | undefined): Promise<string[]> {
+    const index = await this.speculationIndex();
+    const profiles = country ? objectsOfKind(await this.resolveBase(country), 'species_profile').map((o) => o.code) : [];
+    return [...new Set([...Object.keys(index.canonical).sort(compareCode).map((p) => index.canonical[p]), ...profiles, ...ACTIVITY_SPECULATIONS])];
+  }
+
+  async speculationIndex(farm?: FarmLike | null): Promise<SpeculationIndex> {
+    return speculationIndex(this.pickVersions(await this.publishedPacks(), farm?.id).filter((p) => p.level === 'filiere').map((p) => p.doc));
+  }
+
+  /**
+   * Species (and validity rule) of an entity [type] for [farm] (ENGINES.md §4.3): the farm's resolution, the
+   * fallback filieres (type without species column), the first speculation that is a species_profile; else null.
+   * [resolved] = the farm's resolution when the caller already has it. The caller tries a provided column first.
+   */
+  async entityOf(type: string, farm: FarmLike, resolved?: Resolved): Promise<EntityOf> {
+    const r = resolved ?? (await this.resolve(farm, farm.id ? await this.farmOverrides(farm.id) : null));
+    const available = this.pickVersions(await this.publishedPacks(), farm.id).map((p) => p.doc);
+    return entityOf(type, farm, r, available);
+  }
+
+  /** param_version recorded for a subject whose entity is [entity] (RG-PAR-03, ENGINES.md §4.3): fallback pack appended. */
+  subjectParamVersion(resolved: Resolved, entity: EntityOf): string {
+    return subjectParamVersion(resolved.param_version, entity);
+  }
+
+  /** Effective aliases of [speculation] among the packs served without farm (organisation filters, ENGINES.md §4.1). */
+  async aliasesOf(speculation: string): Promise<string[]> {
+    return aliasesOf(speculation, await this.speculationIndex());
+  }
+
+  /** Aliases of the served filiere packs one of whose entities carries one of [species] (declared or implicit). */
+  async speculationsForSpecies(species: string[]): Promise<string[]> {
+    const filieres = this.pickVersions(await this.publishedPacks()).filter((p) => p.level === 'filiere').map((p) => p.doc);
+    return speculationsForSpecies(species, filieres);
+  }
+
+  /** Default disease of an organisation dashboard (ENGINES.md §4.1); null when none (caller: 422 fields.disease). */
+  async defaultDisease(speculation: string | null | undefined, country: string, organisationId?: string | null): Promise<string | null> {
+    const stack = await this.baseStack(country, organisationId);
+    const filieres = this.pickVersions(await this.publishedPacks()).filter((p) => p.level === 'filiere').map((p) => p.doc);
+    return defaultDisease(speculation, this.resolveStack(stack), filieres);
+  }
+
+  /**
    * Stack used when no farm is in context (Q-PAR-PHONE-03): every published global pack, then EVERY
    * published filière pack (ordered by pack code), then the country pack of [country], then the
    * organisation pack of [organisationId] if any. The code names no species and no country: the
@@ -508,9 +800,22 @@ export class ParamsService {
     return getObject<T>(r, kind, code);
   }
 
-  /** Manifest of the packs applicable to a farm. */
+  /**
+   * Manifest of the packs applicable to a farm: its stack, plus the filiere packs that provide the fallback entity
+   * of a type without species column absent from its stack (ENGINES.md §4.3), so that the phone computes the same.
+   */
   async manifest(farm: FarmLike): Promise<PackManifestEntry[]> {
-    return this.manifestOf(await this.stackFor(farm));
+    const stack = await this.stackFor(farm);
+    const picked = this.pickVersions(await this.publishedPacks(), farm.id);
+    const resolved = this.resolveStack(stack);
+    const fallback = computeEntities(latestByCode(picked.map((p) => p.doc), 'filiere'), resolved).entities;
+    const extra: PublishedPack[] = [];
+    for (const type of ENTITY_TYPES) {
+      if (SPECIES_COLUMN_TYPES.includes(type) || resolved.entities[type] || !fallback[type]) continue;
+      const p = picked.find((x) => `${x.doc.pack}@${x.doc.version}` === fallback[type].pack);
+      if (p && !stack.includes(p) && !extra.includes(p)) extra.push(p);
+    }
+    return this.manifestOf([...stack, ...extra]);
   }
 
   /** Manifest of the base stack of a country (no farm in context, see baseStack). */

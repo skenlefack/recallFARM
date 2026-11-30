@@ -71,12 +71,13 @@ export async function runSeed(app: INestApplicationContext, opts: { today?: stri
   const reminders = app.get(RemindersService);
   const livestock = app.get(LivestockService);
   const keys = app.get(KeysService);
-  const today = opts.today ?? todayIn();
   const now = new Date();
   const report: SeedReport = { packs: 0, users: 0, coopFarms: 0, historyReminders: 0 };
 
   // ---- 1. Parameter packs (signed) ---------------------------------------------------------
   report.packs = await params.ensureSourcePacks();
+  // After the packs: without TZ (outside production) the business date follows the zone of the country pack (ENGINES.md §6).
+  const today = opts.today ?? todayIn();
 
   // ---- 2. Demo accounts ----------------------------------------------------------------------
   const users: Array<Partial<User>> = [
@@ -116,7 +117,7 @@ export async function runSeed(app: INestApplicationContext, opts: { today?: stri
   // ---- 4. Marthe's "Ferme de Mfou" (mirrors the mobile mocks) -----------------------------
   const M = DEMO.marthe;
   const farmExists = await ds.getRepository(Farm).findOne({ where: { id: M.farmId }, withDeleted: true });
-  if (!farmExists) await seedMarthe(ds, marthe.id!, today, now);
+  if (!farmExists) await seedMarthe(ds, params, marthe.id!, today, now);
   for (const [t, id] of [['batch', M.b01], ['batch', M.b02], ['dog', M.rex], ['dog', M.nala]] as const) {
     if (t === 'batch') await livestock.recount(id);
     await reminders.recompute(t, id, { today });
@@ -128,7 +129,7 @@ export async function runSeed(app: INestApplicationContext, opts: { today?: stri
   // ---- 5. Coop: 312 simulated farmers / farms + 12 weeks of reminders ------------------------
   const coopCount: Array<{ n: number }> = await ds.query(`SELECT count(*)::int AS n FROM farms WHERE organisation_id = $1`, [DEMO.orgId]);
   if (coopCount[0].n < 312) {
-    const r = await seedCoop(ds, today, now, paul.id!);
+    const r = await seedCoop(ds, params, today, now, paul.id!);
     report.coopFarms = r.farms;
     report.historyReminders = r.reminders;
   }
@@ -239,7 +240,7 @@ async function resetDemoOrg(ds: DataSource, today: string): Promise<void> {
   }
 }
 
-async function seedMarthe(ds: DataSource, owner: string, today: string, now: Date): Promise<void> {
+async function seedMarthe(ds: DataSource, params: ParamsService, owner: string, today: string, now: Date): Promise<void> {
   const M = DEMO.marthe;
   const b01Start = addDays(today, -218); // week 31 of lay on the mock date
   const b02Start = addDays(today, -19); // Newcastle J19 due today
@@ -249,23 +250,30 @@ async function seedMarthe(ds: DataSource, owner: string, today: string, now: Dat
     id: M.farmId, owner_id: owner, name: 'Ferme de Mfou', speculations: ['volaille', 'chien'], country: 'CM', region: 'Centre', locality: 'Mfou',
     currency: 'XAF', gps_lat: 3.7231, gps_lng: 11.6379, area_ha: 1.5, manager_name: 'Marthe Ngo Bayiha', created_by: owner, created_at: ts(addDays(today, -230)),
   });
+  // RG-PAR-03: param_version and time zone from the resolution of the farm (served packs), never written here.
+  const farmScope = { id: M.farmId, country: 'CM', speculations: ['volaille', 'chien'] };
+  const paramVersion = (await params.resolve(farmScope)).param_version;
+  const zone = await params.countryTimezone(farmScope.country);
   await ins(ds, FarmSettings, { farm_id: M.farmId, oncall_default: { name: 'Joseph (gardien)', phone: DEMO.phones.oncall }, dashboard_kpis: ['taux_ponte', 'marge_mois'] });
   await ins(ds, Batch, [
     {
       id: M.b01, farm_id: M.farmId, code: 'B01', name: 'B01', species: 'volaille', production_type: 'ponte', strain: 'ISA Brown', initial_count: 2000, current_count: 2000,
-      start_date: b01Start, housing: 'Poulailler 1', attributes: { strain: 'ISA Brown', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: 'global.core@1.0.0+filiere.volaille@1.0.0+filiere.canin@1.0.0+pays.CM@1.1.0',
+      start_date: b01Start, housing: 'Poulailler 1', attributes: { strain: 'ISA Brown', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: paramVersion,
       created_by: owner, created_at: ts(b01Start),
     },
     {
       id: M.b02, farm_id: M.farmId, code: 'B02', name: 'B02', species: 'volaille', production_type: 'chair', strain: 'Cobb 500', initial_count: 200, current_count: 200,
-      start_date: b02Start, housing: 'Poulailler 2', attributes: { strain: 'Cobb 500', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: 'global.core@1.0.0+filiere.volaille@1.0.0+filiere.canin@1.0.0+pays.CM@1.1.0',
+      start_date: b02Start, housing: 'Poulailler 2', attributes: { strain: 'Cobb 500', age_at_start_days: 1, supplier: 'Couvoir de Yaoundé' }, param_version: paramVersion,
       created_by: owner, created_at: ts(b02Start),
     },
   ]);
 
+  // Dogs: entity of the farm (or of the fallback filiere) and its param_version (RG-PAR-03, ENGINES.md §4.3).
+  const farmResolution = await params.resolve(farmScope);
+  const dogVersion = params.subjectParamVersion(farmResolution, await params.entityOf('dog', farmScope, farmResolution));
   // Dogs: Rex + a small pedigree (Rex × Nala are half first cousins → F = 3.125 %).
   const dog = (slug: string, name: string, sex: 'M' | 'F', birth: string, extra: Partial<Dog> = {}): Partial<Dog> => ({
-    id: demoId(`dog:${slug}`), farm_id: M.farmId, name, breed: 'Berger allemand', sex, birth_date: birth, status: 'reproducteur', created_by: owner, attributes: {}, ...extra,
+    id: demoId(`dog:${slug}`), farm_id: M.farmId, name, breed: 'Berger allemand', sex, birth_date: birth, status: 'reproducteur', created_by: owner, attributes: {}, param_version: dogVersion, ...extra,
   });
   await ins(ds, Dog, [
     dog('atlas', 'Atlas', 'M', '2016-03-02', { status: 'decede' }),
@@ -403,7 +411,7 @@ async function seedMarthe(ds: DataSource, owner: string, today: string, now: Dat
   for (const d of DEMO.devices.filter((x) => x.metric)) {
     for (let k = 47; k >= 0; k--) {
       const at = new Date(lastSeen.getTime() - k * 30 * 60_000);
-      const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Douala', hour: '2-digit', hour12: false }).format(at));
+      const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', hour12: false }).format(at));
       const diurnal = Math.sin(((hour - 8) / 24) * 2 * Math.PI);
       let v = d.base!;
       if (d.metric === 'temperature') v = d.base! - 2.2 + diurnal * 2.4 + (rnd() - 0.5) * 0.4;
@@ -417,7 +425,9 @@ async function seedMarthe(ds: DataSource, owner: string, today: string, now: Dat
   await insertIgnore(ds, Telemetry, tel);
 }
 
-async function seedCoop(ds: DataSource, today: string, now: Date, _paulId: string): Promise<{ farms: number; reminders: number }> {
+async function seedCoop(ds: DataSource, params: ParamsService, today: string, now: Date, _paulId: string): Promise<{ farms: number; reminders: number }> {
+  // One resolution for every cooperative farm (same country, speculations and organisation): param_version (RG-PAR-03).
+  const coopVersion = (await params.resolve({ country: 'CM', speculations: ['volaille'], organisation_id: DEMO.orgId })).param_version;
   const rnd = prng(2026);
   const pick = <T>(l: T[]) => l[Math.floor(rnd() * l.length)];
   const usersRows: Array<Partial<User>> = [];
@@ -467,7 +477,7 @@ async function seedCoop(ds: DataSource, today: string, now: Date, _paulId: strin
     const start = addDays(today, -(ponte ? 60 + Math.floor(rnd() * 200) : 22 + Math.floor(rnd() * 20)));
     batchRows.push({
       id: batchId, farm_id: farmId, code: 'L1', name: `L1-${zone.name.slice(0, 3).toUpperCase()}`, species: 'volaille', production_type: ponte ? 'ponte' : 'chair', initial_count: initial,
-      current_count: initial - mortality, mortality_total: mortality, start_date: start, attributes: {}, created_by: userId,
+      current_count: initial - mortality, mortality_total: mortality, start_date: start, attributes: {}, created_by: userId, param_version: coopVersion,
     });
     logRows.push({
       id: demoId(`coop-log:${i}`), farm_id: farmId, subject_type: 'batch', subject_id: batchId, log_date: i === 0 ? addDays(today, -1) : addDays(start, 10), present_count: initial,

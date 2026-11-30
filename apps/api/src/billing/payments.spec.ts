@@ -201,6 +201,7 @@ describe('BillingService: currency from the country pack, never written in the c
   function service(packs: unknown[], objects: Record<string, unknown>) {
     const params = {
       publishedPacks: jest.fn().mockResolvedValue(packs),
+      countryTimezone: jest.fn().mockResolvedValue('Zone/Ville'),
       resolveBase: jest.fn().mockResolvedValue({ objects }),
       plans: jest.fn().mockReturnValue([
         { code: 'gratuit', rank: 0, features: [], quotas: {} },
@@ -216,6 +217,8 @@ describe('BillingService: currency from the country pack, never written in the c
     const s = service([pack('SN', 'XOF'), pack('CM', 'XAF')], { 'plan_price:pro': { kind: 'plan_price', code: 'pro', monthly_minor: 300000, yearly_minor: 3000000 } });
     const r = await s.plans('SN');
     expect(r.currency).toBe('XOF');
+    // Time zone of the country, read from its pack (ENGINES.md §6).
+    expect(r.timezone).toBe('Zone/Ville');
     expect(r.plans.map((p) => p.prices.monthly.currency)).toEqual(['XOF', 'XOF']);
     expect(r.data[0].price).toEqual({ monthly: { amount_minor: 0, currency: 'XOF' }, yearly: { amount_minor: 0, currency: 'XOF' }, from: false });
   });
@@ -340,6 +343,7 @@ describe('BillingService.checkout: PAY-RETRY (m6)', () => {
     const ds = { getRepository: jest.fn(() => repo), transaction: jest.fn(async (fn: (x: unknown) => unknown) => fn(m)), query: jest.fn().mockResolvedValue([{ country: 'CM' }]) };
     const params = {
       publishedPacks: jest.fn().mockResolvedValue([{ level: 'pays', doc: { level: 'pays', country: 'CM', currency: 'XAF' } }]),
+      countryTimezone: jest.fn().mockResolvedValue('Zone/Ville'),
       resolveBase: jest.fn().mockResolvedValue({
         objects: {
           'plan_price:pro': { kind: 'plan_price', code: 'pro', currency: 'XAF', monthly_minor: 2500, yearly_minor: 25000 },
@@ -375,6 +379,7 @@ describe('BillingService.checkout: lock timeout (S1)', () => {
     const ds = { getRepository: jest.fn(() => repo), transaction: jest.fn(async (fn: (x: unknown) => unknown) => fn(m)), query: jest.fn().mockResolvedValue([{ country: 'CM' }]) };
     const params = {
       publishedPacks: jest.fn().mockResolvedValue([{ level: 'pays', doc: { level: 'pays', country: 'CM', currency: 'XAF' } }]),
+      countryTimezone: jest.fn().mockResolvedValue('Zone/Ville'),
       resolveBase: jest.fn().mockResolvedValue({
         objects: {
           'plan_price:pro': { kind: 'plan_price', code: 'pro', currency: 'XAF', monthly_minor: 2500, yearly_minor: 25000 },

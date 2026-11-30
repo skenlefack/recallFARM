@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
-import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { ApiBearerAuth, ApiExtraModels, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse, getSchemaPath } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
 import { PACK_VERSION } from '../params/engine/semver';
 import { StudioService } from './studio.service';
@@ -20,22 +21,83 @@ export class ReviewDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(4000) comments?: string;
 }
 
+/** Lifts the error "entity type removed or changed species while subjects use it" (ENGINES.md §4.5, four eyes). */
+export class ForceEntitiesDto {
+  @ApiProperty({ minLength: 10, maxLength: 1000, example: 'Entite dog deplacee vers filiere.b, sujets repris par le repli' })
+  @IsString() @MinLength(10) @MaxLength(1000) reason: string;
+}
+
+/** Forcing request recorded by the first forced publication or rollback attempt, shown to the reviewer (ENGINES.md §4.5). */
+export class ForceRequestView {
+  @ApiProperty({ example: 'Entite dog deplacee vers filiere.b' }) reason: string;
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'integer' }, example: { dog: 41 }, description: 'Sujets concernes par type au moment de la demande (les comptes reels sont journalises a la publication)' })
+  subjects: Record<string, number>;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true }) requested_by: string | null;
+  @ApiProperty({ type: String, format: 'date-time' }) at: string;
+}
+
+const FORCE_REQUEST_REF = { $ref: getSchemaPath(ForceRequestView) };
+
+/** Version of the studio: documented here for its forcing request only (the rest of the payload is open). */
+const VERSION_RESPONSE = {
+  type: 'object',
+  additionalProperties: true,
+  required: ['force_request'],
+  properties: { force_request: { oneOf: [FORCE_REQUEST_REF, { type: 'null' }], description: 'Derniere demande de forcage (motif, sujets, demandeur) ; null sans demande' } },
+};
+
+/** 422 of a publication or rollback: business rule (RG-PAR-01, RG-PAR-04) with its details. */
+const PUBLICATION_422 = {
+  description: "Regle metier : RG-PAR-01 (erreurs de validation ; `forcible` si seules des erreurs de retrait d'entite restent) ou RG-PAR-04 (quatre yeux ; `force_request` : demande de forcage a faire approuver)",
+  schema: {
+    type: 'object',
+    required: ['error'],
+    properties: {
+      error: {
+        type: 'object',
+        required: ['code', 'message'],
+        additionalProperties: true,
+        properties: {
+          code: { type: 'string', example: 'BUSINESS_RULE' },
+          message: { type: 'string' },
+          details: {
+            type: 'object',
+            additionalProperties: true,
+            properties: {
+              rule: { type: 'string', enum: ['RG-PAR-01', 'RG-PAR-04', 'RG-PAR-06'] },
+              errors: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, message: { type: 'string' } } } },
+              forcible: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, message: { type: 'string' } } } },
+              force_request: FORCE_REQUEST_REF,
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+const FORCE_DESCRIPTION =
+  "Force la publication malgre l'erreur « type d'entite retire ou change d'espece » (ENGINES.md §4.5) ; exige l'approbation d'une autre personne de role relecteur (publication : relecture de la version ; retour arriere : relecture de la version cible enregistree apres son retrait). Trace : ligne force_entities de param_publications. Aucune autre erreur ne se force.";
+
 export class PublishDto {
   @ApiPropertyOptional({ example: 10, description: 'Progressive rollout percentage (RG-PAR-07); omit or 100 for everyone' })
   @IsOptional() @IsInt() @Min(1) @Max(100) rollout_pct?: number;
+  @ApiPropertyOptional({ type: ForceEntitiesDto, description: FORCE_DESCRIPTION }) @IsOptional() @ValidateNested() @Type(() => ForceEntitiesDto) force_entities?: ForceEntitiesDto;
 }
 
 export class RollbackDto {
   @ApiProperty({ example: '1.0.0' }) @Matches(PACK_VERSION, { message: 'version MAJOR.MINOR.PATCH numérique attendue (ex. 1.2.0)' }) to_version: string;
   @ApiProperty() @IsString() @MaxLength(1000) reason: string;
+  @ApiPropertyOptional({ type: ForceEntitiesDto, description: FORCE_DESCRIPTION }) @IsOptional() @ValidateNested() @Type(() => ForceEntitiesDto) force_entities?: ForceEntitiesDto;
 }
 
 export class SimulateProtocolDto {
   @ApiProperty() @IsUUID() version_id: string;
-  @ApiProperty({ example: 'volaille_chair_cm' }) @IsString() protocol_code: string;
+  @ApiProperty({ example: 'protocole_a' }) @IsString() protocol_code: string;
   @ApiProperty({ example: '2026-11-01' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) birth_or_start_date: string;
 }
 
+@ApiExtraModels(ForceRequestView)
 @ApiTags('studio')
 @ApiBearerAuth()
 @Controller('studio')
@@ -59,11 +121,13 @@ export class StudioController {
 
   @Post('packs/:code/rollback')
   @HttpCode(200)
+  @ApiUnprocessableEntityResponse(PUBLICATION_422)
   rollback(@CurrentUser() u: AuthUser, @Param('code') code: string, @Body() dto: RollbackDto) {
     return this.studio.rollback(u, code, dto);
   }
 
   @Get('versions/:id')
+  @ApiOkResponse({ description: 'Version, revues, tests et demande de forcage', schema: VERSION_RESPONSE })
   get(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.studio.get(u, id);
   }
@@ -98,6 +162,7 @@ export class StudioController {
 
   @Post('versions/:id/publish')
   @HttpCode(200)
+  @ApiUnprocessableEntityResponse(PUBLICATION_422)
   publish(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PublishDto) {
     return this.studio.publish(u, id, dto);
   }

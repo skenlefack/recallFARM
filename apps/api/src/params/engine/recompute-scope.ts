@@ -1,4 +1,5 @@
 import { canonicalJson } from '../../common/keys.service';
+import { computeEntities, ENTITY_TYPES } from './entities';
 import { objectKey } from './resolution';
 import { PackDoc, ParamObject } from './types';
 
@@ -43,6 +44,21 @@ export function protocolsToRecompute(before: PackDoc | null, after: PackDoc, ser
     else if (o.kind === 'disease') protocols.filter((p) => diseasesOf(p).has(o.code)).forEach((p) => out.add(p.code));
     else protocols.forEach((p) => out.add(p.code));
   }
+  // Effective entities (ENGINES.md §4.5, ADR-011): a type of this pack whose species changes (appearing or vanishing
+  // included) -> the served protocols of the old and new species, and of the species other served filiere packs give
+  // that type (the fallback a farm may switch to). An alias or validity_rule change alone recomputes nothing.
+  const was = computeEntities(before ? [before] : [], null).entities;
+  const now = computeEntities([after], null).entities;
+  const species = new Set<string>();
+  for (const type of ENTITY_TYPES) {
+    if (was[type]?.species === now[type]?.species) continue;
+    for (const e of [was[type], now[type]]) if (e) species.add(e.species);
+    for (const d of served) {
+      const other = d.pack !== after.pack && d.level === 'filiere' ? computeEntities([d], null).entities[type] : undefined;
+      if (other) species.add(other.species);
+    }
+  }
+  protocols.filter((p) => typeof p.species === 'string' && species.has(p.species)).forEach((p) => out.add(p.code));
   return [...out].sort();
 }
 

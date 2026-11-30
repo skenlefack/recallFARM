@@ -77,10 +77,12 @@ void main() {
       final api = ApiClient(tokens: TokenStore(), baseUrl: 'https://api.test/v1');
       final adapter = _ManifestAdapter(['1.0', '01.0.0', '1.0.0-rc.1']);
       api.dio.httpClientAdapter = adapter;
-      final r = await ParamsRepository(db, api).pullManifest(publicKey: List<int>.filled(32, 0));
-      expect(r, (installed: 0, rejected: 3));
+      final repo = ParamsRepository(db, api);
+      // Every entry invalid: nothing retained, so no manifest is recorded (contre-revue v11 B2) and nothing is downloaded.
+      await expectLater(repo.pullManifest(publicKey: List<int>.filled(32, 0)), throwsA(isA<FormatException>()));
       expect(adapter.downloads, isEmpty);
       expect(await db.packs(), isEmpty);
+      expect(await repo.lastManifest(null), isNull);
     });
   });
 }

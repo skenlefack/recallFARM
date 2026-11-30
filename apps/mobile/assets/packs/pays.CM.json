@@ -1,10 +1,11 @@
 {
   "pack": "pays.CM",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "level": "pays",
   "requires": { "global.core": "^1.0.0" },
   "country": "CM",
   "currency": "XAF",
+  "timezone": "Africa/Douala",
   "languages": ["fr", "en"],
   "phone": { "calling_code": "237", "national_numbers": [{ "prefixes": ["6"], "length": 9 }], "national_example": "6 90 00 00 01" },
   "objects": [

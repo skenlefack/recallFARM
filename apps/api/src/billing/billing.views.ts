@@ -188,6 +188,7 @@ export class PaymentMethodView {
 export class PlansView {
   @ApiProperty({ example: 'CM' }) country: string;
   @ApiProperty({ example: 'XAF', description: 'Devise du pack pays (ISO 4217)' }) currency: string;
+  @ApiProperty({ example: 'Region/Ville', description: 'Fuseau IANA des dates metier du pays : `timezone` du pack pays, sinon celui du deploiement (ENGINES.md §6)' }) timezone: string;
   @ApiProperty({ type: [PlanCardView] }) data: PlanCardView[];
   @ApiProperty({ type: [PlanView] }) plans: PlanView[];
   @ApiProperty({ type: [PaymentMethodView] }) payment_methods: PaymentMethodView[];

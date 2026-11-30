@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { EntitlementsService, Entitlements } from '../billing/entitlements.service';
-import { dateIn, daysBetween, timeIn } from '../common/dates';
+import { dateIn, daysBetween, timeIn, zoneStartUtc } from '../common/dates';
 import { KvService } from '../common/kv.service';
 import { renderTemplate } from '../common/text';
 import { config } from '../config';
@@ -111,7 +111,8 @@ export class NotificationsScheduler {
     );
     const resolvedCache = new Map<string, Resolved>();
     const entCache = new Map<string, Entitlements>();
-    const startOfDay = new Date(`${today}T00:00:00`).toISOString();
+    // Start of the business day in the deployment zone, not the local time of the process (ENGINES.md §6).
+    const startOfDay = zoneStartUtc(today, tz).toISOString();
     const period = today.slice(0, 7);
 
     // ---- Phase 1: collect eligible reminders and group SMS by (phone + due_date) ----

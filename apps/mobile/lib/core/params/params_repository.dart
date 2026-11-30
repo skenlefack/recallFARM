@@ -74,25 +74,52 @@ class ParamsRepository {
     return list;
   }
 
-  /// Resolution for a farm (cached per farm/scope until packs change).
+  /// kv key of the last manifest received for [farmId] (`''` = manifest pulled without farm).
+  static String manifestKey(String? farmId) => 'params_manifest:${farmId ?? ''}';
+
+  /// Last manifest received for [farmId] (`[{pack, version}]`), or null when none was ever received.
+  Future<List<({String pack, String version})>?> lastManifest(String? farmId) async {
+    final raw = await db.getKv(manifestKey(farmId));
+    if (raw == null) return null;
+    try {
+      final list = jsonDecode(raw);
+      if (list is! List) return null;
+      return [
+        for (final e in list)
+          if (e is Map && e['pack'] is String && isPackVersion(e['version']))
+            (pack: e['pack'] as String, version: e['version'] as String)
+      ];
+    } on FormatException {
+      return null; // unreadable: treated as never received, replaced at the next pull
+    }
+  }
+
+  /// Packs the phone resolves with for [farmId] (ENGINES.md §4.6): the versions of the last manifest
+  /// received for that farm (bundled packs only bootstrap the first launch). Versions not downloaded
+  /// yet fall back to the highest installed one and are logged.
+  Future<List<ParamPack>> availableFor(String? farmId) async {
+    final eff = effectiveAvailable(await allPacks(), await lastManifest(farmId));
+    if (eff.pending.isNotEmpty) {
+      debugPrint('ParamsRepository: manifest versions not installed yet for $farmId: ${eff.pending.join(', ')}');
+    }
+    return eff.available;
+  }
+
+  /// Resolution for a farm (cached per farm/scope until packs or its manifest change): versions of the
+  /// last manifest received for [farmId] (without farm: the one pulled without farm), else bootstrap.
   Future<Resolution> resolve({
     required String country,
     required List<String> speculations,
     String? organisationId,
     Map<String, dynamic>? farmSettings,
+    String? farmId,
   }) async {
-    final key = '$country|${speculations.join(',')}|${organisationId ?? ''}|${jsonEncode(farmSettings)}';
+    final key = '${farmId ?? ''}|$country|${speculations.join(',')}|${organisationId ?? ''}|${jsonEncode(farmSettings)}';
     final hit = _resolved[key];
     if (hit != null) return hit;
-    final packs = await allPacks();
-    final orgPacks = <ParamPack>[];
-    final latestOrg = <String, ParamPack>{};
-    for (final p in packs) {
-      if (p.level != 'org') continue;
-      final cur = latestOrg[p.code];
-      if (cur == null || compareSemver(p.version, cur.version) > 0) latestOrg[p.code] = p;
-    }
-    orgPacks.addAll(latestOrg.values);
+    final packs = await availableFor(farmId);
+    // Only the org pack of the farm's organisation, i.e. the one of its last manifest (none before any).
+    final orgPacks = pinnedOrgPacks(packs, await lastManifest(farmId));
     final selected = Resolver.selectPacks(
       packs,
       FarmScope(country: country, speculations: speculations),
@@ -101,6 +128,14 @@ class ParamsRepository {
     final res = Resolver.resolve(selected, farmSettings: farmSettings);
     _resolved[key] = res;
     return res;
+  }
+
+  static Object? _tryJson(String body) {
+    try {
+      return jsonDecode(body);
+    } on FormatException {
+      return null;
+    }
   }
 
   /// `GET /params/public-key` (cached at login, used for packs and entitlements).
@@ -115,9 +150,17 @@ class ParamsRepository {
   Future<({int installed, int rejected})> pullManifest({String? farmId, required List<int>? publicKey}) async {
     final res = await api.dio.get<dynamic>('/params/manifest',
         queryParameters: {if (farmId != null) 'farm_id': farmId});
-    final entries = ApiClient.asList(res.data);
+    // Only a readable, non-empty JSON list replaces the farm's last manifest (revue v11 B2): a 200 that is not
+    // the manifest (captive portal HTML, empty body) would otherwise unpin every pack. The old one is kept.
+    final data = res.data is String ? _tryJson(res.data as String) : res.data;
+    final list = data is Map && data['data'] is List ? data['data'] as List : data;
+    if (list is! List || list.isEmpty || list.any((e) => e is! Map)) {
+      throw const FormatException('params manifest: non-empty JSON list expected, previous manifest kept');
+    }
+    final entries = ApiClient.asList(list);
     var installed = 0;
     var rejected = 0;
+    final pinned = <Map<String, String>>[];
     for (final e in entries) {
       final code = (e['pack'] ?? e['code'])?.toString();
       final version = e['version']?.toString();
@@ -127,6 +170,7 @@ class ParamsRepository {
         rejected++;
         continue;
       }
+      pinned.add({'pack': code, 'version': version});
       if (await db.hasPack(code, version)) continue;
       if (publicKey == null) {
         rejected++;
@@ -178,7 +222,12 @@ class ParamsRepository {
       );
       installed++;
     }
-    if (installed > 0) invalidate();
+    // Last manifest of the farm, replaced at each successful pull: the phone resolves with these
+    // versions from now on (ENGINES.md §4.6), so a server rollback or retired pack is followed.
+    // Nothing retained (entries without pack, every version invalid, `[{"status":"ok"}]`): not a manifest either.
+    if (pinned.isEmpty) throw const FormatException('params manifest: no valid entry, previous manifest kept');
+    await db.setKv(manifestKey(farmId), jsonEncode(pinned));
+    invalidate();
     return (installed: installed, rejected: rejected);
   }
 }

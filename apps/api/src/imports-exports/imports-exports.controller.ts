@@ -16,8 +16,7 @@ import { Errors } from '../common/errors';
 import { E164, normalisePhone, phoneFormatError, toCsv } from '../common/text';
 import { config } from '../config';
 import { ExportJob, Farm, ImportJob, Membership, Organisation, User } from '../database/entities';
-import { filierePackFor } from '../params/engine/resolution';
-import { ParamsService } from '../params/params.service';
+import { ParamsService, speculationMessage } from '../params/params.service';
 import { XLSX_MAX_ROWS, boundedSheetRange, sanitizeXlsx } from './xlsx-guard';
 
 export class ImportDto {
@@ -89,6 +88,12 @@ export class ImportsExportsController {
     const errors: Array<{ row: number; field: string; message: string }> = [];
     const rows: Array<Record<string, unknown>> = [];
     const seen = new Set<string>();
+    // New farms: every value checked through the packs of the cooperative's country (ENGINES.md §4.1, revue v11 M2).
+    const allSpecs = records.flatMap((r) => (r.speculations ?? '').split(/[|;/ ]+/).map((s) => s.trim()).filter(Boolean));
+    const unknownList = await this.params.unknownSpeculations(allSpecs, org?.country);
+    const unknown = new Set(unknownList);
+    // Accepted values read once per import (up to 20 000 rows), only when a value is unknown.
+    const accepted = unknownList.length ? await this.params.acceptedSpeculations(org?.country) : [];
     records.forEach((r, i) => {
       const row = i + 2; // header is line 1
       const phone = normalisePhone(r.phone ?? '', countryPhone);
@@ -99,7 +104,7 @@ export class ImportsExportsController {
       if (!r.name) errors.push({ row, field: 'name', message: 'obligatoire' });
       if (!r.farm_name) errors.push({ row, field: 'farm_name', message: 'obligatoire' });
       if (!specs.length) errors.push({ row, field: 'speculations', message: 'obligatoire' });
-      else if (specs.some((s) => !filierePackFor(s))) errors.push({ row, field: 'speculations', message: 'spéculation inconnue' });
+      else if (specs.some((s) => unknown.has(s))) errors.push({ row, field: 'speculations', message: speculationMessage(specs.filter((s) => unknown.has(s)), accepted) });
       if (errors.length === before) {
         seen.add(phone);
         rows.push({ row, phone, name: r.name, farm_name: r.farm_name, region: r.region || null, locality: r.locality || null, speculations: specs });

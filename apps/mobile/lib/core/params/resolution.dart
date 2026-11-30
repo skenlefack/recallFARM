@@ -1,6 +1,10 @@
 // Pure Dart — no Flutter imports. Contract: packages/params/ENGINES.md §1
 import 'dart:convert';
 
+import 'entities.dart';
+
+export 'entities.dart';
+
 /// A parameter pack as published (`packages/params/packs/*.json`).
 class ParamPack {
   ParamPack({
@@ -30,7 +34,8 @@ class ParamPack {
     return ParamPack(
       code: j['pack'] as String,
       version: j['version'] as String,
-      level: (j['level'] as String?) ?? 'global',
+      // No level: never selected (no default level), as the API ignores such a pack (revue v11 m7).
+      level: (j['level'] as String?) ?? '',
       country: j['country'] as String?,
       currency: j['currency'] as String?,
       objects: [
@@ -88,7 +93,17 @@ class Resolution {
     required this.rejected,
     required this.paramVersion,
     required this.i18n,
+    this.entities = const {},
+    this.entitiesIgnored = const [],
+    this.entitiesInvalid = const [],
   });
+
+  /// Entities provided by the filiere packs of the stack (ENGINES.md §4.2, Q-PAR-SPEC-01).
+  final Map<String, EntityDecl> entities;
+  final List<EntityIgnored> entitiesIgnored;
+
+  /// Filiere packs (`code@version`) whose `entities` is present but not an object.
+  final List<String> entitiesInvalid;
 
   /// `"<kind>:<code>"` → resolved object.
   final Map<String, Map<String, dynamic>> objects;
@@ -119,49 +134,39 @@ class Resolution {
       );
 }
 
-/// Farm context used to select packs.
+/// Farm context used to select packs (`country` or `speculations` null: none).
 class FarmScope {
   const FarmScope({required this.country, required this.speculations});
-  final String country;
-  final List<String> speculations;
+  final String? country;
+  final List<String>? speculations;
 }
-
-const Map<String, String> kSpeculationToFiliere = {
-  'volaille': 'filiere.volaille',
-  'chien': 'filiere.canin',
-};
 
 class Resolver {
   Resolver._();
 
-  /// Selects and orders packs: global → filière(s) (speculation order) → pays → org.
+  /// Selects and orders packs (ENGINES.md §1): every global pack (by code), the filiere packs of the
+  /// farm speculations through the alias index of [available] (farm order, once each), the country
+  /// pack, then [orgPacks]. Highest semver per code. No correspondence is written in the code.
   static List<ParamPack> selectPacks(
     Iterable<ParamPack> available,
     FarmScope farm, {
     List<ParamPack> orgPacks = const [],
+    SpeculationIndex? index,
   }) {
-    ParamPack? latest(String code) {
-      ParamPack? best;
-      for (final p in available) {
-        if (p.code != code) continue;
-        if (best == null || compareSemver(p.version, best.version) > 0) best = p;
-      }
-      return best;
+    final latest = {for (final p in latestByCode(available)) p.code: p};
+    final idx = index ?? speculationIndex(available);
+    final out = <ParamPack>[];
+    void push(ParamPack? p) {
+      if (p != null && !out.contains(p)) out.add(p);
     }
 
-    final out = <ParamPack>[];
-    final global = latest('global.core');
-    if (global != null) out.add(global);
-    final seen = <String>{};
-    for (final s in farm.speculations) {
-      final code = kSpeculationToFiliere[s];
-      if (code == null || !seen.add(code)) continue;
-      final p = latest(code);
-      if (p != null) out.add(p);
+    latestByCode(available, 'global').forEach(push);
+    for (final s in farm.speculations ?? const <String>[]) {
+      final code = filierePackFor(s, idx);
+      if (code != null) push(latest[code]);
     }
-    final pays = latest('pays.${farm.country}');
-    if (pays != null) out.add(pays);
-    out.addAll(orgPacks);
+    if (farm.country != null) push(latest['pays.${farm.country}']);
+    orgPacks.forEach(push);
     return out;
   }
 
@@ -318,12 +323,17 @@ class Resolver {
       });
     }
 
+    // Entities of the filiere packs of the stack, implicit validity read from this resolution (§4.2).
+    final ent = computeEntities(packs, objects);
     return Resolution(
       objects: objects,
       provenance: provenance,
       rejected: rejected,
       paramVersion: packs.map((p) => p.label).join('+'),
       i18n: i18n,
+      entities: ent.entities,
+      entitiesIgnored: ent.ignored,
+      entitiesInvalid: ent.invalid,
     );
   }
 
