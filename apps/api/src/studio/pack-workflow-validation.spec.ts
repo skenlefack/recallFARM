@@ -7,6 +7,7 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { loadPacksFromDir, loadVectors } from '../params/engine/packs-loader';
 import { resolvePacks } from '../params/engine/resolution';
+import { validateTransition } from '../params/engine/workflows';
 import { PackDoc, ParamObject } from '../params/engine/types';
 import { resolvableDoc, validatePack, workflowIssues } from './pack-validation';
 
@@ -230,32 +231,84 @@ describe('workflowIssues — warnings', () => {
     expect(r.warnings).toEqual([]);
   });
 
-  it('an override adding a transition towards a state reached only through guarded transitions is a warning (M2)', () => {
-    const add = (t: Record<string, unknown>) => pack('org', [{ kind: 'workflow', code: 'sejour_pension', transitions: [t] }]);
-    const bypass = issues(add({ code: 'admettre_sans_controle', from: ['demande'], to: 'admis' }), [additive]);
-    expect(bypass.errors).toEqual([]);
-    expect(bypass.warnings).toEqual([
-      {
-        path: 'objects[0].transitions[0]',
-        message:
-          "transition admettre_sans_controle ajoutée vers admis, état que le niveau supérieur n'atteint que par une transition gardée (admettre) : la garde peut être contournée ; pour une règle qui ne doit pas l'être, le niveau supérieur déclare transitions en verrouillee (ENGINES.md §7.6)",
-      },
-    ]);
-    // Another guard than the upper one: still a warning; the SAME guard: none.
-    expect(issues(add({ code: 'x', from: ['demande'], to: 'admis', guard: 'true' }), [additive]).warnings).toHaveLength(1);
-    expect(issues(add({ code: 'x', from: ['demande'], to: 'admis', guard: "subject.rabies_status == 'a_jour'" }), [additive]).warnings).toEqual([]);
-    // Towards a state also reached without guard (refuse), or not reached above (none here): no warning.
-    expect(issues(add({ code: 'x', from: ['admis'], to: 'refuse' }), [additive]).warnings).toEqual([]);
-    expect(issues(add({ code: 'x', from: ['admis'], to: 'admis' }), [additive]).warnings).toEqual([]); // loop: nothing new
-    expect(issues(add({ code: 'x', from: ['differe', 'admis'], to: 'admis' }), [additive]).warnings).toHaveLength(1);
-    // Replacing an existing transition (same code) is not an addition; a transition without code is the engine's business.
-    expect(issues(add({ code: 'refuser', actions: [] }), [additive]).warnings).toEqual([]);
-    // Locked above (the example): the addition is rejected by the resolution (error), no bypass warning.
-    const locked = pack('global', [example.objects[0]], 'global.wf');
-    const r = issues(add({ code: 'admettre_sans_controle', from: ['demande'], to: 'admis' }), [locked]);
-    expect(r.warnings).toEqual([]);
-    expect(validatePack(add({ code: 'admettre_sans_controle', from: ['demande'], to: 'admis' }), { code: 'org.wf_test', level: 'org' }, (d) => [locked, d], []).errors).toEqual([
-      { path: 'workflow:sejour_pension.transitions', message: 'surcharge refusée (verrouillee)' },
-    ]);
+  describe('an override that opens a path to a state reached above only through guarded transitions is a warning (M2, N1)', () => {
+    const G = "subject.rabies_status == 'a_jour'";
+    // Same workflow as the counter-review probe (scratchpad/probe/bypass_probe.ts): pension + attente.
+    const upperWf = (override: Record<string, unknown>, extra: unknown[] = []) =>
+      pack('global', [{
+        kind: 'workflow', code: 'w', states: ['demande', 'admis', 'differe', 'refuse', 'sorti', 'attente'], initial: 'demande', final: ['refuse', 'sorti'],
+        transitions: [
+          { code: 'admettre', from: ['demande', 'differe'], to: 'admis', guard: G },
+          { code: 'differer', from: ['demande'], to: 'differe', guard: "subject.rabies_status != 'a_jour'" },
+          { code: 'refuser', from: ['demande', 'differe'], to: 'refuse' },
+          { code: 'sortir', from: ['admis'], to: 'sorti' },
+          { code: 'attendre', from: ['demande'], to: 'attente' },
+          { code: 'quitter', from: ['attente'], to: 'refuse' },
+          ...extra,
+        ],
+        override,
+      }], 'global.wf');
+    const ADD = { transitions: { policy: 'ajout_seulement' }, 'transitions.guard': { policy: 'verrouillee' } };
+    const org = (transitions: unknown[]) => pack('org', [{ kind: 'workflow', code: 'w', transitions }]);
+    /** Departure states named by the bypass warning(s), or [] when none. */
+    const opened = (g: PackDoc, transitions: unknown[]) =>
+      issues(org(transitions), [g]).warnings.filter((w) => w.message.includes('contourn')).map((w) => w.message.replace(/^transition (\S+) vers (\S+) depuis ([^:]+) :.*$/, '$1->$2 [$3]'));
+    /** The exploit itself: the transition passes with an expired rabies validity. */
+    const passes = (g: PackDoc, transitions: unknown[], state: string, code: string) =>
+      validateTransition(resolvePacks([g, org(transitions)]).objects['workflow:w'], state, code, { subject: { rabies_status: 'expire' } }).ok;
+
+    it.each([
+      ['A new transition without guard', [{ code: 'x', from: ['demande'], to: 'admis' }], 'demande', 'x', ['x->admis [demande]']],
+      ['B guard "true"', [{ code: 'x', from: ['demande'], to: 'admis', guard: 'true' }], 'demande', 'x', ['x->admis [demande]']],
+      ['D other guard text', [{ code: 'x', from: ['demande'], to: 'admis', guard: `${G} || true` }], 'demande', 'x', ['x->admis [demande]']],
+      ['E upper code reused, to changed', [{ code: 'refuser', to: 'admis' }], 'demande', 'refuser', ['refuser->admis [demande, differe]']],
+      ['F upper code reused, from and to changed', [{ code: 'quitter', from: ['demande'], to: 'admis' }], 'demande', 'quitter', ['quitter->admis [demande]']],
+      ['G through an intermediate state', [{ code: 'x', from: ['attente'], to: 'admis' }], 'attente', 'x', ['x->admis [attente]']],
+      ['I from with the target and another state', [{ code: 'x', from: ['admis', 'demande'], to: 'admis' }], 'demande', 'x', ['x->admis [demande]']],
+      ['J guard null', [{ code: 'x', from: ['demande'], to: 'admis', guard: null }], 'demande', 'x', ['x->admis [demande]']],
+    ])('%s: warned, and the exploit is real', (_n, transitions, state, code, expected) => {
+      const g = upperWf(ADD);
+      expect(opened(g, transitions)).toEqual(expected);
+      expect(passes(g, transitions, state, code)).toBe(true);
+    });
+
+    it('H: an unguarded entry from ANOTHER state above does not hide a new path from demande', () => {
+      const g = upperWf(ADD, [{ code: 'reprendre', from: ['differe'], to: 'admis' }]);
+      const tr = [{ code: 'x', from: ['demande', 'differe'], to: 'admis' }];
+      expect(opened(g, tr)).toEqual(['x->admis [demande]']); // differe already led to admis without guard
+      expect(passes(g, tr, 'demande', 'x')).toBe(true);
+    });
+
+    it('L: without policy (libre) the org list replaces the upper one; its paths are compared all the same', () => {
+      const tr = [{ code: 'x', from: ['demande'], to: 'admis' }, { code: 'y', from: ['admis'], to: 'sorti' }, { code: 'z', from: ['demande'], to: 'refuse' }];
+      expect(opened(upperWf({}), tr)).toEqual(['x->admis [demande]']);
+    });
+
+    it('no warning: same guard text, unchanged reused code, loop on the target, target never guarded above, locked list', () => {
+      const g = upperWf(ADD);
+      expect(opened(g, [{ code: 'x', from: ['demande'], to: 'admis', guard: G }])).toEqual([]); // C: same guard (wanted)
+      expect(opened(g, [{ code: 'refuser', actions: [] }])).toEqual([]); // replaced by code, from/to/guard unchanged
+      expect(opened(g, [{ code: 'x', from: ['admis'], to: 'admis' }])).toEqual([]); // loop: nothing new
+      expect(opened(g, [{ code: 'x', from: ['admis'], to: 'refuse' }])).toEqual([]); // refuse is never guarded above
+      // K: locked above, the addition is rejected by the resolution (error), the guard holds.
+      const locked = upperWf({ transitions: { policy: 'verrouillee' } });
+      expect(opened(locked, [{ code: 'x', from: ['demande'], to: 'admis' }])).toEqual([]);
+      expect(validatePack(org([{ code: 'x', from: ['demande'], to: 'admis' }]), { code: 'org.wf_test', level: 'org' }, (d) => [locked, d], []).errors).toEqual([
+        { path: 'workflow:w.transitions', message: 'surcharge refusée (verrouillee)' },
+      ]);
+      expect(passes(locked, [{ code: 'x', from: ['demande'], to: 'admis' }], 'demande', 'x')).toBe(false);
+    });
+
+    it('the warning points at the org transition, or at the resolved one when the org object does not carry it', () => {
+      const g = upperWf(ADD);
+      const r = issues(org([{ code: 'sortir', actions: [] }, { code: 'x', from: ['demande'], to: 'admis' }]), [g]);
+      expect(r.warnings.map((w) => w.path)).toEqual(['objects[0].transitions[1]']);
+      // A changed upper transition the org only references through another key is reported on the resolved path.
+      const changedAbove = upperWf(ADD);
+      const resolved = resolvePacks([changedAbove]);
+      const w = resolved.objects['workflow:w'] as ParamObject;
+      const tampered = { ...resolved, objects: { 'workflow:w': { ...w, transitions: [...(w.transitions as unknown[]), { code: 'y', from: ['demande'], to: 'admis' }] } } };
+      expect(workflowIssues(org([{ code: 'sortir', actions: [] }]), tampered, resolvePacks([changedAbove])).warnings.map((x) => x.path)).toEqual(['workflow:w.transitions[6]']);
+    });
   });
 });

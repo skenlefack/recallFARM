@@ -422,7 +422,7 @@ de saisie les refuse (`additionalProperties: false`).
 - Une exception **hors langage** pendant l'évaluation d'une garde (défaut du moteur, contexte hostile ; en Dart un
   débordement de pile à l'analyse, que le TS rend déjà en `budget`) ne fait jamais échouer toute la liste : seule cette
   transition est bloquée, `guard_error` avec `expr_error: "internal"` (débordement de pile : `"budget"`), et l'exception
-  est journalisée (`workflow_guard_exception` ; journal fourni par l'appelant, sinon sortie d'erreur / `dart:developer`).
+  est journalisée avec sa pile d'appels (`workflow_guard_exception`, champ `stack` en TS, `StackTrace` en Dart ; journal fourni par l'appelant, sinon sortie d'erreur / `dart:developer`).
 - Un champ absent vaut `null` (EXPRESSIONS.md) : `subject.x == 'v'` est faux et `subject.x != 'v'` est vrai sans
   `subject`. Les packs écrivent donc les gardes « positives » sur ce qui autorise (`== 'a_jour'`), pas sur ce qui interdit.
 
@@ -506,9 +506,15 @@ le studio la contrôle en plus (§7.6).
     qui n'est pas une chaîne snake_case ;
   - avertissements : niveau hors `global`/`org` ; propriété racine inconnue ; état inaccessible depuis l'état initial ;
     état accessible sans aucun chemin vers un état final (impasse ou cycle sans sortie ; gardes ignorées). Le dossier
-    n'interdit pas ces formes : simple avertissement ; **surcharge qui ajoute une transition** (code absent du niveau
-    supérieur, retenue par la résolution) vers un état que le niveau supérieur n'atteint que par des transitions
-    gardées, sans l'une de leurs gardes : la garde peut être contournée (limite de `ajout_seulement` ci-dessus) ;
+    n'interdit pas ces formes : simple avertissement ; **chemin ouvert par une surcharge** (limite de
+    `ajout_seulement` ci-dessus) : chaque transition du workflow **résolu** est comparée à la transition de même code du
+    niveau supérieur ; si elle est nouvelle, ou si son `from`, son `to` ou sa `guard` a changé (un code repris avec un
+    autre `to` compte comme une transition nouvelle), on raisonne **par état de départ** : pour chaque `f` de `from`
+    (hors l'état d'arrivée lui-même), avertissement quand le niveau supérieur atteint l'état d'arrivée par au moins une
+    transition gardée, ne relie `f` à cet état que par des transitions gardées ou pas du tout, et que la transition
+    résolue ne porte aucune de ces gardes (même texte). Une entrée sans garde vers l'état d'arrivée depuis un **autre**
+    état ne masque rien. *[Modifié après la contre-revue v8-workflows (N1) : texte contresigné, à revalider par
+    l'architecte.]*
   - robustesse : la validation ne lève jamais sur un brouillon mal formé (objet non objet, résolution impossible) ;
     les tests et simulations du studio portent sur les objets lisibles (`resolvableDoc`), les autres sont signalés ;
   - **forme antérieure** : un objet `workflow` strictement identique (égalité profonde) à l'objet de même code de la

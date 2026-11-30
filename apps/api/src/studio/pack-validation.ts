@@ -241,24 +241,43 @@ function transitionsOf(wf: unknown): Array<[Tr, number]> {
   return Array.isArray(t) ? t.map((x, j): [unknown, number] => [x, j]).filter((e): e is [Tr, number] => isTr(e[0])) : [];
 }
 
+const noGuard = (t: Tr) => typeof t.guard !== 'string';
+const fromList = (t: Tr): string[] => (Array.isArray(t.from) ? t.from.filter((f): f is string => typeof f === 'string') : []);
+const sameFrom = (a: Tr, b: Tr) => {
+  const x = new Set(fromList(a));
+  const y = new Set(fromList(b));
+  return x.size === y.size && [...x].every((f) => y.has(f));
+};
+
 /**
- * Override [o] of the workflow [up] defined by an upper level: transitions it adds (code absent above) that the
- * resolution kept ([resolved]), towards a state the upper level reaches only through guarded transitions, without one
- * of their guards: the guard can be bypassed (ENGINES.md §7.6, limit of ajout_seulement; revue v8-workflows M2).
+ * Override [o] of the workflow [up] defined by an upper level (ENGINES.md §7.6, limit of ajout_seulement; revue
+ * v8-workflows M2 then N1). Every transition of the RESOLVED workflow is compared with the upper transition of the same
+ * code: new, or with another `from`, `to` or `guard`, it is checked state by state. For each departure state f (other
+ * than the target itself), a warning when the upper level reaches the target through at least one guarded transition,
+ * links f to the target only through guarded transitions or not at all, and the resolved transition has none of those
+ * guards from f (same text). A code reused with a new `to` or `from` is caught like a new code.
  */
-function bypassWarnings(o: Record<string, unknown>, up: unknown, resolved: unknown, path: string): ValidationIssue[] {
+function bypassWarnings(o: Record<string, unknown>, up: unknown, resolved: unknown, key: string, path: string): ValidationIssue[] {
   const above = transitionsOf(up).map(([t]) => t);
-  const kept = new Set(transitionsOf(resolved).map(([t]) => t.code));
+  const mine = transitionsOf(o);
   const out: ValidationIssue[] = [];
-  for (const [t, j] of transitionsOf(o)) {
-    if (typeof t.code !== 'string' || above.some((u) => u.code === t.code) || !kept.has(t.code)) continue;
-    // A loop on the target state itself (prolonger: admis -> admis) reaches nothing new.
-    if (Array.isArray(t.from) && t.from.every((f) => f === t.to)) continue;
-    const into = above.filter((u) => u.to === t.to);
-    if (!into.length || into.some((u) => typeof u.guard !== 'string') || into.some((u) => u.guard === t.guard)) continue;
+  for (const [r, k] of transitionsOf(resolved)) {
+    if (typeof r.code !== 'string' || typeof r.to !== 'string') continue;
+    const u = above.find((x) => x.code === r.code);
+    if (u && sameFrom(u, r) && u.to === r.to && u.guard === r.guard) continue;
+    const guardedInto = above.filter((x) => x.to === r.to && !noGuard(x));
+    if (!guardedInto.length) continue;
+    const opened = fromList(r).filter((f) => {
+      if (f === r.to) return false; // a loop on the target reaches nothing new
+      const edges = above.filter((x) => x.to === r.to && fromList(x).includes(f));
+      if (edges.some(noGuard)) return false; // f already led to the target without a guard above
+      return !edges.some((x) => x.guard === r.guard);
+    });
+    if (!opened.length) continue;
+    const own = mine.find(([t]) => t.code === r.code);
     out.push({
-      path: `${path}.transitions[${j}]`,
-      message: `transition ${t.code} ajoutée vers ${String(t.to)}, état que le niveau supérieur n'atteint que par une transition gardée (${into.map((u) => String(u.code)).join(', ')}) : la garde peut être contournée ; pour une règle qui ne doit pas l'être, le niveau supérieur déclare transitions en verrouillee (ENGINES.md §7.6)`,
+      path: own ? `${path}.transitions[${own[1]}]` : `${key}.transitions[${k}]`,
+      message: `transition ${r.code} vers ${r.to} depuis ${opened.join(', ')} : le niveau supérieur n'y mène que par une transition gardée (${guardedInto.map((x) => String(x.code)).join(', ')}) ; la garde peut être contournée ; pour une règle qui ne doit pas l'être, le niveau supérieur déclare transitions en verrouillee (ENGINES.md §7.6)`,
     });
   }
   return out;
@@ -312,7 +331,7 @@ export function workflowIssues(doc: PackDoc, resolved: Resolved | null, upper: R
     for (const e of resolvedErrors) errors.push({ path: `${key}.${e.path}`, message: `après résolution : ${WORKFLOW_MESSAGES[e.code]}` });
     if (resolvedErrors.length) return;
     warnings.push(...workflowGraphWarnings(r, key));
-    if (!own) warnings.push(...bypassWarnings(o, up, r, p));
+    if (!own) warnings.push(...bypassWarnings(o, up, r, key, p));
   });
   if (hasWorkflow && !WORKFLOW_LEVELS.includes(doc.level)) {
     warnings.push({ path: 'level', message: `workflow au niveau ${doc.level} : le dossier (12 §3) les réserve aux niveaux global et org (Q-PAR-WF-01)` });
