@@ -1,6 +1,6 @@
 /** Configuration de production : refus de demarrer sur secrets faibles, echo OTP, seed de demonstration (revue securite M8). */
 const env = { ...process.env };
-const KEYS = /^(NODE_ENV|JWT_|PAYMENT_|METRICS_|INBOUND_|OTP_DEV_ECHO|SEED_ON_START|ALLOW_DEMO_SEED|OPENAPI_EXPORT|TZ)$/;
+const KEYS = /^(NODE_ENV|JWT_|PAYMENT_|METRICS_|INBOUND_|OTP_DEV_ECHO|SEED_ON_START|ALLOW_DEMO_SEED|DEMO_ADMIN_PHONE|TRUST_PROXY_HOPS|OPENAPI_EXPORT|TZ)$/;
 
 const VALID = {
   NODE_ENV: 'production',
@@ -39,7 +39,7 @@ describe('config : production', () => {
   it('refuse SEED_ON_START=true en production sauf recette explicite (ALLOW_DEMO_SEED=1)', () => {
     expect(prod({ SEED_ON_START: 'true' })).toThrow(/SEED_ON_START=true refuse en production/);
     expect(prod({ SEED_ON_START: 'true', ALLOW_DEMO_SEED: 'true' })).toThrow(/ALLOW_DEMO_SEED=1/);
-    expect(prod({ SEED_ON_START: 'true', ALLOW_DEMO_SEED: '1' })()).toMatchObject({ seedOnStart: true, allowDemoSeed: true });
+    expect(prod({ SEED_ON_START: 'true', ALLOW_DEMO_SEED: '1', DEMO_ADMIN_PHONE: '+33600000000' })()).toMatchObject({ seedOnStart: true, allowDemoSeed: true });
     expect(prod({ SEED_ON_START: 'false' })()).toMatchObject({ seedOnStart: false });
   });
 
@@ -59,6 +59,37 @@ describe('config : production', () => {
     expect(prod({ PAYMENT_WEBHOOK_SECRET: same, JWT_ACCESS_SECRET: same })).toThrow(/identiques/);
     expect(prod({ METRICS_TOKEN: 'a'.repeat(32) })).toThrow(/METRICS_TOKEN sont identiques|identiques/);
     expect(prod({ JWT_ACCESS_SECRET: 'court', OPENAPI_EXPORT: 'true' })).toThrow(/JWT_ACCESS_SECRET : 32 caracteres/);
+  });
+
+
+  it('toute valeur de NODE_ENV hors liste blanche (prod, staging...) est traitee comme la production : pas d echo OTP, pas de /v1/dev, secrets exiges', () => {
+    for (const env of ['prod', 'staging', 'Production', 'recette']) {
+      expect(prod({ NODE_ENV: env, OTP_DEV_ECHO: 'true' })).toThrow(/OTP_DEV_ECHO=true interdit en production/);
+      expect(prod({ NODE_ENV: env, JWT_ACCESS_SECRET: 'court' })).toThrow(/JWT_ACCESS_SECRET : 32 caracteres/);
+      expect(prod({ NODE_ENV: env })()).toMatchObject({ production: true, devEndpoints: false, otpDevEcho: false });
+    }
+    const dev = { NODE_ENV: 'test', JWT_ACCESS_SECRET: undefined, JWT_REFRESH_SECRET: undefined, PAYMENT_WEBHOOK_SECRET: undefined, METRICS_TOKEN: undefined };
+    expect(prod(dev)()).toMatchObject({ production: false, devEndpoints: true, otpDevEcho: true });
+  });
+
+  it('NODE_ENV absent = production : secrets exiges, pas d echo OTP, pas de /v1/dev', () => {
+    expect(prod({ NODE_ENV: undefined })()).toMatchObject({ production: true, nodeEnv: 'production', devEndpoints: false, otpDevEcho: false });
+    expect(prod({ NODE_ENV: undefined, JWT_ACCESS_SECRET: undefined })).toThrow(/JWT_ACCESS_SECRET manquant/);
+    expect(prod({ NODE_ENV: undefined, OTP_DEV_ECHO: 'true' })).toThrow(/OTP_DEV_ECHO=true interdit en production/);
+  });
+
+  it('TRUST_PROXY_HOPS : entier explicite entre 0 et 5 (1 par defaut), jamais `true`', () => {
+    expect(prod()()).toMatchObject({ trustProxyHops: 1 });
+    expect(prod({ TRUST_PROXY_HOPS: '0' })()).toMatchObject({ trustProxyHops: 0 });
+    expect(prod({ TRUST_PROXY_HOPS: 'true' })).toThrow(/TRUST_PROXY_HOPS invalide/);
+    expect(prod({ TRUST_PROXY_HOPS: '99' })).toThrow(/TRUST_PROXY_HOPS invalide/);
+  });
+
+  it('ALLOW_DEMO_SEED=1 en production exige DEMO_ADMIN_PHONE (E.164), sinon refus', () => {
+    const seed = { SEED_ON_START: 'true', ALLOW_DEMO_SEED: '1' };
+    expect(prod(seed)).toThrow(/DEMO_ADMIN_PHONE/);
+    expect(prod({ ...seed, DEMO_ADMIN_PHONE: '690000009' })).toThrow(/DEMO_ADMIN_PHONE/);
+    expect(prod({ ...seed, DEMO_ADMIN_PHONE: '+33600000000' })()).toMatchObject({ seedOnStart: true, allowDemoSeed: true });
   });
 
   it('hors production, les valeurs de developpement restent acceptees (echo OTP actif par defaut)', () => {

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
 import { DataSource, EntityManager, In } from 'typeorm';
+import { AuditService } from '../audit/audit.service';
 import { AccessService, FarmAction } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { daysBetween, isDateString, todayIn } from '../common/dates';
@@ -48,6 +49,7 @@ export class LivestockService {
     private readonly access: AccessService,
     private readonly params: ParamsService,
     private readonly reminders: RemindersService,
+    private readonly audit: AuditService,
   ) {}
 
   private formErrors(resolved: Resolved, appliesTo: string, species: string, input: Record<string, unknown>, partial: boolean) {
@@ -135,7 +137,10 @@ export class LivestockService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     });
-    await repo.save(row);
+    await this.audit.atomic(async () => {
+      await this.db.getRepository(Batch).save(row);
+      await this.audit.recordWrite(user, farm, 'batches', row.id, !!existing);
+    });
     await this.recount(row.id);
     if (before !== `${row.start_date}|${row.production_type}|${row.status}`) {
       await this.reminders.recompute('batch', row.id);
@@ -160,8 +165,11 @@ export class LivestockService {
 
   async removeBatch(user: AuthUser, id: string) {
     const b = await this.getBatch(user, id, 'delete');
-    await this.db.getRepository(Batch).softDelete({ id: b.id });
-    await this.reminders.recompute('batch', b.id);
+    await this.audit.atomic(async () => {
+      await this.db.getRepository(Batch).softDelete({ id: b.id });
+      await this.reminders.recompute('batch', b.id);
+      await this.audit.recordOnFarm(user, await this.access.farm(user, b.farm_id, 'delete'), { entity: 'batches', entity_id: b.id, action: 'delete' });
+    });
   }
 
   // ---- Dogs ----------------------------------------------------------------------------
@@ -290,15 +298,21 @@ export class LivestockService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     });
-    await repo.save(row);
+    await this.audit.atomic(async () => {
+      await this.db.getRepository(Dog).save(row);
+      await this.audit.recordWrite(user, farm, 'dogs', row.id, !!existing);
+    });
     if (beforeBirth === undefined || beforeBirth !== row.birth_date) await this.reminders.recompute('dog', row.id);
     return (await repo.findOne({ where: { id: row.id } }))!;
   }
 
   async removeDog(user: AuthUser, id: string) {
     const d = await this.getDog(user, id, 'delete');
-    await this.db.getRepository(Dog).softDelete({ id: d.id });
-    await this.reminders.recompute('dog', d.id);
+    await this.audit.atomic(async () => {
+      await this.db.getRepository(Dog).softDelete({ id: d.id });
+      await this.reminders.recompute('dog', d.id);
+      await this.audit.recordOnFarm(user, await this.access.farm(user, d.farm_id, 'delete'), { entity: 'dogs', entity_id: d.id, action: 'delete' });
+    });
   }
 
   async dogHealthBook(dogId: string) {
@@ -341,13 +355,19 @@ export class LivestockService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     });
-    await repo.save(row);
+    await this.audit.atomic(async () => {
+      await this.db.getRepository(Animal).save(row);
+      await this.audit.recordWrite(user, farm, 'animals', row.id, !!existing);
+    });
     if (!existing) await this.reminders.recompute('animal', row.id);
     return (await repo.findOne({ where: { id: row.id } }))!;
   }
 
   async removeAnimal(user: AuthUser, id: string) {
     const a = await this.getAnimal(user, id, 'delete');
-    await this.db.getRepository(Animal).softDelete({ id: a.id });
+    await this.audit.atomic(async () => {
+      await this.db.getRepository(Animal).softDelete({ id: a.id });
+      await this.audit.recordOnFarm(user, await this.access.farm(user, a.farm_id, 'delete'), { entity: 'animals', entity_id: a.id, action: 'delete' });
+    });
   }
 }

@@ -400,7 +400,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
           await db.markDeletedOnServer(entry.seq, entry.entity, id, S(session.language).t('rejected_deleted'));
           continue;
         }
-        await db.markRejected(entry.seq, rejectedLabel(error));
+        await db.markRejected(entry.seq, rejectionText(error));
       }
       // Anything the server did not mention: count an attempt; stop if no progress.
       final unhandled = chunk.where((e) => !handled.contains(e.entityId)).toList();
@@ -411,14 +411,15 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Text of a refused change for Settings: the server message (`error.message`), else its code.
-  @visibleForTesting
-  static String rejectedLabel(Object? error) {
+  /// Reason of a push rejection as stored in `last_error`: `CODE: message` for the API error object (so that screens
+  /// can recognise a rule such as RG-CON-01), the text itself when the server sent a string.
+  static String rejectionText(Object? error) {
     if (error is Map) {
-      final m = error['message']?.toString();
-      if (m != null && m.isNotEmpty) return m;
-      final c = error['code']?.toString();
-      if (c != null && c.isNotEmpty) return c;
+      final code = error['code']?.toString();
+      final message = error['message']?.toString();
+      if (code != null && message != null) return '$code: $message';
+      if (code != null) return code;
+      if (message != null) return message;
     }
     return (error ?? 'rejected').toString();
   }
@@ -468,7 +469,11 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
           deferred ??= e;
           continue;
         }
-        if (e.status == 409 || e.status == 404) {
+        if (e.status == 409 && path == '/me/consents') {
+          // A consent replayed with another content: not recorded, so it must stay visible (never a silent loss);
+          // it is rejected, not retried by the cycle.
+          await db.markRejected(a.seq, '${e.code}: ${e.message}');
+        } else if (e.status == 409 || e.status == 404) {
           // already applied / no longer relevant
           await db.removeOutbox(a.seq);
         } else {

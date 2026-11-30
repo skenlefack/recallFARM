@@ -21,6 +21,7 @@ Future<GoRouter> pumpRouted(
   double textScale = 1.0,
   bool settle = true,
   List<Override> extraOverrides = const [],
+  Locale locale = const Locale('fr'),
 }) async {
   RfType.useBundledFonts = false;
   t.view.physicalSize = size;
@@ -45,7 +46,7 @@ Future<GoRouter> pumpRouted(
       child: MaterialApp.router(
         routerConfig: router,
         theme: AppTheme.dark(),
-        locale: const Locale('fr'),
+        locale: locale,
         supportedLocales: const [Locale('fr'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         builder: (context, c) => MediaQuery(

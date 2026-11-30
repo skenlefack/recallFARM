@@ -97,7 +97,8 @@ void main() {
 
   testWidgets('E03: consents already known (read at sign-in) are shown ticked', (t) async {
     final rig = Rig();
-    rig.db.kv['consents'] = jsonEncode({'cgu_confidentialite': true, 'partage_veterinaire': true});
+    rig.session.memberships = [orgMembership()];
+    rig.db.kv['consents'] = jsonEncode({'cgu_confidentialite': true, 'partage_veterinaire@$kOrgId': true});
     await pumpScreen(t, const ConsentsScreen(), rig);
     await t.pumpAndSettle();
     final boxes = t.widgetList<CheckboxListTile>(find.byType(CheckboxListTile)).map((c) => c.value).toList();

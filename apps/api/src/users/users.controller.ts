@@ -1,7 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { PageQuery } from '../common/pagination';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
@@ -71,7 +71,7 @@ export class ConsentsPageView {
 }
 
 export class DeleteMeDto {
-  @ApiPropertyOptional() @IsOptional() @Matches(/^\d{6}$/) otp_code?: string;
+  @ApiProperty({ description: 'Code recu par SMS (POST /auth/otp/request) : preuve de possession du numero avant de programmer la suppression' }) @Matches(/^\d{6}$/) otp_code: string;
 }
 
 @ApiTags('auth')
@@ -91,8 +91,8 @@ export class AuthController {
   @Throttle({ default: { limit: () => Math.max(20, Math.floor(config().throttleLimit / 15)), ttl: 60_000 } })
   @Post('otp/verify')
   @HttpCode(200)
-  verify(@Body() dto: OtpVerifyDto) {
-    return this.auth.verifyOtp(dto.phone, dto.code, dto.provisional_user_id);
+  verify(@Body() dto: OtpVerifyDto, @Req() req: Request) {
+    return this.auth.verifyOtp(dto.phone, dto.code, dto.provisional_user_id, req.ip);
   }
 
   @Public()
@@ -124,7 +124,10 @@ export class DataRegistryController {
 @ApiBearerAuth()
 @Controller('me')
 export class MeController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly auth: AuthService,
+  ) {}
 
   @Get()
   me(@CurrentUser() u: AuthUser) {
@@ -178,7 +181,8 @@ export class MeController {
 
   @Delete()
   @HttpCode(202)
-  remove(@CurrentUser() u: AuthUser, @Body() _dto: DeleteMeDto) {
+  async remove(@CurrentUser() u: AuthUser, @Body() dto: DeleteMeDto) {
+    await this.auth.confirmOtp(u.phone, dto.otp_code);
     return this.users.requestDeletion(u);
   }
 

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
 import { DataSource, DeepPartial, Repository } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
+import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { addDays, isDateString, todayIn } from '../common/dates';
@@ -114,6 +115,7 @@ export class StockSalesService {
     private readonly access: AccessService,
     private readonly params: ParamsService,
     private readonly subjects: SubjectsService,
+    private readonly audit: AuditService,
   ) {}
 
   // ---- Stock ---------------------------------------------------------------------------
@@ -180,7 +182,10 @@ export class StockSalesService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     };
-    await persistRow(repo, existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+    await this.audit.atomic(async () => {
+      await persistRow(this.db.getRepository(StockMovement), existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+      await this.audit.recordWrite(user, farm, 'stock_movements', input.id, !!existing);
+    });
     return input.id;
   }
 
@@ -290,7 +295,10 @@ export class StockSalesService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     };
-    await persistRow(repo, existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+    await this.audit.atomic(async () => {
+      await persistRow(this.db.getRepository(Sale), existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+      await this.audit.recordWrite(user, farm, 'products_sales', input.id, !!existing);
+    });
     return input.id;
   }
 
@@ -344,7 +352,10 @@ export class StockSalesService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     };
-    await persistRow(repo, existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+    await this.audit.atomic(async () => {
+      await persistRow(this.db.getRepository(Expense), existing, input.id, { farm_id: farmId, created_by: user.id }, patch);
+      await this.audit.recordWrite(user, farm, 'expenses', input.id, !!existing);
+    });
     return input.id;
   }
 

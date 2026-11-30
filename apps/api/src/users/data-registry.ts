@@ -3,7 +3,8 @@ export const DATA_REGISTRY = [
     id: 'T-01', purpose: 'Gestion du compte utilisateur',
     legal_basis: 'Execution contractuelle (Loi 2024/017 art. 6)',
     data_categories: ['identite', 'telephone', 'langue'],
-    recipients: ['RecallFarm'], retention: '3 ans apres derniere connexion',
+    recipients: ['RecallFarm'],
+    retention: 'Jusqu a la suppression demandee, plus 30 jours de retractation ; puis anonymisation (telephone, nom, tokens, OTP, evenements) et fichiers d export effaces',
   },
   {
     id: 'T-02', purpose: 'Suivi sanitaire du cheptel',
@@ -16,7 +17,7 @@ export const DATA_REGISTRY = [
     id: 'T-03', purpose: 'Envoi de rappels vaccinaux',
     legal_basis: 'Consentement (messages_sms)',
     data_categories: ['telephone', 'rappels'], recipients: ['RecallFarm', 'operateur SMS'],
-    retention: 'Duree de l abonnement',
+    retention: 'Journaux d envoi : 24 mois, puis numero et texte effaces',
   },
   {
     id: 'T-04', purpose: 'Paiement mobile money',
@@ -40,12 +41,30 @@ export const DATA_REGISTRY = [
     id: 'T-07', purpose: 'Analytique produit',
     legal_basis: 'Interet legitime',
     data_categories: ['evenements anonymises'],
-    recipients: ['RecallFarm'], retention: '2 ans',
+    recipients: ['RecallFarm'], retention: '24 mois (purge nocturne)',
   },
   {
     id: 'T-08', purpose: 'Sauvegarde et securite',
     legal_basis: 'Interet legitime',
     data_categories: ['toutes donnees (chiffrees)'],
-    recipients: ['RecallFarm'], retention: '14 jours (sauvegardes)',
+    recipients: ['RecallFarm'], retention: '35 jours (sauvegardes pgBackRest, dossier 15) : une donnee supprimee ou anonymisee reste dans les sauvegardes jusqu a leur expiration',
+  },
+  {
+    id: 'T-09', purpose: 'Journal d audit des actions sensibles (membres, suppressions, exports, imports, acces support)',
+    legal_basis: 'Interet legitime (securite, redevabilite) et obligation de moyens (loi 2024/017)',
+    data_categories: ['identifiants (acteur, cible)', 'role', 'horodatage'], recipients: ['RecallFarm'],
+    retention: '5 ans (dossier 08 GOV-07) ; ajout seul, sans telephone ni nom',
+  },
+  {
+    id: 'T-10', purpose: 'Fichiers d export (CSV d organisation, portabilite du compte)',
+    legal_basis: 'Execution contractuelle / droit d acces et de portabilite',
+    data_categories: ['donnees du compte et des exploitations'], recipients: ['Demandeur'],
+    retention: '7 jours (EXPORT_RETENTION_DAYS), puis fichier et lien effaces ; effaces aussitot a la suppression du compte',
+  },
+  {
+    id: 'T-11', purpose: 'Prospects du site (formulaire /leads)',
+    legal_basis: 'Consentement (demande de contact)',
+    data_categories: ['telephone', 'nom', 'empreinte IP'], recipients: ['RecallFarm'],
+    retention: '13 mois (PROVISOIRE, question Q-RET-01 au proprietaire du produit)',
   },
 ];

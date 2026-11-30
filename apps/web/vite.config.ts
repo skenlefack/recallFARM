@@ -50,6 +50,11 @@ export default defineConfig(({ mode }) => {
       setupFiles: ['./src/test/setup.ts'],
       css: false,
       include: ['src/**/*.test.{ts,tsx}'],
+      // Parcours d'interface de plusieurs secondes (jsdom + MSW + userEvent) : sous forte charge de la machine ils depassaient
+      // le plafond par defaut de 5 s (mesure : 4 a 6 rouges, tous "Test timed out in 5000ms", sous 12 boucles CPU). C'est un
+      // plafond, pas une attente : aucun test n'attend plus longtemps qu'avant, aucune assertion n'est changee.
+      testTimeout: 30_000,
+      hookTimeout: 30_000,
       // `npm run test:coverage` : mesure sur tout src/ (pas seulement les fichiers importes par un test).
       // Seuils = valeurs mesurees le 2026-11-29 (lignes 91 %, branches 80 %), arrondies a l'inferieur : non-regression.
       coverage: {

@@ -186,10 +186,23 @@ const ToastCtx = createContext<(text: string, tone?: Toast['tone']) => void>(() 
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  // Les minuteurs en cours sont annules au demontage : sinon ils modifient l'etat d'un arbre disparu.
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      pending.forEach(clearTimeout);
+      pending.clear();
+    };
+  }, []);
   const push = useCallback((text: string, tone: Toast['tone'] = 'ok') => {
     const id = Date.now() + Math.random();
     setItems((x) => [...x.slice(-2), { id, text, tone }]);
-    setTimeout(() => setItems((x) => x.filter((t) => t.id !== id)), 4500);
+    const timer = setTimeout(() => {
+      timers.current.delete(timer);
+      setItems((x) => x.filter((t) => t.id !== id));
+    }, 4500);
+    timers.current.add(timer);
   }, []);
   return (
     <ToastCtx.Provider value={push}>

@@ -6,7 +6,7 @@ Contract: `docs/MVP-SCOPE.md` §4 (+ dossier v2.2 `05`). OpenAPI 3.1: `GET /v1/d
 ## Run locally
 
 ```bash
-cp .env.example .env            # optional: every variable has a dev default
+cp .env.example .env            # optional (the app does not read .env itself: export the variables you need). The dev npm scripts (start:dev, seed, migration:*, simulate:iot, openapi) set NODE_ENV=development via scripts/dev-env.cjs ; ABSENT NODE_ENV = production (secure default), so `node dist/main.js` needs NODE_ENV and the production secrets
 npm ci
 npm run migration:run           # DATABASE_URL (default postgres://recallfarm:recallfarm@localhost:5432/recallfarm)
 npm run seed                    # idempotent demo data (can be re-run)
@@ -37,7 +37,7 @@ non-root user, healthcheck `wget /v1/health`, volumes `/app/keys` (Ed25519 key p
 
 ## Environment
 
-See `.env.example` (every variable documented). Required in production: `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `PAYMENT_WEBHOOK_SECRET`, `METRICS_TOKEN` (Bearer of `GET /v1/metrics`, 16 characters minimum; the API refuses to start without it; the Prometheus `api` job sends the same value, ADR-010).
+See `.env.example` (every variable documented). **Database accounts** (ADR-012, `docs/DEPLOIEMENT.md` §6.6): production uses TWO accounts. `DATABASE_URL` = the least-privilege application role `rf_app` (no superuser, not the table owner, INSERT+SELECT only on `audit_log`); `MIGRATION_DATABASE_URL` = the owner `rf_owner`, used only by `migration:run` / the container entrypoint and dropped before the API starts. `DB_APP_ROLE=rf_app` makes the migration script re-apply the role grants (and `ALTER DEFAULT PRIVILEGES` for future tables) after every run. An append-only table created by a future migration declares itself with `COMMENT ON TABLE x IS 'rf:append-only'`. In production the API refuses to start connected as superuser/owner. e2e with both roles: `TEST_DATABASE_URL` (owner), `TEST_APP_DATABASE_URL` (`rf_app`), `DB_APP_ROLE=rf_app` (see `test/db-harness.ts`). Required in production: `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `PAYMENT_WEBHOOK_SECRET`, `METRICS_TOKEN` (Bearer of `GET /v1/metrics`, 16 characters minimum; the API refuses to start without it; the Prometheus `api` job sends the same value, ADR-010).
 `REDIS_URL` empty → in-memory locks / OTP rate limit (fine for one instance). `PACKS_DIR` points to `packages/params/packs`.
 
 ## Module map (`src/`)
@@ -55,6 +55,7 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
 | `stock-sales`, `inbox` | stock movements/summary, sales (RG-VEN-02), expenses, pack KPIs + month margin, home inbox |
 | `alerts` | alert engine (daily logs, telemetry with `for`, cooldown, escalation 15 min), `/farms/:id/live`, `/ingest/telemetry` |
 | `genealogy` | `POST /mating-checks` (Wright path method), pedigree |
+| `audit` | `AuditService.record` (trace in the transaction of the action), `atomic`, `SupportAccessInterceptor` (every `support` GET): see « Journal d'audit et conservation » |
 | `billing` | plans from packs, checkout, payments, HMAC webhook, subscriptions, signed entitlements (JWS EdDSA) |
 | `notifications` | scheduler (J-7/J-1/J/J+3, quiet hours, daily SMS cap, monthly quota), `outbound_messages`, inbound SMS/USSD, `/admin/messages` |
 | `sync` | `POST /sync/push` (idempotent by `(id, client_rev)`, field-level LWW, daily-log merge), `GET /sync/pull` (global `sync_version`) |
@@ -202,8 +203,34 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
   certificate QR = `base64url(json) + "." + base64url(Ed25519(base64url(json)))`; `GET /v1/params/public-key` → `{public_key (raw base64), jwk, pem}`.
 - `round(x, n)`: half away from zero after normalising `x·10ⁿ` to 15 significant digits (same as the Dart engine).
 
+## Journal d'audit et conservation (revue securite v5 M11 et M9, loi 2024/017)
+
+- **`audit_log`** (03 §8) est en ajout seul : un trigger refuse UPDATE et TRUNCATE, et DELETE sauf pour une ligne de plus de 5 ans
+  (GOV-07, purge nocturne). Migration `1761500000015-AuditLogAppendOnly` (index `entity`, `actor+at`, `farm+at`, `at`, prouves par EXPLAIN dans
+  `test/migrations.e2e-spec.ts`). Plan de retour : `down` retire le trigger et les index et garde les lignes ; pour corriger une ligne a la
+  main (incident), un operateur fait `down`, corrige, puis `up`.
+- **Qui ecrit** : `AuditService.record(entry, manager?)` dans la transaction de l'action (`atomic()` ouvre ou rejoint la transaction ; une erreur
+  d'ecriture fait echouer l'action). Dans un `atomic()`, lire et ecrire par `this.db` (`dbOf`), jamais par un depot capture avant.
+  Actions tracees : ajout, changement de role et retrait de membre ; suppression de ferme, chien, lot, animal, acte de sante (REST et
+  `/sync/push`) ; changement d'`organisation_id` d'une ferme (avant/apres) ; import (commit, annulation) ; export CSV et export de portabilite
+  (empreinte du fichier) ; execution d'une suppression de compte ; chaque GET du role `support` (une ligne par requete, ecrite avant la reponse) ;
+  chaque ecriture d'un non-proprietaire (agent, gestionnaire) sur une ferme, avec `on_behalf_of_farm_id`. Les ecritures du proprietaire ne sont
+  pas tracees (volume) : la ligne porte deja `created_by` et `updated_by`.
+- **Contenu** : identifiants, role, codes, comptes. Jamais de telephone, de nom, de texte libre ni d'adresse IP (e2e « aucun numero »).
+- **Suppression de compte** (`RetentionService`, nuit, apres 30 jours de retractation), en une transaction : `users.phone = 'supprime:<id>'`, nom et
+  courriel effaces ; jetons, OTP, evenements analytiques et prospects du meme numero supprimes ; messages envoyes anonymises ; fermes fermees et
+  privees de gerant, lieu, GPS, notes, fournisseurs, clients, astreinte ; fichiers d'export du compte effaces. Gardes : consentements (preuve),
+  paiements (10 ans, T-04), journal d'audit (identifiants seuls).
+- **Purge nocturne** : exports > `EXPORT_RETENTION_DAYS` (7) dans `EXPORTS_DIR/csv` et `account` (liens `file_uri` et `export_uri` effaces) ;
+  journaux d'envoi anonymises a 24 mois ; prospects `LEADS_RETENTION_MONTHS` (13, PROVISOIRE, Q-RET-01) ; evenements
+  `ANALYTICS_RETENTION_MONTHS` (24) ; audit 5 ans ; OTP expires depuis 1 jour. Registre : `users/data-registry.ts` (`GET /data-registry`, T-01 a T-11).
+- **Sauvegardes** : une donnee supprimee ou anonymisee reste dans les sauvegardes pgBackRest jusqu'a leur expiration (35 jours, dossier 15) ; apres
+  une restauration, rejouer `RetentionService.purgeExpiredDeletions`.
+
 ## Changements de contrat
 
+- 2026-11-30 (fix/P1-v7-audit-retention) — aucun changement d'API. Comportement : `DELETE /me` anonymise le compte a l'execution (apres 30 jours)
+  au lieu de le garder avec telephone et nom ; journaux d'envoi anonymises a 24 mois (dossier GOV-07) au lieu de 3 ans.
 - 2026-11-13 (fix/P1.2-pay-replay-first) — `POST /v1/subscriptions/checkout` : le rejeu d'un `id` (ou d'une Idempotency-Key)
   est repondu avant les controles du catalogue (formule ou moyen de paiement retire du pack : rejeu, plus 422). L'id du paiement
   d'un autre utilisateur repond `404 NOT_FOUND` (avant : `409 PAY-IDEMPOTENCY`) sauf pour un utilisateur qui peut lire ce
@@ -219,5 +246,5 @@ See `.env.example` (every variable documented). Required in production: `JWT_ACC
 - Same-day reminders are not yet grouped into one SMS (RG-NOT-02 grouping); quiet hours skip the whole run.
 - Publishing a protocol does not proactively recompute existing reminders (they are recomputed at the next write on the subject).
 - Telemetry is stored in PostgreSQL (no TimescaleDB); MQTT ingestion is out of scope (HTTP fallback only).
-- `provisional_user_id` (OTP verify) is accepted but ignored: no account is merged without proof of possession (security review v5, B1). Invited or imported accounts are claimed by the OTP of their own number. `otp_code` (DELETE /me) is accepted but not used yet.
+- `provisional_user_id` (OTP verify) is accepted but ignored: no account is merged without proof of possession (security review v5, B1). Invited or imported accounts are claimed by the OTP of their own number.
 - Access matrix (PROVISIONAL, Q-SEC-02): `AccessService.canAccessFarm(user, farm, 'read' | 'write' | 'configure' | 'delete')` and `assertOrgManager(user, org, 'read' | 'write')`. `support` is read only; settings (`PUT /farms/:id/settings`) are for the owner and the org admin; the farm itself is deleted and moved (`organisation_id`) by its owner only; nobody grants, edits or removes a role above their own, and the last admin stays. `GET /organisations/:id/members` only returns user_id and phone to managers.

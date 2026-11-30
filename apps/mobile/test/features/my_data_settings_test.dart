@@ -9,7 +9,7 @@ import 'package:recallfarm/core/i18n/strings_fr.dart';
 import 'package:recallfarm/core/notifications/notification_service.dart';
 import 'package:recallfarm/core/sync/sync_engine.dart';
 import 'package:recallfarm/features/my_data/my_data_screen.dart';
-import 'package:recallfarm/features/onboarding/consents_screen.dart' show kConsentScopes;
+import 'package:recallfarm/features/onboarding/consents_screen.dart' show consentItems;
 import 'package:recallfarm/features/settings/settings_screen.dart';
 
 import '../widgets/harness.dart';
@@ -34,7 +34,8 @@ void main() {
   group('MyDataScreen', () {
     testWidgets('consents: CGU cannot be withdrawn; changing one scope records only that scope and triggers a sync', (t) async {
       final rig = Rig();
-      rig.db.kv['consents'] = jsonEncode({for (final s in kConsentScopes) s: true});
+      rig.session.memberships = [orgMembership()];
+      rig.db.kv['consents'] = jsonEncode({for (final i in consentItems(rig.session.memberships)) i.key: true});
       await pumpRouted(t, const MyDataScreen(), rig, size: const Size(400, 2000));
       final switches = find.byType(SwitchListTile);
       await t.tap(switches.first); // withdrawing the CGU is refused
@@ -47,6 +48,7 @@ void main() {
       expect(rig.db.queued, hasLength(1), reason: 'only the changed scope is recorded');
       expect(rig.db.queued.single.$2, '/me/consents');
       expect((rig.db.queued.single.$3 as Map)['scope'], 'partage_veterinaire');
+      expect((rig.db.queued.single.$3 as Map)['organisation_id'], kOrgId, reason: 'organisation scope: one consent per organisation');
       expect((rig.db.queued.single.$3 as Map)['granted'], isFalse);
       expect(rig.sync.syncCalls, [false]);
     });
@@ -54,6 +56,7 @@ void main() {
     testWidgets('new phone, empty local state: one toggle records ONE POST for that scope, nothing withdrawn', (t) async {
       // The kv `consents` is empty; the server (offline here) may already hold consents granted elsewhere.
       final rig = Rig();
+      rig.session.memberships = [orgMembership()];
       rig.db.kv.remove('consents_synced');
       await pumpRouted(t, const MyDataScreen(), rig, size: const Size(400, 2000));
       expect(find.text(fr('consents_unsynced')), findsOneWidget, reason: 'never read from the server');
@@ -62,6 +65,7 @@ void main() {
       final posts = [for (final q in rig.db.queued) q.$3 as Map];
       expect(posts, hasLength(1));
       expect(posts.single['scope'], 'partage_veterinaire');
+      expect(posts.single['organisation_id'], kOrgId);
       expect(posts.single['granted'], isTrue);
       expect(posts.where((p) => p['granted'] == false), isEmpty);
     });

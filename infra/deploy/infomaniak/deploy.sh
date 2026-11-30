@@ -41,7 +41,7 @@ set -euo pipefail
 cd "$REMOTE_DIR"
 if [ ! -f .env ]; then
   cp .env.example .env
-  for k in POSTGRES_PASSWORD REDIS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET PAYMENT_WEBHOOK_SECRET INBOUND_SECRET METRICS_TOKEN; do
+  for k in POSTGRES_PASSWORD RF_OWNER_PASSWORD RF_APP_PASSWORD REDIS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET PAYMENT_WEBHOOK_SECRET INBOUND_SECRET METRICS_TOKEN; do
     sed -i "s|^$k=.*|$k=$(openssl rand -hex 24)|" .env
   done
   sed -i "s|^CORS_ORIGINS=.*|CORS_ORIGINS=https://$DOMAIN,https://www.$DOMAIN|" .env
@@ -63,6 +63,13 @@ bash infra/deploy/infomaniak/ensure-backup-passphrase.sh .env /home/ubuntu/recal
 REMOTE
 
 echo "==> 5/6 Demarrage"
+# Roles de la base AVANT l'API (idempotent ; base existante : transfert de propriete a rf_owner, ADR-012) : postgres d'abord.
+"${SSH[@]}" "cd '$REMOTE_DIR' && TAG='$TAG' $COMPOSE up -d --no-build postgres"
+for i in $(seq 1 30); do
+  "${SSH[@]}" "cd '$REMOTE_DIR' && $COMPOSE exec -T postgres pg_isready -q" >/dev/null 2>&1 && break
+  sleep 2
+done
+"${SSH[@]}" "cd '$REMOTE_DIR' && $COMPOSE exec -T postgres sh /docker-entrypoint-initdb.d/02-roles.sh"
 "${SSH[@]}" "cd '$REMOTE_DIR' && TAG='$TAG' $COMPOSE --profile backup up -d --no-build --remove-orphans"
 
 echo "==> 6/6 Controle de sante"

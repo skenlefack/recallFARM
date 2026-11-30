@@ -1771,9 +1771,13 @@
       "DeleteMeDto": {
         "properties": {
           "otp_code": {
+            "description": "Code recu par SMS (POST /auth/otp/request) : preuve de possession du numero avant de programmer la suppression",
             "type": "string"
           }
         },
+        "required": [
+          "otp_code"
+        ],
         "type": "object"
       },
       "DogDto": {

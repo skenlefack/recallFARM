@@ -15,7 +15,12 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-recallfarm}
       POSTGRES_USER: ${POSTGRES_USER:-recallfarm}
+      # POSTGRES_USER = superutilisateur d'EXPLOITATION (sauvegardes, pgBackRest) : l'API ne s'y connecte JAMAIS. Les roles rf_owner (DDL) et
+      # rf_app (API) sont crees par infra/postgres/init/02-roles.sh (ADR-012, revue v7-audit M-A2).
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?définir POSTGRES_PASSWORD dans .env}
+      RF_OWNER_PASSWORD: ${RF_OWNER_PASSWORD:?définir RF_OWNER_PASSWORD dans .env}
+      RF_APP_PASSWORD: ${RF_APP_PASSWORD:?définir RF_APP_PASSWORD dans .env}
+      RF_MONITOR_PASSWORD: ${RF_MONITOR_PASSWORD:-}
       TZ: UTC
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -52,7 +57,11 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       PORT: 3000
-      DATABASE_URL: postgres://${POSTGRES_USER:-recallfarm}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-recallfarm}
+      # L'API se connecte avec le role APPLICATIF (sans DDL, sans superutilisateur). Les migrations sont jouees au demarrage par l'entrypoint
+      # avec le proprietaire (MIGRATION_DATABASE_URL), puis cette variable est retiree de l'environnement avant le lancement de l'API.
+      DATABASE_URL: postgres://rf_app:${RF_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-recallfarm}
+      MIGRATION_DATABASE_URL: postgres://rf_owner:${RF_OWNER_PASSWORD}@postgres:5432/${POSTGRES_DB:-recallfarm}
+      DB_APP_ROLE: rf_app
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       PACKS_DIR: /app/packages/params/packs
       DEFAULT_COUNTRY: ${DEFAULT_COUNTRY:-CM}
@@ -105,7 +114,7 @@ services:
     command: ["node", "dist/scripts/simulate-iot.js"]
     environment:
       API_URL: http://api:3000/v1
-      DATABASE_URL: postgres://${POSTGRES_USER:-recallfarm}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-recallfarm}
+      DATABASE_URL: postgres://rf_app:${RF_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-recallfarm}
     depends_on:
       api: { condition: service_healthy }
     networks: [backend, frontend]

@@ -11,6 +11,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../onboarding/consent_strings.dart';
 
 final _rejectedProvider = FutureProvider.autoDispose<List<OutboxEntry>>((ref) async {
   ref.watch(dbRevisionProvider);
@@ -103,8 +104,25 @@ class SettingsScreen extends ConsumerWidget {
                           Text(context.tr('rejected_n', {'n': rejected.length}),
                               style: RfType.body(size: 14, color: RfColors.coral)),
                           for (final r in rejected.take(5))
-                            Text('${r.entity} · ${r.lastError ?? ''}',
-                                style: RfType.mono(size: 11, color: RfColors.textMuted)),
+                            if (r.entity == 'farms' && (r.lastError ?? '').startsWith('RG-CON-01:'))
+                              // Attaching a farm to an organisation needs the consent for this organisation first.
+                              Semantics(
+                                liveRegion: true,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(context.trCo('err_consent_required'),
+                                        style: RfType.body(size: 13, color: RfColors.textSoft)),
+                                    TextButton(
+                                      onPressed: () => context.push('/my-data'),
+                                      child: Text(context.tr('my_data')),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              Text('${r.payload['path'] == '/me/consents' ? context.tr('consents') : r.entity} · ${r.lastError ?? ''}',
+                                  style: RfType.mono(size: 11, color: RfColors.textMuted)),
                           TextButton(
                             onPressed: () async {
                               await ref.read(localDbProvider).retryRejected();

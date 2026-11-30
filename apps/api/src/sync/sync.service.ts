@@ -1,6 +1,7 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DataSource, QueryFailedError } from 'typeorm';
+import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { AppError, Errors } from '../common/errors';
@@ -179,6 +180,7 @@ export class SyncService {
     private readonly stock: StockSalesService,
     private readonly params: ParamsService,
     private readonly metrics: MetricsService,
+    private readonly audit: AuditService,
   ) {}
 
   private get db() {
@@ -517,6 +519,7 @@ export class SyncService {
     if (this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
     this.assertLease(lease);
     await this.db.query(`UPDATE ${TABLE[ch.entity]} SET deleted_at = now(), updated_by = $2, client_rev = GREATEST(client_rev, $3) WHERE id = $1`, [ch.id, user.id, ch.client_rev]);
+    await this.audit.recordOnFarm(user, farm, { entity: ch.entity, entity_id: ch.id, action: 'delete' });
     if (ch.entity === 'batches' || ch.entity === 'dogs') {
       // Close reminders of removed subjects.
       await this.db.query(`UPDATE reminders SET status = 'clos', cancel_reason = 'sujet supprimé' WHERE subject_id = $1 AND status IN ('a_venir','envoye')`, [ch.id]);
@@ -596,7 +599,7 @@ export class SyncService {
         const input = { ...merged, id: server.id, subject_type: serverData!.subject_type, subject_id: serverData!.subject_id, log_date: serverData!.log_date, farm_id: serverData!.farm_id };
         await this.journal.saveForSync(user, null, input as unknown as DailyLogInput, { ...opts, existing: serverData });
         await this.db.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ('daily_logs', $1, 'conflict_merge', $2, $3)`, [
-          server.id, user.id, JSON.stringify({ incoming_id: ch.id, server: serverData, incoming: data }),
+          server.id, user.id, JSON.stringify({ incoming_id: ch.id, fields: conflictFields(serverData, data) }),
         ]);
         return { kind: 'conflict', id: ch.id, rowId: server.id as string, entity: 'daily_logs', serverData };
       }
@@ -605,7 +608,7 @@ export class SyncService {
       // Field-level last-write-wins: the incoming fields (latest write) win, the others keep the server value.
       const id = await this.apply(user, ch.entity, data, opts, { existing });
       await this.db.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ($1, $2, 'conflict_merge', $3, $4)`, [
-        ch.entity, id, user.id, JSON.stringify({ server: existing, incoming: data }),
+        ch.entity, id, user.id, JSON.stringify({ fields: conflictFields(existing, data) }),
       ]);
       return { kind: 'conflict', id: ch.id, rowId: id, entity: ch.entity, serverData: existing };
     }
@@ -710,4 +713,14 @@ export class SyncService {
     const revoked = since > 0 ? await this.revokedFarmIds(user, farmIds) : [];
     return { changes: page, server_version: serverVersion, has_more: more, revoked_farm_ids: revoked, ...(manifest ? { params_manifest: manifest } : {}) };
   }
+}
+
+/**
+ * Names of the fields on which an incoming change and the server row differ. The audit trail keeps NAMES only, never values: a value
+ * can be a name, a place or a free text, and the trail cannot be anonymised afterwards (append only, loi 2024/017).
+ */
+export function conflictFields(server: Record<string, unknown> | null | undefined, incoming: Record<string, unknown>): string[] {
+  return Object.keys(incoming)
+    .filter((k) => JSON.stringify(incoming[k]) !== JSON.stringify(server?.[k]))
+    .sort();
 }

@@ -410,6 +410,13 @@ class FakeSync extends ChangeNotifier implements SyncEngine {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 }
 
+const kOrgId = '55555555-0000-4000-8000-000000000001';
+const kOrgId2 = '55555555-0000-4000-8000-000000000002';
+
+/// `GET /me` membership of an organisation (organisation_id, organisation_name, role).
+Map<String, dynamic> orgMembership([String id = kOrgId, String name = 'Coopérative de Mfou']) =>
+    {'organisation_id': id, 'organisation_name': name, 'role': 'membre'};
+
 /// The bundled packs (real ones), as available on a phone without manifest.
 List<ParamPack> bundledPacks() => [
       for (final n in const ['global.core', 'filiere.volaille', 'filiere.canin', 'pays.CM'])

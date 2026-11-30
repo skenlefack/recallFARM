@@ -11,7 +11,7 @@ function service(): LivestockService {
   const ds = { manager: { getRepository: () => repo, query: async () => [] }, getRepository: () => repo };
   const access = { farm: async () => farm, assertMayRestore: async () => undefined };
   const params = { resolveFarm: async () => ({ objects: {}, param_version: 'p@1' }), entityOf: async () => null };
-  return new LivestockService(ds as never, access as never, params as never, {} as never);
+  return new LivestockService(ds as never, access as never, params as never, {} as never, { atomic: (f: () => unknown) => f(), recordWrite: async () => undefined, recordOnFarm: async () => undefined } as never);
 }
 
 describe('LivestockService without a resolved species (R-SPEC-3)', () => {
@@ -55,7 +55,7 @@ describe('rabies validity is judged on the farm country today (a1, Q-PAR-SPEC-04
       protocols: () => [],
       countryTimezone: async (c: string) => zones[c],
     };
-    return new LivestockService(ds as never, {} as never, params as never, {} as never);
+    return new LivestockService(ds as never, {} as never, params as never, {} as never, {} as never);
   }
 
   beforeAll(() => {

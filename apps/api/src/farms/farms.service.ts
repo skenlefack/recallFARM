@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
 import { DataSource, In } from 'typeorm';
 import { EntitlementsService } from '../billing/entitlements.service';
+import { AuditService } from '../audit/audit.service';
 import { AccessService, orgSharedFarm } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
@@ -36,6 +37,7 @@ export class FarmsService {
     private readonly access: AccessService,
     private readonly entitlements: EntitlementsService,
     private readonly params: ParamsService,
+    private readonly audit: AuditService,
   ) {}
 
   serialize(f: Farm) {
@@ -124,6 +126,7 @@ export class FarmsService {
       if (typeof pays?.doc.currency !== 'string') throw Errors.validation({ country: `aucune devise connue pour le pays ${input.country}` });
       currency = pays.doc.currency;
     }
+    const previousOrganisation = existing?.organisation_id ?? null; // `row` is `existing` and is about to change
     const row = existing ?? repo.create({ id: input.id, owner_id: user.id, created_by: user.id });
     Object.assign(row, {
       name: input.name,
@@ -142,7 +145,14 @@ export class FarmsService {
       last_device_id: opts.deviceId ?? null,
       client_rev: Math.max(existing?.client_rev ?? 0, opts.clientRev ?? 0),
     });
-    await repo.save(row);
+    await this.audit.atomic(async () => {
+      await this.db.getRepository(Farm).save(row);
+      // Attaching, moving or detaching a farm is a sharing decision (loi 2024/017): traced with before and after (ids only).
+      const from = previousOrganisation;
+      const to = row.organisation_id ?? null;
+      if (from !== to) await this.audit.recordOnFarm(user, row, { entity: 'farms', entity_id: row.id, action: 'update', diff: { organisation_id: { from, to } } });
+      else await this.audit.recordWrite(user, row, 'farms', row.id, !!existing);
+    });
     return (await repo.findOne({ where: { id: row.id } }))!;
   }
 
@@ -157,8 +167,11 @@ export class FarmsService {
 
   async remove(user: AuthUser, id: string): Promise<void> {
     // Owner only: an agent or an org manager cannot delete the farm (PROVISIONAL, Q-SEC-02).
-    await this.access.farm(user, id, 'delete_farm');
-    await this.db.getRepository(Farm).softDelete({ id });
+    const farm = await this.access.farm(user, id, 'delete_farm');
+    await this.audit.atomic(async () => {
+      await this.db.getRepository(Farm).softDelete({ id });
+      await this.audit.recordOnFarm(user, farm, { entity: 'farms', entity_id: id, action: 'delete' });
+    });
   }
 
   async settings(user: AuthUser, farmId: string) {

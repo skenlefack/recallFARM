@@ -11,8 +11,8 @@ val() { sed -n "s/^$1=//p" "$ENV" | tail -1 | sed 's/^["'"'"']//; s/["'"'"']$//'
 bad=0
 err() { echo "REFUSE : $*" >&2; bad=1; }
 EXAMPLE='change[-_]?me|dev-only|example|exemple|placeholder'
-declare -A MIN=( [JWT_ACCESS_SECRET]=32 [JWT_REFRESH_SECRET]=32 [PAYMENT_WEBHOOK_SECRET]=32 [METRICS_TOKEN]=16 [POSTGRES_PASSWORD]=16 [REDIS_PASSWORD]=16 )
-OPTIONAL_MIN=( INBOUND_SECRET:32 )
+declare -A MIN=( [JWT_ACCESS_SECRET]=32 [JWT_REFRESH_SECRET]=32 [PAYMENT_WEBHOOK_SECRET]=32 [METRICS_TOKEN]=16 [POSTGRES_PASSWORD]=16 [REDIS_PASSWORD]=16 [RF_OWNER_PASSWORD]=16 [RF_APP_PASSWORD]=16 )
+OPTIONAL_MIN=( INBOUND_SECRET:32 RF_MONITOR_PASSWORD:16 )
 if [ "$FIX" = --fix-missing ]; then
   for k in "${!MIN[@]}"; do grep -q "^$k=" "$ENV" || { echo "$k=$(openssl rand -hex 24)" >> "$ENV"; echo "secret ajoute : $k"; }; done
 fi
@@ -31,6 +31,9 @@ low() { printf '%s' "$(val "$1")" | tr 'A-Z' 'a-z'; }
 [ "$(low OTP_DEV_ECHO)" != true ] || err "OTP_DEV_ECHO=true : le code OTP serait renvoye par l'API (n'importe qui se connecte avec un numero connu)"
 if [ "$(low SEED_ON_START)" = true ] && [ "$(val ALLOW_DEMO_SEED)" != 1 ]; then
   err "SEED_ON_START=true sans ALLOW_DEMO_SEED=1 : le seed cree des comptes de demonstration connus (recette fictive seulement)"
+fi
+if [ "$(low SEED_ON_START)" = true ] && [ "$(val ALLOW_DEMO_SEED)" = 1 ] && ! printf '%s' "$(val DEMO_ADMIN_PHONE)" | grep -Eq '^\+[1-9][0-9]{7,14}$'; then
+  err "ALLOW_DEMO_SEED=1 exige DEMO_ADMIN_PHONE (numero E.164 qui vous appartient) : aucun numero reel n'est code en dur"
 fi
 [ "$(val NODE_ENV)" != production ] || [ -n "$(val TZ)" ] || err "TZ absent (obligatoire en production)"
 if [ "$bad" = 1 ]; then echo "Deploiement refuse : corriger $ENV (aucune valeur n'est affichee)." >&2; exit 1; fi
