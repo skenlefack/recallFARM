@@ -57,10 +57,10 @@ export class RemindersService {
   }
 
   /** Recomputes and upserts open reminders for one subject. Returns the open reminders. */
-  async recompute(subjectType: string, subjectId: string, opts: { today?: string; manager?: EntityManager } = {}): Promise<Reminder[]> {
+  async recompute(subjectType: string, subjectId: string, opts: { today?: string; manager?: EntityManager; speciesCache?: Map<string, string | null> } = {}): Promise<Reminder[]> {
     const m = opts.manager ?? this.db;
     const today = opts.today ?? todayIn();
-    const subject = await this.subjects.load(subjectType, subjectId, { withDeleted: true });
+    const subject = await this.subjects.load(subjectType, subjectId, { withDeleted: true, speciesCache: opts.speciesCache });
     const repo = m.getRepository(Reminder);
     const farm = await m.getRepository(Farm).findOne({ where: { id: subject.farm_id }, withDeleted: true });
     if (!farm) return [];

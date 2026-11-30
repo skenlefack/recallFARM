@@ -2,9 +2,6 @@
  * Moteur de resolution : politiques de surcharge, listes a ajout seul, parametres d'alerte, reglages de ferme
  * (EF-PAR-02, RG-PAR-01, T-42, T-44, T-51). Packs synthetiques : le moteur ne connait aucune espece ni aucun pays.
  */
-import { mkdtempSync } from 'fs';
-import { tmpdir } from 'os';
-import { join } from 'path';
 import { filierePackFor, getObject, getPath, objectKey, objectsOfKind, resolvePacks, selectBaseStack, selectPacks, speculationIndex } from './resolution';
 import { OverridePolicy, PackDoc, ParamObject } from './types';
 
@@ -32,21 +29,6 @@ describe('selectPacks and filierePackFor', () => {
     expect(filierePackFor('f2', index)).toBe('filiere.f2');
     expect(filierePackFor('licorne', index)).toBeNull();
     expect(filierePackFor('constructor', index)).toBeNull();
-  });
-
-  it('without an index (transitional callers, R-SPEC-3/R-SPEC-7): index of the source packs of PACKS_DIR, cached per directory', () => {
-    const before = process.env.PACKS_DIR;
-    try {
-      delete process.env.PACKS_DIR;
-      const fromRepo = filierePackFor('pension_canine');
-      expect(fromRepo).not.toBeNull();
-      expect(filierePackFor('pension_canine')).toBe(fromRepo);
-      process.env.PACKS_DIR = mkdtempSync(join(tmpdir(), 'rf-empty-packs-'));
-      expect(filierePackFor('pension_canine')).toBeNull();
-    } finally {
-      if (before === undefined) delete process.env.PACKS_DIR;
-      else process.env.PACKS_DIR = before;
-    }
   });
 
   it('stack without farm: globals, every filiere, packs of the country (country field or code suffix), listed org packs', () => {

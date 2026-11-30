@@ -1781,6 +1781,7 @@
             "type": "string"
           },
           "dam_type": {
+            "description": "Table de la mère ; absent : l'UUID est cherché dans les chiens puis dans les animaux.",
             "enum": [
               "dog",
               "animal"
@@ -1798,6 +1799,7 @@
             "type": "string"
           },
           "sire_type": {
+            "description": "Table du père ; absent : l'UUID est cherché dans les chiens puis dans les animaux.",
             "enum": [
               "dog",
               "animal"
@@ -1805,6 +1807,7 @@
             "type": "string"
           },
           "species": {
+            "description": "Espèce du couple, requise et enregistrée telle quelle ; elle ne choisit pas la table des reproducteurs (c'est sire_type/dam_type, ou la recherche de l'UUID).",
             "example": "chien",
             "type": "string"
           },

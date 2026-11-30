@@ -547,9 +547,10 @@ export class StudioService {
     }
     let ok = 0;
     const failed: string[] = [];
+    const speciesCache = new Map<string, string | null>();
     for (const s of subjects) {
       try {
-        await this.reminders.recompute(s.subject_type, s.subject_id, { today });
+        await this.reminders.recompute(s.subject_type, s.subject_id, { today, speciesCache });
         ok++;
         this.metrics.remindersRecomputed.inc({ trigger: 'pack_publish' });
       } catch (e) {

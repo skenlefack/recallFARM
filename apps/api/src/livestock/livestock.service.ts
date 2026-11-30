@@ -3,12 +3,13 @@ import { dbOf } from '../common/tx-context';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
-import { addDays, daysBetween, isDateString, todayIn } from '../common/dates';
+import { daysBetween, isDateString, todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
 import { Animal, Batch, Dog, Farm, HealthEvent } from '../database/entities';
 import { WriteOpts } from '../health/health-events.service';
 import { RemindersService } from '../health/reminders.service';
-import { filierePackFor } from '../params/engine/resolution';
+import { entityValidity } from '../params/engine/validity';
+import { normalise } from '../params/engine/entities';
 import { validateForm } from '../params/engine/forms';
 import { Resolved } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
@@ -20,6 +21,13 @@ const ANIMAL_COLUMNS = ['species', 'tag', 'name', 'sex', 'breed', 'birth_date', 
 export type BatchInput = { id: string; attributes?: Record<string, unknown> } & Partial<Record<(typeof BATCH_COLUMNS)[number], any>>;
 export type DogInput = { id: string; attributes?: Record<string, unknown> } & Partial<Record<(typeof DOG_COLUMNS)[number], any>>;
 export type AnimalInput = { id: string; attributes?: Record<string, unknown> } & Partial<Record<(typeof ANIMAL_COLUMNS)[number], any>>;
+
+/** Species column of a request: normalised (ENGINES.md §1); empty after normalisation = absent (null), else the normalised value is kept and stored. */
+export function columnSpecies(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const n = normalise(v);
+  return n === '' ? null : n;
+}
 
 function pick<T extends string>(src: Record<string, unknown>, keys: readonly T[]): Partial<Record<T, unknown>> {
   const out: Partial<Record<T, unknown>> = {};
@@ -40,12 +48,6 @@ export class LivestockService {
     private readonly params: ParamsService,
     private readonly reminders: RemindersService,
   ) {}
-
-  private defaultSpecies(farm: Farm, kind: 'batch' | 'dog'): string {
-    if (kind === 'dog') return 'chien';
-    const s = farm.speculations.find((x) => filierePackFor(x) === 'filiere.volaille');
-    return s ? 'volaille' : (farm.speculations[0] ?? 'volaille');
-  }
 
   private formErrors(resolved: Resolved, appliesTo: string, species: string, input: Record<string, unknown>, partial: boolean) {
     const form = this.params.form(resolved, appliesTo, species);
@@ -105,9 +107,14 @@ export class LivestockService {
     delete clean.current_count;
     delete clean.mortality_total;
     const merged = existing ? { ...this.serializeBatch(existing), ...clean, attributes: { ...existing.attributes, ...(input.attributes ?? {}) } } : clean;
-    const species = (merged.species as string) ?? this.defaultSpecies(farm, 'batch');
     const resolved = await this.params.resolveFarm(farm);
-    const { errors, attributes } = this.formErrors(resolved, 'batch', species, { ...merged, species }, !!opts.partial && !!existing);
+    // Species: the provided column first, else the farm's batch entity (ENGINES.md §4.3); never a coded default.
+    // A column made of blanks counts as absent (normalise, ENGINES.md §1, never trim()).
+    const column = columnSpecies(merged.species);
+    const species = column ?? (await this.params.entityOf('batch', farm, resolved))?.species ?? null;
+    const { errors, attributes } = species
+      ? this.formErrors(resolved, 'batch', species, { ...merged, species }, !!opts.partial && !!existing)
+      : { errors: { species: "espèce à préciser : aucune filière de la ferme n'en définit pour les lots" } as Record<string, string>, attributes: (merged.attributes ?? {}) as Record<string, unknown> };
     if (!merged.name) errors.name = errors.name ?? 'obligatoire';
     if (!merged.start_date || !isDateString(merged.start_date)) errors.start_date = errors.start_date ?? 'date attendue (AAAA-MM-JJ)';
     if (!Number.isInteger(merged.initial_count) || (merged.initial_count as number) < 1) errors.initial_count = errors.initial_count ?? 'entier ≥ 1';
@@ -156,30 +163,33 @@ export class LivestockService {
   }
 
   // ---- Dogs ----------------------------------------------------------------------------
-  /** Rabies validity derived from the last rabies act and the recurring interval of the resolved protocol. */
+  /**
+   * Regulatory validity of dogs (EF-VAC-04, ENGINES.md §5): the farm's effective dog entity (declared, implicit or
+   * fallback) carries the species and the validity rule; the disease comes from the rule, never from the code.
+   * One resolution per farm; API fields stay `rabies_status` / `rabies_valid_until`.
+   */
   async rabies(dogs: Dog[], resolved?: Resolved): Promise<Map<string, { status: 'a_jour' | 'expire' | 'inconnu'; valid_until: string | null; last_date: string | null }>> {
     const out = new Map<string, { status: 'a_jour' | 'expire' | 'inconnu'; valid_until: string | null; last_date: string | null }>();
     if (!dogs.length) return out;
-    // Interval read from the stack of each dog's farm (no coded country): one resolution per farm.
-    const everyByFarm = new Map<string, number>();
-    const everyOf = (r: Resolved) => this.params.protocols(r, 'chien').find((p) => p.recurring?.disease === 'rage')?.recurring?.every_days ?? 365;
-    if (resolved) dogs.forEach((d) => everyByFarm.set(d.farm_id, everyOf(resolved)));
-    else {
-      const farms = await this.db.getRepository(Farm).find({ where: { id: In([...new Set(dogs.map((d) => d.farm_id))]) }, withDeleted: true });
-      for (const f of farms) everyByFarm.set(f.id, everyOf(await this.params.resolveFarm(f)));
-    }
-    const rows: Array<{ subject_id: string; last: string }> = await this.db.query(
-      `SELECT subject_id, max(event_date)::text AS last FROM health_events
-        WHERE subject_type = 'dog' AND disease = 'rage' AND deleted_at IS NULL AND subject_id = ANY($1) GROUP BY subject_id`,
-      [dogs.map((d) => d.id)],
-    );
+    const farmIds = [...new Set(dogs.map((d) => d.farm_id))];
+    const farms = await this.db.getRepository(Farm).find({ where: { id: In(farmIds) }, withDeleted: true });
     const today = todayIn();
-    for (const d of dogs) {
-      const last = rows.find((x) => x.subject_id === d.id)?.last ?? null;
-      if (!last) out.set(d.id, { status: 'inconnu', valid_until: null, last_date: null });
-      else {
-        const until = addDays(last, everyByFarm.get(d.farm_id) ?? 365);
-        out.set(d.id, { status: until >= today ? 'a_jour' : 'expire', valid_until: until, last_date: last });
+    for (const f of farms) {
+      const mine = dogs.filter((d) => d.farm_id === f.id);
+      const r = resolved ?? (await this.params.resolveFarm(f));
+      const entity = await this.params.entityOf('dog', f, r);
+      const disease = entity?.validity_rule?.disease ?? null;
+      const rows: Array<{ subject_id: string; disease: string; event_date: string }> = disease
+        ? await this.db.query(
+            `SELECT subject_id, disease, event_date::text AS event_date FROM health_events
+              WHERE subject_type = 'dog' AND disease = $2 AND deleted_at IS NULL AND subject_id = ANY($1)`,
+            [mine.map((d) => d.id), disease],
+          )
+        : [];
+      const protocols = entity ? this.params.protocols(r, entity.species) : [];
+      for (const d of mine) {
+        const v = entityValidity(entity, protocols, rows.filter((x) => x.subject_id === d.id), today);
+        out.set(d.id, v ? { status: v.status, valid_until: v.valid_until, last_date: v.last_date } : { status: 'inconnu', valid_until: null, last_date: null });
       }
     }
     return out;
@@ -255,7 +265,10 @@ export class LivestockService {
     delete clean.rabies_valid_until;
     const merged = existing ? { ...this.serializeDog(existing), ...clean, attributes: { ...existing.attributes, ...(input.attributes ?? {}) } } : clean;
     const resolved = await this.params.resolveFarm(farm);
-    const { errors, attributes } = this.formErrors(resolved, 'dog', 'chien', merged, !!opts.partial && !!existing);
+    const entity = await this.params.entityOf('dog', farm, resolved);
+    const { errors, attributes } = entity
+      ? this.formErrors(resolved, 'dog', entity.species, merged, !!opts.partial && !!existing)
+      : { errors: { species: "espèce à préciser : aucune filière disponible ne définit le chien" } as Record<string, string>, attributes: (merged.attributes ?? {}) as Record<string, unknown> };
     if (!merged.name) errors.name = errors.name ?? 'obligatoire';
     if (!['M', 'F'].includes(merged.sex as string)) errors.sex = errors.sex ?? 'M ou F';
     if (merged.birth_date && (!isDateString(merged.birth_date) || (merged.birth_date as string) > todayIn())) errors.birth_date = 'date passée attendue';
@@ -266,7 +279,7 @@ export class LivestockService {
     Object.assign(row, pick(merged as Record<string, unknown>, DOG_COLUMNS), {
       identification_type: (merged.identification_type as string) ?? (merged.chip_number ? 'puce' : null),
       attributes,
-      param_version: resolved.param_version,
+      param_version: this.params.subjectParamVersion(resolved, entity ?? null),
       updated_by: user.id,
       deleted_at: null,
       last_device_id: opts.deviceId ?? null,
