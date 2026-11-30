@@ -71,7 +71,7 @@ export class ConsentsPageView {
 }
 
 export class DeleteMeDto {
-  @ApiPropertyOptional() @IsOptional() @Matches(/^\d{6}$/) otp_code?: string;
+  @ApiProperty({ description: 'Code recu par SMS (POST /auth/otp/request) : preuve de possession du numero avant de programmer la suppression' }) @Matches(/^\d{6}$/) otp_code: string;
 }
 
 @ApiTags('auth')
@@ -124,7 +124,10 @@ export class DataRegistryController {
 @ApiBearerAuth()
 @Controller('me')
 export class MeController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly auth: AuthService,
+  ) {}
 
   @Get()
   me(@CurrentUser() u: AuthUser) {
@@ -178,7 +181,8 @@ export class MeController {
 
   @Delete()
   @HttpCode(202)
-  remove(@CurrentUser() u: AuthUser, @Body() _dto: DeleteMeDto) {
+  async remove(@CurrentUser() u: AuthUser, @Body() dto: DeleteMeDto) {
+    await this.auth.confirmOtp(u.phone, dto.otp_code);
     return this.users.requestDeletion(u);
   }
 

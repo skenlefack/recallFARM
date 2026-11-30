@@ -44,7 +44,8 @@ describe('AuditService', () => {
 });
 
 describe('SupportAccessInterceptor', () => {
-  const ctx = (req: Record<string, unknown>) => ({ getType: () => 'http', switchToHttp: () => ({ getRequest: () => req }) }) as never;
+  const setHeader = jest.fn();
+  const ctx = (req: Record<string, unknown>) => ({ getType: () => 'http', switchToHttp: () => ({ getRequest: () => req, getResponse: () => ({ setHeader }) }) }) as never;
   const next = { handle: () => of({ ok: true }) };
   const id = '11111111-1111-4111-8111-111111111111';
 
@@ -59,6 +60,35 @@ describe('SupportAccessInterceptor', () => {
     expect(record.mock.calls[0][0]).toMatchObject({ entity: 'farms/:id', entity_id: id, action: 'access', actor_role: 'support' });
   });
 
+  it('keeps the identifiers of the query and the names only of the others; the request id is sent back', async () => {
+    const record = jest.fn(async (_e: unknown) => undefined);
+    const interceptor = new SupportAccessInterceptor({ record } as never);
+    await lastValueFrom(
+      interceptor.intercept(
+        ctx({ method: 'GET', user: { id: 's', platform_roles: ['support'] }, path: '/v1/farms', query: { farm_id: id, q: 'Awa Secrete', status: 'ouverte', period: '30d', phone: '+237690000000' }, headers: { 'x-request-id': 'abcd1234-req' } }),
+        next,
+      ),
+    );
+    const diff = (record.mock.calls[0][0] as { diff: { query: Record<string, string>; request_id: string } }).diff;
+    expect(diff.query).toEqual({ farm_id: id, q: '[omis]', status: 'ouverte', period: '30d', phone: '[omis]' });
+    expect(diff.request_id).toBe('abcd1234-req');
+    expect(setHeader).toHaveBeenCalledWith('x-request-id', 'abcd1234-req');
+  });
+
+  it('writes the line before the handler runs and runs no handler when the write fails (also for @Res() routes)', async () => {
+    const order: string[] = [];
+    const rec = jest.fn(async () => {
+      order.push('audit');
+    });
+    const handler = { handle: () => { order.push('handler'); return of(1); } };
+    await lastValueFrom(new SupportAccessInterceptor({ record: rec } as never).intercept(ctx({ method: 'GET', user: { id: 's', platform_roles: ['support'] }, path: '/v1/x' }), handler));
+    expect(order).toEqual(['audit', 'handler']);
+    const failing = jest.fn(async () => { throw new Error('db'); });
+    const h2 = jest.fn(() => of(1));
+    await expect(lastValueFrom(new SupportAccessInterceptor({ record: failing } as never).intercept(ctx({ method: 'GET', user: { id: 's', platform_roles: ['support'] }, path: '/v1/x' }), { handle: h2 }))).rejects.toThrow('db');
+    expect(h2).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['another role', { method: 'GET', user: { id: 'u', platform_roles: [] } }],
     ['a write', { method: 'POST', user: { id: 's', platform_roles: ['support'] } }],
@@ -67,14 +97,6 @@ describe('SupportAccessInterceptor', () => {
     const record = jest.fn(async () => undefined);
     await lastValueFrom(new SupportAccessInterceptor({ record } as never).intercept(ctx({ path: '/v1/x', ...req }), next));
     expect(record).not.toHaveBeenCalled();
-  });
-
-  it('a failed audit write fails the read (nothing is returned)', async () => {
-    const failing = jest.fn(async () => {
-      throw new Error('db');
-    });
-    const interceptor = new SupportAccessInterceptor({ record: failing } as never);
-    await expect(lastValueFrom(interceptor.intercept(ctx({ method: 'GET', user: { id: 's', platform_roles: ['support'] }, path: '/v1/x' }), next))).rejects.toThrow('db');
   });
 
   it('ignores non-http contexts', async () => {

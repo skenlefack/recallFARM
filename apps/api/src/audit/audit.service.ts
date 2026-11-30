@@ -1,6 +1,7 @@
 import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
-import { Observable } from 'rxjs';
+import { from, Observable } from 'rxjs';
 import { mergeMap } from 'rxjs/operators';
+import { randomUUID } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuthUser } from '../common/auth';
 import { dbOf, TxContext } from '../common/tx-context';
@@ -64,7 +65,7 @@ export class AuditService {
   }
 
   /** Role of `user` toward a farm: eleveur (owner), role of the membership in the farm's organisation, else platform roles. */
-  async roleOnFarm(user: AuthUser, farm: FarmRef, manager?: EntityManager): Promise<string> {
+  async roleOnFarm(user: Pick<AuthUser, 'id' | 'platform_roles'>, farm: FarmRef, manager?: EntityManager): Promise<string> {
     if (farm.owner_id === user.id) return 'eleveur';
     if (farm.organisation_id) {
       const rows: Array<{ role: string }> = await (manager ?? dbOf(this.ds)).query(
@@ -78,7 +79,7 @@ export class AuditService {
 
   /** Action on a farm or on its data by its owner or by someone else (`on_behalf_of_farm_id` is set for a non-owner). */
   async recordOnFarm(
-    user: AuthUser,
+    user: Pick<AuthUser, 'id' | 'platform_roles'>,
     farm: FarmRef,
     entry: Omit<AuditEntry, 'actor' | 'actor_role' | 'on_behalf_of_farm_id'>,
     manager?: EntityManager,
@@ -98,17 +99,24 @@ export class AuditService {
    * Write of a non-owner (agent, manager) on a farm's data: the line is what 01 section 3.2 asks for (`on_behalf_of_farm_id`).
    * The owner's own writes are not traced here (volume): the row carries `created_by` / `updated_by`.
    */
-  async recordWrite(user: AuthUser, farm: FarmRef, entity: string, entityId: string, existed: boolean, manager?: EntityManager): Promise<void> {
+  async recordWrite(user: Pick<AuthUser, 'id' | 'platform_roles'>, farm: FarmRef, entity: string, entityId: string, existed: boolean, manager?: EntityManager): Promise<void> {
     if (farm.owner_id === user.id) return;
     await this.recordOnFarm(user, farm, { entity, entity_id: entityId, action: existed ? 'update' : 'create' }, manager);
   }
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REQUEST_ID = /^[A-Za-z0-9-]{8,64}$/;
+/** Query parameters whose value may enter the trail (identifiers and periods). Any other parameter keeps its NAME only. */
+const LOGGED_QUERY = new Set(['farm_id', 'organisation_id', 'subject_id', 'from', 'to', 'period', 'month', 'status']);
+const SAFE_VALUE = /^([0-9a-f-]{36}|\d{4}-\d{2}(-\d{2})?|\d{1,3}d|[a-z_]{1,24})$/i;
 
 /**
  * Every read by the platform role `support` is traced, once per request (M11, 01 section 3.2: "les donnees individuelles sont
- * privees au proprietaire"). Written before the answer leaves: when the line cannot be written, nothing is returned.
+ * privees au proprietaire"). The line is written BEFORE the handler runs, so nothing is returned (JSON, PDF or any `@Res()` stream)
+ * when it cannot be written, and an attempt that ends in 403 or 404 is traced too. The line carries the route, the identifiers of the
+ * path and of the query (`farm_id`, `organisation_id`, never a free text such as `q`) and a request id, also sent back in the
+ * `x-request-id` header, to be matched with the nginx and Loki logs (short retention) without storing an IP for 5 years.
  */
 @Injectable()
 export class SupportAccessInterceptor implements NestInterceptor {
@@ -116,16 +124,29 @@ export class SupportAccessInterceptor implements NestInterceptor {
 
   intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (ctx.getType() !== 'http') return next.handle();
-    const req = ctx.switchToHttp().getRequest<{ method: string; user?: AuthUser; route?: { path?: string }; path: string; params?: Record<string, string> }>();
+    const http = ctx.switchToHttp();
+    const req = http.getRequest<{
+      method: string;
+      user?: AuthUser;
+      route?: { path?: string };
+      path: string;
+      params?: Record<string, string>;
+      query?: Record<string, unknown>;
+      headers?: Record<string, string | string[] | undefined>;
+    }>();
     const user = req.user;
     if (!user || req.method !== 'GET' || !user.platform_roles.includes('support')) return next.handle();
     const template = (req.route?.path ?? req.path).replace(/^\/v\d+\//, '');
     const id = Object.values(req.params ?? {}).find((v) => UUID.test(v)) ?? null;
-    return next.handle().pipe(
-      mergeMap(async (body) => {
-        await this.audit.record({ entity: template, entity_id: id, action: 'access', actor: user, actor_role: 'support', diff: { method: 'GET' } });
-        return body;
-      }),
-    );
+    const query: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.query ?? {})) {
+      query[k] = LOGGED_QUERY.has(k) && typeof v === 'string' && SAFE_VALUE.test(v) ? v : '[omis]';
+    }
+    const incoming = req.headers?.['x-request-id'];
+    const requestId = typeof incoming === 'string' && REQUEST_ID.test(incoming) ? incoming : randomUUID();
+    http.getResponse<{ setHeader?: (n: string, v: string) => void }>()?.setHeader?.('x-request-id', requestId);
+    return from(
+      this.audit.record({ entity: template, entity_id: id, action: 'access', actor: user, actor_role: 'support', diff: { method: 'GET', query, request_id: requestId } }),
+    ).pipe(mergeMap(() => next.handle()));
   }
 }

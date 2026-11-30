@@ -77,6 +77,11 @@ const dog = async (who: Who, farmId: string, expected = 201): Promise<string> =>
   await http.post(`/v1/farms/${farmId}/dogs`).set(who.h).send({ id, name: 'Rex', sex: 'M', birth_date: '2024-01-01' }).expect(expected);
   return id;
 };
+/** DELETE /me with a fresh OTP of the account's number (05 section 3). */
+const deletion = async (who: Who) => {
+  const code = (await http.post('/v1/auth/otp/request').send({ phone: who.phone }).expect(200)).body.dev_code as string;
+  return http.delete('/v1/me').set(who.h).send({ otp_code: code });
+};
 const trail = (where: string, params: unknown[]) =>
   sql(`SELECT entity, entity_id, action, actor_id, actor_role, on_behalf_of_farm_id, diff FROM audit_log WHERE ${where} ORDER BY id`, params);
 
@@ -222,10 +227,15 @@ describe('M11 : journal d audit, une ligne par action sensible, dans la transact
     expect(rows[0]).toMatchObject({ actor_role: 'support', entity: 'farms/:id', diff: { method: 'GET' } });
     await http.get(`/v1/farms/${f}`).set(owner.h).expect(200);
     expect(await trail(`action = 'access' AND actor_id = $1`, [owner.id])).toHaveLength(0);
-    // A refused read leaves no line either (nothing was read).
-    const denied = await http.get(`/v1/farms/${randomUUID()}`).set(support.h);
+    // A refused read is traced too (an attempt), and the query keeps identifiers only, with a request id sent back in the header.
+    const denied = await http.get(`/v1/farms/${randomUUID()}?q=Awa%20Secrete&farm_id=${f}`).set(support.h).set('x-request-id', 'req-support-0001');
     expect(denied.status).toBe(404);
-    expect(await trail(`action = 'access' AND actor_id = $1`, [support.id])).toHaveLength(1);
+    expect(denied.headers['x-request-id']).toBe('req-support-0001');
+    const attempts = await trail(`action = 'access' AND actor_id = $1 AND diff->>'request_id' = 'req-support-0001'`, [support.id]);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0].diff.query).toEqual({ q: '[omis]', farm_id: f });
+    expect(JSON.stringify(attempts)).not.toContain('Secrete');
+    expect(rows[0].diff.request_id).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it('ecriture d un agent : on_behalf_of_farm_id = la ferme ; l ecriture du proprietaire n en ecrit pas', async () => {
@@ -256,13 +266,28 @@ describe('M11 : journal d audit, une ligne par action sensible, dans la transact
   it('suppression de compte : une ligne systeme, avec la demande et le nombre de fermes', async () => {
     const u = await login();
     await farm(u);
-    const req = await http.delete('/v1/me').set(u.h).send({});
+    const req = await deletion(u);
     expect([200, 201, 202]).toContain(req.status);
     await sql(`UPDATE account_requests SET scheduled_for = now() - interval '1 minute' WHERE id = $1`, [req.body.request_id]);
     await app.get(RetentionService).purgeExpiredDeletions();
     const rows = await trail(`entity = 'users' AND entity_id = $1`, [u.id]);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ action: 'delete', actor_id: null, actor_role: 'systeme', diff: { request_id: req.body.request_id, farms: 1 } });
+  });
+
+  it('B-A1 : une fusion de conflit de synchro ne journalise que les NOMS des champs, jamais les valeurs (nom, lieu, gerant)', async () => {
+    const owner = await login();
+    const f = randomUUID();
+    const data = { id: f, name: 'Ferme Nom Tres Secret', speculations: ['chien'], country: 'CM', locality: 'Quartier Secret', manager_name: 'Gerant Secret' };
+    const push = (device: string, rev: number, d: Record<string, unknown>) =>
+      http.post('/v1/sync/push').set(owner.h).send({ device_id: device, changes: [{ entity: 'farms', op: 'upsert', id: f, client_rev: rev, data: d }] }).expect(200);
+    await push('dev-A', 5, data);
+    const second = await push('dev-B', 3, { ...data, name: 'Autre Nom Secret', manager_name: 'Autre Gerant' });
+    expect(second.body.conflicts?.length ?? 0).toBeGreaterThanOrEqual(1);
+    const rows = await trail(`entity = 'farms' AND entity_id = $1 AND action = 'conflict_merge'`, [f]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].diff).toEqual({ fields: ['manager_name', 'name'] });
+    expect(JSON.stringify(rows)).not.toMatch(/Secret|Autre/);
   });
 
   it('un UPDATE, un DELETE recent et un TRUNCATE de audit_log echouent (ajout seul)', async () => {
@@ -273,11 +298,6 @@ describe('M11 : journal d audit, une ligne par action sensible, dans la transact
     await expect(sql(`DELETE FROM audit_log WHERE entity_id = $1`, [f])).rejects.toThrow(/ajout seul/);
     await expect(sql(`TRUNCATE audit_log`)).rejects.toThrow(/ajout seul/);
     expect(await trail(`entity_id = $1`, [f])).toHaveLength(1);
-  });
-
-  it('aucun numero de telephone dans tout le journal', async () => {
-    const hits = await sql(`SELECT entity, action, diff FROM audit_log WHERE diff::text ~ '[+][0-9]{8,}|237[0-9]{9}|6900[0-9]{5}'`);
-    expect(hits).toEqual([]);
   });
 });
 
@@ -300,7 +320,7 @@ describe('M9 : suppression de compte et conservation', () => {
     expect((await sql(`SELECT count(*)::int AS n FROM refresh_tokens WHERE user_id = $1`, [u.id]))[0].n).toBeGreaterThan(0);
     expect((await sql(`SELECT count(*)::int AS n FROM otp_codes WHERE phone = $1`, [u.phone]))[0].n).toBeGreaterThan(0);
 
-    const req = (await http.delete('/v1/me').set(u.h).send({})).body;
+    const req = (await deletion(u)).body;
     // Within the withdrawal period nothing is touched.
     await app.get(RetentionService).purgeExpiredDeletions();
     expect((await sql(`SELECT phone FROM users WHERE id = $1`, [u.id]))[0].phone).toBe(u.phone);
@@ -336,6 +356,52 @@ describe('M9 : suppression de compte et conservation', () => {
     const again = await http.post('/v1/auth/otp/request').send({ phone: u.phone }).expect(200);
     const verified = await http.post('/v1/auth/otp/verify').send({ phone: u.phone, code: again.body.dev_code }).expect(200);
     expect(verified.body.user.id).not.toBe(u.id);
+  });
+
+  it('M-A3 : import_jobs, alert_events et payments ne gardent ni numero ni nom ; les ids crees restent ; l annulation de l import marche encore', async () => {
+    const admin = await login();
+    const o = await org('Coop M-A3');
+    await member(admin.id, o, 'admin');
+    const phone = nextPhone();
+    const other = nextPhone();
+    const csv = `phone,name,farm_name,region,speculations
+${phone},Awa Secrete,Ferme Awa,Centre,volaille
+${other},Autre Eleveur,Ferme Autre,Centre,volaille
+`;
+    const imp = await http.post('/v1/imports').set(admin.h).send({ kind: 'farmers', organisation_id: o, csv }).expect(201);
+    await http.post(`/v1/imports/${imp.body.job_id}/commit`).set(admin.h).expect(200);
+    // The farmer claims the account by OTP, then asks for the deletion.
+    const code = (await http.post('/v1/auth/otp/request').send({ phone }).expect(200)).body.dev_code;
+    const v = await http.post('/v1/auth/otp/verify').send({ phone, code }).expect(200);
+    const farmer: Who = { h: { authorization: `Bearer ${v.body.access_token}` }, id: v.body.user.id, phone };
+    const farmId = (await sql(`SELECT id FROM farms WHERE owner_id = $1`, [farmer.id]))[0].id;
+    // A key the import keeps for its cancellation (R1 of the rights branch): it must survive.
+    await sql(`UPDATE import_jobs SET rows = (SELECT jsonb_agg(e || '{"created": ["keep-me"]}'::jsonb) FROM jsonb_array_elements(rows) e) WHERE id = $1`, [imp.body.job_id]);
+    await sql(`INSERT INTO alert_events (id, farm_id, rule_code, source, severity, title, escalation) VALUES (gen_random_uuid(), $1, 'r', 'manuel', 'critique', 'T', $2::jsonb)`, [
+      farmId,
+      JSON.stringify([{ level: 1, target: 'proprietaire', name: 'Awa Secrete', phone, channel: 'sms', at: '2026-01-01T00:00:00Z', done: true }]),
+    ]);
+    await sql(`INSERT INTO payments (payer_type, payer_id, amount_minor, currency, method, phone) VALUES ('user', $1, 1000, 'XAF', 'mobile_money', $2)`, [farmer.id, phone]);
+    const refused = await http.delete('/v1/me').set(farmer.h).send({});
+    expect(refused.status).toBe(422);
+    const wrong = await http.delete('/v1/me').set(farmer.h).send({ otp_code: '000000' });
+    expect(wrong.status).toBe(401);
+    expect(await sql(`SELECT 1 FROM account_requests WHERE user_id = $1 AND type = 'suppression'`, [farmer.id])).toHaveLength(0);
+    const req = (await deletion(farmer)).body;
+    await sql(`UPDATE account_requests SET scheduled_for = now() - interval '1 minute' WHERE id = $1`, [req.request_id]);
+    await app.get(RetentionService).purgeExpiredDeletions();
+
+    const rows = (await sql(`SELECT rows FROM import_jobs WHERE id = $1`, [imp.body.job_id]))[0].rows;
+    expect(JSON.stringify(rows)).not.toContain(phone);
+    expect(JSON.stringify(rows)).not.toContain('Awa');
+    expect(rows[0]).toEqual({ row: 2, phone: `supprime:${farmer.id}`, speculations: ['volaille'], created: ['keep-me'] });
+    expect(rows[1]).toMatchObject({ phone: other, name: 'Autre Eleveur' }); // somebody else's line is untouched
+    const esc = (await sql(`SELECT escalation FROM alert_events WHERE farm_id = $1`, [farmId]))[0].escalation;
+    expect(esc).toEqual([{ level: 1, target: 'proprietaire', channel: 'sms', at: '2026-01-01T00:00:00Z', done: true }]);
+    const pay = (await sql(`SELECT phone, amount_minor FROM payments WHERE payer_id = $1`, [farmer.id]))[0];
+    expect(pay).toEqual({ phone: `supprime:${farmer.id}`, amount_minor: 1000 });
+    // The cancellation of the import still works (the closed account is skipped, the other line is handled).
+    await http.post(`/v1/imports/${imp.body.job_id}/cancel`).set(admin.h).expect(200);
   });
 
   it('GOV-07 : un export de plus de 7 jours est purge (fichier et lien), un export recent reste', async () => {
@@ -398,5 +464,17 @@ describe('M9 : suppression de compte et conservation', () => {
     expect((await sql(`SELECT recipient_phone, body FROM outbound_messages WHERE template_code = 'recent'`))[0]).toEqual({ recipient_phone: '+237600000004', body: 'texte' });
     expect(await sql(`SELECT 1 FROM audit_log WHERE entity_id = $1`, [oldAudit])).toHaveLength(0);
     expect((await sql(`SELECT count(*)::int AS n FROM audit_log WHERE at < now() - interval '3 years'`))[0].n).toBe(1);
+  });
+});
+
+describe('balayage final du journal', () => {
+  it('aucune ligne du journal ne contient une chaine connue (nom, lieu, gerant, client) ni un numero de telephone', async () => {
+    const known = ['Nom Tres Secret', 'Autre Nom', 'Quartier Secret', 'Gerant Secret', 'Autre Gerant', 'Awa Secrete', 'Nom Secret', 'Village Secret', 'Eleveur Importe', 'Ferme importee', 'awa@example.org', 'Rex doit'];
+    for (const str of known) {
+      const hits = await sql(`SELECT entity, action FROM audit_log WHERE diff::text ILIKE $1 OR actor_role ILIKE $1`, [`%${str}%`]);
+      expect({ str, hits }).toEqual({ str, hits: [] });
+    }
+    const phones = await sql(`SELECT entity, action FROM audit_log WHERE diff::text ~ '[+][0-9]{8,}|237[0-9]{9}|6900[0-9]{5}'`);
+    expect(phones).toEqual([]);
   });
 });

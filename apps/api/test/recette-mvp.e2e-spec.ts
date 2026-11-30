@@ -358,7 +358,9 @@ describe('recette MVP — authentification, portee, consentements, donnees perso
 
   it('T-25 EF-CON-04: deletion is scheduled 30 days later and can be cancelled in the meantime', async () => {
     const { token } = await login('+237690010009');
-    const del = await http.delete('/v1/me').set(auth(token)).send({}).expect(202);
+    // The deletion needs a fresh OTP of the account's own number (05 section 3: DELETE /me { otp_code }).
+    const otp = async () => (await http.post('/v1/auth/otp/request').send({ phone: '+237690010009' }).expect(200)).body.dev_code as string;
+    const del = await http.delete('/v1/me').set(auth(token)).send({ otp_code: await otp() }).expect(202);
     expect(del.body.status).toBe('recue');
     const days = (new Date(del.body.scheduled_for).getTime() - Date.now()) / 86400_000;
     expect(days).toBeGreaterThan(29.9);
@@ -366,7 +368,7 @@ describe('recette MVP — authentification, portee, consentements, donnees perso
     const cancelled = await http.post('/v1/me/delete/cancel').set(auth(token)).expect(200);
     expect(cancelled.body.status).toBe('annulee');
     await http.post('/v1/me/delete/cancel').set(auth(token)).expect(404); // nothing left to cancel
-    const again = await http.delete('/v1/me').set(auth(token)).send({}).expect(202);
+    const again = await http.delete('/v1/me').set(auth(token)).send({ otp_code: await otp() }).expect(202);
     await http.post(`/v1/me/requests/${again.body.request_id}/cancel`).set(auth(token)).expect(200);
     const twice = await http.post(`/v1/me/requests/${again.body.request_id}/cancel`).set(auth(token)).expect(422);
     expect(twice.body.error.code).toBe('BUSINESS_RULE');

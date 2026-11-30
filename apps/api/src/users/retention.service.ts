@@ -117,6 +117,25 @@ export class RetentionService {
     await em.query(`UPDATE memberships SET status = 'retire', deleted_at = COALESCE(deleted_at, now()) WHERE user_id = $1`, [u.id]);
     await em.query(`UPDATE consents SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [u.id]);
 
+    // Other places that kept the number or the name. The pseudonym is the one of the account (`users.phone`), so that the cancellation of an
+    // import (which finds its accounts by phone) still works and the ids of what the import created stay.
+    const pseudonym = `supprime:${u.id}`;
+    await em.query(
+      `UPDATE import_jobs SET rows = (
+         SELECT COALESCE(jsonb_agg(CASE WHEN e->>'phone' = $1 THEN (e - 'name' - 'farm_name' - 'locality' - 'region') || jsonb_build_object('phone', $2::text) ELSE e END), '[]'::jsonb)
+           FROM jsonb_array_elements(rows) e)
+       WHERE rows @> jsonb_build_array(jsonb_build_object('phone', $1::text))`,
+      [phone, pseudonym],
+    );
+    if (farmIds.length) {
+      await em.query(
+        `UPDATE alert_events SET escalation = (SELECT COALESCE(jsonb_agg(e - 'name' - 'phone'), '[]'::jsonb) FROM jsonb_array_elements(escalation) e) WHERE farm_id = ANY($1)`,
+        [farmIds],
+      );
+    }
+    // Payments stay 10 years (accounting duty, T-04) without the number of the payer.
+    await em.query(`UPDATE payments SET phone = $2 WHERE phone = $1 OR (payer_type = 'user' AND payer_id = $3)`, [phone, pseudonym, u.id]);
+
     // The account itself: nothing that identifies the person remains (the phone is unique, so it is replaced by a token).
     await em.query(
       `UPDATE users SET phone = 'supprime:' || id::text, full_name = NULL, email = NULL, otp_verified = false, platform_roles = '{}',
