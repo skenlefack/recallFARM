@@ -161,6 +161,7 @@ export default function FarmDetail() {
                     <span className="subject-badge">{b.name}</span>
                     <div>
                       <b>
+                        {/* Q-PAR-SPEC-02 : libelles de production codes en dur, hors perimetre de R-SPEC-10 */}
                         Bande {b.name} · {b.production_type === 'ponte' ? 'pondeuses' : b.production_type === 'chair' ? 'poulets de chair' : b.production_type}
                       </b>
                       <div className="muted">

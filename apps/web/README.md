@@ -148,6 +148,18 @@ simulation offsets read from `events[].notifications`; inherited labels fetched 
   (`src/test/a11y.ts`, ADR-005); Playwright `e2e/admin-paiements.spec.ts` against the mock build
   (`SHOT_DIR=<dir>` saves screenshots).
 
+## Studio : metadonnees, forcage et filieres (R-SPEC-10, Q-PAR-SPEC-01)
+
+- Section `Metadonnees` du studio (packs filiere et pays) : `speculations` (liste ordonnee, la premiere est canonique),
+  `entities` (type, espece parmi les `species_profile` de la pile, maladie et duree de validite), `timezone` pour un pays.
+  Enregistrement par `PATCH /studio/versions/:id` (contenu complet) ; erreurs et avertissements de ENGINES.md §4.5 affiches.
+- Nouveau brouillon : numero facultatif, propose par le serveur au-dessus de la base et de la source du depot.
+- Forcage du retrait d'entite (publication et retour arriere) : case + motif (10 a 1000 caracteres, `force_entities`) ;
+  l'ecran de relecture affiche `force_request` (motif, sujets par type, demandeur, date) avant « Approuver ».
+- Filtres du tableau de bord : `GET /params/resolved` (`entities`) puis alias canonique du pack ; la maladie n'est jamais envoyee
+  (defaut cote serveur). Le serveur simule lit ses filieres des packs (`src/mocks/filieres.ts`).
+- Hors perimetre : types de production par defaut (`FarmDetail`, `Workspace`) = Q-PAR-SPEC-02.
+
 ## API assumptions beyond MVP-SCOPE.md
 
 Typed in `src/api/types.ts` (marked ASSUMPTION) and mirrored by `src/mocks/server.ts`:

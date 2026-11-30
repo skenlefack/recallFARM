@@ -501,6 +501,7 @@ function JournalPreview({ content, i18n }: { content: PackContent; i18n: Record<
     <section className="aside-sec" aria-labelledby="pv-title">
       <h2 id="pv-title">Aperçu du journal</h2>
       <div className="phone-preview">
+        {/* Q-PAR-SPEC-02 : type de production d'apercu code en dur, hors perimetre de R-SPEC-10 */}
         <FormRenderer form={f} i18n={i18n} ctx={{ subject: { production_type: 'ponte', species: f.species } }} compact title={`${f.preview_subject ?? 'Sujet'} · aujourd'hui`} />
       </div>
     </section>
@@ -847,6 +848,7 @@ function FormsPanel({ content, i18n }: { content: PackContent; i18n: Record<stri
   const [params, setParams] = useSearchParams();
   const forms = content.objects.filter((o) => o.kind === 'form') as unknown as (FormDef & { applies_to?: string; title?: string; preview_subject?: string })[];
   const f = forms.find((x) => x.code === params.get('code')) ?? forms[0];
+  // Q-PAR-SPEC-02 : types de production par defaut codes en dur, hors perimetre de R-SPEC-10
   const [pt, setPt] = useState('ponte');
   const [payload, setPayload] = useState<string | null>(null);
   useEffect(() => setPayload(null), [f?.code]);

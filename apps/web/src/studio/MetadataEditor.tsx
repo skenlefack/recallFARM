@@ -140,9 +140,13 @@ function SpeculationsEditor({ content, editable, update, errors, warnings }: Pro
                 value={alias}
                 disabled={!editable}
                 aria-invalid={bad}
-                onChange={(e) => set((l) => void (l[i] = e.target.value))}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  set((l) => void (l[i] = v));
+                }}
                 onBlur={(e) => {
-                  if (normalise(e.target.value) !== e.target.value) set((l) => void (l[i] = normalise(e.target.value)));
+                  const v = e.target.value;
+                  if (normalise(v) !== v) set((l) => void (l[i] = normalise(v)));
                 }}
               />
               {i === 0 && <span className="chip chip-ok">canonique</span>}
@@ -279,13 +283,13 @@ function CountryMetadata({ content, editable, update, errors, warnings }: Props)
           value={tz}
           disabled={!editable}
           aria-invalid={bad}
-          onChange={(e) =>
+          onChange={(e) => {
+            const v = e.target.value.trim();
             update((c) => {
-              const v = e.target.value.trim();
               if (v) c.timezone = v;
               else delete c.timezone;
-            })
-          }
+            });
+          }}
         />
         <datalist id="meta-tz-list">
           {known.map((z) => (
