@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { EntitlementsService } from '../billing/entitlements.service';
-import { AccessService } from '../common/access.service';
+import { AccessService, ORG_MANAGER_ROLES, ROLE_RANK } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { addDays, isoWeek, isoWeekMonday, todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
@@ -89,31 +89,54 @@ export class OrganisationsService {
     return { ...o, farms_count: counts[0].farms, farmers_count: farmers[0].n, members_count: counts[0].members, plan: ent.plan, subscription_status: ent.status };
   }
 
+  /**
+   * GET /organisations/:id/members. Managers (admin, proprietaire, veterinaire) and the read-only `support` role see the
+   * whole list with user_id and phone. Any other member only receives their own line, plus `members_count` through
+   * GET /organisations/:id: a phone number or an id of someone else is never served to a simple member (revue securite v5 M10).
+   */
   async members(user: AuthUser, orgId: string, offset: number, take: number) {
-    await this.access.assertOrgMember(user, orgId);
+    const m = await this.access.assertOrgMember(user, orgId);
+    const manager = !m || ORG_MANAGER_ROLES.includes(m.role);
     return this.ds.query(
       `SELECT m.id, m.user_id, u.full_name AS name, u.phone, m.role, m.status, m.farmer_scope, u.has_smartphone, u.last_active_at,
               u.last_active_at AS last_seen_at, m.created_at, m.created_at AS joined_at
          FROM memberships m JOIN users u ON u.id = m.user_id
-        WHERE m.organisation_id = $1 AND m.deleted_at IS NULL
+        WHERE m.organisation_id = $1 AND m.deleted_at IS NULL AND ($4::boolean OR m.user_id = $5)
         ORDER BY CASE m.role WHEN 'admin' THEN 0 WHEN 'agent' THEN 1 WHEN 'veterinaire' THEN 2 ELSE 3 END, u.full_name
         OFFSET $2 LIMIT $3`,
-      [orgId, offset, take],
+      [orgId, offset, take, manager, user.id],
     );
   }
 
+  /** Nobody grants, edits or removes a role above their own: only an admin touches an admin (revue securite v5 M3). */
+  private assertOutranks(actor: Membership, role: string, what: string): void {
+    if ((ROLE_RANK[role] ?? 0) > (ROLE_RANK[actor.role] ?? 0)) throw Errors.forbidden(`Vous ne pouvez pas ${what} un rôle supérieur au vôtre`);
+  }
+
+  /** The last active admin of an organisation is never removed nor demoted (409). */
+  private async assertNotLastAdmin(m: Membership): Promise<void> {
+    if (m.role !== 'admin' || m.status !== 'actif') return;
+    const rows: Array<{ n: number }> = await this.ds.query(
+      `SELECT count(*)::int AS n FROM memberships WHERE organisation_id = $1 AND role = 'admin' AND status = 'actif' AND deleted_at IS NULL AND id <> $2`,
+      [m.organisation_id, m.id],
+    );
+    if (rows[0].n === 0) throw Errors.conflict("Le dernier administrateur de l'organisation ne peut pas être retiré");
+  }
+
   async addMember(user: AuthUser, orgId: string, body: { phone: string; name?: string; role: string; farmer_scope?: string[] }) {
-    await this.access.assertOrgManager(user, orgId);
+    const actor = (await this.access.assertOrgManager(user, orgId))!;
     const org = await this.ds.getRepository(Organisation).findOne({ where: { id: orgId } });
     if (!org) throw Errors.notFound('Organisation');
     const countryPhone = await this.params.countryPhone(org.country);
     const phone = normalisePhone(body.phone, countryPhone);
     if (!E164.test(phone)) throw Errors.validation({ phone: phoneFormatError(countryPhone) });
     if (!ROLES.includes(body.role)) throw Errors.validation({ role: 'rôle inconnu' });
+    this.assertOutranks(actor, body.role, 'accorder');
     const users = this.ds.getRepository(User);
     let u = await users.findOne({ where: { phone } });
     if (!u) {
       // An invited account belongs to the organisation's country (catalogue, currency), never a coded one.
+      // It is claimed by the OTP of its own number, never merged into another account (revue securite v5 B1).
       u = await users.save(users.create({ phone, full_name: body.name ?? null, country: org.country, account_status: 'provisoire' }));
     }
     const repo = this.ds.getRepository(Membership);
@@ -127,9 +150,15 @@ export class OrganisationsService {
     const repo = this.ds.getRepository(Membership);
     const m = await repo.findOne({ where: { id } });
     if (!m) throw Errors.notFound('Membre');
-    await this.access.assertOrgManager(user, m.organisation_id);
+    const actor = (await this.access.assertOrgManager(user, m.organisation_id))!;
     if (body.role && !ROLES.includes(body.role)) throw Errors.validation({ role: 'rôle inconnu' });
     if (body.status && !['invite', 'actif', 'retire'].includes(body.status)) throw Errors.validation({ status: 'statut inconnu' });
+    if (m.user_id === user.id && (body.role !== undefined || body.status !== undefined || body.farmer_scope !== undefined)) {
+      throw Errors.forbidden('Vous ne pouvez pas modifier votre propre adhésion');
+    }
+    this.assertOutranks(actor, m.role, 'modifier'); // the current role of the target
+    if (body.role) this.assertOutranks(actor, body.role, 'accorder');
+    if ((body.role !== undefined && body.role !== 'admin') || (body.status !== undefined && body.status !== 'actif')) await this.assertNotLastAdmin(m);
     Object.assign(m, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
     return repo.save(m);
   }
@@ -138,14 +167,16 @@ export class OrganisationsService {
     const repo = this.ds.getRepository(Membership);
     const m = await repo.findOne({ where: { id } });
     if (!m) throw Errors.notFound('Membre');
-    await this.access.assertOrgManager(user, m.organisation_id);
+    const actor = (await this.access.assertOrgManager(user, m.organisation_id))!;
+    this.assertOutranks(actor, m.role, 'retirer');
+    await this.assertNotLastAdmin(m);
     m.status = 'retire';
     await repo.save(m);
     await repo.softDelete({ id });
   }
 
   async farms(user: AuthUser, orgId: string, q: string | undefined, offset: number, take: number) {
-    await this.access.assertOrgManager(user, orgId);
+    await this.access.assertOrgManager(user, orgId, 'read');
     const today = todayIn();
     return this.ds.query(
       `SELECT f.id, f.name, f.locality, f.region, f.speculations, f.gps_lat, f.gps_lng, u.full_name AS owner_name, u.phone AS owner_phone,
@@ -163,7 +194,7 @@ export class OrganisationsService {
   }
 
   async reminders(user: AuthUser, orgId: string, status: string | undefined, offset: number, take: number) {
-    await this.access.assertOrgManager(user, orgId);
+    await this.access.assertOrgManager(user, orgId, 'read');
     const today = todayIn();
     const cond = statusCondition(status, '$2::date', '$3');
     const rows: Array<Record<string, unknown>> = await this.ds.query(
@@ -184,7 +215,7 @@ export class OrganisationsService {
 
   /** Structure dashboard (Admin mock): KPIs, 12-week series, k-anonymised coverage, to-do, params, SMS usage. */
   async dashboard(user: AuthUser, orgId: string, weekParam?: string, speculation?: string, diseaseParam?: string) {
-    await this.access.assertOrgManager(user, orgId);
+    await this.access.assertOrgManager(user, orgId, 'read');
     const org = await this.ds.getRepository(Organisation).findOne({ where: { id: orgId } });
     if (!org) throw Errors.notFound('Organisation');
     const today = todayIn();

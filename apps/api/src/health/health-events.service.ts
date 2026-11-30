@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { dbOf, TxContext } from '../common/tx-context';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
-import { AccessService } from '../common/access.service';
+import { AccessService, FarmAction } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { isDateString, todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
@@ -78,10 +78,10 @@ export class HealthEventsService {
     let farmIds: string[];
     if (q.subject_type && q.subject_id) {
       const s = await this.subjects.load(q.subject_type, q.subject_id);
-      await this.access.farm(user, s.farm_id);
+      await this.access.farm(user, s.farm_id, 'read');
       farmIds = [s.farm_id];
     } else if (q.farm_id) {
-      await this.access.farm(user, q.farm_id);
+      await this.access.farm(user, q.farm_id, 'read');
       farmIds = [q.farm_id];
     } else {
       farmIds = await this.access.farmIds(user);
@@ -93,10 +93,10 @@ export class HealthEventsService {
     return this.db.getRepository(HealthEvent).find({ where, order: { event_date: 'DESC', created_at: 'DESC' }, skip: q.offset, take: q.limit });
   }
 
-  async get(user: AuthUser, id: string): Promise<HealthEvent> {
+  async get(user: AuthUser, id: string, action: FarmAction = 'read'): Promise<HealthEvent> {
     const e = await this.db.getRepository(HealthEvent).findOne({ where: { id } });
     if (!e) throw Errors.notFound('Acte');
-    await this.access.farm(user, e.farm_id);
+    await this.access.farm(user, e.farm_id, action);
     return e;
   }
 
@@ -122,7 +122,7 @@ export class HealthEventsService {
 
   private async write(user: AuthUser, input: HealthEventInput, opts: SyncWriteOpts, forSync: boolean) {
     const subject = await this.subjects.load(input.subject_type, input.subject_id);
-    const farm = await this.access.farm(user, subject.farm_id);
+    const farm = await this.access.farm(user, subject.farm_id, 'write');
     const resolved = await this.params.resolveFarm(farm);
     const fields: Record<string, string> = {};
     if (!EVENT_TYPES.includes(input.event_type)) fields.event_type = 'type d’acte inconnu';
@@ -213,7 +213,7 @@ export class HealthEventsService {
   }
 
   async remove(user: AuthUser, id: string): Promise<void> {
-    const e = await this.get(user, id);
+    const e = await this.get(user, id, 'write');
     await this.db.getRepository(HealthEvent).softDelete({ id: e.id });
     await this.reminders.recompute(e.subject_type, e.subject_id);
   }
@@ -223,7 +223,7 @@ export class HealthEventsService {
     const repo = this.db.getRepository(Reminder);
     const r = await repo.findOne({ where: { id: reminderId } });
     if (!r) throw Errors.notFound('Rappel');
-    await this.access.farm(user, r.farm_id);
+    await this.access.farm(user, r.farm_id, 'write');
     if (r.status === 'confirme') return { reminder: this.reminders.serialize(r), health_event: null, next: [] };
     if (!OPEN_STATUSES.includes(r.status)) throw Errors.business('RG-VAC-02', 'Ce rappel n’est plus ouvert', { status: r.status });
     if (!r.subject_type || !r.subject_id) {
@@ -237,14 +237,15 @@ export class HealthEventsService {
     }
     const eventInput: HealthEventInput = {
       id: body.id ?? randomUUID(),
-      subject_type: r.subject_type,
-      subject_id: r.subject_id,
       event_type: body.event_type ?? 'vaccination',
       disease: body.disease ?? r.disease,
       event_date: body.event_date ?? todayIn(),
       protocol_id: body.protocol_id ?? (r.kind === 'protocole' ? r.protocol_code : null),
       protocol_step: body.protocol_step ?? (r.kind === 'protocole' ? r.step : null),
       ...body,
+      // After the spread: the confirmed reminder keeps its own subject (a body cannot close it with an act on another subject).
+      subject_type: r.subject_type,
+      subject_id: r.subject_id,
     } as HealthEventInput;
     r.status = 'confirme';
     r.confirmed_at = new Date();

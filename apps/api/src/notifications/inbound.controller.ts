@@ -93,7 +93,7 @@ export class InboundController {
     const where: string[] = [];
     if (!hasPlatformRole(user, 'support', 'ops')) {
       if (!q.organisation_id) throw Errors.forbidden('organisation_id requis');
-      await this.access.assertOrgManager(user, q.organisation_id);
+      await this.access.assertOrgManager(user, q.organisation_id, 'read');
     }
     if (q.organisation_id) {
       params.push(q.organisation_id);

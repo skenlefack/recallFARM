@@ -117,44 +117,15 @@ export class AuthService {
     user.last_active_at = new Date();
     user = await users.save(user);
 
-    // Merge data from a provisional offline account into the now-authenticated user.
+    // `provisional_user_id` is accepted for compatibility with the clients but never acted upon (revue securite v5 B1):
+    // an identifier is no proof of possession, so no account is ever merged into the one that just logged in. The accounts created
+    // by an invitation or an import are claimed by the OTP of their own number (the `existing` row above); the data created offline
+    // reaches the account through /sync/push, which writes under the authenticated user.
     if (provisionalUserId && provisionalUserId !== user.id) {
-      await this.mergeProvisionalAccount(provisionalUserId, user.id);
+      this.logger.warn(`provisional_user_id ignore pour ${maskPhone(phone)} : aucune fusion de compte sans preuve de possession`);
     }
 
     return this.issue(user);
-  }
-
-  /**
-   * Transfers all data owned by a provisional (offline-created) user to the real authenticated user.
-   * The provisional user row is soft-deleted afterward.
-   * Tables with owner_id / user_id foreign keys: farms, consents, memberships, refresh_tokens.
-   * Tables with farm_id are transferred transitively (farms.owner_id changes).
-   */
-  private async mergeProvisionalAccount(provisionalId: string, targetId: string): Promise<void> {
-    const users = this.ds.getRepository(User);
-    const provisional = await users.findOne({ where: { id: provisionalId } });
-    if (!provisional) return; // No such provisional user — silently ignore
-    if (provisional.account_status !== 'provisoire') return; // Only merge truly provisional accounts
-
-    // Reassign farms owned by the provisional user
-    await this.ds.query(`UPDATE farms SET owner_id = $1, updated_by = $1 WHERE owner_id = $2 AND deleted_at IS NULL`, [targetId, provisionalId]);
-
-    // Reassign memberships
-    await this.ds.query(`UPDATE memberships SET user_id = $1 WHERE user_id = $2 AND deleted_at IS NULL`, [targetId, provisionalId]);
-
-    // Reassign consents
-    await this.ds.query(`UPDATE consents SET user_id = $1 WHERE user_id = $2`, [targetId, provisionalId]);
-
-    // Reassign outbound messages
-    await this.ds.query(`UPDATE outbound_messages SET recipient_user_id = $1 WHERE recipient_user_id = $2`, [targetId, provisionalId]);
-
-    // Devices (sensors) belong to farms, not users: they follow the farms reassigned above.
-
-    // Soft-delete the provisional user
-    provisional.account_status = 'fusionne';
-    provisional.deleted_at = new Date();
-    await users.save(provisional);
   }
 
   async issue(user: User) {

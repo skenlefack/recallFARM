@@ -116,6 +116,15 @@ export class UsersService {
 
   async addConsent(user: AuthUser, body: { id?: string; scope: string; granted: boolean; text_version: string; organisation_id?: string; farm_id?: string; channel?: string }) {
     const repo = this.ds.getRepository(Consent);
+    // The consent only refers to an organisation the user belongs to and to a farm the user owns (revue securite v5 m6).
+    if (body.organisation_id) {
+      const m = await this.ds.query(`SELECT 1 FROM memberships WHERE user_id = $1 AND organisation_id = $2 AND status = 'actif' AND deleted_at IS NULL`, [user.id, body.organisation_id]);
+      if (!m.length) throw Errors.forbidden("Vous n'êtes pas membre de cette organisation");
+    }
+    if (body.farm_id) {
+      const f = await this.ds.query(`SELECT 1 FROM farms WHERE id = $1 AND owner_id = $2`, [body.farm_id, user.id]);
+      if (!f.length) throw Errors.forbidden("Cette exploitation n'est pas la vôtre");
+    }
     const now = new Date();
     const row = repo.create({
         ...(body.id ? { id: body.id } : {}),

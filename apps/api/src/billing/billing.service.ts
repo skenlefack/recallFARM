@@ -238,7 +238,8 @@ export class BillingService implements OnApplicationBootstrap {
     if (input.account_type === 'user') {
       if (input.account_id !== user.id && !hasPlatformRole(user)) throw Errors.forbidden('Vous ne pouvez payer que pour votre propre compte');
     } else {
-      await this.access.assertOrgManager(user, input.account_id);
+      // 'read': a checkout on behalf of an organisation by `support` is a designed flow (audited as support, PAY-RECENT); it writes no farm, setting or role (Q-SEC-01).
+      await this.access.assertOrgManager(user, input.account_id, 'read');
     }
     const repo = this.ds.getRepository(Payment);
     // Idempotent checkout (M6): a double tap on a slow network gives one payment and one USSD prompt.
@@ -511,7 +512,7 @@ export class BillingService implements OnApplicationBootstrap {
     if (!p) throw Errors.notFound('Paiement');
     if (p.created_by !== user.id && p.payer_id !== user.id && !hasPlatformRole(user)) {
       if (p.payer_type !== 'organisation') throw Errors.forbidden();
-      await this.access.assertOrgManager(user, p.payer_id);
+      await this.access.assertOrgManager(user, p.payer_id, 'read');
     }
     return this.serialize(p);
   }

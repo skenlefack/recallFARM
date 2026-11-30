@@ -18,7 +18,7 @@ export class OtpRequestDto {
 export class OtpVerifyDto {
   @ApiProperty({ example: '+237690000001' }) @IsString() @MaxLength(20) phone: string;
   @ApiProperty({ example: '123456' }) @Matches(/^\d{6}$/) code: string;
-  @ApiPropertyOptional({ description: 'Offline provisional account to attach' }) @IsOptional() @IsUUID() provisional_user_id?: string;
+  @ApiPropertyOptional({ description: 'Deprecated and ignored: an identifier is no proof of possession, so no account is merged. Accounts created by an invitation or an import are claimed by the OTP of their own number; offline data reaches the account through /sync/push.' }) @IsOptional() @IsUUID() provisional_user_id?: string;
 }
 
 export class RefreshDto {

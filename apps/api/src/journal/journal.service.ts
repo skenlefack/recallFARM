@@ -88,7 +88,7 @@ export class JournalService {
   }
 
   async list(user: AuthUser, farmId: string, q: { subject_type?: string; subject_id?: string; date_from?: string; date_to?: string }, offset: number, take: number) {
-    await this.access.farm(user, farmId);
+    await this.access.farm(user, farmId, 'read');
     const qb = this.db.getRepository(DailyLog).createQueryBuilder('l').where('l.farm_id = :farmId', { farmId });
     if (q.subject_type) qb.andWhere('l.subject_type = :st', { st: q.subject_type });
     if (q.subject_id) qb.andWhere('l.subject_id = :sid', { sid: q.subject_id });
@@ -136,7 +136,7 @@ export class JournalService {
   private async persist(user: AuthUser, farmId: string | null, input: DailyLogInput, opts: SyncSaveOpts) {
     const subject = await this.subjects.load(input.subject_type, input.subject_id);
     if (farmId && subject.farm_id !== farmId) throw Errors.validation({ subject_id: 'sujet d’une autre exploitation' });
-    const farm = await this.access.farm(user, subject.farm_id);
+    const farm = await this.access.farm(user, subject.farm_id, 'write');
     if (!isDateString(input.log_date)) throw Errors.validation({ log_date: 'date attendue (AAAA-MM-JJ)' });
     if (input.log_date > (await latestEntryDate(this.params, farm.country))) throw Errors.validation({ log_date: 'date future interdite' });
     const repo = this.db.getRepository(DailyLog);
@@ -214,7 +214,7 @@ export class JournalService {
   async get(user: AuthUser, id: string): Promise<DailyLog> {
     const l = await this.db.getRepository(DailyLog).findOne({ where: { id } });
     if (!l) throw Errors.notFound('Journal');
-    await this.access.farm(user, l.farm_id);
+    await this.access.farm(user, l.farm_id, 'read');
     return l;
   }
 }

@@ -254,7 +254,7 @@ export class AlertsService {
   }
 
   async live(user: AuthUser, farmId: string) {
-    const farm = await this.access.farm(user, farmId);
+    const farm = await this.access.farm(user, farmId, 'read');
     const devices = await this.db.getRepository(Device).find({ where: { farm_id: farmId }, order: { created_at: 'ASC' } });
     const gw = devices.find((d) => d.type === 'gateway');
     const since = new Date(Date.now() - 24 * 3600_000);
@@ -304,10 +304,10 @@ export class AlertsService {
   async list(user: AuthUser, q: { farm_id?: string; status?: string; severity?: string; organisation_id?: string }, offset: number, take: number) {
     const qb = this.db.getRepository(AlertEvent).createQueryBuilder('a');
     if (q.organisation_id) {
-      await this.access.assertOrgManager(user, q.organisation_id);
+      await this.access.assertOrgManager(user, q.organisation_id, 'read');
       qb.where('a.organisation_id = :org', { org: q.organisation_id });
     } else if (q.farm_id) {
-      qb.where('a.farm_id = :fid', { fid: (await this.access.farm(user, q.farm_id)).id });
+      qb.where('a.farm_id = :fid', { fid: (await this.access.farm(user, q.farm_id, 'read')).id });
     } else {
       // Without farm_id: the caller's farms plus every farm/org-level alert of organisations they manage.
       const ids = await this.access.farmIds(user, { includeOrgManaged: true });
@@ -340,7 +340,7 @@ export class AlertsService {
   private async load(user: AuthUser, id: string): Promise<AlertEvent> {
     const a = await this.db.getRepository(AlertEvent).findOne({ where: { id } });
     if (!a) throw Errors.notFound('Alerte');
-    if (a.farm_id) await this.access.farm(user, a.farm_id);
+    if (a.farm_id) await this.access.farm(user, a.farm_id, 'write');
     else if (a.organisation_id) await this.access.assertOrgManager(user, a.organisation_id);
     return a;
   }

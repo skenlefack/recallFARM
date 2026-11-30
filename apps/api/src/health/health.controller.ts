@@ -77,7 +77,7 @@ export class HealthController {
   @Get('protocols')
   async protocols(@CurrentUser() user: AuthUser, @Query() q: ProtocolsQuery) {
     const resolved = q.farm_id
-      ? await this.params.resolveFarm(await this.access.farm(user, q.farm_id))
+      ? await this.params.resolveFarm(await this.access.farm(user, q.farm_id, 'read'))
       : await this.params.resolveBase(await this.params.contextCountry({ explicit: q.country, userId: user.id }));
     const list = Object.entries(resolved.objects)
       .filter(([, o]) => o.kind === 'vaccination_protocol')
@@ -90,7 +90,7 @@ export class HealthController {
   // ---- Reminders -----------------------------------------------------------------------
   @Get('reminders')
   async listReminders(@CurrentUser() user: AuthUser, @Query() q: RemindersQuery) {
-    const farmIds = q.farm_id ? [(await this.access.farm(user, q.farm_id)).id] : await this.access.farmIds(user);
+    const farmIds = q.farm_id ? [(await this.access.farm(user, q.farm_id, 'read')).id] : await this.access.farmIds(user);
     if (!farmIds.length) return { data: [], next_cursor: null };
     const today = todayIn();
     const qb = this.ds.getRepository(Reminder).createQueryBuilder('r').where('r.farm_id IN (:...farmIds)', { farmIds });
@@ -133,7 +133,7 @@ export class HealthController {
   private async reminder(user: AuthUser, id: string): Promise<Reminder> {
     const r = await this.ds.getRepository(Reminder).findOne({ where: { id } });
     if (!r) throw Errors.notFound('Rappel');
-    await this.access.farm(user, r.farm_id);
+    await this.access.farm(user, r.farm_id, 'write');
     return r;
   }
 

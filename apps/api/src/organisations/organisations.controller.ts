@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiExtraModels, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiExtraModels, ApiOperation, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
 import { CoverageCellMaskedView, CoverageCellShownView, DashboardErrorView, DashboardView } from './organisations.views';
 import { IsArray, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
@@ -56,21 +56,25 @@ export class OrganisationsController {
     return this.orgs.get(u, id);
   }
 
+  @ApiOperation({ description: "Gestionnaires de l'organisation (admin, proprietaire, veterinaire) et rôle plateforme `support` : toute la liste avec user_id et phone. Tout autre membre : uniquement sa propre ligne (jamais le user_id ni le téléphone d'un autre) ; le nombre de membres est dans GET /organisations/{id}." })
   @Get('organisations/:id/members')
   members(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query() q: PageQuery) {
     return page(q, (o, t) => this.orgs.members(u, id, o, t));
   }
 
+  @ApiOperation({ description: "Personne n'accorde un rôle supérieur au sien (admin > proprietaire > veterinaire > agent, membre, prestataire) : 403. `support` est en lecture seule : 403." })
   @Post('organisations/:id/members')
   addMember(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AddMemberDto) {
     return this.orgs.addMember(u, id, dto);
   }
 
+  @ApiOperation({ description: "403 : rôle supérieur au sien (cible ou rôle demandé), modification de sa propre adhésion, `support`. 409 : le dernier admin actif ne peut être ni rétrogradé ni retiré." })
   @Patch('members/:id')
   patchMember(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PatchMemberDto) {
     return this.orgs.patchMember(u, id, dto);
   }
 
+  @ApiOperation({ description: "403 : retrait d'un rôle supérieur au sien (seul un admin retire un admin), `support`. 409 : le dernier admin actif ne peut être retiré." })
   @Delete('members/:id')
   @HttpCode(204)
   async removeMember(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
 import { DataSource, EntityManager, In } from 'typeorm';
-import { AccessService } from '../common/access.service';
+import { AccessService, FarmAction } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { daysBetween, isDateString, todayIn } from '../common/dates';
 import { Errors } from '../common/errors';
@@ -86,19 +86,19 @@ export class LivestockService {
   }
 
   async listBatches(user: AuthUser, farmId: string, offset: number, take: number) {
-    await this.access.farm(user, farmId);
+    await this.access.farm(user, farmId, 'read');
     return this.db.getRepository(Batch).find({ where: { farm_id: farmId }, order: { start_date: 'DESC' }, skip: offset, take });
   }
 
-  async getBatch(user: AuthUser, id: string): Promise<Batch> {
+  async getBatch(user: AuthUser, id: string, action: FarmAction = 'read'): Promise<Batch> {
     const b = await this.db.getRepository(Batch).findOne({ where: { id } });
     if (!b) throw Errors.notFound('Lot');
-    await this.access.farm(user, b.farm_id);
+    await this.access.farm(user, b.farm_id, action);
     return b;
   }
 
   async upsertBatch(user: AuthUser, farmId: string, input: BatchInput, opts: WriteOpts & { partial?: boolean } = {}): Promise<Batch> {
-    const farm = await this.access.farm(user, farmId);
+    const farm = await this.access.farm(user, farmId, 'write');
     const repo = this.db.getRepository(Batch);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
@@ -158,7 +158,7 @@ export class LivestockService {
   }
 
   async removeBatch(user: AuthUser, id: string) {
-    const b = await this.getBatch(user, id);
+    const b = await this.getBatch(user, id, 'write');
     await this.db.getRepository(Batch).softDelete({ id: b.id });
     await this.reminders.recompute('batch', b.id);
   }
@@ -230,25 +230,27 @@ export class LivestockService {
   }
 
   async listDogs(user: AuthUser, farmId: string, offset: number, take: number) {
-    await this.access.farm(user, farmId);
+    await this.access.farm(user, farmId, 'read');
     return this.db.getRepository(Dog).find({ where: { farm_id: farmId }, order: { name: 'ASC' }, skip: offset, take });
   }
 
-  async getDog(user: AuthUser, id: string): Promise<Dog> {
+  async getDog(user: AuthUser, id: string, action: FarmAction = 'read'): Promise<Dog> {
     const d = await this.db.getRepository(Dog).findOne({ where: { id } });
     if (!d) throw Errors.notFound('Chien');
-    await this.access.farm(user, d.farm_id);
+    await this.access.farm(user, d.farm_id, action);
     return d;
   }
 
-  private async checkParents(table: 'dogs' | 'animals', self: string, sireId: unknown, damId: unknown, birth: unknown, errors: Record<string, string>) {
+  /** A parent of another farm is only accepted when the caller can read that farm; otherwise it is "unknown" (no oracle, revue securite v5 m1). */
+  private async checkParents(user: AuthUser, farmId: string, table: 'dogs' | 'animals', self: string, sireId: unknown, damId: unknown, birth: unknown, errors: Record<string, string>) {
     for (const [field, id, sex] of [['sire_id', sireId, 'M'], ['dam_id', damId, 'F']] as const) {
       if (!id) continue;
       if (id === self) {
         errors[field] = 'un animal ne peut pas être son propre parent';
         continue;
       }
-      const rows: Array<{ sex: string; birth_date: string | null }> = await this.db.query(`SELECT sex, birth_date FROM ${table} WHERE id = $1`, [id]);
+      const rows: Array<{ sex: string; birth_date: string | null; farm_id: string }> = await this.db.query(`SELECT sex, birth_date, farm_id FROM ${table} WHERE id = $1`, [id]);
+      if (rows.length && rows[0].farm_id !== farmId && !(await this.access.canAccessFarmId(user, rows[0].farm_id, 'read'))) rows.length = 0;
       if (!rows.length) errors[field] = 'parent inconnu';
       else if (rows[0].sex !== sex) errors[field] = sex === 'M' ? 'le père doit être un mâle' : 'la mère doit être une femelle';
       else if (birth && rows[0].birth_date && rows[0].birth_date >= (birth as string)) errors[field] = 'le parent doit être né avant';
@@ -256,7 +258,7 @@ export class LivestockService {
   }
 
   async upsertDog(user: AuthUser, farmId: string, input: DogInput, opts: WriteOpts & { partial?: boolean } = {}): Promise<Dog> {
-    const farm = await this.access.farm(user, farmId);
+    const farm = await this.access.farm(user, farmId, 'write');
     const repo = this.db.getRepository(Dog);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
@@ -273,7 +275,7 @@ export class LivestockService {
     if (!merged.name) errors.name = errors.name ?? 'obligatoire';
     if (!['M', 'F'].includes(merged.sex as string)) errors.sex = errors.sex ?? 'M ou F';
     if (merged.birth_date && (!isDateString(merged.birth_date) || (merged.birth_date as string) > todayIn())) errors.birth_date = 'date passée attendue';
-    await this.checkParents('dogs', input.id, merged.sire_id, merged.dam_id, merged.birth_date, errors);
+    await this.checkParents(user, farmId, 'dogs', input.id, merged.sire_id, merged.dam_id, merged.birth_date, errors);
     if (Object.keys(errors).length) throw Errors.validation(errors);
     const beforeBirth = existing ? existing.birth_date : undefined;
     const row = existing ?? repo.create({ id: input.id, farm_id: farmId, created_by: user.id });
@@ -292,7 +294,7 @@ export class LivestockService {
   }
 
   async removeDog(user: AuthUser, id: string) {
-    const d = await this.getDog(user, id);
+    const d = await this.getDog(user, id, 'write');
     await this.db.getRepository(Dog).softDelete({ id: d.id });
     await this.reminders.recompute('dog', d.id);
   }
@@ -303,19 +305,19 @@ export class LivestockService {
 
   // ---- Animals (minimal) ---------------------------------------------------------------
   async listAnimals(user: AuthUser, farmId: string, offset: number, take: number) {
-    await this.access.farm(user, farmId);
+    await this.access.farm(user, farmId, 'read');
     return this.db.getRepository(Animal).find({ where: { farm_id: farmId }, order: { tag: 'ASC' }, skip: offset, take });
   }
 
-  async getAnimal(user: AuthUser, id: string): Promise<Animal> {
+  async getAnimal(user: AuthUser, id: string, action: FarmAction = 'read'): Promise<Animal> {
     const a = await this.db.getRepository(Animal).findOne({ where: { id } });
     if (!a) throw Errors.notFound('Animal');
-    await this.access.farm(user, a.farm_id);
+    await this.access.farm(user, a.farm_id, action);
     return a;
   }
 
   async upsertAnimal(user: AuthUser, farmId: string, input: AnimalInput, opts: WriteOpts = {}): Promise<Animal> {
-    const farm = await this.access.farm(user, farmId);
+    const farm = await this.access.farm(user, farmId, 'write');
     const repo = this.db.getRepository(Animal);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing && existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
@@ -325,7 +327,7 @@ export class LivestockService {
     if (!merged.species) errors.species = 'obligatoire';
     if (!merged.tag) errors.tag = 'obligatoire';
     if (!['M', 'F'].includes(merged.sex as string)) errors.sex = 'M ou F';
-    await this.checkParents('animals', input.id, merged.sire_id, merged.dam_id, merged.birth_date, errors);
+    await this.checkParents(user, farmId, 'animals', input.id, merged.sire_id, merged.dam_id, merged.birth_date, errors);
     if (Object.keys(errors).length) throw Errors.validation(errors);
     const row = existing ?? repo.create({ id: input.id, farm_id: farmId, created_by: user.id });
     Object.assign(row, pick(merged, ANIMAL_COLUMNS), {
@@ -342,7 +344,7 @@ export class LivestockService {
   }
 
   async removeAnimal(user: AuthUser, id: string) {
-    const a = await this.getAnimal(user, id);
+    const a = await this.getAnimal(user, id, 'write');
     await this.db.getRepository(Animal).softDelete({ id: a.id });
   }
 }

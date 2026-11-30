@@ -263,17 +263,19 @@ describe('recette MVP — authentification, portee, consentements, donnees perso
     await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.dev_code }).expect(401);
   });
 
-  // Regression D-QA-01 (fixed 2026-11-10): merging a provisional account must not touch devices.user_id.
-  it('EF-AUT-02: an offline provisional account is attached at the first login and its farm follows', async () => {
+  // Revue securite v5 B1: the former merge (D-QA-01 regression, EF-AUT-02) let anyone take over an account by its id.
+  // `provisional_user_id` is now ignored: the account stays where it is, the real account starts empty.
+  it('EF-AUT-02: provisional_user_id never merges another account (no proof of possession): its farm stays with it', async () => {
     const provisional = randomUUID();
     const farmId = randomUUID();
     await sql(`INSERT INTO users (id, phone, account_status) VALUES ($1, $2, 'provisoire')`, [provisional, `+2376900${Math.floor(10000 + Math.random() * 89999)}`]);
     await sql(`INSERT INTO farms (id, owner_id, name, speculations, country, currency) VALUES ($1, $2, 'Ferme hors ligne', ARRAY['volaille'], 'CM', 'XAF')`, [farmId, provisional]);
     const s = await login('+237690010004', provisional);
     const farms = await http.get('/v1/farms').set(auth(s.token)).expect(200);
-    expect(farms.body.data.map((f: any) => f.id)).toEqual([farmId]);
-    const gone = await sql(`SELECT account_status FROM users WHERE id = $1`, [provisional]);
-    expect(gone[0].account_status).toBe('fusionne');
+    expect(farms.body.data).toEqual([]);
+    const still = await sql(`SELECT account_status, deleted_at FROM users WHERE id = $1`, [provisional]);
+    expect(still[0]).toEqual({ account_status: 'provisoire', deleted_at: null });
+    expect((await sql(`SELECT owner_id FROM farms WHERE id = $1`, [farmId]))[0].owner_id).toBe(provisional);
   });
 
   it('EF-AUT-04: a user cannot read, write or list the farm of someone else (scope), and anonymous calls are refused', async () => {

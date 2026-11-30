@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
 import { DataSource, In } from 'typeorm';
 import { EntitlementsService } from '../billing/entitlements.service';
-import { AccessService, ORG_MANAGER_ROLES } from '../common/access.service';
+import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
 import { Farm, FarmSettings } from '../database/entities';
@@ -64,7 +64,7 @@ export class FarmsService {
   async list(user: AuthUser, q: { organisation_id?: string; q?: string }, offset: number, take: number): Promise<Farm[]> {
     let ids: string[];
     if (q.organisation_id) {
-      await this.access.assertOrgManager(user, q.organisation_id);
+      await this.access.assertOrgManager(user, q.organisation_id, 'read');
       const rows: Array<{ id: string }> = await this.db.query(`SELECT id FROM farms WHERE organisation_id = $1 AND deleted_at IS NULL`, [q.organisation_id]);
       ids = rows.map((r) => r.id);
     } else {
@@ -89,7 +89,14 @@ export class FarmsService {
     const repo = this.db.getRepository(Farm);
     const existing = await repo.findOne({ where: { id: input.id }, withDeleted: true });
     if (existing) {
-      if (!(await this.access.canAccessFarm(user, existing))) throw Errors.forbidden();
+      // A farm deleted by its owner is not restored by anyone else (revue securite v5 m2).
+      if (existing.deleted_at && existing.owner_id !== user.id) throw Errors.notFound('Exploitation');
+      if (!(await this.access.canAccessFarm(user, existing, 'write'))) throw Errors.forbidden();
+      // Only the owner attaches the farm to an organisation, moves it or detaches it (PROVISIONAL, Q-SEC-01, revue securite v5 M1).
+      const target = input.organisation_id === undefined ? existing.organisation_id : input.organisation_id;
+      if ((target ?? null) !== (existing.organisation_id ?? null) && existing.owner_id !== user.id) {
+        throw Errors.forbidden("Seul le propriétaire peut rattacher l'exploitation à une organisation ou l'en détacher");
+      }
     } else {
       const ent = await this.entitlements.forUser(user.id, false);
       const owned: Array<{ n: number }> = await this.db.query(`SELECT count(*)::int AS n FROM farms WHERE owner_id = $1 AND deleted_at IS NULL`, [user.id]);
@@ -102,6 +109,7 @@ export class FarmsService {
     const unknown = await this.params.unknownSpeculations(input.speculations, farmCountry, existing?.speculations);
     if (unknown.length) throw Errors.validation({ speculations: await this.params.speculationError(unknown, farmCountry) });
     if (input.organisation_id && input.organisation_id !== existing?.organisation_id) {
+      // The requester is the owner here (a new farm, or the owner of the existing one: see above).
       const m = await this.access.membership(user, input.organisation_id);
       if (!m) throw Errors.forbidden("Vous n'êtes pas membre de cette organisation");
     }
@@ -124,7 +132,7 @@ export class FarmsService {
       gps_lng: input.gps_lng ?? null,
       area_ha: input.area_ha ?? null,
       manager_name: input.manager_name ?? null,
-      organisation_id: input.organisation_id ?? existing?.organisation_id ?? null,
+      organisation_id: input.organisation_id === undefined ? (existing?.organisation_id ?? null) : input.organisation_id,
       updated_by: user.id,
       deleted_at: null,
       last_device_id: opts.deviceId ?? null,
@@ -135,32 +143,29 @@ export class FarmsService {
   }
 
   get(user: AuthUser, id: string): Promise<Farm> {
-    return this.access.farm(user, id);
+    return this.access.farm(user, id, 'read');
   }
 
   async patch(user: AuthUser, id: string, patch: Partial<FarmInput>): Promise<Farm> {
-    const farm = await this.access.farm(user, id);
+    const farm = await this.access.farm(user, id, 'write');
     return this.upsert(user, { ...(this.serialize(farm) as unknown as FarmInput), ...patch, id });
   }
 
   async remove(user: AuthUser, id: string): Promise<void> {
-    const farm = await this.access.farm(user, id);
-    if (farm.owner_id !== user.id) {
-      const m = farm.organisation_id ? await this.access.membership(user, farm.organisation_id) : null;
-      if (!m || !ORG_MANAGER_ROLES.includes(m.role)) throw Errors.forbidden('Seul le propriétaire peut supprimer');
-    }
+    // Owner only: an agent or an org manager cannot delete the farm (PROVISIONAL, Q-SEC-01).
+    await this.access.farm(user, id, 'delete');
     await this.db.getRepository(Farm).softDelete({ id });
   }
 
   async settings(user: AuthUser, farmId: string) {
-    await this.access.farm(user, farmId);
+    await this.access.farm(user, farmId, 'read');
     const s = await this.db.getRepository(FarmSettings).findOne({ where: { farm_id: farmId } });
     return s ?? { farm_id: farmId, overrides: {}, targets: {}, dashboard_kpis: [], oncall_default: {} };
   }
 
   /** PUT /farms/:id/settings — out-of-bounds overrides are refused (RG-PAR-01). */
   async putSettings(user: AuthUser, farmId: string, body: { overrides?: Record<string, Record<string, unknown>>; targets?: Record<string, unknown>; dashboard_kpis?: string[]; oncall_default?: Record<string, unknown> }) {
-    const farm = await this.access.farm(user, farmId);
+    const farm = await this.access.farm(user, farmId, 'configure');
     if (body.overrides) {
       const stack = await this.params.stackFor(farm);
       const r = resolvePacks(stack.map((p) => p.doc), body.overrides);
