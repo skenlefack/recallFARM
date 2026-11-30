@@ -296,6 +296,21 @@ export function speculationsForSpecies(species: string[], available: PackDoc[], 
 }
 
 /**
+ * Population of the organisation coverage map (server only, ENGINES.md §4.1, RG-SUR-02): speculationsForSpecies, then the
+ * normalised species codes of the disease missing from it (a farm may store a species_profile code). No species: null
+ * (every farm). Depends on the disease only, never on a request filter.
+ */
+export function coverageSpeculations(species: string[], available: PackDoc[], index: SpeculationIndex = speculationIndex(available)): string[] | null {
+  if (species.length === 0) return null;
+  const out = speculationsForSpecies(species, available, index);
+  for (const s of species) {
+    const code = normalise(s);
+    if (!out.includes(code)) out.push(code);
+  }
+  return out;
+}
+
+/**
  * Default disease of an organisation dashboard (server only): first resolved `disease` of the base stack
  * [baseResolved] with `notifiable: true` one of whose species is carried by an entity of the retained filieres
  * ([speculation]'s pack, every filiere when empty; unknown speculation -> none). Null when none.

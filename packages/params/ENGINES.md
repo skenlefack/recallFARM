@@ -183,7 +183,15 @@ ou une activité (Q-PAR-SPEC-03, question ouverte au PO) ; elle est stockée tel
 Serveur seulement (organisations, studio), vecteurs `server_only` :
 - `aliasesOf(speculation)` : alias effectifs du pack de cette spéculation ; inconnue → `[saisie normalisée]` ;
 - `speculationsForSpecies(species[])` : concaténation, par code de pack, des alias effectifs des packs filière dont une
-  entité valide (déclarée ou implicite, §4.2) porte une de ces espèces ; aucune → `[]` (l'appelant retombe sur son filtre) ;
+  entité valide (déclarée ou implicite, §4.2) porte une de ces espèces ; aucune → `[]` ;
+- `coverageSpeculations(species[])` (population de la carte de couverture du tableau de bord d'organisation, RG-SUR-02) :
+  `speculationsForSpecies(species)` puis, dans l'ordre de la maladie, ses codes d'espèce normalisés absents de cette liste
+  (une ferme peut stocker un code `species_profile`) ; maladie sans espèce → `null` (toutes les fermes de l'organisation).
+  Une ferme est couverte si une de ses `speculations`, **normalisée** (même `normaliser` que l'index), est dans cette liste.
+  Cet ensemble ne dépend **que** de la maladie et de l'organisation, jamais de `?speculation=` ni d'aucun autre filtre :
+  deux requêtes sur la même maladie donnent les mêmes cellules, et une cellule masquée (k < 5) ne se déduit pas par
+  différence entre filtres. Le filtre ne restreint que les indicateurs. `disease` absent de la pile sans exploitation de
+  l'organisation → 422 `fields.disease` (jamais de repli).
 - maladie par défaut du tableau de bord d'organisation (`disease` absent) : première `disease` de la pile sans exploitation
   (ordre de résolution) avec `notifiable: true` dont une espèce est portée par une entité des filières retenues (celle de
   `?speculation=` si elle est connue, toutes sinon ; spéculation inconnue → aucune) ; aucune → 422 `fields.disease`.

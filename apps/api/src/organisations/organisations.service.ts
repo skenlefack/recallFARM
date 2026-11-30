@@ -250,8 +250,8 @@ export class OrganisationsService {
     // Coverage by zone over 30 days, cells with fewer than K farms masked (RG-SUR-02).
     const rawSpecies = diseases[disease].species;
     const diseaseSpecies = (Array.isArray(rawSpecies) ? rawSpecies : [rawSpecies]).filter((x): x is string => typeof x === 'string');
-    const covAliases = diseaseSpecies.length ? await this.params.speculationsForSpecies(diseaseSpecies) : [];
-    const covSpecs = covAliases.length ? covAliases : specs;
+    // Coverage population depends on the disease only, never on the filter (RG-SUR-02: no deduction by difference).
+    const covSpecs = await this.params.coverageSpeculations(diseaseSpecies);
     const cov: Array<{ zone: string; farms: number; vaccinated: number }> = await this.ds.query(
       `SELECT COALESCE(f.locality, 'Inconnue') AS zone, count(*)::int AS farms,
               count(*) FILTER (WHERE EXISTS (

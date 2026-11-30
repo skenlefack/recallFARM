@@ -164,17 +164,19 @@ describe("R-SPEC-5 — tableau de bord d'organisation, packs fictifs", () => {
     await farm(org, 'Z5', ['alpha']);
     for (let i = 0; i < 4; i++) await farm(org, 'Z4', ['alpha'], 'mal_a');
     for (let i = 0; i < 5; i++) await farm(org, 'ZB', ['beta'], 'mal_b');
+    for (let i = 0; i < 5; i++) await farm(org, 'ZX', ['alpha']);
+    for (let i = 0; i < 2; i++) await farm(org, 'ZX', ['beta'], 'mal_b');
     await farm(org, 'ZN', [' Alpha_Bis	'], 'mal_a'); // stored as typed: counted by the normalised comparison (m4)
     for (let i = 0; i < 5; i++) await farm(org, 'ZG', ['esp_g'], i === 0 ? 'mal_g' : undefined);
   });
 
-  it('the filter is every alias of the pack: alpha_bis and commun keep the alpha, alpha_bis and commun farms (10), not beta', async () => {
+  it('the filter is every alias of the pack: alpha_bis and commun keep the alpha, alpha_bis and commun farms (15), not beta', async () => {
     const r = await dashboard(org, '?speculation=alpha_bis').expect(200);
-    expect(r.body.kpis.total_farmers).toBe(10);
+    expect(r.body.kpis.total_farmers).toBe(15);
     expect(r.body.speculation).toBe('alpha_bis');
-    expect((await dashboard(org).expect(200)).body.kpis.total_farmers).toBe(20);
-    expect((await dashboard(org, '?speculation=beta').expect(200)).body.kpis.total_farmers).toBe(5);
-    expect((await dashboard(org, '?speculation=commun').expect(200)).body.kpis.total_farmers).toBe(10);
+    expect((await dashboard(org).expect(200)).body.kpis.total_farmers).toBe(27);
+    expect((await dashboard(org, '?speculation=beta').expect(200)).body.kpis.total_farmers).toBe(7);
+    expect((await dashboard(org, '?speculation=commun').expect(200)).body.kpis.total_farmers).toBe(15);
   });
 
   it('M2: a disease outside the resolved packs is a 422 fields.disease, constructor and prototype names included', async () => {
@@ -193,7 +195,19 @@ describe("R-SPEC-5 — tableau de bord d'organisation, packs fictifs", () => {
   it('m4: farms stored as typed (blanks, upper case) are counted by the filter and the coverage', async () => {
     const r = await dashboard(org, '?speculation=alpha&disease=mal_a').expect(200);
     expect(cell(r.body, 'ZN')).toMatchObject({ masked: true });
-    expect(r.body.kpis.total_farmers).toBe(10);
+    expect(r.body.kpis.total_farmers).toBe(15);
+  });
+
+  it('RG-SUR-02 M1: the coverage map depends on the disease only; a masked cell cannot be deduced by difference between filters', async () => {
+    for (const disease of ['mal_a', 'mal_b']) {
+      const maps = [];
+      for (const f of ['', '&speculation=alpha', '&speculation=beta', '&speculation=gamma']) maps.push((await dashboard(org, `?disease=${disease}${f}`).expect(200)).body.coverage.cells);
+      for (const m of maps.slice(1)) expect(m).toEqual(maps[0]);
+    }
+    // ZX holds 5 alpha farms and 2 beta farms: for mal_b only the 2 beta farms are covered, so the cell stays masked whatever the filter.
+    const zx = cell((await dashboard(org, '?disease=mal_b&speculation=beta').expect(200)).body, 'ZX');
+    expect(zx).toMatchObject({ rate: null, masked: true });
+    expect(zx.farms).toBeUndefined();
   });
 
   it('an unknown speculation filters on itself only (no farm), never on a hard-coded list', async () => {
@@ -209,7 +223,7 @@ describe("R-SPEC-5 — tableau de bord d'organisation, packs fictifs", () => {
 
   it('coverage covers the farms whose aliases carry the species of the disease, whatever the filter', async () => {
     const r = await dashboard(org, '?speculation=beta&disease=mal_a').expect(200);
-    expect(r.body.kpis.total_farmers).toBe(5);
+    expect(r.body.kpis.total_farmers).toBe(7);
     expect(cell(r.body, 'Z5')).toMatchObject({ rate: 40, masked: false, farms: 5 });
     expect(cell(r.body, 'ZB')).toBeUndefined();
     const b = await dashboard(org, '?disease=mal_b').expect(200);

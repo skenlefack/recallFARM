@@ -11,7 +11,7 @@ import { K_ANONYMITY_MIN, OrganisationsService } from './organisations.service';
 
 type Row = Record<string, unknown>;
 
-function setup(opts: { diseaseSpecies?: unknown; aliases?: string[]; forSpecies?: string[]; defaultDisease?: string | null; zones?: Row[] }) {
+function setup(opts: { diseaseSpecies?: unknown; aliases?: string[]; forSpecies?: string[] | null; defaultDisease?: string | null; zones?: Row[] }) {
   const calls: Array<{ sql: string; params: unknown[] }> = [];
   const ds = {
     getRepository: () => ({ findOne: async () => ({ id: 'org', name: 'Org', country: 'XA', settings: {} }) }),
@@ -31,7 +31,7 @@ function setup(opts: { diseaseSpecies?: unknown; aliases?: string[]; forSpecies?
     label: (_r: unknown, c: string) => c,
     diseases: () => ({ mal_a: { code: 'mal_a', species: opts.diseaseSpecies ?? ['esp_a'] }, mal_z: { code: 'mal_z', species: ['esp_a'] } }),
     aliasesOf: jest.fn(async () => opts.aliases ?? []),
-    speculationsForSpecies: jest.fn(async () => opts.forSpecies ?? []),
+    coverageSpeculations: jest.fn(async () => (opts.forSpecies === undefined ? null : opts.forSpecies)),
     defaultDisease: jest.fn(async () => (opts.defaultDisease === undefined ? 'mal_a' : opts.defaultDisease)),
   };
   const access = { assertOrgManager: async () => undefined } as unknown as AccessService;
@@ -58,28 +58,36 @@ describe('dashboard filter and coverage from the served packs (R-SPEC-5)', () =>
     expect(t.farmCall().params[1]).toBeNull();
   });
 
-  it('coverage = speculationsForSpecies(disease species), whatever the filter', async () => {
+  it('coverage = coverageSpeculations(disease species), whatever the filter (no fallback, RG-SUR-02)', async () => {
     const t = setup({ aliases: ['beta'], forSpecies: ['esp_g', 'gamma'], diseaseSpecies: ['esp_g'] });
     await t.svc.dashboard(user, 'org', undefined, 'beta', 'mal_a');
-    expect(t.params.speculationsForSpecies).toHaveBeenCalledWith(['esp_g']);
+    expect(t.params.coverageSpeculations).toHaveBeenCalledWith(['esp_g']);
     expect(t.covCall().params[1]).toEqual(['esp_g', 'gamma']);
     expect(t.covCall().params[2]).toBe('mal_a');
+  });
+
+  it('coverage population is identical with no filter and with any filter', async () => {
+    const seen: unknown[] = [];
+    for (const spec of [undefined, 'alpha', 'beta']) {
+      const t = setup({ aliases: spec ? [spec] : [], forSpecies: ['alpha', 'beta', 'esp_a'] });
+      await t.svc.dashboard(user, 'org', undefined, spec, 'mal_a');
+      seen.push(t.covCall().params[1]);
+    }
+    expect(seen).toEqual([['alpha', 'beta', 'esp_a'], ['alpha', 'beta', 'esp_a'], ['alpha', 'beta', 'esp_a']]);
   });
 
   it('a disease whose species is a plain string is read too', async () => {
     const t = setup({ diseaseSpecies: 'esp_g', forSpecies: ['gamma'] });
     await t.svc.dashboard(user, 'org', undefined, undefined, 'mal_a');
-    expect(t.params.speculationsForSpecies).toHaveBeenCalledWith(['esp_g']);
+    expect(t.params.coverageSpeculations).toHaveBeenCalledWith(['esp_g']);
   });
 
-  it('empty result (entity-less species or unknown disease) falls back on the filter', async () => {
-    const t = setup({ aliases: ['alpha'], forSpecies: [], diseaseSpecies: [] });
+  it('disease without species: null = every farm of the organisation, never the filter', async () => {
+    const t = setup({ aliases: ['alpha'], forSpecies: null, diseaseSpecies: [] });
     await t.svc.dashboard(user, 'org', undefined, 'alpha', 'mal_a');
-    expect(t.params.speculationsForSpecies).not.toHaveBeenCalled();
-    expect(t.covCall().params[1]).toEqual(['alpha']);
-    const u = setup({ aliases: ['alpha'], forSpecies: [] });
-    await u.svc.dashboard(user, 'org', undefined, 'alpha', 'mal_a');
-    expect(u.covCall().params[1]).toEqual(['alpha']);
+    expect(t.params.coverageSpeculations).toHaveBeenCalledWith([]);
+    expect(t.covCall().params[1]).toBeNull();
+    expect(t.farmCall().params[1]).toEqual(['alpha']);
   });
 
   it('absent disease: defaultDisease(speculation, country, organisation) ; given disease wins', async () => {

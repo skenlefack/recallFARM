@@ -17,6 +17,7 @@ import { DiseaseInfo, Protocol, ReminderPlan } from './engine/reminders';
 import { getObject, objectsOfKind, resolvePacks, selectPacks } from './engine/resolution';
 import {
   aliasesOf,
+  coverageSpeculations,
   compareCode,
   computeEntities,
   defaultDisease,
@@ -667,6 +668,12 @@ export class ParamsService {
   async speculationsForSpecies(species: string[]): Promise<string[]> {
     const filieres = this.pickVersions(await this.publishedPacks()).filter((p) => p.level === 'filiere').map((p) => p.doc);
     return speculationsForSpecies(species, filieres);
+  }
+
+  /** Population of the organisation coverage map (ENGINES.md §4.1): depends on the disease only; null = every farm. */
+  async coverageSpeculations(species: string[]): Promise<string[] | null> {
+    const filieres = this.pickVersions(await this.publishedPacks()).filter((p) => p.level === 'filiere').map((p) => p.doc);
+    return coverageSpeculations(species, filieres);
   }
 
   /** Default disease of an organisation dashboard (ENGINES.md §4.1); null when none (caller: 422 fields.disease). */
