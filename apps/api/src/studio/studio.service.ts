@@ -39,6 +39,17 @@ function bumpPatch(v: string): string {
   return `${a}.${b}.${(c || 0) + 1}`;
 }
 
+/**
+ * Cases of vectors/expressions.json the shared evaluator fails (studio test `cross_engine`). A case may carry its own
+ * `context` (vectors version 2, Q-EXPR-01): its keys replace those of the common context, as engines.spec.ts reads them.
+ */
+export function expressionVectorFailures(ev: { context: Record<string, unknown>; cases: Array<{ expr: string; context?: Record<string, unknown>; value?: unknown; error?: string }> }) {
+  return ev.cases.filter((c) => {
+    const r = evaluate(c.expr, { ...ev.context, ...(c.context ?? {}) });
+    return c.error ? r.ok || (r as { error: string }).error !== c.error : !r.ok || JSON.stringify(r.value) !== JSON.stringify(c.value);
+  });
+}
+
 /** Parameter studio: drafts, validation, tests, four-eyes review (RG-PAR-04), publication, rollback (RG-PAR-06). */
 @Injectable()
 export class StudioService {
@@ -323,10 +334,7 @@ export class StudioService {
     const vdir = config().vectorsDir;
     // Expression vectors: the evaluator is shared, they guard engine parity (cross_engine).
     const ev = loadVectors('expressions', vdir);
-    const exprFails = (ev.cases as Array<{ expr: string; value?: unknown; error?: string }>).filter((c) => {
-      const r = evaluate(c.expr, ev.context);
-      return c.error ? r.ok || (r as { error: string }).error !== c.error : !r.ok || JSON.stringify(r.value) !== JSON.stringify(c.value);
-    });
+    const exprFails = expressionVectorFailures(ev);
     runs.push({ kind: 'cross_engine', passed: exprFails.length === 0, report: { total: ev.cases.length, failed: exprFails.map((c) => c.expr) } });
 
     // Resolution vectors with the candidate replacing its published version.
