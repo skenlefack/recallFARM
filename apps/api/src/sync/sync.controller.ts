@@ -58,7 +58,7 @@ export class PullResultDto {
     type: [String],
     format: 'uuid',
     description:
-      "Fermes d'autrui que l'appelant (agent ou vétérinaire) recevait et ne voit plus : consentement de l'éleveur retiré, adhésion de l'éleveur ou de l'appelant retirée (EF-CON-02). L'appareil supprime ses lignes locales de ces fermes (la ferme et tout ce qui porte son farm_id). Toujours vide quand since = 0 ; liste bornée à 1000, renvoyée à chaque pull tant que la ferme n'est pas de nouveau partagée. Une ferme détachée de l'organisation par son propriétaire n'y figure pas.",
+      "Fermes d'autrui que l'appelant (agent ou vétérinaire) a pu recevoir et ne voit plus (EF-CON-02) : consentement de l'éleveur retiré, adhésion de l'éleveur ou de l'appelant retirée, agent sorti de sa portée ou n'ayant plus le rôle d'agent, ferme supprimée par son propriétaire ou détachée de l'organisation (ou déplacée) depuis le dernier pull. Calcul sans état serveur : la liste peut nommer des fermes que l'appareil n'a jamais reçues (la purge est sans effet pour elles), et pour un agent sorti de sa portée elle nomme toutes les fermes partagées de l'organisation qu'il ne voit plus. Jamais une ferme dont l'appelant est propriétaire. L'appareil supprime ses lignes locales de ces fermes (la ferme et tout ce qui porte son farm_id). Toujours vide quand since = 0 ; bornée à 1000 ; renvoyée à chaque pull tant que la cause demeure (sauf suppression et détachement, signalés au pull qui suit le changement).",
   })
   revoked_farm_ids: string[];
   @ApiPropertyOptional({ type: 'array', items: { type: 'object', additionalProperties: true } }) params_manifest?: Array<Record<string, unknown>>;

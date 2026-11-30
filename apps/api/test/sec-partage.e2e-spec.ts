@@ -195,6 +195,65 @@ describe('D3 : le pull dit au telephone quelles fermes il ne voit plus', () => {
   });
 });
 
+describe('m-5 : revoked_farm_ids couvre aussi la portee, la suppression et le detachement', () => {
+  /** Pulls as `who` at the cursor reached before the change, returns the revoked list. */
+  async function revokedAfter(who: Who, sinceBefore: number): Promise<{ revoked: string[]; changes: unknown[] }> {
+    const r = await http.get(`/v1/sync/pull?since=${sinceBefore}&entities=farms`).set(who.h).expect(200);
+    return { revoked: r.body.revoked_farm_ids, changes: r.body.changes };
+  }
+  const cursor = async (who: Who) => (await http.get('/v1/sync/pull?since=0&entities=farms').set(who.h).expect(200)).body.server_version as number;
+  const agentMembership = async (agentId: string, o: string) => (await sql(`SELECT id FROM memberships WHERE user_id = $1 AND organisation_id = $2`, [agentId, o]))[0].id as string;
+
+  it('an agent taken out of his scope is told to purge the farm', async () => {
+    const s = await sharedOrg('Coop m-5 portee');
+    const sv = await cursor(s.agent);
+    await http.patch(`/v1/members/${await agentMembership(s.agent.id, s.o)}`).set(s.admin.h).send({ farmer_scope: [] }).expect(200);
+    expect((await revokedAfter(s.agent, sv)).revoked).toEqual([s.farmId]);
+    expect((await revokedAfter(s.owner, sv)).revoked).toEqual([]);
+  });
+
+  it('an agent who is no longer an agent (role changed, scope kept in the row) is told to purge the farm', async () => {
+    const s = await sharedOrg('Coop m-5 role');
+    const sv = await cursor(s.agent);
+    await http.patch(`/v1/members/${await agentMembership(s.agent.id, s.o)}`).set(s.admin.h).send({ role: 'membre' }).expect(200);
+    expect((await revokedAfter(s.agent, sv)).revoked).toEqual([s.farmId]);
+  });
+
+  it('a farm deleted by its owner is told to the agent at the next pull, never to the owner', async () => {
+    const s = await sharedOrg('Coop m-5 suppression');
+    const sv = await cursor(s.agent);
+    await http.delete(`/v1/farms/${s.farmId}`).set(s.owner.h).expect(204);
+    const agent = await revokedAfter(s.agent, sv);
+    expect(agent.revoked).toEqual([s.farmId]);
+    expect(agent.changes).toEqual([]);
+    expect((await revokedAfter(s.owner, sv)).revoked).toEqual([]);
+    // Once the device has moved past the deletion, it is not repeated.
+    expect((await revokedAfter(s.agent, (await http.get(`/v1/sync/pull?since=${sv}&entities=farms`).set(s.agent.h)).body.server_version)).revoked).toEqual([]);
+  });
+
+  it('a farm detached from the organisation by its owner is told to the agent; the owner other farms and the owner are not named', async () => {
+    const s = await sharedOrg('Coop m-5 detachement');
+    // A second farm of the same owner, attached but outside the agent scope.
+    const other = randomUUID();
+    await sql(`INSERT INTO farms (id, owner_id, organisation_id, name, speculations, country, currency) VALUES ($1, $2, $3, 'Autre ferme', ARRAY['volaille'], 'CM', 'XAF')`, [other, s.owner.id, s.o]); // SQL: the free plan allows one farm
+    const sv = await cursor(s.agent);
+    await http.patch(`/v1/farms/${s.farmId}`).set(s.owner.h).send({ organisation_id: null, speculations: ['volaille'] }).expect(200);
+    await http.patch(`/v1/farms/${other}`).set(s.owner.h).send({ organisation_id: null, speculations: ['volaille'] }).expect(200);
+    const agent = await revokedAfter(s.agent, sv);
+    expect(agent.revoked).toEqual([s.farmId]); // the agent scope names only the first one
+    expect(agent.changes).toEqual([]);
+    expect((await revokedAfter(s.owner, sv)).revoked).toEqual([]);
+  });
+
+  it('never a farm the caller owns, whatever happens to it', async () => {
+    const s = await sharedOrg('Coop m-5 proprietaire');
+    const sv = await cursor(s.owner);
+    await http.patch(`/v1/farms/${s.farmId}`).set(s.owner.h).send({ organisation_id: null, speculations: ['volaille'] }).expect(200);
+    await http.delete(`/v1/farms/${s.farmId}`).set(s.owner.h).expect(204);
+    expect((await revokedAfter(s.owner, sv)).revoked).toEqual([]);
+  });
+});
+
 describe('Mineurs', () => {
   it('m-j: a consent for an organisation that does not exist is refused (422), grant and withdrawal', async () => {
     const u = await login();
