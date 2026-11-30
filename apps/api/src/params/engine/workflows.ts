@@ -184,10 +184,16 @@ type GuardOutcome = { pass: true } | { pass: false; error?: string };
 /** Receives an exception raised outside the expression language while a guard was evaluated (never thrown further). */
 export type GuardExceptionLogger = (transition: string, error: unknown) => void;
 
-/** Default logger: one structured line on stderr (the engine has no framework; callers may pass their own). */
+/**
+ * Default logger: one structured line on stderr with the call stack when there is one (the engine has no framework;
+ * callers may pass their own). Revue v8-workflows N3: a systematic defect must be diagnosable.
+ */
 export const logGuardException: GuardExceptionLogger = (transition, error) => {
+  const line = error instanceof Error
+    ? { msg: 'workflow_guard_exception', transition, error: error.message, stack: error.stack ?? null }
+    : { msg: 'workflow_guard_exception', transition, error: String(error), stack: null };
   // eslint-disable-next-line no-console
-  console.error(JSON.stringify({ msg: 'workflow_guard_exception', transition, error: error instanceof Error ? error.message : String(error) }));
+  console.error(JSON.stringify(line));
 };
 
 /**

@@ -15,13 +15,16 @@ const int kWorkflowMaxActions = 20;
 const List<String> kWorkflowActionTypes = ['notify', 'create_task', 'set_field', 'emit_event'];
 
 /// Receives an exception raised outside the expression language while a guard was evaluated (never thrown further).
-typedef GuardExceptionLogger = void Function(String transition, Object error);
+typedef GuardExceptionLogger = void Function(String transition, Object error, StackTrace stack);
 
-/// Default logger: one structured entry in the `dart:developer` log (pure Dart, no Flutter import).
-void logGuardException(String transition, Object error) => developer.log(
+/// Default logger: one structured entry in the `dart:developer` log with the call stack (pure Dart, no Flutter
+/// import). Revue v8-workflows N3: a systematic defect must be diagnosable.
+void logGuardException(String transition, Object error, StackTrace stack) => developer.log(
       jsonEncode({'msg': 'workflow_guard_exception', 'transition': transition, 'error': error.toString()}),
       name: 'workflows',
       level: 1000,
+      error: error,
+      stackTrace: stack,
     );
 
 /// A structural error of a workflow object: [path] in the object and [code] (ENGINES.md §7.4).
@@ -228,11 +231,11 @@ abstract final class WorkflowEngine {
     final ExprResult r;
     try {
       r = Expressions.evaluate(guard as String, ctx);
-    } on StackOverflowError catch (e) {
-      log(t['code'] as String, e);
+    } on StackOverflowError catch (e, st) {
+      log(t['code'] as String, e, st);
       return 'budget';
-    } catch (e) {
-      log(t['code'] as String, e);
+    } catch (e, st) {
+      log(t['code'] as String, e, st);
       return 'internal';
     }
     if (!r.ok) return r.error!;

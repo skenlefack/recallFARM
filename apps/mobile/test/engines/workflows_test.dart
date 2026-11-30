@@ -97,7 +97,7 @@ void main() {
     test('an exception outside the language blocks that transition only, as guard_error / internal, and is logged (m5)',
         () {
       final logged = <List<Object>>[];
-      void log(String t, Object e) => logged.add([t, e]);
+      void log(String t, Object e, StackTrace st) => logged.add([t, e, st]);
       final hostile = <String, Object?>{'subject': _Hostile()};
       expect(WorkflowEngine.available(wf, 'demande', hostile, log).toJson(), {
         'ok': true,
@@ -108,6 +108,8 @@ void main() {
         ],
       });
       expect([for (final l in logged) l[0]], ['admettre', 'differer']);
+      // The call stack reaches the logger (N3): it names the hostile map that threw.
+      expect(logged.first[2].toString(), contains('_Hostile'));
       expect(WorkflowEngine.validate(wf, 'demande', 'admettre', hostile, log).toJson(),
           {'ok': false, 'error': 'guard_error', 'expr_error': 'internal'});
       // Default logger (dart:developer): no exception either.
@@ -123,7 +125,7 @@ void main() {
           {'code': 'refuser', 'from': ['demande'], 'to': 'refuse'},
         ],
       };
-      expect(WorkflowEngine.available(deep, 'demande', const {}, (t, e) => logged.add('$t ${e.runtimeType}')).toJson(), {
+      expect(WorkflowEngine.available(deep, 'demande', const {}, (t, e, st) => logged.add('$t ${e.runtimeType}')).toJson(), {
         'ok': true,
         'transitions': [
           {'code': 'profonde', 'to': 'admis', 'allowed': false, 'reason': 'guard_error', 'expr_error': 'budget'},

@@ -120,10 +120,15 @@ describe('workflow engine: behaviour outside the vectors', () => {
       const hostile = { subject: Object.defineProperty({}, 'rabies_status', { get: () => { throw 'pas une Error'; } }) };
       expect(validateTransition(wf, 'demande', 'admettre', hostile)).toEqual({ ok: false, error: 'guard_error', expr_error: 'internal' });
       logGuardException('t', new Error('e'));
-      expect(spy.mock.calls.map((c) => JSON.parse(String(c[0])))).toEqual([
-        { msg: 'workflow_guard_exception', transition: 'admettre', error: 'pas une Error' },
-        { msg: 'workflow_guard_exception', transition: 't', error: 'e' },
-      ]);
+      const lines = spy.mock.calls.map((c) => JSON.parse(String(c[0])));
+      expect(lines[0]).toEqual({ msg: 'workflow_guard_exception', transition: 'admettre', error: 'pas une Error', stack: null });
+      expect(lines[1]).toMatchObject({ msg: 'workflow_guard_exception', transition: 't', error: 'e' });
+      // The call stack is logged (N3): it names this test file.
+      expect(lines[1].stack).toEqual(expect.stringContaining('workflows.spec.ts'));
+      const noStack = new Error('sans pile');
+      noStack.stack = undefined;
+      logGuardException('u', noStack);
+      expect(JSON.parse(String(spy.mock.calls[2][0]))).toEqual({ msg: 'workflow_guard_exception', transition: 'u', error: 'sans pile', stack: null });
     } finally {
       spy.mockRestore();
     }
