@@ -133,7 +133,7 @@ export class HealthController {
   private async reminder(user: AuthUser, id: string): Promise<Reminder> {
     const r = await this.ds.getRepository(Reminder).findOne({ where: { id } });
     if (!r) throw Errors.notFound('Rappel');
-    await this.access.farm(user, r.farm_id, 'write');
+    await this.access.farm(user, r.farm_id, 'write_health');
     return r;
   }
 

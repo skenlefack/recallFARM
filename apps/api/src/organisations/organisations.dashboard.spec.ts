@@ -34,7 +34,7 @@ function setup(opts: { diseaseSpecies?: unknown; aliases?: string[]; forSpecies?
     coverageSpeculations: jest.fn(async () => (opts.forSpecies === undefined ? null : opts.forSpecies)),
     defaultDisease: jest.fn(async () => (opts.defaultDisease === undefined ? 'mal_a' : opts.defaultDisease)),
   };
-  const access = { assertOrgManager: async () => undefined } as unknown as AccessService;
+  const access = { assertOrgManager: async () => undefined, assertOrgSurveillance: async () => ({ scope: null }) } as unknown as AccessService;
   const ent = { forOrganisation: async () => ({ quotas: {}, plan: 'x', status: 'actif' }) } as unknown as EntitlementsService;
   const svc = new OrganisationsService(ds, access, params as unknown as ParamsService, ent);
   const covCall = () => calls.find((c) => c.sql.includes('GROUP BY 1 ORDER BY 1'))!;

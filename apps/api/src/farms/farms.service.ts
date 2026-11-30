@@ -92,7 +92,7 @@ export class FarmsService {
       // A farm deleted by its owner is not restored by anyone else (revue securite v5 m2).
       if (existing.deleted_at && existing.owner_id !== user.id) throw Errors.notFound('Exploitation');
       if (!(await this.access.canAccessFarm(user, existing, 'write'))) throw Errors.forbidden();
-      // Only the owner attaches the farm to an organisation, moves it or detaches it (PROVISIONAL, Q-SEC-01, revue securite v5 M1).
+      // Only the owner attaches the farm to an organisation, moves it or detaches it (PROVISIONAL, Q-SEC-02, revue securite v5 M1).
       const target = input.organisation_id === undefined ? existing.organisation_id : input.organisation_id;
       if ((target ?? null) !== (existing.organisation_id ?? null) && existing.owner_id !== user.id) {
         throw Errors.forbidden("Seul le propriétaire peut rattacher l'exploitation à une organisation ou l'en détacher");
@@ -112,6 +112,10 @@ export class FarmsService {
       // The requester is the owner here (a new farm, or the owner of the existing one: see above).
       const m = await this.access.membership(user, input.organisation_id);
       if (!m) throw Errors.forbidden("Vous n'êtes pas membre de cette organisation");
+      // Attaching a farm needs the owner's consent for this organisation (EF-CON-02, RG-CON-01): the consent first, then the attachment.
+      if (!(await this.access.hasConsent(user.id, input.organisation_id))) {
+        throw Errors.business('RG-CON-01', "Le consentement de partage avec cette organisation est requis avant le rattachement", { scope: 'partage_organisation', organisation_id: input.organisation_id });
+      }
     }
     let currency = input.currency ?? existing?.currency;
     if (!currency) {
@@ -152,20 +156,24 @@ export class FarmsService {
   }
 
   async remove(user: AuthUser, id: string): Promise<void> {
-    // Owner only: an agent or an org manager cannot delete the farm (PROVISIONAL, Q-SEC-01).
-    await this.access.farm(user, id, 'delete');
+    // Owner only: an agent or an org manager cannot delete the farm (PROVISIONAL, Q-SEC-02).
+    await this.access.farm(user, id, 'delete_farm');
     await this.db.getRepository(Farm).softDelete({ id });
   }
 
   async settings(user: AuthUser, farmId: string) {
-    await this.access.farm(user, farmId, 'read');
+    const farm = await this.access.farm(user, farmId, 'read');
     const s = await this.db.getRepository(FarmSettings).findOne({ where: { farm_id: farmId } });
-    return s ?? { farm_id: farmId, overrides: {}, targets: {}, dashboard_kpis: [], oncall_default: {} };
+    const row = s ?? { farm_id: farmId, overrides: {}, targets: {}, dashboard_kpis: [], oncall_default: {} };
+    // The on-call phone only goes to those who may change it (minimisation, revue securite m-f).
+    return (await this.access.canAccessFarm(user, farm, 'oncall')) ? row : { ...row, oncall_default: {} };
   }
 
   /** PUT /farms/:id/settings — out-of-bounds overrides are refused (RG-PAR-01). */
   async putSettings(user: AuthUser, farmId: string, body: { overrides?: Record<string, Record<string, unknown>>; targets?: Record<string, unknown>; dashboard_kpis?: string[]; oncall_default?: Record<string, unknown> }) {
-    const farm = await this.access.farm(user, farmId, 'configure');
+    // Thresholds and objectives: owner, org admin, agent in scope (CLM). The on-call phone: owner and org admin only (01 §3.2, Q-SEC-02).
+    const farm = await this.access.farm(user, farmId, 'thresholds');
+    if (body.oncall_default !== undefined) await this.access.farm(user, farmId, 'oncall');
     if (body.overrides) {
       const stack = await this.params.stackFor(farm);
       const r = resolvePacks(stack.map((p) => p.doc), body.overrides);

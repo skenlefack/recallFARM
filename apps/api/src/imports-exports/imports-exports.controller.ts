@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { DataSource } from 'typeorm';
 import * as XLSX from 'xlsx';
-import { AccessService } from '../common/access.service';
+import { AccessService, orgSharedFarm } from '../common/access.service';
 import { AuthUser, CurrentUser } from '../common/auth';
 import { SafeFileInterceptor } from '../common/security/multipart';
 import { addDays, todayIn } from '../common/dates';
@@ -140,22 +140,32 @@ export class ImportsExportsController {
       for (const r of job.rows) {
         const users = m.getRepository(User);
         let u = await users.findOne({ where: { phone: r.phone } });
-        if (!u) u = await users.save(users.create({ phone: r.phone, full_name: r.name, country: org.country, account_status: 'provisoire', has_smartphone: false }));
+        // What this import creates is recorded on its row: the cancellation removes those ids and nothing else (revue securite R1).
+        const made: { user_id?: string; membership_id?: string; farm_id?: string } = {};
+        const isNew = !u;
+        if (!u) {
+          u = await users.save(users.create({ phone: r.phone, full_name: r.name, country: org.country, account_status: 'provisoire', has_smartphone: false }));
+          made.user_id = u.id;
+        }
         const mem = await m.getRepository(Membership).findOne({ where: { user_id: u.id, organisation_id: job.organisation_id! } });
         if (!mem) {
-          await m.getRepository(Membership).save({ user_id: u.id, organisation_id: job.organisation_id!, role: 'membre', status: 'actif' });
+          const saved = await m.getRepository(Membership).save({ user_id: u.id, organisation_id: job.organisation_id!, role: 'membre', status: 'actif' });
+          made.membership_id = saved.id;
           linked++;
         } else updated++;
-        const exists = await m.getRepository(Farm).findOne({ where: { owner_id: u.id, name: r.farm_name } });
+        // An account that already exists is invited, never given a farm it did not ask for: it claims the membership by its own OTP.
+        const exists = isNew ? await m.getRepository(Farm).findOne({ where: { owner_id: u.id, name: r.farm_name } }) : true;
         if (!exists) {
-          await m.getRepository(Farm).save(
+          const farm = await m.getRepository(Farm).save(
             m.getRepository(Farm).create({
               id: randomUUID(), owner_id: u.id, organisation_id: job.organisation_id, name: r.farm_name, speculations: r.speculations,
               country: org.country, region: r.region, locality: r.locality, currency, created_by: user.id,
             }),
           );
+          made.farm_id = farm.id;
           created++;
         } else skipped++;
+        r.created = made;
       }
       job.status = 'importe';
       job.committed_at = new Date();
@@ -177,18 +187,15 @@ export class ImportsExportsController {
     if (hoursElapsed > 24) throw Errors.validation({ status: 'annulation impossible apres 24 heures' });
 
     await this.ds.transaction(async (m) => {
-      // Soft-delete farms and memberships created by this import
+      // Only what this import created (ids recorded at the commit): memberships, farms and accounts that existed before stay (R1).
       for (const r of job.rows) {
-        const u = await m.getRepository(User).findOne({ where: { phone: r.phone } });
-        if (!u) continue;
-        // Remove membership from this org
-        await m.getRepository(Membership).softDelete({ user_id: u.id, organisation_id: job.organisation_id! });
-        // Soft-delete farms created by this import (same owner + name + org)
-        await m.getRepository(Farm).softDelete({ owner_id: u.id, name: r.farm_name, organisation_id: job.organisation_id! });
-        // If user was created as provisoire and has no other farms, soft-delete
-        const farmCount = await m.getRepository(Farm).count({ where: { owner_id: u.id } });
-        if (farmCount === 0 && u.account_status === 'provisoire') {
-          await m.getRepository(User).softDelete({ id: u.id });
+        const made = (r.created ?? {}) as { user_id?: string; membership_id?: string; farm_id?: string };
+        if (made.membership_id) await m.getRepository(Membership).softDelete({ id: made.membership_id, organisation_id: job.organisation_id! });
+        if (made.farm_id) await m.getRepository(Farm).softDelete({ id: made.farm_id, organisation_id: job.organisation_id! });
+        if (made.user_id) {
+          const stillUsed = (await m.getRepository(Farm).count({ where: { owner_id: made.user_id } })) + (await m.getRepository(Membership).count({ where: { user_id: made.user_id } }));
+          const u = await m.getRepository(User).findOne({ where: { id: made.user_id } });
+          if (u && !stillUsed && u.account_status === 'provisoire') await m.getRepository(User).softDelete({ id: u.id });
         }
       }
       job.status = 'annule';
@@ -204,7 +211,8 @@ export class ImportsExportsController {
     let farmIds: string[];
     if (dto.organisation_id) {
       await this.access.assertOrgManager(user, dto.organisation_id);
-      farmIds = (await this.ds.query(`SELECT id FROM farms WHERE organisation_id = $1 AND deleted_at IS NULL`, [dto.organisation_id])).map((r: { id: string }) => r.id);
+      // Only the farms their owner shares with the organisation (consent): nothing else leaves in an export (EF-CON-02).
+      farmIds = (await this.ds.query(`SELECT f.id FROM farms f WHERE f.organisation_id = $1 AND f.deleted_at IS NULL AND ${orgSharedFarm('f')}`, [dto.organisation_id])).map((r: { id: string }) => r.id);
     } else farmIds = await this.access.farmIds(user);
     const today = todayIn();
     const period = dto.period ?? '30d';

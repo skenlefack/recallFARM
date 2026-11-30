@@ -1,7 +1,7 @@
 /**
  * Securite des comptes et des acces (revue de securite v5 : B1, M10, M3, M1, M2, m1, m2, m3, m6).
  * Chaque scenario reprend l'exploitation prouvee par la sonde de la revue ; il doit echouer sans la correction.
- * La matrice role x action est PROVISOIRE (Q-SEC-01, docs/plan/questions.md).
+ * La matrice role x action est PROVISOIRE (Q-SEC-02, docs/plan/questions.md).
  * Runs against TEST_DATABASE_URL (schema reset + migrations, sans seed).
  */
 import { randomUUID } from 'crypto';
@@ -69,8 +69,13 @@ async function org(name: string): Promise<string> {
 async function member(userId: string, orgId: string, role: string, scope: string[] = []): Promise<string> {
   return (await sql(`INSERT INTO memberships (user_id, organisation_id, role, farmer_scope, status) VALUES ($1,$2,$3,$4::jsonb,'actif') RETURNING id`, [userId, orgId, role, JSON.stringify(scope)]))[0].id;
 }
+/** The owner's consent (03 §8): the latest record per (user, scope, organisation) counts. */
+async function consent(owner: Who, organisationId: string, granted = true, scope = 'partage_organisation'): Promise<void> {
+  await http.post('/v1/me/consents').set(owner.h).send({ scope, granted, text_version: 'v1', organisation_id: organisationId }).expect(201);
+}
 async function farm(owner: Who, organisationId?: string): Promise<string> {
   const id = randomUUID();
+  if (organisationId) await consent(owner, organisationId);
   await http.post('/v1/farms').set(owner.h).send({ id, name: 'Ferme', speculations: ['volaille'], country: 'CM', ...(organisationId ? { organisation_id: organisationId } : {}) }).expect(201);
   return id;
 }
@@ -201,7 +206,7 @@ describe('M3 : elevation de role', () => {
     expect((await http.delete(`/v1/members/${mAdmin}`).set(vet.h)).status).toBe(403);
     expect((await http.post(`/v1/organisations/${o}/members`).set(vet.h).send({ phone: nextPhone(), role: 'admin' })).status).toBe(403);
     expect((await http.post(`/v1/organisations/${o}/members`).set(vet.h).send({ phone: nextPhone(), role: 'proprietaire' })).status).toBe(403);
-    expect((await http.post(`/v1/organisations/${o}/members`).set(vet.h).send({ phone: nextPhone(), role: 'agent' })).status).toBe(201);
+    expect((await http.post(`/v1/organisations/${o}/members`).set(vet.h).send({ phone: nextPhone(), role: 'agent' })).status).toBe(403); // not a manager (01 §3.2)
     expect((await sql(`SELECT role FROM memberships WHERE id = $1`, [mVet]))[0].role).toBe('veterinaire');
     expect(await sql(`SELECT 1 FROM memberships WHERE id = $1 AND deleted_at IS NULL`, [mAdmin])).toHaveLength(1);
   });
@@ -229,7 +234,7 @@ describe('M3 : elevation de role', () => {
   });
 });
 
-describe('M1 : propriete de la ferme (provisoire, Q-SEC-01)', () => {
+describe('M1 : propriete de la ferme (provisoire, Q-SEC-02)', () => {
   it('an agent cannot move, detach or delete the farm, even when he is admin of the target organisation', async () => {
     const owner = await login();
     const oA = await org('Coop A');
@@ -296,7 +301,7 @@ describe('M1 : propriete de la ferme (provisoire, Q-SEC-01)', () => {
   });
 });
 
-describe('M2 : matrice role x action (provisoire, Q-SEC-01)', () => {
+describe('M2 : matrice role x action (provisoire, Q-SEC-02)', () => {
   it('support is read only: reads a farm, writes nothing (farm, dog, settings, member)', async () => {
     const owner = await login();
     const o = await org('Coop M2 support');

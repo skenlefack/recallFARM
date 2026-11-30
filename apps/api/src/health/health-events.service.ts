@@ -122,7 +122,7 @@ export class HealthEventsService {
 
   private async write(user: AuthUser, input: HealthEventInput, opts: SyncWriteOpts, forSync: boolean) {
     const subject = await this.subjects.load(input.subject_type, input.subject_id);
-    const farm = await this.access.farm(user, subject.farm_id, 'write');
+    const farm = await this.access.farm(user, subject.farm_id, 'write_health');
     const resolved = await this.params.resolveFarm(farm);
     const fields: Record<string, string> = {};
     if (!EVENT_TYPES.includes(input.event_type)) fields.event_type = 'type d’acte inconnu';
@@ -213,7 +213,7 @@ export class HealthEventsService {
   }
 
   async remove(user: AuthUser, id: string): Promise<void> {
-    const e = await this.get(user, id, 'write');
+    const e = await this.get(user, id, 'delete');
     await this.db.getRepository(HealthEvent).softDelete({ id: e.id });
     await this.reminders.recompute(e.subject_type, e.subject_id);
   }
@@ -223,7 +223,7 @@ export class HealthEventsService {
     const repo = this.db.getRepository(Reminder);
     const r = await repo.findOne({ where: { id: reminderId } });
     if (!r) throw Errors.notFound('Rappel');
-    await this.access.farm(user, r.farm_id, 'write');
+    await this.access.farm(user, r.farm_id, 'write_health');
     if (r.status === 'confirme') return { reminder: this.reminders.serialize(r), health_event: null, next: [] };
     if (!OPEN_STATUSES.includes(r.status)) throw Errors.business('RG-VAC-02', 'Ce rappel n’est plus ouvert', { status: r.status });
     if (!r.subject_type || !r.subject_id) {

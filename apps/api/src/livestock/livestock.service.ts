@@ -158,7 +158,7 @@ export class LivestockService {
   }
 
   async removeBatch(user: AuthUser, id: string) {
-    const b = await this.getBatch(user, id, 'write');
+    const b = await this.getBatch(user, id, 'delete');
     await this.db.getRepository(Batch).softDelete({ id: b.id });
     await this.reminders.recompute('batch', b.id);
   }
@@ -294,7 +294,7 @@ export class LivestockService {
   }
 
   async removeDog(user: AuthUser, id: string) {
-    const d = await this.getDog(user, id, 'write');
+    const d = await this.getDog(user, id, 'delete');
     await this.db.getRepository(Dog).softDelete({ id: d.id });
     await this.reminders.recompute('dog', d.id);
   }
@@ -344,7 +344,7 @@ export class LivestockService {
   }
 
   async removeAnimal(user: AuthUser, id: string) {
-    const a = await this.getAnimal(user, id, 'write');
+    const a = await this.getAnimal(user, id, 'delete');
     await this.db.getRepository(Animal).softDelete({ id: a.id });
   }
 }
