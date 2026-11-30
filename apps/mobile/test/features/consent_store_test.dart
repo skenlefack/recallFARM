@@ -151,9 +151,10 @@ void main() {
     await db.close();
   });
 
-  // The POST is queued first (a kill between the two writes loses nothing); a retry does not queue it twice.
-  test('record: queue failure then retry queues the change exactly once', () async {
-    final db = _Flaky(failQueue: true);
+  // POST and state in ONE transaction (LocalDb.setKvAndQueueAction): a failure writes neither, a retry
+  // queues the change exactly once (atomicity on the real SQLite: test/core/local_db_kv_action_test.dart).
+  test('record: transaction failure writes nothing, then retry queues the change exactly once', () async {
+    final db = _Flaky(failTx: true);
     final store = ConsentStore(db);
     await expectLater(store.record({'cgu_confidentialite': true}), throwsStateError);
     expect(db.queued, isEmpty);
@@ -161,13 +162,16 @@ void main() {
     await store.record({'cgu_confidentialite': true});
     await store.record({'cgu_confidentialite': true}); // idempotent
     expect(db.queued, hasLength(1));
+    expect((await store.load())['cgu_confidentialite'], isTrue);
   });
 
-  test('record: state write failure after the POST was queued, then retry: still one POST', () async {
-    final db = _Flaky(failKv: true);
+  // A POST queued without its state (installation updated from a version that wrote them separately):
+  // the retry writes the state only, never a second POST.
+  test('record: change already queued but state not written, then retry: still one POST', () async {
+    final db = _Flaky();
+    db.queued.add(('POST', '/me/consents', {'id': 'x', 'scope': 'messages_sms', 'granted': true, 'text_version': kConsentTextVersion, 'channel': 'app'}));
     final store = ConsentStore(db);
-    await expectLater(store.record({'messages_sms': true}), throwsStateError);
-    expect(db.queued, hasLength(1), reason: 'the consent is not lost');
+    expect((await store.load())['messages_sms'], isFalse);
     await store.record({'messages_sms': true});
     expect(db.queued, hasLength(1), reason: 'same change already queued: not queued again');
     expect((await store.load())['messages_sms'], isTrue);
@@ -223,27 +227,18 @@ void main() {
   });
 }
 
-/// First queueAction (or first `consents` state write) fails, then behaves like the fake database.
+/// The first transaction (state + POST) fails without writing anything, then behaves like the fake database.
 class _Flaky extends FakeDb {
-  _Flaky({this.failQueue = false, this.failKv = false});
-  bool failQueue;
-  bool failKv;
+  _Flaky({this.failTx = false});
+  bool failTx;
 
   @override
-  Future<void> queueAction(String method, String path, [Map<String, dynamic>? body]) async {
-    if (failQueue) {
-      failQueue = false;
+  Future<void> setKvAndQueueAction(String key, String? value, String method, String path,
+      [Map<String, dynamic>? body]) async {
+    if (failTx) {
+      failTx = false;
       throw StateError('disk full');
     }
-    return super.queueAction(method, path, body);
-  }
-
-  @override
-  Future<void> setKvJson(String key, Object? value) async {
-    if (failKv && key == 'consents') {
-      failKv = false;
-      throw StateError('disk full');
-    }
-    return super.setKvJson(key, value);
+    return super.setKvAndQueueAction(key, value, method, path, body);
   }
 }

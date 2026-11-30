@@ -117,6 +117,14 @@ class FakeDb implements LocalDb {
     queued.add((method, path, body));
   }
 
+  /// Both writes or neither, like `LocalDb.setKvAndQueueAction` (one SQLite transaction).
+  @override
+  Future<void> setKvAndQueueAction(String key, String? value, String method, String path,
+      [Map<String, dynamic>? body]) async {
+    await setKv(key, value);
+    queued.add((method, path, body));
+  }
+
   @override
   Future<int> pendingCount() async => queued.length;
 

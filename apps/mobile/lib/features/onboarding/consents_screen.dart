@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -91,10 +93,10 @@ class ConsentStore {
     return false;
   }
 
-  /// One POST per real change. The POST is queued FIRST, then the local state is written: a
-  /// kill in between loses nothing (the retry sees the same change already queued and only
-  /// writes the state). A queued change equal to the LAST queued one for the scope is not
-  /// queued again.
+  /// One POST per real change. The POST and the local state are written in ONE transaction
+  /// (`LocalDb.setKvAndQueueAction`): a kill leaves both or neither, so a retry never queues the
+  /// same change twice. A queued change equal to the LAST queued one for the scope is not queued
+  /// again (the state alone is written).
   Future<void> record(Map<String, bool> choices) async {
     final current = await db.getKvJson('consents') ?? {};
     for (final e in choices.entries) {
@@ -108,17 +110,18 @@ class ConsentStore {
           lastQueued = body['granted'] == true;
         }
       }
+      current[e.key] = e.value;
       if (lastQueued != e.value) {
-        await db.queueAction('POST', '/me/consents', {
+        await db.setKvAndQueueAction('consents', jsonEncode(current), 'POST', '/me/consents', {
           'id': Ids.newId(),
           'scope': e.key,
           'granted': e.value,
           'text_version': kConsentTextVersion,
           'channel': 'app',
         });
+      } else {
+        await db.setKvJson('consents', current);
       }
-      current[e.key] = e.value;
-      await db.setKvJson('consents', current);
     }
   }
 }

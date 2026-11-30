@@ -524,6 +524,27 @@ class LocalDb {
     _notify('outbox');
   }
 
+  /// Writes the kv [key] (null = delete) AND queues a REST call in ONE transaction: both or neither
+  /// (feat/P0-v5-mobile-ecrans-fix, contre-revue B1). The kv is written first; any failure while queueing
+  /// rolls the kv back.
+  Future<void> setKvAndQueueAction(String key, String? value, String method, String path,
+      [Map<String, dynamic>? body]) async {
+    await _db.transaction((txn) async {
+      if (value == null) {
+        await txn.delete('kv', where: 'key = ?', whereArgs: [key]);
+      } else {
+        await txn.insert('kv', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await _enqueue(txn, '_action', Ids.newId(), 'call', 0, {
+        'method': method,
+        'path': path,
+        if (body != null) 'body': body,
+      });
+    });
+    _notify('kv');
+    _notify('outbox');
+  }
+
   /// Applies a server row. Dirty local fields win until pushed (the server then
   /// resolves per-field last-write-wins).
   Future<void> applyRemote(String table, Map<String, dynamic> remote,
