@@ -25,6 +25,12 @@ services:
     mem_limit: 64m
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "48mb", "--maxmemory-policy", "noeviction", "--requirepass", "${REDIS_PASSWORD}"]
 
+  # Migrations + seed (execution unique, avant l'API) : memoire bornee comme le reste de la pile.
+  migrate:
+    mem_limit: 384m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=256
+
   api:
     mem_limit: 448m
     environment:
