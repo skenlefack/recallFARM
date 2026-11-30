@@ -37,12 +37,9 @@ abstract class Subject extends Entity {
   String get subjectType;
   String get name;
 
-  /// Raw `species` column of the row (lots, animals); null when absent or empty. The species of a
-  /// subject is resolved per farm by `SubjectSpecies.of` (ENGINES.md §4.3), never here.
-  String? get speciesColumn {
-    final v = str('species');
-    return v == null || v.trim().isEmpty ? null : v;
-  }
+  /// Raw `species` column of the row (lots, animals), unchanged. The species of a subject is resolved per
+  /// farm by `SubjectSpecies.of` (column normalised, empty = absent, ENGINES.md §1 and §4.3), never here.
+  String? get speciesColumn => str('species');
 
   String? get productionType;
   String? get referenceDate;
