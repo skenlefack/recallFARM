@@ -363,6 +363,15 @@ class FakeSession extends ChangeNotifier implements AppSession {
     notifyListeners();
   }
 
+  int farmCleared = 0;
+
+  @override
+  Future<void> clearFarm() async {
+    farmId = null;
+    farmCleared++;
+    notifyListeners();
+  }
+
   @override
   Future<void> setLanguage(String lang) async {
     language = lang;
@@ -380,6 +389,8 @@ class FakeSession extends ChangeNotifier implements AppSession {
 class FakeSync extends ChangeNotifier implements SyncEngine {
   @override
   int pending = 0;
+  @override
+  FarmRevocation? lastRevocation;
   @override
   SyncPhase phase = SyncPhase.idle;
   @override

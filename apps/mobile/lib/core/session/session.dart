@@ -6,8 +6,12 @@ import '../api/token_store.dart';
 import '../db/local_db.dart';
 import '../util/ids.dart';
 
-/// Onboarding stages (E01 → E02 → E03 → E04 → E10).
-enum OnboardingStage { speculation, account, consents, farm, ready }
+/// Onboarding stages (E01 → E02 → E03 → E04 → E10). `noSharedFarm`: an agent or a vétérinaire with no farm
+/// shared with them (yet, or any more): an empty state, never « create a farm » (D3, revue v7 m4).
+enum OnboardingStage { speculation, account, consents, noSharedFarm, farm, ready }
+
+/// Organisation roles that work on the farms of others and do not create their own (dossier 01 §3.2).
+const Set<String> kRolesOnSharedFarms = {'agent', 'veterinaire'};
 
 /// Persistent app session: onboarding progress, user, active farm, language.
 class AppSession extends ChangeNotifier {
@@ -38,7 +42,10 @@ class AppSession extends ChangeNotifier {
     if (speculations.isEmpty) return OnboardingStage.speculation;
     if (userId == null) return OnboardingStage.account;
     if (!consentsDone) return OnboardingStage.consents;
-    if (farmId == null) return OnboardingStage.farm;
+    if (farmId == null) {
+      final onShared = memberships.any((m) => kRolesOnSharedFarms.contains(m['role']?.toString()));
+      return onShared ? OnboardingStage.noSharedFarm : OnboardingStage.farm;
+    }
     return OnboardingStage.ready;
   }
 
@@ -151,6 +158,8 @@ class AppSession extends ChangeNotifier {
     }
     notifyListeners();
   }
+  /// No active farm any more (the last one was no longer shared, EF-CON-02): back to the screen without farm.
+  Future<void> clearFarm() => _update(() => farmId = null);
   Future<void> setLanguage(String lang) => _update(() => language = lang);
   Future<void> setName(String value) => _update(() => name = value);
 

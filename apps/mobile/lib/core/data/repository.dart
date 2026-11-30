@@ -114,7 +114,7 @@ class FarmRepository {
   Future<List<Map<String, dynamic>>> serverReminders(String farmId) =>
       db.list('reminders', farmId: farmId, orderBy: 'date_key ASC');
 
-  static const _kOverrides = 'reminder_overrides';
+  static const _kOverrides = kReminderOverridesKey;
 
   Future<Map<String, Map<String, dynamic>>> reminderOverrides() async {
     final j = await db.getKvJson(_kOverrides) ?? {};

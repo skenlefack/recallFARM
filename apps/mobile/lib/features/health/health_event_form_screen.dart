@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/data/farm_access.dart';
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../../core/data/reminder_service.dart';
@@ -57,6 +58,9 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
   String? _meatUntil;
   String? _eggsUntil;
   bool _consume = false;
+
+  /// Stock may be taken by this user on the active farm (not the vétérinaire: 403 on the server, D3).
+  bool _canStock = true;
   String? _stockItem;
   bool _busy = false;
   bool _prefilled = false;
@@ -148,7 +152,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
     final costMinor = int.tryParse(_cost.text.replaceAll(RegExp(r'[^0-9]'), ''));
 
     String? stockMovementId;
-    if (_consume && _stockItem != null) {
+    if (_canStock && _consume && _stockItem != null) {
       final qty = double.tryParse(_qty.text.replaceAll(',', '.')) ?? 1;
       final item = res.get('stock_item', _stockItem!);
       final m = await repo.saveStockMovement({
@@ -209,6 +213,9 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
     final reminders = remindersAsync.valueOrNull;
     final ent = ref.watch(entitlementsProvider);
     final lang = context.lang;
+    final session = ref.watch(sessionProvider);
+    _canStock = canWriteFinance(ref.watch(currentFarmProvider).valueOrNull,
+        userId: session.userId, memberships: session.memberships);
     // A failed species or reminders provider is an error with a retry, not an endless skeleton (R-SPEC-8 m2).
     if ((speciesAsync.hasError && !speciesAsync.hasValue) || (remindersAsync.hasError && reminders == null)) {
       return Scaffold(
@@ -361,6 +368,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
                         const SizedBox(height: 14),
                         TextField(controller: _by, decoration: InputDecoration(labelText: context.tr('performed_by'))),
                         const SizedBox(height: 8),
+                        if (_canStock)
                         CheckboxListTile(
                           value: _consume,
                           contentPadding: EdgeInsets.zero,
@@ -368,7 +376,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
                           title: Text(context.tr('consume_stock'), style: RfType.body(size: 14, color: RfColors.text)),
                           onChanged: (v) => setState(() => _consume = v ?? false),
                         ),
-                        if (_consume)
+                        if (_canStock && _consume)
                           Row(
                             children: [
                               Expanded(
