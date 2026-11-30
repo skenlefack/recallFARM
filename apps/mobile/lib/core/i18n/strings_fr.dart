@@ -78,6 +78,7 @@ const Map<String, String> kStringsFr = {
   'sync_now': 'Synchroniser maintenant',
   'rejected_n': '{n} saisie(s) refusée(s) par le serveur',
   'no_shared_farm_title': "Aucune ferme ne vous est partagée pour l'instant",
+  'create_own_farm': 'Créer ma propre ferme',
   'no_shared_farm_body': 'Quand un éleveur partagera sa ferme avec votre organisation, elle apparaîtra ici après la synchronisation.',
   'farm_revoked_gone_switched': "Une ferme n'est plus partagée avec vous : ses données ont été retirées de ce téléphone. Ferme affichée : {other}.",
   'farm_revoked_gone_none': "Une ferme n'est plus partagée avec vous : ses données ont été retirées de ce téléphone.",

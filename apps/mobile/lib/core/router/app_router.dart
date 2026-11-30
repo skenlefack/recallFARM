@@ -41,8 +41,9 @@ const _stagePaths = {
   OnboardingStage.farm: '/onboarding/farm',
 };
 
-/// Reachable without a farm by an agent or a vétérinaire (stage `noSharedFarm`).
-const _withoutFarm = {'/settings', '/my-data'};
+/// Reachable without a farm by an agent or a vétérinaire (stage `noSharedFarm`): Settings, My data, and the
+/// farm creation step when they choose « Create my own farm » (never landed on by default).
+const _withoutFarm = {'/settings', '/my-data', '/onboarding/farm'};
 
 /// Onboarding/auth guard: the user is sent to the first unfinished onboarding
 /// step; earlier steps stay reachable (back navigation), later ones are not.

@@ -304,7 +304,10 @@ class FakeSession extends ChangeNotifier implements AppSession {
   @override
   bool get isAuthenticated => true;
   @override
-  OnboardingStage get stage => OnboardingStage.ready;
+  OnboardingStage get stage => stageOf?.call(this) ?? OnboardingStage.ready;
+
+  /// Stage computed from the fake's state (journeys through the real router); ready when unset.
+  OnboardingStage Function(FakeSession s)? stageOf;
 
   final List<String> languages = [];
   int signedOut = 0;

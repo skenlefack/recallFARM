@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,9 +9,11 @@ import 'package:recallfarm/app.dart';
 import 'package:recallfarm/core/data/models.dart';
 import 'package:recallfarm/core/data/providers.dart';
 import 'package:recallfarm/core/notifications/notification_service.dart';
+import 'package:recallfarm/core/session/session.dart';
 import 'package:recallfarm/core/sync/sync_engine.dart';
 import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/util/dates.dart';
+import 'package:recallfarm/core/widgets/common.dart';
 
 import '../widgets/harness.dart';
 
@@ -155,5 +158,37 @@ void main() {
     expect(notifs.scheduled.last, isEmpty, reason: 'no farm left: every reminder notification is cancelled');
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 9));
+  });
+
+  testWidgets('/no-farm -> « Créer ma propre ferme » -> farm saved -> home, no loop back to /no-farm', (t) async {
+    final notifs = _Notifs();
+    final rig = Rig();
+    rig.db.seed('param_packs', [
+      for (final c in const ['global.core', 'filiere.volaille', 'filiere.canin', 'pays.CM'])
+        {'id': '$c@1', 'content': File('assets/packs/$c.json').readAsStringSync()}
+    ]);
+    rig.session
+      ..farmId = null
+      ..memberships = const [{'organisation_id': 'o1', 'role': 'veterinaire'}]
+      ..stageOf = (s) => s.farmId == null ? OnboardingStage.noSharedFarm : OnboardingStage.ready;
+    final router = await boot(t, rig, notifs);
+    await t.pumpAndSettle();
+    expect(router.routerDelegate.currentConfiguration.last.matchedLocation, '/no-farm');
+    await t.tap(find.text('Créer ma propre ferme'));
+    await t.pumpAndSettle();
+    expect(router.routerDelegate.currentConfiguration.last.matchedLocation, '/onboarding/farm', reason: 'not sent back to /no-farm');
+    await t.tap(find.byType(DropdownButtonFormField<String>));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cameroun').last);
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextFormField).first, 'Ferme du vétérinaire');
+    await t.ensureVisible(find.byType(PillButton).last);
+    await t.tap(find.byType(PillButton).last);
+    await t.pumpAndSettle();
+    expect(rig.session.farms, hasLength(1));
+    expect(rig.db.tables['farms']!.where((f) => f['name'] == 'Ferme du vétérinaire'), hasLength(1));
+    expect(router.routerDelegate.currentConfiguration.last.matchedLocation, '/home');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 3));
   });
 }

@@ -75,6 +75,7 @@ const Map<String, String> kStringsEn = {
   'sync_now': 'Sync now',
   'rejected_n': '{n} entr(ies) rejected by the server',
   'no_shared_farm_title': 'No farm is shared with you yet',
+  'create_own_farm': 'Create my own farm',
   'no_shared_farm_body': 'When a farmer shares their farm with your organisation, it will appear here after syncing.',
   'farm_revoked_gone_switched': 'A farm is no longer shared with you: its data was removed from this phone. Now showing: {other}.',
   'farm_revoked_gone_none': 'A farm is no longer shared with you: its data was removed from this phone.',
