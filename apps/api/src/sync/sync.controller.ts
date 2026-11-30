@@ -50,6 +50,20 @@ export class PushResultDto {
   @ApiProperty() server_version: number;
 }
 
+export class PullResultDto {
+  @ApiProperty({ type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Changes { entity, op, id, sync_version, data }' }) changes: Array<Record<string, unknown>>;
+  @ApiProperty() server_version: number;
+  @ApiProperty() has_more: boolean;
+  @ApiProperty({
+    type: [String],
+    format: 'uuid',
+    description:
+      "Fermes d'autrui que l'appelant (agent ou vétérinaire) recevait et ne voit plus : consentement de l'éleveur retiré, adhésion de l'éleveur ou de l'appelant retirée (EF-CON-02). L'appareil supprime ses lignes locales de ces fermes (la ferme et tout ce qui porte son farm_id). Toujours vide quand since = 0 ; liste bornée à 1000, renvoyée à chaque pull tant que la ferme n'est pas de nouveau partagée. Une ferme détachée de l'organisation par son propriétaire n'y figure pas.",
+  })
+  revoked_farm_ids: string[];
+  @ApiPropertyOptional({ type: 'array', items: { type: 'object', additionalProperties: true } }) params_manifest?: Array<Record<string, unknown>>;
+}
+
 export class PullQuery {
   @ApiPropertyOptional({ default: 0 }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) since?: number;
   @ApiPropertyOptional({ example: 'batches,dogs,daily_logs,reminders,params', description: `Comma-separated: ${PULL_ENTITIES.join(', ')}` })
@@ -103,6 +117,7 @@ export class SyncController {
   }
 
   @Get('pull')
+  @ApiOkResponse({ type: PullResultDto })
   pull(@CurrentUser() u: AuthUser, @Query() q: PullQuery) {
     const entities = q.entities ? q.entities.split(',').map((s) => s.trim()).filter(Boolean) : [...PULL_ENTITIES];
     return this.sync.pull(u, q.since ?? 0, entities, q.limit ?? 500, q.device_id);

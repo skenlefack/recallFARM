@@ -42,7 +42,7 @@ export const consentScopeOf = (role: string): string => (role === 'veterinaire' 
 export const sharedWith = (f: string, scopeSql: string): string =>
   `(EXISTS (SELECT 1 FROM (SELECT DISTINCT ON (c.user_id, c.scope, c.organisation_id) c.granted, c.revoked_at FROM consents c
             WHERE c.user_id = ${f}.owner_id AND c.scope = ${scopeSql} AND c.organisation_id = ${f}.organisation_id
-            ORDER BY c.user_id, c.scope, c.organisation_id, c.created_at DESC, c.id DESC) l
+            ORDER BY c.user_id, c.scope, c.organisation_id, c.created_at DESC, c.granted ASC, c.id DESC) l
           WHERE l.granted AND l.revoked_at IS NULL)
    AND EXISTS (SELECT 1 FROM memberships om WHERE om.user_id = ${f}.owner_id AND om.organisation_id = ${f}.organisation_id AND om.status = 'actif' AND om.deleted_at IS NULL))`;
 /** Farms of an organisation shared by their owner (partage_organisation): `f` must be the farms alias. */
@@ -134,6 +134,17 @@ export class AccessService {
     });
     // Each caller gets its own deep copy: a service that mutates the farm (or its jsonb fields) must not leak into the next change.
     return Object.assign(Object.create(Object.getPrototypeOf(farm)) as Farm, structuredClone(farm));
+  }
+
+  /**
+   * A line deleted by someone is not brought back by a role without the right to delete (D2): the agent and the vétérinaire
+   * neither restore a subject deleted by the owner (REST or /sync/push), nor undo its deletion with a stale copy.
+   */
+  async assertMayRestore(user: AuthUser, farm: Farm, existing: { deleted_at?: Date | string | null } | null | undefined): Promise<void> {
+    if (!existing?.deleted_at) return;
+    if (!(await this.canAccessFarm(user, farm, 'delete'))) {
+      throw Errors.conflict('Cette ligne a été supprimée : elle ne peut être rétablie que par le propriétaire ou l’administrateur', { rule: 'DELETED' });
+    }
   }
 
   async membership(user: AuthUser, organisationId: string): Promise<Membership | null> {

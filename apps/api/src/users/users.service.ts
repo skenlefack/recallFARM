@@ -119,6 +119,10 @@ export class UsersService {
   async addConsent(user: AuthUser, body: { id?: string; scope: string; granted: boolean; text_version: string; organisation_id?: string; farm_id?: string; channel?: string }) {
     const repo = this.ds.getRepository(Consent);
     // The consent only refers to an organisation the user belongs to and to a farm the user owns (revue securite v5 m6).
+    if (body.organisation_id) {
+      const known = await this.ds.query(`SELECT 1 FROM organisations WHERE id = $1`, [body.organisation_id]);
+      if (!known.length) throw Errors.validation({ organisation_id: 'organisation inconnue' });
+    }
     // A withdrawal (granted: false) is always accepted, even after the organisation removed the member (EF-CON-02); a grant needs an active membership.
     if (body.organisation_id && body.granted) {
       const m = await this.ds.query(`SELECT 1 FROM memberships WHERE user_id = $1 AND organisation_id = $2 AND status = 'actif' AND deleted_at IS NULL`, [user.id, body.organisation_id]);

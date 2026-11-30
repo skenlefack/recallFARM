@@ -9,7 +9,7 @@ const farm = { id: 'f1', speculations: ['s_inconnue'] };
 function service(): LivestockService {
   const repo = { findOne: async () => null, create: (x: unknown) => x, save: async (x: unknown) => x };
   const ds = { manager: { getRepository: () => repo, query: async () => [] }, getRepository: () => repo };
-  const access = { farm: async () => farm };
+  const access = { farm: async () => farm, assertMayRestore: async () => undefined };
   const params = { resolveFarm: async () => ({ objects: {}, param_version: 'p@1' }), entityOf: async () => null };
   return new LivestockService(ds as never, access as never, params as never, {} as never, { atomic: (f: () => unknown) => f(), recordWrite: async () => undefined, recordOnFarm: async () => undefined } as never);
 }

@@ -3173,6 +3173,46 @@
         },
         "type": "object"
       },
+      "PullResultDto": {
+        "properties": {
+          "changes": {
+            "description": "Changes { entity, op, id, sync_version, data }",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "params_manifest": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "revoked_farm_ids": {
+            "description": "Fermes d'autrui que l'appelant (agent ou vétérinaire) recevait et ne voit plus : consentement de l'éleveur retiré, adhésion de l'éleveur ou de l'appelant retirée (EF-CON-02). L'appareil supprime ses lignes locales de ces fermes (la ferme et tout ce qui porte son farm_id). Toujours vide quand since = 0 ; liste bornée à 1000, renvoyée à chaque pull tant que la ferme n'est pas de nouveau partagée. Une ferme détachée de l'organisation par son propriétaire n'y figure pas.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "server_version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "changes",
+          "server_version",
+          "has_more",
+          "revoked_farm_ids"
+        ],
+        "type": "object"
+      },
       "PushDto": {
         "properties": {
           "changes": {
@@ -9372,6 +9412,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullResultDto"
+                }
+              }
+            },
             "description": ""
           }
         },

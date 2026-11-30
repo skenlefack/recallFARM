@@ -143,6 +143,7 @@ export class JournalService {
     if (input.log_date > (await latestEntryDate(this.params, farm.country))) throw Errors.validation({ log_date: 'date future interdite' });
     const repo = this.db.getRepository(DailyLog);
     const byId = opts.existing !== undefined ? (opts.existing as unknown as DailyLog | null) : await repo.findOne({ where: { id: input.id }, withDeleted: true });
+    await this.access.assertMayRestore(user, farm, byId);
     const bySubjectDate = opts.bySubjectDate !== undefined ? opts.bySubjectDate : await this.findBySubjectDate(subject.type, subject.id, input.log_date);
     if (bySubjectDate && bySubjectDate.id !== input.id) {
       throw Errors.conflict('Un journal existe déjà pour ce sujet et cette date', { existing_id: bySubjectDate.id, rule: 'RG-JOU-05' });

@@ -125,6 +125,10 @@ export class HealthEventsService {
   private async write(user: AuthUser, input: HealthEventInput, opts: SyncWriteOpts, forSync: boolean) {
     const subject = await this.subjects.load(input.subject_type, input.subject_id);
     const farm = await this.access.farm(user, subject.farm_id, 'write_health');
+    // A stock movement is a stock write (the vétérinaire has none, 01 §3.2): refused rather than ignored, so that nobody believes the stock was decremented (m-h).
+    if (input.consume_stock && !(await this.access.canAccessFarm(user, farm, 'write_finance'))) {
+      throw Errors.forbidden('Votre rôle ne permet pas de décompter le stock : retirez consume_stock');
+    }
     const resolved = await this.params.resolveFarm(farm);
     const fields: Record<string, string> = {};
     if (!EVENT_TYPES.includes(input.event_type)) fields.event_type = 'type d’acte inconnu';
@@ -153,6 +157,7 @@ export class HealthEventsService {
 
     const repo = this.db.getRepository(HealthEvent);
     const existing = (opts.existing !== undefined ? opts.existing : await repo.findOne({ where: { id: input.id }, withDeleted: true })) as Record<string, unknown> | null;
+    await this.access.assertMayRestore(user, farm, existing as { deleted_at?: Date | null } | null);
     if (existing && (existing.subject_id !== input.subject_id || existing.farm_id !== farm.id)) {
       throw Errors.conflict('Identifiant déjà utilisé pour un autre sujet', { existing_id: existing.id });
     }

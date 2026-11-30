@@ -79,13 +79,13 @@ export class OrganisationsService {
     const o = await this.ds.getRepository(Organisation).findOne({ where: { id } });
     if (!o) throw Errors.notFound('Organisation');
     const counts: Array<{ farms: number; members: number }> = await this.ds.query(
-      `SELECT (SELECT count(*)::int FROM farms WHERE organisation_id = $1 AND deleted_at IS NULL) AS farms,
+      `SELECT (SELECT count(*)::int FROM farms f WHERE f.organisation_id = $1 AND f.deleted_at IS NULL AND ${orgSharedFarm('f')}) AS farms,
               (SELECT count(*)::int FROM memberships WHERE organisation_id = $1 AND deleted_at IS NULL AND status = 'actif') AS members`,
       [id],
     );
     const ent = await this.entitlements.forOrganisation(id);
     const farmers: Array<{ n: number }> = await this.ds.query(
-      `SELECT count(DISTINCT owner_id)::int AS n FROM farms WHERE organisation_id = $1 AND deleted_at IS NULL`,
+      `SELECT count(DISTINCT f.owner_id)::int AS n FROM farms f WHERE f.organisation_id = $1 AND f.deleted_at IS NULL AND ${orgSharedFarm('f')}`,
       [id],
     );
     return { ...o, farms_count: counts[0].farms, farmers_count: farmers[0].n, members_count: counts[0].members, plan: ent.plan, subscription_status: ent.status };
@@ -334,7 +334,7 @@ export class OrganisationsService {
     const alerts: Array<{ id: string; severity: string; farm_name: string | null; reason: string | null; title: string | null; opened_at: Date; action_label: string | null; farm_id: string | null }> = await this.ds.query(
       `SELECT a.id, a.severity, COALESCE(f.name, a.title) AS farm_name, a.reason, a.title, a.opened_at, a.action_label, a.farm_id
          FROM alert_events a LEFT JOIN farms f ON f.id = a.farm_id
-        WHERE (a.organisation_id = $1 OR (f.organisation_id = $1 AND ${orgSharedFarm('f')} ${scopeCond})) AND a.status IN ('ouverte','escaladee','acquittee')
+        WHERE ((a.farm_id IS NULL AND a.organisation_id = $1) OR (f.organisation_id = $1 AND ${orgSharedFarm('f')} ${scopeCond})) AND a.status IN ('ouverte','escaladee','acquittee')
         ORDER BY CASE a.severity WHEN 'critique' THEN 0 WHEN 'attention' THEN 1 ELSE 2 END, a.opened_at DESC LIMIT 20`,
       [orgId],
     );

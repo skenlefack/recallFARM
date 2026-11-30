@@ -4,7 +4,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { timingSafeEqual } from 'crypto';
 import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { DataSource } from 'typeorm';
-import { AccessService } from '../common/access.service';
+import { AccessService, orgSharedFarm } from '../common/access.service';
 import { AuthUser, CurrentUser, hasPlatformRole, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { decodeCursor, encodeCursor, PageQuery } from '../common/pagination';
@@ -98,6 +98,11 @@ export class InboundController {
     if (q.organisation_id) {
       params.push(q.organisation_id);
       where.push(`(o.organisation_id = $${params.length} OR o.recipient_user_id IN (SELECT user_id FROM memberships WHERE organisation_id = $${params.length}))`);
+      // A message to the owner of a farm of this organisation that is not (or no longer) shared: the text speaks of that farm (D1).
+      where.push(`NOT EXISTS (SELECT 1 FROM farms f WHERE f.owner_id = o.recipient_user_id AND f.organisation_id = $${params.length} AND f.deleted_at IS NULL AND NOT ${orgSharedFarm('f')})`);
+      // A message about a farm (reminder, alert) only while its owner shares the farm with the organisation (D1).
+      where.push(`(o.reminder_id IS NULL OR EXISTS (SELECT 1 FROM reminders r JOIN farms f ON f.id = r.farm_id WHERE r.id = o.reminder_id AND ${orgSharedFarm('f')}))`);
+      where.push(`(o.alert_event_id IS NULL OR EXISTS (SELECT 1 FROM alert_events a LEFT JOIN farms f ON f.id = a.farm_id WHERE a.id = o.alert_event_id AND (a.farm_id IS NULL OR ${orgSharedFarm('f')})))`);
     }
     if (q.status) {
       params.push(q.status);

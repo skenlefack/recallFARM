@@ -3,7 +3,7 @@ import { dbOf } from '../common/tx-context';
 import { DataSource, In } from 'typeorm';
 import { EntitlementsService } from '../billing/entitlements.service';
 import { AuditService } from '../audit/audit.service';
-import { AccessService } from '../common/access.service';
+import { AccessService, orgSharedFarm } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
 import { Farm, FarmSettings } from '../database/entities';
@@ -67,7 +67,7 @@ export class FarmsService {
     let ids: string[];
     if (q.organisation_id) {
       await this.access.assertOrgManager(user, q.organisation_id, 'read');
-      const rows: Array<{ id: string }> = await this.db.query(`SELECT id FROM farms WHERE organisation_id = $1 AND deleted_at IS NULL`, [q.organisation_id]);
+      const rows: Array<{ id: string }> = await this.db.query(`SELECT f.id FROM farms f WHERE f.organisation_id = $1 AND f.deleted_at IS NULL AND ${orgSharedFarm('f')}`, [q.organisation_id]);
       ids = rows.map((r) => r.id);
     } else {
       ids = await this.access.farmIds(user);
