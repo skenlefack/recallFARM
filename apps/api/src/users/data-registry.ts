@@ -70,7 +70,7 @@ export const DATA_REGISTRY = [
   {
     id: 'T-12', purpose: 'Historique de portee des appareils : dire au telephone d un agent ou d un veterinaire quelles fermes il ne voit plus (purge, EF-CON-02)',
     legal_basis: 'Interet legitime (cesser un partage retire) et obligation de moyens (loi 2024/017)',
-    data_categories: ['identifiants (compte, ferme, organisation, adhesion)', 'role', 'date'], recipients: ['RecallFarm'],
-    retention: 'Jusqu a la cloture du compte (purge nocturne) ; lignes d une ferme supprimee depuis plus de 5 ans purgees ; ajout seul, sans telephone ni nom',
+    data_categories: ['identifiants (compte, ferme, organisation, premiere adhesion)', 'premier role', 'date de premiere visibilite'], recipients: ['RecallFarm'],
+    retention: 'Jusqu a 35 jours apres la cloture du compte (au-dela des sauvegardes) ; lignes d une ferme supprimee depuis plus de 5 ans ; purge nocturne par le compte proprietaire, chaque couple purge journalise ; ajout seul, sans telephone ni nom (PROVISOIRE, Q-RET-02)',
   },
 ];

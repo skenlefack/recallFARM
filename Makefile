@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help env up down logs ps migrate seed demo backup restore restore-verify test-backup obs obs-min obs-down test test-api test-web build-mobile clean
+.PHONY: help env up down logs ps migrate purge-scope-history seed demo backup restore restore-verify test-backup obs obs-min obs-down test test-api test-web build-mobile clean
 
 help: ## Afficher cette aide
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -26,6 +26,8 @@ ps: ## État des services
 
 migrate: ## Rejouer les migrations et les droits du role applicatif (service `migrate`, compte proprietaire)
 	$(COMPOSE) run --rm migrate
+purge-scope-history: ## Purge de conservation de membership_scope_history (compte proprietaire, cron nocturne de l'hote)
+	$(COMPOSE) run --rm migrate purge-scope-history
 
 seed: ## (Re)charger les données de démonstration
 	$(COMPOSE) exec api node dist/scripts/seed.js

@@ -1,9 +1,11 @@
 /**
- * Historique de portee hors de audit_log (revue securite finale m-7 ; EF-CON-02, RG-CON-01). `revoked_farm_ids` se calcule sur
- * `membership_scope_history` : en ajout seul, ecrite seulement par la fonction SECURITY DEFINER du pull (rf_sync_revoked_farm_ids), qui
- * calcule elle-meme ce que l'appelant voit. Le role applicatif ne peut ni y ecrire, ni la modifier, ni l'effacer ; une ligne d'audit
- * falsifiee ne nomme plus rien ; une portee changee sans trace est quand meme vue ; le passage veterinaire -> membre est vu.
- * Lancer avec les deux roles : TEST_DATABASE_URL (rf_owner), TEST_APP_DATABASE_URL (rf_app), DB_APP_ROLE=rf_app.
+ * Historique de portee hors de audit_log (revue securite finale m-7, revue adverse v8 ; EF-CON-02, RG-CON-01). `revoked_farm_ids` se calcule
+ * sur `membership_scope_history` : en ajout seul, lisible seulement par le role applicatif, ecrite par `rf_sync_record_visible` (la meme
+ * instruction calcule ce que le pull livre et l'enregistre), purgee par le seul proprietaire. Une ligne d'audit falsifiee ne nomme rien ; une
+ * portee changee sans trace est vue ; le passage veterinaire -> membre est vu ; rf_app ne peut effacer une revocation ni directement, ni en
+ * basculant users.deleted_at ou farms.deleted_at (P1, P1b).
+ * Lancer avec les deux roles : TEST_DATABASE_URL (rf_owner), TEST_APP_DATABASE_URL (rf_app), DB_APP_ROLE=rf_app. En CI, sans eux, les tests
+ * de droits echouent (itTwoRoles).
  */
 import { randomUUID } from 'crypto';
 import { mkdtempSync } from 'fs';
@@ -12,12 +14,11 @@ import { join, resolve } from 'path';
 import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { RESET_SQL, appUrl } from './db-harness';
+import { RESET_SQL, appUrl, itTwoRoles } from './db-harness';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 /** Connexion du role applicatif (rf_app) quand le harnais a deux roles : c'est elle qui joue l'attaquant maitre de l'API. */
 const APP_DB = appUrl(TEST_DB);
-const TWO_ROLES = !!process.env.TEST_APP_DATABASE_URL;
 Object.assign(process.env, {
   NODE_ENV: 'test',
   TZ: 'Africa/Douala',
@@ -36,7 +37,8 @@ const { reloadConfig } = require('../src/config');
 const { runMigrations } = require('../src/database/data-source');
 const { createApp, prepareRuntime } = require('../src/bootstrap');
 const { AccessService } = require('../src/common/access.service');
-const { RetentionService } = require('../src/users/retention.service');
+const { SyncService } = require('../src/sync/sync.service');
+const { purgeScopeHistory } = require('../src/common/security/scope-history-purge');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 let app: NestExpressApplication;
@@ -52,10 +54,12 @@ async function run(url: string, query: string, params: unknown[] = []): Promise<
     await c.end();
   }
 }
-/** SQL du proprietaire (preparation et verification). */
+/** SQL du proprietaire (preparation, verification, cron de purge). */
 const sql = (query: string, params: unknown[] = []) => run(TEST_DB, query, params);
 /** SQL du role applicatif : ce que peut faire un attaquant qui tient l'API (injection SQL, execution de code). */
 const asApp = (query: string, params: unknown[] = []) => run(APP_DB, query, params);
+/** The nightly purge as the operator runs it: OWNER account (migrate service, mode purge-scope-history). */
+const ownerPurge = (): Promise<number> => purgeScopeHistory({ query: (q: string) => sql(q) });
 
 let seq = 0;
 async function login(): Promise<Who> {
@@ -86,7 +90,7 @@ async function sharedFarm(o: string, name = 'Ferme partagee'): Promise<{ owner: 
 const pullAt = async (who: Who, since: number) => (await http.get(`/v1/sync/pull?since=${since}&entities=farms`).set(who.h).expect(200)).body;
 const cursor = async (who: Who) => (await pullAt(who, 0)).server_version as number;
 const history = async (userId: string) =>
-  (await sql(`SELECT farm_id, role FROM membership_scope_history WHERE user_id = $1 ORDER BY farm_id`, [userId])) as Array<{ farm_id: string; role: string }>;
+  (await sql(`SELECT farm_id, first_role FROM membership_scope_history WHERE user_id = $1 ORDER BY farm_id`, [userId])) as Array<{ farm_id: string; first_role: string }>;
 
 beforeAll(async () => {
   const c = new Client({ connectionString: TEST_DB });
@@ -107,24 +111,26 @@ afterAll(async () => {
 });
 
 describe('m-7 : la decision ne depend plus d une table que le role applicatif peut ecrire', () => {
-  (TWO_ROLES ? it : it.skip)('rf_app ne peut ni inserer, ni modifier, ni effacer, ni vider membership_scope_history (droits ET trigger)', async () => {
+  itTwoRoles('rf_app ne peut ni inserer, ni modifier, ni effacer, ni vider membership_scope_history, ni lancer la purge (droits ET trigger)', async () => {
     const o = await org('Coop m-7 droits');
     const { farmId } = await sharedFarm(o);
     const agent = await login();
     await member(agent.id, o, 'agent', [farmId]);
     await cursor(agent);
-    expect(await history(agent.id)).toEqual([{ farm_id: farmId, role: 'agent' }]);
-    await expect(asApp(`INSERT INTO membership_scope_history (user_id, farm_id, organisation_id, role) VALUES ($1, $2, $3, 'agent')`, [agent.id, randomUUID(), o])).rejects.toThrow(/permission denied/);
+    expect(await history(agent.id)).toEqual([{ farm_id: farmId, first_role: 'agent' }]);
+    await expect(asApp(`INSERT INTO membership_scope_history (user_id, farm_id, organisation_id, first_role) VALUES ($1, $2, $3, 'agent')`, [agent.id, randomUUID(), o])).rejects.toThrow(/permission denied/);
     await expect(asApp(`UPDATE membership_scope_history SET farm_id = $2 WHERE user_id = $1`, [agent.id, randomUUID()])).rejects.toThrow(/permission denied/);
     await expect(asApp(`DELETE FROM membership_scope_history WHERE user_id = $1`, [agent.id])).rejects.toThrow(/permission denied/);
     await expect(asApp(`TRUNCATE membership_scope_history`)).rejects.toThrow(/permission denied/);
+    // MAJ-1: the purge, the retention predicate and the visibility helper are not callable by the application role.
+    await expect(asApp(`SELECT rf_purge_membership_scope_history()`)).rejects.toThrow(/permission denied/);
+    await expect(asApp(`SELECT rf_scope_history_purgeable($1, $2)`, [agent.id, farmId])).rejects.toThrow(/permission denied/);
+    await expect(asApp(`SELECT * FROM rf_scope_visible_farms($1)`, [agent.id])).rejects.toThrow(/permission denied/);
     // The owner account itself is held by the trigger (only the retention purge may delete, and only what it allows).
-    await expect(sql(`UPDATE membership_scope_history SET role = 'x' WHERE user_id = $1`, [agent.id])).rejects.toThrow(/ajout seul/);
+    await expect(sql(`UPDATE membership_scope_history SET first_role = 'x' WHERE user_id = $1`, [agent.id])).rejects.toThrow(/ajout seul/);
     await expect(sql(`DELETE FROM membership_scope_history WHERE user_id = $1`, [agent.id])).rejects.toThrow(/ajout seul/);
     await expect(sql(`TRUNCATE membership_scope_history`)).rejects.toThrow(/ajout seul/);
-    // The visibility helper is not callable by the application role (internal to the pull function).
-    await expect(asApp(`SELECT * FROM rf_scope_visible_farms($1)`, [agent.id])).rejects.toThrow(/permission denied/);
-    expect(await history(agent.id)).toEqual([{ farm_id: farmId, role: 'agent' }]);
+    expect(await history(agent.id)).toEqual([{ farm_id: farmId, first_role: 'agent' }]);
   });
 
   it('falsifier : une ligne d audit forgee par rf_app (removed_farm_ids = E, jamais vue) ne fait nommer aucune ferme', async () => {
@@ -137,10 +143,9 @@ describe('m-7 : la decision ne depend plus d une table que le role applicatif pe
     await asApp(`INSERT INTO audit_log (entity, entity_id, action, actor_id, diff) VALUES ('memberships', $1, 'update', $2, $3::jsonb)`, [
       mId, agent.id, JSON.stringify({ removed_farm_ids: [e.farmId] }),
     ]);
-    // E is withdrawn (any cause the former query accepted): still never named, E was never visible to this agent.
     await consent(e.owner, o, false);
     expect((await pullAt(agent, sv)).revoked_farm_ids).toEqual([]);
-    expect(await history(agent.id)).toEqual([{ farm_id: a.farmId, role: 'agent' }]);
+    expect(await history(agent.id)).toEqual([{ farm_id: a.farmId, first_role: 'agent' }]);
   });
 
   it('omettre : une portee videe par SQL direct de rf_app (aucune ligne d audit) est quand meme vue par le pull', async () => {
@@ -157,17 +162,80 @@ describe('m-7 : la decision ne depend plus d une table que le role applicatif pe
     expect((await pullAt(agent, sv)).revoked_farm_ids).toEqual([farmId]);
   });
 
-  (TWO_ROLES ? it : it.skip)('effacer la trace : rf_app ne peut pas retirer la ligne d historique, la revocation reste vue', async () => {
-    const o = await org('Coop m-7 effacement');
+  itTwoRoles('effacer la trace (P1) : rf_app clot le compte, tente la purge, rouvre le compte ; meme le cron du proprietaire ne purge rien, la revocation reste vue', async () => {
+    const o = await org('Coop m-7 P1');
     const { owner, farmId } = await sharedFarm(o);
     const agent = await login();
     await member(agent.id, o, 'agent', [farmId]);
     const sv = await cursor(agent);
     await consent(owner, o, false);
+    await asApp(`UPDATE users SET deleted_at = now() - interval '400 days', account_status = 'cloture' WHERE id = $1`, [agent.id]);
+    await expect(asApp(`SELECT rf_purge_membership_scope_history()`)).rejects.toThrow(/permission denied/);
     await expect(asApp(`DELETE FROM membership_scope_history WHERE user_id = $1`, [agent.id])).rejects.toThrow(/permission denied/);
-    // The purge function only deletes what retention allows (closed account, farm gone): a live line stays.
-    expect(Number((await asApp(`SELECT rf_purge_membership_scope_history() AS n`))[0].n)).toBe(0);
+    // The nightly owner purge runs during the window: no deletion line in audit_log older than 35 days (rf_app cannot antedate one).
+    await asApp(`INSERT INTO audit_log (entity, entity_id, action, actor_role) VALUES ('users', $1, 'delete', 'systeme')`, [agent.id]);
+    await expect(asApp(`INSERT INTO audit_log (entity, entity_id, action, at) VALUES ('users', $1, 'delete', now() - interval '1 year')`, [agent.id])).rejects.toThrow(/permission denied/);
+    expect(await ownerPurge()).toBe(0);
+    await asApp(`UPDATE users SET deleted_at = NULL, account_status = 'actif' WHERE id = $1`, [agent.id]);
+    expect(await history(agent.id)).toEqual([{ farm_id: farmId, first_role: 'agent' }]);
     expect((await pullAt(agent, sv)).revoked_farm_ids).toEqual([farmId]);
+  });
+
+  itTwoRoles('effacer la trace (P1b) : rf_app antidate la suppression de la ferme de 6 ans, le cron passe, puis il la remet ; la revocation reste vue', async () => {
+    const o = await org('Coop m-7 P1b');
+    const { owner, farmId } = await sharedFarm(o);
+    const agent = await login();
+    await member(agent.id, o, 'agent', [farmId]);
+    const sv = await cursor(agent);
+    await consent(owner, o, false);
+    await asApp(`UPDATE farms SET deleted_at = now() - interval '6 years' WHERE id = $1`, [farmId]);
+    await asApp(`INSERT INTO audit_log (entity, entity_id, action) VALUES ('farms', $1, 'delete')`, [farmId]);
+    expect(await ownerPurge()).toBe(0);
+    await asApp(`UPDATE farms SET deleted_at = NULL WHERE id = $1`, [farmId]);
+    expect(await history(agent.id)).toEqual([{ farm_id: farmId, first_role: 'agent' }]);
+    expect((await pullAt(agent, sv)).revoked_farm_ids).toEqual([farmId]);
+  });
+});
+
+describe('une seule source pour livrer et enregistrer (revue v8 MAJ-2)', () => {
+  it('un partage retire juste apres l enregistrement, pendant le pull qui livre la ferme, est nomme au pull suivant', async () => {
+    const o = await org('Coop MAJ-2');
+    const { owner, farmId } = await sharedFarm(o);
+    const agent = await login();
+    await member(agent.id, o, 'agent', [farmId]);
+    const svc = app.get(SyncService);
+    const orig = SyncService.prototype.deliveredFarms;
+    // The withdrawal commits between the first statement of the pull (record + delivered set) and the rest of the pull.
+    const spy = jest.spyOn(svc, 'deliveredFarms').mockImplementationOnce(async (user: unknown) => {
+      const r = await orig.call(svc, user);
+      await sql(`INSERT INTO consents (user_id, organisation_id, scope, granted, text_version, revoked_at) VALUES ($1, $2, 'partage_organisation', false, 'v1', now())`, [owner.id, o]);
+      return r;
+    });
+    try {
+      const first = await pullAt(agent, 0);
+      expect(first.changes.map((c: { id: string }) => c.id)).toEqual([farmId]); // delivered...
+      expect(await history(agent.id)).toEqual([{ farm_id: farmId, first_role: 'agent' }]); // ...and recorded by the same statement
+      expect((await pullAt(agent, first.server_version)).revoked_farm_ids).toEqual([farmId]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('le pull livre au veterinaire les fermes partagees mais pas leurs finances ; a l agent les deux (filtre finance de la source unique)', async () => {
+    const o = await org('Coop finance');
+    const { owner, farmId } = await sharedFarm(o);
+    await http.post(`/v1/sync/push`).set(owner.h).send({
+      device_id: 'own-1',
+      changes: [{ entity: 'expenses', op: 'upsert', id: randomUUID(), client_rev: 1, data: { farm_id: farmId, category: 'aliment', amount_minor: 1000, currency: 'XAF', expense_date: '2026-11-01' } }],
+    }).expect(200);
+    const vet = await login();
+    await member(vet.id, o, 'veterinaire');
+    const agent = await login();
+    await member(agent.id, o, 'agent', [farmId]);
+    const kinds = async (who: Who) =>
+      [...new Set((await http.get('/v1/sync/pull?since=0&entities=farms,expenses').set(who.h).expect(200)).body.changes.map((c: { entity: string }) => c.entity))].sort();
+    expect(await kinds(vet)).toEqual(['farms']);
+    expect(await kinds(agent)).toEqual(['expenses', 'farms']);
   });
 });
 
@@ -183,13 +251,12 @@ describe('veterinaire repasse membre (trou voisin de m-7)', () => {
     expect((await pullAt(vet, 0)).changes.map((c: { id: string }) => c.id)).toEqual([farmId]);
     await http.patch(`/v1/members/${vetId}`).set(admin.h).send({ role: 'membre' }).expect(200);
     expect((await pullAt(vet, sv)).revoked_farm_ids).toEqual([farmId]);
-    // vétérinaire -> agent whose scope does not hold the farm: also no longer visible, also named.
     const vet2 = await login();
     const vet2Id = await member(vet2.id, o, 'veterinaire');
     const sv2 = await cursor(vet2);
     await http.patch(`/v1/members/${vet2Id}`).set(admin.h).send({ role: 'agent' }).expect(200);
     expect((await pullAt(vet2, sv2)).revoked_farm_ids).toEqual([farmId]);
-    // Made vétérinaire again: visible again, no longer named.
+    expect(await history(vet2.id)).toEqual([{ farm_id: farmId, first_role: 'veterinaire' }]); // the FIRST role it was seen with
     await http.patch(`/v1/members/${vetId}`).set(admin.h).send({ role: 'veterinaire' }).expect(200);
     expect((await pullAt(vet, sv)).revoked_farm_ids).toEqual([]);
   });
@@ -207,56 +274,113 @@ describe('veterinaire repasse membre (trou voisin de m-7)', () => {
   });
 });
 
-describe('parite : la visibilite calculee en SQL est celle de AccessService.farmIds', () => {
-  it('rf_scope_visible_farms(user) = farmIds(user) sans les fermes possedees, pour un agent, un veterinaire, un membre, un admin', async () => {
+describe('borne de 1000 sans famine (revue v8 MIN-6)', () => {
+  it('au-dela de 1000, les fermes changees depuis le dernier pull passent en tete et les autres tournent avec le curseur', async () => {
+    const o = await org('Coop borne');
+    const owner = await login();
+    await member(owner.id, o, 'membre');
+    await consent(owner, o);
+    await sql(`INSERT INTO farms (id, owner_id, organisation_id, name, speculations, country, currency)
+               SELECT gen_random_uuid(), $1, $2, 'F' || g, ARRAY['volaille'], 'CM', 'XAF' FROM generate_series(1, 1003) g`, [owner.id, o]);
+    const ids = (await sql(`SELECT id FROM farms WHERE owner_id = $1`, [owner.id])).map((r) => r.id as string);
+    const agent = await login();
+    const mId = await member(agent.id, o, 'agent', ids);
+    await http.get('/v1/sync/pull?since=0&entities=reminders').set(agent.h).expect(200);
+    expect((await history(agent.id)).length).toBe(1003);
+    await asApp(`UPDATE memberships SET farmer_scope = '[]'::jsonb WHERE id = $1`, [mId]);
+    // A gap in the versions, then one farm detached: with a cursor in the gap, it is the only farm changed since the last pull.
+    await sql(`SELECT nextval('sync_version_seq') FROM generate_series(1, 5)`);
+    const moved = ids[0];
+    await sql(`UPDATE farms SET organisation_id = NULL WHERE id = $1`, [moved]);
+    const mv = Number((await sql(`SELECT sync_version FROM farms WHERE id = $1`, [moved]))[0].sync_version);
+    const at = async (since: number) => (await http.get(`/v1/sync/pull?since=${since}&entities=reminders`).set(agent.h).expect(200)).body.revoked_farm_ids as string[];
+    const a = await at(mv - 1);
+    const b = await at(mv - 2);
+    expect(a).toHaveLength(1000);
+    expect(a[0]).toBe(moved);
+    expect(b[0]).toBe(moved);
+    expect(new Set([...a, ...b]).size).toBeGreaterThan(1000); // another cursor names other farms: none is starved
+  });
+});
+
+describe('parite : la visibilite calculee en SQL est celle de AccessService.farmIds (revue v8 MIN-8)', () => {
+  it('rf_scope_visible_farms(user) = farmIds(user) sans les fermes possedees, et le pull livre farmIds(user), sur les cas limites', async () => {
     const o = await org('Coop parite');
+    const o2 = await org('Coop parite 2');
     const a = await sharedFarm(o, 'A');
     const b = await sharedFarm(o, 'B');
     await consent(b.owner, o, false, 'partage_veterinaire'); // B: organisation sharing only
     const c = await sharedFarm(o, 'C');
     await sql(`UPDATE memberships SET status = 'retire' WHERE user_id = $1`, [c.owner.id]); // C: owner no longer a member
+    const d = await sharedFarm(o, 'D');
+    await http.delete(`/v1/farms/${d.farmId}`).set(d.owner.h).expect(204); // D: deleted
+    const e = await sharedFarm(o, 'E');
+    await sql(`UPDATE farms SET organisation_id = NULL WHERE id = $1`, [e.farmId]); // E: no organisation any more
+    const f = await sharedFarm(o, 'F');
+    await sql(`UPDATE consents SET revoked_at = now() WHERE user_id = $1 AND scope = 'partage_organisation'`, [f.owner.id]); // F: consent revoked_at
+    const g = await sharedFarm(o2, 'G'); // G: other organisation
     const agent = await login();
-    await member(agent.id, o, 'agent', [a.farmId, b.farmId, c.farmId]);
+    await member(agent.id, o, 'agent', [a.farmId, b.farmId, c.farmId, d.farmId, e.farmId, f.farmId, g.farmId]); // G in scope but of o2
     const vet = await login();
     await member(vet.id, o, 'veterinaire');
+    const twoOrgs = await login();
+    await member(twoOrgs.id, o, 'agent', [a.farmId]);
+    await member(twoOrgs.id, o2, 'veterinaire');
+    const removed = await login();
+    const removedM = await member(removed.id, o, 'agent', [a.farmId]);
+    await sql(`UPDATE memberships SET status = 'retire', deleted_at = now() WHERE id = $1`, [removedM]);
     const plain = await login();
     await member(plain.id, o, 'membre');
     const admin = await login();
     await member(admin.id, o, 'admin');
     const access = app.get(AccessService);
-    for (const who of [agent, vet, plain, admin, a.owner]) {
+    for (const who of [agent, vet, twoOrgs, removed, plain, admin, a.owner]) {
       const owned = (await sql(`SELECT id FROM farms WHERE owner_id = $1`, [who.id])).map((r) => r.id);
       const expected = (await access.farmIds({ id: who.id })).filter((id: string) => !owned.includes(id)).sort();
       const got = (await sql(`SELECT farm_id FROM rf_scope_visible_farms($1) ORDER BY farm_id`, [who.id])).map((r) => r.farm_id);
       expect(got).toEqual(expected);
+      const delivered = await app.get(SyncService).deliveredFarms({ id: who.id });
+      expect(delivered.all.slice().sort()).toEqual((await access.farmIds({ id: who.id })).slice().sort());
+      expect(delivered.finance.slice().sort()).toEqual((await access.farmIds({ id: who.id }, { finance: true })).slice().sort());
     }
     expect((await sql(`SELECT farm_id FROM rf_scope_visible_farms($1)`, [agent.id])).map((r) => r.farm_id).sort()).toEqual([a.farmId, b.farmId].sort());
-    expect((await sql(`SELECT farm_id FROM rf_scope_visible_farms($1)`, [vet.id])).map((r) => r.farm_id)).toEqual([a.farmId]);
+    // F: only the organisation consent is revoked, the vétérinaire sharing still holds.
+    expect((await sql(`SELECT farm_id FROM rf_scope_visible_farms($1)`, [vet.id])).map((r) => r.farm_id).sort()).toEqual([a.farmId, f.farmId].sort());
+    expect((await sql(`SELECT farm_id FROM rf_scope_visible_farms($1)`, [twoOrgs.id])).map((r) => r.farm_id).sort()).toEqual([a.farmId, g.farmId].sort());
+    expect(await sql(`SELECT farm_id FROM rf_scope_visible_farms($1)`, [removed.id])).toEqual([]);
   });
 });
 
-describe('conservation et minimisation de l historique (loi 2024/017)', () => {
-  it('ne garde que des identifiants, un role et une date ; la purge nocturne retire un compte cloture et une ferme supprimee depuis plus de 5 ans', async () => {
-    const cols = (await sql(`SELECT column_name FROM information_schema.columns WHERE table_name = 'membership_scope_history' ORDER BY ordinal_position`)).map((r) => r.column_name);
-    expect(cols).toEqual(['id', 'user_id', 'farm_id', 'organisation_id', 'membership_id', 'role', 'created_at']);
+describe('conservation et minimisation de l historique (loi 2024/017, revue v8 MAJ-1)', () => {
+  it('identifiants, premier role, date ; la purge du proprietaire ne retire qu un compte clos depuis plus de 35 jours (preuve d audit) et une ferme supprimee depuis plus de 5 ans, et journalise chaque couple', async () => {
+    const cols = (await sql(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'membership_scope_history' ORDER BY ordinal_position`)).map((r) => r.column_name);
+    expect(cols).toEqual(['id', 'user_id', 'farm_id', 'organisation_id', 'first_membership_id', 'first_role', 'created_at']);
     const o = await org('Coop purge');
     const kept = await sharedFarm(o, 'Gardee');
     const old = await sharedFarm(o, 'Ancienne');
     const agent = await login();
     const closed = await login();
+    const recent = await login();
     await member(agent.id, o, 'agent', [kept.farmId, old.farmId]);
     await member(closed.id, o, 'agent', [kept.farmId]);
-    await cursor(agent);
-    await cursor(closed);
+    await member(recent.id, o, 'agent', [kept.farmId]);
+    for (const w of [agent, closed, recent]) await cursor(w);
     expect((await history(agent.id)).length).toBe(2);
-    expect((await history(closed.id)).length).toBe(1);
-    // A live line cannot be deleted, even by the owner account.
     await expect(sql(`DELETE FROM membership_scope_history WHERE user_id = $1`, [closed.id])).rejects.toThrow(/ajout seul/);
-    await sql(`UPDATE users SET deleted_at = now(), account_status = 'cloture' WHERE id = $1`, [closed.id]);
+    // Closed 36 days ago, with the deletion line of the nightly job just as old (written by the owner: the application role cannot antedate).
+    await sql(`UPDATE users SET deleted_at = now() - interval '36 days', account_status = 'cloture' WHERE id = $1`, [closed.id]);
+    await sql(`INSERT INTO audit_log (entity, entity_id, action, actor_role, at) VALUES ('users', $1, 'delete', 'systeme', now() - interval '36 days')`, [closed.id]);
+    // Closed 10 days ago: still inside the backups window, kept.
+    await sql(`UPDATE users SET deleted_at = now() - interval '10 days', account_status = 'cloture' WHERE id = $1`, [recent.id]);
+    await sql(`INSERT INTO audit_log (entity, entity_id, action, actor_role, at) VALUES ('users', $1, 'delete', 'systeme', now() - interval '10 days')`, [recent.id]);
     await sql(`UPDATE farms SET deleted_at = now() - interval '5 years 1 day' WHERE id = $1`, [old.farmId]);
-    expect(await app.get(RetentionService).purgeMembershipScopeHistory()).toBe(2);
+    await sql(`INSERT INTO audit_log (entity, entity_id, action, at) VALUES ('farms', $1, 'delete', now() - interval '5 years 1 day')`, [old.farmId]);
+    expect(await ownerPurge()).toBe(2);
     expect(await history(closed.id)).toEqual([]);
-    expect(await history(agent.id)).toEqual([{ farm_id: kept.farmId, role: 'agent' }]);
-    expect(await app.get(RetentionService).purgeMembershipScopeHistory()).toBe(0);
+    expect(await history(recent.id)).toEqual([{ farm_id: kept.farmId, first_role: 'agent' }]);
+    expect(await history(agent.id)).toEqual([{ farm_id: kept.farmId, first_role: 'agent' }]);
+    const logged = await sql(`SELECT diff FROM audit_log WHERE entity = 'membership_scope_history' AND action = 'purge' AND (diff->>'user_id' = ANY($1))`, [[closed.id, agent.id]]);
+    expect(logged.map((r) => `${r.diff.user_id}:${r.diff.farm_id}`).sort()).toEqual([`${agent.id}:${old.farmId}`, `${closed.id}:${kept.farmId}`].sort());
+    expect(await ownerPurge()).toBe(0);
   });
 });

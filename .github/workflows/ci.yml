@@ -27,7 +27,12 @@ jobs:
         working-directory: apps/api
     env:
       DATABASE_URL: postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test
-      TEST_DATABASE_URL: postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test
+      # Les deux roles de la production (revue v8 MAJ-3) : migrations et verifications avec le proprietaire, API avec le role applicatif.
+      # Sans eux, les tests de droits du role applicatif ECHOUENT en CI (test/db-harness.ts, requireTwoRoles) au lieu d'etre sautes.
+      # Mots de passe de la base jetable du job uniquement.
+      TEST_DATABASE_URL: postgres://rf_owner:ci-owner@localhost:5432/recallfarm_test
+      TEST_APP_DATABASE_URL: postgres://rf_app:ci-app@localhost:5432/recallfarm_test
+      DB_APP_ROLE: rf_app
       PACKS_DIR: ${{ github.workspace }}/packages/params/packs
       JWT_ACCESS_SECRET: ci-access
       JWT_REFRESH_SECRET: ci-refresh
@@ -35,6 +40,20 @@ jobs:
       OTP_DEV_ECHO: "true"
     steps:
       - uses: actions/checkout@v4
+      - name: Roles rf_owner et rf_app (comme infra/postgres/init/02-roles.sh)
+        env: { PGPASSWORD: recallfarm }
+        run: |
+          psql -h localhost -U recallfarm -d recallfarm_test -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE rf_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'ci-owner';
+          CREATE ROLE rf_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'ci-app';
+          GRANT pg_read_all_stats TO rf_owner;
+          ALTER DATABASE recallfarm_test OWNER TO rf_owner;
+          ALTER SCHEMA public OWNER TO rf_owner;
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+          REVOKE CONNECT ON DATABASE recallfarm_test FROM PUBLIC;
+          GRANT CONNECT ON DATABASE recallfarm_test TO rf_owner, rf_app, recallfarm;
+          GRANT USAGE ON SCHEMA public TO rf_app;
+          SQL
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: apps/api/package-lock.json }
       - run: npm ci

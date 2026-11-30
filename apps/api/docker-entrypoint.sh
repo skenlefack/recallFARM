@@ -4,6 +4,7 @@
 #   docker-entrypoint.sh migrate   -> service compose `migrate` (execution unique) : migrations avec le compte PROPRIETAIRE
 #                                     (MIGRATION_DATABASE_URL), rejeu des droits du role applicatif (DB_APP_ROLE), puis seed si autorise
 #                                     (SEED_ON_START). C'est le SEUL conteneur qui recoit les identifiants rf_owner.
+#   docker-entrypoint.sh purge-scope-history -> purge de membership_scope_history, compte PROPRIETAIRE (cron de l'hote, service migrate).
 #   docker-entrypoint.sh <commande> -> mode API (defaut : node dist/main.js) : AUCUNE migration. Le conteneur ne doit recevoir ni
 #                                     identifiant du proprietaire, ni mot de passe du superutilisateur : le PID 1 (tini) garde l'environnement
 #                                     d'origine, lisible par /proc/1/environ sous le meme uid que Node ; les retirer apres coup ne suffirait pas.
@@ -38,6 +39,12 @@ if [ "${1:-}" = "migrate" ]; then
   fi
   echo "[entrypoint] migrate : termine"
   exit 0
+fi
+
+# Purge de membership_scope_history (migration 018, revue v8 MAJ-1) : compte PROPRIETAIRE, lancee par le cron de l'hote
+# (`docker compose run --rm migrate purge-scope-history`, make purge-scope-history). L'API, elle, n'a pas le droit de la lancer.
+if [ "${1:-}" = "purge-scope-history" ]; then
+  exec node dist/scripts/purge-scope-history.js
 fi
 
 # Mode API : refus des variables d'exploitation (noms seulement dans le message, jamais les valeurs).

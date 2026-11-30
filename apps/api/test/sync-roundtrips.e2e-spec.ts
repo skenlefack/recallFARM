@@ -127,8 +127,8 @@ const N = 20;
 /** Vaccination with protocol: reminders created then updated (measured exactly, N = 20). */
 const VACCINATION_BOUND = 10.4;
 const measured: number[] = [];
-/** Pull: round trips per request (measured exactly; m-7: full 7 -> 8, the scope history is recorded at every pull; incremental 8 -> 8). */
-const PULL_BOUND = { full: 8, incremental: 8 };
+/** Pull: round trips per request (measured exactly). Revue v8 MAJ-2: the delivered farms and their recording are ONE statement (owned + rf_sync_record_visible) instead of two farmIds queries: full 7 -> 6, incremental 8 -> 7. */
+const PULL_BOUND = { full: 6, incremental: 7 };
 
 describe('sync : allers-retours SQL par changement (borne superieure)', () => {
   for (const type of TYPES) {

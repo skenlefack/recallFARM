@@ -8,7 +8,8 @@ import { Client } from 'pg';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { OPEN_PAYMENT_STATUSES } from '../src/billing/billing.service';
 import { undoThrough } from './migration-steps';
-import { RESET_SQL, appUrl } from './db-harness';
+import { RESET_SQL, appUrl, requireTwoRoles } from './db-harness';
+import { SCOPE_HISTORY_FUNCTIONS } from '../src/database/migrations/1761500000018-MembershipScopeHistory';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 Object.assign(process.env, {
@@ -321,65 +322,82 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     }
   });
 
-  it('MembershipScopeHistory (m-7) : up, down, up ; up amorce l historique avec la visibilite actuelle et ce que l ancienne requete nommait ; rf_app en lecture seule', async () => {
-    const exists = async () => (await q<{ t: string | null }>(`SELECT to_regclass('membership_scope_history')::text AS t`))[0].t;
-    const fns = async () =>
-      (await q<{ proname: string }>(`SELECT proname FROM pg_proc WHERE proname IN ('rf_scope_visible_farms', 'rf_sync_revoked_farm_ids', 'rf_purge_membership_scope_history', 'rf_scope_history_guard') ORDER BY proname`)).map((r) => r.proname);
-    const allFns = ['rf_purge_membership_scope_history', 'rf_scope_history_guard', 'rf_scope_visible_farms', 'rf_sync_revoked_farm_ids'];
-    expect(await exists()).toBe('membership_scope_history');
+  it('MembershipScopeHistory (m-7, revue v8) : up, down, up ; down garde la table hors de portee de rf_app, up la reprend et complete l amorce ; rf_app en lecture seule', async () => {
+    const where = async () => (await q<{ t: string | null }>(`SELECT n.nspname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'membership_scope_history'`))[0]?.t ?? null;
+    const allFns = ['rf_purge_membership_scope_history', 'rf_scope_history_guard', 'rf_scope_history_purgeable', 'rf_scope_visible_farms', 'rf_sync_record_visible', 'rf_sync_revoked_farm_ids'];
+    const fns = async () => (await q<{ proname: string }>(`SELECT proname FROM pg_proc WHERE proname = ANY($1) ORDER BY proname`, [allFns])).map((r) => r.proname);
+    expect(await where()).toBe('public');
     expect(await fns()).toEqual(allFns);
-    for (const fn of ['rf_scope_visible_farms(uuid)', 'rf_sync_revoked_farm_ids(uuid, uuid[], bigint)', 'rf_purge_membership_scope_history()']) {
+    for (const fn of SCOPE_HISTORY_FUNCTIONS) {
       expect((await q<{ ok: boolean }>(`SELECT has_function_privilege('public', $1, 'EXECUTE') AS ok`, [fn]))[0].ok).toBe(false);
       expect((await q<{ conf: string }>(`SELECT proconfig::text AS conf FROM pg_proc WHERE oid = $1::regprocedure`, [fn]))[0].conf).toContain('search_path=pg_catalog, public, pg_temp');
     }
 
     // Former data: an organisation, a sharing owner, an agent who sees the farm now, an agent taken out of the scope (trace in audit_log only),
-    // a vétérinaire who was a member while the sharing held.
+    // a vétérinaire who was a member while the sharing held; and, NOT to be engraved (MIN-2): a farm of another organisation whose owner
+    // consented to the first one, and an agent whose membership ended before the consent was given.
     const user = async () => (await q<{ id: string }>(`INSERT INTO users (phone) VALUES ($1) RETURNING id`, [`+2376920${String(Math.floor(Math.random() * 1e5)).padStart(5, '0')}`]))[0].id;
     const o = (await q<{ id: string }>(`INSERT INTO organisations (name, country, currency) VALUES ('Coop migration 018', 'CM', 'XAF') RETURNING id`))[0].id;
+    const ob = (await q<{ id: string }>(`INSERT INTO organisations (name, country, currency) VALUES ('Coop migration 018 B', 'CM', 'XAF') RETURNING id`))[0].id;
     const owner = await user();
-    const [seeing, removed, vet] = [await user(), await user(), await user()];
+    const [seeing, removed, vet, ended] = [await user(), await user(), await user(), await user()];
     const farm = randomUUID();
+    const farmB = randomUUID();
     await q(`INSERT INTO memberships (user_id, organisation_id, role, status) VALUES ($1, $2, 'membre', 'actif')`, [owner, o]);
+    await q(`INSERT INTO memberships (user_id, organisation_id, role, farmer_scope, status, created_at, deleted_at) VALUES ($1, $2, 'agent', $3::jsonb, 'retire', now() - interval '3 days', now() - interval '2 days')`, [ended, o, JSON.stringify([farm])]);
     for (const scope of ['partage_organisation', 'partage_veterinaire']) {
       await q(`INSERT INTO consents (user_id, organisation_id, scope, granted, text_version) VALUES ($1, $2, $3, true, 'v1')`, [owner, o, scope]);
     }
     await q(`INSERT INTO farms (id, owner_id, organisation_id, name, speculations, country, currency) VALUES ($1, $2, $3, 'Ferme 018', ARRAY['volaille'], 'CM', 'XAF')`, [farm, owner, o]);
-    await q(`INSERT INTO memberships (user_id, organisation_id, role, farmer_scope, status) VALUES ($1, $2, 'agent', $3::jsonb, 'actif')`, [seeing, o, JSON.stringify([farm])]);
+    await q(`INSERT INTO farms (id, owner_id, organisation_id, name, speculations, country, currency) VALUES ($1, $2, $3, 'Ferme 018 B', ARRAY['volaille'], 'CM', 'XAF')`, [farmB, owner, ob]);
+    await q(`INSERT INTO memberships (user_id, organisation_id, role, farmer_scope, status) VALUES ($1, $2, 'agent', $3::jsonb, 'actif')`, [seeing, o, JSON.stringify([farm, farmB])]);
     const removedM = (await q<{ id: string }>(`INSERT INTO memberships (user_id, organisation_id, role, status) VALUES ($1, $2, 'agent', 'actif') RETURNING id`, [removed, o]))[0].id;
-    await q(`INSERT INTO audit_log (entity, entity_id, action, diff) VALUES ('memberships', $1, 'update', $2::jsonb)`, [removedM, JSON.stringify({ removed_farm_ids: [farm] })]);
+    await q(`INSERT INTO audit_log (entity, entity_id, action, diff) VALUES ('memberships', $1, 'update', $2::jsonb)`, [removedM, JSON.stringify({ removed_farm_ids: [farm, farmB] })]);
     await q(`INSERT INTO memberships (user_id, organisation_id, role, status, created_at) VALUES ($1, $2, 'veterinaire', 'retire', now() - interval '1 day')`, [vet, o]);
-    const recorded = async () =>
-      (await q<{ user_id: string }>(`SELECT user_id FROM membership_scope_history WHERE farm_id = $1 ORDER BY user_id`, [farm])).map((r) => r.user_id);
+    const recorded = async (f = farm) =>
+      (await q<{ user_id: string }>(`SELECT user_id FROM membership_scope_history WHERE farm_id = $1 ORDER BY user_id`, [f])).map((r) => r.user_id);
+    // A line only a pull could have written (not derivable from the current state nor from audit_log): it must survive down/up (MIN-4).
+    const pulled = randomUUID();
+    await q(`INSERT INTO membership_scope_history (user_id, farm_id, organisation_id, first_role) VALUES ($1, $2, $3, 'veterinaire')`, [pulled, farm, o]);
 
     const ds = createDataSource(TEST_DB);
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'MembershipScopeHistory1761500000018');
       expect(undone).toEqual(['MembershipScopeHistory1761500000018']);
-      expect(await exists()).toBeNull();
+      expect(await where()).toBe('rf_backup');
       expect(await fns()).toEqual([]);
+      // Out of reach of the application role during the rollback window.
+      const role = process.env.DB_APP_ROLE;
+      if (role) expect((await q<{ ok: boolean }>(`SELECT has_schema_privilege($1, 'rf_backup', 'USAGE') AS ok`, [role]))[0].ok).toBe(false);
       // Down touches no business data.
-      expect((await q(`SELECT 1 FROM memberships WHERE organisation_id = $1`, [o])).length).toBe(4);
+      expect((await q(`SELECT 1 FROM memberships WHERE organisation_id = $1`, [o])).length).toBe(5);
       expect((await q(`SELECT 1 FROM audit_log WHERE entity_id = $1`, [removedM])).length).toBe(1);
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
       await ds.destroy();
     }
-    expect(await exists()).toBe('membership_scope_history');
+    expect(await where()).toBe('public');
+    expect((await q<{ n: number }>(`SELECT count(*)::int AS n FROM pg_namespace WHERE nspname = 'rf_backup'`))[0].n).toBe(0);
     expect(await fns()).toEqual(allFns);
-    expect(await recorded()).toEqual([seeing, removed, vet].sort());
-    expect((await q(`SELECT 1 FROM membership_scope_history WHERE user_id = $1`, [owner])).length).toBe(0);
-    // The rights of the application role are replayed after the migrations (runMigrations): SELECT only on the history.
-    await runMigrations(TEST_DB);
-    const role = process.env.DB_APP_ROLE;
-    if (role) {
+    expect(await recorded()).toEqual([seeing, removed, vet, pulled].sort());
+    expect(await recorded(farmB)).toEqual([]);
+    expect((await q(`SELECT 1 FROM membership_scope_history WHERE user_id = ANY($1)`, [[owner, ended]])).length).toBe(0);
+    // The rights of the application role: withdrawn by the migration itself (MIN-5), and by the grants replayed after the migrations.
+    if (requireTwoRoles()) {
+      const role = process.env.DB_APP_ROLE as string;
       const priv = async (p: string) => (await q<{ ok: boolean }>(`SELECT has_table_privilege($1, 'membership_scope_history', $2) AS ok`, [role, p]))[0].ok;
+      for (const p of ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) expect(await priv(p)).toBe(false); // before the grants block
+      await runMigrations(TEST_DB);
       expect(await priv('SELECT')).toBe(true);
       for (const p of ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) expect(await priv(p)).toBe(false);
       expect((await q<{ n: number }>(`SELECT count(*)::int AS n FROM information_schema.column_privileges WHERE grantee = $1 AND table_name = 'membership_scope_history' AND privilege_type = 'INSERT'`, [role]))[0].n).toBe(0);
-      expect((await q<{ ok: boolean }>(`SELECT has_function_privilege($1, 'rf_sync_revoked_farm_ids(uuid, uuid[], bigint)', 'EXECUTE') AS ok`, [role]))[0].ok).toBe(true);
-      expect((await q<{ ok: boolean }>(`SELECT has_function_privilege($1, 'rf_scope_visible_farms(uuid)', 'EXECUTE') AS ok`, [role]))[0].ok).toBe(false);
+      const exec = async (fn: string) => (await q<{ ok: boolean }>(`SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok`, [role, fn]))[0].ok;
+      expect(await exec('rf_sync_record_visible(uuid)')).toBe(true);
+      expect(await exec('rf_sync_revoked_farm_ids(uuid, uuid[], bigint)')).toBe(true);
+      expect(await exec('rf_purge_membership_scope_history()')).toBe(false);
+      expect(await exec('rf_scope_visible_farms(uuid)')).toBe(false);
+      expect(await exec('rf_scope_history_purgeable(uuid, uuid)')).toBe(false);
     }
   });
 });

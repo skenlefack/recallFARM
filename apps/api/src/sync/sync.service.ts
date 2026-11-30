@@ -91,6 +91,8 @@ const STUCK_AFTER = 3;
 
 /** Receipts are written (and rows read back) every SEGMENT changes: bounds the work replayed after a crash. */
 const SEGMENT = 50;
+/** Bound of `revoked_farm_ids` per pull (rf_sync_revoked_farm_ids returns one more row to detect the truncation). */
+export const REVOKED_MAX = 1000;
 const RETRY_AFTER_S = 5;
 /** Server-owned bookkeeping the device does not need in the push acknowledgement. */
 const ACK_SKIP = new Set(['id', 'created_by', 'updated_by', 'last_device_id', 'client_rev', 'deleted_at', 'geog', 'key_hash', 'sync_version']);
@@ -640,18 +642,38 @@ export class SyncService {
   }
 
   /**
-   * Farms of other owners that the caller (agent, vétérinaire) may hold on the phone and no longer sees; the device purges them
-   * (EF-CON-02, M6 D3, m-5, F2, m-7). One SQL round trip: `rf_sync_revoked_farm_ids` (migration 018, SECURITY DEFINER) first records in
-   * `membership_scope_history` the farms the caller sees NOW (computed by the database from the account id, never from what the API passes),
-   * then, for an incremental pull, returns the recorded farms no longer visible. The application role cannot write that table: a forged or
-   * missing audit line changes nothing, and a vétérinaire made « membre » is named like an agent out of scope.
-   * Named: still in the organisation it was seen in (at every pull while the cause holds; the purge is idempotent), deleted or moved away
-   * since the last pull (once). Never a farm the caller owns, never a farm he could not see (F2 by construction). Bounded to 1000.
-   * `visible` (what this pull delivers) can only narrow the answer. Called at every pull: a full pull (since = 0) records and returns [].
+   * Farms the pull delivers, from ONE source (revue v8 MAJ-2): the farms the caller owns, plus the farms of other owners he sees through an
+   * organisation, as computed AND recorded in `membership_scope_history` by `rf_sync_record_visible` (migration 018, SECURITY DEFINER) in the
+   * same statement. Whatever is delivered is therefore recorded, and can be named in `revoked_farm_ids` later. One SQL round trip (the
+   * former two `AccessService.farmIds` calls). `finance` = owned + farms seen as an agent (a vétérinaire does not read finances, 01 §3.2).
+   * The rule is the SQL copy of AccessService.farmIds (parity e2e test, sec-scope-history).
    */
-  private async revokedFarmIds(user: AuthUser, visible: string[], since: number): Promise<string[]> {
-    const rows: Array<{ id: string }> = await this.ds.query(`SELECT id FROM rf_sync_revoked_farm_ids($1, $2::uuid[], $3) AS id`, [user.id, visible, since]);
-    return rows.map((r) => r.id);
+  async deliveredFarms(user: AuthUser): Promise<{ all: string[]; finance: string[] }> {
+    const rows: Array<{ id: string; role: string }> = await this.ds.query(
+      `SELECT o.id, 'owner' AS role FROM (SELECT f.id FROM farms f WHERE f.owner_id = $1 AND f.deleted_at IS NULL ORDER BY f.created_at) o
+       UNION ALL SELECT v.farm_id, v.role FROM rf_sync_record_visible($1) v`,
+      [user.id],
+    );
+    return { all: rows.map((r) => r.id), finance: rows.filter((r) => r.role !== 'veterinaire').map((r) => r.id) };
+  }
+
+  /**
+   * Farms of other owners that the caller (agent, vétérinaire) received in a pull (or held when migration 018 ran) and no longer sees; the
+   * device purges them (EF-CON-02, M6 D3, m-5, F2, m-7). Read from `membership_scope_history`, which the application role can only read:
+   * a forged or missing audit line changes nothing, and a vétérinaire made « membre » is named like an agent out of scope.
+   * Named: still in the organisation it was seen in (at every pull while the cause holds; the purge is idempotent), deleted or moved away since
+   * the last pull (once). Never a farm the caller owns. `delivered` (this pull) can only narrow the answer. Incremental pulls only.
+   * Bounded to 1000: the farms changed since the last pull first, then an order that changes with the cursor (every farm named in turn).
+   * Residue (docs/security/modele-menace-revocation.md): the application role writes memberships and consents, so it can make a real but
+   * short-lived visibility recorded (the farm is then named), or delete a farm outright (it can no longer be named).
+   */
+  private async revokedFarmIds(user: AuthUser, delivered: string[], since: number): Promise<string[]> {
+    if (since <= 0) return [];
+    const rows: Array<{ id: string }> = await this.ds.query(`SELECT id FROM rf_sync_revoked_farm_ids($1, $2::uuid[], $3) AS id`, [user.id, delivered, since]);
+    if (rows.length > REVOKED_MAX) {
+      this.logger.warn(`revoked_farm_ids tronquee a ${REVOKED_MAX} pour le compte ${user.id} : les suivantes viendront aux prochains pulls`);
+    }
+    return rows.slice(0, REVOKED_MAX).map((r) => r.id);
   }
 
   /**
@@ -666,8 +688,8 @@ export class SyncService {
     // Cursor bound: never past the lowest version still held by a transaction in flight (it may commit after this pull: RG-SYN-01).
     // Read BEFORE the rows, so that whatever is at or below the bound has committed and is visible to the queries below.
     const cap = Math.max(since, await this.safeCursor());
-    const farmIds = await this.access.farmIds(user);
-    const financeIds = await this.access.farmIds(user, { finance: true });
+    // Recorded BEFORE anything is delivered (MAJ-2): the delivered farms are a subset of the scope history by construction.
+    const { all: farmIds, finance: financeIds } = await this.deliveredFarms(user);
     type Change = { entity: string; op: 'upsert' | 'delete'; id: string; sync_version: number; data: Record<string, unknown> };
     const all: Change[] = [];
     let more = false;

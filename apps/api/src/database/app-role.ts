@@ -28,8 +28,11 @@ export const APPEND_ONLY_SERVER_COLUMNS: readonly string[] = ['id', 'at', 'creat
  */
 export const READ_ONLY_TABLES: readonly string[] = ['typeorm_migrations', 'membership_scope_history'];
 
-/** Fonctions SECURITY DEFINER (migrations 017, 018) : EXECUTE retire a PUBLIC, accorde nommement au role applicatif. */
-export const DEFINER_FUNCTIONS: readonly string[] = ['rf_purge_audit_log', 'rf_sync_cursor_hold_age', 'rf_sync_revoked_farm_ids', 'rf_purge_membership_scope_history'];
+/**
+ * Fonctions SECURITY DEFINER (migrations 017, 018) : EXECUTE retire a PUBLIC, accorde nommement au role applicatif. La purge de
+ * `membership_scope_history` n'y est PAS (revue v8 MAJ-1) : elle est lancee par le proprietaire (mode `purge-scope-history` du service migrate).
+ */
+export const DEFINER_FUNCTIONS: readonly string[] = ['rf_purge_audit_log', 'rf_sync_cursor_hold_age', 'rf_sync_record_visible', 'rf_sync_revoked_farm_ids'];
 
 const ROLE = /^[a-z_][a-z0-9_]{0,62}$/;
 
@@ -138,7 +141,11 @@ export async function assertLeastPrivilegeRole(ds: DataSource, env: NodeJS.Proce
                 UNION SELECT p.proowner FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public'
                 UNION SELECT datdba FROM pg_database WHERE datname = current_database()
                 UNION SELECT nspowner FROM pg_namespace WHERE nspname = 'public') own
-              JOIN pg_roles o ON o.oid = own.oid WHERE o.oid <> r.oid AND pg_has_role(current_user, o.oid, 'MEMBER')) AS member_of_owners
+              JOIN pg_roles o ON o.oid = own.oid WHERE o.oid <> r.oid AND pg_has_role(current_user, o.oid, 'MEMBER')) AS member_of_owners,
+            (SELECT string_agg(t.relname, ', ' ORDER BY t.relname) FROM pg_class t JOIN pg_namespace n ON n.oid = t.relnamespace
+              WHERE n.nspname = 'public' AND t.relname = ANY (ARRAY[${list(READ_ONLY_TABLES)}])
+                AND (has_table_privilege(current_user, t.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+                     OR has_any_column_privilege(current_user, t.oid, 'INSERT, UPDATE'))) AS writable_read_only
        FROM pg_roles r WHERE r.rolname = current_user`,
   )) as Array<{
     who: string;
@@ -148,6 +155,7 @@ export async function assertLeastPrivilegeRole(ds: DataSource, env: NodeJS.Proce
     owned_objects: number;
     owned_functions: number;
     member_of_owners: string | null;
+    writable_read_only?: string | null;
   }>;
   const problems: string[] = [];
   if (row.rolsuper) problems.push('superutilisateur');
@@ -155,6 +163,7 @@ export async function assertLeastPrivilegeRole(ds: DataSource, env: NodeJS.Proce
   if (row.rolcreaterole) problems.push('CREATEROLE');
   if (row.owned_objects > 0) problems.push(`proprietaire de ${row.owned_objects} table(s), vue(s) ou sequence(s)`);
   if (row.owned_functions > 0) problems.push(`proprietaire de ${row.owned_functions} fonction(s)`);
+  if (row.writable_read_only) problems.push(`autorise a ecrire dans une table en lecture seule (${row.writable_read_only})`);
   if (row.member_of_owners) problems.push(`membre d'un role proprietaire (${row.member_of_owners}) : SET ROLE le rendrait proprietaire`);
   if (!problems.length) return;
   const msg = `le role de connexion de l'API ("${row.who}") est ${problems.join(', ')} : il contournerait le trigger et le journal d'audit (DISABLE TRIGGER, session_replication_role) et lirait les secrets du serveur. Utiliser le role applicatif (DATABASE_URL) et reserver le proprietaire a MIGRATION_DATABASE_URL (docs/DEPLOIEMENT.md, role applicatif)`;

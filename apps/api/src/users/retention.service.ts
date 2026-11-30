@@ -11,7 +11,7 @@ const affected = (result: unknown): number => (typeof result === 'number' ? resu
 
 /**
  * Nightly job (03:00): account deletions whose 30-day withdrawal period is over (EF-CON-04), purge of exports, anonymisation of
- * old delivery logs, purge of leads, analytics events, audit lines and scope history past their retention (dossier 08 GOV-07, registry in
+ * old delivery logs, purge of leads, analytics events and audit lines past their retention (dossier 08 GOV-07, registry in
  * data-registry.ts, loi 2024/017).
  */
 @Injectable()
@@ -32,7 +32,7 @@ export class RetentionService {
     await this.purgeLeads();
     await this.purgeAnalyticsEvents();
     await this.purgeAuditLog();
-    await this.purgeMembershipScopeHistory();
+    // membership_scope_history is purged by the OWNER (migrate service, mode purge-scope-history), never by the API (revue v8 MAJ-1).
   }
 
   /**
@@ -223,18 +223,6 @@ export class RetentionService {
     const rows: Array<{ n: number }> = await this.ds.query(`SELECT rf_purge_audit_log() AS n`);
     const count = Number(rows[0]?.n ?? 0);
     this.logger.log(`purgeAuditLog: ${count} ligne(s) supprimee(s)`);
-    return count;
-  }
-
-  /**
-   * Scope history of the devices (migration 018, m-7, registry T-12): through the SECURITY DEFINER function, the application role has no
-   * DELETE on the table. Lines of a closed account (no device can pull any more: run after purgeExpiredDeletions, so the same night) and of a
-   * farm gone or deleted for more than 5 years. The trigger refuses any other deletion.
-   */
-  async purgeMembershipScopeHistory(): Promise<number> {
-    const rows: Array<{ n: number }> = await this.ds.query(`SELECT rf_purge_membership_scope_history() AS n`);
-    const count = Number(rows[0]?.n ?? 0);
-    this.logger.log(`purgeMembershipScopeHistory: ${count} ligne(s) supprimee(s)`);
     return count;
   }
 }
