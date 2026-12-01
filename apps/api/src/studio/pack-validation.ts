@@ -113,7 +113,7 @@ export function validatePack(
     if (seen.has(key)) out.push({ path: `${p}.code`, message: `doublon ${key}` });
     seen.add(key);
     const isOverride = inherited.has(`${o.kind}:${o.code}`) || inherited.has(key);
-    for (const prop of ['when', 'expr']) if (o[prop] !== undefined) checkExpr(o[prop], `${p}.${prop}`, out);
+    for (const prop of ['when', 'warn', 'expr']) if (o[prop] !== undefined) checkExpr(o[prop], `${p}.${prop}`, out);
     if (!isOverride && o.kind === 'kpi' && o.expr === undefined) out.push({ path: `${p}.expr`, message: 'expression obligatoire' });
     if (!isOverride && o.kind === 'alert_rule' && o.when === undefined) out.push({ path: `${p}.when`, message: 'condition obligatoire' });
     if (o.kind === 'sensor_profile' && (o.default_alert as { when?: unknown })?.when !== undefined) {

@@ -40,3 +40,15 @@ describe('checkExpr — source length (Q-PAR-WF-03)', () => {
     expect(errorsOf(doc([wf]))).toContainEqual({ path: 'objects[0].transitions[0].guard', message: 'expression trop longue (budget) : 1001 caractères, 1000 au plus' });
   });
 });
+
+describe('checkExpr — warn (Q-PAR-WF-05 e)', () => {
+  it('checks `warn` like `when` and `expr`: length, syntax and functions', () => {
+    const over = `size([${Array(494).fill('1').join(',')}]) >= 0 `;
+    const rule = (warn: unknown) => doc([{ kind: 'alert_rule', code: 'a', when: 'true', warn }]);
+    expect(errorsOf(rule('reading.value > 31'))).toEqual([]);
+    expect(errorsOf(rule(over))).toEqual([{ path: 'objects[0].warn', message: 'expression trop longue (budget) : 1001 caractères, 1000 au plus' }]);
+    expect(errorsOf(rule('inconnue(1)'))).toEqual([{ path: 'objects[0].warn', message: 'fonction inconnue : inconnue' }]);
+    expect(errorsOf(rule('1 +'))).toEqual([expect.objectContaining({ path: 'objects[0].warn' })]);
+    expect(errorsOf(rule(3))).toEqual([{ path: 'objects[0].warn', message: 'expression attendue (chaîne)' }]);
+  });
+});
