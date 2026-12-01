@@ -24,7 +24,9 @@ Fusion clé par clé, du général au particulier :
 Règles exactes (texte de `resolution.ts`, référence ; le Dart les applique à l'identique depuis le 2026-12-01,
 Q-PAR-WF-04, cas `Q-PAR-WF-04 (1)` à `(7)` de `vectors/resolution.json`) — pour chaque propriété du niveau inférieur,
 dans cet ordre, la première étape qui s'applique décide :
-1. `override` : un niveau inférieur peut **ajouter** des politiques pour des clés non encore gouvernées (resserrement) ;
+1. `override` : un **réglage de ferme** ne déclare jamais de politique : `override` y est refusé (propriété `override`,
+   raison `verrouillee`) et rien n'est ajouté (partie ferme de Q-PAR-WF-05 b, livrée le 2026-12-01, revue
+   v9-resolution-f B1). Sinon, un niveau inférieur peut **ajouter** des politiques pour des clés non encore gouvernées (resserrement) ;
    une clé déjà gouvernée n'est jamais desserrée. L'objet résolu porte `override` = politiques en vigueur (absent s'il
    n'y en a aucune).
 2. `params` (objet des deux côtés) : chaque clé est contrôlée par `override["params.<clé>"]`, sinon `override["<clé>"]`.
@@ -36,10 +38,13 @@ dans cet ordre, la première étape qui s'applique décide :
 5. Politiques pointées `<propriété>.<sous-clé>` (objet des deux côtés) : chaque sous-clé est contrôlée par la sienne.
 5 bis. **Forme gouvernée** (Q-PAR-WF-05 f, livrée le 2026-12-01, cas `Q-PAR-WF-05 (f)` de `vectors/resolution.json`) :
    si la propriété porte au moins une politique pointée qui restreint (présente, non `null`, autre que `libre`), ou,
-   pour `params`, si une clé de l'ancien objet `params` est gouvernée (`override["params.<clé>"]`, sinon
+   pour `params`, si une clé de l'ancien **ou du nouvel** objet `params` est gouvernée (`override["params.<clé>"]`, sinon
    `override["<clé>"]`) autrement que `libre`, alors l'ancienne ou la nouvelle valeur n'étant pas un objet (sinon
    l'étape 2 ou 5 aurait décidé), toute la propriété est refusée, raison `verrouillee`.
 6. Sinon : remplacement.
+
+Toute lecture par clé (politiques, ancienne valeur) ne voit que les clés propres de l'objet : `constructor`,
+`toString` ou `__proto__` sont des clés ordinaires, sans politique implicite (revue v9-resolution-f m1).
 
 Contrôle d'une valeur sous une politique : `libre` ou absente → acceptée ; `verrouillee` → refusée ; `ajout_seulement`
 hors du cas 3 (valeur simple, élément sans `code` texte, champ d'élément) → refusée (`ajout_seulement`) ; `bornee` :
@@ -56,7 +61,7 @@ Contre-signé (architecte, 2026-12-01) : texte ci-dessus conforme à `resolution
   politique pointée autre que `libre` (ou, pour `params`, si une clé existante est gouvernée autrement que `libre`) et
   que l'ancienne ou la nouvelle valeur n'est pas un objet, toute la propriété est refusée, raison `verrouillee`.
   Aujourd'hui `{"recurring": null}` en réglage de ferme efface le rappel de rage de `chien_cm` sans rejet.
-- (b) **`override` traité en dernier** dans l'objet d'un niveau, quel que soit l'ordre des clés : les valeurs du niveau
+- (b) Partie ferme livrée le 2026-12-01 (étape 1). Reste à livrer : **`override` traité en dernier** dans l'objet d'un niveau, quel que soit l'ordre des clés : les valeurs du niveau
   sont contrôlées par les politiques déjà en vigueur, ses ajouts de politiques ne valent que pour les niveaux suivants
   (l'ordre des clés n'a pas de sens en JSON et `jsonb` le réécrit). Un `override` dans les réglages de ferme est
   refusé (propriété `override`, raison `verrouillee`) et n'apparaît pas dans l'objet résolu.

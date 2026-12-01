@@ -217,6 +217,47 @@ Résultat attendu : **0 ligne** ; sinon raccourcir la condition du capteur list�
 PostgreSQL 16 (1 001 unités dans `warn_when` ou `alert.when` : signalé ; 1 000 : rien ; capteur supprimé ignoré ;
 0 ligne sur le schéma migré).
 
+Réglages de ferme d'une forme désormais refusée (Q-PAR-WF-05 f et partie ferme de b, revue v9-resolution-f B1/M3) : à
+partir de cette version, une propriété à forme gouvernée (politique pointée, ou seuil de `params` gouverné) ne reçoit
+plus de valeur non objet, et un réglage de ferme ne déclare plus de politique (`override` refusé). Une ligne déjà
+enregistrée sous une de ces formes n'est pas supprimée : la propriété est ignorée à chaque résolution (rejet), sans
+bruit pour l'éleveur. **Avant le déploiement**, dans chaque environnement (pilote compris), relever ces lignes et coller
+le résultat dans le rapport de déploiement :
+```bash
+docker compose exec -T postgres psql -U recallfarm -d recallfarm <<'SQL'
+WITH pol AS (
+  SELECT DISTINCT (o ->> 'kind') || ':' || (o ->> 'code') AS ref,
+         CASE WHEN k LIKE '%.%' THEN split_part(k, '.', 1) ELSE 'params' END AS prop
+    FROM param_pack_versions v
+   CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(v.content -> 'objects') = 'array' THEN v.content -> 'objects' ELSE '[]'::jsonb END) AS o
+   CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(o -> 'override') = 'object' THEN o -> 'override' ELSE '{}'::jsonb END) AS k
+   WHERE v.status = 'publie'
+     AND (o -> 'override' -> k ->> 'policy') IS DISTINCT FROM 'libre'
+), objets AS (
+  SELECT fs.farm_id, e.key AS objet, e.value AS partiel
+    FROM farm_settings fs
+   CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(fs.overrides) = 'object' THEN fs.overrides ELSE '{}'::jsonb END) AS e
+   WHERE jsonb_typeof(e.value) = 'object'
+)
+SELECT o.farm_id, o.objet, p.key AS propriete, 'forme non objet (f)' AS motif, p.value AS valeur
+  FROM objets o
+ CROSS JOIN LATERAL jsonb_each(o.partiel) AS p
+  JOIN pol ON pol.ref = o.objet AND pol.prop = p.key
+ WHERE jsonb_typeof(p.value) <> 'object'
+UNION ALL
+SELECT o.farm_id, o.objet, 'override', 'politique declaree par la ferme (b)', o.partiel -> 'override'
+  FROM objets o
+ WHERE o.partiel ? 'override'
+ ORDER BY 1, 2, 3;
+SQL
+```
+Résultat attendu : 0 ligne. Sinon, pour chaque ferme listée : prévenir le propriétaire ou la coopérative, puis réécrire
+ses réglages sans la propriété en cause (`PUT /v1/farms/{id}/settings`, qui refuse désormais ces formes en 422). La
+requête ratisse large (toutes les versions publiées, tous les packs d'organisation ; une politique sans point compte
+pour `params`) : vérifier chaque ligne avant d'écrire à l'éleveur. Vérifiée sur PostgreSQL 16 : `recurring` `null` et
+`[400]`, `params` `5`, `override` déclaré par la ferme : signalés ; seuil objet dans les bornes, champ `libre`, étape
+modifiée (`route`), politique d'un brouillon, `overrides` non objet : ignorés ; 0 ligne sur le schéma migré après les e2e.
+
 ## 6. Sauvegardes et restauration (RB-05, RB-06)
 **Objectifs** (dossier 15 §2) : RPO 1 h, RTO 4 h, conservation 35 jours, copie chiffree hors de la VM.
 **Deux couches** (ADR-012) :
