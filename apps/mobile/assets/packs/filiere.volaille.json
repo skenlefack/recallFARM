@@ -1,6 +1,6 @@
 {
   "pack": "filiere.volaille",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "level": "filiere",
   "requires": { "global.core": "^1.0.0" },
   "speculations": ["volaille", "aviculture"],
@@ -40,9 +40,9 @@
     { "kind": "kpi", "code": "indice_consommation", "unit": "kg/kg", "expr": "subject.weight_gain_kg > 0 ? round(subject.cumulative_feed_kg / subject.weight_gain_kg, 2) : null", "thresholds": { "red": "> 2.2", "amber": "> 1.9" }, "production_type": "chair" },
 
     { "kind": "alert_rule", "code": "mortalite_journaliere", "source": "daily_logs", "when": "log.present_count > 0 && log.mortality / log.present_count * 100 >= params.seuil_mortalite_jour_pct", "severity": "critique", "propose": "disease_signal", "params": { "seuil_mortalite_jour_pct": 1 },
-      "override": { "seuil_mortalite_jour_pct": { "policy": "bornee", "min": 0.3, "max": 3 } } },
+      "override": { "seuil_mortalite_jour_pct": { "policy": "bornee", "min": 0.3, "max": 3 }, "when": { "policy": "verrouillee" }, "source": { "policy": "verrouillee" }, "severity": { "policy": "verrouillee" }, "propose": { "policy": "verrouillee" } } },
     { "kind": "alert_rule", "code": "chute_ponte", "source": "daily_logs", "when": "subject.production_type == 'ponte' && has(log.eggs) && log.present_count > 0 && log.eggs / log.present_count * 100 < params.seuil_ponte_pct", "severity": "attention", "params": { "seuil_ponte_pct": 60 },
-      "override": { "seuil_ponte_pct": { "policy": "libre" } } },
+      "override": { "seuil_ponte_pct": { "policy": "libre" }, "when": { "policy": "verrouillee" }, "source": { "policy": "verrouillee" }, "severity": { "policy": "verrouillee" }, "propose": { "policy": "verrouillee" } } },
 
     { "kind": "task_template", "code": "nettoyage_abreuvoirs", "trigger": { "type": "recurrent", "every_days": 1 }, "category": "hygiene" },
     { "kind": "task_template", "code": "pesee_hebdo_chair", "trigger": { "type": "recurrent", "every_days": 7 }, "category": "suivi", "production_type": "chair" },

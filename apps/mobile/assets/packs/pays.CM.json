@@ -1,6 +1,6 @@
 {
   "pack": "pays.CM",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "level": "pays",
   "requires": { "global.core": "^1.0.0" },
   "country": "CM",
@@ -40,7 +40,7 @@
         { "code": "rage_m3", "disease": "rage", "offset_days": 90, "route": "injection", "certificate": true }
       ],
       "recurring": { "disease": "rage", "every_days": 365, "after_step": "rage_m3", "route": "injection", "certificate": true },
-      "override": { "recurring.every_days": { "policy": "verrouillee" }, "steps": { "policy": "ajout_seulement" } } },
+      "override": { "species": { "policy": "verrouillee" }, "reference": { "policy": "verrouillee" }, "mandatory": { "policy": "verrouillee" }, "recurring": { "policy": "verrouillee" }, "recurring.every_days": { "policy": "verrouillee" }, "steps": { "policy": "ajout_seulement" }, "steps.disease": { "policy": "verrouillee" }, "steps.offset_days": { "policy": "verrouillee" }, "steps.certificate": { "policy": "verrouillee" }, "steps.route": { "policy": "libre" }, "steps.note": { "policy": "libre" } } },
 
     { "kind": "reminder_plan", "code": "plan_rappels_cm", "offsets_days": [-7, -1, 0, 3],
       "channels": { "-7": ["app"], "-1": ["app", "sms"], "0": ["app", "sms"], "3": ["app", "sms"] },

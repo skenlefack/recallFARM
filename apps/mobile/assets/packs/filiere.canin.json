@@ -1,6 +1,6 @@
 {
   "pack": "filiere.canin",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "level": "filiere",
   "requires": { "global.core": "^1.0.0" },
   "speculations": ["chien", "canin", "elevage_canin", "pension_canine", "dressage"],
@@ -29,7 +29,7 @@
       { "code": "notes", "type": "text", "label": "notes", "maps_to": "notes" }
     ] },
 
-    { "kind": "kpi", "code": "statut_rage", "expr": "has(subject.rabies_valid_until) ? (days_between(now, subject.rabies_valid_until) >= 0 ? 'a_jour' : 'expire') : 'inconnu'" },
+    { "kind": "kpi", "code": "statut_rage", "expr": "has(subject.rabies_valid_until) ? (days_between(now, subject.rabies_valid_until) >= 0 ? 'a_jour' : 'expire') : 'inconnu'", "override": { "expr": { "policy": "verrouillee" } } },
 
     { "kind": "workflow", "code": "boarding_admission", "states": ["demande", "admis", "differe", "sorti"],
       "guard": { "admis": "subject.rabies_status == 'a_jour'" } }
