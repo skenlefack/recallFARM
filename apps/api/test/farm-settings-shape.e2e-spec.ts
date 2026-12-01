@@ -132,3 +132,50 @@ describe('PUT /v1/farms/{id}/settings : forme d un objet gouverne (Q-PAR-WF-05 f
     expect(await sql(`SELECT 1 FROM param_override_events WHERE farm_id = $1`, [farmId])).toEqual([]);
   });
 });
+
+describe('audit des reglages de ferme enregistres (Q-PAR-WF-06 points 1-3, revue (f) M3/n1) : vrai moteur, lecture seule', () => {
+  it('replays stackFor + the route function on the stored rows: forms now refused are listed, legitimate ones are not', async () => {
+    /* eslint-disable @typescript-eslint/no-var-requires */
+    const { auditFarmSettings } = require('../src/params/farm-settings-audit');
+    const { ParamsService } = require('../src/params/params.service');
+    const { loadPacksFromDir } = require('../src/params/engine/packs-loader');
+    /* eslint-enable @typescript-eslint/no-var-requires */
+    const { farmId: ok } = await ownerWithFarm('+237690071101', 'chien');
+    const { farmId: bad } = await ownerWithFarm('+237690071102', 'chien');
+    const { farmId: poule } = await ownerWithFarm('+237690071103', 'volaille');
+    // Rows written before the new stack (the route refuses them now): inserted directly, as an older version stored them.
+    const store = (farmId: string, overrides: unknown) =>
+      sql(`INSERT INTO farm_settings (farm_id, overrides) VALUES ($1, $2::jsonb) ON CONFLICT (farm_id) DO UPDATE SET overrides = EXCLUDED.overrides`, [farmId, JSON.stringify(overrides)]);
+    await store(ok, { 'vaccination_protocol:chien_cm': { steps: [{ code: 'rage_m3', route: 'orale' }] } });
+    await store(bad, { 'vaccination_protocol:chien_cm': { override: { recurring: { policy: 'libre' } }, recurring: { after_step: 'x' } }, 'disease:inconnue': {} });
+    await store(poule, { 'alert_rule:mortalite_journaliere': { params: { seuil_mortalite_jour_pct: 2 }, severity: 'info' } });
+    const farms = await sql(
+      `SELECT f.id, f.country, f.speculations, f.organisation_id, s.overrides FROM farm_settings s JOIN farms f ON f.id = s.farm_id WHERE f.id = ANY($1) ORDER BY f.id`,
+      [[ok, bad, poule]],
+    );
+    const params = app.get(ParamsService);
+    const before = (await sql(`SELECT count(*)::int AS n FROM farm_settings`))[0].n;
+    const rows = await auditFarmSettings(farms, async (farm: unknown) => (await params.stackFor(farm)).map((p: { doc: unknown }) => p.doc), loadPacksFromDir());
+    const sorted = rows.filter((r: { farm_id: string }) => r.farm_id !== ok);
+    expect(sorted).toEqual(
+      expect.arrayContaining([
+        { farm_id: bad, object: 'disease:inconnue', property: null, reason: 'objet_inconnu' },
+        { farm_id: poule, object: 'alert_rule:mortalite_journaliere', property: 'severity', reason: 'verrouillee' },
+      ]),
+    );
+    expect(rows.filter((r: { farm_id: string }) => r.farm_id === ok)).toEqual([]);
+    expect(rows).toHaveLength(2);
+    // Without the unknown key, the engine lists the farm override and the locked recurrence (B1, M1).
+    await store(bad, { 'vaccination_protocol:chien_cm': { override: { recurring: { policy: 'libre' } }, recurring: { after_step: 'x' } } });
+    const again = await auditFarmSettings(
+      await sql(`SELECT f.id, f.country, f.speculations, f.organisation_id, s.overrides FROM farm_settings s JOIN farms f ON f.id = s.farm_id WHERE f.id = $1`, [bad]),
+      async (farm: unknown) => (await params.stackFor(farm)).map((p: { doc: unknown }) => p.doc),
+    );
+    expect(again).toEqual([
+      { farm_id: bad, object: 'vaccination_protocol:chien_cm', property: 'override', reason: 'verrouillee' },
+      { farm_id: bad, object: 'vaccination_protocol:chien_cm', property: 'recurring', reason: 'verrouillee' },
+    ]);
+    // Read only: nothing written by the audit.
+    expect((await sql(`SELECT count(*)::int AS n FROM farm_settings`))[0].n).toBe(before);
+  });
+});

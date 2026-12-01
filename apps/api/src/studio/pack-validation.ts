@@ -21,6 +21,13 @@ export const KNOWN_KINDS = [
 const POLICIES = ['libre', 'bornee', 'ajout_seulement', 'verrouillee'];
 const FIELD_TYPES = ['text', 'integer', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'boolean', 'photo', 'geo', 'rfid', 'qr', 'subject_ref', 'money', 'signature', 'computed'];
 
+/**
+ * Properties that carry an expression in a pack (checked by checkExpr below): object conditions and values (`when`,
+ * `warn`, `expr`), workflow guards (`guard`), form conditions (`visible_if`, `required_if`). Exported for the farm
+ * settings route (ADR-015, Q-PAR-WF-06 point 3): a farm never sets one of them, at any depth.
+ */
+export const EXPRESSION_PROPERTIES: readonly string[] = ['when', 'warn', 'expr', 'guard', 'visible_if', 'required_if'];
+
 function checkExpr(expr: unknown, path: string, out: ValidationIssue[]): void {
   if (typeof expr !== 'string') {
     out.push({ path, message: 'expression attendue (chaîne)' });

@@ -3,7 +3,7 @@
  * pour chaque emplacement d'expression d'un pack (kpi, regle d'alerte, formulaire, garde de workflow).
  */
 import { PackDoc } from '../params/engine/types';
-import { validatePack } from './pack-validation';
+import { EXPRESSION_PROPERTIES, validatePack } from './pack-validation';
 
 const doc = (objects: unknown[]): PackDoc => ({ pack: 'global.test', version: '1.0.0', level: 'global', objects } as unknown as PackDoc);
 const errorsOf = (d: PackDoc) => validatePack(d, { code: d.pack, level: 'global' }, (x) => [x], []).errors;
@@ -50,5 +50,11 @@ describe('checkExpr — warn (Q-PAR-WF-05 e)', () => {
     expect(errorsOf(rule('inconnue(1)'))).toEqual([{ path: 'objects[0].warn', message: 'fonction inconnue : inconnue' }]);
     expect(errorsOf(rule('1 +'))).toEqual([expect.objectContaining({ path: 'objects[0].warn' })]);
     expect(errorsOf(rule(3))).toEqual([{ path: 'objects[0].warn', message: 'expression attendue (chaîne)' }]);
+  });
+});
+
+describe('EXPRESSION_PROPERTIES (contrat des reglages de ferme, ADR-015)', () => {
+  it('is exactly the list of the contract, and each of them is checked by the studio', () => {
+    expect(EXPRESSION_PROPERTIES).toEqual(['when', 'warn', 'expr', 'guard', 'visible_if', 'required_if']);
   });
 });
