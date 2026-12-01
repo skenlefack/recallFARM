@@ -247,4 +247,68 @@ describe('devices.config : expressions controlees a l’ecriture (Q-PAR-WF-05 (e
     const row = (await owner.query(`SELECT last_value, status, config FROM devices WHERE id = $1`, [id])).rows[0];
     expect(row).toEqual({ last_value: 25, status: 'en_ligne', config: fixed });
   });
+
+  it('ingestion : capteur supprime entre le chargement et l’ecriture -> 401 comme un capteur inconnu, ligne supprimee intacte (n2)', async () => {
+    const id = randomUUID();
+    await owner.query(
+      `INSERT INTO devices (id, farm_id, type, name, metric, unit, config, key_hash, status, last_seen_at, last_value)
+       VALUES ($1, $2, 'sensor', 'Sonde retiree', 'temperature', '°C', '{}', $3, 'en_ligne', now() - interval '1 hour', 20)`,
+      [id, farmId, hashKey('rf-e2e-retiree')],
+    );
+    const alerts = app.get(AlertsService);
+    const original = alerts.deviceRule.bind(alerts);
+    const spy = jest.spyOn(alerts, 'deviceRule').mockImplementationOnce(async (farm: unknown, d: unknown) => {
+      await owner.query(`UPDATE devices SET deleted_at = now() WHERE id = $1`, [id]);
+      return original(farm, d);
+    });
+    try {
+      const r = await http.post('/v1/ingest/telemetry').set('x-device-key', 'rf-e2e-retiree').send({ device_id: id, metric: 'temperature', value: 27 }).expect(401);
+      expect(r.body).toEqual({ error: { code: 'UNAUTHENTICATED', message: 'Appareil inconnu ou clé invalide' } });
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+    const row = (await owner.query(`SELECT last_value, deleted_at IS NOT NULL AS deleted FROM devices WHERE id = $1`, [id])).rows[0];
+    expect(row).toEqual({ last_value: 20, deleted: true });
+    // Already deleted before loading: the same 401.
+    await http.post('/v1/ingest/telemetry').set('x-device-key', 'rf-e2e-retiree').send({ device_id: id, metric: 'temperature', value: 28 }).expect(401);
+  });
+
+  it('ingestion : depassement plus court que `for` sans alerte, puis alerte ouverte, puis retour sous le seuil (n3, RG-IOT)', async () => {
+    const id = randomUUID();
+    const config = { alert: { when: 'reading.value > 40', for: '15m', severity: 'critique' }, warn_when: 'reading.value > 35' };
+    await owner.query(
+      `INSERT INTO devices (id, farm_id, type, name, metric, unit, config, key_hash, status, last_seen_at, last_value)
+       VALUES ($1, $2, 'sensor', 'Sonde seuil', 'temperature', '°C', $3, $4, 'en_ligne', now(), 30)`,
+      [id, farmId, JSON.stringify(config), hashKey('rf-e2e-seuil')],
+    );
+    const send = (value: number, ts: Date) =>
+      http.post('/v1/ingest/telemetry').set('x-device-key', 'rf-e2e-seuil').send({ device_id: id, metric: 'temperature', value, ts: ts.toISOString() }).expect(202);
+    const state = async () => (await owner.query(`SELECT last_value, status, breach_since, config FROM devices WHERE id = $1`, [id])).rows[0];
+    const openAlerts = async () =>
+      (await owner.query(`SELECT severity, status, device_id FROM alert_events WHERE device_id = $1 AND status IN ('ouverte', 'escaladee', 'acquittee')`, [id])).rows;
+    const start = new Date(Date.now() - 20 * 60_000);
+
+    // First breach: breach_since = its timestamp, held 0 min < 15 min -> no alert.
+    const r1 = await send(45, start);
+    expect(r1.body).toEqual({ accepted: true, device_id: id, alert_id: null });
+    expect(await state()).toEqual({ last_value: 45, status: 'en_ligne', breach_since: start, config });
+    expect(await openAlerts()).toEqual([]);
+
+    // Still above 10 min later: 10 min < 15 min, breach_since kept, no alert.
+    const r2 = await send(46, new Date(start.getTime() + 10 * 60_000));
+    expect(r2.body.alert_id).toBeNull();
+    expect((await state()).breach_since).toEqual(start);
+
+    // 20 min after the first breach: >= 15 min -> critical alert opened, breach_since kept.
+    const r3 = await send(47, new Date(start.getTime() + 20 * 60_000 - 1000));
+    expect(r3.body.alert_id).toEqual(expect.any(String));
+    expect(await openAlerts()).toEqual([{ severity: 'critique', status: 'ouverte', device_id: id }]);
+    expect(await state()).toMatchObject({ last_value: 47, breach_since: start, config });
+
+    // Back under the threshold: breach_since cleared, config untouched.
+    const r4 = await send(30, new Date());
+    expect(r4.body.alert_id).toBeNull();
+    expect(await state()).toEqual({ last_value: 30, status: 'en_ligne', breach_since: null, config });
+  });
 });

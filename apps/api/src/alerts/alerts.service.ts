@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { createHash, randomUUID } from 'crypto';
-import { DataSource, In } from 'typeorm';
+import { DataSource, In, IsNull } from 'typeorm';
 import { AccessService, ORG_MANAGER_ROLES, orgSharedFarm } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { todayIn } from '../common/dates';
@@ -242,13 +242,17 @@ export class AlertsService {
       }
     }
     // Targeted update: the readings never rewrite config (a rule changed meanwhile survives, an old invalid rule is not re-checked).
-    await this.db.getRepository(Device).update(device.id, {
-      last_seen_at: device.last_seen_at,
-      last_value: device.last_value,
-      status: device.status,
-      breach_since: device.breach_since,
-    });
+    // Repository.update does not skip soft-deleted rows: deleted_at IS NULL is explicit.
+    const written = await this.db.getRepository(Device).update(
+      { id: device.id, deleted_at: IsNull() },
+      { last_seen_at: device.last_seen_at, last_value: device.last_value, status: device.status, breach_since: device.breach_since },
+    );
     await gatewayUpdate;
+    if (!written.affected) {
+      // Deleted between loading and writing: same answer as an unknown device (401), the deleted row is left as it is.
+      this.logger.warn(`ingest: device ${device.id} deleted while its reading was processed, state not updated`);
+      throw Errors.unauthenticated('Appareil inconnu ou clé invalide');
+    }
     return { accepted: true, device_id: device.id, alert_id: alert?.id ?? null };
   }
 
