@@ -182,6 +182,15 @@ enregistrés (`health_events` avec `protocol_step` ou `disease` + `event_date`),
    Dart : dans une étape, les champs sont examinés dans l'ordre `offset_days`, `code`, `disease` ; `step` vaut le `code`
    s'il est un texte (même vide), sinon `null` ; une récurrence `null` vaut absente, une récurrence non objet donne
    `recurring.every_days` et `recurring.disease`.)
+   Contre-signé (architecte, 2026-12-01) : règle 8 et précisions ci-dessus conformes à `reminders.ts`
+   (`protocolIssues`, `computeProtocolReminders`, `computeManualReminders`) et à `reminder_engine.dart`, relus ligne
+   à ligne. Précisions validées : ordre `offset_days`, `code`, `disease` ; `step` = code texte (même vide) sinon `null` ;
+   récurrence `null` = absente ; un nombre JSON à partie fractionnaire nulle (`7.0`) est un entier (le TS ne peut pas
+   le distinguer de `7`, le Dart l'accepte par `isIntegral`) ; une étape est écartée dès qu'un problème porte son `code`
+   (deux étapes de même code, l'une invalide : les deux écartées, identique TS et Dart). Une `event_date` horodatée
+   (`2026-01-10T08:00:00Z`) est ignorée : voulu (dates métier `YYYY-MM-DD`, colonne `date`, DTO `^\d{4}-\d{2}-\d{2}$`).
+   Écart connu non couvert par la règle 8 : référence absente (`null`) — le TS ne rend aucun rappel, le Dart calcule
+   encore la récurrence (Q-PAR-WF-10, à trancher avant le pilote).
 
 Sortie triée par `due_date` : `[{ step, disease, due_date, status, priority, kind: "protocole"|"recurrent"|"manuel" }]`.
 

@@ -42,6 +42,11 @@ Aucun ecran web ni mobile n'ecrit ces reglages aujourd'hui (route API seule) ; l
 - Ouvrir un reglage a la ferme = une politique explicite dans un pack publie (quatre yeux du studio), jamais du code.
   Ouvrir une expression a la ferme exigerait `checkExpr` + budget a la route et une nouvelle ADR.
 
+- **Element nouveau d'une liste `ajout_seulement` a la ferme** (Q-PAR-WF-08, 2026-12-01, revue v9-ferme-fermee B1) :
+  soumis aux politiques de champ `<liste>.<champ>`, champ sans politique ou `verrouillee` refuse, element entier ou rien
+  (ENGINES.md §1 « Element nouveau a la ferme ») ; defense du moteur de rappels (ENGINES.md §2 regle 8). Q-PAR-WF-09 :
+  2 vecteurs Q-PAR-WF-04 ajustes.
+
 ## Consequences
 - **Aucun ecran touche** ; aucun rappel ne change sur les telephones (packs embarques mis a jour seulement).
 - **Reglages deja enregistres jamais reecrits** (aucune migration destructive) : une entree devenue interdite est rejetee
