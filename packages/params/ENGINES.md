@@ -550,7 +550,8 @@ le studio la contrôle en plus (§7.6).
 
        Le rapport de contournement d'une validation, stocké dans `ParamTestRun.report`, reste ainsi sous 32 Ko dans le
        pire cas (mesuré à 14 Ko au plus). La sonde sum.ts passe de 487 Ko à 12,7 Ko.
-       *[Modifié après contre-signature (revue N14) : à revalider par l'architecte.]*
+       *[Contresigné par l'architecte le 2026-12-01 (revue N14) : un message précis ne couvre que les cibles qu'il
+       affiche, vérifié par le test à 16 cibles.]*
     4. **Budget** (revue N11) : l'analyse précise dispose d'un budget d'opérations unique, qui compte toutes les boucles
        coûteuses : parcours et points fixes (mots des ensembles de bits compris), boucle de la garde unique, unions des
        `G(f, T)` et construction des clés de cache. En production, il vaut 15 millions d'unités, calibré à environ
@@ -561,7 +562,7 @@ le studio la contrôle en plus (§7.6).
     *[Points 2 à 4 contresignés par l'architecte le 2026-12-01 (revue N11, N12, N13). Le budget de 15 millions est
     accepté : l'unité compte désormais les mots des ensembles de bits, environ 150 ms, chaque validation mesurée sous
     108 ms. Le repli est sûr à lui seul par l'argument du point 2 (N8), sans exception de couverture. Écart N13 accepté.
-    Garantie mise à jour après N14 (à revalider) : chaque paire à risque est nommée dans un message, ou sa cible figure
+    Garantie mise à jour après N14 et contresignée : chaque paire à risque est nommée dans un message, ou sa cible figure
     dans le résumé, ou elle est comptée dans « et N autres cibles » ; le résumé est borné ; le message d'interruption et
     les génériques restent.]*
     Calcul (aucun blocage de la boucle d'événements) : graphes sur les **paires d'états** (transitions parallèles
