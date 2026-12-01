@@ -524,19 +524,27 @@ le studio la contrôle en plus (§7.6).
     2. **Avertissement générique**, pour un workflow dont au moins une transition est gardée au niveau supérieur, alors
        que `transitions` n'y est pas `verrouillee` : un message par **paire d'états nouvelle ou affaiblie** du workflow
        résolu (voir l'élagage ci-dessous) dont la cible n'était **pas déjà atteignable sans garde** depuis la source au
-       niveau supérieur (une boucle, une sortie déjà libre ne sont pas signalées : revue N8), et que **aucun message
-       précis depuis la même source** ne couvre (revue N9). Le message nomme la paire et les transitions nouvelles ou
+       niveau supérieur (une boucle, une sortie déjà libre ne sont pas signalées : revue N8), sauf si un message précis
+       **affiché** depuis la même source **nomme sa cible** (revue N9 puis N12). Le message nomme la paire et les transitions nouvelles ou
        modifiées qui la portent (« surcharge d'un workflow gardé (s → t, transition x) : vérifiez qu'aucune garde n'est
        contournée ; seul transitions: verrouillee le garantit »). Sûr : un chemin de contournement porte au moins une
        paire nouvelle dont la cible n'était pas libre depuis la source (sinon chaque paire nouvelle se remplacerait par
        un chemin libre du niveau supérieur, d'où un chemin du niveau supérieur sans la garde). Ainsi tout contournement
        produit au moins un avertissement, y compris une garde affaiblie dans une conjonction (revue N6).
-    3. **Plafond** (revue N10) : au plus 20 messages de contournement par workflow, puis un message « contournements : et
-       N autres avertissements non détaillés pour ce workflow ».
-    Précision de l'architecte (N9) : l'exception « message précis depuis la même source » peut masquer un second
-    contournement porté par une autre paire de cette source ; il réapparaît en avertissement générique dès que le
-    premier est corrigé. La garantie « au moins un avertissement » vaut donc **par source**, pas par paire.
-    *[Points 2 et 3 contresignés par l'architecte le 2026-12-01 (revue N8, N9, N10).]*
+    3. **Plafond** (revue N10, N13) : au plus 20 messages de contournement par workflow, puis un message « contournements :
+       et N autres avertissements non détaillés pour ce workflow ; paires non détaillées : … ». On garde le plus long
+       préfixe de messages précis tel que chaque paire qu'il laisse non couverte garde son message générique dans le
+       plafond (places réservées aux génériques) ; si aucun arrangement ne le permet, la moitié des places va aux messages
+       précis et le résumé nomme toutes les paires coupées. La garantie « au moins un avertissement » vaut ainsi **par
+       paire** (nommée dans un message ou dans le résumé), et non plus par source.
+    4. **Budget** (revue N11) : l'analyse précise dispose d'un budget d'opérations unique, qui compte toutes les boucles
+       coûteuses : parcours et points fixes (mots des ensembles de bits compris), boucle de la garde unique, unions des
+       `G(f, T)` et construction des clés de cache. En production, il vaut 15 millions d'unités, calibré à environ
+       150 ms sur le poste de dev. La demande citait 5 millions, mais dans l'unité de l'ancien compteur, qui ne comptait
+       que les paires visitées. L'analyse précise s'arrête au-delà du budget, ou dès qu'il y a plus de 2 000 paires
+       nouvelles ou affaiblies. Rien de partiel n'est gardé : un message « analyse interrompue : workflow trop complexe »
+       est émis, puis le générique pour chaque paire nouvelle ou affaiblie non libre, sans l'exception de couverture.
+    *[Points 2 à 4 modifiés après contre-signature (revue N11, N12, N13) : à revalider par l'architecte.]*
     Calcul (aucun blocage de la boucle d'événements) : graphes sur les **paires d'états** (transitions parallèles
     regroupées, P ≤ V² paires) avec identifiants entiers et gardes en ensembles de bits (W = ⌈G / 32⌉ mots).
     Élagage sûr : seules les paires du workflow résolu **nouvelles ou affaiblies** (absentes au-dessus, ou portant une
@@ -549,22 +557,18 @@ le studio la contrôle en plus (§7.6).
     « gardes obligatoires » par source, O(passes × P × W), des parcours O(V + P) depuis chaque `t1` sans `g`, en cache
     et partagés entre départs ; pour les deux autres règles, par état de départ, O(V² × W) pour les `G(f, T)` (en cache
     par ensemble atteignable) et un parcours par ensemble de gardes distinct (en cache). Le résultat est mémorisé pour
-    les piles de pays successives d'une même validation. Contrôle en CI : un **compteur d'opérations** (paires visitées
-    par les parcours et les points fixes), déterministe, plafonné à 26 millions par analyse (deux fois le pire cas
-    mesuré : 13,2 millions, chaîne de 99 gardes + 100 gardes vers l'avant depuis 50 états, ajout depuis tous les états) ;
-    test « worst cases » de `pack-workflow-validation.spec.ts`. Mesure de temps en banc facultatif
-    (`WORKFLOWS_BENCH=1`) : poste de dev partagé, temps CPU, meilleur de 3, une analyse : de moins de 15 ms à 407 ms
-    selon la forme (100 états, 199 transitions + 1 ajoutée, gardes distinctes) ; la version précédente prenait 89 s sur
-    le pire cas de l'architecte. *[Mesure contresignée le 2026-12-01 (revue N7). Coût accepté pour ce lot : au plus
-    ~0,4 s de CPU synchrone, seulement pour un brouillon pathologique, réservé aux administrateurs, limité par
-    `StudioRunThrottlerGuard` sur `validate`, résultat mémorisé. Suite demandée avant le pilote (requests.md) :
-    budget d'opérations en production ; s'il est dépassé, l'analyse s'arrête et rend les avertissements génériques
-    par paire, qui restent sûrs à eux seuls (N8).]*
+    les piles de pays successives d'une même validation. Contrôle en CI : le **compteur du budget**, déterministe.
+    Pour chaque pire cas (100 états, 200 transitions au plus, gardes distinctes, `from` denses, cas des sondes perf4 et
+    n7), le test vérifie que le compteur reste sous le budget de production et que le mode est celui attendu (précis ou
+    repli) ; test « worst cases » de `pack-workflow-validation.spec.ts`. Mesure de temps en banc facultatif
+    (`WORKFLOWS_BENCH=1`) sur le poste de dev partagé : chaque validation tient en 108 ms au plus, repli compris. Avant
+    le budget, le pire cas prenait 3,8 s (sonde n7 : 99 + 100 transitions à `from` denses).
+    *[Mesure modifiée après contre-signature (revue N11) : à revalider. La suite « budget de production » de
+    requests.md est faite.]*
     Ces avertissements ne sont qu'une **aide** : seul `transitions: verrouillee` au niveau qui définit le workflow
     garantit qu'une garde ne peut pas être contournée.
-    Précision de l'architecte : l'avertissement générique est un repli **par workflow** ; un workflow qui porte déjà un
-    avertissement précis n'en reçoit pas, et c'est au niveau du workflow que « tout contournement produit au moins un
-    avertissement » est garanti.
+    Précision de l'architecte, dépassée depuis N9 et N12 (à revalider) : l'avertissement générique n'est plus un repli
+    par workflow mais un message **par paire** non couverte (point 2).
     *[Contre-signé par l'architecte le 2026-12-01 après la contre-revue v8-workflows (N1, N6, règle de la garde
     obligatoire, G(f, T), calcul) : argument d'élagage vérifié (contournement depuis un état qui n'est pas une source
     signalé), cas facture signalé, pire cas à 93 ms de CPU.]*

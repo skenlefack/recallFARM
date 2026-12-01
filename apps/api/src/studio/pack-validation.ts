@@ -302,8 +302,35 @@ function idGraph(raw: RawPair[], n: number, w: number): IdGraph {
  * States reachable from [s0] (included) without the transitions whose guards are all in [skip] (null: none removed,
  * 'free': every guarded transition removed). O(states + pairs).
  */
-/** Pairs visited by walk and must during the last analysis (N7: bounded by the announced complexity, checked by test). */
-let pairVisits = 0;
+/**
+ * Operation budget of one bypass analysis (N11): every costly loop spends units (walk and must: states and pairs
+ * visited, times the bitset words when they compare guards; the single-guard loop, the unions of G(f, T), the cache keys).
+ * Beyond the limit the precise analysis stops and the generic warning takes over (ENGINES.md §7.6).
+ */
+let bypassUnits = 0;
+let bypassLimit = Infinity;
+
+/** Production budget: about 150 ms of CPU on the dev workstation (calibrated on the worst cases: 15 million units). */
+export const BYPASS_BUDGET_DEFAULT = 15_000_000;
+let bypassBudget = BYPASS_BUDGET_DEFAULT;
+
+/** Sets the budget of the bypass analysis (tests, configuration); returns the previous one. */
+export function setBypassBudget(units: number): number {
+  const previous = bypassBudget;
+  bypassBudget = units;
+  return previous;
+}
+
+/** Raised when the budget is exhausted; caught by bypassMessages, which falls back to the generic warning. */
+class BypassBudgetExceeded extends Error {}
+
+function spend(units: number): void {
+  bypassUnits += units;
+  if (bypassUnits > bypassLimit) throw new BypassBudgetExceeded('budget');
+}
+
+/** New or weakened pairs examined by the precise analysis at most (N11); beyond, the generic warning only. */
+const MAX_PRECISE_PAIRS = 2000;
 
 function walk(g: IdGraph, n: number, w: number, s0: number, skip: Uint32Array | 'free' | null = null): Uint8Array {
   const seen = new Uint8Array(n);
@@ -313,7 +340,7 @@ function walk(g: IdGraph, n: number, w: number, s0: number, skip: Uint32Array | 
   stack[top++] = s0;
   while (top) {
     const s = stack[--top];
-    pairVisits += g.start[s + 1] - g.start[s];
+    spend(1 + (g.start[s + 1] - g.start[s]) * (skip !== null && skip !== 'free' ? w : 1));
     for (let p = g.start[s]; p < g.start[s + 1]; p++) {
       const t = g.to[p];
       if (seen[t]) continue;
@@ -354,7 +381,7 @@ function must(g: IdGraph, n: number, w: number, f: number, reach: Uint8Array): U
     head = (head + 1) % n;
     size--;
     queued[s] = 0;
-    pairVisits += g.start[s + 1] - g.start[s];
+    spend(1 + (g.start[s + 1] - g.start[s]) * w);
     for (let p = g.start[s]; p < g.start[s + 1]; p++) {
       const t = g.to[p];
       if (t === f || !reach[t]) continue;
@@ -406,40 +433,64 @@ const ADVICE = 'pour une règle qui ne doit pas être contournée, le niveau sup
  */
 let lastBypass: { key: string; result: BypassResult } | null = null;
 
-/** Precise messages, then generic entries (one per uncovered new or weakened pair), and the pairs visited. */
+/** Precise messages with the (departure, target) pairs they name, generic entries (one per new pair not free above). */
 interface BypassResult {
-  messages: Array<{ text: string; codes?: string[] }>;
-  pairVisits: number;
+  precise: Array<{ text: string; covers: string[] }>;
+  generic: Array<{ text: string; codes: string[]; pair: string; key: string }>;
+  interrupted: boolean;
+  units: number;
 }
 
 /** Maximum bypass messages per workflow (N10), the rest summed up in one last message. */
 export const BYPASS_MESSAGE_CAP = 20;
 
-/** Pairs visited by the last bypass analysis that was actually computed (not served by the memo). */
-export function lastBypassPairVisits(): number {
-  return lastBypass?.result.pairVisits ?? 0;
+/** Units spent by the last bypass analysis that was actually computed (not served by the memo). */
+export function lastBypassUnits(): number {
+  return lastBypass?.result.units ?? 0;
 }
 
+/**
+ * Bypass warnings of a workflow, at most BYPASS_MESSAGE_CAP plus a summary (N10, N13): a new pair is covered only when a
+ * SHOWN precise message from its source names its target (N12); the largest prefix of precise messages is kept such that
+ * every pair it leaves uncovered still gets its generic message within the cap (places reserved); when no arrangement
+ * can show them all, half the places go to precise messages and the summary names every pair that was cut.
+ */
 function bypassWarnings(o: Record<string, unknown>, up: unknown, resolved: unknown, path: string): ValidationIssue[] {
-  const key = JSON.stringify([up, resolved]);
-  if (lastBypass?.key !== key) {
-    pairVisits = 0;
-    const messages = bypassMessages(up, resolved);
-    lastBypass = { key, result: { messages, pairVisits } };
-  }
+  const key = `${bypassBudget}:${JSON.stringify([up, resolved])}`;
+  if (lastBypass?.key !== key) lastBypass = { key, result: bypassMessages(up, resolved, bypassBudget) };
+  const { precise, generic, interrupted } = lastBypass.result;
   const mine = transitionsOf(o);
-  const all = lastBypass.result.messages.map(({ text, codes }) => {
-    const own = codes ? mine.find(([t]) => codes.includes(String(t.code))) : undefined;
-    return { path: codes ? (own ? `${path}.transitions[${own[1]}]` : `${path}.transitions`) : path, message: text };
-  });
-  if (all.length <= BYPASS_MESSAGE_CAP) return all;
-  return [
-    ...all.slice(0, BYPASS_MESSAGE_CAP),
-    { path, message: `contournements : et ${all.length - BYPASS_MESSAGE_CAP} autres avertissements non détaillés pour ce workflow ; ${ADVICE}` },
-  ];
+  const genericIssue = (g: BypassResult['generic'][number]) => {
+    const own = mine.find(([t]) => g.codes.includes(String(t.code)));
+    return { path: own ? `${path}.transitions[${own[1]}]` : `${path}.transitions`, message: g.text };
+  };
+  const head: ValidationIssue[] = interrupted
+    ? [{ path, message: `analyse interrompue : workflow trop complexe (budget de ${bypassBudget} opérations dépassé) ; avertissement générique pour chaque paire nouvelle ; seul transitions: verrouillee garantit les gardes` }]
+    : [];
+  const cap = BYPASS_MESSAGE_CAP - head.length;
+  // Largest prefix of the precise messages such that it and the generic messages it leaves uncovered fit in the cap.
+  let k = Math.min(precise.length, cap);
+  const uncoveredBy = (n: number) => {
+    const covered = new Set(precise.slice(0, n).flatMap((m) => m.covers));
+    return generic.filter((g) => !covered.has(g.key));
+  };
+  while (k > 0 && k + uncoveredBy(k).length > cap) k--;
+  // No arrangement shows every uncovered pair: half of the places for precise messages, the rest for generic ones, and
+  // the summary names every pair that could not be detailed.
+  if (k === 0 && uncoveredBy(0).length > cap) k = Math.min(precise.length, Math.floor(cap / 2));
+  const gens = uncoveredBy(k);
+  const shownGen = gens.slice(0, cap - k);
+  const cutGen = gens.slice(cap - k);
+  const out = [...head, ...shownGen.map(genericIssue), ...precise.slice(0, k).map((m) => ({ path, message: m.text }))];
+  const cutPrecise = precise.length - k;
+  if (cutGen.length || cutPrecise) {
+    const pairs = cutGen.length ? ` ; paires non détaillées : ${cutGen.map((g) => g.pair).join(', ')}` : '';
+    out.push({ path, message: `contournements : et ${cutGen.length + cutPrecise} autres avertissements non détaillés pour ce workflow${pairs} ; ${ADVICE}` });
+  }
+  return out;
 }
 
-function bypassMessages(up: unknown, resolved: unknown): Array<{ text: string; codes?: string[] }> {
+function bypassMessages(up: unknown, resolved: unknown, budget: number): BypassResult {
   const path = '';
   const names: string[] = [];
   const ids = new Map<string, number>();
@@ -479,7 +530,7 @@ function bypassMessages(up: unknown, resolved: unknown): Array<{ text: string; c
     dTargets.push(p.to);
     dPairs.push(p);
   }
-  if (!dSources.length) return [];
+  if (!dSources.length) return { precise: [], generic: [], interrupted: false, units: 0 };
   const isDSource = new Uint8Array(n);
   for (const s0 of dSources) isDSource[s0] = 1;
   const U = idGraph(rawU, n, w);
@@ -487,135 +538,160 @@ function bypassMessages(up: unknown, resolved: unknown): Array<{ text: string; c
   const reachAbove: Array<Uint8Array | undefined> = new Array(n);
   const above = (s: number) => (reachAbove[s] ??= walk(U, n, w, s));
   const changed = new Uint8Array(n);
-  for (const t of dTargets) walk(R, n, w, t).forEach((v, i) => (changed[i] |= v));
-  // Guards of the upper pairs, by target state (any departure).
-  const intoBits = new Uint32Array(n * w);
-  for (const p of rawU) for (const g of p.guards) intoBits[p.to * w + (g >>> 5)] |= 1 << (g & 31);
-  const has = (b: Uint32Array, off: number, g: number) => (b[off + (g >>> 5)] & (1 << (g & 31))) !== 0;
-  const gftCache = new Map<string, { entering: Uint32Array; gft: Map<number, Uint32Array> }>();
-  const t1Walks = new Map<number, Uint8Array>();
-  const fromT1 = (t1: number, g: number) => {
-    const k = t1 * guardText.length + g;
-    let r = t1Walks.get(k);
-    if (!r) {
-      const skip = new Uint32Array(w);
-      skip[g >>> 5] |= 1 << (g & 31);
-      t1Walks.set(k, (r = walk(R, n, w, t1, skip)));
-    }
-    return r;
-  };
+  bypassUnits = 0;
+  bypassLimit = budget;
   const out: ValidationIssue[] = [];
-  const preciseFrom = new Uint8Array(n);
-  for (let f = 0; f < n; f++) {
-    const below = walk(R, n, w, f);
-    if (!dSources.some((s) => below[s])) continue;
-    const fromF = above(f);
-    const targets: number[] = [];
-    for (let t = 0; t < n; t++) if (t !== f && fromF[t] && below[t] && changed[t]) targets.push(t);
-    const reported = new Uint8Array(n);
-    // Single-guard rule at the sources of new or weakened pairs only, on paths that START with such a pair (f, t1): a
-    // bypass from any departure has a first such pair (s, t1) on its path, s being reached without g above, so g is
-    // mandatory from s to T as well (T reachable from s above) and the bypass is reported from s by its suffix; when T is
-    // not reachable from s above, the rules below or the generic warning report it. "The resolved workflow without g
-    // reaches T from t1" is a walk cached per (t1, g), shared by every departure.
-    if (targets.length && isDSource[f]) {
-      const mu = must(U, n, w, f, fromF);
-      const byGuard = new Map<number, string[]>();
-      for (const d of dPairs) {
-        if (d.from !== f) continue;
-        for (const t of targets) {
-          for (let i = 0; i < w; i++) {
-            for (let word = mu[t * w + i]; word !== 0; word &= word - 1) {
-              const g = i * 32 + (31 - Math.clz32(word & -word));
-              // The first pair must survive the removal of g, then the rest of the path in the resolved graph without g.
-              if (!(d.free || [...d.guards].some((x) => x !== g)) || !fromT1(d.to, g)[t]) continue;
-              const list = byGuard.get(g);
-              if (!list) byGuard.set(g, [names[t]]);
-              else if (!list.includes(names[t])) list.push(names[t]);
-              reported[t] = 1;
+  const covers: string[][] = [];
+  let interrupted = dPairs.length > MAX_PRECISE_PAIRS;
+  try {
+    if (interrupted) throw new BypassBudgetExceeded('pairs');
+    for (const t of dTargets) walk(R, n, w, t).forEach((v, i) => (changed[i] |= v));
+    // Guards of the upper pairs, by target state (any departure).
+    const intoBits = new Uint32Array(n * w);
+    for (const p of rawU) for (const g of p.guards) intoBits[p.to * w + (g >>> 5)] |= 1 << (g & 31);
+    const has = (b: Uint32Array, off: number, g: number) => (b[off + (g >>> 5)] & (1 << (g & 31))) !== 0;
+    const gftCache = new Map<string, { entering: Uint32Array; gft: Map<number, Uint32Array> }>();
+    const t1Walks = new Map<number, Uint8Array>();
+    const fromT1 = (t1: number, g: number) => {
+      const k = t1 * guardText.length + g;
+      spend(1);
+      let r = t1Walks.get(k);
+      if (!r) {
+        const skip = new Uint32Array(w);
+        skip[g >>> 5] |= 1 << (g & 31);
+        t1Walks.set(k, (r = walk(R, n, w, t1, skip)));
+      }
+      return r;
+    };
+    for (let f = 0; f < n; f++) {
+      const below = walk(R, n, w, f);
+      spend(dSources.length);
+      if (!dSources.some((s) => below[s])) continue;
+      const fromF = above(f);
+      const targets: number[] = [];
+      spend(n);
+      for (let t = 0; t < n; t++) if (t !== f && fromF[t] && below[t] && changed[t]) targets.push(t);
+      const reported = new Uint8Array(n);
+      // Single-guard rule at the sources of new or weakened pairs only, on paths that START with such a pair (f, t1): a
+      // bypass from any departure has a first such pair (s, t1) on its path, s being reached without g above, so g is
+      // mandatory from s to T as well (T reachable from s above) and the bypass is reported from s by its suffix; when T is
+      // not reachable from s above, the rules below or the generic warning report it. "The resolved workflow without g
+      // reaches T from t1" is a walk cached per (t1, g), shared by every departure.
+      if (targets.length && isDSource[f]) {
+        const mu = must(U, n, w, f, fromF);
+        const byGuard = new Map<number, string[]>();
+        for (const d of dPairs) {
+          if (d.from !== f) continue;
+          for (const t of targets) {
+            spend(w);
+            for (let i = 0; i < w; i++) {
+              for (let word = mu[t * w + i]; word !== 0; word &= word - 1) {
+                spend(1);
+                const g = i * 32 + (31 - Math.clz32(word & -word));
+                // The first pair must survive the removal of g, then the rest of the path in the resolved graph without g.
+                if (!(d.free || [...d.guards].some((x) => x !== g)) || !fromT1(d.to, g)[t]) continue;
+                const list = byGuard.get(g);
+                if (!list) byGuard.set(g, [names[t]]);
+                else if (!list.includes(names[t])) list.push(names[t]);
+                reported[t] = 1;
+              }
             }
           }
         }
-      }
-      for (const [g, ts] of [...byGuard].sort((a, b) => a[0] - b[0])) {
-        preciseFrom[f] = 1;
-        out.push({ path, message: `garde « ${guardText[g]} » contournée : depuis ${names[f]}, ${ts.join(', ')} reste atteignable sans elle, alors que le niveau supérieur l'exige ; ${ADVICE}` });
-      }
-    }
-    const walks = new Map<string, Uint8Array>();
-    const cached = (skip: Uint32Array) => {
-      const k = skip.join(',');
-      let r = walks.get(k);
-      if (!r) walks.set(k, (r = walk(R, n, w, f, skip)));
-      return r;
-    };
-    // Every upper path from f to T crosses a guard of G(f, T), none mandatory alone. G(f, T) = guards of the upper
-    // pairs (s, x) with s reachable from f and T reachable from x (x = T included).
-    // G(f, T) depends on f only through its upper reach: computed once per distinct reach set (one in a dense graph).
-    const unguarded = walk(U, n, w, f, 'free');
-    const reachKey = fromF.join('');
-    let byReach = gftCache.get(reachKey);
-    if (!byReach) {
-      const entering = new Uint32Array(n * w);
-      for (const p of rawU) if (fromF[p.from]) for (const g of p.guards) entering[p.to * w + (g >>> 5)] |= 1 << (g & 31);
-      gftCache.set(reachKey, (byReach = { entering, gft: new Map() }));
-    }
-    const anyGuard: string[] = [];
-    for (const t of targets) {
-      if (unguarded[t] || reported[t]) continue;
-      let gft = byReach.gft.get(t);
-      if (!gft) {
-        gft = new Uint32Array(w);
-        for (let x = 0; x < n; x++) {
-          if (x !== t && !(fromF[x] && above(x)[t])) continue;
-          for (let i = 0; i < w; i++) gft[i] |= byReach.entering[x * w + i];
+        for (const [g, ts] of [...byGuard].sort((a, b) => a[0] - b[0])) {
+          covers.push(ts.map((t) => `${names[f]}>${t}`));
+          out.push({ path, message: `garde « ${guardText[g]} » contournée : depuis ${names[f]}, ${ts.join(', ')} reste atteignable sans elle, alors que le niveau supérieur l'exige ; ${ADVICE}` });
         }
-        byReach.gft.set(t, gft);
       }
-      if (cached(gft)[t]) anyGuard.push(names[t]);
+      const walks = new Map<string, Uint8Array>();
+      const cached = (skip: Uint32Array) => {
+        spend(w);
+        const k = skip.join(',');
+        let r = walks.get(k);
+        if (!r) walks.set(k, (r = walk(R, n, w, f, skip)));
+        return r;
+      };
+      // Every upper path from f to T crosses a guard of G(f, T), none mandatory alone. G(f, T) = guards of the upper
+      // pairs (s, x) with s reachable from f and T reachable from x (x = T included).
+      // G(f, T) depends on f only through its upper reach: computed once per distinct reach set (one in a dense graph).
+      const unguarded = walk(U, n, w, f, 'free');
+      spend(n);
+      const reachKey = fromF.join('');
+      let byReach = gftCache.get(reachKey);
+      if (!byReach) {
+        const entering = new Uint32Array(n * w);
+        spend(rawU.length);
+        for (const p of rawU) if (fromF[p.from]) for (const g of p.guards) entering[p.to * w + (g >>> 5)] |= 1 << (g & 31);
+        gftCache.set(reachKey, (byReach = { entering, gft: new Map() }));
+      }
+      const anyGuard: string[] = [];
+      for (const t of targets) {
+        if (unguarded[t] || reported[t]) continue;
+        let gft = byReach.gft.get(t);
+        if (!gft) {
+          gft = new Uint32Array(w);
+          spend(n * w);
+          for (let x = 0; x < n; x++) {
+            if (x !== t && !(fromF[x] && above(x)[t])) continue;
+            for (let i = 0; i < w; i++) gft[i] |= byReach.entering[x * w + i];
+          }
+          byReach.gft.set(t, gft);
+        }
+        if (cached(gft)[t]) anyGuard.push(names[t]);
+      }
+      if (anyGuard.length) {
+        covers.push(anyGuard.map((t) => `${names[f]}>${t}`));
+        out.push({ path, message: `gardes contournées : depuis ${names[f]}, ${anyGuard.join(', ')} reste atteignable sans aucune des gardes des chemins du niveau supérieur ; ${ADVICE}` });
+      }
+      // Targets the upper level does not reach from f, but reaches through guarded transitions from other states.
+      spend(n);
+      for (let t = 0; t < n; t++) {
+        if (fromF[t] || !below[t] || !changed[t]) continue;
+        spend(w);
+        const into = intoBits.slice(t * w, t * w + w);
+        if (!into.some((x) => x !== 0) || !cached(into)[t]) continue;
+        const gs = guardText.filter((_, g) => has(into, 0, g));
+        covers.push([`${names[f]}>${names[t]}`]);
+        out.push({ path, message: `garde contournée : depuis ${names[f]}, ${names[t]} devient atteignable sans les gardes qui seules y mènent au niveau supérieur (« ${gs.join(' », « ')} ») ; ${ADVICE}` });
+      }
     }
-    if (anyGuard.length) {
-      preciseFrom[f] = 1;
-      out.push({ path, message: `gardes contournées : depuis ${names[f]}, ${anyGuard.join(', ')} reste atteignable sans aucune des gardes des chemins du niveau supérieur ; ${ADVICE}` });
-    }
-    // Targets the upper level does not reach from f, but reaches through guarded transitions from other states.
-    for (let t = 0; t < n; t++) {
-      if (fromF[t] || !below[t] || !changed[t]) continue;
-      const into = intoBits.slice(t * w, t * w + w);
-      if (!into.some((x) => x !== 0) || !cached(into)[t]) continue;
-      const gs = guardText.filter((_, g) => has(into, 0, g));
-      preciseFrom[f] = 1;
-      out.push({ path, message: `garde contournée : depuis ${names[f]}, ${names[t]} devient atteignable sans les gardes qui seules y mènent au niveau supérieur (« ${gs.join(' », « ')} ») ; ${ADVICE}` });
-    }
+  } catch (e) {
+    if (!(e instanceof BypassBudgetExceeded)) throw e;
+    interrupted = true;
   }
-  // Departures that received a precise message (N9: a new pair from such a departure is covered).
-  const messages: Array<{ text: string; codes?: string[] }> = out.map((x) => ({ text: x.message }));
-  // Generic warning (N8, N9): every new or weakened pair whose target the upper level did not already reach WITHOUT guard
-  // from its source (a loop, an exit already free are not reported), not covered by a precise message from its source,
-  // for a workflow guarded above whose `transitions` is not locked. Safe: a bypass path holds at least one such pair
-  // (otherwise each new pair could be replaced by a free upper path, giving an upper path without the guard).
+  const units = bypassUnits;
+  bypassLimit = Infinity;
+  // Interrupted: no precise message is kept (partial results could hide a pair), the generic warning covers everything.
+  const precise = interrupted ? [] : out.map((x, i) => ({ text: x.message, covers: covers[i] }));
+  // Generic entries (N8): every new or weakened pair whose target the upper level did not already reach WITHOUT guard from
+  // its source (a loop, an exit already free are not reported), for a workflow guarded above whose `transitions` is not
+  // locked. Safe: a bypass path holds at least one such pair (otherwise each new pair could be replaced by a free upper
+  // path, giving an upper path without the guard). Whether a precise message covers a pair is decided at display (N12).
+  const generic: BypassResult['generic'] = [];
   const guardedAbove = rawU.some((q) => q.guards.size > 0);
   const policy = ((up as { override?: Record<string, { policy?: unknown }> }).override ?? {}).transitions?.policy;
   if (guardedAbove && policy !== 'verrouillee') {
+    const upper = transitionsOf(up).map(([t]) => t);
+    const sameAsUpper = (t: Tr) =>
+      upper.some((u) => u.code === t.code && u.to === t.to && (u.guard ?? null) === (t.guard ?? null) && JSON.stringify([...new Set(u.from as unknown[])].sort()) === JSON.stringify([...new Set(t.from as unknown[])].sort()));
+    const changedTransitions = transitionsOf(resolved).map(([t]) => t).filter((t) => !sameAsUpper(t));
+    // At most V free walks (one per source), O(V x (V + P)): bounded by the structure limits, outside the budget.
     const freeAbove: Array<Uint8Array | undefined> = new Array(n);
     for (const d of dPairs) {
-      if (preciseFrom[d.from]) continue;
       if ((freeAbove[d.from] ??= walk(U, n, w, d.from, 'free'))[d.to]) continue;
-      // Transitions of the pair that are new or changed against the upper transition of the same code.
-      const upper = transitionsOf(up).map(([t]) => t);
-      const sameAsUpper = (t: Tr) =>
-        upper.some((u) => u.code === t.code && u.to === t.to && (u.guard ?? null) === (t.guard ?? null) && JSON.stringify([...new Set(u.from as unknown[])].sort()) === JSON.stringify([...new Set(t.from as unknown[])].sort()));
-      const codes = transitionsOf(resolved)
-        .map(([t]) => t)
-        .filter((t) => t.to === names[d.to] && Array.isArray(t.from) && t.from.includes(names[d.from]) && !sameAsUpper(t))
+      const codes = changedTransitions
+        .filter((t) => t.to === names[d.to] && Array.isArray(t.from) && t.from.includes(names[d.from]))
         .map((t) => String(t.code));
-      messages.push({
-        text: `surcharge d'un workflow gardé (${names[d.from]} → ${names[d.to]}, transition ${codes.join(', ')}) : vérifiez qu'aucune garde n'est contournée ; seul transitions: verrouillee le garantit`,
+      const pair = `${names[d.from]} → ${names[d.to]}`;
+      generic.push({
+        text: `surcharge d'un workflow gardé (${pair}, transition ${codes.join(', ')}) : vérifiez qu'aucune garde n'est contournée ; seul transitions: verrouillee le garantit`,
         codes,
+        pair,
+        key: `${names[d.from]}>${names[d.to]}`,
       });
     }
   }
-  return messages;
+  return { precise, generic, interrupted, units };
 }
 
 /**

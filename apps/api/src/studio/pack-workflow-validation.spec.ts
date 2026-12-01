@@ -9,7 +9,7 @@ import { loadPacksFromDir, loadVectors } from '../params/engine/packs-loader';
 import { resolvePacks } from '../params/engine/resolution';
 import { validateTransition } from '../params/engine/workflows';
 import { PackDoc, ParamObject } from '../params/engine/types';
-import { lastBypassPairVisits, resolvableDoc, validatePack, workflowIssues } from './pack-validation';
+import { BYPASS_BUDGET_DEFAULT, BYPASS_MESSAGE_CAP, lastBypassUnits, resolvableDoc, setBypassBudget, validatePack, workflowIssues } from './pack-validation';
 
 const v = loadVectors('workflows');
 const pension = v.workflows.pension as ParamObject;
@@ -424,6 +424,22 @@ describe('workflowIssues — warnings', () => {
       expect(r.filter(generic).map((w) => [w.path, w.message.split(' : ')[0]])).toEqual([['objects[0].transitions[1]', "surcharge d'un workflow gardé (differe → sorti, transition sortie_differe)"]]);
     });
 
+    it('N12: a precise message from demande naming autre does not cover the new pair demande -> admis (n7.ts)', () => {
+      const G3 = 'subject.g == 1';
+      const g = pack('global', [{
+        kind: 'workflow', code: 'w', states: ['demande', 'controle', 'admis', 'sorti', 'refuse', 'autre'], initial: 'demande', final: ['sorti', 'refuse'],
+        override: { transitions: { policy: 'ajout_seulement' } },
+        transitions: [
+          { code: 'a', from: ['demande'], to: 'controle', guard: G3 }, { code: 'b', from: ['controle'], to: 'admis', guard: 'subject.h == 1' },
+          { code: 'v', from: ['demande'], to: 'admis', guard: 'subject.v == 1' }, { code: 's', from: ['admis'], to: 'sorti' },
+          { code: 'r', from: ['demande', 'controle'], to: 'refuse' }, { code: 'q', from: ['demande'], to: 'autre', guard: 'subject.q == 1' }, { code: 'q2', from: ['autre'], to: 'refuse' },
+        ],
+      }], 'global.wf');
+      const w = issues(org([{ code: 'y', from: ['demande'], to: 'admis', guard: G3 }, { code: 'z', from: ['demande'], to: 'autre' }]), [g]).warnings;
+      expect(w.filter(precise).map((x) => x.message.split(' reste')[0])).toEqual(['garde « subject.q == 1 » contournée : depuis demande, autre']);
+      expect(w.filter(generic).map((x) => [x.path, x.message.split(' : ')[0]])).toEqual([['objects[0].transitions[0]', "surcharge d'un workflow gardé (demande → admis, transition y)"]]);
+    });
+
     it('the example pack: a loop, an exit already free, a change of actions get no warning (N8, relecteur fp.ts)', () => {
       const ds = example.objects[1];
       const camp = example.objects[2];
@@ -442,7 +458,7 @@ describe('workflowIssues — warnings', () => {
       const w = issues(pack('org', [{ kind: 'workflow', code: 'w', transitions: [{ code: 'z', from: st.slice(0, 99), to: 's1' }] }]), [up]).warnings;
       const bypassing = w.filter((x) => precise(x) || generic(x) || x.message.startsWith('contournements'));
       expect(bypassing).toHaveLength(21);
-      expect(bypassing[20].message).toMatch(/^contournements : et \d+ autres avertissements non détaillés pour ce workflow ; /);
+      expect(bypassing[20].message).toMatch(/^contournements : et \d+ autres avertissements non détaillés pour ce workflow/);
     });
 
     describe('worst cases (100 states, 199 upper transitions + 1 added, distinct guards)', () => {
@@ -462,39 +478,67 @@ describe('workflowIssues — warnings', () => {
         Array.from({ length: 100 }, (_, i) => ({ code: `g${i}`, from: nonFinal.slice(0, fromN), to: `s${toBase + (i % (99 - toBase))}`, guard: `subject.g == ${i}` }));
       const back = Array.from({ length: 100 }, (_, i) => ({ code: `b${i}`, from: nonFinal, to: `s${(i % 98) + 1}`, guard: `subject.b == ${i}` }));
       const ladder = Array.from({ length: 199 }, (_, i) => ({ code: `l${i}`, from: [`s${i % 99}`], to: `s${(i % 99) + 1}`, guard: `subject.l == ${i}` }));
-      const cases: Array<[string, unknown[], unknown[]]> = [
-        ['chaine + sauts, ajout ponctuel', sparse, [{ code: 'z', from: ['s0'], to: 's99' }]],
-        ['from denses, ajout ponctuel', sparse.map((t) => ({ ...t, from: nonFinal })), [{ code: 'z', from: ['s0'], to: 's99' }]],
-        ['from denses, ajout dense', sparse.map((t) => ({ ...t, from: nonFinal })), [{ code: 'z', from: nonFinal, to: 's99' }]],
-        ['une garde par paire, ajout dense', unique, [{ code: 'z', from: nonFinal, to: 's50' }]],
-        ['une garde par paire, ajout ponctuel', unique, [{ code: 'z', from: ['s3'], to: 's60' }]],
-        ['perf4 : chaine + retours denses, ajout dense', [...chain, ...back], [{ code: 'z', from: nonFinal, to: 's1' }]],
-        ['perf4 : chaine + 100 gardes vers l avant (50), ajout dense', [...chain, ...fwd(50, 50)], [{ code: 'z', from: nonFinal, to: 's2' }]],
-        ['perf4 : chaine + 100 gardes vers l avant (30)', [...chain, ...fwd(30, 30)], [{ code: 'z', from: nonFinal, to: 's2' }]],
-        ['perf4 : chaine + 100 gardes vers l avant (70)', [...chain, ...fwd(70, 70)], [{ code: 'z', from: nonFinal, to: 's2' }]],
-        ['perf4 : echelle, 2 gardes paralleles par pas', ladder, [{ code: 'z', from: nonFinal, to: 's1' }]],
+      // n7.ts (relecteur, N11): 99 upper transitions + 100 added with dense `from` (about 9 800 new pairs).
+      const n7 = Array.from({ length: 100 }, (_, i) => ({ code: `z${i}`, from: nonFinal, to: `s${(i % 99) + 1}` }));
+      // [label, upper, added, expected mode]: 'precis' = analysed within the budget; 'repli' = budget or pair bound exceeded.
+      const cases: Array<[string, unknown[], unknown[], 'precis' | 'repli']> = [
+        ['chaine + sauts, ajout ponctuel', sparse, [{ code: 'z', from: ['s0'], to: 's99' }], 'precis'],
+        ['from denses, ajout ponctuel', sparse.map((t) => ({ ...t, from: nonFinal })), [{ code: 'z', from: ['s0'], to: 's99' }], 'precis'],
+        ['from denses, ajout dense', sparse.map((t) => ({ ...t, from: nonFinal })), [{ code: 'z', from: nonFinal, to: 's99' }], 'precis'],
+        ['une garde par paire, ajout dense', unique, [{ code: 'z', from: nonFinal, to: 's50' }], 'precis'],
+        ['une garde par paire, ajout ponctuel', unique, [{ code: 'z', from: ['s3'], to: 's60' }], 'precis'],
+        ['perf4 : chaine + retours denses, ajout dense', [...chain, ...back], [{ code: 'z', from: nonFinal, to: 's1' }], 'precis'],
+        ['perf4 : echelle, 2 gardes paralleles par pas', ladder, [{ code: 'z', from: nonFinal, to: 's1' }], 'precis'],
+        ['perf4 : chaine + 100 gardes vers l avant (50), ajout dense', [...chain, ...fwd(50, 50)], [{ code: 'z', from: nonFinal, to: 's2' }], 'repli'],
+        ['perf4 : chaine + 100 gardes vers l avant (30)', [...chain, ...fwd(30, 30)], [{ code: 'z', from: nonFinal, to: 's2' }], 'repli'],
+        ['perf4 : chaine + 100 gardes vers l avant (70)', [...chain, ...fwd(70, 70)], [{ code: 'z', from: nonFinal, to: 's2' }], 'repli'],
+        ['n7 : chaine 99 + 100 ajouts a from dense', chain, n7, 'repli'],
       ];
       const analyse = (trs: unknown[], add: unknown[], tag: string) => {
         const up = pack('global', [{ kind: 'workflow', code: 'w', entity: tag, states: st, initial: 's0', final: ['s99'], transitions: trs, override: { transitions: { policy: 'ajout_seulement' } } }], 'global.big');
         const draft = pack('org', [{ kind: 'workflow', code: 'w', transitions: add }]);
         return validatePack(draft, { code: draft.pack, level: 'org' }, (d) => [up, d], []);
       };
-      /**
-       * Ceiling of pair visits (walk + must) for one analysis: twice the worst measured case (13.2 M visits, perf4 chain
-       * + 100 forward guards from 50 states; about 330 ms on the dev workstation). Deterministic, unlike a time bound (N7).
-       */
-      const PAIR_VISITS_CEILING = 26_000_000;
+      /** Largest single spend (one walk step over a dense state, bitset words included): the overshoot past the budget. */
+      const STEP = 1 + 100 * 7;
+      const interrupted = (r: ReturnType<typeof validatePack>) => r.warnings.some((w) => w.message.startsWith('analyse interrompue'));
 
-      it.each(cases)('%s: pair visits under the ceiling, a warning, the memo serves the other country stacks', (_l, trs, add) => {
+      it.each(cases)('%s: within the production budget (%s), at least one warning, memo for the other country stacks', (_l, trs, add, mode) => {
         const r = analyse(trs, add, 'ops');
-        const visits = lastBypassPairVisits();
-        expect(visits).toBeGreaterThan(0);
-        expect(visits).toBeLessThanOrEqual(PAIR_VISITS_CEILING);
+        const units = lastBypassUnits();
+        expect(units).toBeLessThanOrEqual(BYPASS_BUDGET_DEFAULT + STEP);
         expect(r.errors).toEqual([]);
-        expect(r.warnings.filter((w) => precise(w) || generic(w)).length).toBeGreaterThan(0);
-        // Second country stack, same workflows: served by the memo (no new visit counted).
+        expect(interrupted(r)).toBe(mode === 'repli');
+        if (mode === 'precis') expect(r.warnings.filter(precise).length).toBeGreaterThan(0);
+        else expect(r.warnings.filter(generic).length).toBeGreaterThan(0);
+        // Second country stack, same workflows: served by the memo (no new unit counted).
         analyse(trs, add, 'ops');
-        expect(lastBypassPairVisits()).toBe(visits);
+        expect(lastBypassUnits()).toBe(units);
+      });
+
+      it('a reduced budget falls back to the generic warning for every new pair not free above, without the N9 exception', () => {
+        const previous = setBypassBudget(1_000);
+        try {
+          const r = analyse(sparse, [{ code: 'z', from: ['s0'], to: 's99' }], 'small');
+          expect(lastBypassUnits()).toBeLessThanOrEqual(1_000 + STEP);
+          expect(r.warnings[0].message).toMatch(/^analyse interrompue : workflow trop complexe \(budget de 1000 opérations dépassé\)/);
+          expect(r.warnings.filter(precise)).toEqual([]);
+          expect(r.warnings.filter(generic).map((w) => w.message.split(' : ')[0])).toEqual(["surcharge d'un workflow gardé (s0 → s99, transition z)"]);
+        } finally {
+          setBypassBudget(previous);
+        }
+        // Back to the production budget: precise again.
+        expect(analyse(sparse, [{ code: 'z', from: ['s0'], to: 's99' }], 'back').warnings.filter(precise).length).toBeGreaterThan(0);
+      });
+
+      it('the n7 case (about 9 800 new pairs) falls back at once (pair bound), and names the pairs it cannot detail (N13)', () => {
+        const r = analyse(chain, n7, 'n7');
+        expect(lastBypassUnits()).toBe(0);
+        const bypassing = r.warnings.filter((w) => w.message.startsWith('analyse interrompue') || generic(w) || w.message.startsWith('contournements'));
+        expect(bypassing).toHaveLength(BYPASS_MESSAGE_CAP + 1);
+        expect(bypassing[0].message.startsWith('analyse interrompue')).toBe(true);
+        expect(bypassing.filter(generic)).toHaveLength(BYPASS_MESSAGE_CAP - 1);
+        expect(bypassing[BYPASS_MESSAGE_CAP].message).toMatch(/^contournements : et \d+ autres avertissements non détaillés pour ce workflow ; paires non détaillées : s\d+ → s\d+/);
       });
 
       // Opt-in bench (like test/perf): WORKFLOWS_BENCH=1 npx jest src/studio/pack-workflow-validation.spec.ts
@@ -508,7 +552,7 @@ describe('workflowIssues — warnings', () => {
             best = Math.min(best, (c1.user + c1.system) / 1000);
           }
           // eslint-disable-next-line no-console
-          console.log(`workflows studio, pire cas « ${label} » : ${best.toFixed(0)} ms CPU (meilleur de 3), ${lastBypassPairVisits()} paires visitees`);
+          console.log(`workflows studio, pire cas « ${label} » : ${best.toFixed(0)} ms CPU (meilleur de 3), ${lastBypassUnits()} unites`);
         }
       });
     });
