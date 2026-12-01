@@ -148,13 +148,17 @@ function mergeInto(entry: Entry, inc: ParamObject, byPack: string, rejected: Rej
   const reject = (property: string, reason: string) =>
     rejected.push({ kind: obj.kind, code: obj.code, property, by_pack: byPack, reason });
 
+  // Farm closed by default (Q-PAR-WF-06 point 2, ADR-015): at the farm level only, a property, a sub-key or a field of
+  // an existing element is accepted only under a present policy (that policy then applies: verrouillee refuses).
+  const closed = byPack === FARM_PACK;
+
   for (const [prop, rawValue] of Object.entries(inc)) {
     if (prop === 'kind' || prop === 'code') continue;
     const value = clone(rawValue);
 
     if (prop === 'override') {
       // A farm never declares policies: refused, nothing added (Q-PAR-WF-05 b, farm part; revue v9-resolution-f B1).
-      if (byPack === FARM_PACK) {
+      if (closed) {
         reject('override', 'verrouillee');
         continue;
       }
@@ -177,6 +181,11 @@ function mergeInto(entry: Entry, inc: ParamObject, byPack: string, rejected: Rej
       const target = old;
       for (const [k, v] of Object.entries(value)) {
         const p = pol(`params.${k}`) ?? pol(k);
+        // At the farm, a key without policy passes only under an explicit `libre` policy of `params` itself.
+        if (closed && p == null && policy?.policy !== 'libre') {
+          reject(`params.${k}`, 'verrouillee');
+          continue;
+        }
         const res = checkPolicy(p, own(target, k), v);
         if (res.ok) {
           put(target, k, v);
@@ -195,6 +204,11 @@ function mergeInto(entry: Entry, inc: ParamObject, byPack: string, rejected: Rej
         for (const [ik, iv] of Object.entries(item)) {
           if (ik === 'code') continue;
           const p = pol(`${prop}.${ik}`) ?? pol(ik);
+          // At the farm, changing a field of an existing element needs an explicit field policy (a new code is added).
+          if (closed && p == null) {
+            reject(`${prop}.${String(item.code)}.${ik}`, 'verrouillee');
+            continue;
+          }
           const res = checkPolicy(p, own(existing, ik), iv);
           if (res.ok) {
             put(existing, ik, iv);
@@ -211,7 +225,13 @@ function mergeInto(entry: Entry, inc: ParamObject, byPack: string, rejected: Rej
     } else if (dottedPolicies.length > 0 && isPlainObject(value) && isPlainObject(old)) {
       const target = old;
       for (const [k, v] of Object.entries(value)) {
-        const res = checkPolicy(pol(`${prop}.${k}`), own(target, k), v);
+        const p = pol(`${prop}.${k}`);
+        // At the farm, a sub-key without its own dotted policy is refused (the property itself has none: step 4).
+        if (closed && p == null) {
+          reject(`${prop}.${k}`, 'verrouillee');
+          continue;
+        }
+        const res = checkPolicy(p, own(target, k), v);
         if (res.ok) {
           put(target, k, v);
           accepted = true;
@@ -219,6 +239,9 @@ function mergeInto(entry: Entry, inc: ParamObject, byPack: string, rejected: Rej
       }
     } else if (governedShape(entry.policies, prop, old, value)) {
       // Old or new value not an object under a governed shape: the whole property is refused (Q-PAR-WF-05 f).
+      reject(prop, 'verrouillee');
+    } else if (closed) {
+      // No policy at all for this property: closed at the farm (Q-PAR-WF-06 point 2).
       reject(prop, 'verrouillee');
     } else {
       put(cur, prop, value);

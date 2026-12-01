@@ -204,6 +204,10 @@ class Resolver {
             kind: kind, code: code, property: property, byPack: by, reason: reason));
       }
 
+      // Farm closed by default (Q-PAR-WF-06 point 2, ADR-015): at the farm level only, a property, a sub-key or a
+      // field of an existing element is accepted only under a present policy (that policy then applies).
+      final closed = by == 'ferme';
+
       for (final entry in incoming.entries) {
         final prop = entry.key;
         if (prop == 'kind' || prop == 'code') continue;
@@ -213,7 +217,7 @@ class Resolver {
         // 0. A farm never declares policies: refused, nothing added (Q-PAR-WF-05 b, farm part; revue B1).
         // Otherwise a lower level may only add policies for keys not already governed (tightening).
         if (prop == 'override') {
-          if (by == 'ferme') {
+          if (closed) {
             reject('override', 'verrouillee');
             continue;
           }
@@ -233,8 +237,15 @@ class Resolver {
 
         if (prop == 'params' && value is Map && old is Map) {
           // 1. Alert-rule thresholds: params.<key> governed by override["params.<key>"], else override[<key>].
+          final paramsLibre = propPolicy is Map && propPolicy['policy'] == 'libre';
           value.forEach((k, v) {
-            final reason = _check(policy['params.$k'] ?? policy[k.toString()], old[k], v);
+            final p = policy['params.$k'] ?? policy[k.toString()];
+            // At the farm, a key without policy passes only under an explicit `libre` policy of `params` itself.
+            if (closed && p == null && !paramsLibre) {
+              reject('params.$k', 'verrouillee');
+              return;
+            }
+            final reason = _check(p, old[k], v);
             if (reason == null) {
               old[k.toString()] = v;
               accepted = true;
@@ -261,7 +272,13 @@ class Resolver {
             itemMap.forEach((f, fv) {
               final field = f.toString();
               if (field == 'code') return;
-              final reason = _check(policy['$prop.$field'] ?? policy[field], current[field], fv);
+              final p = policy['$prop.$field'] ?? policy[field];
+              // At the farm, changing a field of an existing element needs an explicit field policy.
+              if (closed && p == null) {
+                reject('$prop.$itemCode.$field', 'verrouillee');
+                return;
+              }
+              final reason = _check(p, current[field], fv);
               if (reason == null) {
                 current[field] = fv;
                 accepted = true;
@@ -282,7 +299,13 @@ class Resolver {
         } else if (hasDotted && value is Map && old is Map) {
           // 4. Dotted policies (e.g. `recurring.every_days`) → sub-property merge.
           value.forEach((k, v) {
-            final reason = _check(policy['$prop.$k'], old[k], v);
+            final p = policy['$prop.$k'];
+            // At the farm, a sub-key without its own dotted policy is refused.
+            if (closed && p == null) {
+              reject('$prop.$k', 'verrouillee');
+              return;
+            }
+            final reason = _check(p, old[k], v);
             if (reason == null) {
               old[k.toString()] = v;
               accepted = true;
@@ -293,8 +316,11 @@ class Resolver {
         } else if (_governedShape(policy, prop, old, value)) {
           // 5. Old or new value not an object under a governed shape: whole property refused (Q-PAR-WF-05 f).
           reject(prop, 'verrouillee');
+        } else if (closed) {
+          // 6. No policy at all: closed at the farm (Q-PAR-WF-06 point 2).
+          reject(prop, 'verrouillee');
         } else {
-          // 6. No policy: replaced.
+          // 7. No policy: replaced.
           existing[prop] = value;
           accepted = true;
         }

@@ -144,20 +144,24 @@ describe('alert parameters (params.<key>)', () => {
     const refused = resolvePacks([pack('global.a', 'global', [rule({ seuil: 2 }, { seuil: { policy: 'bornee', min: 1, max: 3 } })])], { 'alert_rule:r': { params: 5 } });
     expect(getObject<ParamObject>(refused, 'alert_rule', 'r')!.params).toEqual({ seuil: 2 });
     expect(refused.rejected).toEqual([{ kind: 'alert_rule', code: 'r', property: 'params', by_pack: 'ferme', reason: 'verrouillee' }]);
-    // params.<key> libre wins over <key> verrouillee: not governed, replaced.
-    const free = resolvePacks([pack('global.a', 'global', [rule({ seuil: 2 }, { 'params.seuil': { policy: 'libre' }, seuil: { policy: 'verrouillee' } })])], { 'alert_rule:r': { params: 5 } });
-    expect(getObject<ParamObject>(free, 'alert_rule', 'r')!.params).toBe(5);
+    // Pack levels stay open by default (the farm is closed, Q-PAR-WF-06): the (f) shape rule is shown at the org level.
+    const atOrg = (doc: ParamObject, partial: Record<string, unknown>) =>
+      resolvePacks([pack('global.a', 'global', [doc]), pack('org.o', 'org', [{ kind: 'alert_rule', code: 'r', ...partial } as ParamObject])]);
+    // params.<key> libre wins over <key> verrouillee: not governed, replaced (org) ; at the farm, closed by default.
+    const freeRule = rule({ seuil: 2 }, { 'params.seuil': { policy: 'libre' }, seuil: { policy: 'verrouillee' } });
+    expect(getObject<ParamObject>(atOrg(freeRule, { params: 5 }), 'alert_rule', 'r')!.params).toBe(5);
+    const free = resolvePacks([pack('global.a', 'global', [freeRule])], { 'alert_rule:r': { params: 5 } });
+    expect(getObject<ParamObject>(free, 'alert_rule', 'r')!.params).toEqual({ seuil: 2 });
+    expect(free.rejected).toEqual([{ kind: 'alert_rule', code: 'r', property: 'params', by_pack: 'ferme', reason: 'verrouillee' }]);
     // No existing params object: the keys of the new object count (revue m2), refused like the dotted form.
     const none = resolvePacks([pack('global.a', 'global', [rule(null, { seuil: { policy: 'verrouillee' } })])], { 'alert_rule:r': { params: { seuil: 9 } } });
     expect(getObject<ParamObject>(none, 'alert_rule', 'r')!.params).toBeNull();
     expect(none.rejected).toEqual([{ kind: 'alert_rule', code: 'r', property: 'params', by_pack: 'ferme', reason: 'verrouillee' }]);
-    // Neither old nor new is an object and no key is known: nothing governs, replaced.
-    const bare = resolvePacks([pack('global.a', 'global', [rule(null, { seuil: { policy: 'verrouillee' } })])], { 'alert_rule:r': { params: 5 } });
-    expect(getObject<ParamObject>(bare, 'alert_rule', 'r')!.params).toBe(5);
+    // Neither old nor new is an object and no key is known: nothing governs, replaced (org level).
+    expect(getObject<ParamObject>(atOrg(rule(null, { seuil: { policy: 'verrouillee' } }), { params: 5 }), 'alert_rule', 'r')!.params).toBe(5);
     // A key named like an Object.prototype member is neither a policy nor an old value (revue m1); __proto__ is an ordinary key.
-    const proto = resolvePacks([pack('global.a', 'global', [rule({ constructor: 1, toString: 2 }, {})])], { 'alert_rule:r': { params: 5 } });
-    expect(getObject<ParamObject>(proto, 'alert_rule', 'r')!.params).toBe(5);
-    const dunder = resolvePacks([pack('global.a', 'global', [rule({ a: 1 }, {})])], { 'alert_rule:r': JSON.parse('{"params": {"__proto__": {"x": 1}}, "__proto__": 3}') });
+    expect(getObject<ParamObject>(atOrg(rule({ constructor: 1, toString: 2 }, {}), { params: 5 }), 'alert_rule', 'r')!.params).toBe(5);
+    const dunder = atOrg(rule({ a: 1 }, {}), JSON.parse('{"params": {"__proto__": {"x": 1}}, "__proto__": 3}') as Record<string, unknown>);
     const r = getObject<ParamObject>(dunder, 'alert_rule', 'r') as unknown as Record<string, unknown>;
     expect(Object.hasOwn(r, '__proto__') && r['__proto__']).toBe(3);
     expect(Object.getPrototypeOf(r.params)).toBe(Object.prototype);
@@ -241,7 +245,9 @@ describe('farm settings, i18n and version string', () => {
     const lower = base({ n: 1, m: 1 }, { n: { policy: 'bornee', min: 1, max: 3 } });
     const packs = [pack('global.a', 'global', [lower])];
     const r = resolvePacks(packs, { 'thing:c': { n: 2, m: 7 }, 'thing:absent': { n: 1 }, 'thing:other': 'x' as never });
-    expect(getObject(r, 'thing', 'c')).toMatchObject({ n: 2, m: 7 });
+    // m has no policy: closed at the farm (Q-PAR-WF-06 point 2, ADR-015).
+    expect(getObject(r, 'thing', 'c')).toMatchObject({ n: 2, m: 1 });
+    expect(r.rejected).toEqual([{ kind: 'thing', code: 'c', property: 'm', by_pack: 'ferme', reason: 'verrouillee' }]);
     expect(r.provenance['thing:c'].n).toBe('ferme');
     const refused = resolvePacks(packs, { 'thing:c': { n: 50 } });
     expect(refused.rejected).toEqual([{ kind: 'thing', code: 'c', property: 'n', by_pack: 'ferme', reason: 'bornee' }]);
@@ -268,5 +274,37 @@ describe('undefined values', () => {
   it('keeps an undefined farm setting undefined instead of cloning it', () => {
     const r = resolvePacks([pack('global.a', 'global', [base({ n: 1 })])], { 'thing:c': { m: undefined } });
     expect(getObject<ParamObject>(r, 'thing', 'c')!.m).toBeUndefined();
+  });
+});
+
+describe('farm closed by default (Q-PAR-WF-06 point 2, ADR-015)', () => {
+  const thing = (props: Record<string, unknown>, override: Record<string, unknown>) => base(props, override as Record<string, OverridePolicy>);
+  const farm = (doc: ParamObject, partial: Record<string, unknown>) => resolvePacks([pack('global.a', 'global', [doc])], { 'thing:c': partial });
+  const props = (r: ReturnType<typeof resolvePacks>) => r.rejected.map((x) => `${x.property}/${x.reason}`);
+
+  it('params: a key without policy passes only under an explicit libre policy of params itself', () => {
+    const open = farm(thing({ params: { a: 1 } }, { params: { policy: 'libre' } }), { params: { a: 2 } });
+    expect(getObject<ParamObject>(open, 'thing', 'c')!.params).toEqual({ a: 2 });
+    const shut = farm(thing({ params: { a: 1 } }, { params: { policy: 'bornee', min: 0 } }), { params: { a: 2 } });
+    expect(props(shut)).toEqual(['params.a/verrouillee']);
+    const none = farm(thing({ params: { a: 1 } }, {}), { params: { a: 2 } });
+    expect(props(none)).toEqual(['params.a/verrouillee']);
+  });
+
+  it('fields of existing elements need a field policy; a new code is added; a present policy still applies', () => {
+    const doc = thing({ steps: [{ code: 's', x: 1, y: 1 }] }, { steps: { policy: 'ajout_seulement' }, y: { policy: 'verrouillee' } });
+    const r = farm(doc, { steps: [{ code: 's', x: 2, y: 2 }, { code: 't', x: 3 }] });
+    expect(getObject<ParamObject>(r, 'thing', 'c')!.steps).toEqual([{ code: 's', x: 1, y: 1 }, { code: 't', x: 3 }]);
+    expect(props(r)).toEqual(['steps.s.x/verrouillee', 'steps.s.y/verrouillee']);
+  });
+
+  it('dotted sub-keys need their own policy; a property with no policy at all is refused; pack levels stay open', () => {
+    const doc = thing({ q: { a: 1, b: 1 }, z: 1 }, { 'q.a': { policy: 'bornee', max: 5 } });
+    const r = farm(doc, { q: { a: 9, b: 2 }, z: 2 });
+    expect(getObject<ParamObject>(r, 'thing', 'c')).toMatchObject({ q: { a: 1, b: 1 }, z: 1 });
+    expect(props(r)).toEqual(['q.a/bornee', 'q.b/verrouillee', 'z/verrouillee']);
+    const org = resolvePacks([pack('global.a', 'global', [doc]), pack('org.o', 'org', [thing({ q: { b: 2 }, z: 2 }, {})])]);
+    expect(getObject<ParamObject>(org, 'thing', 'c')).toMatchObject({ q: { a: 1, b: 2 }, z: 2 });
+    expect(org.rejected).toEqual([]);
   });
 });
