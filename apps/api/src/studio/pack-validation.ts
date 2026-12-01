@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'util';
-import { collectCalls, isKnownFunction, parse } from '../params/expr';
+import { collectCalls, EXPR_MAX_SOURCE_LENGTH, isKnownFunction, parse } from '../params/expr';
 import { ExprError } from '../params/expr/errors';
 import { objectKey, resolvePacks } from '../params/engine/resolution';
 import { PackDoc, Resolved } from '../params/engine/types';
@@ -24,6 +24,11 @@ const FIELD_TYPES = ['text', 'integer', 'decimal', 'date', 'datetime', 'select',
 function checkExpr(expr: unknown, path: string, out: ValidationIssue[]): void {
   if (typeof expr !== 'string') {
     out.push({ path, message: 'expression attendue (chaîne)' });
+    return;
+  }
+  // Same limit as parse() (UTF-16 code units, Q-PAR-WF-03), reported in plain words before any analysis.
+  if (expr.length > EXPR_MAX_SOURCE_LENGTH) {
+    out.push({ path, message: `expression trop longue (budget) : ${expr.length} caractères, ${EXPR_MAX_SOURCE_LENGTH} au plus` });
     return;
   }
   try {

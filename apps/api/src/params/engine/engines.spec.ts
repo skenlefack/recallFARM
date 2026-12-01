@@ -83,7 +83,7 @@ describe('vectors/reminders.json', () => {
 });
 
 describe('expression evaluator extras', () => {
-  it('enforces the operation budget', () => {
+  it('a source over 1 000 UTF-16 code units is `budget` (Q-PAR-WF-03; the operation budget is tested on a tree, expr.branches.spec)', () => {
     const big = Array.from({ length: 6000 }, () => '1').join(' + ');
     expect(evaluate(big)).toMatchObject({ ok: false, error: 'budget' });
   });

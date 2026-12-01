@@ -3,7 +3,7 @@
  * fonctions et syntaxe. Complete les vecteurs communs (packages/params/vectors) sans les modifier.
  * Les erreurs attendues sont les codes de EXPRESSIONS.md.
  */
-import { collectCalls, evaluate, evaluateCondition, evaluateOrThrow, EXPR_BUDGET, isKnownFunction, parse, roundHalfAwayFromZero } from './index';
+import { collectCalls, evaluate, evaluateCondition, evaluateNode, evaluateOrThrow, EXPR_BUDGET, EXPR_MAX_SOURCE_LENGTH, ExprError, isKnownFunction, Node, parse, roundHalfAwayFromZero } from './index';
 
 const ok = (src: string, ctx: Record<string, unknown> = {}) => {
   const r = evaluate(src, ctx);
@@ -161,10 +161,47 @@ describe('evaluation and type errors (T-50)', () => {
     expect(ok('3 in [1, 2]')).toBe(false);
   });
 
-  it('enforces the budget and deep recursion limits', () => {
+  it('former budget probes (10 001 items, 20 000 nesting levels) are now refused by the source length: still `budget`', () => {
     expect(EXPR_BUDGET).toBe(10_000); // EXPRESSIONS.md: same budget in Dart
     expect(err('[' + '1,'.repeat(10_001) + '1]')).toBe('budget');
     expect(err('('.repeat(20_000) + '1' + ')'.repeat(20_000))).toBe('budget');
+  });
+
+  it('limits the source to 1 000 UTF-16 code units, checked before any analysis (Q-PAR-WF-03)', () => {
+    expect(EXPR_MAX_SOURCE_LENGTH).toBe(1000); // EXPRESSIONS.md, « Budget » : same limit in Dart and the web
+    const nested = '('.repeat(499) + '1' + ')'.repeat(499);
+    expect(nested.length).toBe(999);
+    expect(ok(nested)).toBe(1);
+    // A broken or unknown source over the limit is `budget`, not `syntax` nor `unknown_function`: nothing is analysed.
+    expect(err('('.repeat(1001))).toBe('budget');
+    expect(err('nope(' + '1,'.repeat(500) + '1)')).toBe('budget');
+    // parse() itself refuses it (studio checkExpr), with the ExprError code `budget`.
+    expect(() => parse('1'.repeat(1001))).toThrow(expect.objectContaining({ code: 'budget' }) as ExprError);
+    expect(parse(' '.repeat(999) + '1')).toEqual({ t: 'lit', v: 1 });
+  });
+
+  it('keeps the operation budget for a parsed tree larger than any accepted source (evaluateNode)', () => {
+    const list = (n: number): Node => ({ t: 'list', items: Array.from({ length: n }, () => ({ t: 'lit', v: 1 }) as Node) });
+    expect(evaluateNode(list(EXPR_BUDGET - 1))).toMatchObject({ ok: true });
+    expect(evaluateNode(list(EXPR_BUDGET))).toMatchObject({ ok: false, error: 'budget' }); // 1 + 10 000 nodes
+    expect(evaluateNode({ t: 'call', name: 'nope', args: [] })).toMatchObject({ ok: false, error: 'unknown_function' });
+  });
+
+  it('a stack exhausted while parsing is `budget`, never thrown (called with an almost full stack)', () => {
+    // Recurse until the stack overflows, then evaluate from the deepest frame that can still call: the parser (about ten
+    // frames per nesting level) overflows inside evaluate, which must answer `budget` instead of throwing RangeError.
+    const nested = '('.repeat(400) + '1' + ')'.repeat(400);
+    const atStackLimit = (): ReturnType<typeof evaluate> => {
+      try {
+        return atStackLimit();
+      } catch (e) {
+        if (!(e instanceof RangeError)) throw e;
+        return evaluate(nested);
+      }
+    };
+    expect(atStackLimit()).toEqual({ ok: false, error: 'budget', message: 'expression too deep' });
+    // Nothing was cached by the failed parse: with a normal stack, the same source is fine.
+    expect(ok(nested)).toBe(1);
   });
 });
 

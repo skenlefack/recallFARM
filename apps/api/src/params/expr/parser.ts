@@ -194,7 +194,17 @@ class Parser {
 
 const cache = new Map<string, Node>();
 
+/**
+ * Longest accepted source, in UTF-16 code units (`String.length`, same count in Dart and the web), checked before any
+ * analysis: a longer source is a `budget` error (EXPRESSIONS.md, « Budget » ; Q-PAR-WF-03). Bounds the parse time, which
+ * the operation budget does not.
+ */
+export const EXPR_MAX_SOURCE_LENGTH = 1000;
+
 export function parse(src: string): Node {
+  if (src.length > EXPR_MAX_SOURCE_LENGTH) {
+    throw new ExprError('budget', `expression too long (${src.length} > ${EXPR_MAX_SOURCE_LENGTH} UTF-16 code units)`);
+  }
   const hit = cache.get(src);
   if (hit) return hit;
   const node = new Parser(tokenize(src)).parseRoot();
