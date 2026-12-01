@@ -20,6 +20,28 @@ Fusion clé par clé, du général au particulier :
 - Les chemins pointés (`recurring.every_days`) s'appliquent à la sous-propriété.
 - Les surcharges de seuils (`params.<clé>`) d'une `alert_rule` utilisent la clé `override.<clé>`.
 - La **provenance** de chaque propriété de premier niveau est `{ pack, version }` du dernier niveau retenu.
+
+Règles exactes (texte de `resolution.ts`, référence ; le Dart les applique à l'identique depuis le 2026-12-01,
+Q-PAR-WF-04, cas `Q-PAR-WF-04 (1)` à `(7)` de `vectors/resolution.json`) — pour chaque propriété du niveau inférieur,
+dans cet ordre, la première étape qui s'applique décide :
+1. `override` : un niveau inférieur peut **ajouter** des politiques pour des clés non encore gouvernées (resserrement) ;
+   une clé déjà gouvernée n'est jamais desserrée. L'objet résolu porte `override` = politiques en vigueur (absent s'il
+   n'y en a aucune).
+2. `params` (objet des deux côtés) : chaque clé est contrôlée par `override["params.<clé>"]`, sinon `override["<clé>"]`.
+3. Politique `ajout_seulement` sur la propriété, ancienne et nouvelle valeurs étant des listes dont **chaque** élément
+   est un objet à `code` texte : ajout des nouveaux codes ; pour un code existant, chaque champ est contrôlé par
+   `override["<liste>.<champ>"]`, sinon `override["<champ>"]`.
+4. Politique sur la propriété elle-même : elle s'applique à toute la valeur ; les politiques pointées de cette
+   propriété ne sont **pas** consultées.
+5. Politiques pointées `<propriété>.<sous-clé>` (objet des deux côtés) : chaque sous-clé est contrôlée par la sienne.
+6. Sinon : remplacement.
+
+Contrôle d'une valeur sous une politique : `libre` ou absente → acceptée ; `verrouillee` → refusée ; `ajout_seulement`
+hors du cas 3 (valeur simple, élément sans `code` texte, champ d'élément) → refusée (`ajout_seulement`) ; `bornee` :
+si `values` est une liste, acceptée seulement si elle y figure (égalité JSON : nombres par valeur, listes dans l'ordre,
+objets aux mêmes clés dans le même ordre) ; sinon un nombre est exigé ; si `min_delta` ou `max_delta` est présent,
+**seul l'écart** à l'ancienne valeur est borné (`min`/`max` ignorés) et une ancienne valeur non numérique (absente,
+texte) fait refuser ; sinon `min ≤ v ≤ max`. Un élément nouveau d'une liste (cas 3) est ajouté sans contrôle de ses champs.
 - Les rejets sont renvoyés dans `rejected: [{ kind, code, property, by_pack, reason }]`.
 
 Sortie : `{ objects: { "<kind>:<code>": {...} }, provenance: { "<kind>:<code>": { "<prop>": "pack@version" } }, rejected: [...], param_version: "global.core@1.0.0+filiere.volaille@1.0.0+pays.CM@1.0.0" }`.
