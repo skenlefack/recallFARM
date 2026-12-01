@@ -210,8 +210,13 @@ class Resolver {
         if (kind == 'message_template' && (prop == 'channel' || prop == 'lang')) continue;
         final value = _copy(entry.value);
 
-        // 0. A lower level may only add policies for keys not already governed (tightening).
+        // 0. A farm never declares policies: refused, nothing added (Q-PAR-WF-05 b, farm part; revue B1).
+        // Otherwise a lower level may only add policies for keys not already governed (tightening).
         if (prop == 'override') {
+          if (by == 'ferme') {
+            reject('override', 'verrouillee');
+            continue;
+          }
           if (value is Map) {
             value.forEach((k, p) {
               if (policy[k.toString()] == null) policy[k.toString()] = p;
@@ -285,7 +290,7 @@ class Resolver {
               reject('$prop.$k', reason);
             }
           });
-        } else if (_governedShape(policy, prop, old)) {
+        } else if (_governedShape(policy, prop, old, value)) {
           // 5. Old or new value not an object under a governed shape: whole property refused (Q-PAR-WF-05 f).
           reject(prop, 'verrouillee');
         } else {
@@ -389,13 +394,14 @@ class Resolver {
   static bool _restricts(Object? p) => p != null && !(p is Map && p['policy'] == 'libre');
 
   /// `governedShape` of resolution.ts (Q-PAR-WF-05 f): a restricting dotted policy `<prop>.<key>`, or, for `params`,
-  /// an existing key whose policy (`params.<key>`, else `<key>`) restricts. Such a property only accepts an object
+  /// a key of the old or of the new object whose policy (`params.<key>`, else `<key>`) restricts. Such a property only accepts an object
   /// over an object.
-  static bool _governedShape(Map<String, dynamic> policies, String prop, Object? old) {
+  static bool _governedShape(Map<String, dynamic> policies, String prop, Object? old, Object? value) {
     if (policies.entries.any((e) => e.key.startsWith('$prop.') && _restricts(e.value))) return true;
-    return prop == 'params' &&
-        old is Map &&
-        old.keys.any((k) => _restricts(policies['params.$k'] ?? policies[k.toString()]));
+    if (prop != 'params') return false;
+    // Keys of the old object and of the new one (revue m2: an absent old object must not hide a bare `<key>` policy).
+    final keys = [if (old is Map) ...old.keys, if (value is Map) ...value.keys];
+    return keys.any((k) => _restricts(policies['params.$k'] ?? policies[k.toString()]));
   }
 
   /// A list whose every element is an object with a text `code` (`isCodedList` of resolution.ts).
