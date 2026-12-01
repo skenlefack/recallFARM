@@ -36,5 +36,9 @@ if [ "$(low SEED_ON_START)" = true ] && [ "$(val ALLOW_DEMO_SEED)" = 1 ] && ! pr
   err "ALLOW_DEMO_SEED=1 exige DEMO_ADMIN_PHONE (numero E.164 qui vous appartient) : aucun numero reel n'est code en dur"
 fi
 [ "$(val NODE_ENV)" != production ] || [ -n "$(val TZ)" ] || err "TZ absent (obligatoire en production)"
+# Volume postgres de la migration Debian 12 (DEPLOIEMENT 6.5, chemin A) : sans PGDATA_VOLUME dans .env, compose rouvrirait l'ANCIEN volume (donnees d'avant la bascule).
+if command -v docker >/dev/null 2>&1 && docker volume inspect recallfarm_pgdata_deb12 >/dev/null 2>&1 && [ -z "$(val PGDATA_VOLUME)" ]; then
+  err "le volume recallfarm_pgdata_deb12 existe (chemin A) mais PGDATA_VOLUME est absent du .env : compose rouvrirait l'ancien volume (donnees perimees). Ajouter PGDATA_VOLUME=recallfarm_pgdata_deb12 (et PITR_STANZA=recallfarm-deb12)"
+fi
 if [ "$bad" = 1 ]; then echo "Deploiement refuse : corriger $ENV (aucune valeur n'est affichee)." >&2; exit 1; fi
 echo ".env verifie : secrets valides, pas d'echo OTP, pas de seed de demonstration"

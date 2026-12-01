@@ -24,9 +24,6 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
-echo "==> 0/6 Garde image PostgreSQL (Debian 11 -> 12 : DEPLOIEMENT 6.5, PG_DEB12_MIGRATED=1 apres la procedure)"
-"${SSH[@]}" "PG_DEB12_MIGRATED='${PG_DEB12_MIGRATED:-0}' bash -s" < infra/deploy/infomaniak/check-pg-image.sh
-
 # Tag versionne de l'image postgres (docker-compose.yml, PG_IMAGE_TAG) : docker load n'ecrase donc pas l'image precedente, qui reste
 # sur le serveur pour un retour. Ne JAMAIS supprimer l'ancienne image avant validation (DEPLOIEMENT 6.5).
 PGTAG="$(sed -n 's/.*PG_IMAGE_TAG:-\([^}]*\)}.*/\1/p' docker-compose.yml | head -1)"
@@ -72,6 +69,10 @@ REMOTE
 
 echo "==> 5/6 Demarrage (postgres, roles, puis migrate a execution unique, puis api : l'API ne recoit jamais les identifiants du proprietaire)"
 # Roles de la base AVANT l'API (idempotent ; base existante : transfert de propriete a rf_owner, ADR-012) : postgres d'abord.
+# Garde de collation (contre-revue CM1) : le VOLUME doit avoir ete cree sous la glibc de la nouvelle image (PG_DEB12_MIGRATED=1 apres DEPLOIEMENT 6.5)
+"${SSH[@]}" "cd '$REMOTE_DIR' && PGDATA_VOLUME=\"\$(sed -n 's/^PGDATA_VOLUME=//p' .env | tail -1)\" PG_DEB12_MIGRATED='${PG_DEB12_MIGRATED:-0}' bash -s -- 'recallfarm/postgres:$PGTAG'" < infra/deploy/infomaniak/check-pg-image.sh
+# api et gateway arretes AVANT de recreer postgres si son image change
+"${SSH[@]}" "cd '$REMOTE_DIR' && COMPOSE='$COMPOSE' bash infra/deploy/infomaniak/stop-api-if-pg-changes.sh 'recallfarm/postgres:$PGTAG'"
 "${SSH[@]}" "cd '$REMOTE_DIR' && TAG='$TAG' $COMPOSE up -d --no-build postgres"
 for i in $(seq 1 30); do
   "${SSH[@]}" "cd '$REMOTE_DIR' && $COMPOSE exec -T postgres pg_isready -q" >/dev/null 2>&1 && break

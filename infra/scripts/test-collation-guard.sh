@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Prouve le verrou B1 (revue chore/P0-v8-pg-debian12) : la bascule EN PLACE d'un volume Debian 11 vers l'image Debian 12 ne passe pas en silence.
-#   1. deploy.sh : check-pg-image.sh REFUSE tant qu'un postgres RecallFarm tourne sur postgis/postgis:* (sauf PG_DEB12_MIGRATED=1) ;
-#   2. compose reel : sur un volume initialise par l'ancienne image, postgres est « unhealthy » (collation perimee) et migrate (donc api)
-#      NE DEMARRE PAS ; apres la procedure (REINDEX + REFRESH COLLATION VERSION sur les trois bases) postgres est healthy et migrate est cree.
-#   3. un volume neuf (initdb Debian 12) est healthy.
-#   bash infra/scripts/test-collation-guard.sh      (Docker requis ; ~3 min ; tout est supprime a la fin)
+# Prouve les verrous de collation (revue B1, contre-revue CM1/CM3) : la bascule EN PLACE d'un volume Debian 11 vers l'image Debian 12 ne
+# passe pas en silence, quelle que soit la facon de lancer la pile.
+#   1. deploy.sh : check-pg-image.sh juge le VOLUME (marqueur PG_GLIBC) et la glibc de la nouvelle image, pas le nom de l'image ni les conteneurs
+#      en marche : volume Debian 11, volume sans marqueur, pile arretee, volume vide/absent, PG_DEB12_MIGRATED=1.
+#   2. deploy.sh : stop-api-if-pg-changes.sh arrete api et gateway quand l'image postgres change (et pas sinon).
+#   3. image : rf-entrypoint REFUSE de demarrer sur un volume d'une autre glibc (avec ou sans marqueur), sauf RF_COLLATION_MIGRATION=1.
+#   4. compose reel : avec la migration autorisee, postgres est « unhealthy » et migrate NE DEMARRE PAS ; apres REINDEX + REFRESH + rf-mark-glibc,
+#      retour sans drapeau : healthy, migrate demarre. Un volume neuf est healthy et marque.
+#   5. deux projets compose ne partagent pas le volume postgres (CM3).
+#   bash infra/scripts/test-collation-guard.sh      (Docker requis ; ~4 min ; tout est supprime a la fin)
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
@@ -14,40 +18,56 @@ rnd() { head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 log() { echo "[test-guard] $*"; }
 ko() { echo "[test-guard] ECHEC : $*" >&2; exit 1; }
 OLD="postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07"
-T="$(mktemp -d)"; P=rfguard
+T="$(mktemp -d)"; P=rfguard; D=(true)
 cleanup() {
   "${D[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   docker rm -f "$P-seed" >/dev/null 2>&1 || true
-  docker volume rm "${P}_old" "${P}_new" >/dev/null 2>&1 || true
+  docker volume ls -q --filter "name=^${P}" | xargs -r docker volume rm >/dev/null 2>&1 || true
   docker rmi "recallfarm/api:guardt" "recallfarm/web:guardt" >/dev/null 2>&1 || true
   rm -rf "$T"
 }
-D=(true)
 trap cleanup EXIT
+NEW="$(rf_pg_image)" || exit 1
+TAG="${NEW##*:}"
+GL="$(docker run --rm --entrypoint sh "$NEW" -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')"
 
-# ---- 1. garde de deploy.sh (docker remplace par une doublure, aucun serveur reel) -------------------------------------------------
+# ---- 1. check-pg-image.sh : volumes reels ---------------------------------------------------------------------------------------
+G="$ROOT/infra/deploy/infomaniak/check-pg-image.sh"
+mkvol() { docker volume create "$1" >/dev/null; docker run --rm -v "$1:/d" alpine sh -c "$2"; }
+guard() { PGDATA_VOLUME="$1" PG_DEB12_MIGRATED="${2:-0}" bash "$G" "$NEW" >"$T/g.out" 2>&1; echo $?; }
+mkvol "${P}_g231" 'echo 16 > /d/PG_VERSION; echo 2.31 > /d/PG_GLIBC'
+mkvol "${P}_gnomark" 'echo 16 > /d/PG_VERSION'
+mkvol "${P}_g236" "echo 16 > /d/PG_VERSION; echo $GL > /d/PG_GLIBC"
+mkvol "${P}_gempty" 'true'
+[ "$(guard ${P}_g231)" = 3 ] && grep -q REFUS "$T/g.out" || { cat "$T/g.out" >&2; ko "volume glibc 2.31 : REFUS (code 3) attendu"; }
+[ "$(guard ${P}_gnomark)" = 3 ] || { cat "$T/g.out" >&2; ko "volume sans marqueur (cree avant le verrou) : REFUS attendu"; }
+[ "$(guard ${P}_g231 1)" = 0 ] || ko "PG_DEB12_MIGRATED=1 doit autoriser"
+[ "$(guard ${P}_g236)" = 0 ] || ko "volume en glibc $GL doit etre accepte"
+[ "$(guard ${P}_gempty)" = 0 ] || ko "volume vide doit etre accepte"
+[ "$(guard ${P}_gabsent)" = 0 ] || ko "volume absent (premier deploiement) doit etre accepte"
+grep -q "check-pg-image.sh" infra/deploy/infomaniak/deploy.sh || ko "deploy.sh n'appelle pas la garde"
+log "1. garde deploy.sh sur le VOLUME (pile arretee, aucun conteneur) : glibc 2.31 REFUSE, sans marqueur REFUSE, PG_DEB12_MIGRATED=1 accepte, glibc $GL / vide / absent acceptes"
+
+# ---- 2. api et gateway arretes avant de recreer postgres ---------------------------------------------------------------------------
 mkdir -p "$T/bin"
 cat > "$T/bin/docker" <<'STUB'
 #!/bin/sh
 case "$1" in
-  ps) [ -n "${STUB_IMAGES:-}" ] && echo abc123 || true ;;
-  inspect) printf '%s\n' "${STUB_IMAGES:-}" ;;
+  ps) echo cid1 ;;
+  inspect) echo "$STUB_CUR" ;;
+  image) echo "$STUB_NEW" ;;
 esac
 STUB
 chmod +x "$T/bin/docker"
-G="$ROOT/infra/deploy/infomaniak/check-pg-image.sh"
-run_guard() { PATH="$T/bin:$PATH" STUB_IMAGES="$1" PG_DEB12_MIGRATED="${2:-0}" bash "$G" >"$T/g.out" 2>&1; echo $?; }
-[ "$(run_guard "$OLD")" = 3 ] || { cat "$T/g.out" >&2; ko "deploy.sh doit REFUSER une image postgis/postgis:* (code 3)"; }
-grep -q "REFUS" "$T/g.out" || ko "message de refus absent"
-[ "$(run_guard "$OLD" 1)" = 0 ] || ko "PG_DEB12_MIGRATED=1 doit autoriser"
-[ "$(run_guard "recallfarm/postgres:16.16-pg3.5.3-r1")" = 0 ] || ko "l'image Debian 12 doit etre acceptee"
-[ "$(run_guard "")" = 0 ] || ko "aucun postgres en cours (premier deploiement) doit etre accepte"
-grep -q "check-pg-image.sh" infra/deploy/infomaniak/deploy.sh || ko "deploy.sh n'appelle pas la garde"
-log "1. check-pg-image.sh : postgis/postgis REFUSE (code 3), PG_DEB12_MIGRATED=1 accepte, image Debian 12 et premier deploiement acceptes ; deploy.sh l'appelle (etape 0/6)"
+S="$ROOT/infra/deploy/infomaniak/stop-api-if-pg-changes.sh"
+OUT="$(PATH="$T/bin:$PATH" STUB_CUR=sha256:old STUB_NEW=sha256:new COMPOSE="echo COMPOSE" bash "$S" img)"
+echo "$OUT" | grep -q "COMPOSE --profile backup stop gateway api" || ko "api et gateway doivent etre arretes quand l'image change : $OUT"
+OUT="$(PATH="$T/bin:$PATH" STUB_CUR=sha256:same STUB_NEW=sha256:same COMPOSE="echo COMPOSE" bash "$S" img)"
+if echo "$OUT" | grep -q "^COMPOSE"; then ko "api ne doit PAS etre arretee quand l'image est inchangee : $OUT"; fi
+grep -q "stop-api-if-pg-changes.sh" infra/deploy/infomaniak/deploy.sh || ko "deploy.sh n'appelle pas stop-api-if-pg-changes.sh"
+log "2. stop-api-if-pg-changes.sh : image modifiee => api, gateway, ... arretes avant la recreation de postgres ; image inchangee => rien"
 
-# ---- 2. compose reel -------------------------------------------------------------------------------------------------------------
-NEW="$(rf_pg_image)" || exit 1
-TAG="${NEW##*:}"
+# ---- 3 et 4. image et compose reel -----------------------------------------------------------------------------------------------------
 SUPW=$(rnd); OWNW=$(rnd); APPW=$(rnd)
 cat > "$T/env" <<EOF
 REGISTRY=recallfarm
@@ -71,45 +91,75 @@ CORS_ORIGINS=https://exemple.org
 EOF
 ENVF="$(cygpath -m "$T/env" 2>/dev/null || echo "$T/env")"
 D=(docker compose -p $P --env-file "$ENVF" -f docker-compose.yml)
-# images api/web factices (alpine) : le test n'a pas besoin de l'API, seulement de l'ordre de demarrage compose
 docker pull -q alpine >/dev/null; docker tag alpine "recallfarm/api:guardt"; docker tag alpine "recallfarm/web:guardt"
+st() { docker inspect -f '{{.State.Health.Status}}' "$P-postgres-1" 2>/dev/null || echo none; }
+waitfor() { for _ in $(seq 1 "${2:-45}"); do [ "$(st)" = "$1" ] && return 0; sleep 2; done; return 1; }
 
-# volume initialise par l'ANCIENNE image (glibc 2.31), roles compris, comme un serveur existant
+# volume initialise par l'ANCIENNE image (glibc 2.31), init (marqueur PG_GLIBC et roles) comme un serveur recent
 docker volume create "${P}_old" >/dev/null
 docker run -d --name "$P-seed" -e POSTGRES_USER=recallfarm -e POSTGRES_DB=recallfarm -e POSTGRES_PASSWORD="$SUPW" -e RF_OWNER_PASSWORD="$OWNW" -e RF_APP_PASSWORD="$APPW" \
   -v "$(hostpath "$ROOT/infra/postgres/init"):/docker-entrypoint-initdb.d:ro" -v "${P}_old:/var/lib/postgresql/data" "$OLD" >/dev/null
 for _ in $(seq 1 90); do docker exec "$P-seed" pg_isready -q -h 127.0.0.1 -U recallfarm && break; sleep 1; done
 docker exec "$P-seed" psql -X -U recallfarm -d recallfarm -At -c "SELECT datcollversion FROM pg_database WHERE datname='recallfarm'" | grep -qx "2.31" || ko "le volume d'origine doit etre en collation 2.31"
+docker exec "$P-seed" cat /var/lib/postgresql/data/PG_GLIBC | grep -qx 2.31 || ko "le marqueur PG_GLIBC de l'ancien volume doit valoir 2.31"
 docker rm -f "$P-seed" >/dev/null   # arret propre : le volume reste en l'etat Debian 11
-log "2. volume Debian 11 prepare (datcollversion 2.31) ; demarrage par compose avec l'image Debian 12"
 
-if "${D[@]}" up -d --no-build postgres migrate >"$T/up.out" 2>&1; then cat "$T/up.out" >&2; ko "compose a demarre migrate sur un volume Debian 11 (verrou B1 absent)"; fi
-grep -qiE "unhealthy" "$T/up.out" || { cat "$T/up.out" >&2; ko "refus attendu pour cause de postgres unhealthy"; }
+# 3a. avec marqueur 2.31 : l'image REFUSE de demarrer (code 78), migrate ne demarre pas
+"${D[@]}" up -d --no-build postgres >/dev/null 2>&1 || true
+for _ in $(seq 1 30); do docker logs "$P-postgres-1" 2>&1 | grep -q "REFUS de demarrer" && break; sleep 2; done
+docker logs "$P-postgres-1" 2>&1 | grep -q "REFUS de demarrer" || ko "rf-entrypoint devrait REFUSER de demarrer sur un volume glibc 2.31"
+[ "$(st)" != healthy ] || ko "postgres ne doit pas etre healthy"
+if "${D[@]}" up -d --no-build migrate >"$T/up.out" 2>&1; then cat "$T/up.out" >&2; ko "compose a demarre migrate sur un volume Debian 11"; fi
 MS="$(docker inspect -f '{{.State.Status}}' "$P-migrate-1" 2>/dev/null || echo absent)"
-[ "$MS" = created ] || [ "$MS" = absent ] || ko "migrate a demarre (etat $MS) alors que postgres est unhealthy"
-[ "$(docker inspect -f '{{.State.Health.Status}}' "$P-postgres-1")" = unhealthy ] || ko "postgres devrait etre unhealthy"
-log "   compose : up postgres migrate REFUSE ($(grep -iE 'unhealthy' "$T/up.out" | head -1 | cut -c1-120)) ; migrate jamais demarre (etat $MS) ; postgres unhealthy"
-log "   sonde : $(docker exec "$P-postgres-1" rf-healthcheck 2>&1 | head -1)"
+{ [ "$MS" = created ] || [ "$MS" = absent ]; } || ko "migrate a demarre (etat $MS)"
+log "3a. image : volume glibc 2.31 => rf-entrypoint REFUS de demarrer ; compose up migrate refuse ($(grep -iE 'unhealthy|exited|restarting|dependency' "$T/up.out" | head -1 | cut -c1-110)) ; migrate etat $MS"
+"${D[@]}" rm -sf postgres >/dev/null 2>&1 || true
 
-# procedure DEPLOIEMENT 6.5 chemin B, etape de correction (les trois bases)
+# 3b. sans marqueur (volume cree avant le verrou) : meme refus
+docker run --rm -v "${P}_old:/d" alpine rm -f /d/PG_GLIBC
+"${D[@]}" up -d --no-build postgres >/dev/null 2>&1 || true
+for _ in $(seq 1 30); do docker logs "$P-postgres-1" 2>&1 | grep -q "marqueur absent" && break; sleep 2; done
+docker logs "$P-postgres-1" 2>&1 | grep -q "marqueur absent" || ko "volume sans marqueur : refus attendu"
+"${D[@]}" rm -sf postgres >/dev/null 2>&1 || true
+log "3b. image : volume sans marqueur PG_GLIBC => REFUS de demarrer"
+
+# 4. migration volontaire : demarre mais unhealthy, migrate bloque ; correction ; rf-mark-glibc ; retour sans drapeau
+echo "RF_COLLATION_MIGRATION=1" >> "$T/env"
+"${D[@]}" up -d --no-build postgres >/dev/null 2>&1
+for _ in $(seq 1 30); do docker exec "$P-postgres-1" pg_isready -q -h 127.0.0.1 -U recallfarm 2>/dev/null && break; sleep 2; done
+if docker exec "$P-postgres-1" rf-healthcheck >/dev/null 2>&1; then ko "rf-healthcheck devrait echouer (collation perimee, migration autorisee)"; fi
+[ "$(st)" != healthy ] || ko "postgres ne doit pas etre healthy (migration autorisee mais collation perimee)"
+if "${D[@]}" up -d --no-build migrate >"$T/up.out" 2>&1; then cat "$T/up.out" >&2; ko "compose a demarre migrate alors que postgres est unhealthy"; fi
+grep -qi unhealthy "$T/up.out" || { cat "$T/up.out" >&2; ko "refus attendu pour cause de postgres unhealthy"; }
+log "4a. RF_COLLATION_MIGRATION=1 : postgres demarre mais UNHEALTHY ; migrate refuse (dependency failed to start: ... is unhealthy)"
 for d in recallfarm postgres template1; do
   docker exec "$P-postgres-1" psql -X -U recallfarm -d "$d" -At -v ON_ERROR_STOP=1 -c "REINDEX DATABASE \"$d\"" >/dev/null
-  docker exec "$P-postgres-1" psql -X -U recallfarm -d "$d" -At -v ON_ERROR_STOP=1 -c "ALTER DATABASE \"$d\" REFRESH COLLATION VERSION" >/dev/null 2>&1
+  docker exec "$P-postgres-1" psql -X -U recallfarm -d "$d" -At -v ON_ERROR_STOP=1 -c "ALTER DATABASE \"$d\" REFRESH COLLATION VERSION" >/dev/null 2>"$T/refresh.err" || { cat "$T/refresh.err" >&2; ko "REFRESH COLLATION VERSION $d"; }
 done
-for _ in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$P-postgres-1")" = healthy ] && break; sleep 2; done
-[ "$(docker inspect -f '{{.State.Health.Status}}' "$P-postgres-1")" = healthy ] || ko "postgres devrait etre healthy apres REINDEX + REFRESH"
+waitfor healthy 30 || ko "postgres devrait etre healthy apres REINDEX + REFRESH"
+docker exec -u postgres "$P-postgres-1" rf-mark-glibc | grep -qx "PG_GLIBC = $GL" || ko "rf-mark-glibc"
+sed -i '/^RF_COLLATION_MIGRATION=1$/d' "$T/env"
+"${D[@]}" up -d --no-build --force-recreate postgres >/dev/null 2>&1
+waitfor healthy 45 || { docker logs "$P-postgres-1" 2>&1 | tail -5 >&2; ko "retour sans drapeau : postgres devrait demarrer et etre healthy"; }
 "${D[@]}" up -d --no-build migrate >/dev/null 2>"$T/up2.err" || true
-# l'image api est factice (alpine, sans l'entrypoint "migrate") : la preuve est que compose TENTE de demarrer migrate (erreur d'execution), pas qu'il refuse pour cause de dependance
-if grep -qi "unhealthy" "$T/up2.err"; then cat "$T/up2.err" >&2; ko "migrate encore bloque par postgres alors qu'il est healthy"; fi
-grep -q "executable file not found" "$T/up2.err" || { cat "$T/up2.err" >&2; ko "compose aurait du tenter de demarrer migrate (image factice : erreur d'execution attendue)"; }
-MS="demarrage tente"
-log "   apres REINDEX + REFRESH COLLATION VERSION (3 bases) : postgres healthy, migrate demarre (etat $MS)"
-
-# ---- 3. volume neuf Debian 12 ------------------------------------------------------------------------------------------------------
+if grep -qi unhealthy "$T/up2.err"; then cat "$T/up2.err" >&2; ko "migrate encore bloque"; fi
+grep -q "executable file not found" "$T/up2.err" || { cat "$T/up2.err" >&2; ko "compose aurait du TENTER de demarrer migrate (image factice : erreur d'execution attendue)"; }
+log "4b. apres REINDEX + REFRESH (3 bases) + rf-mark-glibc, redemarrage SANS drapeau : healthy ; compose tente de demarrer migrate"
 "${D[@]}" down -v --remove-orphans >/dev/null 2>&1
+
+# 4c. volume neuf
 sed -i "s/^PGDATA_VOLUME=.*/PGDATA_VOLUME=${P}_new/" "$T/env"
-"${D[@]}" up -d --no-build postgres >/dev/null
-for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$P-postgres-1")" = healthy ] && break; sleep 2; done
-[ "$(docker inspect -f '{{.State.Health.Status}}' "$P-postgres-1")" = healthy ] || ko "un volume neuf doit etre healthy"
-log "3. volume neuf (initdb Debian 12) : healthy"
-log "OK : bascule en place bloquee par deploy.sh (garde) et par compose (sonde), volume neuf accepte"
+"${D[@]}" up -d --no-build postgres >/dev/null 2>&1
+waitfor healthy 60 || ko "un volume neuf doit etre healthy"
+[ "$(docker exec "$P-postgres-1" cat /var/lib/postgresql/data/PG_GLIBC)" = "$GL" ] || ko "marqueur PG_GLIBC d'un volume neuf"
+"${D[@]}" up -d --no-build --force-recreate postgres >/dev/null 2>&1; waitfor healthy 60 || ko "redemarrage d'un volume neuf"
+log "4c. volume neuf : healthy, PG_GLIBC = $GL, redemarrage sans drapeau accepte"
+"${D[@]}" down -v --remove-orphans >/dev/null 2>&1
+
+# ---- 5. deux projets ne partagent pas le volume -------------------------------------------------------------------------------------
+vname() { env -u PGDATA_VOLUME POSTGRES_PASSWORD=a RF_OWNER_PASSWORD=b RF_APP_PASSWORD=c REDIS_PASSWORD=d docker compose "$@" -f docker-compose.yml config | awk '/^  pgdata:/{f=1} f&&/name:/{print $2; exit}'; }
+A="$(vname -p ${P}a)"; B="$(vname -p ${P}b)"; DEF="$(vname)"
+{ [ "$A" = "${P}a_pgdata" ] && [ "$B" = "${P}b_pgdata" ] && [ "$A" != "$B" ]; } || ko "les projets ${P}a et ${P}b ne doivent pas partager le volume ($A, $B)"
+[ "$DEF" = recallfarm_pgdata ] || ko "defaut inchange attendu : recallfarm_pgdata (recu $DEF)"
+log "5. volume par projet : -p ${P}a => $A ; -p ${P}b => $B ; defaut => $DEF (inchange pour l'existant)"
+log "OK : verrous de collation (garde deploy.sh sur le volume, arret d'api, rf-entrypoint, sonde de sante, volume par projet)"

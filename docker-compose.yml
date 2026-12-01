@@ -100,6 +100,8 @@ services:
       RF_OWNER_PASSWORD: ${RF_OWNER_PASSWORD:?définir RF_OWNER_PASSWORD dans .env}
       RF_APP_PASSWORD: ${RF_APP_PASSWORD:?définir RF_APP_PASSWORD dans .env}
       RF_MONITOR_PASSWORD: ${RF_MONITOR_PASSWORD:-}
+      # Migration volontaire d'un volume cree sous une autre glibc (DEPLOIEMENT 6.5, chemin B) : 1 le temps du REINDEX, puis rf-mark-glibc et retirer.
+      RF_COLLATION_MIGRATION: ${RF_COLLATION_MIGRATION:-0}
       TZ: UTC
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -240,8 +242,8 @@ services:
 
 volumes:
   pgdata:
-    # Nom explicite : permet un volume neuf pour la migration (PGDATA_VOLUME=recallfarm_pgdata_deb12) sans toucher a apikeys (DEPLOIEMENT 6.5).
-    name: ${PGDATA_VOLUME:-recallfarm_pgdata}
+    # Nom explicite : permet un volume neuf pour la migration (PGDATA_VOLUME=recallfarm_pgdata_deb12) sans toucher a apikeys (DEPLOIEMENT 6.5). Defaut = <projet>_pgdata : deux projets ne partagent JAMAIS un PGDATA (test-collation-guard.sh).
+    name: ${PGDATA_VOLUME:-${COMPOSE_PROJECT_NAME}_pgdata}
   redisdata:
   apikeys:
   exports:

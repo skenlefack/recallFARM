@@ -17,13 +17,14 @@ cleanup() { docker rm -f "$C" >/dev/null 2>&1 || true; docker volume rm "$VOL" >
 trap cleanup EXIT
 log() { echo "[test-upgrade] $*"; }
 ko() { echo "[test-upgrade] ECHEC : $*" >&2; exit 1; }
-start() { # $1 image
+start() { # $1 image, $2... options docker supplementaires
   docker rm -f "$C" >/dev/null 2>&1 || true
-  docker run -d --name "$C" -e POSTGRES_PASSWORD=x -e POSTGRES_USER=recallfarm -e POSTGRES_HOST_AUTH_METHOD=trust -e RF_OWNER_PASSWORD=upg-owner -e RF_APP_PASSWORD=upg-app --memory 768m \
+  local img="$1"; shift
+  docker run -d --name "$C" "$@" -e POSTGRES_PASSWORD=x -e POSTGRES_USER=recallfarm -e POSTGRES_HOST_AUTH_METHOD=trust -e RF_OWNER_PASSWORD=upg-owner -e RF_APP_PASSWORD=upg-app --memory 768m \
     -v "$VOL:/var/lib/postgresql/data" -v "$(hostpath "$ROOT/infra/scripts"):/scripts:ro" -v "$(hostpath "$ROOT/infra/postgres/init"):/docker-entrypoint-initdb.d:ro" -v "$(hostpath "$T/bk"):/backups" \
-    -v "$(hostpath "$T"):/run/p:ro" "$1" >/dev/null
+    -v "$(hostpath "$T"):/run/p:ro" "$img" >/dev/null
   for _ in $(seq 1 60); do docker exec "$C" pg_isready -h 127.0.0.1 -U recallfarm >/dev/null 2>&1 && return 0; sleep 1; done
-  ko "demarrage de $1"
+  ko "demarrage de $img"
 }
 # Locale suedoise generee dans le conteneur (le test, pas la production : RecallFarm ne declare aucune collation libc explicite).
 # Mesure : sv_SE ordonne autrement sous glibc 2.31 et 2.36 (ex. 'W1' < 'v2' sous 2.31, l'inverse sous 2.36) ; en_US, fr_FR, cs_CZ, tr_TR, da_DK,
@@ -66,7 +67,13 @@ log "A. restauration verifiee sur la NOUVELLE image"
 RESTORE_PG_IMAGE="$NEW" MIN_MIGRATIONS=3 BACKUP_PASSPHRASE_FILE="$T/pass" bash "$ROOT/infra/scripts/ephemeral-pg.sh" verify "$F" || ko "restauration sur la nouvelle image"
 
 log "B. montee en place : meme volume, nouvelle image"
-start "$NEW"
+# CM1 : sans migration autorisee, l'image REFUSE de demarrer sur ce volume Debian 11
+docker rm -f "$C" >/dev/null 2>&1 || true
+docker run -d --name "$C" -e POSTGRES_PASSWORD=x -e POSTGRES_USER=recallfarm -e POSTGRES_HOST_AUTH_METHOD=trust -v "$VOL:/var/lib/postgresql/data" "$NEW" >/dev/null
+for _ in $(seq 1 30); do docker logs "$C" 2>&1 | grep -q "REFUS de demarrer" && break; sleep 1; done
+docker logs "$C" 2>&1 | grep -q "REFUS de demarrer" || ko "CM1 : rf-entrypoint devrait refuser de demarrer sur le volume Debian 11"
+log "CM1 : sans RF_COLLATION_MIGRATION, la nouvelle image REFUSE de demarrer sur le volume Debian 11 (assertion)"
+start "$NEW" -e RF_COLLATION_MIGRATION=1
 ensure_sv
 NEWGLIBC=$(docker exec "$C" sh -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')
 [ "$OLDGLIBC" != "$NEWGLIBC" ] || ko "glibc identique ($NEWGLIBC) : ce test suppose un changement de glibc"
@@ -78,7 +85,8 @@ log "B1 : rf-healthcheck en echec sur le volume ouvert en place (attendu)"
 if AM_OUT=$(amcheck_sv); then ko "M8 : pg_amcheck devrait detecter l'index sv_SE devenu faux apres glibc $OLDGLIBC -> $NEWGLIBC"; fi
 log "M8 : pg_amcheck DETECTE l'index perime ($(echo "$AM_OUT" | grep -ciE 'order|violat|ERROR') ligne(s) d'erreur ; ex. : $(echo "$AM_OUT" | grep -iE 'ERROR|order' | head -1 | cut -c1-150))"
 MISS=$(sql "SET enable_seqscan=off; SET enable_hashjoin=off; SET enable_mergejoin=off; SET enable_bitmapscan=off; SELECT count(*) FROM sv a WHERE NOT EXISTS (SELECT 1 FROM sv b WHERE b.s = a.s)" | tail -1)
-log "M8 : lignes introuvables par l'index (recherche par egalite, sans erreur) AVANT REINDEX : $MISS sur $SV_N"
+[ "$MISS" -gt 0 ] || ko "M8 : l'index perime devrait faire manquer des lignes (MISS=$MISS)"
+log "M8 : lignes introuvables par l'index (recherche par egalite, sans erreur) AVANT REINDEX : $MISS sur $SV_N (assertion > 0)"
 log "APRES ouverture : $(info)"
 sql "SELECT extversion FROM pg_extension WHERE extname='postgis'" | grep -q . || ko "extension absente"
 # NE PAS lancer update-postgis.sh de l'image : on met a jour explicitement CHAQUE extension installee (ALTER EXTENSION ... UPDATE).
@@ -109,6 +117,10 @@ MISS=$(sql "SET enable_seqscan=off; SET enable_hashjoin=off; SET enable_mergejoi
 [ "$MISS" = 0 ] || ko "lignes introuvables par l'index apres REINDEX : $MISS"
 [ "$(sql "SELECT md5(string_agg(s, '|' ORDER BY s COLLATE \"C\")) FROM sv")" = "$SV_MD5" ] || ko "donnees de sv alterees"
 docker exec "$C" rf-healthcheck >/dev/null 2>&1 || ko "B1 : la sonde de sante devrait etre OK apres correction"
+docker exec -u postgres "$C" rf-mark-glibc >/dev/null || ko "rf-mark-glibc"
+docker rm -f "$C" >/dev/null; start "$NEW"   # retour SANS drapeau : doit demarrer
+docker exec "$C" rf-healthcheck >/dev/null 2>&1 || ko "redemarrage sans drapeau apres rf-mark-glibc : sonde en echec"
+log "CM1 : apres rf-mark-glibc, redemarrage sans RF_COLLATION_MIGRATION : OK"
 log "M8 : apres REINDEX + REFRESH : datcollversion $NEWGLIBC = $NEWGLIBC, indisvalid partout, pg_amcheck propre, 0 ligne introuvable, sonde de sante OK (assertions)"
 [ "$(sql 'SELECT count(*) FROM farms')" = 200 ] || ko "lignes perdues"
 [ "$(sql "SELECT round(ST_Distance((SELECT location FROM farms WHERE id=1),(SELECT location FROM farms WHERE id=2)))")" = "$DIST_OLD" ] || ko "distance differente apres montee"

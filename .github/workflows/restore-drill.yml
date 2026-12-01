@@ -44,10 +44,13 @@ jobs:
 
   # Migration Debian 11 -> 12 (ADR-012, DEPLOIEMENT 6.5) : verrou de collation, chemin A (roles, stanza, depot ancien), montee en place.
   migration:
+    # Long (plusieurs constructions d'image et clusters, non mesure en CI) : reserve au cron mensuel et au lancement manuel, pas aux PR.
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - run: bash infra/scripts/test-image-build-old-snapshot.sh
       - run: bash infra/scripts/test-collation-guard.sh
       - run: bash infra/scripts/test-migration-path-a.sh
       - run: bash infra/scripts/test-image-upgrade.sh

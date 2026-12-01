@@ -18,8 +18,9 @@ rnd() { head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 log() { echo "[test-path-a] $*"; }
 ko() { echo "[test-path-a] ECHEC : $*" >&2; exit 1; }
 NEW="$(rf_pg_image)" || exit 1
-# Derniere version du Dockerfile bullseye (postgis 16-3.5 + pgBackRest 2.59) : l'ancienne production.
-OLD_REF="${OLD_DOCKERFILE_REF:-2223fb9c1d22910923f3838c883b69a7775594d9}"
+# Dockerfile GELE de l'ancienne production (postgis 16-3.5 Debian 11 + pgBackRest 2.59.1), versionne dans le depot (CM2) :
+# ne depend ni de l'historique git ni d'un checkout complet.
+OLD_DOCKERFILE="$ROOT/infra/postgres/legacy/Dockerfile.bullseye"
 P="rf-mig-$$"; T="$(mktemp -d)"
 INIT="$(hostpath "$ROOT/infra/postgres/init")"
 SU=recallfarm; DB=recallfarm; PASS="$(rnd)"; OWNPW="$(rnd)"; APPPW="$(rnd)"; CIPHER="$(rnd)$(rnd)"
@@ -40,9 +41,8 @@ ready() { for _ in $(seq 1 90); do docker exec "$1" pg_isready -q -h 127.0.0.1 -
 health() { if docker exec "$1" rf-healthcheck >/dev/null 2>&1; then echo healthy; else echo unhealthy; fi; }
 ARCH=(-c wal_level=replica -c archive_mode=on -c archive_timeout=60)
 
-log "construction de l'ancienne image pgBackRest (Dockerfile bullseye de $OLD_REF)"
-mkdir -p "$T/oldctx"
-git show "$OLD_REF:infra/postgres/Dockerfile" > "$T/oldctx/Dockerfile" || ko "ancien Dockerfile introuvable ($OLD_REF)"
+log "construction de l'ancienne image pgBackRest (infra/postgres/legacy/Dockerfile.bullseye)"
+mkdir -p "$T/oldctx"; cp "$OLD_DOCKERFILE" "$T/oldctx/Dockerfile" || ko "ancien Dockerfile introuvable"
 docker build -q -t "${P}-oldpitr" "$(hostpath "$T/oldctx")" >/dev/null || ko "construction de l'ancienne image"
 OLDVER="$(docker run --rm --entrypoint pgbackrest "${P}-oldpitr" version)"
 NEWVER="$(docker run --rm --entrypoint pgbackrest "$NEW" version)"
@@ -72,6 +72,7 @@ for _ in $(seq 1 30); do
 done
 docker exec -u postgres "${P}-old" pg_dump -Fc -U $SU -d $DB -f /tmp/db.dump
 docker cp "${P}-old:/tmp/db.dump" "$(hostpath "$T")/db.dump"
+[ "$(docker exec "${P}-old" cat /var/lib/postgresql/data/PG_GLIBC)" = 2.31 ] || ko "marqueur PG_GLIBC de l'ancien cluster"
 log "   ancien cluster : $(sqlc "${P}-old" "show server_version") glibc $(docker exec "${P}-old" sh -c 'ldd --version | head -1 | grep -o "[0-9.]*$"'), T0=$T0, dump pris"
 docker rm -f "${P}-old" >/dev/null
 
@@ -81,6 +82,7 @@ docker run -d --name "${P}-new" "${ENVS[@]}" "${PGB[@]}" -v "$INIT:/docker-entry
   postgres "${ARCH[@]}" -c "archive_command=pgbackrest --stanza=recallfarm archive-push %p" >/dev/null
 ready "${P}-new"
 [ "$(health "${P}-new")" = healthy ] || ko "un cluster neuf doit etre healthy"
+[ "$(docker exec "${P}-new" cat /var/lib/postgresql/data/PG_GLIBC)" = "$(docker exec "${P}-new" sh -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')" ] || ko "marqueur PG_GLIBC d'un cluster neuf"
 docker cp "$(hostpath "$T")/db.dump" "${P}-new:/tmp/db.dump"
 docker exec "${P}-new" pg_restore -U $SU -d $DB --no-owner --single-transaction --exit-on-error /tmp/db.dump
 NOWN=$(sqlc "${P}-new" "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','S') AND pg_get_userbyid(c.relowner)='$SU' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')")
@@ -118,7 +120,12 @@ docker volume create "${P}-v3" >/dev/null
 docker run --rm -u root -v "${P}-v3:/var/lib/postgresql/data" alpine chown 999:999 /var/lib/postgresql/data
 docker run --rm -u postgres "${PGB[@]}" -v "${P}-v3:/var/lib/postgresql/data" -v "${P}-repo:/repo" --entrypoint pgbackrest "$NEW" --stanza=recallfarm \
   --type=time "--target=$T0" --target-action=promote restore || ko "restauration PITR de l'ancienne stanza"
-docker run -d --name "${P}-rest" "${ENVS[@]}" "${PGB[@]}" -v "${P}-v3:/var/lib/postgresql/data" -v "${P}-repo:/repo" "$NEW" \
+docker run -d --name "${P}-refus" "${ENVS[@]}" "${PGB[@]}" -v "${P}-v3:/var/lib/postgresql/data" -v "${P}-repo:/repo" "$NEW" postgres >/dev/null
+for _ in $(seq 1 30); do docker logs "${P}-refus" 2>&1 | grep -q "REFUS de demarrer" && break; sleep 1; done
+docker logs "${P}-refus" 2>&1 | grep -q "REFUS de demarrer" || ko "CM1 : le volume restaure depuis Debian 11 doit etre refuse sans RF_COLLATION_MIGRATION"
+docker rm -f "${P}-refus" >/dev/null
+log "   CM1 : volume restaure depuis Debian 11 : rf-entrypoint REFUS de demarrer (marqueur PG_GLIBC 2.31)"
+docker run -d --name "${P}-rest" "${ENVS[@]}" "${PGB[@]}" -e RF_COLLATION_MIGRATION=1 -v "${P}-v3:/var/lib/postgresql/data" -v "${P}-repo:/repo" "$NEW" \
   postgres "${ARCH[@]}" -c "archive_command=pgbackrest --stanza=recallfarm archive-push %p" >/dev/null
 ready "${P}-rest"
 for _ in $(seq 1 60); do [ "$(sqlc "${P}-rest" "SELECT pg_is_in_recovery()")" = f ] && break; sleep 2; done
@@ -129,14 +136,26 @@ ST="$(health "${P}-rest")"
 [ "$ST" = unhealthy ] || ko "un volume restaure depuis Debian 11 doit etre unhealthy (collation 2.31 -> 2.36), recu $ST"
 log "   B1 : sonde de sante = $ST ($(docker exec "${P}-rest" rf-healthcheck 2>&1 | head -1))"
 for d in $DB postgres template1; do
-  if [ "$d" = template1 ]; then sqlc "${P}-rest" "ALTER DATABASE template1 ALLOW_CONNECTIONS true" postgres >/dev/null; fi
-  sqlc "${P}-rest" "REINDEX DATABASE \"$d\"" "$d" >/dev/null 2>&1 || sqlc "${P}-rest" "REINDEX SYSTEM \"$d\"" "$d" >/dev/null
-  sqlc "${P}-rest" "ALTER DATABASE \"$d\" REFRESH COLLATION VERSION" "$d" >/dev/null 2>&1
+  sqlc "${P}-rest" "REINDEX DATABASE \"$d\"" "$d" >/dev/null || ko "REINDEX DATABASE $d"
+  sqlc "${P}-rest" "ALTER DATABASE \"$d\" REFRESH COLLATION VERSION" "$d" >/dev/null || ko "REFRESH COLLATION VERSION $d"
 done
 sqlc "${P}-rest" "SELECT datname, datcollversion, pg_database_collation_actual_version(oid) FROM pg_database WHERE datallowconn" postgres | sed 's/^/[test-path-a]   /'
+[ "$(sqlc "${P}-rest" "SELECT count(*) FROM pg_database WHERE datallowconn AND datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)" postgres)" = 0 ] || ko "REFRESH : une base a encore une collation perimee"
 [ "$(health "${P}-rest")" = healthy ] || ko "apres REINDEX + REFRESH la sonde doit etre healthy"
+docker exec -u postgres "${P}-rest" rf-mark-glibc >/dev/null || ko "rf-mark-glibc"
 log "   apres REINDEX + REFRESH COLLATION VERSION (recallfarm, postgres, template1) : healthy"
 docker exec -u postgres "${P}-rest" pgbackrest --stanza=recallfarm check >/dev/null || ko "check de l'ancienne stanza avec la nouvelle version"
 docker exec -u postgres "${P}-rest" pgbackrest --stanza=recallfarm --type=incr backup >/dev/null || ko "sauvegarde incrementale (nouvelle version sur depot ancien)"
 log "   M8e : check + sauvegarde incrementale de l'ancienne stanza par la nouvelle version : OK ; $(docker exec -u postgres "${P}-rest" pgbackrest --stanza=recallfarm info --output=json | jqc -c '[.[0].backup[] | .type]')"
+
+log "5. CM4 : RETOUR avant le point de non-retour : ancienne image et ancienne stanza sur l'ANCIEN volume, intact"
+docker rm -f "${P}-new" "${P}-rest" >/dev/null 2>&1 || true
+docker run -d --name "${P}-back" "${ENVS[@]}" "${PGB[@]}" -v "${P}-v1:/var/lib/postgresql/data" -v "${P}-repo:/repo" "${P}-oldpitr" \
+  postgres "${ARCH[@]}" -c "archive_command=pgbackrest --stanza=recallfarm archive-push %p" >/dev/null
+ready "${P}-back"
+BACK="$(sqlc "${P}-back" "SELECT string_agg(name, ' | ' ORDER BY id) FROM farms")"
+[ "$BACK" = "avant bascule | apres T0, sur Debian 11" ] || ko "retour : l'ancien volume devrait etre intact, recu '$BACK'"
+docker exec -u postgres "${P}-back" pgbackrest --stanza=recallfarm check >/dev/null || ko "retour : check de l'ancienne stanza avec l'ancienne image"
+log "   ancien volume rouvert par l'ancienne image : '$BACK' ; archivage de l'ancienne stanza OK (les ecritures faites sur le nouveau volume apres le point de non-retour seraient perdues : DEPLOIEMENT 6.5)"
+if sed -n '/Plan de retour/,/Preuves rejouables/p' "$ROOT/docs/DEPLOIEMENT.md" | grep -qi "condensat"; then ko "la variante 'condensat seul' ne doit plus figurer dans le plan de retour"; fi
 log "OK : chemin A (roles rejoues apres restauration, nouvelle stanza, ancienne stanza lisible et restaurable, sonde de collation)"

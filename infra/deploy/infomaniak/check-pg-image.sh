@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
-# Garde de deploiement (ADR-012, revue B1) : refuse de poursuivre tant que le service postgres de RecallFarm tourne sur une image
-# postgis/postgis:* (Debian 11, glibc 2.31) : la remplacer en place par l'image Debian 12 (glibc 2.36) fausserait les index de texte
-# sans erreur. A executer SUR LE SERVEUR (deploy.sh l'envoie par SSH) ; PG_DEB12_MIGRATED=1 declare que la procedure
-# DEPLOIEMENT 6.5 (chemin A ou B) est faite ou en cours de maitrise. Le healthcheck de l'image est le second verrou.
+# Garde de deploiement (ADR-012, revue B1 + contre-revue CM1) : refuse de poursuivre tant que le VOLUME de donnees postgres a ete cree
+# sous une autre glibc que celle de la nouvelle image (marqueur PG_GLIBC), ou n'a pas de marqueur (cree avant le verrou = Debian 11).
+# Se fonde sur le volume et la glibc, PAS sur le nom de l'image ni sur les conteneurs en marche : couvre une pile arretee, une image
+# renommee (postgres-pitr:16-3.5...), un volume sans conteneur. A executer SUR LE SERVEUR apres le transfert de l'image :
+#   PGDATA_VOLUME=<volume> PG_DEB12_MIGRATED=0|1 bash check-pg-image.sh <image-postgres-a-deployer>
+# PG_DEB12_MIGRATED=1 : la procedure DEPLOIEMENT 6.5 est faite ou maitrisee. rf-entrypoint (image) est le dernier verrou.
 set -euo pipefail
-ids="$(docker ps -q --filter label=com.docker.compose.project=recallfarm --filter label=com.docker.compose.service=postgres)"
-[ -n "$ids" ] || { echo "[check-pg-image] aucun postgres RecallFarm en cours : premier deploiement ou arret, rien a proteger."; exit 0; }
-# shellcheck disable=SC2086
-imgs="$(docker inspect -f '{{.Config.Image}}' $ids)"
-if printf '%s\n' "$imgs" | grep -q '^postgis/postgis:'; then
-  if [ "${PG_DEB12_MIGRATED:-0}" = 1 ]; then
-    echo "[check-pg-image] image postgis/postgis (Debian 11) en cours, PG_DEB12_MIGRATED=1 fourni : on poursuit sous votre responsabilite." >&2
-    exit 0
-  fi
-  echo "[check-pg-image] REFUS : postgres tourne sur $(printf '%s' "$imgs" | head -1) (Debian 11). Le remplacer en place fausse les index de texte (glibc 2.31 -> 2.36)." >&2
-  echo "[check-pg-image] Suivre docs/DEPLOIEMENT.md 6.5 (chemin A : volume neuf), puis relancer avec PG_DEB12_MIGRATED=1." >&2
-  exit 3
+NEW="${1:?image postgres a deployer}"; VOL="${PGDATA_VOLUME:-recallfarm_pgdata}"
+if ! docker volume inspect "$VOL" >/dev/null 2>&1; then echo "[check-pg-image] volume $VOL absent : premier deploiement, rien a proteger."; exit 0; fi
+HAS="$(docker run --rm -v "$VOL:/d:ro" --entrypoint sh "$NEW" -c 'test -s /d/PG_VERSION && echo oui || echo non')"
+if [ "$HAS" = non ]; then echo "[check-pg-image] volume $VOL vide : rien a proteger."; exit 0; fi
+GL="$(docker run --rm --entrypoint sh "$NEW" -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')"
+M="$(docker run --rm -v "$VOL:/d:ro" --entrypoint sh "$NEW" -c 'cat /d/PG_GLIBC 2>/dev/null || true')"
+if [ "$M" = "$GL" ]; then echo "[check-pg-image] ok : volume $VOL cree sous glibc $M, image en glibc $GL."; exit 0; fi
+if [ "${PG_DEB12_MIGRATED:-0}" = 1 ]; then
+  echo "[check-pg-image] volume $VOL en glibc '${M:-inconnue}', image en $GL, PG_DEB12_MIGRATED=1 fourni : on poursuit sous votre responsabilite." >&2; exit 0
 fi
-echo "[check-pg-image] ok : image postgres actuelle $(printf '%s' "$imgs" | head -1)."
+echo "[check-pg-image] REFUS : le volume $VOL a ete cree sous glibc '${M:-inconnue (marqueur absent : Debian 11)}', la nouvelle image est en glibc $GL (index de texte a refaire)." >&2
+echo "[check-pg-image] Suivre docs/DEPLOIEMENT.md 6.5 (chemin A : volume neuf), puis relancer avec PG_DEB12_MIGRATED=1." >&2
+exit 3
