@@ -42,6 +42,11 @@ Aucun ecran web ni mobile n'ecrit ces reglages aujourd'hui (route API seule) ; l
 - Ouvrir un reglage a la ferme = une politique explicite dans un pack publie (quatre yeux du studio), jamais du code.
   Ouvrir une expression a la ferme exigerait `checkExpr` + budget a la route et une nouvelle ADR.
 
+- A la route, **apres** `resolvePacks` (Q-PAR-WF-08 n5, 2026-12-02) : `element_invalide`, element ajoute par la ferme et
+  accepte par les politiques mais inutilisable par le moteur de rappels (ENGINES.md §2 regle 8, `protocolIssues` non
+  vide) ; un rejet par probleme, `property` = `<liste>.<code>.<champ>`. Soit **5 raisons de route** (`objet_inconnu`,
+  `valeur_non_objet`, `expression`, `trop_volumineux`, `element_invalide`) en plus des 3 du moteur ; meme controle au GET
+  et dans l'audit (`farm-settings-check.ts`).
 - **Element nouveau d'une liste `ajout_seulement` a la ferme** (Q-PAR-WF-08, 2026-12-01, revue v9-ferme-fermee B1) :
   soumis aux politiques de champ `<liste>.<champ>`, champ sans politique ou `verrouillee` refuse, element entier ou rien
   (ENGINES.md §1 « Element nouveau a la ferme ») ; defense du moteur de rappels (ENGINES.md §2 regle 8). Q-PAR-WF-09 :
@@ -53,7 +58,7 @@ Aucun ecran web ni mobile n'ecrit ces reglages aujourd'hui (route API seule) ; l
   a chaque resolution, donc inerte, et **visible** dans `GET /farms/{id}/settings` -> `rejected` (au plus 100, memes
   controles que le PUT). **Releve avant deploiement** par un script en lecture seule (`params:audit-farm-settings`,
   etape bloquante de DEPLOIEMENT.md §5) : 0 ligne attendue, sinon decision de l'orchestrateur.
-- Le contrat de `rejected` ajoute 4 raisons de route aux 3 du moteur ; `kind`, `code`, `property` deviennent nullables
+- Le contrat de `rejected` ajoute 5 raisons de route aux 3 du moteur (4 a l'origine, `element_invalide` le 2026-12-02) ; `kind`, `code`, `property` deviennent nullables
   (une cle ou tout le corps refuse). Les clients ne doivent pas supposer une liste fermee a 3 raisons.
 - Volumetrie (50 000 fermes, 1 M de rappels/an) : la plupart des fermes n'ont aucun reglage -> `rejected = []` sans
   resolution ; sinon une resolution sur la pile memoisee, bornee par les 32 Kio. Un changement de pack limite a
