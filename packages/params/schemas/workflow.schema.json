@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://recallfarm.org/schemas/params/workflow.schema.json",
+  "title": "Objet workflow d'un pack RecallFarm (ENGINES.md §7, EF-PAR-08)",
+  "description": "Forme d'un objet `workflow` complet (definition, pas une surcharge partielle d'un niveau inferieur). Regle de SAISIE, comme pack.schema.json : jamais appliquee en lecture d'une version publiee (ADR-007 ; filiere.canin 1.0.0 et 1.1.0 portent une forme anterieure de boarding_admission). Les regles qui croisent les champs (etats connus, etat initial parmi les etats, transitions orphelines, aucune transition depuis un etat final, codes uniques) ne s'expriment pas ici : elles sont dans workflowErrors (apps/api/src/params/engine/workflows.ts et son jumeau Dart), vecteurs packages/params/vectors/workflows.json.",
+  "type": "object",
+  "required": ["kind", "code", "states", "initial", "final", "transitions"],
+  "additionalProperties": false,
+  "properties": {
+    "kind": { "const": "workflow" },
+    "code": { "$ref": "#/$defs/snake" },
+    "entity": { "$ref": "#/$defs/snake", "description": "Facultatif, informatif : type d'entite du code qui porte l'etat (ex. boarding_stay, service_request, campaign)." },
+    "states": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "$ref": "#/$defs/snake" } },
+    "initial": { "$ref": "#/$defs/snake" },
+    "final": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/snake" } },
+    "transitions": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/transition" } },
+    "override": { "type": "object", "description": "Politiques de surcharge (ENGINES.md §1), ex. transitions en ajout_seulement." }
+  },
+  "$defs": {
+    "snake": { "type": "string", "pattern": "^[a-z0-9_]{1,50}$" },
+    "transition": {
+      "type": "object",
+      "required": ["code", "from", "to"],
+      "properties": {
+        "code": { "$ref": "#/$defs/snake" },
+        "from": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/snake" } },
+        "to": { "$ref": "#/$defs/snake" },
+        "guard": { "type": ["string", "null"], "description": "Expression du langage commun (EXPRESSIONS.md) ; seule la valeur booleenne true laisse passer." },
+        "actions": { "type": ["array", "null"], "maxItems": 20, "items": { "$ref": "#/$defs/action" } }
+      }
+    },
+    "action": {
+      "type": "object",
+      "required": ["type"],
+      "oneOf": [
+        {
+          "properties": {
+            "type": { "const": "notify" },
+            "template": { "$ref": "#/$defs/snake" },
+            "recipients": { "type": ["array", "null"], "minItems": 1, "items": { "$ref": "#/$defs/snake" } }
+          },
+          "required": ["template"]
+        },
+        {
+          "properties": { "type": { "const": "create_task" }, "task_template": { "$ref": "#/$defs/snake" } },
+          "required": ["task_template"]
+        },
+        {
+          "properties": { "type": { "const": "set_field" }, "field": { "type": "string", "pattern": "^[a-z0-9_]{1,50}(\\.[a-z0-9_]{1,50})?$" }, "value": true },
+          "required": ["field", "value"]
+        },
+        {
+          "properties": { "type": { "const": "emit_event" }, "event": { "$ref": "#/$defs/snake" } },
+          "required": ["event"]
+        }
+      ]
+    }
+  }
+}

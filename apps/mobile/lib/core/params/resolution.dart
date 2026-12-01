@@ -268,7 +268,8 @@ class Resolver {
             item.forEach((f, fv) {
               final field = f.toString();
               if (field == 'code') return;
-              final reason = _check(policy[field], mergedItem[field], fv);
+              // Same lookup as the TS engine: '<list>.<field>' first, then '<field>' (ENGINES.md §1, vectors/workflows.json).
+              final reason = _check(policy['$prop.$field'] ?? policy[field], mergedItem[field], fv);
               if (reason == null) {
                 mergedItem[field] = _copy(fv);
                 changed = true;

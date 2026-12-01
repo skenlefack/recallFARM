@@ -1,6 +1,6 @@
 # Moteurs partagés — contrat MVP (serveur TypeScript ↔ mobile Dart)
 
-Les deux implémentations doivent passer `vectors/resolution.json` et `vectors/reminders.json`.
+Les deux implémentations doivent passer `vectors/resolution.json`, `vectors/reminders.json` et `vectors/workflows.json` (§7).
 
 ## 1. Résolution des packs (dossier `12` §2)
 
@@ -350,3 +350,253 @@ dates `YYYY-MM-DD` dans le fuseau du pays ; horodatages UTC). Aucun fuseau n'est
   Q-PAR-SPEC-04.
 - Le champ est livré dans `pays.CM@1.2.0` (= 1.1.0 + `"timezone": "Africa/Douala"`), **avec** le code qui le lit (R-SPEC-6 : `config.tz`, `todayIn`, `ParamsService.countryTimezone`, `/plans`)
   (fixture `pays.CM@1.1.0` publiée, vecteur `param_version` adapté : accord architecte donné d'avance, Q-PAR-SPEC-01).
+
+## 7. États et workflows (`workflow`, EF-PAR-08, TS et Dart)
+
+> **Contre-signé par l'architecte le 2026-12-01, contre-signature renouvelée le même jour** après la revue v8-workflows
+> (`vectors/workflows.json` : 2 cas `resolution` ajoutés ; pension en `transitions` `verrouillee` ; `expr_error: "internal"`
+> propre au moteur de workflows, hors de la liste fermée du langage, jamais dans un vecteur ; avertissement du studio
+> sur le contournement d'une garde). Contre-signature initiale (demande du 2026-12-01 dans `docs/plan/requests.md`, branche
+> `feat/P2-v8-workflows`) : schéma, actions en liste fermée rendues sans exécution, limites, codes d'erreur, résolution
+> générique global/org, ajout de `vectors/workflows.json` ; décisions Q-PAR-WF-01 à 04 dans `docs/plan/questions.md`
+> (niveau hors global/org en avertissement jusqu'à la décision du PO ; forme antérieure tolérée ; graphe en
+> avertissement ; longueur des expressions bornée au niveau du langage, à livrer à part ; écarts de résolution Dart à
+> aligner sur le TS, à livrer à part). Dossier `12` §3 (type `workflow`, niveaux global et org), §6 (moteur « États et
+> workflows » : serveur autorité, mobile anticipation hors ligne), `01` §5.3 et §5.5 (demande de service, séjour en pension).
+
+Moteur générique : il décrit les états et transitions d'une entité configurable (séjour en pension, campagne, demande
+de service). Le code ne connaît ni l'entité, ni ses états, ni ses règles : tout vient du pack. Implémentations :
+`apps/api/src/params/engine/workflows.ts` et `apps/mobile/lib/core/params/workflow_engine.dart` (fonctions pures, sans
+espèce ni pays, sans E/S). Vecteurs : `vectors/workflows.json` (groupes `structure`, `available`, `validate`,
+`resolution`). Schéma de saisie : `schemas/workflow.schema.json` (draft 2020-12). Exemple non servi :
+`examples/global.workflows_exemple.json` (pension, demande de service, campagne de vaccination).
+
+### 7.1 Objet `workflow` dans un pack
+
+```json
+{ "kind": "workflow", "code": "sejour_pension", "entity": "boarding_stay",
+  "states": ["demande", "admis", "differe", "refuse", "sorti"],
+  "initial": "demande",
+  "final": ["refuse", "sorti"],
+  "transitions": [
+    { "code": "admettre", "from": ["demande", "differe"], "to": "admis",
+      "guard": "subject.rabies_status == 'a_jour'",
+      "actions": [{ "type": "notify", "template": "pension_admission", "recipients": ["client"] }] },
+    { "code": "differer", "from": ["demande"], "to": "differe", "guard": "subject.rabies_status != 'a_jour'",
+      "actions": [{ "type": "create_task", "task_template": "vaccin_avant_pension" }] },
+    { "code": "refuser", "from": ["demande", "differe"], "to": "refuse" },
+    { "code": "sortir", "from": ["admis"], "to": "sorti", "actions": [{ "type": "emit_event", "event": "pension_sortie" }] }
+  ],
+  "override": { "states": { "policy": "verrouillee" }, "initial": { "policy": "verrouillee" },
+                "final": { "policy": "verrouillee" }, "transitions": { "policy": "verrouillee" } } }
+```
+
+Règle sanitaire (RG-DRE-02) : `transitions` en `verrouillee`, aucune organisation n'ajoute de chemin vers `admis`
+(limite de `ajout_seulement`, §7.6).
+
+| Champ | Règle |
+|---|---|
+| `states` | liste de 1 à 100 codes snake_case (`[a-z0-9_]`, 1 à 50 caractères), uniques |
+| `initial` | un des `states` (obligatoire) |
+| `final` | liste non vide d'éléments de `states` (doublons tolérés) ; aucune transition ne part d'un état final |
+| `transitions` | liste de 0 à 200 transitions ; ordre significatif (ordre de restitution) |
+| `transitions[].code` | snake_case, unique dans le workflow ; clé de la transition demandée et de la surcharge |
+| `transitions[].from` | liste non vide d'états de départ connus et non finaux (pas de joker : « tout état » s'écrit en clair) |
+| `transitions[].to` | un des `states` |
+| `transitions[].guard` | facultatif (absent ou `null` = toujours vrai) ; expression du langage commun (`EXPRESSIONS.md`) |
+| `transitions[].actions` | facultatif (absent ou `null` = aucune) ; liste de 0 à 20 actions déclaratives (§7.3) |
+| `entity` | facultatif, informatif : type d'entité du code qui porte l'état (`boarding_stay`, `service_request`, `campaign`) |
+
+Les autres propriétés sont ignorées par le moteur (libellés : `i18n` du pack, clés = codes d'états et de transitions) ;
+le studio signale toute propriété racine inconnue (avertissement) et refuse une `guard` à la racine (§7.6) ; le schéma
+de saisie les refuse (`additionalProperties: false`).
+
+### 7.2 Gardes
+- Une garde est évaluée avec le **contexte fourni par l'appelant**, inchangé (le moteur n'ajoute aucune variable) :
+  par convention `subject` (l'entité, ex. séjour avec `rabies_status` du chien), `farm`, `params`, `now` (date métier
+  `YYYY-MM-DD` du fuseau du pays, §6) et `input` (corps de la demande).
+- Budget : celui du langage, 10 000 opérations **par garde** (au plus 200 gardes par appel : borne de `transitions`).
+- Seule la valeur booléenne `true` laisse passer. `false` → `guard_failed`. Toute autre valeur (nombre, `null`...) →
+  `guard_error` avec `expr_error: "type"`. Une erreur d'évaluation → `guard_error` avec son code (`syntax`,
+  `unknown_function`, `null_operand`, `division_by_zero`, `budget`, `arity`, `type`).
+- Une exception **hors langage** pendant l'évaluation d'une garde (défaut du moteur, contexte hostile ; en Dart un
+  débordement de pile à l'analyse, que le TS rend déjà en `budget`) ne fait jamais échouer toute la liste : seule cette
+  transition est bloquée, `guard_error` avec `expr_error: "internal"` (débordement de pile : `"budget"`), et l'exception
+  est journalisée avec sa pile d'appels (`workflow_guard_exception`, champ `stack` en TS, `StackTrace` en Dart ; journal fourni par l'appelant, sinon sortie d'erreur / `dart:developer`).
+- Un champ absent vaut `null` (EXPRESSIONS.md) : `subject.x == 'v'` est faux et `subject.x != 'v'` est vrai sans
+  `subject`. Les packs écrivent donc les gardes « positives » sur ce qui autorise (`== 'a_jour'`), pas sur ce qui interdit.
+
+### 7.3 Actions déclaratives
+Le moteur **ne les exécute pas** : il rend une copie de la liste, dans l'ordre, quand la transition est validée.
+L'exécutant est le serveur (autorité) lors de l'écriture de la transition ; le mobile peut les anticiper hors ligne
+(tâche locale, message différé) mais le serveur les rejoue à la synchronisation et fait foi.
+
+| `type` | Paramètres obligatoires | Facultatifs |
+|---|---|---|
+| `notify` | `template` (code d'un `message_template`) | `recipients` : liste non vide de codes (`owner`, `client`, `veterinaire`, `organisation`, `requester`...) |
+| `create_task` | `task_template` (code d'un `task_template`) | — |
+| `set_field` | `field` (`colonne` ou `attributes.cle`), `value` (toute valeur JSON, `null` compris) | — |
+| `emit_event` | `event` (code snake_case) | — |
+
+Autres paramètres : ignorés par le moteur. Type inconnu → erreur `action_unknown` (la liste est fermée ; l'étendre est
+une évolution de ce contrat, des deux moteurs et des vecteurs).
+
+### 7.4 Erreurs de structure (`workflowErrors` / `WorkflowEngine.errors`)
+Liste ordonnée de `{ path, code }` (vide = exécutable), vérifiée dans cet ordre :
+1. pas un objet → `{ path: "", code: "not_object" }` seul ;
+2. `states` : pas une liste, vide ou plus de 100 → `states_invalid` (aucun état n'est alors connu) ; sinon par
+   élément `states[i]` : `state_invalid` (pas snake_case), `state_duplicate` ;
+3. `initial` : pas une chaîne → `initial_missing` ; hors des états connus → `initial_unknown` ;
+4. `final` : pas une liste ou vide → `final_invalid` ; élément non texte ou inconnu → `final[i]` `final_unknown` ;
+5. `transitions` : pas une liste ou plus de 200 → `transitions_invalid` et **arrêt** ; sinon pour chaque
+   `transitions[i]` : `transition_invalid` (pas un objet, élément suivant) ; `.code` : `transition_code_invalid`,
+   `transition_duplicate` ; `.from` : `from_invalid` (pas une liste non vide), puis par élément `from[j]` :
+   `from_unknown`, `from_final` ; `.to` : `to_unknown` (absent, non texte ou inconnu) ; `.guard` : `guard_invalid`
+   (présent, non nul, non texte) ; `.actions` : `actions_invalid` (pas une liste ou plus de 20, aucune action lue),
+   puis par action `actions[j]` : `action_invalid` (pas un objet), `.type` `action_unknown`, `.<paramètre>`
+   `action_param` (manquant ou invalide).
+
+La syntaxe des gardes n'est pas une erreur de structure (elle se signale à l'évaluation, `guard_error` / `syntax`) ;
+le studio la contrôle en plus (§7.6).
+
+### 7.5 Fonctions du moteur
+- `availableTransitions(def, state, ctx)` (Dart `WorkflowEngine.available`) :
+  `{ ok: true, transitions: [{ code, to, allowed, reason?, expr_error? }] }` — toutes les transitions dont `from`
+  contient `state`, dans l'ordre de déclaration, **bloquées comprises** (`allowed: false`, `reason` `guard_failed` ou
+  `guard_error` + `expr_error`) pour qu'un écran les montre avec leur motif ; un état final rend `[]`.
+  Erreurs : `{ ok: false, error }` avec `invalid_workflow` (structure en erreur, §7.4), puis `unknown_state` (état non
+  texte ou absent de `states`).
+- `validateTransition(def, state, transition, ctx)` (Dart `WorkflowEngine.validate`) : transition demandée par son
+  **code**. `{ ok: true, to, actions }` (copie des actions, `[]` sans actions) ou la première erreur dans l'ordre :
+  `invalid_workflow`, `unknown_state`, `unknown_transition` (code non déclaré ou non texte), `not_from_state` (la
+  transition ne part pas de cet état, état final compris), `guard_failed`, `guard_error` (+ `expr_error`).
+- Aucune date, aucun identifiant, aucun effet : l'appelant enregistre le nouvel état, l'historique (`status_history`)
+  et la version de pack utilisée (`param_version`, RG-PAR-03).
+- Serveur autorité : une transition anticipée hors ligne par le mobile est **revalidée** par le serveur à la
+  synchronisation avec le workflow résolu du serveur ; en cas de refus, l'état serveur l'emporte (conflit signalé à
+  l'utilisateur par l'écran consommateur, hors de ce contrat).
+
+### 7.6 Résolution par niveau et contrôles du studio
+- **Niveaux** : `global` et `org` (dossier `12` §3). Un workflow d'un autre niveau est accepté avec un
+  **avertissement** tant que le PO n'a pas tranché la partie produit de Q-PAR-WF-01 (`filiere.canin` 1.0.0 et 1.1.0
+  portent `boarding_admission`). Si le PO maintient global/org seulement, l'avertissement devient une **erreur** pour
+  tout workflow nouveau ou modifié hors de ces niveaux (la forme antérieure tolérée reste un avertissement).
+- **Résolution** : la résolution générique (§1), clé `workflow:<code>`, sans règle propre. Le workflow résolu est ce
+  qu'exécutent les deux moteurs. Le niveau qui définit le workflow déclare ses politiques ; recommandé : `states`,
+  `initial`, `final` en `verrouillee`, `transitions` en `ajout_seulement` (une organisation ajoute des transitions et
+  remplace, par code, les propriétés non verrouillées d'une transition : actions, garde si non verrouillée), et
+  `transitions.from`, `transitions.to`, `transitions.guard` en `verrouillee` pour protéger les transitions existantes
+  (insuffisant seul pour une règle sanitaire : voir la limite ci-dessous). **Sans
+  politique, une organisation remplace toute la liste `transitions`** (`libre`) : le studio le révèle par les
+  avertissements de graphe ci-dessous. Une organisation peut aussi définir son propre workflow (code absent du global).
+  **Limite de `ajout_seulement` (contre-signature)** : verrouiller `transitions.guard` protège la garde des transitions
+  **existantes**, pas l'état d'arrivée : une organisation peut ajouter une transition parallèle sans garde vers le même
+  état (ex. `demande` → `admis` sans contrôle rage). Pour une règle sanitaire ou réglementaire qui ne doit pas être
+  contournée (RG-DRE-02), le niveau qui définit le workflow déclare `transitions` en `verrouillee` ; `ajout_seulement`
+  est réservé aux workflows où ajouter un chemin est acceptable.
+- **Exécution** : un workflow résolu invalide (ex. transition ajoutée vers un état inconnu) n'est jamais exécuté
+  partiellement : `invalid_workflow` sur toute demande, des deux côtés.
+- **Studio** (`workflowIssues`, `apps/api/src/studio/pack-validation.ts`, appelé par `validatePack` et la validation
+  des brouillons ; ses erreurs bloquent la soumission et la publication) :
+  - erreurs : celles du moteur (§7.4) sur chaque objet `workflow` du pack (chemins `objects[i]...`, messages en
+    français) ; gardes qui ne s'analysent pas ou appellent une fonction inconnue ; `entity` non snake_case ; erreurs
+    du **workflow résolu** dans chaque pile contrôlée (chemins `workflow:<code>...`, « après résolution ») quand
+    l'objet du pack est valide ou est une surcharge partielle d'un niveau supérieur (contrôlée une fois résolue) ;
+  - erreur : `guard` à la racine du workflow (ignorée par le moteur : une garde est portée par une transition) ; `entity`
+    qui n'est pas une chaîne snake_case ;
+  - avertissements : niveau hors `global`/`org` ; propriété racine inconnue ; état inaccessible depuis l'état initial ;
+    état accessible sans aucun chemin vers un état final (impasse ou cycle sans sortie ; gardes ignorées). Le dossier
+    n'interdit pas ces formes : simple avertissement ; **garde contournée par une surcharge** (limite de
+    `ajout_seulement` ci-dessus), à deux niveaux. Le cas général est combinatoire : aucune règle ne couvre toute
+    combinaison de gardes ; la seule garantie est `transitions: verrouillee`.
+    1. **Avertissements précis** (graphes du niveau supérieur et du workflow **résolu**, gardes comparées au texte près) :
+       - une garde `g` est **obligatoire de `f` vers `T`** au niveau supérieur si `T` est atteignable depuis `f`, mais
+         plus quand on retire les transitions gardées par `g` ; pour chaque garde `g` et chaque couple (`f`, `T`) où
+         elle est obligatoire, avertissement si le workflow résolu, privé des transitions gardées par `g`, atteint encore
+         `T` depuis `f` (le message cite `g`, `f` et `T`) ;
+       - **ensemble de gardes** : si tout chemin du niveau supérieur de `f` vers `T` franchit une garde, sans qu'aucune
+         ne soit obligatoire seule, avertissement quand le workflow résolu atteint `T` depuis `f` **sans aucune des
+         gardes des chemins de `f` vers `T` du niveau supérieur** (`G(f, T)` : gardes des transitions du niveau supérieur
+         situées sur un chemin de `f` vers `T`) ;
+       - **cible nouvelle depuis `f`** : `T` non atteignable depuis `f` au niveau supérieur, mais atteinte par des
+         transitions gardées depuis d'autres états : avertissement si le workflow résolu atteint `T` depuis `f` sans ces
+         gardes.
+    2. **Avertissement générique**, pour un workflow dont au moins une transition est gardée au niveau supérieur, alors
+       que `transitions` n'y est pas `verrouillee` : un message par **paire d'états nouvelle ou affaiblie** du workflow
+       résolu (voir l'élagage ci-dessous) dont la cible n'était **pas déjà atteignable sans garde** depuis la source au
+       niveau supérieur (une boucle, une sortie déjà libre ne sont pas signalées : revue N8), sauf si un message précis
+       **affiché** depuis la même source **nomme sa cible** (revue N9 puis N12). Le message nomme la paire et les transitions nouvelles ou
+       modifiées qui la portent (« surcharge d'un workflow gardé (s → t, transition x) : vérifiez qu'aucune garde n'est
+       contournée ; seul transitions: verrouillee le garantit »). Sûr : un chemin de contournement porte au moins une
+       paire nouvelle dont la cible n'était pas libre depuis la source (sinon chaque paire nouvelle se remplacerait par
+       un chemin libre du niveau supérieur, d'où un chemin du niveau supérieur sans la garde). Ainsi tout contournement
+       produit au moins un avertissement, y compris une garde affaiblie dans une conjonction (revue N6).
+    3. **Plafond** (revue N10, N13) : au plus 20 messages de contournement par workflow, puis un message « contournements :
+       et N autres avertissements non détaillés pour ce workflow ; paires non détaillées : … ». On garde le plus long
+       préfixe de messages précis tel que chaque paire qu'il laisse non couverte garde son message générique dans le
+       plafond (places réservées aux génériques) ; si aucun arrangement ne le permet, la moitié des places va aux messages
+       précis, et le résumé regroupe les paires coupées par état cible.
+       Garantie : **chaque paire à risque est nommée dans un message, ou sa cible figure dans le résumé, ou elle est
+       comptée dans « et N autres cibles » ; le résumé est borné ; le message d'interruption et les génériques
+       restent** (revue N14). Un message précis ne couvre que les cibles qu'il affiche (les 10 premières) : une paire
+       dont la cible est au-delà garde son générique. Le résumé prend la forme « vers T depuis k états (s1, s2, …) » :
+       - au plus 10 noms par groupe, puis « … (+N) » ;
+       - au plus 50 groupes et 8 000 caractères, puis « … et N autres cibles ».
+
+       Toutes les listes des messages de contournement sont bornées de la même façon :
+       - noms d'état et codes affichés coupés à 64 caractères ;
+       - textes de garde coupés à 120 caractères, listés « a », « b », … (+N) ;
+       - au plus 10 noms par liste.
+
+       Le rapport de contournement d'une validation, stocké dans `ParamTestRun.report`, reste ainsi sous 32 Ko dans le
+       pire cas (mesuré à 14 Ko au plus). La sonde sum.ts passe de 487 Ko à 12,7 Ko.
+       *[Contresigné par l'architecte le 2026-12-01 (revue N14) : un message précis ne couvre que les cibles qu'il
+       affiche, vérifié par le test à 16 cibles.]*
+    4. **Budget** (revue N11) : l'analyse précise dispose d'un budget d'opérations unique, qui compte toutes les boucles
+       coûteuses : parcours et points fixes (mots des ensembles de bits compris), boucle de la garde unique, unions des
+       `G(f, T)` et construction des clés de cache. En production, il vaut 15 millions d'unités, calibré à environ
+       150 ms sur le poste de dev. La demande citait 5 millions, mais dans l'unité de l'ancien compteur, qui ne comptait
+       que les paires visitées. L'analyse précise s'arrête au-delà du budget, ou dès qu'il y a plus de 2 000 paires
+       nouvelles ou affaiblies. Rien de partiel n'est gardé : un message « analyse interrompue : workflow trop complexe »
+       est émis, puis le générique pour chaque paire nouvelle ou affaiblie non libre, sans l'exception de couverture.
+    *[Points 2 à 4 contresignés par l'architecte le 2026-12-01 (revue N11, N12, N13). Le budget de 15 millions est
+    accepté : l'unité compte désormais les mots des ensembles de bits, environ 150 ms, chaque validation mesurée sous
+    108 ms. Le repli est sûr à lui seul par l'argument du point 2 (N8), sans exception de couverture. Écart N13 accepté.
+    Garantie mise à jour après N14 et contresignée : chaque paire à risque est nommée dans un message, ou sa cible figure
+    dans le résumé, ou elle est comptée dans « et N autres cibles » ; le résumé est borné ; le message d'interruption et
+    les génériques restent.]*
+    Calcul (aucun blocage de la boucle d'événements) : graphes sur les **paires d'états** (transitions parallèles
+    regroupées, P ≤ V² paires) avec identifiants entiers et gardes en ensembles de bits (W = ⌈G / 32⌉ mots).
+    Élagage sûr : seules les paires du workflow résolu **nouvelles ou affaiblies** (absentes au-dessus, ou portant une
+    transition sans garde ou une garde que la paire du dessus n'a pas) peuvent ouvrir un contournement ; seuls les états
+    de départ qui en atteignent une, et les cibles atteignables depuis l'une d'elles, sont examinés. La règle de la garde
+    obligatoire n'est évaluée qu'aux **sources** de ces paires, sur les chemins qui commencent par l'une d'elles : un
+    contournement depuis un autre état `f` a une première paire nouvelle (`s`, `t1`) sur son chemin, atteinte sans `g`
+    au-dessus, donc `g` est aussi obligatoire de `s` vers `T` (si `T` est atteignable depuis `s` au-dessus) et il est
+    signalé depuis `s` ; sinon les deux autres règles ou l'avertissement générique le signalent. Coût : un point fixe
+    « gardes obligatoires » par source, O(passes × P × W), des parcours O(V + P) depuis chaque `t1` sans `g`, en cache
+    et partagés entre départs ; pour les deux autres règles, par état de départ, O(V² × W) pour les `G(f, T)` (en cache
+    par ensemble atteignable) et un parcours par ensemble de gardes distinct (en cache). Le résultat est mémorisé pour
+    les piles de pays successives d'une même validation. Contrôle en CI : le **compteur du budget**, déterministe.
+    Pour chaque pire cas (100 états, 200 transitions au plus, gardes distinctes, `from` denses, cas des sondes perf4 et
+    n7), le test vérifie que le compteur reste sous le budget de production et que le mode est celui attendu (précis ou
+    repli) ; test « worst cases » de `pack-workflow-validation.spec.ts`. Mesure de temps en banc facultatif
+    (`WORKFLOWS_BENCH=1`) sur le poste de dev partagé : chaque validation tient en 108 ms au plus, repli compris. Avant
+    le budget, le pire cas prenait 3,8 s (sonde n7 : 99 + 100 transitions à `from` denses).
+    *[Mesure contresignée le 2026-12-01 (revue N11). La suite « budget de production » de requests.md est faite.]*
+    Ces avertissements ne sont qu'une **aide** : seul `transitions: verrouillee` au niveau qui définit le workflow
+    garantit qu'une garde ne peut pas être contournée.
+    Précision de l'architecte (mise à jour après N9 et N12) : l'avertissement générique n'est plus un repli par
+    workflow mais un message **par paire** non couverte (point 2). Une paire est couverte seulement si un message précis
+    affiché nomme sa cible depuis sa source.
+    *[Contre-signé par l'architecte le 2026-12-01 après la contre-revue v8-workflows (N1, N6, règle de la garde
+    obligatoire, G(f, T), calcul) : argument d'élagage vérifié (contournement depuis un état qui n'est pas une source
+    signalé), cas facture signalé, pire cas à 93 ms de CPU.]*
+  - robustesse : la validation ne lève jamais sur un brouillon mal formé (objet non objet, résolution impossible) ;
+    les tests et simulations du studio portent sur les objets lisibles (`resolvableDoc`), les autres sont signalés ;
+  - **forme antérieure** : un objet `workflow` strictement identique (égalité profonde) à l'objet de même code de la
+    **version servie du même pack** garde ses erreurs en avertissements préfixés « forme antérieure tolérée » (versions
+    publiées immuables, ADR-007) ; tout workflow nouveau ou modifié doit être conforme.
+- **Suite (hors de ce contrat)** : écrans S01-S07 du studio (édition des workflows), endpoints métier qui consomment le
+  moteur (pension EF-DRE-04, campagnes, demandes de service), conversion de `boarding_admission` dans une future
+  version de `filiere.canin` ou son déplacement au niveau global (Q-PAR-WF-01).

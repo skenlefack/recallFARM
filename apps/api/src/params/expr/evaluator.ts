@@ -202,8 +202,7 @@ export function isKnownFunction(name: string): boolean {
 }
 
 function evalCall(node: Extract<Node, { t: 'call' }>, s: State): unknown {
-  if (node.callee.t !== 'ident') throw new ExprError('unknown_function', 'only global functions are supported');
-  const name = node.callee.name;
+  const name = node.name;
   const a = node.args;
   const ev = (i: number) => evalNode(a[i], s);
   switch (name) {

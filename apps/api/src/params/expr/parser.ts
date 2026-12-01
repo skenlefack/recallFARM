@@ -7,7 +7,7 @@ export type Node =
   | { t: 'list'; items: Node[] }
   | { t: 'member'; obj: Node; name: string }
   | { t: 'index'; obj: Node; index: Node }
-  | { t: 'call'; callee: Node; args: Node[] }
+  | { t: 'call'; name: string; args: Node[] }
   | { t: 'unary'; op: '!' | '-'; arg: Node }
   | { t: 'binary'; op: string; left: Node; right: Node }
   | { t: 'ternary'; cond: Node; then: Node; else: Node };
@@ -139,10 +139,13 @@ class Parser {
         this.expectOp(']');
         node = { t: 'index', obj: node, index };
       } else if (this.isOp('(')) {
+        // Only bare identifiers are callable (functions of the contract): `a.b()` is a syntax error, as in the Dart and
+        // web parsers (expressions.json, revue v8-workflows M3).
+        if (node.t !== 'ident') throw new ExprError('syntax', 'appel de fonction invalide');
         this.next();
         const args = this.isOp(')') ? [] : this.args();
         this.expectOp(')');
-        node = { t: 'call', callee: node, args };
+        node = { t: 'call', name: node.name, args };
       } else {
         return node;
       }
@@ -204,7 +207,7 @@ export function parse(src: string): Node {
 export function collectCalls(node: Node, out: Set<string> = new Set()): Set<string> {
   switch (node.t) {
     case 'call':
-      if (node.callee.t === 'ident') out.add(node.callee.name);
+      out.add(node.name);
       node.args.forEach((a) => collectCalls(a, out));
       break;
     case 'list':

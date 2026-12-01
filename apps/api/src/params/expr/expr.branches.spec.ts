@@ -69,7 +69,8 @@ describe('tokenizer and parser errors (T-50)', () => {
   it('collectCalls walks every node kind', () => {
     const calls = collectCalls(parse('size([abs(1)]) + (a.b ? max(1, 2) : min(c[round(1.5)], -sum([1])))'));
     expect([...calls].sort()).toEqual(['abs', 'max', 'min', 'round', 'size', 'sum']);
-    expect([...collectCalls(parse('x.y(1)'))]).toEqual([]);
+    // A non-global callee never reaches collectCalls: the parser refuses it (syntax), so the studio reports it (M3).
+    expect(() => parse('x.y(1)')).toThrow(expect.objectContaining({ code: 'syntax' }));
     expect([...collectCalls(parse('1'))]).toEqual([]);
   });
 });
@@ -239,9 +240,10 @@ describe('built-in functions (T-50)', () => {
     expect(err('age_days("2026-01-01")', { now: 'hier' })).toBe('null_operand');
   });
 
-  it('refuses unknown or non-global callees', () => {
+  it('refuses unknown functions; a non-global callee is a syntax error, as in Dart and web (expressions.json)', () => {
     expect(err('nope(1)')).toBe('unknown_function');
-    expect(err('a.b(1)', { a: {} })).toBe('unknown_function');
+    expect(err('a.b(1)', { a: {} })).toBe('syntax');
+    expect(err('a[0](1)', { a: [] })).toBe('syntax');
     expect(isKnownFunction('round')).toBe(true);
     expect(isKnownFunction('nope')).toBe(false);
   });
