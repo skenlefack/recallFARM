@@ -94,8 +94,41 @@ describe('PUT /v1/farms/{id}/settings : forme d un objet gouverne (Q-PAR-WF-05 f
     const bad = await http.put(`/v1/farms/${farmId}/settings`).set(h).send({ overrides: { 'alert_rule:mortalite_journaliere': { params: 5 } } });
     expect(bad.status).toBe(422);
     expect(JSON.stringify(bad.body)).toContain('"property":"params"');
+    expect(await sql(`SELECT object_ref, property, policy, by_pack FROM param_override_events WHERE farm_id = $1`, [farmId])).toEqual([
+      { object_ref: 'alert_rule:mortalite_journaliere', property: 'params', policy: 'verrouillee', by_pack: 'ferme' },
+    ]);
     const ok = { 'alert_rule:mortalite_journaliere': { params: { seuil_mortalite_jour_pct: 2 } } };
     await http.put(`/v1/farms/${farmId}/settings`).set(h).send({ overrides: ok }).expect(200);
     expect((await http.get(`/v1/farms/${farmId}/settings`).set(h).expect(200)).body.overrides).toEqual(ok);
+  });
+
+  it('refuses a farm `override` (four bypasses of the review, B1): 422, nothing stored, the rabies reminder and the bound stay', async () => {
+    const { h: hc, farmId: chien } = await ownerWithFarm('+237690071003', 'chien');
+    const { h: hv, farmId: volaille } = await ownerWithFarm('+237690071004', 'volaille');
+    const libre = { policy: 'libre' };
+    const variants: Array<[Record<string, string>, string, string, Record<string, unknown>]> = [
+      [hc, chien, 'vaccination_protocol:chien_cm', { override: { recurring: libre }, recurring: null }],
+      [hc, chien, 'vaccination_protocol:chien_cm', { override: { recurring: libre }, recurring: { every_days: 9999 } }],
+      [hv, volaille, 'alert_rule:mortalite_journaliere', { override: { params: libre }, params: 5 }],
+      [hv, volaille, 'alert_rule:mortalite_journaliere', { override: { 'params.seuil_mortalite_jour_pct': libre }, params: { seuil_mortalite_jour_pct: 999 } }],
+    ];
+    for (const [h, farmId, ref, partial] of variants) {
+      const r = await http.put(`/v1/farms/${farmId}/settings`).set(h).send({ overrides: { [ref]: partial } });
+      expect(r.status).toBe(422);
+      expect(JSON.stringify(r.body)).toContain('"property":"override"');
+    }
+    for (const [h, farmId] of [[hc, chien], [hv, volaille]] as const) {
+      expect((await http.get(`/v1/farms/${farmId}/settings`).set(h).expect(200)).body.overrides).toEqual({});
+    }
+    const overrides = await sql(`SELECT count(*)::int AS n FROM param_override_events WHERE farm_id = ANY($1) AND property = 'override'`, [[chien, volaille]]);
+    expect(overrides).toEqual([{ n: 4 }]);
+  });
+
+  it('accepts a legitimate setting on the rabies protocol (route of an existing step): 200, stored', async () => {
+    const { h, farmId } = await ownerWithFarm('+237690071005', 'chien');
+    const ok = { 'vaccination_protocol:chien_cm': { steps: [{ code: 'rage_m3', route: 'orale' }] } };
+    await http.put(`/v1/farms/${farmId}/settings`).set(h).send({ overrides: ok }).expect(200);
+    expect((await http.get(`/v1/farms/${farmId}/settings`).set(h).expect(200)).body.overrides).toEqual(ok);
+    expect(await sql(`SELECT 1 FROM param_override_events WHERE farm_id = $1`, [farmId])).toEqual([]);
   });
 });

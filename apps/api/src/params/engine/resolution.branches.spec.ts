@@ -147,9 +147,21 @@ describe('alert parameters (params.<key>)', () => {
     // params.<key> libre wins over <key> verrouillee: not governed, replaced.
     const free = resolvePacks([pack('global.a', 'global', [rule({ seuil: 2 }, { 'params.seuil': { policy: 'libre' }, seuil: { policy: 'verrouillee' } })])], { 'alert_rule:r': { params: 5 } });
     expect(getObject<ParamObject>(free, 'alert_rule', 'r')!.params).toBe(5);
-    // No existing params object: no existing key is governed, replaced.
+    // No existing params object: the keys of the new object count (revue m2), refused like the dotted form.
     const none = resolvePacks([pack('global.a', 'global', [rule(null, { seuil: { policy: 'verrouillee' } })])], { 'alert_rule:r': { params: { seuil: 9 } } });
-    expect(getObject<ParamObject>(none, 'alert_rule', 'r')!.params).toEqual({ seuil: 9 });
+    expect(getObject<ParamObject>(none, 'alert_rule', 'r')!.params).toBeNull();
+    expect(none.rejected).toEqual([{ kind: 'alert_rule', code: 'r', property: 'params', by_pack: 'ferme', reason: 'verrouillee' }]);
+    // Neither old nor new is an object and no key is known: nothing governs, replaced.
+    const bare = resolvePacks([pack('global.a', 'global', [rule(null, { seuil: { policy: 'verrouillee' } })])], { 'alert_rule:r': { params: 5 } });
+    expect(getObject<ParamObject>(bare, 'alert_rule', 'r')!.params).toBe(5);
+    // A key named like an Object.prototype member is neither a policy nor an old value (revue m1); __proto__ is an ordinary key.
+    const proto = resolvePacks([pack('global.a', 'global', [rule({ constructor: 1, toString: 2 }, {})])], { 'alert_rule:r': { params: 5 } });
+    expect(getObject<ParamObject>(proto, 'alert_rule', 'r')!.params).toBe(5);
+    const dunder = resolvePacks([pack('global.a', 'global', [rule({ a: 1 }, {})])], { 'alert_rule:r': JSON.parse('{"params": {"__proto__": {"x": 1}}, "__proto__": 3}') });
+    const r = getObject<ParamObject>(dunder, 'alert_rule', 'r') as unknown as Record<string, unknown>;
+    expect(Object.hasOwn(r, '__proto__') && r['__proto__']).toBe(3);
+    expect(Object.getPrototypeOf(r.params)).toBe(Object.prototype);
+    expect(Object.hasOwn(r.params as object, '__proto__')).toBe(true);
   });
 
   it('governs each threshold by params.<key> or <key>', () => {
