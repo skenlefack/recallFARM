@@ -332,7 +332,7 @@ describe('pilot journey', () => {
     expect(sim.body.events[2]).toMatchObject({ offset_days: 90, due_date: '2027-01-30', kind: 'vaccin', conditional: false });
     expect(sim.body.reminder_offsets).toEqual([-7, -1, 0, 3]);
     const packs = await http.get('/v1/studio/packs').set(auth(author.token)).expect(200);
-    expect(packs.body.data.find((p: any) => p.code === 'global.core')).toMatchObject({ level: 'global', published_version: '1.0.0', draft: null });
+    expect(packs.body.data.find((p: any) => p.code === 'global.core')).toMatchObject({ level: 'global', published_version: '1.1.0', draft: null });
     await http.post('/v1/studio/packs/pays.CM/rollback').set(auth(reviewer.token)).send({ to_version: servedCm, reason: 'test' }).expect(200);
   });
 
