@@ -63,4 +63,15 @@ describe('farmSettingsRejections', () => {
     const engine = { 'vaccination_protocol:chien_cm': Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`p${i}`, 1])) };
     expect(check(engine)).toHaveLength(100);
   });
+
+  it('element_invalide: an element the farm adds that protocolIssues rejects, only the issues the setting adds, in the order of protocolIssues', () => {
+    expect(check({ 'vaccination_protocol:chien_cm': { steps: [{ code: 's9', route: 'orale' }] } })).toEqual([
+      r('vaccination_protocol', 'chien_cm', 'steps.s9.offset_days', 'element_invalide'),
+      r('vaccination_protocol', 'chien_cm', 'steps.s9.disease', 'element_invalide'),
+    ]);
+    // Engine rejections come first and alone; a legitimate change of a served step is not blamed on the farm.
+    expect(check({ 'vaccination_protocol:chien_cm': { steps: [{ code: 's9', foo: 1 }] } })).toEqual([r('vaccination_protocol', 'chien_cm', 'steps.s9.foo', 'verrouillee')]);
+    expect(check({ 'vaccination_protocol:chien_cm': { steps: [{ code: 'rage_m3', route: 'orale' }] } })).toEqual([]);
+    expect(check({ 'alert_rule:mortalite_journaliere': { params: { seuil_mortalite_jour_pct: 2 } } })).toEqual([]);
+  });
 });

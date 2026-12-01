@@ -91,7 +91,7 @@ export class FarmsController {
   @ApiOperation({ description: "Seuils et objectifs (overrides, targets, dashboard_kpis) : propriétaire, administrateur de l'organisation et agent dans sa portée. Téléphone d'astreinte (oncall_default) : propriétaire et administrateur seulement (403 pour l'agent). Le vétérinaire et `support` n'écrivent rien. Q-SEC-02. Réglages (`overrides`) contrôlés avant toute écriture (RG-PAR-01, ADR-015, Q-PAR-WF-06) : clé absente de la pile, valeur non objet, expression, taille, puis résolution des packs ; un seul rejet suffit pour refuser tout le corps (rien n'est enregistré) et chaque rejet est journalisé. Réponse 200 : même forme que la lecture." })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: FarmSettingsView })
-  @ApiUnprocessableEntityResponse({ type: FarmSettingsErrorView, description: 'BUSINESS_RULE RG-PAR-01 (details.rejected : objet_inconnu, valeur_non_objet, expression, trop_volumineux, puis verrouillee, bornee, ajout_seulement du moteur) ou VALIDATION_ERROR (corps invalide)' })
+  @ApiUnprocessableEntityResponse({ type: FarmSettingsErrorView, description: 'BUSINESS_RULE RG-PAR-01 (details.rejected : objet_inconnu, valeur_non_objet, expression, trop_volumineux, puis verrouillee, bornee, ajout_seulement du moteur, puis element_invalide) ou VALIDATION_ERROR (corps invalide)' })
   @Put(':id/settings')
   putSettings(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FarmSettingsDto) {
     return this.farms.putSettings(user, id, dto);

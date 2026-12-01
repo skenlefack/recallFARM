@@ -14,6 +14,7 @@ export const FARM_SETTING_REJECTION_REASONS = [
   'valeur_non_objet',
   'expression',
   'trop_volumineux',
+  'element_invalide',
 ] as const;
 
 /** Maximum size of `overrides`, serialised as JSON (UTF-8 bytes), before any resolution. */
@@ -43,7 +44,7 @@ export class FarmSettingRejectionView {
     type: String,
     nullable: true,
     description:
-      "Propriete refusee, chemin pointe comme le moteur (`recurring`, `params.seuil_mortalite_jour_pct`, `steps.rage_m3.offset_days`, `override`) ; pour `expression`, chemin de la cle d'expression dans la valeur envoyee (elements de liste par `code`, sinon par indice). null pour `objet_inconnu`, `valeur_non_objet` (tout l'objet) et `trop_volumineux` (tous les reglages).",
+      "Propriete refusee, chemin pointe comme le moteur (`recurring`, `params.seuil_mortalite_jour_pct`, `steps.rage_m3.offset_days`, `override`) ; pour `expression`, chemin de la cle d'expression dans la valeur envoyee (elements de liste par `code`, sinon par indice) ; pour `element_invalide`, `<liste>.<code de l'element>.<champ>` (`steps.s9.offset_days`, code vide : `steps..code`). null pour `objet_inconnu`, `valeur_non_objet` (tout l'objet) et `trop_volumineux` (tous les reglages).",
     example: 'recurring',
   })
   property: string | null;
@@ -54,7 +55,7 @@ export class FarmSettingRejectionView {
   @ApiProperty({
     enum: FARM_SETTING_REJECTION_REASONS,
     description:
-      "Moteur (ENGINES.md §1, regle « ferme fermee par defaut » d'ADR-015 : sans politique explicite non `verrouillee`, une propriete est refusee `verrouillee` ; `override` pose par une ferme : `verrouillee`) : `verrouillee`, `bornee`, `ajout_seulement`. Route, controles faits AVANT la resolution des packs : `objet_inconnu` (cle absente de la pile resolue de la ferme), `valeur_non_objet` (valeur qui n'est pas un objet JSON : nombre, texte, liste, null), `expression` (cle d'expression a n'importe quelle profondeur, quelle que soit la politique : `when`, `warn`, `expr`, `guard`, `visible_if`, `required_if`, liste EXPRESSION_PROPERTIES de studio/pack-validation.ts), `trop_volumineux` (`overrides` serialise en JSON depasse 32768 octets UTF-8).",
+      "Moteur (ENGINES.md §1, regle « ferme fermee par defaut » d'ADR-015 : sans politique explicite non `verrouillee`, une propriete est refusee `verrouillee` ; `override` pose par une ferme : `verrouillee`) : `verrouillee`, `bornee`, `ajout_seulement`. Route, controles faits AVANT la resolution des packs : `objet_inconnu` (cle absente de la pile resolue de la ferme), `valeur_non_objet` (valeur qui n'est pas un objet JSON : nombre, texte, liste, null), `expression` (cle d'expression a n'importe quelle profondeur, quelle que soit la politique : `when`, `warn`, `expr`, `guard`, `visible_if`, `required_if`, liste EXPRESSION_PROPERTIES de studio/pack-validation.ts), `trop_volumineux` (`overrides` serialise en JSON depasse 32768 octets UTF-8). `element_invalide` : element ajoute par la ferme et accepte par les politiques, mais inutilisable par le moteur de rappels (ENGINES.md §2 regle 8 : `protocolIssues` non vide). Ex. une etape sans `offset_days` ni `disease`. Rien n'est enregistre.",
   })
   reason: string;
 }

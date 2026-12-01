@@ -7,9 +7,6 @@ import { AccessService, orgSharedFarm } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
 import { Farm, FarmSettings } from '../database/entities';
-import { resolvePacks } from '../params/engine/resolution';
-import { protocolIssues } from '../params/engine/reminders';
-import { PackDoc } from '../params/engine/types';
 import { FarmSettingRejection, farmSettingsRejections } from '../params/farm-settings-check';
 import { FARM_REJECTIONS_MAX } from './farms.views';
 import { FORBIDDEN_KEYS, forbiddenKeyPaths } from '../common/forbidden-keys';
@@ -193,35 +190,7 @@ export class FarmsService {
       for (const property of paths) forbidden.push({ kind, code, property, by_pack: 'ferme', reason: 'verrouillee' });
     }
     if (forbidden.length) return forbidden.slice(0, FARM_REJECTIONS_MAX);
-    const stack = (await this.params.stackFor(farm)).map((p) => p.doc);
-    const rejected = farmSettingsRejections(overrides, stack);
-    if (rejected.length) return rejected;
-    return this.inertProtocolElements(stack, overrides);
-  }
-
-  /**
-   * A protocol element the farm adds or changes that the reminder engine would ignore (rule 8, `protocolIssues`: `{code, route}` without
-   * `offset_days` and `disease`) would be accepted and do nothing, and warn at every recomputation (contre-revue n5). Refused here:
-   * only the issues the farm setting adds to the served protocol count. Reason `bornee` (value outside what the engine accepts), the
-   * closest of the contract; a dedicated reason is asked of the architect (requests.md).
-   */
-  private inertProtocolElements(stack: PackDoc[], overrides: Record<string, Record<string, unknown>>): FarmSettingRejection[] {
-    const keys = Object.keys(overrides).filter((k) => k.startsWith('vaccination_protocol:'));
-    if (!keys.length) return [];
-    const served = resolvePacks(stack).objects;
-    const merged = resolvePacks(stack, overrides).objects;
-    const sig = (i: { step: string | null; field: string }) => `${i.step ?? ''}|${i.field}`;
-    const out: FarmSettingRejection[] = [];
-    for (const key of keys) {
-      const known = new Set(protocolIssues(served[key]).map(sig));
-      const [kind, code = ''] = key.split(':');
-      for (const issue of protocolIssues(merged[key])) {
-        if (known.has(sig(issue))) continue;
-        const property = issue.field.startsWith('recurring') ? issue.field : issue.step ? `steps.${issue.step}.${issue.field}` : `steps.${issue.field}`;
-        out.push({ kind, code, property, by_pack: 'ferme', reason: 'bornee' });
-      }
-    }
-    return out.slice(0, FARM_REJECTIONS_MAX);
+    return farmSettingsRejections(overrides, (await this.params.stackFor(farm)).map((p) => p.doc));
   }
 
   /**

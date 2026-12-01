@@ -104,7 +104,7 @@ describe('contrat openapi.json : /v1/farms/{id}/settings (Q-PAR-WF-06 point 3)',
     const view = OPENAPI.components.schemas.FarmSettingsView;
     expect(view.required).toEqual(expect.arrayContaining(['farm_id', 'overrides', 'targets', 'dashboard_kpis', 'oncall_default', 'rejected']));
     const reason = OPENAPI.components.schemas.FarmSettingRejectionView.properties!.reason;
-    expect(reason.enum).toEqual(['verrouillee', 'bornee', 'ajout_seulement', 'objet_inconnu', 'valeur_non_objet', 'expression', 'trop_volumineux']);
+    expect(reason.enum).toEqual(['verrouillee', 'bornee', 'ajout_seulement', 'objet_inconnu', 'valeur_non_objet', 'expression', 'trop_volumineux', 'element_invalide']);
     const details = OPENAPI.components.schemas.FarmSettingsRejectedDetailsView;
     expect(details.required).toEqual(['rule', 'rejected']);
     for (const m of ['get', 'put']) {
@@ -193,6 +193,23 @@ describe('PUT /v1/farms/{id}/settings : 422 RG-PAR-01 avec details.rejected (ADR
     const big = { 'vaccination_protocol:chien_cm': { steps: [{ code: 'rage_m3', note: 'x'.repeat(33000) }] }, 'vaccination_protocol:inexistant': {} };
     expect(await refused(h, farmId, big)).toEqual([{ kind: null, code: null, property: null, by_pack: 'ferme', reason: 'trop_volumineux' }]);
     expect(await events(farmId)).toEqual([{ object_ref: 'overrides', property: '', policy: 'trop_volumineux', by_pack: 'ferme' }]);
+  });
+
+  it('element added by the farm that the reminder engine would ignore: element_invalide, one rejection per issue in the order of protocolIssues, nothing stored', async () => {
+    const { h, farmId } = await ownerWithFarm('chien');
+    const rejected = await refused(h, farmId, { 'vaccination_protocol:chien_cm': { steps: [{ code: 's9', route: 'orale' }] } });
+    expect(rejected).toEqual([
+      { kind: 'vaccination_protocol', code: 'chien_cm', property: 'steps.s9.offset_days', by_pack: 'ferme', reason: 'element_invalide' },
+      { kind: 'vaccination_protocol', code: 'chien_cm', property: 'steps.s9.disease', by_pack: 'ferme', reason: 'element_invalide' },
+    ]);
+    expect(await events(farmId)).toEqual([
+      { object_ref: 'vaccination_protocol:chien_cm', property: 'steps.s9.disease', policy: 'element_invalide', by_pack: 'ferme' },
+      { object_ref: 'vaccination_protocol:chien_cm', property: 'steps.s9.offset_days', policy: 'element_invalide', by_pack: 'ferme' },
+    ]);
+    const got = await http.get(`/v1/farms/${farmId}/settings`).set(h).expect(200);
+    expect(check(got.body, GET_200())).toEqual([]);
+    expect(got.body.overrides).toEqual({});
+    expect(got.body.rejected).toEqual([]);
   });
 
   it('accepted setting: 200 conforming to FarmSettingsView, rejected = [], same shape as GET', async () => {

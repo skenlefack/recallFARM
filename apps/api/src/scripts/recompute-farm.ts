@@ -11,7 +11,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * `npm run reminders:recompute-farm -- <farmId>` (`node dist/scripts/recompute-farm.js <farmId>` in the image): recomputes the open
  * reminders of every subject (batches, dogs, animals) of ONE farm, through RemindersService (DEPLOIEMENT.md §5, farms listed by the
  * settings audit). Writes reminders only, never `farm_settings`. One subject at a time, a failing subject does not stop the others;
- * output: counts and subject ids, no personal data; exit code 0 if all recomputed, 2 if some failed.
+ * output: counts and subject ids, no personal data; exit code 0 if all recomputed, 2 if some failed or the farm does not exist (or is deleted).
  */
 async function main() {
   const farmId = process.argv[2];
@@ -26,6 +26,13 @@ async function main() {
   try {
     const ds = app.get(DataSource);
     const reminders = app.get(RemindersService);
+    const farm: Array<{ id: string }> = await ds.query(`SELECT id FROM farms WHERE id = $1 AND deleted_at IS NULL`, [farmId]);
+    if (!farm.length) {
+      // eslint-disable-next-line no-console
+      console.error(`recompute-farm ${farmId} : ferme inexistante ou supprimee, rien recalcule`);
+      process.exitCode = 2;
+      return;
+    }
     const subjects: Array<{ subject_type: string; id: string }> = await ds.query(
       `SELECT 'batch' AS subject_type, id FROM batches WHERE farm_id = $1 AND deleted_at IS NULL
        UNION ALL SELECT 'dog', id FROM dogs WHERE farm_id = $1 AND deleted_at IS NULL

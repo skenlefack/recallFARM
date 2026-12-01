@@ -159,7 +159,8 @@ describe('PUT : un element nouveau que le moteur ignorerait est refuse (n5)', ()
     expect(r.status).toBe(422);
     expect(r.body.error.details.rule).toBe('RG-PAR-01');
     const props = r.body.error.details.rejected.map((x: { property: string }) => x.property);
-    expect(props).toEqual(expect.arrayContaining(['steps.zz.offset_days', 'steps.zz.disease']));
+    expect(props).toEqual(['steps.zz.offset_days', 'steps.zz.disease']);
+    expect(r.body.error.details.rejected.every((x: { reason: string }) => x.reason === 'element_invalide')).toBe(true);
     expect(await sql(`SELECT 1 FROM farm_settings WHERE farm_id = $1`, [farmId])).toEqual([]);
   });
 
@@ -261,8 +262,38 @@ describe('un reglage invalide deja en base ne casse ni le recalcul ni la synchro
   it('a recomputation that succeeds the normal way deletes the marker of the subject (R6)', async () => {
     const { farmId, owner } = await setup('Coop r6', 'chien');
     const dog = await dogOf(owner, farmId);
-    await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error) VALUES ('dog', $1, $2, 'x')`, [dog, farmId]);
+    await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error, marked_at) VALUES ('dog', $1, $2, 'x', now() - interval '1 minute')`, [dog, farmId]);
     await app.get(RemindersService).recompute('dog', dog);
+    expect(await marker(dog)).toEqual([]);
+  });
+
+  it('M1 race: a marker rewritten by a push not yet committed survives the DELETE of a recomputation that did not see its act', async () => {
+    const { farmId, owner } = await setup('Coop course', 'chien');
+    const dog = await dogOf(owner, farmId);
+    await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error, marked_at) VALUES ('dog', $1, $2, 'old', now() - interval '1 minute')`, [dog, farmId]);
+    const push = new Client({ connectionString: TEST_DB });
+    await push.connect();
+    try {
+      await push.query('BEGIN');
+      // What the failing push writes in its transaction (same statement as RemindersService.recompute, tolerant mode).
+      await push.query(`UPDATE reminder_recompute_pending SET marked_at = clock_timestamp(), last_error = 'race', attempts = attempts + 1 WHERE subject_id = $1`, [dog]);
+      const web = app.get(RemindersService).recompute('dog', dog); // normal path: its DELETE waits for the push
+      await new Promise((r) => setTimeout(r, 800));
+      await push.query('COMMIT');
+      await web;
+    } finally {
+      await push.end();
+    }
+    expect(await sql(`SELECT last_error FROM reminder_recompute_pending WHERE subject_id = $1`, [dog])).toEqual([{ last_error: 'race' }]);
+  });
+
+  it('a fresh marker (younger than the margin) is left to the periodic retry by a normal recomputation', async () => {
+    const { farmId, owner } = await setup('Coop marge', 'chien');
+    const dog = await dogOf(owner, farmId);
+    await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error) VALUES ('dog', $1, $2, 'fresh')`, [dog, farmId]);
+    await app.get(RemindersService).recompute('dog', dog);
+    expect(await marker(dog)).toHaveLength(1);
+    expect(await app.get(RemindersService).retryPendingRecomputes()).toBeGreaterThanOrEqual(1); // other tests may have left due markers too
     expect(await marker(dog)).toEqual([]);
   });
 

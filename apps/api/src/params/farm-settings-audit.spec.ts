@@ -1,3 +1,5 @@
+import { loadPacksFromDir } from './engine/packs-loader';
+import { selectPacks } from './engine/resolution';
 import { PackDoc } from './engine/types';
 import { auditFarmSettings, readOnlyUrl, withSources } from './farm-settings-audit';
 
@@ -45,5 +47,14 @@ describe('audit des reglages de ferme (Q-PAR-WF-06)', () => {
     expect(new URL(readOnlyUrl('postgres://u:p@h:5432/d')).searchParams.get('options')).toBe('-c default_transaction_read_only=on');
     expect(new URL(readOnlyUrl('postgres://u:p@h:5432/d?options=-c%20statement_timeout%3D0&sslmode=require')).searchParams.get('options')).toBe('-c statement_timeout=0 -c default_transaction_read_only=on');
     expect(new URL(readOnlyUrl('postgres://u:p@h:5432/d?sslmode=require')).searchParams.get('sslmode')).toBe('require');
+  });
+
+  it('same result as the route for an inert element already stored (m1): element_invalide rows', async () => {
+    const stack = selectPacks(loadPacksFromDir(), { country: 'CM', speculations: ['chien'] });
+    const farms = [{ id: 'f9', overrides: { 'vaccination_protocol:chien_cm': { steps: [{ code: 's9', route: 'orale' }] } } }];
+    expect(await auditFarmSettings(farms, async () => stack)).toEqual([
+      { farm_id: 'f9', object: 'vaccination_protocol:chien_cm', property: 'steps.s9.offset_days', reason: 'element_invalide' },
+      { farm_id: 'f9', object: 'vaccination_protocol:chien_cm', property: 'steps.s9.disease', reason: 'element_invalide' },
+    ]);
   });
 });

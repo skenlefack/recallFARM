@@ -16,6 +16,9 @@ import { ParamsService } from '../params/params.service';
 import { todayOfFarm } from './date-tolerance';
 import { SubjectInfo, SubjectsService } from './subjects.service';
 
+/** Seconds kept between the start of a recomputation and the markers it may delete (see clearPending). */
+export const PENDING_CLEAR_MARGIN_S = 10;
+
 export const OPEN_STATUSES = ['a_venir', 'envoye'];
 
 /** Materialises the reminder engine output (ENGINES.md §2) into the `reminders` table. */
@@ -101,16 +104,18 @@ export class RemindersService {
     subjectId: string,
     opts: { today?: string; manager?: EntityManager; speciesCache?: Map<string, string | null>; subject?: SubjectInfo; farm?: Farm; open?: boolean; tolerant?: boolean } = {},
   ): Promise<Reminder[]> {
+    // Taken before the acts are read: a marker written after it may belong to an act this recomputation did not see (revue v9 M1).
+    const t0 = new Date();
     if (!opts.tolerant) {
       const r = await this.recomputeNow(subjectType, subjectId, opts);
-      await this.clearPending(subjectType, subjectId, opts.manager);
+      await this.clearPending(subjectType, subjectId, t0, opts.manager);
       return r;
     }
     try {
       const r = await this.recomputeNow(subjectType, subjectId, opts);
       // The sync push has a budget of SQL round trips per change: it deletes only a marker this instance knows about; any other one is
       // settled by the periodic retry (10 min), which recomputes the subject anyway.
-      if (this.markedHere.delete(`${subjectType}/${subjectId}`)) await this.clearPending(subjectType, subjectId, opts.manager);
+      if (this.markedHere.delete(`${subjectType}/${subjectId}`)) await this.clearPending(subjectType, subjectId, t0, opts.manager);
       return r;
     } catch (e) {
       // A device write (sync push, USSD): an unexpected failure of the recomputation never rejects the act (Q-PAR-WF-08 (3), RG-SYN-01).
@@ -122,7 +127,7 @@ export class RemindersService {
       // Reminder rows written before the error stay in the transaction of the act: the retry recomputes the whole subject.
       await (opts.manager ?? this.db).query(
         `INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (subject_type, subject_id) DO UPDATE SET
+         ON CONFLICT (subject_type, subject_id) DO UPDATE SET marked_at = clock_timestamp(),
            attempts = CASE WHEN reminder_recompute_pending.abandoned_at IS NULL THEN reminder_recompute_pending.attempts + 1 ELSE 1 END,
            last_error = EXCLUDED.last_error, next_attempt_at = now(), abandoned_at = NULL`,
         [subjectType, subjectId, opts.farm?.id ?? opts.subject?.farm_id ?? null, ((e as Error)?.name ?? 'Error').slice(0, 80)],
@@ -131,9 +136,17 @@ export class RemindersService {
     }
   }
 
-  /** A recomputation that succeeded by the normal way settles the subject: its pending marker goes (R6, delete by primary key). */
-  private async clearPending(subjectType: string, subjectId: string, manager?: EntityManager): Promise<void> {
-    await (manager ?? this.db).query(`DELETE FROM reminder_recompute_pending WHERE subject_type = $1 AND subject_id = $2`, [subjectType, subjectId]);
+  /**
+   * A recomputation that succeeded settles the subject (R6): deletes its marker by primary key, but only a marker written before [t0] minus
+   * a margin. A push that fails meanwhile (its marker not yet committed, its act not seen by this recomputation) sets `marked_at` to a later
+   * instant, so its marker survives the DELETE that waited for its COMMIT (revue v9 M1). The margin covers the delay between the marker
+   * write and its COMMIT and a clock gap between the instances and the database; an older marker left behind is settled by the periodic retry.
+   */
+  private async clearPending(subjectType: string, subjectId: string, t0: Date, manager?: EntityManager): Promise<void> {
+    await (manager ?? this.db).query(
+      `DELETE FROM reminder_recompute_pending WHERE subject_type = $1 AND subject_id = $2 AND marked_at < $3::timestamptz - interval '${PENDING_CLEAR_MARGIN_S} seconds'`,
+      [subjectType, subjectId, t0.toISOString()],
+    );
   }
 
   /**
