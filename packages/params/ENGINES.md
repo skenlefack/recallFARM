@@ -533,7 +533,10 @@ le studio la contrôle en plus (§7.6).
        produit au moins un avertissement, y compris une garde affaiblie dans une conjonction (revue N6).
     3. **Plafond** (revue N10) : au plus 20 messages de contournement par workflow, puis un message « contournements : et
        N autres avertissements non détaillés pour ce workflow ».
-    *[Points 2 et 3 modifiés après contre-signature (revue N8, N9, N10) : à revalider par l'architecte.]*
+    Précision de l'architecte (N9) : l'exception « message précis depuis la même source » peut masquer un second
+    contournement porté par une autre paire de cette source ; il réapparaît en avertissement générique dès que le
+    premier est corrigé. La garantie « au moins un avertissement » vaut donc **par source**, pas par paire.
+    *[Points 2 et 3 contresignés par l'architecte le 2026-12-01 (revue N8, N9, N10).]*
     Calcul (aucun blocage de la boucle d'événements) : graphes sur les **paires d'états** (transitions parallèles
     regroupées, P ≤ V² paires) avec identifiants entiers et gardes en ensembles de bits (W = ⌈G / 32⌉ mots).
     Élagage sûr : seules les paires du workflow résolu **nouvelles ou affaiblies** (absentes au-dessus, ou portant une
@@ -552,7 +555,11 @@ le studio la contrôle en plus (§7.6).
     test « worst cases » de `pack-workflow-validation.spec.ts`. Mesure de temps en banc facultatif
     (`WORKFLOWS_BENCH=1`) : poste de dev partagé, temps CPU, meilleur de 3, une analyse : de moins de 15 ms à 407 ms
     selon la forme (100 états, 199 transitions + 1 ajoutée, gardes distinctes) ; la version précédente prenait 89 s sur
-    le pire cas de l'architecte. *[Mesure modifiée après contre-signature (revue N7) : à revalider.]*
+    le pire cas de l'architecte. *[Mesure contresignée le 2026-12-01 (revue N7). Coût accepté pour ce lot : au plus
+    ~0,4 s de CPU synchrone, seulement pour un brouillon pathologique, réservé aux administrateurs, limité par
+    `StudioRunThrottlerGuard` sur `validate`, résultat mémorisé. Suite demandée avant le pilote (requests.md) :
+    budget d'opérations en production ; s'il est dépassé, l'analyse s'arrête et rend les avertissements génériques
+    par paire, qui restent sûrs à eux seuls (N8).]*
     Ces avertissements ne sont qu'une **aide** : seul `transitions: verrouillee` au niveau qui définit le workflow
     garantit qu'une garde ne peut pas être contournée.
     Précision de l'architecte : l'avertissement générique est un repli **par workflow** ; un workflow qui porte déjà un
