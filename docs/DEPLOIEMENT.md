@@ -217,12 +217,30 @@ Résultat attendu : **0 ligne** ; sinon raccourcir la condition du capteur list�
 PostgreSQL 16 (1 001 unités dans `warn_when` ou `alert.when` : signalé ; 1 000 : rien ; capteur supprimé ignoré ;
 0 ligne sur le schéma migré).
 
-Réglages de ferme d'une forme désormais refusée (Q-PAR-WF-05 f et partie ferme de b, revue v9-resolution-f B1/M3) : à
-partir de cette version, une propriété à forme gouvernée (politique pointée, ou seuil de `params` gouverné) ne reçoit
-plus de valeur non objet, et un réglage de ferme ne déclare plus de politique (`override` refusé). Une ligne déjà
-enregistrée sous une de ces formes n'est pas supprimée : la propriété est ignorée à chaque résolution (rejet), sans
-bruit pour l'éleveur. **Avant le déploiement**, dans chaque environnement (pilote compris), relever ces lignes et coller
-le résultat dans le rapport de déploiement :
+**Réglages de ferme rejetés par la nouvelle pile — étape BLOQUANTE de référence** (Q-PAR-WF-06 points 1-3, ADR-015,
+revue v9-resolution-f M3 et n1). À partir de cette version, les réglages de ferme sont fermés par défaut (seule une
+politique explicite non `verrouillee` d'un pack ouvre une propriété), les objets de sécurité sont verrouillés dans les
+packs (`pays.CM` 1.3.0, `global.core` 1.1.0, `filiere.volaille` 1.2.0, `filiere.canin` 1.2.0), une valeur non objet sous
+une forme gouvernée est refusée et une ferme ne déclare plus de politique (`override`). Une ligne déjà enregistrée et
+désormais refusée n'est jamais réécrite : elle est rejetée à chaque résolution (inerte) et visible dans
+`GET /v1/farms/{id}/settings` (`rejected`). **Avant le déploiement**, dans chaque environnement (pilote compris), avec
+l'image de la NOUVELLE version (son moteur et ses packs), rejouer le vrai moteur sur les réglages enregistrés :
+```bash
+TAG=<nouvelle version> docker compose run --rm --no-deps api node dist/scripts/audit-farm-settings.js   # lecture seule
+# poste de developpement : cd apps/api && npm run params:audit-farm-settings
+```
+Sortie TSV `farm_id  object  property  reason` puis un bilan (`N ferme(s) avec reglages, M ligne(s) rejetee(s)`) ; code de
+sortie 0 sans ligne, 2 sinon. Pour chaque ferme : sa pile réelle (`stackFor` : pays, filières, déploiement progressif,
+pack de son organisation), les sources du dépôt qui seront importées au démarrage (version strictement plus haute ;
+`--sans-sources` pour la pile servie seule), puis la même fonction que la route (`farmSettingsRejections` : contrôles de
+route `objet_inconnu`, `valeur_non_objet`, `expression`, `trop_volumineux`, puis le moteur au niveau ferme). **Attendu :
+0 ligne** ; sinon décision de l'orchestrateur avant le déploiement (aucune réécriture automatique de `farm_settings`),
+sortie collée dans le rapport de déploiement. Volumétrie : une résolution par pile distincte, bornée par 32 Kio par ferme.
+
+Pré-filtre SQL rapide (optionnel, sans l'image) : il ne relève **qu'une partie** des formes refusées — non objet sous
+politique pointée ou seuil gouverné, `override` déclaré par la ferme — et rate notamment un objet `params` posé sur un
+`params` absent ou `null` sous une politique nue restrictive, un objet posé sur une propriété absente sous une politique
+pointée, et toutes les propriétés désormais fermées par défaut (revue v9-resolution-f n1). Le script ci-dessus fait foi :
 ```bash
 docker compose exec -T postgres psql -U recallfarm -d recallfarm <<'SQL'
 WITH pol AS (
@@ -251,9 +269,9 @@ SELECT o.farm_id, o.objet, 'override', 'politique declaree par la ferme (b)', o.
  ORDER BY 1, 2, 3;
 SQL
 ```
-Résultat attendu : 0 ligne. Sinon, pour chaque ferme listée : prévenir le propriétaire ou la coopérative, puis réécrire
-ses réglages sans la propriété en cause (`PUT /v1/farms/{id}/settings`, qui refuse désormais ces formes en 422). La
-requête ratisse large (toutes les versions publiées, tous les packs d'organisation ; une politique sans point compte
+0 ligne au pré-filtre ne dispense pas du script ; une ligne du pré-filtre se confirme par le script. Pour chaque ferme
+listée par le script : prévenir le propriétaire ou la coopérative, puis réécrire ses réglages sans la propriété en cause
+(`PUT /v1/farms/{id}/settings`, qui refuse ces formes en 422). La requête ratisse large (toutes les versions publiées, tous les packs d'organisation ; une politique sans point compte
 pour `params`) : vérifier chaque ligne avant d'écrire à l'éleveur. Vérifiée sur PostgreSQL 16 : `recurring` `null` et
 `[400]`, `params` `5`, `override` déclaré par la ferme : signalés ; seuil objet dans les bornes, champ `libre`, étape
 modifiée (`route`), politique d'un brouillon, `overrides` non objet : ignorés ; 0 ligne sur le schéma migré après les e2e.
