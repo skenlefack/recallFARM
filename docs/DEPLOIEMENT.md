@@ -237,6 +237,16 @@ route `objet_inconnu`, `valeur_non_objet`, `expression`, `trop_volumineux`, puis
 0 ligne** ; sinon décision de l'orchestrateur avant le déploiement (aucune réécriture automatique de `farm_settings`),
 sortie collée dans le rapport de déploiement. Volumétrie : une résolution par pile distincte, bornée par 32 Kio par ferme.
 
+**Si l'audit trouve des lignes — recalcul des rappels (revue v9 m2).** Passer à la ferme fermée ne déclenche aucun recalcul :
+un réglage devenu inerte sur un objet que la nouvelle version de pack ne change pas laisse les rappels déjà enregistrés
+calculés avec l'ancien réglage, jusqu'au prochain acte du sujet. Pour chaque `farm_id` listé, après le déploiement, recalculer
+les rappels ouverts des sujets de la ferme (`RemindersService.recompute`, un sujet à la fois, une ferme à la fois ; aucun script
+n'écrit `farm_settings`), ou, plus simple, faire corriger le réglage par l'éleveur (`PUT /v1/farms/{id}/settings`, qui recalcule
+au prochain acte) et noter dans le rapport de déploiement les fermes recalculées. Un sujet dont le recalcul a échoué à la
+synchronisation reste dans `reminder_recompute_pending` (ids et type d'erreur seulement) ; il est repris au démarrage suivant de
+l'API (`RemindersService.retryPendingRecomputes`). Requête de suivi : `SELECT subject_type, subject_id, attempts, last_error FROM
+reminder_recompute_pending ORDER BY since;` (attendu : 0 ligne en régime normal).
+
 Pré-filtre SQL rapide (optionnel, sans l'image) : il ne relève **qu'une partie** des formes refusées — non objet sous
 politique pointée ou seuil gouverné, `override` déclaré par la ferme — et rate notamment un objet `params` posé sur un
 `params` absent ou `null` sous une politique nue restrictive, un objet posé sur une propriété absente sous une politique

@@ -4,7 +4,7 @@ import { DataSource } from 'typeorm';
 import { AppModule } from '../app.module';
 import { config, reloadConfig } from '../config';
 import { loadPacksFromDir } from '../params/engine/packs-loader';
-import { auditFarmSettings, StoredFarmSettings } from '../params/farm-settings-audit';
+import { auditFarmSettings, readOnlyUrl, StoredFarmSettings } from '../params/farm-settings-audit';
 import { ParamsService } from '../params/params.service';
 
 /**
@@ -15,9 +15,8 @@ import { ParamsService } from '../params/params.service';
  * `--sans-sources` : pile servie seule, sans les sources du depot qui seraient importees au demarrage.
  */
 async function main() {
-  const url = new URL(process.env.DATABASE_URL || config().databaseUrl);
-  url.searchParams.set('options', '-c default_transaction_read_only=on');
-  process.env.DATABASE_URL = url.toString();
+  // Keeps the options already in the URL (statement_timeout, search_path...): the read-only setting is added to them.
+  process.env.DATABASE_URL = readOnlyUrl(process.env.DATABASE_URL || config().databaseUrl);
   process.env.SCHEDULER_ENABLED = 'false';
   reloadConfig();
   const app = await NestFactory.createApplicationContext(AppModule.register(), { logger: ['error', 'warn'] });
@@ -36,7 +35,7 @@ async function main() {
     // eslint-disable-next-line no-console
     console.log(out.join('\n'));
     // eslint-disable-next-line no-console
-    console.log(`audit-farm-settings : ${farms.length} ferme(s) avec reglages, ${rows.length} ligne(s) rejetee(s)${sources.length ? ' (pile servie + sources du depot)' : ' (pile servie)'}`);
+    console.log(`audit-farm-settings : ${farms.length} ferme(s) avec reglages, ${rows.length} ligne(s) rejetee(s)${sources.length ? ` (pile servie + sources du depot : ${sources.map((d) => `${d.pack}@${d.version}`).join(', ')} ; une source seulement proposee au studio n'est pas distinguee, voir les journaux du demarrage)` : ' (pile servie)'}`);
     process.exitCode = rows.length ? 2 : 0;
   } finally {
     await app.close();

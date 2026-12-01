@@ -154,7 +154,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'MetricsPartialIndexes1761500000011');
-      expect(undone).toEqual(['MetricsPartialIndexes1761500000011', 'SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018']); // undoThrough also undoes the later migrations, replayed below
+      expect(undone).toEqual(['MetricsPartialIndexes1761500000011', 'SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019']); // undoThrough also undoes the later migrations, replayed below
       expect(await defs()).toEqual({});
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -190,7 +190,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'SyncCursorSafe1761500000013');
-      expect(undone).toEqual(['SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018']); // the later migration too, replayed below
+      expect(undone).toEqual(['SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019']); // the later migration too, replayed below
       expect(await hasFn('rf_sync_safe_cursor')).toBe(0);
       expect(await trigger()).not.toContain('advisory');
       expect(await trigger()).toContain("nextval('sync_version_seq')");
@@ -210,7 +210,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'ConsentsKeysetIndex1761500000014');
-      expect(undone).toEqual(['ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018']);
+      expect(undone).toEqual(['ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019']);
       expect(await def()).toBeNull();
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -258,7 +258,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'AuditLogAppendOnly1761500000015');
-      expect(undone).toEqual(['AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018']);
+      expect(undone).toEqual(['AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019']);
       expect(await guard()).toBe(0);
       expect(await marker()).toBeNull();
       expect(await idx()).toEqual([]);
@@ -290,7 +290,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'ConsentsSharedIndex1761500000016');
-      expect(undone).toEqual(['ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018']);
+      expect(undone).toEqual(['ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019']);
       expect(await def()).toBeNull();
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -310,7 +310,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'DefinerFunctionsHardening1761500000017');
-      expect(undone).toEqual(['DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018']);
+      expect(undone).toEqual(['DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019']);
       expect(await cfg()).toContain('search_path=public');
       expect(await cfg()).not.toContain('pg_catalog');
       expect(await hasAge()).toBe(0);
@@ -364,7 +364,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'MembershipScopeHistory1761500000018');
-      expect(undone).toEqual(['MembershipScopeHistory1761500000018']);
+      expect(undone).toEqual(['MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019']);
       expect(await where()).toBe('rf_backup');
       expect(await fns()).toEqual([]);
       expect((await q<{ t: string | null }>(`SELECT to_regclass('scope_history_retention_proofs')::text AS t`))[0].t).toBeNull();
@@ -407,6 +407,29 @@ describe('migration SyncPushLocks (up / down / up)', () => {
       expect(await exec('rf_purge_membership_scope_history()')).toBe(false);
       expect(await exec('rf_scope_visible_farms(uuid)')).toBe(false);
       expect(await exec('rf_scope_history_purgeable(uuid, uuid)')).toBe(false);
+    }
+  });
+
+  it('ReminderRecomputePending (Q-PAR-WF-08) : up, down, up ; la table existe, down la retire sans toucher aux donnees metier, rf_app la lit et l ecrit', async () => {
+    const exists = async () => (await q<{ t: string | null }>(`SELECT to_regclass('reminder_recompute_pending')::text AS t`))[0].t;
+    expect(await exists()).toBe('reminder_recompute_pending');
+    const ds = createDataSource(TEST_DB);
+    await ds.initialize();
+    try {
+      const undone = await undoThrough(ds, 'ReminderRecomputePending1761500000019');
+      expect(undone).toEqual(['ReminderRecomputePending1761500000019']);
+      expect(await exists()).toBeNull();
+      expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
+    } finally {
+      await ds.destroy();
+    }
+    expect(await exists()).toBe('reminder_recompute_pending');
+    if (requireTwoRoles()) {
+      await runMigrations(TEST_DB); // grants of the application role replayed
+      const role = process.env.DB_APP_ROLE as string;
+      for (const p of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
+        expect((await q<{ ok: boolean }>(`SELECT has_table_privilege($1, 'reminder_recompute_pending', $2) AS ok`, [role, p]))[0].ok).toBe(true);
+      }
     }
   });
 });

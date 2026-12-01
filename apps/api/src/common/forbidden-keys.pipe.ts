@@ -1,6 +1,6 @@
 import { ArgumentMetadata, Injectable, PipeTransform } from '@nestjs/common';
 import { forbiddenKeyPaths } from './forbidden-keys';
-import { Errors } from '../common/errors';
+import { Errors } from './errors';
 
 /**
  * Global pipe, before the ValidationPipe: refuses a body or a query that carries `__proto__`, `constructor` or `prototype`

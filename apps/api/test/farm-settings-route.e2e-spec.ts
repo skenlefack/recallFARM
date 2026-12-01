@@ -116,11 +116,14 @@ describe('PUT /farms/{id}/settings : reponse = meme vue que GET, astreinte masqu
     expect(Object.keys(asOwner.body).sort()).toEqual(Object.keys((await http.get(`/v1/farms/${farmId}/settings`).set(owner.h)).body).sort());
   });
 
-  it('authorisation refused: a member and the vet get 403 and nothing is stored', async () => {
+  it('authorisation refused: a member and the vet get 403 on PUT, and nothing is stored', async () => {
     const { farmId, who } = await setup('Coop 403');
-    const r = await http.put(`/v1/farms/${farmId}/settings`).set(who.veterinaire.h).send({ overrides: { 'alert_rule:x': {} } });
-    expect(r.status).toBe(403);
+    for (const role of ['membre', 'veterinaire']) {
+      const r = await http.put(`/v1/farms/${farmId}/settings`).set(who[role].h).send({ overrides: { 'alert_rule:x': {} } });
+      expect(r.status).toBe(403);
+    }
     expect(await sql(`SELECT 1 FROM param_override_events WHERE farm_id = $1`, [farmId])).toEqual([]);
+    expect(await sql(`SELECT 1 FROM farm_settings WHERE farm_id = $1`, [farmId])).toEqual([]);
   });
 });
 

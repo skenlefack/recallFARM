@@ -1,5 +1,5 @@
 import { PackDoc } from './engine/types';
-import { auditFarmSettings, withSources } from './farm-settings-audit';
+import { auditFarmSettings, readOnlyUrl, withSources } from './farm-settings-audit';
 
 const doc = (pack: string, version: string, objects: unknown[] = []): PackDoc => ({ pack, version, level: 'global', objects } as unknown as PackDoc);
 
@@ -28,5 +28,22 @@ describe('audit des reglages de ferme (Q-PAR-WF-06)', () => {
       { farm_id: 'f2', object: null, property: null, reason: 'trop_volumineux' },
     ]);
     expect(calls).toBe(3);
+  });
+
+  it('withSources: a new source applying to the farm joins the stack (filiere by speculation, country), one that does not apply stays out, order of selectPacks', () => {
+    const g = doc('g', '1.0.0');
+    const fil = { pack: 'filiere.ovin', version: '1.0.0', level: 'filiere', speculations: [{ code: 'ovin' }], objects: [] } as unknown as PackDoc;
+    const pays = { pack: 'pays.SN', version: '1.0.0', level: 'pays', country: 'SN', objects: [] } as unknown as PackDoc;
+    const orgSrc = { pack: 'org.x', version: '1.0.0', level: 'org', objects: [] } as unknown as PackDoc;
+    const farm = { id: 'f', country: 'SN', speculations: ['ovin'], organisation_id: null };
+    expect(withSources([g], [fil, pays, orgSrc], farm).map((d) => d.pack)).toEqual(['g', 'filiere.ovin', 'pays.SN']);
+    expect(withSources([g], [fil, pays], { ...farm, country: 'CM', speculations: ['chien'] }).map((d) => d.pack)).toEqual(['g']);
+    expect(withSources([g], [], farm)).toEqual([g]);
+  });
+
+  it('readOnlyUrl: read-only session, the options already in the URL are kept', () => {
+    expect(new URL(readOnlyUrl('postgres://u:p@h:5432/d')).searchParams.get('options')).toBe('-c default_transaction_read_only=on');
+    expect(new URL(readOnlyUrl('postgres://u:p@h:5432/d?options=-c%20statement_timeout%3D0&sslmode=require')).searchParams.get('options')).toBe('-c statement_timeout=0 -c default_transaction_read_only=on');
+    expect(new URL(readOnlyUrl('postgres://u:p@h:5432/d?sslmode=require')).searchParams.get('sslmode')).toBe('require');
   });
 });

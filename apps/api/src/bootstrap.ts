@@ -1,30 +1,19 @@
-import { INestApplication, Logger, ValidationError, ValidationPipe } from '@nestjs/common';
+import { INestApplication, Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/error.filter';
-import { Errors } from './common/errors';
-import { ForbiddenKeysPipe } from './farms/forbidden-keys.pipe';
+import { globalValidationPipe } from './common/validation-options';
+import { ForbiddenKeysPipe } from './common/forbidden-keys.pipe';
 import { DataSource } from 'typeorm';
 import { config } from './config';
 import { assertLeastPrivilegeRole } from './database/app-role';
 import { httpMetricsMiddleware } from './metrics/http-metrics.middleware';
 import { MetricsService } from './metrics/metrics.service';
+import { RemindersService } from './health/reminders.service';
 import { ParamsService } from './params/params.service';
-
-function flatten(errors: ValidationError[], prefix = '', out: Record<string, string> = {}): Record<string, string> {
-  for (const e of errors) {
-    const path = prefix ? (/^\d+$/.test(e.property) ? `${prefix}[${e.property}]` : `${prefix}.${e.property}`) : e.property;
-    if (e.constraints) {
-      const c = Object.entries(e.constraints);
-      out[path] = c.some(([k]) => k === 'whitelistValidation') ? 'champ non autorisé' : c.map(([, v]) => v).join('; ');
-    }
-    if (e.children?.length) flatten(e.children, path, out);
-  }
-  return out;
-}
 
 export async function createApp(opts: { databaseUrl?: string; logger?: boolean } = {}): Promise<NestExpressApplication> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.register({ databaseUrl: opts.databaseUrl }), {
@@ -47,15 +36,7 @@ export function configureApp(app: NestExpressApplication): void {
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.enableCors({ origin: cfg.corsOrigins, credentials: true, exposedHeaders: ['x-export-job-id', 'content-disposition'] });
   app.useBodyParser('json', { limit: '2mb' });
-  app.useGlobalPipes(
-    new ForbiddenKeysPipe(),
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      exceptionFactory: (errors) => Errors.validation(flatten(errors)),
-    }),
-  );
+  app.useGlobalPipes(new ForbiddenKeysPipe(), globalValidationPipe());
   app.useGlobalFilters(new AllExceptionsFilter());
   app.enableShutdownHooks();
 }
@@ -80,6 +61,11 @@ export async function startBackgroundJobs(app: NestExpressApplication): Promise<
     await app.get(ParamsService).runPendingRecomputes();
   } catch (e) {
     Logger.error(`Recalcul des rappels en attente : ${(e as Error).message}`, 'Bootstrap');
+  }
+  try {
+    await app.get(RemindersService).retryPendingRecomputes(); // subjects left in recompute_pending by a push (Q-PAR-WF-08)
+  } catch (e) {
+    Logger.error(`Sujets en recompute_pending : ${(e as Error).message}`, 'Bootstrap');
   }
 }
 

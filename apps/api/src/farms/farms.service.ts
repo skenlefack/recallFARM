@@ -9,7 +9,7 @@ import { Errors } from '../common/errors';
 import { Farm, FarmSettings } from '../database/entities';
 import { FarmSettingRejection, farmSettingsRejections } from '../params/farm-settings-check';
 import { FARM_REJECTIONS_MAX } from './farms.views';
-import { FORBIDDEN_KEYS, forbiddenKeyPaths } from './forbidden-keys';
+import { FORBIDDEN_KEYS, forbiddenKeyPaths } from '../common/forbidden-keys';
 import { ParamsService } from '../params/params.service';
 import { WriteOpts } from '../health/health-events.service';
 
@@ -193,6 +193,38 @@ export class FarmsService {
     return farmSettingsRejections(overrides, (await this.params.stackFor(farm)).map((p) => p.doc));
   }
 
+  /**
+   * The key received for each rejection (journal `object_ref`, m3): the whole key, `message_template:<code>:<channel>:<lang>` included.
+   * A rejection only carries kind and code; when several keys share them, each candidate is checked alone against the same stack.
+   */
+  private async objectRefs(farm: Farm, overrides: Record<string, Record<string, unknown>>, rejected: FarmSettingRejection[]): Promise<string[]> {
+    const keys = Object.keys(overrides);
+    const stack = (await this.params.stackFor(farm)).map((p) => p.doc);
+    const same = (a: FarmSettingRejection, b: FarmSettingRejection) => a.property === b.property && a.reason === b.reason;
+    const partsOf = (k: string) => {
+      const [kind, code = ''] = k.split(':');
+      return { kind, code };
+    };
+    const alone = new Map<string, FarmSettingRejection[]>();
+    const out: string[] = [];
+    for (const r of rejected.slice(0, FARM_REJECTIONS_MAX)) {
+      if (r.kind === null) {
+        out.push('overrides');
+        continue;
+      }
+      const cands = keys.filter((k) => partsOf(k).kind === r.kind && partsOf(k).code === r.code);
+      let key = cands[0];
+      if (cands.length > 1) {
+        key = cands.find((k) => {
+          if (!alone.has(k)) alone.set(k, forbiddenKeyPaths(overrides[k]).length ? [] : farmSettingsRejections({ [k]: overrides[k] }, stack));
+          return alone.get(k)!.some((x) => same(x, r));
+        }) ?? cands[0];
+      }
+      out.push(key ?? (r.code ? `${r.kind}:${r.code}` : r.kind));
+    }
+    return out;
+  }
+
   /** The view of GET and PUT: never the raw entity; the on-call phone only for those who may change it (minimisation, revue securite m-f). */
   private async view(user: AuthUser, farm: Farm, s: FarmSettings | null) {
     const overrides = s?.overrides ?? {};
@@ -221,19 +253,11 @@ export class FarmsService {
     if (body.overrides) {
       const rejected = await this.rejections(farm, body.overrides);
       if (rejected.length) {
+        const refs = await this.objectRefs(farm, body.overrides, rejected);
         await this.db.query(
           `INSERT INTO param_override_events (farm_id, object_ref, property, attempted_value, policy, by_pack)
            SELECT $1, x->>'object_ref', x->>'property', NULL, x->>'reason', 'ferme' FROM jsonb_array_elements($2::jsonb) x`,
-          [
-            farmId,
-            JSON.stringify(
-              rejected.slice(0, FARM_REJECTIONS_MAX).map((r) => ({
-                object_ref: r.kind === null ? 'overrides' : r.code ? `${r.kind}:${r.code}` : r.kind,
-                property: r.property ?? '',
-                reason: r.reason,
-              })),
-            ),
-          ],
+          [farmId, JSON.stringify(rejected.slice(0, FARM_REJECTIONS_MAX).map((r, i) => ({ object_ref: refs[i], property: r.property ?? '', reason: r.reason })))],
         );
         throw Errors.business('RG-PAR-01', 'Surcharge hors des bornes autorisées', { rejected });
       }

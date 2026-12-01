@@ -6,6 +6,7 @@ import type { Request, Response } from 'express';
 import { AuthUser, CurrentUser, hasPlatformRole, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { KvService } from '../common/kv.service';
+import { UnvalidatedBody } from '../common/unvalidated-body.decorator';
 import { BillingService } from '../billing/billing.service';
 import { InboundService } from '../notifications/inbound.service';
 import { MessagingService } from '../notifications/messaging.service';
@@ -132,7 +133,7 @@ export class ConnectorsController {
   @Post('connectors/:name/sms')
   @ApiOperation({ summary: 'SMS entrant envoye par un agregateur (format decrit par le connecteur)' })
   @ApiBody({ schema: { type: 'object', additionalProperties: true } })
-  async inboundSms(@Param('name') name: string, @Req() req: InboundReq, @Body() rawBody: Record<string, unknown>) {
+  async inboundSms(@Param('name') name: string, @Req() req: InboundReq, @UnvalidatedBody() rawBody: Record<string, unknown>) {
     const auth = await this.authorise(name, req);
     const spec = auth.spec;
     const body = this.payload(req, rawBody);
@@ -163,7 +164,7 @@ export class ConnectorsController {
   @ApiOperation({ summary: 'Accuse de reception d’un SMS ou d’un message WhatsApp (?channel=whatsapp)' })
   @ApiQuery({ name: 'channel', required: false, enum: ['sms', 'whatsapp'] })
   @ApiBody({ schema: { type: 'object', additionalProperties: true } })
-  async dlr(@Param('name') name: string, @Req() req: InboundReq, @Body() rawBody: Record<string, unknown>, @Query('channel') channel?: string) {
+  async dlr(@Param('name') name: string, @Req() req: InboundReq, @UnvalidatedBody() rawBody: Record<string, unknown>, @Query('channel') channel?: string) {
     const auth = await this.authorise(name, req);
     const spec = auth.spec;
     const body = this.payload(req, rawBody);
@@ -188,7 +189,7 @@ export class ConnectorsController {
   @Post('connectors/:name/ussd')
   @ApiOperation({ summary: 'Etape de session USSD (menu du pack pays, saisie cumulee ou derniere saisie, ecrans pagines)' })
   @ApiBody({ schema: { type: 'object', additionalProperties: true } })
-  async ussd(@Param('name') name: string, @Req() req: InboundReq, @Body() body: Record<string, unknown>, @Res({ passthrough: true }) res: Response) {
+  async ussd(@Param('name') name: string, @Req() req: InboundReq, @UnvalidatedBody() body: Record<string, unknown>, @Res({ passthrough: true }) res: Response) {
     const auth = await this.authorise(name, req);
     const spec = auth.spec;
     if (!spec.ussd) throw Errors.notFound('USSD');
@@ -213,7 +214,7 @@ export class ConnectorsController {
   @Post('connectors/:name/payment')
   @ApiOperation({ summary: 'Resultat asynchrone d’un paiement mobile money' })
   @ApiBody({ schema: { type: 'object', additionalProperties: true } })
-  async payment(@Param('name') name: string, @Req() req: InboundReq, @Body() body: Record<string, unknown>) {
+  async payment(@Param('name') name: string, @Req() req: InboundReq, @UnvalidatedBody() body: Record<string, unknown>) {
     const auth = await this.authorise(name, req);
     const w = auth.spec.payment?.webhook;
     if (!w) throw Errors.notFound('Paiement');
