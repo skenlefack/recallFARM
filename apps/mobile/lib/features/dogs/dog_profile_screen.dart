@@ -467,10 +467,10 @@ class _QrSlot extends ConsumerWidget {
       onLongPress: () async {
         final messenger = ScaffoldMessenger.of(context);
         final msg = context.tr('payload_copied');
-        await Clipboard.setData(ClipboardData(text: cert.payload));
+        await Clipboard.setData(ClipboardData(text: cert.qrData));
         messenger.showSnackBar(SnackBar(content: Text(msg)));
       },
-      child: CertificateQr(payload: cert.payload),
+      child: CertificateQr(payload: cert.qrData),
     );
   }
 }

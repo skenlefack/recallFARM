@@ -46,12 +46,14 @@ class FakeDb implements LocalDb {
   Future<String?> getKv(String key) async => kv[key];
 
   @override
-  Future<void> setKv(String key, String? value) async {
+  Future<void> setKv(String key, String? value, {bool notify = true}) async {
     if (value == null) {
       kv.remove(key);
     } else {
       kv[key] = value;
     }
+    // Like LocalDb: a kv write bumps the revision, so a provider that rebuilds itself after writing is visible in tests.
+    if (notify) _changes.add('kv');
   }
 
   /// All or nothing, like `LocalDb.setKvAll` (one SQLite transaction).
@@ -69,7 +71,7 @@ class FakeDb implements LocalDb {
   }
 
   @override
-  Future<void> setKvJson(String key, Object? value) => setKv(key, value == null ? null : jsonEncode(value));
+  Future<void> setKvJson(String key, Object? value, {bool notify = true}) => setKv(key, value == null ? null : jsonEncode(value), notify: notify);
 
   @override
   Future<Map<String, dynamic>?> get(String table, String id) async {

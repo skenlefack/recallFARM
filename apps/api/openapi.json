@@ -463,6 +463,96 @@
         ],
         "type": "object"
       },
+      "CertificateVerifyView": {
+        "properties": {
+          "animal_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disease": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disease_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "event_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expired": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "signature_invalide | contenu_illisible (si valid = false)",
+            "type": "string"
+          },
+          "species": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "valid_until": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "valid",
+          "animal_name",
+          "species",
+          "disease",
+          "event_date",
+          "valid_until",
+          "expired"
+        ],
+        "type": "object"
+      },
+      "CertificateView": {
+        "properties": {
+          "qr_payload": {
+            "description": "base64url(json).signature (Ed25519) ; la charge ne contient ni puce ni donnée du propriétaire",
+            "type": "string"
+          },
+          "valid_until": {
+            "description": "Validité issue des packs (validity_rule / protocole récurrent), sinon next_due de l'acte, sinon null",
+            "example": "2027-10-25",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verify_url": {
+            "description": "Ce que le QR du PDF encode",
+            "example": "https://app.example.org/verifier?payload=abc.def",
+            "type": "string"
+          }
+        },
+        "required": [
+          "qr_payload",
+          "valid_until",
+          "verify_url"
+        ],
+        "type": "object"
+      },
       "ChangeDto": {
         "properties": {
           "client_rev": {
@@ -5166,6 +5256,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificateVerifyView"
+                }
+              }
+            },
             "description": ""
           }
         },
@@ -7003,6 +7100,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificateView"
+                }
+              }
+            },
             "description": ""
           }
         },

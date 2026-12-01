@@ -37,6 +37,14 @@ dependencies:
   cryptography: ^2.7.0
   qr_flutter: ^4.1.0
   url_launcher: ^6.3.0
+  # Certificat PDF produit sur le telephone + feuille de partage Android : ADR-014.
+  pdf: ^3.11.1
+  share_plus: ^10.1.4
+  # Deja resolu (transitif de share_plus) : declare pour purger cacheDir/share_plus a la deconnexion, ADR-014.
+  path_provider: ^2.1.5
+  # Transitif de `pdf`, fige : image 4.11.0 appelle ZLibDecoder.decodeLazy (archive >= 4.1) alors que pdf 3.12 borne archive < 4.1.
+  # TODO(EF-VAC-06, ADR-014) : retirer ce plafond quand pdf >= 3.13 (3.13.1 publie) relache sa borne sur archive.
+  image: '>=4.5.0 <4.11.0'
 
 dev_dependencies:
   flutter_test:

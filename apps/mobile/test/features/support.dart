@@ -10,6 +10,7 @@ import 'package:recallfarm/core/theme/app_theme.dart';
 import 'package:recallfarm/core/theme/typography.dart';
 
 import '../widgets/harness.dart';
+import 'dart:convert';
 
 /// Pumps [screen] pushed over a stub home so `pop` works; every other route
 /// renders `STUB <location>`. Returns the router to assert the location.
@@ -65,3 +66,7 @@ Future<GoRouter> pumpRouted(
 }
 
 String location(GoRouter r) => r.routerDelegate.currentConfiguration.last.matchedLocation;
+
+/// Charge utile « signee » de test : base64url(json {event_date, t}) + '.sig' (la signature n'est pas verifiee par le mobile).
+String signedPayload(String eventDate, [String tag = 'x']) =>
+    '${base64Url.encode(utf8.encode(jsonEncode({'event_date': eventDate, 't': tag}))).replaceAll('=', '')}.sig';

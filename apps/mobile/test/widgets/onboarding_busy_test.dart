@@ -256,9 +256,9 @@ class _FailingDb extends FakeDb {
   }
 
   @override
-  Future<void> setKvJson(String key, Object? value) async {
+  Future<void> setKvJson(String key, Object? value, {bool notify = true}) async {
     if (key == 'consents') throw StateError('disk full');
-    return super.setKvJson(key, value);
+    return super.setKvJson(key, value, notify: notify);
   }
 
   // The consent state and its POST are written in one transaction (LocalDb.setKvAndQueueAction).

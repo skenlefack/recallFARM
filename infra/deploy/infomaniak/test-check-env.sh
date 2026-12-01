@@ -6,6 +6,7 @@ ko() { echo "[test] ECHEC : $*" >&2; exit 1; }
 good() { cat <<G
 NODE_ENV=production
 TZ=Africa/Douala
+PUBLIC_VERIFY_URL=https://pilote.recallfarm.app/verifier
 POSTGRES_PASSWORD=$(printf 'p%.0s' {1..24})
 REDIS_PASSWORD=$(printf 'r%.0s' {1..24})
 RF_OWNER_PASSWORD=$(printf 'o%.0s' {1..24})
@@ -38,6 +39,9 @@ expect_refuse identiques "s/^JWT_REFRESH_SECRET=.*/JWT_REFRESH_SECRET=$(printf '
 expect_refuse owner_exemple 's/^RF_OWNER_PASSWORD=.*/RF_OWNER_PASSWORD=CHANGE_ME_owner_password/' 'RF_OWNER_PASSWORD'
 expect_refuse app_identique "s/^RF_APP_PASSWORD=.*/RF_APP_PASSWORD=$(printf 'o%.0s' {1..24})/" 'identique a un autre secret'
 expect_refuse app_manquant '/^RF_APP_PASSWORD=/d' 'RF_APP_PASSWORD vide'
+expect_refuse verify_absent '/^PUBLIC_VERIFY_URL=/d' 'PUBLIC_VERIFY_URL absent'
+expect_refuse verify_http 's#^PUBLIC_VERIFY_URL=.*#PUBLIC_VERIFY_URL=http://pilote.recallfarm.app/verifier#' 'PUBLIC_VERIFY_URL absent ou pas en https'
+expect_refuse verify_exemple 's#^PUBLIC_VERIFY_URL=.*#PUBLIC_VERIFY_URL=https://app.example.org/verifier#' 'valeur d.exemple'
 expect_refuse inbound 's/^INBOUND_SECRET=.*/INBOUND_SECRET=CHANGE_ME_inbound/' 'INBOUND_SECRET'
 good | sed 's/^SEED_ON_START=.*/SEED_ON_START=true/' > "$T/recette"; echo "ALLOW_DEMO_SEED=1" >> "$T/recette"; run "$T/recette"
 [ "$rc" = 1 ] && echo "$out" | grep -q DEMO_ADMIN_PHONE || ko "seed de recette sans DEMO_ADMIN_PHONE doit etre refuse : $out"; echo "[test] ok : ALLOW_DEMO_SEED=1 sans DEMO_ADMIN_PHONE refuse"

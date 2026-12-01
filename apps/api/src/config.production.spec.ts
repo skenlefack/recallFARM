@@ -1,10 +1,11 @@
 /** Configuration de production : refus de demarrer sur secrets faibles, echo OTP, seed de demonstration (revue securite M8). */
 const env = { ...process.env };
-const KEYS = /^(NODE_ENV|JWT_|PAYMENT_|METRICS_|INBOUND_|OTP_DEV_ECHO|SEED_ON_START|ALLOW_DEMO_SEED|DEMO_ADMIN_PHONE|TRUST_PROXY_HOPS|OPENAPI_EXPORT|TZ)$/;
+const KEYS = /^(NODE_ENV|JWT_|PAYMENT_|METRICS_|INBOUND_|OTP_DEV_ECHO|SEED_ON_START|ALLOW_DEMO_SEED|DEMO_ADMIN_PHONE|TRUST_PROXY_HOPS|OPENAPI_EXPORT|TZ|PUBLIC_VERIFY_URL)$/;
 
 const VALID = {
   NODE_ENV: 'production',
   TZ: 'Africa/Douala',
+  PUBLIC_VERIFY_URL: 'https://pilote.recallfarm.app/verifier',
   JWT_ACCESS_SECRET: 'a'.repeat(32),
   JWT_REFRESH_SECRET: 'b'.repeat(32),
   PAYMENT_WEBHOOK_SECRET: 'c'.repeat(32),
@@ -28,6 +29,18 @@ describe('config : production', () => {
 
   it('demarre avec des secrets valides, sans echo OTP ni seed', () => {
     expect(prod()()).toMatchObject({ production: true, otpDevEcho: false, seedOnStart: false });
+  });
+
+  it('EF-VAC-06 : PUBLIC_VERIFY_URL obligatoire et en https en production (le QR des certificats est fige)', () => {
+    expect(prod({ PUBLIC_VERIFY_URL: undefined })).toThrow(/PUBLIC_VERIFY_URL requis en production/);
+    expect(prod({ PUBLIC_VERIFY_URL: 'http://app.example.org/verifier' })).toThrow(/https/);
+    expect(prod({ PUBLIC_VERIFY_URL: 'https://' })).toThrow(/PUBLIC_VERIFY_URL/);
+    expect(prod({ PUBLIC_VERIFY_URL: 'https://app.example.org/verifier' })).toThrow(/valeur d'exemple/);
+    expect(prod({ PUBLIC_VERIFY_URL: 'https://example.com/verifier' })).toThrow(/valeur d'exemple/);
+    expect(prod({ PUBLIC_VERIFY_URL: 'https://pilote.recallfarm.app/verifier' })().publicVerifyUrl).toBe('https://pilote.recallfarm.app/verifier');
+    // Hors production la valeur par defaut (localhost) reste permise.
+    const dev = prod({ PUBLIC_VERIFY_URL: undefined, NODE_ENV: 'development' });
+    expect(dev().publicVerifyUrl).toContain('localhost');
   });
 
   it('refuse OTP_DEV_ECHO=true en production, sans exception', () => {

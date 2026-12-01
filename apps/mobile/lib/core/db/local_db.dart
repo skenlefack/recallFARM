@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
 import '../util/dates.dart';
+import '../util/temp_files.dart';
 import '../util/ids.dart';
 
 /// Synced entities of the MVP (MVP-SCOPE §4 « Synchronisation »), in dependency
@@ -329,13 +330,15 @@ class LocalDb {
     return rows.isEmpty ? null : rows.first['value'] as String?;
   }
 
-  Future<void> setKv(String key, String? value) async {
+  /// [notify] false: a cache key that no screen derives data from (e.g. `cert.<id>`) is written without bumping the global
+  /// revision (`dbRevisionProvider`), otherwise a provider that fetches then caches would rebuild itself and loop.
+  Future<void> setKv(String key, String? value, {bool notify = true}) async {
     if (value == null) {
       await _db.delete('kv', where: 'key = ?', whereArgs: [key]);
     } else {
       await _db.insert('kv', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
     }
-    _notify('kv');
+    if (notify) _notify('kv');
   }
 
   /// Writes several kv keys in ONE transaction (null = delete): all or none.
@@ -359,8 +362,8 @@ class LocalDb {
     return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
   }
 
-  Future<void> setKvJson(String key, Object? value) =>
-      setKv(key, value == null ? null : jsonEncode(value));
+  Future<void> setKvJson(String key, Object? value, {bool notify = true}) =>
+      setKv(key, value == null ? null : jsonEncode(value), notify: notify);
 
   // ------------------------------------------------------------------ entities
 
@@ -584,6 +587,9 @@ class LocalDb {
       for (final r in rows) {
         final id = r.data['id'].toString();
         batch.insert(r.table, mergeRemote(r, existing[r.table]![id]), conflictAlgorithm: ConflictAlgorithm.replace);
+        // A pulled change (or deletion) of an act invalidates its certificate cache: the QR and the validity were issued for
+        // the act as it was (EF-VAC-06, revue M1). The next opening online fetches a new one.
+        if (r.table == 'health_events') batch.delete('kv', where: 'key = ?', whereArgs: ['cert.$id']);
       }
       await batch.commit(noResult: true);
     });
@@ -957,6 +963,8 @@ class LocalDb {
       await txn.delete('kv');
       await txn.delete('param_packs', where: "source != 'bundled'");
     });
+    // PDF temporaires de certificats : en clair, hors SQLCipher.
+    await CertTempFiles.purge();
     for (final t in [...kSyncedEntities, 'outbox', 'kv', 'param_packs']) {
       _notify(t);
     }

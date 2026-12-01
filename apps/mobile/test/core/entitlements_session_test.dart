@@ -20,6 +20,8 @@ Future<String> _jws(Map<String, dynamic> payload, SimpleKeyPair pair) async {
 }
 
 void main() {
+  // wipeUserData asks path_provider for the cache directory: with a binding the missing plugin is a MissingPluginException (logged).
+  TestWidgetsFlutterBinding.ensureInitialized();
   late LocalDb db;
   setUp(() async => db = await memoryLocalDb());
   tearDown(() => db.close());

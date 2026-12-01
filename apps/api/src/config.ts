@@ -159,6 +159,14 @@ export function loadConfig() {
   // TZ given by the deployment only: a zone written by the pack (setDeploymentZoneFromPack) never satisfies it.
   if (production && !cfg.openapiExport && !configuredTz()) throw new Error('TZ obligatoire en production (fuseau IANA du deploiement, ex. celui du pays de DEFAULT_COUNTRY)');
   if (env.TZ && !isTimeZone(env.TZ)) throw new Error(`TZ invalide : "${env.TZ}" (nom de fuseau IANA attendu)`);
+  // EF-VAC-06: the QR of every certificate encodes this URL and stays frozen in phones and PDFs: a forgotten variable would
+  // print `localhost` on certificates for good.
+  if (production && !cfg.openapiExport && !/^https:\/\/[^\s/]+\S*$/.test(env.PUBLIC_VERIFY_URL ?? '')) {
+    throw new Error('PUBLIC_VERIFY_URL requis en production, en https (page de verification ouverte par le QR des certificats)');
+  }
+  if (production && !cfg.openapiExport && /^https:\/\/([^/]*\.)?example\./i.test(env.PUBLIC_VERIFY_URL ?? '')) {
+    throw new Error('PUBLIC_VERIFY_URL est une valeur d\'exemple (example.*) : mettre le vrai domaine de la page de verification');
+  }
   if (production) {
     // Sans contournement (pas d'OPENAPI_EXPORT) : un demarrage reel ne doit jamais passer ces controles par une variable.
     if (cfg.otpDevEcho) {

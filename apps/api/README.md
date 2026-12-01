@@ -200,7 +200,7 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   `[SyncPushLocks.down] N duplicate sync_receipts removed`. Those are replay receipts of a second device; after the down, a replay of such a
   change is treated as a new change (field-level merge), never lost. Check N in the migration log before a rollback in production.
 - Signatures: pack `hash` = sha256 hex of canonical JSON (sorted keys, no spaces), `signature` = Ed25519 base64url of the UTF-8 `hash`;
-  certificate QR = `base64url(json) + "." + base64url(Ed25519(base64url(json)))`; `GET /v1/params/public-key` → `{public_key (raw base64), jwk, pem}`.
+  Server PDF (`GET /v1/health-events/:id/certificate`, EF-VAC-06) is kept for web/support/printing; it carries the verification-URL QR and no owner phone, owner name or farm name (GOV-06). The phone builds its own PDF offline (ADR-014). certificate QR = `base64url(json) + "." + base64url(Ed25519(base64url(json)))`; `GET /v1/params/public-key` → `{public_key (raw base64), jwk, pem}`.
 - `round(x, n)`: half away from zero after normalising `x·10ⁿ` to 15 significant digits (same as the Dart engine).
 
 ## Journal d'audit et conservation (revue securite v5 M11 et M9, loi 2024/017)
