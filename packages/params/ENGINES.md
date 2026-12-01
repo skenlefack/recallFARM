@@ -34,6 +34,11 @@ dans cet ordre, la première étape qui s'applique décide :
 4. Politique sur la propriété elle-même : elle s'applique à toute la valeur ; les politiques pointées de cette
    propriété ne sont **pas** consultées.
 5. Politiques pointées `<propriété>.<sous-clé>` (objet des deux côtés) : chaque sous-clé est contrôlée par la sienne.
+5 bis. **Forme gouvernée** (Q-PAR-WF-05 f, livrée le 2026-12-01, cas `Q-PAR-WF-05 (f)` de `vectors/resolution.json`) :
+   si la propriété porte au moins une politique pointée qui restreint (présente, non `null`, autre que `libre`), ou,
+   pour `params`, si une clé de l'ancien objet `params` est gouvernée (`override["params.<clé>"]`, sinon
+   `override["<clé>"]`) autrement que `libre`, alors l'ancienne ou la nouvelle valeur n'étant pas un objet (sinon
+   l'étape 2 ou 5 aurait décidé), toute la propriété est refusée, raison `verrouillee`.
 6. Sinon : remplacement.
 
 Contrôle d'une valeur sous une politique : `libre` ou absente → acceptée ; `verrouillee` → refusée ; `ajout_seulement`
@@ -47,7 +52,7 @@ Contre-signé (architecte, 2026-12-01) : texte ci-dessus conforme à `resolution
 
 **Décisions Q-PAR-WF-05 (architecte, 2026-12-01) — contrat à livrer en TS et en Dart avec des cas ajoutés à
 `resolution.json` ; tant qu'elles ne sont pas livrées, le texte ci-dessus décrit le comportement réel.**
-- (f) **Forme d'un objet gouverné** (avant la prochaine mise en production) : si la propriété porte au moins une
+- (f) **Livrée le 2026-12-01 (étape 5 bis ci-dessus, feat/P2-v9-resolution-f)**. **Forme d'un objet gouverné** (avant la prochaine mise en production) : si la propriété porte au moins une
   politique pointée autre que `libre` (ou, pour `params`, si une clé existante est gouvernée autrement que `libre`) et
   que l'ancienne ou la nouvelle valeur n'est pas un objet, toute la propriété est refusée, raison `verrouillee`.
   Aujourd'hui `{"recurring": null}` en réglage de ferme efface le rappel de rage de `chien_cm` sans rejet.

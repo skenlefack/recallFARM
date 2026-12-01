@@ -184,7 +184,7 @@ SELECT DISTINCT p.code, v.version, v.status, k.key,
        length(e #>> '{}') + length(regexp_replace(e #>> '{}', '[^\U00010000-\U0010FFFF]', '', 'g')) AS unites_utf16
   FROM param_pack_versions v
   JOIN param_packs p ON p.id = v.pack_id
- CROSS JOIN unnest(ARRAY['when', 'expr', 'visible_if', 'required_if', 'guard', 'condition']) AS k(key)
+ CROSS JOIN unnest(ARRAY['when', 'warn', 'expr', 'visible_if', 'required_if', 'guard', 'condition']) AS k(key)
  CROSS JOIN LATERAL jsonb_path_query(v.content, ('lax $.**.' || k.key)::jsonpath) AS e
  WHERE v.status IN ('publie', 'retire')
    AND jsonb_typeof(e) = 'string'
@@ -196,7 +196,26 @@ Résultat attendu : **0 ligne**. Sinon : ne pas déployer ; publier d'abord au s
 corrigée qui raccourcit l'expression, puis prévenir l'architecte pour les versions retirées listées (ADR-007 : une version
 publiée est immuable ; un retour arrière vers elle rendrait `budget`). Requête vérifiée sur PostgreSQL 16 avec des
 versions publiée, retirée et brouillon (1 000 unités : rien ; 1 001 caractères accentués ou 496 emoji + 9 : signalés ;
-brouillon ignoré).
+brouillon ignoré) ; clé `warn` ajoutée le 2026-12-01 (Q-PAR-WF-05 e) et revérifiée (`warn` de 1 001 caractères ou
+496 emoji + 9, publiée ou retirée : signalée ; 1 000 : rien ; brouillon ignoré ; 0 ligne sur le schéma migré).
+
+Les seuils des capteurs ne viennent pas seulement des packs : l'API évalue aussi `config.warn_when` et
+`config.alert.when` de chaque capteur (`devices`, saisis par l'API des capteurs, pas par le studio). Au-delà de
+1 000 unités, ces conditions valent `budget` (alerte jamais déclenchée). Même contrôle, à lancer aussi :
+```bash
+docker compose exec -T postgres psql -U recallfarm -d recallfarm <<'SQL'
+SELECT d.id, d.farm_id, k.key,
+       length(k.src) + length(regexp_replace(k.src, '[^\U00010000-\U0010FFFF]', '', 'g')) AS unites_utf16
+  FROM devices d
+ CROSS JOIN LATERAL (VALUES ('warn_when', d.config ->> 'warn_when'), ('alert.when', d.config #>> '{alert,when}')) AS k(key, src)
+ WHERE d.deleted_at IS NULL AND k.src IS NOT NULL
+   AND length(k.src) + length(regexp_replace(k.src, '[^\U00010000-\U0010FFFF]', '', 'g')) > 1000
+ ORDER BY 2, 1, 3;
+SQL
+```
+Résultat attendu : **0 ligne** ; sinon raccourcir la condition du capteur listé avant le déploiement. Vérifiée sur
+PostgreSQL 16 (1 001 unités dans `warn_when` ou `alert.when` : signalé ; 1 000 : rien ; capteur supprimé ignoré ;
+0 ligne sur le schéma migré).
 
 ## 6. Sauvegardes et restauration (RB-05, RB-06)
 **Objectifs** (dossier 15 §2) : RPO 1 h, RTO 4 h, conservation 35 jours, copie chiffree hors de la VM.
