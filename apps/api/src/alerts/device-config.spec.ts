@@ -3,6 +3,7 @@ import { AppError } from '../common/errors';
 import { Device } from '../database/entities';
 import {
   assertDeviceConfig,
+  DEVICE_CONFIG_SQL_MESSAGE,
   DEVICE_EXPR_MAX_LENGTH,
   DeviceConfigSubscriber,
   deviceConfigIssues,
@@ -59,6 +60,45 @@ describe('device config expressions (Q-PAR-WF-05 (e), Q-PAR-WF-03)', () => {
     expect(deviceExprIssue('frobnicate(reading.value) > 1')).toBe('Fonction inconnue : frobnicate.');
     expect(deviceExprIssue(31)).toBe('Expression attendue (texte).');
     expect(deviceExprIssue('reading.value > 31')).toBeNull();
+  });
+
+  it('maps a RangeError (stack exhausted while parsing) to an invalid expression', () => {
+    jest.isolateModules(() => {
+      jest.doMock('../params/expr', () => ({
+        ...jest.requireActual('../params/expr'),
+        parse: () => {
+          throw new RangeError('Maximum call stack size exceeded');
+        },
+      }));
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const m = require('./device-config') as typeof import('./device-config');
+      expect(m.deviceExprIssue('reading.value > 1')).toBe('Expression invalide.');
+    });
+    jest.dontMock('../params/expr');
+  });
+
+  it('refuses a config written by a SQL expression with a dedicated message', () => {
+    expect(deviceConfigIssues(() => "config || '{}'::jsonb")).toEqual([{ path: 'config', message: DEVICE_CONFIG_SQL_MESSAGE }]);
+    expect(DEVICE_CONFIG_SQL_MESSAGE).toBe('Expression SQL interdite sur la configuration du capteur.');
+  });
+
+  it('with the stored config, checks only the checked fields that change (jsonb equality: undefined keys, key order)', () => {
+    const bad = { warn_when: 'reading.value >', alert: { when: exprOfLength(1001), for: '0m' }, threshold: 3 };
+    // Other keys change, or an undefined key appears (jsonb does not store it), or key order differs: nothing to check.
+    expect(deviceConfigIssues({ ...bad, threshold: 4 }, bad)).toEqual([]);
+    expect(deviceConfigIssues({ ...bad, threshold: undefined }, bad)).toEqual([]);
+    expect(deviceConfigIssues({ alert: { for: '0m', when: bad.alert.when }, warn_when: bad.warn_when }, bad)).toEqual([]);
+    // Only the changed field is checked.
+    expect(deviceConfigIssues({ ...bad, warn_when: 'reading.value <' }, bad)).toEqual([{ path: 'config.warn_when', message: 'Expression invalide.' }]);
+    expect(deviceConfigIssues({ ...bad, alert: { ...bad.alert, for: '5m' } }, bad)).toEqual([]);
+    expect(deviceConfigIssues({ ...bad, alert: { ...bad.alert, when: exprOfLength(1002) } }, bad)).toEqual([
+      { path: 'config.alert.when', message: 'Expression trop longue (1000 caractères au plus).' },
+    ]);
+    expect(deviceConfigIssues({ alert: 'x' }, { alert: 'x' })).toEqual([]);
+    expect(deviceConfigIssues({ alert: 'y' }, { alert: 'x' })).toEqual([{ path: 'config.alert', message: 'Règle d’alerte attendue (objet).' }]);
+    // Stored config not an object (or unknown): everything is checked.
+    expect(deviceConfigIssues(bad, 'x')).toHaveLength(2);
+    expect(deviceConfigIssues(bad, undefined)).toHaveLength(2);
   });
 
   it('rethrows an unexpected (non language) error instead of hiding it', () => {
@@ -132,6 +172,8 @@ describe('DeviceConfigSubscriber (every ORM write of devices)', () => {
     const bad = { warn_when: 'reading.value >' };
     expect(() => sub.beforeUpdate(upd({ config: { ...bad }, last_value: 3 }, { config: { ...bad }, last_value: 2 }))).not.toThrow();
     expect(() => sub.beforeUpdate(upd({ config: { warn_when: 'reading.value <' } }, { config: bad }))).toThrow(AppError);
+    expect(() => sub.beforeUpdate(upd({ config: { ...bad, threshold: undefined } }, { config: bad }))).not.toThrow();
+    expect(() => sub.beforeUpdate(upd({ config: () => "config || '{}'::jsonb" }))).toThrow(AppError);
   });
 
   it('registers once per DataSource', () => {
