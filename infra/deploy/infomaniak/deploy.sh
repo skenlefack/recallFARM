@@ -36,6 +36,10 @@ POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}" REDIS_PASSWORD="${REDIS_PAS
 echo "==> 2/6 Transfert des images vers $SERVER"
 docker save "recallfarm/api:$TAG" "recallfarm/web:$TAG" "recallfarm/postgres:$PGTAG" | gzip -1 | "${SSH[@]}" 'gunzip | docker load'
 
+# Garde de collation (contre-revue CM1/V2) JUSTE apres le chargement de l'image et AVANT l'envoi des fichiers compose : un refus ne laisse rien sur le serveur.
+# Le VOLUME doit avoir ete cree sous la glibc de la nouvelle image (PG_DEB12_MIGRATED=1 apres DEPLOIEMENT 6.5). Guillemets eventuels du .env retires.
+"${SSH[@]}" "PGDATA_VOLUME=\"\$(sed -n 's/^PGDATA_VOLUME=//p' '$REMOTE_DIR/.env' 2>/dev/null | tail -1 | tr -d \"'\\\"\")\" PG_DEB12_MIGRATED='${PG_DEB12_MIGRATED:-0}' bash -s -- 'recallfarm/postgres:$PGTAG'" < infra/deploy/infomaniak/check-pg-image.sh
+
 echo "==> 3/6 Envoi des fichiers de deploiement"
 tar czf - --exclude='infra/providers/providers.json' --exclude='infra/providers/connectors.env' docker-compose.yml docker-compose.pitr.yml Makefile .env.example infra apps/api/src/database/migrations \
   | "${SSH[@]}" "mkdir -p '$REMOTE_DIR' && tar xzf - -C '$REMOTE_DIR'"
@@ -69,8 +73,6 @@ REMOTE
 
 echo "==> 5/6 Demarrage (postgres, roles, puis migrate a execution unique, puis api : l'API ne recoit jamais les identifiants du proprietaire)"
 # Roles de la base AVANT l'API (idempotent ; base existante : transfert de propriete a rf_owner, ADR-012) : postgres d'abord.
-# Garde de collation (contre-revue CM1) : le VOLUME doit avoir ete cree sous la glibc de la nouvelle image (PG_DEB12_MIGRATED=1 apres DEPLOIEMENT 6.5)
-"${SSH[@]}" "cd '$REMOTE_DIR' && PGDATA_VOLUME=\"\$(sed -n 's/^PGDATA_VOLUME=//p' .env | tail -1)\" PG_DEB12_MIGRATED='${PG_DEB12_MIGRATED:-0}' bash -s -- 'recallfarm/postgres:$PGTAG'" < infra/deploy/infomaniak/check-pg-image.sh
 # api et gateway arretes AVANT de recreer postgres si son image change
 "${SSH[@]}" "cd '$REMOTE_DIR' && COMPOSE='$COMPOSE' bash infra/deploy/infomaniak/stop-api-if-pg-changes.sh 'recallfarm/postgres:$PGTAG'"
 "${SSH[@]}" "cd '$REMOTE_DIR' && TAG='$TAG' $COMPOSE up -d --no-build postgres"

@@ -48,24 +48,28 @@ mkvol "${P}_gempty" 'true'
 grep -q "check-pg-image.sh" infra/deploy/infomaniak/deploy.sh || ko "deploy.sh n'appelle pas la garde"
 log "1. garde deploy.sh sur le VOLUME (pile arretee, aucun conteneur) : glibc 2.31 REFUSE, sans marqueur REFUSE, PG_DEB12_MIGRATED=1 accepte, glibc $GL / vide / absent acceptes"
 
-# ---- 2. api et gateway arretes avant de recreer postgres ---------------------------------------------------------------------------
-mkdir -p "$T/bin"
-cat > "$T/bin/docker" <<'STUB'
-#!/bin/sh
-case "$1" in
-  ps) echo cid1 ;;
-  inspect) echo "$STUB_CUR" ;;
-  image) echo "$STUB_NEW" ;;
-esac
-STUB
-chmod +x "$T/bin/docker"
+# ---- 2. api et gateway arretes avant de recreer postgres (VRAI docker compose, projet jetable SANS pgbackrest ni backup : V1) ---------
+docker pull -q alpine >/dev/null; docker pull -q busybox >/dev/null
+cat > "$T/stop.yml" <<'YML'
+services:
+  postgres: { image: alpine, command: ["sleep", "300"] }
+  api: { image: alpine, command: ["sleep", "300"] }
+  gateway: { image: alpine, command: ["sleep", "300"] }
+YML
+SC="docker compose -p ${P}stop -f $(cygpath -m "$T/stop.yml" 2>/dev/null || echo "$T/stop.yml")"
+trap 'cleanup; $SC down -v >/dev/null 2>&1 || true' EXIT
+$SC up -d >/dev/null 2>&1
 S="$ROOT/infra/deploy/infomaniak/stop-api-if-pg-changes.sh"
-OUT="$(PATH="$T/bin:$PATH" STUB_CUR=sha256:old STUB_NEW=sha256:new COMPOSE="echo COMPOSE" bash "$S" img)"
-echo "$OUT" | grep -q "COMPOSE --profile backup stop gateway api" || ko "api et gateway doivent etre arretes quand l'image change : $OUT"
-OUT="$(PATH="$T/bin:$PATH" STUB_CUR=sha256:same STUB_NEW=sha256:same COMPOSE="echo COMPOSE" bash "$S" img)"
-if echo "$OUT" | grep -q "^COMPOSE"; then ko "api ne doit PAS etre arretee quand l'image est inchangee : $OUT"; fi
+run() { PG_PROJECT="${P}stop" COMPOSE="$SC" bash "$S" "$1" 2>&1; echo "rc=$?"; }
+running() { docker ps --format '{{.Names}}' | grep -c "^${P}stop-$1-1$" || true; }
+OUT="$(run alpine)"
+echo "$OUT" | grep -q "rc=0" && [ "$(running api)" = 1 ] && [ "$(running gateway)" = 1 ] || ko "image inchangee : rien ne doit etre arrete : $OUT"
+OUT="$(run busybox)"
+echo "$OUT" | grep -q "rc=0" || ko "le compose sans pgbackrest/backup/iot-simulator ne doit pas faire echouer l'arret (V1) : $OUT"
+[ "$(running api)" = 0 ] && [ "$(running gateway)" = 0 ] && [ "$(running postgres)" = 1 ] || ko "image modifiee : api et gateway doivent etre arretes, postgres intact : $OUT"
 grep -q "stop-api-if-pg-changes.sh" infra/deploy/infomaniak/deploy.sh || ko "deploy.sh n'appelle pas stop-api-if-pg-changes.sh"
-log "2. stop-api-if-pg-changes.sh : image modifiee => api, gateway, ... arretes avant la recreation de postgres ; image inchangee => rien"
+log "2. vrai compose (sans pgbackrest) : image inchangee => api et gateway restent ; image modifiee => api et gateway arretes (rc=0), postgres intact"
+$SC down -v >/dev/null 2>&1
 
 # ---- 3 et 4. image et compose reel -----------------------------------------------------------------------------------------------------
 SUPW=$(rnd); OWNW=$(rnd); APPW=$(rnd)

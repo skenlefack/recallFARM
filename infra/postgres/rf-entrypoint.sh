@@ -15,6 +15,8 @@ if [ -s "$PGDATA/PG_VERSION" ]; then
     else
       echo "rf-entrypoint : REFUS de demarrer : le volume a ete cree sous glibc '${M:-inconnue (marqueur absent)}' et cette image est en glibc $GL (index de texte a refaire)." >&2
       echo "rf-entrypoint : voir docs/DEPLOIEMENT.md 6.5 (chemin A : volume neuf ; chemin B : RF_COLLATION_MIGRATION=1, REINDEX, rf-mark-glibc)." >&2
+      echo "rf-entrypoint : SORTIE DE SECOURS (marqueur seulement manquant, glibc du volume = $GL, ex. volume cree par docker run avant ce verrou) : RF_COLLATION_MIGRATION=1, demarrer, rf-mark-glibc (en utilisateur postgres), retirer la variable : AUCUN REINDEX." >&2
+      echo "rf-entrypoint : si la glibc du volume differe de $GL : REINDEX DATABASE + REFRESH COLLATION VERSION sur recallfarm, postgres, template1 AVANT rf-mark-glibc." >&2
       exit 78
     fi
   fi

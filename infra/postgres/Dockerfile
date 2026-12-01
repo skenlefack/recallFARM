@@ -57,6 +57,9 @@ COPY --chmod=0755 healthcheck.sh /usr/local/bin/rf-healthcheck
 # Verrou de collation (CM1) : refuse de demarrer sur un volume d'une autre glibc ; rf-mark-glibc le revalide apres REINDEX.
 COPY --chmod=0755 rf-entrypoint.sh /usr/local/bin/rf-entrypoint
 COPY --chmod=0755 rf-mark-glibc.sh /usr/local/bin/rf-mark-glibc
+# Le marqueur PG_GLIBC est aussi ecrit pour un volume initialise SANS le montage de infra/postgres/init (docker run, CI, scripts) ;
+# le montage de compose le recouvre par le meme script.
+COPY --chmod=0755 init/00-glibc-marker.sh /docker-entrypoint-initdb.d/00-glibc-marker.sh
 ENTRYPOINT ["rf-entrypoint"]
 CMD ["postgres"]
 

@@ -105,6 +105,9 @@ RTO=$(( $(date +%s) - S ))
 [ "$(sql "SELECT pg_is_in_recovery()")" = f ] || { "${D[@]}" logs postgres | tail -20; ko "la base n'est pas sortie de la restauration"; }
 ROWS=$(sql "SELECT string_agg(id::text || ':' || note, ' | ' ORDER BY id) FROM pitr_probe")
 log "apres restauration (RTO mesure ici : $RTO s) : $ROWS"
+MARK="$("${D[@]}" exec -T postgres cat /var/lib/postgresql/data/PG_GLIBC)"
+[ "$MARK" = "$("${D[@]}" exec -T postgres sh -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')" ] || ko "le marqueur PG_GLIBC doit revenir avec la restauration PITR (recu '$MARK')"
+log "marqueur PG_GLIBC restaure par pgBackRest : $MARK (le volume restaure demarre sans RF_COLLATION_MIGRATION)"
 [ "$ROWS" = "1:A avant T" ] || ko "attendu uniquement la ligne A ; recu : $ROWS"
 [ "$(sql "SELECT count(*) FROM pitr_probe WHERE id = 2")" = 0 ] || ko "la ligne B (posterieure a T) est presente"
 log "OK : ligne A presente, lignes B et C absentes (posterieures a T) ; timeline $(sql "SELECT timeline_id FROM pg_control_checkpoint()")"

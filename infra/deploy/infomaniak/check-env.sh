@@ -36,6 +36,7 @@ if [ "$(low SEED_ON_START)" = true ] && [ "$(val ALLOW_DEMO_SEED)" = 1 ] && ! pr
   err "ALLOW_DEMO_SEED=1 exige DEMO_ADMIN_PHONE (numero E.164 qui vous appartient) : aucun numero reel n'est code en dur"
 fi
 [ "$(val NODE_ENV)" != production ] || [ -n "$(val TZ)" ] || err "TZ absent (obligatoire en production)"
+[ "$(val RF_COLLATION_MIGRATION)" != 1 ] || err "RF_COLLATION_MIGRATION=1 reste dans le .env : il desactive le verrou de collation de l'image (rf-entrypoint). Le retirer apres rf-mark-glibc (DEPLOIEMENT 6.5)"
 # Volume postgres de la migration Debian 12 (DEPLOIEMENT 6.5, chemin A) : sans PGDATA_VOLUME dans .env, compose rouvrirait l'ANCIEN volume (donnees d'avant la bascule).
 if command -v docker >/dev/null 2>&1 && docker volume inspect recallfarm_pgdata_deb12 >/dev/null 2>&1 && [ -z "$(val PGDATA_VOLUME)" ]; then
   err "le volume recallfarm_pgdata_deb12 existe (chemin A) mais PGDATA_VOLUME est absent du .env : compose rouvrirait l'ancien volume (donnees perimees). Ajouter PGDATA_VOLUME=recallfarm_pgdata_deb12 (et PITR_STANZA=recallfarm-deb12)"

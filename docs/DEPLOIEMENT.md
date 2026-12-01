@@ -240,6 +240,7 @@ ses reglages de memoire. Ajouter `--profile backup` pour que `$DC` voie le servi
      --type=time "--target=2026-11-29 20:00:14+00" --target-action=promote restore
    ```
    `--type=immediate`/defaut restaure jusqu'a la fin des WAL archives (derniere minute avant la panne).
+   **Si T precede la bascule Debian 11 -> 12** (stanza d'avant la migration, volume physiquement Debian 11) : `rf-entrypoint` refuse de demarrer (code 78) : suivre d'abord la procedure de 6.5 (« PITR anterieur a la bascule » : `RF_COLLATION_MIGRATION=1`, demarrage, REINDEX + REFRESH sur les trois bases, `rf-mark-glibc`, retrait de la variable, `--force-recreate`).
 7. `$DC up -d postgres` : PostgreSQL rejoue les WAL jusqu'a T puis sort de la restauration (`pg_is_in_recovery() = f`).
    Controler les donnees (derniere ligne attendue presente, lignes posterieures a T absentes).
    **Avant de redemarrer api/gateway (RG-SYN-01)** : avancer la sequence de synchro, qui a recule avec la restauration :
@@ -304,6 +305,9 @@ on le traite comme certain. **Verrous** (le premier qui voit le probleme arrete)
 **Construction** : les sources Debian du snapshot portent `Check-Valid-Until: no` (le Release d'origine expire en ~7 jours ; le snapshot est date et immuable, la signature reste verifiee), non teste a froid avec un snapshot de 30 jours : `bash infra/scripts/test-image-build-old-snapshot.sh`.
 Deux chemins, A recommande.
 
+**Sortie de secours (V3) : le refus de `rf-entrypoint` est un faux positif** quand seul le marqueur manque (volume cree par `docker run` ou par une image anterieure a ce verrou, **dont la glibc est la meme** que celle de l'image : verifier `ldd --version` dans l'ancien conteneur et `datcollversion` = version reelle) :
+`RF_COLLATION_MIGRATION=1` dans `.env`, `$DC up -d postgres`, `$DC exec -u postgres postgres rf-mark-glibc`, retirer la variable, `$DC up -d --force-recreate postgres` : **aucun REINDEX**. Si la glibc differe : chemin A ou B, jamais ce raccourci. Le marqueur est ecrit aussi sans le montage de `init/` (le script est dans l'image).
+
 **Variables.** `DC="docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml -f docker-compose.pitr.yml"` (comme 6.3 ; PITR en dernier). **Sans PITR** (recette D-01, pas de `PITR_S3_*`) : `DC="docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml"` ; sauter alors A.5b et A.9 (pas de stanza) et la mention de `pgbackrest` partout ; la sauvegarde logique (6.2) est le seul filet. L'ancien volume s'appelle
 `recallfarm_pgdata` (defaut de `PGDATA_VOLUME`). **Le volume `apikeys` (cles Ed25519) n'est jamais touche** : ne pas changer le nom du projet compose (`name: recallfarm`) et ne pas utiliser `down -v`.
 
@@ -328,7 +332,11 @@ Les index sont reconstruits par `pg_restore` avec la glibc du serveur : ni REIND
 10. **Valider a porte fermee** (api et gateway toujours arretes) : `$DC up -d migrate` (code 0), comptage des tables principales identique a l'ancienne base, requete geographique, `rf_app` ecrit.
 11. **POINT DE NON-RETOUR : ouverture de l'API** : `$DC up -d api gateway`, `GET /v1/ready`, compte de test, synchro d'un mobile. Des cet instant les mobiles recoivent des accuses de reception pour des ecritures qui n'existent que dans le nouveau volume. Noter l'heure et la valeur de `sync_version_seq`.
 
-Une restauration PITR **anterieure** a la bascule se fait avec l'ancienne stanza (6.3 avec `--stanza=recallfarm` et la nouvelle image : prouve) ; **puis REINDEX + REFRESH COLLATION VERSION** (le volume restaure est physiquement Debian 11 : la sonde le signale).
+Une restauration PITR **anterieure** a la bascule (ancienne stanza, volume physiquement Debian 11) est **refusee au demarrage** par `rf-entrypoint` (code 78) : procedure complete (prouvee par `test-migration-path-a.sh`, etape 4) :
+1. restaurer : `$DC run --rm --no-deps -T -u postgres --entrypoint pgbackrest postgres --stanza=recallfarm --type=time "--target=<T UTC>" --target-action=promote restore` (6.3 etape 6) ;
+2. `RF_COLLATION_MIGRATION=1` dans `.env` ; 3. `$DC up -d postgres` (demarre, **unhealthy** : attendu) ;
+4. sur les **trois bases** (`recallfarm`, `postgres`, `template1`) : `REINDEX DATABASE <base>;` puis `ALTER DATABASE <base> REFRESH COLLATION VERSION;` ;
+5. `$DC exec -u postgres postgres rf-mark-glibc` ; 6. **retirer** `RF_COLLATION_MIGRATION` du `.env` ; 7. `$DC up -d --force-recreate postgres` : `healthy` ; puis la suite de 6.3 (etape 7 : sequence de synchro, etc.).
 
 #### Chemin B (meme volume, rapide) : ouverture en place puis REINDEX
 1. Sauvegarde complete (6.1, 6.2) + `make restore-verify` ; **fermer** comme A.1 (`gateway api iot-simulator backup pgbackrest`). `PG_DEB12_MIGRATED=1` pour `deploy.sh`.

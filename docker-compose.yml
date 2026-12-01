@@ -243,7 +243,7 @@ services:
 volumes:
   pgdata:
     # Nom explicite : permet un volume neuf pour la migration (PGDATA_VOLUME=recallfarm_pgdata_deb12) sans toucher a apikeys (DEPLOIEMENT 6.5). Defaut = <projet>_pgdata : deux projets ne partagent JAMAIS un PGDATA (test-collation-guard.sh).
-    name: ${PGDATA_VOLUME:-${COMPOSE_PROJECT_NAME}_pgdata}
+    name: ${PGDATA_VOLUME:-${COMPOSE_PROJECT_NAME:?compose trop ancien (COMPOSE_PROJECT_NAME vide, le volume deviendrait _pgdata)}_pgdata}
   redisdata:
   apikeys:
   exports:

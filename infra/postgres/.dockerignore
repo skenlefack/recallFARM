@@ -1,3 +1,4 @@
 legacy
-init
+init/01-extensions.sql
+init/02-roles.sh
 pitr-test
