@@ -149,6 +149,26 @@ describe('PUT /farms/{id}/settings : element nouveau invalide (scenario B1) -> 4
   });
 });
 
+describe('PUT : un element nouveau que le moteur ignorerait est refuse (n5)', () => {
+  it.each([
+    ['{code, route}', { steps: [{ code: 'zz', route: 'orale' }] }],
+    ['{code, note}', { steps: [{ code: 'zz', note: 'x' }] }],
+  ])('%s sur chien_cm : 422 RG-PAR-01, rien enregistre', async (_n, value) => {
+    const { farmId, owner } = await setup('Coop n5', 'chien');
+    const r = await http.put(`/v1/farms/${farmId}/settings`).set(owner.h).send({ overrides: { [PROTO]: value } });
+    expect(r.status).toBe(422);
+    expect(r.body.error.details.rule).toBe('RG-PAR-01');
+    const props = r.body.error.details.rejected.map((x: { property: string }) => x.property);
+    expect(props).toEqual(expect.arrayContaining(['steps.zz.offset_days', 'steps.zz.disease']));
+    expect(await sql(`SELECT 1 FROM farm_settings WHERE farm_id = $1`, [farmId])).toEqual([]);
+  });
+
+  it('a change the engine accepts (route of an existing step) is still saved', async () => {
+    const { farmId, owner } = await setup('Coop n5 ok', 'chien');
+    await http.put(`/v1/farms/${farmId}/settings`).set(owner.h).send({ overrides: { [PROTO]: { steps: [{ code: 'rage_m3', route: 'orale' }] } } }).expect(200);
+  });
+});
+
 describe('un reglage invalide deja en base ne casse ni le recalcul ni la synchro', () => {
   it('stored B1 setting: the act pushed is accepted, the rabies reminder is there', async () => {
     const { farmId, owner } = await setup('Coop base', 'chien');
@@ -169,15 +189,21 @@ describe('un reglage invalide deja en base ne casse ni le recalcul ni la synchro
     expect(got.body.rejected.length).toBeGreaterThan(0);
   });
 
-  it('an unexpected failure of the recomputation never rejects the pushed act: applied, subject in recompute_pending, then taken up', async () => {
-    const { farmId, owner } = await setup('Coop pending', 'chien');
-    const dog = await dogOf(owner, farmId);
+  const due = (dog: string) => sql(`UPDATE reminder_recompute_pending SET next_attempt_at = now() WHERE subject_id = $1`, [dog]);
+  const marker = (dog: string) => sql(`SELECT attempts, last_error, abandoned_at, next_attempt_at > now() AS later FROM reminder_recompute_pending WHERE subject_id = $1`, [dog]);
+  const failFor = (dog: string) => {
     const reminders = app.get(RemindersService) as unknown as { recomputeNow: (...a: unknown[]) => Promise<unknown> };
     const real = reminders.recomputeNow.bind(reminders);
-    const spy = jest.spyOn(reminders, 'recomputeNow').mockImplementation(async (...a: unknown[]) => {
+    return jest.spyOn(reminders, 'recomputeNow').mockImplementation(async (...a: unknown[]) => {
       if (a[1] === dog) throw new TypeError('boom');
       return real(...a);
     });
+  };
+
+  it('an unexpected failure of the recomputation never rejects the pushed act: applied, subject pending, retried with a doubling delay, abandoned after RECOMPUTE_MAX_RETRIES (row kept), then settled', async () => {
+    const { farmId, owner } = await setup('Coop pending', 'chien');
+    const dog = await dogOf(owner, farmId);
+    const spy = failFor(dog);
     const act = randomUUID();
     const r = await pushAct(owner, dog, act);
     expect(r.status).toBe(200);
@@ -186,14 +212,82 @@ describe('un reglage invalide deja en base ne casse ni le recalcul ni la synchro
     expect(await sql(`SELECT subject_type, subject_id, farm_id, attempts, last_error FROM reminder_recompute_pending WHERE subject_id = $1`, [dog])).toEqual([
       { subject_type: 'dog', subject_id: dog, farm_id: farmId, attempts: 1, last_error: 'TypeError' },
     ]);
-    // Still failing: the marker stays, attempts + 1.
-    await app.get(RemindersService).retryPendingRecomputes();
-    expect((await sql(`SELECT attempts FROM reminder_recompute_pending WHERE subject_id = $1`, [dog]))[0].attempts).toBe(2);
-    // The failure is over: the subject is recomputed and leaves the list.
+    const svc = app.get(RemindersService);
+    // A marker written by a push is due at once: the retry fails, attempts 2, next attempt in the future.
+    await svc.retryPendingRecomputes();
+    expect(await marker(dog)).toEqual([{ attempts: 2, last_error: 'TypeError', abandoned_at: null, later: true }]);
+    expect(await svc.retryPendingRecomputes()).toBe(0); // not due: nothing is tried (no starvation of the others)
+    expect((await marker(dog))[0].attempts).toBe(2);
+    // Third failure = RECOMPUTE_MAX_RETRIES (3): abandoned, the row is kept.
+    await due(dog);
+    await svc.retryPendingRecomputes();
+    const abandoned = (await marker(dog))[0];
+    expect(abandoned.attempts).toBe(3);
+    expect(abandoned.abandoned_at).not.toBeNull();
+    await due(dog);
+    expect(await svc.retryPendingRecomputes()).toBe(0); // an abandoned subject is not retried
+    // A new failing act reopens the abandoned row (attempts 1); the failure is over: the retry settles it and deletes it.
+    await pushAct(owner, dog, randomUUID(), 2);
+    expect((await marker(dog))[0]).toMatchObject({ attempts: 1, abandoned_at: null });
     spy.mockRestore();
-    expect(await app.get(RemindersService).retryPendingRecomputes()).toBeGreaterThanOrEqual(1);
-    expect(await sql(`SELECT 1 FROM reminder_recompute_pending WHERE subject_id = $1`, [dog])).toEqual([]);
+    expect(await svc.retryPendingRecomputes()).toBeGreaterThanOrEqual(1);
+    expect(await marker(dog)).toEqual([]);
     expect((await openReminders(dog)).some((x) => x.disease === 'rage')).toBe(true);
+  });
+
+  it('a subject locked by another run is skipped (FOR UPDATE SKIP LOCKED), its row is kept; once free it is settled', async () => {
+    const { farmId, owner } = await setup('Coop skip', 'chien');
+    const dog = await dogOf(owner, farmId);
+    await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error) VALUES ('dog', $1, $2, 'x')`, [dog, farmId]);
+    const c = new Client({ connectionString: TEST_DB });
+    await c.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query(`SELECT 1 FROM reminder_recompute_pending WHERE subject_id = $1 FOR UPDATE`, [dog]);
+      expect(await app.get(RemindersService).retryPendingRecomputes()).toBe(0);
+      expect(await marker(dog)).toHaveLength(1);
+      await c.query('COMMIT');
+    } finally {
+      await c.end();
+    }
+    expect(await app.get(RemindersService).retryPendingRecomputes()).toBe(1);
+    expect(await marker(dog)).toEqual([]);
+  });
+
+  it('the table refuses a subject type other than batch, dog, animal (R4)', async () => {
+    await expect(sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id) VALUES ('farm', $1)`, [randomUUID()])).rejects.toThrow(/check/i);
+  });
+
+  it('a recomputation that succeeds the normal way deletes the marker of the subject (R6)', async () => {
+    const { farmId, owner } = await setup('Coop r6', 'chien');
+    const dog = await dogOf(owner, farmId);
+    await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error) VALUES ('dog', $1, $2, 'x')`, [dog, farmId]);
+    await app.get(RemindersService).recompute('dog', dog);
+    expect(await marker(dog)).toEqual([]);
+  });
+
+  it('failure AFTER partial writes of reminders (n3): act and partial state are committed, the retry brings a coherent state', async () => {
+    const { farmId, owner } = await setup('Coop partiel', 'chien');
+    const dog = await dogOf(owner, farmId);
+    const { Repository } = require('typeorm'); // eslint-disable-line @typescript-eslint/no-var-requires
+    const realSave = Repository.prototype.save;
+    const spy = jest.spyOn(Repository.prototype, 'save').mockImplementation(function (this: { metadata: { name: string } }, ent: unknown, ...rest: unknown[]) {
+      const open = Array.isArray(ent) && ent.some((x: { status?: string }) => x?.status === 'a_venir' || x?.status === 'envoye');
+      if (this.metadata?.name === 'Reminder' && open) throw new TypeError('boom after the closing rows were written');
+      return realSave.call(this, ent, ...rest);
+    });
+    const act = randomUUID();
+    const r = await pushAct(owner, dog, act);
+    spy.mockRestore();
+    expect(r.status).toBe(200);
+    expect(r.body.rejected).toEqual([]);
+    expect(await sql(`SELECT 1 FROM health_events WHERE id = $1`, [act])).toHaveLength(1);
+    expect(await marker(dog)).toHaveLength(1);
+    expect(await app.get(RemindersService).retryPendingRecomputes()).toBe(1);
+    expect(await marker(dog)).toEqual([]);
+    const open = await openReminders(dog);
+    expect(new Set(open.map((x) => x.step)).size).toBe(open.length); // no duplicated open step
+    expect(open.some((x) => x.disease === 'rage')).toBe(true);
   });
 
   it('a business error (AppError) keeps rejecting the change, as before', async () => {

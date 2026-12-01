@@ -257,3 +257,12 @@ groups:
         annotations:
           summary: "Echec du recalcul de rappels"
           action: "Voir les journaux Loki (service api, filtre recompute) ; docs/DEPLOIEMENT.md §5"
+      - alert: ReminderRecomputePendingStuck
+        # Table reminder_recompute_pending (migration 019) : un acte applique dont le recalcul des rappels a echoue attend sa reprise
+        # (toutes les 10 min). Age du plus ancien, abandonnes compris : NaN (collecte en echec) ne declenche rien, MetricsCollectFailing le voit.
+        expr: max(rf_reminder_recompute_oldest_pending_seconds) > 3600
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Un sujet attend le recalcul de ses rappels depuis plus d'1 h : ses rappels (rage comprise) peuvent etre a jour faux"
+          action: "docs/DEPLOIEMENT.md §5 (recalcul en attente par sujet) : journaux de l'API, etat de la ligne (abandonnee ?), reprise"

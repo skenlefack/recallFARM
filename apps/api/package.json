@@ -23,6 +23,8 @@
     "simulate:iot": "node -r ./scripts/dev-env.cjs -r ts-node/register/transpile-only src/scripts/simulate-iot.ts",
     "params:audit-farm-settings": "node -r ./scripts/dev-env.cjs -r ts-node/register/transpile-only src/scripts/audit-farm-settings.ts",
     "params:audit-farm-settings:prod": "node dist/scripts/audit-farm-settings.js",
+    "reminders:recompute-farm": "node -r ./scripts/dev-env.cjs -r ts-node/register/transpile-only src/scripts/recompute-farm.ts",
+    "reminders:recompute-farm:prod": "node dist/scripts/recompute-farm.js",
     "openapi": "node -r ./scripts/dev-env.cjs -r ts-node/register/transpile-only src/scripts/export-openapi.ts",
     "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\""
   },

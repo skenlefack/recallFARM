@@ -140,6 +140,22 @@ describe('metrics : jauges calculees a la collecte', () => {
     expect(t).toContain('process_cpu_user_seconds_total');
   });
 
+  it('recalcul en attente par sujet : jauges par etat et age du plus ancien ; table vide : 0 ; SQL en echec : NaN et compteur', async () => {
+    const some = new MetricsService(ds((sql) => (sql.includes('reminder_recompute_pending') ? [{ pending: '2', abandoned: '1', oldest: '4000.5' }] : [])));
+    const t = await some.render();
+    expect(t).toContain('rf_reminder_recompute_pending{state="pending"} 2');
+    expect(t).toContain('rf_reminder_recompute_pending{state="abandoned"} 1');
+    expect(t).toContain('rf_reminder_recompute_oldest_pending_seconds 4000.5');
+    const empty = await new MetricsService(ds(() => [])).render();
+    expect(empty).toContain('rf_reminder_recompute_pending{state="pending"} 0');
+    expect(empty).toContain('rf_reminder_recompute_oldest_pending_seconds 0');
+    const broken = new MetricsService({ transaction: async () => { throw new Error('statement timeout'); } } as unknown as DataSource);
+    await broken.render();
+    const tb = await broken.render();
+    expect(tb).toMatch(/^rf_reminder_recompute_oldest_pending_seconds nan$/im);
+    expect(tb).toContain('rf_metrics_collect_failures_total{gauge="reminder_recompute"}');
+  });
+
   it('payment sans ligne : 0', async () => {
     const m = new MetricsService(ds((sql) => (sql.includes('outbound_messages') ? [] : [])));
     expect(await m.render()).toContain('rf_payments_pending_webhook_oldest_seconds 0');

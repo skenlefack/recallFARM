@@ -1,8 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { dbOf } from '../common/tx-context';
+import { dbOf, TxContext } from '../common/tx-context';
 import { randomInt, randomUUID } from 'crypto';
 import { DataSource, EntityManager, In, QueryFailedError } from 'typeorm';
 import { AppError } from '../common/errors';
+import { config } from '../config';
 import { isInfrastructureError } from '../common/infra-errors';
 import { EntitlementsService } from '../billing/entitlements.service';
 import { addDays, daysBetween, todayIn } from '../common/dates';
@@ -23,6 +24,8 @@ export class RemindersService {
   private readonly logger = new Logger(RemindersService.name);
   /** Farm + protocol + issues already warned about (one line per farm and protocol, not one per recompute). Bounded. */
   private readonly warned = new Set<string>();
+  /** Subjects this instance put in `reminder_recompute_pending` (bounded): the only markers a sync recomputation deletes on success. */
+  private readonly markedHere = new Set<string>();
   private get db() {
     return dbOf(this.ds);
   }
@@ -98,44 +101,89 @@ export class RemindersService {
     subjectId: string,
     opts: { today?: string; manager?: EntityManager; speciesCache?: Map<string, string | null>; subject?: SubjectInfo; farm?: Farm; open?: boolean; tolerant?: boolean } = {},
   ): Promise<Reminder[]> {
-    if (!opts.tolerant) return this.recomputeNow(subjectType, subjectId, opts);
+    if (!opts.tolerant) {
+      const r = await this.recomputeNow(subjectType, subjectId, opts);
+      await this.clearPending(subjectType, subjectId, opts.manager);
+      return r;
+    }
     try {
-      return await this.recomputeNow(subjectType, subjectId, opts);
+      const r = await this.recomputeNow(subjectType, subjectId, opts);
+      // The sync push has a budget of SQL round trips per change: it deletes only a marker this instance knows about; any other one is
+      // settled by the periodic retry (10 min), which recomputes the subject anyway.
+      if (this.markedHere.delete(`${subjectType}/${subjectId}`)) await this.clearPending(subjectType, subjectId, opts.manager);
+      return r;
     } catch (e) {
       // A device write (sync push, USSD): an unexpected failure of the recomputation never rejects the act (Q-PAR-WF-08 (3), RG-SYN-01).
       // A business error, a database error (the transaction is no longer usable) and an infrastructure failure keep their course.
       if (e instanceof AppError || e instanceof QueryFailedError || isInfrastructureError(e)) throw e;
-      this.logger.error(`recalcul des rappels en echec, sujet ${subjectType}/${subjectId} en recompute_pending : ${(e as Error)?.name ?? 'Error'}`);
+      this.logger.error(`recalcul des rappels en echec, sujet ${subjectType}/${subjectId} : recalcul en attente par sujet : ${(e as Error)?.name ?? 'Error'}`);
+      if (this.markedHere.size > 5000) this.markedHere.clear();
+      this.markedHere.add(`${subjectType}/${subjectId}`);
+      // Reminder rows written before the error stay in the transaction of the act: the retry recomputes the whole subject.
       await (opts.manager ?? this.db).query(
         `INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (subject_type, subject_id) DO UPDATE SET attempts = reminder_recompute_pending.attempts + 1, last_error = EXCLUDED.last_error`,
+         ON CONFLICT (subject_type, subject_id) DO UPDATE SET
+           attempts = CASE WHEN reminder_recompute_pending.abandoned_at IS NULL THEN reminder_recompute_pending.attempts + 1 ELSE 1 END,
+           last_error = EXCLUDED.last_error, next_attempt_at = now(), abandoned_at = NULL`,
         [subjectType, subjectId, opts.farm?.id ?? opts.subject?.farm_id ?? null, ((e as Error)?.name ?? 'Error').slice(0, 80)],
       );
       return [];
     }
   }
 
+  /** A recomputation that succeeded by the normal way settles the subject: its pending marker goes (R6, delete by primary key). */
+  private async clearPending(subjectType: string, subjectId: string, manager?: EntityManager): Promise<void> {
+    await (manager ?? this.db).query(`DELETE FROM reminder_recompute_pending WHERE subject_type = $1 AND subject_id = $2`, [subjectType, subjectId]);
+  }
+
   /**
-   * Recomputes the subjects left in `recompute_pending` (oldest first, [limit] at a time), removes the marker of those that succeed;
-   * a failing one stays (attempts + 1). Background job, after listen (bootstrap.startBackgroundJobs). Returns the number settled.
+   * Takes up the subjects of `reminder_recompute_pending` that are due (`next_attempt_at`, oldest first, [limit] per run). One transaction
+   * per subject: the row is taken `FOR UPDATE SKIP LOCKED` (another instance or run skips it, a push that fails meanwhile waits for the
+   * COMMIT and writes a fresh marker), recomputed, then deleted. A failure rolls the subject back and doubles its delay (10 min, capped at
+   * 24 h); after RECOMPUTE_MAX_RETRIES tries it is `abandoned_at` (kept, visible in the gauge and the alert). Returns the number settled.
    */
   async retryPendingRecomputes(limit = 200): Promise<number> {
     const rows: Array<{ subject_type: string; subject_id: string }> = await this.db.query(
-      `SELECT subject_type, subject_id FROM reminder_recompute_pending ORDER BY since LIMIT $1`,
+      `SELECT subject_type, subject_id FROM reminder_recompute_pending WHERE next_attempt_at <= now() AND abandoned_at IS NULL ORDER BY next_attempt_at LIMIT $1`,
       [limit],
     );
     let settled = 0;
     for (const r of rows) {
       try {
-        await this.recomputeNow(r.subject_type, r.subject_id, {});
-        await this.db.query(`DELETE FROM reminder_recompute_pending WHERE subject_type = $1 AND subject_id = $2`, [r.subject_type, r.subject_id]);
-        settled++;
+        const { result, after } = await TxContext.transaction(this.ds, async () => {
+          const m = dbOf(this.ds);
+          const locked: Array<{ attempts: number }> = await m.query(
+            `SELECT attempts FROM reminder_recompute_pending WHERE subject_type = $1 AND subject_id = $2 AND abandoned_at IS NULL FOR UPDATE SKIP LOCKED`,
+            [r.subject_type, r.subject_id],
+          );
+          if (!locked.length) return false;
+          await this.recomputeNow(r.subject_type, r.subject_id, {});
+          await m.query(`DELETE FROM reminder_recompute_pending WHERE subject_type = $1 AND subject_id = $2 AND attempts = $3`, [r.subject_type, r.subject_id, locked[0].attempts]);
+          return true;
+        });
+        await after();
+        if (result) settled++;
       } catch (e) {
-        this.logger.error(`recompute_pending : ${r.subject_type}/${r.subject_id} toujours en echec : ${(e as Error)?.name ?? 'Error'}`);
-        await this.db.query(`UPDATE reminder_recompute_pending SET attempts = attempts + 1, last_error = $3 WHERE subject_type = $1 AND subject_id = $2`, [r.subject_type, r.subject_id, ((e as Error)?.name ?? 'Error').slice(0, 80)]);
+        await this.failPending(r.subject_type, r.subject_id, e);
       }
     }
     return settled;
+  }
+
+  /** The retry of a subject failed (its transaction is rolled back): attempts + 1, delay doubled, abandoned after RECOMPUTE_MAX_RETRIES. */
+  private async failPending(subjectType: string, subjectId: string, e: unknown): Promise<void> {
+    const name = ((e as Error)?.name ?? 'Error').slice(0, 80);
+    const rows: Array<{ abandoned_at: Date | null; attempts: number }> = await this.db.query(
+      `UPDATE reminder_recompute_pending
+          SET attempts = attempts + 1, last_error = $3,
+              next_attempt_at = now() + LEAST(interval '10 minutes' * power(2, attempts), interval '24 hours'),
+              abandoned_at = CASE WHEN attempts + 1 >= $4 THEN now() ELSE NULL END
+        WHERE subject_type = $1 AND subject_id = $2
+        RETURNING abandoned_at, attempts`,
+      [subjectType, subjectId, name, config().recomputeMaxRetries],
+    );
+    if (rows[0]?.abandoned_at) this.logger.error(`recalcul en attente par sujet : ${subjectType}/${subjectId} abandonne apres ${rows[0].attempts} essai(s) (${name}), ligne gardee`);
+    else this.logger.error(`recalcul en attente par sujet : ${subjectType}/${subjectId} toujours en echec (${name})`);
   }
 
   private async recomputeNow(

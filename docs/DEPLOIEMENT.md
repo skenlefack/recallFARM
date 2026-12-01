@@ -237,15 +237,32 @@ route `objet_inconnu`, `valeur_non_objet`, `expression`, `trop_volumineux`, puis
 0 ligne** ; sinon décision de l'orchestrateur avant le déploiement (aucune réécriture automatique de `farm_settings`),
 sortie collée dans le rapport de déploiement. Volumétrie : une résolution par pile distincte, bornée par 32 Kio par ferme.
 
-**Si l'audit trouve des lignes — recalcul des rappels (revue v9 m2).** Passer à la ferme fermée ne déclenche aucun recalcul :
+**Si l'audit trouve des lignes — recalcul des rappels (revue v9 m2, n4).** Passer à la ferme fermée ne déclenche aucun recalcul :
 un réglage devenu inerte sur un objet que la nouvelle version de pack ne change pas laisse les rappels déjà enregistrés
-calculés avec l'ancien réglage, jusqu'au prochain acte du sujet. Pour chaque `farm_id` listé, après le déploiement, recalculer
-les rappels ouverts des sujets de la ferme (`RemindersService.recompute`, un sujet à la fois, une ferme à la fois ; aucun script
-n'écrit `farm_settings`), ou, plus simple, faire corriger le réglage par l'éleveur (`PUT /v1/farms/{id}/settings`, qui recalcule
-au prochain acte) et noter dans le rapport de déploiement les fermes recalculées. Un sujet dont le recalcul a échoué à la
-synchronisation reste dans `reminder_recompute_pending` (ids et type d'erreur seulement) ; il est repris au démarrage suivant de
-l'API (`RemindersService.retryPendingRecomputes`). Requête de suivi : `SELECT subject_type, subject_id, attempts, last_error FROM
-reminder_recompute_pending ORDER BY since;` (attendu : 0 ligne en régime normal).
+calculés avec l'ancien réglage, jusqu'au prochain acte du sujet. Pour chaque `farm_id` listé, après le déploiement :
+```bash
+TAG=<nouvelle version> docker compose run --rm --no-deps api node dist/scripts/recompute-farm.js <farm_id>
+# poste de développement : cd apps/api && npm run reminders:recompute-farm -- <farm_id>
+```
+Le script recalcule les rappels ouverts de chaque sujet (lots, chiens, animaux) de la ferme, un sujet à la fois, par le même service que
+l'API ; il n'écrit jamais `farm_settings`. Sortie : `N sujet(s), M recalculé(s), K en échec` ; code 0, ou 2 si un sujet a échoué
+(le relancer). Noter les fermes recalculées dans le rapport de déploiement.
+
+**Recalcul en attente par sujet** (table `reminder_recompute_pending`, migration 019 ; à ne pas confondre avec le marqueur
+`recompute_pending` par version de pack, ADR-007). Un acte poussé dont le recalcul des rappels échoue de façon inattendue est quand même
+appliqué ; son sujet attend dans cette table (ids et type d'erreur, rien de personnel). L'API le reprend toute seule : au démarrage puis
+toutes les 10 minutes (verrou `scheduler:reminder-recompute-pending`, un sujet par transaction, `FOR UPDATE SKIP LOCKED`, donc
+plusieurs instances sans doublon). Un échec double le délai (10 min, plafond 24 h) ; après `RECOMPUTE_MAX_RETRIES` essais la ligne est
+**abandonnée** (`abandoned_at`) : elle reste visible et n'est plus reprise. Suivi : jauges `rf_reminder_recompute_pending{state}` et
+`rf_reminder_recompute_oldest_pending_seconds` ; alerte `ReminderRecomputePendingStuck` (plus ancien > 1 h, abandonnés compris).
+```sql
+SELECT subject_type, subject_id, attempts, last_error, since, next_attempt_at, abandoned_at FROM reminder_recompute_pending ORDER BY since;
+```
+Attendu : 0 ligne en régime normal. **Ligne abandonnée** : lire `last_error` et les journaux de l'API (`recalcul en attente par sujet`),
+corriger la cause (réglage de ferme, pack), puis `UPDATE reminder_recompute_pending SET abandoned_at = NULL, attempts = 1,
+next_attempt_at = now() WHERE subject_id = '<uuid>'` : la reprise suivante la traite ; ou recalculer la ferme avec le script ci-dessus
+(un recalcul réussi efface la ligne). **Avant un `down` de la migration 019** : laisser tourner la reprise jusqu'à ce que la table soit
+vide (les marqueurs sont perdus au `down`, le prochain acte du sujet recalcule).
 
 Pré-filtre SQL rapide (optionnel, sans l'image) : il ne relève **qu'une partie** des formes refusées — non objet sous
 politique pointée ou seuil gouverné, `override` déclaré par la ferme — et rate notamment un objet `params` posé sur un

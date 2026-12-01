@@ -24,6 +24,7 @@ import { CertificatesService } from './health/certificates.service';
 import { HealthController } from './health/health.controller';
 import { HealthEventsService } from './health/health-events.service';
 import { RemindersService } from './health/reminders.service';
+import { ReminderRecomputeScheduler } from './health/reminder-recompute.scheduler';
 import { SubjectsService } from './health/subjects.service';
 import { TasksService } from './health/tasks.service';
 import { ImportsExportsController } from './imports-exports/imports-exports.controller';
@@ -151,7 +152,7 @@ export class FarmsModule {}
 
 /** Health events, protocols, reminder engine, tasks, certificates. */
 @Module({
-  providers: [SubjectsService, RemindersService, HealthEventsService, TasksService, CertificatesService],
+  providers: [SubjectsService, RemindersService, ReminderRecomputeScheduler, HealthEventsService, TasksService, CertificatesService],
   controllers: [HealthController],
   exports: [SubjectsService, RemindersService, HealthEventsService, TasksService],
 })
