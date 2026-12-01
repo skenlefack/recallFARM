@@ -285,8 +285,11 @@ class Resolver {
               reject('$prop.$k', reason);
             }
           });
+        } else if (_governedShape(policy, prop, old)) {
+          // 5. Old or new value not an object under a governed shape: whole property refused (Q-PAR-WF-05 f).
+          reject(prop, 'verrouillee');
         } else {
-          // 5. No policy: replaced.
+          // 6. No policy: replaced.
           existing[prop] = value;
           accepted = true;
         }
@@ -380,6 +383,19 @@ class Resolver {
       default:
         return null; // libre, absent or unknown policy name
     }
+  }
+
+  /// A policy that can restrict a value: present (not null) and not `libre` (`restricts` of resolution.ts).
+  static bool _restricts(Object? p) => p != null && !(p is Map && p['policy'] == 'libre');
+
+  /// `governedShape` of resolution.ts (Q-PAR-WF-05 f): a restricting dotted policy `<prop>.<key>`, or, for `params`,
+  /// an existing key whose policy (`params.<key>`, else `<key>`) restricts. Such a property only accepts an object
+  /// over an object.
+  static bool _governedShape(Map<String, dynamic> policies, String prop, Object? old) {
+    if (policies.entries.any((e) => e.key.startsWith('$prop.') && _restricts(e.value))) return true;
+    return prop == 'params' &&
+        old is Map &&
+        old.keys.any((k) => _restricts(policies['params.$k'] ?? policies[k.toString()]));
   }
 
   /// A list whose every element is an object with a text `code` (`isCodedList` of resolution.ts).
