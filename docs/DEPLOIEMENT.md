@@ -299,11 +299,16 @@ versions de PostGIS et de pgBackRest) ; le drill mensuel (`restore-drill.yml`) r
 `database "recallfarm" has a collation version mismatch` et un index libc peut renvoyer des resultats faux **sans erreur** (mesure sur une collation `sv_SE` : 342 lignes sur 9025 introuvables par l'index apres ouverture,
 `pg_amcheck` : `high key invariant violated`). Les ordres `en_US`, `fr_FR`, `cs_CZ`, `tr_TR`, `da_DK`, `pl_PL`, `hu_HU`, `et_EE` sont identiques entre 2.31 et 2.36 sur 1,7 million de chaines : le risque depend des collations utilisees ;
 on le traite comme certain. **Verrous** (le premier qui voit le probleme arrete) : (1) `deploy.sh` (etape 5/6, `check-pg-image.sh`) lit le **volume** : marqueur `PG_GLIBC` (ecrit a l'initdb par `init/00-glibc-marker.sh`) contre la glibc de la nouvelle image ; refuse
-(code 3) un volume Debian 11, un volume **sans marqueur** (cree avant ce verrou), meme pile arretee ou image renommee, sauf `PG_DEB12_MIGRATED=1` ; puis `stop-api-if-pg-changes.sh` **arrete api, gateway** avant de recreer postgres quand son image change ;
+(code 3) un volume Debian 11, un volume **sans marqueur** (cree avant ce verrou), meme pile arretee ou image renommee, sauf `PG_DEB12_MIGRATED=1` (secours) ; **refuse aussi** un `PGDATA_VOLUME` du `.env` dont le volume n'existe pas (migration en cours, code 4) ; puis `stop-api-if-pg-changes.sh` **arrete api, gateway** avant de recreer postgres quand son image change ;
 (2) l'image elle-meme (`rf-entrypoint`) **refuse de demarrer** PostgreSQL (code 78) sur un volume de glibc differente ou sans marqueur, quelle que soit la facon de lancer la pile (`make up`, `$DC`, `docker run`), sauf `RF_COLLATION_MIGRATION=1` ;
 (3) la **sonde de sante** (`rf-healthcheck`) echoue tant qu'une base a une collation perimee : `migrate` et `api` (`depends_on: service_healthy`) ne demarrent pas. Preuve : `bash infra/scripts/test-collation-guard.sh`.
 **Construction** : les sources Debian du snapshot portent `Check-Valid-Until: no` (le Release d'origine expire en ~7 jours ; le snapshot est date et immuable, la signature reste verifiee), non teste a froid avec un snapshot de 30 jours : `bash infra/scripts/test-image-build-old-snapshot.sh`.
 Deux chemins, A recommande.
+
+**Regle de livraison (L1).** `deploy.sh` normal **ne se lance jamais** pendant une migration : entre A.0 et A.11 ni entre B.0 et B.6. Les nouveaux fichiers (compose, `infra/postgres`, tag d'image) arrivent par
+`SSH_KEY=... infra/deploy/infomaniak/deploy.sh --files-only` (etapes 1 a 3 : images construites et chargees, fichiers envoyes ; **aucun** demarrage, arret ou recreation, pas de `.env` touche, garde sautee), a faire en **A.0 / B.0**, ancien postgres toujours en marche.
+`deploy.sh` normal refuse de toute facon si `PGDATA_VOLUME` est defini dans le `.env` et que ce volume n'existe pas (code 4, **non contournable** : sinon `migrate` et l'API demarreraient sur une base vide avant le `pg_restore`). Apres la migration (A.11 ou B.6),
+`deploy.sh` redevient normal et **sans** `PG_DEB12_MIGRATED` : le marqueur `PG_GLIBC` du volume est present. `PG_DEB12_MIGRATED=1` n'a plus d'usage courant (secours d'un exploitant qui assume le risque).
 
 **Sortie de secours (V3) : le refus de `rf-entrypoint` est un faux positif** quand seul le marqueur manque (volume cree par `docker run` ou par une image anterieure a ce verrou, **dont la glibc est la meme** que celle de l'image : verifier `ldd --version` dans l'ancien conteneur et `datcollversion` = version reelle) :
 `RF_COLLATION_MIGRATION=1` dans `.env`, `$DC up -d postgres`, `$DC exec -u postgres postgres rf-mark-glibc`, retirer la variable, `$DC up -d --force-recreate postgres` : **aucun REINDEX**. Si la glibc differe : chemin A ou B, jamais ce raccourci. Le marqueur est ecrit aussi sans le montage de `init/` (le script est dans l'image).
@@ -312,6 +317,7 @@ Deux chemins, A recommande.
 `recallfarm_pgdata` (defaut de `PGDATA_VOLUME`). **Le volume `apikeys` (cles Ed25519) n'est jamais touche** : ne pas changer le nom du projet compose (`name: recallfarm`) et ne pas utiliser `down -v`.
 
 #### Chemin A (recommande) : volume NEUF + restauration logique
+0. **A.0 Livrer les fichiers** (ancien postgres et api toujours en marche) : `deploy.sh --files-only` (voir la regle de livraison ci-dessus), puis ouvrir une session sur le serveur dans le dossier de deploiement.
 Les index sont reconstruits par `pg_restore` avec la glibc du serveur : ni REINDEX ni collation heritee. Docker ne renomme pas les volumes : on cree un **second volume** et on garde l'ancien intact.
 1. **Fermer** : `$DC --profile backup stop gateway api iot-simulator backup pgbackrest` (il n'y a pas de service `worker` : l'ordonnanceur est dans `api`). Garder `redis`. Noter l'heure.
 2. **Sauvegarde finale** (6.2) : `$DC --profile backup run --rm --no-deps backup sh /scripts/backup.sh` puis `make restore-verify FILE=recallfarm-....bundle.enc`. Noter la stanza PITR actuelle (`$DC exec -T pgbackrest pgbackrest info`) :
@@ -339,7 +345,8 @@ Une restauration PITR **anterieure** a la bascule (ancienne stanza, volume physi
 5. `$DC exec -u postgres postgres rf-mark-glibc` ; 6. **retirer** `RF_COLLATION_MIGRATION` du `.env` ; 7. `$DC up -d --force-recreate postgres` : `healthy` ; puis la suite de 6.3 (etape 7 : sequence de synchro, etc.).
 
 #### Chemin B (meme volume, rapide) : ouverture en place puis REINDEX
-1. Sauvegarde complete (6.1, 6.2) + `make restore-verify` ; **fermer** comme A.1 (`gateway api iot-simulator backup pgbackrest`). `PG_DEB12_MIGRATED=1` pour `deploy.sh`.
+0. **B.0** `deploy.sh --files-only` (fichiers et image livres, rien ne demarre).
+1. Sauvegarde complete (6.1, 6.2) + `make restore-verify` ; **fermer** comme A.1 (`gateway api iot-simulator backup pgbackrest`). **Pas de `deploy.sh`** pendant B.1 a B.6 (il refuserait : `RF_COLLATION_MIGRATION=1` dans le `.env`, voir `check-env.sh`).
 2. Remplacer l'image avec la migration autorisee : `RF_COLLATION_MIGRATION=1` dans `.env` (sinon `rf-entrypoint` refuse de demarrer), puis `$DC up -d --build postgres` (meme version majeure 16 : pas de `pg_upgrade`). Le conteneur est **unhealthy** (attendu : collation perimee) ; `docker compose exec` fonctionne quand meme. Des cet instant `archive_command`
    de la nouvelle image (pgBackRest 2.59.3) ecrit dans le depot ; l'ancienne image (2.59.1) relit ces segments (meme famille), le retour d'image avant l'etape 3 reste possible.
 3. `ALTER EXTENSION postgis UPDATE;` puis, pour chaque autre extension, `ALTER EXTENSION ... UPDATE` (3.5.2 -> 3.5.3 ; **ne pas lancer `update-postgis.sh`** de l'image).

@@ -3,11 +3,15 @@
 # Les images sont construites sur le poste (le serveur n'a qu'un processeur) puis transferees par SSH.
 #
 #   SSH_KEY=/c/dev/recallvet/key/recallVETServerKey infra/deploy/infomaniak/deploy.sh
+#   infra/deploy/infomaniak/deploy.sh --files-only   # etapes 1 a 3 seulement (images, fichiers) : AUCUN demarrage ni arret, garde sautee.
+#                                                    # Pour livrer les nouveaux fichiers pendant une migration (DEPLOIEMENT 6.5, A.0 et B.0).
+# Variables de TEST (test-collation-guard.sh) : DEPLOY_TEST=1 (ni arbre propre exige, ni construction), DEPLOY_SSH_OVERRIDE=<commande locale a la place de ssh>.
 #
 # Variables : SERVER (ubuntu@179.237.97.57), SSH_KEY (obligatoire), REMOTE_DIR (/home/ubuntu/recallfarm),
 #             DOMAIN (recallfarm.com), TAG (sha git court), CONFIRM_PASSPHRASE_SAVED=1 (apres copie de la
 #             phrase des sauvegardes au coffre : le premier deploiement s'arrete tant que ce n'est pas fait).
 set -euo pipefail
+FILES_ONLY=0; [ "${1:-}" = --files-only ] && FILES_ONLY=1
 
 SERVER="${SERVER:-ubuntu@179.237.97.57}"
 SSH_KEY="${SSH_KEY:?SSH_KEY : chemin de la cle privee du serveur}"
@@ -16,10 +20,11 @@ DOMAIN="${DOMAIN:-recallfarm.com}"
 TAG="${TAG:-$(git rev-parse --short HEAD)}"
 ROOT="$(git rev-parse --show-toplevel)"
 SSH=(ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=20 "$SERVER")
+[ -z "${DEPLOY_SSH_OVERRIDE:-}" ] || SSH=("$DEPLOY_SSH_OVERRIDE")
 COMPOSE="docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml"
 
 cd "$ROOT"
-if [ -n "$(git status --porcelain)" ]; then
+if [ "${DEPLOY_TEST:-0}" != 1 ] && [ -n "$(git status --porcelain)" ]; then
   echo "Le depot contient des modifications non enregistrees : commit avant de deployer." >&2
   exit 1
 fi
@@ -31,18 +36,28 @@ PGTAG="$(sed -n 's/.*PG_IMAGE_TAG:-\([^}]*\)}.*/\1/p' docker-compose.yml | head 
 
 echo "==> 1/6 Construction des images (tag $TAG, postgres $PGTAG)"
 # Les mots de passe ne servent qu aux conteneurs du serveur : valeurs factices pour lire le compose au build.
-POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}" REDIS_PASSWORD="${REDIS_PASSWORD:-build-only}" TAG="$TAG" docker compose build api web postgres
+if [ "${DEPLOY_TEST:-0}" != 1 ]; then
+  POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}" REDIS_PASSWORD="${REDIS_PASSWORD:-build-only}" TAG="$TAG" docker compose build api web postgres
+fi
 
 echo "==> 2/6 Transfert des images vers $SERVER"
 docker save "recallfarm/api:$TAG" "recallfarm/web:$TAG" "recallfarm/postgres:$PGTAG" | gzip -1 | "${SSH[@]}" 'gunzip | docker load'
 
 # Garde de collation (contre-revue CM1/V2) JUSTE apres le chargement de l'image et AVANT l'envoi des fichiers compose : un refus ne laisse rien sur le serveur.
-# Le VOLUME doit avoir ete cree sous la glibc de la nouvelle image (PG_DEB12_MIGRATED=1 apres DEPLOIEMENT 6.5). Guillemets eventuels du .env retires.
-"${SSH[@]}" "PGDATA_VOLUME=\"\$(sed -n 's/^PGDATA_VOLUME=//p' '$REMOTE_DIR/.env' 2>/dev/null | tail -1 | tr -d \"'\\\"\")\" PG_DEB12_MIGRATED='${PG_DEB12_MIGRATED:-0}' bash -s -- 'recallfarm/postgres:$PGTAG'" < infra/deploy/infomaniak/check-pg-image.sh
+# Le VOLUME doit avoir ete cree sous la glibc de la nouvelle image ; PGDATA_VOLUME defini dans le .env sans volume = migration en cours : refus (L1).
+# Guillemets eventuels du .env retires. --files-only : garde sautee (aucun demarrage ne suit).
+if [ "$FILES_ONLY" = 0 ]; then
+  "${SSH[@]}" "V=\"\$(sed -n 's/^PGDATA_VOLUME=//p' '$REMOTE_DIR/.env' 2>/dev/null | tail -1 | tr -d \"'\\\"\")\"; PGDATA_VOLUME=\"\$V\" PGDATA_VOLUME_EXPLICIT=\"\$([ -n \"\$V\" ] && echo 1 || echo 0)\" PG_DEB12_MIGRATED='${PG_DEB12_MIGRATED:-0}' bash -s -- 'recallfarm/postgres:$PGTAG'" < infra/deploy/infomaniak/check-pg-image.sh
+fi
 
 echo "==> 3/6 Envoi des fichiers de deploiement"
 tar czf - --exclude='infra/providers/providers.json' --exclude='infra/providers/connectors.env' docker-compose.yml docker-compose.pitr.yml Makefile .env.example infra apps/api/src/database/migrations \
   | "${SSH[@]}" "mkdir -p '$REMOTE_DIR' && tar xzf - -C '$REMOTE_DIR'"
+
+if [ "$FILES_ONLY" = 1 ]; then
+  echo "==> --files-only : images et fichiers livres ; aucun service demarre, arrete ni recree (suite : DEPLOIEMENT 6.5)."
+  exit 0
+fi
 
 echo "==> 4/6 Fichier .env du serveur (cree une seule fois, secrets aleatoires)"
 "${SSH[@]}" "DOMAIN='$DOMAIN' REMOTE_DIR='$REMOTE_DIR' CONFIRM_PASSPHRASE_SAVED='${CONFIRM_PASSPHRASE_SAVED:-0}' bash -s" <<'REMOTE'

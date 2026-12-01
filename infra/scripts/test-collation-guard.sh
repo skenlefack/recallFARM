@@ -23,7 +23,7 @@ cleanup() {
   "${D[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   docker rm -f "$P-seed" >/dev/null 2>&1 || true
   docker volume ls -q --filter "name=^${P}" | xargs -r docker volume rm >/dev/null 2>&1 || true
-  docker rmi "recallfarm/api:guardt" "recallfarm/web:guardt" >/dev/null 2>&1 || true
+  docker rmi "recallfarm/api:guardt" "recallfarm/web:guardt" "recallfarm/api:guardfo" "recallfarm/web:guardfo" >/dev/null 2>&1 || true
   rm -rf "$T"
 }
 trap cleanup EXIT
@@ -45,6 +45,10 @@ mkvol "${P}_gempty" 'true'
 [ "$(guard ${P}_g236)" = 0 ] || ko "volume en glibc $GL doit etre accepte"
 [ "$(guard ${P}_gempty)" = 0 ] || ko "volume vide doit etre accepte"
 [ "$(guard ${P}_gabsent)" = 0 ] || ko "volume absent (premier deploiement) doit etre accepte"
+explicit() { PGDATA_VOLUME="$1" PGDATA_VOLUME_EXPLICIT=1 PG_DEB12_MIGRATED="${2:-0}" bash "$G" "$NEW" >"$T/g.out" 2>&1; echo $?; }
+[ "$(explicit ${P}_gabsent)" = 4 ] && grep -q "migration en cours" "$T/g.out" || { cat "$T/g.out" >&2; ko "L1 : PGDATA_VOLUME defini dans le .env mais volume absent : REFUS (code 4)"; }
+[ "$(explicit ${P}_gabsent 1)" = 4 ] || ko "L1 : PG_DEB12_MIGRATED=1 ne doit PAS contourner ce refus"
+[ "$(explicit ${P}_g236)" = 0 ] || ko "L1 : PGDATA_VOLUME defini et volume present en bonne glibc : accepte"
 grep -q "check-pg-image.sh" infra/deploy/infomaniak/deploy.sh || ko "deploy.sh n'appelle pas la garde"
 log "1. garde deploy.sh sur le VOLUME (pile arretee, aucun conteneur) : glibc 2.31 REFUSE, sans marqueur REFUSE, PG_DEB12_MIGRATED=1 accepte, glibc $GL / vide / absent acceptes"
 
@@ -70,6 +74,30 @@ echo "$OUT" | grep -q "rc=0" || ko "le compose sans pgbackrest/backup/iot-simula
 grep -q "stop-api-if-pg-changes.sh" infra/deploy/infomaniak/deploy.sh || ko "deploy.sh n'appelle pas stop-api-if-pg-changes.sh"
 log "2. vrai compose (sans pgbackrest) : image inchangee => api et gateway restent ; image modifiee => api et gateway arretes (rc=0), postgres intact"
 $SC down -v >/dev/null 2>&1
+
+# ---- 2b. deploy.sh --files-only et refus d'une migration en cours (L1), vrai docker, SSH remplace par une execution locale ------------------
+docker tag alpine recallfarm/api:guardfo; docker tag alpine recallfarm/web:guardfo
+cat > "$T/fakessh" <<'FS'
+#!/bin/sh
+exec bash -c "$1"
+FS
+chmod +x "$T/fakessh"
+RD="$T/remote"; mkdir -p "$RD"
+dep() { DEPLOY_TEST=1 DEPLOY_SSH_OVERRIDE="$T/fakessh" SSH_KEY=x REMOTE_DIR="$RD" TAG=guardfo DOMAIN=exemple.org bash infra/deploy/infomaniak/deploy.sh "$@" >"$T/dep.out" 2>&1; echo $?; }
+snap() { docker ps -a --format '{{.Names}} {{.ID}} {{.Status}}' | grep -v "^${P}" | sed 's/ Up .*/ Up/' | sort | md5sum; }
+BEFORE="$(snap)"
+[ "$(dep --files-only)" = 0 ] || { cat "$T/dep.out" >&2; ko "deploy.sh --files-only doit reussir"; }
+[ -f "$RD/docker-compose.yml" ] && [ -d "$RD/infra/postgres" ] || ko "--files-only doit livrer docker-compose.yml et infra/postgres"
+[ ! -e "$RD/.env" ] || ko "--files-only ne doit pas creer le .env"
+grep -q "aucun service demarre" "$T/dep.out" || ko "message --files-only attendu"
+[ "$(snap)" = "$BEFORE" ] || ko "--files-only a modifie des conteneurs"
+log "2b. deploy.sh --files-only : images et fichiers livres (docker-compose.yml, infra/postgres), pas de .env, AUCUN conteneur touche"
+rm -rf "$RD"; mkdir -p "$RD"; echo "PGDATA_VOLUME=${P}_volume_absent" > "$RD/.env"
+RC="$(dep)"
+[ "$RC" != 0 ] && grep -q "migration en cours" "$T/dep.out" || { cat "$T/dep.out" >&2; ko "deploy.sh normal doit REFUSER (PGDATA_VOLUME defini, volume absent)"; }
+[ ! -e "$RD/docker-compose.yml" ] || ko "un refus ne doit rien envoyer sur le serveur"
+[ "$(snap)" = "$BEFORE" ] || ko "le refus a modifie des conteneurs"
+log "2c. deploy.sh normal avec PGDATA_VOLUME defini et volume absent : REFUS (rc=$RC), rien envoye, aucun conteneur touche"
 
 # ---- 3 et 4. image et compose reel -----------------------------------------------------------------------------------------------------
 SUPW=$(rnd); OWNW=$(rnd); APPW=$(rnd)

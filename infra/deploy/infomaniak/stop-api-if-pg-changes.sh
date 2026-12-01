@@ -11,8 +11,8 @@ cur="$(docker inspect -f '{{.Image}}' $ids | head -1)"; new="$(docker image insp
 if [ "$cur" = "$new" ]; then echo "[stop-api] image postgres inchangee : api et gateway restent en marche."; exit 0; fi
 echo "[stop-api] image postgres modifiee : arret des services presents (api, gateway, iot-simulator, backup, pgbackrest) avant de recreer postgres."
 # V1 : ne viser que les services PRESENTS dans ce compose (le compose de deploy.sh n'a pas de pgbackrest : "no such service" sinon)
-present="$($COMPOSE --profile backup config --services)"; targets=""
+present="$($COMPOSE --profile backup --profile demo config --services)"; targets=""
 for svc in gateway api iot-simulator backup pgbackrest; do echo "$present" | grep -qx "$svc" && targets="$targets $svc"; done
 [ -n "$targets" ] || { echo "[stop-api] aucun service a arreter."; exit 0; }
 # shellcheck disable=SC2086
-$COMPOSE --profile backup stop $targets
+$COMPOSE --profile backup --profile demo stop $targets

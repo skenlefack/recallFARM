@@ -3,11 +3,19 @@
 # sous une autre glibc que celle de la nouvelle image (marqueur PG_GLIBC), ou n'a pas de marqueur (cree avant le verrou = Debian 11).
 # Se fonde sur le volume et la glibc, PAS sur le nom de l'image ni sur les conteneurs en marche : couvre une pile arretee, une image
 # renommee (postgres-pitr:16-3.5...), un volume sans conteneur. A executer SUR LE SERVEUR apres le transfert de l'image :
-#   PGDATA_VOLUME=<volume> PG_DEB12_MIGRATED=0|1 bash check-pg-image.sh <image-postgres-a-deployer>
+#   PGDATA_VOLUME=<volume> [PGDATA_VOLUME_EXPLICIT=1 si defini dans le .env] PG_DEB12_MIGRATED=0|1 bash check-pg-image.sh <image-postgres-a-deployer>
 # PG_DEB12_MIGRATED=1 : la procedure DEPLOIEMENT 6.5 est faite ou maitrisee. rf-entrypoint (image) est le dernier verrou.
 set -euo pipefail
 NEW="${1:?image postgres a deployer}"; VOL="${PGDATA_VOLUME:-recallfarm_pgdata}"
-if ! docker volume inspect "$VOL" >/dev/null 2>&1; then echo "[check-pg-image] volume $VOL absent : premier deploiement, rien a proteger."; exit 0; fi
+if ! docker volume inspect "$VOL" >/dev/null 2>&1; then
+  # PGDATA_VOLUME defini dans le .env mais volume absent : une migration (chemin A) est EN COURS, pas un premier deploiement. Un deploy.sh normal
+  # ferait demarrer migrate et l'api sur une base VIDE avant le pg_restore. Jamais contournable par PG_DEB12_MIGRATED.
+  if [ "${PGDATA_VOLUME_EXPLICIT:-0}" = 1 ]; then
+    echo "[check-pg-image] REFUS : PGDATA_VOLUME=$VOL est defini dans le .env mais ce volume n'existe pas : migration en cours (DEPLOIEMENT 6.5). Ne pas lancer deploy.sh normal avant la fin de la migration ; utiliser --files-only pour livrer les fichiers." >&2
+    exit 4
+  fi
+  echo "[check-pg-image] volume $VOL absent : premier deploiement, rien a proteger."; exit 0
+fi
 HAS="$(docker run --rm -v "$VOL:/d:ro" --entrypoint sh "$NEW" -c 'test -s /d/PG_VERSION && echo oui || echo non')"
 if [ "$HAS" = non ]; then echo "[check-pg-image] volume $VOL vide : rien a proteger."; exit 0; fi
 GL="$(docker run --rm --entrypoint sh "$NEW" -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')"
