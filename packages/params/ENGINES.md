@@ -79,7 +79,7 @@ Contre-signé (architecte, 2026-12-01) : texte ci-dessus conforme à `resolution
 - Les rejets sont renvoyés dans `rejected: [{ kind, code, property, by_pack, reason }]`.
 
 **Ferme fermée par défaut (Q-PAR-WF-06 point 2, ADR-015 ; livrée le 2026-12-01 en TS et en Dart, cas `Q-PAR-WF-06 (2)`
-de `vectors/resolution.json` ; contre-signature architecte attendue).** Au seul niveau `ferme` (réglages de ferme), en
+de `vectors/resolution.json`).** Au seul niveau `ferme` (réglages de ferme), en
 plus des étapes ci-dessus et sans changer la politique appliquée quand elle existe :
 - étape 6 (aucune politique pour la propriété) : rejet `verrouillee` au lieu du remplacement ;
 - étape 2 (`params`) : une clé sans politique (`override["params.<clé>"]`, puis `override["<clé>"]`) est rejetée
@@ -91,8 +91,14 @@ plus des étapes ci-dessus et sans changer la politique appliquée quand elle ex
   toute la valeur).
 Une politique « présente » est une valeur non `null` ; une politique présente s'applique normalement (`verrouillee`
 refuse, `bornee` borne). Les niveaux de pack (global à org) gardent `libre` par défaut. Écart au texte « `libre` (défaut
-si aucune politique) » pour le seul niveau ferme : resserrement, porté au PO (ADR-015). Contradiction avec 3 cas
-existants de `resolution.json` (Q-PAR-WF-07, en attente de l'architecte).
+si aucune politique) » pour le seul niveau ferme : resserrement, porté au PO (ADR-015). Une règle de niveau pack
+(étape 5 bis, clés propres) se teste avec une surcharge posée par un pack `org`, pas par un réglage de ferme
+(Q-PAR-WF-07, tranchée : 3 cas `Q-PAR-WF-05 (f)` déplacés vers le pack org, 2 cas `recurring` ajustés, 2 cas ajoutés).
+
+Contre-signé (architecte, 2026-12-01) : paragraphe ci-dessus conforme à `resolution.ts` (`mergeInto`, `closed`) et à
+`resolution.dart` (`merge`, `closed`), relus ligne à ligne : mêmes étapes, mêmes propriétés de rejet
+(`params.<clé>`, `<liste>.<code>.<champ>`, `<propriété>.<sous-clé>`, `<propriété>`), même repli `params` sous
+`override["params"]` `libre` ; l'étape 5 bis passe avant le rejet de l'étape 6 (même raison `verrouillee`).
 
 Sortie : `{ objects: { "<kind>:<code>": {...} }, provenance: { "<kind>:<code>": { "<prop>": "pack@version" } }, rejected: [...], param_version: "global.core@1.0.0+filiere.volaille@1.0.0+pays.CM@1.0.0" }`.
 
