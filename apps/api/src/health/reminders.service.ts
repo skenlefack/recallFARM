@@ -16,9 +16,6 @@ import { ParamsService } from '../params/params.service';
 import { todayOfFarm } from './date-tolerance';
 import { SubjectInfo, SubjectsService } from './subjects.service';
 
-/** Seconds kept between the start of a recomputation and the markers it may delete (see clearPending). */
-export const PENDING_CLEAR_MARGIN_S = 10;
-
 export const OPEN_STATUSES = ['a_venir', 'envoye'];
 
 /** Materialises the reminder engine output (ENGINES.md §2) into the `reminders` table. */
@@ -27,8 +24,8 @@ export class RemindersService {
   private readonly logger = new Logger(RemindersService.name);
   /** Farm + protocol + issues already warned about (one line per farm and protocol, not one per recompute). Bounded. */
   private readonly warned = new Set<string>();
-  /** Subjects this instance put in `reminder_recompute_pending` (bounded): the only markers a sync recomputation deletes on success. */
-  private readonly markedHere = new Set<string>();
+  /** Subjects this instance put in `reminder_recompute_pending` (bounded), with the `marked_at` it wrote: the only markers a sync recomputation deletes on success, and only that very version. */
+  private readonly markedHere = new Map<string, string>();
   private get db() {
     return dbOf(this.ds);
   }
@@ -104,18 +101,23 @@ export class RemindersService {
     subjectId: string,
     opts: { today?: string; manager?: EntityManager; speciesCache?: Map<string, string | null>; subject?: SubjectInfo; farm?: Farm; open?: boolean; tolerant?: boolean } = {},
   ): Promise<Reminder[]> {
-    // Taken before the acts are read: a marker written after it may belong to an act this recomputation did not see (revue v9 M1).
-    const t0 = new Date();
     if (!opts.tolerant) {
+      // The committed version of the marker, read BEFORE the acts: only that version is deleted afterwards (revue v9 M1). A push that
+      // rewrites the marker meanwhile (an act this recomputation did not see) changes `marked_at`, so its marker survives. No clock involved.
+      const seen = await this.readMark(subjectType, subjectId, opts.manager);
       const r = await this.recomputeNow(subjectType, subjectId, opts);
-      await this.clearPending(subjectType, subjectId, t0, opts.manager);
+      if (seen) await this.clearPending(subjectType, subjectId, seen, opts.manager);
       return r;
     }
     try {
       const r = await this.recomputeNow(subjectType, subjectId, opts);
-      // The sync push has a budget of SQL round trips per change: it deletes only a marker this instance knows about; any other one is
-      // settled by the periodic retry (10 min), which recomputes the subject anyway.
-      if (this.markedHere.delete(`${subjectType}/${subjectId}`)) await this.clearPending(subjectType, subjectId, t0, opts.manager);
+      // The sync push has a budget of SQL round trips per change: it deletes only the marker version this instance wrote (no read); any other
+      // one is settled by the periodic retry (10 min), which recomputes the subject anyway.
+      const mine = this.markedHere.get(`${subjectType}/${subjectId}`);
+      if (mine) {
+        this.markedHere.delete(`${subjectType}/${subjectId}`);
+        await this.clearPending(subjectType, subjectId, mine, opts.manager);
+      }
       return r;
     } catch (e) {
       // A device write (sync push, USSD): an unexpected failure of the recomputation never rejects the act (Q-PAR-WF-08 (3), RG-SYN-01).
@@ -123,30 +125,40 @@ export class RemindersService {
       if (e instanceof AppError || e instanceof QueryFailedError || isInfrastructureError(e)) throw e;
       this.logger.error(`recalcul des rappels en echec, sujet ${subjectType}/${subjectId} : recalcul en attente par sujet : ${(e as Error)?.name ?? 'Error'}`);
       if (this.markedHere.size > 5000) this.markedHere.clear();
-      this.markedHere.add(`${subjectType}/${subjectId}`);
       // Reminder rows written before the error stay in the transaction of the act: the retry recomputes the whole subject.
-      await (opts.manager ?? this.db).query(
+      const written: Array<{ marked_at: string }> = await (opts.manager ?? this.db).query(
         `INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error) VALUES ($1, $2, $3, $4)
          ON CONFLICT (subject_type, subject_id) DO UPDATE SET marked_at = clock_timestamp(),
            attempts = CASE WHEN reminder_recompute_pending.abandoned_at IS NULL THEN reminder_recompute_pending.attempts + 1 ELSE 1 END,
-           last_error = EXCLUDED.last_error, next_attempt_at = now(), abandoned_at = NULL`,
+           last_error = EXCLUDED.last_error, next_attempt_at = now(), abandoned_at = NULL
+         RETURNING marked_at::text AS marked_at`,
         [subjectType, subjectId, opts.farm?.id ?? opts.subject?.farm_id ?? null, ((e as Error)?.name ?? 'Error').slice(0, 80)],
       );
+      if (written[0]) this.markedHere.set(`${subjectType}/${subjectId}`, written[0].marked_at);
       return [];
     }
   }
 
-  /**
-   * A recomputation that succeeded settles the subject (R6): deletes its marker by primary key, but only a marker written before [t0] minus
-   * a margin. A push that fails meanwhile (its marker not yet committed, its act not seen by this recomputation) sets `marked_at` to a later
-   * instant, so its marker survives the DELETE that waited for its COMMIT (revue v9 M1). The margin covers the delay between the marker
-   * write and its COMMIT and a clock gap between the instances and the database; an older marker left behind is settled by the periodic retry.
-   */
-  private async clearPending(subjectType: string, subjectId: string, t0: Date, manager?: EntityManager): Promise<void> {
-    await (manager ?? this.db).query(
-      `DELETE FROM reminder_recompute_pending WHERE subject_type = $1 AND subject_id = $2 AND marked_at < $3::timestamptz - interval '${PENDING_CLEAR_MARGIN_S} seconds'`,
-      [subjectType, subjectId, t0.toISOString()],
+  /** The committed `marked_at` of the subject's marker, as text (microseconds kept), or null when there is none. */
+  private async readMark(subjectType: string, subjectId: string, manager?: EntityManager): Promise<string | null> {
+    const rows: Array<{ marked_at: string }> = await (manager ?? this.db).query(
+      `SELECT marked_at::text AS marked_at FROM reminder_recompute_pending WHERE subject_type = $1 AND subject_id = $2`,
+      [subjectType, subjectId],
     );
+    return rows[0]?.marked_at ?? null;
+  }
+
+  /**
+   * A recomputation that succeeded settles the subject (R6): deletes its marker by primary key, but only the version [markedAt] it saw
+   * (or wrote) before reading the acts. A push that fails meanwhile (marker not yet committed, act not seen) sets a new `marked_at`, so
+   * its marker survives the DELETE that waited for its COMMIT (revue v9 M1, cloture n1). No clock: equality on a value read from the table.
+   */
+  private async clearPending(subjectType: string, subjectId: string, markedAt: string, manager?: EntityManager): Promise<void> {
+    await (manager ?? this.db).query(`DELETE FROM reminder_recompute_pending WHERE subject_type = $1 AND subject_id = $2 AND marked_at = $3::timestamptz`, [
+      subjectType,
+      subjectId,
+      markedAt,
+    ]);
   }
 
   /**
@@ -186,7 +198,7 @@ export class RemindersService {
   /** The retry of a subject failed (its transaction is rolled back): attempts + 1, delay doubled, abandoned after RECOMPUTE_MAX_RETRIES. */
   private async failPending(subjectType: string, subjectId: string, e: unknown): Promise<void> {
     const name = ((e as Error)?.name ?? 'Error').slice(0, 80);
-    const rows: Array<{ abandoned_at: Date | null; attempts: number }> = await this.db.query(
+    const [rows]: [Array<{ abandoned_at: Date | null; attempts: number }>, number] = await this.db.query(
       `UPDATE reminder_recompute_pending
           SET attempts = attempts + 1, last_error = $3,
               next_attempt_at = now() + LEAST(interval '10 minutes' * power(2, attempts), interval '24 hours'),

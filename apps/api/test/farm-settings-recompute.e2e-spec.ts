@@ -262,7 +262,7 @@ describe('un reglage invalide deja en base ne casse ni le recalcul ni la synchro
   it('a recomputation that succeeds the normal way deletes the marker of the subject (R6)', async () => {
     const { farmId, owner } = await setup('Coop r6', 'chien');
     const dog = await dogOf(owner, farmId);
-    await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error, marked_at) VALUES ('dog', $1, $2, 'x', now() - interval '1 minute')`, [dog, farmId]);
+    await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error) VALUES ('dog', $1, $2, 'x')`, [dog, farmId]);
     await app.get(RemindersService).recompute('dog', dog);
     expect(await marker(dog)).toEqual([]);
   });
@@ -270,7 +270,7 @@ describe('un reglage invalide deja en base ne casse ni le recalcul ni la synchro
   it('M1 race: a marker rewritten by a push not yet committed survives the DELETE of a recomputation that did not see its act', async () => {
     const { farmId, owner } = await setup('Coop course', 'chien');
     const dog = await dogOf(owner, farmId);
-    await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error, marked_at) VALUES ('dog', $1, $2, 'old', now() - interval '1 minute')`, [dog, farmId]);
+    await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error) VALUES ('dog', $1, $2, 'old')`, [dog, farmId]);
     const push = new Client({ connectionString: TEST_DB });
     await push.connect();
     try {
@@ -287,14 +287,52 @@ describe('un reglage invalide deja en base ne casse ni le recalcul ni la synchro
     expect(await sql(`SELECT last_error FROM reminder_recompute_pending WHERE subject_id = $1`, [dog])).toEqual([{ last_error: 'race' }]);
   });
 
-  it('a fresh marker (younger than the margin) is left to the periodic retry by a normal recomputation', async () => {
-    const { farmId, owner } = await setup('Coop marge', 'chien');
+  it('M1 race B: the marker is rewritten between the read of the version and the DELETE (push started before, committed long after): kept', async () => {
+    const { farmId, owner } = await setup('Coop course B', 'chien');
+    const dog = await dogOf(owner, farmId);
+    await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error) VALUES ('dog', $1, $2, 'old')`, [dog, farmId]);
+    const reminders = app.get(RemindersService) as unknown as { recomputeNow: (...a: unknown[]) => Promise<unknown> };
+    const real = reminders.recomputeNow.bind(reminders);
+    jest.spyOn(reminders, 'recomputeNow').mockImplementation(async (...a: unknown[]) => {
+      const r = await real(...a);
+      // A push commits its rewritten marker well after the recomputation started (no margin could cover an arbitrary delay).
+      await sql(`UPDATE reminder_recompute_pending SET marked_at = clock_timestamp(), last_error = 'later' WHERE subject_id = $1`, [dog]);
+      return r;
+    });
+    await app.get(RemindersService).recompute('dog', dog);
+    expect(await sql(`SELECT last_error FROM reminder_recompute_pending WHERE subject_id = $1`, [dog])).toEqual([{ last_error: 'later' }]);
+  });
+
+  it('M1 race C: a marker written just before the recomputation (committed) is the version it saw: deleted at once', async () => {
+    const { farmId, owner } = await setup('Coop course C', 'chien');
     const dog = await dogOf(owner, farmId);
     await sql(`INSERT INTO reminder_recompute_pending (subject_type, subject_id, farm_id, last_error) VALUES ('dog', $1, $2, 'fresh')`, [dog, farmId]);
     await app.get(RemindersService).recompute('dog', dog);
-    expect(await marker(dog)).toHaveLength(1);
-    expect(await app.get(RemindersService).retryPendingRecomputes()).toBeGreaterThanOrEqual(1); // other tests may have left due markers too
     expect(await marker(dog)).toEqual([]);
+  });
+
+  it('sync path: the marker this instance wrote is deleted by its own successful recomputation, a rewritten one is not', async () => {
+    const { farmId, owner } = await setup('Coop sync marque', 'chien');
+    const dog = await dogOf(owner, farmId);
+    const svc = app.get(RemindersService);
+    const reminders = svc as unknown as { recomputeNow: (...a: unknown[]) => Promise<unknown> };
+    const real = reminders.recomputeNow.bind(reminders);
+    let fail = true;
+    jest.spyOn(reminders, 'recomputeNow').mockImplementation(async (...a: unknown[]) => {
+      if (fail) throw new TypeError('boom');
+      return real(...a);
+    });
+    await svc.recompute('dog', dog, { tolerant: true });
+    expect(await marker(dog)).toHaveLength(1);
+    fail = false;
+    await svc.recompute('dog', dog, { tolerant: true }); // succeeds: deletes the version it wrote
+    expect(await marker(dog)).toEqual([]);
+    fail = true;
+    await svc.recompute('dog', dog, { tolerant: true });
+    await sql(`UPDATE reminder_recompute_pending SET marked_at = clock_timestamp(), last_error = 'other push' WHERE subject_id = $1`, [dog]);
+    fail = false;
+    await svc.recompute('dog', dog, { tolerant: true });
+    expect(await sql(`SELECT last_error FROM reminder_recompute_pending WHERE subject_id = $1`, [dog])).toEqual([{ last_error: 'other push' }]);
   });
 
   it('failure AFTER partial writes of reminders (n3): act and partial state are committed, the retry brings a coherent state', async () => {
@@ -314,7 +352,7 @@ describe('un reglage invalide deja en base ne casse ni le recalcul ni la synchro
     expect(r.body.rejected).toEqual([]);
     expect(await sql(`SELECT 1 FROM health_events WHERE id = $1`, [act])).toHaveLength(1);
     expect(await marker(dog)).toHaveLength(1);
-    expect(await app.get(RemindersService).retryPendingRecomputes()).toBe(1);
+    expect(await app.get(RemindersService).retryPendingRecomputes()).toBeGreaterThanOrEqual(1); // other tests may have left due markers too
     expect(await marker(dog)).toEqual([]);
     const open = await openReminders(dog);
     expect(new Set(open.map((x) => x.step)).size).toBe(open.length); // no duplicated open step

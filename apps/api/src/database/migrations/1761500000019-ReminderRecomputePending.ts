@@ -7,7 +7,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * Table technique du serveur : jamais synchronisee ni exposee, donc sans champs de synchro. Ids et type d'erreur seulement, aucune donnee
  * personnelle. `next_attempt_at` : repli exponentiel plafonne a 24 h (un sujet qui echoue toujours ne bloque pas les suivants) ;
  * `marked_at` : instant de la derniere ecriture du marqueur (clock_timestamp, a chaque upsert) : un recalcul qui reussit n'efface que
- * les marqueurs plus anciens que le debut de sa lecture (revue v9 M1). `abandoned_at` : pose apres RECOMPUTE_MAX_RETRIES essais, la ligne est gardee et visible (jauge et alerte).
+ * la version du marqueur (`marked_at`) qu'il a lue avant les actes, ou ecrite lui-meme (revue v9 M1, sans horloge). `abandoned_at` : pose apres RECOMPUTE_MAX_RETRIES essais, la ligne est gardee et visible (jauge et alerte).
  * Additive. Plan de retour (down) : supprime la table ; les marqueurs sont perdus, le prochain acte du sujet recalcule (runbook : lancer la
  * reprise avant un down). Les droits du role applicatif viennent de la boucle de droits (app-role.ts).
  */

@@ -258,6 +258,9 @@ plusieurs instances sans doublon). Un échec double le délai (10 min, plafond 2
 ```sql
 SELECT subject_type, subject_id, attempts, last_error, since, next_attempt_at, abandoned_at FROM reminder_recompute_pending ORDER BY since;
 ```
+Horloges synchronisées (NTP) sur les serveurs : requises pour les autres délais (reprise, verrous, baux de synchro) ; le marqueur
+lui-même n'en dépend pas (un recalcul n'efface que la version de `marked_at` qu'il a lue ou écrite).
+
 Attendu : 0 ligne en régime normal. **Ligne abandonnée** : lire `last_error` et les journaux de l'API (`recalcul en attente par sujet`),
 corriger la cause (réglage de ferme, pack), puis `UPDATE reminder_recompute_pending SET abandoned_at = NULL, attempts = 1,
 next_attempt_at = now() WHERE subject_id = '<uuid>'` : la reprise suivante la traite ; ou recalculer la ferme avec le script ci-dessus
