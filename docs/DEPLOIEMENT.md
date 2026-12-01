@@ -434,9 +434,12 @@ redémarrer, puis publier au studio la source restée en `teste` (ou lui donner 
 - `membership_scope_history` (migration 018) est en ajout seul (trigger) et `rf_app` n'y a que SELECT : c'est elle, et non plus `audit_log`, qui
   dit quelles fermes le pull demande a un telephone de purger (`revoked_farm_ids`). Elle est ecrite par `rf_sync_record_visible` (la meme
   instruction choisit les fermes livrees et les enregistre) et purgee par `rf_purge_membership_scope_history`, que seul `rf_owner` peut lancer :
-  compte clos depuis plus de 35 jours ou ferme supprimee depuis plus de 5 ans, preuve par la date d'`audit_log` ; chaque couple purge est ecrit
-  dans `audit_log` (`entity = 'membership_scope_history'`, `action = 'purge'`). Residu : `rf_app` ecrit les adhesions, consentements et fermes ;
-  il peut faire enregistrer une visibilite reelle passagere, ou supprimer physiquement une ferme (docs/security/modele-menace-revocation.md).
+  compte clos et anonymise depuis plus de 35 jours, ou ferme supprimee (ou absente) depuis plus de 5 ans. La date qui fait foi est celle de
+  `scope_history_retention_proofs`, posee par la purge elle-meme la premiere nuit ou elle observe l'etat et retiree des qu'il ne tient plus
+  (independante de la purge d'audit a 5 ans). Chaque couple purge est ecrit dans `audit_log` (`entity = 'membership_scope_history'`,
+  `action = 'purge'`). Sans cron, rien n'est purge ; un cron interrompu retarde seulement la purge. Une ferme supprimee physiquement reste
+  nommee aux telephones. Residu : `rf_app` ecrit les adhesions et consentements ; il peut faire enregistrer une visibilite reelle passagere
+  (docs/security/modele-menace-revocation.md).
   Correction exceptionnelle : meme procedure que `audit_log` (`down`, correction, `up`).
 - Après une restauration PITR, rejouer la suppression des comptes déjà exécutés : les sauvegardes (35 jours) contiennent encore leurs données.
 

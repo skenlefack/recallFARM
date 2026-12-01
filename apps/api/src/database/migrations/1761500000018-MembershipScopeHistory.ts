@@ -29,16 +29,21 @@ export const SCOPE_HISTORY_FUNCTIONS: readonly string[] = [
  * Le role applicatif n'a que SELECT sur la table (app-role.ts READ_ONLY_TABLES, et REVOKE ici meme) ; un trigger refuse UPDATE, TRUNCATE et
  * DELETE, sauf la purge de conservation. La purge (`rf_purge_membership_scope_history`) n'est PAS executable par le role applicatif : elle est
  * lancee par le proprietaire (service `migrate`, mode `purge-scope-history`), n'efface que les lignes d'un compte clos depuis plus de 35 jours
- * ou d'une ferme supprimee depuis plus de 5 ans, preuve a l'appui dans audit_log (dont la date ne s'antidate pas), et journalise chaque couple purge.
+ * ou d'une ferme supprimee depuis plus de 5 ans, et journalise chaque couple purge. La date qui fait foi est celle de `scope_history_retention_proofs`
+ * (contre-revue v8 C-MAJ-1, C-MIN-1) : posee par la purge elle-meme (compte proprietaire) la premiere nuit ou elle observe le compte clos et
+ * anonymise, ou la ferme supprimee (ou absente), et RETIREE la premiere nuit ou elle ne l'observe plus. Le role applicatif ne peut ni l'ecrire ni
+ * l'antidater, et elle ne depend pas d'audit_log (purge a 5 ans) : pour effacer une revocation il faudrait garder le compte d'un tiers clos et
+ * anonymise 35 jours d'affilee, ou la ferme supprimee 5 ans.
+ * Une ferme supprimee physiquement (DELETE, possible pour le role applicatif) reste nommee tant qu'elle est dans l'historique (C-MAJ-2).
  * Residu (documente) : le role applicatif ecrit memberships, consents et farms ; il peut donc faire enregistrer une visibilite REELLE mais
- * passagere (et faire nommer ensuite une ferme), ou supprimer physiquement une ferme (qui ne peut alors plus etre nommee). Il ne peut ni forger
- * une ligne, ni en effacer une.
+ * passagere (et faire nommer ensuite une ferme). Il ne peut ni forger une ligne, ni en effacer une.
  *
  * Donnees existantes (up) : (a) ce que chaque agent et veterinaire voit maintenant ; (b) ce que l'ancienne requete pouvait nommer, restreint a
  * une ferme de la MEME organisation que l'adhesion et a un consentement en vigueur PENDANT l'adhesion (revue v8 MIN-2). (b) se fie une derniere
  * fois a audit_log, au moment de la migration, par le compte proprietaire.
  * Retour (down) : supprime triggers et fonctions et DEPLACE la table dans le schema `rf_backup` (aucune ligne perdue) ; le `up` suivant la
- * reprend telle quelle puis complete l'amorce. Le code d'avant relit audit_log, que patchMember continue d'alimenter.
+ * reprend (apres verification de ses colonnes) puis complete l'amorce. Les preuves de conservation sont supprimees (elles se reposent la nuit
+ * suivante : la purge est seulement retardee). Le code d'avant relit audit_log, que patchMember continue d'alimenter.
  */
 export class MembershipScopeHistory1761500000018 implements MigrationInterface {
   name = 'MembershipScopeHistory1761500000018';
@@ -46,6 +51,22 @@ export class MembershipScopeHistory1761500000018 implements MigrationInterface {
   async up(q: QueryRunner): Promise<void> {
     const kept = await q.query(`SELECT to_regclass('${SCOPE_HISTORY_BACKUP_SCHEMA}.membership_scope_history') AS t`);
     if (kept[0]?.t) {
+      // A copy kept by the first version of this migration has `membership_id` / `role`: renamed; any other shape stops the migration.
+      const cols: Array<{ c: string }> = await q.query(
+        `SELECT column_name AS c FROM information_schema.columns WHERE table_schema = '${SCOPE_HISTORY_BACKUP_SCHEMA}' AND table_name = 'membership_scope_history'`,
+      );
+      const has = (c: string) => cols.some((r) => r.c === c);
+      if (!has('first_role') && has('role')) await q.query(`ALTER TABLE ${SCOPE_HISTORY_BACKUP_SCHEMA}.membership_scope_history RENAME COLUMN role TO first_role`);
+      if (!has('first_membership_id') && has('membership_id')) {
+        await q.query(`ALTER TABLE ${SCOPE_HISTORY_BACKUP_SCHEMA}.membership_scope_history RENAME COLUMN membership_id TO first_membership_id`);
+      }
+      const after: Array<{ c: string }> = await q.query(
+        `SELECT column_name AS c FROM information_schema.columns WHERE table_schema = '${SCOPE_HISTORY_BACKUP_SCHEMA}' AND table_name = 'membership_scope_history' ORDER BY column_name`,
+      );
+      const want = ['created_at', 'farm_id', 'first_membership_id', 'first_role', 'id', 'organisation_id', 'user_id'];
+      if (after.map((r) => r.c).join(',') !== want.join(',')) {
+        throw new Error(`${SCOPE_HISTORY_BACKUP_SCHEMA}.membership_scope_history : colonnes inattendues (${after.map((r) => r.c).join(', ')}) ; attendu ${want.join(', ')}. Corriger ou supprimer la copie avant de relancer.`);
+      }
       await q.query(`ALTER TABLE ${SCOPE_HISTORY_BACKUP_SCHEMA}.membership_scope_history SET SCHEMA public`);
       await q.query(`DROP SCHEMA IF EXISTS ${SCOPE_HISTORY_BACKUP_SCHEMA} RESTRICT`);
     } else {
@@ -62,17 +83,24 @@ export class MembershipScopeHistory1761500000018 implements MigrationInterface {
       await q.query(`CREATE UNIQUE INDEX membership_scope_history_uq ON membership_scope_history (user_id, farm_id, organisation_id)`);
       await q.query(`CREATE INDEX membership_scope_history_farm_idx ON membership_scope_history (farm_id)`);
     }
+    // Retention proofs (C-MAJ-1, C-MIN-1): first night the owner's purge saw the account closed and anonymised, or the farm deleted or gone.
+    await q.query(`CREATE TABLE scope_history_retention_proofs (
+      subject text NOT NULL CHECK (subject IN ('account', 'farm')),
+      subject_id uuid NOT NULL,
+      observed_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (subject, subject_id)
+    )`);
     // ALTER DEFAULT PRIVILEGES gave the application role INSERT, UPDATE, DELETE at CREATE TABLE: withdrawn here at once, without waiting for
     // the grants block run after the migrations (which needs DB_APP_ROLE). SELECT stays.
     await q.query(`DO $rf$
       DECLARE r record;
       BEGIN
-        FOR r IN SELECT DISTINCT a.grantee FROM pg_class c, aclexplode(c.relacl) a
-                  WHERE c.oid = 'public.membership_scope_history'::regclass AND a.grantee <> c.relowner LOOP
+        FOR r IN SELECT DISTINCT c.oid::regclass AS t, a.grantee FROM pg_class c, aclexplode(c.relacl) a
+                  WHERE c.oid IN ('public.membership_scope_history'::regclass, 'public.scope_history_retention_proofs'::regclass) AND a.grantee <> c.relowner LOOP
           IF r.grantee = 0 THEN
-            EXECUTE 'REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.membership_scope_history FROM PUBLIC';
+            EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON %s FROM PUBLIC', r.t);
           ELSE
-            EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.membership_scope_history FROM %I', pg_get_userbyid(r.grantee));
+            EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON %s FROM %I', r.t, pg_get_userbyid(r.grantee));
           END IF;
         END LOOP;
       END
@@ -113,44 +141,53 @@ export class MembershipScopeHistory1761500000018 implements MigrationInterface {
       $$`);
 
     // Pull, incremental (p_since > 0): recorded farms no longer visible and not delivered by this pull (p_delivered can only narrow).
-    // Still in the organisation it was seen in: named at every pull while the cause holds; deleted or moved away since the last pull: once.
-    // Never a farm the caller owns. Bounded: farms changed since the last pull first, then an order that changes with the cursor, so that past
-    // 1000 every farm is named in turn (no starvation); 1001 rows at most, the API logs the truncation.
-    await q.query(`CREATE FUNCTION rf_sync_revoked_farm_ids(p_user uuid, p_delivered uuid[], p_since bigint) RETURNS SETOF uuid
+    //  - « always » causes, named at every pull while they hold: still in the organisation it was seen in, or GONE (deleted outright: no row
+    //    left, C-MAJ-2; a farm nobody can see leaks nothing). once_version is NULL;
+    //  - « once » causes, named at the first pull after the change: deleted or moved away (once_version = the farm's sync_version).
+    // Never a farm the caller owns. Order: once causes first, by version (the API caps server_version at the first one left out, so that the
+    // next pull names it: no definitive truncation, C-MAJ-3), then always causes in an order that changes with the cursor. 1001 rows at most.
+    await q.query(`CREATE FUNCTION rf_sync_revoked_farm_ids(p_user uuid, p_delivered uuid[], p_since bigint) RETURNS TABLE (farm_id uuid, once_version bigint)
       LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+      #variable_conflict use_column
       BEGIN
         IF p_since IS NULL OR p_since <= 0 THEN
           RETURN;
         END IF;
         RETURN QUERY
           WITH cur AS (SELECT v.farm_id FROM public.rf_scope_visible_farms(p_user) v),
-               del AS (SELECT d AS farm_id FROM pg_catalog.unnest(coalesce(p_delivered, '{}'::uuid[])) d)
-          SELECT f.id FROM public.membership_scope_history h JOIN public.farms f ON f.id = h.farm_id
-           WHERE h.user_id = p_user AND f.owner_id <> p_user
-             AND NOT EXISTS (SELECT 1 FROM cur WHERE cur.farm_id = f.id)
-             AND NOT EXISTS (SELECT 1 FROM del WHERE del.farm_id = f.id)
-             AND ((f.organisation_id = h.organisation_id AND f.deleted_at IS NULL)
-               OR (f.organisation_id = h.organisation_id AND f.deleted_at IS NOT NULL AND f.sync_version > p_since)
-               OR (f.organisation_id IS DISTINCT FROM h.organisation_id AND f.deleted_at IS NULL AND f.sync_version > p_since))
-           GROUP BY f.id
-           ORDER BY (f.sync_version > p_since) DESC, pg_catalog.md5(f.id::text || p_since::text)
+               del AS (SELECT d AS farm_id FROM pg_catalog.unnest(coalesce(p_delivered, '{}'::uuid[])) d),
+               c AS (
+                 SELECT h.farm_id,
+                        (f.id IS NULL OR (f.organisation_id = h.organisation_id AND f.deleted_at IS NULL)) AS always,
+                        f.sync_version
+                   FROM public.membership_scope_history h LEFT JOIN public.farms f ON f.id = h.farm_id
+                  WHERE h.user_id = p_user AND (f.id IS NULL OR f.owner_id <> p_user)
+                    AND NOT EXISTS (SELECT 1 FROM cur WHERE cur.farm_id = h.farm_id)
+                    AND NOT EXISTS (SELECT 1 FROM del WHERE del.farm_id = h.farm_id)
+                    AND (f.id IS NULL
+                      OR (f.organisation_id = h.organisation_id AND f.deleted_at IS NULL)
+                      OR (f.organisation_id = h.organisation_id AND f.deleted_at IS NOT NULL AND f.sync_version > p_since)
+                      OR (f.organisation_id IS DISTINCT FROM h.organisation_id AND f.deleted_at IS NULL AND f.sync_version > p_since))),
+               g AS (SELECT c.farm_id, CASE WHEN pg_catalog.bool_or(c.always) THEN NULL ELSE pg_catalog.max(c.sync_version) END AS once_version
+                       FROM c GROUP BY c.farm_id)
+          SELECT g.farm_id, g.once_version FROM g
+           ORDER BY (g.once_version IS NULL), g.once_version, pg_catalog.md5(g.farm_id::text || p_since::text)
            LIMIT 1001;
       END
       $$`);
 
-    // Retention, read by the guard AND by the purge. Proof by dates the application role cannot set: account closed (status AND date) more than
-    // 35 days ago (past the backups) with its deletion line in audit_log older than that (audit_log.at is a server default, never supplied by
-    // the application role); or farm deleted more than 5 years ago, its deletion (or its owner's account deletion) in audit_log just as old.
+    // Retention, read by the guard AND by the purge (C-MAJ-1, C-MIN-1): a proof observed by the owner's purge more than 35 days ago (account
+    // closed AND anonymised, or gone) or more than 5 years ago (farm deleted, or gone), and the state still holds. audit_log is no longer the
+    // proof: its own purge deletes lines at 5 years, and the application role can plant a line.
     await q.query(`CREATE FUNCTION rf_scope_history_purgeable(p_user uuid, p_farm uuid) RETURNS boolean
       LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-      SELECT EXISTS (SELECT 1 FROM public.users u
-                      WHERE u.id = p_user AND u.account_status = 'cloture' AND u.deleted_at < pg_catalog.now() - interval '35 days'
-                        AND EXISTS (SELECT 1 FROM public.audit_log a WHERE a.entity = 'users' AND a.entity_id = u.id AND a.action = 'delete'
-                                      AND a.at < pg_catalog.now() - interval '35 days'))
-          OR EXISTS (SELECT 1 FROM public.farms f
-                      WHERE f.id = p_farm AND f.deleted_at < pg_catalog.now() - interval '5 years'
-                        AND EXISTS (SELECT 1 FROM public.audit_log a WHERE a.action = 'delete' AND a.at < pg_catalog.now() - interval '5 years'
-                                      AND ((a.entity = 'farms' AND a.entity_id = f.id) OR (a.entity = 'users' AND a.entity_id = f.owner_id))))
+      SELECT EXISTS (SELECT 1 FROM public.scope_history_retention_proofs p
+                      WHERE p.subject = 'account' AND p.subject_id = p_user AND p.observed_at < pg_catalog.now() - interval '35 days'
+                        AND NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = p_user
+                                          AND NOT (u.account_status = 'cloture' AND u.deleted_at IS NOT NULL AND u.phone = 'supprime:' || u.id::text)))
+          OR EXISTS (SELECT 1 FROM public.scope_history_retention_proofs p
+                      WHERE p.subject = 'farm' AND p.subject_id = p_farm AND p.observed_at < pg_catalog.now() - interval '5 years'
+                        AND NOT EXISTS (SELECT 1 FROM public.farms f WHERE f.id = p_farm AND f.deleted_at IS NULL))
       $$`);
     await q.query(`CREATE FUNCTION rf_scope_history_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
       BEGIN
@@ -160,10 +197,26 @@ export class MembershipScopeHistory1761500000018 implements MigrationInterface {
         RAISE EXCEPTION 'membership_scope_history est en ajout seul : % refuse', TG_OP USING ERRCODE = 'insufficient_privilege';
       END
       $$`);
-    // Each purged pair is written to audit_log (ids only): a purge that should not have happened stays visible.
+    // Owner's nightly purge, in one transaction: (1) withdraw the proofs whose state no longer holds (account reopened, farm restored);
+    // (2) observe the closed and anonymised (or gone) accounts and the deleted (or gone) farms of the history; (3) purge the lines whose proof is
+    // old enough, each purged pair written to audit_log (ids only); (4) drop the proofs that no line needs any more.
     await q.query(`CREATE FUNCTION rf_purge_membership_scope_history() RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
       DECLARE n bigint;
       BEGIN
+        DELETE FROM public.scope_history_retention_proofs p
+         WHERE p.subject = 'account' AND EXISTS (SELECT 1 FROM public.users u WHERE u.id = p.subject_id
+                 AND NOT (u.account_status = 'cloture' AND u.deleted_at IS NOT NULL AND u.phone = 'supprime:' || u.id::text));
+        DELETE FROM public.scope_history_retention_proofs p
+         WHERE p.subject = 'farm' AND EXISTS (SELECT 1 FROM public.farms f WHERE f.id = p.subject_id AND f.deleted_at IS NULL);
+        INSERT INTO public.scope_history_retention_proofs (subject, subject_id)
+          SELECT DISTINCT 'account', h.user_id FROM public.membership_scope_history h
+           WHERE NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = h.user_id
+                               AND NOT (u.account_status = 'cloture' AND u.deleted_at IS NOT NULL AND u.phone = 'supprime:' || u.id::text))
+          ON CONFLICT DO NOTHING;
+        INSERT INTO public.scope_history_retention_proofs (subject, subject_id)
+          SELECT DISTINCT 'farm', h.farm_id FROM public.membership_scope_history h
+           WHERE NOT EXISTS (SELECT 1 FROM public.farms f WHERE f.id = h.farm_id AND f.deleted_at IS NULL)
+          ON CONFLICT DO NOTHING;
         WITH gone AS (DELETE FROM public.membership_scope_history h WHERE public.rf_scope_history_purgeable(h.user_id, h.farm_id)
                       RETURNING h.id, h.user_id, h.farm_id, h.organisation_id),
              logged AS (INSERT INTO public.audit_log (entity, entity_id, action, actor_role, diff)
@@ -171,6 +224,9 @@ export class MembershipScopeHistory1761500000018 implements MigrationInterface {
                                pg_catalog.jsonb_build_object('user_id', g.user_id, 'farm_id', g.farm_id, 'organisation_id', g.organisation_id)
                           FROM gone g RETURNING 1)
         SELECT count(*) INTO n FROM logged;
+        DELETE FROM public.scope_history_retention_proofs p
+         WHERE NOT EXISTS (SELECT 1 FROM public.membership_scope_history h
+                            WHERE (p.subject = 'account' AND h.user_id = p.subject_id) OR (p.subject = 'farm' AND h.farm_id = p.subject_id));
         RETURN n;
       END
       $$`);
@@ -214,6 +270,8 @@ export class MembershipScopeHistory1761500000018 implements MigrationInterface {
     await q.query(`DROP TRIGGER IF EXISTS membership_scope_history_append_only ON membership_scope_history`);
     await q.query(`DROP FUNCTION IF EXISTS rf_scope_history_guard()`);
     await q.query(`DROP FUNCTION IF EXISTS rf_scope_history_purgeable(uuid, uuid)`);
+    // Proofs are observations: the next nights observe again (the purge is only delayed, nothing is purged early).
+    await q.query(`DROP TABLE IF EXISTS scope_history_retention_proofs`);
     // The table is kept, out of reach of the application role (no USAGE on the schema, outside the grants loop on `public`): the next `up` takes it back.
     await q.query(`CREATE SCHEMA IF NOT EXISTS ${SCOPE_HISTORY_BACKUP_SCHEMA}`);
     await q.query(`REVOKE ALL ON SCHEMA ${SCOPE_HISTORY_BACKUP_SCHEMA} FROM PUBLIC`);

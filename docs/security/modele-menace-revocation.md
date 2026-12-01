@@ -1,6 +1,6 @@
 # Modèle de menace : purge des fermes révoquées sur les téléphones (`revoked_farm_ids`)
 
-Constats couverts : m-7 (revue de sécurité finale), revue adverse v8 (MAJ-1 à MAJ-3, MIN-1 à MIN-8). Exigences : EF-CON-02, RG-CON-01.
+Constats couverts : m-7 (revue de sécurité finale), revue adverse v8 (MAJ-1 à MAJ-3, MIN-1 à MIN-8), contre-revue v8 (C-MAJ-1 à 3, C-MIN-1, 2, 4). Exigences : EF-CON-02, RG-CON-01.
 Code : migration `1761500000018-MembershipScopeHistory.ts`, `SyncService.deliveredFarms` et `revokedFarmIds`, `common/security/scope-history-purge.ts`.
 
 ## Flux
@@ -11,7 +11,13 @@ Code : migration `1761500000018-MembershipScopeHistory.ts`, `SyncService.deliver
    livré est donc enregistré.
 3. Pull incrémental : `rf_sync_revoked_farm_ids(compte, livrées, since)` renvoie les fermes enregistrées qui ne sont plus visibles.
    Le téléphone efface ces fermes et tout ce qui porte leur `farm_id`.
-4. Nuit : le compte propriétaire lance `make purge-scope-history`, qui appelle `rf_purge_membership_scope_history()`.
+4. Nuit : le compte propriétaire lance `make purge-scope-history`, qui appelle `rf_purge_membership_scope_history()`. La fonction :
+   - retire les preuves dont l'état ne tient plus (compte rouvert, ferme restaurée) ;
+   - pose une preuve datée de la nuit pour chaque compte clos ET anonymisé (ou absent), et chaque ferme supprimée (ou absente) ;
+   - purge les lignes dont la preuve a plus de 35 jours (compte) ou de 5 ans (ferme) ;
+   - journalise chaque couple purgé, puis supprime les preuves devenues inutiles.
+   Les preuves (`scope_history_retention_proofs`) ne sont écrites que par cette fonction ; rf_app n'a que SELECT. Elles ne dépendent pas
+   d'`audit_log`, que sa propre purge vide à 5 ans.
 
 ## Hypothèse d'attaquant
 
@@ -26,10 +32,11 @@ ferme dont le partage est retiré doit finir par l'effacer.
 | Usurpation (S) | Faire enregistrer l'historique d'un autre compte | La fonction n'enregistre que ce que la base calcule pour ce compte, jamais une ferme fournie par l'appelant | parité, sec-scope-history |
 | Falsification (T) | Insérer, modifier ou supprimer une ligne d'historique | rf_app n'a que SELECT (REVOKE dans la migration, READ_ONLY_TABLES, refus de démarrer en production s'il peut écrire) ; trigger d'ajout seul, même pour le propriétaire | « rf_app ne peut ni insérer… », app-role.spec |
 | Falsification (T) | Ligne d'audit forgée (`removed_farm_ids`) | Le pull ne lit plus `audit_log` | « falsifier » |
-| Falsification (T) | Basculer `users.deleted_at` ou antidater `farms.deleted_at`, purger, remettre (P1, P1b) | Purge non exécutable par rf_app ; condition prouvée par la date d'`audit_log`, que rf_app ne peut pas fournir (INSERT par colonnes sans `at`) ; 35 jours pour un compte, 5 ans pour une ferme | « effacer la trace (P1) », « (P1b) » |
+| Falsification (T) | Basculer `users.deleted_at` ou antidater `farms.deleted_at`, purger, remettre (P1, P1b) ; planter une ligne d'audit et attendre (C-MIN-1) | Purge non exécutable par rf_app. Preuve datée par la purge du propriétaire la première nuit où elle observe l'état, retirée dès qu'elle ne l'observe plus : il faudrait garder le compte d'un tiers clos et anonymisé 35 jours d'affilée, ou la ferme supprimée 5 ans | « effacer la trace (P1, C-MIN-1) », « (P1b) » |
+| Falsification (T) | `DELETE FROM farms` par rf_app (Q2) | Une ferme absente reste nommée à chaque pull tant qu'elle est dans l'historique ; elle ne fuit rien, personne ne la voit | « effacer la ferme (Q2) » |
 | Répudiation (R) | Purge abusive non tracée | Chaque couple purgé est écrit dans `audit_log` (`membership_scope_history` / `purge`) | « conservation et minimisation » |
 | Divulgation (I) | Nommer une ferme jamais partagée avec l'appelant | Ne sont nommées que des fermes enregistrées par un pull ou par l'amorce ; l'amorce est restreinte à la même organisation et à un consentement en vigueur pendant l'adhésion | « falsifier », migrations.e2e (amorce) |
-| Déni de service (D) | Plus de 1000 révocations : la liste est tronquée et une révocation récente n'est jamais nommée | Les fermes changées depuis le dernier pull passent en tête, les autres tournent avec le curseur ; la troncature est journalisée | « borne de 1000 sans famine » |
+| Déni de service (D) | Plus de 1000 révocations : la liste est tronquée et une révocation n'est jamais nommée | Causes nommées une fois (supprimée, détachée) en tête, par version ; si certaines restent dehors, le pull retient le curseur juste avant la première et renvoie has_more : elles sont nommées au pull suivant. Causes nommées à chaque pull ensuite, dans un ordre qui change avec le curseur. Troncature journalisée | « borne de 1000 sans famine », « 1003 fermes détachées (Q4) » |
 | Élévation (E) | Appeler les fonctions internes | EXECUTE retiré à PUBLIC ; rf_app n'a EXECUTE que sur les deux fonctions du pull | migrations.e2e, sec-scope-history |
 | Course (T) | Partage retiré entre la livraison et l'enregistrement | Une seule instruction choisit les fermes livrées et les enregistre | « un partage retiré juste après l'enregistrement… » |
 
@@ -38,11 +45,13 @@ ferme dont le partage est retiré doit finir par l'effacer.
 - rf_app écrit `memberships`, `consents` et `farms`. Il peut créer une visibilité réelle mais passagère, puis appeler les fonctions du pull
   pour n'importe quel compte. La ferme est alors enregistrée, puis nommée. La purge est sans effet pour un téléphone qui ne la détient pas,
   et rf_app lit déjà tout.
-- rf_app peut supprimer physiquement une ferme (DELETE sur `farms`). Une ferme absente ne peut plus être nommée : le téléphone la garde.
-  C'était déjà vrai avec la requête d'avant.
+- Une compromission longue (35 jours, ou 5 ans pour une ferme) qui garde un compte de tiers clos et anonymisé (donc inutilisable par son
+  titulaire, ce qui se voit), puis le rouvre, peut faire purger son historique. Chaque couple purgé reste dans `audit_log`.
 - L'amorce de la migration se fie une dernière fois à `audit_log`, au moment de la migration, avec le compte propriétaire.
 - Une ferme vue seulement par REST entre deux pulls n'est pas enregistrée. Le mobile ne stocke que ce qu'il reçoit par pull.
 - Le pull écrit en base : incompatible avec un réplica en lecture ou une transaction en lecture seule.
+- Au-delà de 1000 causes nommées à chaque pull, avec un curseur qui n'avance pas (aucun changement), l'ordre reste le même : les fermes
+  au-delà attendent le prochain changement. Le cas est journalisé.
 
 ## Dette
 

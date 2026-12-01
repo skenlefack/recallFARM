@@ -650,8 +650,10 @@ export class SyncService {
    */
   async deliveredFarms(user: AuthUser): Promise<{ all: string[]; finance: string[] }> {
     const rows: Array<{ id: string; role: string }> = await this.ds.query(
-      `SELECT o.id, 'owner' AS role FROM (SELECT f.id FROM farms f WHERE f.owner_id = $1 AND f.deleted_at IS NULL ORDER BY f.created_at) o
-       UNION ALL SELECT v.farm_id, v.role FROM rf_sync_record_visible($1) v`,
+      `SELECT d.id, d.role FROM (
+         SELECT f.id, 'owner' AS role FROM farms f WHERE f.owner_id = $1 AND f.deleted_at IS NULL
+         UNION ALL SELECT v.farm_id, v.role FROM rf_sync_record_visible($1) v) d
+       JOIN farms f ON f.id = d.id ORDER BY f.created_at, f.id`,
       [user.id],
     );
     return { all: rows.map((r) => r.id), finance: rows.filter((r) => r.role !== 'veterinaire').map((r) => r.id) };
@@ -663,17 +665,30 @@ export class SyncService {
    * a forged or missing audit line changes nothing, and a vétérinaire made « membre » is named like an agent out of scope.
    * Named: still in the organisation it was seen in (at every pull while the cause holds; the purge is idempotent), deleted or moved away since
    * the last pull (once). Never a farm the caller owns. `delivered` (this pull) can only narrow the answer. Incremental pulls only.
-   * Bounded to 1000: the farms changed since the last pull first, then an order that changes with the cursor (every farm named in turn).
+   * A farm deleted outright (no row left) is named too, at every pull (contre-revue v8 C-MAJ-2).
+   * Bounded to 1000. Causes named once (deleted or moved since the last pull) come first, by version: when some are left out, `cap` is the
+   * version just below the first one left out; the pull then returns server_version <= cap and has_more, so the next pull names them (no
+   * definitive truncation, C-MAJ-3). Causes named at every pull come next, in an order that changes with the cursor.
    * Residue (docs/security/modele-menace-revocation.md): the application role writes memberships and consents, so it can make a real but
-   * short-lived visibility recorded (the farm is then named), or delete a farm outright (it can no longer be named).
+   * short-lived visibility recorded (the farm is then named).
    */
-  private async revokedFarmIds(user: AuthUser, delivered: string[], since: number): Promise<string[]> {
-    if (since <= 0) return [];
-    const rows: Array<{ id: string }> = await this.ds.query(`SELECT id FROM rf_sync_revoked_farm_ids($1, $2::uuid[], $3) AS id`, [user.id, delivered, since]);
+  private async revokedFarmIds(user: AuthUser, delivered: string[], since: number): Promise<{ ids: string[]; cap: number | null }> {
+    if (since <= 0) return { ids: [], cap: null };
+    const rows: Array<{ farm_id: string; once_version: number | null }> = await this.ds.query(
+      `SELECT farm_id, once_version FROM rf_sync_revoked_farm_ids($1, $2::uuid[], $3)`,
+      [user.id, delivered, since],
+    );
+    let cap: number | null = null;
     if (rows.length > REVOKED_MAX) {
-      this.logger.warn(`revoked_farm_ids tronquee a ${REVOKED_MAX} pour le compte ${user.id} : les suivantes viendront aux prochains pulls`);
+      const first = rows[REVOKED_MAX].once_version;
+      cap = first === null ? null : Number(first) - 1;
+      this.logger.warn(
+        cap === null
+          ? `revoked_farm_ids tronquee a ${REVOKED_MAX} pour le compte ${user.id} : les fermes encore nommees a chaque pull tournent avec le curseur`
+          : `revoked_farm_ids tronquee a ${REVOKED_MAX} pour le compte ${user.id} : curseur retenu a ${cap} (has_more) pour nommer la suite au pull suivant`,
+      );
     }
-    return rows.slice(0, REVOKED_MAX).map((r) => r.id);
+    return { ids: rows.slice(0, REVOKED_MAX).map((r) => r.farm_id), cap };
   }
 
   /**
@@ -728,9 +743,14 @@ export class SyncService {
     all.sort((a, b) => a.sync_version - b.sync_version);
     const page = all.slice(0, limit);
     if (all.length > limit) more = true;
-    const serverVersion = more && page.length ? page[page.length - 1].sync_version : cap;
+    let serverVersion = more && page.length ? page[page.length - 1].sync_version : cap;
     const revoked = await this.revokedFarmIds(user, farmIds, since);
-    return { changes: page, server_version: serverVersion, has_more: more, revoked_farm_ids: revoked, ...(manifest ? { params_manifest: manifest } : {}) };
+    if (revoked.cap !== null && revoked.cap < serverVersion) {
+      // Revocations left out by the bound: the cursor stays below them so that the next pull names them (changes above are sent again: idempotent).
+      serverVersion = revoked.cap;
+      more = true;
+    }
+    return { changes: page, server_version: serverVersion, has_more: more, revoked_farm_ids: revoked.ids, ...(manifest ? { params_manifest: manifest } : {}) };
   }
 }
 

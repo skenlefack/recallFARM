@@ -89,6 +89,8 @@ async function sharedFarm(o: string, name = 'Ferme partagee'): Promise<{ owner: 
 }
 const pullAt = async (who: Who, since: number) => (await http.get(`/v1/sync/pull?since=${since}&entities=farms`).set(who.h).expect(200)).body;
 const cursor = async (who: Who) => (await pullAt(who, 0)).server_version as number;
+const proofs = async (subject: string, id: string) =>
+  ((await sql(`SELECT count(*)::int AS n FROM scope_history_retention_proofs WHERE subject = $1 AND subject_id = $2`, [subject, id]))[0].n as number);
 const history = async (userId: string) =>
   (await sql(`SELECT farm_id, first_role FROM membership_scope_history WHERE user_id = $1 ORDER BY farm_id`, [userId])) as Array<{ farm_id: string; first_role: string }>;
 
@@ -124,6 +126,7 @@ describe('m-7 : la decision ne depend plus d une table que le role applicatif pe
     await expect(asApp(`TRUNCATE membership_scope_history`)).rejects.toThrow(/permission denied/);
     // MAJ-1: the purge, the retention predicate and the visibility helper are not callable by the application role.
     await expect(asApp(`SELECT rf_purge_membership_scope_history()`)).rejects.toThrow(/permission denied/);
+    await expect(asApp(`INSERT INTO scope_history_retention_proofs (subject, subject_id) VALUES ('account', $1)`, [agent.id])).rejects.toThrow(/permission denied/);
     await expect(asApp(`SELECT rf_scope_history_purgeable($1, $2)`, [agent.id, farmId])).rejects.toThrow(/permission denied/);
     await expect(asApp(`SELECT * FROM rf_scope_visible_farms($1)`, [agent.id])).rejects.toThrow(/permission denied/);
     // The owner account itself is held by the trigger (only the retention purge may delete, and only what it allows).
@@ -162,21 +165,26 @@ describe('m-7 : la decision ne depend plus d une table que le role applicatif pe
     expect((await pullAt(agent, sv)).revoked_farm_ids).toEqual([farmId]);
   });
 
-  itTwoRoles('effacer la trace (P1) : rf_app clot le compte, tente la purge, rouvre le compte ; meme le cron du proprietaire ne purge rien, la revocation reste vue', async () => {
+  itTwoRoles('effacer la trace (P1, C-MIN-1) : rf_app clot et anonymise le compte, plante une ligne d audit, rouvre le compte ; le cron ne purge rien et retire sa preuve, la revocation reste vue', async () => {
     const o = await org('Coop m-7 P1');
     const { owner, farmId } = await sharedFarm(o);
     const agent = await login();
     await member(agent.id, o, 'agent', [farmId]);
     const sv = await cursor(agent);
     await consent(owner, o, false);
-    await asApp(`UPDATE users SET deleted_at = now() - interval '400 days', account_status = 'cloture' WHERE id = $1`, [agent.id]);
-    await expect(asApp(`SELECT rf_purge_membership_scope_history()`)).rejects.toThrow(/permission denied/);
-    await expect(asApp(`DELETE FROM membership_scope_history WHERE user_id = $1`, [agent.id])).rejects.toThrow(/permission denied/);
-    // The nightly owner purge runs during the window: no deletion line in audit_log older than 35 days (rf_app cannot antedate one).
+    const phone = (await sql(`SELECT phone FROM users WHERE id = $1`, [agent.id]))[0].phone as string;
+    await asApp(`UPDATE users SET deleted_at = now() - interval '400 days', account_status = 'cloture', phone = 'supprime:' || id::text WHERE id = $1`, [agent.id]);
     await asApp(`INSERT INTO audit_log (entity, entity_id, action, actor_role) VALUES ('users', $1, 'delete', 'systeme')`, [agent.id]);
     await expect(asApp(`INSERT INTO audit_log (entity, entity_id, action, at) VALUES ('users', $1, 'delete', now() - interval '1 year')`, [agent.id])).rejects.toThrow(/permission denied/);
+    await expect(asApp(`INSERT INTO scope_history_retention_proofs (subject, subject_id, observed_at) VALUES ('account', $1, now() - interval '1 year')`, [agent.id])).rejects.toThrow(/permission denied/);
+    await expect(asApp(`SELECT rf_purge_membership_scope_history()`)).rejects.toThrow(/permission denied/);
+    // The nightly owner purge runs during the window: it only observes the closure (proof dated tonight), it purges nothing.
     expect(await ownerPurge()).toBe(0);
-    await asApp(`UPDATE users SET deleted_at = NULL, account_status = 'actif' WHERE id = $1`, [agent.id]);
+    expect(await proofs('account', agent.id)).toBe(1);
+    await asApp(`UPDATE users SET deleted_at = NULL, account_status = 'actif', phone = $2 WHERE id = $1`, [agent.id, phone]);
+    // Next night: the account is no longer closed, the proof is withdrawn (the 35 days start again from zero).
+    expect(await ownerPurge()).toBe(0);
+    expect(await proofs('account', agent.id)).toBe(0);
     expect(await history(agent.id)).toEqual([{ farm_id: farmId, first_role: 'agent' }]);
     expect((await pullAt(agent, sv)).revoked_farm_ids).toEqual([farmId]);
   });
@@ -191,8 +199,29 @@ describe('m-7 : la decision ne depend plus d une table que le role applicatif pe
     await asApp(`UPDATE farms SET deleted_at = now() - interval '6 years' WHERE id = $1`, [farmId]);
     await asApp(`INSERT INTO audit_log (entity, entity_id, action) VALUES ('farms', $1, 'delete')`, [farmId]);
     expect(await ownerPurge()).toBe(0);
+    expect(await proofs('farm', farmId)).toBe(1);
     await asApp(`UPDATE farms SET deleted_at = NULL WHERE id = $1`, [farmId]);
+    expect(await ownerPurge()).toBe(0);
+    expect(await proofs('farm', farmId)).toBe(0);
     expect(await history(agent.id)).toEqual([{ farm_id: farmId, first_role: 'agent' }]);
+    expect((await pullAt(agent, sv)).revoked_farm_ids).toEqual([farmId]);
+  });
+
+  itTwoRoles('effacer la ferme (Q2, C-MAJ-2) : DELETE FROM farms par rf_app ; la ferme absente reste nommee a chaque pull', async () => {
+    const o = await org('Coop m-7 Q2');
+    const { owner, farmId } = await sharedFarm(o);
+    const agent = await login();
+    await member(agent.id, o, 'agent', [farmId]);
+    const sv = await cursor(agent);
+    await consent(owner, o, false);
+    expect((await pullAt(agent, sv)).revoked_farm_ids).toEqual([farmId]);
+    await asApp(`DELETE FROM farm_settings WHERE farm_id = $1`, [farmId]);
+    await asApp(`DELETE FROM farms WHERE id = $1`, [farmId]);
+    expect(await sql(`SELECT 1 FROM farms WHERE id = $1`, [farmId])).toEqual([]);
+    const after = await pullAt(agent, sv);
+    expect(after.revoked_farm_ids).toEqual([farmId]);
+    expect((await pullAt(agent, after.server_version)).revoked_farm_ids).toEqual([farmId]); // at every pull, not once
+    expect(await ownerPurge()).toBe(0); // gone for less than 5 years: kept
     expect((await pullAt(agent, sv)).revoked_farm_ids).toEqual([farmId]);
   });
 });
@@ -351,8 +380,33 @@ describe('parite : la visibilite calculee en SQL est celle de AccessService.farm
   });
 });
 
-describe('conservation et minimisation de l historique (loi 2024/017, revue v8 MAJ-1)', () => {
-  it('identifiants, premier role, date ; la purge du proprietaire ne retire qu un compte clos depuis plus de 35 jours (preuve d audit) et une ferme supprimee depuis plus de 5 ans, et journalise chaque couple', async () => {
+describe('plus de 1000 fermes supprimees ou detachees (Q4, contre-revue v8 C-MAJ-3)', () => {
+  it('1003 fermes detachees : toutes nommees en au plus deux pulls (curseur retenu et has_more au premier)', async () => {
+    const o = await org('Coop Q4');
+    const owner = await login();
+    await member(owner.id, o, 'membre');
+    await consent(owner, o);
+    await sql(`INSERT INTO farms (id, owner_id, organisation_id, name, speculations, country, currency)
+               SELECT gen_random_uuid(), $1, $2, 'F' || g, ARRAY['volaille'], 'CM', 'XAF' FROM generate_series(1, 1003) g`, [owner.id, o]);
+    const ids = (await sql(`SELECT id FROM farms WHERE owner_id = $1`, [owner.id])).map((r) => r.id as string);
+    const agent = await login();
+    await member(agent.id, o, 'agent', ids);
+    const sv = (await http.get('/v1/sync/pull?since=0&entities=reminders').set(agent.h).expect(200)).body.server_version as number;
+    await sql(`UPDATE farms SET organisation_id = NULL WHERE owner_id = $1`, [owner.id]); // dissolution: every farm detached
+    const p1 = (await http.get(`/v1/sync/pull?since=${sv}&entities=reminders`).set(agent.h).expect(200)).body;
+    expect(p1.revoked_farm_ids).toHaveLength(1000);
+    expect(p1.has_more).toBe(true);
+    const p2 = (await http.get(`/v1/sync/pull?since=${p1.server_version}&entities=reminders`).set(agent.h).expect(200)).body;
+    expect(p2.revoked_farm_ids).toHaveLength(3);
+    expect(p2.has_more).toBe(false);
+    expect(new Set([...p1.revoked_farm_ids, ...p2.revoked_farm_ids])).toEqual(new Set(ids));
+    // Once named and passed, a detachment is not repeated.
+    expect((await http.get(`/v1/sync/pull?since=${p2.server_version}&entities=reminders`).set(agent.h).expect(200)).body.revoked_farm_ids).toEqual([]);
+  });
+});
+
+describe('conservation et minimisation de l historique (loi 2024/017, revue v8 MAJ-1, contre-revue C-MAJ-1)', () => {
+  it('identifiants, premier role, date ; apres la purge d audit, le cron ne retire qu un compte clos et anonymise depuis plus de 35 jours et une ferme supprimee depuis plus de 5 ans, et journalise chaque couple', async () => {
     const cols = (await sql(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'membership_scope_history' ORDER BY ordinal_position`)).map((r) => r.column_name);
     expect(cols).toEqual(['id', 'user_id', 'farm_id', 'organisation_id', 'first_membership_id', 'first_role', 'created_at']);
     const o = await org('Coop purge');
@@ -367,20 +421,27 @@ describe('conservation et minimisation de l historique (loi 2024/017, revue v8 M
     for (const w of [agent, closed, recent]) await cursor(w);
     expect((await history(agent.id)).length).toBe(2);
     await expect(sql(`DELETE FROM membership_scope_history WHERE user_id = $1`, [closed.id])).rejects.toThrow(/ajout seul/);
-    // Closed 36 days ago, with the deletion line of the nightly job just as old (written by the owner: the application role cannot antedate).
-    await sql(`UPDATE users SET deleted_at = now() - interval '36 days', account_status = 'cloture' WHERE id = $1`, [closed.id]);
-    await sql(`INSERT INTO audit_log (entity, entity_id, action, actor_role, at) VALUES ('users', $1, 'delete', 'systeme', now() - interval '36 days')`, [closed.id]);
-    // Closed 10 days ago: still inside the backups window, kept.
-    await sql(`UPDATE users SET deleted_at = now() - interval '10 days', account_status = 'cloture' WHERE id = $1`, [recent.id]);
-    await sql(`INSERT INTO audit_log (entity, entity_id, action, actor_role, at) VALUES ('users', $1, 'delete', 'systeme', now() - interval '10 days')`, [recent.id]);
-    await sql(`UPDATE farms SET deleted_at = now() - interval '5 years 1 day' WHERE id = $1`, [old.farmId]);
-    await sql(`INSERT INTO audit_log (entity, entity_id, action, at) VALUES ('farms', $1, 'delete', now() - interval '5 years 1 day')`, [old.farmId]);
+    // Account deletions executed (closed AND anonymised), farm deleted; the proofs of nights long past (written by the owner, as the cron did).
+    for (const u of [closed, recent]) {
+      await sql(`UPDATE users SET deleted_at = now() - interval '40 days', account_status = 'cloture', phone = 'supprime:' || id::text WHERE id = $1`, [u.id]);
+    }
+    await sql(`INSERT INTO scope_history_retention_proofs (subject, subject_id, observed_at) VALUES ('account', $1, now() - interval '36 days'), ('account', $2, now() - interval '10 days')`, [closed.id, recent.id]);
+    await sql(`UPDATE farms SET deleted_at = now() - interval '5 years 2 days' WHERE id = $1`, [old.farmId]);
+    await sql(`INSERT INTO audit_log (entity, entity_id, action, at) VALUES ('farms', $1, 'delete', now() - interval '5 years 2 days')`, [old.farmId]);
+    await sql(`INSERT INTO scope_history_retention_proofs (subject, subject_id, observed_at) VALUES ('farm', $1, now() - interval '5 years 1 day')`, [old.farmId]);
+    // The audit purge runs first, every night (GOV-07): the farm's deletion line goes; the history purge does not depend on it.
+    await sql(`SELECT rf_purge_audit_log()`);
+    expect(await sql(`SELECT 1 FROM audit_log WHERE entity = 'farms' AND entity_id = $1 AND action = 'delete'`, [old.farmId])).toEqual([]);
     expect(await ownerPurge()).toBe(2);
     expect(await history(closed.id)).toEqual([]);
-    expect(await history(recent.id)).toEqual([{ farm_id: kept.farmId, first_role: 'agent' }]);
+    expect(await history(recent.id)).toEqual([{ farm_id: kept.farmId, first_role: 'agent' }]); // closed 10 days ago (proof): kept
     expect(await history(agent.id)).toEqual([{ farm_id: kept.farmId, first_role: 'agent' }]);
     const logged = await sql(`SELECT diff FROM audit_log WHERE entity = 'membership_scope_history' AND action = 'purge' AND (diff->>'user_id' = ANY($1))`, [[closed.id, agent.id]]);
     expect(logged.map((r) => `${r.diff.user_id}:${r.diff.farm_id}`).sort()).toEqual([`${agent.id}:${old.farmId}`, `${closed.id}:${kept.farmId}`].sort());
+    // Proofs no line needs any more are dropped; the recent one stays.
+    expect(await proofs('account', closed.id)).toBe(0);
+    expect(await proofs('farm', old.farmId)).toBe(0);
+    expect(await proofs('account', recent.id)).toBe(1);
     expect(await ownerPurge()).toBe(0);
   });
 });

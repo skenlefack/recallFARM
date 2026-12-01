@@ -26,7 +26,7 @@ export const APPEND_ONLY_SERVER_COLUMNS: readonly string[] = ['id', 'at', 'creat
  * DEFINER du pull : une table en ajout seul ecrite par le role applicatif ne suffit pas quand une decision d'acces en depend.
  * Une table de cette liste n'est pas traitee comme « ajout seul » (aucun INSERT par colonnes), meme si elle porte le marqueur.
  */
-export const READ_ONLY_TABLES: readonly string[] = ['typeorm_migrations', 'membership_scope_history'];
+export const READ_ONLY_TABLES: readonly string[] = ['typeorm_migrations', 'membership_scope_history', 'scope_history_retention_proofs'];
 
 /**
  * Fonctions SECURITY DEFINER (migrations 017, 018) : EXECUTE retire a PUBLIC, accorde nommement au role applicatif. La purge de

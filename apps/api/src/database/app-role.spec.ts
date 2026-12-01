@@ -70,8 +70,9 @@ describe('historique de portee en lecture seule pour le role applicatif (m-7)', 
   it('membership_scope_history : SELECT seulement (ni INSERT par colonnes, ni UPDATE, ni DELETE), meme marquee rf:append-only', () => {
     expect(READ_ONLY_TABLES).toEqual(expect.arrayContaining(['typeorm_migrations', 'membership_scope_history']));
     expect(APPEND_ONLY_TABLES).not.toContain('membership_scope_history');
-    expect(sql).toContain("c.relname <> ALL (ARRAY['typeorm_migrations', 'membership_scope_history'])");
-    expect(sql).toContain("AND c.relname = ANY (ARRAY['typeorm_migrations', 'membership_scope_history'])");
+    expect(READ_ONLY_TABLES).toContain('scope_history_retention_proofs');
+    expect(sql).toContain("c.relname <> ALL (ARRAY['typeorm_migrations', 'membership_scope_history', 'scope_history_retention_proofs'])");
+    expect(sql).toContain("AND c.relname = ANY (ARRAY['typeorm_migrations', 'membership_scope_history', 'scope_history_retention_proofs'])");
     expect(sql).toContain('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.%I FROM %I');
     // The append-only loop (which grants INSERT by columns) skips the read-only tables, and runs before the read-only loop.
     expect(sql.indexOf('c.relname <> ALL')).toBeLessThan(sql.indexOf('GRANT INSERT (%s)'));

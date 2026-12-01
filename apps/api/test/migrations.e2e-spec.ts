@@ -367,6 +367,10 @@ describe('migration SyncPushLocks (up / down / up)', () => {
       expect(undone).toEqual(['MembershipScopeHistory1761500000018']);
       expect(await where()).toBe('rf_backup');
       expect(await fns()).toEqual([]);
+      expect((await q<{ t: string | null }>(`SELECT to_regclass('scope_history_retention_proofs')::text AS t`))[0].t).toBeNull();
+      // C-MIN-4: a copy kept by the first version of the branch (membership_id, role) is renamed when taken back.
+      await q(`ALTER TABLE rf_backup.membership_scope_history RENAME COLUMN first_role TO role`);
+      await q(`ALTER TABLE rf_backup.membership_scope_history RENAME COLUMN first_membership_id TO membership_id`);
       // Out of reach of the application role during the rollback window.
       const role = process.env.DB_APP_ROLE;
       if (role) expect((await q<{ ok: boolean }>(`SELECT has_schema_privilege($1, 'rf_backup', 'USAGE') AS ok`, [role]))[0].ok).toBe(false);
@@ -379,6 +383,8 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     }
     expect(await where()).toBe('public');
     expect((await q<{ n: number }>(`SELECT count(*)::int AS n FROM pg_namespace WHERE nspname = 'rf_backup'`))[0].n).toBe(0);
+    expect((await q<{ n: number }>(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'membership_scope_history' AND column_name IN ('first_role', 'first_membership_id')`))[0].n).toBe(2);
+    expect((await q<{ t: string | null }>(`SELECT to_regclass('scope_history_retention_proofs')::text AS t`))[0].t).toBe('scope_history_retention_proofs');
     expect(await fns()).toEqual(allFns);
     expect(await recorded()).toEqual([seeing, removed, vet, pulled].sort());
     expect(await recorded(farmB)).toEqual([]);
@@ -391,6 +397,9 @@ describe('migration SyncPushLocks (up / down / up)', () => {
       await runMigrations(TEST_DB);
       expect(await priv('SELECT')).toBe(true);
       for (const p of ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) expect(await priv(p)).toBe(false);
+      for (const p of ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) {
+        expect((await q<{ ok: boolean }>(`SELECT has_table_privilege($1, 'scope_history_retention_proofs', $2) AS ok`, [role, p]))[0].ok).toBe(false);
+      }
       expect((await q<{ n: number }>(`SELECT count(*)::int AS n FROM information_schema.column_privileges WHERE grantee = $1 AND table_name = 'membership_scope_history' AND privilege_type = 'INSERT'`, [role]))[0].n).toBe(0);
       const exec = async (fn: string) => (await q<{ ok: boolean }>(`SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok`, [role, fn]))[0].ok;
       expect(await exec('rf_sync_record_visible(uuid)')).toBe(true);

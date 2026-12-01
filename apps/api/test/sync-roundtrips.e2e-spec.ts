@@ -48,6 +48,9 @@ pg.Client.prototype.query = function (...args: unknown[]) {
   const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text ?? '';
   if (trace) trace.push(text.slice(0, 80));
   if (text.includes('sync_push_locks')) leaseTrips++;
+  // AuthGuard refreshes users.last_active_at at most once every 5 minutes per user, without waiting: not a cost of the sync protocol, and it
+  // made the exact bounds flaky on a slow machine (a measured request falling more than 5 minutes after the previous refresh).
+  else if (text.startsWith('UPDATE users SET last_active_at')) return origQuery.apply(this, args);
   else roundTrips++;
   return origQuery.apply(this, args);
 };
