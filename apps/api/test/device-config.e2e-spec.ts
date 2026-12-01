@@ -9,7 +9,7 @@ import { tmpdir } from 'os';
 import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { Repository } from 'typeorm';
+import type { EntityManager, Repository } from 'typeorm';
 import { RESET_SQL, appUrl } from './db-harness';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
@@ -33,7 +33,8 @@ const { runMigrations } = require('../src/database/data-source');
 const { createApp } = require('../src/bootstrap');
 const { runSeed } = require('../src/seed/seed');
 const { Device } = require('../src/database/entities');
-const { hashKey } = require('../src/alerts/alerts.service');
+const { hashKey, AlertsService } = require('../src/alerts/alerts.service');
+const { DeviceConfigSubscriber, DEVICE_CONFIG_SQL_MESSAGE } = require('../src/alerts/device-config');
 const { DataSource } = require('typeorm');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
@@ -101,9 +102,45 @@ afterAll(async () => {
 });
 
 describe('devices.config : expressions controlees a l’ecriture (Q-PAR-WF-05 (e))', () => {
-  it('le seed a ecrit ses capteurs (expressions valides, garde traversee)', async () => {
-    const { rows } = await owner.query(`SELECT count(*)::int AS n FROM devices WHERE config ? 'warn_when'`);
-    expect(rows[0].n).toBeGreaterThan(0);
+  it('la garde est enregistree une seule fois sur la DataSource de l’API (celle du seed)', () => {
+    const subs = app.get(DataSource).subscribers.filter((s: unknown) => s instanceof DeviceConfigSubscriber);
+    expect(subs).toHaveLength(1);
+  });
+
+  it('insert d’un tableau [valide, invalide] : 422, aucune ligne ecrite', async () => {
+    const a = sensor({ warn_when: 'reading.value > 31' });
+    const b = sensor({ warn_when: exprOfLength(1001) });
+    expect((await refusal(repo.insert([a, b]))).status).toBe(422);
+    expect(await storedConfig(a.id)).toBeUndefined();
+    expect(await storedConfig(b.id)).toBeUndefined();
+  });
+
+  it('upsert, QueryBuilder update et transaction : refuses ; la transaction est annulee', async () => {
+    const d = sensor({ warn_when: 'reading.value > 31' });
+    await repo.insert(d);
+    expect((await refusal(repo.upsert({ ...d, config: { warn_when: 'reading.value >' } }, ['id']))).status).toBe(422);
+    const qb = repo.createQueryBuilder().update().set({ config: { alert: { when: exprOfLength(1001) } } }).where('id = :id', { id: d.id });
+    expect((await refusal(qb.execute())).status).toBe(422);
+    const t = sensor({ warn_when: 'reading.value > 1' });
+    const tx = app.get(DataSource).transaction(async (em: EntityManager) => {
+      await em.insert(Device, t);
+      await em.save(Device, { ...d, config: { warn_when: 'frobnicate(1)' } });
+    });
+    const r = await refusal(tx);
+    expect(r.body).toMatchObject({ error: { fields: { 'config.warn_when': 'Fonction inconnue : frobnicate.' } } });
+    expect(await storedConfig(t.id)).toBeUndefined();
+    expect(await storedConfig(d.id)).toEqual({ warn_when: 'reading.value > 31' });
+  });
+
+  it('config ecrite par une expression SQL : refusee avec un message dedie', async () => {
+    const d = sensor({ warn_when: 'reading.value > 31' });
+    await repo.insert(d);
+    const qb = repo.createQueryBuilder().update().set({ config: () => `config || '{"threshold": 3}'::jsonb` }).where('id = :id', { id: d.id });
+    expect(await refusal(qb.execute())).toEqual({
+      status: 422,
+      body: { error: { code: 'VALIDATION_ERROR', message: 'Règle du capteur invalide', fields: { config: DEVICE_CONFIG_SQL_MESSAGE } } },
+    });
+    expect(await storedConfig(d.id)).toEqual({ warn_when: 'reading.value > 31' });
   });
 
   it('1 000 unites acceptees (warn_when et alert.when), stockees telles quelles', async () => {
@@ -171,13 +208,43 @@ describe('devices.config : expressions controlees a l’ecriture (Q-PAR-WF-05 (e
     const tile = live.body.tiles.find((t: { device_id: string }) => t.device_id === id);
     expect(tile).toMatchObject({ name: 'Sonde ancienne', value: 35, status: 'normal' });
     await http.post('/v1/ingest/telemetry').set('x-device-key', 'rf-e2e-ancienne').send({ device_id: id, metric: 'temperature', value: 36 }).expect(202);
+    expect((await owner.query(`SELECT last_value, config FROM devices WHERE id = $1`, [id])).rows[0]).toEqual({ last_value: 36, config: bad });
     // A write without config is not checked: the old sensor stays updatable (name, last value...).
     await repo.update(id, { name: 'Sonde ancienne (renommee)' });
     expect((await owner.query(`SELECT name, config FROM devices WHERE id = $1`, [id])).rows[0]).toEqual({ name: 'Sonde ancienne (renommee)', config: bad });
+    // save with the stored row known: other keys change (or an undefined key, which jsonb does not store); the old rule is untouched.
+    const loaded = (await repo.findOneByOrFail({ id })) as DeviceRow;
+    await repo.save({ ...loaded, config: { ...bad, threshold: 40, note: undefined } });
+    expect(await storedConfig(id)).toEqual({ ...bad, threshold: 40 });
     // Correcting its rule goes through the guard.
     expect((await refusal(repo.update(id, { config: bad }))).status).toBe(422);
     await repo.update(id, { config: { alert: { when: 'reading.value > 34', for: '0m' } } });
     const after = await http.get(`/v1/farms/${farmId}/live`).set(auth()).expect(200);
     expect(after.body.tiles.find((t: { device_id: string }) => t.device_id === id).status).toBe('critique');
+  });
+
+  it('ingestion : une config modifiee entre le chargement et l’ecriture survit, sans 422 (mise a jour ciblee, revue M1)', async () => {
+    const id = randomUUID();
+    await owner.query(
+      `INSERT INTO devices (id, farm_id, type, name, metric, unit, config, key_hash, status, last_seen_at, last_value)
+       VALUES ($1, $2, 'sensor', 'Sonde concurrente', 'temperature', '°C', $3, $4, 'en_ligne', now(), 20)`,
+      [id, farmId, JSON.stringify({ warn_when: 'reading.value >' }), hashKey('rf-e2e-concurrente')],
+    );
+    const fixed = { warn_when: 'reading.value > 30', alert: { when: 'reading.value > 40', for: '0m' } };
+    const alerts = app.get(AlertsService);
+    const original = alerts.deviceRule.bind(alerts);
+    // deviceRule runs after the device is loaded and before it is written: the rule is corrected meanwhile.
+    const spy = jest.spyOn(alerts, 'deviceRule').mockImplementationOnce(async (farm: unknown, d: unknown) => {
+      await owner.query(`UPDATE devices SET config = $2 WHERE id = $1`, [id, JSON.stringify(fixed)]);
+      return original(farm, d);
+    });
+    try {
+      await http.post('/v1/ingest/telemetry').set('x-device-key', 'rf-e2e-concurrente').send({ device_id: id, metric: 'temperature', value: 25 }).expect(202);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+    const row = (await owner.query(`SELECT last_value, status, config FROM devices WHERE id = $1`, [id])).rows[0];
+    expect(row).toEqual({ last_value: 25, status: 'en_ligne', config: fixed });
   });
 });

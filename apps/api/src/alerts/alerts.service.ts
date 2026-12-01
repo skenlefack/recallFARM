@@ -241,7 +241,13 @@ export class AlertsService {
         }
       }
     }
-    await this.db.getRepository(Device).save(device);
+    // Targeted update: the readings never rewrite config (a rule changed meanwhile survives, an old invalid rule is not re-checked).
+    await this.db.getRepository(Device).update(device.id, {
+      last_seen_at: device.last_seen_at,
+      last_value: device.last_value,
+      status: device.status,
+      breach_since: device.breach_since,
+    });
     await gatewayUpdate;
     return { accepted: true, device_id: device.id, alert_id: alert?.id ?? null };
   }
