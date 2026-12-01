@@ -536,14 +536,16 @@ le studio la contrôle en plus (§7.6).
        préfixe de messages précis tel que chaque paire qu'il laisse non couverte garde son message générique dans le
        plafond (places réservées aux génériques) ; si aucun arrangement ne le permet, la moitié des places va aux messages
        précis, et le résumé regroupe les paires coupées par état cible.
-       Garantie : **chaque paire à risque est nommée dans un message, ou sa cible figure dans le résumé ; le résumé est
-       borné** (revue N14). Le résumé prend la forme « vers T depuis k états (s1, s2, …) » :
+       Garantie : **chaque paire à risque est nommée dans un message, ou sa cible figure dans le résumé, ou elle est
+       comptée dans « et N autres cibles » ; le résumé est borné ; le message d'interruption et les génériques
+       restent** (revue N14). Un message précis ne couvre que les cibles qu'il affiche (les 10 premières) : une paire
+       dont la cible est au-delà garde son générique. Le résumé prend la forme « vers T depuis k états (s1, s2, …) » :
        - au plus 10 noms par groupe, puis « … (+N) » ;
        - au plus 50 groupes et 8 000 caractères, puis « … et N autres cibles ».
 
        Toutes les listes des messages de contournement sont bornées de la même façon :
        - noms d'état et codes affichés coupés à 64 caractères ;
-       - textes de garde coupés à 120 caractères ;
+       - textes de garde coupés à 120 caractères, listés « a », « b », … (+N) ;
        - au plus 10 noms par liste.
 
        Le rapport de contournement d'une validation, stocké dans `ParamTestRun.report`, reste ainsi sous 32 Ko dans le
@@ -558,8 +560,10 @@ le studio la contrôle en plus (§7.6).
        est émis, puis le générique pour chaque paire nouvelle ou affaiblie non libre, sans l'exception de couverture.
     *[Points 2 à 4 contresignés par l'architecte le 2026-12-01 (revue N11, N12, N13). Le budget de 15 millions est
     accepté : l'unité compte désormais les mots des ensembles de bits, environ 150 ms, chaque validation mesurée sous
-    108 ms. Le repli est sûr à lui seul par l'argument du point 2 (N8), sans exception de couverture. Écart N13 accepté :
-    la garantie devient « chaque paire à risque est nommée », dans un message ou dans le résumé.]*
+    108 ms. Le repli est sûr à lui seul par l'argument du point 2 (N8), sans exception de couverture. Écart N13 accepté.
+    Garantie mise à jour après N14 (à revalider) : chaque paire à risque est nommée dans un message, ou sa cible figure
+    dans le résumé, ou elle est comptée dans « et N autres cibles » ; le résumé est borné ; le message d'interruption et
+    les génériques restent.]*
     Calcul (aucun blocage de la boucle d'événements) : graphes sur les **paires d'états** (transitions parallèles
     regroupées, P ≤ V² paires) avec identifiants entiers et gardes en ensembles de bits (W = ⌈G / 32⌉ mots).
     Élagage sûr : seules les paires du workflow résolu **nouvelles ou affaiblies** (absentes au-dessus, ou portant une

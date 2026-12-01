@@ -626,7 +626,8 @@ function bypassMessages(up: unknown, resolved: unknown, budget: number): BypassR
           }
         }
         for (const [g, ts] of [...byGuard].sort((a, b) => a[0] - b[0])) {
-          covers.push(ts.map((t) => `${names[f]}>${t}`));
+          // Only the targets the message displays are covered (the others get their generic or reach the summary).
+          covers.push(ts.slice(0, LIST_MAX).map((t) => `${names[f]}>${t}`));
           out.push({ path, message: `garde « ${clip(guardText[g], GUARD_MAX)} » contournée : depuis ${shown(names[f])}, ${listed(ts)} reste atteignable sans elle, alors que le niveau supérieur l'exige ; ${ADVICE}` });
         }
       }
@@ -667,7 +668,7 @@ function bypassMessages(up: unknown, resolved: unknown, budget: number): BypassR
         if (cached(gft)[t]) anyGuard.push(names[t]);
       }
       if (anyGuard.length) {
-        covers.push(anyGuard.map((t) => `${names[f]}>${t}`));
+        covers.push(anyGuard.slice(0, LIST_MAX).map((t) => `${names[f]}>${t}`));
         out.push({ path, message: `gardes contournées : depuis ${shown(names[f])}, ${listed(anyGuard)} reste atteignable sans aucune des gardes des chemins du niveau supérieur ; ${ADVICE}` });
       }
       // Targets the upper level does not reach from f, but reaches through guarded transitions from other states.
@@ -679,8 +680,9 @@ function bypassMessages(up: unknown, resolved: unknown, budget: number): BypassR
         if (!into.some((x) => x !== 0) || !cached(into)[t]) continue;
         const gs = guardText.filter((_, g) => has(into, 0, g));
         covers.push([`${names[f]}>${names[t]}`]);
-        const gsShown = gs.slice(0, LIST_MAX).map((x) => clip(x, GUARD_MAX)).join(' », « ') + (gs.length > LIST_MAX ? ` », … (+${gs.length - LIST_MAX}) « ` : '');
-        out.push({ path, message: `garde contournée : depuis ${shown(names[f])}, ${shown(names[t])} devient atteignable sans les gardes qui seules y mènent au niveau supérieur (« ${gsShown} ») ; ${ADVICE}` });
+        // « a », « b », … (+N)
+        const gsShown = gs.slice(0, LIST_MAX).map((x) => `« ${clip(x, GUARD_MAX)} »`).join(', ') + (gs.length > LIST_MAX ? `, … (+${gs.length - LIST_MAX})` : '');
+        out.push({ path, message: `garde contournée : depuis ${shown(names[f])}, ${shown(names[t])} devient atteignable sans les gardes qui seules y mènent au niveau supérieur (${gsShown}) ; ${ADVICE}` });
       }
     }
   } catch (e) {

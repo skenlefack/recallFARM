@@ -541,6 +541,40 @@ describe('workflowIssues — warnings', () => {
         expect(bypassing[BYPASS_MESSAGE_CAP].message).toMatch(/^contournements : et \d+ autres avertissements non détaillés pour ce workflow ; paires non détaillées : vers s\d+ depuis \d+ états \(s\d+, /);
       });
 
+      it('a precise message naming more than 10 targets covers only the 10 it displays: the others keep their generic', () => {
+        const ts = Array.from({ length: 15 }, (_, i) => `t${i + 1}`);
+        const G4 = 'subject.g == 1';
+        const up = pack('global', [{
+          kind: 'workflow', code: 'w', states: ['s0', 'h', ...ts, 'fin'], initial: 's0', final: ['fin'], override: { transitions: { policy: 'ajout_seulement' } },
+          transitions: [{ code: 'g', from: ['s0'], to: 'h', guard: G4 }, ...ts.map((t) => ({ code: `h_${t}`, from: ['h'], to: t })), { code: 'fin', from: ts, to: 'fin' }],
+        }], 'global.fan');
+        const w = issues(pack('org', [{ kind: 'workflow', code: 'w', transitions: ts.map((t) => ({ code: `z_${t}`, from: ['s0'], to: t })) }]), [up]).warnings;
+        const msgs = w.filter(precise);
+        expect(msgs).toHaveLength(1);
+        const listedPart = msgs[0].message.split(' reste')[0].replace(`garde « ${G4} » contournée : depuis s0, `, '');
+        expect(listedPart).toMatch(/, … \(\+6\)$/); // 16 targets (t1..t15 and fin), 10 displayed
+        const displayed = listedPart.replace(/, … \(\+6\)$/, '').split(', ');
+        expect(displayed).toHaveLength(10);
+        const generics = w.filter(generic).map((x) => x.message.split(',')[0]);
+        // Every target is either displayed by the precise message or has its own generic warning (none was emitted before).
+        for (const t of ts) expect(displayed.includes(t) || generics.includes(`surcharge d'un workflow gardé (s0 → ${t}`)).toBe(true);
+        expect(generics.length).toBeGreaterThan(0);
+        expect(generics.every((g) => !displayed.includes(g.replace("surcharge d'un workflow gardé (s0 → ", '')))).toBe(true);
+      });
+
+      it('more than 10 guards in « cible nouvelle » are listed as « a », « b », … (+N)', () => {
+        const into = Array.from({ length: 12 }, (_, i) => ({ code: `in${i}`, from: [`x${i}`], to: 't', guard: `subject.k == ${i}` }));
+        const states = ['s0', 'a', 't', 'fin', ...into.map((_, i) => `x${i}`)];
+        const up = pack('global', [{
+          kind: 'workflow', code: 'w', states, initial: 's0', final: ['fin'], override: { transitions: { policy: 'ajout_seulement' } },
+          transitions: [{ code: 'sa', from: ['s0'], to: 'a' }, { code: 'af', from: ['a'], to: 'fin' }, { code: 'tf', from: ['t'], to: 'fin' }, ...into, ...into.map((_, i) => ({ code: `sx${i}`, from: ['s0'], to: `x${i}`, guard: `subject.e == ${i}` }))],
+        }], 'global.into');
+        const w = issues(pack('org', [{ kind: 'workflow', code: 'w', transitions: [{ code: 'z', from: ['a'], to: 't' }] }]), [up]).warnings;
+        const m = w.find((x) => x.message.startsWith('garde contournée : depuis a, t')) as { message: string };
+        expect(m.message).toContain('(« subject.k == 0 », « subject.k == 1 »');
+        expect(m.message).toContain('« subject.k == 9 », … (+2)) ;');
+      });
+
       /** Bypass part of a validation report (what ParamTestRun.report stores for it), serialised. */
       const bypassReport = (r: ReturnType<typeof validatePack>) =>
         JSON.stringify(r.warnings.filter((w) => precise(w) || generic(w) || w.message.startsWith('contournements') || w.message.startsWith('analyse interrompue')));
