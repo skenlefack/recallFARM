@@ -14,6 +14,7 @@ import { evaluate, evaluateCondition } from '../params/expr';
 import { ParamsService } from '../params/params.service';
 import { MessagingService } from '../notifications/messaging.service';
 import { SubjectInfo } from '../health/subjects.service';
+import { registerDeviceConfigGuard } from './device-config';
 
 export const ALERT_OPEN = ['ouverte', 'escaladee', 'acquittee'];
 const COOLDOWN_MS = 3600_000; // RG-IOT-01
@@ -45,7 +46,10 @@ export class AlertsService {
     private readonly params: ParamsService,
     private readonly messaging: MessagingService,
     private readonly kv: KvService,
-  ) {}
+  ) {
+    // Every ORM write of devices.config is checked (expressions parsed, <= 1 000 UTF-16 units): Q-PAR-WF-05 (e).
+    registerDeviceConfigGuard(ds);
+  }
 
   serialize(a: AlertEvent & { farm_name?: string | null }) {
     const tv = (a.trigger_value ?? {}) as Record<string, unknown>;
