@@ -139,6 +139,19 @@ describe('override policies (RG-PAR-01)', () => {
 describe('alert parameters (params.<key>)', () => {
   const rule = (params: Record<string, unknown>, override?: Record<string, OverridePolicy>) => ({ kind: 'alert_rule', code: 'r', params, ...(override ? { override } : {}) });
 
+  it('refuses a non-object params when an existing threshold is governed (params.<key>, else <key>) (Q-PAR-WF-05 f)', () => {
+    const rule = (params: unknown, override: Record<string, unknown>): ParamObject => ({ kind: 'alert_rule', code: 'r', params, override } as unknown as ParamObject);
+    const refused = resolvePacks([pack('global.a', 'global', [rule({ seuil: 2 }, { seuil: { policy: 'bornee', min: 1, max: 3 } })])], { 'alert_rule:r': { params: 5 } });
+    expect(getObject<ParamObject>(refused, 'alert_rule', 'r')!.params).toEqual({ seuil: 2 });
+    expect(refused.rejected).toEqual([{ kind: 'alert_rule', code: 'r', property: 'params', by_pack: 'ferme', reason: 'verrouillee' }]);
+    // params.<key> libre wins over <key> verrouillee: not governed, replaced.
+    const free = resolvePacks([pack('global.a', 'global', [rule({ seuil: 2 }, { 'params.seuil': { policy: 'libre' }, seuil: { policy: 'verrouillee' } })])], { 'alert_rule:r': { params: 5 } });
+    expect(getObject<ParamObject>(free, 'alert_rule', 'r')!.params).toBe(5);
+    // No existing params object: no existing key is governed, replaced.
+    const none = resolvePacks([pack('global.a', 'global', [rule(null, { seuil: { policy: 'verrouillee' } })])], { 'alert_rule:r': { params: { seuil: 9 } } });
+    expect(getObject<ParamObject>(none, 'alert_rule', 'r')!.params).toEqual({ seuil: 9 });
+  });
+
   it('governs each threshold by params.<key> or <key>', () => {
     const lower = rule({ seuil: 2, delai: 30 }, { 'params.seuil': { policy: 'bornee', min: 1, max: 5 }, delai: { policy: 'verrouillee' } });
     const r = resolvePacks([pack('global.a', 'global', [lower]), pack('pays.B', 'pays', [rule({ seuil: 9, delai: 60, libre: 1 })])]);
@@ -187,10 +200,27 @@ describe('nested objects governed by dotted policies', () => {
     expect(r.rejected).toEqual([expect.objectContaining({ property: 'quiet.start', reason: 'verrouillee' })]);
   });
 
-  it('replaces the value wholesale when it is not an object', () => {
+  it('refuses a non-object value when a dotted policy restricts (Q-PAR-WF-05 f), replaces it when every dotted policy is libre', () => {
     const lower = nested({ quiet: { start: '20:00' } }, { 'quiet.start': { policy: 'verrouillee' } });
     const r = resolvePacks([pack('global.a', 'global', [lower]), pack('pays.B', 'pays', [nested({ quiet: 'off' })])]);
-    expect(getObject<ParamObject>(r, 'cfg', 'c')!.quiet).toBe('off');
+    expect(getObject<ParamObject>(r, 'cfg', 'c')!.quiet).toEqual({ start: '20:00' });
+    expect(r.rejected).toEqual([{ kind: 'cfg', code: 'c', property: 'quiet', by_pack: 'pays.B@1.0.0', reason: 'verrouillee' }]);
+    const free = nested({ quiet: { start: '20:00' } }, { 'quiet.start': { policy: 'libre' }, 'quiet.end': null as never });
+    const f = resolvePacks([pack('global.a', 'global', [free]), pack('pays.B', 'pays', [nested({ quiet: 'off' })])]);
+    expect(getObject<ParamObject>(f, 'cfg', 'c')!.quiet).toBe('off');
+    expect(f.rejected).toEqual([]);
+  });
+
+  it('an object over a missing value or a non-object is refused too; any non-libre form restricts (Q-PAR-WF-05 f)', () => {
+    const lower = nested({ quiet: 'off' }, { 'quiet.start': { policy: 'bornee', min: 1 }, 'other.x': { policy: 'verrouillee' } });
+    const r = resolvePacks([pack('global.a', 'global', [lower])], { 'cfg:c': { quiet: { start: 5 }, other: { x: 1 } } });
+    expect(getObject<ParamObject>(r, 'cfg', 'c')).toMatchObject({ quiet: 'off' });
+    expect(getObject<ParamObject>(r, 'cfg', 'c')!.other).toBeUndefined();
+    expect(r.rejected.map((x) => x.property)).toEqual(['quiet', 'other']);
+    const odd = nested({ quiet: { start: 1 } }, { 'quiet.start': 'texte' as never });
+    expect(resolvePacks([pack('global.a', 'global', [odd])], { 'cfg:c': { quiet: null } }).rejected).toEqual([
+      { kind: 'cfg', code: 'c', property: 'quiet', by_pack: 'ferme', reason: 'verrouillee' },
+    ]);
   });
 });
 

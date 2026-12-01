@@ -110,6 +110,21 @@ function checkPolicy(
   }
 }
 
+/** A policy that can restrict a value: present (not null) and not `libre` (Q-PAR-WF-05 f). */
+function restricts(p: unknown): boolean {
+  return p !== undefined && p !== null && !(isPlainObject(p) && p.policy === 'libre');
+}
+
+/**
+ * The shape of [prop] is governed (Q-PAR-WF-05 f, ENGINES.md §1): a dotted policy `<prop>.<key>` that restricts, or,
+ * for `params`, an existing key whose policy (`params.<key>`, else `<key>`) restricts. Such a property only accepts an
+ * object over an object; any other value would bypass those policies.
+ */
+function governedShape(policies: Record<string, OverridePolicy>, prop: string, old: unknown): boolean {
+  if (Object.entries(policies).some(([k, p]) => k.startsWith(`${prop}.`) && restricts(p))) return true;
+  return prop === 'params' && isPlainObject(old) && Object.keys(old).some((k) => restricts(policies[`params.${k}`] ?? policies[k]));
+}
+
 function mergeInto(entry: Entry, inc: ParamObject, byPack: string, rejected: Rejection[]): void {
   const cur = entry.obj;
   const reject = (property: string, reason: string) =>
@@ -178,6 +193,9 @@ function mergeInto(entry: Entry, inc: ParamObject, byPack: string, rejected: Rej
           accepted = true;
         } else reject(`${prop}.${k}`, res.reason!);
       }
+    } else if (governedShape(entry.policies, prop, cur[prop])) {
+      // Old or new value not an object under a governed shape: the whole property is refused (Q-PAR-WF-05 f).
+      reject(prop, 'verrouillee');
     } else {
       cur[prop] = value;
       accepted = true;
