@@ -544,7 +544,10 @@ le studio la contrôle en plus (§7.6).
        que les paires visitées. L'analyse précise s'arrête au-delà du budget, ou dès qu'il y a plus de 2 000 paires
        nouvelles ou affaiblies. Rien de partiel n'est gardé : un message « analyse interrompue : workflow trop complexe »
        est émis, puis le générique pour chaque paire nouvelle ou affaiblie non libre, sans l'exception de couverture.
-    *[Points 2 à 4 modifiés après contre-signature (revue N11, N12, N13) : à revalider par l'architecte.]*
+    *[Points 2 à 4 contresignés par l'architecte le 2026-12-01 (revue N11, N12, N13). Le budget de 15 millions est
+    accepté : l'unité compte désormais les mots des ensembles de bits, environ 150 ms, chaque validation mesurée sous
+    108 ms. Le repli est sûr à lui seul par l'argument du point 2 (N8), sans exception de couverture. Écart N13 accepté :
+    la garantie devient « chaque paire à risque est nommée », dans un message ou dans le résumé.]*
     Calcul (aucun blocage de la boucle d'événements) : graphes sur les **paires d'états** (transitions parallèles
     regroupées, P ≤ V² paires) avec identifiants entiers et gardes en ensembles de bits (W = ⌈G / 32⌉ mots).
     Élagage sûr : seules les paires du workflow résolu **nouvelles ou affaiblies** (absentes au-dessus, ou portant une
@@ -563,12 +566,12 @@ le studio la contrôle en plus (§7.6).
     repli) ; test « worst cases » de `pack-workflow-validation.spec.ts`. Mesure de temps en banc facultatif
     (`WORKFLOWS_BENCH=1`) sur le poste de dev partagé : chaque validation tient en 108 ms au plus, repli compris. Avant
     le budget, le pire cas prenait 3,8 s (sonde n7 : 99 + 100 transitions à `from` denses).
-    *[Mesure modifiée après contre-signature (revue N11) : à revalider. La suite « budget de production » de
-    requests.md est faite.]*
+    *[Mesure contresignée le 2026-12-01 (revue N11). La suite « budget de production » de requests.md est faite.]*
     Ces avertissements ne sont qu'une **aide** : seul `transitions: verrouillee` au niveau qui définit le workflow
     garantit qu'une garde ne peut pas être contournée.
-    Précision de l'architecte, dépassée depuis N9 et N12 (à revalider) : l'avertissement générique n'est plus un repli
-    par workflow mais un message **par paire** non couverte (point 2).
+    Précision de l'architecte (mise à jour après N9 et N12) : l'avertissement générique n'est plus un repli par
+    workflow mais un message **par paire** non couverte (point 2). Une paire est couverte seulement si un message précis
+    affiché nomme sa cible depuis sa source.
     *[Contre-signé par l'architecte le 2026-12-01 après la contre-revue v8-workflows (N1, N6, règle de la garde
     obligatoire, G(f, T), calcul) : argument d'élagage vérifié (contournement depuis un état qui n'est pas une source
     signalé), cas facture signalé, pire cas à 93 ms de CPU.]*
