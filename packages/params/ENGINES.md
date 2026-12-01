@@ -548,8 +548,12 @@ le studio la contrôle en plus (§7.6).
     l'architecte (test « worst cases » de `pack-workflow-validation.spec.ts`, borne 500 ms, mesures affichées).
     Ces avertissements ne sont qu'une **aide** : seul `transitions: verrouillee` au niveau qui définit le workflow
     garantit qu'une garde ne peut pas être contournée.
-    *[Modifié après la contre-revue v8-workflows (N1, N6, règle de la garde obligatoire, G(f, T) et calcul demandés par
-    l'architecte) : texte contresigné, à revalider par l'architecte.]*
+    Précision de l'architecte : l'avertissement générique est un repli **par workflow** ; un workflow qui porte déjà un
+    avertissement précis n'en reçoit pas, et c'est au niveau du workflow que « tout contournement produit au moins un
+    avertissement » est garanti.
+    *[Contre-signé par l'architecte le 2026-12-01 après la contre-revue v8-workflows (N1, N6, règle de la garde
+    obligatoire, G(f, T), calcul) : argument d'élagage vérifié (contournement depuis un état qui n'est pas une source
+    signalé), cas facture signalé, pire cas à 93 ms de CPU.]*
   - robustesse : la validation ne lève jamais sur un brouillon mal formé (objet non objet, résolution impossible) ;
     les tests et simulations du studio portent sur les objets lisibles (`resolvableDoc`), les autres sont signalés ;
   - **forme antérieure** : un objet `workflow` strictement identique (égalité profonde) à l'objet de même code de la
