@@ -6,12 +6,14 @@ import { PackDoc, ParamObject } from './types';
 /** Object kinds read by the reminder engine (RemindersService.compute / recompute, entitlements of the channel plan). */
 export const REMINDER_ENGINE_KINDS: readonly string[] = ['vaccination_protocol', 'disease', 'reminder_plan', 'plan'];
 
-type EngineObject = { kind: string; code: string; json: string };
+type EngineObject = { kind: string; code: string; json: string; content: string };
 
 function engineObjects(doc: PackDoc | null): Map<string, EngineObject> {
   const out = new Map<string, EngineObject>();
   for (const o of doc?.objects ?? []) {
-    if (REMINDER_ENGINE_KINDS.includes(o.kind)) out.set(objectKey(o), { kind: o.kind, code: o.code, json: canonicalJson(o) });
+    if (!REMINDER_ENGINE_KINDS.includes(o.kind)) continue;
+    const { override: _policies, ...content } = o;
+    out.set(objectKey(o), { kind: o.kind, code: o.code, json: canonicalJson(o), content: canonicalJson(content) });
   }
   return out;
 }
@@ -31,12 +33,23 @@ function diseasesOf(p: ParamObject): Set<string> {
  * - a reminder plan or a subscription plan changed: every served protocol;
  * - nothing else matters (phone block, message text...). Nothing served before: every object of [after] counts
  *   as changed. Sorted, unique.
+ * An object whose only change is its `override` (policies) only changes what farm settings may do (Q-PAR-WF-06,
+ * ADR-007): it counts only when some farm setting targets it ([farmTargets]: object keys present in at least one
+ * `farm_settings.overrides`), so a policy change does not recompute every subject of the park.
  */
-export function protocolsToRecompute(before: PackDoc | null, after: PackDoc, served: PackDoc[] = before ? [before, after] : [after]): string[] {
+export function protocolsToRecompute(
+  before: PackDoc | null,
+  after: PackDoc,
+  served: PackDoc[] = before ? [before, after] : [after],
+  farmTargets: ReadonlySet<string> = new Set(),
+): string[] {
   const a = engineObjects(after);
   const b = engineObjects(before);
   const keys = before ? [...new Set([...a.keys(), ...b.keys()])] : [...a.keys()];
-  const changed = keys.filter((k) => a.get(k)?.json !== b.get(k)?.json).map((k) => (a.get(k) ?? b.get(k))!);
+  const policiesOnly = (k: string) => a.get(k)?.content === b.get(k)?.content;
+  const changed = keys
+    .filter((k) => a.get(k)?.json !== b.get(k)?.json && (!policiesOnly(k) || farmTargets.has(k)))
+    .map((k) => (a.get(k) ?? b.get(k))!);
   const protocols = served.flatMap((d) => (d.objects ?? []).filter((o) => o.kind === 'vaccination_protocol'));
   const out = new Set<string>();
   for (const o of changed) {
@@ -66,7 +79,7 @@ export function protocolsToRecompute(before: PackDoc | null, after: PackDoc, ser
  * Scope when [after] replaces EVERY version of its pack served so far ([befores]: base and progressive rollouts,
  * revue v10 m-4): union of protocolsToRecompute over them; none served (first install) = protocolsToRecompute(null).
  */
-export function protocolsToRecomputeFrom(befores: PackDoc[], after: PackDoc, served: PackDoc[]): string[] {
-  if (!befores.length) return protocolsToRecompute(null, after, served);
-  return [...new Set(befores.flatMap((b) => protocolsToRecompute(b, after, served)))].sort();
+export function protocolsToRecomputeFrom(befores: PackDoc[], after: PackDoc, served: PackDoc[], farmTargets: ReadonlySet<string> = new Set()): string[] {
+  if (!befores.length) return protocolsToRecompute(null, after, served, farmTargets);
+  return [...new Set(befores.flatMap((b) => protocolsToRecompute(b, after, served, farmTargets)))].sort();
 }

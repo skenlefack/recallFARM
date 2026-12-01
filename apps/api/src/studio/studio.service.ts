@@ -785,7 +785,7 @@ export class StudioService {
     // served stack, same subjects (open reminders of those protocols) as recomputeAffectedReminders.
     const served = (await this.params.publishedPacks()).map((p) => p.doc);
     const befores = (await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } })).map((p) => p.content as unknown as PackDoc);
-    const protocols = protocolsToRecomputeFrom(befores, v.content as unknown as PackDoc, [...served, v.content as unknown as PackDoc]);
+    const protocols = protocolsToRecomputeFrom(befores, v.content as unknown as PackDoc, [...served, v.content as unknown as PackDoc], await this.params.farmSettingTargets());
     const subjects = protocols.length
       ? Number(
           (
