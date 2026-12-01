@@ -173,6 +173,31 @@ Corrections en avant : une fois ces versions servies et des fermes rattachées p
 Fuseau (ENGINES.md §6) : `TZ` est **obligatoire** dans l'environnement de l'API en production (ex. `TZ=Africa/Douala` au
 pilote, comme `apps/api/.env.example`) ; l'API refusera de démarrer sans lui une fois R-SPEC-6 livrée.
 
+Longueur des expressions (Q-PAR-WF-03, EXPRESSIONS.md « Budget ») : à partir de cette version, les trois moteurs (API,
+mobile, web) refusent **avant analyse** une expression de plus de **1 000 unités de code UTF-16** (erreur `budget` : la
+règle d'alerte ne se déclenche plus, le champ calculé reste vide, la garde de workflow bloque sa transition). **Contrôle
+bloquant AVANT le déploiement** : aucune version publiée ou retirée en base ne doit porter une expression plus longue
+(les packs du dépôt en ont au plus 139 caractères). La requête compte en UTF-16 comme les moteurs (un emoji = 2) :
+```bash
+docker compose exec -T postgres psql -U recallfarm -d recallfarm <<'SQL'
+SELECT DISTINCT p.code, v.version, v.status, k.key,
+       length(e #>> '{}') + length(regexp_replace(e #>> '{}', '[^\U00010000-\U0010FFFF]', '', 'g')) AS unites_utf16
+  FROM param_pack_versions v
+  JOIN param_packs p ON p.id = v.pack_id
+ CROSS JOIN unnest(ARRAY['when', 'expr', 'visible_if', 'required_if', 'guard', 'condition']) AS k(key)
+ CROSS JOIN LATERAL jsonb_path_query(v.content, ('lax $.**.' || k.key)::jsonpath) AS e
+ WHERE v.status IN ('publie', 'retire')
+   AND jsonb_typeof(e) = 'string'
+   AND length(e #>> '{}') + length(regexp_replace(e #>> '{}', '[^\U00010000-\U0010FFFF]', '', 'g')) > 1000
+ ORDER BY 1, 2, 4;
+SQL
+```
+Résultat attendu : **0 ligne**. Sinon : ne pas déployer ; publier d'abord au studio (version actuelle de l'API) une version
+corrigée qui raccourcit l'expression, puis prévenir l'architecte pour les versions retirées listées (ADR-007 : une version
+publiée est immuable ; un retour arrière vers elle rendrait `budget`). Requête vérifiée sur PostgreSQL 16 avec des
+versions publiée, retirée et brouillon (1 000 unités : rien ; 1 001 caractères accentués ou 496 emoji + 9 : signalés ;
+brouillon ignoré).
+
 ## 6. Sauvegardes et restauration (RB-05, RB-06)
 **Objectifs** (dossier 15 §2) : RPO 1 h, RTO 4 h, conservation 35 jours, copie chiffree hors de la VM.
 **Deux couches** (ADR-012) :
