@@ -51,7 +51,8 @@ hors du cas 3 (valeur simple, élément sans `code` texte, champ d'élément) �
 si `values` est une liste, acceptée seulement si elle y figure (égalité JSON : nombres par valeur, listes dans l'ordre,
 objets aux mêmes clés dans le même ordre) ; sinon un nombre est exigé ; si `min_delta` ou `max_delta` est présent,
 **seul l'écart** à l'ancienne valeur est borné (`min`/`max` ignorés) et une ancienne valeur non numérique (absente,
-texte) fait refuser ; sinon `min ≤ v ≤ max`. Un élément nouveau d'une liste (cas 3) est ajouté sans contrôle de ses champs.
+texte) fait refuser ; sinon `min ≤ v ≤ max`. Un élément nouveau d'une liste (cas 3) est ajouté sans contrôle de ses champs
+aux niveaux de pack ; au niveau ferme, voir « Élément nouveau à la ferme » ci-dessous (Q-PAR-WF-08).
 
 Contre-signé (architecte, 2026-12-01) : texte ci-dessus conforme à `resolution.ts` (relu ligne à ligne) et au Dart.
 
@@ -85,7 +86,8 @@ plus des étapes ci-dessus et sans changer la politique appliquée quand elle ex
 - étape 2 (`params`) : une clé sans politique (`override["params.<clé>"]`, puis `override["<clé>"]`) est rejetée
   (`params.<clé>`, `verrouillee`), sauf si `override["params"]` est présent et `libre` ;
 - étape 3 (`ajout_seulement`) : un champ d'un élément existant sans politique (`override["<liste>.<champ>"]`, puis
-  `override["<champ>"]`) est rejeté (`<liste>.<code>.<champ>`, `verrouillee`) ; un code nouveau reste ajouté ;
+  `override["<champ>"]`) est rejeté (`<liste>.<code>.<champ>`, `verrouillee`) ; un code nouveau suit la règle
+  « Élément nouveau à la ferme » ci-dessous ;
 - étape 5 (politiques pointées) : une sous-clé sans sa politique `<propriété>.<sous-clé>` est rejetée ; la propriété
   elle-même n'a pas de politique ici (sinon l'étape 4 aurait décidé, et une politique `libre` sur la propriété ouvre
   toute la valeur).
@@ -94,6 +96,27 @@ refuse, `bornee` borne). Les niveaux de pack (global à org) gardent `libre` par
 si aucune politique) » pour le seul niveau ferme : resserrement, porté au PO (ADR-015). Une règle de niveau pack
 (étape 5 bis, clés propres) se teste avec une surcharge posée par un pack `org`, pas par un réglage de ferme
 (Q-PAR-WF-07, tranchée : 3 cas `Q-PAR-WF-05 (f)` déplacés vers le pack org, 2 cas `recurring` ajustés, 2 cas ajoutés).
+
+**Élément nouveau à la ferme (Q-PAR-WF-08, décidée par l'architecte le 2026-12-01, revue v9-ferme-fermee B1 ; à livrer
+en TS et en Dart avec les cas `Q-PAR-WF-08` de `vectors/resolution.json` ; tant qu'elle n'est pas livrée, l'ajout sans
+contrôle décrit le comportement réel).** Au seul niveau `ferme`, à l'étape 3, un élément dont le `code` est absent de
+l'ancienne liste n'est ajouté que si **chacun** de ses champs autres que `code`, pris dans l'ordre des clés de l'élément
+reçu, est accepté par sa politique (`override["<liste>.<champ>"]`, puis `override["<champ>"]`), contrôlée comme une
+valeur (paragraphe « Contrôle d'une valeur ») avec une ancienne valeur **absente** :
+- politique absente (ou `null`) → rejet `verrouillee` (ferme fermée par défaut) ;
+- `verrouillee` → rejet `verrouillee` (pas d'exception « même type JSON » : verrouiller un champ ferme aussi l'ajout
+  d'éléments qui le portent) ;
+- `bornee` → `values`, sinon nombre exigé dans `[min, max]` ; avec `min_delta`/`max_delta`, l'ancienne valeur étant
+  absente, rejet `bornee` ; `libre` → accepté ;
+- `ajout_seulement` sur un champ → rejet `ajout_seulement` (comme pour un champ d'élément existant).
+Un seul champ refusé suffit : l'élément **entier** n'est pas ajouté (jamais d'élément partiel). Chaque champ refusé
+donne une entrée `rejected` (`<liste>.<code>.<champ>`, raison ci-dessus) ; les champs acceptés n'en donnent pas. Un
+élément sans autre champ que `code` est ajouté. Les niveaux de pack ne changent pas (ajout sans contrôle des champs).
+Conséquence voulue : ouvrir l'ajout d'éléments à une ferme exige que le pack déclare chaque champ admis (`libre` ou
+`bornee` en `min`/`max`) ; avec les packs servis (`chien_cm` : `steps.disease` et `steps.offset_days` verrouillées ;
+protocoles volaille : `offset_days` en `min_delta`) aucune ferme ne peut plus ajouter d'étape, ce qui est l'état
+« fermé par défaut » d'ADR-015. La validité métier d'une valeur `libre` reste du ressort du moteur qui la lit (§2,
+règle 8, défense en profondeur).
 
 Contre-signé (architecte, 2026-12-01) : paragraphe ci-dessus conforme à `resolution.ts` (`mergeInto`, `closed`) et à
 `resolution.dart` (`merge`, `closed`), relus ligne à ligne : mêmes étapes, mêmes propriétés de rejet
