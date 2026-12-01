@@ -538,7 +538,32 @@ describe('workflowIssues — warnings', () => {
         expect(bypassing).toHaveLength(BYPASS_MESSAGE_CAP + 1);
         expect(bypassing[0].message.startsWith('analyse interrompue')).toBe(true);
         expect(bypassing.filter(generic)).toHaveLength(BYPASS_MESSAGE_CAP - 1);
-        expect(bypassing[BYPASS_MESSAGE_CAP].message).toMatch(/^contournements : et \d+ autres avertissements non détaillés pour ce workflow ; paires non détaillées : s\d+ → s\d+/);
+        expect(bypassing[BYPASS_MESSAGE_CAP].message).toMatch(/^contournements : et \d+ autres avertissements non détaillés pour ce workflow ; paires non détaillées : vers s\d+ depuis \d+ états \(s\d+, /);
+      });
+
+      /** Bypass part of a validation report (what ParamTestRun.report stores for it), serialised. */
+      const bypassReport = (r: ReturnType<typeof validatePack>) =>
+        JSON.stringify(r.warnings.filter((w) => precise(w) || generic(w) || w.message.startsWith('contournements') || w.message.startsWith('analyse interrompue')));
+
+      it('N14: the bypass report stays under 32 KB at worst (sum.ts: long names, 101 dense additions; precise: 900-char guards)', () => {
+        // sum.ts (relecteur): fallback, about 9 700 cut pairs grouped by target, state names of 23 characters.
+        const longNames = Array.from({ length: 100 }, (_, i) => `etat_long_nom_numero_${i}`);
+        const chainOf = (names: string[], guard: (i: number) => string) =>
+          Array.from({ length: 99 }, (_, i) => ({ code: `c${i}`, from: [names[i]], to: names[i + 1], guard: guard(i) }));
+        const upper = (names: string[], trs: unknown[]) =>
+          pack('global', [{ kind: 'workflow', code: 'w', states: names, initial: names[0], final: [names[99]], transitions: trs, override: { transitions: { policy: 'ajout_seulement' } } }], 'global.big');
+        const sum = issues(pack('org', [{ kind: 'workflow', code: 'w', transitions: Array.from({ length: 101 }, (_, i) => ({ code: `z${i}`, from: longNames.slice(0, 99), to: longNames[(i % 98) + 1] })) }]), [upper(longNames, chainOf(longNames, (i) => `subject.c == ${i}`))]);
+        const summary = sum.warnings.find((w) => w.message.startsWith('contournements')) as { message: string };
+        expect(summary.message).toMatch(/vers etat_long_nom_numero_\d+ depuis 98 états \(etat_long_nom_numero_0, .*, … \(\+88\)\)/);
+        expect(summary.message).toMatch(/… et \d+ autres cibles/);
+        expect(bypassReport(sum).length).toBeLessThan(32_000);
+        // Precise-heavy: 99 mandatory guards of 900 characters, state names at the 50-character limit of the structure, one
+        // shortcut from the first state to the last: precise messages with clipped guards and lists, then the summary.
+        const huge = Array.from({ length: 100 }, (_, i) => `${'x'.repeat(46)}${String(i).padStart(4, '0')}`);
+        const r = issues(pack('org', [{ kind: 'workflow', code: 'w', transitions: [{ code: 'z', from: [huge[0]], to: huge[99] }] }]), [upper(huge, chainOf(huge, (i) => `subject.c == ${i} && '${'y'.repeat(870)}' != ''`))]);
+        expect(r.warnings.filter(precise).length).toBeGreaterThan(0);
+        expect(Math.max(...r.warnings.filter(precise).map((w) => w.message.length))).toBeLessThan(2_000);
+        expect(bypassReport(r).length).toBeLessThan(32_000);
       });
 
       // Opt-in bench (like test/perf): WORKFLOWS_BENCH=1 npx jest src/studio/pack-workflow-validation.spec.ts

@@ -535,8 +535,20 @@ le studio la contrôle en plus (§7.6).
        et N autres avertissements non détaillés pour ce workflow ; paires non détaillées : … ». On garde le plus long
        préfixe de messages précis tel que chaque paire qu'il laisse non couverte garde son message générique dans le
        plafond (places réservées aux génériques) ; si aucun arrangement ne le permet, la moitié des places va aux messages
-       précis et le résumé nomme toutes les paires coupées. La garantie « au moins un avertissement » vaut ainsi **par
-       paire** (nommée dans un message ou dans le résumé), et non plus par source.
+       précis, et le résumé regroupe les paires coupées par état cible.
+       Garantie : **chaque paire à risque est nommée dans un message, ou sa cible figure dans le résumé ; le résumé est
+       borné** (revue N14). Le résumé prend la forme « vers T depuis k états (s1, s2, …) » :
+       - au plus 10 noms par groupe, puis « … (+N) » ;
+       - au plus 50 groupes et 8 000 caractères, puis « … et N autres cibles ».
+
+       Toutes les listes des messages de contournement sont bornées de la même façon :
+       - noms d'état et codes affichés coupés à 64 caractères ;
+       - textes de garde coupés à 120 caractères ;
+       - au plus 10 noms par liste.
+
+       Le rapport de contournement d'une validation, stocké dans `ParamTestRun.report`, reste ainsi sous 32 Ko dans le
+       pire cas (mesuré à 14 Ko au plus). La sonde sum.ts passe de 487 Ko à 12,7 Ko.
+       *[Modifié après contre-signature (revue N14) : à revalider par l'architecte.]*
     4. **Budget** (revue N11) : l'analyse précise dispose d'un budget d'opérations unique, qui compte toutes les boucles
        coûteuses : parcours et points fixes (mots des ensembles de bits compris), boucle de la garde unique, unions des
        `G(f, T)` et construction des clés de cache. En production, il vaut 15 millions d'unités, calibré à environ

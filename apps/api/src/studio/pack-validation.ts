@@ -433,10 +433,24 @@ const ADVICE = 'pour une règle qui ne doit pas être contournée, le niveau sup
  */
 let lastBypass: { key: string; result: BypassResult } | null = null;
 
+/** Displayed length of a state name or a code (N14: the bypass report stays bounded, about 32 KB at worst). */
+const NAME_MAX = 64;
+/** Displayed length of a guard text in a bypass message. */
+const GUARD_MAX = 120;
+/** Names listed in one bypass message or one summary group, the rest counted. */
+const LIST_MAX = 10;
+/** Groups (by target state) in the summary of the cap, and characters of that summary. */
+const SUMMARY_GROUPS_MAX = 50;
+const SUMMARY_CHARS_MAX = 8_000;
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const shown = (name: string) => clip(name, NAME_MAX);
+const listed = (names: string[]) => names.slice(0, LIST_MAX).map(shown).join(', ') + (names.length > LIST_MAX ? `, … (+${names.length - LIST_MAX})` : '');
+
 /** Precise messages with the (departure, target) pairs they name, generic entries (one per new pair not free above). */
 interface BypassResult {
   precise: Array<{ text: string; covers: string[] }>;
-  generic: Array<{ text: string; codes: string[]; pair: string; key: string }>;
+  generic: Array<{ text: string; codes: string[]; from: string; to: string; key: string }>;
   interrupted: boolean;
   units: number;
 }
@@ -484,7 +498,20 @@ function bypassWarnings(o: Record<string, unknown>, up: unknown, resolved: unkno
   const out = [...head, ...shownGen.map(genericIssue), ...precise.slice(0, k).map((m) => ({ path, message: m.text }))];
   const cutPrecise = precise.length - k;
   if (cutGen.length || cutPrecise) {
-    const pairs = cutGen.length ? ` ; paires non détaillées : ${cutGen.map((g) => g.pair).join(', ')}` : '';
+    // Cut pairs grouped by target state (N14): « vers T depuis k états (…) », at most SUMMARY_GROUPS_MAX groups and
+    // SUMMARY_CHARS_MAX characters, then the number of the other targets.
+    const byTarget = new Map<string, string[]>();
+    for (const g of cutGen) byTarget.set(g.to, [...(byTarget.get(g.to) ?? []), g.from]);
+    const groups: string[] = [];
+    let length = 0;
+    for (const [to, froms] of byTarget) {
+      const group = `vers ${shown(to)} depuis ${froms.length} état${froms.length > 1 ? 's' : ''} (${listed(froms)})`;
+      if (groups.length >= SUMMARY_GROUPS_MAX || length + group.length > SUMMARY_CHARS_MAX) break;
+      groups.push(group);
+      length += group.length + 3;
+    }
+    const others = byTarget.size - groups.length;
+    const pairs = cutGen.length ? ` ; paires non détaillées : ${groups.join(' ; ')}${others ? ` ; … et ${others} autres cibles` : ''}` : '';
     out.push({ path, message: `contournements : et ${cutGen.length + cutPrecise} autres avertissements non détaillés pour ce workflow${pairs} ; ${ADVICE}` });
   }
   return out;
@@ -600,7 +627,7 @@ function bypassMessages(up: unknown, resolved: unknown, budget: number): BypassR
         }
         for (const [g, ts] of [...byGuard].sort((a, b) => a[0] - b[0])) {
           covers.push(ts.map((t) => `${names[f]}>${t}`));
-          out.push({ path, message: `garde « ${guardText[g]} » contournée : depuis ${names[f]}, ${ts.join(', ')} reste atteignable sans elle, alors que le niveau supérieur l'exige ; ${ADVICE}` });
+          out.push({ path, message: `garde « ${clip(guardText[g], GUARD_MAX)} » contournée : depuis ${shown(names[f])}, ${listed(ts)} reste atteignable sans elle, alors que le niveau supérieur l'exige ; ${ADVICE}` });
         }
       }
       const walks = new Map<string, Uint8Array>();
@@ -641,7 +668,7 @@ function bypassMessages(up: unknown, resolved: unknown, budget: number): BypassR
       }
       if (anyGuard.length) {
         covers.push(anyGuard.map((t) => `${names[f]}>${t}`));
-        out.push({ path, message: `gardes contournées : depuis ${names[f]}, ${anyGuard.join(', ')} reste atteignable sans aucune des gardes des chemins du niveau supérieur ; ${ADVICE}` });
+        out.push({ path, message: `gardes contournées : depuis ${shown(names[f])}, ${listed(anyGuard)} reste atteignable sans aucune des gardes des chemins du niveau supérieur ; ${ADVICE}` });
       }
       // Targets the upper level does not reach from f, but reaches through guarded transitions from other states.
       spend(n);
@@ -652,7 +679,8 @@ function bypassMessages(up: unknown, resolved: unknown, budget: number): BypassR
         if (!into.some((x) => x !== 0) || !cached(into)[t]) continue;
         const gs = guardText.filter((_, g) => has(into, 0, g));
         covers.push([`${names[f]}>${names[t]}`]);
-        out.push({ path, message: `garde contournée : depuis ${names[f]}, ${names[t]} devient atteignable sans les gardes qui seules y mènent au niveau supérieur (« ${gs.join(' », « ')} ») ; ${ADVICE}` });
+        const gsShown = gs.slice(0, LIST_MAX).map((x) => clip(x, GUARD_MAX)).join(' », « ') + (gs.length > LIST_MAX ? ` », … (+${gs.length - LIST_MAX}) « ` : '');
+        out.push({ path, message: `garde contournée : depuis ${shown(names[f])}, ${shown(names[t])} devient atteignable sans les gardes qui seules y mènent au niveau supérieur (« ${gsShown} ») ; ${ADVICE}` });
       }
     }
   } catch (e) {
@@ -682,11 +710,12 @@ function bypassMessages(up: unknown, resolved: unknown, budget: number): BypassR
       const codes = changedTransitions
         .filter((t) => t.to === names[d.to] && Array.isArray(t.from) && t.from.includes(names[d.from]))
         .map((t) => String(t.code));
-      const pair = `${names[d.from]} → ${names[d.to]}`;
+      const pair = `${shown(names[d.from])} → ${shown(names[d.to])}`;
       generic.push({
-        text: `surcharge d'un workflow gardé (${pair}, transition ${codes.join(', ')}) : vérifiez qu'aucune garde n'est contournée ; seul transitions: verrouillee le garantit`,
+        text: `surcharge d'un workflow gardé (${pair}, transition ${listed(codes)}) : vérifiez qu'aucune garde n'est contournée ; seul transitions: verrouillee le garantit`,
         codes,
-        pair,
+        from: names[d.from],
+        to: names[d.to],
         key: `${names[d.from]}>${names[d.to]}`,
       });
     }
