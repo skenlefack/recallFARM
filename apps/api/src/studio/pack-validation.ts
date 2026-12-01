@@ -302,6 +302,9 @@ function idGraph(raw: RawPair[], n: number, w: number): IdGraph {
  * States reachable from [s0] (included) without the transitions whose guards are all in [skip] (null: none removed,
  * 'free': every guarded transition removed). O(states + pairs).
  */
+/** Pairs visited by walk and must during the last analysis (N7: bounded by the announced complexity, checked by test). */
+let pairVisits = 0;
+
 function walk(g: IdGraph, n: number, w: number, s0: number, skip: Uint32Array | 'free' | null = null): Uint8Array {
   const seen = new Uint8Array(n);
   const stack = new Int32Array(n);
@@ -310,6 +313,7 @@ function walk(g: IdGraph, n: number, w: number, s0: number, skip: Uint32Array | 
   stack[top++] = s0;
   while (top) {
     const s = stack[--top];
+    pairVisits += g.start[s + 1] - g.start[s];
     for (let p = g.start[s]; p < g.start[s + 1]; p++) {
       const t = g.to[p];
       if (seen[t]) continue;
@@ -350,6 +354,7 @@ function must(g: IdGraph, n: number, w: number, f: number, reach: Uint8Array): U
     head = (head + 1) % n;
     size--;
     queued[s] = 0;
+    pairVisits += g.start[s + 1] - g.start[s];
     for (let p = g.start[s]; p < g.start[s + 1]; p++) {
       const t = g.to[p];
       if (t === f || !reach[t]) continue;
@@ -399,15 +404,42 @@ const ADVICE = 'pour une règle qui ne doit pas être contournée, le niveau sup
  * Last analysis, keyed by the serialised (upper, resolved) workflows: the studio validates a draft once per country
  * stack (ENGINES.md §1) and the workflow is usually the same in every stack; the result depends only on that input.
  */
-let lastBypass: { key: string; messages: string[] } | null = null;
+let lastBypass: { key: string; result: BypassResult } | null = null;
 
-function bypassWarnings(up: unknown, resolved: unknown, path: string): ValidationIssue[] {
-  const key = JSON.stringify([up, resolved]);
-  if (lastBypass?.key !== key) lastBypass = { key, messages: bypassMessages(up, resolved) };
-  return lastBypass.messages.map((message) => ({ path, message }));
+/** Precise messages, then generic entries (one per uncovered new or weakened pair), and the pairs visited. */
+interface BypassResult {
+  messages: Array<{ text: string; codes?: string[] }>;
+  pairVisits: number;
 }
 
-function bypassMessages(up: unknown, resolved: unknown): string[] {
+/** Maximum bypass messages per workflow (N10), the rest summed up in one last message. */
+export const BYPASS_MESSAGE_CAP = 20;
+
+/** Pairs visited by the last bypass analysis that was actually computed (not served by the memo). */
+export function lastBypassPairVisits(): number {
+  return lastBypass?.result.pairVisits ?? 0;
+}
+
+function bypassWarnings(o: Record<string, unknown>, up: unknown, resolved: unknown, path: string): ValidationIssue[] {
+  const key = JSON.stringify([up, resolved]);
+  if (lastBypass?.key !== key) {
+    pairVisits = 0;
+    const messages = bypassMessages(up, resolved);
+    lastBypass = { key, result: { messages, pairVisits } };
+  }
+  const mine = transitionsOf(o);
+  const all = lastBypass.result.messages.map(({ text, codes }) => {
+    const own = codes ? mine.find(([t]) => codes.includes(String(t.code))) : undefined;
+    return { path: codes ? (own ? `${path}.transitions[${own[1]}]` : `${path}.transitions`) : path, message: text };
+  });
+  if (all.length <= BYPASS_MESSAGE_CAP) return all;
+  return [
+    ...all.slice(0, BYPASS_MESSAGE_CAP),
+    { path, message: `contournements : et ${all.length - BYPASS_MESSAGE_CAP} autres avertissements non détaillés pour ce workflow ; ${ADVICE}` },
+  ];
+}
+
+function bypassMessages(up: unknown, resolved: unknown): Array<{ text: string; codes?: string[] }> {
   const path = '';
   const names: string[] = [];
   const ids = new Map<string, number>();
@@ -463,7 +495,7 @@ function bypassMessages(up: unknown, resolved: unknown): string[] {
   const gftCache = new Map<string, { entering: Uint32Array; gft: Map<number, Uint32Array> }>();
   const t1Walks = new Map<number, Uint8Array>();
   const fromT1 = (t1: number, g: number) => {
-    const k = t1 * 1024 + g;
+    const k = t1 * guardText.length + g;
     let r = t1Walks.get(k);
     if (!r) {
       const skip = new Uint32Array(w);
@@ -473,6 +505,7 @@ function bypassMessages(up: unknown, resolved: unknown): string[] {
     return r;
   };
   const out: ValidationIssue[] = [];
+  const preciseFrom = new Uint8Array(n);
   for (let f = 0; f < n; f++) {
     const below = walk(R, n, w, f);
     if (!dSources.some((s) => below[s])) continue;
@@ -505,6 +538,7 @@ function bypassMessages(up: unknown, resolved: unknown): string[] {
         }
       }
       for (const [g, ts] of [...byGuard].sort((a, b) => a[0] - b[0])) {
+        preciseFrom[f] = 1;
         out.push({ path, message: `garde « ${guardText[g]} » contournée : depuis ${names[f]}, ${ts.join(', ')} reste atteignable sans elle, alors que le niveau supérieur l'exige ; ${ADVICE}` });
       }
     }
@@ -541,6 +575,7 @@ function bypassMessages(up: unknown, resolved: unknown): string[] {
       if (cached(gft)[t]) anyGuard.push(names[t]);
     }
     if (anyGuard.length) {
+      preciseFrom[f] = 1;
       out.push({ path, message: `gardes contournées : depuis ${names[f]}, ${anyGuard.join(', ')} reste atteignable sans aucune des gardes des chemins du niveau supérieur ; ${ADVICE}` });
     }
     // Targets the upper level does not reach from f, but reaches through guarded transitions from other states.
@@ -549,42 +584,38 @@ function bypassMessages(up: unknown, resolved: unknown): string[] {
       const into = intoBits.slice(t * w, t * w + w);
       if (!into.some((x) => x !== 0) || !cached(into)[t]) continue;
       const gs = guardText.filter((_, g) => has(into, 0, g));
+      preciseFrom[f] = 1;
       out.push({ path, message: `garde contournée : depuis ${names[f]}, ${names[t]} devient atteignable sans les gardes qui seules y mènent au niveau supérieur (« ${gs.join(' », « ')} ») ; ${ADVICE}` });
     }
   }
-  return out.map((x) => x.message);
-}
-
-const sameFromSet = (a: unknown, b: unknown) => {
-  const x = new Set(Array.isArray(a) ? a : []);
-  const y = new Set(Array.isArray(b) ? b : []);
-  return x.size === y.size && [...x].every((v) => y.has(v));
-};
-
-/**
- * Generic warning (ENGINES.md §7.6, decision of the coordinator after N6: the general case is combinatorial): for a
- * workflow with at least one guarded transition above and `transitions` not locked there, every transition of the
- * resolved workflow that is new or whose `from`, `to` or `guard` differs from the upper transition of the same code.
- * Emitted only when no precise warning was issued for the workflow (simplest safe rule: every override that can bypass
- * a guard yields at least one warning). An added loop is a new transition: it is reported too.
- */
-function overrideWarnings(o: Record<string, unknown>, up: unknown, resolved: unknown, path: string): ValidationIssue[] {
-  const above = transitionsOf(up).map(([t]) => t);
-  if (!above.some((t) => typeof t.guard === 'string')) return [];
+  // Departures that received a precise message (N9: a new pair from such a departure is covered).
+  const messages: Array<{ text: string; codes?: string[] }> = out.map((x) => ({ text: x.message }));
+  // Generic warning (N8, N9): every new or weakened pair whose target the upper level did not already reach WITHOUT guard
+  // from its source (a loop, an exit already free are not reported), not covered by a precise message from its source,
+  // for a workflow guarded above whose `transitions` is not locked. Safe: a bypass path holds at least one such pair
+  // (otherwise each new pair could be replaced by a free upper path, giving an upper path without the guard).
+  const guardedAbove = rawU.some((q) => q.guards.size > 0);
   const policy = ((up as { override?: Record<string, { policy?: unknown }> }).override ?? {}).transitions?.policy;
-  if (policy === 'verrouillee') return [];
-  const mine = transitionsOf(o);
-  const out: ValidationIssue[] = [];
-  for (const [r, k] of transitionsOf(resolved)) {
-    const u = above.find((x) => x.code === r.code);
-    if (u && sameFromSet(u.from, r.from) && u.to === r.to && (u.guard ?? null) === (r.guard ?? null)) continue;
-    const own = mine.find(([t]) => t.code === r.code);
-    out.push({
-      path: own ? `${path}.transitions[${own[1]}]` : `${path}.transitions`,
-      message: `surcharge d'un workflow gardé (transition ${String(r.code)}, n° ${k + 1} du workflow résolu) : vérifiez qu'aucune garde n'est contournée ; seul transitions: verrouillee le garantit`,
-    });
+  if (guardedAbove && policy !== 'verrouillee') {
+    const freeAbove: Array<Uint8Array | undefined> = new Array(n);
+    for (const d of dPairs) {
+      if (preciseFrom[d.from]) continue;
+      if ((freeAbove[d.from] ??= walk(U, n, w, d.from, 'free'))[d.to]) continue;
+      // Transitions of the pair that are new or changed against the upper transition of the same code.
+      const upper = transitionsOf(up).map(([t]) => t);
+      const sameAsUpper = (t: Tr) =>
+        upper.some((u) => u.code === t.code && u.to === t.to && (u.guard ?? null) === (t.guard ?? null) && JSON.stringify([...new Set(u.from as unknown[])].sort()) === JSON.stringify([...new Set(t.from as unknown[])].sort()));
+      const codes = transitionsOf(resolved)
+        .map(([t]) => t)
+        .filter((t) => t.to === names[d.to] && Array.isArray(t.from) && t.from.includes(names[d.from]) && !sameAsUpper(t))
+        .map((t) => String(t.code));
+      messages.push({
+        text: `surcharge d'un workflow gardé (${names[d.from]} → ${names[d.to]}, transition ${codes.join(', ')}) : vérifiez qu'aucune garde n'est contournée ; seul transitions: verrouillee le garantit`,
+        codes,
+      });
+    }
   }
-  return out;
+  return messages;
 }
 
 /**
@@ -636,8 +667,7 @@ export function workflowIssues(doc: PackDoc, resolved: Resolved | null, upper: R
     if (resolvedErrors.length) return;
     warnings.push(...workflowGraphWarnings(r, key));
     if (!own) {
-      const precise = bypassWarnings(up, r, p);
-      warnings.push(...(precise.length ? precise : overrideWarnings(o, up, r, p)));
+      warnings.push(...bypassWarnings(o, up, r, p));
     }
   });
   if (hasWorkflow && !WORKFLOW_LEVELS.includes(doc.level)) {

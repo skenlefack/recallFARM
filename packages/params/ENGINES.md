@@ -521,14 +521,19 @@ le studio la contrôle en plus (§7.6).
        - **cible nouvelle depuis `f`** : `T` non atteignable depuis `f` au niveau supérieur, mais atteinte par des
          transitions gardées depuis d'autres états : avertissement si le workflow résolu atteint `T` depuis `f` sans ces
          gardes.
-    2. **Avertissement générique**, émis quand aucun avertissement précis ne l'a été pour ce workflow : pour un workflow
-       dont au moins une transition est gardée au niveau supérieur, alors que `transitions` n'y est pas `verrouillee`,
-       chaque transition du workflow résolu nouvelle ou dont le `from`, le `to` ou la `guard` diffère de la transition de
-       même code du niveau supérieur (« surcharge d'un workflow gardé : vérifiez qu'aucune garde n'est contournée ; seul
-       transitions: verrouillee le garantit »). Une transition reprise à l'identique n'est pas signalée ; une boucle
-       ajoutée est une transition nouvelle et l'est (règle la plus simple qui reste sûre). Ainsi tout contournement
-       produit au moins un avertissement, y compris une garde affaiblie dans une conjonction (revue N6 : chemins `G` puis
-       `H`, et `V` ; l'org ajoute une transition gardée par `G` seule).
+    2. **Avertissement générique**, pour un workflow dont au moins une transition est gardée au niveau supérieur, alors
+       que `transitions` n'y est pas `verrouillee` : un message par **paire d'états nouvelle ou affaiblie** du workflow
+       résolu (voir l'élagage ci-dessous) dont la cible n'était **pas déjà atteignable sans garde** depuis la source au
+       niveau supérieur (une boucle, une sortie déjà libre ne sont pas signalées : revue N8), et que **aucun message
+       précis depuis la même source** ne couvre (revue N9). Le message nomme la paire et les transitions nouvelles ou
+       modifiées qui la portent (« surcharge d'un workflow gardé (s → t, transition x) : vérifiez qu'aucune garde n'est
+       contournée ; seul transitions: verrouillee le garantit »). Sûr : un chemin de contournement porte au moins une
+       paire nouvelle dont la cible n'était pas libre depuis la source (sinon chaque paire nouvelle se remplacerait par
+       un chemin libre du niveau supérieur, d'où un chemin du niveau supérieur sans la garde). Ainsi tout contournement
+       produit au moins un avertissement, y compris une garde affaiblie dans une conjonction (revue N6).
+    3. **Plafond** (revue N10) : au plus 20 messages de contournement par workflow, puis un message « contournements : et
+       N autres avertissements non détaillés pour ce workflow ».
+    *[Points 2 et 3 modifiés après contre-signature (revue N8, N9, N10) : à revalider par l'architecte.]*
     Calcul (aucun blocage de la boucle d'événements) : graphes sur les **paires d'états** (transitions parallèles
     regroupées, P ≤ V² paires) avec identifiants entiers et gardes en ensembles de bits (W = ⌈G / 32⌉ mots).
     Élagage sûr : seules les paires du workflow résolu **nouvelles ou affaiblies** (absentes au-dessus, ou portant une
@@ -541,11 +546,13 @@ le studio la contrôle en plus (§7.6).
     « gardes obligatoires » par source, O(passes × P × W), des parcours O(V + P) depuis chaque `t1` sans `g`, en cache
     et partagés entre départs ; pour les deux autres règles, par état de départ, O(V² × W) pour les `G(f, T)` (en cache
     par ensemble atteignable) et un parcours par ensemble de gardes distinct (en cache). Le résultat est mémorisé pour
-    les piles de pays successives d'une même validation. Mesure (poste de dev partagé, temps CPU du processus, meilleur
-    de 3, 100 états, 199 transitions au niveau supérieur + 1 ajoutée, gardes toutes distinctes, 3 piles de pays) : de
-    15 à 282 ms seul, au plus 359 ms dans la suite complète avec couverture (« from » denses, une garde distincte par
-    paire, ajout ponctuel ou depuis tous les états) ; la version précédente prenait 89 s sur le pire cas de
-    l'architecte (test « worst cases » de `pack-workflow-validation.spec.ts`, borne 500 ms, mesures affichées).
+    les piles de pays successives d'une même validation. Contrôle en CI : un **compteur d'opérations** (paires visitées
+    par les parcours et les points fixes), déterministe, plafonné à 26 millions par analyse (deux fois le pire cas
+    mesuré : 13,2 millions, chaîne de 99 gardes + 100 gardes vers l'avant depuis 50 états, ajout depuis tous les états) ;
+    test « worst cases » de `pack-workflow-validation.spec.ts`. Mesure de temps en banc facultatif
+    (`WORKFLOWS_BENCH=1`) : poste de dev partagé, temps CPU, meilleur de 3, une analyse : de moins de 15 ms à 407 ms
+    selon la forme (100 états, 199 transitions + 1 ajoutée, gardes distinctes) ; la version précédente prenait 89 s sur
+    le pire cas de l'architecte. *[Mesure modifiée après contre-signature (revue N7) : à revalider.]*
     Ces avertissements ne sont qu'une **aide** : seul `transitions: verrouillee` au niveau qui définit le workflow
     garantit qu'une garde ne peut pas être contournée.
     Précision de l'architecte : l'avertissement générique est un repli **par workflow** ; un workflow qui porte déjà un

@@ -9,7 +9,7 @@ import { loadPacksFromDir, loadVectors } from '../params/engine/packs-loader';
 import { resolvePacks } from '../params/engine/resolution';
 import { validateTransition } from '../params/engine/workflows';
 import { PackDoc, ParamObject } from '../params/engine/types';
-import { resolvableDoc, validatePack, workflowIssues } from './pack-validation';
+import { lastBypassPairVisits, resolvableDoc, validatePack, workflowIssues } from './pack-validation';
 
 const v = loadVectors('workflows');
 const pension = v.workflows.pension as ParamObject;
@@ -135,14 +135,11 @@ describe('workflowIssues — errors', () => {
   it('an org override is checked once resolved (its partial object alone is not a workflow)', () => {
     const g = pack('global', [pension], 'global.wf');
     const ok = pack('org', [{ kind: 'workflow', code: 'sejour_pension', transitions: [{ code: 'prolonger', from: ['admis'], to: 'admis', guard: 'true' }] }]);
-    // An added transition (here a loop) on a guarded workflow gets the generic warning only (ENGINES.md §7.6).
-    expect(issues(ok, [additive])).toEqual({
-      errors: [],
-      warnings: [{ path: 'objects[0].transitions[0]', message: "surcharge d'un workflow gardé (transition prolonger, n° 5 du workflow résolu) : vérifiez qu'aucune garde n'est contournée ; seul transitions: verrouillee le garantit" }],
-    });
+    // An added loop reaches nothing new: no warning at all (N8).
+    expect(issues(ok, [additive])).toEqual({ errors: [], warnings: [] });
     // Without a policy (`libre`) the same org list replaces the global one: every state but the initial one is cut off
-    // (5 graph warnings), plus the generic warning of the override of a guarded workflow.
-    expect(issues(ok, [g]).warnings).toHaveLength(6);
+    // (5 graph warnings); the loop itself opens nothing (no generic warning, N8).
+    expect(issues(ok, [g]).warnings).toHaveLength(5);
     const bad = pack('org', [{ kind: 'workflow', code: 'sejour_pension', transitions: [{ code: 'perdre', from: ['admis'], to: 'perdu', guard: 'inconnue()' }] }]);
     expect(issues(bad, [g]).errors).toEqual([
       { path: 'objects[0].transitions[0].guard', message: 'fonction inconnue : inconnue' },
@@ -403,30 +400,52 @@ describe('workflowIssues — warnings', () => {
       const w = issues(org(tr), [g]).warnings;
       expect(w.filter(precise)).toEqual([]); // combinatorial: no precise rule sees it
       expect(w.filter(generic)).toEqual([
-        { path: 'objects[0].transitions[0]', message: "surcharge d'un workflow gardé (transition x, n° 6 du workflow résolu) : vérifiez qu'aucune garde n'est contournée ; seul transitions: verrouillee le garantit" },
+        { path: 'objects[0].transitions[0]', message: "surcharge d'un workflow gardé (demande → admis, transition x) : vérifiez qu'aucune garde n'est contournée ; seul transitions: verrouillee le garantit" },
       ]);
       const wf = resolvePacks([g, org(tr)]).objects['workflow:w'];
       expect(validateTransition(wf, 'demande', 'x', { subject: { rabies_status: 'a_jour', invoice_paid: false, vet_ok: false } }).ok).toBe(true);
     });
 
-    it('generic warning: not for a transition taken over unchanged, nor without any upper guard, nor under verrouillee; an added loop is reported (simplest safe rule)', () => {
+    it('generic warning: per new or weakened pair not already free above (N8), unless a precise message covers its source (N9)', () => {
       const g = upperOf(base);
+      // Taken over unchanged, a loop, an exit already free above (demande -> refuse by refuser): nothing.
       expect(issues(org([{ code: 'refuser', actions: [] }]), [g]).warnings.filter(generic)).toEqual([]);
-      expect(issues(org([{ code: 'boucle', from: ['admis'], to: 'admis' }]), [g]).warnings.filter(generic).map((w) => w.path)).toEqual(['objects[0].transitions[0]']);
+      expect(issues(org([{ code: 'boucle', from: ['admis'], to: 'admis' }]), [g]).warnings.filter(generic)).toEqual([]);
+      expect(issues(org([{ code: 'refus_bis', from: ['demande'], to: 'refuse' }]), [g]).warnings.filter(generic)).toEqual([]);
+      // No guard above, or transitions locked: nothing.
       const unguardedAbove = upperOf(base.map((t) => ({ ...t, guard: undefined })));
       expect(issues(org([{ code: 'x', from: ['demande'], to: 'admis' }]), [unguardedAbove]).warnings.filter(generic)).toEqual([]);
       const locked = upperOf(base, { transitions: { policy: 'verrouillee' } });
       expect(issues(org([{ code: 'x', from: ['demande'], to: 'admis' }]), [locked]).warnings.filter(generic)).toEqual([]);
-      // A precise warning replaces the generic one for the workflow.
-      const both = issues(org([{ code: 'x', from: ['demande'], to: 'admis' }]), [g]).warnings;
-      expect([both.filter(precise).length > 0, both.filter(generic).length]).toEqual([true, 0]);
-      // Libre list: transitions without counterpart are reported on the list when the org object does not carry them.
-      const libre = upperOf(base, {});
-      const r = issues(pack('org', [{ kind: 'workflow', code: 'w', initial: 'demande' }]), [libre]).warnings.filter(generic);
-      expect(r).toEqual([]);
+      // N9: a precise message from `demande` covers the new pairs from demande only; the new pair differe -> sorti (guarded
+      // by the text of admettre: no precise rule reports it) still gets its generic warning.
+      const r = issues(org([{ code: 'x', from: ['demande'], to: 'admis' }, { code: 'sortie_differe', from: ['differe'], to: 'sorti', guard: G }]), [g]).warnings;
+      expect(r.filter(precise).map((w) => w.message.split(' : ')[1].split(',')[0])).toEqual(['depuis demande']);
+      expect(r.filter(generic).map((w) => [w.path, w.message.split(' : ')[0]])).toEqual([['objects[0].transitions[1]', "surcharge d'un workflow gardé (differe → sorti, transition sortie_differe)"]]);
     });
 
-    it('worst cases (100 states, 199 upper transitions + 1 added, distinct guards, 3 country stacks): validation under 500 ms', () => {
+    it('the example pack: a loop, an exit already free, a change of actions get no warning (N8, relecteur fp.ts)', () => {
+      const ds = example.objects[1];
+      const camp = example.objects[2];
+      const draft = (code: string, transitions: unknown[]) => pack('org', [{ kind: 'workflow', code, transitions }]);
+      const none = (d: PackDoc) => expect(issues(d, [example]).warnings).toEqual([]);
+      none(draft(String(ds.code), [{ code: 'voir', actions: [{ type: 'emit_event', event: 'x' }] }]));
+      none(draft(String(ds.code), [{ code: 'relancer', from: ['envoyee'], to: 'envoyee' }]));
+      none(draft(String(ds.code), [{ code: 'annuler_org', from: ['envoyee'], to: 'refusee' }]));
+      none(draft(String(camp.code), [{ code: 'relance', from: ['preparation'], to: 'preparation' }]));
+    });
+
+    it('at most 20 bypass messages per workflow, then one summary (N10)', () => {
+      const st = Array.from({ length: 100 }, (_, i) => `s${i}`);
+      const chain = Array.from({ length: 99 }, (_, i) => ({ code: `c${i}`, from: [`s${i}`], to: `s${i + 1}`, guard: `subject.c == ${i}` }));
+      const up = pack('global', [{ kind: 'workflow', code: 'w', states: st, initial: 's0', final: ['s99'], transitions: chain, override: { transitions: { policy: 'ajout_seulement' } } }], 'global.big');
+      const w = issues(pack('org', [{ kind: 'workflow', code: 'w', transitions: [{ code: 'z', from: st.slice(0, 99), to: 's1' }] }]), [up]).warnings;
+      const bypassing = w.filter((x) => precise(x) || generic(x) || x.message.startsWith('contournements'));
+      expect(bypassing).toHaveLength(21);
+      expect(bypassing[20].message).toMatch(/^contournements : et \d+ autres avertissements non détaillés pour ce workflow ; /);
+    });
+
+    describe('worst cases (100 states, 199 upper transitions + 1 added, distinct guards)', () => {
       const st = Array.from({ length: 100 }, (_, i) => `s${i}`);
       const nonFinal = st.slice(0, 99);
       const sparse: Array<Record<string, unknown>> = [];
@@ -437,37 +456,61 @@ describe('workflowIssues — warnings', () => {
       const unique: Array<Record<string, unknown>> = [];
       for (let i = 0; i < 99; i++) unique.push({ code: `u${i}`, from: nonFinal, to: `s${i + 1}`, guard: `subject.u == ${i}` });
       for (let i = 0; i < 100; i++) unique.push({ code: `v${i}`, from: [`s${i % 99}`], to: `s${(i * 37 + 3) % 99}`, guard: `subject.v == ${i}` });
+      // Cases of the relecteur's probe (scratchpad probe/perf4.ts): chain of distinct guards + dense forward guards.
+      const chain = Array.from({ length: 99 }, (_, i) => ({ code: `c${i}`, from: [`s${i}`], to: `s${i + 1}`, guard: `subject.c == ${i}` }));
+      const fwd = (fromN: number, toBase: number) =>
+        Array.from({ length: 100 }, (_, i) => ({ code: `g${i}`, from: nonFinal.slice(0, fromN), to: `s${toBase + (i % (99 - toBase))}`, guard: `subject.g == ${i}` }));
+      const back = Array.from({ length: 100 }, (_, i) => ({ code: `b${i}`, from: nonFinal, to: `s${(i % 98) + 1}`, guard: `subject.b == ${i}` }));
+      const ladder = Array.from({ length: 199 }, (_, i) => ({ code: `l${i}`, from: [`s${i % 99}`], to: `s${(i % 99) + 1}`, guard: `subject.l == ${i}` }));
       const cases: Array<[string, unknown[], unknown[]]> = [
         ['chaine + sauts, ajout ponctuel', sparse, [{ code: 'z', from: ['s0'], to: 's99' }]],
         ['from denses, ajout ponctuel', sparse.map((t) => ({ ...t, from: nonFinal })), [{ code: 'z', from: ['s0'], to: 's99' }]],
         ['from denses, ajout dense', sparse.map((t) => ({ ...t, from: nonFinal })), [{ code: 'z', from: nonFinal, to: 's99' }]],
         ['une garde par paire, ajout dense', unique, [{ code: 'z', from: nonFinal, to: 's50' }]],
         ['une garde par paire, ajout ponctuel', unique, [{ code: 'z', from: ['s3'], to: 's60' }]],
+        ['perf4 : chaine + retours denses, ajout dense', [...chain, ...back], [{ code: 'z', from: nonFinal, to: 's1' }]],
+        ['perf4 : chaine + 100 gardes vers l avant (50), ajout dense', [...chain, ...fwd(50, 50)], [{ code: 'z', from: nonFinal, to: 's2' }]],
+        ['perf4 : chaine + 100 gardes vers l avant (30)', [...chain, ...fwd(30, 30)], [{ code: 'z', from: nonFinal, to: 's2' }]],
+        ['perf4 : chaine + 100 gardes vers l avant (70)', [...chain, ...fwd(70, 70)], [{ code: 'z', from: nonFinal, to: 's2' }]],
+        ['perf4 : echelle, 2 gardes paralleles par pas', ladder, [{ code: 'z', from: nonFinal, to: 's1' }]],
       ];
-      // CPU time of this worker (process.cpuUsage: the other jest workers do not count), best of 3 runs, each run a real
-      // computation (a distinct `entity` defeats the memo of the country stacks), 3 country stacks per run.
-      let slowest = 0;
-      for (const [label, trs, add] of cases) {
-        let best = Infinity;
-        let wall = 0;
-        let r: ReturnType<typeof validatePack> = { errors: [], warnings: [] };
-        for (let run = 0; run < 3; run++) {
-          const up = pack('global', [{ kind: 'workflow', code: 'w', entity: `run_${run}`, states: st, initial: 's0', final: ['s99'], transitions: trs, override: { transitions: { policy: 'ajout_seulement' } } }], 'global.big');
-          const draft = pack('org', [{ kind: 'workflow', code: 'w', transitions: add }]);
-          const c0 = process.cpuUsage();
-          const t0 = process.hrtime.bigint();
-          for (let c = 0; c < 3; c++) r = validatePack(draft, { code: draft.pack, level: 'org' }, (d) => [up, d], []);
-          wall = Number(process.hrtime.bigint() - t0) / 1e6;
-          const c1 = process.cpuUsage(c0);
-          best = Math.min(best, (c1.user + c1.system) / 1000);
-        }
-        slowest = Math.max(slowest, best);
-        // eslint-disable-next-line no-console
-        console.log(`workflows studio, pire cas « ${label} » : ${best.toFixed(0)} ms CPU (meilleur de 3, 3 piles ; dernier passage ${wall.toFixed(0)} ms reels ; ${trs.length + add.length} transitions, ${r.warnings.filter(precise).length} avertissement(s) precis)`);
+      const analyse = (trs: unknown[], add: unknown[], tag: string) => {
+        const up = pack('global', [{ kind: 'workflow', code: 'w', entity: tag, states: st, initial: 's0', final: ['s99'], transitions: trs, override: { transitions: { policy: 'ajout_seulement' } } }], 'global.big');
+        const draft = pack('org', [{ kind: 'workflow', code: 'w', transitions: add }]);
+        return validatePack(draft, { code: draft.pack, level: 'org' }, (d) => [up, d], []);
+      };
+      /**
+       * Ceiling of pair visits (walk + must) for one analysis: twice the worst measured case (13.2 M visits, perf4 chain
+       * + 100 forward guards from 50 states; about 330 ms on the dev workstation). Deterministic, unlike a time bound (N7).
+       */
+      const PAIR_VISITS_CEILING = 26_000_000;
+
+      it.each(cases)('%s: pair visits under the ceiling, a warning, the memo serves the other country stacks', (_l, trs, add) => {
+        const r = analyse(trs, add, 'ops');
+        const visits = lastBypassPairVisits();
+        expect(visits).toBeGreaterThan(0);
+        expect(visits).toBeLessThanOrEqual(PAIR_VISITS_CEILING);
         expect(r.errors).toEqual([]);
         expect(r.warnings.filter((w) => precise(w) || generic(w)).length).toBeGreaterThan(0);
-      }
-      expect(slowest).toBeLessThan(500);
+        // Second country stack, same workflows: served by the memo (no new visit counted).
+        analyse(trs, add, 'ops');
+        expect(lastBypassPairVisits()).toBe(visits);
+      });
+
+      // Opt-in bench (like test/perf): WORKFLOWS_BENCH=1 npx jest src/studio/pack-workflow-validation.spec.ts
+      (process.env.WORKFLOWS_BENCH === '1' ? it : it.skip)('bench: CPU time of one analysis per worst case (printed)', () => {
+        for (const [label, trs, add] of cases) {
+          let best = Infinity;
+          for (let run = 0; run < 3; run++) {
+            const c0 = process.cpuUsage();
+            analyse(trs, add, `bench_${run}`);
+            const c1 = process.cpuUsage(c0);
+            best = Math.min(best, (c1.user + c1.system) / 1000);
+          }
+          // eslint-disable-next-line no-console
+          console.log(`workflows studio, pire cas « ${label} » : ${best.toFixed(0)} ms CPU (meilleur de 3), ${lastBypassPairVisits()} paires visitees`);
+        }
+      });
     });
 
     it('the warning points at the org workflow object', () => {
