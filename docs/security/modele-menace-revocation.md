@@ -32,7 +32,7 @@ ferme dont le partage est retiré doit finir par l'effacer.
 | Usurpation (S) | Faire enregistrer l'historique d'un autre compte | La fonction n'enregistre que ce que la base calcule pour ce compte, jamais une ferme fournie par l'appelant | parité, sec-scope-history |
 | Falsification (T) | Insérer, modifier ou supprimer une ligne d'historique | rf_app n'a que SELECT (REVOKE dans la migration, READ_ONLY_TABLES, refus de démarrer en production s'il peut écrire) ; trigger d'ajout seul, même pour le propriétaire | « rf_app ne peut ni insérer… », app-role.spec |
 | Falsification (T) | Ligne d'audit forgée (`removed_farm_ids`) | Le pull ne lit plus `audit_log` | « falsifier » |
-| Falsification (T) | Basculer `users.deleted_at` ou antidater `farms.deleted_at`, purger, remettre (P1, P1b) ; planter une ligne d'audit et attendre (C-MIN-1) | Purge non exécutable par rf_app. Preuve datée par la purge du propriétaire la première nuit où elle observe l'état, retirée dès qu'elle ne l'observe plus : il faudrait garder le compte d'un tiers clos et anonymisé 35 jours d'affilée, ou la ferme supprimée 5 ans | « effacer la trace (P1, C-MIN-1) », « (P1b) » |
+| Falsification (T) | Basculer `users.deleted_at` ou antidater `farms.deleted_at`, purger, remettre (P1, P1b) ; planter une ligne d'audit et attendre (C-MIN-1) | Purge non exécutable par rf_app. Preuve datée par la purge du propriétaire la première nuit où elle observe l'état, retirée dès qu'elle ne l'observe plus, et aussi à chaque pull du compte (un pull prouve qu'il est actif, V-MIN-1). Imiter un compte clos seulement autour du passage du cron ne suffit donc plus tant que le compte synchronise : il faudrait que le compte, clos et anonymisé à chaque passage du cron, ne fasse aucun pull pendant 35 jours (ou garder la ferme supprimée 5 ans) | « effacer la trace (P1, C-MIN-1) », « (P1b) », « imiter un compte clos autour du cron (V-MIN-1) » |
 | Falsification (T) | `DELETE FROM farms` par rf_app (Q2) | Une ferme absente reste nommée à chaque pull tant qu'elle est dans l'historique ; elle ne fuit rien, personne ne la voit | « effacer la ferme (Q2) » |
 | Répudiation (R) | Purge abusive non tracée | Chaque couple purgé est écrit dans `audit_log` (`membership_scope_history` / `purge`) | « conservation et minimisation » |
 | Divulgation (I) | Nommer une ferme jamais partagée avec l'appelant | Ne sont nommées que des fermes enregistrées par un pull ou par l'amorce ; l'amorce est restreinte à la même organisation et à un consentement en vigueur pendant l'adhésion | « falsifier », migrations.e2e (amorce) |
@@ -45,8 +45,9 @@ ferme dont le partage est retiré doit finir par l'effacer.
 - rf_app écrit `memberships`, `consents` et `farms`. Il peut créer une visibilité réelle mais passagère, puis appeler les fonctions du pull
   pour n'importe quel compte. La ferme est alors enregistrée, puis nommée. La purge est sans effet pour un téléphone qui ne la détient pas,
   et rf_app lit déjà tout.
-- Une compromission longue (35 jours, ou 5 ans pour une ferme) qui garde un compte de tiers clos et anonymisé (donc inutilisable par son
-  titulaire, ce qui se voit), puis le rouvre, peut faire purger son historique. Chaque couple purgé reste dans `audit_log`.
+- Une compromission longue (35 jours, ou 5 ans pour une ferme) peut faire purger l'historique d'un compte qui ne synchronise pas pendant
+  ce temps : il suffit de l'imiter clos et anonymisé à chaque passage du cron. Un compte qui fait un pull retire sa preuve, ce qui ferme le
+  cas d'un téléphone en service. Chaque couple purgé reste dans `audit_log`.
 - L'amorce de la migration se fie une dernière fois à `audit_log`, au moment de la migration, avec le compte propriétaire.
 - Une ferme vue seulement par REST entre deux pulls n'est pas enregistrée. Le mobile ne stocke que ce qu'il reçoit par pull.
 - Le pull écrit en base : incompatible avec un réplica en lecture ou une transaction en lecture seule.

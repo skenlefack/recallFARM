@@ -189,6 +189,21 @@ describe('m-7 : la decision ne depend plus d une table que le role applicatif pe
     expect((await pullAt(agent, sv)).revoked_farm_ids).toEqual([farmId]);
   });
 
+  it('imiter un compte clos autour du cron (V-MIN-1) : un pull du compte retire sa preuve « account », la purge ne retire rien', async () => {
+    const o = await org('Coop V-MIN-1');
+    const { farmId } = await sharedFarm(o);
+    const agent = await login();
+    await member(agent.id, o, 'agent', [farmId]);
+    await cursor(agent);
+    // A proof as if the cron had seen the account closed and anonymised 40 nights ago (the imitation reverted since).
+    await sql(`INSERT INTO scope_history_retention_proofs (subject, subject_id, observed_at) VALUES ('account', $1, now() - interval '40 days')`, [agent.id]);
+    expect(await proofs('account', agent.id)).toBe(1);
+    await cursor(agent); // the account pulls: it is active
+    expect(await proofs('account', agent.id)).toBe(0);
+    expect(await ownerPurge()).toBe(0);
+    expect(await history(agent.id)).toEqual([{ farm_id: farmId, first_role: 'agent' }]);
+  });
+
   itTwoRoles('effacer la trace (P1b) : rf_app antidate la suppression de la ferme de 6 ans, le cron passe, puis il la remet ; la revocation reste vue', async () => {
     const o = await org('Coop m-7 P1b');
     const { owner, farmId } = await sharedFarm(o);

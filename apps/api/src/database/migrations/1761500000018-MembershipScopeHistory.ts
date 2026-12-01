@@ -127,10 +127,14 @@ export class MembershipScopeHistory1761500000018 implements MigrationInterface {
       $$`);
 
     // Pull, FIRST call: the farms of other owners the pull will deliver (with the role, for the finance filter), recorded in the same statement.
+    // A pull proves the account is active (AuthGuard refuses a closed account): its « account » retention proof is withdrawn (verification v8
+    // V-MIN-1: imitating a closed account only around the cron, night after night, no longer adds up to 35 days while the account pulls).
+    // Deleting a proof can only DELAY a purge, never cause one.
     await q.query(`CREATE FUNCTION rf_sync_record_visible(p_user uuid) RETURNS TABLE (farm_id uuid, role text)
       LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
       #variable_conflict use_column
       BEGIN
+        DELETE FROM public.scope_history_retention_proofs p WHERE p.subject = 'account' AND p.subject_id = p_user;
         RETURN QUERY
           WITH v AS (SELECT * FROM public.rf_scope_visible_farms(p_user)),
                ins AS (INSERT INTO public.membership_scope_history (user_id, farm_id, organisation_id, first_membership_id, first_role)
