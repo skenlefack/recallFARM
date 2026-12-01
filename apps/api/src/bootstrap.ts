@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/error.filter';
 import { Errors } from './common/errors';
+import { ForbiddenKeysPipe } from './farms/forbidden-keys.pipe';
 import { DataSource } from 'typeorm';
 import { config } from './config';
 import { assertLeastPrivilegeRole } from './database/app-role';
@@ -47,6 +48,7 @@ export function configureApp(app: NestExpressApplication): void {
   app.enableCors({ origin: cfg.corsOrigins, credentials: true, exposedHeaders: ['x-export-job-id', 'content-disposition'] });
   app.useBodyParser('json', { limit: '2mb' });
   app.useGlobalPipes(
+    new ForbiddenKeysPipe(),
     new ValidationPipe({
       whitelist: true,
       forbidNonWhitelisted: true,

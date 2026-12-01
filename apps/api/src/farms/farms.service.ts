@@ -7,7 +7,9 @@ import { AccessService, orgSharedFarm } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { Errors } from '../common/errors';
 import { Farm, FarmSettings } from '../database/entities';
-import { resolvePacks } from '../params/engine/resolution';
+import { FarmSettingRejection, farmSettingsRejections } from '../params/farm-settings-check';
+import { FARM_REJECTIONS_MAX } from './farms.views';
+import { FORBIDDEN_KEYS, forbiddenKeyPaths } from './forbidden-keys';
 import { ParamsService } from '../params/params.service';
 import { WriteOpts } from '../health/health-events.service';
 
@@ -174,12 +176,41 @@ export class FarmsService {
     });
   }
 
+  /**
+   * Rejections of [overrides] against the stack of [farm] (ADR-015): the keys that reach the prototype chain first
+   * (`verrouillee` on the path, whatever the policy), else the shared check of the route; no resolution if empty.
+   */
+  private async rejections(farm: Farm, overrides: Record<string, Record<string, unknown>> | null | undefined): Promise<FarmSettingRejection[]> {
+    if (!overrides || !Object.keys(overrides).length) return [];
+    const forbidden: FarmSettingRejection[] = [];
+    for (const [key, value] of Object.entries(overrides)) {
+      const [kind, code = ''] = key.split(':');
+      const paths = forbiddenKeyPaths(value);
+      if (FORBIDDEN_KEYS.includes(key)) forbidden.push({ kind, code, property: null, by_pack: 'ferme', reason: 'objet_inconnu' });
+      for (const property of paths) forbidden.push({ kind, code, property, by_pack: 'ferme', reason: 'verrouillee' });
+    }
+    if (forbidden.length) return forbidden.slice(0, FARM_REJECTIONS_MAX);
+    return farmSettingsRejections(overrides, (await this.params.stackFor(farm)).map((p) => p.doc));
+  }
+
+  /** The view of GET and PUT: never the raw entity; the on-call phone only for those who may change it (minimisation, revue securite m-f). */
+  private async view(user: AuthUser, farm: Farm, s: FarmSettings | null) {
+    const overrides = s?.overrides ?? {};
+    const oncall = (await this.access.canAccessFarm(user, farm, 'oncall')) ? (s?.oncall_default ?? {}) : {};
+    return {
+      farm_id: farm.id,
+      overrides,
+      targets: s?.targets ?? {},
+      dashboard_kpis: s?.dashboard_kpis ?? [],
+      oncall_default: oncall,
+      ...(s?.updated_at ? { updated_at: s.updated_at } : {}),
+      rejected: await this.rejections(farm, overrides),
+    };
+  }
+
   async settings(user: AuthUser, farmId: string) {
     const farm = await this.access.farm(user, farmId, 'read');
-    const s = await this.db.getRepository(FarmSettings).findOne({ where: { farm_id: farmId } });
-    const row = s ?? { farm_id: farmId, overrides: {}, targets: {}, dashboard_kpis: [], oncall_default: {} };
-    // The on-call phone only goes to those who may change it (minimisation, revue securite m-f).
-    return (await this.access.canAccessFarm(user, farm, 'oncall')) ? row : { ...row, oncall_default: {} };
+    return this.view(user, farm, await this.db.getRepository(FarmSettings).findOne({ where: { farm_id: farmId } }));
   }
 
   /** PUT /farms/:id/settings — out-of-bounds overrides are refused (RG-PAR-01). */
@@ -188,15 +219,23 @@ export class FarmsService {
     const farm = await this.access.farm(user, farmId, 'thresholds');
     if (body.oncall_default !== undefined) await this.access.farm(user, farmId, 'oncall');
     if (body.overrides) {
-      const stack = await this.params.stackFor(farm);
-      const r = resolvePacks(stack.map((p) => p.doc), body.overrides);
-      if (r.rejected.length) {
+      const rejected = await this.rejections(farm, body.overrides);
+      if (rejected.length) {
         await this.db.query(
           `INSERT INTO param_override_events (farm_id, object_ref, property, attempted_value, policy, by_pack)
-           SELECT $1, x->>'kind' || ':' || (x->>'code'), x->>'property', NULL, x->>'reason', x->>'by_pack' FROM jsonb_array_elements($2::jsonb) x`,
-          [farmId, JSON.stringify(r.rejected)],
+           SELECT $1, x->>'object_ref', x->>'property', NULL, x->>'reason', 'ferme' FROM jsonb_array_elements($2::jsonb) x`,
+          [
+            farmId,
+            JSON.stringify(
+              rejected.slice(0, FARM_REJECTIONS_MAX).map((r) => ({
+                object_ref: r.kind === null ? 'overrides' : r.code ? `${r.kind}:${r.code}` : r.kind,
+                property: r.property ?? '',
+                reason: r.reason,
+              })),
+            ),
+          ],
         );
-        throw Errors.business('RG-PAR-01', 'Surcharge hors des bornes autorisées', { rejected: r.rejected });
+        throw Errors.business('RG-PAR-01', 'Surcharge hors des bornes autorisées', { rejected });
       }
     }
     const repo = this.db.getRepository(FarmSettings);
@@ -205,7 +244,7 @@ export class FarmsService {
     if (body.targets) cur.targets = body.targets;
     if (body.dashboard_kpis) cur.dashboard_kpis = body.dashboard_kpis;
     if (body.oncall_default) cur.oncall_default = body.oncall_default;
-    await repo.save(cur);
-    return cur;
+    const saved = await repo.save(cur);
+    return this.view(user, farm, saved);
   }
 }
