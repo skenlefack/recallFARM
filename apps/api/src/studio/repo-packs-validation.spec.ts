@@ -6,6 +6,7 @@ import { readFileSync } from 'fs';
 import { join, resolve } from 'path';
 import { loadPacksFromDir } from '../params/engine/packs-loader';
 import { PackDoc, ParamObject } from '../params/engine/types';
+import { protocolIssues } from '../params/engine/reminders';
 import { validatePack } from './pack-validation';
 
 const fixtures = resolve(__dirname, '../../test/fixtures/packs-published');
@@ -41,5 +42,14 @@ describe('packs du depot, Q-PAR-WF-06 (1)', () => {
     const rules = byCode('filiere.volaille').objects.filter((o) => o.kind === 'alert_rule');
     for (const r of rules) for (const k of ['when', 'source', 'severity', 'propose']) expect([r.code, k, policy(r, k)]).toEqual([r.code, k, 'verrouillee']);
     expect(policy(byCode('filiere.canin').objects.find((o) => o.code === 'statut_rage'), 'expr')).toBe('verrouillee');
+  });
+});
+
+describe('temoin regle 8 (Q-PAR-WF-08) : aucun protocole des packs servis ni des versions publiees gardees sans element invalide', () => {
+  it('protocolIssues = [] for every vaccination_protocol', () => {
+    const docs = [...repo, ...Object.values(previous).map(fixture), fixture('pays.CM@1.0.0.json'), fixture('pays.CM@1.1.0.json')];
+    const protocols = docs.flatMap((d) => d.objects.filter((o) => o.kind === 'vaccination_protocol'));
+    expect(protocols.length).toBeGreaterThan(3);
+    for (const p of protocols) expect([p.code, protocolIssues(p)]).toEqual([p.code, []]);
   });
 });

@@ -291,11 +291,11 @@ describe('farm closed by default (Q-PAR-WF-06 point 2, ADR-015)', () => {
     expect(props(none)).toEqual(['params.a/verrouillee']);
   });
 
-  it('fields of existing elements need a field policy; a new code is added; a present policy still applies', () => {
-    const doc = thing({ steps: [{ code: 's', x: 1, y: 1 }] }, { steps: { policy: 'ajout_seulement' }, y: { policy: 'verrouillee' } });
-    const r = farm(doc, { steps: [{ code: 's', x: 2, y: 2 }, { code: 't', x: 3 }] });
-    expect(getObject<ParamObject>(r, 'thing', 'c')!.steps).toEqual([{ code: 's', x: 1, y: 1 }, { code: 't', x: 3 }]);
-    expect(props(r)).toEqual(['steps.s.x/verrouillee', 'steps.s.y/verrouillee']);
+  it('fields of existing elements need a field policy; a new code passes the field policies too (Q-PAR-WF-08); a present policy still applies', () => {
+    const doc = thing({ steps: [{ code: 's', x: 1, y: 1 }] }, { steps: { policy: 'ajout_seulement' }, y: { policy: 'verrouillee' }, 'steps.z': { policy: 'libre' } });
+    const r = farm(doc, { steps: [{ code: 's', x: 2, y: 2 }, { code: 't', x: 3 }, { code: 'u', z: 4 }] });
+    expect(getObject<ParamObject>(r, 'thing', 'c')!.steps).toEqual([{ code: 's', x: 1, y: 1 }, { code: 'u', z: 4 }]);
+    expect(props(r)).toEqual(['steps.s.x/verrouillee', 'steps.s.y/verrouillee', 'steps.t.x/verrouillee']);
   });
 
   it('dotted sub-keys need their own policy; a property with no policy at all is refused; pack levels stay open', () => {

@@ -168,6 +168,20 @@ enregistrés (`health_events` avec `protocol_step` ou `disease` + `event_date`),
    ne sont retenus que si l'abonnement le permet (`rappels_sms`), sinon `app` seul.
 7. Les étapes passées de plus de 30 jours non réalisées au moment de la **création** du sujet
    (sujet enregistré « en cours de vie ») sont marquées `ignore` (pas de rappel).
+8. Une étape n'est retenue que si `code` et `disease` sont des textes non vides et `offset_days` un nombre JSON entier
+   (aucune conversion : `"7"` est refusé) dans `[-36500, 36500]` ; la récurrence n'est retenue que si `disease` est un
+   texte non vide, `every_days` un entier dans `[1, 36500]` et `after_step`, s'il est présent, un texte. Une date de
+   référence, une `event_date` ou un `next_due` qui n'est pas une date `YYYY-MM-DD` valide est ignoré (protocole sans
+   rappel, acte ou rappel manuel ignoré). Un élément ignoré ne produit aucun rappel et n'empêche jamais les autres.
+   `protocolIssues(protocol)` (pur, TS et Dart) renvoie `[{protocol, step, field, reason: 'invalide'}]` (`step` = code
+   ou `null` pour la récurrence, `field` = `offset_days`, `code`, `disease`, `recurring.every_days`,
+   `recurring.disease`, `recurring.after_step`), dans l'ordre des étapes puis la récurrence. Validité réglementaire
+   (§5) : un `every_days` hors `[1, 36500]` est ignoré comme aujourd'hui un non-entier (repli sur `default_every_days`).
+   (Q-PAR-WF-08, texte imposé par l'architecte ; livré le 2026-12-01 en TS et en Dart, cas `Q-PAR-WF-08 regle 8` de
+   `vectors/reminders.json` et de `speculations.json` / `validity`. Précisions de mise en œuvre, identiques TS et
+   Dart : dans une étape, les champs sont examinés dans l'ordre `offset_days`, `code`, `disease` ; `step` vaut le `code`
+   s'il est un texte (même vide), sinon `null` ; une récurrence `null` vaut absente, une récurrence non objet donne
+   `recurring.every_days` et `recurring.disease`.)
 
 Sortie triée par `due_date` : `[{ step, disease, due_date, status, priority, kind: "protocole"|"recurrent"|"manuel" }]`.
 

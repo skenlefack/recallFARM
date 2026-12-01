@@ -197,8 +197,24 @@ function mergeInto(entry: Entry, inc: ParamObject, byPack: string, rejected: Rej
       for (const item of value) {
         const existing = list.find((x) => x.code === item.code);
         if (!existing) {
-          list.push(item);
-          accepted = true;
+          // New element at the farm (Q-PAR-WF-08): each field passes its policy with an absent old value, or the
+          // whole element is refused (one rejection per refused field). Pack levels add it unchecked.
+          let refused = false;
+          if (closed) {
+            for (const [ik, iv] of Object.entries(item)) {
+              if (ik === 'code') continue;
+              const p = pol(`${prop}.${ik}`) ?? pol(ik);
+              const res = p == null ? { ok: false, reason: 'verrouillee' } : checkPolicy(p, undefined, iv);
+              if (!res.ok) {
+                reject(`${prop}.${item.code as string}.${ik}`, res.reason!);
+                refused = true;
+              }
+            }
+          }
+          if (!refused) {
+            list.push(item);
+            accepted = true;
+          }
           continue;
         }
         for (const [ik, iv] of Object.entries(item)) {

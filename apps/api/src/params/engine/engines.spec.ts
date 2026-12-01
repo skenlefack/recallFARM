@@ -1,6 +1,6 @@
 import { evaluate } from '../expr';
 import { loadPacksFromDir, loadVectors } from './packs-loader';
-import { computeProtocolReminders, DiseaseInfo, notificationPlan, Protocol, ReminderPlan } from './reminders';
+import { computeProtocolReminders, DiseaseInfo, notificationPlan, Protocol, protocolIssues, ReminderPlan } from './reminders';
 import { getObject, getPath, objectsOfKind, resolvePacks, selectPacks } from './resolution';
 import { PackDoc } from './types';
 
@@ -66,11 +66,14 @@ describe('vectors/reminders.json', () => {
 
   for (const c of v.cases as any[]) {
     it(c.name, () => {
-      const protocol = getObject<Protocol>(resolved, 'vaccination_protocol', c.protocol)!;
+      // A case names a served protocol (`protocol`) or carries its own (`protocol_object`, Q-PAR-WF-08).
+      const protocol = (c.protocol_object ?? getObject<Protocol>(resolved, 'vaccination_protocol', c.protocol)) as Protocol;
+      expect(protocol).toBeDefined();
       const out = computeProtocolReminders(protocol, c.subject, c.events, c.today, diseases).map(
         ({ step, disease, due_date, status, priority, kind }) => ({ step, disease, due_date, status, priority, kind }),
       );
       expect(out).toEqual(c.expected);
+      if (c.expected_issues !== undefined) expect(protocolIssues(protocol)).toEqual(c.expected_issues);
     });
   }
 

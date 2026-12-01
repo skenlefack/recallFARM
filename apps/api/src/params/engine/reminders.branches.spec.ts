@@ -2,7 +2,8 @@
  * Moteur de rappels : branches non couvertes par les vecteurs communs (EF-VAC-02, EF-VAC-04, RG-VAC-01, RG-VAC-02,
  * RG-VAC-04, RG-NOT-01, T-01, T-02, T-03). Protocoles synthetiques : aucune espece codee en dur.
  */
-import { computeManualReminders, computeProtocolReminders, notificationPlan, Protocol, sortReminders, timing } from './reminders';
+import { computeManualReminders, computeProtocolReminders, notificationPlan, Protocol, protocolIssues, sortReminders, timing } from './reminders';
+import { entityValidity } from './validity';
 
 const diseases = { rage: { code: 'rage', notifiable: true }, toux: { code: 'toux' } };
 const proto: Protocol = {
@@ -94,10 +95,14 @@ describe('protocol reminders (RG-VAC-01, RG-VAC-04)', () => {
 
 describe('manual reminders (EF-VAC-04)', () => {
   it('creates one reminder for an act outside any protocol with next_due', () => {
-    const events = [{ disease: 'toux', event_date: '2026-01-10T08:00:00Z', next_due: '2026-07-10' }];
+    const events = [{ disease: 'toux', event_date: '2026-01-10', next_due: '2026-07-10' }];
     expect(computeManualReminders(events, '2026-07-11', diseases)).toEqual([
       { step: 'toux_manuel_2026-01-10', disease: 'toux', due_date: '2026-07-10', status: 'en_retard', priority: 'normale', kind: 'manuel' },
     ]);
+    // Rule 8 (Q-PAR-WF-08): an event_date or a next_due that is not a valid YYYY-MM-DD (a timestamp included) is ignored.
+    expect(computeManualReminders([{ ...events[0], event_date: '2026-01-10T08:00:00Z' }], '2026-07-11', diseases)).toEqual([]);
+    expect(computeManualReminders([{ ...events[0], next_due: '2026-02-30' }], '2026-07-11', diseases)).toEqual([]);
+    expect(computeManualReminders([{ ...events[0], next_due: null }, { disease: 'x', event_date: 'abc', next_due: '2026-07-10' }], '2026-07-11', diseases)).toEqual([]);
   });
 
   it('ignores protocol acts, acts without next_due or disease, and superseded acts', () => {
@@ -138,5 +143,42 @@ describe('notification plan (RG-NOT-01)', () => {
 
   it('defaults to the app when an offset has no channel list', () => {
     expect(notificationPlan({ offsets_days: [1], channels: {} }, '2026-03-10', [])).toEqual([{ offset: 1, send_date: '2026-03-11', channels: ['app'] }]);
+  });
+});
+
+describe('rule 8 (Q-PAR-WF-08): invalid elements ignored, never preventing the others', () => {
+  const base = { code: 'p', reference: 'birth_date', steps: [] as unknown[] };
+  const dog = { birth_date: '2026-01-01', created_at: '2026-01-01' };
+
+  it('protocolIssues: steps (offset_days, code, disease) then the recurrence, step = code or null', () => {
+    expect(protocolIssues({ ...base, steps: [{ code: 'a', disease: 'd', offset_days: 1 }] })).toEqual([]);
+    expect(protocolIssues({ ...base, steps: [7, { code: '', disease: 5, offset_days: -36501 }, { code: 3, disease: 'd', offset_days: 0 }] })).toEqual([
+      { protocol: 'p', step: null, field: 'offset_days', reason: 'invalide' },
+      { protocol: 'p', step: null, field: 'code', reason: 'invalide' },
+      { protocol: 'p', step: null, field: 'disease', reason: 'invalide' },
+      { protocol: 'p', step: '', field: 'offset_days', reason: 'invalide' },
+      { protocol: 'p', step: '', field: 'code', reason: 'invalide' },
+      { protocol: 'p', step: '', field: 'disease', reason: 'invalide' },
+      { protocol: 'p', step: null, field: 'code', reason: 'invalide' },
+    ]);
+    expect(protocolIssues({ ...base, recurring: { disease: 'd', every_days: 365, after_step: 'a' } })).toEqual([]);
+    expect(protocolIssues({ ...base, recurring: { every_days: 36501, after_step: null } }).map((i) => i.field)).toEqual(['recurring.every_days', 'recurring.disease', 'recurring.after_step']);
+    expect(protocolIssues({ ...base, recurring: 'x' }).map((i) => i.field)).toEqual(['recurring.every_days', 'recurring.disease']);
+    expect(protocolIssues({ ...base, recurring: null })).toEqual([]);
+    expect(protocolIssues({ steps: 'x' })).toEqual([]);
+    expect(protocolIssues(null)).toEqual([]);
+  });
+
+  it('computeProtocolReminders: non-object or code-less steps, invalid event dates and a non-array steps never throw', () => {
+    const protocol = { ...base, steps: [null, { disease: 'd', offset_days: 1 }, { code: 'ok', disease: 'd', offset_days: 10 }] } as unknown as Protocol;
+    expect(computeProtocolReminders(protocol, dog, [{ protocol_step: 'ok', event_date: 'abc' }], '2026-01-05', diseases).map((r) => r.step)).toEqual(['ok']);
+    expect(computeProtocolReminders({ ...base, steps: 'x' } as unknown as Protocol, dog, [], '2026-01-05', diseases)).toEqual([]);
+    expect(computeProtocolReminders(protocol, { birth_date: '2026-02-30' }, [], '2026-01-05', diseases)).toEqual([]);
+  });
+
+  it('entityValidity ignores an event_date that is not a valid date, and an every_days above 36500', () => {
+    const entity = { species: 's', validity_rule: { disease: 'r', default_every_days: 365 } };
+    const v = entityValidity(entity, [{ species: 's', recurring: { disease: 'r', every_days: 36501 } }], [{ disease: 'r', event_date: '1x' }, { disease: 'r', event_date: '2026-01-10' }], '2026-11-29');
+    expect(v).toEqual({ status: 'a_jour', valid_until: '2027-01-10', last_date: '2026-01-10', every_days: 365 });
   });
 });
