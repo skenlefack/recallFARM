@@ -59,7 +59,18 @@ String? signedEventDate(String payload) {
   }
 }
 
-CertificateData? _fromJson(Map<String, dynamic> j) => j['qr_payload'] is! String
+/// A payload issued before the chip left the signed data still carries `chip_number` in its readable base64url body: such
+/// a certificate is never shown, shared or put in a PDF (GOV-06). Undecodable payloads are refused too.
+bool _payloadLeaksChip(String payload) {
+  try {
+    final j = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(payload.split('.').first))));
+    return j is! Map || j.containsKey('chip_number');
+  } on FormatException {
+    return true;
+  }
+}
+
+CertificateData? _fromJson(Map<String, dynamic> j) => j['qr_payload'] is! String || _payloadLeaksChip(j['qr_payload'] as String)
     ? null
     : CertificateData(
         payload: j['qr_payload'] as String,
@@ -72,7 +83,8 @@ CertificateData? _fromJson(Map<String, dynamic> j) => j['qr_payload'] is! String
 /// access withdrawn) drops the cache; any other failure keeps serving it.
 Stream<CertificateData?> watchCertificate(LocalDb db, ApiClient api, String eventId, {bool online = true, String? eventDate}) async* {
   final raw = await db.getKvJson('cert.$eventId');
-  var cached = raw == null ? null : _fromJson(raw);
+  // A cache without `fetched_at` was written by an older version (before the chip left the QR): never trusted.
+  var cached = raw == null || raw['fetched_at'] == null ? null : _fromJson(raw);
   if (cached != null && eventDate != null && cached.eventDate != eventDate) cached = null;
   if (cached != null) yield cached;
   if (!online) {

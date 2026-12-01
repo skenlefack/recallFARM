@@ -1,7 +1,5 @@
-import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -33,13 +31,8 @@ class SystemPdfSharer implements PdfSharer {
     try {
       await send(file.path, mimeType: 'application/pdf', subject: subject);
     } finally {
+      // Our own copy only. share_plus's copy (cacheDir/share_plus) is left to it and purged at logout (CertTempFiles.purge).
       await CertTempFiles.delete(file);
-      // share_plus keeps its own copy in cacheDir/share_plus: removed too (it is rebuilt at the next share).
-      try {
-        if (await CertTempFiles.sharePlusCache.exists()) await CertTempFiles.sharePlusCache.delete(recursive: true);
-      } on FileSystemException catch (e) {
-        debugPrint('Certificate share: share_plus cache not removed: $e');
-      }
     }
   }
 }

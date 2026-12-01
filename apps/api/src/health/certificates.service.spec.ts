@@ -19,6 +19,14 @@ import { certificateLines, certificateValidUntil, maskChip, maskNameWords, owner
 import { CertificatesService, CertPayload, renderPdf } from './certificates.service';
 
 const CHIP = '120093000418271';
+const MASK_CASES: Array<[string, string, string]> = [
+  ['Ǹkoa vaccine', 'Nkoa Awa', 'Ǹ. vaccine'],
+  ['Łukasz Dr', 'lukasz', 'Ł. Dr'],
+  ['Émilie', 'emilie Tchinda', 'É.'],
+  ['ÉMILIE', 'Emilie', 'É.'],
+  ['Dr Ba', 'Awa Nkoa', 'Dr Ba'],
+  ['Straße', 'Strasse', 'S.'],
+];
 const OWNER = 'Awa Nkoa Mballa';
 const PHONE = '+237690000001';
 
@@ -88,6 +96,8 @@ describe('certificateLines', () => {
     expect(maskNameWords('Émilie vaccine', 'emilie Tchinda')).toBe('É. vaccine');
     expect(maskNameWords('Nkoaa', 'Nkoa')).toBe('Nkoaa'); // whole words only
     expect(maskNameWords(null, 'Awa')).toBe('');
+    // Cases SHARED with apps/mobile/test/features/certificate_cache_test.dart (same table on both sides, n-2).
+    for (const [text, name, expected] of MASK_CASES) expect(maskNameWords(text, name)).toBe(expected);
     expect(maskNameWords('Awa', null)).toBe('Awa');
     expect(certificateLines({ ...base, owner_full_name: OWNER, performed_by: 'Mme Nkoa' })).toContainEqual(['Réalisé par', 'Mme N.']);
   });
@@ -127,7 +137,7 @@ describe('CertificatesService', () => {
   const farm = { id: 'f1', country: 'CM', owner_id: 'u1', name: 'Ferme Nkoa' };
   const event = { id: '55555555-5555-4555-8555-555555555555', farm_id: 'f1', subject_type: 'dog', subject_id: 'd1', disease: 'rage', event_date: '2026-10-25', next_due: null, product: 'Rabisin', product_batch_no: 'L42', performed_by: 'Dr Ba' };
 
-  const build = (over: { rule?: unknown; protocols?: unknown[]; event?: Record<string, unknown> } = {}) => {
+  const build = (over: { rule?: unknown; protocols?: unknown[]; event?: Record<string, unknown>; subjectSpecies?: string } = {}) => {
     const ds = {
       getRepository: (e: { name: string }) => ({
         findOne: async () => (e.name === 'User' ? { id: 'u1', phone: PHONE, full_name: OWNER } : { ...event, ...(over.event ?? {}) }),
@@ -135,7 +145,7 @@ describe('CertificatesService', () => {
     };
     const access = { farm: async () => farm };
     const entitlements = { forFarm: async () => ({}), assertFeature: async () => undefined };
-    const subjects = { load: async () => ({ type: 'dog', label: 'Rex', species: 'chien', production_type: null, entity: { chip_number: CHIP } }) };
+    const subjects = { load: async () => ({ type: 'dog', label: 'Rex', species: over.subjectSpecies ?? 'chien', production_type: null, entity: { chip_number: CHIP } }) };
     const params = {
       resolveFarm: async () => ({}),
       entityOf: async () => ({ species: 'chien', validity_rule: 'rule' in over ? over.rule : { disease: 'rage', default_every_days: 1095 } }),
@@ -168,6 +178,15 @@ describe('CertificatesService', () => {
     const none = build({ rule: undefined, event: { disease: 'x' } });
     expect((await none.json({} as never, event.id)).valid_until).toBeNull();
     expect(svc.verify(svc.sign(payload({ valid_until: null })))).toMatchObject({ valid: true, valid_until: null, expired: null });
+  });
+
+  it('n-1 : the entity validity_rule applies to a subject of the SAME species only', async () => {
+    const same = await build({ subjectSpecies: 'chien' }).json({} as never, event.id);
+    expect(same.valid_until).toBe('2029-10-24'); // rule 1095 days
+    const other = await build({ subjectSpecies: 'volaille' }).json({} as never, event.id);
+    expect(other.valid_until).toBeNull(); // another species: no rule, no protocol, no next_due
+    const withNext = await build({ subjectSpecies: 'volaille', event: { next_due: '2027-02-01' } }).json({} as never, event.id);
+    expect(withNext.valid_until).toBe('2027-02-01');
   });
 
   it('B1/B2 : the server PDF prints the masked chip and initials, never the full chip, full name, phone or farm name', async () => {

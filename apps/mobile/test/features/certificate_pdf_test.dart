@@ -239,7 +239,7 @@ void main() {
         ..seed('health_events', [
           {'id': _evId, 'farm_id': kFarmId, 'subject_type': 'dog', 'subject_id': 'd1', 'event_type': 'vaccination', 'disease': 'rage', 'event_date': '2026-10-25'},
         ]);
-      r.db.kv['cert.$_evId'] = jsonEncode({'qr_payload': signedPayload('2026-10-25'), 'valid_until': '2027-10-25'});
+      r.db.kv['cert.$_evId'] = jsonEncode({'qr_payload': signedPayload('2026-10-25'), 'valid_until': '2027-10-25', 'fetched_at': '2026-11-01T00:00:00Z'});
       final sharer = _FakeSharer();
       await pumpRouted(t, const CertificateScreen(eventId: _evId), r, size: const Size(400, 1600), extraOverrides: [pdfSharerProvider.overrideWithValue(sharer)]);
       await _tapShare(t);

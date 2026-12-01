@@ -47,7 +47,9 @@ export class CertificatesService {
     const subject = await this.subjects.load(ev.subject_type, ev.subject_id, { withDeleted: true });
     const resolved = await this.params.resolveFarm(farm);
     // Validity from the packs (validity_rule / recurring protocol), then the act's next_due, else none: never a fixed duration.
-    const entity = await this.params.entityOf(subject.type, farm, resolved);
+    // The rule of an entity of ANOTHER species (e.g. the dog fallback of a poultry farm) never applies to this subject.
+    const found = await this.params.entityOf(subject.type, farm, resolved);
+    const entity = found && found.species === subject.species ? found : null;
     const validUntil = certificateValidUntil(ev, entity, this.params.protocols(resolved, subject.species, subject.production_type));
     // The signed payload carries NO chip number and no owner data: it is readable base64url inside the QR url (GOV-06).
     const payload: CertPayload = {

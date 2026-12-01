@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:recallfarm/core/api/api_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:recallfarm/core/data/providers.dart';
@@ -27,7 +28,7 @@ import 'support.dart';
 const _ev = '55555555-5555-4555-8555-555555555555';
 const _pro = EntitlementState(plan: 'pro', features: {'certificat_qr'}, quotas: {}, status: 'active', verified: true);
 Map<String, dynamic> _cert(String tag, {String until = '2027-10-25', String date = '2026-10-25'}) =>
-    {'qr_payload': signedPayload(date, tag), 'valid_until': until, 'verify_url': 'https://v.rf/$tag'};
+    {'qr_payload': signedPayload(date, tag), 'valid_until': until, 'verify_url': 'https://v.rf/$tag', 'fetched_at': '2026-11-01T00:00:00Z'};
 String _tag(CertificateData? c) => c?.verifyUrl?.split('/').last ?? 'null';
 
 class _SlowSharer implements PdfSharer {
@@ -120,6 +121,35 @@ void main() {
       await db.close();
     });
 
+    test('N-1 : a payload issued before the chip left the QR is never served, offline or online; a cache without fetched_at neither', () async {
+      final leaky = '${base64Url.encode(utf8.encode(jsonEncode({'event_date': '2026-10-25', 'chip_number': '120093000418271'}))).replaceAll('=', '')}.sig';
+      final db = await memoryLocalDb();
+      final off = FakeApi((m, p, b) => throw offlineError());
+      await db.setKvJson('cert.e', {'qr_payload': leaky, 'valid_until': '2027-10-25', 'verify_url': 'https://v.rf/x', 'fetched_at': '2026-11-01T00:00:00Z'});
+      expect(await loadCertificate(db, off, 'e', online: false, eventDate: '2026-10-25'), isNull);
+      await db.setKvJson('cert.e', {'qr_payload': signedPayload('2026-10-25'), 'valid_until': '2027-10-25'}); // no fetched_at
+      expect(await loadCertificate(db, off, 'e', online: false, eventDate: '2026-10-25'), isNull);
+      final old = FakeApi((m, p, b) => {'qr_payload': leaky, 'valid_until': '2027-10-25'}); // an old server answer still carrying the chip
+      expect(await loadCertificate(db, old, 'e', eventDate: '2026-10-25'), isNull);
+      await db.close();
+    });
+
+    testWidgets('N-1 : offline with such a cache: no QR, no PDF button', (t) async {
+      final leaky = '${base64Url.encode(utf8.encode(jsonEncode({'event_date': '2026-10-25', 'chip_number': '120093000418271'}))).replaceAll('=', '')}.sig';
+      final r = Rig(entitlements: _pro, online: false);
+      r.db
+        ..seed('dogs', [
+          {'id': 'd1', 'farm_id': kFarmId, 'name': 'Rex', 'sex': 'M', 'created_at': '2026-09-02T08:00:00Z'},
+        ])
+        ..seed('health_events', [
+          {'id': _ev, 'farm_id': kFarmId, 'subject_type': 'dog', 'subject_id': 'd1', 'event_type': 'vaccination', 'disease': 'rage', 'event_date': '2026-10-25'},
+        ]);
+      r.db.kv['cert.$_ev'] = jsonEncode({'qr_payload': leaky, 'valid_until': '2027-10-25', 'fetched_at': '2026-11-01T00:00:00Z'});
+      await pumpRouted(t, const CertificateScreen(eventId: _ev), r, size: const Size(400, 1600));
+      expect(find.byType(CertificateQr), findsNothing);
+      expect(find.text('Partager le certificat (PDF)'), findsNothing);
+    });
+
     test('certificateMatchesEvent / expiredOn', () {
       final e = HealthEvent({'id': 'e', 'event_date': '2026-10-25'});
       expect(certificateMatchesEvent(const CertificateData(payload: 'p', validUntil: null, eventDate: '2026-10-25'), e), isTrue);
@@ -168,9 +198,11 @@ void main() {
     setUp(() {
       tmp = Directory.systemTemp.createTempSync('rf-cert-test');
       CertTempFiles.root = () => tmp;
+      CertTempFiles.cacheRoot = () async => Directory('${tmp.path}/appcache')..createSync();
     });
     tearDown(() {
       CertTempFiles.root = () => Directory.systemTemp;
+      CertTempFiles.cacheRoot = getTemporaryDirectory;
       tmp.deleteSync(recursive: true);
     });
 
@@ -204,19 +236,17 @@ void main() {
       await db.close();
     });
 
-    test('m-A : share_plus own copy (cacheDir/share_plus) is removed after a share and purged at logout', () async {
-      Future<void> leftover() async {
-        await CertTempFiles.sharePlusCache.create(recursive: true);
-        await File('${CertTempFiles.sharePlusCache.path}/copy.pdf').writeAsBytes([1]);
-      }
-
-      await leftover();
+    test('N-2/n-3 : share leaves share_plus own copy alone; logout purges <cache>/share_plus', () async {
+      final d = await CertTempFiles.sharePlusCache();
+      await d.create(recursive: true);
+      await File('${d.path}/copy.pdf').writeAsBytes([1]);
       await SystemPdfSharer(send: (path, {required mimeType, required subject}) async {}).sharePdf(Uint8List.fromList([1]), fileName: 'c.pdf', subject: 's');
-      expect(CertTempFiles.sharePlusCache.existsSync(), isFalse);
-      await leftover();
+      expect(d.existsSync(), isTrue, reason: 'the target app may still be reading it: not removed right after the share');
       final db = await memoryLocalDb();
       await db.wipeUserData();
-      expect(CertTempFiles.sharePlusCache.existsSync(), isFalse);
+      expect(d.existsSync(), isFalse);
+      CertTempFiles.cacheRoot = () async => throw StateError('no platform dir');
+      await db.wipeUserData(); // a missing cache directory never blocks the logout
       await db.close();
     });
 
@@ -267,6 +297,17 @@ void main() {
       expect(maskNameWords('Émilie vaccine', 'emilie Tchinda'), 'É. vaccine');
       expect(maskNameWords('Nkoaa', 'Nkoa'), 'Nkoaa', reason: 'whole words only');
       expect(maskNameWords(null, 'Awa'), '');
+      // Cases SHARED with apps/api/src/health/certificates.service.spec.ts (same fold table on both sides, n-2).
+      for (final c in const [
+        ('Ǹkoa vaccine', 'Nkoa Awa', 'Ǹ. vaccine'),
+        ('Łukasz Dr', 'lukasz', 'Ł. Dr'),
+        ('Émilie', 'emilie Tchinda', 'É.'),
+        ('ÉMILIE', 'Emilie', 'É.'),
+        ('Dr Ba', 'Awa Nkoa', 'Dr Ba'),
+        ('Straße', 'Strasse', 'S.'),
+      ]) {
+        expect(maskNameWords(c.$1, c.$2), c.$3, reason: c.$1);
+      }
       expect(maskNameWords('Awa', null), 'Awa');
       expect(make().rows, contains(('Réalisé par', 'Dr Ba')));
       expect(make(owner: null, by: 'Awa').rows, contains(('Réalisé par', 'Awa')));
