@@ -48,6 +48,9 @@ pg.Client.prototype.query = function (...args: unknown[]) {
   const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text ?? '';
   if (trace) trace.push(text.slice(0, 80));
   if (text.includes('sync_push_locks')) leaseTrips++;
+  // AuthGuard refreshes users.last_active_at at most once every 5 minutes per user, without waiting: not a cost of the sync protocol, and it
+  // made the exact bounds flaky on a slow machine (a measured request falling more than 5 minutes after the previous refresh).
+  else if (text.startsWith('UPDATE users SET last_active_at')) return origQuery.apply(this, args);
   else roundTrips++;
   return origQuery.apply(this, args);
 };
@@ -127,6 +130,8 @@ const N = 20;
 /** Vaccination with protocol: reminders created then updated (measured exactly, N = 20). */
 const VACCINATION_BOUND = 10.4;
 const measured: number[] = [];
+/** Pull: round trips per request (measured exactly). Revue v8 MAJ-2: the delivered farms and their recording are ONE statement (owned + rf_sync_record_visible) instead of two farmIds queries: full 7 -> 6, incremental 8 -> 7. */
+const PULL_BOUND = { full: 6, incremental: 7 };
 
 describe('sync : allers-retours SQL par changement (borne superieure)', () => {
   for (const type of TYPES) {
@@ -173,6 +178,20 @@ describe('sync : allers-retours SQL par changement (borne superieure)', () => {
     expect(r.body.applied).toHaveLength(120);
     // 120 receipts + acquire + 2 checks (segments 2 and 3) + release = 124
     expect(leaseTrips - before).toBeLessThanOrEqual(124);
+  });
+
+  it('pull : allers-retours SQL d un pull complet et d un pull incremental (revoked_farm_ids compris, m-7)', async () => {
+    const trips = async (since: number) => {
+      const before = roundTrips;
+      const r = await http.get(`/v1/sync/pull?since=${since}&entities=farms,batches,expenses`).set(auth()).expect(200);
+      return { n: roundTrips - before, sv: r.body.server_version as number };
+    };
+    const full = await trips(0);
+    const incr = await trips(full.sv);
+    // eslint-disable-next-line no-console
+    console.log(`SYNC-RT pull full ${full.n} incremental ${incr.n}`);
+    expect(full.n).toBeLessThanOrEqual(PULL_BOUND.full);
+    expect(incr.n).toBeLessThanOrEqual(PULL_BOUND.incremental);
   });
 
   it('rejeu : un lot deja acquitte coute au plus 2 allers-retours par changement et n ouvre aucune transaction', async () => {

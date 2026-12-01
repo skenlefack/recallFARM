@@ -97,6 +97,13 @@ echo "$SEED_ENV" | grep -q '^DB_APP_ROLE=' && ko "le seed voit DB_APP_ROLE"
 if run_entry "$T/mig2.log" "$OWNER $APPENV NODE_ENV=production SEED_ON_START=true" migrate >/dev/null 2>"$T/mig2.err"; then ko "seed accepte en production sans ALLOW_DEMO_SEED"; fi
 grep -q "REFUS" "$T/mig2.err" || ko "message de refus du seed absent"
 ok "mode migrate : migrations avec le proprietaire ; seed sans lui ; seed refuse en production sans ALLOW_DEMO_SEED"
+# a2. mode purge-scope-history (migration 018, revue v8 MAJ-1) : script de purge avec le proprietaire, sans migration ni seed
+: > "$T/purge.log"
+run_entry "$T/purge.log" "$OWNER $APPENV" purge-scope-history > "$T/purge.out" 2>&1 || { cat "$T/purge.out" >&2; ko "mode purge-scope-history"; }
+grep -q '^== dist/scripts/purge-scope-history.js' "$T/purge.log" || ko "la purge de membership_scope_history n'a pas ete lancee"
+grep -Eq '^== dist/scripts/(migrate|seed).js' "$T/purge.log" && ko "le mode purge-scope-history ne doit lancer ni migration ni seed"
+awk '/^== dist\/scripts\/purge-scope-history.js/{f=1;next} /^== /{f=0} f' "$T/purge.log" | grep -q '^MIGRATION_DATABASE_URL=' || ko "la purge doit recevoir MIGRATION_DATABASE_URL"
+ok "mode purge-scope-history : purge de l'historique de portee avec le proprietaire, sans migration ni seed"
 # b. mode API : refus de demarrer si le conteneur recoit une variable du proprietaire ou du superutilisateur (valeurs jamais affichees)
 for bad in "MIGRATION_DATABASE_URL=postgres://rf_owner:OWNER_SECRET@db/x" "POSTGRES_PASSWORD=SUPERUSER_SECRET" "RF_OWNER_PASSWORD=OWNER_SECRET" "DB_APP_ROLE=rf_app" "GRAFANA_ADMIN_PASSWORD=GR_SECRET"; do
   : > "$T/api.log"

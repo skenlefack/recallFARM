@@ -32,6 +32,7 @@ export class RetentionService {
     await this.purgeLeads();
     await this.purgeAnalyticsEvents();
     await this.purgeAuditLog();
+    // membership_scope_history is purged by the OWNER (migrate service, mode purge-scope-history), never by the API (revue v8 MAJ-1).
   }
 
   /**

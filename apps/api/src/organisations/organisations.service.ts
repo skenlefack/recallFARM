@@ -181,7 +181,7 @@ export class OrganisationsService {
           action: before.role !== after.role ? 'role_change' : 'update',
           actor: user,
           actor_role: actor.role,
-          // The ids taken out of the scope (not personal data) are the trace that lets /sync/pull tell the agent's phone to purge them.
+          // The ids taken out of the scope (not personal data), for the trail only: /sync/pull no longer reads them (m-7, membership_scope_history).
           diff: { organisation_id: saved.organisation_id, user_id: saved.user_id, before, after, removed_farm_ids: scopeBefore.filter((id) => !saved.farmer_scope.includes(id)) },
         },
         mgr,

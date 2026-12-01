@@ -91,6 +91,8 @@ const STUCK_AFTER = 3;
 
 /** Receipts are written (and rows read back) every SEGMENT changes: bounds the work replayed after a crash. */
 const SEGMENT = 50;
+/** Bound of `revoked_farm_ids` per pull (rf_sync_revoked_farm_ids returns one more row to detect the truncation). */
+export const REVOKED_MAX = 1000;
 const RETRY_AFTER_S = 5;
 /** Server-owned bookkeeping the device does not need in the push acknowledgement. */
 const ACK_SKIP = new Set(['id', 'created_by', 'updated_by', 'last_device_id', 'client_rev', 'deleted_at', 'geog', 'key_hash', 'sync_version']);
@@ -640,62 +642,69 @@ export class SyncService {
   }
 
   /**
+   * Farms the pull delivers, from ONE source (revue v8 MAJ-2): the farms the caller owns, plus the farms of other owners he sees through an
+   * organisation, as computed AND recorded in `membership_scope_history` by `rf_sync_record_visible` (migration 018, SECURITY DEFINER) in the
+   * same statement. Whatever is delivered is therefore recorded, and can be named in `revoked_farm_ids` later. One SQL round trip (the
+   * former two `AccessService.farmIds` calls). `finance` = owned + farms seen as an agent (a vétérinaire does not read finances, 01 §3.2).
+   * The rule is the SQL copy of AccessService.farmIds (parity e2e test, sec-scope-history).
+   */
+  async deliveredFarms(user: AuthUser): Promise<{ all: string[]; finance: string[] }> {
+    const rows: Array<{ id: string; role: string }> = await this.ds.query(
+      `SELECT d.id, d.role FROM (
+         SELECT f.id, 'owner' AS role FROM farms f WHERE f.owner_id = $1 AND f.deleted_at IS NULL
+         UNION ALL SELECT v.farm_id, v.role FROM rf_sync_record_visible($1) v) d
+       JOIN farms f ON f.id = d.id ORDER BY f.created_at, f.id`,
+      [user.id],
+    );
+    return { all: rows.map((r) => r.id), finance: rows.filter((r) => r.role !== 'veterinaire').map((r) => r.id) };
+  }
+
+  /**
+   * Farms of other owners that the caller (agent, vétérinaire) received in a pull (or held when migration 018 ran) and no longer sees; the
+   * device purges them (EF-CON-02, M6 D3, m-5, F2, m-7). Read from `membership_scope_history`, which the application role can only read:
+   * a forged or missing audit line changes nothing, and a vétérinaire made « membre » is named like an agent out of scope.
+   * Named: still in the organisation it was seen in (at every pull while the cause holds; the purge is idempotent), deleted or moved away since
+   * the last pull (once). Never a farm the caller owns. `delivered` (this pull) can only narrow the answer. Incremental pulls only.
+   * A farm deleted outright (no row left) is named too, at every pull (contre-revue v8 C-MAJ-2).
+   * Bounded to 1000. Causes named once (deleted or moved since the last pull) come first, by version: when some are left out, `cap` is the
+   * version just below the first one left out; the pull then returns server_version <= cap and has_more, so the next pull names them (no
+   * definitive truncation, C-MAJ-3). Causes named at every pull come next, in an order that changes with the cursor.
+   * Residue (docs/security/modele-menace-revocation.md): the application role writes memberships and consents, so it can make a real but
+   * short-lived visibility recorded (the farm is then named).
+   */
+  private async revokedFarmIds(user: AuthUser, delivered: string[], since: number): Promise<{ ids: string[]; cap: number | null }> {
+    if (since <= 0) return { ids: [], cap: null };
+    const rows: Array<{ farm_id: string; once_version: number | null }> = await this.ds.query(
+      `SELECT farm_id, once_version FROM rf_sync_revoked_farm_ids($1, $2::uuid[], $3)`,
+      [user.id, delivered, since],
+    );
+    let cap: number | null = null;
+    if (rows.length > REVOKED_MAX) {
+      const first = rows[REVOKED_MAX].once_version;
+      cap = first === null ? null : Number(first) - 1;
+      this.logger.warn(
+        cap === null
+          ? `revoked_farm_ids tronquee a ${REVOKED_MAX} pour le compte ${user.id} : les fermes encore nommees a chaque pull tournent avec le curseur`
+          : `revoked_farm_ids tronquee a ${REVOKED_MAX} pour le compte ${user.id} : curseur retenu a ${cap} (has_more) pour nommer la suite au pull suivant`,
+      );
+    }
+    return { ids: rows.slice(0, REVOKED_MAX).map((r) => r.farm_id), cap };
+  }
+
+  /**
    * Changes since `since`. With `deviceId` (and since > 0) a row is not sent back to the device that pushed it when the
    * device already received that exact version in its push acknowledgement (receipt sync_version = row sync_version):
    * a later change of the row (another device, server recount) has a newer version and is delivered. A full pull
    * (since = 0, e.g. after a reinstall) always returns everything.
    */
-  /**
-   * Farms of other owners that the caller (agent, vétérinaire) may hold on the phone and no longer sees; the device purges them
-   * (EF-CON-02, M6 D3, m-5, F2). Stateless: the server does not know what a device holds, so it names the farms the caller's
-   * membership (any status; the rows stay, soft-deleted) could have delivered and that are not visible now:
-   *  - AGENT: only a farm of his scope, kept in the row (`farmer_scope`) or removed from it (the audit line of the change lists
-   *    `removed_farm_ids`). A farm that was never in his scope is never named (F2). The owner must have consented to the organisation once.
-   *  - VÉTÉRINAIRE: only a farm whose owner's `partage_veterinaire` was in force while he was a member: granted after his membership was
-   *    created, or already in force when it was. A farm withdrawn before his arrival is not named (F2).
-   * Causes: consent withdrawn, membership removed (owner's or caller's), agent out of scope or no longer an agent, farm deleted by its
-   * owner or detached/moved since the last pull (`sync_version` > since). Never a farm the caller owns. Bounded to 1000, returned at
-   * every pull while the cause holds (the purge is idempotent).
-   * Variant "no leak by construction" (to study, NOT coded): the phone sends the farm ids it holds and the server answers with those
-   * it no longer shows; the list can then only name what the caller already holds.
-   */
-  private async revokedFarmIds(user: AuthUser, visible: string[], since: number): Promise<string[]> {
-    const rows: Array<{ id: string }> = await this.ds.query(
-      `SELECT DISTINCT f.id FROM farms f
-         JOIN memberships m ON m.user_id = $1
-        WHERE f.owner_id <> $1 AND f.id <> ALL($2::uuid[])
-          AND (
-            ((m.farmer_scope ? f.id::text
-                OR EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'memberships' AND a.entity_id = m.id AND a.diff->'removed_farm_ids' ? f.id::text))
-              AND EXISTS (SELECT 1 FROM consents c WHERE c.user_id = f.owner_id AND c.organisation_id = m.organisation_id
-                            AND c.scope = 'partage_organisation' AND c.granted))
-            OR (m.role = 'veterinaire' AND EXISTS (
-                  SELECT 1 FROM consents c WHERE c.user_id = f.owner_id AND c.organisation_id = m.organisation_id
-                     AND c.scope = 'partage_veterinaire' AND c.granted
-                     AND (c.created_at >= m.created_at
-                          OR COALESCE((SELECT c2.granted FROM consents c2 WHERE c2.user_id = c.user_id AND c2.organisation_id = c.organisation_id
-                                          AND c2.scope = c.scope AND c2.created_at <= m.created_at
-                                        ORDER BY c2.created_at DESC, c2.granted ASC, c2.id DESC LIMIT 1), false))))
-          )
-          AND (
-            (f.organisation_id = m.organisation_id AND f.deleted_at IS NULL)
-            OR (f.organisation_id = m.organisation_id AND f.deleted_at IS NOT NULL AND f.sync_version > $3)
-            OR (f.organisation_id IS DISTINCT FROM m.organisation_id AND f.deleted_at IS NULL AND f.sync_version > $3)
-          )
-        LIMIT 1000`,
-      [user.id, visible, since],
-    );
-    return rows.map((r) => r.id);
-  }
-
   async pull(user: AuthUser, since: number, entities: string[], limit: number, deviceId?: string) {
     const unknown = entities.filter((e) => !(PULL_ENTITIES as readonly string[]).includes(e) && e !== 'ref');
     if (unknown.length) throw Errors.validation({ entities: `entités inconnues : ${unknown.join(', ')}` });
     // Cursor bound: never past the lowest version still held by a transaction in flight (it may commit after this pull: RG-SYN-01).
     // Read BEFORE the rows, so that whatever is at or below the bound has committed and is visible to the queries below.
     const cap = Math.max(since, await this.safeCursor());
-    const farmIds = await this.access.farmIds(user);
-    const financeIds = await this.access.farmIds(user, { finance: true });
+    // Recorded BEFORE anything is delivered (MAJ-2): the delivered farms are a subset of the scope history by construction.
+    const { all: farmIds, finance: financeIds } = await this.deliveredFarms(user);
     type Change = { entity: string; op: 'upsert' | 'delete'; id: string; sync_version: number; data: Record<string, unknown> };
     const all: Change[] = [];
     let more = false;
@@ -734,9 +743,14 @@ export class SyncService {
     all.sort((a, b) => a.sync_version - b.sync_version);
     const page = all.slice(0, limit);
     if (all.length > limit) more = true;
-    const serverVersion = more && page.length ? page[page.length - 1].sync_version : cap;
-    const revoked = since > 0 ? await this.revokedFarmIds(user, farmIds, since) : [];
-    return { changes: page, server_version: serverVersion, has_more: more, revoked_farm_ids: revoked, ...(manifest ? { params_manifest: manifest } : {}) };
+    let serverVersion = more && page.length ? page[page.length - 1].sync_version : cap;
+    const revoked = await this.revokedFarmIds(user, farmIds, since);
+    if (revoked.cap !== null && revoked.cap < serverVersion) {
+      // Revocations left out by the bound: the cursor stays below them so that the next pull names them (changes above are sent again: idempotent).
+      serverVersion = revoked.cap;
+      more = true;
+    }
+    return { changes: page, server_version: serverVersion, has_more: more, revoked_farm_ids: revoked.ids, ...(manifest ? { params_manifest: manifest } : {}) };
   }
 }
 
