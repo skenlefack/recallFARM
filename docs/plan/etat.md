@@ -1,7 +1,12 @@
 # RecallFarm — Tableau d'avancement
 
-Derniere mise a jour : 2026-11-30, soir (precedente : 2026-11-30 matin, 2026-11-22). Mesures sur la branche
-d'integration `int/phase1-vague7` (c3865a6), **pas encore fusionnee sur `main` ni poussee** (accord du PO attendu).
+Derniere mise a jour : 2026-12-01 (precedente : 2026-11-30 soir). Mesures sur la branche d'integration
+`int/phase1-vague8` (7783fe3, vague 7 + vague 8), **pas encore fusionnee sur `main` ni poussee** (accord du PO attendu).
+
+> Vague 8 (2026-12-01) : certificat de vaccination PDF hors ligne (EF-VAC-06, ADR-014), moteur de workflows TS et Dart
+> (EF-PAR-08, ENGINES §7, vecteurs `workflows.json`) avec controle de contournement des gardes au studio, historique de
+> portee en ajout seul (m-7 ferme, migration 018), image PostgreSQL 16 + PostGIS 3.5.3 sur Debian 12 avec verrous de
+> collation et procedure de migration de volume (ADR-012). Chaque branche : revue, contre-revues, aucun BLOQUANT ni MAJEUR.
 
 > Vague 5 : couverture Web et Mobile, observabilite et sauvegardes (PITR), metriques, synchro 2G, especes dans les
 > packs (R-SPEC-0 a 10). Vague 6 : synchro des actes de sante et taches (6,4 allers-retours par changement), contrats
@@ -52,13 +57,12 @@ mesurable seulement apres le premier push. « Go pilote » attend D-07, D-03, D-
 
 | Lot | Agent | Travail |
 |-----|-------|---------|
-| EF-VAC-06 | backend-elevage, mobile-ecrans | Certificat de vaccination en PDF, partageable et lisible hors ligne (T-35) |
-| P2.1 | moteurs-parametrage | Moteur de workflows configurables en TS et Dart (EF-PAR-08), vecteurs communs |
-| Securite m-7 | securite-conformite | Historique de portee hors de `audit_log` pour `revoked_farm_ids` |
-| ADR-012 | devops-sre | Image PostgreSQL/PostGIS sur Debian 12, pgBackRest compris |
-
-(Vague 6 terminee : synchro sante et taches, contrats `/validate` et `/me/consents`. Selecteurs de date au jour metier :
-attendent Q-PAR-SPEC-04.)
+Aucun agent actif. Suites inscrites dans `docs/plan/requests.md` :
+- moteurs-parametrage + mobile-socle : alignement Dart de la resolution generique (Q-PAR-WF-04, 7 ecarts) **avant le
+  premier pack d'organisation au pilote** ; debordement de pile Dart rendu `budget` dans `Expressions.compile`.
+- moteurs-parametrage + mobile-socle + web : longueur maximale des expressions, 1 000 unites (Q-PAR-WF-03).
+- P2.1 suite : ecrans S01-S07, consommateurs du moteur de workflows (pension, campagnes) ; N5 (`set_field` sur l'etat).
+- Selecteurs de date au jour metier : attendent Q-PAR-SPEC-04.
 
 ## 3. Lots bloques
 
@@ -72,12 +76,12 @@ attendent Q-PAR-SPEC-04.)
 
 | Version | Total | Livrees | Partielles | Absentes |
 |---------|-------|---------|------------|----------|
-| MVP | 39 | **29** (tracees a un test) | **9** | **1** |
+| MVP | 39 | **30** (tracees a un test) | **8** | **1** |
 | V1 | 47 | 0 | ~20 | ~27 |
 | V2 | 17 | 0 | ~3 | ~14 |
 | V3 | 2 | 0 | 0 | 2 |
 
-MVP ouvert : EF-NOT-05 (USSD reel), EF-ABO-01 (mobile money reel), EF-VAC-06 (PDF du certificat), EF-CTN-01 (audio),
+MVP ouvert : EF-NOT-05 (USSD reel), EF-ABO-01 (mobile money reel), EF-CTN-01 (audio),
 RG-ABO-01 (lecture seule, Q-QA-03). Le dossier v2.2 est dans `doc-projets/RecallFarm-dossier-v2.2/` (CLAUDE.md dit
 `docs/dossier/`, a corriger) ; tracabilite dans `docs/plan/tracabilite-mvp.md`.
 
@@ -93,35 +97,37 @@ RG-ABO-01 (lecture seule, Q-QA-03). Le dossier v2.2 est dans `doc-projets/Recall
 | **Q-RET-01** | Durees de conservation non fixees par le dossier (exports, prospects, evenements, purge des fermes d'un compte supprime) | pilote |
 | **Q-PAR-SPEC-03** | Fermes porcines, bovines, cunicoles | P2.2 |
 | **Q-SUR-01** | Tableau de bord d'organisation montre hors de l'organisation ? | P2.x |
+| **Q-CERT-01** | Certificat : initiales du proprietaire ; `performed_by` en texte libre | pilote |
+| **Q-RET-02** | Conservation de l'historique de portee (provisoire : 35 j apres cloture, 5 ans apres suppression de ferme) | pilote |
+| **Q-PAR-WF-01** | Workflows au niveau filiere (recommande par l'architecte, dossier 12 §3 a amender) | P2.1 suite |
 | Q-PAR-SPEC-02, 04 a 07, Q-EXPR-02, Q-SYNC-04, Q-SYNC-05 | Libelles et maladies des packs, fuseau du telephone, lectures de dates hors moteur, tolerance J+1 | architecte |
 
-## 6. Indicateurs de sante (2026-11-30, `int/phase1-vague7` c3865a6)
+## 6. Indicateurs de sante (2026-12-01, `int/phase1-vague8` 7783fe3)
 
 | Indicateur | Cible | Mesure | Etat |
 |------------|-------|--------|------|
 | Lint / typage / build API | 0 | 0 / 0 / OK | OK |
 | Lint / typage / build Web | 0 | 0 / 0 / OK | OK |
 | flutter analyze | 0 | 0 | OK |
-| Tests API unitaires | 100 % | **736/736** | OK |
-| Tests API e2e | 100 % | **379/379** (21 suites, role applicatif `rf_app`) | OK |
-| Tests Web | 100 % | **485/485** | OK |
-| Tests Mobile (Linux, goldens stricts) | 100 % | **846/846** (+2 bancs sans API, ignores) | OK |
+| Tests API unitaires | 100 % | **895/895** (56 suites ; 2 bancs facultatifs ignores) | OK |
+| Tests API e2e | 100 % | **405/405** (23 suites, deux roles `rf_owner`/`rf_app`, image Debian 12, 0 saute) | OK |
+| Tests Web | 100 % | **487/487** | OK |
+| Tests Mobile (Linux, goldens stricts) | 100 % | **950/950** (+3 bancs ignores) | OK |
 | Tests instables | 0 | 0 connu (params-upgrade m-5 rendu deterministe) | OK |
 | Couverture Web (lignes / branches) | >= 80 % | **92,8 % / 82,9 %** (seuils 91 / 80) | OK |
 | Couverture Mobile (lignes) | >= 80 % | **94,1 %** (mesure du 29/11, avant R-SPEC-8/9) | OK |
 | Couverture API (lignes) | >= 80 % | e2e 88,2 % (mesure du 22/11) | a remesurer |
 | Couverture moteurs | 100 % branches | TS 100 % ; Dart lignes (Q-QA-04) | OK / a trancher |
-| Parite TS/Dart | 100 % | OK, 6 fichiers de vecteurs | OK |
+| Parite TS/Dart | 100 % | OK, 7 fichiers de vecteurs (+ `workflows.json`) ; TS 487, Dart 288 | OK |
 | Temps de CI | < 15 min | Non mesurable (rien de pousse) | ? |
 | CVE critiques / elevees | 0 | API 0 / 0 (13 moderees) ; Web 0 / 0 (2 moderees react-router 6, correctif en v7) | OK |
-| Anomalies BLOQUANT / MAJEUR ouvertes | 0 | 0 / 0 (revue de securite finale du 30/11) ; mineurs suivis : m-4 verrou OTP d'un tiers, m-7 audit falsifiable par rf_app | OK |
-| Dette suivie | — | Multi-instance (ADR-007) ; image Debian 11 (ADR-012) ; budget synchro 10,6 ms/changement non prouve sur Linux au calme | suivie |
+| Anomalies BLOQUANT / MAJEUR ouvertes | 0 | 0 / 0 (revues vague 8) ; m-7 ferme ; mineur suivi : m-4 verrou OTP d'un tiers | OK |
+| Dette suivie | — | Multi-instance (ADR-007) ; budget synchro non prouve sur Linux au calme ; poids APK apres `pdf`/`share_plus` non mesure (Q-CERT-02) ; workflow CI modifie jamais execute | suivie |
 
 ## Actions recommandees
 
-1. **PO : autoriser la fusion de `int/phase1-vague7` sur `main` et le premier push** (CI, temps de CI mesure).
-2. **PO : trancher D-07, D-03, D-10**, puis Q-SEC-02 et Q-RET-01 (necessaires avant toute donnee reelle).
-3. Avant tout deploiement : lire docs/DEPLOIEMENT.md (service `migrate`, roles `rf_owner`/`rf_app` §6.6, ordre
-   « API v5 avant appli v5 », TZ, secrets generes par check-env.sh, pas d'echo OTP en production).
-4. Ensuite : image PostgreSQL Debian 12 (ADR-012), m-7 (historique de portee hors de audit_log), mesure de la synchro
-   sur Linux au calme.
+1. **PO : autoriser la fusion de `int/phase1-vague8` sur `main` et le premier push** (CI, temps de CI mesure).
+2. **PO : trancher D-07, D-03, D-10**, puis Q-SEC-02, Q-RET-01/02 et Q-CERT-01 (necessaires avant toute donnee reelle).
+3. Avant tout deploiement : lire docs/DEPLOIEMENT.md (service `migrate`, roles §6.6, **migration du volume vers
+   Debian 12 §6.5, chemin A recommande**, cron de purge `purge-scope-history`, `PUBLIC_VERIFY_URL` en https, TZ).
+4. Ensuite : alignement Dart de la resolution (Q-PAR-WF-04), longueur des expressions (WF-03), ecrans S01-S07.
