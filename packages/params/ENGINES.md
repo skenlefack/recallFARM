@@ -42,6 +42,30 @@ si `values` est une liste, acceptée seulement si elle y figure (égalité JSON 
 objets aux mêmes clés dans le même ordre) ; sinon un nombre est exigé ; si `min_delta` ou `max_delta` est présent,
 **seul l'écart** à l'ancienne valeur est borné (`min`/`max` ignorés) et une ancienne valeur non numérique (absente,
 texte) fait refuser ; sinon `min ≤ v ≤ max`. Un élément nouveau d'une liste (cas 3) est ajouté sans contrôle de ses champs.
+
+Contre-signé (architecte, 2026-12-01) : texte ci-dessus conforme à `resolution.ts` (relu ligne à ligne) et au Dart.
+
+**Décisions Q-PAR-WF-05 (architecte, 2026-12-01) — contrat à livrer en TS et en Dart avec des cas ajoutés à
+`resolution.json` ; tant qu'elles ne sont pas livrées, le texte ci-dessus décrit le comportement réel.**
+- (f) **Forme d'un objet gouverné** (avant la prochaine mise en production) : si la propriété porte au moins une
+  politique pointée autre que `libre` (ou, pour `params`, si une clé existante est gouvernée autrement que `libre`) et
+  que l'ancienne ou la nouvelle valeur n'est pas un objet, toute la propriété est refusée, raison `verrouillee`.
+  Aujourd'hui `{"recurring": null}` en réglage de ferme efface le rappel de rage de `chien_cm` sans rejet.
+- (b) **`override` traité en dernier** dans l'objet d'un niveau, quel que soit l'ordre des clés : les valeurs du niveau
+  sont contrôlées par les politiques déjà en vigueur, ses ajouts de politiques ne valent que pour les niveaux suivants
+  (l'ordre des clés n'a pas de sens en JSON et `jsonb` le réécrit). Un `override` dans les réglages de ferme est
+  refusé (propriété `override`, raison `verrouillee`) et n'apparaît pas dans l'objet résolu.
+- (a) **`libre` ne masque pas un verrou pointé** : l'étape 4 ne s'applique que si la politique de la propriété existe
+  et n'est pas `libre` ; sinon l'étape 5 (puis 6). L'étape 2 (`params`) ne s'applique que si `override["params"]` est
+  absent ou `libre` ; sinon l'étape 4 (la politique de la propriété gagne, comme pour toute propriété).
+- (c) **Politique mal formée = refus** : valeur qui n'est pas un objet, `policy` absent ou inconnu → refusée
+  (`verrouillee`) ; `bornee` dont `min`, `max`, `min_delta` ou `max_delta` est présent mais pas un nombre fini, ou dont
+  `values` est présent mais pas une liste → refusée (`bornee`). Une clé est « gouvernée » (étape 1) dès que sa
+  politique est présente et non `null`. Le studio refuse ces formes à la publication (erreur, pas avertissement).
+- (g) **`values`** : égalité profonde, indépendante de l'ordre des clés des objets (nombres par valeur, listes dans l'ordre).
+- (h) Un chemin de politique à deux points ou plus n'est pas pris en charge : le studio le refuse.
+- (d) **Clé de `message_template`** : `channel` ou `lang` absent ou `null` → chaîne vide (`message_template:x::fr`) ;
+  `channel` et `lang` d'un niveau inférieur sont des propriétés ordinaires (valeur et provenance), comme en TS.
 - Les rejets sont renvoyés dans `rejected: [{ kind, code, property, by_pack, reason }]`.
 
 Sortie : `{ objects: { "<kind>:<code>": {...} }, provenance: { "<kind>:<code>": { "<prop>": "pack@version" } }, rejected: [...], param_version: "global.core@1.0.0+filiere.volaille@1.0.0+pays.CM@1.0.0" }`.
@@ -446,7 +470,7 @@ de saisie les refuse (`additionalProperties: false`).
   échouer toute la liste : seule cette transition est bloquée, `guard_error` avec `expr_error: "internal"`, et l'exception
   est journalisée avec sa pile d'appels (`workflow_guard_exception`, champ `stack` en TS, `StackTrace` en Dart ; journal fourni par l'appelant, sinon sortie d'erreur / `dart:developer`).
   Un débordement de pile n'en est pas une : le langage lui-même rend `budget` (analyse ou évaluation, TS et Dart
-  depuis 2026-12-01, suite (4) : `Expressions.compile`), sans journal.
+  depuis 2026-12-01, suite (4) : `Expressions.compile`), sans journal. (Contre-signé, architecte, 2026-12-01.)
 - Un champ absent vaut `null` (EXPRESSIONS.md) : `subject.x == 'v'` est faux et `subject.x != 'v'` est vrai sans
   `subject`. Les packs écrivent donc les gardes « positives » sur ce qui autorise (`== 'a_jour'`), pas sur ce qui interdit.
 
