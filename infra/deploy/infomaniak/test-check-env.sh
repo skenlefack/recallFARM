@@ -47,6 +47,7 @@ good | grep -v '^METRICS_TOKEN=' > "$T/manque"; before=$(grep -c . "$T/manque");
 [ "$rc" = 0 ] && grep -q '^METRICS_TOKEN=' "$T/manque" && [ "$(grep -c '^JWT_ACCESS_SECRET=' "$T/manque")" = 1 ] || ko "--fix-missing"
 echo "[test] ok : --fix-missing ajoute le secret absent sans toucher aux autres"
 expect_refuse migration_oubliee '$a RF_COLLATION_MIGRATION=1' 'RF_COLLATION_MIGRATION=1 reste'
+expect_refuse migration_en_cours '$a RF_MIGRATION_IN_PROGRESS=1' 'RF_MIGRATION_IN_PROGRESS=1 dans le .env'
 # cm3 : volume de la migration Debian 12 present sans PGDATA_VOLUME => refuse (docker remplace par une doublure)
 mkdir -p "$T/bin"; printf '#!/bin/sh
 [ "$1 $2 $3" = "volume inspect recallfarm_pgdata_deb12" ] && exit 0

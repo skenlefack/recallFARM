@@ -3,10 +3,16 @@
 # sous une autre glibc que celle de la nouvelle image (marqueur PG_GLIBC), ou n'a pas de marqueur (cree avant le verrou = Debian 11).
 # Se fonde sur le volume et la glibc, PAS sur le nom de l'image ni sur les conteneurs en marche : couvre une pile arretee, une image
 # renommee (postgres-pitr:16-3.5...), un volume sans conteneur. A executer SUR LE SERVEUR apres le transfert de l'image :
-#   PGDATA_VOLUME=<volume> [PGDATA_VOLUME_EXPLICIT=1 si defini dans le .env] PG_DEB12_MIGRATED=0|1 bash check-pg-image.sh <image-postgres-a-deployer>
+#   PGDATA_VOLUME=<volume> [PGDATA_VOLUME_EXPLICIT=1 si defini dans le .env] [RF_MIGRATION_IN_PROGRESS=1 si dans le .env] PG_DEB12_MIGRATED=0|1 bash check-pg-image.sh <image-postgres-a-deployer>
 # PG_DEB12_MIGRATED=1 : la procedure DEPLOIEMENT 6.5 est faite ou maitrisee. rf-entrypoint (image) est le dernier verrou.
 set -euo pipefail
 NEW="${1:?image postgres a deployer}"; VOL="${PGDATA_VOLUME:-recallfarm_pgdata}"
+# RF_MIGRATION_IN_PROGRESS=1 dans le .env (pose en A.1 / B.0 de DEPLOIEMENT 6.5, retire en A.11 / B.6) : migration en cours, aucun deploiement normal.
+# Jamais contournable par PG_DEB12_MIGRATED ; --files-only (qui ne lance pas cette garde) reste possible.
+if [ "${RF_MIGRATION_IN_PROGRESS:-0}" = 1 ]; then
+  echo "[check-pg-image] REFUS : RF_MIGRATION_IN_PROGRESS=1 dans le .env : migration en cours (DEPLOIEMENT 6.5). Terminer la migration et retirer la variable ; --files-only reste possible." >&2
+  exit 4
+fi
 if ! docker volume inspect "$VOL" >/dev/null 2>&1; then
   # PGDATA_VOLUME defini dans le .env mais volume absent : une migration (chemin A) est EN COURS, pas un premier deploiement. Un deploy.sh normal
   # ferait demarrer migrate et l'api sur une base VIDE avant le pg_restore. Jamais contournable par PG_DEB12_MIGRATED.

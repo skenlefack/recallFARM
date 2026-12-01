@@ -77,13 +77,11 @@ $SC down -v >/dev/null 2>&1
 
 # ---- 2b. deploy.sh --files-only et refus d'une migration en cours (L1), vrai docker, SSH remplace par une execution locale ------------------
 docker tag alpine recallfarm/api:guardfo; docker tag alpine recallfarm/web:guardfo
-cat > "$T/fakessh" <<'FS'
-#!/bin/sh
-exec bash -c "$1"
-FS
-chmod +x "$T/fakessh"
 RD="$T/remote"; mkdir -p "$RD"
-dep() { DEPLOY_TEST=1 DEPLOY_SSH_OVERRIDE="$T/fakessh" SSH_KEY=x REMOTE_DIR="$RD" TAG=guardfo DOMAIN=exemple.org bash infra/deploy/infomaniak/deploy.sh "$@" >"$T/dep.out" 2>&1; echo $?; }
+# deploy.sh est SOURCE (il n'execute rien) ; on redefinit rf_ssh (execution locale, sur un projet compose jetable), rf_build et rf_check_clean.
+dep() { ( source "$ROOT/infra/deploy/infomaniak/deploy.sh"
+    rf_ssh() { PG_PROJECT="${P}stop" bash -c "$1"; }; rf_build() { :; }; rf_check_clean() { :; }
+    SSH_KEY=x REMOTE_DIR="$RD" TAG=guardfo DOMAIN=exemple.org main "$@" ) >"$T/dep.out" 2>&1; echo $?; }
 snap() { docker ps -a --format '{{.Names}} {{.ID}} {{.Status}}' | grep -v "^${P}" | sed 's/ Up .*/ Up/' | sort | md5sum; }
 BEFORE="$(snap)"
 [ "$(dep --files-only)" = 0 ] || { cat "$T/dep.out" >&2; ko "deploy.sh --files-only doit reussir"; }
@@ -92,12 +90,27 @@ BEFORE="$(snap)"
 grep -q "aucun service demarre" "$T/dep.out" || ko "message --files-only attendu"
 [ "$(snap)" = "$BEFORE" ] || ko "--files-only a modifie des conteneurs"
 log "2b. deploy.sh --files-only : images et fichiers livres (docker-compose.yml, infra/postgres), pas de .env, AUCUN conteneur touche"
+RC="$(dep --bogus)"
+{ [ "$RC" = 2 ] && grep -q "usage : deploy.sh" "$T/dep.out"; } || { cat "$T/dep.out" >&2; ko "N2 : un argument inconnu doit etre refuse (rc=2, usage) : rc=$RC"; }
+log "2b'. N2 : deploy.sh --bogus : REFUS (rc=$RC, message d'usage)"
 rm -rf "$RD"; mkdir -p "$RD"; echo "PGDATA_VOLUME=${P}_volume_absent" > "$RD/.env"
 RC="$(dep)"
-[ "$RC" != 0 ] && grep -q "migration en cours" "$T/dep.out" || { cat "$T/dep.out" >&2; ko "deploy.sh normal doit REFUSER (PGDATA_VOLUME defini, volume absent)"; }
+{ [ "$RC" != 0 ] && grep -q "migration en cours" "$T/dep.out"; } || { cat "$T/dep.out" >&2; ko "deploy.sh normal doit REFUSER (PGDATA_VOLUME defini, volume absent)"; }
 [ ! -e "$RD/docker-compose.yml" ] || ko "un refus ne doit rien envoyer sur le serveur"
 [ "$(snap)" = "$BEFORE" ] || ko "le refus a modifie des conteneurs"
 log "2c. deploy.sh normal avec PGDATA_VOLUME defini et volume absent : REFUS (rc=$RC), rien envoye, aucun conteneur touche"
+# N3 : RF_MIGRATION_IN_PROGRESS=1 dans le .env : deploy.sh normal refuse (meme avec PG_DEB12_MIGRATED=1 et un volume sain), --files-only passe
+rm -rf "$RD"; mkdir -p "$RD"; printf 'PGDATA_VOLUME=%s
+RF_MIGRATION_IN_PROGRESS=1
+' "${P}_g236" > "$RD/.env"
+RC="$(PG_DEB12_MIGRATED=1 dep)"
+{ [ "$RC" != 0 ] && grep -q "RF_MIGRATION_IN_PROGRESS=1" "$T/dep.out"; } || { cat "$T/dep.out" >&2; ko "N3 : deploy.sh normal doit refuser RF_MIGRATION_IN_PROGRESS=1 (rc=$RC)"; }
+[ ! -e "$RD/docker-compose.yml" ] || ko "N3 : un refus ne doit rien envoyer"
+[ "$(dep --files-only)" = 0 ] && [ -f "$RD/docker-compose.yml" ] || { cat "$T/dep.out" >&2; ko "N3 : --files-only doit rester possible"; }
+[ "$(snap)" = "$BEFORE" ] || ko "N3 : conteneurs modifies"
+log "2d. N3 : RF_MIGRATION_IN_PROGRESS=1 : deploy.sh normal REFUSE (meme avec PG_DEB12_MIGRATED=1, volume sain) ; --files-only accepte ; aucun conteneur touche"
+rm -rf "$RD"
+[ "$(PGDATA_VOLUME=${P}_g236 RF_MIGRATION_IN_PROGRESS=1 PG_DEB12_MIGRATED=1 bash "$G" "$NEW" >/dev/null 2>&1; echo $?)" = 4 ] || ko "N3 : check-pg-image doit refuser (code 4)"
 
 # ---- 3 et 4. image et compose reel -----------------------------------------------------------------------------------------------------
 SUPW=$(rnd); OWNW=$(rnd); APPW=$(rnd)
