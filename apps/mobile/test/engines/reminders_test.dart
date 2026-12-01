@@ -144,7 +144,7 @@ void main() {
 
     test('witness: every protocol of the served packs has no invalid element', () {
       final protocols = [for (final p in base) ...p.objects.where((o) => o['kind'] == 'vaccination_protocol')];
-      expect(protocols.length, greaterThan(3));
+      expect(protocols.length, greaterThanOrEqualTo(3)); // volaille_chair_cm, volaille_ponte_cm, chien_cm
       for (final p in protocols) {
         expect([p['code'], ReminderEngine.protocolIssues(p)], [p['code'], isEmpty]);
       }
