@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:path_provider/path_provider.dart';
@@ -245,7 +246,7 @@ void main() {
       final db = await memoryLocalDb();
       await db.wipeUserData();
       expect(d.existsSync(), isFalse);
-      CertTempFiles.cacheRoot = () async => throw StateError('no platform dir');
+      CertTempFiles.cacheRoot = () async => throw MissingPluginException('no path_provider');
       await db.wipeUserData(); // a missing cache directory never blocks the logout
       await db.close();
     });

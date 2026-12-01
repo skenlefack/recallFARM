@@ -42,8 +42,8 @@ class CertTempFiles {
       try {
         final d = await get();
         if (await d.exists()) await d.delete(recursive: true);
-      } catch (e) {
-        // FileSystemException, or no platform cache directory (plugin missing, binding not ready: an Error too): logged, never blocks the logout.
+      } on Exception catch (e) {
+        // FileSystemException or MissingPluginException/PlatformException (no cache directory): logged, never blocks the logout.
         debugPrint('CertTempFiles: purge failed: $e');
       }
     }
