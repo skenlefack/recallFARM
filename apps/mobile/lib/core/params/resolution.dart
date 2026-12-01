@@ -264,8 +264,25 @@ class Resolver {
             final itemCode = itemMap['code'] as String;
             final idx = list.indexWhere((e) => (e as Map)['code'] == itemCode);
             if (idx < 0) {
-              list.add(itemMap);
-              accepted = true;
+              // New element at the farm (Q-PAR-WF-08): each field passes its policy with an absent old value, or the
+              // whole element is refused (one rejection per refused field). Pack levels add it unchecked.
+              var refused = false;
+              if (closed) {
+                itemMap.forEach((f, fv) {
+                  final field = f.toString();
+                  if (field == 'code') return;
+                  final p = policy['$prop.$field'] ?? policy[field];
+                  final reason = p == null ? 'verrouillee' : _check(p, null, fv);
+                  if (reason != null) {
+                    reject('$prop.$itemCode.$field', reason);
+                    refused = true;
+                  }
+                });
+              }
+              if (!refused) {
+                list.add(itemMap);
+                accepted = true;
+              }
               continue;
             }
             final current = list[idx] as Map;

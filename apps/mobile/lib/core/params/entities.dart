@@ -46,6 +46,18 @@ int compareCode(String a, String b) => a.compareTo(b);
 /// Integer in JSON terms (365 and 365.0 alike, as in TypeScript).
 bool isIntegral(Object? v) => v is int || (v is double && v.isFinite && v == v.truncateToDouble());
 
+final RegExp _isoDateRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+
+/// A valid calendar date written `YYYY-MM-DD` (same rule as `isDateString` of the API, rule 8 of ENGINES.md §2).
+bool isIsoDate(Object? v) {
+  if (v is! String) return false;
+  final m = _isoDateRe.firstMatch(v);
+  if (m == null) return false;
+  final y = int.parse(m.group(1)!), mo = int.parse(m.group(2)!), d = int.parse(m.group(3)!);
+  final dt = DateTime.utc(y, mo, d);
+  return dt.year == y && dt.month == mo && dt.day == d;
+}
+
 /// Highest semver version per code, sorted by code; [level] filters first.
 List<ParamPack> latestByCode(Iterable<ParamPack> available, [String? level]) {
   final best = <String, ParamPack>{};
@@ -346,7 +358,7 @@ Validity? entityValidity(
     final r = p['recurring'];
     if (p['species'] == entity.species && r is Map && r['disease'] == rule['disease']) {
       final e = r['every_days'];
-      if (isIntegral(e) && (e as num) > 0) {
+      if (isIntegral(e) && (e as num) > 0 && e <= 36500) {
         every = e.toInt();
         break;
       }
@@ -355,7 +367,8 @@ Validity? entityValidity(
   String? last;
   for (final e in events) {
     final date = e['event_date'];
-    if (e['disease'] != rule['disease'] || date is! String || date.compareTo(today) > 0) continue;
+    // Rule 8 (ENGINES.md §2): an event_date that is not a valid `YYYY-MM-DD` is ignored.
+    if (e['disease'] != rule['disease'] || !isIsoDate(date) || (date as String).compareTo(today) > 0) continue;
     if (last == null || date.compareTo(last) > 0) last = date;
   }
   if (last == null) return Validity(status: 'inconnu', validUntil: null, lastDate: null, everyDays: every);
