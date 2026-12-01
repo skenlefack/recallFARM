@@ -415,14 +415,16 @@ de saisie les refuse (`additionalProperties: false`).
 - Une garde est évaluée avec le **contexte fourni par l'appelant**, inchangé (le moteur n'ajoute aucune variable) :
   par convention `subject` (l'entité, ex. séjour avec `rabies_status` du chien), `farm`, `params`, `now` (date métier
   `YYYY-MM-DD` du fuseau du pays, §6) et `input` (corps de la demande).
-- Budget : celui du langage, 10 000 opérations **par garde** (au plus 200 gardes par appel : borne de `transitions`).
+- Budget : celui du langage, 10 000 opérations **par garde** et 1 000 unités de code UTF-16 de source (EXPRESSIONS.md
+  « Budget », Q-PAR-WF-03 ; au plus 200 gardes par appel : borne de `transitions`).
 - Seule la valeur booléenne `true` laisse passer. `false` → `guard_failed`. Toute autre valeur (nombre, `null`...) →
   `guard_error` avec `expr_error: "type"`. Une erreur d'évaluation → `guard_error` avec son code (`syntax`,
   `unknown_function`, `null_operand`, `division_by_zero`, `budget`, `arity`, `type`).
-- Une exception **hors langage** pendant l'évaluation d'une garde (défaut du moteur, contexte hostile ; en Dart un
-  débordement de pile à l'analyse, que le TS rend déjà en `budget`) ne fait jamais échouer toute la liste : seule cette
-  transition est bloquée, `guard_error` avec `expr_error: "internal"` (débordement de pile : `"budget"`), et l'exception
+- Une exception **hors langage** pendant l'évaluation d'une garde (défaut du moteur, contexte hostile) ne fait jamais
+  échouer toute la liste : seule cette transition est bloquée, `guard_error` avec `expr_error: "internal"`, et l'exception
   est journalisée avec sa pile d'appels (`workflow_guard_exception`, champ `stack` en TS, `StackTrace` en Dart ; journal fourni par l'appelant, sinon sortie d'erreur / `dart:developer`).
+  Un débordement de pile n'en est pas une : le langage lui-même rend `budget` (analyse ou évaluation, TS et Dart
+  depuis 2026-12-01, suite (4) : `Expressions.compile`), sans journal.
 - Un champ absent vaut `null` (EXPRESSIONS.md) : `subject.x == 'v'` est faux et `subject.x != 'v'` est vrai sans
   `subject`. Les packs écrivent donc les gardes « positives » sur ce qui autorise (`== 'a_jour'`), pas sur ce qui interdit.
 

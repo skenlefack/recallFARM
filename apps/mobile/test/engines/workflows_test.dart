@@ -71,7 +71,7 @@ void main() {
   group('behaviour outside the vectors', () {
     final wf = workflows['pension'] as Map;
 
-    test('a guard over the expression budget is a guard_error "budget" (10 000 operations per guard)', () {
+    test('a guard over the expression budget is a guard_error "budget" (1 000 UTF-16 code units, Q-PAR-WF-03)', () {
       final big = {
         ...wf,
         'transitions': [
@@ -79,6 +79,17 @@ void main() {
         ],
       };
       expect(WorkflowEngine.validate(big, 'demande', 'lourde', const {}).toJson(),
+          {'ok': false, 'error': 'guard_error', 'expr_error': 'budget'});
+      final longest = 'size([${List.filled(494, '1').join(',')}]) >= 0'; // 1 000 code units: accepted
+      expect(longest.length, 1000);
+      Map withGuard(String g) => {
+            ...wf,
+            'transitions': [
+              {'code': 'lourde', 'from': ['demande'], 'to': 'admis', 'guard': g},
+            ],
+          };
+      expect(WorkflowEngine.validate(withGuard(longest), 'demande', 'lourde', const {}).toJson()['ok'], isTrue);
+      expect(WorkflowEngine.validate(withGuard(' $longest'), 'demande', 'lourde', const {}).toJson(),
           {'ok': false, 'error': 'guard_error', 'expr_error': 'budget'});
     });
 
@@ -116,7 +127,7 @@ void main() {
       expect(WorkflowEngine.validate(wf, 'demande', 'admettre', hostile).toJson()['expr_error'], 'internal');
     });
 
-    test('a stack overflow while parsing a guard is guard_error / budget for that transition only (m5)', () {
+    test('a guard too long to parse is guard_error / budget for that transition only, nothing logged (m5, Q-PAR-WF-03)', () {
       final logged = <String>[];
       final deep = {
         ...wf,
@@ -132,7 +143,8 @@ void main() {
           {'code': 'refuser', 'to': 'refuse', 'allowed': true},
         ],
       });
-      expect(logged, ['profonde StackOverflowError']);
+      // The language answers budget itself (source length, then stack overflow in Expressions.compile): no exception.
+      expect(logged, isEmpty);
     });
 
     test('realistic workflow: every transition of a state under 1 ms per call (10 ms budget, margin for a slow phone)', () {
@@ -149,7 +161,7 @@ void main() {
     });
 
     // Opt-in bench (like test/core/bench): flutter test test/engines/workflows_test.dart --dart-define=BENCH_WORKFLOWS=true
-    test('bench: realistic workflow and a guard close to the operation budget (figures printed)', () {
+    test('bench: realistic workflow and the heaviest guards within the 1 000 code units of source (figures printed)', () {
       final c = <String, Object?>{
         'subject': {'rabies_status': 'a_jour'},
       };
@@ -161,29 +173,37 @@ void main() {
       sw.stop();
       // ignore: avoid_print
       print('workflows Dart: available(pension, demande) = ${(sw.elapsedMicroseconds / n).toStringAsFixed(1)} us par appel ($n appels)');
-      // First call = parse (about 20 000 characters) + evaluation; later calls reuse the compiled expression.
-      final big = {
-        ...wf,
-        'transitions': [
-          {'code': 'lourde', 'from': ['demande'], 'to': 'admis', 'guard': 'size([${List.filled(9990, '1').join(', ')}]) > 0'},
-        ],
+      // Worst guards allowed by the source limit (Q-PAR-WF-03): the widest list and the deepest nesting. First call =
+      // parse + evaluation; later calls reuse the compiled expression.
+      final guards = {
+        'liste': 'size([${List.filled(494, '1').join(',')}]) >= 0',
+        'imbrication': '${'(' * 494}true${')' * 494} == true',
       };
-      final first = Stopwatch()..start();
-      final r = WorkflowEngine.available(big, 'demande', const {});
-      first.stop();
-      final again = Stopwatch()..start();
-      for (var i = 0; i < 20; i++) {
-        WorkflowEngine.available(big, 'demande', const {});
-      }
-      again.stop();
-      // ignore: avoid_print
-      print('workflows Dart: garde proche du budget : analyse + evaluation = ${first.elapsedMicroseconds} us, '
-          'evaluation seule (expression en cache) = ${(again.elapsedMicroseconds / 20).toStringAsFixed(0)} us');
-      expect(r.toJson(), {
-        'ok': true,
-        'transitions': [
-          {'code': 'lourde', 'to': 'admis', 'allowed': true},
-        ],
+      guards.forEach((label, guard) {
+        expect(guard.length, lessThanOrEqualTo(1000));
+        final big = {
+          ...wf,
+          'transitions': [
+            {'code': 'lourde', 'from': ['demande'], 'to': 'admis', 'guard': guard},
+          ],
+        };
+        final first = Stopwatch()..start();
+        final r = WorkflowEngine.available(big, 'demande', const {});
+        first.stop();
+        final again = Stopwatch()..start();
+        for (var i = 0; i < 100; i++) {
+          WorkflowEngine.available(big, 'demande', const {});
+        }
+        again.stop();
+        // ignore: avoid_print
+        print('workflows Dart: garde $label (${guard.length} car.) : premier appel = ${first.elapsedMicroseconds} us, '
+            'appels suivants = ${(again.elapsedMicroseconds / 100).toStringAsFixed(0)} us');
+        expect(r.toJson(), {
+          'ok': true,
+          'transitions': [
+            {'code': 'lourde', 'to': 'admis', 'allowed': true},
+          ],
+        });
       });
     }, skip: const bool.fromEnvironment('BENCH_WORKFLOWS') ? false : 'banc : --dart-define=BENCH_WORKFLOWS=true');
   });

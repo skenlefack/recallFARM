@@ -223,17 +223,14 @@ abstract final class WorkflowEngine {
 
   /// `null` when the guard lets the transition pass; otherwise `''` (guard false) or the expression error code.
   /// Only a boolean `true` passes (EXPRESSIONS.md). An exception outside the language blocks this transition only and
-  /// is logged: a stack overflow while parsing is `budget` (as the TS engine's RangeError), anything else `internal`
-  /// (ENGINES.md §7.2; revue v8-workflows m5).
+  /// is logged as `internal` (ENGINES.md §7.2; revue v8-workflows m5), as in TS. A stack overflow is not one: the
+  /// language itself answers `budget` (Expressions.compile and CompiledExpression.evaluate, EXPRESSIONS.md « Budget »).
   static String? _runGuard(Map t, Map<String, Object?> ctx, GuardExceptionLogger log) {
     final guard = t['guard'];
     if (guard == null) return null;
     final ExprResult r;
     try {
       r = Expressions.evaluate(guard as String, ctx);
-    } on StackOverflowError catch (e, st) {
-      log(t['code'] as String, e, st);
-      return 'budget';
     } catch (e, st) {
       log(t['code'] as String, e, st);
       return 'internal';
