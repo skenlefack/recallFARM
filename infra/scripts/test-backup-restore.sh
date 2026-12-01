@@ -29,13 +29,19 @@ INSERT INTO farms (name, location) SELECT 'Ferme ' || g, ST_SetSRID(ST_MakePoint
 SQL
 
 # 1. nominal chiffre : aucun clair dans BACKUP_DIR, metriques ecrites, restauration prouvee
+# Un GRANT vers un role ABSENT de la base jetable (comme rf_app en production, dont la cible de verification n'a pas les roles) :
+# sans --no-privileges, pg_restore --exit-on-error echouerait (revue m6).
+GR="rf_absent_role_$$"
+psql -X -At -d postgres -c "CREATE ROLE \"$GR\"" >/dev/null
+psql -X -At -d "$SRC" -c "GRANT SELECT ON users TO \"$GR\"" >/dev/null
 backup
+psql -X -At -d "$SRC" -c "REVOKE ALL ON users FROM \"$GR\"" >/dev/null; psql -X -At -d postgres -c "DROP ROLE \"$GR\"" >/dev/null
 F=$(ls "$BACKUP_DIR"/*.bundle.enc)
 [ "$(ls "$BACKUP_DIR" | grep -c -E '\.dump$|\.manifest$|\.part$|\.tar$')" = 0 ] || ko "fichier en clair ou partiel dans BACKUP_DIR"
 [ "$(stat -c %a "$F")" = 600 ] || ko "archive pas en 0600 : $(stat -c %a "$F")"
 grep -q '^rf_backup_last_attempt_success 1' "$BACKUP_DIR/.metrics/recallfarm_backup.prom" || ko "metrique de succes absente"
 MIN_MIGRATIONS=3 BACKUP_PASSPHRASE_FILE="$WORK/pass" sh "$D/restore-verify.sh" "$F" || ko "la restauration nominale doit reussir"
-ok "nominal : archive chiffree 0600, pas de clair, metriques, restauration verifiee (3 tables, extension postgis)"
+ok "nominal : archive chiffree 0600, pas de clair, metriques, restauration verifiee (3 tables, extension postgis) malgre un GRANT vers un role absent de la cible (--no-privileges)"
 
 # 2. archive corrompue
 cp "$F" "$F.bak"; printf 'X' | dd of="$F" bs=1 seek=100 conv=notrunc 2>/dev/null

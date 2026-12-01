@@ -12,16 +12,6 @@ concurrency:
 jobs:
   api:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07
-        env:
-          POSTGRES_USER: recallfarm
-          POSTGRES_PASSWORD: recallfarm
-          POSTGRES_DB: recallfarm_test
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U recallfarm" --health-interval 5s --health-timeout 5s --health-retries 20
     defaults:
       run:
         working-directory: apps/api
@@ -40,10 +30,37 @@ jobs:
       OTP_DEV_ECHO: "true"
     steps:
       - uses: actions/checkout@v4
-      - name: Roles rf_owner et rf_app (comme infra/postgres/init/02-roles.sh)
+      # Base de test = image de production (Debian 12, PostGIS 3.5.3, pgBackRest 2.59.3, ADR-012), construite depuis infra/postgres
+      # avec le MEME tag que docker-compose.yml (ce que deploy.sh transfere). Cache de couches buildx (GitHub Actions) : la
+      # construction a froid prend quelques minutes (snapshot Debian + archive PGDG), a chaud quelques secondes.
+      - name: Tag de l'image PostgreSQL
+        id: pgtag
+        working-directory: .
+        run: echo "tag=recallfarm/postgres:$(sed -n 's/.*PG_IMAGE_TAG:-\([^}]*\)}.*/\1/p' docker-compose.yml | head -1)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: infra/postgres
+          load: true
+          tags: ${{ steps.pgtag.outputs.tag }}
+          cache-from: type=gha,scope=postgres
+          cache-to: type=gha,scope=postgres,mode=max
+      - name: PostgreSQL de production (demarre)
+        working-directory: .
+        run: |
+          docker run -d --name pg -p 5432:5432 -e POSTGRES_USER=recallfarm -e POSTGRES_PASSWORD=recallfarm -e POSTGRES_DB=recallfarm_test ${{ steps.pgtag.outputs.tag }}
+          # TCP (-h 127.0.0.1) : le serveur temporaire de l'initdb n'ecoute que sur le socket, il ne doit pas passer pour le serveur final
+          for i in $(seq 1 60); do docker exec pg pg_isready -q -h 127.0.0.1 -U recallfarm && break; sleep 2; done
+          docker exec pg rf-healthcheck
+      # Extensions (comme infra/postgres/init/01-extensions.sql, monte par compose et absent de l'image) puis roles
+      # (comme 02-roles.sh) : postgis n'est pas une extension de confiance, rf_owner ne peut pas la creer lui-meme.
+      - name: Extensions et roles rf_owner et rf_app (comme infra/postgres/init/01-extensions.sql et 02-roles.sh)
         env: { PGPASSWORD: recallfarm }
         run: |
           psql -h localhost -U recallfarm -d recallfarm_test -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS pgcrypto;
+          CREATE EXTENSION IF NOT EXISTS postgis;
+          CREATE EXTENSION IF NOT EXISTS pg_trgm;
           CREATE ROLE rf_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'ci-owner';
           CREATE ROLE rf_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'ci-app';
           GRANT pg_read_all_stats TO rf_owner;

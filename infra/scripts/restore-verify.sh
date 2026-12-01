@@ -68,7 +68,7 @@ grep -q '^table|' "$WORK/manifest" || fail "manifeste sans table"
 
 psql -X -At -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$DB\"" >/dev/null || fail "creation de la base jetable"
 DB_CREATED=1
-pg_restore -d "$DB" --no-owner --exit-on-error "$WORK/db.dump" 2> "$WORK/restore.err" \
+pg_restore -d "$DB" --no-owner --no-privileges --exit-on-error "$WORK/db.dump" 2> "$WORK/restore.err" \
   || { cat "$WORK/restore.err" >&2; fail "pg_restore"; }
 echo "[restore-verify] pg_restore OK dans $DB"
 

@@ -13,6 +13,7 @@ T="$(mktemp -d)"
 SUPW=$(rnd); OWNW=$(rnd); APPW=$(rnd); REDW=$(rnd); GRAW=$(rnd); MONW=$(rnd); SMTW=$(rnd)
 cat > "$T/env" <<EOF
 REGISTRY=$REG
+PGDATA_VOLUME=${P}_pgdata
 TAG=$TAG
 NODE_ENV=production
 TZ=Africa/Douala
@@ -38,7 +39,7 @@ ENVF="$(cygpath -m "$T/env" 2>/dev/null || echo "$T/env")"   # chemin natif pour
 D=(docker compose -p $P --env-file "$ENVF" -f docker-compose.yml)
 cleanup() {
   "${D[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-  docker rmi "$REG/api:$TAG" "$REG/web:$TAG" >/dev/null 2>&1 || true
+  docker rmi "$REG/api:$TAG" "$REG/web:$TAG" $(docker images "$REG/postgres" -q) >/dev/null 2>&1 || true
   rm -rf "$T"
 }
 trap cleanup EXIT

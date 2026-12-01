@@ -7,11 +7,12 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
+. "$ROOT/infra/scripts/pg-image.sh"
 hostpath() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); }
 rnd() { head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 T="$(mktemp -d)"; CERTS="$T/certs"; BK="$T/bk"; mkdir -p "$CERTS" "$BK/.metrics"; chmod 1777 "$BK/.metrics"
 CREATED_ENV=0; [ -f .env ] || { : > .env; CREATED_ENV=1; }
-export PITR_S3_ENDPOINT=minio:9000 PITR_S3_BUCKET=rf-pitr PITR_S3_KEY="k$(rnd)" PITR_S3_KEY_SECRET="s$(rnd)" PITR_S3_VERIFY_TLS=n \
+export PGDATA_VOLUME=rfpitr_pgdata PITR_S3_ENDPOINT=minio:9000 PITR_S3_BUCKET=rf-pitr PITR_S3_KEY="k$(rnd)" PITR_S3_KEY_SECRET="s$(rnd)" PITR_S3_VERIFY_TLS=n \
   POSTGRES_PASSWORD="$(rnd)" RF_OWNER_PASSWORD="$(rnd)" RF_APP_PASSWORD="$(rnd)" REDIS_PASSWORD="$(rnd)" POSTGRES_USER=recallfarm POSTGRES_DB=recallfarm \
   PITR_TEST_CERTS="$(hostpath "$CERTS")" BACKUP_DIR="$(hostpath "$BK")" PITR_FULL_EVERY_DAYS=7
 # Secrets du depot dans un FICHIER (comme en production), pas dans l'environnement des conteneurs.
@@ -33,7 +34,7 @@ ko() { echo "[test-pitr] ECHEC : $*" >&2; exit 1; }
 sql() { "${D[@]}" exec -T postgres psql -U recallfarm -d recallfarm -At -v ON_ERROR_STOP=1 -c "$1"; }
 
 log "certificat TLS auto-signe pour MinIO"
-docker run --rm -v "$(hostpath "$CERTS"):/c" postgis/postgis:16-3.4 \
+docker run --rm -v "$(hostpath "$CERTS"):/c" "$(rf_pg_image)" \
   openssl req -x509 -newkey rsa:2048 -nodes -keyout /c/private.key -out /c/public.crt -days 2 -subj "/CN=minio" -addext "subjectAltName=DNS:minio" >/dev/null 2>&1
 chmod 644 "$CERTS"/*
 
@@ -92,7 +93,7 @@ log "RPO observe : la ligne C est devenue recuperable $RPO s apres son commit (a
 
 log "SINISTRE : arret et destruction du volume de donnees (perte totale de la base)"
 "${D[@]}" rm -sf postgres pgbackrest >/dev/null
-docker volume rm rfpitr_pgdata >/dev/null
+docker volume rm "$PGDATA_VOLUME" >/dev/null
 
 log "restauration PITR a T=$TARGET dans un volume vierge"
 S=$(date +%s)
@@ -104,6 +105,9 @@ RTO=$(( $(date +%s) - S ))
 [ "$(sql "SELECT pg_is_in_recovery()")" = f ] || { "${D[@]}" logs postgres | tail -20; ko "la base n'est pas sortie de la restauration"; }
 ROWS=$(sql "SELECT string_agg(id::text || ':' || note, ' | ' ORDER BY id) FROM pitr_probe")
 log "apres restauration (RTO mesure ici : $RTO s) : $ROWS"
+MARK="$("${D[@]}" exec -T postgres cat /var/lib/postgresql/data/PG_GLIBC)"
+[ "$MARK" = "$("${D[@]}" exec -T postgres sh -c 'ldd --version | head -1 | grep -o "[0-9.]*$"')" ] || ko "le marqueur PG_GLIBC doit revenir avec la restauration PITR (recu '$MARK')"
+log "marqueur PG_GLIBC restaure par pgBackRest : $MARK (le volume restaure demarre sans RF_COLLATION_MIGRATION)"
 [ "$ROWS" = "1:A avant T" ] || ko "attendu uniquement la ligne A ; recu : $ROWS"
 [ "$(sql "SELECT count(*) FROM pitr_probe WHERE id = 2")" = 0 ] || ko "la ligne B (posterieure a T) est presente"
 log "OK : ligne A presente, lignes B et C absentes (posterieures a T) ; timeline $(sql "SELECT timeline_id FROM pg_control_checkpoint()")"

@@ -10,7 +10,7 @@ export MSYS_NO_PATHCONV=1
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 hostpath() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); }
 rnd() { head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
-IMAGE="$(sed -n 's/^ *image: \(postgis\/postgis:[^ ]*\)$/\1/p' "$ROOT/docker-compose.yml" | head -1)"
+. "$ROOT/infra/scripts/pg-image.sh"; IMAGE="$(rf_pg_image)" || exit 1
 C="rf-role-pg"; PORT="${APP_ROLE_PORT:-54721}"
 SU=recallfarm; DB=recallfarm
 SUPW=$(rnd); OWNPW=$(rnd); APPPW=$(rnd); MONPW=$(rnd)
