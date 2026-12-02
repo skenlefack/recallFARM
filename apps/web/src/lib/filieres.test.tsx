@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router';
 import Dashboard from '../admin/pages/Dashboard';
 import { Surveillance } from '../admin/pages/V2Pages';
 import { setTransport, type Transport } from '../api/client';

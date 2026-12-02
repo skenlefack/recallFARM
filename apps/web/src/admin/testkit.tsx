@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router';
 import { setTransport, type Transport } from '../api/client';
 import { session } from '../api/session';
 import { mockTransport } from '../mocks/server';

@@ -1,7 +1,7 @@
 /** S01 — Catalogue des packs. */
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, listOf } from '../api/endpoints';
 import type { PackLevel, StudioPack } from '../api/types';
 import { IconBack, IconFarm, IconGlobe, IconPackages, IconPaw, IconUsers } from '../components/icons';

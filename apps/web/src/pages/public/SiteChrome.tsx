@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router';
 import { LogoMark } from '../../components/Logo';
 
 /** Anchors work from any public page: on "/" they scroll, elsewhere they navigate to "/#id". */
