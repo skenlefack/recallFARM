@@ -1,7 +1,7 @@
 # RecallFarm web
 
 Public site (`/`), certificate check (`/verifier`), organisation admin console (`/admin/*`) and the
-parametrisation studio (`/admin/studio/*`). React 18, Vite 5, TypeScript strict, react-router 6,
+parametrisation studio (`/admin/studio/*`). React 18, Vite 5, TypeScript strict, react-router 7,
 TanStack Query 5, plain CSS (no UI kit, no chart library), PWA for the admin.
 
 Contract: `docs/MVP-SCOPE.md` §4–§5. Designs reproduced: `docs/design/{Main,Admin,Studio}.dc.html`.
