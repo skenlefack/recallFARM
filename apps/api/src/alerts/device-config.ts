@@ -2,14 +2,14 @@ import { isDeepStrictEqual } from 'util';
 import type { DataSource, EntitySubscriberInterface, InsertEvent, UpdateEvent } from 'typeorm';
 import { Errors } from '../common/errors';
 import { Device } from '../database/entities';
-import { collectCalls, ExprError, isKnownFunction, parse } from '../params/expr';
+import { collectCalls, EXPR_MAX_SOURCE_LENGTH, ExprError, isKnownFunction, parse } from '../params/expr';
 
 /**
  * Longest source of an expression, in UTF-16 code units (`String.length`): rule of the language (Q-PAR-WF-03, EXPRESSIONS.md
  * §Budget). Checked here at WRITE time so a sensor rule the engine would refuse (`budget`) is never stored: such a rule would
  * otherwise never fire, silently (Q-PAR-WF-05 (e)).
  */
-export const DEVICE_EXPR_MAX_LENGTH = 1000;
+export const DEVICE_EXPR_MAX_LENGTH = EXPR_MAX_SOURCE_LENGTH;
 
 /** Fields of `devices.config` evaluated by the expression language (AlertsService.deviceRule / live). */
 export const DEVICE_EXPR_FIELDS = ['warn_when', 'alert.when'] as const;
