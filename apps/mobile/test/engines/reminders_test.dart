@@ -19,8 +19,14 @@ void main() {
   group('reminders.json (shared vectors)', () {
     for (final c in cases) {
       test(c['name'] as String, () {
-        final protocol = res.get('vaccination_protocol', c['protocol'] as String);
+        // A case names a served protocol (`protocol`) or carries its own (`protocol_object`, Q-PAR-WF-08).
+        final protocol = c['protocol_object'] is Map
+            ? Map<String, dynamic>.from(c['protocol_object'] as Map)
+            : res.get('vaccination_protocol', c['protocol'] as String);
         expect(protocol, isNotNull);
+        if (c.containsKey('expected_issues')) {
+          expect(ReminderEngine.protocolIssues(protocol), (c['expected_issues'] as List).map((x) => Map<String, Object?>.from(x as Map)).toList());
+        }
         final out = ReminderEngine.compute(
           protocol: protocol!,
           diseases: diseases,
@@ -75,5 +81,73 @@ void main() {
     expect(out.single.kind, 'manuel');
     expect(out.single.dueDate, '2027-01-01');
     expect(out.single.status, 'a_venir');
+  });
+
+  group('rule 8 (Q-PAR-WF-08): invalid elements ignored, never preventing the others', () {
+    test('protocolIssues: steps (offset_days, code, disease) then the recurrence, step = code or null', () {
+      Map<String, Object?> i(String? step, String field) => {'protocol': 'p', 'step': step, 'field': field, 'reason': 'invalide'};
+      expect(ReminderEngine.protocolIssues({'code': 'p', 'steps': [{'code': 'a', 'disease': 'd', 'offset_days': 1}]}), isEmpty);
+      expect(
+          ReminderEngine.protocolIssues({
+            'code': 'p',
+            'steps': [
+              7,
+              {'code': '', 'disease': 5, 'offset_days': -36501},
+              {'code': 3, 'disease': 'd', 'offset_days': 0},
+            ],
+          }),
+          [i(null, 'offset_days'), i(null, 'code'), i(null, 'disease'), i('', 'offset_days'), i('', 'code'), i('', 'disease'), i(null, 'code')]);
+      expect(ReminderEngine.protocolIssues({'code': 'p', 'recurring': {'disease': 'd', 'every_days': 365, 'after_step': 'a'}}), isEmpty);
+      expect(ReminderEngine.protocolIssues({'code': 'p', 'recurring': {'every_days': 36501, 'after_step': null}}).map((x) => x['field']),
+          ['recurring.every_days', 'recurring.disease', 'recurring.after_step']);
+      expect(ReminderEngine.protocolIssues({'code': 'p', 'recurring': 'x'}).map((x) => x['field']), ['recurring.every_days', 'recurring.disease']);
+      expect(ReminderEngine.protocolIssues({'code': 'p', 'recurring': null}), isEmpty);
+      expect(ReminderEngine.protocolIssues({'steps': 'x'}), isEmpty);
+      expect(ReminderEngine.protocolIssues(null), isEmpty);
+      // 7.0 is a JSON integer for the API too (Number.isInteger(7) in TS): accepted.
+      expect(ReminderEngine.protocolIssues({'code': 'p', 'steps': [{'code': 'a', 'disease': 'd', 'offset_days': 7.0}]}), isEmpty);
+    });
+
+    test('compute: invalid event dates and next_due ignored, non-object or code-less steps skipped, never throws', () {
+      final protocol = {
+        'code': 'p',
+        'reference': 'birth_date',
+        'steps': [null, {'disease': 'd', 'offset_days': 1}, {'code': 'ok', 'disease': 'd', 'offset_days': 10}],
+      };
+      final out = ReminderEngine.compute(
+        protocol: protocol,
+        diseases: const {},
+        subject: const {'birth_date': '2026-01-01', 'created_at': '2026-01-01'},
+        events: const [
+          HealthEventInput(eventDate: 'abc', protocolStep: 'ok'),
+          HealthEventInput(eventDate: '2026-01-02', disease: 'toux', nextDue: '2026-02-30'),
+          HealthEventInput(eventDate: '2026-01-03T08:00:00Z', disease: 'grippe', nextDue: '2026-03-01'),
+        ],
+        today: '2026-01-05',
+      );
+      expect(out.map((r) => r.step), ['ok']);
+      expect(
+          ReminderEngine.compute(protocol: protocol, diseases: const {}, subject: const {'birth_date': '2026-02-30'}, events: const [], today: '2026-01-05'),
+          isEmpty);
+    });
+
+    test('entityValidity ignores an invalid event_date and an every_days above 36500', () {
+      const entity = EntityDecl(species: 's', validityRule: {'disease': 'r', 'default_every_days': 365}, pack: 'f@1.0.0', source: 'declaree');
+      final v = entityValidity(entity, [
+        {'species': 's', 'recurring': {'disease': 'r', 'every_days': 36501}},
+      ], [
+        {'disease': 'r', 'event_date': '1x'},
+        {'disease': 'r', 'event_date': '2026-01-10'},
+      ], '2026-11-29');
+      expect(v!.toJson(), {'status': 'a_jour', 'valid_until': '2027-01-10', 'last_date': '2026-01-10', 'every_days': 365});
+    });
+
+    test('witness: every protocol of the served packs has no invalid element', () {
+      final protocols = [for (final p in base) ...p.objects.where((o) => o['kind'] == 'vaccination_protocol')];
+      expect(protocols.length, greaterThanOrEqualTo(3)); // volaille_chair_cm, volaille_ponte_cm, chien_cm
+      for (final p in protocols) {
+        expect([p['code'], ReminderEngine.protocolIssues(p)], [p['code'], isEmpty]);
+      }
+    });
   });
 }

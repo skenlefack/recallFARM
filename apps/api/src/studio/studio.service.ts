@@ -384,7 +384,8 @@ export class StudioService {
       const diseases: Record<string, DiseaseInfo> = {};
       objectsOfKind<DiseaseInfo>(rc, 'disease').forEach((d) => (diseases[d.code] = d));
       for (const c of mv.cases as any[]) {
-        const proto = getObject<Protocol>(rc, 'vaccination_protocol', c.protocol);
+        // A case names a served protocol or carries its own (`protocol_object`, Q-PAR-WF-08), as vectors/reminders.json is read by engines.spec.ts.
+        const proto = (c.protocol_object as Protocol | undefined) ?? getObject<Protocol>(rc, 'vaccination_protocol', c.protocol);
         const out = proto
           ? computeProtocolReminders(proto, c.subject, c.events, c.today, diseases).map(({ step, disease, due_date, status, priority, kind }) => ({ step, disease, due_date, status, priority, kind }))
           : null;
@@ -785,7 +786,7 @@ export class StudioService {
     // served stack, same subjects (open reminders of those protocols) as recomputeAffectedReminders.
     const served = (await this.params.publishedPacks()).map((p) => p.doc);
     const befores = (await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } })).map((p) => p.content as unknown as PackDoc);
-    const protocols = protocolsToRecomputeFrom(befores, v.content as unknown as PackDoc, [...served, v.content as unknown as PackDoc]);
+    const protocols = protocolsToRecomputeFrom(befores, v.content as unknown as PackDoc, [...served, v.content as unknown as PackDoc], await this.params.farmSettingTargets());
     const subjects = protocols.length
       ? Number(
           (

@@ -78,7 +78,16 @@ Dates (vecteurs `expressions.json`, Q-EXPR-01 ; grammaire stricte, accord archit
   l'hôte : il donne `type` des deux côtés.
 
 ## Budget
-10 000 opérations par évaluation (chaque nœud évalué compte 1). Dépassement → erreur `budget`.
+- **Longueur du source** : 1 000 unités de code UTF-16 au plus (`String.length` en TypeScript, Dart et JavaScript :
+  même compte ; un caractère accentué compte 1, un emoji hors du plan de base compte 2). Contrôlée **avant toute
+  analyse** par les trois moteurs (API, mobile, web) : au-delà → erreur `budget`, même si le source est mal formé ou
+  appelle une fonction inconnue. Le studio la signale à la saisie. Raison : le budget d'opérations ne borne pas le
+  temps d'analyse (20 000 caractères = 13 à 14 ms sur poste de développement ; 1 000 caractères tiennent dans les
+  10 ms du dossier 12 §5 sur un téléphone d'entrée de gamme). Q-PAR-WF-03 (architecte, 2026-12-01).
+- **Opérations** : 10 000 par évaluation (chaque nœud évalué compte 1). Dépassement → erreur `budget`. Avec la limite
+  de longueur, aucun source accepté n'atteint ce budget ; il reste la seconde garantie (vérifiée sur un arbre construit).
+- **Pile** : une pile épuisée pendant l'analyse ou l'évaluation (appel depuis une pile déjà profonde) → erreur `budget`,
+  jamais une exception, dans les trois moteurs ; un tel échec n'est pas mis en cache.
 
 ## Résultat
 `{ "ok": true, "value": … }` ou `{ "ok": false, "error": "<code>" }` avec code parmi

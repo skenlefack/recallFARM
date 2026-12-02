@@ -1,3 +1,5 @@
+import 'dart:developer' as developer;
+
 import '../params/reminder_engine.dart';
 import '../params/resolution.dart';
 import 'models.dart';
@@ -31,6 +33,16 @@ class ReminderService {
         for (final d in res.ofKind('disease')) d['code'].toString(): d,
       };
 
+  /// Signature of [ReminderEngine.compute] (replaced in tests to prove the per-protocol isolation).
+  static List<ComputedReminder> _engine({
+    required Map<String, dynamic> protocol,
+    required Map<String, Map<String, dynamic>> diseases,
+    required Map<String, dynamic> subject,
+    required List<HealthEventInput> events,
+    required String today,
+  }) =>
+      ReminderEngine.compute(protocol: protocol, diseases: diseases, subject: subject, events: events, today: today);
+
   static List<ReminderView> build({
     required Resolution res,
     required SubjectSpecies species,
@@ -39,6 +51,13 @@ class ReminderService {
     required List<Map<String, dynamic>> serverReminders,
     required Map<String, Map<String, dynamic>> overrides,
     required String today,
+    List<ComputedReminder> Function({
+      required Map<String, dynamic> protocol,
+      required Map<String, Map<String, dynamic>> diseases,
+      required Map<String, dynamic> subject,
+      required List<HealthEventInput> events,
+      required String today,
+    }) compute = _engine,
   }) {
     final dis = diseases(res);
     final bySubject = <String, List<HealthEvent>>{};
@@ -53,21 +72,30 @@ class ReminderService {
       final sp = species.of(s);
       final protocol = protocolFor(res, s, sp);
       final evs = bySubject[s.id] ?? const <HealthEvent>[];
-      final computed = protocol == null
-          ? ReminderEngine.compute(
-              protocol: const {'steps': <Map<String, dynamic>>[]},
-              diseases: dis,
-              subject: s.data,
-              events: evs.map((e) => HealthEventInput.fromJson(e.data)).toList(),
-              today: today,
-            )
-          : ReminderEngine.compute(
-              protocol: protocol,
-              diseases: dis,
-              subject: {...s.data, 'created_at': s.createdDate},
-              events: evs.map((e) => HealthEventInput.fromJson(e.data)).toList(),
-              today: today,
-            );
+      // Isolation per protocol (Q-PAR-WF-08 (3)): an unexpected engine error on one subject's protocol is logged
+      // (protocol code and error type only, no personal data) and that subject is skipped; the others are computed.
+      List<ComputedReminder> computed;
+      try {
+        computed = protocol == null
+            ? compute(
+                protocol: const {'steps': <Map<String, dynamic>>[]},
+                diseases: dis,
+                subject: s.data,
+                events: evs.map((e) => HealthEventInput.fromJson(e.data)).toList(),
+                today: today,
+              )
+            : compute(
+                protocol: protocol,
+                diseases: dis,
+                subject: {...s.data, 'created_at': s.createdDate},
+                events: evs.map((e) => HealthEventInput.fromJson(e.data)).toList(),
+                today: today,
+              );
+      } catch (e, st) {
+        developer.log('reminder_engine_error protocol=${protocol?['code'] ?? '-'} error=${e.runtimeType}',
+            name: 'recallfarm.reminders', level: 1000, stackTrace: st);
+        computed = const [];
+      }
       for (final c in computed) {
         final key = '${s.id}:${c.step}';
         views[key] = ReminderView(

@@ -65,13 +65,13 @@ describe('workflowIssues — errors', () => {
     const i = legacyIndex(served);
     const p = `objects[${i}]`;
     // The draft as the database returns it: same content, other key order (jsonb), next version.
-    const draft = JSON.parse(JSON.stringify({ ...served, version: '1.2.0' })) as PackDoc;
+    const draft = JSON.parse(JSON.stringify({ ...served, version: '1.3.0' })) as PackDoc;
     draft.objects[i] = Object.fromEntries(Object.entries(draft.objects[i]).reverse()) as ParamObject;
     const r = workflowIssues(draft, null, null, served);
     expect(r.errors).toEqual([]);
     expect(paths(r.warnings)).toEqual([`${p}.initial`, `${p}.final`, `${p}.transitions`, `${p}.guard`, 'level']);
-    expect(r.warnings[0].message).toBe('forme antérieure tolérée (inchangée depuis filiere.canin@1.1.0), à convertir : état initial obligatoire');
-    expect(validatePack(draft, { code: 'filiere.canin', level: 'filiere' }, (d) => [d], [{ pack: 'global.core', version: '1.0.0' }], served).errors).toEqual([]);
+    expect(r.warnings[0].message).toBe('forme antérieure tolérée (inchangée depuis filiere.canin@1.2.0), à convertir : état initial obligatoire');
+    expect(validatePack(draft, { code: 'filiere.canin', level: 'filiere' }, (d) => [d], [{ pack: 'global.core', version: '1.1.0' }], served).errors).toEqual([]);
     // Modified (a state added, or the root guard kept while converting): refused, the root guard included (M4).
     const touched = { ...draft, objects: draft.objects.map((o, j) => (j === i ? { ...o, states: [...(o.states as string[]), 'annule'] } : o)) };
     expect(paths(workflowIssues(touched, null, null, served).errors)).toEqual([`${p}.initial`, `${p}.final`, `${p}.transitions`, `${p}.guard`]);

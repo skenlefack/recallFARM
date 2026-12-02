@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recallfarm/core/params/reminder_engine.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:recallfarm/core/data/models.dart';
 import 'package:recallfarm/core/data/reminder_service.dart';
@@ -301,6 +302,25 @@ void main() {
     test('an inactive batch yields nothing; a subject without protocol yields nothing', () {
       expect(build(subjects: [Batch({'id': 'z', 'species': 'volaille', 'status': 'termine'})]), isEmpty);
       expect(build(subjects: [Batch({'id': 'z', 'species': 'volaille', 'production_type': 'inconnu', 'start_date': '2026-11-01'})]), isEmpty);
+    });
+
+    test('isolation per protocol (Q-PAR-WF-08 (3)): an engine error on one subject never prevents the others', () {
+      final other = Batch({'id': 'b2', 'name': 'Chair B', 'species': 'volaille', 'production_type': 'chair', 'start_date': '2026-11-01', 'initial_count': 50, 'status': 'en_cours'});
+      List<ComputedReminder> flaky({
+        required Map<String, dynamic> protocol,
+        required Map<String, Map<String, dynamic>> diseases,
+        required Map<String, dynamic> subject,
+        required List<HealthEventInput> events,
+        required String today,
+      }) {
+        if (subject['id'] == 'b1') throw StateError('moteur');
+        return ReminderEngine.compute(protocol: protocol, diseases: diseases, subject: subject, events: events, today: today);
+      }
+
+      final out = ReminderService.build(
+          res: res, species: speciesFor(const ['volaille']), subjects: [batch, other], events: const [], serverReminders: const [], overrides: const {}, today: '2026-11-10', compute: flaky);
+      expect(out, isNotEmpty);
+      expect(out.every((r) => r.subjectId == 'b2'), isTrue);
     });
 
     test('a recorded vaccination closes its step', () {

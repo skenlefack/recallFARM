@@ -1,6 +1,6 @@
 import { evaluate } from '../expr';
 import { loadPacksFromDir, loadVectors } from './packs-loader';
-import { computeProtocolReminders, DiseaseInfo, notificationPlan, Protocol, ReminderPlan } from './reminders';
+import { computeProtocolReminders, DiseaseInfo, notificationPlan, Protocol, protocolIssues, ReminderPlan } from './reminders';
 import { getObject, getPath, objectsOfKind, resolvePacks, selectPacks } from './resolution';
 import { PackDoc } from './types';
 
@@ -53,8 +53,8 @@ describe('vectors/resolution.json', () => {
 
   it('records provenance per property', () => {
     const r = resolvePacks(selectPacks(basePacks, { country: 'CM', speculations: ['chien'] }));
-    expect(r.provenance['vaccination_protocol:chien_cm'].steps).toBe('pays.CM@1.2.0');
-    expect(r.provenance['species_profile:chien'].gestation_days).toBe('global.core@1.0.0');
+    expect(r.provenance['vaccination_protocol:chien_cm'].steps).toBe('pays.CM@1.3.0');
+    expect(r.provenance['species_profile:chien'].gestation_days).toBe('global.core@1.1.0');
   });
 });
 
@@ -66,11 +66,14 @@ describe('vectors/reminders.json', () => {
 
   for (const c of v.cases as any[]) {
     it(c.name, () => {
-      const protocol = getObject<Protocol>(resolved, 'vaccination_protocol', c.protocol)!;
+      // A case names a served protocol (`protocol`) or carries its own (`protocol_object`, Q-PAR-WF-08).
+      const protocol = (c.protocol_object ?? getObject<Protocol>(resolved, 'vaccination_protocol', c.protocol)) as Protocol;
+      expect(protocol).toBeDefined();
       const out = computeProtocolReminders(protocol, c.subject, c.events, c.today, diseases).map(
         ({ step, disease, due_date, status, priority, kind }) => ({ step, disease, due_date, status, priority, kind }),
       );
       expect(out).toEqual(c.expected);
+      if (c.expected_issues !== undefined) expect(protocolIssues(protocol)).toEqual(c.expected_issues);
     });
   }
 
@@ -83,7 +86,7 @@ describe('vectors/reminders.json', () => {
 });
 
 describe('expression evaluator extras', () => {
-  it('enforces the operation budget', () => {
+  it('a source over 1 000 UTF-16 code units is `budget` (Q-PAR-WF-03; the operation budget is tested on a tree, expr.branches.spec)', () => {
     const big = Array.from({ length: 6000 }, () => '1').join(' + ');
     expect(evaluate(big)).toMatchObject({ ok: false, error: 'budget' });
   });

@@ -210,6 +210,11 @@ describe('pilot journey', () => {
     expect(co.body).toMatchObject({ status: 'initie', ussd_push: true, amount: { amount_minor: 2500, currency: 'XAF' } });
     const payload = JSON.stringify({ payment_id: co.body.payment_id, status: 'confirme' });
     await http.post('/v1/payments/webhook').set('content-type', 'application/json').set('x-signature', 'deadbeef').send(payload).expect(401);
+    // A webhook payload is judged AFTER its signature (revue v9 m4): a forbidden key behind a wrong signature is a 401, never a 422 the provider would retry.
+    const hostile = '{"payment_id":"x","status":"confirme","a":{"constructor":{"b":1}}}';
+    await http.post('/v1/payments/webhook').set('content-type', 'application/json').set('x-signature', 'deadbeef').send(hostile).expect(401);
+    const hostileSig = createHmac('sha256', process.env.PAYMENT_WEBHOOK_SECRET!).update(hostile).digest('hex');
+    expect((await http.post('/v1/payments/webhook').set('content-type', 'application/json').set('x-signature', hostileSig).send(hostile)).status).toBe(422); // signed by the provider: refused, never a 500
     const sig = createHmac('sha256', process.env.PAYMENT_WEBHOOK_SECRET!).update(payload).digest('hex');
     const wh = await http.post('/v1/payments/webhook').set('content-type', 'application/json').set('x-signature', sig).send(payload).expect(200);
     expect(wh.body.status).toBe('confirme');
@@ -331,8 +336,10 @@ describe('pilot journey', () => {
     expect(sim.body.events.map((s: any) => s.step)).toEqual(['chppil_s8', 'chppil_s12', 'rage_m3', 'rage_recurrent']);
     expect(sim.body.events[2]).toMatchObject({ offset_days: 90, due_date: '2027-01-30', kind: 'vaccin', conditional: false });
     expect(sim.body.reminder_offsets).toEqual([-7, -1, 0, 3]);
+    // The served version of global.core (manifest), never a number written here (revue v9 m11).
+    const servedCore: string = (await http.get('/v1/params/manifest').set(auth(token)).expect(200)).body.find((m: any) => m.pack === 'global.core').version;
     const packs = await http.get('/v1/studio/packs').set(auth(author.token)).expect(200);
-    expect(packs.body.data.find((p: any) => p.code === 'global.core')).toMatchObject({ level: 'global', published_version: '1.0.0', draft: null });
+    expect(packs.body.data.find((p: any) => p.code === 'global.core')).toMatchObject({ level: 'global', published_version: servedCore, draft: null });
     await http.post('/v1/studio/packs/pays.CM/rollback').set(auth(reviewer.token)).send({ to_version: servedCm, reason: 'test' }).expect(200);
   });
 

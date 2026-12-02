@@ -294,17 +294,36 @@ function evalCall(node: Extract<Node, { t: 'call' }>, s: State): unknown {
   }
 }
 
-/** Evaluates an expression; never throws. */
-export function evaluate(src: string, ctx: Ctx = {}): ExprResult {
+/** Verdict of a failure inside the language; anything else is rethrown (never swallowed). */
+function failure(e: unknown): ExprResult {
+  if (e instanceof ExprError) return { ok: false, error: e.code, message: e.message };
+  // Stack exhausted (parsing or evaluating): same verdict as the operation budget, in TS, Dart and the web.
+  if (e instanceof RangeError) return { ok: false, error: 'budget', message: 'expression too deep' };
+  throw e;
+}
+
+/**
+ * Evaluates an already parsed expression (10 000 operations); never throws inside the language. With the source length
+ * limit (EXPR_MAX_SOURCE_LENGTH), no parsed source reaches the operation budget: it stays the second guarantee, and this
+ * entry point lets it be checked on a larger tree.
+ */
+export function evaluateNode(node: Node, ctx: Ctx = {}): ExprResult {
   try {
-    const node = parse(src);
-    const value = evalNode(node, { ops: 0, ctx });
-    return { ok: true, value: norm(value) };
+    return { ok: true, value: norm(evalNode(node, { ops: 0, ctx })) };
   } catch (e) {
-    if (e instanceof ExprError) return { ok: false, error: e.code, message: e.message };
-    if (e instanceof RangeError) return { ok: false, error: 'budget', message: 'expression too deep' };
-    throw e;
+    return failure(e);
   }
+}
+
+/** Evaluates an expression; never throws inside the language (source length, then syntax, then evaluation). */
+export function evaluate(src: string, ctx: Ctx = {}): ExprResult {
+  let node: Node;
+  try {
+    node = parse(src);
+  } catch (e) {
+    return failure(e);
+  }
+  return evaluateNode(node, ctx);
 }
 
 /** Evaluates an expression and throws ExprError on failure. */

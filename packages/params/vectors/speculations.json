@@ -1766,7 +1766,8 @@
    ],
    "today": "2026-11-29",
    "expect": null
-  }
+  },
+  {"name":"Q-PAR-WF-08 regle 8 / §5 : every_days 1e9 (entier hors [1, 36500]) ignore, repli sur default_every_days","entity":{"species":"esp_b","validity_rule":{"disease":"mal_b","default_every_days":365}},"protocols":[{"code":"p_enorme","species":"esp_b","recurring":{"disease":"mal_b","every_days":1000000000}}],"events":[{"disease":"mal_b","event_date":"2026-01-10"}],"today":"2026-11-29","expect":{"status":"a_jour","valid_until":"2027-01-10","last_date":"2026-01-10","every_days":365}}
  ],
  "server_only": [
   {

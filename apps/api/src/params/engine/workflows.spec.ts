@@ -82,9 +82,15 @@ describe('workflows.json (shared vectors, TS)', () => {
 describe('workflow engine: behaviour outside the vectors', () => {
   const wf = v.workflows.pension;
 
-  it('a guard over the expression budget is a guard_error "budget" (both engines: 10 000 operations per guard)', () => {
+  it('a guard over the expression budget is a guard_error "budget" (both engines: 1 000 UTF-16 code units of source, Q-PAR-WF-03)', () => {
     const big = { ...wf, transitions: [{ code: 'lourde', from: ['demande'], to: 'admis', guard: `size([${Array(10_001).fill('1').join(', ')}]) > 0` }] };
     expect(validateTransition(big, 'demande', 'lourde', {})).toEqual({ ok: false, error: 'guard_error', expr_error: 'budget' });
+    const longest = `size([${Array(494).fill('1').join(',')}]) >= 0`; // 1 000 code units: accepted
+    expect(longest.length).toBe(1000);
+    const atLimit = { ...wf, transitions: [{ code: 'lourde', from: ['demande'], to: 'admis', guard: longest }] };
+    expect(validateTransition(atLimit, 'demande', 'lourde', {})).toMatchObject({ ok: true });
+    const over = { ...wf, transitions: [{ code: 'lourde', from: ['demande'], to: 'admis', guard: ` ${longest}` }] };
+    expect(validateTransition(over, 'demande', 'lourde', {})).toEqual({ ok: false, error: 'guard_error', expr_error: 'budget' });
   });
 
   it('the returned actions are copies: mutating them does not touch the workflow', () => {
@@ -143,7 +149,7 @@ describe('workflow engine: behaviour outside the vectors', () => {
     expect(perCallUs).toBeLessThan(1000);
   });
 
-  bench('bench: realistic workflow and a guard close to the operation budget (figures printed)', () => {
+  bench('bench: realistic workflow and the heaviest guards within the 1 000 code units of source (figures printed)', () => {
     const ctx = { subject: { rabies_status: 'a_jour' } };
     const n = 10_000;
     const t0 = process.hrtime.bigint();
@@ -151,13 +157,24 @@ describe('workflow engine: behaviour outside the vectors', () => {
     const perCallUs = Number(process.hrtime.bigint() - t0) / 1000 / n;
     // eslint-disable-next-line no-console
     console.log(`workflows TS: availableTransitions(pension, demande) = ${perCallUs.toFixed(1)} us par appel (${n} appels)`);
-    // Worst case of one guard, close to the 10 000 operation budget (the TS evaluator parses at every call); bounded by
-    // the 1 000 character limit of Q-PAR-WF-03 once delivered.
-    const big = { ...wf, transitions: [{ code: 'lourde', from: ['demande'], to: 'admis', guard: `size([${Array(9990).fill('1').join(', ')}]) > 0` }] };
-    const t1 = process.hrtime.bigint();
-    const r = availableTransitions(big, 'demande', {});
-    // eslint-disable-next-line no-console
-    console.log(`workflows TS: garde proche du budget : analyse + evaluation = ${(Number(process.hrtime.bigint() - t1) / 1000).toFixed(0)} us`);
-    expect(r).toEqual({ ok: true, transitions: [{ code: 'lourde', to: 'admis', allowed: true }] });
+    // Worst guards allowed by the source limit (Q-PAR-WF-03): the widest list and the deepest nesting, parsed and
+    // evaluated at the first call (cold cache), then evaluated again from the parse cache.
+    const guards: Array<[string, string]> = [
+      ['liste', `size([${Array(494).fill('1').join(',')}]) >= 0`],
+      ['imbrication', `${'('.repeat(494)}true${')'.repeat(494)} == true`],
+    ];
+    for (const [label, guard] of guards) {
+      expect(guard.length).toBeLessThanOrEqual(1000);
+      const big = { ...wf, transitions: [{ code: 'lourde', from: ['demande'], to: 'admis', guard }] };
+      const t1 = process.hrtime.bigint();
+      const r = availableTransitions(big, 'demande', {});
+      const coldUs = Number(process.hrtime.bigint() - t1) / 1000;
+      const t2 = process.hrtime.bigint();
+      for (let i = 0; i < 100; i++) availableTransitions(big, 'demande', {});
+      const warmUs = Number(process.hrtime.bigint() - t2) / 1000 / 100;
+      // eslint-disable-next-line no-console
+      console.log(`workflows TS: garde ${label} (${guard.length} car.) : premier appel = ${coldUs.toFixed(0)} us, appels suivants = ${warmUs.toFixed(0)} us`);
+      expect(r).toEqual({ ok: true, transitions: [{ code: 'lourde', to: 'admis', allowed: true }] });
+    }
   });
 });

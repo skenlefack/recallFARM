@@ -1,10 +1,13 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiConflictResponse, ApiCreatedResponse, ApiExtraModels, ApiHeader, ApiNotFoundResponse, ApiOkResponse, ApiParam, ApiProperty, ApiTooManyRequestsResponse, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiConflictResponse, ApiCreatedResponse, ApiExtraModels, ApiHeader, ApiNotFoundResponse, ApiOkResponse, ApiParam, ApiProperty, ApiTooManyRequestsResponse, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches } from 'class-validator';
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { Errors } from '../common/errors';
+import { forbiddenKeyPaths } from '../common/forbidden-keys';
+import { UnvalidatedBody } from '../common/unvalidated-body.decorator';
+import { globalValidationPipe } from '../common/validation-options';
 import { config } from '../config';
 import { BillingService } from './billing.service';
 import { CheckoutThrottlerGuard } from './checkout-throttler.guard';
@@ -112,11 +115,15 @@ export class BillingController {
   @Public()
   @SkipThrottle()
   @HttpCode(200)
+  @ApiBody({ type: WebhookDto })
   @Post('payments/webhook')
-  async webhook(@Req() req: Request & { rawBody?: Buffer }, @Headers('x-signature') signature: string | undefined, @Body() dto: WebhookDto) {
+  async webhook(@Req() req: Request & { rawBody?: Buffer }, @Headers('x-signature') signature: string | undefined, @UnvalidatedBody() body: Record<string, unknown>) {
     // With connectors, results arrive only on /connectors/:name/payment, tied to the connector (m13).
     if (config().paymentProvider === 'connector') throw Errors.notFound('Route');
     if (!this.billing.verifySignature(req.rawBody, signature)) throw Errors.unauthenticated('Signature invalide');
+    // The signature first: a payload refused before it would be retried forever by the provider (revue v9 m4). Then the usual checks.
+    if (forbiddenKeyPaths(body).length) throw Errors.validation({ body: 'clé interdite' });
+    const dto = (await globalValidationPipe().transform(body, { type: 'body', metatype: WebhookDto })) as WebhookDto;
     return this.billing.applyResult(dto);
   }
 }

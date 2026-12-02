@@ -137,9 +137,17 @@ export class ParamsService {
    */
   async scheduleRecompute(m: EntityManager, versionId: string, befores: PackDoc[], after: PackDoc): Promise<string[]> {
     const rows: Array<{ content: PackDoc }> = await m.query(`SELECT content FROM param_pack_versions WHERE status = 'publie'`);
-    const protocols = protocolsToRecomputeFrom(befores, after, [...rows.map((r) => r.content), ...befores, after]);
+    const protocols = protocolsToRecomputeFrom(befores, after, [...rows.map((r) => r.content), ...befores, after], await this.farmSettingTargets(m));
     if (protocols.length) await m.getRepository(ParamPublication).save({ version_id: versionId, action: 'recompute_pending', reason: JSON.stringify(protocols) });
     return protocols;
+  }
+
+  /** Object keys ("<kind>:<code>") targeted by at least one farm setting (Q-PAR-WF-06: scope of a policy-only change). */
+  async farmSettingTargets(m: EntityManager | DataSource = this.ds): Promise<Set<string>> {
+    const rows: Array<{ key: string }> = await m.query(
+      `SELECT DISTINCT k AS key FROM farm_settings s CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(s.overrides) = 'object' THEN s.overrides ELSE '{}'::jsonb END) AS k`,
+    );
+    return new Set(rows.map((r) => r.key));
   }
 
   /**

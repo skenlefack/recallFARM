@@ -1,4 +1,6 @@
+import { isDateString } from '../../common/dates';
 import { isIntegral, ValidityRule } from './entities';
+import { MAX_ENGINE_DAYS } from './reminders';
 
 /**
  * Regulatory validity of an entity (ENGINES.md §5, ADR-011): carried by the API fields `rabies_status` /
@@ -37,14 +39,15 @@ export function entityValidity(
   let every = rule.default_every_days;
   for (const p of protocols) {
     const r = p.recurring;
-    if (p.species === entity.species && isPlainObject(r) && r.disease === rule.disease && isIntegral(r.every_days) && r.every_days > 0) {
+    if (p.species === entity.species && isPlainObject(r) && r.disease === rule.disease && isIntegral(r.every_days) && r.every_days > 0 && r.every_days <= MAX_ENGINE_DAYS) {
       every = r.every_days;
       break;
     }
   }
   let last: string | null = null;
   for (const e of events) {
-    if (e.disease !== rule.disease || typeof e.event_date !== 'string' || e.event_date > today) continue;
+    // Rule 8 (ENGINES.md §2): an event_date that is not a valid `YYYY-MM-DD` is ignored.
+    if (e.disease !== rule.disease || !isDateString(e.event_date) || e.event_date > today) continue;
     if (last === null || e.event_date > last) last = e.event_date;
   }
   if (last === null) return { status: 'inconnu', valid_until: null, last_date: null, every_days: every };

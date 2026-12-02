@@ -2225,6 +2225,61 @@
         },
         "type": "object"
       },
+      "FarmSettingRejectionView": {
+        "properties": {
+          "by_pack": {
+            "description": "Niveau qui a tente la surcharge : toujours `ferme` pour cette route",
+            "example": "ferme",
+            "type": "string"
+          },
+          "code": {
+            "description": "Partie de la cle entre le premier et le deuxieme `:` (chaine vide si la cle n'a pas de `:`). null seulement pour `trop_volumineux`.",
+            "example": "chien_cm",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "Partie de la cle avant le premier `:` (comme le moteur). null seulement pour `trop_volumineux`.",
+            "example": "vaccination_protocol",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "property": {
+            "description": "Propriete refusee, chemin pointe comme le moteur (`recurring`, `params.seuil_mortalite_jour_pct`, `steps.rage_m3.offset_days`, `override`) ; pour `expression`, chemin de la cle d'expression dans la valeur envoyee (elements de liste par `code`, sinon par indice) ; pour `element_invalide`, `<liste>.<code de l'element>.<champ>` (`steps.s9.offset_days`, code vide : `steps..code`). null pour `objet_inconnu`, `valeur_non_objet` (tout l'objet) et `trop_volumineux` (tous les reglages).",
+            "example": "recurring",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Moteur (ENGINES.md §1, regle « ferme fermee par defaut » d'ADR-015 : sans politique explicite non `verrouillee`, une propriete est refusee `verrouillee` ; `override` pose par une ferme : `verrouillee`) : `verrouillee`, `bornee`, `ajout_seulement`. Route, controles faits AVANT la resolution des packs : `objet_inconnu` (cle absente de la pile resolue de la ferme), `valeur_non_objet` (valeur qui n'est pas un objet JSON : nombre, texte, liste, null), `expression` (cle d'expression a n'importe quelle profondeur, quelle que soit la politique : `when`, `warn`, `expr`, `guard`, `visible_if`, `required_if`, liste EXPRESSION_PROPERTIES de studio/pack-validation.ts), `trop_volumineux` (`overrides` serialise en JSON depasse 32768 octets UTF-8). `element_invalide` : element ajoute par la ferme et accepte par les politiques, mais inutilisable par le moteur de rappels (ENGINES.md §2 regle 8 : `protocolIssues` non vide). Ex. une etape sans `offset_days` ni `disease`. Rien n'est enregistre.",
+            "enum": [
+              "verrouillee",
+              "bornee",
+              "ajout_seulement",
+              "objet_inconnu",
+              "valeur_non_objet",
+              "expression",
+              "trop_volumineux",
+              "element_invalide"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "code",
+          "property",
+          "by_pack",
+          "reason"
+        ],
+        "type": "object"
+      },
       "FarmSettingsDto": {
         "properties": {
           "dashboard_kpis": {
@@ -2241,13 +2296,139 @@
             "type": "object"
           },
           "overrides": {
-            "description": "Overrides keyed by \"<kind>:<code>\", e.g. {\"alert_rule:mortalite_journaliere\":{\"params\":{\"seuil_mortalite_jour_pct\":2}}}",
+            "description": "Reglages de ferme par cle \"<kind>:<code>\" d un objet de la pile de la ferme, valeur objet, e.g. {\"alert_rule:mortalite_journaliere\":{\"params\":{\"seuil_mortalite_jour_pct\":2}}}. Remplace tous les reglages enregistres. Ferme fermee par defaut (ADR-015) : une propriete n est acceptee que sous une politique explicite non `verrouillee` du pack ; jamais d expression ni d `override` ; 32768 octets au plus une fois serialise. Sinon 422 RG-PAR-01 avec details.rejected.",
             "type": "object"
           },
           "targets": {
             "type": "object"
           }
         },
+        "type": "object"
+      },
+      "FarmSettingsErrorDetailView": {
+        "properties": {
+          "code": {
+            "enum": [
+              "BUSINESS_RULE",
+              "VALIDATION_ERROR"
+            ],
+            "type": "string"
+          },
+          "details": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FarmSettingsRejectedDetailsView"
+              }
+            ],
+            "description": "BUSINESS_RULE : RG-PAR-01"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "VALIDATION_ERROR : champ du corps invalide (ex. overrides qui n’est pas un objet)",
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "FarmSettingsErrorView": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/FarmSettingsErrorDetailView"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "FarmSettingsRejectedDetailsView": {
+        "properties": {
+          "rejected": {
+            "description": "Les controles de route d'abord (`objet_inconnu`, `valeur_non_objet`, `expression` ; `trop_volumineux` seul, sans autre controle) ; s'il n'y en a aucun, les rejets du moteur. Rien n'est enregistre. Chaque entree est journalisee dans param_override_events (object_ref = cle envoyee, ou `overrides` pour `trop_volumineux` ; property = property ou chaine vide ; policy = reason ; by_pack = `ferme` ; attempted_value null). Au plus 100.",
+            "items": {
+              "$ref": "#/components/schemas/FarmSettingRejectionView"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "rule": {
+            "enum": [
+              "RG-PAR-01"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "rejected"
+        ],
+        "type": "object"
+      },
+      "FarmSettingsView": {
+        "properties": {
+          "dashboard_kpis": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "farm_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "oncall_default": {
+            "additionalProperties": true,
+            "description": "Telephone d'astreinte : `{}` pour qui n'a pas le droit de le changer (agent, veterinaire, support), en lecture comme en reponse au PUT",
+            "example": {
+              "name": "Joseph",
+              "phone": "+237690000111"
+            },
+            "type": "object"
+          },
+          "overrides": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "description": "Reglages enregistres, tels quels (jamais reecrits par le serveur, meme si la pile les rejette maintenant : voir `rejected`)",
+            "type": "object"
+          },
+          "rejected": {
+            "description": "Entrees de `overrides` que la pile de packs EN VIGUEUR rejette (memes controles et meme ordre que le PUT : controles de route, puis resolution seulement s'il n'y en a aucun). Ces entrees sont inertes : elles ne changent aucun rappel ni aucune alerte. `[]` si `overrides` est vide (pas de resolution). Au plus 100. Apres un PUT qui envoie `overrides`, toujours `[]` (sinon le PUT est en 422).",
+            "items": {
+              "$ref": "#/components/schemas/FarmSettingRejectionView"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "targets": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "updated_at": {
+            "description": "Absent tant que la ferme n’a jamais enregistre de reglage",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "farm_id",
+          "overrides",
+          "targets",
+          "dashboard_kpis",
+          "oncall_default",
+          "rejected"
+        ],
         "type": "object"
       },
       "ForceEntitiesDto": {
@@ -6810,6 +6991,7 @@
     },
     "/v1/farms/{id}/settings": {
       "get": {
+        "description": "Lecture : quiconque lit l'exploitation. `rejected` : entrees de `overrides` que la pile en vigueur rejette (inertes, a corriger ou retirer ; ADR-015). `oncall_default` vaut `{}` pour qui ne peut pas le changer. Q-PAR-WF-06.",
         "operationId": "Farms_settings",
         "parameters": [
           {
@@ -6817,12 +6999,20 @@
             "name": "id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FarmSettingsView"
+                }
+              }
+            },
             "description": ""
           }
         },
@@ -6831,12 +7021,13 @@
             "bearer": []
           }
         ],
+        "summary": "",
         "tags": [
           "farms"
         ]
       },
       "put": {
-        "description": "Seuils et objectifs (overrides, targets, dashboard_kpis) : propriétaire, administrateur de l'organisation et agent dans sa portée. Téléphone d'astreinte (oncall_default) : propriétaire et administrateur seulement (403 pour l'agent). Le vétérinaire et `support` n'écrivent rien. Q-SEC-02.",
+        "description": "Seuils et objectifs (overrides, targets, dashboard_kpis) : propriétaire, administrateur de l'organisation et agent dans sa portée. Téléphone d'astreinte (oncall_default) : propriétaire et administrateur seulement (403 pour l'agent). Le vétérinaire et `support` n'écrivent rien. Q-SEC-02. Réglages (`overrides`) contrôlés avant toute écriture (RG-PAR-01, ADR-015, Q-PAR-WF-06) : clé absente de la pile, valeur non objet, expression, taille, puis résolution des packs ; un seul rejet suffit pour refuser tout le corps (rien n'est enregistré) et chaque rejet est journalisé. Réponse 200 : même forme que la lecture.",
         "operationId": "Farms_putSettings",
         "parameters": [
           {
@@ -6844,6 +7035,7 @@
             "name": "id",
             "required": true,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -6860,7 +7052,24 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FarmSettingsView"
+                }
+              }
+            },
             "description": ""
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FarmSettingsErrorView"
+                }
+              }
+            },
+            "description": "BUSINESS_RULE RG-PAR-01 (details.rejected : objet_inconnu, valeur_non_objet, expression, trop_volumineux, puis verrouillee, bornee, ajout_seulement du moteur, puis element_invalide) ou VALIDATION_ERROR (corps invalide)"
           }
         },
         "security": [

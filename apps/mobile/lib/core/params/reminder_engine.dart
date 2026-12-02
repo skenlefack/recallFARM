@@ -1,4 +1,5 @@
 // Pure Dart — no Flutter imports. Contract: packages/params/ENGINES.md §2
+import 'entities.dart' show isIntegral, isIsoDate;
 import 'expr/evaluator.dart' show formatDate, parseDateLoose;
 
 class ComputedReminder {
@@ -73,8 +74,41 @@ class NotificationSlot {
   Map<String, dynamic> toJson() => {'offset': offset, 'send_date': sendDate, 'channels': channels};
 }
 
+/// Bound of `offset_days` (absolute) and of `every_days` (rule 8, ENGINES.md §2).
+const int kMaxEngineDays = 36500;
+
+bool _isText(Object? v) => v is String && v.isNotEmpty;
+
+bool _isDayCount(Object? v, int min, int max) => isIntegral(v) && (v as num) >= min && v <= max;
+
 class ReminderEngine {
   ReminderEngine._();
+
+  /// Invalid elements of [protocol] (rule 8, ENGINES.md §2), pure: steps in order (`offset_days`, `code`,
+  /// `disease`), then the recurrence (`recurring.every_days`, `recurring.disease`, `recurring.after_step`).
+  /// Twin of `protocolIssues` (reminders.ts). An element listed here produces no reminder.
+  static List<Map<String, Object?>> protocolIssues(Object? protocol) {
+    final p = protocol is Map ? protocol : const {};
+    final code = p['code'] is String ? p['code'] as String : '';
+    final out = <Map<String, Object?>>[];
+    void add(String? step, String field) => out.add({'protocol': code, 'step': step, 'field': field, 'reason': 'invalide'});
+    final steps = p['steps'];
+    for (final raw in steps is List ? steps : const []) {
+      final st = raw is Map ? raw : const {};
+      final step = st['code'] is String ? st['code'] as String : null;
+      if (!_isDayCount(st['offset_days'], -kMaxEngineDays, kMaxEngineDays)) add(step, 'offset_days');
+      if (!_isText(st['code'])) add(step, 'code');
+      if (!_isText(st['disease'])) add(step, 'disease');
+    }
+    final rec = p['recurring'];
+    if (rec != null) {
+      final r = rec is Map ? rec : const {};
+      if (!_isDayCount(r['every_days'], 1, kMaxEngineDays)) add(null, 'recurring.every_days');
+      if (!_isText(r['disease'])) add(null, 'recurring.disease');
+      if (r.containsKey('after_step') && r['after_step'] is! String) add(null, 'recurring.after_step');
+    }
+    return out;
+  }
 
   static const int ignoreAfterDays = 30;
 
@@ -106,6 +140,12 @@ class ReminderEngine {
     required List<HealthEventInput> events,
     required String today,
   }) {
+    // Rule 8: an act whose event_date is not a valid `YYYY-MM-DD` is ignored; an invalid step or recurrence is
+    // ignored, never preventing the others; a reference date that is not a valid date -> no protocol reminder.
+    events = [for (final e in events) if (isIsoDate(e.eventDate)) e];
+    final issues = protocolIssues(protocol);
+    final invalidSteps = {for (final i in issues) i['step']};
+    final recurringOk = !issues.any((i) => i['step'] == null && (i['field'] as String).startsWith('recurring.'));
     final out = <ComputedReminder>[];
     final mandatory = protocol['mandatory'] == true;
     String priorityFor(String? disease) {
@@ -124,21 +164,22 @@ class ReminderEngine {
     final created = createdRaw != null ? parseDateLoose(createdRaw) : null;
     final ignoreBefore = created != null ? _add(created, -ignoreAfterDays) : null;
 
-    if (refRaw != null) {
+    final refInvalid = refRaw != null && !isIsoDate(refRaw);
+    if (refRaw != null && !refInvalid) {
       final ref = _d(refRaw.toString());
       final steps = protocol['steps'];
       if (steps is List) {
         for (final s in steps) {
           if (s is! Map) continue;
-          final code = s['code']?.toString();
-          if (code == null || doneSteps.contains(code)) continue;
-          final offset = (s['offset_days'] as num?)?.toInt() ?? 0;
+          final code = s['code'];
+          if (!_isText(code) || invalidSteps.contains(code) || doneSteps.contains(code)) continue;
+          final offset = (s['offset_days'] as num).toInt();
           final due = _add(ref, offset);
           if (ignoreBefore != null && due.isBefore(ignoreBefore)) continue; // `ignore`
           final dueStr = formatDate(due);
           final disease = s['disease']?.toString();
           out.add(ComputedReminder(
-            step: code,
+            step: code as String,
             disease: disease,
             dueDate: dueStr,
             status: statusFor(dueStr, today),
@@ -153,7 +194,7 @@ class ReminderEngine {
 
     // Recurrence: only the next occurrence is materialised.
     final rec = protocol['recurring'];
-    if (rec is Map) {
+    if (rec is Map && recurringOk && !refInvalid) {
       final afterStep = rec['after_step']?.toString();
       final disease = rec['disease']?.toString();
       final every = (rec['every_days'] as num?)?.toInt();
@@ -191,7 +232,7 @@ class ReminderEngine {
 
     // Manual reminders: off-protocol act with `next_due`, unless superseded by a later act.
     for (final e in events) {
-      if (e.protocolStep != null || e.nextDue == null) continue;
+      if (e.protocolStep != null || !isIsoDate(e.nextDue)) continue;
       final at = _d(e.eventDate);
       final superseded = events.any((o) =>
           !identical(o, e) &&

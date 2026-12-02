@@ -1,4 +1,4 @@
-# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (32), avec les bornes de `for:`
+# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (33), avec les bornes de `for:`
 # (jamais avant, toujours apres) et un cas negatif lorsque le seuil le permet.
 rule_files:
   - ../alerts.yml
@@ -704,3 +704,35 @@ tests:
             exp_annotations:
               summary: "Echec du recalcul de rappels"
               action: "Voir les journaux Loki (service api, filtre recompute) ; docs/DEPLOIEMENT.md §5"
+
+  - name: "ReminderRecomputePendingStuck : plus d'1 h, abandonnes compris"
+    interval: 1m
+    input_series:
+      - series: "rf_reminder_recompute_oldest_pending_seconds"
+        values: "0+60x120"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ReminderRecomputePendingStuck
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: ReminderRecomputePendingStuck
+        exp_alerts: []
+      - eval_time: 67m
+        alertname: ReminderRecomputePendingStuck
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Un sujet attend le recalcul de ses rappels depuis plus d'1 h : ses rappels (rage comprise) peuvent etre a jour faux"
+              action: "docs/DEPLOIEMENT.md §5 (recalcul en attente par sujet) : journaux de l'API, etat de la ligne (abandonnee ?), reprise"
+
+  - name: "ReminderRecomputePendingStuck : table vide ou jauge inconnue, rien"
+    interval: 1m
+    input_series:
+      - series: 'rf_reminder_recompute_oldest_pending_seconds{instance="a"}'
+        values: "0x120"
+      - series: 'rf_reminder_recompute_oldest_pending_seconds{instance="b"}'
+        values: "stale"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: ReminderRecomputePendingStuck
+        exp_alerts: []

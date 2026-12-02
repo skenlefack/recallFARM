@@ -47,12 +47,20 @@ class CompiledExpression {
   }
 }
 
+/// Longest accepted source, in UTF-16 code units (`String.length`, the same count as the API and the web), checked
+/// before any analysis: longer is a `budget` error (EXPRESSIONS.md, « Budget » ; Q-PAR-WF-03).
+const int kExprMaxSourceLength = 1000;
+
 class Expressions {
   Expressions._();
 
   static final Map<String, CompiledExpression> _cache = <String, CompiledExpression>{};
 
+  /// Parses [source] once (cached). Never throws: a source over [kExprMaxSourceLength] is `budget` before any
+  /// analysis; a stack exhausted while parsing is `budget` too (as `evaluate` in TS), for forms, alerts, indicators
+  /// and workflow guards alike. Neither is cached (the second one depends on the caller's stack depth).
   static CompiledExpression compile(String source) {
+    if (source.length > kExprMaxSourceLength) return CompiledExpression._(source, null, 'budget');
     final cached = _cache[source];
     if (cached != null) return cached;
     CompiledExpression compiled;
@@ -62,6 +70,8 @@ class Expressions {
       compiled = CompiledExpression._(source, null, e.code);
     } on FormatException {
       compiled = CompiledExpression._(source, null, 'syntax');
+    } on StackOverflowError {
+      return CompiledExpression._(source, null, 'budget');
     }
     if (_cache.length > 512) _cache.clear();
     _cache[source] = compiled;

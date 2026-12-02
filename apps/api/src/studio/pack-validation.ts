@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'util';
-import { collectCalls, isKnownFunction, parse } from '../params/expr';
+import { collectCalls, EXPR_MAX_SOURCE_LENGTH, isKnownFunction, parse } from '../params/expr';
 import { ExprError } from '../params/expr/errors';
 import { objectKey, resolvePacks } from '../params/engine/resolution';
 import { PackDoc, Resolved } from '../params/engine/types';
@@ -21,9 +21,21 @@ export const KNOWN_KINDS = [
 const POLICIES = ['libre', 'bornee', 'ajout_seulement', 'verrouillee'];
 const FIELD_TYPES = ['text', 'integer', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'boolean', 'photo', 'geo', 'rfid', 'qr', 'subject_ref', 'money', 'signature', 'computed'];
 
+/**
+ * Properties that carry an expression in a pack (checked by checkExpr below): object conditions and values (`when`,
+ * `warn`, `expr`), workflow guards (`guard`), form conditions (`visible_if`, `required_if`). Exported for the farm
+ * settings route (ADR-015, Q-PAR-WF-06 point 3): a farm never sets one of them, at any depth.
+ */
+export const EXPRESSION_PROPERTIES: readonly string[] = ['when', 'warn', 'expr', 'guard', 'visible_if', 'required_if'];
+
 function checkExpr(expr: unknown, path: string, out: ValidationIssue[]): void {
   if (typeof expr !== 'string') {
     out.push({ path, message: 'expression attendue (chaîne)' });
+    return;
+  }
+  // Same limit as parse() (UTF-16 code units, Q-PAR-WF-03), reported in plain words before any analysis.
+  if (expr.length > EXPR_MAX_SOURCE_LENGTH) {
+    out.push({ path, message: `expression trop longue (budget) : ${expr.length} caractères, ${EXPR_MAX_SOURCE_LENGTH} au plus` });
     return;
   }
   try {
@@ -108,7 +120,7 @@ export function validatePack(
     if (seen.has(key)) out.push({ path: `${p}.code`, message: `doublon ${key}` });
     seen.add(key);
     const isOverride = inherited.has(`${o.kind}:${o.code}`) || inherited.has(key);
-    for (const prop of ['when', 'expr']) if (o[prop] !== undefined) checkExpr(o[prop], `${p}.${prop}`, out);
+    for (const prop of ['when', 'warn', 'expr']) if (o[prop] !== undefined) checkExpr(o[prop], `${p}.${prop}`, out);
     if (!isOverride && o.kind === 'kpi' && o.expr === undefined) out.push({ path: `${p}.expr`, message: 'expression obligatoire' });
     if (!isOverride && o.kind === 'alert_rule' && o.when === undefined) out.push({ path: `${p}.when`, message: 'condition obligatoire' });
     if (o.kind === 'sensor_profile' && (o.default_alert as { when?: unknown })?.when !== undefined) {

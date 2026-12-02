@@ -15,7 +15,25 @@ import { check, response } from './openapi-contract';
 import { RESET_SQL, appUrl } from './db-harness';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
-const SOURCE_PACKS = resolve(__dirname, '../../../packages/params/packs');
+const REPO_PACKS = resolve(__dirname, '../../../packages/params/packs');
+/**
+ * Served versions BEFORE Q-PAR-WF-06 (pays.CM 1.2.0, global.core 1.0.0, filiere.* 1.1.0, kept as published fixtures,
+ * ADR-007): the sources the scenarios below were written against. The repository sources (REPO_PACKS: pays.CM 1.3.0,
+ * global.core 1.1.0, filiere.* 1.2.0, only `override` changes) are the subject of the last scenario. Built once, read-only.
+ */
+const PRE_WF06: Record<string, string> = {
+  'pays.CM.json': 'pays.CM@1.2.0.json',
+  'global.core.json': 'global.core@1.0.0.json',
+  'filiere.volaille.json': 'filiere.volaille@1.1.0.json',
+  'filiere.canin.json': 'filiere.canin@1.1.0.json',
+};
+const SOURCE_PACKS = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-pre-wf06-'));
+  for (const f of readdirSync(REPO_PACKS).filter((n) => n.endsWith('.json'))) {
+    copyFileSync(f in PRE_WF06 ? resolve(__dirname, 'fixtures/packs-published', PRE_WF06[f]) : join(REPO_PACKS, f), join(dir, f));
+  }
+  return dir;
+})();
 const PUBLISHED_1_0_0 = resolve(__dirname, 'fixtures/packs-published/pays.CM@1.0.0.json');
 const PUBLISHED_1_1_0 = resolve(__dirname, 'fixtures/packs-published/pays.CM@1.1.0.json');
 /**
@@ -1130,5 +1148,36 @@ describe('R-SPEC-6 — pays.CM@1.1.0 publie, demarrage sur les sources 1.2.0 (fu
     errors.mockRestore();
     process.env.PACKS_DIR = SOURCE_PACKS;
     reloadConfig();
+  });
+});
+
+describe('Q-PAR-WF-06 (1) — versions servies avant, demarrage sur les sources du depot (seul override change)', () => {
+  it('fixtures: the served versions are kept; each source differs from them by its override (and version) only', () => {
+    for (const [file, fixture] of Object.entries(PRE_WF06)) {
+      const before = JSON.parse(readFileSync(resolve(__dirname, 'fixtures/packs-published', fixture), 'utf8'));
+      const after = JSON.parse(readFileSync(join(REPO_PACKS, file), 'utf8'));
+      const strip = (d: any) => JSON.stringify({ ...d, version: '', objects: d.objects.map(({ override: _o, ...o }: any) => o) });
+      expect([file, strip(after)]).toEqual([file, strip(before)]);
+    }
+  });
+
+  it('restart on the repository sources: the 4 new versions published, the served ones retired untouched, no recomputation without farm settings', async () => {
+    await resetDatabase();
+    app = await start(SOURCE_PACKS);
+    const hashes = await sql(`SELECT p.code, v.version, v.content_hash FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE v.status = 'publie' ORDER BY p.code`);
+    await app.close();
+    app = undefined;
+    app = await start(REPO_PACKS);
+    const rows = await sql(`SELECT p.code, v.version, v.status, v.content_hash FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id ORDER BY p.code, v.published_at`);
+    const status = (code: string) => rows.filter((r) => r.code === code).map((r) => [r.version, r.status]);
+    expect(status('pays.CM')).toEqual([['1.2.0', 'retire'], ['1.3.0', 'publie']]);
+    expect(status('global.core')).toEqual([['1.0.0', 'retire'], ['1.1.0', 'publie']]);
+    expect(status('filiere.volaille')).toEqual([['1.1.0', 'retire'], ['1.2.0', 'publie']]);
+    expect(status('filiere.canin')).toEqual([['1.1.0', 'retire'], ['1.2.0', 'publie']]);
+    for (const h of hashes.filter((x) => x.code in { 'pays.CM': 1, 'global.core': 1, 'filiere.volaille': 1, 'filiere.canin': 1 })) {
+      expect(rows.find((r) => r.code === h.code && r.version === h.version)!.content_hash).toBe(h.content_hash);
+    }
+    // Policies only, no farm setting targets them: nothing to recompute (ADR-007 scope, Q-PAR-WF-06).
+    expect(await sql(`SELECT 1 FROM param_publications WHERE action LIKE 'recompute%'`)).toEqual([]);
   });
 });

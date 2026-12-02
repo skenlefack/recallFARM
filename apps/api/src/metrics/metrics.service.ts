@@ -59,7 +59,7 @@ export class MetricsService {
   constructor(private readonly ds: DataSource) {
     collectDefaultMetrics({ register: this.registry });
     // Known series start at 0: a counter that first appears at 1 makes increase() blind to an isolated event.
-    for (const gauge of ['outbound_queue', 'payments_pending', 'sync_cursor', 'sync_cursor_hold'] as const) this.collectFailures.inc({ gauge }, 0);
+    for (const gauge of ['outbound_queue', 'payments_pending', 'sync_cursor', 'sync_cursor_hold', 'reminder_recompute'] as const) this.collectFailures.inc({ gauge }, 0);
     for (const result of ['applied', 'conflict', 'rejected', 'replayed']) this.syncPushChanges.inc({ result }, 0);
     this.remindersRecomputed.inc({ trigger: 'pack_publish' }, 0);
     // Gauges computed at collection time: read-only, bounded SQL, never fatal for the scrape.
@@ -116,6 +116,37 @@ export class MetricsService {
         this.set((await self.oldestOpenPayment()) ?? Number.NaN);
       },
     });
+    new Gauge({
+      name: 'rf_reminder_recompute_pending',
+      help: 'Sujets en recalcul de rappels en attente (state=pending : repris automatiquement ; state=abandoned : abandonnes, a traiter a la main)',
+      labelNames: ['state'] as const,
+      registers: [this.registry],
+      async collect() {
+        this.reset();
+        const r = await self.recomputePending();
+        if (!r) return;
+        this.set({ state: 'pending' }, r.pending);
+        this.set({ state: 'abandoned' }, r.abandoned);
+      },
+    });
+    new Gauge({
+      name: 'rf_reminder_recompute_oldest_pending_seconds',
+      help: 'Age du plus ancien recalcul de rappels en attente par sujet, abandonnes compris (0 si aucun ; NaN = inconnu)',
+      registers: [this.registry],
+      async collect() {
+        this.set((await self.recomputePending())?.oldest ?? Number.NaN);
+      },
+    });
+  }
+
+  /** SQL of the recompute-pending gauges (one small technical table: bounded, read-only). */
+  private async recomputePending(): Promise<{ pending: number; abandoned: number; oldest: number } | null> {
+    const rows = await this.bounded<Array<{ pending: string; abandoned: string; oldest: string }>>(
+      'reminder_recompute',
+      `SELECT count(*) FILTER (WHERE abandoned_at IS NULL)::text AS pending, count(*) FILTER (WHERE abandoned_at IS NOT NULL)::text AS abandoned,
+              COALESCE(EXTRACT(EPOCH FROM (now() - min(since))), 0)::text AS oldest FROM reminder_recompute_pending`,
+    );
+    return rows && { pending: Number(rows[0]?.pending ?? 0), abandoned: Number(rows[0]?.abandoned ?? 0), oldest: Math.max(0, Number(rows[0]?.oldest ?? 0)) };
   }
 
   /** SQL of rf_sync_cursor_lag: versions handed out but not yet below the pull cursor (a write transaction in flight holds it back). */
@@ -165,7 +196,7 @@ export class MetricsService {
   }
 
   /** Read-only query with its own statement_timeout; on failure null: the series is left absent (never a false 0), counted, logged. */
-  private async bounded<T extends unknown[]>(gauge: 'outbound_queue' | 'payments_pending' | 'sync_cursor' | 'sync_cursor_hold', sql: string): Promise<T | null> {
+  private async bounded<T extends unknown[]>(gauge: 'outbound_queue' | 'payments_pending' | 'sync_cursor' | 'sync_cursor_hold' | 'reminder_recompute', sql: string): Promise<T | null> {
     try {
       return await this.ds.transaction(async (m) => {
         await m.query(`SET LOCAL statement_timeout = ${COLLECT_TIMEOUT_MS}`);

@@ -143,7 +143,7 @@ export class LivestockService {
     });
     await this.recount(row.id);
     if (before !== `${row.start_date}|${row.production_type}|${row.status}`) {
-      await this.reminders.recompute('batch', row.id);
+      await this.reminders.recompute('batch', row.id, { tolerant: !!opts.deviceId });
     }
     return (await repo.findOne({ where: { id: row.id } }))!;
   }
@@ -302,7 +302,7 @@ export class LivestockService {
       await this.db.getRepository(Dog).save(row);
       await this.audit.recordWrite(user, farm, 'dogs', row.id, !!existing);
     });
-    if (beforeBirth === undefined || beforeBirth !== row.birth_date) await this.reminders.recompute('dog', row.id);
+    if (beforeBirth === undefined || beforeBirth !== row.birth_date) await this.reminders.recompute('dog', row.id, { tolerant: !!opts.deviceId });
     return (await repo.findOne({ where: { id: row.id } }))!;
   }
 
@@ -359,7 +359,7 @@ export class LivestockService {
       await this.db.getRepository(Animal).save(row);
       await this.audit.recordWrite(user, farm, 'animals', row.id, !!existing);
     });
-    if (!existing) await this.reminders.recompute('animal', row.id);
+    if (!existing) await this.reminders.recompute('animal', row.id, { tolerant: !!opts.deviceId });
     return (await repo.findOne({ where: { id: row.id } }))!;
   }
 

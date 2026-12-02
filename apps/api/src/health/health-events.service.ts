@@ -118,7 +118,7 @@ export class HealthEventsService {
     // The act and its stock movement are only atomic inside the change's transaction (no savepoint of its own here).
     if (!TxContext.current()) throw new Error('upsertForSync exige la transaction du changement (TxContext)');
     const w = await this.write(user, input, opts, true);
-    await this.reminders.recompute(w.subject.type, w.subject.id, { subject: w.subject, farm: w.farm, open: false });
+    await this.reminders.recompute(w.subject.type, w.subject.id, { subject: w.subject, farm: w.farm, open: false, tolerant: true });
     return { id: input.id };
   }
 

@@ -1,4 +1,4 @@
-import { addDays, daysBetween } from '../../common/dates';
+import { addDays, daysBetween, isDateString } from '../../common/dates';
 
 /** Reminder engine (ENGINES.md §2, dossier 12 §6.2, 01 EF-VAC). Pure and deterministic. */
 
@@ -55,6 +55,56 @@ export interface DiseaseInfo {
   notifiable?: boolean;
 }
 
+/** Bound of `offset_days` (absolute) and of `every_days` (rule 8, ENGINES.md §2). */
+export const MAX_ENGINE_DAYS = 36500;
+
+function isText(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function isDayCount(v: unknown, min: number, max: number): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+}
+
+/** One invalid element of a protocol (rule 8): `step` = step code, or null for the recurrence. */
+export interface ProtocolIssue {
+  protocol: string;
+  step: string | null;
+  field: string;
+  reason: 'invalide';
+}
+
+/**
+ * Invalid elements of [protocol] (rule 8, ENGINES.md §2), pure: steps in order (`offset_days`, `code`, `disease`),
+ * then the recurrence (`recurring.every_days`, `recurring.disease`, `recurring.after_step`). Twin of
+ * ReminderEngine.protocolIssues (reminder_engine.dart). An element listed here produces no reminder.
+ */
+export function protocolIssues(protocol: unknown): ProtocolIssue[] {
+  const p = isRecord(protocol) ? protocol : {};
+  const code = typeof p.code === 'string' ? p.code : '';
+  const out: ProtocolIssue[] = [];
+  const add = (step: string | null, field: string) => out.push({ protocol: code, step, field, reason: 'invalide' });
+  for (const raw of Array.isArray(p.steps) ? p.steps : []) {
+    const s = isRecord(raw) ? raw : {};
+    const step = typeof s.code === 'string' ? s.code : null;
+    if (!isDayCount(s.offset_days, -MAX_ENGINE_DAYS, MAX_ENGINE_DAYS)) add(step, 'offset_days');
+    if (!isText(s.code)) add(step, 'code');
+    if (!isText(s.disease)) add(step, 'disease');
+  }
+  const rec = p.recurring;
+  if (rec !== undefined && rec !== null) {
+    const r = isRecord(rec) ? rec : {};
+    if (!isDayCount(r.every_days, 1, MAX_ENGINE_DAYS)) add(null, 'recurring.every_days');
+    if (!isText(r.disease)) add(null, 'recurring.disease');
+    if (r.after_step !== undefined && typeof r.after_step !== 'string') add(null, 'recurring.after_step');
+  }
+  return out;
+}
+
 /** Steps due more than this many days before the subject was registered are ignored (rule 7). */
 export const IGNORE_PAST_DAYS = 30;
 
@@ -77,16 +127,24 @@ export function computeProtocolReminders(
   today: string,
   diseases: Record<string, DiseaseInfo>,
 ): ComputedReminder[] {
-  const ref = subject[protocol.reference] as string | null | undefined;
-  if (!ref) return [];
-  const refDate = ref.slice(0, 10);
+  // Rule 8: a reference date that is not a valid `YYYY-MM-DD` -> no reminder of the protocol; an act whose
+  // event_date is not one is ignored; an invalid step or recurrence is ignored, never preventing the others.
+  const refDate = subject[protocol.reference];
+  if (!isDateString(refDate)) return [];
+  events = events.filter((e) => isDateString(e.event_date));
   const createdAt = (subject.created_at ?? refDate).slice(0, 10);
   const done = new Set(events.filter((e) => e.protocol_step).map((e) => e.protocol_step as string));
   const out: ComputedReminder[] = [];
+  const issues = protocolIssues(protocol);
+  const invalid = new Set(issues.map((i) => i.step));
+  const steps: unknown[] = Array.isArray(protocol.steps) ? protocol.steps : [];
+  const recurringOk = !issues.some((i) => i.step === null && i.field.startsWith('recurring.'));
 
-  for (const step of protocol.steps ?? []) {
+  for (const raw of steps) {
+    const step = raw as ProtocolStep;
+    if (!isRecord(raw) || !isText(step.code) || invalid.has(step.code)) continue;
     if (done.has(step.code)) continue;
-    const due = addDays(refDate, Number(step.offset_days));
+    const due = addDays(refDate, step.offset_days);
     if (daysBetween(due, createdAt) > IGNORE_PAST_DAYS) continue; // registered "en cours de vie"
     out.push({
       step: step.code,
@@ -101,7 +159,7 @@ export function computeProtocolReminders(
   }
 
   const rec = protocol.recurring;
-  if (rec && rec.every_days > 0) {
+  if (rec && recurringOk) {
     let last: string | null = null;
     if (rec.after_step) {
       const afterDates = events.filter((e) => e.protocol_step === rec.after_step).map((e) => e.event_date.slice(0, 10));
@@ -141,8 +199,10 @@ export function computeManualReminders(
   diseases: Record<string, DiseaseInfo>,
 ): ComputedReminder[] {
   const out: ComputedReminder[] = [];
+  // Rule 8: an act whose event_date, or a next_due, is not a valid `YYYY-MM-DD` is ignored.
+  events = events.filter((e) => isDateString(e.event_date));
   for (const e of events) {
-    if (e.protocol_step || !e.next_due || !e.disease) continue;
+    if (e.protocol_step || !isDateString(e.next_due) || !e.disease) continue;
     const superseded = events.some((o) => o !== e && o.disease === e.disease && o.event_date.slice(0, 10) > e.event_date.slice(0, 10));
     if (superseded) continue;
     const due = e.next_due.slice(0, 10);

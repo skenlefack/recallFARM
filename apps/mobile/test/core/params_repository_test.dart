@@ -94,15 +94,25 @@ void main() {
     });
 
     test('a farm setting changes the resolved object (and the cache key)', () async {
+      // Farm closed by default (Q-PAR-WF-06, ADR-015): the setting goes through a pack policy (bounded threshold).
       await repo.ensureBundled(load: bundled);
       final a = await repo.resolve(country: 'CM', speculations: ['volaille']);
-      final before = a.get('stock_item', 'aliment_ponte')!['unit'];
+      final before = (a.get('alert_rule', 'mortalite_journaliere')!['params'] as Map)['seuil_mortalite_jour_pct'];
       final b = await repo.resolve(country: 'CM', speculations: ['volaille'], farmSettings: {
-        'stock_item:aliment_ponte': {'unit': 'sac'}
+        'alert_rule:mortalite_journaliere': {
+          'params': {'seuil_mortalite_jour_pct': 2}
+        }
       });
       expect(identical(a, b), isFalse);
-      expect(a.get('stock_item', 'aliment_ponte')!['unit'], before, reason: 'the other resolution is untouched');
-      expect(b.get('stock_item', 'aliment_ponte')!['unit'], 'sac');
+      expect((a.get('alert_rule', 'mortalite_journaliere')!['params'] as Map)['seuil_mortalite_jour_pct'], before,
+          reason: 'the other resolution is untouched');
+      expect((b.get('alert_rule', 'mortalite_journaliere')!['params'] as Map)['seuil_mortalite_jour_pct'], 2);
+      // A property without policy is closed at the farm: rejected, the value stays.
+      final c = await repo.resolve(country: 'CM', speculations: ['volaille'], farmSettings: {
+        'stock_item:aliment_ponte': {'unit': 'sac'}
+      });
+      expect(c.get('stock_item', 'aliment_ponte')!['unit'], a.get('stock_item', 'aliment_ponte')!['unit']);
+      expect(c.rejected.single.reason, 'verrouillee');
     });
 
     Future<void> org(String version, String unit) => db.savePack(

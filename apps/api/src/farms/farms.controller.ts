@@ -1,9 +1,10 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiParam, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
 import { ArrayMaxSize, IsArray, IsNumber, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
 import { PageQuery, paginate } from '../common/pagination';
 import { FarmInput, FarmsService } from './farms.service';
+import { FarmSettingsErrorView, FarmSettingsView } from './farms.views';
 
 export class FarmCommonDto {
   @ApiPropertyOptional() @IsOptional() @IsString() region?: string;
@@ -35,7 +36,10 @@ export class FarmsQuery extends PageQuery {
 }
 
 export class FarmSettingsDto {
-  @ApiPropertyOptional({ description: 'Overrides keyed by "<kind>:<code>", e.g. {"alert_rule:mortalite_journaliere":{"params":{"seuil_mortalite_jour_pct":2}}}' })
+  @ApiPropertyOptional({
+    description:
+      'Reglages de ferme par cle "<kind>:<code>" d un objet de la pile de la ferme, valeur objet, e.g. {"alert_rule:mortalite_journaliere":{"params":{"seuil_mortalite_jour_pct":2}}}. Remplace tous les reglages enregistres. Ferme fermee par defaut (ADR-015) : une propriete n est acceptee que sous une politique explicite non `verrouillee` du pack ; jamais d expression ni d `override` ; 32768 octets au plus une fois serialise. Sinon 422 RG-PAR-01 avec details.rejected.',
+  })
   @IsOptional() @IsObject() overrides?: Record<string, Record<string, unknown>>;
   @ApiPropertyOptional() @IsOptional() @IsObject() targets?: Record<string, unknown>;
   @ApiPropertyOptional() @IsOptional() @IsArray() @IsString({ each: true }) dashboard_kpis?: string[];
@@ -76,12 +80,18 @@ export class FarmsController {
     await this.farms.remove(user, id);
   }
 
+  @ApiOperation({ description: "Lecture : quiconque lit l'exploitation. `rejected` : entrees de `overrides` que la pile en vigueur rejette (inertes, a corriger ou retirer ; ADR-015). `oncall_default` vaut `{}` pour qui ne peut pas le changer. Q-PAR-WF-06." })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: FarmSettingsView })
   @Get(':id/settings')
   settings(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.farms.settings(user, id);
   }
 
-  @ApiOperation({ description: "Seuils et objectifs (overrides, targets, dashboard_kpis) : propriétaire, administrateur de l'organisation et agent dans sa portée. Téléphone d'astreinte (oncall_default) : propriétaire et administrateur seulement (403 pour l'agent). Le vétérinaire et `support` n'écrivent rien. Q-SEC-02." })
+  @ApiOperation({ description: "Seuils et objectifs (overrides, targets, dashboard_kpis) : propriétaire, administrateur de l'organisation et agent dans sa portée. Téléphone d'astreinte (oncall_default) : propriétaire et administrateur seulement (403 pour l'agent). Le vétérinaire et `support` n'écrivent rien. Q-SEC-02. Réglages (`overrides`) contrôlés avant toute écriture (RG-PAR-01, ADR-015, Q-PAR-WF-06) : clé absente de la pile, valeur non objet, expression, taille, puis résolution des packs ; un seul rejet suffit pour refuser tout le corps (rien n'est enregistré) et chaque rejet est journalisé. Réponse 200 : même forme que la lecture." })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: FarmSettingsView })
+  @ApiUnprocessableEntityResponse({ type: FarmSettingsErrorView, description: 'BUSINESS_RULE RG-PAR-01 (details.rejected : objet_inconnu, valeur_non_objet, expression, trop_volumineux, puis verrouillee, bornee, ajout_seulement du moteur, puis element_invalide) ou VALIDATION_ERROR (corps invalide)' })
   @Put(':id/settings')
   putSettings(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FarmSettingsDto) {
     return this.farms.putSettings(user, id, dto);

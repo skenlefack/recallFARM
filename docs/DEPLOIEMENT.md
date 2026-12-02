@@ -173,6 +173,139 @@ Corrections en avant : une fois ces versions servies et des fermes rattachées p
 Fuseau (ENGINES.md §6) : `TZ` est **obligatoire** dans l'environnement de l'API en production (ex. `TZ=Africa/Douala` au
 pilote, comme `apps/api/.env.example`) ; l'API refusera de démarrer sans lui une fois R-SPEC-6 livrée.
 
+Longueur des expressions (Q-PAR-WF-03, EXPRESSIONS.md « Budget ») : à partir de cette version, les trois moteurs (API,
+mobile, web) refusent **avant analyse** une expression de plus de **1 000 unités de code UTF-16** (erreur `budget` : la
+règle d'alerte ne se déclenche plus, le champ calculé reste vide, la garde de workflow bloque sa transition). **Contrôle
+bloquant AVANT le déploiement** : aucune version publiée ou retirée en base ne doit porter une expression plus longue
+(les packs du dépôt en ont au plus 139 caractères). La requête compte en UTF-16 comme les moteurs (un emoji = 2) :
+```bash
+docker compose exec -T postgres psql -U recallfarm -d recallfarm <<'SQL'
+SELECT DISTINCT p.code, v.version, v.status, k.key,
+       length(e #>> '{}') + length(regexp_replace(e #>> '{}', '[^\U00010000-\U0010FFFF]', '', 'g')) AS unites_utf16
+  FROM param_pack_versions v
+  JOIN param_packs p ON p.id = v.pack_id
+ CROSS JOIN unnest(ARRAY['when', 'warn', 'expr', 'visible_if', 'required_if', 'guard', 'condition']) AS k(key)
+ CROSS JOIN LATERAL jsonb_path_query(v.content, ('lax $.**.' || k.key)::jsonpath) AS e
+ WHERE v.status IN ('publie', 'retire')
+   AND jsonb_typeof(e) = 'string'
+   AND length(e #>> '{}') + length(regexp_replace(e #>> '{}', '[^\U00010000-\U0010FFFF]', '', 'g')) > 1000
+ ORDER BY 1, 2, 4;
+SQL
+```
+Résultat attendu : **0 ligne**. Sinon : ne pas déployer ; publier d'abord au studio (version actuelle de l'API) une version
+corrigée qui raccourcit l'expression, puis prévenir l'architecte pour les versions retirées listées (ADR-007 : une version
+publiée est immuable ; un retour arrière vers elle rendrait `budget`). Requête vérifiée sur PostgreSQL 16 avec des
+versions publiée, retirée et brouillon (1 000 unités : rien ; 1 001 caractères accentués ou 496 emoji + 9 : signalés ;
+brouillon ignoré) ; clé `warn` ajoutée le 2026-12-01 (Q-PAR-WF-05 e) et revérifiée (`warn` de 1 001 caractères ou
+496 emoji + 9, publiée ou retirée : signalée ; 1 000 : rien ; brouillon ignoré ; 0 ligne sur le schéma migré).
+
+Les seuils des capteurs ne viennent pas seulement des packs : l'API évalue aussi `config.warn_when` et
+`config.alert.when` de chaque capteur (`devices`, saisis par l'API des capteurs, pas par le studio). Au-delà de
+1 000 unités, ces conditions valent `budget` (alerte jamais déclenchée). Même contrôle, à lancer aussi :
+```bash
+docker compose exec -T postgres psql -U recallfarm -d recallfarm <<'SQL'
+SELECT d.id, d.farm_id, k.key,
+       length(k.src) + length(regexp_replace(k.src, '[^\U00010000-\U0010FFFF]', '', 'g')) AS unites_utf16
+  FROM devices d
+ CROSS JOIN LATERAL (VALUES ('warn_when', d.config ->> 'warn_when'), ('alert.when', d.config #>> '{alert,when}')) AS k(key, src)
+ WHERE d.deleted_at IS NULL AND k.src IS NOT NULL
+   AND length(k.src) + length(regexp_replace(k.src, '[^\U00010000-\U0010FFFF]', '', 'g')) > 1000
+ ORDER BY 2, 1, 3;
+SQL
+```
+Résultat attendu : **0 ligne** ; sinon raccourcir la condition du capteur listé avant le déploiement. Vérifiée sur
+PostgreSQL 16 (1 001 unités dans `warn_when` ou `alert.when` : signalé ; 1 000 : rien ; capteur supprimé ignoré ;
+0 ligne sur le schéma migré).
+
+**Réglages de ferme rejetés par la nouvelle pile — étape BLOQUANTE de référence** (Q-PAR-WF-06 points 1-3, ADR-015,
+revue v9-resolution-f M3 et n1). À partir de cette version, les réglages de ferme sont fermés par défaut (seule une
+politique explicite non `verrouillee` d'un pack ouvre une propriété), les objets de sécurité sont verrouillés dans les
+packs (`pays.CM` 1.3.0, `global.core` 1.1.0, `filiere.volaille` 1.2.0, `filiere.canin` 1.2.0), une valeur non objet sous
+une forme gouvernée est refusée et une ferme ne déclare plus de politique (`override`). Une ligne déjà enregistrée et
+désormais refusée n'est jamais réécrite : elle est rejetée à chaque résolution (inerte) et visible dans
+`GET /v1/farms/{id}/settings` (`rejected`). **Avant le déploiement**, dans chaque environnement (pilote compris), avec
+l'image de la NOUVELLE version (son moteur et ses packs), rejouer le vrai moteur sur les réglages enregistrés :
+```bash
+TAG=<nouvelle version> docker compose run --rm --no-deps api node dist/scripts/audit-farm-settings.js   # lecture seule
+# poste de developpement : cd apps/api && npm run params:audit-farm-settings
+```
+Sortie TSV `farm_id  object  property  reason` puis un bilan (`N ferme(s) avec reglages, M ligne(s) rejetee(s)`) ; code de
+sortie 0 sans ligne, 2 sinon. Pour chaque ferme : sa pile réelle (`stackFor` : pays, filières, déploiement progressif,
+pack de son organisation), les sources du dépôt qui seront importées au démarrage (version strictement plus haute ;
+`--sans-sources` pour la pile servie seule), puis la même fonction que la route (`farmSettingsRejections` : contrôles de
+route `objet_inconnu`, `valeur_non_objet`, `expression`, `trop_volumineux`, puis le moteur au niveau ferme). **Attendu :
+0 ligne** ; sinon décision de l'orchestrateur avant le déploiement (aucune réécriture automatique de `farm_settings`),
+sortie collée dans le rapport de déploiement. Volumétrie : une résolution par pile distincte, bornée par 32 Kio par ferme.
+
+**Si l'audit trouve des lignes — recalcul des rappels (revue v9 m2, n4).** Passer à la ferme fermée ne déclenche aucun recalcul :
+un réglage devenu inerte sur un objet que la nouvelle version de pack ne change pas laisse les rappels déjà enregistrés
+calculés avec l'ancien réglage, jusqu'au prochain acte du sujet. Pour chaque `farm_id` listé, après le déploiement :
+```bash
+TAG=<nouvelle version> docker compose run --rm --no-deps api node dist/scripts/recompute-farm.js <farm_id>
+# poste de développement : cd apps/api && npm run reminders:recompute-farm -- <farm_id>
+```
+Le script recalcule les rappels ouverts de chaque sujet (lots, chiens, animaux) de la ferme, un sujet à la fois, par le même service que
+l'API ; il n'écrit jamais `farm_settings`. Sortie : `N sujet(s), M recalculé(s), K en échec` ; code 0, ou 2 si un sujet a échoué
+(le relancer). Noter les fermes recalculées dans le rapport de déploiement.
+
+**Recalcul en attente par sujet** (table `reminder_recompute_pending`, migration 019 ; à ne pas confondre avec le marqueur
+`recompute_pending` par version de pack, ADR-007). Un acte poussé dont le recalcul des rappels échoue de façon inattendue est quand même
+appliqué ; son sujet attend dans cette table (ids et type d'erreur, rien de personnel). L'API le reprend toute seule : au démarrage puis
+toutes les 10 minutes (verrou `scheduler:reminder-recompute-pending`, un sujet par transaction, `FOR UPDATE SKIP LOCKED`, donc
+plusieurs instances sans doublon). Un échec double le délai (10 min, plafond 24 h) ; après `RECOMPUTE_MAX_RETRIES` essais la ligne est
+**abandonnée** (`abandoned_at`) : elle reste visible et n'est plus reprise. Suivi : jauges `rf_reminder_recompute_pending{state}` et
+`rf_reminder_recompute_oldest_pending_seconds` ; alerte `ReminderRecomputePendingStuck` (plus ancien > 1 h, abandonnés compris).
+```sql
+SELECT subject_type, subject_id, attempts, last_error, since, next_attempt_at, abandoned_at FROM reminder_recompute_pending ORDER BY since;
+```
+Horloges synchronisées (NTP) sur les serveurs : requises pour les autres délais (reprise, verrous, baux de synchro) ; le marqueur
+lui-même n'en dépend pas (un recalcul n'efface que la version de `marked_at` qu'il a lue ou écrite).
+
+Attendu : 0 ligne en régime normal. **Ligne abandonnée** : lire `last_error` et les journaux de l'API (`recalcul en attente par sujet`),
+corriger la cause (réglage de ferme, pack), puis `UPDATE reminder_recompute_pending SET abandoned_at = NULL, attempts = 1,
+next_attempt_at = now() WHERE subject_id = '<uuid>'` : la reprise suivante la traite ; ou recalculer la ferme avec le script ci-dessus
+(un recalcul réussi efface la ligne). **Avant un `down` de la migration 019** : laisser tourner la reprise jusqu'à ce que la table soit
+vide (les marqueurs sont perdus au `down`, le prochain acte du sujet recalcule).
+
+Pré-filtre SQL rapide (optionnel, sans l'image) : il ne relève **qu'une partie** des formes refusées — non objet sous
+politique pointée ou seuil gouverné, `override` déclaré par la ferme — et rate notamment un objet `params` posé sur un
+`params` absent ou `null` sous une politique nue restrictive, un objet posé sur une propriété absente sous une politique
+pointée, et toutes les propriétés désormais fermées par défaut (revue v9-resolution-f n1). Le script ci-dessus fait foi :
+```bash
+docker compose exec -T postgres psql -U recallfarm -d recallfarm <<'SQL'
+WITH pol AS (
+  SELECT DISTINCT (o ->> 'kind') || ':' || (o ->> 'code') AS ref,
+         CASE WHEN k LIKE '%.%' THEN split_part(k, '.', 1) ELSE 'params' END AS prop
+    FROM param_pack_versions v
+   CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(v.content -> 'objects') = 'array' THEN v.content -> 'objects' ELSE '[]'::jsonb END) AS o
+   CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(o -> 'override') = 'object' THEN o -> 'override' ELSE '{}'::jsonb END) AS k
+   WHERE v.status = 'publie'
+     AND (o -> 'override' -> k ->> 'policy') IS DISTINCT FROM 'libre'
+), objets AS (
+  SELECT fs.farm_id, e.key AS objet, e.value AS partiel
+    FROM farm_settings fs
+   CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(fs.overrides) = 'object' THEN fs.overrides ELSE '{}'::jsonb END) AS e
+   WHERE jsonb_typeof(e.value) = 'object'
+)
+SELECT o.farm_id, o.objet, p.key AS propriete, 'forme non objet (f)' AS motif, p.value AS valeur
+  FROM objets o
+ CROSS JOIN LATERAL jsonb_each(o.partiel) AS p
+  JOIN pol ON pol.ref = o.objet AND pol.prop = p.key
+ WHERE jsonb_typeof(p.value) <> 'object'
+UNION ALL
+SELECT o.farm_id, o.objet, 'override', 'politique declaree par la ferme (b)', o.partiel -> 'override'
+  FROM objets o
+ WHERE o.partiel ? 'override'
+ ORDER BY 1, 2, 3;
+SQL
+```
+0 ligne au pré-filtre ne dispense pas du script ; une ligne du pré-filtre se confirme par le script. Pour chaque ferme
+listée par le script : prévenir le propriétaire ou la coopérative, puis réécrire ses réglages sans la propriété en cause
+(`PUT /v1/farms/{id}/settings`, qui refuse ces formes en 422). La requête ratisse large (toutes les versions publiées, tous les packs d'organisation ; une politique sans point compte
+pour `params`) : vérifier chaque ligne avant d'écrire à l'éleveur. Vérifiée sur PostgreSQL 16 : `recurring` `null` et
+`[400]`, `params` `5`, `override` déclaré par la ferme : signalés ; seuil objet dans les bornes, champ `libre`, étape
+modifiée (`route`), politique d'un brouillon, `overrides` non objet : ignorés ; 0 ligne sur le schéma migré après les e2e.
+
 ## 6. Sauvegardes et restauration (RB-05, RB-06)
 **Objectifs** (dossier 15 §2) : RPO 1 h, RTO 4 h, conservation 35 jours, copie chiffree hors de la VM.
 **Deux couches** (ADR-012) :

@@ -20,7 +20,108 @@ Fusion clé par clé, du général au particulier :
 - Les chemins pointés (`recurring.every_days`) s'appliquent à la sous-propriété.
 - Les surcharges de seuils (`params.<clé>`) d'une `alert_rule` utilisent la clé `override.<clé>`.
 - La **provenance** de chaque propriété de premier niveau est `{ pack, version }` du dernier niveau retenu.
+
+Règles exactes (texte de `resolution.ts`, référence ; le Dart les applique à l'identique depuis le 2026-12-01,
+Q-PAR-WF-04, cas `Q-PAR-WF-04 (1)` à `(7)` de `vectors/resolution.json`) — pour chaque propriété du niveau inférieur,
+dans cet ordre, la première étape qui s'applique décide :
+1. `override` : un **réglage de ferme** ne déclare jamais de politique : `override` y est refusé (propriété `override`,
+   raison `verrouillee`) et rien n'est ajouté (partie ferme de Q-PAR-WF-05 b, livrée le 2026-12-01, revue
+   v9-resolution-f B1). Sinon, un niveau inférieur peut **ajouter** des politiques pour des clés non encore gouvernées (resserrement) ;
+   une clé déjà gouvernée n'est jamais desserrée. L'objet résolu porte `override` = politiques en vigueur (absent s'il
+   n'y en a aucune).
+2. `params` (objet des deux côtés) : chaque clé est contrôlée par `override["params.<clé>"]`, sinon `override["<clé>"]`.
+3. Politique `ajout_seulement` sur la propriété, ancienne et nouvelle valeurs étant des listes dont **chaque** élément
+   est un objet à `code` texte : ajout des nouveaux codes ; pour un code existant, chaque champ est contrôlé par
+   `override["<liste>.<champ>"]`, sinon `override["<champ>"]`.
+4. Politique sur la propriété elle-même : elle s'applique à toute la valeur ; les politiques pointées de cette
+   propriété ne sont **pas** consultées.
+5. Politiques pointées `<propriété>.<sous-clé>` (objet des deux côtés) : chaque sous-clé est contrôlée par la sienne.
+5 bis. **Forme gouvernée** (Q-PAR-WF-05 f, livrée le 2026-12-01, cas `Q-PAR-WF-05 (f)` de `vectors/resolution.json`) :
+   si la propriété porte au moins une politique pointée qui restreint (présente, non `null`, autre que `libre`), ou,
+   pour `params`, si une clé de l'ancien **ou du nouvel** objet `params` est gouvernée (`override["params.<clé>"]`, sinon
+   `override["<clé>"]`) autrement que `libre`, alors l'ancienne ou la nouvelle valeur n'étant pas un objet (sinon
+   l'étape 2 ou 5 aurait décidé), toute la propriété est refusée, raison `verrouillee`.
+6. Sinon : remplacement.
+
+Toute lecture par clé (politiques, ancienne valeur) ne voit que les clés propres de l'objet : `constructor`,
+`toString` ou `__proto__` sont des clés ordinaires, sans politique implicite (revue v9-resolution-f m1).
+
+Contrôle d'une valeur sous une politique : `libre` ou absente → acceptée ; `verrouillee` → refusée ; `ajout_seulement`
+hors du cas 3 (valeur simple, élément sans `code` texte, champ d'élément) → refusée (`ajout_seulement`) ; `bornee` :
+si `values` est une liste, acceptée seulement si elle y figure (égalité JSON : nombres par valeur, listes dans l'ordre,
+objets aux mêmes clés dans le même ordre) ; sinon un nombre est exigé ; si `min_delta` ou `max_delta` est présent,
+**seul l'écart** à l'ancienne valeur est borné (`min`/`max` ignorés) et une ancienne valeur non numérique (absente,
+texte) fait refuser ; sinon `min ≤ v ≤ max`. Un élément nouveau d'une liste (cas 3) est ajouté sans contrôle de ses champs
+aux niveaux de pack ; au niveau ferme, voir « Élément nouveau à la ferme » ci-dessous (Q-PAR-WF-08).
+
+Contre-signé (architecte, 2026-12-01) : texte ci-dessus conforme à `resolution.ts` (relu ligne à ligne) et au Dart.
+
+**Décisions Q-PAR-WF-05 (architecte, 2026-12-01) — contrat à livrer en TS et en Dart avec des cas ajoutés à
+`resolution.json` ; tant qu'elles ne sont pas livrées, le texte ci-dessus décrit le comportement réel.**
+- (f) **Livrée le 2026-12-01 (étape 5 bis ci-dessus, feat/P2-v9-resolution-f)**. **Forme d'un objet gouverné** (avant la prochaine mise en production) : si la propriété porte au moins une
+  politique pointée autre que `libre` (ou, pour `params`, si une clé existante est gouvernée autrement que `libre`) et
+  que l'ancienne ou la nouvelle valeur n'est pas un objet, toute la propriété est refusée, raison `verrouillee`.
+  Aujourd'hui `{"recurring": null}` en réglage de ferme efface le rappel de rage de `chien_cm` sans rejet.
+- (b) Partie ferme livrée le 2026-12-01 (étape 1). Reste à livrer : **`override` traité en dernier** dans l'objet d'un niveau, quel que soit l'ordre des clés : les valeurs du niveau
+  sont contrôlées par les politiques déjà en vigueur, ses ajouts de politiques ne valent que pour les niveaux suivants
+  (l'ordre des clés n'a pas de sens en JSON et `jsonb` le réécrit). Un `override` dans les réglages de ferme est
+  refusé (propriété `override`, raison `verrouillee`) et n'apparaît pas dans l'objet résolu.
+- (a) **`libre` ne masque pas un verrou pointé** : l'étape 4 ne s'applique que si la politique de la propriété existe
+  et n'est pas `libre` ; sinon l'étape 5 (puis 6). L'étape 2 (`params`) ne s'applique que si `override["params"]` est
+  absent ou `libre` ; sinon l'étape 4 (la politique de la propriété gagne, comme pour toute propriété).
+- (c) **Politique mal formée = refus** : valeur qui n'est pas un objet, `policy` absent ou inconnu → refusée
+  (`verrouillee`) ; `bornee` dont `min`, `max`, `min_delta` ou `max_delta` est présent mais pas un nombre fini, ou dont
+  `values` est présent mais pas une liste → refusée (`bornee`). Une clé est « gouvernée » (étape 1) dès que sa
+  politique est présente et non `null`. Le studio refuse ces formes à la publication (erreur, pas avertissement).
+- (g) **`values`** : égalité profonde, indépendante de l'ordre des clés des objets (nombres par valeur, listes dans l'ordre).
+- (h) Un chemin de politique à deux points ou plus n'est pas pris en charge : le studio le refuse.
+- (d) **Clé de `message_template`** : `channel` ou `lang` absent ou `null` → chaîne vide (`message_template:x::fr`) ;
+  `channel` et `lang` d'un niveau inférieur sont des propriétés ordinaires (valeur et provenance), comme en TS.
 - Les rejets sont renvoyés dans `rejected: [{ kind, code, property, by_pack, reason }]`.
+
+**Ferme fermée par défaut (Q-PAR-WF-06 point 2, ADR-015 ; livrée le 2026-12-01 en TS et en Dart, cas `Q-PAR-WF-06 (2)`
+de `vectors/resolution.json`).** Au seul niveau `ferme` (réglages de ferme), en
+plus des étapes ci-dessus et sans changer la politique appliquée quand elle existe :
+- étape 6 (aucune politique pour la propriété) : rejet `verrouillee` au lieu du remplacement ;
+- étape 2 (`params`) : une clé sans politique (`override["params.<clé>"]`, puis `override["<clé>"]`) est rejetée
+  (`params.<clé>`, `verrouillee`), sauf si `override["params"]` est présent et `libre` ;
+- étape 3 (`ajout_seulement`) : un champ d'un élément existant sans politique (`override["<liste>.<champ>"]`, puis
+  `override["<champ>"]`) est rejeté (`<liste>.<code>.<champ>`, `verrouillee`) ; un code nouveau suit la règle
+  « Élément nouveau à la ferme » ci-dessous ;
+- étape 5 (politiques pointées) : une sous-clé sans sa politique `<propriété>.<sous-clé>` est rejetée ; la propriété
+  elle-même n'a pas de politique ici (sinon l'étape 4 aurait décidé, et une politique `libre` sur la propriété ouvre
+  toute la valeur).
+Une politique « présente » est une valeur non `null` ; une politique présente s'applique normalement (`verrouillee`
+refuse, `bornee` borne). Les niveaux de pack (global à org) gardent `libre` par défaut. Écart au texte « `libre` (défaut
+si aucune politique) » pour le seul niveau ferme : resserrement, porté au PO (ADR-015). Une règle de niveau pack
+(étape 5 bis, clés propres) se teste avec une surcharge posée par un pack `org`, pas par un réglage de ferme
+(Q-PAR-WF-07, tranchée : 3 cas `Q-PAR-WF-05 (f)` déplacés vers le pack org, 2 cas `recurring` ajustés, 2 cas ajoutés).
+
+**Élément nouveau à la ferme (Q-PAR-WF-08, décidée par l'architecte le 2026-12-01, revue v9-ferme-fermee B1 ; à livrer
+en TS et en Dart avec les cas `Q-PAR-WF-08` de `vectors/resolution.json` ; tant qu'elle n'est pas livrée, l'ajout sans
+contrôle décrit le comportement réel).** Au seul niveau `ferme`, à l'étape 3, un élément dont le `code` est absent de
+l'ancienne liste n'est ajouté que si **chacun** de ses champs autres que `code`, pris dans l'ordre des clés de l'élément
+reçu, est accepté par sa politique (`override["<liste>.<champ>"]`, puis `override["<champ>"]`), contrôlée comme une
+valeur (paragraphe « Contrôle d'une valeur ») avec une ancienne valeur **absente** :
+- politique absente (ou `null`) → rejet `verrouillee` (ferme fermée par défaut) ;
+- `verrouillee` → rejet `verrouillee` (pas d'exception « même type JSON » : verrouiller un champ ferme aussi l'ajout
+  d'éléments qui le portent) ;
+- `bornee` → `values`, sinon nombre exigé dans `[min, max]` ; avec `min_delta`/`max_delta`, l'ancienne valeur étant
+  absente, rejet `bornee` ; `libre` → accepté ;
+- `ajout_seulement` sur un champ → rejet `ajout_seulement` (comme pour un champ d'élément existant).
+Un seul champ refusé suffit : l'élément **entier** n'est pas ajouté (jamais d'élément partiel). Chaque champ refusé
+donne une entrée `rejected` (`<liste>.<code>.<champ>`, raison ci-dessus) ; les champs acceptés n'en donnent pas. Un
+élément sans autre champ que `code` est ajouté. Les niveaux de pack ne changent pas (ajout sans contrôle des champs).
+Conséquence voulue : ouvrir l'ajout d'éléments à une ferme exige que le pack déclare chaque champ admis (`libre` ou
+`bornee` en `min`/`max`) ; avec les packs servis (`chien_cm` : `steps.disease` et `steps.offset_days` verrouillées ;
+protocoles volaille : `offset_days` en `min_delta`) aucune ferme ne peut plus ajouter d'étape, ce qui est l'état
+« fermé par défaut » d'ADR-015. La validité métier d'une valeur `libre` reste du ressort du moteur qui la lit (§2,
+règle 8, défense en profondeur).
+
+Contre-signé (architecte, 2026-12-01) : paragraphe ci-dessus conforme à `resolution.ts` (`mergeInto`, `closed`) et à
+`resolution.dart` (`merge`, `closed`), relus ligne à ligne : mêmes étapes, mêmes propriétés de rejet
+(`params.<clé>`, `<liste>.<code>.<champ>`, `<propriété>.<sous-clé>`, `<propriété>`), même repli `params` sous
+`override["params"]` `libre` ; l'étape 5 bis passe avant le rejet de l'étape 6 (même raison `verrouillee`).
 
 Sortie : `{ objects: { "<kind>:<code>": {...} }, provenance: { "<kind>:<code>": { "<prop>": "pack@version" } }, rejected: [...], param_version: "global.core@1.0.0+filiere.volaille@1.0.0+pays.CM@1.0.0" }`.
 
@@ -67,6 +168,29 @@ enregistrés (`health_events` avec `protocol_step` ou `disease` + `event_date`),
    ne sont retenus que si l'abonnement le permet (`rappels_sms`), sinon `app` seul.
 7. Les étapes passées de plus de 30 jours non réalisées au moment de la **création** du sujet
    (sujet enregistré « en cours de vie ») sont marquées `ignore` (pas de rappel).
+8. Une étape n'est retenue que si `code` et `disease` sont des textes non vides et `offset_days` un nombre JSON entier
+   (aucune conversion : `"7"` est refusé) dans `[-36500, 36500]` ; la récurrence n'est retenue que si `disease` est un
+   texte non vide, `every_days` un entier dans `[1, 36500]` et `after_step`, s'il est présent, un texte. Une date de
+   référence, une `event_date` ou un `next_due` qui n'est pas une date `YYYY-MM-DD` valide est ignoré (protocole sans
+   rappel, acte ou rappel manuel ignoré). Un élément ignoré ne produit aucun rappel et n'empêche jamais les autres.
+   `protocolIssues(protocol)` (pur, TS et Dart) renvoie `[{protocol, step, field, reason: 'invalide'}]` (`step` = code
+   ou `null` pour la récurrence, `field` = `offset_days`, `code`, `disease`, `recurring.every_days`,
+   `recurring.disease`, `recurring.after_step`), dans l'ordre des étapes puis la récurrence. Validité réglementaire
+   (§5) : un `every_days` hors `[1, 36500]` est ignoré comme aujourd'hui un non-entier (repli sur `default_every_days`).
+   (Q-PAR-WF-08, texte imposé par l'architecte ; livré le 2026-12-01 en TS et en Dart, cas `Q-PAR-WF-08 regle 8` de
+   `vectors/reminders.json` et de `speculations.json` / `validity`. Précisions de mise en œuvre, identiques TS et
+   Dart : dans une étape, les champs sont examinés dans l'ordre `offset_days`, `code`, `disease` ; `step` vaut le `code`
+   s'il est un texte (même vide), sinon `null` ; une récurrence `null` vaut absente, une récurrence non objet donne
+   `recurring.every_days` et `recurring.disease`.)
+   Contre-signé (architecte, 2026-12-01) : règle 8 et précisions ci-dessus conformes à `reminders.ts`
+   (`protocolIssues`, `computeProtocolReminders`, `computeManualReminders`) et à `reminder_engine.dart`, relus ligne
+   à ligne. Précisions validées : ordre `offset_days`, `code`, `disease` ; `step` = code texte (même vide) sinon `null` ;
+   récurrence `null` = absente ; un nombre JSON à partie fractionnaire nulle (`7.0`) est un entier (le TS ne peut pas
+   le distinguer de `7`, le Dart l'accepte par `isIntegral`) ; une étape est écartée dès qu'un problème porte son `code`
+   (deux étapes de même code, l'une invalide : les deux écartées, identique TS et Dart). Une `event_date` horodatée
+   (`2026-01-10T08:00:00Z`) est ignorée : voulu (dates métier `YYYY-MM-DD`, colonne `date`, DTO `^\d{4}-\d{2}-\d{2}$`).
+   Écart connu non couvert par la règle 8 : référence absente (`null`) — le TS ne rend aucun rappel, le Dart calcule
+   encore la récurrence (Q-PAR-WF-10, à trancher avant le pilote).
 
 Sortie triée par `due_date` : `[{ step, disease, due_date, status, priority, kind: "protocole"|"recurrent"|"manuel" }]`.
 
@@ -415,14 +539,16 @@ de saisie les refuse (`additionalProperties: false`).
 - Une garde est évaluée avec le **contexte fourni par l'appelant**, inchangé (le moteur n'ajoute aucune variable) :
   par convention `subject` (l'entité, ex. séjour avec `rabies_status` du chien), `farm`, `params`, `now` (date métier
   `YYYY-MM-DD` du fuseau du pays, §6) et `input` (corps de la demande).
-- Budget : celui du langage, 10 000 opérations **par garde** (au plus 200 gardes par appel : borne de `transitions`).
+- Budget : celui du langage, 10 000 opérations **par garde** et 1 000 unités de code UTF-16 de source (EXPRESSIONS.md
+  « Budget », Q-PAR-WF-03 ; au plus 200 gardes par appel : borne de `transitions`).
 - Seule la valeur booléenne `true` laisse passer. `false` → `guard_failed`. Toute autre valeur (nombre, `null`...) →
   `guard_error` avec `expr_error: "type"`. Une erreur d'évaluation → `guard_error` avec son code (`syntax`,
   `unknown_function`, `null_operand`, `division_by_zero`, `budget`, `arity`, `type`).
-- Une exception **hors langage** pendant l'évaluation d'une garde (défaut du moteur, contexte hostile ; en Dart un
-  débordement de pile à l'analyse, que le TS rend déjà en `budget`) ne fait jamais échouer toute la liste : seule cette
-  transition est bloquée, `guard_error` avec `expr_error: "internal"` (débordement de pile : `"budget"`), et l'exception
+- Une exception **hors langage** pendant l'évaluation d'une garde (défaut du moteur, contexte hostile) ne fait jamais
+  échouer toute la liste : seule cette transition est bloquée, `guard_error` avec `expr_error: "internal"`, et l'exception
   est journalisée avec sa pile d'appels (`workflow_guard_exception`, champ `stack` en TS, `StackTrace` en Dart ; journal fourni par l'appelant, sinon sortie d'erreur / `dart:developer`).
+  Un débordement de pile n'en est pas une : le langage lui-même rend `budget` (analyse ou évaluation, TS et Dart
+  depuis 2026-12-01, suite (4) : `Expressions.compile`), sans journal. (Contre-signé, architecte, 2026-12-01.)
 - Un champ absent vaut `null` (EXPRESSIONS.md) : `subject.x == 'v'` est faux et `subject.x != 'v'` est vrai sans
   `subject`. Les packs écrivent donc les gardes « positives » sur ce qui autorise (`== 'a_jour'`), pas sur ce qui interdit.
 

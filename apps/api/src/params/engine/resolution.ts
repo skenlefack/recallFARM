@@ -110,76 +110,157 @@ function checkPolicy(
   }
 }
 
+/** A policy that can restrict a value: present (not null) and not `libre` (Q-PAR-WF-05 f). */
+function restricts(p: unknown): boolean {
+  return p !== undefined && p !== null && !(isPlainObject(p) && p.policy === 'libre');
+}
+
+/**
+ * The shape of [prop] is governed (Q-PAR-WF-05 f, ENGINES.md §1): a dotted policy `<prop>.<key>` that restricts, or,
+ * for `params`, a key of the old or of the new object whose policy (`params.<key>`, else `<key>`) restricts. Such a property only accepts an
+ * object over an object; any other value would bypass those policies.
+ */
+function governedShape(policies: Record<string, OverridePolicy>, prop: string, old: unknown, value: unknown): boolean {
+  if (Object.entries(policies).some(([k, p]) => k.startsWith(`${prop}.`) && restricts(p))) return true;
+  if (prop !== 'params') return false;
+  // Keys of the old object and of the new one (revue m2: an absent old object must not hide a bare `<key>` policy).
+  const keys = [...(isPlainObject(old) ? Object.keys(old) : []), ...(isPlainObject(value) ? Object.keys(value) : [])];
+  return keys.some((k) => restricts(own(policies, `params.${k}`) ?? own(policies, k)));
+}
+
+/**
+ * Own entry of a table read by key (policies, old values): never the prototype chain (`constructor`, `toString`...), as
+ * in Dart (revue v9-resolution-f m1).
+ */
+function own(o: Record<string, unknown>, k: string): unknown {
+  return Object.hasOwn(o, k) ? o[k] : undefined;
+}
+
+/** Writes an own data property, even for `__proto__` (an ordinary key in JSON and in Dart). */
+function put(o: Record<string, unknown>, k: string, v: unknown): void {
+  Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
+}
+
 function mergeInto(entry: Entry, inc: ParamObject, byPack: string, rejected: Rejection[]): void {
-  const cur = entry.obj;
+  const obj = entry.obj;
+  const cur = obj as unknown as Record<string, unknown>;
+  const pol = (k: string) => own(entry.policies, k) as OverridePolicy | undefined;
   const reject = (property: string, reason: string) =>
-    rejected.push({ kind: cur.kind, code: cur.code, property, by_pack: byPack, reason });
+    rejected.push({ kind: obj.kind, code: obj.code, property, by_pack: byPack, reason });
+
+  // Farm closed by default (Q-PAR-WF-06 point 2, ADR-015): at the farm level only, a property, a sub-key or a field of
+  // an existing element is accepted only under a present policy (that policy then applies: verrouillee refuses).
+  const closed = byPack === FARM_PACK;
 
   for (const [prop, rawValue] of Object.entries(inc)) {
     if (prop === 'kind' || prop === 'code') continue;
     const value = clone(rawValue);
 
     if (prop === 'override') {
+      // A farm never declares policies: refused, nothing added (Q-PAR-WF-05 b, farm part; revue v9-resolution-f B1).
+      if (closed) {
+        reject('override', 'verrouillee');
+        continue;
+      }
       // A lower level may only add policies for keys not already governed (tightening).
       if (isPlainObject(value)) {
         for (const [k, p] of Object.entries(value)) {
-          if (!entry.policies[k]) entry.policies[k] = p as OverridePolicy;
+          if (!pol(k)) put(entry.policies, k, p);
         }
       }
       continue;
     }
 
-    const policy = entry.policies[prop];
+    const policy = pol(prop);
     const dottedPolicies = Object.keys(entry.policies).filter((k) => k.startsWith(`${prop}.`));
     let accepted = false;
 
-    if (prop === 'params' && isPlainObject(value) && isPlainObject(cur.params)) {
+    const old = own(cur, prop);
+    if (prop === 'params' && isPlainObject(value) && isPlainObject(old)) {
       // Alert-rule thresholds: params.<key> governed by override.<key> (or override["params.<key>"]).
-      const target = cur.params as Record<string, unknown>;
+      const target = old;
       for (const [k, v] of Object.entries(value)) {
-        const p = entry.policies[`params.${k}`] ?? entry.policies[k];
-        const res = checkPolicy(p, target[k], v);
+        const p = pol(`params.${k}`) ?? pol(k);
+        // At the farm, a key without policy passes only under an explicit `libre` policy of `params` itself.
+        if (closed && p == null && policy?.policy !== 'libre') {
+          reject(`params.${k}`, 'verrouillee');
+          continue;
+        }
+        const res = checkPolicy(p, own(target, k), v);
         if (res.ok) {
-          target[k] = v;
+          put(target, k, v);
           accepted = true;
         } else reject(`params.${k}`, res.reason!);
       }
-    } else if (policy && policy.policy === 'ajout_seulement' && isCodedList(cur[prop]) && isCodedList(value)) {
-      const list = cur[prop] as Array<Record<string, unknown>>;
+    } else if (policy && policy.policy === 'ajout_seulement' && isCodedList(old) && isCodedList(value)) {
+      const list = old;
       for (const item of value) {
         const existing = list.find((x) => x.code === item.code);
         if (!existing) {
-          list.push(item);
-          accepted = true;
+          // New element at the farm (Q-PAR-WF-08): each field passes its policy with an absent old value, or the
+          // whole element is refused (one rejection per refused field). Pack levels add it unchecked.
+          let refused = false;
+          if (closed) {
+            for (const [ik, iv] of Object.entries(item)) {
+              if (ik === 'code') continue;
+              const p = pol(`${prop}.${ik}`) ?? pol(ik);
+              const res = p == null ? { ok: false, reason: 'verrouillee' } : checkPolicy(p, undefined, iv);
+              if (!res.ok) {
+                reject(`${prop}.${item.code as string}.${ik}`, res.reason!);
+                refused = true;
+              }
+            }
+          }
+          if (!refused) {
+            list.push(item);
+            accepted = true;
+          }
           continue;
         }
         for (const [ik, iv] of Object.entries(item)) {
           if (ik === 'code') continue;
-          const p = entry.policies[`${prop}.${ik}`] ?? entry.policies[ik];
-          const res = checkPolicy(p, existing[ik], iv);
+          const p = pol(`${prop}.${ik}`) ?? pol(ik);
+          // At the farm, changing a field of an existing element needs an explicit field policy (a new code is added).
+          if (closed && p == null) {
+            reject(`${prop}.${String(item.code)}.${ik}`, 'verrouillee');
+            continue;
+          }
+          const res = checkPolicy(p, own(existing, ik), iv);
           if (res.ok) {
-            existing[ik] = iv;
+            put(existing, ik, iv);
             accepted = true;
           } else reject(`${prop}.${String(item.code)}.${ik}`, res.reason!);
         }
       }
     } else if (policy) {
-      const res = checkPolicy(policy, cur[prop], value);
+      const res = checkPolicy(policy, old, value);
       if (res.ok) {
-        cur[prop] = value;
+        put(cur, prop, value);
         accepted = true;
       } else reject(prop, res.reason!);
-    } else if (dottedPolicies.length > 0 && isPlainObject(value) && isPlainObject(cur[prop])) {
-      const target = cur[prop] as Record<string, unknown>;
+    } else if (dottedPolicies.length > 0 && isPlainObject(value) && isPlainObject(old)) {
+      const target = old;
       for (const [k, v] of Object.entries(value)) {
-        const res = checkPolicy(entry.policies[`${prop}.${k}`], target[k], v);
+        const p = pol(`${prop}.${k}`);
+        // At the farm, a sub-key without its own dotted policy is refused (the property itself has none: step 4).
+        if (closed && p == null) {
+          reject(`${prop}.${k}`, 'verrouillee');
+          continue;
+        }
+        const res = checkPolicy(p, own(target, k), v);
         if (res.ok) {
-          target[k] = v;
+          put(target, k, v);
           accepted = true;
         } else reject(`${prop}.${k}`, res.reason!);
       }
+    } else if (governedShape(entry.policies, prop, old, value)) {
+      // Old or new value not an object under a governed shape: the whole property is refused (Q-PAR-WF-05 f).
+      reject(prop, 'verrouillee');
+    } else if (closed) {
+      // No policy at all for this property: closed at the farm (Q-PAR-WF-06 point 2).
+      reject(prop, 'verrouillee');
     } else {
-      cur[prop] = value;
+      put(cur, prop, value);
       accepted = true;
     }
 

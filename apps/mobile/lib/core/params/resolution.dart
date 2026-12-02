@@ -191,9 +191,10 @@ class Resolver {
     final rejected = <Rejection>[];
     final i18n = <String, Map<String, String>>{};
 
+    // Same steps, in the same order, as `mergeInto` of resolution.ts (reference, ENGINES.md §1; Q-PAR-WF-04).
     void merge(String key, Map<String, dynamic> incoming, String by) {
       final existing = objects[key]!;
-      final policy = policies[key] ?? const <String, dynamic>{};
+      final policy = policies[key]!;
       final prov = provenance.putIfAbsent(key, () => <String, String>{});
       final kind = existing['kind'].toString();
       final code = existing['code'].toString();
@@ -203,95 +204,145 @@ class Resolver {
             kind: kind, code: code, property: property, byPack: by, reason: reason));
       }
 
+      // Farm closed by default (Q-PAR-WF-06 point 2, ADR-015): at the farm level only, a property, a sub-key or a
+      // field of an existing element is accepted only under a present policy (that policy then applies).
+      final closed = by == 'ferme';
+
       for (final entry in incoming.entries) {
         final prop = entry.key;
-        final value = entry.value;
-        if (prop == 'kind' || prop == 'code' || prop == 'override') continue;
+        if (prop == 'kind' || prop == 'code') continue;
         if (kind == 'message_template' && (prop == 'channel' || prop == 'lang')) continue;
-        final old = existing[prop];
+        final value = _copy(entry.value);
 
-        // 1. Threshold params: policy declared under `override.<key>`.
+        // 0. A farm never declares policies: refused, nothing added (Q-PAR-WF-05 b, farm part; revue B1).
+        // Otherwise a lower level may only add policies for keys not already governed (tightening).
+        if (prop == 'override') {
+          if (closed) {
+            reject('override', 'verrouillee');
+            continue;
+          }
+          if (value is Map) {
+            value.forEach((k, p) {
+              if (policy[k.toString()] == null) policy[k.toString()] = p;
+            });
+          }
+          continue;
+        }
+
+        final old = existing[prop];
+        final propPolicy = policy[prop];
+        final dottedPrefix = '$prop.';
+        final hasDotted = policy.keys.any((k) => k.startsWith(dottedPrefix));
+        var accepted = false;
+
         if (prop == 'params' && value is Map && old is Map) {
-          final mergedParams = Map<String, dynamic>.from(old);
-          var changed = false;
+          // 1. Alert-rule thresholds: params.<key> governed by override["params.<key>"], else override[<key>].
+          final paramsLibre = propPolicy is Map && propPolicy['policy'] == 'libre';
           value.forEach((k, v) {
-            final reason = _check(policy[k.toString()], mergedParams[k], v);
+            final p = policy['params.$k'] ?? policy[k.toString()];
+            // At the farm, a key without policy passes only under an explicit `libre` policy of `params` itself.
+            if (closed && p == null && !paramsLibre) {
+              reject('params.$k', 'verrouillee');
+              return;
+            }
+            final reason = _check(p, old[k], v);
             if (reason == null) {
-              mergedParams[k.toString()] = _copy(v);
-              changed = true;
+              old[k.toString()] = v;
+              accepted = true;
             } else {
               reject('params.$k', reason);
             }
           });
-          existing['params'] = mergedParams;
-          if (changed) prov['params'] = by;
-          continue;
-        }
-
-        // 2. Dotted policies (e.g. `recurring.every_days`) → sub-property merge.
-        final dottedPrefix = '$prop.';
-        final hasDotted = policy.keys.any((k) => k.startsWith(dottedPrefix));
-        if (hasDotted && value is Map && old is Map) {
-          final mergedSub = Map<String, dynamic>.from(old);
-          var changed = false;
-          value.forEach((k, v) {
-            final reason = _check(policy['$prop.$k'], mergedSub[k], v);
-            if (reason == null) {
-              mergedSub[k.toString()] = _copy(v);
-              changed = true;
-            } else {
-              reject('$prop.$k', reason);
-            }
-          });
-          existing[prop] = mergedSub;
-          if (changed) prov[prop] = by;
-          continue;
-        }
-
-        final propPolicy = policy[prop];
-        final policyName = propPolicy is Map ? propPolicy['policy'] : null;
-
-        // 3. Lists of coded objects under `ajout_seulement`: add or replace by code.
-        if (policyName == 'ajout_seulement' && value is List && old is List) {
-          final result = [for (final e in old) _copy(e)];
-          var changed = false;
-          for (final item in value) {
-            if (item is! Map || item['code'] == null) continue;
-            final itemCode = item['code'].toString();
-            final idx = result.indexWhere((e) => e is Map && e['code'].toString() == itemCode);
+        } else if (propPolicy is Map &&
+            propPolicy['policy'] == 'ajout_seulement' &&
+            _isCodedList(old) &&
+            _isCodedList(value)) {
+          // 2. Lists of objects with a text `code` under `ajout_seulement`: add, or merge the element of same code.
+          final list = old as List;
+          for (final item in value as List) {
+            final itemMap = item as Map;
+            final itemCode = itemMap['code'] as String;
+            final idx = list.indexWhere((e) => (e as Map)['code'] == itemCode);
             if (idx < 0) {
-              result.add(_copy(item));
-              changed = true;
+              // New element at the farm (Q-PAR-WF-08): each field passes its policy with an absent old value, or the
+              // whole element is refused (one rejection per refused field). Pack levels add it unchecked.
+              var refused = false;
+              if (closed) {
+                itemMap.forEach((f, fv) {
+                  final field = f.toString();
+                  if (field == 'code') return;
+                  final p = policy['$prop.$field'] ?? policy[field];
+                  final reason = p == null ? 'verrouillee' : _check(p, null, fv);
+                  if (reason != null) {
+                    reject('$prop.$itemCode.$field', reason);
+                    refused = true;
+                  }
+                });
+              }
+              if (!refused) {
+                list.add(itemMap);
+                accepted = true;
+              }
               continue;
             }
-            final mergedItem = Map<String, dynamic>.from(result[idx] as Map);
-            item.forEach((f, fv) {
+            final current = list[idx] as Map;
+            itemMap.forEach((f, fv) {
               final field = f.toString();
               if (field == 'code') return;
-              // Same lookup as the TS engine: '<list>.<field>' first, then '<field>' (ENGINES.md §1, vectors/workflows.json).
-              final reason = _check(policy['$prop.$field'] ?? policy[field], mergedItem[field], fv);
+              final p = policy['$prop.$field'] ?? policy[field];
+              // At the farm, changing a field of an existing element needs an explicit field policy.
+              if (closed && p == null) {
+                reject('$prop.$itemCode.$field', 'verrouillee');
+                return;
+              }
+              final reason = _check(p, current[field], fv);
               if (reason == null) {
-                mergedItem[field] = _copy(fv);
-                changed = true;
+                current[field] = fv;
+                accepted = true;
               } else {
                 reject('$prop.$itemCode.$field', reason);
               }
             });
-            result[idx] = mergedItem;
           }
-          existing[prop] = result;
-          if (changed) prov[prop] = by;
-          continue;
+        } else if (propPolicy != null) {
+          // 3. Policy on the property itself: it applies to the whole value (dotted policies are not consulted).
+          final reason = _check(propPolicy, old, value);
+          if (reason == null) {
+            existing[prop] = value;
+            accepted = true;
+          } else {
+            reject(prop, reason);
+          }
+        } else if (hasDotted && value is Map && old is Map) {
+          // 4. Dotted policies (e.g. `recurring.every_days`) → sub-property merge.
+          value.forEach((k, v) {
+            final p = policy['$prop.$k'];
+            // At the farm, a sub-key without its own dotted policy is refused.
+            if (closed && p == null) {
+              reject('$prop.$k', 'verrouillee');
+              return;
+            }
+            final reason = _check(p, old[k], v);
+            if (reason == null) {
+              old[k.toString()] = v;
+              accepted = true;
+            } else {
+              reject('$prop.$k', reason);
+            }
+          });
+        } else if (_governedShape(policy, prop, old, value)) {
+          // 5. Old or new value not an object under a governed shape: whole property refused (Q-PAR-WF-05 f).
+          reject(prop, 'verrouillee');
+        } else if (closed) {
+          // 6. No policy at all: closed at the farm (Q-PAR-WF-06 point 2).
+          reject(prop, 'verrouillee');
+        } else {
+          // 7. No policy: replaced.
+          existing[prop] = value;
+          accepted = true;
         }
 
-        // 4. Plain property.
-        final reason = _check(propPolicy, old, value);
-        if (reason == null) {
-          existing[prop] = _copy(value);
-          prov[prop] = by;
-        } else {
-          reject(prop, reason);
-        }
+        if (accepted) prov[prop] = by;
       }
     }
 
@@ -301,8 +352,8 @@ class Resolver {
         final key = objectKey(obj);
         if (!objects.containsKey(key)) {
           final copy = _copy(obj) as Map<String, dynamic>;
+          final ov = copy.remove('override');
           objects[key] = copy;
-          final ov = obj['override'];
           policies[key] = ov is Map ? Map<String, dynamic>.from(ov) : <String, dynamic>{};
           provenance[key] = {
             for (final k in obj.keys)
@@ -324,6 +375,13 @@ class Resolver {
       });
     }
 
+    // The resolved object carries the policies in force (those of the defining level plus the ones added by lower
+    // levels), only when there is one, as resolution.ts does.
+    objects.forEach((key, obj) {
+      final p = policies[key]!;
+      if (p.isNotEmpty) obj['override'] = p;
+    });
+
     // Entities of the filiere packs of the stack, implicit validity read from this resolution (§4.2).
     final ent = computeEntities(packs, objects);
     return Resolution(
@@ -338,36 +396,82 @@ class Resolver {
     );
   }
 
-  /// Returns null when [newValue] is accepted under [policy], else the reason.
+  /// Returns null when [newValue] is accepted under [policy], else the reason. Same rules as `checkPolicy` of
+  /// resolution.ts (ENGINES.md §1; Q-PAR-WF-04): `values` (allowed list) first; then, for a number, the delta
+  /// variant alone when `min_delta`/`max_delta` is present (refused without a numeric old value), else min/max;
+  /// `ajout_seulement` outside a list of coded objects behaves as locked.
   static String? _check(Object? policy, Object? oldValue, Object? newValue) {
     if (policy is! Map) return null; // libre by default
-    final name = policy['policy'];
-    switch (name) {
-      case null:
-      case 'libre':
-      case 'ajout_seulement':
-        return null;
+    switch (policy['policy']) {
       case 'verrouillee':
         return 'verrouillee';
       case 'bornee':
+        final values = policy['values'];
+        if (values is List) {
+          return values.any((x) => _sameJson(x, newValue)) ? null : 'bornee';
+        }
         if (newValue is! num) return 'bornee';
-        final v = newValue.toDouble();
-        final min = policy['min'];
-        final max = policy['max'];
-        if (min is num && v < min.toDouble()) return 'bornee';
-        if (max is num && v > max.toDouble()) return 'bornee';
         final minDelta = policy['min_delta'];
         final maxDelta = policy['max_delta'];
         if (minDelta is num || maxDelta is num) {
-          if (oldValue is! num) return null; // new element: nothing to bound against
-          final delta = v - oldValue.toDouble();
-          if (minDelta is num && delta < minDelta.toDouble()) return 'bornee';
-          if (maxDelta is num && delta > maxDelta.toDouble()) return 'bornee';
+          if (oldValue is! num) return 'bornee';
+          final delta = newValue - oldValue;
+          if (minDelta is num && delta < minDelta) return 'bornee';
+          if (maxDelta is num && delta > maxDelta) return 'bornee';
+          return null;
         }
+        final min = policy['min'];
+        final max = policy['max'];
+        if (min is num && newValue < min) return 'bornee';
+        if (max is num && newValue > max) return 'bornee';
         return null;
+      case 'ajout_seulement':
+        // Only meaningful for lists of coded objects (handled by the caller); otherwise locked.
+        return 'ajout_seulement';
       default:
-        return null;
+        return null; // libre, absent or unknown policy name
     }
+  }
+
+  /// A policy that can restrict a value: present (not null) and not `libre` (`restricts` of resolution.ts).
+  static bool _restricts(Object? p) => p != null && !(p is Map && p['policy'] == 'libre');
+
+  /// `governedShape` of resolution.ts (Q-PAR-WF-05 f): a restricting dotted policy `<prop>.<key>`, or, for `params`,
+  /// a key of the old or of the new object whose policy (`params.<key>`, else `<key>`) restricts. Such a property only accepts an object
+  /// over an object.
+  static bool _governedShape(Map<String, dynamic> policies, String prop, Object? old, Object? value) {
+    if (policies.entries.any((e) => e.key.startsWith('$prop.') && _restricts(e.value))) return true;
+    if (prop != 'params') return false;
+    // Keys of the old object and of the new one (revue m2: an absent old object must not hide a bare `<key>` policy).
+    final keys = [if (old is Map) ...old.keys, if (value is Map) ...value.keys];
+    return keys.any((k) => _restricts(policies['params.$k'] ?? policies[k.toString()]));
+  }
+
+  /// A list whose every element is an object with a text `code` (`isCodedList` of resolution.ts).
+  static bool _isCodedList(Object? v) =>
+      v is List && v.every((x) => x is Map && x['code'] is String);
+
+  /// Equality of two JSON values as `JSON.stringify(a) === JSON.stringify(b)` in resolution.ts: numbers by value
+  /// (7 and 7.0 are the same JSON number), lists in order, objects with the same keys in the same order.
+  static bool _sameJson(Object? a, Object? b) {
+    if (a is num && b is num) return a == b;
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_sameJson(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      final ka = a.keys.toList();
+      final kb = b.keys.toList();
+      for (var i = 0; i < ka.length; i++) {
+        if (ka[i] != kb[i] || !_sameJson(a[ka[i]], b[kb[i]])) return false;
+      }
+      return true;
+    }
+    return a == b;
   }
 
   static Object? _copy(Object? v) {

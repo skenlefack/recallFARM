@@ -67,3 +67,33 @@ describe('protocolsToRecompute (revue v8 M-2)', () => {
     expect(protocolsToRecomputeFrom([], next, [next])).toEqual(['a', 'b']);
   });
 });
+
+describe('protocolsToRecompute: a policy-only change (Q-PAR-WF-06, ADR-007)', () => {
+  const root = resolve(__dirname, '../../../../../packages/params/packs');
+  const read = (f: string): PackDoc => JSON.parse(readFileSync(join(root, f), 'utf8'));
+  const fixture = (f: string): PackDoc => JSON.parse(readFileSync(resolve(__dirname, '../../../test/fixtures/packs-published', f), 'utf8'));
+
+  it('disease:rage with an override added: no protocol without a farm setting on it, chien_cm when a farm targets it', () => {
+    const global = fixture('global.core@1.0.0.json');
+    const served = [global, read('filiere.volaille.json'), read('filiere.canin.json'), read('pays.CM.json')];
+    const next = { ...global, version: '1.1.0', objects: global.objects.map((o) => (o.kind === 'disease' && o.code === 'rage' ? { ...o, override: { notifiable: { policy: 'verrouillee' } } } : o)) } as PackDoc;
+    expect(protocolsToRecompute(global, next, served)).toEqual([]);
+    expect(protocolsToRecompute(global, next, served, new Set(['disease:rage']))).toEqual(['chien_cm']);
+    expect(protocolsToRecomputeFrom([global], next, served, new Set(['disease:newcastle']))).toEqual([]);
+    // A content change next to the policies still counts, with or without farm settings.
+    const both = { ...next, objects: next.objects.map((o) => (o.code === 'rage' ? { ...o, notifiable: false } : o)) } as PackDoc;
+    expect(protocolsToRecompute(global, both, served)).toEqual(['chien_cm']);
+  });
+
+  it('the four served versions of Q-PAR-WF-06 (1) change policies only: nothing to recompute without farm settings', () => {
+    const pairs: Array<[string, string]> = [
+      ['pays.CM@1.2.0.json', 'pays.CM.json'],
+      ['global.core@1.0.0.json', 'global.core.json'],
+      ['filiere.volaille@1.1.0.json', 'filiere.volaille.json'],
+      ['filiere.canin@1.1.0.json', 'filiere.canin.json'],
+    ];
+    const served = ['global.core.json', 'filiere.volaille.json', 'filiere.canin.json', 'pays.CM.json'].map(read);
+    for (const [before, after] of pairs) expect(protocolsToRecompute(fixture(before), read(after), served)).toEqual([]);
+    expect(protocolsToRecompute(fixture('pays.CM@1.2.0.json'), read('pays.CM.json'), served, new Set(['vaccination_protocol:chien_cm']))).toEqual(['chien_cm']);
+  });
+});

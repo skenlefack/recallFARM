@@ -266,6 +266,10 @@ describe('declarative connectors', () => {
     const proto = await http.post('/v1/connectors/fakeagg/dlr').set(CB).send({ id: ref, state: 'constructor' }).expect(200);
     expect(proto.body.applied).toBe(false);
     await http.post('/v1/connectors/fakeagg/payment').set(CB).send({ reference: ref, status: 'constructor' }).expect(200);
+    // Webhooks are exempt from the global key check (revue v9 m4): authentication first (401), then the payload is read as data (200).
+    const hostile = '{"id":"x","state":"FAILED","a":{"constructor":{"b":1},"__proto__":{"c":2}}}';
+    await http.post('/v1/connectors/fakeagg/dlr').set('content-type', 'application/json').send(hostile).expect(401);
+    await http.post('/v1/connectors/fakeagg/dlr').set(CB).set('content-type', 'application/json').send(hostile).expect(200);
     const again = await http.post('/v1/connectors/fakeagg/dlr').set(CB).send({ id: ref, state: 'FAILED' }).expect(200);
     expect(again.body.applied).toBe(false);
   });
