@@ -108,7 +108,6 @@ RG-ABO-01 (lecture seule, Q-QA-03). Le dossier v2.2 est dans `doc-projets/Recall
 | **Q-CERT-01** | Certificat : initiales du proprietaire ; `performed_by` en texte libre | pilote |
 | **Q-RET-02** | Conservation de l'historique de portee (provisoire : 35 j apres cloture, 5 ans apres suppression de ferme) | pilote |
 | **Q-PAR-WF-01** | Workflows au niveau filiere (recommande par l'architecte, dossier 12 §3 a amender) | P2.1 suite |
-| **ADR-015** | Confirmer « ferme fermee par defaut » : une ferme ne peut plus ajouter d'etapes de protocole ; `recurring.route` verrouille | pilote |
 | **Q-SEC-03** | Accepter le risque `react-router` 6 jusqu'au 2027-01-15 ou planifier la migration en v7 | — |
 | **Q-PAR-WF-10** | Suite des politiques de reglages de ferme (voir questions.md) | pilote |
 | Q-PAR-SPEC-02, 04 a 07, Q-EXPR-02, Q-SYNC-04, Q-SYNC-05 | Libelles et maladies des packs, fuseau du telephone, lectures de dates hors moteur, tolerance J+1 | architecte |
@@ -138,7 +137,7 @@ RG-ABO-01 (lecture seule, Q-QA-03). Le dossier v2.2 est dans `doc-projets/Recall
 ## Actions recommandees
 
 1. **PO : autoriser la fusion de `int/phase1-vague9` sur `main` et le premier push** (CI, temps de CI mesure).
-2. **PO : trancher D-07, D-03, D-10**, puis Q-SEC-02, Q-RET-01/02, Q-CERT-01, ADR-015, Q-PAR-WF-10 et Q-SEC-03 (react-router 6 accepte ou migration v7).
+2. **PO : trancher D-07, D-03, D-10**, puis Q-SEC-02, Q-RET-01/02, Q-CERT-01 et Q-PAR-WF-10. (2026-12-02 : ADR-015 confirmee ; Q-SEC-03 tranchee, migration react-router 7 en cours.)
 3. Avant tout deploiement : lire docs/DEPLOIEMENT.md (service `migrate`, roles §6.6, **migration du volume vers
    Debian 12 §6.5, chemin A recommande**, cron de purge `purge-scope-history`, `PUBLIC_VERIFY_URL` en https, TZ ;
    **§5 : lancer `params:audit-farm-settings` et le controle SQL des expressions > 1 000 unites avant de servir les
