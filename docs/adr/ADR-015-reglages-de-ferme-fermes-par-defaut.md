@@ -1,7 +1,8 @@
 # ADR-015 — Reglages de ferme fermes par defaut
 
-Statut : ACCEPTE par l'architecte (2026-12-01, Q-PAR-WF-06) ; **ecart a ENGINES.md §1 a confirmer par le PO** (informe,
-aucune objection a ce stade). Contrat : `apps/api/openapi.json` (`FarmSettingsView`, `FarmSettingsErrorView`),
+Statut : ACCEPTE par l'architecte (2026-12-01, Q-PAR-WF-06) ; **ecart a ENGINES.md §1 CONFIRME par le PO
+(2026-12-02)**, y compris ses effets : plus aucune ferme n'ajoute d'etape a un protocole servi, `recurring.route`
+verrouille (Q-PAR-WF-08-PO). Ouvrir un reglage a la ferme = politique explicite dans un pack publie. Contrat : `apps/api/openapi.json` (`FarmSettingsView`, `FarmSettingsErrorView`),
 test `apps/api/test/contracts-farm-settings.e2e-spec.ts`.
 
 ## Contexte

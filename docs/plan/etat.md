@@ -108,8 +108,6 @@ RG-ABO-01 (lecture seule, Q-QA-03). Le dossier v2.2 est dans `doc-projets/Recall
 | **Q-CERT-01** | Certificat : initiales du proprietaire ; `performed_by` en texte libre | pilote |
 | **Q-RET-02** | Conservation de l'historique de portee (provisoire : 35 j apres cloture, 5 ans apres suppression de ferme) | pilote |
 | **Q-PAR-WF-01** | Workflows au niveau filiere (recommande par l'architecte, dossier 12 §3 a amender) | P2.1 suite |
-| **ADR-015** | Confirmer « ferme fermee par defaut » : une ferme ne peut plus ajouter d'etapes de protocole ; `recurring.route` verrouille | pilote |
-| **Q-SEC-03** | Accepter le risque `react-router` 6 jusqu'au 2027-01-15 ou planifier la migration en v7 | — |
 | **Q-PAR-WF-10** | Suite des politiques de reglages de ferme (voir questions.md) | pilote |
 | Q-PAR-SPEC-02, 04 a 07, Q-EXPR-02, Q-SYNC-04, Q-SYNC-05 | Libelles et maladies des packs, fuseau du telephone, lectures de dates hors moteur, tolerance J+1 | architecte |
 
@@ -131,14 +129,14 @@ RG-ABO-01 (lecture seule, Q-QA-03). Le dossier v2.2 est dans `doc-projets/Recall
 | Couverture moteurs | 100 % branches | TS 100 % ; Dart lignes (Q-QA-04) | OK / a trancher |
 | Parite TS/Dart | 100 % | OK, 7 fichiers de vecteurs lus des deux cotes ; OpenAPI regenere identique (108 chemins) ; promtool 33 regles OK | OK |
 | Temps de CI | < 15 min | Non mesurable (rien de pousse) | ? |
-| CVE critiques / elevees | 0 | API 0 / 0 (`cross-spawn` 7.1.2 par override ; 13 moderees `uuid`) ; Web 0 / 1 (`react-router` 6.30.6, aucun correctif en 6.x : risque accepte, faible, docs/security/cve-npm-2026-12-02.md, revue au 2027-01-15, **Q-SEC-03**) | OK sous reserve Q-SEC-03 |
+| CVE critiques / elevees | 0 | API 0 / 0 (`cross-spawn` 7.1.2 par override ; 13 moderees `uuid`) ; Web 0 / 0 (`react-router` 7.18.7, migration decidee par le PO, Q-SEC-03 ; +5,3 kB gzip au bundle d'entree) | OK |
 | Anomalies BLOQUANT / MAJEUR ouvertes | 0 | 0 / 0 (revues vague 9) ; mineur suivi : m-4 verrou OTP d'un tiers | OK |
 | Dette suivie | — | Multi-instance (ADR-007) ; budget synchro non prouve sur Linux au calme ; poids APK apres `pdf`/`share_plus` non mesure (Q-CERT-02) ; workflow CI modifie jamais execute ; script d'audit des reglages jamais lance sur une base reelle | suivie |
 
 ## Actions recommandees
 
 1. **PO : autoriser la fusion de `int/phase1-vague9` sur `main` et le premier push** (CI, temps de CI mesure).
-2. **PO : trancher D-07, D-03, D-10**, puis Q-SEC-02, Q-RET-01/02, Q-CERT-01, ADR-015, Q-PAR-WF-10 et Q-SEC-03 (react-router 6 accepte ou migration v7).
+2. **PO : trancher D-07, D-03, D-10**, puis Q-SEC-02, Q-RET-01/02, Q-CERT-01 et Q-PAR-WF-10. (2026-12-02 : ADR-015 confirmee ; Q-SEC-03 tranchee, web passe a react-router 7.)
 3. Avant tout deploiement : lire docs/DEPLOIEMENT.md (service `migrate`, roles §6.6, **migration du volume vers
    Debian 12 §6.5, chemin A recommande**, cron de purge `purge-scope-history`, `PUBLIC_VERIFY_URL` en https, TZ ;
    **§5 : lancer `params:audit-farm-settings` et le controle SQL des expressions > 1 000 unites avant de servir les

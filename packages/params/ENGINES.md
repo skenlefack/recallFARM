@@ -93,7 +93,7 @@ plus des étapes ci-dessus et sans changer la politique appliquée quand elle ex
   toute la valeur).
 Une politique « présente » est une valeur non `null` ; une politique présente s'applique normalement (`verrouillee`
 refuse, `bornee` borne). Les niveaux de pack (global à org) gardent `libre` par défaut. Écart au texte « `libre` (défaut
-si aucune politique) » pour le seul niveau ferme : resserrement, porté au PO (ADR-015). Une règle de niveau pack
+si aucune politique) » pour le seul niveau ferme : resserrement, confirmé par le PO le 2026-12-02 (ADR-015). Une règle de niveau pack
 (étape 5 bis, clés propres) se teste avec une surcharge posée par un pack `org`, pas par un réglage de ferme
 (Q-PAR-WF-07, tranchée : 3 cas `Q-PAR-WF-05 (f)` déplacés vers le pack org, 2 cas `recurring` ajustés, 2 cas ajoutés).
 
