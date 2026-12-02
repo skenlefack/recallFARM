@@ -1,7 +1,16 @@
 # RecallFarm — Tableau d'avancement
 
-Derniere mise a jour : 2026-12-01 (precedente : 2026-11-30 soir). Mesures sur la branche d'integration
-`int/phase1-vague8` (7783fe3, vague 7 + vague 8), **pas encore fusionnee sur `main` ni poussee** (accord du PO attendu).
+Derniere mise a jour : 2026-12-02 (precedente : 2026-12-01). Mesures sur la branche d'integration
+`int/phase1-vague9` (tests sur 0c723dd ; + correctif CVE, vagues 7 a 9), **pas encore fusionnee sur `main` ni poussee** (accord du PO attendu).
+
+> Vague 9 (2026-12-02) : longueur des expressions bornee a 1 000 unites dans les trois moteurs (Q-PAR-WF-03) ;
+> resolution Dart alignee sur TS (Q-PAR-WF-04) et cas (f) des politiques pointees (Q-PAR-WF-05) ; reglages de ferme
+> « fermes par defaut » (ADR-015, packs pays.CM 1.3.0, global.core 1.1.0, filiere.volaille 1.2.0, filiere.canin 1.2.0,
+> refus journalises, script `params:audit-farm-settings`) ; elements ajoutes par une ferme soumis aux politiques de
+> champ (Q-PAR-WF-08) ; regle 8 des rappels (bornes de `offset_days`/`every_days`, dates invalides ignorees) ;
+> recalcul des rappels reprenable (migration 019, file `reminder_recompute_pending`, alerte
+> `ReminderRecomputePendingStuck`, 33 regles) ; expressions de capteurs verifiees a chaque ecriture ; cles
+> `__proto__`/`constructor`/`prototype` refusees partout (422). Revues : aucun BLOQUANT ni MAJEUR ouvert.
 
 > Vague 8 (2026-12-01) : certificat de vaccination PDF hors ligne (EF-VAC-06, ADR-014), moteur de workflows TS et Dart
 > (EF-PAR-08, ENGINES §7, vecteurs `workflows.json`) avec controle de contournement des gardes au studio, historique de
@@ -55,12 +64,11 @@ mesurable seulement apres le premier push. « Go pilote » attend D-07, D-03, D-
 
 ## 2. Lots en cours
 
-| Lot | Agent | Travail |
-|-----|-------|---------|
-Aucun agent actif. Suites inscrites dans `docs/plan/requests.md` :
-- moteurs-parametrage + mobile-socle : alignement Dart de la resolution generique (Q-PAR-WF-04, 7 ecarts) **avant le
-  premier pack d'organisation au pilote** ; debordement de pile Dart rendu `budget` dans `Expressions.compile`.
-- moteurs-parametrage + mobile-socle + web : longueur maximale des expressions, 1 000 unites (Q-PAR-WF-03).
+Aucun agent actif.
+
+Suites inscrites dans `docs/plan/requests.md` :
+- Q-PAR-WF-05 (a)(b-org)(c)(d)(g)(h) **avant le premier pack d'organisation** ; Q-PAR-WF-06 point 4 (studio) **avant
+  le pilote** ; relecture Dart par mobile-socle ; abonnes TypeORM dans `data-source.ts` (architecte).
 - P2.1 suite : ecrans S01-S07, consommateurs du moteur de workflows (pension, campagnes) ; N5 (`set_field` sur l'etat).
 - Selecteurs de date au jour metier : attendent Q-PAR-SPEC-04.
 
@@ -100,34 +108,39 @@ RG-ABO-01 (lecture seule, Q-QA-03). Le dossier v2.2 est dans `doc-projets/Recall
 | **Q-CERT-01** | Certificat : initiales du proprietaire ; `performed_by` en texte libre | pilote |
 | **Q-RET-02** | Conservation de l'historique de portee (provisoire : 35 j apres cloture, 5 ans apres suppression de ferme) | pilote |
 | **Q-PAR-WF-01** | Workflows au niveau filiere (recommande par l'architecte, dossier 12 §3 a amender) | P2.1 suite |
+| **ADR-015** | Confirmer « ferme fermee par defaut » : une ferme ne peut plus ajouter d'etapes de protocole ; `recurring.route` verrouille | pilote |
+| **Q-SEC-03** | Accepter le risque `react-router` 6 jusqu'au 2027-01-15 ou planifier la migration en v7 | — |
+| **Q-PAR-WF-10** | Suite des politiques de reglages de ferme (voir questions.md) | pilote |
 | Q-PAR-SPEC-02, 04 a 07, Q-EXPR-02, Q-SYNC-04, Q-SYNC-05 | Libelles et maladies des packs, fuseau du telephone, lectures de dates hors moteur, tolerance J+1 | architecte |
 
-## 6. Indicateurs de sante (2026-12-01, `int/phase1-vague8` 7783fe3)
+## 6. Indicateurs de sante (2026-12-02, `int/phase1-vague9` 0c723dd)
 
 | Indicateur | Cible | Mesure | Etat |
 |------------|-------|--------|------|
 | Lint / typage / build API | 0 | 0 / 0 / OK | OK |
 | Lint / typage / build Web | 0 | 0 / 0 / OK | OK |
 | flutter analyze | 0 | 0 | OK |
-| Tests API unitaires | 100 % | **895/895** (56 suites ; 2 bancs facultatifs ignores) | OK |
-| Tests API e2e | 100 % | **405/405** (23 suites, deux roles `rf_owner`/`rf_app`, image Debian 12, 0 saute) | OK |
-| Tests Web | 100 % | **487/487** | OK |
-| Tests Mobile (Linux, goldens stricts) | 100 % | **950/950** (+3 bancs ignores) | OK |
+| Tests API unitaires | 100 % | **1016/1016** (64 suites ; 2 sautes : bancs facultatifs) | OK |
+| Tests API e2e | 100 % | **469/469** (28 suites, deux roles `rf_owner`/`rf_app`, base neuve, 0 saute, 38 min) | OK |
+| Tests Web | 100 % | **495/495** (27 fichiers) | OK |
+| Tests Mobile (Linux, goldens stricts) | 100 % | **1011/1011** (+3 bancs ignores ; `consent_store_test` lit `apps/api/openapi.json`, vert quand il est present) | OK |
 | Tests instables | 0 | 0 connu (params-upgrade m-5 rendu deterministe) | OK |
 | Couverture Web (lignes / branches) | >= 80 % | **92,8 % / 82,9 %** (seuils 91 / 80) | OK |
 | Couverture Mobile (lignes) | >= 80 % | **94,1 %** (mesure du 29/11, avant R-SPEC-8/9) | OK |
 | Couverture API (lignes) | >= 80 % | e2e 88,2 % (mesure du 22/11) | a remesurer |
 | Couverture moteurs | 100 % branches | TS 100 % ; Dart lignes (Q-QA-04) | OK / a trancher |
-| Parite TS/Dart | 100 % | OK, 7 fichiers de vecteurs (+ `workflows.json`) ; TS 487, Dart 288 | OK |
+| Parite TS/Dart | 100 % | OK, 7 fichiers de vecteurs lus des deux cotes ; OpenAPI regenere identique (108 chemins) ; promtool 33 regles OK | OK |
 | Temps de CI | < 15 min | Non mesurable (rien de pousse) | ? |
-| CVE critiques / elevees | 0 | API 0 / 0 (13 moderees) ; Web 0 / 0 (2 moderees react-router 6, correctif en v7) | OK |
-| Anomalies BLOQUANT / MAJEUR ouvertes | 0 | 0 / 0 (revues vague 8) ; m-7 ferme ; mineur suivi : m-4 verrou OTP d'un tiers | OK |
-| Dette suivie | — | Multi-instance (ADR-007) ; budget synchro non prouve sur Linux au calme ; poids APK apres `pdf`/`share_plus` non mesure (Q-CERT-02) ; workflow CI modifie jamais execute | suivie |
+| CVE critiques / elevees | 0 | API 0 / 0 (`cross-spawn` 7.1.2 par override ; 13 moderees `uuid`) ; Web 0 / 1 (`react-router` 6.30.6, aucun correctif en 6.x : risque accepte, faible, docs/security/cve-npm-2026-12-02.md, revue au 2027-01-15, **Q-SEC-03**) | OK sous reserve Q-SEC-03 |
+| Anomalies BLOQUANT / MAJEUR ouvertes | 0 | 0 / 0 (revues vague 9) ; mineur suivi : m-4 verrou OTP d'un tiers | OK |
+| Dette suivie | — | Multi-instance (ADR-007) ; budget synchro non prouve sur Linux au calme ; poids APK apres `pdf`/`share_plus` non mesure (Q-CERT-02) ; workflow CI modifie jamais execute ; script d'audit des reglages jamais lance sur une base reelle | suivie |
 
 ## Actions recommandees
 
-1. **PO : autoriser la fusion de `int/phase1-vague8` sur `main` et le premier push** (CI, temps de CI mesure).
-2. **PO : trancher D-07, D-03, D-10**, puis Q-SEC-02, Q-RET-01/02 et Q-CERT-01 (necessaires avant toute donnee reelle).
+1. **PO : autoriser la fusion de `int/phase1-vague9` sur `main` et le premier push** (CI, temps de CI mesure).
+2. **PO : trancher D-07, D-03, D-10**, puis Q-SEC-02, Q-RET-01/02, Q-CERT-01, ADR-015, Q-PAR-WF-10 et Q-SEC-03 (react-router 6 accepte ou migration v7).
 3. Avant tout deploiement : lire docs/DEPLOIEMENT.md (service `migrate`, roles §6.6, **migration du volume vers
-   Debian 12 §6.5, chemin A recommande**, cron de purge `purge-scope-history`, `PUBLIC_VERIFY_URL` en https, TZ).
-4. Ensuite : alignement Dart de la resolution (Q-PAR-WF-04), longueur des expressions (WF-03), ecrans S01-S07.
+   Debian 12 §6.5, chemin A recommande**, cron de purge `purge-scope-history`, `PUBLIC_VERIFY_URL` en https, TZ ;
+   **§5 : lancer `params:audit-farm-settings` et le controle SQL des expressions > 1 000 unites avant de servir les
+   nouveaux packs**, migration 019).
+4. Ensuite : Q-PAR-WF-05 restants, studio (WF-06 point 4), ecrans S01-S07, poids de l'APK (Q-CERT-02).
