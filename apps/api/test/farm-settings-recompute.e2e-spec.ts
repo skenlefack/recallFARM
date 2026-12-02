@@ -106,7 +106,14 @@ afterAll(async () => {
   await app?.close();
 });
 
-afterEach(() => jest.restoreAllMocks());
+// Each test starts and ends with an empty table: counts of subjects retried do not depend on the order of the tests.
+beforeEach(async () => {
+  await sql(`DELETE FROM reminder_recompute_pending`);
+});
+afterEach(async () => {
+  jest.restoreAllMocks();
+  await sql(`DELETE FROM reminder_recompute_pending`);
+});
 
 const PROTO = 'vaccination_protocol:chien_cm';
 const today = () => new Date().toISOString().slice(0, 10);
@@ -231,7 +238,7 @@ describe('un reglage invalide deja en base ne casse ni le recalcul ni la synchro
     await pushAct(owner, dog, randomUUID(), 2);
     expect((await marker(dog))[0]).toMatchObject({ attempts: 1, abandoned_at: null });
     spy.mockRestore();
-    expect(await svc.retryPendingRecomputes()).toBeGreaterThanOrEqual(1);
+    expect(await svc.retryPendingRecomputes()).toBe(1);
     expect(await marker(dog)).toEqual([]);
     expect((await openReminders(dog)).some((x) => x.disease === 'rage')).toBe(true);
   });
@@ -352,7 +359,7 @@ describe('un reglage invalide deja en base ne casse ni le recalcul ni la synchro
     expect(r.body.rejected).toEqual([]);
     expect(await sql(`SELECT 1 FROM health_events WHERE id = $1`, [act])).toHaveLength(1);
     expect(await marker(dog)).toHaveLength(1);
-    expect(await app.get(RemindersService).retryPendingRecomputes()).toBeGreaterThanOrEqual(1); // other tests may have left due markers too
+    expect(await app.get(RemindersService).retryPendingRecomputes()).toBe(1);
     expect(await marker(dog)).toEqual([]);
     const open = await openReminders(dog);
     expect(new Set(open.map((x) => x.step)).size).toBe(open.length); // no duplicated open step
