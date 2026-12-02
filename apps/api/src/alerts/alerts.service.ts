@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { dbOf } from '../common/tx-context';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { createHash, randomUUID } from 'crypto';
-import { DataSource, In } from 'typeorm';
+import { DataSource, In, IsNull } from 'typeorm';
 import { AccessService, ORG_MANAGER_ROLES, orgSharedFarm } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { todayIn } from '../common/dates';
@@ -14,6 +14,7 @@ import { evaluate, evaluateCondition } from '../params/expr';
 import { ParamsService } from '../params/params.service';
 import { MessagingService } from '../notifications/messaging.service';
 import { SubjectInfo } from '../health/subjects.service';
+import { registerDeviceConfigGuard } from './device-config';
 
 export const ALERT_OPEN = ['ouverte', 'escaladee', 'acquittee'];
 const COOLDOWN_MS = 3600_000; // RG-IOT-01
@@ -45,7 +46,10 @@ export class AlertsService {
     private readonly params: ParamsService,
     private readonly messaging: MessagingService,
     private readonly kv: KvService,
-  ) {}
+  ) {
+    // Every ORM write of devices.config is checked (expressions parsed, <= 1 000 UTF-16 units): Q-PAR-WF-05 (e).
+    registerDeviceConfigGuard(ds);
+  }
 
   serialize(a: AlertEvent & { farm_name?: string | null }) {
     const tv = (a.trigger_value ?? {}) as Record<string, unknown>;
@@ -237,8 +241,18 @@ export class AlertsService {
         }
       }
     }
-    await this.db.getRepository(Device).save(device);
+    // Targeted update: the readings never rewrite config (a rule changed meanwhile survives, an old invalid rule is not re-checked).
+    // Repository.update does not skip soft-deleted rows: deleted_at IS NULL is explicit.
+    const written = await this.db.getRepository(Device).update(
+      { id: device.id, deleted_at: IsNull() },
+      { last_seen_at: device.last_seen_at, last_value: device.last_value, status: device.status, breach_since: device.breach_since },
+    );
     await gatewayUpdate;
+    if (!written.affected) {
+      // Deleted between loading and writing: same answer as an unknown device (401), the deleted row is left as it is.
+      this.logger.warn(`ingest: device ${device.id} deleted while its reading was processed, state not updated`);
+      throw Errors.unauthenticated('Appareil inconnu ou clé invalide');
+    }
     return { accepted: true, device_id: device.id, alert_id: alert?.id ?? null };
   }
 
