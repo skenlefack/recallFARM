@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { api, listOf } from '../api/endpoints';
 import type { PackStatus } from '../api/types';
 import { HGear, HHelp, HSearch } from '../components/icons';

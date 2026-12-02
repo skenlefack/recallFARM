@@ -1,7 +1,7 @@
 /** Studio workspace — S02/S03/S04/S07 on one version of a pack (reproduces Studio.dc.html). */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, NavLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, NavLink, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError, errorMessage } from '../api/client';
 import { api, listOf } from '../api/endpoints';
 import type { ForceRequestView, PackContent, PackObject, PackVersion, ValidationIssue } from '../api/types';

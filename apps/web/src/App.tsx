@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router';
 import { AuthProvider } from './admin/auth';
 import { ToastProvider } from './components/ui';
 import Home from './pages/public/Home';

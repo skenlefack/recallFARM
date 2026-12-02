@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { api, listOf } from '../../api/endpoints';
 import { HSearch } from '../../components/icons';
 import { EmptyState, ErrorState, Pill, SkeletonRows } from '../../components/ui';

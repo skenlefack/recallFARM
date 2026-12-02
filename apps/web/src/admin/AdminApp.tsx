@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router';
 import '../styles/admin.css';
 import '../styles/studio.css';
 import { RequireAuth } from './auth';
@@ -18,7 +18,7 @@ import { Campaigns, Surveillance } from './pages/V2Pages';
 import Catalogue, { OpenPack, StudioIndex } from '../studio/Catalogue';
 import Workspace from '../studio/Workspace';
 import { EmptyState } from '../components/ui';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 
 function AdminNotFound() {
   return (

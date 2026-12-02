@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { api, listOf } from '../../api/endpoints';
 import { IconPaw } from '../../components/icons';

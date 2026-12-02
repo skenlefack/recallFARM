@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { api } from '../../api/endpoints';
 import type { Dashboard as DashboardData } from '../../api/types';
 import { GaugeBar, HexMap, WeeklyChart } from '../../components/charts';

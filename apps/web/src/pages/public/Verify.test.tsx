@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router';
 import { setTransport } from '../../api/client';
 import { mockTransport, sampleCertificatePayload } from '../../mocks/server';
 import { renderApp } from '../../test/utils';
