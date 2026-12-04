@@ -89,3 +89,19 @@ describe('index des fixtures (revue I-06 mineur 7 : un seul format, celui du scr
     expect(idx).toEqual({ updated_at: '2026-12-04T00:00:00.000Z', calls_last_run: 2, results: [expect.objectContaining({ id: 'a', data: 'pas une enveloppe' }), expect.objectContaining({ id: 'b' })] });
   });
 });
+
+describe('revue I-06 mineur 8 : base64 sur les 3 alignements et double encodage', () => {
+  it.each([0, 1, 2, 3, 4, 5])('secret encode en base64 au milieu d\'un document, decalage %i', (offset) => {
+    const doc = Buffer.concat([Buffer.from('p'.repeat(offset)), Buffer.from(`{"k":"${KEY}","z":1}`)]);
+    for (const enc of ['base64', 'base64url'] as const) {
+      const text = doc.toString(enc);
+      expect(leaksSecret(text, secrets)).toBe(true);
+      expect(leaksSecret(redactor(secrets)(text), secrets)).toBe(false);
+    }
+  });
+  it('double encodage URL', () => {
+    const twice = encodeURIComponent(encodeURIComponent(KEY));
+    expect(leaksSecret(`u=${twice}`, secrets)).toBe(true);
+    expect(redactor(secrets)(`u=${twice}`)).toBe('u=<i_space_key>');
+  });
+});

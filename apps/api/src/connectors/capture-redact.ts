@@ -14,12 +14,33 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/**
+ * base64 of a value embedded in a longer buffer depends on its offset modulo 3: for each of the 3 alignments, the
+ * characters that depend ONLY on the value's bytes (complete groups, edges dropped) are returned, std and url alphabet.
+ */
+export function base64Cores(value: string): string[] {
+  const v = Buffer.from(value, 'utf8');
+  const out: string[] = [];
+  for (let k = 0; k < 3; k++) {
+    // k filler bytes before the value: the first group made only of value bytes starts at byte ceil(k/3)*3.
+    const firstGroup = Math.ceil(k / 3) * 3;
+    const lastGroupEnd = Math.floor((k + v.length) / 3) * 3;
+    if (lastGroupEnd - firstGroup < 6) continue;
+    const b64 = Buffer.concat([Buffer.alloc(k), v]).toString('base64');
+    const core = b64.slice((firstGroup / 3) * 4, (lastGroupEnd / 3) * 4);
+    out.push(core, core.replace(/\+/g, '-').replace(/\//g, '_'));
+  }
+  return out;
+}
+
 /** Every encoded form of a value that could appear in a URL, a header, a JSON body or a log. */
 export function encodedForms(value: string): string[] {
   const forms = new Set<string>([
     value,
     encodeURIComponent(value),
+    encodeURIComponent(encodeURIComponent(value)),
     encodeURI(value),
+    ...base64Cores(value),
     JSON.stringify(value).slice(1, -1),
     Buffer.from(value, 'utf8').toString('base64'),
     Buffer.from(value, 'utf8').toString('base64url'),
