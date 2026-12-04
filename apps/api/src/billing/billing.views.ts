@@ -30,6 +30,8 @@ export class PaymentEventView {
   source: 'webhook' | 'statut' | 'operateur' | 'client';
   @ApiPropertyOptional({ type: Boolean, description: 'Administration seulement, toujours true quand present : evenement recu mais non applique (jamais montre au payeur)' }) ignored?: true;
   @ApiPropertyOptional({ enum: ['montant', 'devise'], description: 'Raison du refus (avec ignored)' }) reason?: string;
+  @ApiPropertyOptional({ type: 'object', properties: { amount_minor: { type: 'integer', nullable: true }, currency: { type: 'string', nullable: true } }, description: 'Administration seulement : montant (unite mineure, null si illisible) et devise portes par l’evenement refuse (audit d’un refus pour montant)' })
+  received?: { amount_minor: number | null; currency: string | null };
   @ApiPropertyOptional({
     enum: ['repeat_confirmed', 'late_confirm_after_resolve'],
     description: 'repeat_confirmed : nouveau paiement confirme explicitement malgre un paiement confirme recent (PAY-RECENT) ; late_confirm_after_resolve : confirmation du fournisseur apres une decision « echoue » de l’operateur',

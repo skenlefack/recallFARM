@@ -7,17 +7,10 @@ import { Payment } from '../database/entities';
 import { workflowErrors } from '../params/engine/workflows';
 import { isKept } from '../connectors/aggregator/kept';
 import { keepFields, parseStrictJson } from '../connectors/aggregator/strict-json';
-import { BillingService, keepCallbackFields, outcomeOfFailure, redirectForRaw } from './billing.service';
+import { BillingService, keepCallbackFields, outcomeOfFailure } from './billing.service';
 import { PaymentOpsService } from './payment-ops.service';
 import { PaymentProviderError } from './payment.providers';
 import { PAYMENT_WORKFLOW, paymentTransition } from './payment.workflows';
-
-describe('redirectForRaw (m-5): only scheme, host and path of a payment page are kept', () => {
-  it('drops the query and the fragment (tokens, payer data); an invalid value is dropped', () => {
-    expect(redirectForRaw('https://pay.example/checkout/abc?token=SECRET&name=Helene#frag')).toBe('https://pay.example/checkout/abc');
-    expect(redirectForRaw('not a url')).toBeUndefined();
-  });
-});
 
 describe('callback bodies marked by keepFields (m-4) and forbidden path segments (m-5)', () => {
   it('a body produced by keepFields is marked; a hand-made one (even with the same shape) is not', () => {

@@ -20,9 +20,14 @@ export class RegistryAggregatorSource implements AggregatorSource {
     return this.registry.knows(code);
   }
 
-  /** The client of the EXACT version asked (or the active one when none): never another version. Null: suspended, unavailable, not loaded. */
+  /**
+   * The client of the EXACT version asked: never another one, and NEVER the current one by default. A payment without a version for a code
+   * the database holds (a row that predates the registry) is served by no client; the status poll then flags it `a_verifier`. Null:
+   * no version asked, suspended, unavailable, not loaded.
+   */
   client(code: string, version?: number | null): AggregatorHttp | null {
-    return this.registry.peek(code, version ?? null)?.agg ?? null;
+    if (version === undefined || version === null) return null;
+    return this.registry.peek(code, version)?.agg ?? null;
   }
 
   /** Callback check: the active version, then the retired ones an open payment still refers to (D5). */

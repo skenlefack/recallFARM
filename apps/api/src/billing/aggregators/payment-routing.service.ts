@@ -151,8 +151,20 @@ export class PaymentRoutingService {
    * delay is covered by the next check. False: the payment ends `echoue` with `error_code = suspended`, in the same transaction.
    */
   async stillAdmissible(d: RouteDecision, method: string): Promise<boolean> {
+    await this.refreshState();
+    return this.admissibleNow(d, method);
+  }
+
+  /** Rereads the registry NOW (a write of this instance or another). Call it OUTSIDE any transaction: a rebuild decrypts and queries. */
+  async refreshState(): Promise<void> {
     this.registry.invalidate();
-    const s = await this.registry.current();
+    await this.registry.current();
+  }
+
+  /** The same verdict from the registry as last read, with no I/O: safe inside a transaction (after `refreshState`). */
+  admissibleNow(d: RouteDecision, method: string): boolean {
+    const s = this.registry.last();
+    if (!s) return false;
     const rt = s.aggregators.get(d.connector);
     const c = s.current.get(d.connector);
     return !s.halted && !!c && c.version === d.version && !rt?.suspended && !rt?.unavailable && c.methods.includes(method);
@@ -220,7 +232,8 @@ export class PaymentRoutingService {
   /** Methods payable in a country with what the payer must provide (GET /plans). */
   async methodsFor(country: string): Promise<Array<{ code: string; payer_fields: Array<'payer_name' | 'payer_email'>; redirect: boolean; limits: Limits; currency?: string }>> {
     const s = await this.registry.current();
-    const fileMethods = Object.keys(s.fileRouting);
+    // A file route to a code the database also holds is not a route (D1, M-3): the method is not offered, as `decide` would refuse it.
+    const fileMethods = Object.entries(s.fileRouting).filter(([, code]) => !s.knownCodes.has(code)).map(([m]) => m);
     const codes = coveredMethods(s.routes, country, fileMethods);
     return codes.map((code) => {
       const best = this.bestFor(s, country, code);
@@ -240,7 +253,7 @@ export class PaymentRoutingService {
       if (c && !rt?.suspended && !rt?.unavailable && c.methods.includes(method)) return c;
     }
     const file = s.fileRouting[method];
-    return !s.routes.length && file ? (s.current.get(file) ?? null) : null;
+    return !s.routes.length && file && !s.knownCodes.has(file) ? (s.current.get(file) ?? null) : null;
   }
 
   /** The payer fields a method asks for, normalisation included, for a country (null: method unknown here). */
@@ -268,6 +281,7 @@ export class PaymentRoutingService {
     const file = this.registry.last()?.fileRouting ?? {};
     const source: 'base' | 'fichier' | 'aucune' = rows.some((r) => r.enabled) ? 'base' : Object.keys(file).length ? 'fichier' : 'aucune';
     const warnings: string[] = [];
+    if (source === 'aucune' && config().paymentProvider === 'connector') warnings.push('aucune route : le checkout est ferme (422 PAY-SUSPENDED) tant que la table n’est pas ecrite');
     if (source === 'base') {
       for (const method of new Set(rows.map((r) => r.method))) {
         if (!rows.some((r) => r.method === method && r.enabled)) warnings.push(`${method} : aucune route active`);

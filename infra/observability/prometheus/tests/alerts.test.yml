@@ -642,6 +642,23 @@ tests:
               summary: "Un paiement attend son webhook depuis plus de 30 min"
               action: "RB-04 : rapprochement manuel, contacter l'agregateur"
 
+  - name: "PaymentWithoutRoute : mode connecteur sans route"
+    interval: 1m
+    input_series:
+      - series: "rf_payment_without_route"
+        values: "1+0x12"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: PaymentWithoutRoute
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: PaymentWithoutRoute
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Aucune route de paiement : le checkout est ferme"
+              action: "RB-13 : ecrire la table de routage (PUT /v1/admin/payment-routing) apres avoir active l'agregateur"
+
   - name: "MetricsCollectFailing : une jauge en echec"
     interval: 1m
     input_series:

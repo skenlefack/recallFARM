@@ -140,6 +140,7 @@ export class PaymentOpsService {
     const attempt = (raw.poll?.count ?? 0) + 1;
     let st: ProviderPaymentStatus | null = null;
     let error: string | null = null;
+    let forceFlag = false;
     // X4: not before `min_interval_s` since the last status request of this payment (the scheduler waits, the button gets 429).
     if (!claimed && (await this.statusWaitS(p)) > 0) return 'still_pending';
     try {
@@ -148,6 +149,9 @@ export class PaymentOpsService {
       // "non_interrogeable_sans_reference": no query sent, nothing concluded (M1).
       error = errorCode(e);
       this.logger.warn(`payment ${p.id}: statut illisible (${error})`);
+      // A payment without a recorded version for a code the database holds can never be served by a client: no point asking again, an
+      // operator decides (a_verifier).
+      if (e instanceof PaymentProviderError && e.code === 'suspended' && p.connector_version === null && p.connector && this.registry?.knows(p.connector)) forceFlag = true;
     }
     if (st && (st.status === 'confirme' || st.status === 'echoue')) {
       const res = await this.billing.applyResult(
@@ -165,7 +169,7 @@ export class PaymentOpsService {
       if (res.status === 'confirme') return 'confirmed';
       if (res.status === 'echoue') return 'failed';
     }
-    const exhausted = attempt >= cfg.paymentStatusMaxAttempts;
+    const exhausted = forceFlag || attempt >= cfg.paymentStatusMaxAttempts;
     const next = new Date(now.getTime() + nextPollDelayMin(attempt - 1, cfg.paymentStatusAfterMin, cfg.paymentStatusBackoffCapMin) * 60_000);
     const poll = { count: attempt, last_at: now.toISOString(), next_at: next.toISOString(), last: st ? st.raw_status || st.status : (error ?? 'pas_de_requete_de_statut') };
     // Conditional update: a confirmation applied meanwhile is kept.
@@ -565,12 +569,23 @@ export class PaymentOpsService {
     // database but cannot be used (key, integrity, secret, descriptor) is never checked and never replaced by a file connector: it is
     // reported, and the report is incomplete (it will be produced again).
     const snapshot = await this.registry?.current();
-    for (const a of snapshot?.aggregators.values() ?? []) {
-      if (!a.unavailable) continue;
-      report.non_verifies.push({ connector: a.code, raison: `agregateur indisponible (${a.unavailable.reason})` });
+    const reported = new Set<string>();
+    const skip = (connector: string, raison: string) => {
+      if (reported.has(connector)) return;
+      reported.add(connector);
+      report.non_verifies.push({ connector, raison });
       report.complet = false;
+    };
+    for (const a of snapshot?.aggregators.values() ?? []) {
+      if (a.unavailable) skip(a.code, `agregateur indisponible (${a.unavailable.reason})`);
     }
-    for (const connector of this.provider.connectors?.() ?? []) {
+    // Every connector of the day's payments is looked at, not only the loaded ones: a payment whose code has no loaded connector (archived,
+    // withdrawn, unavailable) is never verified, never replaced by a file homonym, and the report says so.
+    const loaded = new Set(this.provider.connectors?.() ?? []);
+    for (const code of new Set(payments.map((p) => p.connector).filter((c): c is string => !!c))) {
+      if (!loaded.has(code)) skip(code, snapshot?.knownCodes.has(code) ? 'agregateur archive ou sans version chargee : paiements du jour non verifies' : 'aucun connecteur charge pour ce code : paiements du jour non verifies');
+    }
+    for (const connector of loaded) {
       const ours = payments.filter((p) => p.connector === connector);
       try {
         const list = this.provider.list ? await this.provider.list(connector, day, from, to) : null;

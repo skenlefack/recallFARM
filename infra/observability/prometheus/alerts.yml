@@ -249,6 +249,29 @@ groups:
         annotations:
           summary: "Un paiement attend son webhook depuis plus de 30 min"
           action: "RB-04 : rapprochement manuel, contacter l'agregateur"
+      - alert: PaymentWithoutRoute
+        # Mode connecteur sans aucune route (ni routing.payment du fichier, ni table en base) : le checkout repond 422 PAY-SUSPENDED (premier deploiement, RB-13).
+        expr: max(rf_payment_without_route) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Aucune route de paiement : le checkout est ferme"
+          action: "RB-13 : ecrire la table de routage (PUT /v1/admin/payment-routing) apres avoir active l'agregateur"
+      - alert: PaymentAggregatorUnavailable
+        # Cle maitresse absente, integrite invalide, secret indechiffrable ou descripteur actif refuse au chargement : nouveaux paiements refuses (PAY-SUSPENDED).
+        expr: max(rf_payment_aggregators_unavailable) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Un agregateur de paiement est indisponible (nouveaux paiements refuses)"
+          action: "Admin > Agregateurs (raison affichee), docs/DEPLOIEMENT.md 10 (trousseau, integrite)"
+      - alert: PaymentRegistryReloadFailing
+        expr: increase(rf_payment_registry_reload_failures_total[15m]) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Le registre des paiements ne se recharge pas (derniere configuration conservee ou ligne empoisonnee)"
+          action: "Journaux de l'API (service PaymentRegistry), ecriture recente de la configuration des agregateurs"
       - alert: RemindersRecomputeFailing
         # Le compteur doit etre initialise a 0 au demarrage de l'API (sinon increase() rate le premier echec).
         expr: increase(rf_reminders_recompute_failures_total[30m]) > 0

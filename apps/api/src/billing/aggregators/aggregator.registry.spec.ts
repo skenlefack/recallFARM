@@ -64,6 +64,7 @@ function setup(over: { issues?: Array<{ path: string; rule: string; message: str
         return [{ generation: String(state.generation) }];
       }
       if (/FROM payments/.test(sql)) return state.openPayments;
+      if (/SELECT code FROM payment_aggregators/.test(sql)) return state.aggregators.map((a) => ({ code: a.code }));
       throw new Error(`unexpected sql ${sql}`);
     }),
     getRepository: (e: unknown) => repos.get(e),
@@ -77,7 +78,7 @@ function setup(over: { issues?: Array<{ path: string; rule: string; message: str
     (over.fileConfig ?? { connectors: { filecon: { base_url: 'http://127.0.0.1:1', payment: { initiate: { url: '/p', result: { ref: 'r' } }, webhook: { status: 's', status_map: {} } } }, other: { base_url: 'http://127.0.0.1:1', payment: { initiate: { url: '/p', result: { ref: 'r' } }, webhook: { status: 's', status_map: {} } } } }, routing: { payment: { orange_money: 'filecon' } } }) as never,
   );
   const integrity = box ?? new NoKeyringIntegrity();
-  const metrics = { paymentRegistryReloadFailures: { inc: jest.fn() }, paymentAggregatorsUnavailable: { set: jest.fn() } };
+  const metrics = { paymentRegistryReloadFailures: { inc: jest.fn() }, paymentAggregatorsUnavailable: { set: jest.fn() }, paymentWithoutRoute: { set: jest.fn() } };
   const registry = new PaymentRegistry(ds as never, file, over.verify ? { sign: () => ({ integrity: '', integrity_kid: '' }), verify: over.verify } : integrity, { template: () => null, list: () => [] }, new PaymentSecretVault(box), { validate: jest.fn(() => over.issues ?? []) }, metrics as never);
   return { box, state, counts, ds, registry, built, metrics, validate: (registry as unknown as { validator: { validate: jest.Mock } }).validator.validate };
 }
@@ -235,14 +236,32 @@ describe('generation and cache (D5)', () => {
     now += CACHE_MS + 1;
     expect((await t.registry.current()).generation).toBe(2);
 
+    // First build ever failing: CLOSED (global halt, the codes the database holds known), never "the file alone"; retried after the delay.
     const cold = setup();
+    addAggregator(cold, { code: 'filecon' });
     cold.state.failQuery = true;
     const s = await cold.registry.current();
     expect(s.generation).toBe(-1);
-    expect([...s.current.keys()].sort()).toEqual(['filecon', 'other']);
+    expect(s.halted).toMatchObject({ reason: 'registre des paiements non charge' });
+    // The fallback query failed too: every payment connector of the FILE counts as known (the most closed answer).
+    expect([...s.knownCodes].sort()).toEqual(['filecon', 'other']);
+    expect(s.current.size).toBe(0);
     cold.state.failQuery = false;
     now += CACHE_MS + 1;
     expect((await cold.registry.current()).generation).toBe(1);
+  });
+
+  it('m-1: after a failure the delay is respected: callbacks in a flood do not trigger a rebuild each', async () => {
+    const t = setup();
+    addAggregator(t);
+    t.state.failQuery = true;
+    await t.registry.current();
+    const before = t.ds.query.mock.calls.length;
+    for (let i = 0; i < 20; i++) await t.registry.current();
+    expect(t.ds.query.mock.calls.length).toBe(before);
+    now += CACHE_MS + 1;
+    await t.registry.current();
+    expect(t.ds.query.mock.calls.length).toBeGreaterThan(before);
   });
 
   it('useFetch() forces a rebuild with the new fetch', async () => {
@@ -291,11 +310,12 @@ describe('aggregator unavailable (D1): key, integrity, secret, build', () => {
     addAggregator(t);
     t.state.versions[0].secret_generations = { 'Bad Name': 1 } as never;
     expect(await reasonOf(t)).toBe('integrite_invalide');
+    // Any other error is not swallowed silently, and it does not freeze the registry: THIS aggregator is unavailable, the failure is counted.
     const boom = setup({ verify: () => { throw new TypeError('bug'); } });
     addAggregator(boom);
-    boom.state.generation = 1;
-    const s = await boom.registry.current(); // the rebuild throws: previous registry (none) -> file only, failure counted
-    expect(s.generation).toBe(-1);
+    const s = await boom.registry.current();
+    expect(s.generation).toBe(1);
+    expect(s.aggregators.get('agg')!.unavailable).toMatchObject({ reason: 'rechargement_echoue' });
     expect(boom.metrics.paymentRegistryReloadFailures.inc).toHaveBeenCalled();
   });
 
@@ -338,11 +358,11 @@ describe('aggregator unavailable (D1): key, integrity, secret, build', () => {
 });
 
 describe('every active version is validated again at load (fail closed)', () => {
-  it('a version the complete validator refuses is unavailable (descripteur_invalide), alerted, never loaded; the others and the file are untouched', async () => {
+  it('a version the complete validator refuses is unavailable (rechargement_echoue, the contract value), alerted, never loaded; the others and the file are untouched', async () => {
     const t = setup({ issues: [{ path: 'payment.initiate.url', rule: 'PAY-AGG-HOST', message: 'hote non autorise' }] });
     addAggregator(t);
     const s = await t.registry.current();
-    expect(s.aggregators.get('agg')!.unavailable).toMatchObject({ reason: 'descripteur_invalide' });
+    expect(s.aggregators.get('agg')!.unavailable).toMatchObject({ reason: 'rechargement_echoue' });
     expect(s.current.has('agg')).toBe(false);
     expect(s.current.has('filecon')).toBe(true);
     expect(t.built).toHaveLength(0);
@@ -354,6 +374,70 @@ describe('every active version is validated again at load (fail closed)', () => 
     addAggregator(t);
     await t.registry.current();
     expect(t.validate).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mode: 'integration', forbidEnv: true, secretValues: { k: 'SECRET-VALUE-0123456789' }, importedSecrets: ['k'] }));
+  });
+});
+
+describe('M2: one poisoned row does not freeze the registry', () => {
+  it('an aggregator whose load throws is unavailable; the others, the routes and the GLOBAL HALT are applied, and the halt takes effect within 2 s', async () => {
+    let now = 1_800_000_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const t = setup();
+    addAggregator(t, { code: 'good' });
+    addAggregator(t, { id: AGG2, code: 'poison', desc: descriptor({ redirect_hosts: ['poison.example'] }) });
+    // The row passes the integrity and decryption, then the load of THIS aggregator throws (here the validator, standing for any bug on a row).
+    t.validate.mockImplementation((d: { redirect_hosts?: string[] }) => {
+      if (d.redirect_hosts?.[0] === 'poison.example') throw new TypeError('poisoned row');
+      return [];
+    });
+    t.state.settings.push({ breaker_window_s: 300, breaker_min_calls: 5, breaker_failure_ratio_pct: 50, breaker_open_s: 120, initiate_budget_s: 25, halted_at: null });
+    let s = await t.registry.current();
+    expect(s.current.has('good')).toBe(true);
+    expect(s.aggregators.get('poison')!.unavailable).toMatchObject({ reason: 'rechargement_echoue' });
+    expect(s.halted).toBeNull();
+    // The administrator halts: the poisoned row is still there, the halt is read and applied at the next delay (<= 2 s).
+    t.state.settings[0].halted_at = new Date('2026-12-04T10:00:00Z');
+    t.state.generation = 2;
+    now += CACHE_MS + 1;
+    s = await t.registry.current();
+    expect(s.halted).not.toBeNull();
+    expect(s.current.has('good')).toBe(true);
+    expect(t.metrics.paymentRegistryReloadFailures.inc).toHaveBeenCalled();
+  });
+
+  it('a poisoned version of an OPEN payment is skipped with a log, the rest is loaded', async () => {
+    const t = setup();
+    addAggregator(t, { version: 2 });
+    t.state.openPayments = [{ connector: 'agg', connector_version: 1 }];
+    const d1 = descriptor({ redirect_hosts: ['poison.example'] });
+    const signed = t.box!.sign(versionIntegrityPayload(AGG, 1, { descriptor: d1 as never, mode: 'integration', params: {}, secret_generations: { k: 1 } }));
+    t.state.versions.push({ id: 'v1', aggregator_id: AGG, version: 1, state: 'retiree', descriptor: d1 as never, mode: 'integration', params: {}, secret_generations: { k: 1 }, integrity: signed.integrity, integrity_kid: signed.integrity_kid });
+    t.validate.mockImplementation((d: { redirect_hosts?: string[] }) => {
+      if (d.redirect_hosts?.[0] === 'poison.example') throw new TypeError('poisoned');
+      return [];
+    });
+    const s = await t.registry.current();
+    expect(s.current.get('agg')!.version).toBe(2);
+    expect(s.versions.has('agg@1')).toBe(false);
+  });
+});
+
+describe('M1: the FIRST build fails, with a file homonym of a database code', () => {
+  it('closed snapshot: halted, the database codes known (fallback query), no file connector under that code, no verifier; the others stay known too when the query also fails', async () => {
+    const t = setup();
+    addAggregator(t, { code: 'filecon' });
+    // The main build fails (aggregators repo), the minimal code query still answers.
+    const repo = (t.ds.getRepository(PaymentAggregator) as { find: () => Promise<unknown> });
+    repo.find = async () => {
+      throw new Error('poison');
+    };
+    const s = await t.registry.current();
+    expect(s.generation).toBe(-1);
+    expect(s.halted).not.toBeNull();
+    expect(s.current.has('filecon')).toBe(false);
+    expect(s.current.has('other')).toBe(true); // not a database code: the file connector stays
+    expect(t.registry.knows('filecon')).toBe(true);
+    expect(t.registry.verifiersSync('filecon')).toEqual([]);
+    expect(await t.registry.connectorFor('filecon', null)).toBeNull();
   });
 });
 

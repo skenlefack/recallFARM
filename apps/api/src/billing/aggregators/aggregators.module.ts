@@ -1,4 +1,4 @@
-import { Global, Module } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { AGGREGATOR_SOURCE } from '../../connectors/aggregator/source';
 import { RegistryAggregatorSource } from './aggregator.source';
 import type { SecretBox } from '../../common/security/secret-box';
@@ -20,7 +20,6 @@ import { PAYMENT_SECRET_ENV, PaymentSecretsService } from './secrets.service';
  * The sealed box of S-01 is loaded ONCE at start-up (`PAYMENT_SECRET_BOX`, null without a usable keyring) and is also the integrity key of
  * the versions; without it `NoKeyringIntegrity` refuses (PAY-AGG-KEYRING). The validator is the complete one of I-06 (`isComplete`).
  */
-@Global()
 @Module({
   controllers: [AggregatorController, PaymentTemplatesController, PaymentRoutingController, PaymentSecretsController, PaymentKeyringController],
   providers: [
@@ -38,6 +37,7 @@ import { PAYMENT_SECRET_ENV, PaymentSecretsService } from './secrets.service';
     { provide: DESCRIPTOR_VALIDATOR, useClass: AggregatorDescriptorValidator },
     { provide: PAYMENT_TEMPLATES, useFactory: () => new FileTemplateSource() },
   ],
-  exports: [AggregatorService, PaymentSecretVault, PaymentRegistry, RegistryAggregatorSource, AGGREGATOR_SOURCE, PaymentBreaker, PaymentRoutingService, PAYMENT_SECRET_BOX, PAYMENT_INTEGRITY, PAYMENT_TEMPLATES],
+  // Only what other modules use: the registry and the routing (billing), the source (callback route), the sealed box (billing seals the page URL).
+  exports: [PaymentRegistry, RegistryAggregatorSource, AGGREGATOR_SOURCE, PaymentRoutingService, PAYMENT_SECRET_BOX],
 })
 export class PaymentAggregatorsModule {}

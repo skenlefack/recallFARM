@@ -59,6 +59,11 @@ export class MetricsService {
     help: 'Agregateurs de la base indisponibles (cle maitresse absente, integrite invalide, secret indechiffrable)',
     registers: [this.registry],
   });
+  readonly paymentWithoutRoute = new Gauge({
+    name: 'rf_payment_without_route',
+    help: '1 : mode connecteur sans aucune route (ni routing.payment du fichier, ni table de routage) : le checkout repond 422 PAY-SUSPENDED',
+    registers: [this.registry],
+  });
   readonly paymentRefusals = new Counter({
     name: 'rf_payment_refusals_total',
     help: 'Nouveaux paiements refuses avant tout appel a un agregateur, par regle (PAY-SUSPENDED, PAY-LIMIT) et cause (arret, suspendu, disjoncteur, plafond, montant)',

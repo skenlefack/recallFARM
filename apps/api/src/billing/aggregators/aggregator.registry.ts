@@ -35,7 +35,8 @@ import { Limits, RouteRow } from './payment-routing.logic';
  */
 export const CACHE_MS = 2000;
 
-export type UnavailableReason = 'cle_maitresse_absente' | 'integrite_invalide' | 'secret_indechiffrable' | 'rechargement_echoue' | 'descripteur_invalide';
+/** The four values of the contract (`AggregatorSummaryView.unavailable.reason`): no other value is ever emitted. */
+export type UnavailableReason = 'cle_maitresse_absente' | 'integrite_invalide' | 'secret_indechiffrable' | 'rechargement_echoue';
 
 export interface LoadedConnector {
   code: string;
@@ -107,6 +108,8 @@ const limitsOf = (v: unknown): Limits => {
   return out;
 };
 
+type LoadOutcome = { connector: LoadedConnector } | { reason: UnavailableReason };
+
 @Injectable()
 export class PaymentRegistry implements OnModuleInit {
   private readonly log = new Logger('PaymentRegistry');
@@ -137,6 +140,7 @@ export class PaymentRegistry implements OnModuleInit {
 
   /** Replaces the fetch of the aggregator clients (tests only: a fake aggregator cannot be reached through the egress guard). */
   useFetch(f: EgressFetch): void {
+    if (process.env.NODE_ENV !== 'test') throw new Error('useFetch : reserve aux tests (NODE_ENV=test)');
     this.fetchOverride = f;
     this.mustRebuild = true;
     this.invalidate();
@@ -149,7 +153,8 @@ export class PaymentRegistry implements OnModuleInit {
 
   /** The registry as of at most `CACHE_MS` ago. Never throws: a failed rebuild answers the previous registry. */
   async current(): Promise<RegistrySnapshot> {
-    if (this.snap && !this.mustRebuild && Date.now() - this.checkedAt < CACHE_MS) return this.snap;
+    // The delay is respected even after a failure (a flood of callbacks must not trigger a rebuild each): `invalidate()` is the way to force it.
+    if (this.snap && Date.now() - this.checkedAt < CACHE_MS) return this.snap;
     if (this.refreshing) return this.refreshing;
     this.refreshing = this.refresh().finally(() => {
       this.refreshing = null;
@@ -185,8 +190,9 @@ export class PaymentRegistry implements OnModuleInit {
         // Retried at the next delay, not at every call; the previous registry keeps serving.
         return this.snap;
       }
-      // First build ever: nothing to fall back on. The providers file alone, no database aggregator, retried at the next call.
-      this.snap = this.fileOnly();
+      // First build ever: nothing to fall back on, and the file must NOT stand in for the database: CLOSED by default (global halt, every
+      // code the database holds is known). Retried at the next delay.
+      this.snap = await this.closedSnapshot();
       this.mustRebuild = true;
       return this.snap;
     }
@@ -194,6 +200,16 @@ export class PaymentRegistry implements OnModuleInit {
 
   private publishMetrics(s: RegistrySnapshot): void {
     this.metrics?.paymentAggregatorsUnavailable.set([...s.aggregators.values()].filter((a) => a.unavailable).length);
+    this.metrics?.paymentWithoutRoute.set(this.noRoute(s) ? 1 : 0);
+  }
+
+  /** Connector mode and nothing routes payments: the file routes nothing and the table is empty. The checkout is closed (PAY-SUSPENDED). */
+  noRoute(s: RegistrySnapshot = this.snap ?? this.emptyForCheck()): boolean {
+    return config().paymentProvider === 'connector' && Object.keys(s.fileRouting).length === 0 && s.routes.length === 0;
+  }
+
+  private emptyForCheck(): RegistrySnapshot {
+    return { fileRouting: {}, routes: [] } as unknown as RegistrySnapshot;
   }
 
   /* ------------------------------ lookups ------------------------------ */
@@ -256,10 +272,24 @@ export class PaymentRegistry implements OnModuleInit {
 
   /* ------------------------------ rebuild ------------------------------ */
 
-  private fileOnly(): RegistrySnapshot {
+  /**
+   * Registry when the FIRST build failed: nothing is loaded and nothing is open. Global halt (no new payment), and every code the database
+   * holds is known (so the file never verifies a callback, answers a status or routes for a homonym). The codes come from a minimal query;
+   * if even that fails, every payment connector of the file counts as known: the most closed of the two.
+   */
+  private async closedSnapshot(): Promise<RegistrySnapshot> {
+    let known: Set<string>;
+    try {
+      const rows: Array<{ code: string }> = await this.ds.query(`SELECT code FROM payment_aggregators`);
+      known = new Set(rows.map((r) => r.code));
+    } catch (e) {
+      this.log.error(`codes des agregateurs illisibles (${(e as Error).name}) : tous les connecteurs de paiement du fichier sont tenus pour connus`);
+      known = new Set(Object.entries(this.file.config.connectors).filter(([, c]) => c.payment).map(([n]) => n));
+    }
     const s: RegistrySnapshot = {
-      generation: -1, builtAt: Date.now(), current: new Map(), versions: new Map(), aggregators: new Map(), routes: [], settings: DEFAULT_SETTINGS, halted: null,
-      fileRouting: { ...(this.file.config.routing?.payment ?? {}) }, shadowed: [], knownCodes: new Set(),
+      generation: -1, builtAt: Date.now(), current: new Map(), versions: new Map(), aggregators: new Map(), routes: [], settings: DEFAULT_SETTINGS,
+      halted: { at: new Date(), by: null, reason: 'registre des paiements non charge' },
+      fileRouting: { ...(this.file.config.routing?.payment ?? {}) }, shadowed: [], knownCodes: known,
     };
     this.addFileConnectors(s);
     return s;
@@ -309,8 +339,16 @@ export class PaymentRegistry implements OnModuleInit {
       const runtime: AggregatorRuntime = { code: a.code, state: a.state, activeVersion: a.active_version, suspended: a.state === 'suspendu', unavailable: null };
       s.aggregators.set(a.code, runtime);
       if (a.active_version === null) continue;
-      const v = await this.ds.getRepository(PaymentAggregatorVersion).findOne({ where: { aggregator_id: a.id, version: a.active_version } });
-      const out = v ? await this.loadOne(a, v) : ({ reason: 'rechargement_echoue' } as const);
+      // One poisoned row must not freeze the registry (global halt, routes, the other aggregators): it makes THIS aggregator unavailable.
+      let out: LoadOutcome;
+      try {
+        const v = await this.ds.getRepository(PaymentAggregatorVersion).findOne({ where: { aggregator_id: a.id, version: a.active_version } });
+        out = v ? await this.loadOne(a, v) : { reason: 'rechargement_echoue' };
+      } catch (e) {
+        this.log.error(`agregateur ${a.code} : chargement en erreur (${(e as Error).name}), indisponible, les autres sont charges`);
+        this.metrics?.paymentRegistryReloadFailures.inc();
+        out = { reason: 'rechargement_echoue' };
+      }
       if ('reason' in out) {
         runtime.unavailable = this.markUnavailable(a.code, out.reason);
         continue;
@@ -328,10 +366,14 @@ export class PaymentRegistry implements OnModuleInit {
       const key = `${o.connector}@${o.connector_version}`;
       if (s.versions.has(key)) continue;
       const a = aggs.find((x) => x.code === o.connector);
-      const v = a ? await this.ds.getRepository(PaymentAggregatorVersion).findOne({ where: { aggregator_id: a.id, version: o.connector_version } }) : null;
-      if (!a || !v) continue;
-      const out = await this.loadOne(a, v);
-      if ('connector' in out) s.versions.set(key, out.connector);
+      try {
+        const v = a ? await this.ds.getRepository(PaymentAggregatorVersion).findOne({ where: { aggregator_id: a.id, version: o.connector_version } }) : null;
+        if (!a || !v) continue;
+        const out = await this.loadOne(a, v);
+        if ('connector' in out) s.versions.set(key, out.connector);
+      } catch (e) {
+        this.log.error(`version ${key} d'un paiement ouvert : chargement en erreur (${(e as Error).name}), non chargee`);
+      }
     }
     // File connectors: a database aggregator of the same code wins (log error), the others are kept untouched.
     for (const name of Object.keys(this.file.config.connectors)) {
@@ -359,7 +401,7 @@ export class PaymentRegistry implements OnModuleInit {
   }
 
   /** Integrity, secrets, connector of one version of the database. `reason` when it cannot be used. */
-  private async loadOne(a: PaymentAggregator, v: PaymentAggregatorVersion): Promise<{ connector: LoadedConnector } | { reason: UnavailableReason }> {
+  private async loadOne(a: PaymentAggregator, v: PaymentAggregatorVersion): Promise<LoadOutcome> {
     if (!v.integrity || !v.integrity_kid || v.mode === null) return { reason: 'integrite_invalide' };
     try {
       const ok = this.integrity.verify(versionIntegrityPayload(a.id, v.version, { descriptor: v.descriptor, mode: v.mode, params: v.params, secret_generations: v.secret_generations }), v.integrity, v.integrity_kid);
@@ -389,7 +431,8 @@ export class PaymentRegistry implements OnModuleInit {
     });
     if (issues.length) {
       this.log.error(`ALERTE agregateur ${a.code} v${v.version} : descripteur actif invalide (${issues.length} point(s), ex. ${issues[0].rule} a ${issues[0].path || 'racine'}) : indisponible`);
-      return { reason: 'descripteur_invalide' };
+      // Closest value of the contract: the version could not be loaded (the alert line names the rule that refused it).
+      return { reason: 'rechargement_echoue' };
     }
     try {
       // Execution client of the version (I-09): references resolved by the restricted resolver (R1, R9 at run time, no environment: the

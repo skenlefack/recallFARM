@@ -144,8 +144,9 @@ describe('after the insertion: state re-check, daily cap, outcome', () => {
       snapshot({ connectors: [] }),
       snapshot({ connectors: [connector('agg', { methods: [] })] }),
     ]) {
-      t.registry.current.mockResolvedValueOnce(snap);
+      t.registry.last.mockReturnValue(snap);
       expect(await t.svc.stillAdmissible(d, 'mtn_momo')).toBe(false);
+      expect(t.svc.admissibleNow(d, 'mtn_momo')).toBe(false); // the same verdict with no I/O (inside the transaction)
     }
   });
 

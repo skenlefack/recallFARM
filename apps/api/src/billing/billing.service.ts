@@ -12,6 +12,8 @@ import { checkPayerValue } from '../connectors/aggregator-validation';
 import { hasForbiddenSegment, isKept } from '../connectors/aggregator/kept';
 import { getPath } from '../connectors/template';
 import { PaymentRegistry } from './aggregators/aggregator.registry';
+import { PAYMENT_SECRET_BOX } from './aggregators/secrets.box';
+import type { SecretBox } from '../common/security/secret-box';
 import { OutcomeClass } from './aggregators/payment-breaker';
 import { PaymentRoutingService, RouteDecision } from './aggregators/payment-routing.service';
 import { EntitlementsService } from './entitlements.service';
@@ -61,8 +63,17 @@ export interface PaymentEvent {
   source: PaymentEventSource;
   /** Administration only: event received but not applied. */
   ignored?: true;
+  /** Administration only: what the refused event carried (amount in minor units, null when unreadable; currency), for the audit of an amount refusal. */
+  received?: { amount_minor: number | null; currency: string | null };
   reason?: IgnoredReason;
   detail?: EventDetail;
+}
+
+/** The amount and currency a refused event carried, as stored by `decide`; anything else is dropped. */
+function receivedOf(v: unknown): { received?: { amount_minor: number | null; currency: string | null } } {
+  if (!v || typeof v !== 'object') return {};
+  const { amount_minor, currency } = v as { amount_minor?: unknown; currency?: unknown };
+  return { received: { amount_minor: typeof amount_minor === 'number' && Number.isFinite(amount_minor) ? amount_minor : null, currency: typeof currency === 'string' ? currency.slice(0, 8) : null } };
 }
 
 const SOURCES: PaymentEventSource[] = ['webhook', 'statut', 'operateur', 'client'];
@@ -80,13 +91,13 @@ export function paymentEvents(raw: unknown, view: 'payeur' | 'admin' = 'payeur')
   if (!Array.isArray(events)) return [];
   return events.flatMap((e): PaymentEvent[] => {
     if (!e || typeof e !== 'object') return [];
-    const { at, status, source, ignored, reason, detail } = e as { at?: unknown; status?: unknown; source?: unknown; ignored?: unknown; reason?: unknown; detail?: unknown };
+    const { at, status, source, ignored, reason, detail, received } = e as { at?: unknown; status?: unknown; source?: unknown; ignored?: unknown; reason?: unknown; detail?: unknown; received?: unknown };
     if (typeof at !== 'string' || typeof status !== 'string') return [];
     const src = SOURCES.includes(source as PaymentEventSource) ? (source as PaymentEventSource) : 'webhook';
     const det = DETAILS.includes(detail as EventDetail) ? { detail: detail as EventDetail } : {};
     if (ignored === true) {
       if (view === 'payeur') return [];
-      return [{ at, status, source: src, ignored: true, ...(REASONS.includes(reason as IgnoredReason) ? { reason: reason as IgnoredReason } : {}), ...det }];
+      return [{ at, status, source: src, ignored: true, ...(REASONS.includes(reason as IgnoredReason) ? { reason: reason as IgnoredReason } : {}), ...receivedOf(received), ...det }];
     }
     return [{ at, status, source: src, ...det }];
   });
@@ -131,19 +142,8 @@ export function keepCallbackFields(body: unknown, keep: readonly string[]): Reco
   return Object.keys(out).length ? out : null;
 }
 
-/**
- * What is kept of a payment page URL in `payments.raw`: scheme, host and path. The query and the fragment (session token, payer data) are
- * never stored; the answer of the checkout carries the full URL once, a replay gets the stored short form.
- */
-export function redirectForRaw(url: string): string | undefined {
-  try {
-    const u = new URL(url);
-    return `${u.origin}${u.pathname}`;
-  } catch {
-    // Not a URL: nothing is kept (a value of the aggregator that is not a URL is dropped, not an error of ours).
-    return undefined;
-  }
-}
+/** Statuses in which a payment page may still be served to its payer; the sealed URL is purged when the payment leaves them. */
+const REDIRECT_OPEN = ['initie', 'en_attente'];
 
 /**
  * Outcome class of an initiation that failed (contract OutcomeClass), as the provider exposes it (`initiationStep`, X3): what the breaker
@@ -178,6 +178,8 @@ export class BillingService implements OnApplicationBootstrap {
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     @Optional() private readonly routing?: PaymentRoutingService,
     @Optional() private readonly registry?: PaymentRegistry,
+    /** Sealed box of S-01 (null without a usable keyring): seals the payment page URL kept for a replay. */
+    @Optional() @Inject(PAYMENT_SECRET_BOX) private readonly box?: SecretBox | null,
   ) {
     if (provider instanceof SimulatorPaymentProvider) {
       provider.onAutoConfirm = async (id) => {
@@ -189,13 +191,21 @@ export class BillingService implements OnApplicationBootstrap {
   /** Routed method codes absent from every published country pack are reported at start-up (m12). */
   async onApplicationBootstrap(): Promise<void> {
     if (config().openapiExport) return;
-    // Connector mode: something must route payments, in the providers file (`routing.payment`) or in the table of the database. Without
-    // either, every checkout would answer PAY-SUSPENDED: refuse to start (the check that `routing.payment absent` used to be).
+    // Connector mode: something should route payments, in the providers file (`routing.payment`) or in the table of the database. On a first
+    // deployment the table is empty while the aggregator is in the database (RB-13): the API STARTS, the checkout stays closed (422
+    // PAY-SUSPENDED), the administration can write the table. An error log, the gauge `rf_payment_without_route` (alert PaymentWithoutRoute)
+    // and the `warnings` of GET /admin/payment-routing say so. Only a real inconsistency refuses to start: the file routes a method to a
+    // connector the file does not describe.
     let routed = this.provider.methods?.();
     if (config().paymentProvider === 'connector' && this.registry) {
       const snap = await this.registry.current();
+      for (const [method, connector] of Object.entries(snap.fileRouting)) {
+        if (!snap.current.has(connector) && !snap.knownCodes.has(connector)) {
+          throw new Error(`PAYMENT_PROVIDER=connector : routing.payment.${method} designe le connecteur ${connector}, absent de PROVIDERS_CONFIG(_FILE) et de la base`);
+        }
+      }
       routed = [...new Set([...Object.keys(snap.fileRouting), ...snap.routes.map((r) => r.method)])];
-      if (!routed.length) throw new Error('PAYMENT_PROVIDER=connector mais aucune route : ni routing.payment de PROVIDERS_CONFIG(_FILE), ni table de routage en base');
+      if (this.registry.noRoute(snap)) this.logger.error('ALERTE paiement sans route : ni routing.payment du fichier ni table de routage en base. Le checkout repond 422 PAY-SUSPENDED ; ecrire la table (PUT /v1/admin/payment-routing)');
     }
     if (!routed?.length) return;
     try {
@@ -382,6 +392,8 @@ export class BillingService implements OnApplicationBootstrap {
     // a per-payer lock: concurrent checkouts of a payer are decided one after the other. The partial unique
     // index payments_open_payer_uq stays the last guard (two simultaneous checkouts give one payment).
     const labelOf = (code: string | null) => catalog.plans.find((p) => p.code === code)?.label ?? code ?? '';
+    // The state is reread HERE, outside the transaction (a rebuild queries and decrypts); inside, the verdict reads the registry as just read.
+    if (decision) await this.routing!.refreshState();
     // A half-open breaker lets ONE payment through as the trial: if it ends before the call (replay, PAY-OPEN, refusal), the trial goes back.
     let started = false;
     try {
@@ -428,7 +440,7 @@ export class BillingService implements OnApplicationBootstrap {
           const created = r.raw.length > 0;
           if (created && decision) {
             // The state may have changed since the decision (halt, suspension): the payment then ends `echoue` (suspended), no call.
-            if (!(await this.routing!.stillAdmissible(decision, input.method))) {
+            if (!this.routing!.admissibleNow(decision, input.method)) {
               await this.endWithoutCall(m, id, 'suspended');
               return { created, refused: { code: 'suspended' } };
             }
@@ -499,7 +511,7 @@ export class BillingService implements OnApplicationBootstrap {
       await this.settle(
         id,
         { status: 'en_attente', provider_ref: init.provider_ref },
-        { ussd_push: init.ussd_push, outcome: 'accepte', ...(init.redirect_url && redirectForRaw(init.redirect_url) ? { redirect_url: redirectForRaw(init.redirect_url) } : {}) },
+        { ussd_push: init.ussd_push, outcome: 'accepte', ...this.sealedRedirect(id, init.redirect_url) },
         init.connector,
       );
       return {
@@ -635,7 +647,7 @@ export class BillingService implements OnApplicationBootstrap {
     const same =
       p.payer_type === input.account_type && p.payer_id === input.account_id && p.plan === plan && p.period === period && p.method === input.method && p.phone === input.phone;
     if (!same) throw Errors.conflict('Identifiant de paiement déjà utilisé pour une autre demande', { rule: 'PAY-IDEMPOTENCY' });
-    const raw = (p.raw ?? {}) as { error_code?: string; ussd_push?: boolean; redirect_url?: string };
+    const raw = (p.raw ?? {}) as { error_code?: string; ussd_push?: boolean; redirect_enc?: { kid: string; envelope: string } };
     if (p.status === 'echoue' && raw.error_code === 'limit') throw Errors.business('PAY-LIMIT', 'Ce montant n’est pas accepté pour ce moyen de paiement.', { method: p.method, replayed: true });
     if (p.status === 'echoue' && raw.error_code === 'suspended') throw Errors.business('PAY-SUSPENDED', 'Le paiement est momentanément indisponible. Réessayez plus tard.', { method: p.method, replayed: true });
     if (p.status === 'echoue') {
@@ -653,7 +665,9 @@ export class BillingService implements OnApplicationBootstrap {
       payment_id: p.id,
       status: ['initie', 'en_attente'].includes(p.status) ? ('initie' as const) : p.status,
       ussd_push: raw.ussd_push ?? true,
-      ...(raw.redirect_url ? { redirect_url: raw.redirect_url } : {}),
+      // The full page URL (its query carries the session token) is served again ONLY to the creator, while the payment is open: the
+      // initiation is never run twice.
+      ...this.openRedirect(p, raw.redirect_enc),
       amount: { amount_minor: Number(p.amount_minor), currency: p.currency },
       provider_ref: p.provider_ref,
       replayed: true,
@@ -775,7 +789,7 @@ export class BillingService implements OnApplicationBootstrap {
       const events = Array.isArray(raw.events) ? raw.events : [];
       // Provider events keep only the `keep_fields` of the connector (N13): names, emails and phones never reach `raw`. Our own events carry what we wrote.
       const body = from.source === 'operateur' || from.source === 'client' || isKept(from.body) ? (from.body ?? null) : keepCallbackFields(from.body, this.keepFieldsOf(found, from));
-      event = { at: new Date().toISOString(), status: input.status, source: from.source, ...(ignored ? { ignored: true, reason: ignored } : {}), body };
+      event = { at: new Date().toISOString(), status: input.status, source: from.source, ...(ignored ? { ignored: true, reason: ignored, received: { amount_minor: from.amount_minor !== undefined && Number.isFinite(from.amount_minor) ? from.amount_minor : null, currency: from.currency ?? null } } : {}), body };
       found.raw = { ...found.raw, events: [...events, event].slice(-20) };
       // An operator decision is remembered: a later provider confirmation must be reviewed.
       if (from.source === 'operateur') found.raw = { ...found.raw, resolved: { outcome: ok ? 'confirme' : 'echoue', at: event.at } };
@@ -798,6 +812,7 @@ export class BillingService implements OnApplicationBootstrap {
     }
     if (!ok) {
       found.status = 'echoue';
+      this.purgeRedirect(found);
       await repo.save(found);
       return { p: found, refused: null };
     }
@@ -811,6 +826,7 @@ export class BillingService implements OnApplicationBootstrap {
       warnings.push(`payment ${found.id}: confirmation apres decision operateur "echoue" : a revoir (needs_review)`);
     }
     found.status = 'confirme';
+    this.purgeRedirect(found);
     found.paid_at = new Date();
     found.fees_minor = input.fees_minor ?? null;
     if (found.purpose === 'test') {
@@ -824,6 +840,40 @@ export class BillingService implements OnApplicationBootstrap {
     await repo.save(found);
     this.logger.log(`payment ${found.id} confirmed → ${found.payer_type}:${found.payer_id} ${found.plan}`);
     return { p: found, refused: null };
+  }
+
+  /**
+   * The payment page URL sealed with the box of S-01 (AAD: the payment id, then the key id of the wrap), to be shown again at a replay. Never
+   * logged. Without a usable keyring nothing is kept (the payer who lost the page starts again once the payment ends).
+   */
+  private sealedRedirect(paymentId: string, url: string | undefined): { redirect_enc?: { kid: string; envelope: string } } {
+    if (!url || !this.box) return {};
+    try {
+      const sealed = this.box.seal({ aggregatorId: paymentId, name: 'redirect_url', generation: 1 }, url);
+      return { redirect_enc: { kid: sealed.kid, envelope: sealed.envelope } };
+    } catch (e) {
+      this.logger.warn(`payment ${paymentId}: page de paiement non conservee (${(e as Error).name})`);
+      return {};
+    }
+  }
+
+  private openRedirect(p: Payment, enc: { kid: string; envelope: string } | undefined): { redirect_url?: string } {
+    if (!enc || !this.box || !REDIRECT_OPEN.includes(p.status)) return {};
+    try {
+      return { redirect_url: this.box.open({ aggregatorId: p.id, name: 'redirect_url', generation: 1 }, enc) };
+    } catch (e) {
+      this.logger.warn(`payment ${p.id}: page de paiement illisible (${(e as Error).name})`);
+      return {};
+    }
+  }
+
+  /** The sealed page URL leaves the payment as soon as it is no longer open. */
+  private purgeRedirect(p: Payment): void {
+    if (p.raw && 'redirect_enc' in p.raw) {
+      const raw = { ...p.raw };
+      delete raw.redirect_enc;
+      p.raw = raw;
+    }
   }
 
   /** `webhook.keep_fields` of the connector that sent the event, in the version of the payment; none = nothing is kept. */

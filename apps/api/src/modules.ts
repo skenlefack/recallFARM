@@ -91,6 +91,8 @@ function routedMessaging(registry: ConnectorRegistry, channel: 'sms' | 'whatsapp
 /** Channel adapters (simulator | HTTP | declarative connector, ADR-002) + outbound journal. */
 @Global()
 @Module({
+  // The aggregators of the database answer the callback route (AGGREGATOR_SOURCE); the module is imported where it is used, not global.
+  imports: [PaymentAggregatorsModule],
   providers: [
     {
       provide: CONNECTOR_REGISTRY,

@@ -183,7 +183,9 @@ export class ConnectorPaymentProvider implements PaymentProvider {
 
   /** Connector that initiated the payment (it alone may answer for it), else the current route. */
   private connectorOf(payment: Payment): { client: ConnectorHttp; spec: ConnectorSpec; p: PaymentSpec } {
-    const { name } = this.recordedOf(payment);
+    const { name, version } = this.recordedOf(payment);
+    // A recorded VERSION designates a database aggregator (initiation rule, N10): the file never answers for it, even for a code it also has.
+    if (name && version !== null) throw new PaymentProviderError('not_configured', `agregateur ${name} v${version} indisponible`, true, name);
     const found = name ? this.registry.get(name) : null;
     if (!found?.spec.payment) throw new PaymentProviderError('not_configured', `aucun connecteur pour le paiement ${payment.id}`, true);
     return { client: found.client, spec: found.spec, p: found.spec.payment };
@@ -255,12 +257,14 @@ export class ConnectorPaymentProvider implements PaymentProvider {
   }
 
   refundStatusAvailable(payment: Payment): boolean {
-    if (this.knownInDb(this.recordedOf(payment).name)) return false;
+    const rec = this.recordedOf(payment);
+    if (this.knownInDb(rec.name) || (rec.name && rec.version !== null)) return false;
     return !!this.connectorOf(payment).p.refund_status;
   }
 
   async refundStatus(payment: Payment, refundId: string, refundRef?: string): Promise<RefundResult | null> {
-    if (this.knownInDb(this.recordedOf(payment).name)) return null;
+    const rec = this.recordedOf(payment);
+    if (this.knownInDb(rec.name) || (rec.name && rec.version !== null)) return null;
     const { client, spec, p } = this.connectorOf(payment);
     if (!p.refund_status) return null;
     if (!refundRef && usesVar([p.refund_status.url, p.refund_status.headers, p.refund_status.body], 'refund_ref')) return null;
@@ -313,7 +317,9 @@ export class ConnectorPaymentProvider implements PaymentProvider {
     const { client, spec } = found;
     const p = spec.payment!;
     const cfg = config();
-    const res = await client.call(p.initiate, {
+    // The delay budget of the single attempt (D4) also bounds a file connector's request.
+    const initiateReq = extra?.budget_ms ? { ...p.initiate, timeout_ms: Math.min(p.initiate.timeout_ms ?? extra.budget_ms, extra.budget_ms) } : p.initiate;
+    const res = await client.call(initiateReq, {
       payment_id: payment.id,
       reference: payment.id,
       amount_minor: Number(payment.amount_minor),
