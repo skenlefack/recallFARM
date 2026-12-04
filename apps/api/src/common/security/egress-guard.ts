@@ -221,6 +221,14 @@ export interface EgressResponse {
   body: Buffer;
 }
 
+/**
+ * Jeton Nest de l'objet `EgressDeps` passe a `createEgressFetch` pour les descripteurs en base (I-09). Le branchement fournit
+ * `{}` (resolveur systeme, aucun crochet) ; les e2e de securite (S-03) le recuperent par `app.get(PAYMENT_EGRESS_DEPS)` et y
+ * posent `resolve` et `test` : la VRAIE garde est ainsi eprouvee de bout en bout, au lieu d'un `fetch` remplace qui la
+ * contournerait. Les crochets `test` restent refuses hors NODE_ENV=test (EGRESS_CONFIG).
+ */
+export const PAYMENT_EGRESS_DEPS = Symbol.for('rf.payment-egress-deps');
+
 export interface EgressDeps {
   resolve?: Resolver;
   /**
