@@ -129,6 +129,18 @@ describe('PaymentOpsService.manualRefund', () => {
     expect(out).toMatchObject({ id: p.id, status: 'rembourse' });
   });
 
+  it('R-01 minor 3: the reference is serialised by an advisory lock taken BEFORE the check of its other uses', async () => {
+    const p = payment();
+    const t = ops(p);
+    await t.svc.manualRefund(user, p.id, dto);
+    const sqls = t.m.query.mock.calls.map((c) => String(c[0]));
+    const lock = sqls.findIndex((q) => /pg_advisory_xact_lock\(hashtext\('refund-ref:' \|\| \$1\)\)/.test(q));
+    const used = sqls.findIndex((q) => /raw->'refund'->>'external_ref'/.test(q));
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(lock).toBeLessThan(used);
+    expect(t.m.query.mock.calls[lock][1]).toEqual(['NK-1']);
+  });
+
   it('the same reference again answers the same payment and writes nothing; another reference is a conflict; an automatic refund is not a manual one', async () => {
     const done = payment({ status: 'rembourse', raw: { refund: { manual: true, external_ref: 'NK-1' } } });
     let t = ops(done);

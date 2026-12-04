@@ -385,6 +385,9 @@ export class PaymentOpsService {
     const day = await this.checkBusinessDay(id, input.refunded_on);
     const result = await this.ds.transaction(async (m) => {
       const repo = m.getRepository(Payment);
+      // One external reference designates ONE refund: two requests with the same reference on two payments are serialised here, so that the
+      // second one sees the first one's commit in the check below (no unique index on a jsonb path; R-01 minor 3). Released at the commit.
+      await m.query(`SELECT pg_advisory_xact_lock(hashtext('refund-ref:' || $1))`, [ref]);
       const p = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
       if (!p) throw Errors.notFound('Paiement');
       const refund = (p.raw as { refund?: { manual?: boolean; external_ref?: string } } | null)?.refund;
