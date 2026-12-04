@@ -161,6 +161,36 @@ services:
       redis: { condition: service_healthy }
     networks: [backend]
 
+  # Rotation de la cle maitresse (ADR-017, DEPLOIEMENT 10.3) : service a la demande (profil tools), compte PROPRIETAIRE comme `migrate` et
+  # trousseau monte SEULEMENT le temps de l'operation (docker compose --profile tools run --rm secrets-rewrap [--apply|--usage|--retire <kid> --out /out/<f>]).
+  # Mode `secrets-rewrap` de l'entrypoint ; script apps/api (S-01), compile dans dist. Sans option : simulation, n'ecrit rien.
+  secrets-rewrap:
+    profiles: ["tools"]
+    image: ${REGISTRY:-recallfarm}/api:${TAG:-latest}
+    entrypoint: ["/sbin/tini", "--", "docker-entrypoint.sh", "secrets-rewrap"]
+    restart: "no"
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      TZ:
+      MIGRATION_DATABASE_URL: postgres://rf_owner:${RF_OWNER_PASSWORD}@postgres:5432/${POSTGRES_DB:-recallfarm}
+      PAYMENT_SECRETS_KEYRING_FILE: /run/secrets/payment_keyring
+    volumes:
+      - type: bind
+        source: ${PAYMENT_KEYRING_HOST_FILE:-/dev/null}
+        target: /run/secrets/payment_keyring
+        read_only: true
+        bind:
+          create_host_path: false
+      # Sortie de --retire : repertoire hote (0700, uid 1000) ; le fichier produit est installe puis SUPPRIME (payment-keyring.sh install).
+      - type: bind
+        source: ${PAYMENT_KEYRING_OUT_DIR:-/etc/recallfarm/out}
+        target: /out
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+
   api:
     <<: *restart
     build:
@@ -179,9 +209,16 @@ services:
       - exports:/app/var
       # Connecteurs d'agregateurs (ADR-002) : providers.json reste sur le serveur, hors depot.
       - ./infra/providers:/run/providers:ro
-      # Cle maitresse des secrets d'agregateurs : fichier hors depot, lecture seule, proprietaire uid 1000 (utilisateur `node`), chmod 400. Genere par
-      # infra/scripts/payment-keyring.sh (jamais affiche). Absent (/dev/null) : l'API demarre, les agregateurs en base sont INDISPONIBLES (422 PAY-SUSPENDED), jamais de repli.
-      - ${PAYMENT_KEYRING_HOST_FILE:-/dev/null}:/run/secrets/payment_keyring:ro
+      # Cle maitresse des secrets d'agregateurs : fichier hors depot, lecture seule, proprietaire uid 1000 (utilisateur `node`), chmod 400, dans un
+      # repertoire 0711. Genere par infra/scripts/payment-keyring.sh (jamais affiche). Syntaxe longue + create_host_path: false : si le fichier hote
+      # n'existe pas, compose REFUSE de demarrer au lieu de creer un REPERTOIRE a sa place. Non defini (/dev/null) : l'API demarre, les agregateurs
+      # en base sont INDISPONIBLES (422 PAY-SUSPENDED), jamais de repli.
+      - type: bind
+        source: ${PAYMENT_KEYRING_HOST_FILE:-/dev/null}
+        target: /run/secrets/payment_keyring
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       migrate: { condition: service_completed_successfully }
       postgres: { condition: service_healthy }

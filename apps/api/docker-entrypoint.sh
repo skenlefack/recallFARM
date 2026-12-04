@@ -5,6 +5,9 @@
 #                                     (MIGRATION_DATABASE_URL), rejeu des droits du role applicatif (DB_APP_ROLE), puis seed si autorise
 #                                     (SEED_ON_START). C'est le SEUL conteneur qui recoit les identifiants rf_owner.
 #   docker-entrypoint.sh purge-scope-history -> purge de membership_scope_history, compte PROPRIETAIRE (cron de l'hote, service migrate).
+#   docker-entrypoint.sh secrets-rewrap [options] -> rotation de la cle maitresse des secrets d'agregateurs (ADR-017, DEPLOIEMENT 10.3) : compte
+#                                     PROPRIETAIRE (MIGRATION_DATABASE_URL, rendu au script sous le nom DATABASE_URL) et trousseau monte seulement
+#                                     pour cette operation (service compose `secrets-rewrap`, profil tools). Script de S-01 compile dans dist.
 #   docker-entrypoint.sh <commande> -> mode API (defaut : node dist/main.js) : AUCUNE migration. Le conteneur ne doit recevoir ni
 #                                     identifiant du proprietaire, ni mot de passe du superutilisateur : le PID 1 (tini) garde l'environnement
 #                                     d'origine, lisible par /proc/1/environ sous le meme uid que Node ; les retirer apres coup ne suffirait pas.
@@ -45,6 +48,16 @@ fi
 # (`docker compose run --rm migrate purge-scope-history`, make purge-scope-history). L'API, elle, n'a pas le droit de la lancer.
 if [ "${1:-}" = "purge-scope-history" ]; then
   exec node dist/scripts/purge-scope-history.js
+fi
+
+# Rotation de la cle maitresse : meme modele que purge-scope-history (compte proprietaire, jamais dans l'API). Le script lit DATABASE_URL ; il
+# n'a pas besoin de MIGRATION_DATABASE_URL, retire du processus. Refus net sans identifiant ou sans trousseau (aucune valeur affichee).
+if [ "${1:-}" = "secrets-rewrap" ]; then
+  shift
+  [ -n "${MIGRATION_DATABASE_URL:-}" ] || { echo "[entrypoint] REFUS : secrets-rewrap exige MIGRATION_DATABASE_URL (compte proprietaire)" >&2; exit 1; }
+  [ -n "${PAYMENT_SECRETS_KEYRING_FILE:-}" ] || { echo "[entrypoint] REFUS : secrets-rewrap exige PAYMENT_SECRETS_KEYRING_FILE" >&2; exit 1; }
+  OWNER_URL="$MIGRATION_DATABASE_URL"
+  exec env -u MIGRATION_DATABASE_URL DATABASE_URL="$OWNER_URL" node dist/scripts/secrets-rewrap.js "$@"
 fi
 
 # Mode API : refus des variables d'exploitation (noms seulement dans le message, jamais les valeurs).
