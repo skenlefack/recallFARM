@@ -88,6 +88,17 @@ describe('initiation NOKASH (agregateur en base)', () => {
     }
   });
 
+  it("R9 refuse a l'execution : refus definitif sans appel (jamais PAY-PENDING) ; autre erreur relancee", async () => {
+    const d = loadModel().descriptor;
+    const bad = { ...d, payment: { ...d.payment, initiate: { ...d.payment.initiate, url: '/x?k=${env:NOKASH_I_SPACE_KEY}' } } };
+    const { p, calls } = setup([], { descriptor: bad });
+    await expect(p.initiate(payment())).rejects.toMatchObject({ code: 'reference_refusee', definitive: true });
+    expect(calls).toHaveLength(0);
+    const t = setup([]);
+    jest.spyOn(t.client, 'call').mockRejectedValueOnce(new TypeError('bug'));
+    await expect(t.p.initiate(payment())).rejects.toThrow('bug');
+  });
+
   it('moyen non decrit par le descripteur : refus definitif sans appel', async () => {
     const { p, calls } = setup([]);
     await expect(p.initiate(payment({ method: 'wave' }))).rejects.toMatchObject({ code: 'not_configured', definitive: true });

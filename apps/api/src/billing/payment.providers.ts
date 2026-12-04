@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { config } from '../config';
 import { ConnectorRegistry } from '../connectors/connector-registry';
+import { RefPolicyError } from '../connectors/ref-resolver';
 import { ConnectorHttp, HttpResult } from '../connectors/connector-http';
 import type { AggregatorHttp, AggCall, AggStep } from '../connectors/aggregator/aggregator-http';
 import { toMinorUnits } from '../connectors/aggregator/amount';
@@ -335,7 +336,14 @@ export class ConnectorPaymentProvider implements PaymentProvider {
       payer_name: extra?.payer_name ?? '',
       payer_email: extra?.payer_email ?? '',
     });
-    const r = await client.call('initiate', req, vars, origin);
+    let r: AggCall;
+    try {
+      r = await client.call('initiate', req, vars, origin);
+    } catch (e) {
+      // R1/R9 refused at run time: nothing was sent, a definitive refusal (never PAY-PENDING).
+      if (e instanceof RefPolicyError) throw new PaymentProviderError('reference_refusee', `${client.code} : ${e.code}`, true, client.code);
+      throw e;
+    }
     failUnlessAccepted(client, r, 'initiation');
     const result = (req.result ?? {}) as { ref?: string; redirect_url?: string };
     const ref = getString(r.body, result.ref);
