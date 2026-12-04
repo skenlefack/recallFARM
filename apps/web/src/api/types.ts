@@ -376,6 +376,9 @@ export interface AdminPayment extends Payment {
     ref?: string;
     error?: string;
     subscription_effect?: SubscriptionEffect | null;
+    /** Choix « garder l'abonnement » enregistre a la premiere demande (0.6.3) : celui qui sera applique a la confirmation. */
+    keep_subscription?: boolean;
+    keep_reason?: string | null;
   } | null;
   subscription_effect?: SubscriptionEffect | null;
 }

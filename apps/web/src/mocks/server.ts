@@ -450,8 +450,14 @@ on('POST', '/admin/payments/:id/refund', ({ user, body }, p) => {
   if (!pay) throw notFound();
   const reason = String((body as { reason?: string })?.reason ?? '');
   if (reason.length < 5 || reason.length > 300) throw new HttpError(422, 'VALIDATION_ERROR', 'Motif invalide.', { reason: 'entre 5 et 300 caractères' });
-  const keep = keepOf((body ?? {}) as { keep_subscription?: unknown; keep_reason?: unknown });
+  const asked = keepOf((body ?? {}) as { keep_subscription?: unknown; keep_reason?: unknown });
   if (pay.status === 'rembourse') return { id: pay.id, status: pay.status };
+  // relance : le choix de la premiere demande fait foi ; un keep_subscription different est refuse, un choix absent est repris (0.6.3)
+  const retry = pay.status === 'remboursement_en_cours';
+  const recorded = { keep: pay.refund?.keep_subscription === true, reason: pay.refund?.keep_reason ?? null };
+  const sent = (body as { keep_subscription?: unknown } | undefined)?.keep_subscription;
+  if (retry && sent !== undefined && sent !== recorded.keep) throw new HttpError(409, 'CONFLICT', 'Le choix « garder l’abonnement » a été fixé à la première demande de ce remboursement. Relancez sans le modifier.', undefined, { rule: 'PAY-REFUND-KEEP-CHANGED', recorded: { keep_subscription: recorded.keep, keep_reason: recorded.reason } });
+  const keep = retry ? recorded : asked;
   if (pay.status === 'remboursement_en_cours') {
     // regle du serveur : 409 seulement si en_attente, ou en_cours depuis moins de 10 min ; sinon relance avec la meme reference
     const st = pay.refund?.status;
@@ -460,7 +466,7 @@ on('POST', '/admin/payments/:id/refund', ({ user, body }, p) => {
   } else if (pay.status !== 'confirme') throw new HttpError(422, 'BUSINESS_RULE', 'Seul un paiement confirmé peut être remboursé.', undefined, { rule: 'PAY-REFUND-STATUS', status: pay.status });
   pay.status = 'rembourse';
   pay.subscription_effect = effectOf(pay, keep);
-  pay.refund = { ...pay.refund, id: pay.refund?.id ?? uid(), status: 'rembourse', reason, requested_at: new Date().toISOString(), requested_by: u.id, done_at: new Date().toISOString() };
+  pay.refund = { ...pay.refund, id: pay.refund?.id ?? uid(), status: 'rembourse', reason, requested_at: new Date().toISOString(), requested_by: u.id, done_at: new Date().toISOString(), keep_subscription: keep.keep, keep_reason: keep.reason };
   return adminView(pay);
 });
 

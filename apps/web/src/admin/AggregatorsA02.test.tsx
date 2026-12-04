@@ -46,9 +46,15 @@ const routingView = (over: Record<string, unknown> = {}) => ({
 });
 const withRouting = (view: unknown): Transport => (m, u, i) => (m === 'GET' && u.endsWith('/admin/payment-routing') ? Promise.resolve(json(200, view)) : mockTransport(m, u, i));
 
+/** Paiements du simule tels qu'au depart : chaque test les retrouve (les remboursements les modifient). */
+const PAYMENTS0 = structuredClone(payments);
+
 beforeEach(() => {
   resetAggregators();
-  for (const p of payments.filter((x) => x.id.endsWith('a2'))) Object.assign(p, { status: 'confirme', refund: null, subscription_effect: undefined });
+  for (const p0 of PAYMENTS0) {
+    const p = payments.find((x) => x.id === p0.id);
+    if (p) Object.assign(p, structuredClone(p0));
+  }
   login('u-super');
 });
 afterEach(() => {
@@ -1060,5 +1066,89 @@ describe('revue : ecran (m2 a m5)', () => {
   it('s4 : les noms de pays sont donnes par langue', () => {
     expect(countryName('CM')).toBe(countryName('CM'));
     expect(countryName('ZZZZ')).toBe('ZZZZ');
+  });
+});
+
+/* ------------------------------------------------------------------ W-A02-14 */
+describe('W-A02-14 : relance d’un remboursement, le choix « garder l’abonnement » est celui de la premiere demande', () => {
+  const A7 = '00000000-0000-4000-8000-0000000000a7';
+  async function openRetry(id: string) {
+    const user = userEvent.setup();
+    openAdmin('/admin/paiements');
+    const detail = await openPaymentById(user, 'remboursement_en_cours', id);
+    await user.click(within(detail).getByRole('button', { name: 'Relancer le remboursement' }));
+    return { user, dlg: await screen.findByRole('dialog', { name: 'Relancer ce remboursement ?' }) };
+  }
+  const capture = (): Record<string, unknown>[] => {
+    const bodies: Record<string, unknown>[] = [];
+    setTransport((m, u, i) => {
+      if (m === 'POST' && u.endsWith('/refund')) bodies.push(JSON.parse(String(i.body)));
+      return mockTransport(m, u, i);
+    });
+    return bodies;
+  };
+
+  it('la fiche montre le choix enregistre', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/paiements');
+    const fiche = await openPaymentById(user, 'remboursement_en_cours', A7);
+    expect(within(fiche).getByText('Choix à la demande : abonnement gardé (motif : Client fidele).')).toBeInTheDocument();
+  });
+
+  it('le dialogue de relance montre le choix en lecture seule et n’envoie que {reason}', async () => {
+    const { user, dlg } = await openRetry(A7);
+    const box = within(dlg).getByRole('checkbox', { name: 'Garder l’abonnement (geste commercial)' });
+    expect(box).toBeChecked();
+    expect(box).toBeDisabled();
+    expect(within(dlg).getByText('Motif : Client fidele')).toBeInTheDocument();
+    expect(within(dlg).getByText(/ne change plus/)).toBeInTheDocument();
+    expect(within(dlg).queryByLabelText('Motif du geste commercial')).not.toBeInTheDocument();
+    await expectNoSeriousViolations();
+    const bodies = capture();
+    await user.click(within(dlg).getByRole('button', { name: 'Relancer le remboursement' }));
+    await screen.findByText('Remboursement effectué.');
+    expect(bodies).toEqual([{ reason: 'Erreur de formule' }]); // corps exact : aucun champ keep_*
+  });
+
+  it('409 PAY-REFUND-KEEP-CHANGED : le choix enregistre est montre, la relance repart sans keep_*', async () => {
+    const { user, dlg } = await openRetry(A7);
+    const bodies: Record<string, unknown>[] = [];
+    let n = 0;
+    setTransport((m, u, i) => {
+      if (m === 'POST' && u.endsWith('/refund')) {
+        bodies.push(JSON.parse(String(i.body)));
+        if (++n === 1) return Promise.resolve(json(409, { error: { code: 'CONFLICT', message: 'brut', details: { rule: 'PAY-REFUND-KEEP-CHANGED', recorded: { keep_subscription: true, keep_reason: 'Geste de la direction' } } } }));
+      }
+      return mockTransport(m, u, i);
+    });
+    await user.click(within(dlg).getByRole('button', { name: 'Relancer le remboursement' }));
+    const alert = await within(dlg).findByRole('alert');
+    expect(alert).toHaveTextContent('Le choix « garder l’abonnement » a été fixé à la première demande : abonnement gardé (motif : Geste de la direction). Relancez sans le modifier.');
+    const box = within(dlg).getByRole('checkbox', { name: 'Garder l’abonnement (geste commercial)' });
+    expect(box).toBeChecked(); // le choix enregistre remplace l'affichage
+    expect(box).toBeDisabled();
+    expect(within(dlg).getByText('Motif : Geste de la direction')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Relancer ce remboursement ?' })).toBeInTheDocument(); // reste ouverte
+    await expectNoSeriousViolations();
+    await user.click(within(dlg).getByRole('button', { name: 'Relancer le remboursement' }));
+    await screen.findByText('Remboursement effectué.');
+    expect(bodies).toEqual([{ reason: 'Erreur de formule' }, { reason: 'Erreur de formule' }]);
+  });
+
+  it('le mock suit le contrat : relance avec un autre keep_subscription -> 409 avec details.recorded ; meme choix ou absent -> accepte', async () => {
+    const hdr = { Authorization: 'Bearer mock-at.u-super.1', 'Content-Type': 'application/json' };
+    const post = (b: object) => mockTransport('POST', `/v1/admin/payments/${A7}/refund`, { headers: hdr, body: JSON.stringify({ reason: 'Relance du refund', ...b }) });
+    const r = await post({ keep_subscription: false });
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as { error: { details: unknown } }).error.details).toEqual({ rule: 'PAY-REFUND-KEEP-CHANGED', recorded: { keep_subscription: true, keep_reason: 'Client fidele' } });
+    const ok = await post({});
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { subscription_effect: { kind: string; reason: string } }).subscription_effect).toMatchObject({ kind: 'droits_gardes', reason: 'Client fidele' }); // choix de la premiere demande applique
+  });
+
+  it('textes de relance en anglais', () => {
+    setLocale('en');
+    expect(t('padm.keep.changed', { choice: 'x' })).toMatch(/Retry without changing it/);
+    expect(Object.keys(AGG_EN).filter((k) => k.startsWith('padm.keep.')).sort()).toEqual(Object.keys(AGG_FR).filter((k) => k.startsWith('padm.keep.')).sort());
   });
 });

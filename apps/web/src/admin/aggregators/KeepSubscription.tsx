@@ -21,8 +21,8 @@ export const keepFields = (k: KeepState): KeepSubscriptionFields => (k.keep ? { 
  * Geste commercial des dialogues de remboursement (Q-PAY-29, W-A02-11) : case decochee par defaut, motif obligatoire si cochee.
  * Dit en une phrase ce qui se passe par defaut : la periode payee est retiree de l'abonnement.
  */
-export default function KeepSubscription({ value, onChange, showError, serverError, idPrefix }: { value: KeepState; onChange: (v: KeepState) => void; showError: boolean; serverError?: string; idPrefix: string }) {
-  const bad = showError && keepProblem(value);
+export default function KeepSubscription({ value, onChange, showError, serverError, idPrefix, readOnly }: { value: KeepState; onChange: (v: KeepState) => void; showError: boolean; serverError?: string; idPrefix: string; readOnly?: boolean }) {
+  const bad = !readOnly && showError && keepProblem(value);
   // le motif apparait quand on coche : le focus l'y suit (pas a l'ouverture de la fenetre)
   const area = useRef<HTMLTextAreaElement>(null);
   const first = useRef(true);
@@ -31,6 +31,20 @@ export default function KeepSubscription({ value, onChange, showError, serverErr
     else if (value.keep) area.current?.focus();
   }, [value.keep]);
   const err = bad ? t('padm.keep.reason.bad') : serverError;
+  if (readOnly) {
+    // relance : le choix enregistre a la premiere demande est montre, pas modifiable, et n'est pas renvoye (0.6.3)
+    return (
+      <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0 }} data-keep-readonly="true">
+        <p className="muted small" id={`${idPrefix}-keep-default`}>
+          {t('padm.keep.recorded')}
+        </p>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input type="checkbox" checked={value.keep} disabled aria-describedby={`${idPrefix}-keep-default`} readOnly /> {t('padm.keep.check')}
+        </label>
+        {value.keep && <p className="small">{t('padm.keep.recorded.reason', { reason: value.reason || '—' })}</p>}
+      </fieldset>
+    );
+  }
   return (
     <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0 }}>
       <p className="muted small" id={`${idPrefix}-keep-default`}>
@@ -57,3 +71,9 @@ export function effectText(e: SubscriptionEffect): string {
   if (e.kind === 'droits_retires_jusqu_au') return t('padm.effect.droits_retires_jusqu_au', { date: e.rights_until ? dateShort(e.rights_until) : '—' });
   return tOr(`padm.effect.${e.kind}`, t('padm.effect.unknown'), { reason: e.reason ?? '—', date: e.rights_until ? dateShort(e.rights_until) : '—' });
 }
+
+/** Choix enregistre d'un remboursement (refund.keep_subscription, keep_reason) sous forme d'etat de la case. */
+export const recordedKeep = (r: { keep_subscription?: boolean; keep_reason?: string | null } | null | undefined): KeepState => ({ keep: r?.keep_subscription === true, reason: r?.keep_reason ?? '' });
+
+/** Phrase du choix enregistre, pour la fiche et pour le 409 PAY-REFUND-KEEP-CHANGED. */
+export const choiceText = (k: KeepState): string => (k.keep ? t('padm.keep.choice.kept', { reason: k.reason || '—' }) : t('padm.keep.choice.removed'));

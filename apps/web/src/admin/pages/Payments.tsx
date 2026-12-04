@@ -9,7 +9,7 @@ import { t } from '../../lib/i18n';
 import { PAYMENT_STATUSES, PAYMENT_TONE, type PayStatus } from '../../lib/payment';
 import { useAuth } from '../auth';
 import ManualRefund from '../aggregators/ManualRefund';
-import KeepSubscription, { NO_KEEP, effectText, keepFields, keepProblem, type KeepState } from '../aggregators/KeepSubscription';
+import KeepSubscription, { NO_KEEP, choiceText, effectText, keepFields, keepProblem, recordedKeep, type KeepState } from '../aggregators/KeepSubscription';
 import { usePageMeta } from '../hooks';
 
 type View = 'payments' | 'reconciliation';
@@ -89,20 +89,29 @@ function RefundDialog({ payment, retry, onClose, onDone }: { payment: AdminPayme
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
   const [keep, setKeep] = useState<KeepState>(NO_KEEP);
+  /** Choix enregistre que le serveur a rappele (409 PAY-REFUND-KEEP-CHANGED) : il remplace l'affichage et n'est plus renvoye. */
+  const [recorded, setRecorded] = useState<KeepState | null>(null);
   useEffect(() => {
     if (payment) {
+      setRecorded(null);
       setKeep(NO_KEEP);
       setReason(retry ? (payment.refund?.reason ?? '') : '');
       setTouched(false);
     }
   }, [payment, retry]);
   const m = useMutation({
-    mutationFn: () => api.adminRefundPayment(payment!.id, reason.trim(), keepFields(keep)),
+    // une relance (ou un choix deja enregistre) n'envoie JAMAIS keep_* : le serveur applique le choix de la premiere demande (0.6.3)
+    mutationFn: () => api.adminRefundPayment(payment!.id, reason.trim(), locked ? undefined : keepFields(keep)),
     onSuccess: () => {
       toast(t('padm.refund.done'));
       onDone();
     },
     onError: (e) => {
+      if (e instanceof ApiError && e.rule === 'PAY-REFUND-KEEP-CHANGED') {
+        const r = e.details?.recorded as { keep_subscription?: boolean; keep_reason?: string | null } | undefined;
+        setRecorded(recordedKeep(r));
+        return;
+      }
       // Issue inconnue ou deja en cours : le statut a change cote serveur, on le recharge ; jamais de second appel automatique.
       if (e instanceof ApiError && (e.rule === 'PAY-REFUND-PENDING' || e.rule === 'PAY-REFUND-IN-PROGRESS')) {
         toast(e.rule === 'PAY-REFUND-PENDING' ? t('padm.refund.pending') : t('padm.refund.in_progress'), 'err');
@@ -114,13 +123,16 @@ function RefundDialog({ payment, retry, onClose, onDone }: { payment: AdminPayme
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (tooShort || keepProblem(keep) || m.isPending) return;
+    if (tooShort || (!locked && keepProblem(keep)) || m.isPending) return;
     m.mutate();
   };
   const close = () => {
     m.reset();
     onClose();
   };
+  const changed = recorded !== null && m.error instanceof ApiError && m.error.rule === 'PAY-REFUND-KEEP-CHANGED';
+  const locked = retry || recorded !== null;
+  const shown = recorded ?? (retry ? recordedKeep(payment?.refund) : keep);
   const reasonErr = m.error instanceof ApiError ? m.error.fields?.reason : undefined;
   const err = touched && tooShort ? t('padm.refund.too_short') : reasonErr;
   return (
@@ -159,8 +171,13 @@ function RefundDialog({ payment, retry, onClose, onDone }: { payment: AdminPayme
             {err ?? t('padm.refund.help')}
           </span>
         </div>
-        <KeepSubscription idPrefix="refund" value={keep} onChange={setKeep} showError={touched} serverError={m.error instanceof ApiError ? m.error.fields?.keep_reason : undefined} />
-        {m.error && !reasonErr && <FieldErrors error={m.error} />}
+        <KeepSubscription idPrefix="refund" value={shown} onChange={setKeep} showError={touched} readOnly={locked} serverError={m.error instanceof ApiError ? m.error.fields?.keep_reason : undefined} />
+        {changed && (
+          <p className="form-error" role="alert">
+            {t('padm.keep.changed', { choice: choiceText(recorded!) })}
+          </p>
+        )}
+        {m.error && !reasonErr && !changed && <FieldErrors error={m.error} />}
       </form>
     </Dialog>
   );
@@ -265,6 +282,11 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
                 </dd>
               </div>
             </dl>
+            {p?.refund && p.refund.keep_subscription !== undefined && (
+              <p data-keep={String(p.refund.keep_subscription)}>
+                {t('padm.keep.detail', { choice: choiceText(recordedKeep(p.refund)) })}
+              </p>
+            )}
             {effect && (
               <section aria-labelledby="pay-effect-title">
                 <h3 id="pay-effect-title" className="card-title" style={{ fontSize: 15, marginBottom: 8 }}>
