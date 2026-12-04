@@ -1,8 +1,9 @@
 # ADR-017 — Agregateurs de paiement configurables dans l'administration (NOKASH par defaut)
 
-Statut : PROPOSE (architecte, 2026-12-04), revise apres revue et contre-revue du 2026-12-04 ; decisions PO du 2026-12-04
-integrees (Q-PAY-01 a 06, 18 a 20 TRANCHEES). Passe ACCEPTE a la fusion du fragment (tache A-02).
-Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json` (0.3.0),
+Statut : **ACCEPTÉ propose par l'architecte (A-02, 2026-12-04)**, a confirmer par l'orchestrateur a la fusion de
+`docs/P1.2v2-A02-architecte` ; rien ne reste ouvert cote architecte (voir « Décisions A-02 »). Revise apres revue, contre-revue et
+revue R-01 du 2026-12-04 ; decisions PO du 2026-12-04 integrees (Q-PAY-01 a 06, 18 a 20 TRANCHEES).
+Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json` (0.6.0),
 `docs/contracts/schemas/agregateur-descripteur.schema.json`, `docs/contracts/schemas/agregateur-modele.schema.json`,
 modele `infra/providers/modeles/nokash.json`. Plan et vague de lancement : `docs/plan/requests.md` (section P1.2 agregateurs).
 
@@ -99,7 +100,7 @@ https et hote dans `redirect_hosts` ; hors liste apres une issue acceptee -> `PA
 
 **D4 Routage et bascule manuelle.** `payment_routes(country NULL = tout pays, method, aggregator, priority, weight,
 enabled)`, moyens du pack pays seulement. Choix pour un NOUVEAU paiement : routes actives du (pays, moyen), puis tout pays ;
-on retire agregateur suspendu ou indisponible, moyen non decrit, montant hors `limits` ; priorite la plus haute ; poids a
+on retire agregateur suspendu ou indisponible, moyen non decrit, montant hors `limits` ; priorite la plus haute (valeur 1, Q-WEB-PAY-03) ; poids a
 priorite egale par `HMAC(sel serveur, payment_id)`. **Disjoncteur** (Redis `KvService.hit`, sinon par instance) : compte
 `indisponible` et `inconnu` (delai, 5xx, `_UNKNOW`) ; ouvert, il fait echouer vite les nouveaux paiements de cet agregateur
 (422 `PAY-SUSPENDED`, alerte) au lieu d'attendre le delai, **sans les envoyer ailleurs** (Q-PAY-18). La bascule est un geste
@@ -180,6 +181,50 @@ maquette (Q-PAY-11) : style `Payments.tsx`, jetons, i18n, AA.
   un montant par application et pays = lot ulterieur) ; `webhook.amount_minor` et `status.result.amount_minor` exiges.
 - Reserves carte a confirmer sur une vraie reponse (Q-PAY-16, Q-PAY-21) : en-tete du rappel carte a paires `t=,s=` ;
   `callback_url` servi en cles de production seulement (en integration, la carte se confirme par le statut).
+
+## Décisions A-02 (architecte, 2026-12-04, revue R-01 ; fragment 0.6.0, INCOMPATIBLE avec 0.5.0, voir `x-changelog`)
+Contexte : la revue R-01 a releve des ecarts entre fragment 0.5.0, serveur (int/P1.2-vague2) et web. Option ecartee pour
+tous les points : garder 0.5.0 et documenter les ecarts (le web resterait faux sur la couverture et la priorite).
+1. **Routage du fichier visible (M2).** `PaymentRoutingView` rend toujours `file_routing[]` (`{country: null, method, connector,
+   shadowed}`, lecture seule ; `country` null = tout pays, comme `Route`) et `countries[]` (moyens du pack pays publie le plus
+   recent : `{country, pack_version, methods[{code, label}]}`), ce qui repond a Q-WEB-PAY-01 et 02. Couverture perdue (serveur
+   ET web, meme calcul) seulement si la base n'a aucune route active : pour chaque pays C et chaque route du fichier NON masquee
+   dont le moyen est dans le pack de C, la cle `C:moyen` est perdue si la nouvelle table n'a pas de route active du moyen pour C
+   ou tout pays et si elle n'est pas dans `accept_uncovered`. Cles toujours `PAYS:moyen` (jamais `*`) dans `details.uncovered`
+   et `accept_uncovered` ; `*` reste reserve a `routed_for`. Changement serveur : ignorer les routes du fichier masquees.
+2. **Liste des agregateurs.** Le serveur ajoute les connecteurs de paiement du fichier en lecture seule (`source: fichier`),
+   seulement s'ils ne sont pas masques : une ligne par code. `shadowed_by_admin` est remplace par `masks_file_connector` sur la
+   ligne admin. Une ligne fichier n'a ni fiche ni action (404).
+3. **Code pris : `PAY-AGG-CODE`** (nom du serveur), `details.reason` `base` | `fichier`. La base masque le fichier (D1), mais des la
+   creation d'un BROUILLON de meme code le connecteur du fichier n'est plus servi et ses moyens ferment : la creation exige donc
+   `mask_file_connector: true` pour un code du fichier (sinon 409 `reason: fichier`). Le web le demande avec une confirmation.
+4. **Remboursement manuel.** 409 `PAY-REFUND-MANUAL-CONFLICT` = paiement deja rembourse ; 409 `PAY-REFUND-REF-USED`
+   (`details.field = external_ref`) = reference deja enregistree sur un autre paiement. Index exige sur la cle filtree
+   (`raw->'refund'->>'external_ref'`, unique partiel sur les remboursements manuels) : sans lui, parcours de `payments` (600 000/an).
+5. **Journaux.** Vocabulaire du serveur (deja ecrit dans `audit_log`, aucune donnee a migrer) : `routage_remplace`, `arret_global`,
+   `reprise_globale`, servis par le nouveau `GET /admin/payment-routing/journal` (entity `payment_routing`, entity_id NULL ;
+   Q-WEB-PAY-06). Journal par agregateur = entity `payment_aggregator` seulement : creation ... reprise, plus `test` (emis par la
+   route des tests). Disjoncteur et echec de rechargement ne sont pas journalises (par instance, sans acteur) : `Health`,
+   `unavailable`, metriques, alertes.
+6. `unavailable.reason` + `descripteur_invalide` ; `PaymentEventView.received` (administration) reporte au fragment ;
+   avertissement `aucune_route` (« aucune route : le checkout est ferme »).
+7. **Avertissements structures** `{code, country, method, aggregator, message}`, traduits par code, `message` en repli. Pas de
+   compatibilite gardee : le seul client est l'administration web de la meme vague ; d'ou 0.6.0.
+8. **Moyen a `payer_fields` ou `redirect` route avant que les clients sachent le payer** (M-02, Q-WEB-PAY-05) : **avertissement**
+   `saisie_payeur_non_supportee`, pas de refus. Le serveur ne peut pas connaitre les capacites des clients installes ; un refus
+   empecherait aussi de preparer la table. Interrupteur de deploiement `PAYMENT_PAYER_FIELDS_READY` (faux par defaut) ; ligne de
+   runbook : ne pas activer de route `carte` avant la livraison de M-02. Les anciennes versions mobiles resteront incapables : Q-PAY-33.
+9. **Route des tests confirmee** telle quelle : `connexion` et `solde` pour `platform_admin` et `ops`, `paiement_plafonne` pour
+   `platform_admin` seul (403 sinon), 5 tests/min/administrateur (429 `PAY-AGG-TEST-RATE`, `Retry-After`), idempotente par `id`.
+   `paiement_plafonne` exige pays, moyen, montant ; un moyen a redirection (carte) n'est pas testable ainsi au pilote (422
+   `PAY-AGG-TEST-KIND`, `reason: redirection`) : la carte se verifie par le premier paiement reel de l'equipe.
+10. **Numerotation des migrations** : une migration fusionnee prend un horodatage superieur a toutes celles de main et de la
+   branche d'integration ; on renumerote AVANT la fusion, jamais apres. 021 (paiement) garde son numero ; les canaux (BE-1) prennent
+   `1761500000022` ou le suivant libre ; 020 reste un trou. L'index de l'etape 4 va dans 021 (jamais appliquee hors dev et CI).
+11. Commentaire de `AggregatorSource.client()` corrige (null sans version). Q-PAY-30 (agregateur vide avec secrets) : R9 reste
+   strict au pilote, un `secret_paths` porte par la fiche viendra avec un lot ulterieur.
+Consequence : backend et web ont chacun une liste fermee dans `docs/plan/requests.md` (A-02) ; `apps/api/openapi.json` est
+regenere par le backend apres implementation, et un test de contrat compare alors les vues au fragment.
 
 ## Consequences
 - NOKASH s'active sans code : modele + 3 secrets, tests, quatre yeux, routes. N3, N10, N11, N13, N14 corriges en passant.
