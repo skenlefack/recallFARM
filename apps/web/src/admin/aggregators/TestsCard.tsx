@@ -4,7 +4,7 @@ import { aggApi, type Aggregator, type AggregatorTest, type TestKind, type TestS
 import { Card, Dialog, EmptyState, ErrorState, Pill, SkeletonRows } from '../../components/ui';
 import { dateTime } from '../../lib/format';
 import { t } from '../../lib/i18n';
-import { ActionError, newId } from './common';
+import { ActionError, newId, tOr } from './common';
 
 /** Le test payant (vrai paiement) demande une version approuvee ou active. */
 export const canPaidTest = (state: string | undefined) => state === 'approuvee' || state === 'active';
@@ -176,7 +176,7 @@ export default function TestsCard({ agg, canTest, canPay }: { agg: Aggregator; c
               <select id="agg-test-version" className="input input-sm" style={{ width: 'auto' }} value={version ?? ''} onChange={(e) => setChosen(Number(e.target.value))}>
                 {list.map((v) => (
                   <option key={v.version} value={v.version}>
-                    {`v${v.version} · ${t(`agg.vstate.${v.state}`)}`}
+                    {`v${v.version} · ${tOr(`agg.vstate.${v.state}`, t('agg.vstate.unknown'))}`}
                   </option>
                 ))}
               </select>

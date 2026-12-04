@@ -19,14 +19,14 @@ const STATE_TONE: Record<AggregatorState, Tone> = { brouillon: 'neutral', actif:
 const VERSION_TONE: Record<VersionState, Tone> = { brouillon: 'neutral', soumise: 'info', approuvee: 'blue', active: 'ok', retiree: 'neutral' };
 const BREAKER_TONE: Record<BreakerState, Tone> = { ferme: 'ok', ouvert: 'crit', demi_ouvert: 'warn', inconnu: 'neutral' };
 
-export const AggregatorStatePill = ({ state }: { state: AggregatorState }) => <Pill tone={STATE_TONE[state] ?? 'neutral'}>{t(`agg.state.${state}`)}</Pill>;
-export const VersionStatePill = ({ state }: { state: VersionState }) => <Pill tone={VERSION_TONE[state] ?? 'neutral'}>{t(`agg.vstate.${state}`)}</Pill>;
+export const AggregatorStatePill = ({ state }: { state: AggregatorState }) => <Pill tone={STATE_TONE[state] ?? 'neutral'}>{tOr(`agg.state.${state}`, t('agg.state.unknown'))}</Pill>;
+export const VersionStatePill = ({ state }: { state: VersionState }) => <Pill tone={VERSION_TONE[state] ?? 'neutral'}>{tOr(`agg.vstate.${state}`, t('agg.vstate.unknown'))}</Pill>;
 
 export function HealthCell({ health }: { health: Health }) {
   const detail = health.calls_window ? t('agg.health.detail', { f: String(health.failures_window ?? 0), c: String(health.calls_window) }) : '';
   return (
     <>
-      <Pill tone={BREAKER_TONE[health.breaker] ?? 'neutral'}>{t(`agg.health.${health.breaker}`)}</Pill>
+      <Pill tone={BREAKER_TONE[health.breaker] ?? 'neutral'}>{tOr(`agg.health.${health.breaker}`, t('agg.health.unknown'))}</Pill>
       {detail && <span className="cell-sub">{detail}</span>}
     </>
   );

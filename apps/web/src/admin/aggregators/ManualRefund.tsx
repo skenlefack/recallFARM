@@ -6,7 +6,7 @@ import type { AdminPayment } from '../../api/types';
 import { Dialog, useToast } from '../../components/ui';
 import { money } from '../../lib/format';
 import { t } from '../../lib/i18n';
-import { ActionError } from './common';
+import { ActionError, aggregatorError } from './common';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -50,8 +50,12 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
     },
     onError: (e) => {
       sent.current = false;
-      // le paiement a change cote serveur (deja rembourse, autre statut) : la liste est rechargee
-      if (e instanceof ApiError && (e.status === 409 || e.rule === 'PAY-REFUND-STATUS')) qc.invalidateQueries({ queryKey: ['admin-payments'] });
+      // le paiement a change cote serveur (deja rembourse, autre statut) : on le dit, la fiche se ferme et la liste est rechargee
+      if (e instanceof ApiError && (e.status === 409 || e.rule === 'PAY-REFUND-STATUS')) {
+        toast(aggregatorError(e), 'err');
+        qc.invalidateQueries({ queryKey: ['admin-payments'] });
+        onDone();
+      }
     },
   });
   const today = localToday();

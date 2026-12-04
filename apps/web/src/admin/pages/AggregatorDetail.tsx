@@ -97,7 +97,7 @@ export default function AggregatorDetail() {
             {agg.active_version ? t('agg.version.active', { n: String(agg.active_version) }) : t('agg.version.none')} · {agg.mode ? tOr(`agg.mode.${agg.mode}`, t('agg.mode.unknown')) : t('agg.mode.none')}
           </Row>
           <Row label="Code">
-            <span className="mono">{agg.code}</span> · {t(`agg.source.${agg.source}`)}
+            <span className="mono">{agg.code}</span> · {tOr(`agg.source.${agg.source}`, t('agg.source.unknown'))}
           </Row>
         </dl>
         {agg.balance && <p className="muted small">{t('agg.balance', { amount: money(agg.balance.amount_minor, agg.balance.currency), date: dateTime(agg.balance.at) })}</p>}

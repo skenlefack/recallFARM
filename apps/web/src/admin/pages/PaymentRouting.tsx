@@ -226,7 +226,12 @@ export default function PaymentRouting() {
   if (isLoading || !me) return <SkeletonRows rows={4} cols={4} />;
   if (!rights.read) return <EmptyState title={t('route.denied.title')}>{t('route.denied.body')}</EmptyState>;
 
-  const edit = (key: number, patch: Partial<DraftRoute>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  // toute modification du brouillon efface la liste du serveur (obsolete) : le calcul local reprend la main
+  const changeRows = (f: (rs: DraftRoute[]) => DraftRoute[]) => {
+    setServerLost([]);
+    setRows(f);
+  };
+  const edit = (key: number, patch: Partial<DraftRoute>) => changeRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const ask = () => {
     const found = [
       ...rows.flatMap((r, i) => routeProblems(r).map((k) => t('route.error.line', { n: String(i + 1), msg: t(k) }))),
@@ -235,7 +240,7 @@ export default function PaymentRouting() {
     setErrors(found);
     if (found.length === 0) setSaving(true);
   };
-  const add = () => setRows((rs) => [...rs, { key: nextKey++, country: '', method: '', aggregator: '', priority: 5, weight: 100, enabled: true }]);
+  const add = () => changeRows((rs) => [...rs, { key: nextKey++, country: '', method: '', aggregator: '', priority: 5, weight: 100, enabled: true }]);
   const w = rights.write;
 
   return (
@@ -340,7 +345,7 @@ export default function PaymentRouting() {
                           </td>
                           <td className="right">
                             {w && (
-                              <button type="button" className="btn btn-ghost btn-sm" aria-label={t('route.remove.label', { n })} onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>
+                              <button type="button" className="btn btn-ghost btn-sm" aria-label={t('route.remove.label', { n })} onClick={() => changeRows((rs) => rs.filter((x) => x.key !== r.key))}>
                                 {t('route.remove')}
                               </button>
                             )}

@@ -202,6 +202,11 @@ describe('ecran de routage', () => {
     const user = userEvent.setup();
     openAdmin('/admin/routage');
     await screen.findByRole('table');
+    const puts: { accept_uncovered?: string[] }[] = [];
+    setTransport((m, u, i) => {
+      if (m === 'PUT' && u.endsWith('/admin/payment-routing')) puts.push(JSON.parse(String(i.body)));
+      return mockTransport(m, u, i);
+    });
     await user.click(screen.getByRole('button', { name: 'Retirer la route 1' })); // tout pays : mtn_momo
     expect(await screen.findByText('Moyens qui ne seraient plus couverts')).toBeInTheDocument();
     expect(screen.getAllByTitle('*:mtn_momo').length).toBeGreaterThan(0);
@@ -224,6 +229,8 @@ describe('ecran de routage', () => {
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
     expect(await screen.findByText('Routage enregistré.')).toBeInTheDocument();
     expect(screen.getAllByRole('row')).toHaveLength(3);
+    // corps exacts : d'abord la liste locale, puis seulement celle que le serveur a donnee et que l'admin a reconfirmee
+    expect(puts.map((b) => b.accept_uncovered)).toEqual([['*:mtn_momo'], ['CM:mtn_momo']]);
   });
 
   it('le serveur refuse la couverture avec d’autres moyens : case decochee tant que la liste complete n’est pas reconfirmee', async () => {
@@ -245,6 +252,29 @@ describe('ecran de routage', () => {
     expect(within(dlg).getByTitle('CM:mtn_momo')).toBeInTheDocument();
     expect(within(dlg).getByLabelText('Je laisse volontairement ces moyens sans route.')).not.toBeChecked();
     expect(within(dlg).getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
+  });
+
+  it('une modification du brouillon efface l’ancienne liste du serveur : le calcul local reprend', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/routage');
+    await screen.findByRole('table');
+    await user.click(screen.getByRole('button', { name: 'Retirer la route 1' }));
+    setTransport((m, u, i) =>
+      m === 'PUT' && u.endsWith('/admin/payment-routing')
+        ? Promise.resolve(json(422, { error: { code: 'BUSINESS_RULE', message: 'Couverture', details: { rule: 'PAY-ROUTE-COVERAGE', uncovered: ['SN:orange_money'] } } }))
+        : mockTransport(m, u, i),
+    );
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
+    const dlg = await screen.findByRole('dialog');
+    await user.type(within(dlg).getByLabelText('Motif'), 'Essai');
+    await user.click(within(dlg).getByLabelText('Je laisse volontairement ces moyens sans route.'));
+    await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
+    await within(dlg).findByTitle('SN:orange_money');
+    await user.click(within(dlg).getByRole('button', { name: 'Annuler' }));
+    expect(screen.getAllByTitle('SN:orange_money').length).toBeGreaterThan(0); // liste du serveur affichee
+    await user.selectOptions(screen.getByLabelText('Priorité de la route 2'), '6'); // le brouillon change
+    expect(screen.queryByTitle('SN:orange_money')).not.toBeInTheDocument();
+    expect(screen.getAllByTitle('*:mtn_momo').length).toBeGreaterThan(0); // calcul local
   });
 
   it('table modifiee par un autre administrateur : refus a l’enregistrement, la table est rechargee et la ligne ajoutee disparait', async () => {
@@ -326,6 +356,19 @@ describe('ecran de routage', () => {
       expect(document.body.textContent).not.toMatch(/route\.source\./);
       r.unmount();
     }
+  });
+
+  it('etat, statut, sante et origine inconnus : texte de repli', async () => {
+    const agg = { id: 'x', code: 'x', label: 'Xagg', source: 'ailleurs', state: 'etat_futur', mode: null, methods: [], routed_for: [], is_default: false, health: { breaker: 'sante_future' }, callback_urls: {}, hosts: [], secrets: [], params: {} };
+    setTransport((m, u, i) => {
+      if (m === 'GET' && u.endsWith('/admin/payment-aggregators/x')) return Promise.resolve(json(200, agg));
+      if (m === 'GET' && u.endsWith('/admin/payment-aggregators/x/versions')) return Promise.resolve(json(200, { data: [{ version: 1, state: 'statut_futur', sha256: 'a', created_at: new Date().toISOString(), created_by: 'u' }] }));
+      return mockTransport(m, u, i);
+    });
+    openAdmin('/admin/agregateurs/x');
+    await screen.findByRole('heading', { name: /secrets/i });
+    for (const txt of ['État non reconnu', 'Santé non reconnue', 'origine non reconnue', 'Statut non reconnu']) expect(document.body.textContent).toContain(txt);
+    expect(document.body.textContent?.match(/agg\.(state|vstate|health|source)\.\w+/g) ?? []).toEqual([]);
   });
 
   it('la raison rechargement_echoue du contrat a un texte', async () => {
@@ -646,11 +689,13 @@ describe('remboursement manuel (fiche d’un paiement)', () => {
     await user.type(within(dlg).getByLabelText('Date du versement'), '2026-12-01');
     await user.type(within(dlg).getByLabelText('Motif'), 'Conflit');
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer le remboursement' }));
-    expect(await within(dlg).findByText(/déjà remboursé avec une autre référence/)).toBeInTheDocument();
+    expect(await screen.findByText(/déjà remboursé avec une autre référence/)).toBeInTheDocument();
+    // la fiche ouverte se ferme (elle ne garde pas « Confirmé ») et la liste est rechargee
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(lists).toBeGreaterThan(0));
   });
 
-  it('refus du serveur : message de la regle, la fenetre reste ouverte', async () => {
+  it('refus du serveur (statut change) : message de la regle, fiche fermee', async () => {
     const { user, detail } = await openConfirmed();
     await user.click(within(detail).getByRole('button', { name: 'Remboursement manuel' }));
     const dlg = await screen.findByRole('dialog', { name: 'Remboursement manuel' });
@@ -661,9 +706,9 @@ describe('remboursement manuel (fiche d’un paiement)', () => {
     await user.type(within(dlg).getByLabelText('Date du versement'), '2026-12-02');
     await user.type(within(dlg).getByLabelText('Motif'), 'Erreur');
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer le remboursement' }));
-    expect(await within(dlg).findByText('Seul un paiement confirmé peut être remboursé.')).toBeInTheDocument();
-    await user.click(within(dlg).getByRole('button', { name: 'Annuler' }));
-    expect(await screen.findByRole('dialog', { name: /Paiement/ })).toBeInTheDocument();
+    // le statut a change cote serveur : message, fiche fermee, liste rechargee (la fiche ne garde pas « Confirmé »)
+    expect(await screen.findByText('Seul un paiement confirmé peut être remboursé.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 });
 
