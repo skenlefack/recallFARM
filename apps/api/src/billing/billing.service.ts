@@ -728,7 +728,9 @@ export class BillingService implements OnApplicationBootstrap {
       throw Errors.conflict(`Ce paiement n’est plus « ${from.expect_status} ».`, { rule: 'PAY-RESOLVE-STATUS', status: found.status });
     }
     const raw = (found.raw ?? {}) as { events?: unknown[]; resolved?: { outcome?: string } };
-    if (provider && found.connector !== from.connector) {
+    // A payment of an older row may only carry `raw.connector`; one with neither accepts any sender (the amount check below still applies).
+    const owner = found.connector ?? (typeof (found.raw as { connector?: unknown } | null)?.connector === 'string' ? (found.raw as { connector: string }).connector : null);
+    if (provider && owner !== null && from.connector !== undefined && owner !== from.connector) {
       // Another connector: nothing is written on the payment (its journal cannot be flooded); log + counter.
       const n = (this.foreignEvents.get(from.connector ?? '') ?? 0) + 1;
       this.foreignEvents.set(from.connector ?? '', n);

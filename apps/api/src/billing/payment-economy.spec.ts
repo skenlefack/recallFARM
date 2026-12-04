@@ -196,3 +196,48 @@ describe('BillingService payer fields (X7, X8): normalised, checked, returned in
     }
   });
 });
+
+/* ------------------------------------------------------------------------------------------ amount check on a status answer */
+
+describe('status answer: the amount check never depends on where the connector is recorded', () => {
+  const unreadable = { status: 'confirme' as const, raw_status: 'SUCCESS', amount_minor: Number.NaN };
+
+  it.each([
+    ['the column only', { connector: 'agg', raw: {} }, 'agg'],
+    ['raw only (row older than migration 021)', { connector: null, raw: { connector: 'agg' } }, 'agg'],
+    ['both', { connector: 'agg', raw: { connector: 'agg' } }, 'agg'],
+    ['neither', { connector: null, raw: {} }, undefined],
+  ])('checkOne passes the amount of the status answer as a provider event (%s)', async (_name, over, connector) => {
+    const p = payment({ status: 'en_attente', ...over } as Partial<Payment>);
+    const applyResult = jest.fn().mockResolvedValue({ status: 'en_attente' });
+    const ds = { query: jest.fn().mockResolvedValue([]) };
+    const provider = { name: 'x', initiate: jest.fn(), status: jest.fn().mockResolvedValue(unreadable) };
+    const svc = new PaymentOpsService(ds as unknown as DataSource, { applyResult, serialize: jest.fn() } as never, provider as never);
+    await svc.checkOne(p);
+    expect(applyResult).toHaveBeenCalledTimes(1);
+    const from = applyResult.mock.calls[0][1];
+    expect(from).toMatchObject({ source: 'statut' });
+    expect(Number.isNaN(from.amount_minor)).toBe(true);
+    expect(from.connector).toBe(connector);
+  });
+
+  it('SUCCESS with an unreadable amount on a payment without raw.connector does NOT confirm: journaled as ignored (montant), nothing activated', async () => {
+    for (const over of [{ connector: null, raw: {} }, { connector: 'agg', raw: {} }, { connector: null, raw: { connector: 'agg' } }]) {
+      const p = payment({ status: 'en_attente', ...over } as Partial<Payment>);
+      const q: Record<string, jest.Mock> = {};
+      for (const k of ['setLock', 'where', 'andWhere']) q[k] = jest.fn(() => q);
+      q.getOne = jest.fn().mockResolvedValue(p);
+      const repo = { createQueryBuilder: jest.fn(() => q), save: jest.fn(async (x: Payment) => x) };
+      const subs = { findOne: jest.fn(), create: jest.fn(), save: jest.fn() };
+      const m = { getRepository: (e: unknown) => (e === Payment ? repo : subs), query: jest.fn().mockResolvedValue([]) };
+      const ds = { transaction: jest.fn(async (fn: (m: unknown) => unknown) => fn(m)), query: jest.fn().mockResolvedValue([]) };
+      const billing = new BillingService(ds as unknown as DataSource, {} as never, {} as never, {} as never, { name: 'x', initiate: jest.fn() });
+      const provider = { name: 'x', initiate: jest.fn(), status: jest.fn().mockResolvedValue(unreadable) };
+      const ops = new PaymentOpsService(ds as unknown as DataSource, billing, provider as never);
+      expect(await ops.checkOne(p)).not.toBe('confirmed');
+      expect(p.status).toBe('en_attente');
+      expect(subs.save).not.toHaveBeenCalled();
+      expect((p.raw as { events: Array<Record<string, unknown>> }).events[0]).toMatchObject({ source: 'statut', ignored: true, reason: 'montant' });
+    }
+  });
+});

@@ -10,6 +10,12 @@ import { BillingService } from './billing.service';
 import { paymentTransition } from './payment.workflows';
 import { isNetworkError, PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, ProviderPaymentStatus, ProviderTransaction, RefundResult } from './payment.providers';
 
+/** Connector of a payment: the column, else the legacy `raw.connector` of a row written before migration 021. */
+function connectorOf(p: Payment): string | undefined {
+  const legacy = (p.raw as { connector?: unknown } | null)?.connector;
+  return p.connector ?? (typeof legacy === 'string' ? legacy : undefined);
+}
+
 /** Lease written on claimed rows: another run (or instance) does not take them meanwhile (m1). */
 const LEASE_MS = 5 * 60_000;
 /** A batch stops before the scheduler lock (55 s) expires; claimed rows left are taken after the lease. */
@@ -146,15 +152,15 @@ export class PaymentOpsService {
     if (st && (st.status === 'confirme' || st.status === 'echoue')) {
       const res = await this.billing.applyResult(
         { payment_id: p.id, status: st.status, ...(st.fees_minor !== undefined ? { fees_minor: st.fees_minor } : {}) },
-        p.connector
-          ? {
-              source: 'statut' as const,
-              connector: p.connector,
-              body: { status: st.raw_status },
-              ...(st.amount_minor !== undefined ? { amount_minor: st.amount_minor } : {}),
-              ...(st.currency ? { currency: st.currency } : {}),
-            }
-          : undefined,
+        // Always a provider event: the amount and currency check never depends on where the connector is recorded
+        // (column, legacy raw.connector, or neither). An unreadable amount arrives as NaN and refuses the confirmation.
+        {
+          source: 'statut' as const,
+          ...(connectorOf(p) ? { connector: connectorOf(p) } : {}),
+          body: { status: st.raw_status },
+          ...(st.amount_minor !== undefined ? { amount_minor: st.amount_minor } : {}),
+          ...(st.currency ? { currency: st.currency } : {}),
+        },
       );
       if (res.status === 'confirme') return 'confirmed';
       if (res.status === 'echoue') return 'failed';
@@ -218,7 +224,13 @@ export class PaymentOpsService {
       return errorCode(e);
     }
     if (!st || (st.status !== 'confirme' && st.status !== 'echoue')) return st?.status ?? 'pas_de_requete_de_statut';
-    const res = await this.billing.applyResult({ payment_id: p.id, status: st.status }, p.connector ? { source: 'statut', connector: p.connector, body: { status: st.raw_status } } : undefined);
+    const res = await this.billing.applyResult({ payment_id: p.id, status: st.status }, {
+      source: 'statut',
+      ...(connectorOf(p) ? { connector: connectorOf(p) } : {}),
+      body: { status: st.raw_status },
+      ...(st.amount_minor !== undefined ? { amount_minor: st.amount_minor } : {}),
+      ...(st.currency ? { currency: st.currency } : {}),
+    });
     return res.status;
   }
 
