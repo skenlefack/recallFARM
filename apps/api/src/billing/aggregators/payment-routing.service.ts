@@ -34,6 +34,8 @@ export interface RouteDecision {
   version: number | null;
   limits: Limits;
   breaker: BreakerState;
+  /** Owner token of the half-open trial lock (null unless `breaker` is `demi_ouvert`): the only value that releases it. */
+  trial: string | null;
   /** Delay of the single attempt: min(timeout of the request, initiate_budget_s), in ms. */
   budgetMs: number;
   loaded: LoadedConnector;
@@ -149,14 +151,14 @@ export class PaymentRoutingService {
     }
     const loaded = s.current.get(out.choice.aggregator)!;
     const settings = s.settings;
-    const state = await this.breaker.admit(loaded.code, settings);
+    const { state, trial } = await this.breaker.admit(loaded.code, settings);
     if (state === 'ouvert') {
       const e = this.refuse('PAY-SUSPENDED', 'disjoncteur', i.method);
       throw new BreakerOpenRefusal(e.code, e.message, e.extra);
     }
     const timeoutMs = loaded.timeoutMs;
     const budgetMs = Math.min(timeoutMs ?? settings.initiate_budget_s * 1000, settings.initiate_budget_s * 1000);
-    return { connector: loaded.code, version: loaded.version, limits: out.choice.limits, breaker: state, budgetMs, loaded, breakerSettings: settings };
+    return { connector: loaded.code, version: loaded.version, limits: out.choice.limits, breaker: state, trial, budgetMs, loaded, breakerSettings: settings };
   }
 
   /**
@@ -234,12 +236,12 @@ export class PaymentRoutingService {
 
   /** Outcome of the initiation: feeds the breaker. */
   async record(d: RouteDecision, outcome: OutcomeClass): Promise<void> {
-    await this.breaker.record(d.connector, outcome, d.breakerSettings, d.breaker);
+    await this.breaker.record(d.connector, outcome, d.breakerSettings, d.breaker, d.trial);
   }
 
   /** A trial payment that never reached the aggregator (refused after `decide`): the trial lock must not stay taken. */
   async release(d: RouteDecision): Promise<void> {
-    if (d.breaker === 'demi_ouvert') await this.breaker.release(d.connector);
+    if (d.breaker === 'demi_ouvert') await this.breaker.release(d.connector, d.trial);
   }
 
   /** Methods payable in a country with what the payer must provide (GET /plans). */

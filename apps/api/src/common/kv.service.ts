@@ -2,6 +2,9 @@ import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import Redis from 'ioredis';
 import { config } from '../config';
 
+/** Redis script: DEL KEYS[1] only when its value is ARGV[1] (atomic compare-and-delete). */
+const COMPARE_AND_DELETE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+
 /**
  * Small key-value facade used for distributed locks and rate limits.
  * Uses Redis when REDIS_URL is set, otherwise an in-process memory fallback (single instance only).
@@ -51,6 +54,17 @@ export class KvService implements OnModuleDestroy {
   async set(key: string, value: string, ttlMs: number): Promise<void> {
     if (this.redis) await this.redis.set(key, value, 'PX', ttlMs);
     else this.mem.set(key, { v: value, exp: Date.now() + ttlMs });
+  }
+
+  /**
+   * Deletes `key` only if it still holds `value` (atomic). Returns true when deleted.
+   * A lock that expired and was taken by another run is never released by the first one.
+   */
+  async delIfEquals(key: string, value: string): Promise<boolean> {
+    if (this.redis) return Number(await this.redis.eval(COMPARE_AND_DELETE, 1, key, value)) === 1;
+    if (this.memGet(key) !== value) return false;
+    this.mem.delete(key);
+    return true;
   }
 
   async del(key: string): Promise<void> {

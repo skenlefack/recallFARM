@@ -32,7 +32,7 @@ function snapshot(over: Partial<RegistrySnapshot> & { connectors?: LoadedConnect
 
 function setup(snap: RegistrySnapshot = snapshot(), over: { breaker?: 'ferme' | 'ouvert' | 'demi_ouvert' } = {}) {
   const registry = { current: jest.fn(async () => snap), last: jest.fn(() => snap), invalidate: jest.fn() };
-  const breaker = { admit: jest.fn(async () => over.breaker ?? 'ferme'), record: jest.fn(), release: jest.fn() };
+  const breaker = { admit: jest.fn(async () => ({ state: over.breaker ?? 'ferme', trial: (over.breaker ?? 'ferme') === 'demi_ouvert' ? 'tok-1' : null })), record: jest.fn(), release: jest.fn() };
   const params = { publishedPacks: jest.fn(async () => [{ doc: { level: 'pays', country: 'CM', objects: [{ kind: 'payment_method', code: 'mtn_momo' }, { kind: 'payment_method', code: 'orange_money' }] } }]) };
   const metrics = { paymentRefusals: { inc: jest.fn() } };
   const ds = { query: jest.fn(async () => []), transaction: jest.fn() };
@@ -224,11 +224,11 @@ describe('after the insertion: state re-check, daily cap, outcome', () => {
     const t = setup();
     const d = await t.svc.decide(input);
     await t.svc.record(d, 'inconnu');
-    expect(t.breaker.record).toHaveBeenCalledWith('agg', 'inconnu', SETTINGS, 'ferme');
+    expect(t.breaker.record).toHaveBeenCalledWith('agg', 'inconnu', SETTINGS, 'ferme', null);
     await t.svc.release(d);
     expect(t.breaker.release).not.toHaveBeenCalled();
     await t.svc.release({ ...d, breaker: 'demi_ouvert' });
-    expect(t.breaker.release).toHaveBeenCalledWith('agg');
+    expect(t.breaker.release).toHaveBeenCalledWith('agg', null);
   });
 });
 

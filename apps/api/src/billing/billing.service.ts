@@ -404,11 +404,12 @@ export class BillingService implements OnApplicationBootstrap {
     // a per-payer lock: concurrent checkouts of a payer are decided one after the other. The partial unique
     // index payments_open_payer_uq stays the last guard (two simultaneous checkouts give one payment).
     const labelOf = (code: string | null) => catalog.plans.find((p) => p.code === code)?.label ?? code ?? '';
-    // The state is reread HERE, outside the transaction (a rebuild queries and decrypts); inside, the verdict reads the registry as just read.
-    if (decision) await this.routing!.refreshState();
-    // A half-open breaker lets ONE payment through as the trial: if it ends before the call (replay, PAY-OPEN, refusal), the trial goes back.
+    // A half-open breaker lets ONE payment through as the trial: if it ends before the call (replay, PAY-OPEN, refusal, a failed reread), the
+    // trial goes back, ONCE, in the `finally` below (the lock is owned: only its token releases it). Entered BEFORE the reread (R-01 minor 1).
     let started = false;
     try {
+      // The state is reread HERE, outside the transaction (a rebuild queries and decrypts); inside, the verdict reads the registry as just read.
+      if (decision) await this.routing!.refreshState();
       for (let attempt = 0; ; attempt++) {
         const outcome = await this.ds.transaction(async (m): Promise<{ same?: Payment; created?: boolean; refused?: { code: 'limit' | 'suspended'; remaining?: number } }> => {
           // Another checkout of this payer holding the lock longer than 5 s: 409 PAY-RETRY, not a hanging request.
@@ -472,7 +473,6 @@ export class BillingService implements OnApplicationBootstrap {
         });
         if (outcome.same) return this.replayCheckout(user, outcome.same, input, input.plan);
         if (outcome.refused) {
-          if (decision) await this.routing!.release(decision);
           if (outcome.refused.code === 'limit') throw this.routing!.dailyLimitError(input.method, outcome.refused.remaining ?? 0, price.currency, decision!.limits);
           throw this.routing!.suspendedError(input.method);
         }
