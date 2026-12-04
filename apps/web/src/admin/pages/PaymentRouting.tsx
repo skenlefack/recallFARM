@@ -88,9 +88,11 @@ function HaltCard({ view, canWrite, onAsk }: { view: RoutingView; canWrite: bool
       )}
       <p className="muted small">{t('route.halt.help')}</p>
       {canWrite && (
-        <button type="button" className={halted ? 'btn btn-primary btn-sm' : 'btn btn-danger btn-sm'} onClick={onAsk}>
-          {t(halted ? 'route.resume.button' : 'route.halt.button')}
-        </button>
+        <div>
+          <button type="button" className={halted ? 'btn btn-primary btn-sm' : 'btn btn-danger btn-sm'} onClick={onAsk}>
+            {t(halted ? 'route.resume.button' : 'route.halt.button')}
+          </button>
+        </div>
       )}
     </Card>
   );
@@ -194,7 +196,7 @@ export default function PaymentRouting() {
               <div>
                 <h3>{t('route.warnings.title')}</h3>
                 <p>{t('route.warnings.body')}</p>
-                <ul>
+                <ul className="small">
                   {view.warnings!.map((x) => (
                     <li key={x}>{x}</li>
                   ))}
@@ -291,7 +293,7 @@ export default function PaymentRouting() {
                 <div>
                   <h3>{t('route.lost.title')}</h3>
                   <p>{t('route.lost.body')}</p>
-                  <ul>
+                  <ul className="small">
                     {lost.map((k) => (
                       <li key={k} className="mono">
                         {k}

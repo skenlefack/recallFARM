@@ -144,6 +144,18 @@ simulation offsets read from `events[].notifications`; inherited labels fetched 
 - **Administration** (`/admin/paiements`, `pages/Payments.tsx`): list filtered by status, detail with history, « Interroger »
   (`ops`), « Rembourser » with a reason (`platform_admin` only), daily reconciliation reports and manual run
   (`platform_admin`). Rights mirror `admin-payments.controller.ts` (`paymentRights`). Texts: `lib/i18n-payments.ts` (fr + en keys).
+- **Payment aggregators** (ADR-017, fragment `docs/contracts/paiement-agregateurs.openapi.json` 0.4.0; `/admin/agregateurs`,
+  `/admin/routage`): list, page (write-only secrets, versions with four eyes, tests, journal), **creation from a template**
+  (`GET /admin/payment-templates`, `CreateAggregator.tsx`: only parameters are typed, secrets are listed and written later on the
+  page), **routing by country and method** (`pages/PaymentRouting.tsx`: priority 1-9, weight, active, one `platform_admin` is
+  enough with a reason, `expected_generation` sent back, `PAY-ROUTE-STALE` reloads the table, a method that would lose its last
+  active route needs an explicit confirmation = `accept_uncovered`), **global stop / resume** with a reason, per-aggregator stop,
+  and **« Remboursement manuel »** on a confirmed payment (`aggregators/ManualRefund.tsx`, `platform_admin`, idempotent by
+  payout reference). **No automatic fallback** (Q-PAY-18): no fallback option exists anywhere in the UI, a note says so.
+  Rights: `aggregatorRights` (read: `platform_admin` + `ops`; write: `platform_admin`; `support` and no role: nothing).
+  Texts: `admin/aggregators/i18n*.ts` and `routing-i18n.ts` (fr + en, same keys, enforced by a test). No country, currency or
+  amount is written in the screens (mocks excluded, and never in the production bundle). Screenshots of the mock build:
+  `node scripts/captures-p12.cjs <dir>` (output committed in `captures-p12/`).
 - **Tests**: vitest + testing-library for every screen and state (loading, empty, error, forbidden); axe-core on each screen
   (`src/test/a11y.ts`, ADR-005); Playwright `e2e/admin-paiements.spec.ts` against the mock build
   (`SHOT_DIR=<dir>` saves screenshots).
