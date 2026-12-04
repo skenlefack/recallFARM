@@ -62,3 +62,18 @@ Toujours sans code par fournisseur ni dependance nouvelle :
   lors de l'ecriture de son fichier de connecteur (voir docs/plan/questions.md).
 - Les clients web et mobile proposent encore les deux moyens du pack CM en dur ; l'API accepte
   tout code de moyen present dans le pack pays (lecture dynamique via GET /plans a faire cote clients).
+
+## Complement P1.3 - premier SMS reel : MboaSMS (2026-12-04)
+- Source : documentation officielle https://mboasms.com/api-docs (lue le 2026-12-04) : envoi
+  `POST /api/v1/developer/sms/send`, statut `GET /api/v1/developer/sms/requests/{requestId}`,
+  en-tetes `X-API-Key` et `Idempotency-Key`, codes 200/202/400/401/402/403/409/429/500, encodage, limites.
+- Le moteur savait deja : tableau JSON dans le corps (`["{{to}}"]`), chemins a index
+  (`results.0.smsCount`), en-tete a gabarit (`Idempotency-Key: {{message_id}}`), 202 accepte
+  (`success.http`), refus metier en 200 (`success.path`), `phone_format` e164.
+- Ajouts generiques (aucun nom de fournisseur dans le code) : `sms.send.retry` (reprise immediate
+  des 408/425/429/5xx et erreurs reseau, delai exponentiel plafonne, **`{{message_id}}` exige** pour
+  qu'une reprise ne double jamais l'envoi), `result.error_code` (`http_400:INVALID_PHONE_NUMBER`),
+  `result.segments` (parts facturees) ; `SendResult.retryable` distingue echec temporaire et definitif.
+- Modele : `infra/providers/modeles/mboasms.json`, sans `sms.inbound` ni `sms.dlr` (non documentes) et
+  sans cout (credits sans devise). Relance differee, file morte et suivi `sms.status` : demandes du
+  2026-12-04 (docs/plan/requests.md), questions Q-SMS-01 a Q-SMS-06.

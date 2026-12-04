@@ -91,3 +91,58 @@ typographique est remplacee par l'apostrophe droite (GSM-7).
 - `/sms` et `/dlr` acceptent aussi GET (parametres d'URL). Les corps JSON et formulaire sont lus,
   pas `text/plain`. Accuses WhatsApp : `/dlr?channel=whatsapp` (format `whatsapp.dlr`).
 - Eviter `inbound_auth.type = "query"` : le secret finit dans les journaux du proxy.
+
+## Envoi SMS : reprise et lecture de la reponse (`sms.send`)
+- `retry` : `{"max_attempts": 3, "base_ms": 1000, "cap_ms": 2000}`. Un echec temporaire (HTTP 408, 425,
+  429, 5xx, erreur reseau) est repris aussitot, apres `base_ms`, `2 x base_ms`... plafonnes a `cap_ms`,
+  **avec le meme `{{message_id}}`** : l'API refuse de demarrer si la requete (url, en-tetes ou corps) ne
+  l'envoie pas comme cle d'idempotence. Un delai depasse n'est pas repris aussitot (il a deja dure
+  `timeout_ms`). Un refus definitif (autres 4xx, controle `success.path` en echec) n'est jamais repris.
+  Apres le dernier essai, le message reste `echoue` ; pas encore de relance differee ni de file morte
+  (demande du 2026-12-04 dans docs/plan/requests.md).
+- `result.error_code` : chemin du code d'erreur du fournisseur, garde apres le code HTTP
+  (`http_400:INVALID_PHONE_NUMBER`) s'il s'agit d'un identifiant court (lettres, chiffres, `_.-`).
+- `result.segments` : nombre de parts facturees selon le fournisseur (son decompte peut differer du
+  notre : certains ramenent les accents a la lettre de base avant de compter).
+- Un `202` est un succes si `success.http` le liste ; `success.path` + `equals` separent les statuts
+  metier acceptes (ex. `ACCEPTED`, `PENDING`) d'un refus rendu en 200.
+
+## MboaSMS (Cameroun, SMS sortants seulement)
+Modele : `modeles/mboasms.json` (bloc `descriptor` a copier sous `connectors.mboasms` de
+`providers.json`, puis `"routing": {"sms": "mboasms"}`). Documentation officielle :
+https://mboasms.com/api-docs (lue le 2026-12-04).
+
+| Variable (`connectors.env`) | Role |
+|---|---|
+| `MBOASMS_API_KEY` | cle d'API de l'espace developpeur, envoyee en en-tete `X-API-Key` |
+
+Etapes :
+1. Creer le compte developpeur MboaSMS, acheter des credits, generer la cle d'API.
+2. **Faire valider le nom d'expediteur `RecallFarm`** chez MboaSMS (sinon chaque envoi recoit 403).
+   Un autre nom se met dans `sms.sender_id` du descripteur (Q-SMS-01).
+3. `MBOASMS_API_KEY=...` dans `infra/providers/connectors.env` (`chmod 600`) ; jamais dans `.env`
+   ni dans le depot.
+4. `SMS_PROVIDER=connector`, redemarrer l'API (elle refuse de demarrer si la cle manque).
+5. Premier essai **seulement avec l'accord ecrit du PO et sur son numero** : il n'y a pas de bac a
+   sable, chaque essai est facture et part sur un vrai telephone.
+   `POST /v1/admin/connectors/mboasms/test-sms`.
+
+Ce que fait le descripteur : un numero par requete au format `+237...` (`phone_format: e164`),
+en-tete `Idempotency-Key: {{message_id}}` (id de notre journal), `202 PENDING` traite comme accepte
+(credit reserve, verification en cours), reference gardee = `requestId` (seule cle du statut
+`GET /api/v1/developer/sms/requests/{requestId}`), parts facturees = `results.0.smsCount`.
+400, 401, 402 (credits insuffisants), 403 (expediteur non autorise) et 409 sont definitifs ;
+429 et 5xx sont repris 3 fois au plus (1 s puis 2 s).
+
+Limites a connaitre :
+- **Pas d'accuse de remise (DLR) ni de SMS entrants** documentes : pas de `sms.dlr` ni de
+  `sms.inbound`, aucune URL de rappel a declarer. Un SMS reste `envoye` (jamais `delivre`) et les
+  reponses « OK <code> » par SMS ne sont pas recues (passer par l'application ou l'USSD).
+  Voir Q-SMS-03 et Q-SMS-04.
+- `ACCEPTED` veut dire accepte par MboaSMS, pas remis au telephone (seul `DLVR`, visible dans
+  l'historique des campagnes MboaSMS, confirme la remise).
+- Cout en **credits**, sans devise : aucun cout n'est enregistre tant que le prix d'un credit n'est
+  pas fixe (Q-SMS-02 ; ensuite `sms.cost` `{"per_segment_minor": <prix>, "currency": "<ISO 4217>"}`).
+- Emojis, symbole euro et autres symboles sont supprimes par MboaSMS sans erreur ; les accents
+  autres que francais sont ramenes a la lettre de base.
+- Limites MboaSMS : 50 requetes/s (partagees avec l'OTP), 150 SMS/s.

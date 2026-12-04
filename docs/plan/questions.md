@@ -3,6 +3,20 @@
 Les agents ecrivent ici les questions qui bloquent ou ralentissent leur travail.
 L'orchestrateur ou le proprietaire du produit repond et deplace la reponse dans le lot concerne.
 
+## Questions SMS MboaSMS (integrations, P1.3, 2026-12-04, branche feat/P1.3-integrations-mboasms)
+
+Source : https://mboasms.com/api-docs (lue le 2026-12-04). Modele : infra/providers/modeles/mboasms.json.
+Aucun envoi reel n'a ete fait (pas de bac a sable chez MboaSMS : chaque essai est facture).
+
+| ID | Question | Hypothese retenue en attendant |
+|----|----------|--------------------------------|
+| Q-SMS-01 | **PO.** Le nom d'expediteur `RecallFarm` est-il valide chez MboaSMS ? Sinon quel nom (11 caracteres alphanumeriques au plus en pratique) ? Un nom non autorise donne 403 sur chaque envoi. | `sms.sender_id` = `RecallFarm` dans le modele ; a confirmer avant le premier envoi. |
+| Q-SMS-02 | **PO.** Prix d'un credit MboaSMS en XAF (et nombre de credits par part de 160 / 153 caracteres) ? | MboaSMS facture en credits sans devise : aucun cout n'est enregistre dans `outbound_messages` (regle montant + devise). Une fois le prix connu : `sms.cost` `{"per_segment_minor": <prix>, "currency": "XAF"}`, multiplie par les parts facturees (`results.0.smsCount`). |
+| Q-SMS-03 | **PO / MboaSMS.** MboaSMS propose-t-il un accuse de remise pousse (webhook DLR : URL, format, signature) ? | Non documente : pas de `sms.dlr`. Les SMS restent `envoye`, jamais `delivre` ; le taux de livraison par fournisseur ne peut pas etre mesure. Proposition : suivi par interrogation `sms.status` sur `requestId` (voir requests.md, 2026-12-04) - il ne donne que l'acceptation (ACCEPTED/FAILED), pas la remise au telephone (DLVR, historique des campagnes seulement). Demander a MboaSMS si `GET /api/v1/developer/sms/requests/{id}` expose DLVR. |
+| Q-SMS-04 | **PO / MboaSMS.** MboaSMS recoit-il les SMS entrants (numero long ou code court, rappel HTTP) ? Necessaire aux reponses « OK <code> » des rappels (le gabarit `rappel_sms` les propose). | Non documente : pas de `sms.inbound`. Tant que ce n'est pas tranche, les reponses par SMS sont perdues : soit retirer « OK <code> » du gabarit du pack pour ce connecteur, soit router les entrants vers un autre agregateur, soit confirmer par USSD / application. A trancher par le PO. |
+| Q-SMS-05 | MboaSMS : un `Idempotency-Key` deja vu avec le meme contenu renvoie-t-il la reponse d'origine (200) ou 409 ? Combien de temps la cle est-elle retenue ? | Hypothese : reponse d'origine (pratique courante) ; 409 n'est documente que pour un contenu different. Un 409 est traite comme refus definitif (pas de relance). A verifier au premier essai autorise. |
+| Q-SMS-06 | Codes d'erreur des 402, 403 et 429 : seul `INVALID_PHONE_NUMBER` est documente. | Le code lu dans `error.code` est garde tel quel dans `error_code` (`http_402:<code>`) ; les fixtures de test utilisent des codes supposes, a remplacer par des reponses reelles anonymisees. |
+
 ## Decisions ouvertes (D-01 a D-10 du dossier)
 
 | ID | Sujet | Statut | Reponse |
