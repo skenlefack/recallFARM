@@ -87,7 +87,11 @@ status, refund, probe, balance, `pre.request`, `token_url`) : https, hote dans `
 suivie. Client `https.request` avec l'option native `lookup` : resolution `all: true`, TOUTES les adresses verifiees,
 unicast global seulement (refus de 0/8, loopback, RFC 1918, 100.64/10, 169.254/16, fe80::/10, 192.0.0/24, 198.18/15,
 multicast, diffusion, fc00::/7, `::ffff:`, 64:ff9b::/96, metadonnees), connexion vers une adresse verifiee, sans seconde
-resolution. Avec un proxy de sortie (IP fixe) : la garde epingle le proxy, qui applique la liste d'hotes. Enveloppe
+resolution. TLS : le nom d'hote est passe a `https.request` (`servername` = ce nom quand la connexion vise l'adresse
+verifiee), donc SNI et verification du certificat sur le nom ; `rejectUnauthorized: false` interdit (refus au demarrage,
+test) ; `lookup` repond correctement avec `all` vrai ou faux (Node 22 `autoSelectFamily` l'appelle avec `all: true`).
+Proxy de sortie (CONNECT) : **hors pilote** (sortie directe depuis l'IPv4 fixe) ; s'il devient necessaire, D-01 le
+concoit (garde epinglee sur le proxy, liste d'hotes appliquee par le proxy) avec une revue. Enveloppe
 `fetchLike` (delai, reponse bornee a 1 Mo) qui garde l'injection de tests de `ConnectorHttp`. `undici` aurait donne la meme
 garde avec une dependance, une ADR et un risque de decalage avec le fetch global : non retenu (Q-PAY-20). `redirect_url` :
 https et hote dans `redirect_hosts` ; hors liste apres une issue acceptee -> `PAY-PENDING` (le paiement expirera) + alerte.
@@ -104,6 +108,11 @@ controle des plafonds ; N10 corrige) : statut, rappel, remboursement ne suivent 
 delai `min(timeout_ms, initiate_budget_s = 25 s)` (client mobile : 40 s). Plafonds journaliers seulement si une limite
 existe, comptes sous `pg_advisory_xact_lock` (espace ADR-013, connecteur + jour de `day_tz`), statuts `initie`,
 `en_attente`, `a_verifier`, `confirme`, hors paiement en cours. Arret global : 422 `PAY-SUSPENDED`, effet <= 2 s.
+**Refus avant tout appel** (arret global, agregateur suspendu ou indisponible, disjoncteur ouvert, `PAY-LIMIT`) : les
+controles sans etat (route, suspension, disjoncteur, montant par transaction) sont faits **avant l'insertion** ; le plafond
+journalier, verifie sous verrou apres l'insertion, fait passer le paiement a `echoue` (`error_code = limit`, ou
+`suspended` si l'etat a change entre-temps) **dans la meme transaction**. Un paiement refuse sans appel ne reste jamais
+`initie` : PAY-OPEN ne bloque pas le payeur (test e2e : refus puis nouveau checkout accepte).
 Reporte avec le repli automatique : `attempted_connectors`, `double_confirmation`, recherche du rappel parmi les tentatives.
 
 **D5 Activation sure et rechargement.** `brouillon` -> `soumise` (valide, secrets definis, test « connexion » reussi sur
