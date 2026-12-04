@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { descriptorIntegrityPayload, Keyring, SecretBox } from './secret-box';
-import { parseRewrapArgs, REWRAP_SQL, RewrapIo, runSecretsRewrap, SqlClient } from './secrets-rewrap.runner';
+import { outPathAllowed, parseRewrapArgs, REWRAP_SQL, RewrapIo, runSecretsRewrap, SqlClient } from './secrets-rewrap.runner';
 
 const AGG = '7d3c8a2e-4b1f-4c3a-9e2d-1a2b3c4d5e6f';
 const kOld = randomBytes(32).toString('base64');
@@ -39,7 +39,9 @@ interface Fake {
   files: Map<string, string>;
 }
 
-function fake(opts: { secrets?: unknown[]; versions?: unknown[]; usage?: unknown[]; throwOn?: string; writeThrows?: boolean; readThrows?: boolean } = {}): Fake {
+function fake(
+  opts: { secrets?: unknown[]; versions?: unknown[]; usage?: unknown[]; throwOn?: string; writeThrows?: boolean; readThrows?: boolean; production?: boolean } = {},
+): Fake {
   const log: string[] = [];
   const params = new Map<string, unknown[][]>();
   const lines: string[] = [];
@@ -55,6 +57,7 @@ function fake(opts: { secrets?: unknown[]; versions?: unknown[]; usage?: unknown
     },
   };
   const io: RewrapIo = {
+    production: opts.production ?? false,
     readKeyring: () => {
       if (opts.readThrows) throw new TypeError('lecture');
       return ROT_TEXT;
@@ -195,6 +198,24 @@ describe('runSecretsRewrap : transaction, codes de sortie, audit (ADR-017 D1)', 
       const f = fake({ readThrows: true });
       await expect(runSecretsRewrap({ cmd: 'retire', kid: 'old', out: '/tmp/y.json' }, during, f.db, f.io)).rejects.toThrow(TypeError);
       expect(f.log.at(-1)).toBe('ROLLBACK');
+    });
+
+    it('production : --out hors de /out refuse (code 64, aucune requete) ; sous /out admis', async () => {
+      const f = fake({ production: true, usage: [] });
+      for (const out of ['/tmp/k.json', '/out', '/out/', '/out/../etc/k.json', 'k.json', '/outx/k.json']) {
+        expect(await runSecretsRewrap({ cmd: 'retire', kid: 'old', out }, during, f.db, f.io)).toBe(64);
+      }
+      expect(f.log).toEqual([]);
+      expect(f.lines.at(-1)).toBe('ERR secrets-rewrap : --out doit designer un fichier sous /out en production');
+      expect(await runSecretsRewrap({ cmd: 'retire', kid: 'old', out: '/out/keyring-2027.json' }, during, f.db, f.io)).toBe(0);
+      expect(f.files.has('/out/keyring-2027.json')).toBe(true);
+    });
+
+    it('outPathAllowed : hors production tout chemin, en production sous /out seulement', () => {
+      expect(outPathAllowed('/tmp/x', false)).toBe(true);
+      expect(outPathAllowed('/out/a/b.json', true)).toBe(true);
+      expect(outPathAllowed('/out/./x.json', true)).toBe(true);
+      expect(outPathAllowed('/out/../x.json', true)).toBe(false);
     });
 
     it('--out designe le trousseau monte : code 64, aucune requete', async () => {

@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import {
   descriptorIntegrityPayload,
   keyringView,
@@ -36,6 +37,16 @@ export const REWRAP_SQL = {
   audit: `INSERT INTO audit_log (entity, entity_id, action, actor_id, actor_role, diff) VALUES ('payment_keyring', NULL, $1, NULL, 'exploitation', $2)`,
 } as const;
 
+/** Repertoire de sortie du nouveau trousseau en production (volume monte par le mode secrets-rewrap de l'entrypoint). */
+export const REWRAP_OUT_DIR = '/out';
+
+/** En production, `--out` doit designer un fichier SOUS /out (chemin resolu, sans echappement par ..). */
+export function outPathAllowed(out: string, production: boolean): boolean {
+  if (!production) return true;
+  const r = posix.resolve('/', out);
+  return r.startsWith(`${REWRAP_OUT_DIR}/`) && r.length > REWRAP_OUT_DIR.length + 1;
+}
+
 export const REWRAP_USAGE = 'usage : secrets-rewrap [--apply | --usage | --retire <kid> --out <fichier>]';
 
 export type RewrapArgs = { cmd: 'dry-run' } | { cmd: 'apply' } | { cmd: 'usage' } | { cmd: 'retire'; kid: string; out: string };
@@ -54,6 +65,8 @@ export interface SqlClient {
 }
 
 export interface RewrapIo {
+  /** Production (isProductionEnv) : `--out` limite a /out. */
+  production: boolean;
   /** Texte du trousseau monte (contient des cles : jamais journalise). */
   readKeyring(): string;
   /** Ecrit le nouveau trousseau en 0400, creation exclusive (echec si le fichier existe). */
@@ -116,6 +129,10 @@ export async function runSecretsRewrap(args: RewrapArgs, box: SecretBox, db: Sql
   if (args.cmd === 'retire') {
     if (io.isKeyringPath(args.out)) {
       io.err('secrets-rewrap : --out doit designer un nouveau fichier');
+      return 64;
+    }
+    if (!outPathAllowed(args.out, io.production)) {
+      io.err(`secrets-rewrap : --out doit designer un fichier sous ${REWRAP_OUT_DIR} en production`);
       return 64;
     }
     return inTransaction(db, async () => {

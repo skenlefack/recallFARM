@@ -3,7 +3,7 @@
 Décision : ADR-017 (D1 intégrité, D2 secrets, D3 sortie réseau, annexe STRIDE). Décisions PO : Q-PAY-19 (purge des `NOKASH_*`
 après import), Q-PAY-20 (`https.request` + `lookup`, sans dépendance). Tâches : S-01, S-02.
 Code : `apps/api/src/common/security/secret-box.ts`, `apps/api/src/common/security/egress-guard.ts`,
-`apps/api/scripts/secrets-rewrap.ts` (logique : `secrets-rewrap.runner.ts`). Tests : `secret-box.spec.ts` (99 cas),
+`apps/api/src/scripts/secrets-rewrap.ts` (compile en `dist/scripts/secrets-rewrap.js`, `npm run secrets:rewrap[:prod]` ; logique : `secrets-rewrap.runner.ts`). Tests : `secret-box.spec.ts` (99 cas),
 `egress-guard.spec.ts` (132 cas), `secrets-rewrap.runner.spec.ts` (24 cas), 100 % des lignes et des branches des trois modules.
 
 Ce document couvre les briques livrées en vague 1. Les flux qui les utilisent (routes de secrets S-04, cycle des versions
@@ -24,7 +24,8 @@ B-03, registre B-02, client `fetchLike` I-09, exécuteur de tests I-07) seront a
 4. **Appel sortant** (I-09) : `createEgressFetch(policy)` remplace `fetch` dans `ConnectorHttp`. Contrôle de l'URL, résolution
    par le `lookup` de la requête (toutes les adresses vérifiées), connexion à l'adresse vérifiée, TLS vérifié sur le nom,
    réponse bornée.
-5. **Rotation de KEK** (exploitation, runbook D-01) : nouvelle clé ajoutée et rendue active, redémarrage, `secrets-rewrap
+5. **Rotation de KEK** (exploitation, runbook D-01, mode `secrets-rewrap` de l'entrypoint qui transmet `MIGRATION_DATABASE_URL`
+   sous le nom `DATABASE_URL`) : nouvelle clé ajoutée et rendue active, redémarrage, `secrets-rewrap
    --apply` (DEK ré-enveloppées et HMAC recalculés dans une transaction), puis `--retire <kid> --out <fichier>` qui écrit un
    trousseau sans l'ancienne clé, refusé tant qu'elle sert.
 
@@ -64,6 +65,7 @@ Hors champ : accès root à l'hôte (lecture de la KEK et de la mémoire), compr
 | Élévation (E) | Contourner la garde par les crochets de test | Crochets refusés hors `NODE_ENV=test` | « crochets de test refuses hors NODE_ENV=test » |
 | Déni de service (D) | Réponse énorme, bombe de compression, agrégateur lent, en-tête ou méthode invalides | 1 Mo (flux et `content-length`), `accept-encoding: identity` et corps compressé refusé, délai <= 25 s, `AbortSignal` honoré, entrées invalides en `EGRESS_CONFIG` | « reponse au-dela de 1 Mo », « delai borne », « content-encoding compresse refuse », « en-tete host, corps non pris en charge... » |
 | Répudiation (R) | « Je n'ai pas fait tourner ni retiré la clé » | `secrets-rewrap --apply` et `--retire` écrivent dans `audit_log` (`payment_keyring`, kid et compteurs, sans valeur), dans la transaction, avant le fichier | « cle libre : audit AVANT le fichier », « ecriture du fichier impossible : ROLLBACK », exécution réelle |
+| Divulgation (I) | Nouveau trousseau (avec des clés) écrit n'importe où dans le conteneur, ou par-dessus un fichier existant | En production, `--out` doit être un fichier sous `/out` (chemin résolu, `..` refusé) ; écriture 0400 en création exclusive (`wx`, qui refuse aussi un lien symbolique existant) | « production : --out hors de /out refuse », « outPathAllowed » |
 | Altération (T) | Retrait concurrent d'une rotation, ou décidé sur un usage périmé | `--retire` sous `pg_advisory_xact_lock`, usage recompté dans la transaction ; brouillons (non signés) exclus | « cle encore utilisee : usage recompte sous verrou », « les brouillons sont exclus » |
 | Usurpation (S) | En-tête à caractère de contrôle ou erreur synchrone de `https.request` qui sort brute (avec la valeur) | Valeurs d'en-tête validées ; `https.request` sous try, toute erreur devient `EgressError` | « en-tete host, corps non pris en charge... », « erreur synchrone de https.request » |
 
@@ -88,7 +90,7 @@ anciennes clés maîtresses sont retirées dès que plus rien ne les utilise. Le
 |---|---|---|---|
 | PAY-SEC-01 | **élevé** (préexistant, N14) | `connector-http.ts` suit les redirections, accepte une URL absolue hors `base_url` et ne contrôle pas `token_url`. La garde existe mais n'est pas encore branchée. | **Bloquant pour activer des descripteurs écrits dans l'admin** (B-02) tant que I-09 n'a pas branché `createEgressFetch` et `assertEgressStartupSafe` sur toutes les requêtes. Ne bloque pas la fusion de S-01 et S-02, qui ajoutent du code sans l'activer. Demande ouverte (requests.md, N14). |
 | PAY-SEC-02 | moyen | Le déclencheur d'immuabilité des versions (B-01) doit laisser mettre à jour `integrity` et `integrity_kid`, sinon la rotation de KEK est impossible. | Demande à backend-economie-reseau (requests.md). |
-| PAY-SEC-03 | moyen | `apps/api/scripts/secrets-rewrap.ts` n'est pas compilé dans l'image de production, ni couvert par `npm run lint` et `tsc`. Sa logique est désormais dans `src/` (compilée, testée) ; le lanceur seul reste hors `src`. | Q-PAY-22 (déplacement en `src/scripts/` recommandé). |
+| PAY-SEC-03 | ~~moyen~~ résolu | Le lanceur n'était pas compilé dans l'image. | Q-PAY-22 tranchée : `src/scripts/secrets-rewrap.ts`, présent dans `dist/`, couvert par lint et tsc. |
 | PAY-SEC-04 | moyen (préexistant, hors lot) | `npm audit --omit=dev` : 13 avis modérés, dont de nouveaux depuis `cve-npm-2026-12-02.md` (`@nestjs/core` GHSA-36xv-jgw5-4q75, `csv-parse` GHSA-8cw4-87c7-c6xx, `typeorm` GHSA-9ggv-8w38-r7pm, `qs`, `file-type`, `glob`, `minimatch`, `uuid`). Aucune dépendance ajoutée par ce lot. | Triage à faire dans une tâche CVE dédiée (mise à jour de `cve-npm`). |
 | PAY-SEC-05 | faible | Masquage base64 d'une valeur insérée dans un blob plus long (`Basic id:secret`) : jusqu'à 2 ou 3 caractères de bord peuvent rester visibles (bits partagés avec les octets voisins). | Accepté : moins de 18 bits révélés sur un secret d'au moins 96 bits ; les appelants enregistrent aussi la chaîne composée. |
 | PAY-SEC-06 | faible | Secrets déchiffrés en mémoire (chaînes JS non effaçables) ; DEK et tampons sont remis à zéro au mieux. | Dette déjà inscrite dans l'ADR-017. |
