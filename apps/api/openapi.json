@@ -4372,6 +4372,48 @@
         ],
         "type": "object"
       },
+      "SecretImportEnvDto": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "version": {
+            "minimum": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "version",
+          "names"
+        ],
+        "type": "object"
+      },
+      "SecretSetDto": {
+        "properties": {
+          "value": {
+            "description": "Jamais renvoye, jamais journalise.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          },
+          "version": {
+            "description": "Brouillon auquel rattacher cette generation",
+            "minimum": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "version",
+          "value"
+        ],
+        "type": "object"
+      },
       "SimulateProtocolDto": {
         "properties": {
           "birth_or_start_date": {
@@ -5143,6 +5185,121 @@
         ]
       }
     },
+    "/v1/admin/payment-aggregators/{code}/secrets": {
+      "get": {
+        "operationId": "PaymentSecrets_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Etat des secrets : defini, source, generation, kid, date, auteur, indice. Jamais la valeur.",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/secrets/import-env": {
+      "post": {
+        "operationId": "PaymentSecrets_importEnv",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretImportEnvDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Import unique des variables declarees par le modele vers le magasin chiffre, rattache a un brouillon ; le brouillon passe a ${secret:nom} (R6).",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/secrets/{name}": {
+      "put": {
+        "operationId": "PaymentSecrets_set",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretSetDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Nouvelle generation du secret, rattachee au brouillon indique (effective a son activation). Ecriture seule.",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/v1/admin/payment-aggregators/{code}/suspend": {
       "post": {
         "operationId": "Aggregator_suspend",
@@ -5611,6 +5768,26 @@
           }
         ],
         "summary": "Fin de l’arret global",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-secrets/keyring": {
+      "get": {
+        "operationId": "PaymentKeyring_keyring",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Cles maitresses connues (kid seulement) et nombre de secrets et de versions par kid, pour la rotation",
         "tags": [
           "billing"
         ]
