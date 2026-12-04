@@ -196,7 +196,7 @@ export class PaymentRoutingService {
    * connector in the statuses initie, en_attente, a_verifier, confirme, the payment itself excluded. No limit, no lock, no query.
    * Call it inside the transaction that inserted the payment.
    */
-  async reserveDaily(m: EntityManager, d: RouteDecision, p: { id: string; amountMinor: number; currency: string }): Promise<{ ok: true } | { ok: false; remaining: number }> {
+  async reserveDaily(m: EntityManager, d: Pick<RouteDecision, 'connector' | 'limits'>, p: { id: string; amountMinor: number; currency: string }): Promise<{ ok: true } | { ok: false; remaining: number }> {
     const cap = d.limits.daily_payin_minor;
     if (cap === undefined) return { ok: true };
     const tz = this.safeTz(d.limits.day_tz);
@@ -248,6 +248,14 @@ export class PaymentRoutingService {
   /** A trial payment that never reached the aggregator (refused after `decide`): the trial lock must not stay taken. */
   async release(d: RouteDecision): Promise<void> {
     if (d.breaker === 'demi_ouvert') await this.breaker.release(d.connector, d.trial);
+  }
+
+  /**
+   * Limits (X12) of the EXACT version a paid admin test names, for the daily cap of that test (BE-A02-16). The version may be an approved
+   * one that no payment serves: it is loaded on demand. Without a loadable version: no limit known.
+   */
+  async limitsOfVersion(code: string, version: number, method: string): Promise<Limits> {
+    return (await this.registry.connectorFor(code, version))?.limits(method) ?? {};
   }
 
   /**

@@ -13,7 +13,7 @@ import type { AggregatorTestService } from './aggregators/aggregator-tests.servi
 
 const input = { id: '2f0e4c6a-8b1d-4e3f-9a5c-7b6d8e0f1a2b', code: 'nokash', version: 2, method: 'orange_money', phone: '+237690000001', amount_minor: 200, currency: 'XAF', country: 'CM', actor_id: 'a1' };
 
-function setup(over: { existing?: Partial<Payment> | null; initiate?: jest.Mock; connector?: boolean } = {}) {
+function setup(over: { existing?: Partial<Payment> | null; initiate?: jest.Mock; connector?: boolean; cap?: { ok: true } | { ok: false; remaining: number } } = {}) {
   jest.spyOn(configModule, 'config').mockReturnValue({ paymentProvider: over.connector === false ? 'simulator' : 'connector', openapiExport: false } as never);
   const stored: Partial<Payment> = {};
   const repo = {
@@ -23,12 +23,18 @@ function setup(over: { existing?: Partial<Payment> | null; initiate?: jest.Mock;
     }),
   };
   const queries: Array<[string, unknown[]]> = [];
-  const ds = { getRepository: () => repo, query: jest.fn(async (sql: string, p: unknown[]) => (queries.push([sql, p]), [])) };
+  const query = jest.fn(async (sql: string, p: unknown[]) => (queries.push([sql, p]), []));
+  const ds = { getRepository: () => repo, query, transaction: jest.fn(async (fn: (m: unknown) => unknown) => fn({ getRepository: () => repo, query })) };
   const provider = { name: 'x', initiate: over.initiate ?? jest.fn(async () => ({ provider_ref: 'REF-1', ussd_push: true, connector: 'nokash' })) };
   const registry = { reload: jest.fn(async () => ({})) };
   let bound: ((i: typeof input) => Promise<unknown>) | null = null;
   const tests = { bindTestCheckout: (f: (i: typeof input) => Promise<unknown>) => (bound = f) };
-  const routing = { assertTestAdmissible: jest.fn(async () => undefined) };
+  const routing = {
+    assertTestAdmissible: jest.fn(async () => undefined),
+    limitsOfVersion: jest.fn(async () => ({ daily_payin_minor: 5000, currency: 'XAF' })),
+    reserveDaily: jest.fn(async () => over.cap ?? { ok: true }),
+    dailyLimitError: jest.fn(() => Object.assign(new Error('limit'), { extra: { details: { rule: 'PAY-LIMIT' } } })),
+  };
   const svc = new BillingService(ds as unknown as DataSource, {} as never, {} as never, {} as never, provider as never, routing as never, registry as unknown as PaymentRegistry, null, tests as unknown as AggregatorTestService);
   return { svc, repo, provider, registry, routing, queries, bound: () => bound };
 }
@@ -47,7 +53,7 @@ describe('BillingService.testCheckout', () => {
     expect(t.repo.insert).toHaveBeenCalledWith(expect.objectContaining({
       id: input.id, payer_type: 'user', payer_id: 'a1', purpose: 'test', plan: null, period: null, amount_minor: 200, currency: 'XAF', status: 'initie', connector: 'nokash', connector_version: 2, country: 'CM', created_by: 'a1',
     }));
-    expect(t.registry.reload).toHaveBeenCalledTimes(1);
+    expect(t.registry.reload).toHaveBeenCalledTimes(2); // before the gates, and after the insert (the open payment's version stays loaded)
     expect(t.provider.initiate).toHaveBeenCalledWith(expect.objectContaining({ id: input.id }), { connector: 'nokash', version: 2 }, {});
     expect(r).toMatchObject({ payment_id: input.id, status: 'en_attente', step: { name: 'initiate', ok: true, outcome: 'accepte' } });
     const update = t.queries.find(([sql]) => /UPDATE payments/.test(sql))!;
@@ -97,5 +103,18 @@ describe('BillingService.testCheckout', () => {
     const t = setup({ connector: false });
     await expect(t.svc.testCheckout(input)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-AGG-TEST-KIND' } } });
     expect(t.repo.insert).not.toHaveBeenCalled();
+  });
+
+  it('BE-A02-16: the daily cap counts the test ITSELF, in the insert transaction (same payment id, limits of the exact version); over it: PAY-LIMIT, echoue, no call', async () => {
+    const t = setup();
+    await t.svc.testCheckout(input);
+    expect(t.routing.limitsOfVersion).toHaveBeenCalledWith('nokash', 2, 'orange_money');
+    expect(t.routing.reserveDaily).toHaveBeenCalledWith(expect.anything(), { connector: 'nokash', limits: { daily_payin_minor: 5000, currency: 'XAF' } }, { id: input.id, amountMinor: 200, currency: 'XAF' });
+    const over = setup({ cap: { ok: false, remaining: 100 } });
+    await expect(over.svc.testCheckout(input)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-LIMIT' } } });
+    expect(over.routing.dailyLimitError).toHaveBeenCalledWith('orange_money', 100, 'XAF', { daily_payin_minor: 5000, currency: 'XAF' });
+    expect(over.provider.initiate).not.toHaveBeenCalled();
+    const ended = over.queries.find(([sql]) => /UPDATE payments SET status = 'echoue'/.test(sql))!;
+    expect(JSON.parse(ended[1][1] as string)).toMatchObject({ error_code: 'limit' });
   });
 });

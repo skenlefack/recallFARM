@@ -1,0 +1,117 @@
+/**
+ * BE-A02-16 (Q-PAY-34, EF-ABO-01, ADR-017 D5): a paid admin test names a version APPROVED but not active.
+ *  - the daily cap counts the test itself (under lock, in the insert transaction): over it 422 PAY-LIMIT, payment `echoue`, no call;
+ *  - the approved version loaded for the test never serves an ordinary payment: the checkout goes to the ACTIVE version;
+ *  - the callback of the test payment is verified by the approved version (its own signature key).
+ * The aggregator is FAKE (replaced fetch of the registry): nothing leaves the process.
+ */
+import { createHmac, randomUUID } from 'crypto';
+import { API, as, bootSecStack, markValidatorComplete, randomSecret, s03Descriptor, SecStack, Who } from './sec-paiement-boot';
+
+const CODE = 'cycle';
+const R = '/v1/admin/payment-routing';
+let s: SecStack;
+let A: Who;
+let B: Who;
+let restore: () => void;
+const hosts: string[] = [];
+let n = 0;
+
+const fakeFetch = async (input: unknown): Promise<Response> => {
+  const u = new URL(String(input));
+  hosts.push(u.host);
+  if (u.pathname.endsWith('/probe')) return new Response('{"status":"OK"}', { status: 200 });
+  if (u.pathname.endsWith('/pay')) return new Response(JSON.stringify({ status: 'OK', data: { id: `FAKE-${++n}` } }), { status: 200 });
+  return new Response('{}', { status: 404 });
+};
+const descriptor = () => ({ ...s03Descriptor(), modes: { integration: { limits: { max_amount_minor: 5000, daily_payin_minor: 3000, currency: 'XAF' } } } });
+const sign = (key: string, fields: Array<string | number>) => createHmac('sha256', key).update(fields.map(String).join(':')).digest('hex');
+const testRun = (who: Who, v: number, amount = 200) =>
+  s.http.post(`${API}/${CODE}/tests`).set(as(who)).send({ id: randomUUID(), kind: 'paiement_plafonne', version: v, method: 'orange_money', phone: '+237690000001', country: 'CM', amount: { amount_minor: amount, currency: 'XAF' } });
+const row = async (id: string) => (await s.db.query(`SELECT * FROM payments WHERE id = $1`, [id])).rows[0];
+
+const HOOK_V1 = randomSecret();
+const HOOK_V2 = randomSecret();
+
+beforeAll(async () => {
+  s = await bootSecStack({ PAYMENT_PROVIDER: 'connector', DEFAULT_COUNTRY: 'CM', PAYMENT_RECENT_GUARD_MIN: '0', CHECKOUT_THROTTLE_LIMIT: '100000' });
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  (s.app.get(require('../src/billing/aggregators/aggregator.registry').PaymentRegistry) as { useFetch(f: unknown): void }).useFetch(fakeFetch);
+  A = await s.login('+237690091001', ['platform_admin']);
+  B = await s.login('+237690091002', ['platform_admin']);
+  restore = markValidatorComplete(s);
+  // v1: created, secrets, connexion test, submitted by A, approved and ACTIVATED by B; routed for orange_money
+  await s.http.post(API).set(as(A)).send({ id: randomUUID(), code: CODE, label: 'Cycle', source: 'modele', template_code: 'demo' }).expect(201);
+  await s.http.put(`${API}/${CODE}/versions/1`).set(as(A)).send({ descriptor: descriptor(), mode: 'integration' }).expect(200);
+  await s.http.put(`${API}/${CODE}/secrets/api_key`).set(as(A)).send({ version: 1, value: randomSecret() }).expect(204);
+  await s.http.put(`${API}/${CODE}/secrets/hook_key`).set(as(A)).send({ version: 1, value: HOOK_V1 }).expect(204);
+  await s.http.post(`${API}/${CODE}/tests`).set(as(A)).send({ id: randomUUID(), kind: 'connexion', version: 1 }).expect(200);
+  await s.http.post(`${API}/${CODE}/versions/1/submit`).set(as(A)).expect(200);
+  await s.http.post(`${API}/${CODE}/versions/1/approve`).set(as(B)).send({}).expect(200);
+  await s.http.post(`${API}/${CODE}/versions/1/activate`).set(as(B)).send({ reason: 'mise en service' }).expect(200);
+  const g = (await s.http.get(R).set(as(A)).expect(200)).body.generation;
+  await s.http.put(R).set(as(A)).send({ expected_generation: g, routes: [{ method: 'orange_money', aggregator: CODE, priority: 1 }], reason: 'route' }).expect(200);
+  // v2: a draft copy with ANOTHER callback key, submitted and APPROVED, never activated
+  await s.http.post(`${API}/${CODE}/versions`).set(as(A)).send({ id: randomUUID(), based_on: 1 }).expect(201);
+  await s.http.put(`${API}/${CODE}/versions/2`).set(as(A)).send({ descriptor: descriptor(), mode: 'integration' }).expect(200);
+  await s.http.put(`${API}/${CODE}/secrets/hook_key`).set(as(A)).send({ version: 2, value: HOOK_V2 }).expect(204);
+  await s.http.post(`${API}/${CODE}/tests`).set(as(A)).send({ id: randomUUID(), kind: 'connexion', version: 2 }).expect(200);
+  await s.http.post(`${API}/${CODE}/versions/2/submit`).set(as(A)).expect(200);
+  await s.http.post(`${API}/${CODE}/versions/2/approve`).set(as(B)).send({}).expect(200);
+}, 240_000);
+
+afterAll(async () => {
+  restore?.();
+  await s?.close();
+});
+
+describe('BE-A02-16: a paid test on an approved version', () => {
+  let testPayment = '';
+  let testRef = '';
+
+  it('the test runs on version 2 (approved, not active); its payment records connector and version 2', async () => {
+    const r = await testRun(A, 2).expect(200);
+    testPayment = r.body.payment_id;
+    const p = await row(testPayment);
+    expect(p).toMatchObject({ purpose: 'test', connector: CODE, connector_version: 2, status: 'en_attente' });
+    testRef = p.provider_ref;
+    expect(testRef).toMatch(/^FAKE-/);
+    expect((await s.db.query(`SELECT state FROM payment_aggregator_versions WHERE version = 2`)).rows[0].state).toBe('approuvee');
+  });
+
+  it('an ordinary checkout of the same method goes to the ACTIVE version, never to the approved one loaded for the test', async () => {
+    const payer = await s.login('+237690092001');
+    const r = await s.http.post('/v1/subscriptions/checkout').set(as(payer)).send({ account_type: 'user', account_id: payer.id, plan: 'pro', period: 'monthly', method: 'orange_money', phone: '+237690000001' }).expect(201);
+    expect(await row(r.body.payment_id)).toMatchObject({ purpose: 'abonnement', connector: CODE, connector_version: 1 });
+    // the registry knows version 2 (loaded for the test and its open payment) and still routes to version 1
+    const second = await s.login('+237690092002');
+    const r2 = await s.http.post('/v1/subscriptions/checkout').set(as(second)).send({ account_type: 'user', account_id: second.id, plan: 'pro', period: 'monthly', method: 'orange_money', phone: '+237690000002' });
+    // 200 + 2500 + 2500 exceeds the daily cap of 3000: refused by the cap, in no case served by version 2
+    expect(r2.status).toBe(422);
+    expect((await s.db.query(`SELECT count(*)::int AS n FROM payments WHERE purpose = 'abonnement' AND connector_version = 2`)).rows[0].n).toBe(0);
+  });
+
+  it('the callback of the test payment is verified by the APPROVED version: its own key accepted, a stranger key refused, nothing activated', async () => {
+    const body = JSON.stringify({ id: testRef, amount: 200, status: 'SUCCESS' });
+    const post = (key: string) => s.http.post(`/v1/connectors/${CODE}/payment`).set('content-type', 'application/json').set('x-sig', sign(key, [testRef, 200, 'SUCCESS'])).send(body);
+    expect((await post(randomSecret())).status).toBe(401);
+    expect((await row(testPayment)).status).toBe('en_attente');
+    const ok = await post(HOOK_V2);
+    expect(ok.status).toBeLessThan(300);
+    expect(await row(testPayment)).toMatchObject({ status: 'confirme', purpose: 'test', subscription_id: null });
+  });
+
+  it('the daily cap counts the test ITSELF: the one that would pass it is 422 PAY-LIMIT with what is left, ends echoue (limit), calls nothing', async () => {
+    // so far today: 200 (test, confirmed) + 2500 (checkout) = 2700 of 3000; one more test of 200 fits (2900), the next does not
+    await testRun(A, 2).expect(200);
+    const calls = hosts.length;
+    const over = await testRun(A, 2);
+    expect(over.status).toBe(422);
+    expect(over.body.error.details).toMatchObject({ rule: 'PAY-LIMIT', method: 'orange_money', daily_remaining: { amount_minor: 100, currency: 'XAF' } });
+    expect(hosts.length).toBe(calls);
+    const failed = (await s.db.query(`SELECT status, raw FROM payments WHERE purpose = 'test' AND status = 'echoue'`)).rows;
+    expect(failed).toHaveLength(1);
+    expect(failed[0].raw).toMatchObject({ error_code: 'limit' });
+    expect(hosts.every((h) => h === 'agg.example')).toBe(true);
+  });
+});

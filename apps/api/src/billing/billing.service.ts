@@ -618,10 +618,24 @@ export class BillingService implements OnApplicationBootstrap {
     await this.registry?.reload();
     // Same gates as a real payment naming its aggregator: global halt, suspended or unavailable aggregator, open breaker (422 PAY-SUSPENDED).
     await this.routing?.assertTestAdmissible(i.code);
-    await repo.insert({
-      id: i.id, payer_type: 'user', payer_id: i.actor_id, purpose: 'test', plan: null, period: null, amount_minor: i.amount_minor, currency: i.currency,
-      method: i.method, phone: i.phone, status: 'initie', created_by: i.actor_id, connector: i.code, connector_version: i.version, country: i.country,
+    const limits = (await this.routing?.limitsOfVersion(i.code, i.version, i.method)) ?? {};
+    // The daily cap (X12) counts THIS test too, under the advisory lock of the connector and day, in the insert transaction, as the checkout does:
+    // over it the test payment ends `echoue` (limit) and the answer is 422 PAY-LIMIT with what is left (BE-A02-16, Q-PAY-34).
+    const cap = await this.ds.transaction(async (m) => {
+      await m.getRepository(Payment).insert({
+        id: i.id, payer_type: 'user', payer_id: i.actor_id, purpose: 'test', plan: null, period: null, amount_minor: i.amount_minor, currency: i.currency,
+        method: i.method, phone: i.phone, status: 'initie', created_by: i.actor_id, connector: i.code, connector_version: i.version, country: i.country,
+      });
+      // An open payment on a version that is not in service: every instance must keep that version loaded to verify its callback (D5), and it
+      // only does so when it REBUILDS, which the generation triggers within 2 s.
+      await m.query(`UPDATE payment_config_state SET generation = generation + 1`);
+      const r = this.routing ? await this.routing.reserveDaily(m, { connector: i.code, limits }, { id: i.id, amountMinor: i.amount_minor, currency: i.currency }) : ({ ok: true } as const);
+      if (!r.ok) await this.endWithoutCall(m, i.id, 'limit');
+      return r;
     });
+    if (!cap.ok) throw this.routing!.dailyLimitError(i.method, cap.remaining, i.currency, limits);
+    // This instance sees it at once (its registry now holds the open payment's version).
+    await this.registry?.reload();
     const payment = (await repo.findOne({ where: { id: i.id } }))!;
     const started = Date.now();
     let init: Awaited<ReturnType<PaymentProvider['initiate']>> | null = null;
