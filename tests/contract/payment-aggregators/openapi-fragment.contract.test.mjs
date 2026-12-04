@@ -1,4 +1,4 @@
-// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.4.0) : structure, securite par role,
+// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.5.0) : structure, securite par role,
 // DTO stricts, secrets en ecriture seule, argent en entier, codes PAY-* de l'ADR documentes, charges utiles
 // valides/invalides contre les schemas du fragment.
 import { test } from 'node:test';
@@ -14,9 +14,9 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) =>
   Object.entries(item).filter(([m]) => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map(([method, op]) => ({ path, method, op })));
 const label = ({ method, path }) => `${method.toUpperCase()} ${path}`;
 
-test('structure : OpenAPI 3.1, version 0.4.0, operationId uniques, 30 operations', () => {
+test('structure : OpenAPI 3.1, version 0.5.0, operationId uniques, 30 operations', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.4.0');
+  assert.equal(F.info.version, '0.5.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.every(Boolean));

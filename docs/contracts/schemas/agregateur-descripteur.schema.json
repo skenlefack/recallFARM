@@ -460,7 +460,7 @@
       }
     },
     "outcomeClass": {
-      "description": "accepte : demande prise ; refus_sur : refus certain, rien debite ; indisponible : refus certain, compte dans le disjoncteur ; inconnu : on ne conclut pas (en_attente, statut interroge) et compte dans le disjoncteur. Aucune classe ne declenche de repli vers un autre agregateur (Q-PAY-18).",
+      "description": "accepte : demande prise ; refus_sur : refus certain, rien debite ; indisponible : refus certain, compte dans le disjoncteur ; inconnu : on ne conclut pas (en_attente, statut interroge) et compte dans le disjoncteur. Aucune classe ne declenche de repli vers un autre agregateur (Q-PAY-18). Q-PAY-24 (architecte, 2026-12-04) : une erreur survenue AVANT qu'un octet de la requete HTTP soit ecrit (garde de sortie, resolution DNS, poignee de main TLS, jeton OAuth2, reference ou secret absent) est `indisponible` : la demande n'a pas pu atteindre l'agregateur. Des qu'un octet est ecrit (delai, coupure, reponse illisible ou trop grosse), `inconnu`.",
       "enum": [
         "accepte",
         "refus_sur",
@@ -696,11 +696,12 @@
                 },
                 "timestamp_key": {
                   "type": "string",
-                  "description": "Lu seulement si `timestamp_signed`."
+                  "description": "Lu seulement si timestamp_signed (alors prefixe a la chaine signee)."
                 },
                 "timestamp_signed": {
                   "type": "boolean",
-                  "default": false
+                  "default": false,
+                  "description": "Q-PAY-26 (architecte, 2026-12-04) : si true, l'horodatage lu a timestamp_key est PREFIXE a la chaine signee avec le meme separateur (`t:champ1:champ2...`, forme la plus repandue, cf. `t.body` de Stripe), et tolerance_s s'applique. Une autre position demandera un champ explicite (lot ulterieur). NOKASH : false (seul s compte)."
                 }
               }
             },
@@ -801,12 +802,13 @@
         "payer_fields": {
           "type": "array",
           "uniqueItems": true,
-          "description": "X7. Donnees du payeur demandees au checkout pour ce moyen (minimisation : seulement si listees). La valeur est normalisee AU CHECKOUT puis envoyee et signee telle quelle.",
+          "description": "X7. Donnees du payeur demandees au checkout pour ce moyen (minimisation : seulement si listees). La valeur est normalisee AU CHECKOUT, controlee par un `format` FERME (jamais d'expression reguliere ecrite par un administrateur : vecteur de ReDoS, revue I-06), puis envoyee et signee telle quelle.",
           "items": {
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "name"
+              "name",
+              "format"
             ],
             "properties": {
               "name": {
@@ -822,17 +824,29 @@
                   "lower_trim"
                 ],
                 "default": "none",
-                "description": "ascii_alnum_space : NFD, accents retires, tout autre caractere que lettre/chiffre devient espace, espaces reduits (« Hélène N'Guessan » -> « Helene N Guessan »)."
+                "description": "ascii_alnum_space : NFD, accents retires, tout autre caractere que lettre/chiffre ASCII devient espace, espaces reduits (« Hélène N'Guessan » -> « Helene N Guessan ») ; lower_trim : espaces de bord retires, minuscules."
               },
-              "pattern": {
-                "type": "string",
-                "maxLength": 200,
-                "description": "Controle apres normalisation (422 VALIDATION_ERROR au checkout)."
+              "format": {
+                "enum": [
+                  "ascii_alnum_space",
+                  "digits",
+                  "phone_e164",
+                  "email"
+                ],
+                "description": "Controle lineaire apres normalisation (422 VALIDATION_ERROR au checkout). ascii_alnum_space : lettres et chiffres ASCII et espace ; digits : chiffres ; phone_e164 : « + » puis chiffres (min/max comptent les chiffres) ; email : une seule « @ », aucun espace, partie locale 1 a 64, domaine 1 a 190 caracteres."
+              },
+              "min_length": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 254,
+                "default": 1
               },
               "max_length": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 254
+                "maximum": 254,
+                "default": 254,
+                "description": "Longueur totale en points de code, apres normalisation ; min_length <= max_length."
               }
             }
           }
@@ -895,7 +909,8 @@
           "additionalProperties": false,
           "required": [
             "status",
-            "status_map"
+            "status_map",
+            "amount_minor"
           ],
           "properties": {
             "payment_id": {
@@ -917,7 +932,8 @@
               "$ref": "#/$defs/jsonPath"
             },
             "amount_minor": {
-              "$ref": "#/$defs/jsonPath"
+              "$ref": "#/$defs/jsonPath",
+              "description": "Exige : une confirmation n'est appliquee que si le montant (et la devise s'il y en a une) correspond a la demande."
             },
             "currency": {
               "$ref": "#/$defs/jsonPath"
@@ -967,8 +983,10 @@
               "type": "object",
               "required": [
                 "status",
-                "status_map"
-              ]
+                "status_map",
+                "amount_minor"
+              ],
+              "description": "amount_minor exige : un statut confirme n'est applique que si le montant correspond."
             },
             "amount_unit": {
               "enum": [
@@ -1038,7 +1056,7 @@
               }
             }
           },
-          "description": "X11. Solde du compte chez l'agregateur (test et fiche).",
+          "description": "X11. Solde du compte chez l'agregateur (test et fiche). result.amount_minor/currency seulement si l'agregateur rend un montant dans UNE devise ; sinon le test `solde` ne rapporte que l'issue. NOKASH : data.totalBalance additionne applications et pays (plusieurs devises) : jamais affiche comme un montant.",
           "unevaluatedProperties": false,
           "required": [
             "url"

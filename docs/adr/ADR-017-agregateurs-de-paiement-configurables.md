@@ -22,7 +22,8 @@ modele `infra/providers/modeles/nokash.json`. Plan et vague de lancement : `docs
   `connectors.env` (etape de runbook avec verification) et les descripteurs exigent `${secret:}` : aucun repli sur l'environnement.
 - **Q-PAY-20** : pas de dependance nouvelle : `https.request` + option native `lookup` couvre la garde SSRF (D3). Pas d'ADR-018.
 - Secrets NOKASH (mode integration) poses par l'orchestrateur dans `infra/providers/connectors.env` (hors depot) :
-  `NOKASH_INTEGRATION_HEADER`, `NOKASH_I_SPACE_KEY`, `NOKASH_APP_SPACE_KEY` (32 caracteres chacun), references `${env:}`
+  `NOKASH_INTEGRATION_HEADER` (32 caracteres), `NOKASH_I_SPACE_KEY`, `NOKASH_APP_SPACE_KEY` (150 caracteres, certains modifies par
+  l'encodage URL : references encodees a la resolution, I-01), references `${env:}`
   par le modele jusqu'a leur import.
 
 ## Contexte
@@ -159,6 +160,27 @@ maquette (Q-PAY-11) : style `Payments.tsx`, jetons, i18n, AA.
   7 et 15 (`https.request` + `lookup`), 8 et 12 (plan, runbook), 9 (schema), 13, 14 (I-01) : corriges. 6, 10, 11
   (tentatives multiples) : sans objet depuis Q-PAY-18 (une seule tentative), consignes pour le lot du repli.
 
+## Decisions d'architecte de la vague 2 (2026-12-04)
+- **Q-PAY-24 — erreur avant tout octet HTTP = `indisponible`.** La garde S-02 resout puis negocie TLS AVANT d'ecrire la
+  requete (verifie par la revue) : un echec DNS ou TLS prouve qu'aucun octet de la demande n'a atteint l'agregateur, donc
+  aucun push USSD ni debit ne peut en resulter. Le classer `inconnu` laisserait le paiement `en_attente` et bloquerait le
+  payeur sous PAY-OPEN jusqu'a l'expiration, sans protection supplementaire : risque d'argent nul, blocage certain. Retenu :
+  `indisponible` (paiement clos `echoue`, nouveau checkout possible, compte dans le disjoncteur) pour la garde, le DNS, le
+  TLS, le jeton OAuth2, une reference ou un secret absent. Des le premier octet ecrit (delai, coupure, reponse illisible
+  ou trop grosse, redirection), `inconnu`. Condition : un test qui prouve qu'un echec TLS survient avant toute ecriture
+  sur la socket (faux serveur qui journalise les octets recus : zero).
+- **Q-PAY-26 — horodatage signe en prefixe.** Avec `header_pairs.timestamp_signed: true`, la chaine signee est
+  `<t><separateur><champ1>...` (forme implantee, la plus repandue) et `tolerance_s` s'applique. Toute autre position
+  demandera un champ explicite (`timestamp_position`) dans un lot ulterieur, avec vecteurs. NOKASH : `false` (seul `s` est
+  signe, Guide v6 §8) : non concerne au pilote.
+- **`payer_fields` : `format` ferme** (`ascii_alnum_space`, `digits`, `phone_e164`, `email`) avec `min_length`/`max_length`
+  remplace `pattern` : le contrat ne promet plus aucune expression reguliere (ReDoS, revue I-06).
+- **Modele NOKASH** : `redirect_hosts` = `checkout.nokash.co` seul (I_CARD v2 §III ; `api.nokash.app` ne sert jamais de
+  page de paiement) ; solde sans montant (`data.totalBalance` additionne applications et pays : jamais affiche comme XAF ;
+  un montant par application et pays = lot ulterieur) ; `webhook.amount_minor` et `status.result.amount_minor` exiges.
+- Reserves carte a confirmer sur une vraie reponse (Q-PAY-16, Q-PAY-21) : en-tete du rappel carte a paires `t=,s=` ;
+  `callback_url` servi en cles de production seulement (en integration, la carte se confirme par le statut).
+
 ## Consequences
 - NOKASH s'active sans code : modele + 3 secrets, tests, quatre yeux, routes. N3, N10, N11, N13, N14 corriges en passant.
 - Dette : disjoncteur et anti-rejeu par instance sans Redis ; secrets dechiffres en memoire ; perte de KEK = ressaisie ;
@@ -179,3 +201,14 @@ maquette (Q-PAY-11) : style `Payments.tsx`, jetons, i18n, AA.
 | SSRF | URL absolue, redirection, `token_url`, DNS vers une adresse interne ou NAT64 | garde D3 (toutes adresses, unicast global, pas de redirection) |
 | Deni de service | agregateur lent, test en boucle | disjoncteur (delais compris, echec rapide) ; delai <= 25 s ; 5 tests/min/admin ; `min_interval_s` |
 | Donnees personnelles | telephone, nom, courriel au sous-traitant | carte seulement, normalises, non gardes ; registre des traitements, contrat (Q-PAY-10) |
+
+## Annexe — sources NOKASH
+Documentation officielle, hors depot : *NOKASH API Integration Guide v6* (11-2026) ; *NOKASH API Card Payment I_CARD
+Cameroon v2*. Mode integration, en-tete `X-NK-Integration` et plafonds : Guide v6 §3 p. 5-6. Options payin/payout : §4
+p. 8-9 (fixtures 01, 02). Payin et signature sortante `order_id:amount:user_phone:app_space_key` (HMAC-SHA256 hex, cle
+i_space_key, en-tete `t=...,s=...`) : §5 p. 10-12. Code d'auth : §6 p. 13 (fixture 05). Statut 611 (query ou formulaire,
+identifiant inconnu -> HTTP 403 Unauthorized, 30 s entre deux requetes) : §7 p. 14-15 (fixtures 03, 04). Rappel signe
+`id:amount:orderId:status:phone` (valeurs telles que recues, absent = null, `t` non signe, `amount` en texte, chaque
+(id, status) une fois, 401 si signature fausse) : §8 p. 16-17. Solde (`data.totalBalance`, `balancePerApps[]`) : §9 p. 18
+(fixture 06). Carte : payin I_CARD v2 §II, reponse et `payment_url` (checkout.nokash.co) §III, rappel
+`id:amount:orderId:status:user_name` §IV, statut §V. Fixtures : `apps/api/test/fixtures/nokash/` (capture I-08a, anonymisees).

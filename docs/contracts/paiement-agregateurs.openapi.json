@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — agregateurs de paiement configurables (fragment ADR-017)",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "description": "Fragment a fusionner dans apps/api/openapi.json par la tache A-02 apres B-07 (le fichier genere reste la source finale). Les chemins existants modifies (checkout, plans, check) sont decrits en entier ci-dessous avec leurs nouveaux schemas. x-roles : roles de plateforme autorises (platform_admin a toujours acces). Toute erreur suit ErrorView ; details.rule porte le code PAY-*. Les $ref vers schemas/ sont relatifs a docs/contracts."
   },
   "servers": [
@@ -2505,7 +2505,8 @@
           "refus_sur",
           "indisponible",
           "inconnu"
-        ]
+        ],
+        "description": "Q-PAY-24 : erreur avant tout octet HTTP (garde, DNS, TLS, jeton OAuth2) = indisponible ; apres = inconnu."
       },
       "AggregatorState": {
         "enum": [
@@ -2891,7 +2892,7 @@
                   "object",
                   "null"
                 ],
-                "description": "Dernier solde lu (test)",
+                "description": "Dernier solde lu par le test `solde`, seulement si le descripteur rend un montant dans une seule devise (absent pour NOKASH : totalBalance multi-devise).",
                 "properties": {
                   "amount_minor": {
                     "type": "integer"
@@ -3739,13 +3740,13 @@
             "type": "string",
             "minLength": 2,
             "maxLength": 120,
-            "description": "Exige si le moyen route declare payer_fields payer_name ; normalise au serveur (ex. ascii_alnum_space) puis envoye et signe tel quel ; non garde apres le paiement"
+            "description": "Exige si le moyen route declare payer_fields payer_name ; normalise au serveur puis controle par le `format` ferme du modele (ex. ascii_alnum_space, 2 a 60), envoye et signe tel quel ; non garde apres le paiement"
           },
           "payer_email": {
             "type": "string",
             "format": "email",
             "maxLength": 254,
-            "description": "Idem payer_email ; prerempli par le client depuis le compte si connu"
+            "description": "Idem payer_email (format email du modele, apres lower_trim) ; prerempli par le client depuis le compte si connu"
           }
         }
       },
