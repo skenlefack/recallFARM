@@ -1,161 +1,172 @@
 # ADR-017 — Agregateurs de paiement configurables dans l'administration (NOKASH par defaut)
 
-Statut : PROPOSE (architecte, 2026-12-04) ; recommandations acceptees par le PO le 2026-12-04 (« ok pour tes
-recommandations »), voir « Decisions PO ». Restent ouvertes les questions Q-PAY-xx non tranchees de docs/plan/questions.md.
+Statut : PROPOSE (architecte, 2026-12-04), revise apres la revue independante du 2026-12-04 (23 points, voir
+« Revue »). Decisions PO du 2026-12-04 integrees ; questions encore ouvertes : docs/plan/questions.md (Q-PAY-06 et suivantes).
+Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json` (0.2.0),
+`docs/contracts/schemas/agregateur-descripteur.schema.json`, `docs/contracts/schemas/agregateur-modele.schema.json`,
+modele `infra/providers/modeles/nokash.json`. Plan : `docs/plan/requests.md` (section 2026-12-04 P1.2 agregateurs, revisee).
 
 ## Decisions PO du 2026-12-04 (TRANCHEES)
 - **D-07 cote paiement : NOKASH retenu.** CamPay n'est plus le defaut ; il reste un modele possible plus tard (un fichier de plus).
 - **Pilote : formules seules** (Pro mensuel/annuel). Pas de panier multi-articles.
-- **Moyens au pilote : mobile money (MTN MoMo, Orange Money) ET carte (I_CARD).** Le nom et le courriel du payeur
-  sont recueillis pour la carte seulement (`payer_fields`) ; un moyen `carte` est ajoute au pack pays (tache M-01).
+- **Moyens au pilote : mobile money (MTN MoMo, Orange Money) ET carte (I_CARD).** Nom et courriel du payeur recueillis
+  pour la carte seulement (`payer_fields`) ; moyen `carte` ajoute au pack pays (tache M-01).
 - **Remboursements manuels au pilote** : faits dans la console NOKASH puis enregistres dans l'admin
-  (`POST /v1/admin/payments/{id}/manual-refund`). Le payout automatique (X5 `pre`, X6 `safe_retry`, X13
-  `refund_webhook`) reste une extension future du descripteur, specifiee mais non livree.
-- **Recommandations D1-D8 acceptees**, y compris : routage et suspension par un seul administrateur (motif + audit +
-  notification), activation des versions et des secrets a quatre yeux.
-- **Secrets NOKASH (mode integration)** deja poses par l'orchestrateur dans `infra/providers/connectors.env` (hors depot)
-  sous `NOKASH_INTEGRATION_HEADER`, `NOKASH_I_SPACE_KEY`, `NOKASH_APP_SPACE_KEY` : le modele les reference en
-  `${env:...}`. Import unique vers le magasin chiffre prevu (`POST .../secrets/import-env`, tache B-05) ; la variable
-  reste une source de repli.
-Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json`,
-`docs/contracts/schemas/agregateur-descripteur.schema.json`, `docs/contracts/schemas/agregateur-modele.schema.json`,
-modele `infra/providers/modeles/nokash.json`. Plan : `docs/plan/requests.md` (section 2026-12-04 P1.2 agregateurs).
+  (`POST /v1/admin/payments/{id}/manual-refund`). Payout automatique (X6, X13) = extension future, specifiee, non livree.
+- **Recommandations D1-D8 acceptees** (« ok pour tes recommandations »).
+- **Secrets NOKASH (mode integration)** poses par l'orchestrateur dans `infra/providers/connectors.env` (hors depot) :
+  `NOKASH_INTEGRATION_HEADER`, `NOKASH_I_SPACE_KEY`, `NOKASH_APP_SPACE_KEY`, references en `${env:...}` par le modele.
+  Import unique vers le magasin chiffre (tache B-05) ; la variable reste une source de repli explicite et journalisee.
 
 ## Contexte
-Demande PO (2026-12-04) : « une configuration puissante pour parametrer tout type d'agregateur de paiement, NOKASH par
-defaut, en ajouter d'autres et basculer comme on veut ». Aujourd'hui (ADR-002) un agregateur est un fichier JSON lu au
-demarrage (`PROVIDERS_CONFIG_FILE`), secrets `${env:NOM}` dans `infra/providers/connectors.env`, routage
-`routing.payment` = un connecteur par moyen. Changer d'agregateur = editer un fichier sur le serveur + redemarrer.
-Le dossier 03/05/15 n'est pas dans le depot (Q-PAY-12) : volumetrie prise dans CLAUDE.md/consigne architecte
-(50 000 utilisateurs, p95 < 300 ms ; paiements estimes <= 600 000/an, pointe ~ 5/s au renouvellement mensuel).
+Demande PO : « parametrer tout type d'agregateur de paiement, NOKASH par defaut, en ajouter d'autres et basculer comme on
+veut ». Aujourd'hui (ADR-002) un agregateur est un fichier JSON lu au demarrage, secrets `${env:NOM}`, routage
+`routing.payment` = un connecteur par moyen ; changer = editer un fichier sur le serveur et redemarrer. Le dossier 03/05/15
+n'est pas dans le depot (Q-PAY-12) : volumetrie de CLAUDE.md (50 000 utilisateurs, p95 < 300 ms ; paiements estimes
+<= 600 000/an, pointe ~ 5/s au renouvellement mensuel).
 
-Ecarts du code actuel avec la documentation NOKASH (verifies dans le code, fichier:ligne au 000e8cf) :
-- **N1** aucune signature sortante (`connector-http.ts` `callOnce` : auth seulement) ; NOKASH signe `order_id:amount:user_phone:app_space_key`, en-tete `t=..,s=..`.
-- **N2** `inspectInbound` signe le corps brut (`signed_payload` doit contenir `{{body}}`, `connector.validation.ts` l. 58) ; NOKASH signe une chaine de champs, en-tete a paires, champ different selon le moyen (`phone` / `user_name`), valeur absente = `"null"`, `t` non signe (pas d'anti-rejeu temporel possible).
-- **N3 (bloquant argent)** NOKASH repond HTTP 200 + `status` metier. Avec `success.path`, un `_ERROR`/`_UNKNOW` donne `ok=false`, puis `definitive = http_status < 500` (`payment.providers.ts` `initiate`) : le paiement passe **echoue** alors que l'issue est inconnue (le payeur peut avoir valide). Il faut des classes d'issue.
-- **N4** statut seulement par `transaction_id` NOKASH : deja gere (`needsRef` -> « non interrogeable »), mais un payin expire sans reponse n'a aucun moyen de verification hors operateur.
-- **N5** <= 1 statut / 30 s / transaction : la tache planifiee respecte (5 min min.), **pas** `POST /admin/payments/{id}/check` (clic repete).
-- **N6** (futur, remboursements manuels au pilote) remboursement = code d'auth (2 min, usage unique) puis payout ; et « ne jamais renvoyer un payout en doute » contredit la relance actuelle apres issue inconnue (README providers : « une relance reutilise le meme refund_id ») : sans deduplication cote NOKASH, double versement possible.
-- **N7** pas de liste : le rapprochement par `payment.status` existe deja (payment-ops `sources: statut`), sans extension.
-- **N8** pas de variables `country`, code de moyen chez l'agregateur (`MTN_MOMO`, `CM_MOBILEMONEY`), nom/courriel du payeur (carte) ; `methods()` ne connait pas le pays.
-- **N9** en-tete `X-NK-Integration` a envoyer seulement en mode integration ; plafonds 1 000 XAF/tx et 5 000/jour (jour WAT) ; minimum 200 XAF : aucune notion de limites ni de mode.
-- **N10** course existante : `checkout` enregistre `routeOf(method)` puis `initiate` relit `paymentRoute(method)` (`billing.service.ts` l. 326-331) ; avec rechargement a chaud les deux peuvent differer -> le rappel du vrai connecteur serait refuse (« connecteur different »). `initiate` doit utiliser le connecteur enregistre.
-- **N11** recherche par `provider_ref` filtree sur `raw->>'connector'` sans index (`billing.service.ts` l. 389) : balayage de `payments` a chaque rappel par reference.
+Ecarts du code (000e8cf) avec NOKASH et avec un stockage en base :
+- **N1** aucune signature sortante (`connector-http.ts` `callOnce`).
+- **N2** `inspectInbound` ne signe que le corps brut (`connector.validation.ts:52`, `{{body}}` exige) ; NOKASH signe une
+  chaine de champs, en-tete a paires, champ selon le moyen, `t` non signe.
+- **N3 (argent)** reponses en HTTP 200 + `status` metier. Avec `success.path`, `_ERROR`/`_UNKNOW` -> `ok=false` puis
+  `definitive = http < 500` -> paiement **echoue** a tort (`payment.providers.ts` `initiate`). Sans `success.path`,
+  `_BAD_INFOS` -> `ok=true`, pas de `data.id` -> `no_reference` non definitif -> **faux `en_attente`** qui bloque le
+  payeur sous PAY-OPEN.
+- **N4** statut seulement par l'identifiant NOKASH (gere : « non interrogeable »).
+- **N5** <= 1 statut / 30 s / transaction : `POST /admin/payments/{id}/check` ne le respecte pas.
+- **N6** (futur) payout = code d'auth puis versement ; la relance actuelle apres issue inconnue serait un double versement.
+- **N7** pas de liste : rapprochement par statut deja present.
+- **N8** pas de `country`, code de moyen chez l'agregateur, nom/courriel du payeur ; `methods()` ignore le pays.
+- **N9** ni modes ni plafonds (1 000 XAF/tx et 5 000/jour en integration, minimum 200).
+- **N10** `checkout` enregistre `routeOf()` puis `initiate` relit la route (`billing.service.ts` l. 326-331) : course avec le rechargement.
+- **N11** recherche par reference filtree sur `raw->>'connector'` sans index (`billing.service.ts:589`).
+- **N12** un rappel d'un autre connecteur est refuse (`billing.service.ts:597-603`) : incompatible avec un repli.
+- **N13** le corps du rappel est stocke tel quel (`billing.service.ts:609`, `connectors.controller.ts:238`) : nom et courriel de la carte finiraient dans `payments.raw`.
+- **N14** `resolveEnv` lit n'importe quelle variable (`template.ts:11-16`) ; `connector-http.ts:34` ignore `base_url` pour une
+  URL absolue, `:134` suit les redirections, `token_url` n'est pas controle : exfiltration et SSRF possibles des que
+  des administrateurs ecrivent des descripteurs.
 
 ## Options
-1. **Statu quo fichier + redemarrage** : pas d'ecran, pas de bascule rapide, secrets en clair sur disque. Rejete (demande PO).
-2. **Un adaptateur code par agregateur** (NokashProvider). Rejete : contraire a ADR-002 et a « tout est parametre ».
-3. **Descripteurs en base, versionnes, edites dans l'admin, extensions generiques du descripteur** (retenu).
-4. Coffre externe (Vault/KMS) pour les secrets : reporte (infra nouvelle pour un pilote mono-VM) ; le format `kid` le permet plus tard.
+1. Statu quo fichier + redemarrage : rejete (demande PO). 2. Un adaptateur code par agregateur : rejete (ADR-002).
+3. **Descripteurs en base, versionnes, edites dans l'admin, extensions generiques** : retenu.
+4. Coffre externe (Vault/KMS) : reporte (infra nouvelle pour un pilote mono-VM) ; le format `kid` le permet plus tard.
 
 ## Decision
-**D1 Stockage et priorite.** Tables `payment_aggregators` (code = nom d'URL `/v1/connectors/<code>/payment`, etat),
-`payment_aggregator_versions` (descripteur JSON immuable des sa soumission, empreinte SHA-256 du JSON canonique
-`canonicalJson` + carte des generations de secrets), `payment_aggregator_secrets`, `payment_routes`,
-`payment_aggregator_tests`, `payment_config_state` (une ligne : `generation`). Toutes avec `created_at`, `updated_at`,
-`deleted_at`, `sync_version` (declencheur `rf_bump_sync_version`), `client_rev` ; aucune n'est synchronisee vers le mobile.
-Validation = `validateProvidersConfig` (meme code que les fichiers) + regles propres a la base (D2). Le fichier reste
-possible : registre = connecteurs du fichier (source `fichier`, lecture seule dans l'admin) ∪ agregateurs actifs en
-base (source `admin`). Collision de nom : la base l'emporte, log `error` + bandeau admin (pas de refus de demarrage
-provoque par un clic). `routing.payment` du fichier sert **seulement si** `payment_routes` n'a aucune route active ;
-jamais de fusion. SMS/WhatsApp/USSD restent au fichier (ADR-016). Migration douce : bouton « Importer depuis le
-fichier » -> brouillon gardant les `${env:...}` -> circuit normal d'activation.
+**D1 Stockage et priorite.** Tables `payment_aggregators`, `payment_aggregator_versions` (immuable des la soumission),
+`payment_aggregator_secrets`, `payment_routes`, `payment_routing_settings`, `payment_aggregator_tests`,
+`payment_config_state` (une ligne : `generation`). Champs de synchro partout (`created_at`, `updated_at`, `deleted_at`,
+`sync_version` + `rf_bump_sync_version`, `client_rev`) ; rien n'est synchronise vers le mobile. **Integrite** : chaque
+version porte `integrity = HMAC-SHA256(cle derivee de la KEK par HKDF, info "payment-descriptor-v1", canonicalJson(descripteur
++ mode + params + generations de secrets))`, verifie au chargement (une version alteree en SQL n'est pas chargee, log
+`error`) ; un simple SHA-256 en base ne protegerait rien. Le fichier reste possible : registre = fichier (source
+`fichier`, lecture seule) ∪ base (source `admin`) ; collision de nom : la base l'emporte + log `error`. `routing.payment`
+du fichier sert seulement si `payment_routes` n'a aucune route active ; la premiere table en base doit couvrir les moyens
+que le fichier couvrait (422 `PAY-ROUTE-COVERAGE`, sauf `accept_uncovered` explicite). Import depuis le fichier = brouillon.
 
-**D2 Secrets.** Saisis dans l'admin, ecriture seule (`PUT .../secrets/{nom}` -> 204 ; lecture = `defini`,
-`generation`, `kid`, `modifie_le`, `modifie_par`, indice 4 derniers caracteres seulement si longueur >= 16, Q-PAY-08).
-Chiffrement d'enveloppe sans dependance (`node:crypto`) : une cle de donnees (DEK) aleatoire de 256 bits par valeur,
-AES-256-GCM, IV 96 bits, AAD = `aggregator_id|nom|generation` (interdit l'echange de chiffres entre lignes) ; DEK
-enveloppee par la cle maitresse (KEK) AES-256-GCM, AAD = `kid`. KEK hors base et hors depot :
-`PAYMENT_SECRETS_KEYRING_FILE` (`/run/secrets/...`, `{active_kid, keys:{kid: base64 32 octets}}`, 0400), absente ->
-aucun secret en base utilisable, l'admin le dit. Rotation : nouvelle KEK active, `npm run secrets:rewrap` re-enveloppe
-les DEK (valeurs jamais dechiffrees sur disque), ancienne KEK retiree quand son compteur vaut 0 (`GET .../keyring`).
-Rotation d'un secret = nouvelle generation attachee a un brouillon, active seulement avec la version (quatre yeux) ;
-en entree, la generation precedente reste acceptee `secret_grace_h` (72 h) pour les rappels en vol. Dans un
-descripteur en base, tout champ secret (auth, `sign.secret`, `inbound_auth.secret`, `value` d'en-tete d'auth) doit
-etre `${secret:NOM}` ou `${env:NOM}` : un litteral est refuse (VALIDATION_ERROR). Valeurs jamais dans les reponses,
-journaux, `audit_log` (diff = `{nom, generation, kid}`), rapports de test (masquage de toute occurrence des valeurs
-dechiffrees), ni sauvegardes en clair. KEK sauvegardee a part (sequestre hors ligne, runbook devops), sinon une
-restauration perd les secrets. `${env:NOM}` reste admis.
+**D2 Secrets et references.** Ecriture seule (`PUT .../secrets/{nom}` -> 204 ; lecture : defini, source, generation,
+kid, date, auteur, indice 4 caracteres si >= 16, Q-PAY-08). Enveloppe sans dependance (`node:crypto`) : DEK de 256 bits
+par valeur, AES-256-GCM, IV 96 bits, AAD `aggregator_id|nom|generation` ; DEK enveloppee par la KEK (AES-256-GCM, AAD
+`kid`) ; trousseau `PAYMENT_SECRETS_KEYRING_FILE` (0400, hors base et depot) ; `npm run secrets:rewrap` pour la rotation.
+Une generation nouvelle est rattachee a un brouillon et n'agit qu'a l'activation (quatre yeux). Tolerance des anciennes
+generations en entree : `PAYMENT_SECRET_GRACE_H` (deploiement, <= 72 h), pas un reglage d'admin. Regles du validateur
+(au depot ET a l'execution) :
+- **R1** `${env:X}` dans un descripteur en base seulement si X est declare par le modele (`fields[].env`) ou couvert par
+  `PAYMENT_ENV_ALLOWLIST` (ex. `NOKASH_*`) ; sinon 422 `PAY-AGG-ENV-FORBIDDEN`. Le resolveur des descripteurs en base
+  ne voit que ces variables (pas `process.env`). Empeche `${env:JWT_ACCESS_SECRET}` place dans un champ renvoye.
+- **R2** chaque chemin `secret_paths` du modele est une reference ; **R3** aucune valeur du descripteur ne contient la
+  valeur d'un secret connu de l'agregateur (422 `PAY-AGG-LITERAL-SECRET`) ; **R6** apres import d'un secret, `${secret:}`
+  est exige ; un repli explicite sur `${env:}` est une nouvelle version, journalisee `repli_env`.
+- Masquage : toute valeur resolue de `${env:}`/`${secret:}` est remplacee par `***` dans rapports de test, erreurs,
+  journaux ; les URL sortantes ne sont jamais journalisees (NOKASH met des cles dans l'URL d'auth et de solde).
+- Jamais dans `audit_log` (diff `{nom, generation, kid}`) ni dans les reponses. KEK en sequestre hors ligne (Q-PAY-13).
 
-**D3 Bascule.** `payment_routes(country NULL = tout pays, method, aggregator_code, priority, weight, enabled)` ;
-l'agregateur par defaut = route `country NULL`. Les moyens viennent du pack pays (code jamais en dur) ; une route vers
-un moyen absent des packs publies est refusee. Choix a l'initiation : routes actives du (pays, moyen), puis toutes
-pays ; on retire agregateur suspendu, disjoncteur ouvert, moyen non decrit, montant hors `limits` ; ordre par
-`priority`, partage par `weight` a priorite egale (hachage de `payment_id`, stable ; Q-PAY-07). **Repli automatique
-seulement apres un echec SUR** (classe `indisponible`, ou disjoncteur ouvert donc aucun appel) : le connecteur
-suivant est ecrit sur le paiement AVANT l'appel, tentative journalisee dans `raw.attempts`, au plus
-`max_attempts` (2). Jamais de repli apres `inconnu` (delai, 5xx, `_UNKNOW`) ni `refus_sur`. Disjoncteur par
-agregateur dans Redis (`KvService.hit`, a defaut par instance) : fenetre, appels min., taux d'echec, duree
-d'ouverture parametres (`payment_routing_settings`), demi-ouverture = un appel d'essai. **Un paiement reste au
-connecteur qui l'a initie** (colonne `payments.connector`, D5) : statut, rappel, remboursement ne suivent jamais une
-bascule. Interrupteur d'arret : `suspend` d'un agregateur (nouveaux paiements seulement ; rappels, statuts,
-remboursements continuent) et arret global des nouveaux paiements (422 `PAY-SUSPENDED`), effet <= 2 s.
+**D3 Sortie reseau (SSRF).** Une seule garde, appelee pour l'URL FINALE de toute requete (initiate et surcharges par
+moyen, status, refund, probe, balance, `pre.request`, `token_url`) : https obligatoire, hote dans `PAYMENT_ALLOWED_HOSTS`,
+`redirect: 'error'`, resolution DNS epinglee (agent `undici` avec `connect.lookup`) qui refuse loopback, privees RFC 1918,
+lien local, CGNAT 100.64/10, ULA, adresses de metadonnees. `redirect_url` renvoyee au payeur : https et hote dans
+`redirect_hosts` du descripteur. **Dependance nouvelle : `undici`** (meme moteur que le `fetch` de Node 22, version epinglee,
+licence MIT) : seule facon d'epingler la resolution avec `fetch` ; alternative ecartee : `http.request` refait a la main.
 
-**D4 Activation sure.** Version : `brouillon` -> `soumise` (valide + test « connexion » reussi sur cette empreinte)
--> `approuvee` (un `platform_admin` qui n'a ni cree ni modifie la version, ni defini un secret de cette generation :
-regle RG-PAR-04 du studio, rejet 422 `PAY-AGG-4YEUX`) -> `active` (activation par un `platform_admin`, l'ancienne
-active passe `retiree`). Toute modification apres soumission = nouvelle version. Retour arriere = reactiver une
-version `retiree` : nouvelle approbation (meme regle que le studio). Routage et suspension : un seul
-`platform_admin`, motif obligatoire, audit + notification aux autres administrateurs (Q-PAY-06 : recommande, car les
-cibles ont deja passe les quatre yeux). Hotes sortants limites par `PAYMENT_ALLOWED_HOSTS` (deploiement) + refus des
-IP privees (SSRF, exfiltration). Rechargement a chaud : chaque ecriture qui change l'execution incremente
-`payment_config_state.generation` dans sa transaction ; chaque instance relit la generation (cle primaire, cache 2 s)
-avant initiation, rappel et statut, et reconstruit son registre si elle a change ; reconstruction en echec ->
-registre precedent garde + log `error` + metrique. Pas de LISTEN/NOTIFY (connexion dediee, incompatible avec un
-pooler en mode transaction).
+**D4 Bascule.** `payment_routes(country NULL = tout pays, method, aggregator, priority, weight, enabled)`. Moyens du pack
+pays seulement. Choix : routes du (pays, moyen) puis tout pays ; on retire suspendu, disjoncteur ouvert, moyen non decrit,
+hors `limits` ; ordre par priorite ; poids a priorite egale par `HMAC(sel serveur, payment_id)` (le client choisit
+`payment_id`). **Disjoncteur** (Redis `KvService.hit`, sinon par instance) : compte `indisponible` ET `inconnu` (delai, 5xx,
+`_UNKNOW`) ; une panne lente ouvre donc le disjoncteur pour les paiements SUIVANTS. **Repli du paiement en cours**
+seulement si la regle d'issue porte `failover: true` (classe `indisponible`) ou si le disjoncteur est ouvert (aucun appel) ;
+jamais apres `inconnu` ni `refus_sur`. Avant l'appel suivant, le connecteur est ajoute a `payments.attempted_connectors`
+et ecrit dans `payments.connector`. **Un rappel de tout connecteur tente est accepte** (corrige N12) ; une seconde
+confirmation par un autre connecteur passe `needs_review` (`double_confirmation`) pour remboursement manuel (test e2e
+obligatoire). Budget : toutes tentatives <= `initiate_budget_s` (25 s ; client mobile 40 s), chaque tentative recoit
+`min(timeout_ms, reste)`. Plafonds journaliers : compte sous `pg_advisory_xact_lock` (espace ADR-013, connecteur + jour de
+`day_tz`), statuts `initie`, `en_attente`, `a_verifier`, `confirme`. Arret d'urgence par agregateur et arret global
+(422 `PAY-SUSPENDED`) : nouveaux paiements seulement, effet <= 2 s.
 
-**D5 Donnees de paiement.** Migration reversible : `payments.connector text`, `payments.connector_version int`,
-`payments.country text` (remplies depuis `raw` et le compte payeur ; `raw.connector` reste ecrit pendant une
-version), index `payments_connector_ref_idx (connector, provider_ref) WHERE provider_ref IS NOT NULL` (N11) et
-`payments_connector_created_idx (connector, created_at)` (plafonds journaliers, rapprochement). Down : suppression des
-colonnes et index (rien perdu, `raw` garde le connecteur).
+**D5 Activation sure et rechargement.** `brouillon` -> `soumise` (valide, secrets definis, test « connexion » reussi sur
+cette integrite) -> `approuvee` (un autre `platform_admin`, ni auteur, ni editeur, ni auteur d'un secret de la version :
+RG-PAR-04, 422 `PAY-AGG-4YEUX`) -> `active`. Le **mode** (integration/production) appartient a la version (quatre yeux),
+jamais a la fiche. Tests : `connexion` et `solde` sur toute version (R1 et masquage s'appliquent) ; `paiement_plafonne`
+(vrai paiement, `purpose = test`, exclu des droits) seulement sur version approuvee ou active (422
+`PAY-AGG-TEST-UNAPPROVED`). Routage, suspension, reglages bornes du disjoncteur : un seul `platform_admin`, motif, audit,
+notification (Q-PAY-06). Rechargement : chaque ecriture qui change l'execution incremente `generation` dans sa transaction ;
+chaque instance la relit (cache 2 s) avant initiation, rappel et statut ; echec de reconstruction = registre precedent +
+metrique. **Versions retirees** : le registre garde chargee toute version retiree referencee par un paiement ouvert
+(`payments.connector_version`) ; statut et remboursement utilisent la version du paiement ; un rappel est verifie par la
+version active puis par ces versions ; l'activation affiche un avertissement si le format du rappel change alors que des
+paiements sont ouverts.
 
-**D6 Modeles.** Un modele = fichier JSON (schema `agregateur-modele.schema.json`) dans `PAYMENT_TEMPLATES_DIR`
-(`infra/providers/modeles/`) : identite, hotes, doc, champs a saisir (`secret` | `param`), moyens couverts,
-descripteur avec `${secret:x}` / `${param:y}`. Ajouter CamPay ou autre = deposer un fichier, sans code ; un
-descripteur libre (editeur JSON) reste possible. **NOKASH = un seul connecteur avec variantes par moyen**
-(`payment.methods.<code>`) plutot que deux connecteurs : memes cles, meme URL de rappel, meme requete de statut, un
-seul disjoncteur ; la signature entrante differente est portee par `inbound_auth.variants`.
+**D6 Donnees de paiement.** Migration reversible : `payments.connector`, `connector_version`, `country`,
+`attempted_connectors text[]` (remplies depuis `raw` et le compte payeur), index `payments_connector_ref_idx (connector,
+provider_ref) WHERE provider_ref IS NOT NULL` et `payments_connector_created_idx (connector, created_at)`. `applyResult`
+passe de `raw->>'connector'` a ces colonnes (tache B-08). **Down** : recopie `connector_version`, `country`,
+`attempted_connectors` dans `raw` puis supprime colonnes et index (aucune perte). Rappels : seuls les champs de
+`webhook.keep_fields` sont gardes dans `raw.events[].body` et journalises (corrige N13).
 
-**D7 Extensions generiques du descripteur** (aucun code NOKASH ; detail dans le schema) :
-X1 `sign` (signature sortante : algo, secret, champs du corps rendu, separateur, valeur absente, format d'en-tete
-`t={{timestamp}},s={{signature}}`) ; X2 `inbound_auth.type = "hmac_fields"` (champs du corps, valeur telle que recue,
-en-tete a paires cle=valeur, `variants` essayees en temps constant, chacune liee a des moyens) + `payment.webhook.inbound_auth`
-(surcharge par operation) + `payment.webhook.dedupe` (cle d'evenement, ex. `id`+`status`) ; X3 `outcome` (classes
-`accepte` | `refus_sur` | `indisponible` | `inconnu` par correspondances `equals`/`prefix`/`suffix`/`contains`, sans
-regex : pas de ReDoS ; defaut `inconnu`) sur initiate, status, refund ; X4 `payment.status.min_interval_s` (planifie et
-admin) ; X5 `pre` (appel prealable dont une valeur devient une variable, ex. `{{auth_code}}`, jamais journalisee) ;
-X6 `payment.refund.safe_retry` (false = aucune relance apres issue inconnue, 409 `PAY-REFUND-UNKNOWN`, resolution
-operateur seulement) ; X13 `payment.refund_webhook` + `POST /v1/connectors/<code>/refund` (le rappel d'un versement
-n'arrive jamais sur `/payment`) — X5 sert au pilote pour le solde ; X6 et X13 sont FUTURS (remboursements manuels) ; X7 variables `{{country}}`, `{{payer_name}}`, `{{payer_email}}` (carte, minimisation) et
-espaces `{{method.x}}`, `${param:x}`, `${secret:x}` ; X8 `payment.methods.<code>` (`vars`, surcharges `initiate`,
-`ussd_push`, `limits`) ; X9 `optional_headers` (en-tete omis si vide) ; X10 `modes` (`integration`|`production` :
-en-tetes et plafonds par mode, jour selon `day_tz`) ; X11 `payment.probe` et `payment.balance` (test sans mouvement
-d'argent) ; X12 `limits` (min, max par transaction, plafonds journaliers payin/payout appliques chez nous avant appel).
+**D7 Modeles.** Fichier JSON dans `PAYMENT_TEMPLATES_DIR` : identite, hotes, champs a saisir (`fields`, avec `env`
+autorise), `secret_paths`, descripteur. Ajouter CamPay = un fichier. **NOKASH = un connecteur, une variante par moyen.**
 
-**D8 Ecrans admin (web).** « Agregateurs » sous Paiements : liste (etat, sante/disjoncteur, defaut, moyens, version
-active), fiche (parametres, secrets en ecriture seule, URL de rappel a copier, IP sortantes a declarer, hotes), table
-de routage, versions (diff, approbation, activation, retour arriere), tests, journal. Pas de maquette dans
-`docs/design` (Q-PAY-11) : style `Payments.tsx`, jetons CSS, textes FR courts + cles i18n, AA (axe-core).
+**D8 Extensions du descripteur** (generiques ; detail et regles R1-R8 dans le schema) : X1 `sign` (champs du corps rendu,
+`missing`, `empty` explicite, format d'en-tete) ; X2 `hmac_fields` : **un seul analyseur** JSON donne valeur et litteral,
+**corps a cle en double refuse (401)**, variantes en temps constant liees aux moyens, **R5** tout chemin lu par le rappel est
+signe dans chaque variante, `dedupe`, `keep_fields`, surcharge par operation ; X3 `outcome` (classes, matchers sans regex,
+`failover` explicite) ; X4 `min_interval_s` (planifie + `check` -> 429 `PAY-STATUS-TOO-SOON`) ; X5 `pre` ; X6 `safe_retry`
+(futur) ; X7 `{{country}}`, `{{payer_name}}`, `{{payer_email}}` ; X8 `payment.methods.<code>` (surcharge validee comme une
+requete) et `payer_fields` en objets (`normalize: ascii_alnum_space`, `pattern` : « Helene N Guessan » ; normalise au
+checkout, envoye et signe tel quel) ; X9 `optional_headers` (resolution souple) ; X10 `modes` ; X11 `probe`, `balance` ;
+X12 `limits` et `amount_unit` (`major` converti par l'exposant ISO 4217) ; X13 `refund_webhook` (futur).
+
+**D9 Ecrans admin (web).** « Agregateurs » sous Paiements : liste, fiche (secrets en ecriture seule, URL de rappel, IP a
+declarer, hotes), versions (diff, approbation, activation), routage, tests, journal ; « Remboursement manuel » dans
+Paiements. Pas de maquette (Q-PAY-11) : style `Payments.tsx`, jetons, i18n, AA.
+
+## Revue independante du 2026-12-04 (relecteur) — suite donnee
+Corriges : 1 (R1, masquage, test payant sur version approuvee), 2 (R2, R3), 3 (D3), 5, 6, 7, 8, 9, 10 (fragment 0.2.0),
+11 (recette : test payant de 200 XAF, 3 jours), 12 (plan), 13 (N2, N3, N11), 14, 15, 16, 17, 18, 19, 20, 21, 22, 23.
+Point 4 en partie conteste : la documentation NOKASH resumee par l'orchestrateur dit pour le statut « query **ou** form » :
+le formulaire est garde (la cle ne passe pas dans l'URL) ; pour le code d'auth du **solde**, elle dit « i_space_key seul » :
+l'auth du solde reste sans `app_space_key` (celle du payout futur l'a). Le choix de signature carte est rendu explicite
+(`sign.empty = as_is`, telephone toujours fourni au checkout) et reste ouvert (Q-PAY-16 c). Les deux hypotheses sont
+verifiees sur reponses reelles (I-08) **avant toute route** ; les URL sortantes sont masquees de toute facon.
 
 ## Consequences
-- NOKASH s'active sans code : modele + 2 secrets + 1 parametre, test, quatre yeux, route. N3 et N10 corriges en passant.
-- Dette/risques : registre par instance sans Redis (disjoncteur, anti-rejeu) ; secrets dechiffres en memoire du
-  processus ; perte de la KEK = ressaisie de tous les secrets ; `hmac_fields` sans horodatage signe = rejeu possible,
-  borne par la deduplication `(connecteur, id, statut)` et l'idempotence de `applyResult`.
-- Couts : ~1 lecture par cle primaire par operation de paiement ; registre reconstruit seulement a changement.
-- Hors perimetre : panier (non tranche), canaux SMS/USSD/WhatsApp (ADR-016, branche non fusionnee, aucune dependance),
-  IP sortantes fixes (devops). La carte demande un moyen `carte` dans le pack `pays.CM` (nouvelle version, ADR-007) : tache M-01.
-- Conformite (loi camerounaise 2024/017, ASVS 4.0 L2 V6.4/V7.1/V8/V4.3) : modele de menaces dans l'annexe.
+- NOKASH s'active sans code : modele + 3 secrets (0 parametre), tests, quatre yeux, routes. N3, N10, N11, N12, N13, N14
+  corriges en passant.
+- Dette : disjoncteur et anti-rejeu par instance sans Redis ; secrets dechiffres en memoire ; perte de KEK = ressaisie ;
+  `hmac_fields` sans horodatage signe = rejeu borne par `dedupe` et l'idempotence ; repli apres `indisponible` garde un risque
+  de double debit, detecte (`double_confirmation`) et rembourse a la main (Q-PAY-18).
+- Couts : ~1 lecture par cle primaire par operation de paiement ; une resolution DNS par appel sortant.
+- Hors perimetre : panier ; canaux SMS/USSD (ADR-016) ; IP sortantes fixes (devops) ; moyen `carte` du pack (M-01).
+- Conformite : loi camerounaise 2024/017, ASVS 4.0 L2 (V4.3, V6.4, V7.1, V8, V12.6 SSRF) : annexe.
 
 ## Annexe — modele de menaces (STRIDE court)
 | Menace | Exemple | Parade |
 |---|---|---|
-| Usurpation | faux rappel « SUCCESS » | `hmac_fields` temps constant, 401 ; montant/devise compares ; dedupe (id, statut) ; un rappel d'un autre connecteur ne touche pas le paiement |
-| Usurpation | compte admin vole qui redirige l'argent | quatre yeux sur version et secrets ; `PAYMENT_ALLOWED_HOSTS` ; notification ; pas de cible non approuvee |
-| Alteration | modification SQL d'un descripteur ou d'un secret | empreinte verifiee au chargement ; AAD GCM liant ligne et generation ; audit en ajout seul |
+| Usurpation | faux rappel « SUCCESS », cle `status` en double | `hmac_fields` temps constant ; cle en double -> 401 ; R5 ; montant/devise compares ; dedupe |
+| Usurpation / elevation | admin qui exfiltre `${env:JWT_ACCESS_SECRET}` via un test pour forger le jeton d'un 2e admin | R1 (resolveur restreint), masquage, test payant seulement sur version approuvee, tests negatifs S-03 |
+| Usurpation | compte admin vole qui redirige l'argent | quatre yeux sur version, mode et secrets ; `PAYMENT_ALLOWED_HOSTS` ; notification |
+| Alteration | modification SQL d'un descripteur ou d'un secret | HMAC d'integrite derive de la KEK ; AAD GCM ; audit en ajout seul |
 | Repudiation | « je n'ai pas bascule » | `audit_log` (acteur, role, motif, avant/apres sans secret) |
-| Divulgation | secret dans reponse, journal, rapport, sauvegarde | ecriture seule ; masquage ; chiffre au repos, KEK hors base ; litteraux refuses |
-| Deni de service | agregateur en panne, test en boucle | disjoncteur + repli ; limitation des tests (5/min/admin) ; `min_interval_s` |
-| Elevation | `ops` qui active ou lit un secret | ecriture = `platform_admin` ; `ops` lecture + sonde ; tests d'autorisation negatifs |
-| Donnees personnelles | telephone, nom, courriel au sous-traitant | minimisation (nom/courriel seulement pour la carte), registre des traitements, contrat de sous-traitance (Q-PAY-10) |
+| Divulgation | secret dans reponse, journal, rapport, URL, sauvegarde ; nom/courriel dans `raw` | ecriture seule ; masquage ; R2/R3 ; `keep_fields` ; chiffre au repos, KEK hors base |
+| SSRF | URL absolue, redirection ou `token_url` vers 169.254.169.254 ou le reseau interne | garde D3 sur l'URL finale, DNS epingle, `redirect: 'error'` |
+| Deni de service | agregateur lent, test en boucle | disjoncteur (delais compris) ; budget 25 s ; 5 tests/min/admin ; `min_interval_s` |
+| Donnees personnelles | telephone, nom, courriel au sous-traitant | carte seulement, normalises, non gardes ; registre des traitements, contrat (Q-PAY-10) |
