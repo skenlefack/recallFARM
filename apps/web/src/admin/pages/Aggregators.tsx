@@ -112,48 +112,59 @@ export default function Aggregators() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((a) => (
-                  <tr key={a.code}>
-                    <td>
-                      <Link to={`/admin/agregateurs/${encodeURIComponent(a.code)}`}>{a.label}</Link>
-                      <span className="cell-sub mono">{a.code}</span>
-                      {a.is_default && (
-                        <span className="cell-sub">
-                          <Pill tone="info">{t('agg.default')}</Pill>
-                        </span>
-                      )}
-                      {a.shadowed_by_admin && <span className="cell-sub">{t('agg.shadowed')}</span>}
-                    </td>
-                    <td>
-                      <AggregatorStatePill state={a.state} />
-                      {a.unavailable && (
-                        <span className="cell-sub">
-                          <Pill tone="crit">{t('agg.unavailable.title')}</Pill> {tOr(`agg.unavailable.${a.unavailable.reason}`, t('agg.unavailable.unknown'))}
-                          {a.unavailable.since ? ` · ${dateTime(a.unavailable.since)}` : ''}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <HealthCell health={a.health} />
-                    </td>
-                    <td>
-                      <MethodsCell a={a} />
-                    </td>
-                    <td>
-                      <VersionCell a={a} />
-                    </td>
-                    <td className="right">
-                      <Link className="btn btn-ghost btn-sm" to={`/admin/agregateurs/${encodeURIComponent(a.code)}`} aria-label={t('agg.open.label', { name: a.label })}>
-                        {t('agg.open')}
-                      </Link>{' '}
-                      {rights.write && a.state !== 'archive' && a.state !== 'brouillon' && (
-                        <button type="button" className={a.state === 'suspendu' ? 'btn btn-ghost btn-sm' : 'btn btn-danger btn-sm'} onClick={() => setTarget(a)} aria-label={`${t(a.state === 'suspendu' ? 'agg.resume' : 'agg.stop')} : ${a.label}`}>
-                          {t(a.state === 'suspendu' ? 'agg.resume' : 'agg.stop')}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {rows.map((a) => {
+                  // ligne du fichier : lecture seule, ni fiche ni action (le serveur repond 404)
+                  const fromFile = a.source === 'fichier';
+                  return (
+                    <tr key={a.code} data-source={a.source}>
+                      <td>
+                        {fromFile ? <span>{a.label}</span> : <Link to={`/admin/agregateurs/${encodeURIComponent(a.code)}`}>{a.label}</Link>}
+                        <span className="cell-sub mono">{a.code}</span>
+                        {fromFile && (
+                          <span className="cell-sub">
+                            <Pill tone="neutral">{t('agg.source.fichier')}</Pill> {t('agg.file.readonly')}
+                          </span>
+                        )}
+                        {a.is_default && (
+                          <span className="cell-sub">
+                            <Pill tone="info">{t('agg.default')}</Pill>
+                          </span>
+                        )}
+                        {a.masks_file_connector && <span className="cell-sub">{t('agg.masks')}</span>}
+                      </td>
+                      <td>
+                        <AggregatorStatePill state={a.state} />
+                        {a.unavailable && (
+                          <span className="cell-sub">
+                            <Pill tone="crit">{t('agg.unavailable.title')}</Pill> {tOr(`agg.unavailable.${a.unavailable.reason}`, t('agg.unavailable.unknown'))}
+                            {a.unavailable.since ? ` · ${dateTime(a.unavailable.since)}` : ''}
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        <HealthCell health={a.health} />
+                      </td>
+                      <td>
+                        <MethodsCell a={a} />
+                      </td>
+                      <td>{fromFile ? '—' : <VersionCell a={a} />}</td>
+                      <td className="right">
+                        {!fromFile && (
+                          <>
+                            <Link className="btn btn-ghost btn-sm" to={`/admin/agregateurs/${encodeURIComponent(a.code)}`} aria-label={t('agg.open.label', { name: a.label })}>
+                              {t('agg.open')}
+                            </Link>{' '}
+                            {rights.write && a.state !== 'archive' && a.state !== 'brouillon' && (
+                              <button type="button" className={a.state === 'suspendu' ? 'btn btn-ghost btn-sm' : 'btn btn-danger btn-sm'} onClick={() => setTarget(a)} aria-label={`${t(a.state === 'suspendu' ? 'agg.resume' : 'agg.stop')} : ${a.label}`}>
+                                {t(a.state === 'suspendu' ? 'agg.resume' : 'agg.stop')}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
