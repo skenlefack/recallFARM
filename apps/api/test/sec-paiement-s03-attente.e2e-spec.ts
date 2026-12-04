@@ -1,22 +1,17 @@
 /**
- * S-03 (ADR-017 annexe STRIDE) : tests negatifs de bout en bout EN ATTENTE de branchements d'autres taches. HORS DE LA SUITE
- * qui tourne (le nom ne finit pas par .e2e-spec.ts) ; rien n'est saute ni affaibli : chaque test est complet, type-checke et
- * linte avec apps/api, et echoue AUJOURD'HUI pour la raison indiquee dans son titre « [attend X] ».
- *
- * Lancer pour voir le rouge (ou le vert, une fois la tache livree) :
- *   cd apps/api && TEST_DATABASE_URL=... npx jest --config test/jest-e2e.config.js --runInBand \
- *     --testRegex 'test/sec-paiement-s03\.attente-e2e\.ts$'
- * Quand un bloc passe au vert, il rejoint test/sec-paiement-s03.e2e-spec.ts (demande dans docs/plan/requests.md).
+ * S-03 (ADR-017 annexe STRIDE) : tests negatifs de bout en bout qui ATTENDENT des branchements d'autres taches. Ils tournent DANS la
+ * suite, en `it.failing` (Jest 29) : la suite reste verte tant que la fonction manque (le test echoue pour la raison indiquee dans
+ * « [attend X] »), et devient ROUGE le jour ou la tache est livree : il faut alors remplacer `it.failing` par `it` (et le deplacer dans
+ * sec-paiement-s03.e2e-spec.ts). Rien n'est saute ni affaibli : chaque test est complet.
  *
  * Branchements attendus :
  *  - [I-06/B-02] DESCRIPTOR_VALIDATOR lie a validateAggregatorDescriptor (modele, PAYMENT_ENV_ALLOWLIST, PAYMENT_ALLOWED_HOSTS,
- *    secretValues = secrets dechiffres de l'agregateur, importedSecrets = noms presents au magasin). Aujourd'hui : validateur
- *    structurel, d'ou 200 au lieu de 422.
+ *    secretValues = secrets dechiffres, importedSecrets = noms presents au magasin). Aujourd'hui : validateur structurel, 200 au lieu de 422.
  *  - [I-07] POST /v1/admin/payment-aggregators/{code}/tests (executeur, rapports sans message). Aujourd'hui : 404.
- *  - [I-09] client garde (createEgressFetch) branche sur toute requete d'un descripteur en base, avec le jeton
- *    PAYMENT_EGRESS_DEPS (egress-guard.ts) fourni par le module. Aujourd'hui : « Nest could not find Symbol(rf.payment-egress-deps) ».
+ *  - [I-09] client garde (createEgressFetch) sur toute requete d'un descripteur en base, avec le jeton PAYMENT_EGRESS_DEPS
+ *    (egress-guard.ts) fourni par le module. Aujourd'hui : « I-09 non branche ».
  *  - [B-02/I-03] rappel d'un agregateur en base sur /v1/connectors/{code}/payment, analyseur unique (cle en double -> 401).
- *  - [B-08] raw.events[].body filtre par webhook.keep_fields (N13). Aujourd'hui : 404 (agregateur en base inconnu du registre).
+ *  - [B-08] raw.events[].body filtre par webhook.keep_fields (N13). Aujourd'hui : 401 au temoin (agregateur inconnu du registre).
  * La redirection est aussi prouvee hors e2e par egress-guard.spec.ts (3xx -> EGRESS_REDIRECT, jamais suivie).
  */
 import { createHmac, randomUUID } from 'crypto';
@@ -26,7 +21,7 @@ import { ModuleRef } from '@nestjs/core';
 import type { AddressInfo } from 'net';
 import { validateAggregatorDescriptor } from '../src/connectors/aggregator-validation';
 import { EgressDeps, PAYMENT_EGRESS_DEPS, Resolver } from '../src/common/security/egress-guard';
-import { API, as, bootSecStack, randomSecret, recordConnexion, rule, S03_TEMPLATE, s03Descriptor, SecStack, secretForms, Who } from './sec-paiement-boot';
+import { API, as, bootSecStack, markValidatorComplete, randomSecret, recordConnexion, rule, S03_TEMPLATE, s03Descriptor, SecStack, secretForms, Who } from './sec-paiement-boot';
 import { testCert } from './sec-tls-cert';
 
 const HOST = 'agg.example';
@@ -131,12 +126,25 @@ beforeAll(async () => {
     await s.http.put(`${API}/${code}/secrets/api_key`).set(as(A)).send({ version: 1, value: API_KEY }).expect(204);
     await s.http.put(`${API}/${code}/secrets/hook_key`).set(as(A)).send({ version: 1, value: HOOK_KEY }).expect(204);
   }
-  // « hook » est mis en service (quatre yeux) pour recevoir des rappels.
+  // « hook » est mis en service (quatre yeux) pour recevoir des rappels ; le verrou du validateur est leve le temps de ce cycle.
+  const restore = markValidatorComplete(s);
   await recordConnexion(s, A, 'hook', 1);
   await s.http.post(`${API}/hook/versions/1/submit`).set(as(A)).expect(200);
   await s.http.post(`${API}/hook/versions/1/approve`).set(as(B)).send({}).expect(200);
   await s.http.post(`${API}/hook/versions/1/activate`).set(as(B)).send({ reason: 'rappels e2e' }).expect(200);
+  restore();
+  // « r6 » : brouillon qui lit api_key par ${env:} (admis avant import, R1), puis import-env (R6) : le brouillon passe a ${secret:}.
+  await s.http.post(API).set(as(A)).send({ id: randomUUID(), code: 'r6', label: 'r6', source: 'modele', template_code: 'demo' }).expect(201);
+  await putVersion('r6', 1, envDescriptor()).expect(200);
+  await s.http.post(`${API}/r6/secrets/import-env`).set(as(A)).send({ version: 1, names: ['api_key'] }).expect(200);
 }, 180000);
+
+function envDescriptor(): Record<string, unknown> {
+  const d = s03Descriptor() as { payment: { initiate: { headers: Record<string, string> }; probe: { headers: Record<string, string> } } };
+  d.payment.initiate.headers['x-key'] = '${env:S03_API_KEY}';
+  d.payment.probe.headers['x-key'] = '${env:S03_API_KEY}';
+  return d as unknown as Record<string, unknown>;
+}
 
 afterAll(async () => {
   await s?.close();
@@ -146,7 +154,7 @@ afterAll(async () => {
 /* ================================== depot (validateur I-06 lie au cycle) ================================== */
 
 describe('[attend I-06/B-02 : validateur lie] R1, R9, R3, R6, R4 au depot', () => {
-  it('R1 : ${env:JWT_ACCESS_SECRET} a un chemin de secret -> 422 PAY-AGG-ENV-FORBIDDEN', async () => {
+  it.failing('R1 : ${env:JWT_ACCESS_SECRET} a un chemin de secret -> 422 PAY-AGG-ENV-FORBIDDEN', async () => {
     const d = s03Descriptor() as { payment: { probe: { headers: Record<string, string> } } };
     d.payment.probe.headers['x-key'] = '${env:JWT_ACCESS_SECRET}';
     const r = await putVersion('demo', 1, d as unknown as Record<string, unknown>);
@@ -154,14 +162,14 @@ describe('[attend I-06/B-02 : validateur lie] R1, R9, R3, R6, R4 au depot', () =
     noSecretAnywhere(JSON.stringify(r.body));
   });
 
-  it('R9 : ${secret:api_key} hors secret_paths (requete d une sonde) -> 422 PAY-AGG-SECRET-REF', async () => {
+  it.failing('R9 : ${secret:api_key} hors secret_paths (requete d une sonde) -> 422 PAY-AGG-SECRET-REF', async () => {
     const d = s03Descriptor() as { payment: { probe: { url: string } } };
     d.payment.probe.url = '/probe?country=${secret:api_key}';
     const r = await putVersion('demo', 1, d as unknown as Record<string, unknown>);
     expect([r.status, rule(r)]).toEqual([422, 'PAY-AGG-SECRET-REF']);
   });
 
-  it('R3 : la valeur d un secret deja defini ecrite en clair dans le descripteur -> 422 PAY-AGG-LITERAL-SECRET, sans echo', async () => {
+  it.failing('R3 : la valeur d un secret deja defini ecrite en clair dans le descripteur -> 422 PAY-AGG-LITERAL-SECRET, sans echo', async () => {
     for (const literal of [API_KEY, `Bearer ${API_KEY}`, encodeURIComponent(API_KEY)]) {
       const r = await putVersion('demo', 1, { ...s03Descriptor(), label: literal });
       expect([r.status, rule(r)]).toEqual([422, 'PAY-AGG-LITERAL-SECRET']);
@@ -169,16 +177,13 @@ describe('[attend I-06/B-02 : validateur lie] R1, R9, R3, R6, R4 au depot', () =
     }
   });
 
-  it('R6 : apres import, remettre ${env:S03_API_KEY} -> 422 PAY-AGG-ENV-FORBIDDEN (aucun repli sur l environnement)', async () => {
-    const env = s03Descriptor() as { payment: { initiate: { headers: Record<string, string> } } };
-    env.payment.initiate.headers['x-key'] = '${env:S03_API_KEY}';
-    await putVersion('demo', 1, env as unknown as Record<string, unknown>).expect(200); // brouillon avant import : admis (R1)
-    await s.http.post(`${API}/demo/secrets/import-env`).set(as(A)).send({ version: 1, names: ['api_key'] }).expect(200);
-    const r = await putVersion('demo', 1, env as unknown as Record<string, unknown>);
+  it.failing('R6 : apres import, remettre ${env:S03_API_KEY} -> 422 PAY-AGG-ENV-FORBIDDEN (aucun repli sur l environnement)', async () => {
+    // Preparation dans beforeAll (agregateur « r6 », import fait) : seul le refus attendu peut faire echouer ce test.
+    const r = await putVersion('r6', 1, envDescriptor());
     expect([r.status, rule(r)]).toEqual([422, 'PAY-AGG-ENV-FORBIDDEN']);
   });
 
-  it('R4/SSRF : URL absolue vers un autre hote, token_url vers une adresse de metadonnees -> 422 PAY-AGG-HOST', async () => {
+  it.failing('R4/SSRF : URL absolue vers un autre hote, token_url vers une adresse de metadonnees -> 422 PAY-AGG-HOST', async () => {
     const abs = s03Descriptor() as { payment: { initiate: { url: string } } };
     abs.payment.initiate.url = 'https://evil.example/collect';
     const r1 = await putVersion('demo', 1, abs as unknown as Record<string, unknown>);
@@ -196,7 +201,7 @@ describe('[attend I-07 + I-09 : executeur de tests et client garde] R1, R9 et ma
     await putVersion('demo', 1, s03Descriptor());
   });
 
-  it('R1 a l execution (descripteur altere en base) : ${env:JWT_ACCESS_SECRET} -> 422 PAY-AGG-ENV-FORBIDDEN, aucun appel sortant', async () => {
+  it.failing('R1 a l execution (descripteur altere en base) : ${env:JWT_ACCESS_SECRET} -> 422 PAY-AGG-ENV-FORBIDDEN, aucun appel sortant', async () => {
     const deps = egressDeps();
     const res = routeToSim(deps);
     await draftInDb('demo', 1, simDescriptor((d) => (d.payment.probe.headers['x-key'] = '${env:JWT_ACCESS_SECRET}')));
@@ -208,7 +213,7 @@ describe('[attend I-07 + I-09 : executeur de tests et client garde] R1, R9 et ma
     resetDeps(deps);
   });
 
-  it('R9 a l execution : ${secret:api_key} dans la requete d une sonde -> refus PAY-AGG-SECRET-REF, rien n est envoye', async () => {
+  it.failing('R9 a l execution : ${secret:api_key} dans la requete d une sonde -> refus PAY-AGG-SECRET-REF, rien n est envoye', async () => {
     const deps = egressDeps();
     const res = routeToSim(deps);
     await draftInDb('demo', 1, simDescriptor((d) => (d.payment.probe.url = '/probe?country=${secret:api_key}')));
@@ -219,7 +224,7 @@ describe('[attend I-07 + I-09 : executeur de tests et client garde] R1, R9 et ma
     resetDeps(deps);
   });
 
-  it('valeur renvoyee par l agregateur (brute, majuscules, base64, hex, URL, tronquee) : le rapport ne contient ni message ni corps, aucune forme nulle part', async () => {
+  it.failing('valeur renvoyee par l agregateur (brute, majuscules, base64, hex, URL, tronquee) : le rapport ne contient ni message ni corps, aucune forme nulle part', async () => {
     const deps = egressDeps();
     routeToSim(deps);
     await draftInDb('demo', 1, simDescriptor());
@@ -270,7 +275,7 @@ describe('[attend I-07 + I-09 : client garde sur toute requete] SSRF a l executi
     resetDeps(deps);
   };
 
-  it('DNS vers une adresse privee, de bouclage, de metadonnees, CGNAT, ou une seule adresse privee parmi des publiques -> garde_sortie, aucune connexion', async () => {
+  it.failing('DNS vers une adresse privee, de bouclage, de metadonnees, CGNAT, ou une seule adresse privee parmi des publiques -> garde_sortie, aucune connexion', async () => {
     for (const set of [
       [{ address: '10.0.0.5', family: 4 }],
       [{ address: '127.0.0.1', family: 4 }],
@@ -280,13 +285,13 @@ describe('[attend I-07 + I-09 : client garde sur toute requete] SSRF a l executi
     ]) await blocked(set);
   });
 
-  it('NAT64 (64:ff9b::/96) et IPv4 mappee (::ffff:) vers une adresse interne -> garde_sortie', async () => {
+  it.failing('NAT64 (64:ff9b::/96) et IPv4 mappee (::ffff:) vers une adresse interne -> garde_sortie', async () => {
     await blocked([{ address: '64:ff9b::a00:5', family: 6 }]);
     await blocked([{ address: '::ffff:10.0.0.5', family: 6 }]);
     await blocked([{ address: '::ffff:127.0.0.1', family: 6 }]);
   });
 
-  it('redirection (302 vers une ressource interne) : jamais suivie -> garde_sortie ; la cible n est pas atteinte', async () => {
+  it.failing('redirection (302 vers une ressource interne) : jamais suivie -> garde_sortie ; la cible n est pas atteinte', async () => {
     const deps = egressDeps();
     routeToSim(deps);
     await draftInDb('demo', 1, simDescriptor());
@@ -299,7 +304,7 @@ describe('[attend I-07 + I-09 : client garde sur toute requete] SSRF a l executi
     resetDeps(deps);
   });
 
-  it('token_url dont le nom resout vers les metadonnees -> garde_sortie avant tout envoi du client_secret', async () => {
+  it.failing('token_url dont le nom resout vers les metadonnees -> garde_sortie avant tout envoi du client_secret', async () => {
     const deps = egressDeps();
     resetDeps(deps);
     const res = resolverTo([{ address: '169.254.169.254', family: 4 }]);
@@ -312,7 +317,7 @@ describe('[attend I-07 + I-09 : client garde sur toute requete] SSRF a l executi
     resetDeps(deps);
   });
 
-  it('URL absolue vers un hote hors liste (descripteur altere en base) -> garde_sortie sans meme resoudre le nom', async () => {
+  it.failing('URL absolue vers un hote hors liste (descripteur altere en base) -> garde_sortie sans meme resoudre le nom', async () => {
     const deps = egressDeps();
     resetDeps(deps);
     const res = resolverTo([{ address: '8.8.8.8', family: 4 }]);
@@ -327,7 +332,7 @@ describe('[attend I-07 + I-09 : client garde sur toute requete] SSRF a l executi
 });
 
 describe('[attend I-07] test payant sur un brouillon', () => {
-  it('paiement_plafonne sur une version brouillon -> 422 PAY-AGG-TEST-UNAPPROVED ; aucun paiement cree, aucun appel', async () => {
+  it.failing('paiement_plafonne sur une version brouillon -> 422 PAY-AGG-TEST-UNAPPROVED ; aucun paiement cree, aucun appel', async () => {
     const before = sim.hits.length;
     const r = await runTest(await newAdmin(), 'demo', { kind: 'paiement_plafonne', version: 1, method: 'orange_money', phone: '+237690000001', amount: { amount_minor: 200, currency: 'XAF' } });
     expect([r.status, rule(r)]).toEqual([422, 'PAY-AGG-TEST-UNAPPROVED']);
@@ -341,7 +346,7 @@ describe('[attend I-07] test payant sur un brouillon', () => {
 const sign = (fields: Array<string | number>) => createHmac('sha256', HOOK_KEY).update(fields.map(String).join(':')).digest('hex');
 
 describe('[attend B-02 + I-03 : rappel d un agregateur en base, analyseur unique] cle en double echappee', () => {
-  it('rappel signe pour FAILED auquel on ajoute "st\\u0061tus":"SUCCESS" -> 401, rien n est confirme (temoin : le meme rappel sans doublon est accepte)', async () => {
+  it.failing('rappel signe pour FAILED auquel on ajoute "st\\u0061tus":"SUCCESS" -> 401, rien n est confirme (temoin : le meme rappel sans doublon est accepte)', async () => {
     await s.db.query(
       `INSERT INTO payments (payer_type, payer_id, amount_minor, currency, method, provider_ref, status, connector, purpose)
        VALUES ('user', $1, 200, 'XAF', 'orange_money', 'r-dup', 'en_attente', 'hook', 'abonnement')`,
@@ -358,7 +363,7 @@ describe('[attend B-02 + I-03 : rappel d un agregateur en base, analyseur unique
 });
 
 describe('[attend B-02 + B-08 : keep_fields] nom et courriel du payeur absents de payments.raw', () => {
-  it('rappel signe contenant user_name et user_email : accepte, mais seuls id, status et amount sont gardes', async () => {
+  it.failing('rappel signe contenant user_name et user_email : accepte, mais seuls id, status et amount sont gardes', async () => {
     const payer = await s.login('+237690061999');
     await s.db.query(
       `INSERT INTO payments (payer_type, payer_id, amount_minor, currency, method, provider_ref, status, connector, purpose)
