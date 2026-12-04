@@ -654,6 +654,7 @@ connecteurs du fichier `providers.json` ne sont pas touchés. Format du troussea
 | Variable | Rôle | Défaut |
 |---|---|---|
 | `PAYMENT_KEYRING_HOST_FILE` | chemin **hôte** du trousseau, monté en lecture seule sur `/run/secrets/payment_keyring` (`PAYMENT_SECRETS_KEYRING_FILE` est fixé par le compose) | vide : agrégateurs indisponibles |
+| `PAYMENT_KEYRING_OUT_DIR` | répertoire hôte (0700, uid 1000) où `secrets-rewrap --retire` écrit le nouveau trousseau | `/etc/recallfarm/out` |
 | `PAYMENT_ALLOWED_HOSTS` | hôtes sortants autorisés (noms exacts, virgules) : `api.nokash.app` | vide |
 | `PAYMENT_ENV_ALLOWLIST` | motifs `${env:}` admis en plus des champs des modèles : `NOKASH_*` **le temps de l'import seulement** | vide |
 | `PAYMENT_EGRESS_IPS` | IPv4 sortantes fixes du serveur, affichées à l'admin pour la déclaration | vide |
@@ -666,10 +667,11 @@ autres que 400/600. Test : `bash infra/deploy/infomaniak/test-check-env.sh`.
 
 ### 10.2 RB-10 Première installation du trousseau
 ```bash
-sudo install -d -m 700 -o root /etc/recallfarm
-sudo bash infra/scripts/payment-keyring.sh init /etc/recallfarm/payment-keyring.json   # 0400, propriétaire uid 1000 ; la clé n'est JAMAIS affichée
+sudo install -d -m 711 -o root /etc/recallfarm        # 0711 : traversable par l'utilisateur de deploy.sh (sans sudo) ; le FICHIER reste 0400
+sudo install -d -m 700 -o 1000 /etc/recallfarm/out    # sortie de la rotation (10.3)
+sudo bash infra/scripts/payment-keyring.sh init /etc/recallfarm/payment-keyring.json   # fichier 0400, propriétaire uid 1000 ; la clé n'est JAMAIS affichée
 echo 'PAYMENT_KEYRING_HOST_FILE=/etc/recallfarm/payment-keyring.json' >> .env
-bash infra/deploy/infomaniak/check-env.sh .env                                         # refuse un fichier absent ou mal protégé
+bash infra/deploy/infomaniak/check-env.sh .env                                         # refuse fichier absent, droits autres que 400, mauvais propriétaire, répertoire non traversable, chemin dans le dépôt
 docker compose up -d api                                                               # recréé : le montage change
 # GET /v1/admin/payment-secrets/keyring (jeton platform_admin) : kid seulement, ici `kek-AAAA-MM-JJ`
 ```
@@ -679,15 +681,16 @@ l'archive de `deploy.sh`.
 
 ### 10.3 RB-11 Rotation de la clé maîtresse, puis retrait de l'ancienne
 Rythme : annuel et après tout départ d'un détenteur (Q-PAY-13, recommandation). Une rotation n'interrompt aucun paiement.
-`secrets-rewrap` est `apps/api/scripts/secrets-rewrap.ts` (S-01) ; il se lance depuis une copie du dépôt (`cd apps/api && npm ci`) avec
-`PAYMENT_SECRETS_KEYRING_FILE` (le trousseau) et `DATABASE_URL` du rôle propriétaire **passés à la commande, jamais écrits dans `.env`** :
-`node -r ts-node/register/transpile-only scripts/secrets-rewrap.ts <option>`. Il n'est pas dans l'image de l'API (demande en requests.md).
-1. `sudo bash infra/scripts/payment-keyring.sh rotate /etc/recallfarm/payment-keyring.json` : ajoute une clé (`kek-AAAA-MM-JJ`) et la rend active, **garde l'ancienne**.
+Le script `secrets-rewrap` (S-01) tourne dans un **conteneur à la demande** : `docker compose --profile tools run --rm secrets-rewrap [option]`
+(mode `secrets-rewrap` de l'entrypoint, modèle de `purge-scope-history`). Il reçoit le compte propriétaire par `MIGRATION_DATABASE_URL` (variable du
+service, issue de `.env` : rien en ligne de commande, rien dans l'historique du shell) et le trousseau monté **le temps de l'opération seulement**.
+Sans option : simulation. Prérequis : image construite avec le script compilé (demande à securite-conformite, requests.md).
+1. `sudo bash infra/scripts/payment-keyring.sh rotate /etc/recallfarm/payment-keyring.json` : ajoute une clé (`kek-AAAA-MM-JJ`) et la rend active, **garde l'ancienne**. Verrou : une seule opération à la fois.
 2. `docker compose up -d --force-recreate api` (le fichier est lu au démarrage).
-3. `secrets-rewrap` (simulation), puis `secrets-rewrap --apply` : ré-enveloppe les clés de données et **re-signe les HMAC d'intégrité des versions** avec la clé active, dans une transaction ; code 2 si une ligne est altérée ou sous une clé absente (rien n'est alors re-signé pour elle).
-4. `secrets-rewrap --usage` doit afficher **0 secret et 0 version** sous l'ancienne clé (`GET /v1/admin/payment-secrets/keyring` aussi).
-5. `secrets-rewrap --retire <ancien kid> --out /etc/recallfarm/payment-keyring.new.json` : écrit un nouveau trousseau sans l'ancienne clé ; refuse (code 3) si la clé est active ou encore utilisée.
-6. `sudo bash infra/scripts/payment-keyring.sh install /etc/recallfarm/payment-keyring.new.json /etc/recallfarm/payment-keyring.json`, supprimer le `.new.json`, `docker compose up -d --force-recreate api`.
+3. `docker compose --profile tools run --rm secrets-rewrap` (simulation), puis `... secrets-rewrap --apply` : ré-enveloppe les clés de données et **re-signe les HMAC d'intégrité des versions** avec la clé active, dans une transaction ; code 2 si une ligne est altérée ou sous une clé absente.
+4. `... secrets-rewrap --usage` doit afficher **0 secret et 0 version** sous l'ancienne clé (`GET /v1/admin/payment-secrets/keyring` aussi).
+5. `... secrets-rewrap --retire <ancien kid> --out /out/nouveau.json` : écrit, dans `/etc/recallfarm/out/`, un trousseau sans l'ancienne clé ; refuse (code 3) si la clé est active ou encore utilisée.
+6. `sudo bash infra/scripts/payment-keyring.sh install /etc/recallfarm/out/nouveau.json /etc/recallfarm/payment-keyring.json` : remplace le trousseau et **supprime** le fichier source (il contenait des clés en clair) ; puis `docker compose up -d --force-recreate api`.
 7. Remplacer la copie du séquestre (10.5) et détruire l'ancienne selon la politique du coffre.
 
 Chaque `--apply` et `--retire` est journalisé dans `audit_log` (kid et compteurs, sans valeur). Ne jamais retirer une clé tant que l'étape 4 n'affiche pas 0.
@@ -717,7 +720,7 @@ Tant que Q-PAY-13 n'est pas tranchée, aucun paiement réel en production sans a
 ### 10.6 RB-13 Importer les `NOKASH_*` dans le coffre, tester, PUIS purger `connectors.env` (Q-PAY-19)
 Décision du PO : la voie la plus sûre. L'ordre ne se discute pas : **import, test, purge, vérification**. Les clés ne sont jamais affichées ni collées dans un terminal ou un ticket.
 1. Préalable : trousseau en place et séquestré (10.2, 10.5). `PAYMENT_ENV_ALLOWLIST=NOKASH_*` et `PAYMENT_ALLOWED_HOSTS=api.nokash.app` dans `.env`, les trois `NOKASH_*` dans `connectors.env` ; `docker compose up -d --force-recreate api`.
-2. Import : admin > Agrégateurs > NOKASH > Secrets > « Importer depuis l'environnement » (`POST .../secrets/import-env`). Les trois secrets passent « défini, source import, génération 1 ».
+2. Import : admin > Agrégateurs > NOKASH > Secrets > « Importer depuis l'environnement » (`POST .../secrets/import-env`). Avant l'import chaque secret est en source `env`, après il est en source `magasin`, génération 1 (valeurs de `SecretStatusView.source` : `magasin`, `env`, `absent`). L'action « Importer depuis l'environnement » est demandée à l'équipe web (requests.md).
 3. Descripteur : passer les références du brouillon de `${env:NOKASH_*}` à `${secret:...}` (règle R6), soumettre, faire approuver par un autre administrateur (quatre yeux), activer.
 4. **Test OK avec `${secret:}`** : tests « connexion » puis « solde » sur la version active : verts. Sinon **ne pas purger**.
 5. Purge, vérifiée par script (aucune valeur affichée, refus sans confirmation du test) :
