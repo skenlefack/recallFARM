@@ -5,7 +5,7 @@ import { aggApi, type PaymentTemplate } from '../../api/aggregators';
 import { ApiError } from '../../api/client';
 import { Dialog, EmptyState, ErrorState, SkeletonRows, useToast } from '../../components/ui';
 import { t } from '../../lib/i18n';
-import { ActionError, newId } from './common';
+import { ActionError, newId, tOr } from './common';
 
 const CODE_RE = /^[a-z0-9][a-z0-9_-]{1,40}$/;
 
@@ -95,7 +95,7 @@ export default function CreateAggregator({ open, takenCodes, onClose }: { open: 
           <button type="button" className="btn btn-ghost" onClick={close}>
             {t('agg.cancel')}
           </button>
-          <button type="submit" form="agg-create-form" className="btn btn-primary" disabled={create.isPending || q.isLoading} aria-busy={create.isPending}>
+          <button type="submit" form="agg-create-form" className="btn btn-primary" disabled={create.isPending || q.isLoading || q.isError || (q.data ?? []).length === 0} aria-busy={create.isPending}>
             {create.isPending ? t('agg.busy') : t('agg.create.confirm')}
           </button>
         </>
@@ -133,7 +133,7 @@ export default function CreateAggregator({ open, takenCodes, onClose }: { open: 
               {tpl.description && <p>{tpl.description}</p>}
               <p>{t('agg.create.methods', { list: tpl.methods.join(', ') || '—' })}</p>
               <p>{t('agg.create.hosts', { list: tpl.hosts.join(', ') || '—' })}</p>
-              <p>{t('agg.create.modes', { list: tpl.modes.map((m) => t(`agg.mode.${m}`)).join(', ') })}</p>
+              <p>{t('agg.create.modes', { list: tpl.modes.map((m) => tOr(`agg.mode.${m}`, t('agg.mode.unknown'))).join(', ') })}</p>
               {tpl.egress_ip_required && <p>{t('agg.create.ip')}</p>}
               {(tpl.notes ?? []).map((n) => (
                 <p key={n}>{n}</p>
@@ -207,7 +207,7 @@ export default function CreateAggregator({ open, takenCodes, onClose }: { open: 
               </ul>
             </section>
           )}
-          <ActionError error={create.error} />
+          <ActionError error={create.error} hideFields />
         </form>
       )}
     </Dialog>

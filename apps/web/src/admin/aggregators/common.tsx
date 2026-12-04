@@ -32,6 +32,12 @@ export function HealthCell({ health }: { health: Health }) {
   );
 }
 
+/** Texte d'une cle i18n dynamique, ou `fallback` si la cle est inconnue (valeur de l'API apparue apres ce client). */
+export const tOr = (key: string, fallback: string, vars?: Record<string, string>): string => {
+  const v = t(key, vars);
+  return v === key ? fallback : v;
+};
+
 export const shortId = (id: string | null | undefined) => (id ? id.slice(0, 8) : '—');
 
 /** Message lisible d'une erreur : la regle PAY-* connue est expliquee, sinon le message du serveur. */
@@ -45,9 +51,9 @@ export function aggregatorError(e: unknown): string {
 }
 
 /** Erreur d'une action : message de la regle, puis erreurs de champs du validateur (R1-R9). */
-export function ActionError({ error }: { error: unknown }) {
+export function ActionError({ error, hideFields }: { error: unknown; hideFields?: boolean }) {
   if (error == null) return null;
-  const fields = error instanceof ApiError ? error.fields : undefined;
+  const fields = hideFields ? undefined : error instanceof ApiError ? error.fields : undefined;
   return (
     <div className="form-error" role="alert">
       <p>{aggregatorError(error)}</p>

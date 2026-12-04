@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '../../api/client';
 import { api } from '../../api/endpoints';
 import type { AdminPayment } from '../../api/types';
 import { Dialog, useToast } from '../../components/ui';
@@ -10,8 +11,14 @@ import { ActionError } from './common';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Erreurs de saisie du remboursement manuel (bornes du fragment : motif 3-300, reference 3-100, date AAAA-MM-JJ). */
-export function manualRefundProblems(v: { reason: string; ref: string; date: string }) {
-  return { reason: v.reason.trim().length < 3, ref: v.ref.trim().length < 3, date: !DATE_RE.test(v.date) };
+export function manualRefundProblems(v: { reason: string; ref: string; date: string }, today = localToday()) {
+  return { reason: v.reason.trim().length < 3, ref: v.ref.trim().length < 3, date: !DATE_RE.test(v.date), future: DATE_RE.test(v.date) && v.date > today };
+}
+
+/** Date du jour AAAA-MM-JJ de l'appareil (borne haute du champ date). */
+export function localToday(now = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
 }
 
 /**
@@ -20,6 +27,8 @@ export function manualRefundProblems(v: { reason: string; ref: string; date: str
  */
 export default function ManualRefund({ payment, onClose, onDone }: { payment: AdminPayment | null; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
+  const qc = useQueryClient();
+  const sent = useRef(false);
   const [reason, setReason] = useState('');
   const [ref, setRef] = useState('');
   const [date, setDate] = useState('');
@@ -30,6 +39,7 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
       setRef('');
       setDate('');
       setTouched(false);
+      sent.current = false;
     }
   }, [payment]);
   const m = useMutation({
@@ -38,14 +48,23 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
       toast(t('padm.manual.done'));
       onDone();
     },
+    onError: (e) => {
+      sent.current = false;
+      // le paiement a change cote serveur (deja rembourse, autre statut) : la liste est rechargee
+      if (e instanceof ApiError && (e.status === 409 || e.rule === 'PAY-REFUND-STATUS')) qc.invalidateQueries({ queryKey: ['admin-payments'] });
+    },
   });
-  const bad = manualRefundProblems({ reason, ref, date });
+  const today = localToday();
+  const bad = manualRefundProblems({ reason, ref, date }, today);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (bad.reason || bad.ref || bad.date || m.isPending) return;
+    if (bad.reason || bad.ref || bad.date || bad.future || m.isPending || sent.current) return;
+    sent.current = true; // un double clic ne part qu'une fois, avant meme le rendu suivant
     m.mutate();
   };
+  // refus du serveur par champ : son texte est rattache au champ concerne, jamais le nom technique
+  const srv = m.error instanceof ApiError ? m.error.fields : undefined;
   const close = () => {
     m.reset();
     onClose();
@@ -71,26 +90,26 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
       <form id="manual-refund-form" className="stack" onSubmit={submit} noValidate>
         <div className="field">
           <label htmlFor="manual-ref">{t('padm.manual.ref')}</label>
-          <input id="manual-ref" className="input mono" maxLength={100} value={ref} onChange={(e) => setRef(e.target.value)} aria-invalid={touched && bad.ref} aria-describedby="manual-ref-help" data-autofocus />
-          <span id="manual-ref-help" className={touched && bad.ref ? 'field-err' : 'muted small'}>
-            {touched && bad.ref ? t('padm.manual.bad.ref') : t('padm.manual.ref.help')}
+          <input id="manual-ref" className="input mono" maxLength={100} value={ref} onChange={(e) => setRef(e.target.value)} aria-invalid={(touched && bad.ref) || !!srv?.external_ref} aria-describedby="manual-ref-help" data-autofocus />
+          <span id="manual-ref-help" className={(touched && bad.ref) || srv?.external_ref ? 'field-err' : 'muted small'}>
+            {touched && bad.ref ? t('padm.manual.bad.ref') : (srv?.external_ref ?? t('padm.manual.ref.help'))}
           </span>
         </div>
         <div className="field">
           <label htmlFor="manual-date">{t('padm.manual.date')}</label>
-          <input id="manual-date" className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-invalid={touched && bad.date} aria-describedby="manual-date-help" />
-          <span id="manual-date-help" className={touched && bad.date ? 'field-err' : 'muted small'}>
-            {touched && bad.date ? t('padm.manual.bad.date') : t('padm.manual.date.help')}
+          <input id="manual-date" className="input" type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} aria-invalid={(touched && (bad.date || bad.future)) || !!srv?.refunded_on} aria-describedby="manual-date-help" />
+          <span id="manual-date-help" className={(touched && (bad.date || bad.future)) || srv?.refunded_on ? 'field-err' : 'muted small'}>
+            {touched && bad.date ? t('padm.manual.bad.date') : touched && bad.future ? t('padm.manual.bad.future') : (srv?.refunded_on ?? t('padm.manual.date.help'))}
           </span>
         </div>
         <div className="field">
           <label htmlFor="manual-reason">{t('padm.manual.reason')}</label>
-          <textarea id="manual-reason" className="input" rows={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} aria-invalid={touched && bad.reason} aria-describedby="manual-reason-help" />
-          <span id="manual-reason-help" className={touched && bad.reason ? 'field-err' : 'muted small'}>
-            {touched && bad.reason ? t('padm.manual.bad.reason') : t('padm.manual.reason.help')}
+          <textarea id="manual-reason" className="input" rows={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} aria-invalid={(touched && bad.reason) || !!srv?.reason} aria-describedby="manual-reason-help" />
+          <span id="manual-reason-help" className={(touched && bad.reason) || srv?.reason ? 'field-err' : 'muted small'}>
+            {touched && bad.reason ? t('padm.manual.bad.reason') : (srv?.reason ?? t('padm.manual.reason.help'))}
           </span>
         </div>
-        <ActionError error={m.error} />
+        <ActionError error={m.error} hideFields />
       </form>
     </Dialog>
   );

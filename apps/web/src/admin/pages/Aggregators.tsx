@@ -8,7 +8,7 @@ import { dateTime } from '../../lib/format';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
 import CreateAggregator from '../aggregators/CreateAggregator';
-import { AggregatorStatePill, HealthCell, ReasonDialog, aggregatorRights } from '../aggregators/common';
+import { AggregatorStatePill, HealthCell, ReasonDialog, aggregatorRights, tOr } from '../aggregators/common';
 
 export const AGGREGATORS_KEY = ['admin-aggregators'] as const;
 
@@ -27,7 +27,7 @@ function VersionCell({ a }: { a: AggregatorSummary }) {
     <>
       {a.active_version ? t('agg.version.active', { n: String(a.active_version) }) : t('agg.version.none')}
       {a.pending_version ? <span className="cell-sub">{t('agg.version.pending', { n: String(a.pending_version) })}</span> : null}
-      <span className="cell-sub">{a.mode ? t(`agg.mode.${a.mode}`) : t('agg.mode.none')}</span>
+      <span className="cell-sub">{a.mode ? tOr(`agg.mode.${a.mode}`, t('agg.mode.unknown')) : t('agg.mode.none')}</span>
     </>
   );
 }
@@ -128,7 +128,7 @@ export default function Aggregators() {
                       <AggregatorStatePill state={a.state} />
                       {a.unavailable && (
                         <span className="cell-sub">
-                          <Pill tone="crit">{t('agg.unavailable.title')}</Pill> {t(`agg.unavailable.${a.unavailable.reason}`)}
+                          <Pill tone="crit">{t('agg.unavailable.title')}</Pill> {tOr(`agg.unavailable.${a.unavailable.reason}`, t('agg.unavailable.unknown'))}
                           {a.unavailable.since ? ` · ${dateTime(a.unavailable.since)}` : ''}
                         </span>
                       )}

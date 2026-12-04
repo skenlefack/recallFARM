@@ -1,6 +1,6 @@
 /**
  * Agregateurs de paiement configurables : types et appels, d'apres le fragment
- * docs/contracts/paiement-agregateurs.openapi.json (0.4.0, ADR-017). Aucune valeur de secret n'est jamais lue ici :
+ * docs/contracts/paiement-agregateurs.openapi.json (0.5.0, ADR-017). Aucune valeur de secret n'est jamais lue ici :
  * l'API ne la renvoie pas, et `setSecret` ne la garde nulle part.
  */
 import { http, request } from './client';

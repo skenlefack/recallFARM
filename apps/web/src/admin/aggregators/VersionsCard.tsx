@@ -5,7 +5,7 @@ import { Card, Dialog, EmptyState, ErrorState, SkeletonRows, useToast } from '..
 import { dateTime } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { useAuth } from '../auth';
-import { ActionError, ReasonDialog, Row, VersionStatePill, aggregatorRights, newId, shortId } from './common';
+import { ActionError, ReasonDialog, Row, VersionStatePill, aggregatorRights, newId, shortId, tOr } from './common';
 
 const OPEN: string[] = ['brouillon', 'soumise', 'approuvee'];
 
@@ -334,7 +334,7 @@ export default function VersionsCard({ agg, canWrite }: { agg: Aggregator; canWr
                   <td>
                     <VersionStatePill state={v.state} />
                   </td>
-                  <td>{v.mode ? t(`agg.mode.${v.mode}`) : '—'}</td>
+                  <td>{v.mode ? tOr(`agg.mode.${v.mode}`, t('agg.mode.unknown')) : '—'}</td>
                   <td className="num">{dateTime(v.created_at)}</td>
                   <td className="right">
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(v.version)} aria-label={t('agg.version.open.label', { n: String(v.version) })}>
