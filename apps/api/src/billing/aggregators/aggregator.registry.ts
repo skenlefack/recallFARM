@@ -5,14 +5,15 @@ import { SecretBoxError } from '../../common/security/secret-box';
 import { config } from '../../config';
 import { CONNECTOR_REGISTRY, ConnectorRegistry } from '../../connectors/connector-registry';
 import type { PayerFieldSpec } from '../../connectors/aggregator-validation';
-import { ConnectorHttp } from '../../connectors/connector-http';
-import { ConnectorSpec } from '../../connectors/connector.types';
+import type { AggregatorHttp } from '../../connectors/aggregator/aggregator-http';
+import type { AggregatorDescriptor } from '../../connectors/aggregator/descriptor.types';
+import { createAggregatorClient } from '../../connectors/aggregator/source';
+import { EgressFetch } from '../../common/security/egress-guard';
 import { MetricsService } from '../../metrics/metrics.service';
 import { OPEN_PAYMENT_STATUSES } from '../billing.constants';
 import {
   PaymentAggregator, PaymentAggregatorSecret, PaymentAggregatorVersion, PaymentRoute, PaymentRoutingSettings,
 } from '../../database/entities';
-import { CONNECTOR_BUILDER, ConnectorBuilderPort } from './connector.builder';
 import {
   DESCRIPTOR_VALIDATOR, DescriptorValidatorPort, IntegrityPort, KeyringUnavailableError, PAYMENT_INTEGRITY, PAYMENT_TEMPLATES, TemplateSourcePort, versionIntegrityPayload,
 } from './aggregator.types';
@@ -42,8 +43,10 @@ export interface LoadedConnector {
   version: number | null;
   source: 'fichier' | 'admin';
   mode: string | null;
-  client: ConnectorHttp;
-  spec: ConnectorSpec;
+  /** Execution client of a database aggregator (built with `createAggregatorClient`); null for a connector of the providers file. */
+  agg: AggregatorHttp | null;
+  /** `payment.initiate.timeout_ms` of the descriptor or spec, undefined when none. */
+  timeoutMs: number | undefined;
   /** Methods the descriptor describes (`payment.methods`); for a file connector, the methods the file routes to it. */
   methods: string[];
   /** Limits of X12 by method (method variant over mode over payment), already merged. */
@@ -52,8 +55,6 @@ export interface LoadedConnector {
   minIntervalS: number;
   /** Fields of a callback kept in `raw.events[].body` (webhook.keep_fields); empty = nothing kept. */
   keepFields: string[];
-  /** Values to mask in errors and logs. */
-  resolved: string[];
   /** Hosts a redirect_url may point to (R7). */
   redirectHosts: string[];
   /** Payer data this method asks for at the checkout (X7/X8). */
@@ -117,6 +118,7 @@ export class PaymentRegistry implements OnModuleInit {
   private readonly unavailableSince = new Map<string, { reason: UnavailableReason; since: Date }>();
   /** Versions loaded on demand (not part of the snapshot: kept while their generation lasts). */
   private onDemand = new Map<string, LoadedConnector>();
+  private fetchOverride: EgressFetch | undefined;
 
   constructor(
     private readonly ds: DataSource,
@@ -124,7 +126,6 @@ export class PaymentRegistry implements OnModuleInit {
     @Inject(PAYMENT_INTEGRITY) private readonly integrity: IntegrityPort,
     @Inject(PAYMENT_TEMPLATES) private readonly templates: TemplateSourcePort,
     private readonly vault: PaymentSecretVault,
-    @Inject(CONNECTOR_BUILDER) private builder: ConnectorBuilderPort,
     @Inject(DESCRIPTOR_VALIDATOR) private readonly validator: DescriptorValidatorPort,
     @Optional() private readonly metrics?: MetricsService,
   ) {}
@@ -134,9 +135,9 @@ export class PaymentRegistry implements OnModuleInit {
     if (!config().openapiExport) assertEgressStartupSafe();
   }
 
-  /** Replaces how connectors are built (tests only: a fake aggregator cannot be reached through the egress guard). */
-  useBuilder(b: ConnectorBuilderPort): void {
-    this.builder = b;
+  /** Replaces the fetch of the aggregator clients (tests only: a fake aggregator cannot be reached through the egress guard). */
+  useFetch(f: EgressFetch): void {
+    this.fetchOverride = f;
     this.mustRebuild = true;
     this.invalidate();
   }
@@ -198,26 +199,23 @@ export class PaymentRegistry implements OnModuleInit {
   /* ------------------------------ lookups ------------------------------ */
 
   /**
-   * The connector that serves a payment: the version it was initiated with when it is known, else the current one. Versions retired and
-   * not in the snapshot are loaded on demand. Null: no such connector (unavailable, removed).
+   * The connector that serves a payment: the EXACT version it was initiated with (never another one, never the current one by default),
+   * or the current one when no version is asked (file connector, legacy row). Versions retired and not in the snapshot are loaded on
+   * demand. Null: no such connector (unavailable, removed).
    */
   async connectorFor(code: string, version: number | null): Promise<LoadedConnector | null> {
     const s = await this.current();
-    if (version !== null) {
-      const hit = s.versions.get(`${code}@${version}`) ?? this.onDemand.get(`${code}@${version}`);
-      if (hit) return hit;
-      const loaded = await this.loadVersion(s, code, version);
-      if (loaded) return loaded;
-    }
-    return s.current.get(code) ?? null;
+    if (version === null) return s.current.get(code) ?? null;
+    // The EXACT version or nothing: a payment is never served by another version than the one that initiated it (D5).
+    return s.versions.get(`${code}@${version}`) ?? this.onDemand.get(`${code}@${version}`) ?? (await this.loadVersion(s, code, version));
   }
 
   /** What is loaded right now, without a read: for synchronous questions asked right after an awaited operation. */
   peek(code: string, version: number | null): LoadedConnector | null {
     const s = this.snap;
     if (!s) return null;
-    if (version !== null) return s.versions.get(`${code}@${version}`) ?? this.onDemand.get(`${code}@${version}`) ?? s.current.get(code) ?? null;
-    return s.current.get(code) ?? null;
+    if (version === null) return s.current.get(code) ?? null;
+    return s.versions.get(`${code}@${version}`) ?? this.onDemand.get(`${code}@${version}`) ?? null;
   }
 
   /** True when `code` exists in the database, WHATEVER its state: the database wins over a file connector of the same name (D1). Synchronous, from the last registry. */
@@ -232,7 +230,14 @@ export class PaymentRegistry implements OnModuleInit {
 
   /** Connectors that may verify a callback sent to `code`: the current one, then retired versions open payments refer to (D5). */
   async verifiers(code: string): Promise<LoadedConnector[]> {
-    const s = await this.current();
+    await this.current();
+    return this.verifiersSync(code);
+  }
+
+  /** Same, from the registry as last read (the caller has awaited `current()` or `refresh` of the source). */
+  verifiersSync(code: string): LoadedConnector[] {
+    const s = this.snap;
+    if (!s) return [];
     const cur = s.current.get(code);
     const older = [...s.versions.values()].filter((c) => c.code === code && c !== cur);
     return cur ? [cur, ...older] : older;
@@ -263,13 +268,14 @@ export class PaymentRegistry implements OnModuleInit {
   private addFileConnectors(s: RegistrySnapshot): void {
     const routing = this.file.config.routing?.payment ?? {};
     for (const [name, spec] of Object.entries(this.file.config.connectors)) {
-      if (!spec.payment || s.current.has(name)) continue;
+      // A code that exists in the database (any state, archived included) is NEVER served by the file: unavailable means refused (D1).
+      if (!spec.payment || s.current.has(name) || s.knownCodes.has(name)) continue;
       const found = this.file.get(name);
       if (!found) continue;
       const methods = Object.entries(routing).filter(([, c]) => c === name).map(([m]) => m);
       s.current.set(name, {
-        code: name, version: null, source: 'fichier', mode: null, client: found.client, spec, methods, limits: () => EMPTY_LIMITS, minIntervalS: 0, keepFields: [],
-        resolved: [], redirectHosts: [], methodVariant: () => ({ redirect: false, payer_fields: [] }),
+        code: name, version: null, source: 'fichier', mode: null, agg: null, timeoutMs: spec.payment.initiate.timeout_ms, methods, limits: () => EMPTY_LIMITS, minIntervalS: 0, keepFields: [],
+        redirectHosts: [], methodVariant: () => ({ redirect: false, payer_fields: [] }),
       });
     }
   }
@@ -386,8 +392,15 @@ export class PaymentRegistry implements OnModuleInit {
       return { reason: 'descripteur_invalide' };
     }
     try {
-      const built = this.builder.build({ code: a.code, version: v.version, mode: v.mode, descriptor: v.descriptor, params: v.params, secrets, template });
-      return { connector: this.describe(a.code, v, built.client, built.spec, built.resolved) };
+      // Execution client of the version (I-09): references resolved by the restricted resolver (R1, R9 at run time, no environment: the
+      // allowlist is empty, Q-PAY-19), every request through the egress guard.
+      const agg = createAggregatorClient({
+        code: a.code, version: v.version, mode: v.mode, descriptor: v.descriptor as unknown as AggregatorDescriptor,
+        template: { secret_paths: template?.secret_paths ?? [], fields: template?.fields ?? [] },
+        secrets: (name) => secrets[name], params: v.params, envAllowlist: [], envSource: {},
+        ...(this.fetchOverride ? { fetch: this.fetchOverride } : {}),
+      });
+      return { connector: this.describe(a.code, v, agg) };
     } catch (e) {
       // The message of a build error names a descriptor path, never a value (R9 refusals, unusable resolved values).
       this.log.error(`agregateur ${a.code} v${v.version} : construction impossible (${(e as Error).name})`);
@@ -395,7 +408,7 @@ export class PaymentRegistry implements OnModuleInit {
     }
   }
 
-  private describe(code: string, v: PaymentAggregatorVersion, client: ConnectorHttp, spec: ConnectorSpec, resolved: string[]): LoadedConnector {
+  private describe(code: string, v: PaymentAggregatorVersion, agg: AggregatorHttp): LoadedConnector {
     const d = v.descriptor;
     const payment = isObj(d.payment) ? d.payment : {};
     const methods = isObj(payment.methods) ? payment.methods : {};
@@ -405,11 +418,11 @@ export class PaymentRegistry implements OnModuleInit {
     const status = isObj(payment.status) ? payment.status : {};
     const webhook = isObj(payment.webhook) ? payment.webhook : {};
     return {
-      code, version: v.version, source: 'admin', mode: v.mode, client, spec, methods: Object.keys(methods).sort(),
+      code, version: v.version, source: 'admin', mode: v.mode, agg, timeoutMs: isObj(payment.initiate) && Number.isInteger(payment.initiate.timeout_ms) ? (payment.initiate.timeout_ms as number) : undefined, methods: Object.keys(methods).sort(),
       limits: (method) => ({ ...base, ...limitsOf(isObj(methods[method]) ? (methods[method] as Record<string, unknown>).limits : undefined) }),
       minIntervalS: Number.isInteger(status.min_interval_s) ? (status.min_interval_s as number) : 0,
       keepFields: strArray(webhook.keep_fields),
-      resolved, redirectHosts: strArray(d.redirect_hosts),
+      redirectHosts: strArray(d.redirect_hosts),
       methodVariant: (method) => {
         const mv = isObj(methods[method]) ? (methods[method] as Record<string, unknown>) : {};
         const fields = Array.isArray(mv.payer_fields) ? mv.payer_fields.filter(isObj) : [];

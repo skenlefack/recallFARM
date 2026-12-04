@@ -28,6 +28,8 @@ export interface PaymentInitResult {
 export interface InitiateExtra {
   payer_name?: string;
   payer_email?: string;
+  /** Delay of the single attempt in ms (ADR-017 D4: min(timeout_ms, initiate_budget_s)); applied to the request of a database aggregator. */
+  budget_ms?: number;
 }
 
 /** Connector (and version, for a descriptor stored in the database) recorded on a payment before the call (N10). */
@@ -352,7 +354,8 @@ export class ConnectorPaymentProvider implements PaymentProvider {
     });
     let r: AggCall;
     try {
-      r = await client.call('initiate', req, vars, origin);
+      const bounded = extra?.budget_ms ? { ...req, timeout_ms: Math.min(req.timeout_ms ?? extra.budget_ms, extra.budget_ms) } : req;
+      r = await client.call('initiate', bounded, vars, origin);
     } catch (e) {
       // R1/R9 refused at run time: nothing was sent, a definitive refusal (never PAY-PENDING).
       if (e instanceof RefPolicyError) throw new PaymentProviderError('reference_refusee', `${client.code} : ${e.code}`, true, client.code);

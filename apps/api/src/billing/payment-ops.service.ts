@@ -550,6 +550,15 @@ export class PaymentOpsService {
       complet: true,
       sources: [],
     };
+    // The registry is read first (cache of 2 s), so that the aggregators of the database are the ones loaded NOW. A code that exists in the
+    // database but cannot be used (key, integrity, secret, descriptor) is never checked and never replaced by a file connector: it is
+    // reported, and the report is incomplete (it will be produced again).
+    const snapshot = await this.registry?.current();
+    for (const a of snapshot?.aggregators.values() ?? []) {
+      if (!a.unavailable) continue;
+      report.non_verifies.push({ connector: a.code, raison: `agregateur indisponible (${a.unavailable.reason})` });
+      report.complet = false;
+    }
     for (const connector of this.provider.connectors?.() ?? []) {
       const ours = payments.filter((p) => p.connector === connector);
       try {

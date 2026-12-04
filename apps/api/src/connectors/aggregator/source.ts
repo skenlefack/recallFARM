@@ -11,6 +11,8 @@ import { AggregatorHttp } from './aggregator-http';
 import type { AggregatorDescriptor, AggregatorMode } from './descriptor.types';
 
 export interface AggregatorSource {
+  /** Rereads the registry when its cache (2 s) has expired; called before `knows` on the paths that cannot be async afterwards (callbacks). */
+  refresh?(): Promise<void>;
   /**
    * True when `code` exists in the database, WHATEVER its state (draft, suspended, unavailable, retired). The database wins
    * over a file connector of the same name (ADR-017 D1): when `knows` is true and `client` gives null, the call is refused

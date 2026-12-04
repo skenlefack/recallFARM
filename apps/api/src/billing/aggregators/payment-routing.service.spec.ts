@@ -17,15 +17,15 @@ const farmer = { id: 'u-f', platform_roles: [] } as never;
 const connector = (code: string, over: { methods?: string[]; limits?: object; timeout?: number; variant?: object; version?: number | null; source?: 'admin' | 'fichier' } = {}): LoadedConnector =>
   ({
     code, version: over.version === undefined ? 3 : over.version, source: over.source ?? 'admin', mode: 'integration', client: {} as never,
-    spec: { payment: { initiate: { url: '/p', ...(over.timeout ? { timeout_ms: over.timeout } : {}), result: { ref: 'id' } } } } as never,
-    methods: over.methods ?? ['mtn_momo'], limits: () => over.limits ?? {}, minIntervalS: 0, keepFields: [], resolved: [], redirectHosts: [],
+    agg: null, timeoutMs: over.timeout,
+    methods: over.methods ?? ['mtn_momo'], limits: () => over.limits ?? {}, minIntervalS: 0, keepFields: [], redirectHosts: [],
     methodVariant: () => over.variant ?? { redirect: false, payer_fields: [] },
   }) as unknown as LoadedConnector;
 
 function snapshot(over: Partial<RegistrySnapshot> & { connectors?: LoadedConnector[]; runtime?: Record<string, object> } = {}): RegistrySnapshot {
   const current = new Map((over.connectors ?? [connector('agg')]).map((c) => [c.code, c]));
   return {
-    generation: 5, builtAt: 0, current, versions: new Map(), aggregators: new Map(Object.entries(over.runtime ?? {}) as never), shadowed: [], fileRouting: {}, halted: null,
+    generation: 5, builtAt: 0, current, versions: new Map(), aggregators: new Map(Object.entries(over.runtime ?? {}) as never), shadowed: [], fileRouting: {}, knownCodes: new Set(), halted: null,
     settings: SETTINGS, routes: [{ country: null, method: 'mtn_momo', aggregator: 'agg', priority: 1, weight: 100, enabled: true }] as RouteRow[], ...over,
   } as RegistrySnapshot;
 }
@@ -117,6 +117,16 @@ describe('decide: the refusals happen BEFORE any row and any call', () => {
     const file = connector('filecon', { methods: ['mtn_momo'], version: null, source: 'fichier' });
     const t = setup(snapshot({ connectors: [file], routes: [], fileRouting: { mtn_momo: 'filecon' } }));
     expect(await t.svc.decide(input)).toMatchObject({ connector: 'filecon', version: null });
+  });
+});
+
+describe('M-3: a code of the database is never served by the file route', () => {
+  it('the file routes a method to a code that also exists in the database (unavailable, so not loaded as a file connector): refused, nothing routed', async () => {
+    const t = setup(snapshot({ connectors: [], routes: [], fileRouting: { mtn_momo: 'filecon' }, knownCodes: new Set(['filecon']) }));
+    await expect(t.svc.decide(input)).rejects.toMatchObject({ code: 'BUSINESS_RULE' });
+    // Even if an admin version of that code is loaded, the FILE route does not reach it (only the table may name it).
+    const loaded = setup(snapshot({ connectors: [connector('filecon')], routes: [], fileRouting: { mtn_momo: 'filecon' }, knownCodes: new Set(['filecon']) }));
+    await expect(loaded.svc.decide(input)).rejects.toMatchObject({ code: 'BUSINESS_RULE' });
   });
 });
 

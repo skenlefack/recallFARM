@@ -90,6 +90,7 @@ export class ConnectorsController implements OnModuleInit {
    * variants in constant time, method coverage, dedupe, keep_fields. Null when `name` is not known in the database.
    */
   private async aggregatorPayment(name: string, req: InboundReq): Promise<unknown> {
+    await this.aggregators?.refresh?.();
     if (!this.aggregators?.knows(name)) return null;
     const candidates = this.aggregators.inboundCandidates(name);
     if (!candidates.length) {

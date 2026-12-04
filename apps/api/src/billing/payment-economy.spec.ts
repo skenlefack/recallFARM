@@ -26,12 +26,15 @@ describe('keepCallbackFields (N13: names, emails and phones never reach payments
   });
 });
 
-describe('outcomeOfFailure (what the breaker counts)', () => {
-  it('a sure refusal is refus_sur; an unknown answer is inconnu; a timeout or network error is indisponible', () => {
+describe('outcomeOfFailure (what the breaker counts): the class the provider exposes (X3, Q-PAY-24)', () => {
+  it('a sure refusal is refus_sur; an unknown answer is inconnu; DNS, TLS or guard refusal BEFORE any byte (definitive, nothing sent) is indisponible; a timeout after the send is inconnu', () => {
     expect(outcomeOfFailure(new PaymentProviderError('http_400', 'x', true))).toBe('refus_sur');
     expect(outcomeOfFailure(new PaymentProviderError('http_503', 'x', false))).toBe('inconnu');
-    expect(outcomeOfFailure(Object.assign(new Error('t'), { name: 'TimeoutError' }))).toBe('indisponible');
-    expect(outcomeOfFailure(new TypeError('fetch failed'))).toBe('indisponible');
+    expect(outcomeOfFailure(new PaymentProviderError('garde_sortie', 'x', true))).toBe('indisponible');
+    expect(outcomeOfFailure(new PaymentProviderError('reseau', 'x', true))).toBe('indisponible');
+    expect(outcomeOfFailure(new PaymentProviderError('delai', 'x', false))).toBe('inconnu');
+    expect(outcomeOfFailure(Object.assign(new Error('t'), { name: 'TimeoutError' }))).toBe('inconnu');
+    expect(outcomeOfFailure(new PaymentProviderError('refus_sur', 'x', true))).toBe('refus_sur');
   });
 });
 

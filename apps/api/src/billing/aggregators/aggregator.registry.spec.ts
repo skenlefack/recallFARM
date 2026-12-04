@@ -6,8 +6,7 @@
 import { randomBytes } from 'crypto';
 import { Keyring, SecretBox } from '../../common/security/secret-box';
 import { ConnectorRegistry } from '../../connectors/connector-registry';
-import { ConnectorHttp } from '../../connectors/connector-http';
-import { ConnectorSpec } from '../../connectors/connector.types';
+import * as source from '../../connectors/aggregator/source';
 import {
   PaymentAggregator, PaymentAggregatorSecret, PaymentAggregatorVersion, PaymentRoute, PaymentRoutingSettings,
 } from '../../database/entities';
@@ -15,7 +14,6 @@ import { NoKeyringIntegrity } from './aggregator.defaults';
 import { CACHE_MS, PaymentRegistry } from './aggregator.registry';
 import { versionIntegrityPayload } from './aggregator.types';
 import { PaymentSecretVault } from './aggregator.vault';
-import { BuildInput, ConnectorBuilderPort } from './connector.builder';
 
 const AGG = '0e0e0e0e-0e0e-4e0e-8e0e-0e0e0e0e0e0e';
 const AGG2 = '1f1f1f1f-1f1f-4f1f-8f1f-1f1f1f1f1f1f';
@@ -47,7 +45,7 @@ interface State {
   failQuery: boolean;
 }
 
-function setup(over: { issues?: Array<{ path: string; rule: string; message: string }>; box?: SecretBox | null; verify?: (p: unknown, i: string, k: string) => boolean; builder?: ConnectorBuilderPort; fileConfig?: object } = {}) {
+function setup(over: { issues?: Array<{ path: string; rule: string; message: string }>; box?: SecretBox | null; verify?: (p: unknown, i: string, k: string) => boolean; fileConfig?: object } = {}) {
   const box = over.box === undefined ? new SecretBox(keyring()) : over.box;
   const state: State = { generation: 1, aggregators: [], versions: [], secrets: [], routes: [], settings: [], openPayments: [], failQuery: false };
   const counts = { generation: 0, aggregators: 0 };
@@ -70,22 +68,17 @@ function setup(over: { issues?: Array<{ path: string; rule: string; message: str
     }),
     getRepository: (e: unknown) => repos.get(e),
   };
-  const built: BuildInput[] = [];
-  const builder: ConnectorBuilderPort =
-    over.builder ??
-    ({
-      build: (i: BuildInput) => {
-        built.push(i);
-        const spec = i.descriptor as unknown as ConnectorSpec;
-        return { client: new ConnectorHttp(i.code, spec, jest.fn() as never), spec, resolved: Object.values(i.secrets) };
-      },
-    } satisfies ConnectorBuilderPort);
+  const built: Array<{ code: string; version: number; secret: string | undefined }> = [];
+  jest.spyOn(source, 'createAggregatorClient').mockImplementation((o) => {
+    built.push({ code: o.code, version: o.version, secret: o.secrets('k') });
+    return { code: o.code, version: o.version, descriptor: o.descriptor } as never;
+  });
   const file = new ConnectorRegistry(
     (over.fileConfig ?? { connectors: { filecon: { base_url: 'http://127.0.0.1:1', payment: { initiate: { url: '/p', result: { ref: 'r' } }, webhook: { status: 's', status_map: {} } } }, other: { base_url: 'http://127.0.0.1:1', payment: { initiate: { url: '/p', result: { ref: 'r' } }, webhook: { status: 's', status_map: {} } } } }, routing: { payment: { orange_money: 'filecon' } } }) as never,
   );
   const integrity = box ?? new NoKeyringIntegrity();
   const metrics = { paymentRegistryReloadFailures: { inc: jest.fn() }, paymentAggregatorsUnavailable: { set: jest.fn() } };
-  const registry = new PaymentRegistry(ds as never, file, over.verify ? { sign: () => ({ integrity: '', integrity_kid: '' }), verify: over.verify } : integrity, { template: () => null, list: () => [] }, new PaymentSecretVault(box), builder, { validate: jest.fn(() => over.issues ?? []) }, metrics as never);
+  const registry = new PaymentRegistry(ds as never, file, over.verify ? { sign: () => ({ integrity: '', integrity_kid: '' }), verify: over.verify } : integrity, { template: () => null, list: () => [] }, new PaymentSecretVault(box), { validate: jest.fn(() => over.issues ?? []) }, metrics as never);
   return { box, state, counts, ds, registry, built, metrics, validate: (registry as unknown as { validator: { validate: jest.Mock } }).validator.validate };
 }
 
@@ -131,8 +124,9 @@ describe('database aggregator: what a loaded version says', () => {
     const s = await t.registry.current();
     const c = s.current.get('agg')!;
     expect(c).toMatchObject({ code: 'agg', version: 1, source: 'admin', mode: 'integration', methods: ['mtn_momo', 'orange_money'], minIntervalS: 30, redirectHosts: ['pay.agg.example'], keepFields: ['reference', 'status'] });
-    expect(t.built[0].secrets).toEqual({ k: 'SECRET-VALUE-0123456789' });
-    expect(c.resolved).toEqual(['SECRET-VALUE-0123456789']);
+    // The client is built with the DECRYPTED secret, by the integrations' factory (no environment: the allowlist is empty).
+    expect(t.built[0]).toEqual({ code: 'agg', version: 1, secret: 'SECRET-VALUE-0123456789' });
+    expect(c.agg).toMatchObject({ code: 'agg', version: 1 });
     // method over mode over payment, field by field
     expect(c.limits('mtn_momo')).toEqual({ currency: 'XAF', min_amount_minor: 10, max_amount_minor: 500, daily_payin_minor: 50000, day_tz: 'Africa/Douala' });
     expect(c.limits('orange_money')).toEqual({ currency: 'XAF', min_amount_minor: 10, max_amount_minor: 1000, daily_payin_minor: 50000, day_tz: 'Africa/Douala' });
@@ -251,14 +245,15 @@ describe('generation and cache (D5)', () => {
     expect((await cold.registry.current()).generation).toBe(1);
   });
 
-  it('useBuilder() forces a rebuild with the new builder', async () => {
+  it('useFetch() forces a rebuild with the new fetch', async () => {
     const t = setup();
     addAggregator(t);
     await t.registry.current();
-    const other: ConnectorBuilderPort = { build: jest.fn((i: BuildInput) => ({ client: new ConnectorHttp(i.code, i.descriptor as never, jest.fn() as never), spec: i.descriptor as never, resolved: [] })) };
-    t.registry.useBuilder(other);
+    const fake = jest.fn();
+    t.registry.useFetch(fake as never);
     await t.registry.current();
-    expect(other.build).toHaveBeenCalledTimes(1);
+    expect(source.createAggregatorClient).toHaveBeenLastCalledWith(expect.objectContaining({ fetch: fake }));
+    expect(t.built).toHaveLength(2);
   });
 });
 
@@ -317,8 +312,11 @@ describe('aggregator unavailable (D1): key, integrity, secret, build', () => {
     expect(await reasonOf(gone)).toBe('secret_indechiffrable'); // the row's kid differs from the envelope's: invalid envelope
   });
 
-  it('a builder that refuses (R9 at run time, unusable value) -> rechargement_echoue, logged without any value', async () => {
-    const t = setup({ builder: { build: () => { throw new Error('payment.initiate.url : reference interdite'); } } });
+  it('a client that cannot be built (R9 at run time, unusable value) -> rechargement_echoue, logged without any value', async () => {
+    const t = setup();
+    (source.createAggregatorClient as jest.Mock).mockImplementation(() => {
+      throw new Error('payment.initiate.url : reference interdite');
+    });
     addAggregator(t);
     expect(await reasonOf(t)).toBe('rechargement_echoue');
   });
@@ -372,6 +370,30 @@ describe('knows / codes for the aggregator source of the integrations branch', (
   });
 });
 
+describe('a database code is never served by the file (D1, M-1, M-3)', () => {
+  it('database aggregator UNAVAILABLE + file connector of the same code: nothing is loaded under that code, so no call can leave', async () => {
+    const t = setup();
+    addAggregator(t, { code: 'filecon', tamper: 'integrity' });
+    const s = await t.registry.current();
+    expect(s.aggregators.get('filecon')!.unavailable).toMatchObject({ reason: 'integrite_invalide' });
+    expect(s.current.has('filecon')).toBe(false); // the file connector is NOT a fallback
+    expect(s.knownCodes.has('filecon')).toBe(true);
+    expect(t.registry.knows('filecon')).toBe(true);
+    expect(t.registry.peek('filecon', null)).toBeNull();
+    expect(await t.registry.connectorFor('filecon', null)).toBeNull();
+    expect(t.registry.verifiersSync('filecon')).toEqual([]);
+    expect(s.current.has('other')).toBe(true);
+  });
+
+  it('an ARCHIVED database code hides the file connector too', async () => {
+    const t = setup();
+    t.state.aggregators.push({ id: AGG, code: 'filecon', state: 'archive', active_version: null });
+    const s = await t.registry.current();
+    expect(s.current.has('filecon')).toBe(false);
+    expect(t.registry.knows('filecon')).toBe(true);
+  });
+});
+
 describe('file UNION database: collision', () => {
   it('a database aggregator of the same code as a file connector wins, the file one is reported as shadowed', async () => {
     const t = setup();
@@ -408,25 +430,28 @@ describe('versions kept for open payments, on-demand loading, callback verifiers
     twoVersions(u);
     s = await u.registry.current();
     expect(s.versions.has('agg@1')).toBe(false);
-    expect(u.registry.peek('agg', 1)!.version).toBe(2); // not loaded: falls back on the current one for a synchronous peek
+    expect(u.registry.peek('agg', 1)).toBeNull(); // not loaded: the EXACT version or nothing, never the current one (M-1)
+    expect(u.registry.peek('agg', null)!.version).toBe(2);
     const loaded = await u.registry.connectorFor('agg', 1);
     expect(loaded!.version).toBe(1);
     expect(u.registry.peek('agg', 1)!.version).toBe(1);
     expect((await u.registry.verifiers('agg')).map((c) => c.version)).toEqual([2]);
   });
 
-  it('a version that does not exist, is a draft, or is unusable is not loaded: the caller gets the current connector', async () => {
+  it('a version that does not exist, is a draft, or is unusable gives NULL, never the current version (a payment is never served by another version)', async () => {
     const t = setup();
     twoVersions(t);
-    expect((await t.registry.connectorFor('agg', 9))!.version).toBe(2);
+    expect(await t.registry.connectorFor('agg', 9)).toBeNull();
     t.state.versions.find((v) => v.version === 1)!.state = 'brouillon';
-    expect((await t.registry.connectorFor('agg', 1))!.version).toBe(2);
+    expect(await t.registry.connectorFor('agg', 1)).toBeNull();
     t.state.versions.find((v) => v.version === 1)!.state = 'retiree';
     t.state.versions.find((v) => v.version === 1)!.integrity = '0'.repeat(64);
-    expect((await t.registry.connectorFor('agg', 1))!.version).toBe(2);
+    expect(await t.registry.connectorFor('agg', 1)).toBeNull();
     expect(await t.registry.connectorFor('ghost', 1)).toBeNull();
     expect(await t.registry.connectorFor('ghost', null)).toBeNull();
+    expect((await t.registry.connectorFor('agg', null))!.version).toBe(2);
     expect(t.registry.peek('ghost', null)).toBeNull();
+    expect(t.registry.peek('agg', 5)).toBeNull();
   });
 
   it('peek before any read answers null; verifiers of an aggregator that is only retired lists the retired ones', async () => {

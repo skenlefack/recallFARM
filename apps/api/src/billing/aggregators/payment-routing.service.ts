@@ -101,13 +101,16 @@ export class PaymentRoutingService {
   /** Candidates the pure rules choose among, from what the registry says now. */
   private candidates(s: RegistrySnapshot, method: string): Map<string, CandidateAggregator> {
     const out = new Map<string, CandidateAggregator>();
-    const codes = new Set<string>([...s.routes.map((r) => r.aggregator), ...Object.values(s.fileRouting)]);
+    const tableCodes = new Set(s.routes.map((r) => r.aggregator));
+    const codes = new Set<string>([...tableCodes, ...Object.values(s.fileRouting)]);
     for (const code of codes) {
       const c = s.current.get(code);
       const rt = s.aggregators.get(code);
+      // A code that exists in the database is never served by the FILE route of the same name (D1): only the table may name it.
+      const shadowedFile = !tableCodes.has(code) && s.knownCodes.has(code);
       out.set(code, {
         code,
-        usable: !!c && !rt?.suspended && !rt?.unavailable,
+        usable: !!c && !shadowedFile && !rt?.suspended && !rt?.unavailable,
         describes: !!c && c.methods.includes(method),
         limits: c ? c.limits(method) : {},
         version: c?.version ?? null,
@@ -138,7 +141,7 @@ export class PaymentRoutingService {
     const settings = s.settings;
     const state = await this.breaker.admit(loaded.code, settings);
     if (state === 'ouvert') throw this.refuse('PAY-SUSPENDED', 'disjoncteur', i.method);
-    const timeoutMs = loaded.spec.payment?.initiate.timeout_ms;
+    const timeoutMs = loaded.timeoutMs;
     const budgetMs = Math.min(timeoutMs ?? settings.initiate_budget_s * 1000, settings.initiate_budget_s * 1000);
     return { connector: loaded.code, version: loaded.version, limits: out.choice.limits, breaker: state, budgetMs, loaded, breakerSettings: settings };
   }

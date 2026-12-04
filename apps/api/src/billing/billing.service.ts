@@ -13,9 +13,8 @@ import { getPath } from '../connectors/template';
 import { PaymentRegistry } from './aggregators/aggregator.registry';
 import { OutcomeClass } from './aggregators/payment-breaker';
 import { PaymentRoutingService, RouteDecision } from './aggregators/payment-routing.service';
-import { InitiateContext, PaymentProviderWithContext } from './aggregators/routed-payment.provider';
 import { EntitlementsService } from './entitlements.service';
-import { PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, SimulatorPaymentProvider } from './payment.providers';
+import { initiationStep, InitiateExtra, PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, SimulatorPaymentProvider } from './payment.providers';
 
 export interface CheckoutInput {
   account_type: 'user' | 'organisation';
@@ -130,10 +129,12 @@ export function keepCallbackFields(body: unknown, keep: readonly string[]): Reco
   return Object.keys(out).length ? out : null;
 }
 
-/** Outcome class of an initiation that failed (contract OutcomeClass): what the breaker counts. */
+/**
+ * Outcome class of an initiation that failed (contract OutcomeClass), as the provider exposes it (`initiationStep`, X3): what the breaker
+ * counts. A failure before any byte was written (DNS, TLS, guard: Q-PAY-24) is `indisponible`; an unknown answer is `inconnu`.
+ */
 export function outcomeOfFailure(e: unknown): OutcomeClass {
-  if (e instanceof PaymentProviderError) return e.definitive ? 'refus_sur' : 'inconnu';
-  return 'indisponible';
+  return initiationStep(e, 0).outcome ?? 'inconnu';
 }
 
 /** Where a result comes from; written by our code into the payment journal. */
@@ -171,8 +172,16 @@ export class BillingService implements OnApplicationBootstrap {
 
   /** Routed method codes absent from every published country pack are reported at start-up (m12). */
   async onApplicationBootstrap(): Promise<void> {
-    const routed = this.provider.methods?.();
-    if (!routed?.length || config().openapiExport) return;
+    if (config().openapiExport) return;
+    // Connector mode: something must route payments, in the providers file (`routing.payment`) or in the table of the database. Without
+    // either, every checkout would answer PAY-SUSPENDED: refuse to start (the check that `routing.payment absent` used to be).
+    let routed = this.provider.methods?.();
+    if (config().paymentProvider === 'connector' && this.registry) {
+      const snap = await this.registry.current();
+      routed = [...new Set([...Object.keys(snap.fileRouting), ...snap.routes.map((r) => r.method)])];
+      if (!routed.length) throw new Error('PAYMENT_PROVIDER=connector mais aucune route : ni routing.payment de PROVIDERS_CONFIG(_FILE), ni table de routage en base');
+    }
+    if (!routed?.length) return;
     try {
       const packs = await this.params.publishedPacks();
       const known = new Set(packs.flatMap((p) => (p.doc.objects ?? []).filter((o) => o.kind === 'payment_method').map((o) => o.code)));
@@ -294,7 +303,7 @@ export class BillingService implements OnApplicationBootstrap {
    * Payer data the routed method asks for (X7/X8): required, normalised as the descriptor says (« Hélène N'Guessan » -> « Helene N Guessan »),
    * checked, and returned for the initiation ONLY. Fields the method does not ask for are dropped (minimisation); nothing is stored.
    */
-  private payerFor(variant: ReturnType<RouteDecision['loaded']['methodVariant']>, input: CheckoutInput): InitiateContext['payer'] {
+  private payerFor(variant: ReturnType<RouteDecision['loaded']['methodVariant']>, input: CheckoutInput): InitiateExtra {
     const errors: Record<string, string> = {};
     const payer: Record<string, string> = {};
     for (const f of variant.payer_fields) {
@@ -343,7 +352,7 @@ export class BillingService implements OnApplicationBootstrap {
     // Everything that needs no state of the payment is decided BEFORE the row exists (ADR-017 D4): halt, route, suspension, unavailability,
     // amount per transaction, breaker. A refused payment never exists, so PAY-OPEN cannot hold the payer. 422 PAY-SUSPENDED / PAY-LIMIT.
     let decision: RouteDecision | null = null;
-    let payer: InitiateContext['payer'];
+    let payer: InitiateExtra | undefined;
     if (this.connectorMode()) {
       decision = await this.routing!.decide({ country, method: input.method, amountMinor: price.amount_minor, currency: price.currency, paymentId: id });
       try {
@@ -443,7 +452,12 @@ export class BillingService implements OnApplicationBootstrap {
       // From here the outcome of the call resolves the breaker (record); before, a half-open trial must be given back.
       started = true;
       try {
-        init = await (this.provider as PaymentProviderWithContext).initiate(payment, { country, ...(payer ? { payer } : {}), ...(decision ? { budgetMs: decision.budgetMs } : {}) });
+        // The connector and version recorded with the row (N10): no second routing at the call. Payer data and the delay budget go as `extra`.
+        init = await this.provider.initiate(
+          payment,
+          payment.connector ? { connector: payment.connector, version: payment.connector_version } : undefined,
+          { ...(payer ?? {}), ...(decision ? { budget_ms: decision.budgetMs } : {}) },
+        );
       } catch (e) {
         const known = e instanceof PaymentProviderError;
         const code = known ? e.code : (e as Error).name === 'TimeoutError' ? 'timeout' : 'network';
