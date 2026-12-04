@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnApplicationBootstrap, Optional } from '@nestjs/common';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { OPEN_PAYMENT_STATUSES } from './billing.constants';
 import { DataSource, EntityManager } from 'typeorm';
@@ -8,6 +8,12 @@ import { Errors } from '../common/errors';
 import { config } from '../config';
 import { Payment, Subscription } from '../database/entities';
 import { ParamsService } from '../params/params.service';
+import { checkPayerValue } from '../connectors/aggregator-validation';
+import { getPath } from '../connectors/template';
+import { PaymentRegistry } from './aggregators/aggregator.registry';
+import { OutcomeClass } from './aggregators/payment-breaker';
+import { PaymentRoutingService, RouteDecision } from './aggregators/payment-routing.service';
+import { InitiateContext, PaymentProviderWithContext } from './aggregators/routed-payment.provider';
 import { EntitlementsService } from './entitlements.service';
 import { PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, SimulatorPaymentProvider } from './payment.providers';
 
@@ -24,6 +30,9 @@ export interface CheckoutInput {
   idempotency_key?: string;
   /** After 409 PAY-RECENT: details.payment_id, the recent payment the payer saw and confirms paying again. */
   confirm_repeat?: string;
+  /** Asked only when the routed method declares `payer_fields` (card): normalised, sent to the aggregator, never stored (ADR-017 D8). */
+  payer_name?: string;
+  payer_email?: string;
 }
 
 /** Statuses after which nothing can change the money flow without an operator (refund in progress or done). */
@@ -98,6 +107,35 @@ export function idFromKey(userId: string, key: string): string {
 
 const GRACE_DAYS = 7;
 
+/** Longest text kept from a callback field: a reference or a status, never free text. */
+const KEPT_TEXT_MAX = 200;
+
+/**
+ * Callback body reduced to the fields of `webhook.keep_fields` (ADR-017 D6, N13): everything else (name, email, phone...) is dropped before
+ * storage. Only scalars are kept. No list (a connector of the providers file has none) = nothing kept.
+ */
+export function keepCallbackFields(body: unknown, keep: readonly string[]): Record<string, unknown> | null {
+  if (!keep.length || body === null || typeof body !== 'object') return null;
+  const out: Record<string, unknown> = {};
+  for (const path of keep) {
+    const v = getPath(body, path);
+    const scalar = typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && v.length <= KEPT_TEXT_MAX);
+    if (!scalar) continue;
+    // Nested result: `data.id` is kept as { data: { id } }, like the callback.
+    const parts = path.split('.');
+    let at = out;
+    for (const part of parts.slice(0, -1)) at = (at[part] ??= {}) as Record<string, unknown>;
+    at[parts[parts.length - 1]] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Outcome class of an initiation that failed (contract OutcomeClass): what the breaker counts. */
+export function outcomeOfFailure(e: unknown): OutcomeClass {
+  if (e instanceof PaymentProviderError) return e.definitive ? 'refus_sur' : 'inconnu';
+  return 'indisponible';
+}
+
 /** Where a result comes from; written by our code into the payment journal. */
 export interface ResultSource {
   source: PaymentEventSource;
@@ -121,6 +159,8 @@ export class BillingService implements OnApplicationBootstrap {
     private readonly entitlements: EntitlementsService,
     private readonly access: AccessService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
+    @Optional() private readonly routing?: PaymentRoutingService,
+    @Optional() private readonly registry?: PaymentRegistry,
   ) {
     if (provider instanceof SimulatorPaymentProvider) {
       provider.onAutoConfirm = async (id) => {
@@ -192,11 +232,17 @@ export class BillingService implements OnApplicationBootstrap {
     // Currency of the country pack; a pack without one but with prices uses the currency of its prices.
     const countryCurrency = (await this.countryCurrency(country)) ?? (prices.map((x) => x.currency).find((c) => typeof c === 'string') as string | undefined);
     if (!countryCurrency) throw this.noCurrency(country);
-    // Only methods that can actually be paid: with connectors, the routed ones (m12).
-    const routed = this.provider.methods?.();
+    // Only methods that can actually be paid: in connector mode, those with an active route for this country (ADR-017 D4), saying what
+    // the payer must provide; otherwise (simulator) every method of the pack, which asks for nothing.
+    const spec = this.connectorMode() ? await this.routing!.methodsFor(country) : null;
+    const routed = spec ? spec.map((m) => m.code) : undefined;
     const methods = Object.values(r.objects)
       .filter((o) => o.kind === 'payment_method' && (!routed || routed.includes(o.code)))
-      .map((o) => ({ code: o.code, label: o.label }));
+      .map((o) => {
+        const m = spec?.find((x) => x.code === o.code);
+        const money = (v: number | undefined) => (v !== undefined && m?.limits.currency === countryCurrency ? { amount_minor: v, currency: countryCurrency } : null);
+        return { code: o.code, label: o.label, payer_fields: m?.payer_fields ?? [], redirect: m?.redirect ?? false, min: money(m?.limits.min_amount_minor), max: money(m?.limits.max_amount_minor) };
+      });
     const plans = this.params.plans(r).map((p) => {
       const price = prices.find((x) => x.code === p.code) as { currency: string; monthly_minor: number; yearly_minor: number; note?: string } | undefined;
       const currency = price?.currency ?? countryCurrency;
@@ -234,6 +280,37 @@ export class BillingService implements OnApplicationBootstrap {
     return { country, currency: countryCurrency, timezone: await this.params.countryTimezone(country), data, plans, payment_methods: methods };
   }
 
+  /** IANA time zone of a country, from its pack (business dates are dated there). */
+  countryTimezone(country: string): Promise<string> {
+    return this.params.countryTimezone(country);
+  }
+
+  /** Connector mode with the registry bound: routing, limits and breaker apply. The simulator (default) skips all of it. */
+  private connectorMode(): boolean {
+    return !!this.routing && config().paymentProvider === 'connector';
+  }
+
+  /**
+   * Payer data the routed method asks for (X7/X8): required, normalised as the descriptor says (« Hélène N'Guessan » -> « Helene N Guessan »),
+   * checked, and returned for the initiation ONLY. Fields the method does not ask for are dropped (minimisation); nothing is stored.
+   */
+  private payerFor(variant: ReturnType<RouteDecision['loaded']['methodVariant']>, input: CheckoutInput): InitiateContext['payer'] {
+    const errors: Record<string, string> = {};
+    const payer: Record<string, string> = {};
+    for (const f of variant.payer_fields) {
+      const given = f.name === 'payer_name' ? input.payer_name : input.payer_email;
+      if (given === undefined || given === null || given === '') {
+        errors[f.name] = 'requis pour ce moyen de paiement';
+        continue;
+      }
+      const checked = checkPayerValue(f, given);
+      if ('error' in checked) errors[f.name] = checked.error;
+      else payer[f.name] = checked.value;
+    }
+    if (Object.keys(errors).length) throw Errors.validation(errors);
+    return payer;
+  }
+
   async checkout(user: AuthUser, input: CheckoutInput) {
     if (input.account_type === 'user') {
       if (input.account_id !== user.id && !hasPlatformRole(user)) throw Errors.forbidden('Vous ne pouvez payer que pour votre propre compte');
@@ -263,12 +340,25 @@ export class BillingService implements OnApplicationBootstrap {
       throw Errors.validation(refusal ?? { plan: 'formule non disponible à l’achat' });
     }
     const price = input.period === 'yearly' ? plan.prices.yearly : plan.prices.monthly;
+    // Everything that needs no state of the payment is decided BEFORE the row exists (ADR-017 D4): halt, route, suspension, unavailability,
+    // amount per transaction, breaker. A refused payment never exists, so PAY-OPEN cannot hold the payer. 422 PAY-SUSPENDED / PAY-LIMIT.
+    let decision: RouteDecision | null = null;
+    let payer: InitiateContext['payer'];
+    if (this.connectorMode()) {
+      decision = await this.routing!.decide({ country, method: input.method, amountMinor: price.amount_minor, currency: price.currency, paymentId: id });
+      try {
+        payer = this.payerFor(decision.loaded.methodVariant(input.method), input);
+      } catch (e) {
+        await this.routing!.release(decision);
+        throw e;
+      }
+    }
     // PAY-OPEN, then PAY-RECENT (PO decision 2026-11-13), checked at each try in the insert transaction under
     // a per-payer lock: concurrent checkouts of a payer are decided one after the other. The partial unique
     // index payments_open_payer_uq stays the last guard (two simultaneous checkouts give one payment).
     const labelOf = (code: string | null) => catalog.plans.find((p) => p.code === code)?.label ?? code ?? '';
     for (let attempt = 0; ; attempt++) {
-      const outcome = await this.ds.transaction(async (m): Promise<{ same?: Payment; created?: boolean }> => {
+      const outcome = await this.ds.transaction(async (m): Promise<{ same?: Payment; created?: boolean; refused?: { code: 'limit' | 'suspended'; remaining?: number } }> => {
         // Another checkout of this payer holding the lock longer than 5 s: 409 PAY-RETRY, not a hanging request.
         await m.query(`SET LOCAL lock_timeout = '5s'`);
         await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`checkout:${input.account_type}:${input.account_id}`]).catch((e: unknown) => {
@@ -298,8 +388,9 @@ export class BillingService implements OnApplicationBootstrap {
             phone: input.phone,
             status: 'initie',
             created_by: user.id,
-            // ADR-017 D4/D6: connector and country are written with the row (connector_version: B-04, when the route reads the version).
-            connector: this.provider.routeOf?.(input.method) ?? null,
+            // ADR-017 D4/D6: the connector the routing chose, its version and the country are written WITH the row, before any call.
+            connector: decision?.connector ?? null,
+            connector_version: decision?.version ?? null,
             country,
             ...(repeatOf ? { raw: { events: [{ at: new Date().toISOString(), status: 'initie', source: 'client', detail: 'repeat_confirmed' }] } } : {}),
           })
@@ -307,6 +398,19 @@ export class BillingService implements OnApplicationBootstrap {
           .returning('id')
           .execute();
         const created = r.raw.length > 0;
+        if (created && decision) {
+          // The state may have changed since the decision (halt, suspension): the payment then ends `echoue` (suspended), no call.
+          if (!(await this.routing!.stillAdmissible(decision, input.method))) {
+            await this.endWithoutCall(m, id, 'suspended');
+            return { created, refused: { code: 'suspended' } };
+          }
+          // Daily cap (X12) under the advisory lock of the connector and day: over it, the payment ends `echoue` (limit), same transaction.
+          const cap = await this.routing!.reserveDaily(m, decision, { id, amountMinor: price.amount_minor, currency: price.currency });
+          if (!cap.ok) {
+            await this.endWithoutCall(m, id, 'limit');
+            return { created, refused: { code: 'limit', remaining: cap.remaining } };
+          }
+        }
         // The payer's confirmation is journaled with the payment, in the same transaction.
         if (created && repeatOf) {
           const role = await this.payerRole(user, input);
@@ -315,6 +419,11 @@ export class BillingService implements OnApplicationBootstrap {
         return { created };
       });
       if (outcome.same) return this.replayCheckout(user, outcome.same, input, input.plan);
+      if (outcome.refused) {
+        if (decision) await this.routing!.release(decision);
+        if (outcome.refused.code === 'limit') throw this.routing!.dailyLimitError(input.method, outcome.refused.remaining ?? 0, price.currency, decision!.limits);
+        throw this.routing!.suspendedError(input.method);
+      }
       if (outcome.created) break;
       // Insert ignored by the index: another subscription payment of this payer is open (EF-ABO-01).
       const open = await this.openPayment(this.ds, input.account_type, input.account_id);
@@ -325,36 +434,38 @@ export class BillingService implements OnApplicationBootstrap {
         throw Errors.conflict('Un autre paiement de ce compte vient de changer d’état. Réessayez dans un instant.', { rule: 'PAY-RETRY' });
       }
     }
-    // The routed connector is recorded before the call: a webhook faster than the HTTP answer is accepted.
-    const route = this.provider.routeOf?.(input.method);
-    if (route) await this.settle(id, {}, { connector: route });
+    // The connector was recorded with the row, before the call: a webhook faster than the HTTP answer is accepted.
     const payment = (await repo.findOne({ where: { id } }))!;
     let init: Awaited<ReturnType<PaymentProvider['initiate']>>;
     try {
-      init = await this.provider.initiate(payment);
+      init = await (this.provider as PaymentProviderWithContext).initiate(payment, { country, ...(payer ? { payer } : {}), ...(decision ? { budgetMs: decision.budgetMs } : {}) });
     } catch (e) {
       const known = e instanceof PaymentProviderError;
       const code = known ? e.code : (e as Error).name === 'TimeoutError' ? 'timeout' : 'network';
       const connector = known && e.connector ? { connector: e.connector } : {};
-      this.logger.warn(`payment ${payment.id}: initiation failed (${code}) ${(e as Error).message}`);
+      const outcomeClass = outcomeOfFailure(e);
+      if (decision) await this.routing!.record(decision, outcomeClass);
+      this.logger.warn(`payment ${payment.id}: initiation failed (${code}) ${(e as Error).name}`);
       if (known && e.definitive) {
         // Explicit refusal by the aggregator: nothing can have been debited.
-        await this.settle(id, { status: 'echoue' }, { error_code: code, ...connector });
+        await this.settle(id, { status: 'echoue' }, { error_code: code, outcome: outcomeClass }, connector.connector);
         throw Errors.business('PAY-INIT', 'Le paiement n’a pas pu être lancé. Réessayez dans quelques minutes.', { payment_id: payment.id, error_code: code });
       }
       // Unknown outcome (timeout, network, 5xx): the payer may still validate the request on the phone.
       // The payment stays pending so that a later confirmation (webhook or status query) is applied, never lost.
-      await this.settle(id, { status: 'en_attente' }, { error_code: code, ...connector });
+      await this.settle(id, { status: 'en_attente' }, { error_code: code, outcome: outcomeClass }, connector.connector);
       throw Errors.business('PAY-PENDING', 'Paiement en cours de vérification. Ne relancez pas : vous serez prévenu dès sa confirmation.', {
         payment_id: payment.id,
         status: 'en_attente',
         error_code: code,
       });
     }
+    if (decision) await this.routing!.record(decision, 'accepte');
     await this.settle(
       id,
       { status: 'en_attente', provider_ref: init.provider_ref },
-      { ussd_push: init.ussd_push, ...(init.connector ? { connector: init.connector } : {}), ...(init.redirect_url ? { redirect_url: init.redirect_url } : {}) },
+      { ussd_push: init.ussd_push, outcome: 'accepte', ...(init.redirect_url ? { redirect_url: init.redirect_url } : {}) },
+      init.connector,
     );
     return {
       payment_id: payment.id,
@@ -452,13 +563,20 @@ export class BillingService implements OnApplicationBootstrap {
    * "initie" (a confirmation that arrived during the call is never overwritten); the aggregator
    * reference and `raw` are always kept (m5), `raw` merged, not replaced.
    */
-  private async settle(id: string, set: { status?: string; provider_ref?: string }, raw: Record<string, unknown>): Promise<void> {
+  private async settle(id: string, set: { status?: string; provider_ref?: string }, raw: Record<string, unknown>, connector?: string): Promise<void> {
+    // `payments.connector` (ADR-017 D6, m5) is written by the insert; here it is only completed when it was empty (simulator, legacy row),
+    // never changed: a payment stays with the connector that initiated it.
     await this.ds.query(
       `UPDATE payments SET status = CASE WHEN status = 'initie' THEN COALESCE($2, status) ELSE status END,
-              provider_ref = COALESCE(provider_ref, $3), raw = raw || $4::jsonb, updated_at = now()
+              provider_ref = COALESCE(provider_ref, $3), connector = COALESCE(connector, $5), raw = raw || $4::jsonb, updated_at = now()
         WHERE id = $1`,
-      [id, set.status ?? null, set.provider_ref ?? null, JSON.stringify(raw)],
+      [id, set.status ?? null, set.provider_ref ?? null, JSON.stringify(raw), connector ?? null],
     );
+  }
+
+  /** A payment refused after its insertion (cap, state changed): `echoue`, never `initie`, in the caller's transaction. */
+  private async endWithoutCall(m: EntityManager, id: string, code: 'limit' | 'suspended'): Promise<void> {
+    await m.query(`UPDATE payments SET status = 'echoue', raw = raw || $2::jsonb, updated_at = now() WHERE id = $1`, [id, JSON.stringify({ error_code: code, outcome: 'refus_sur' })]);
   }
 
   /**
@@ -480,6 +598,8 @@ export class BillingService implements OnApplicationBootstrap {
       p.payer_type === input.account_type && p.payer_id === input.account_id && p.plan === plan && p.period === period && p.method === input.method && p.phone === input.phone;
     if (!same) throw Errors.conflict('Identifiant de paiement déjà utilisé pour une autre demande', { rule: 'PAY-IDEMPOTENCY' });
     const raw = (p.raw ?? {}) as { error_code?: string; ussd_push?: boolean; redirect_url?: string };
+    if (p.status === 'echoue' && raw.error_code === 'limit') throw Errors.business('PAY-LIMIT', 'Ce montant n’est pas accepté pour ce moyen de paiement.', { method: p.method, replayed: true });
+    if (p.status === 'echoue' && raw.error_code === 'suspended') throw Errors.business('PAY-SUSPENDED', 'Le paiement est momentanément indisponible. Réessayez plus tard.', { method: p.method, replayed: true });
     if (p.status === 'echoue') {
       throw Errors.business('PAY-INIT', 'Le paiement n’a pas pu être lancé. Réessayez dans quelques minutes.', { payment_id: p.id, error_code: raw.error_code ?? null, replayed: true });
     }
@@ -564,6 +684,8 @@ export class BillingService implements OnApplicationBootstrap {
     if (!input.payment_id && !input.provider_ref) throw Errors.notFound('Paiement');
     const ok = ['confirme', 'success', 'successful', 'paid'].includes(input.status.toLowerCase());
     const warnings: string[] = [];
+    // The connector's `keep_fields` are read from the registry (a read at most every 2 s): loaded here, used synchronously below.
+    if (from && from.source !== 'operateur') await this.registry?.current();
     try {
       const { p } = await this.ds.transaction(async (m) => {
         const result = await this.decide(m, input, ok, warnings, from);
@@ -589,16 +711,16 @@ export class BillingService implements OnApplicationBootstrap {
     if (input.payment_id) q.where('p.id = :id', { id: input.payment_id });
     else {
       q.where('p.provider_ref = :ref', { ref: input.provider_ref });
-      // An aggregator reference is only looked up among the payments of the connector that sends it.
-      if (provider) q.andWhere(`p.raw->>'connector' = :connector`, { connector: from.connector ?? '' });
+      // An aggregator reference is only looked up among the payments of the connector that sends it (column, index payments_connector_ref_idx).
+      if (provider) q.andWhere(`p.connector = :connector`, { connector: from.connector ?? '' });
     }
     const found = await q.getOne();
     if (!found) throw Errors.notFound('Paiement');
     if (from?.expect_status && found.status !== from.expect_status) {
       throw Errors.conflict(`Ce paiement n’est plus « ${from.expect_status} ».`, { rule: 'PAY-RESOLVE-STATUS', status: found.status });
     }
-    const raw = (found.raw ?? {}) as { connector?: string; events?: unknown[]; resolved?: { outcome?: string } };
-    if (provider && raw.connector !== from.connector) {
+    const raw = (found.raw ?? {}) as { events?: unknown[]; resolved?: { outcome?: string } };
+    if (provider && found.connector !== from.connector) {
       // Another connector: nothing is written on the payment (its journal cannot be flooded); log + counter.
       const n = (this.foreignEvents.get(from.connector ?? '') ?? 0) + 1;
       this.foreignEvents.set(from.connector ?? '', n);
@@ -611,7 +733,9 @@ export class BillingService implements OnApplicationBootstrap {
       if (ok && from.amount_minor !== undefined && from.amount_minor !== Number(found.amount_minor)) ignored = 'montant';
       else if (ok && from.currency !== undefined && from.currency !== found.currency) ignored = 'devise';
       const events = Array.isArray(raw.events) ? raw.events : [];
-      event = { at: new Date().toISOString(), status: input.status, source: from.source, ...(ignored ? { ignored: true, reason: ignored } : {}), body: from.body ?? null };
+      // Provider events keep only the `keep_fields` of the connector (N13): names, emails and phones never reach `raw`. Our own events carry what we wrote.
+      const body = from.source === 'operateur' || from.source === 'client' ? (from.body ?? null) : keepCallbackFields(from.body, this.keepFieldsOf(found, from));
+      event = { at: new Date().toISOString(), status: input.status, source: from.source, ...(ignored ? { ignored: true, reason: ignored } : {}), body };
       found.raw = { ...found.raw, events: [...events, event].slice(-20) };
       // An operator decision is remembered: a later provider confirmation must be reviewed.
       if (from.source === 'operateur') found.raw = { ...found.raw, resolved: { outcome: ok ? 'confirme' : 'echoue', at: event.at } };
@@ -649,11 +773,23 @@ export class BillingService implements OnApplicationBootstrap {
     found.status = 'confirme';
     found.paid_at = new Date();
     found.fees_minor = input.fees_minor ?? null;
+    if (found.purpose === 'test') {
+      // A test payment (task I-07, `paiement_plafonne`) goes the whole way of a payment EXCEPT the rights: no subscription, no entitlement.
+      await repo.save(found);
+      this.logger.log(`payment ${found.id} (test) confirme : aucun droit active`);
+      return { p: found, refused: null };
+    }
     const sub = await this.activate(m.getRepository(Subscription), found);
     found.subscription_id = sub.id;
     await repo.save(found);
     this.logger.log(`payment ${found.id} confirmed → ${found.payer_type}:${found.payer_id} ${found.plan}`);
     return { p: found, refused: null };
+  }
+
+  /** `webhook.keep_fields` of the connector that sent the event, in the version of the payment; none = nothing is kept. */
+  private keepFieldsOf(p: Payment, from: ResultSource): readonly string[] {
+    const name = from.connector ?? p.connector;
+    return name ? (this.registry?.peek(name, p.connector_version)?.keepFields ?? []) : [];
   }
 
   private async activate(repo: import('typeorm').Repository<Subscription>, p: Payment): Promise<Subscription> {

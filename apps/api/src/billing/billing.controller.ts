@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiConflictResponse, ApiCreatedResponse, ApiExtraModels, ApiHeader, ApiNotFoundResponse, ApiOkResponse, ApiParam, ApiProperty, ApiTooManyRequestsResponse, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches } from 'class-validator';
+import { IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { Errors } from '../common/errors';
@@ -37,6 +37,22 @@ export class CheckoutDto {
   @IsOptional()
   @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, { message: 'details.payment_id du 409 PAY-RECENT (UUID)' })
   confirm_repeat?: string;
+  @ApiPropertyOptional({
+    minLength: 2,
+    maxLength: 120,
+    description:
+      'Exige si le moyen route declare payer_fields payer_name (carte) ; normalise au serveur (ex. « Helene N Guessan ») puis envoye a l’agregateur ; jamais conserve ni journalise. Ignore pour les autres moyens.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  payer_name?: string;
+  @ApiPropertyOptional({ format: 'email', maxLength: 254, description: 'Idem payer_email (prerempli par le client depuis le compte si connu).' })
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(254)
+  payer_email?: string;
 }
 
 export class WebhookDto {

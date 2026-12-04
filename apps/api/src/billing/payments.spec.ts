@@ -272,7 +272,7 @@ describe('paymentEvents (Q-WEB-03)', () => {
 
 describe('BillingService.applyResult: journal written by our code (m4) and operator decisions (M2)', () => {
   function service(found: Partial<Payment>) {
-    const p = payment({ status: 'en_attente', raw: { connector: 'agg' }, ...found });
+    const p = payment({ status: 'en_attente', connector: 'agg', raw: {}, ...found });
     const q: Record<string, jest.Mock> = {};
     for (const k of ['setLock', 'where', 'andWhere']) q[k] = jest.fn(() => q);
     q.getOne = jest.fn().mockResolvedValue(p);
@@ -304,11 +304,11 @@ describe('BillingService.applyResult: journal written by our code (m4) and opera
     const t = service({});
     await t.s.applyResult({ provider_ref: 'TX-9', status: 'confirme' }, { source: 'webhook', connector: 'agg' });
     expect(t.q.where).toHaveBeenCalledWith('p.provider_ref = :ref', { ref: 'TX-9' });
-    expect(t.q.andWhere).toHaveBeenCalledWith(`p.raw->>'connector' = :connector`, { connector: 'agg' });
+    expect(t.q.andWhere).toHaveBeenCalledWith('p.connector = :connector', { connector: 'agg' });
   });
 
   it('a confirmation after an operator "echoue" activates, flags needs_review and is audited', async () => {
-    const t = service({ status: 'echoue', raw: { connector: 'agg', resolved: { outcome: 'echoue', at: '2026-11-13T08:00:00.000Z' } } });
+    const t = service({ status: 'echoue', raw: { resolved: { outcome: 'echoue', at: '2026-11-13T08:00:00.000Z' } } });
     const r = await t.s.applyResult({ payment_id: t.p.id, status: 'confirme' }, { source: 'webhook', connector: 'agg' });
     expect(r.status).toBe('confirme');
     expect(t.p.raw).toMatchObject({ needs_review: true });

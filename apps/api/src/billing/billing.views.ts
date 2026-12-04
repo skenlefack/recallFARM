@@ -80,6 +80,9 @@ export class AdminPaymentView extends PaymentView {
   @ApiProperty({ enum: ['user', 'organisation'] }) payer_type: string;
   @ApiProperty({ format: 'uuid' }) payer_id: string;
   @ApiProperty({ type: String, nullable: true, description: 'Connecteur qui a lance le paiement' }) connector: string | null;
+  @ApiProperty({ type: Number, nullable: true, description: 'Version du descripteur avec laquelle le paiement a ete lance (null : connecteur du fichier)' }) connector_version: number | null;
+  @ApiProperty({ enum: ['accepte', 'refus_sur', 'indisponible', 'inconnu'], nullable: true, description: 'Classe de la reponse de l’agregateur a l’initiation (une seule tentative, pas de repli : Q-PAY-18)' })
+  outcome: 'accepte' | 'refus_sur' | 'indisponible' | 'inconnu' | null;
   @ApiProperty({ type: String, nullable: true }) error_code: string | null;
   @NullableRef(PaymentPollView) poll: PaymentPollView | null;
   @NullableRef(RefundView) refund: RefundView | null;
@@ -183,6 +186,11 @@ export class PlanCardView {
 export class PaymentMethodView {
   @ApiProperty({ example: 'orange_money' }) code: string;
   @ApiProperty({ example: 'Orange Money' }) label: string;
+  @ApiProperty({ enum: ['payer_name', 'payer_email'], isArray: true, description: 'Ce que le payeur doit fournir au checkout pour ce moyen (vide : rien de plus que le telephone)' })
+  payer_fields: Array<'payer_name' | 'payer_email'>;
+  @ApiProperty({ description: 'Le payeur ouvre une page de l’agregateur (carte) : aucune donnee de carte ne transite chez nous' }) redirect: boolean;
+  @NullableRef(MoneyView, 'Montant minimal par transaction pour ce moyen, null : aucun') min: MoneyView | null;
+  @NullableRef(MoneyView, 'Montant maximal par transaction pour ce moyen, null : aucun') max: MoneyView | null;
 }
 
 export class PlansView {
