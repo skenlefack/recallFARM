@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — agregateurs de paiement configurables (fragment ADR-017)",
-    "version": "0.1.0",
-    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache B-01 (le fichier genere reste la source finale). x-roles : roles de plateforme autorises (platform_admin a toujours acces). Toute erreur suit ErrorView ; details.rule porte le code PAY-*. Les $ref vers schemas/ sont relatifs a docs/contracts."
+    "version": "0.2.0",
+    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache A-02 apres B-07 (le fichier genere reste la source finale). Les chemins existants modifies (checkout, plans, check) sont decrits en entier ci-dessous avec leurs nouveaux schemas. x-roles : roles de plateforme autorises (platform_admin a toujours acces). Toute erreur suit ErrorView ; details.rule porte le code PAY-*. Les $ref vers schemas/ sont relatifs a docs/contracts."
   },
   "servers": [
     {
@@ -214,7 +214,7 @@
             }
           },
           "422": {
-            "description": "Champs invalides ou modele inconnu (details.rule : PAY-AGG-TEMPLATE, PAY-AGG-INVALID, PAY-AGG-HOST, PAY-AGG-LITERAL-SECRET)",
+            "description": "Champs invalides ou modele inconnu (details.rule : PAY-AGG-TEMPLATE, PAY-AGG-INVALID, PAY-AGG-HOST, PAY-AGG-LITERAL-SECRET, PAY-AGG-ENV-FORBIDDEN, PAY-AGG-SECRET-REF)",
             "content": {
               "application/json": {
                 "schema": {
@@ -512,7 +512,7 @@
             }
           },
           "422": {
-            "description": "Descripteur invalide : fields = erreurs du validateur (details.rule : PAY-AGG-INVALID, PAY-AGG-HOST, PAY-AGG-LITERAL-SECRET)",
+            "description": "Descripteur invalide : fields = erreurs du validateur (details.rule : PAY-AGG-INVALID, PAY-AGG-HOST, PAY-AGG-LITERAL-SECRET, PAY-AGG-ENV-FORBIDDEN, PAY-AGG-SECRET-REF)",
             "content": {
               "application/json": {
                 "schema": {
@@ -669,7 +669,7 @@
             }
           },
           "422": {
-            "description": "Descripteur invalide (details.rule : PAY-AGG-INVALID, PAY-AGG-HOST, PAY-AGG-LITERAL-SECRET)",
+            "description": "Descripteur invalide (details.rule : PAY-AGG-INVALID, PAY-AGG-HOST, PAY-AGG-LITERAL-SECRET, PAY-AGG-ENV-FORBIDDEN, PAY-AGG-SECRET-REF)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1444,7 +1444,7 @@
       },
       "post": {
         "operationId": "PaymentAggregatorTests_run",
-        "summary": "connexion (probe, sans argent) et solde : platform_admin ou ops ; paiement_plafonne (vrai paiement, montant <= plafond du mode) : platform_admin seul. 5 tests/min/administrateur.",
+        "summary": "connexion (probe, sans argent) et solde : platform_admin ou ops, toute version (references ${env:} limitees par R1, controle repete a l'execution ; rapport, erreurs et journaux masquent toute valeur resolue de ${env:}/${secret:}). paiement_plafonne (vrai paiement, purpose test, exclu des droits, montant <= plafond du mode) : platform_admin seul, version approuvee ou active seulement, secrets de generation active ou figee. 5 tests/min/administrateur.",
         "tags": [
           "payment-aggregators"
         ],
@@ -1469,7 +1469,7 @@
         },
         "responses": {
           "200": {
-            "description": "Rapport",
+            "description": "Rapport (masque)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1499,7 +1499,7 @@
             }
           },
           "422": {
-            "description": "Test impossible (details.rule : PAY-AGG-TEST-KIND, PAY-LIMIT)",
+            "description": "Test impossible (details.rule : PAY-AGG-TEST-KIND, PAY-AGG-TEST-UNAPPROVED, PAY-AGG-ENV-FORBIDDEN, PAY-LIMIT)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1841,7 +1841,7 @@
       },
       "put": {
         "operationId": "PaymentRouting_replace",
-        "summary": "Remplace la table entiere (concurrence optimiste par generation). Un administrateur, motif obligatoire, notification aux autres administrateurs (Q-PAY-06).",
+        "summary": "Remplace la table entiere (concurrence optimiste par generation). Un administrateur, motif obligatoire, notification aux autres administrateurs (Q-PAY-06). Premiere route en base : la table remplace routing.payment du fichier ; un moyen d'un pack publie couvert par le fichier et plus couvert par la base est refuse sauf accept_uncovered.",
         "tags": [
           "payment-aggregators"
         ],
@@ -1905,7 +1905,7 @@
             }
           },
           "422": {
-            "description": "Route invalide (details.rule : PAY-ROUTE-METHOD, PAY-ROUTE-AGGREGATOR, PAY-ROUTE-EMPTY)",
+            "description": "Route invalide (details.rule : PAY-ROUTE-METHOD, PAY-ROUTE-AGGREGATOR, PAY-ROUTE-EMPTY, PAY-ROUTE-COVERAGE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2108,6 +2108,207 @@
         }
       }
     },
+    "/v1/subscriptions/checkout": {
+      "post": {
+        "operationId": "Billing_checkout",
+        "summary": "MODIFIE : ajouts seulement (CheckoutDto existant + CheckoutPayerFieldsDto) ; reponses existantes inchangees, nouvelles erreurs 422",
+        "tags": [
+          "billing"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckoutDto"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CheckoutPayerFieldsDto"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Inchange (CheckoutResultView ; redirect_url pour la carte, https et hote liste par le modele)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutResultView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role insuffisant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "PAY-SUSPENDED, PAY-LIMIT, VALIDATION_ERROR (payer_name/payer_email exiges ou invalides apres normalisation), plus les 422 existants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PaySuspendedErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PayLimitErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/plans": {
+      "get": {
+        "operationId": "Billing_plans",
+        "summary": "MODIFIE : payment_methods = moyens du pack pays ayant au moins une route active pour ce pays ; chaque moyen dit ce que le payeur doit fournir",
+        "tags": [
+          "billing"
+        ],
+        "parameters": [
+          {
+            "name": "country",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PlansView existant dont payment_methods[] suit PaymentMethodV2View",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/PlansView"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "payment_methods": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PaymentMethodV2View"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/payments/{id}/check": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "AdminPayments_check",
+        "summary": "MODIFIE : 429 quand payment.status.min_interval_s n'est pas ecoule (Errors.rateLimited recoit une rule : tache B-07)",
+        "tags": [
+          "admin-payments"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
+        ],
+        "responses": {
+          "200": {
+            "description": "Inchange (PaymentCheckView)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentCheckView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role insuffisant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop tot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusTooSoonErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/payments/{id}/manual-refund": {
       "parameters": [
         {
@@ -2253,8 +2454,24 @@
           }
         }
       },
+      "CheckoutDto": {
+        "description": "Defini dans apps/api/openapi.json (non repete).",
+        "type": "object"
+      },
+      "CheckoutResultView": {
+        "description": "Defini dans apps/api/openapi.json (non repete).",
+        "type": "object"
+      },
+      "PlansView": {
+        "description": "Defini dans apps/api/openapi.json (non repete).",
+        "type": "object"
+      },
+      "PaymentCheckView": {
+        "description": "Defini dans apps/api/openapi.json (non repete).",
+        "type": "object"
+      },
       "AdminPaymentView": {
-        "description": "Defini dans apps/api/openapi.json (non repete) ; ajouts : connector_version, attempts.",
+        "description": "Defini dans apps/api/openapi.json (non repete) ; ajouts : connector_version, attempted_connectors, attempts, needs_review.reason double_confirmation.",
         "type": "object",
         "properties": {
           "connector_version": {
@@ -2262,6 +2479,13 @@
               "integer",
               "null"
             ]
+          },
+          "attempted_connectors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Connecteurs appeles pour ce paiement : un rappel de l'un d'eux est accepte ; une 2e confirmation par un autre passe needs_review (double_confirmation) pour remboursement manuel"
           },
           "attempts": {
             "type": "array",
@@ -2718,13 +2942,7 @@
           },
           "file_connector": {
             "type": "string",
-            "description": "Requis si source = fichier (import : garde les ${env:...})"
-          },
-          "mode": {
-            "enum": [
-              "integration",
-              "production"
-            ]
+            "description": "Requis si source = fichier (import : garde les ${env:...} autorises par R1)"
           },
           "params": {
             "type": "object",
@@ -2733,7 +2951,8 @@
               "maxLength": 500
             }
           }
-        }
+        },
+        "description": "Le mode (integration/production) appartient a la version (quatre yeux), jamais a la fiche."
       },
       "AggregatorVersionSummaryView": {
         "type": "object",
@@ -3229,7 +3448,9 @@
               "fin_arret_global",
               "disjoncteur_ouvert",
               "disjoncteur_ferme",
-              "rechargement_echoue"
+              "rechargement_echoue",
+              "repli_env",
+              "double_confirmation"
             ]
           },
           "actor_id": {
@@ -3301,7 +3522,7 @@
             "minimum": 0,
             "maximum": 100,
             "default": 100,
-            "description": "Partage a priorite egale (Q-PAY-07)"
+            "description": "Partage a priorite egale (Q-PAY-07) : HMAC(sel serveur, payment_id), le client choisissant payment_id"
           },
           "enabled": {
             "type": "boolean",
@@ -3343,13 +3564,15 @@
             "maximum": 3600,
             "default": 120
           },
-          "secret_grace_h": {
+          "initiate_budget_s": {
             "type": "integer",
-            "minimum": 0,
-            "maximum": 168,
-            "default": 72
+            "minimum": 5,
+            "maximum": 25,
+            "default": 25,
+            "description": "Temps total de toutes les tentatives d'une initiation (client mobile : receiveTimeout 40 s) ; chaque tentative recoit min(timeout_ms, reste)"
           }
-        }
+        },
+        "description": "Bornes fixes. La tolerance des anciens secrets (secret_grace_h) n'est pas ici : reglage de deploiement PAYMENT_SECRET_GRACE_H, plafonne a 72 h."
       },
       "PaymentRoutingView": {
         "type": "object",
@@ -3431,6 +3654,13 @@
           "settings": {
             "$ref": "#/components/schemas/RoutingSettings"
           },
+          "accept_uncovered": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Moyens (pays:moyen) volontairement laisses sans route"
+          },
           "reason": {
             "type": "string",
             "minLength": 3,
@@ -3476,6 +3706,223 @@
           }
         }
       },
+      "CheckoutPayerFieldsDto": {
+        "type": "object",
+        "properties": {
+          "payer_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120,
+            "description": "Exige si le moyen route declare payer_fields payer_name ; normalise au serveur (ex. ascii_alnum_space) puis envoye et signe tel quel ; non garde apres le paiement"
+          },
+          "payer_email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254,
+            "description": "Idem payer_email ; prerempli par le client depuis le compte si connu"
+          }
+        }
+      },
+      "PaymentMethodV2View": {
+        "type": "object",
+        "required": [
+          "code",
+          "label",
+          "payer_fields",
+          "redirect"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "payer_fields": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "payer_name",
+                "payer_email"
+              ]
+            }
+          },
+          "redirect": {
+            "type": "boolean",
+            "description": "Le payeur ouvre une page de l'agregateur (carte)"
+          },
+          "min": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MoneyDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MoneyDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PaySuspendedErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "message": {
+                "type": "string",
+                "examples": [
+                  "Le paiement est momentanement indisponible. Reessayez plus tard."
+                ]
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "PAY-SUSPENDED"
+                  },
+                  "method": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "PayLimitErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule",
+                  "method"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "PAY-LIMIT"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "min": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/MoneyDto"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "max": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/MoneyDto"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "daily_remaining": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/MoneyDto"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "StatusTooSoonErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "RATE_LIMITED"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule",
+                  "retry_after_s"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "PAY-STATUS-TOO-SOON"
+                  },
+                  "retry_after_s": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "ManualRefundDto": {
         "type": "object",
         "additionalProperties": false,
@@ -3509,35 +3956,41 @@
   "x-changes-to-existing": [
     {
       "path": "POST /v1/subscriptions/checkout",
-      "change": "422 PAY-SUSPENDED (arret global ou aucun agregateur disponible), 422 PAY-LIMIT (montant hors limites de toutes les routes, details min/max en Money) ; reponse inchangee sinon ; redirect_url pour la carte (deja au contrat)."
-    },
-    {
-      "path": "POST /v1/subscriptions/checkout (carte)",
-      "change": "payer_name et payer_email exiges seulement si le moyen route declare payer_fields (decision PO 2026-12-04 : carte des le pilote) ; 422 VALIDATION_ERROR sinon. Non stockes au-dela du paiement (raw minimise)."
+      "schemas": [
+        "CheckoutPayerFieldsDto",
+        "PaySuspendedErrorView",
+        "PayLimitErrorView"
+      ]
     },
     {
       "path": "GET /v1/plans",
-      "change": "methods = moyens du pack pays ayant au moins une route active pour ce pays (et non plus routing.payment global)."
+      "schemas": [
+        "PaymentMethodV2View"
+      ]
     },
     {
       "path": "POST /v1/admin/payments/{id}/check",
-      "change": "429 RATE_LIMITED details.retry_after_s quand payment.status.min_interval_s n'est pas ecoule (rule PAY-STATUS-TOO-SOON)."
+      "schemas": [
+        "StatusTooSoonErrorView"
+      ]
+    },
+    {
+      "path": "GET /v1/admin/payments/{id}",
+      "schemas": [
+        "AdminPaymentView (ajouts)"
+      ]
     },
     {
       "path": "POST /v1/admin/payments/{id}/refund",
-      "change": "Sans payment.refund (NOKASH au pilote) : 422 PAY-REFUND-UNSUPPORTED inchange, l'ecran propose manual-refund. Futur : 409 PAY-REFUND-UNKNOWN si safe_retry = false et issue inconnue."
-    },
-    {
-      "path": "GET /v1/admin/connectors",
-      "change": "Inchange ; complete par /v1/admin/payment-aggregators (source fichier visible en lecture seule)."
+      "change": "Inchange au pilote (422 PAY-REFUND-UNSUPPORTED sans payment.refund) ; futur : 409 PAY-REFUND-UNKNOWN (X6)."
     },
     {
       "path": "POST /v1/connectors/{name}/payment",
-      "change": "Comportement : verification hmac_fields, dedupe (id, statut), variante coherente avec le moyen du paiement ; reponses inchangees (200 ack, 401)."
+      "change": "Reponses inchangees (200 ack, 401) ; 401 aussi pour un corps a cle en double."
     },
     {
       "path": "POST /v1/connectors/{name}/refund",
-      "change": "FUTUR (X13, payout automatique) : rappel de remboursement ; non livre au pilote."
+      "change": "FUTUR (X13), non livre au pilote."
     }
   ]
 }
