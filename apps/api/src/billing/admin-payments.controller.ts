@@ -23,7 +23,8 @@ export class AdminPaymentsQuery {
 
 /** Commercial gesture: keep the subscription despite the refund (Q-PAY-29). `keep_reason` is required WITH it and refused WITHOUT it. */
 export class KeepSubscriptionDto {
-  @ApiPropertyOptional({ default: false, description: 'Geste commercial : garder l’abonnement malgre le remboursement (Q-PAY-29). Exige keep_reason ; journalise (droits_gardes).' }) @IsOptional() @IsBoolean() keep_subscription?: boolean;
+  // NO default value: the validation pipe would put `false` back and a retry could not tell "absent" (= the recorded choice) from a choice.
+  @ApiPropertyOptional({ description: 'Geste commercial : garder l’abonnement malgre le remboursement (Q-PAY-29). Fixe a la PREMIERE demande (absent alors = false) ; sur une relance ou un rejeu, absent = choix enregistre, fourni et different = 409 PAY-REFUND-KEEP-CHANGED. Exige keep_reason quand il vaut true.' }) @IsOptional() @IsBoolean() keep_subscription?: boolean;
   @ApiPropertyOptional({ minLength: 3, maxLength: 300, description: 'Motif du geste commercial, obligatoire avec keep_subscription, interdit sans.' }) @IsOptional() @IsString() @MinLength(3) @MaxLength(300) keep_reason?: string;
 }
 

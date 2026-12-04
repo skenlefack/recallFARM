@@ -104,6 +104,8 @@ export class PaymentRoutingSettings extends SyncedEntity {
  */
 @Entity('payment_aggregator_tests')
 export class PaymentAggregatorTest extends SyncedEntity {
+  /** Idempotency key of the request that ran the test (the `id` of the report); `id` itself is the server's. */
+  @Column('uuid') request_id: string;
   @Column('uuid') aggregator_id: string;
   @Column('uuid') version_id: string;
   @Column('text') kind: 'connexion' | 'solde' | 'paiement_plafonne';

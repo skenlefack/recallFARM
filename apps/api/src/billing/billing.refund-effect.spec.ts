@@ -37,7 +37,7 @@ describe('refundEffectOnSubscription', () => {
     const t = run(payment(), s);
     const e = await t.call();
     expect(e).toEqual({ kind: 'droits_retires_jusqu_au', subscription_id: 's1', expires_before: '2027-01-20T00:00:00.000Z', expires_after: '2026-12-20T00:00:00.000Z', rights_until: '2026-12-20T00:00:00.000Z', plan_after: 'pro', reason: null });
-    expect(s.expires_at.toISOString()).toBe('2026-12-20T00:00:00.000Z');
+    expect(s.expires_at!.toISOString()).toBe('2026-12-20T00:00:00.000Z');
     expect(s.grace_until!.toISOString()).toBe('2026-12-27T00:00:00.000Z');
     expect(action(t.audits)).toBe('droits_retires');
     expect(diff(t.audits)).toMatchObject({ payment_id: 'p1', period: 'mensuel', expires_before: '2027-01-20T00:00:00.000Z', expires_after: '2026-12-20T00:00:00.000Z', grace_before: '2027-01-27T00:00:00.000Z', grace_after: '2026-12-27T00:00:00.000Z', plan_after: 'pro' });

@@ -76,6 +76,8 @@ export class RefundView {
   @ApiPropertyOptional() http_status?: number;
   @ApiPropertyOptional() error?: string;
   @ApiPropertyOptional({ type: PaymentPollView, description: 'Suivi par la requete de statut du remboursement' }) poll?: PaymentPollView;
+  @ApiPropertyOptional({ description: 'Geste commercial enregistre des la premiere demande (Q-PAY-29) : l’abonnement est garde malgre le remboursement' }) keep_subscription?: boolean;
+  @ApiPropertyOptional({ description: 'Motif du geste commercial (avec keep_subscription)' }) keep_reason?: string;
 }
 
 export class SubscriptionEffectView {

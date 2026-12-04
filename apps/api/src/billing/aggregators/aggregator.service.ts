@@ -674,7 +674,7 @@ export class AggregatorService {
       editors: v.editors,
       reviews: v.reviews,
       tests: tests.map((t) => ({
-        id: t.id, kind: t.kind, version: v.version, sha256: t.sha256, passed: t.passed, ran_at: t.ran_at.toISOString(), ran_by: t.ran_by, payment_id: t.payment_id, steps: t.steps,
+        id: t.request_id, kind: t.kind, version: v.version, sha256: t.sha256, passed: t.passed, ran_at: t.ran_at.toISOString(), ran_by: t.ran_by, payment_id: t.payment_id, steps: t.steps,
       })),
       diff_from_active: active ? diffPaths(active.descriptor, v.descriptor) : null,
       validation_errors: issues.map((i) => `${i.path}: ${i.message}`),

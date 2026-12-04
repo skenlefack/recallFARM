@@ -37,6 +37,9 @@ const get = async (path: string, who: Who) => keep('get', path, await s.http.get
 const generation = async () => (await s.http.get(R).set(as(A)).expect(200)).body.generation as number;
 const put = async (who: Who, routes: object[], extra: Record<string, unknown> = {}) =>
   keep('put', R, await s.http.put(R).set(as(who)).send({ expected_generation: await generation(), routes, reason: 'test de routage', ...extra }));
+/** Every active user with a platform role except the author (the seed brings its own administrator): the recipients of a change. */
+const others = async (author: Who) =>
+  (await s.db.query(`SELECT id FROM users WHERE deleted_at IS NULL AND platform_roles && ARRAY['platform_admin', 'ops']::text[] AND id <> $1 ORDER BY id`, [author.id])).rows.map((r: { id: string }) => r.id);
 const metric = async (name: string, labels: string) => {
   const text = (await s.http.get('/v1/metrics')).text;
   const m = new RegExp(`^${name}\\{${labels}\\} (\\d+)`, 'm').exec(text);
@@ -139,7 +142,8 @@ describe('BE-A02-2, BE-A02-4: coverage without masked routes, accept_uncovered, 
 describe('BE-A02-11: notifications of the administrators', () => {
   it('a routing change is told to the OTHER platform_admin and ops, not to its author; the counter moves after the commit', async () => {
     const rows = (await s.db.query(`SELECT recipient_id, action, entity, entity_id, actor_id, reason FROM admin_notifications ORDER BY recipient_id`)).rows;
-    expect(rows.map((r: { recipient_id: string }) => r.recipient_id).sort()).toEqual([B.id, OPS.id].sort());
+    expect(rows.map((r: { recipient_id: string }) => r.recipient_id).sort()).toEqual(await others(A));
+    expect(rows.map((r: { recipient_id: string }) => r.recipient_id)).toEqual(expect.arrayContaining([B.id, OPS.id]));
     expect(rows[0]).toMatchObject({ action: 'routage_remplace', entity: 'payment_routing', entity_id: null, actor_id: A.id, reason: 'test de routage' });
     expect(await metric('rf_payment_admin_changes_total', 'action="routage_remplace"')).toBe(1);
   });
@@ -160,10 +164,10 @@ describe('BE-A02-11: notifications of the administrators', () => {
   it('halt notifies, a second halt (no-op) does not; resume notifies; suspension and activation are told with the aggregator and the version', async () => {
     await s.http.post(`${R}/halt`).set(as(A)).send({ reason: 'incident' }).expect(200);
     await s.http.post(`${R}/halt`).set(as(A)).send({ reason: 'encore' }).expect(200);
-    expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications WHERE action = 'arret_global'`)).rows[0].n).toBe(2);
+    expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications WHERE action = 'arret_global'`)).rows[0].n).toBe((await others(A)).length);
     await s.http.post(`${R}/resume`).set(as(A)).send({ reason: 'fin' }).expect(200);
     await s.http.post(`${R}/resume`).set(as(A)).send({ reason: 'rien' }).expect(200);
-    expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications WHERE action = 'reprise_globale'`)).rows[0].n).toBe(2);
+    expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications WHERE action = 'reprise_globale'`)).rows[0].n).toBe((await others(A)).length);
     expect(await metric('rf_payment_admin_changes_total', 'action="arret_global"')).toBe(1);
     // the aggregator cycle up to suspension: a quick route through the lifecycle of `filecon` (database)
     const d = {
@@ -196,13 +200,13 @@ describe('BE-A02-11: notifications of the administrators', () => {
       await s.db.query(`DELETE FROM admin_notifications`);
       await s.http.post(`${API}/nok/versions/1/activate`).set(as(B)).send({ reason: 'mise en service' }).expect(200);
       const told = (await s.db.query(`SELECT recipient_id, action, entity, aggregator_code, version, reason FROM admin_notifications`)).rows;
-      expect(told.map((r: { recipient_id: string }) => r.recipient_id).sort()).toEqual([A.id, OPS.id].sort());
+      expect(told.map((r: { recipient_id: string }) => r.recipient_id).sort()).toEqual(await others(B));
       expect(told[0]).toMatchObject({ action: 'activation', entity: 'payment_aggregator', aggregator_code: 'nok', version: 1, reason: 'mise en service' });
       await s.http.post(`${API}/nok/suspend`).set(as(A)).send({ reason: 'arret d urgence' }).expect(200);
       await s.http.post(`${API}/nok/suspend`).set(as(A)).send({ reason: 'deja' }).expect(200);
-      expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications WHERE action = 'suspension'`)).rows[0].n).toBe(2);
+      expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications WHERE action = 'suspension'`)).rows[0].n).toBe((await others(A)).length);
       await s.http.post(`${API}/nok/resume`).set(as(A)).send({ reason: 'reprise' }).expect(200);
-      expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications WHERE action = 'reprise'`)).rows[0].n).toBe(2);
+      expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications WHERE action = 'reprise'`)).rows[0].n).toBe((await others(A)).length);
       const journal = await get(`${API}/nok/journal`, OPS);
       expect(journal.body.data.map((e: { action: string }) => e.action)).toEqual(expect.arrayContaining(['test', 'activation', 'suspension', 'reprise']));
       expect(journal.body.data.find((e: { action: string }) => e.action === 'test')).toMatchObject({ diff: { kind: 'connexion', version: 1, passed: true } });

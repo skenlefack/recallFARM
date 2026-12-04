@@ -215,6 +215,8 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
     )`,
       payment_aggregator_tests: `CREATE TABLE payment_aggregator_tests (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      -- Idempotency key of the admin test (contract: same id = same report). The application role cannot supply \`id\` (append-only, server column).
+      request_id uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
       aggregator_id uuid NOT NULL REFERENCES payment_aggregators(id),
       version_id uuid NOT NULL REFERENCES payment_aggregator_versions(id),
       kind text NOT NULL CHECK (kind IN ('connexion', 'solde', 'paiement_plafonne')),

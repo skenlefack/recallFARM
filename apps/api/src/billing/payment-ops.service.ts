@@ -337,7 +337,7 @@ export class PaymentOpsService {
       const p = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
       if (!p) throw Errors.notFound('Paiement');
       if (p.status === 'rembourse') return { p, done: true };
-      const raw = (p.raw ?? {}) as { refund?: { id?: string; status?: string; requested_at?: string } };
+      const raw = (p.raw ?? {}) as { refund?: { id?: string; status?: string; requested_at?: string; keep_subscription?: boolean; keep_reason?: string } };
       if (p.status === 'remboursement_en_cours') {
         const st = raw.refund?.status;
         const age = Date.now() - Date.parse(raw.refund?.requested_at ?? '');
@@ -348,10 +348,10 @@ export class PaymentOpsService {
       } else if (p.status !== 'confirme') {
         throw Errors.business('PAY-REFUND-STATUS', 'Seul un paiement confirmé peut être remboursé.', { status: p.status });
       }
-      const refund = {
-        ...(raw.refund ?? {}), id: raw.refund?.id ?? randomUUID(), requested_at: new Date().toISOString(), requested_by: user.id, reason, status: 'en_cours',
-        keep_subscription: keep.keep_subscription === true, ...(keep.keep_subscription === true ? { keep_reason: keep.keep_reason } : {}),
-      };
+      // A retry of a refund in flight (unknown, to check, interrupted) keeps its recorded choice; a refund back to `confirme` starts a new one.
+      const choice = this.keepChoice(p.status === 'remboursement_en_cours' ? raw.refund : undefined, keep);
+      const refund = { ...(raw.refund ?? {}), id: raw.refund?.id ?? randomUUID(), requested_at: new Date().toISOString(), requested_by: user.id, reason, status: 'en_cours', ...choice };
+      if (!choice.keep_subscription) delete (refund as { keep_reason?: string }).keep_reason;
       p.raw = { ...p.raw, refund };
       p.status = 'remboursement_en_cours';
       await repo.save(p);
@@ -395,9 +395,12 @@ export class PaymentOpsService {
       await m.query(`SELECT pg_advisory_xact_lock(hashtext('refund-ref:' || $1))`, [ref]);
       const p = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
       if (!p) throw Errors.notFound('Paiement');
-      const refund = (p.raw as { refund?: { manual?: boolean; external_ref?: string } } | null)?.refund;
+      const refund = (p.raw as { refund?: { manual?: boolean; external_ref?: string; keep_subscription?: boolean; keep_reason?: string } } | null)?.refund;
       if (p.status === 'rembourse') {
-        if (refund?.manual === true && refund.external_ref === ref) return { p, replay: true };
+        if (refund?.manual === true && refund.external_ref === ref) {
+          this.keepChoice(refund, input); // the recorded choice stands: a different boolean is a 409
+          return { p, replay: true };
+        }
         throw Errors.conflict('Ce paiement est déjà remboursé avec une autre référence.', { rule: 'PAY-REFUND-MANUAL-CONFLICT' });
       }
       const t = paymentTransition(p.status, 'manual_refund');
@@ -427,6 +430,22 @@ export class PaymentOpsService {
     });
     if (!result.replay) this.logger.warn(`payment ${id}: remboursement manuel enregistre par ${user.id}`);
     return this.adminView(result.p);
+  }
+
+  /**
+   * BE-A02-15: the keep choice is recorded at the FIRST request. On a retry or a manual replay an absent `keep_subscription` means the recorded
+   * choice; a boolean that differs from it is 409 PAY-REFUND-KEEP-CHANGED (details.recorded); the same choice with another reason keeps the
+   * recorded reason. Returns the choice to record.
+   */
+  private keepChoice(recorded: { keep_subscription?: boolean; keep_reason?: string } | undefined, given: { keep_subscription?: boolean; keep_reason?: string }): { keep_subscription: boolean; keep_reason?: string } {
+    if (!recorded) return { keep_subscription: given.keep_subscription === true, ...(given.keep_subscription === true ? { keep_reason: given.keep_reason } : {}) };
+    const was = recorded.keep_subscription === true;
+    if (given.keep_subscription !== undefined && given.keep_subscription !== was) {
+      throw Errors.conflict('Le choix « garder l’abonnement » est déjà enregistré pour ce remboursement.', {
+        rule: 'PAY-REFUND-KEEP-CHANGED', recorded: { keep_subscription: was, keep_reason: was ? (recorded.keep_reason ?? null) : null },
+      });
+    }
+    return { keep_subscription: was, ...(was ? { keep_reason: recorded.keep_reason } : {}) };
   }
 
   private refUsed(): AppError {

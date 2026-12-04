@@ -25,7 +25,7 @@ function setup(over: { replayRows?: unknown[]; fetchFaked?: boolean; secretRows?
   }) };
   const queries: Array<[string, unknown[]]> = [];
   const rows = [
-    { aggregator_id: 'a1', kind: 'connexion', version_id: 'v1', passed: true, sha256: 'e'.repeat(64), ran_at: new Date('2026-12-04T10:00:00Z'), ran_by: 'u', payment_id: null, steps: [], id: 't1' },
+    { aggregator_id: 'a1', kind: 'connexion', version_id: 'v1', passed: true, sha256: 'e'.repeat(64), ran_at: new Date('2026-12-04T10:00:00Z'), ran_by: 'u', payment_id: null, steps: [], request_id: 't1', id: 'server-id' },
   ] as unknown as PaymentAggregatorTest[];
   const repos = new Map<unknown, { findOne?: jest.Mock; find: jest.Mock }>([
     [PaymentAggregator, { findOne: jest.fn(async ({ where }: { where: { code: string } }) => (where.code === 'nokash' ? aggregator : null)), find: jest.fn() }],
@@ -53,7 +53,7 @@ describe('AggregatorTestService.run: connexion and solde', () => {
     expect(r).toMatchObject({ kind: 'connexion', version: 1, sha256: 'e'.repeat(64), passed: true, payment_id: null });
     expect(t.queries).toHaveLength(2);
     const [sql, params] = t.queries[0];
-    expect(sql).toMatch(/^INSERT INTO payment_aggregator_tests \(id, aggregator_id, version_id, kind, passed, sha256, payment_id, steps, ran_by, created_by\)/);
+    expect(sql).toMatch(/^INSERT INTO payment_aggregator_tests \(request_id, aggregator_id, version_id, kind, passed, sha256, payment_id, steps, ran_by, created_by\)/);
     expect(sql).not.toMatch(/created_at/);
     expect(params.slice(0, 6)).toEqual([ID, 'a1', 'v1', 'connexion', true, 'e'.repeat(64)]);
     // the journal line `test` goes with it, in the same transaction
