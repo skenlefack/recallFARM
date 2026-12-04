@@ -10,7 +10,8 @@ import { PaymentOpsService } from './billing/payment-ops.service';
 import { PaymentsScheduler } from './billing/payments.scheduler';
 import { ConnectorPaymentProvider, PAYMENT_PROVIDER, SimulatorPaymentProvider } from './billing/payment.providers';
 import { PaymentRegistry } from './billing/aggregators/aggregator.registry';
-import { PrimedPaymentProvider } from './billing/aggregators/aggregator.payment-provider';
+import { paymentAlertSink, PrimedPaymentProvider } from './billing/aggregators/aggregator.payment-provider';
+import { MetricsService } from './metrics/metrics.service';
 import { RegistryAggregatorSource } from './billing/aggregators/aggregator.source';
 import { assertUssdLockBackend, CONNECTOR_REGISTRY, ConnectorRegistry } from './connectors/connector-registry';
 import { ConnectorsController } from './connectors/connectors.controller';
@@ -133,9 +134,10 @@ export class MessagingModule {}
     {
       // Connector mode: the registry (providers file UNION database, ADR-017) routes and executes; the simulator stays the default.
       provide: PAYMENT_PROVIDER,
-      inject: [PaymentRegistry, CONNECTOR_REGISTRY, RegistryAggregatorSource],
-      useFactory: (registry: PaymentRegistry, files: ConnectorRegistry, source: RegistryAggregatorSource) =>
-        config().paymentProvider !== 'connector' ? new SimulatorPaymentProvider() : new PrimedPaymentProvider(registry, new ConnectorPaymentProvider(files, source)),
+      inject: [PaymentRegistry, CONNECTOR_REGISTRY, RegistryAggregatorSource, MetricsService],
+      useFactory: (registry: PaymentRegistry, files: ConnectorRegistry, source: RegistryAggregatorSource, metrics: MetricsService) =>
+        // R7 (PAY-REDIRECT-HOST): the provider's alert sink counts on rf_payment_redirect_refused_total{connector}.
+        config().paymentProvider !== 'connector' ? new SimulatorPaymentProvider() : new PrimedPaymentProvider(registry, new ConnectorPaymentProvider(files, source, paymentAlertSink(metrics))),
     },
   ],
   controllers: [BillingController, AdminPaymentsController],

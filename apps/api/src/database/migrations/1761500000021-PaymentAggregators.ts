@@ -57,7 +57,7 @@ const SYNC_COLUMNS = `
  *    Remplissage depuis `raw` et le compte payeur ; `applyResult` les lira (tache B-08).
  *
  * Retour (down) : `payments.connector_version`, `country` (et `connector` si `raw` ne l'a pas) sont recopies dans `raw`, puis les colonnes sont
- * supprimees : aucune perte. Les sept tables sont DEPLACEES dans le schema `rf_backup` (aucune ligne ni secret perdu) ; le `up` suivant les
+ * supprimees : aucune perte. Les sept tables sont DEPLACEES dans le schema `rf_backup_payment` (PAYMENT_BACKUP_SCHEMA, distinct de `rf_backup` de la migration 018 ; aucune ligne ni secret perdu) ; le `up` suivant les
  * reprend. Les declencheurs et leurs fonctions sont supprimes puis recrees par `up`.
  * Droits : comme les migrations precedentes, `ALTER DEFAULT PRIVILEGES` (app-role.ts) donne au role applicatif SELECT, INSERT, UPDATE, DELETE
  * sur ces tables ; les declencheurs, eux, ne se contournent pas sans en etre proprietaire.
@@ -86,9 +86,15 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
     );
     await q.query(`CREATE INDEX IF NOT EXISTS payments_connector_ref_idx ON payments (connector, provider_ref) WHERE provider_ref IS NOT NULL`);
     await q.query(`CREATE INDEX IF NOT EXISTS payments_connector_created_idx ON payments (connector, created_at)`);
+    // One external reference designates ONE manual refund (BE-A02-7): the filter key of `manualRefund` on ~600 000 payments a year, and the last
+    // word under a race (two administrators at once: 23505 -> 409 PAY-REFUND-REF-USED).
+    await q.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS payments_manual_refund_ref_uq ON payments ((raw->'refund'->>'external_ref')) WHERE raw->'refund'->>'manual' = 'true'`,
+    );
   }
 
   async down(q: QueryRunner): Promise<void> {
+    await q.query(`DROP INDEX IF EXISTS payments_manual_refund_ref_uq`);
     await q.query(`DROP INDEX IF EXISTS payments_connector_created_idx`);
     await q.query(`DROP INDEX IF EXISTS payments_connector_ref_idx`);
     // Nothing is lost: what the columns know goes back where the previous code reads it.
@@ -209,6 +215,8 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
     )`,
       payment_aggregator_tests: `CREATE TABLE payment_aggregator_tests (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      -- Idempotency key of the admin test (contract: same id = same report). The application role cannot supply \`id\` (append-only, server column).
+      request_id uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
       aggregator_id uuid NOT NULL REFERENCES payment_aggregators(id),
       version_id uuid NOT NULL REFERENCES payment_aggregator_versions(id),
       kind text NOT NULL CHECK (kind IN ('connexion', 'solde', 'paiement_plafonne')),

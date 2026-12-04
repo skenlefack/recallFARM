@@ -65,3 +65,13 @@ export class PrimedPaymentProvider implements PaymentProvider {
     return this.inner.list(connector, day, fromIso, toIso);
   }
 }
+
+/**
+ * Sink of the alerts of the connector provider (`ConnectorPaymentProvider.onAlert`): the R7 refusal of a payment page (`PAY-REDIRECT-HOST`)
+ * counts on `rf_payment_redirect_refused_total{connector}`, which the alert PaymentRedirectRefused reads. Other codes are only logged by the provider.
+ */
+export function paymentAlertSink(metrics?: { paymentRedirectRefused: { inc(labels: { connector: string }): void } }): (code: string, connector: string) => void {
+  return (code, connector) => {
+    if (code === 'PAY-REDIRECT-HOST') metrics?.paymentRedirectRefused.inc({ connector });
+  };
+}

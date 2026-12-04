@@ -180,7 +180,8 @@ describe('PaymentsScheduler (M6)', () => {
       hasReport: jest.fn().mockResolvedValue(false),
       reconcile: jest.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('agregateur')),
     };
-    const s = new PaymentsScheduler(kv, ops as unknown as PaymentOpsService);
+    const notifications = { purge: jest.fn().mockResolvedValueOnce(3).mockRejectedValueOnce(new Error('db')) };
+    const s = new PaymentsScheduler(kv, ops as unknown as PaymentOpsService, notifications as never);
     process.env.SCHEDULER_ENABLED = 'false';
     reloadConfig();
     await s.statusTick();
@@ -199,5 +200,13 @@ describe('PaymentsScheduler (M6)', () => {
     expect(await s.reconciliationTick(new Date('2026-11-10T12:00:00Z'))).toBe('2026-11-09');
     expect(ops.reconcile).toHaveBeenCalledWith('2026-11-09');
     expect(await s.reconciliationTick(new Date('2026-11-10T12:00:00Z'))).toBeNull();
+    // Q-PAY-28: the daily purge of the administrator notifications, under the same lock helper; a failure is logged, never thrown.
+    expect(await s.purgeNotificationsTick()).toBe(3);
+    expect(raw.withLock.mock.calls.at(-1)![0]).toBe('scheduler:admin-notifications-purge');
+    expect(await s.purgeNotificationsTick()).toBeNull();
+    process.env.SCHEDULER_ENABLED = 'false';
+    reloadConfig();
+    expect(await s.purgeNotificationsTick()).toBeNull();
+    expect(notifications.purge).toHaveBeenCalledTimes(2);
   });
 });

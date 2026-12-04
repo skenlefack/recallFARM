@@ -7,7 +7,8 @@
  * Branchements attendus :
  *  - [I-06/B-02] DESCRIPTOR_VALIDATOR lie a validateAggregatorDescriptor (modele, PAYMENT_ENV_ALLOWLIST, PAYMENT_ALLOWED_HOSTS,
  *    secretValues = secrets dechiffres, importedSecrets = noms presents au magasin). Aujourd'hui : validateur structurel, 200 au lieu de 422.
- *  - [I-07] POST /v1/admin/payment-aggregators/{code}/tests (executeur, rapports sans message). Aujourd'hui : 404.
+ *  - [I-07] LIVRE (R-01 M1) : POST/GET /v1/admin/payment-aggregators/{code}/tests. Les tests qui ne dependent QUE de lui sont devenus `it` ; ceux qui
+ *    exigent aussi le fournisseur PAYMENT_EGRESS_DEPS (I-09) restent en `it.failing` : « I-09 non branche ».
  *  - [I-09] client garde (createEgressFetch) sur toute requete d'un descripteur en base, avec le jeton PAYMENT_EGRESS_DEPS
  *    (egress-guard.ts) fourni par le module. Aujourd'hui : « I-09 non branche ».
  *  - [B-02/I-03] rappel d'un agregateur en base sur /v1/connectors/{code}/payment, analyseur unique (cle en double -> 401).
@@ -331,8 +332,8 @@ describe('[attend I-07 + I-09 : client garde sur toute requete] SSRF a l executi
   });
 });
 
-describe('[attend I-07] test payant sur un brouillon', () => {
-  it.failing('paiement_plafonne sur une version brouillon -> 422 PAY-AGG-TEST-UNAPPROVED ; aucun paiement cree, aucun appel', async () => {
+describe('[I-07 livre, R-01 M1] test payant sur un brouillon', () => {
+  it('paiement_plafonne sur une version brouillon -> 422 PAY-AGG-TEST-UNAPPROVED ; aucun paiement cree, aucun appel', async () => {
     const before = sim.hits.length;
     const r = await runTest(await newAdmin(), 'demo', { kind: 'paiement_plafonne', version: 1, method: 'orange_money', phone: '+237690000001', amount: { amount_minor: 200, currency: 'XAF' } });
     expect([r.status, rule(r)]).toEqual([422, 'PAY-AGG-TEST-UNAPPROVED']);

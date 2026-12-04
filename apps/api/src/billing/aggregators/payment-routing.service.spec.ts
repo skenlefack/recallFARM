@@ -4,6 +4,7 @@
  * (rights, validation, optimistic concurrency, first-table coverage, halt and resume).
  */
 import { DataSource } from 'typeorm';
+import * as configModule from '../../config';
 import { LoadedConnector, RegistrySnapshot } from './aggregator.registry';
 import { BreakerSettings } from './payment-breaker';
 import { BreakerOpenRefusal, PaymentRoutingService } from './payment-routing.service';
@@ -32,7 +33,7 @@ function snapshot(over: Partial<RegistrySnapshot> & { connectors?: LoadedConnect
 
 function setup(snap: RegistrySnapshot = snapshot(), over: { breaker?: 'ferme' | 'ouvert' | 'demi_ouvert' } = {}) {
   const registry = { current: jest.fn(async () => snap), last: jest.fn(() => snap), invalidate: jest.fn() };
-  const breaker = { admit: jest.fn(async () => over.breaker ?? 'ferme'), record: jest.fn(), release: jest.fn() };
+  const breaker = { health: jest.fn(async () => ({ breaker: 'ferme' })), admit: jest.fn(async () => ({ state: over.breaker ?? 'ferme', trial: (over.breaker ?? 'ferme') === 'demi_ouvert' ? 'tok-1' : null })), record: jest.fn(), release: jest.fn() };
   const params = { publishedPacks: jest.fn(async () => [{ doc: { level: 'pays', country: 'CM', objects: [{ kind: 'payment_method', code: 'mtn_momo' }, { kind: 'payment_method', code: 'orange_money' }] } }]) };
   const metrics = { paymentRefusals: { inc: jest.fn() } };
   const ds = { query: jest.fn(async () => []), transaction: jest.fn() };
@@ -192,7 +193,7 @@ describe('after the insertion: state re-check, daily cap, outcome', () => {
     expect(await t.svc.reserveDaily(m as never, d, { id: 'p', amountMinor: 2500, currency: 'XAF' })).toEqual({ ok: true });
     expect(m.query.mock.calls[0][0]).toMatch(/pg_advisory_xact_lock\(\$1, hashtext/);
     expect(m.query.mock.calls[0][1]).toEqual([1, 'limit:agg', 'Africa/Douala']);
-    expect(m.query.mock.calls[1][1]).toEqual(['agg', 'XAF', 'p', ['initie', 'en_attente', 'a_verifier', 'confirme'], 'Africa/Douala']);
+    expect(m.query.mock.calls[1][1]).toEqual(['agg', 'XAF', 'p', ['initie', 'en_attente', 'a_verifier', 'confirme', 'remboursement_en_cours', 'rembourse'], 'Africa/Douala']);
     const over = { query: jest.fn(async (sql: string) => (/SUM/.test(sql) ? [{ used: '3000' }] : [])) };
     expect(await t.svc.reserveDaily(over as never, d, { id: 'p', amountMinor: 2500, currency: 'XAF' })).toEqual({ ok: false, remaining: 2000 });
     expect(t.metrics.paymentRefusals.inc).toHaveBeenCalledWith({ rule: 'PAY-LIMIT', cause: 'plafond' });
@@ -224,11 +225,11 @@ describe('after the insertion: state re-check, daily cap, outcome', () => {
     const t = setup();
     const d = await t.svc.decide(input);
     await t.svc.record(d, 'inconnu');
-    expect(t.breaker.record).toHaveBeenCalledWith('agg', 'inconnu', SETTINGS, 'ferme');
+    expect(t.breaker.record).toHaveBeenCalledWith('agg', 'inconnu', SETTINGS, 'ferme', null);
     await t.svc.release(d);
     expect(t.breaker.release).not.toHaveBeenCalled();
     await t.svc.release({ ...d, breaker: 'demi_ouvert' });
-    expect(t.breaker.release).toHaveBeenCalledWith('agg');
+    expect(t.breaker.release).toHaveBeenCalledWith('agg', null);
   });
 });
 
@@ -296,14 +297,14 @@ describe('administration of the table', () => {
     }) as never);
     const none = await t.svc.get(admin);
     expect(none.source).toBe('aucune');
-    expect(none).not.toHaveProperty('warnings');
+    expect(none.warnings).toEqual([]); // simulator mode: no `aucune_route`
     t.ds.query.mockImplementation((async (sql: string) => {
       if (/payment_config_state/.test(sql)) return [{ generation: '1' }];
       if (/payment_routing_settings/.test(sql)) return [{ ...SETTINGS, halted_at: null }];
       if (/payment_routes/.test(sql)) return [{ country: null, method: 'mtn_momo', aggregator: 'agg', priority: 1, weight: 100, enabled: true }, { country: null, method: 'wave', aggregator: 'agg', priority: 1, weight: 100, enabled: false }];
       return [];
     }) as never);
-    expect(await t.svc.get(admin)).toMatchObject({ source: 'base', warnings: ['wave : aucune route active'] });
+    expect((await t.svc.get(admin)).warnings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'moyen_non_couvert', country: 'CM', method: 'orange_money', aggregator: null })]));
     const file = adminSetup({ fileRouting: { orange_money: 'filecon' } });
     file.registry.last.mockReturnValue(snapshot({ fileRouting: { orange_money: 'filecon' } }));
     file.ds.query.mockImplementation((async (sql: string) => (/payment_routes/.test(sql) ? [] : /payment_config_state/.test(sql) ? [{ generation: '1' }] : [{ ...SETTINGS, halted_at: null }])) as never);
@@ -406,5 +407,108 @@ describe('the salt of the weighted sharing', () => {
     } finally {
       delete process.env.PAYMENT_ROUTING_SALT;
     }
+  });
+});
+
+describe('BE-A02-1, BE-A02-2: file routing, countries, structured warnings, coverage without masked routes, journal', () => {
+  const live = (over: object = {}) => ({ aggregators: new Map([['agg', { code: 'agg', state: 'actif', activeVersion: 3, suspended: false, unavailable: null }]]), ...over }) as unknown as Partial<RegistrySnapshot>;
+
+  it('file_routing lists routing.payment (country null, shadowed when a database code has that name); countries come from the newest published pack, with its labels', async () => {
+    const t = adminSetup({ fileRouting: { orange_money: 'filecon', mtn_momo: 'agg' } });
+    t.registry.last.mockReturnValue(snapshot({ fileRouting: { orange_money: 'filecon', mtn_momo: 'agg' }, knownCodes: new Set(['agg']) }));
+    const v = await t.svc.get(admin);
+    expect(v.file_routing).toEqual([{ country: null, method: 'orange_money', connector: 'filecon', shadowed: false }, { country: null, method: 'mtn_momo', connector: 'agg', shadowed: true }]);
+    expect(v.countries).toEqual([{ country: 'CM', pack_version: expect.any(String), methods: [{ code: 'mtn_momo', label: 'mtn_momo' }, { code: 'orange_money', label: 'orange_money' }] }]);
+  });
+
+  it('aucune_route in connector mode: nothing in the database, and no file route that a database code does not mask; route_fichier_masquee for the masked ones', async () => {
+    jest.spyOn(configModule, 'config').mockReturnValue({ paymentProvider: 'connector' } as never);
+    try {
+      const none = adminSetup();
+      none.registry.last.mockReturnValue(snapshot({ fileRouting: {} }));
+      none.ds.query.mockImplementation((async (sql: string) => (/payment_config_state/.test(sql) ? [{ generation: '1' }] : /payment_routing_settings/.test(sql) ? [{ ...SETTINGS, halted_at: null }] : [])) as never);
+      expect((await none.svc.get(admin)).warnings).toEqual([expect.objectContaining({ code: 'aucune_route', country: null, method: null, aggregator: null })]);
+      const masked = adminSetup({ fileRouting: { orange_money: 'agg' } });
+      masked.registry.last.mockReturnValue(snapshot({ fileRouting: { orange_money: 'agg' }, knownCodes: new Set(['agg']) }));
+      masked.ds.query.mockImplementation((async (sql: string) => (/payment_config_state/.test(sql) ? [{ generation: '1' }] : /payment_routing_settings/.test(sql) ? [{ ...SETTINGS, halted_at: null }] : [])) as never);
+      const w = (await masked.svc.get(admin)).warnings;
+      expect(w).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'aucune_route' }), expect.objectContaining({ code: 'route_fichier_masquee', method: 'orange_money', aggregator: 'agg' })]));
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('moyen_non_couvert follows the file (only non masked routes) when the file is the routing; agregateur_inutilisable for an active route to an aggregator that serves nothing', async () => {
+    const f = adminSetup({ fileRouting: { orange_money: 'filecon' } });
+    f.registry.last.mockReturnValue(snapshot({ fileRouting: { orange_money: 'filecon' } }));
+    f.ds.query.mockImplementation((async (sql: string) => (/payment_routes/.test(sql) ? [] : /payment_config_state/.test(sql) ? [{ generation: '1' }] : [{ ...SETTINGS, halted_at: null }])) as never);
+    const fw = (await f.svc.get(admin)).warnings;
+    expect(fw).toEqual([expect.objectContaining({ code: 'moyen_non_couvert', country: 'CM', method: 'mtn_momo' })]);
+    for (const runtime of [undefined, { suspended: true }, { unavailable: { reason: 'integrite_invalide', since: new Date() } }, { activeVersion: null }]) {
+      const t = adminSetup();
+      t.registry.last.mockReturnValue(snapshot({ runtime: runtime ? { agg: { activeVersion: 3, suspended: false, unavailable: null, ...runtime } } : {} }));
+      const w = (await t.svc.get(admin)).warnings;
+      expect(w).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'agregateur_inutilisable', method: 'mtn_momo', aggregator: 'agg' })]));
+    }
+    const ok = adminSetup();
+    ok.registry.last.mockReturnValue(snapshot({ ...live() }));
+    expect((await ok.svc.get(admin)).warnings.some((x) => x.code === 'agregateur_inutilisable')).toBe(false);
+  });
+
+  it('coverage ignores a file route masked by a database code of the same name', async () => {
+    const t = adminSetup({ fileRouting: { orange_money: 'agg' } });
+    t.registry.last.mockReturnValue(snapshot({ fileRouting: { orange_money: 'agg' }, knownCodes: new Set(['agg']) }));
+    await expect(t.svc.replace(admin, dto({ routes: [{ method: 'mtn_momo', aggregator: 'agg', priority: 1 }] }) as never)).resolves.toMatchObject({ source: 'base' });
+  });
+
+  it('journal: platform roles only, entries without an entity id, newest first, the reason lifted from the diff, hasMore from limit + 1', async () => {
+    const t = adminSetup();
+    const at = new Date('2026-12-05T10:00:00Z');
+    t.ds.query.mockImplementation((async (sql: string, p: unknown[]) => (/FROM audit_log/.test(sql) ? [{ at, action: 'arret_global', actor_id: 'u', actor_role: 'platform_admin', diff: { reason: 'incident' } }, { at, action: 'reprise_globale', actor_id: 'u', actor_role: null, diff: null }].slice(0, Number(p[1])) : [])) as never);
+    await expect(t.svc.journal(farmer, 1, 0)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const r = await t.svc.journal(ops, 1, 0);
+    expect(r).toEqual({ data: [{ at: at.toISOString(), action: 'arret_global', actor_id: 'u', actor_role: 'platform_admin', reason: 'incident', diff: { reason: 'incident' } }], hasMore: true });
+    const all = await t.svc.journal(ops, 5, 0);
+    expect(all.hasMore).toBe(false);
+    expect(all.data[1]).toMatchObject({ reason: null, diff: null });
+  });
+
+  it('notifications: halt, resume and replace write them in the transaction and count after the commit; a no-op notifies nobody', async () => {
+    const notifications = { notify: jest.fn(async () => 2), changed: jest.fn() };
+    const t = adminSetup();
+    (t.svc as unknown as { notifications: unknown }).notifications = notifications;
+    await t.svc.replace(admin, dto() as never);
+    expect(notifications.notify).toHaveBeenCalledWith(expect.anything(), admin, expect.objectContaining({ action: 'routage_remplace', entity: 'payment_routing', entityId: null, reason: 'premiere table' }));
+    expect(notifications.changed).toHaveBeenCalledWith('routage_remplace');
+    const idle = adminSetup({ halted: false });
+    (idle.svc as unknown as { notifications: unknown }).notifications = notifications;
+    notifications.notify.mockClear();
+    await idle.svc.resume(admin, 'rien a reprendre');
+    expect(notifications.notify).not.toHaveBeenCalled();
+    await idle.svc.halt(admin, 'incident');
+    expect(notifications.notify).toHaveBeenCalledWith(expect.anything(), admin, expect.objectContaining({ action: 'arret_global', reason: 'incident' }));
+    const halted = adminSetup({ halted: true });
+    (halted.svc as unknown as { notifications: unknown }).notifications = notifications;
+    notifications.notify.mockClear();
+    notifications.changed.mockClear();
+    await halted.svc.halt(admin, 'deja arrete');
+    expect(notifications.notify).not.toHaveBeenCalled();
+    expect(notifications.changed).not.toHaveBeenCalled();
+    await halted.svc.resume(admin, 'fin');
+    expect(notifications.changed).toHaveBeenCalledWith('reprise_globale');
+  });
+
+  it('assertTestAdmissible: the global halt, a suspended or unavailable aggregator and an open breaker refuse a paid test with PAY-SUSPENDED', async () => {
+    const ok = setup(snapshot({ ...live() }));
+    await expect(ok.svc.assertTestAdmissible('agg')).resolves.toBeUndefined();
+    const halted = setup(snapshot({ halted: { at: new Date(), by: null, reason: null } }));
+    await expect(halted.svc.assertTestAdmissible('agg')).rejects.toMatchObject({ extra: { details: { rule: 'PAY-SUSPENDED' } } });
+    const suspended = setup(snapshot({ runtime: { agg: { suspended: true, unavailable: null } } }));
+    await expect(suspended.svc.assertTestAdmissible('agg')).rejects.toMatchObject({ extra: { details: { rule: 'PAY-SUSPENDED' } } });
+    const down = setup(snapshot({ runtime: { agg: { suspended: false, unavailable: { reason: 'integrite_invalide', since: new Date() } } } }));
+    await expect(down.svc.assertTestAdmissible('agg')).rejects.toMatchObject({ extra: { details: { rule: 'PAY-SUSPENDED' } } });
+    const open = setup(snapshot({ ...live() }));
+    (open.breaker as unknown as { health: jest.Mock }).health = jest.fn(async () => ({ breaker: 'ouvert' }));
+    await expect(open.svc.assertTestAdmissible('agg')).rejects.toMatchObject({ extra: { details: { rule: 'PAY-SUSPENDED' } } });
   });
 });

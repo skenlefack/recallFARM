@@ -5,6 +5,7 @@ import { AuthUser, hasPlatformRole } from '../../common/auth';
 import { AppError, Errors } from '../../common/errors';
 import { config } from '../../config';
 import { MetricsService } from '../../metrics/metrics.service';
+import { AdminNotificationsService } from './admin-notifications.service';
 import { ParamsService } from '../../params/params.service';
 import { LoadedConnector, PaymentRegistry, RegistrySnapshot } from './aggregator.registry';
 import { BreakerSettings, BreakerState, OutcomeClass, PaymentBreaker } from './payment-breaker';
@@ -12,8 +13,12 @@ import { CandidateAggregator, chooseRoute, coveredMethods, Limits } from './paym
 
 /** Entity name of the routing lines of `audit_log`. */
 export const ROUTING_AUDIT_ENTITY = 'payment_routing';
-/** Statuses that count against a daily cap (ADR-017 D4, X12). */
-const CAP_STATUSES = ['initie', 'en_attente', 'a_verifier', 'confirme'];
+/**
+ * Statuses that count against a daily cap (ADR-017 D4, X12). The cap is the aggregator's limit on GROSS collection (payin): a payment that
+ * was collected and then refunded (`remboursement_en_cours`, `rembourse`) used the cap that day and stays counted; only payments that never
+ * took money (`echoue`, `expire`, ...) are left out (R-01 suggestion, Q-PAY-27).
+ */
+export const CAP_STATUSES = ['initie', 'en_attente', 'a_verifier', 'confirme', 'remboursement_en_cours', 'rembourse'];
 /** Space 1 of the advisory locks is billing's (ADR-013 R2): two int4, objsubid 2, invisible to the sync cursor. */
 const ADVISORY_SPACE_BILLING = 1;
 
@@ -30,6 +35,8 @@ export interface RouteDecision {
   version: number | null;
   limits: Limits;
   breaker: BreakerState;
+  /** Owner token of the half-open trial lock (null unless `breaker` is `demi_ouvert`): the only value that releases it. */
+  trial: string | null;
   /** Delay of the single attempt: min(timeout of the request, initiate_budget_s), in ms. */
   budgetMs: number;
   loaded: LoadedConnector;
@@ -58,6 +65,10 @@ export interface RoutingSettingsView {
   initiate_budget_s: number;
 }
 
+export interface FileRouteView { country: null; method: string; connector: string; shadowed: boolean }
+export interface CountryMethodsView { country: string; pack_version: string; methods: Array<{ code: string; label: string }> }
+export interface RoutingWarning { code: 'aucune_route' | 'moyen_non_couvert' | 'route_fichier_masquee' | 'agregateur_inutilisable'; country: string | null; method: string | null; aggregator: string | null; message: string }
+
 export interface ReplaceRoutingInput {
   expected_generation: number;
   routes: Array<{ country?: string | null; method: string; aggregator: string; priority: number; weight?: number; enabled?: boolean }>;
@@ -85,6 +96,7 @@ export class PaymentRoutingService {
     private readonly breaker: PaymentBreaker,
     private readonly params: ParamsService,
     @Optional() private readonly metrics?: MetricsService,
+    @Optional() private readonly notifications?: AdminNotificationsService,
   ) {}
 
   /** Secret of the weighted sharing (`HMAC(salt, payment_id)`): PAYMENT_ROUTING_SALT, else derived from the access-token secret. */
@@ -145,14 +157,14 @@ export class PaymentRoutingService {
     }
     const loaded = s.current.get(out.choice.aggregator)!;
     const settings = s.settings;
-    const state = await this.breaker.admit(loaded.code, settings);
+    const { state, trial } = await this.breaker.admit(loaded.code, settings);
     if (state === 'ouvert') {
       const e = this.refuse('PAY-SUSPENDED', 'disjoncteur', i.method);
       throw new BreakerOpenRefusal(e.code, e.message, e.extra);
     }
     const timeoutMs = loaded.timeoutMs;
     const budgetMs = Math.min(timeoutMs ?? settings.initiate_budget_s * 1000, settings.initiate_budget_s * 1000);
-    return { connector: loaded.code, version: loaded.version, limits: out.choice.limits, breaker: state, budgetMs, loaded, breakerSettings: settings };
+    return { connector: loaded.code, version: loaded.version, limits: out.choice.limits, breaker: state, trial, budgetMs, loaded, breakerSettings: settings };
   }
 
   /**
@@ -230,12 +242,24 @@ export class PaymentRoutingService {
 
   /** Outcome of the initiation: feeds the breaker. */
   async record(d: RouteDecision, outcome: OutcomeClass): Promise<void> {
-    await this.breaker.record(d.connector, outcome, d.breakerSettings, d.breaker);
+    await this.breaker.record(d.connector, outcome, d.breakerSettings, d.breaker, d.trial);
   }
 
   /** A trial payment that never reached the aggregator (refused after `decide`): the trial lock must not stay taken. */
   async release(d: RouteDecision): Promise<void> {
-    if (d.breaker === 'demi_ouvert') await this.breaker.release(d.connector);
+    if (d.breaker === 'demi_ouvert') await this.breaker.release(d.connector, d.trial);
+  }
+
+  /**
+   * A paid admin test (`paiement_plafonne`) goes through the same gates as a real payment that name its aggregator: 422 PAY-SUSPENDED for the
+   * global halt, a suspended or unavailable aggregator, an open breaker. Read from the registry as it was just rebuilt by the caller.
+   */
+  async assertTestAdmissible(code: string): Promise<void> {
+    const s = await this.registry.current();
+    const rt = s.aggregators.get(code);
+    if (s.halted) throw this.refuse('PAY-SUSPENDED', 'arret', '');
+    if (rt?.suspended || rt?.unavailable) throw this.refuse('PAY-SUSPENDED', 'suspendu', '');
+    if ((await this.breaker.health(code)).breaker === 'ouvert') throw this.refuse('PAY-SUSPENDED', 'disjoncteur', '');
   }
 
   /** Methods payable in a country with what the payer must provide (GET /plans). */
@@ -287,26 +311,67 @@ export class PaymentRoutingService {
       `SELECT r.country, r.method, a.code AS aggregator, r.priority, r.weight, r.enabled FROM payment_routes r JOIN payment_aggregators a ON a.id = r.aggregator_id
         WHERE r.deleted_at IS NULL ORDER BY r.method, r.country NULLS LAST, r.priority, a.code`,
     );
-    const file = this.registry.last()?.fileRouting ?? {};
+    const snap = this.registry.last();
+    const file = snap?.fileRouting ?? {};
+    const known = snap?.knownCodes ?? new Set<string>();
     const source: 'base' | 'fichier' | 'aucune' = rows.some((r) => r.enabled) ? 'base' : Object.keys(file).length ? 'fichier' : 'aucune';
-    const warnings: string[] = [];
-    if (source === 'aucune' && config().paymentProvider === 'connector') warnings.push('aucune route : le checkout est ferme (422 PAY-SUSPENDED) tant que la table n’est pas ecrite');
-    if (source === 'base') {
-      for (const method of new Set(rows.map((r) => r.method))) {
-        if (!rows.some((r) => r.method === method && r.enabled)) warnings.push(`${method} : aucune route active`);
-      }
-    }
+    const fileRouting = Object.entries(file).map(([method, connector]): FileRouteView => ({ country: null, method, connector, shadowed: known.has(connector) }));
+    const countries = await this.countryMethods();
     return {
       source,
       generation: Number(state?.generation ?? 0),
       routes: rows.map((r): RouteView => ({ country: r.country, method: r.method, aggregator: r.aggregator, priority: r.priority, weight: r.weight, enabled: r.enabled })),
+      file_routing: fileRouting,
+      countries,
       settings: {
         breaker_window_s: st.breaker_window_s, breaker_min_calls: st.breaker_min_calls, breaker_failure_ratio_pct: st.breaker_failure_ratio_pct,
         breaker_open_s: st.breaker_open_s, initiate_budget_s: st.initiate_budget_s,
       },
       halted: st.halted_at ? { at: st.halted_at.toISOString(), by: st.halted_by, reason: st.halted_reason } : null,
-      ...(warnings.length ? { warnings } : {}),
+      warnings: this.warnings(source, rows, fileRouting, countries, snap),
     };
+  }
+
+  /**
+   * Structured warnings (contract RoutingWarningView). They never block a write. `aucune_route`: nothing routes (connector mode only);
+   * `moyen_non_couvert`: a method of a published country pack without a usable route; `route_fichier_masquee`: a file route hidden by a
+   * database aggregator of the same code (source `fichier` only); `agregateur_inutilisable`: an active route to an aggregator that has no
+   * active version, is suspended or unavailable.
+   */
+  private warnings(
+    source: 'base' | 'fichier' | 'aucune',
+    rows: Array<{ country: string | null; method: string; aggregator: string; enabled: boolean }>,
+    fileRouting: FileRouteView[],
+    countries: CountryMethodsView[],
+    snap: RegistrySnapshot | null,
+  ): RoutingWarning[] {
+    const out: RoutingWarning[] = [];
+    const usableFile = fileRouting.filter((f) => !f.shadowed);
+    if ((source === 'aucune' || (source === 'fichier' && usableFile.length === 0)) && config().paymentProvider === 'connector') {
+      out.push({ code: 'aucune_route', country: null, method: null, aggregator: null, message: 'Aucune route de paiement : le checkout est fermé (422 PAY-SUSPENDED) tant que la table n’est pas écrite.' });
+    }
+    if (source === 'fichier') {
+      for (const f of fileRouting.filter((x) => x.shadowed)) {
+        out.push({ code: 'route_fichier_masquee', country: null, method: f.method, aggregator: f.connector, message: `La route du fichier ${f.method} → ${f.connector} est masquée par un agrégateur de même code en base.` });
+      }
+    }
+    if (source !== 'aucune') {
+      for (const c of countries) {
+        for (const m of c.methods) {
+          const covered = source === 'base' ? rows.some((r) => r.enabled && r.method === m.code && (r.country === null || r.country === c.country)) : usableFile.some((f) => f.method === m.code);
+          if (!covered) out.push({ code: 'moyen_non_couvert', country: c.country, method: m.code, aggregator: null, message: `Le moyen ${m.label} n’a aucune route utilisable pour ${c.country}.` });
+        }
+      }
+    }
+    if (snap) {
+      for (const r of rows.filter((x) => x.enabled)) {
+        const rt = snap.aggregators.get(r.aggregator);
+        if (!rt || rt.activeVersion === null || rt.suspended || rt.unavailable) {
+          out.push({ code: 'agregateur_inutilisable', country: r.country, method: r.method, aggregator: r.aggregator, message: `La route vers ${r.aggregator} ne sert rien : version active absente, agrégateur suspendu ou indisponible.` });
+        }
+      }
+    }
+    return out;
   }
 
   async get(user: AuthUser) {
@@ -321,29 +386,35 @@ export class PaymentRoutingService {
     ]);
   }
 
-  /** Global halt: new payments answer 422 PAY-SUSPENDED within 2 s everywhere. Callbacks, statuses and refunds go on. Idempotent. */
+  /** Global halt: new payments answer 422 PAY-SUSPENDED within 2 s everywhere. Callbacks, statuses and refunds go on. Idempotent (a no-op notifies nobody). */
   async halt(user: AuthUser, reason: string) {
     this.admin(user);
-    await this.ds.transaction(async (m) => {
+    const changed = await this.ds.transaction(async (m) => {
       const [st]: Array<{ halted_at: Date | null }> = await m.query(`SELECT halted_at FROM payment_routing_settings FOR UPDATE`);
-      if (st.halted_at) return;
+      if (st.halted_at) return false;
       await m.query(`UPDATE payment_routing_settings SET halted_at = now(), halted_by = $1, halted_reason = $2`, [user.id, reason.trim()]);
       await m.query(`UPDATE payment_config_state SET generation = generation + 1`);
       await this.audit(m, user, 'arret_global', { reason: reason.trim() });
+      await this.notifications?.notify(m, user, { action: 'arret_global', entity: 'payment_routing', entityId: null, aggregatorCode: null, version: null, reason: reason.trim() });
+      return true;
     });
+    if (changed) this.notifications?.changed('arret_global');
     this.registry.invalidate();
     return this.get(user);
   }
 
   async resume(user: AuthUser, reason: string) {
     this.admin(user);
-    await this.ds.transaction(async (m) => {
+    const changed = await this.ds.transaction(async (m) => {
       const [st]: Array<{ halted_at: Date | null }> = await m.query(`SELECT halted_at FROM payment_routing_settings FOR UPDATE`);
-      if (!st.halted_at) return;
+      if (!st.halted_at) return false;
       await m.query(`UPDATE payment_routing_settings SET halted_at = NULL, halted_by = NULL, halted_reason = NULL`);
       await m.query(`UPDATE payment_config_state SET generation = generation + 1`);
       await this.audit(m, user, 'reprise_globale', { reason: reason.trim() });
+      await this.notifications?.notify(m, user, { action: 'reprise_globale', entity: 'payment_routing', entityId: null, aggregatorCode: null, version: null, reason: reason.trim() });
+      return true;
     });
+    if (changed) this.notifications?.changed('reprise_globale');
     this.registry.invalidate();
     return this.get(user);
   }
@@ -376,7 +447,9 @@ export class PaymentRoutingService {
       if (!a || a.state === 'archive') throw Errors.business('PAY-ROUTE-AGGREGATOR', `Agrégateur inconnu : ${r.aggregator}`, { aggregator: r.aggregator });
     }
     await this.registry.current();
-    const fileMethods = Object.keys(this.registry.last()?.fileRouting ?? {});
+    // A file route masked by a database aggregator of the same code serves nothing: it is not coverage to keep (contract, PUT summary).
+    const snap = this.registry.last();
+    const fileMethods = Object.entries(snap?.fileRouting ?? {}).filter(([, connector]) => !snap?.knownCodes.has(connector)).map(([method]) => method);
     const out = await this.ds.transaction(async (m) => {
       const [state]: Array<{ generation: string }> = await m.query(`SELECT generation FROM payment_config_state FOR UPDATE`);
       if (Number(state.generation) !== input.expected_generation) {
@@ -415,23 +488,43 @@ export class PaymentRoutingService {
       await m.query(`UPDATE payment_config_state SET generation = generation + 1`);
       const after = await this.view(m);
       await this.audit(m, user, 'routage_remplace', { reason, avant: before.routes, apres: after.routes, parametres: input.settings ?? null });
+      await this.notifications?.notify(m, user, { action: 'routage_remplace', entity: 'payment_routing', entityId: null, aggregatorCode: null, version: null, reason });
       return after;
     });
+    this.notifications?.changed('routage_remplace');
     this.registry.invalidate();
     return out;
   }
 
   /** Countries of the published packs and the payment methods each declares. */
   private async knownMethods(): Promise<Map<string, Set<string>>> {
+    return new Map((await this.countryMethods()).map((c) => [c.country, new Set(c.methods.map((m) => m.code))]));
+  }
+
+  /** Newest published version of each country pack: its payment methods with the pack's label (the code knows no country nor method). */
+  private async countryMethods(): Promise<CountryMethodsView[]> {
     const packs = await this.params.publishedPacks();
-    const out = new Map<string, Set<string>>();
+    const out = new Map<string, CountryMethodsView>();
     for (const p of packs) {
       if (p.doc.level !== 'pays' || typeof p.doc.country !== 'string') continue;
       // Packs come oldest first: the newest published version of a country is the one that counts.
-      const set = new Set<string>();
-      for (const o of p.doc.objects ?? []) if (o.kind === 'payment_method') set.add(o.code);
-      out.set(p.doc.country, set);
+      const methods: Array<{ code: string; label: string }> = [];
+      for (const o of p.doc.objects ?? []) if (o.kind === 'payment_method') methods.push({ code: o.code, label: typeof o.label === 'string' ? o.label : o.code });
+      out.set(p.doc.country, { country: p.doc.country, pack_version: String(p.doc.version ?? ''), methods });
     }
-    return out;
+    return [...out.values()].sort((x, y) => x.country.localeCompare(y.country));
+  }
+
+  /** Journal of the routing (`audit_log`, entity payment_routing, no entity id): newest first. */
+  async journal(user: AuthUser, limit: number, offset: number) {
+    if (!hasPlatformRole(user, 'ops')) throw Errors.forbidden();
+    const rows: Array<{ at: Date; action: string; actor_id: string | null; actor_role: string | null; diff: Record<string, unknown> | null }> = await this.ds.query(
+      `SELECT at, action, actor_id, actor_role, diff FROM audit_log WHERE entity = $1 AND entity_id IS NULL ORDER BY at DESC, id DESC LIMIT $2 OFFSET $3`,
+      [ROUTING_AUDIT_ENTITY, limit + 1, offset],
+    );
+    return {
+      data: rows.slice(0, limit).map((r) => ({ at: r.at.toISOString(), action: r.action, actor_id: r.actor_id, actor_role: r.actor_role, reason: typeof r.diff?.reason === 'string' ? r.diff.reason : null, diff: r.diff })),
+      hasMore: rows.length > limit,
+    };
   }
 }

@@ -10,6 +10,7 @@ import {
 } from '../../database/entities';
 import { PaymentSecretVault } from './aggregator.vault';
 import { PaymentRegistry } from './aggregator.registry';
+import { AdminNotificationsService } from './admin-notifications.service';
 import { PaymentBreaker } from './payment-breaker';
 import {
   AGGREGATOR_WORKFLOW, runTransition, VERSION_WORKFLOW, workflowDefinitionErrors,
@@ -24,7 +25,7 @@ export const AGGREGATOR_AUDIT_ENTITY = 'payment_aggregator';
 
 /** Actions of the journal (contract AggregatorJournalEntryView). The diff never carries a secret value nor a descriptor. */
 export type AggregatorAuditAction =
-  | 'creation' | 'brouillon_modifie' | 'soumission' | 'approbation' | 'renvoi' | 'activation' | 'retrait' | 'suspension' | 'reprise';
+  | 'creation' | 'brouillon_modifie' | 'soumission' | 'approbation' | 'renvoi' | 'activation' | 'retrait' | 'suspension' | 'reprise' | 'test';
 
 const MODES: readonly string[] = ['integration', 'production'];
 /** A version in one of these states is "the open one" (one per aggregator, unique index `payment_aggregator_versions_open_uq`). */
@@ -41,6 +42,7 @@ export interface CreateAggregatorInput {
   template_code?: string;
   file_connector?: string;
   params?: Record<string, string>;
+  mask_file_connector?: boolean;
 }
 export interface CreateVersionInput {
   id: string;
@@ -79,6 +81,7 @@ export class AggregatorService {
     private readonly vault: PaymentSecretVault,
     @Optional() private readonly registry?: PaymentRegistry,
     @Optional() private readonly breaker?: PaymentBreaker,
+    @Optional() private readonly notifications?: AdminNotificationsService,
   ) {
     const bad = workflowDefinitionErrors();
     if (bad.length) throw new Error(`machines a etats des agregateurs invalides : ${bad.join(', ')}`);
@@ -115,7 +118,32 @@ export class AggregatorService {
     this.reader(user);
     await this.registry?.current();
     const rows = await this.ds.getRepository(PaymentAggregator).find({ where: {}, order: { code: 'ASC' } });
-    return { data: await Promise.all(rows.map((a) => this.summary(this.ds.manager, a))) };
+    const db = await Promise.all(rows.map((a) => this.summary(this.ds.manager, a)));
+    return { data: [...db, ...(await this.fileRows())] };
+  }
+
+  /**
+   * Payment connectors of the providers file that no database code masks, read-only (contract AggregatorSummaryView, source `fichier`): state
+   * `actif`, no version, the methods `routing.payment` gives them, routed `*:method` and default only while the file is the routing in force.
+   */
+  private async fileRows() {
+    const s = this.registry?.last();
+    if (!s) return [];
+    const fileInForce = !(await this.hasDatabaseRoute());
+    const out = [];
+    for (const c of [...s.current.values()].filter((x) => x.source === 'fichier').sort((x, y) => x.code.localeCompare(y.code))) {
+      const methods = c.methods;
+      out.push({
+        code: c.code, label: c.code, source: 'fichier' as const, state: 'actif' as const, mode: null, active_version: null, pending_version: null, methods,
+        routed_for: fileInForce ? methods.map((m) => `*:${m}`).sort() : [], is_default: fileInForce && methods.length > 0, health: await this.healthOf(c.code), unavailable: null,
+      });
+    }
+    return out;
+  }
+
+  private async hasDatabaseRoute(): Promise<boolean> {
+    const [r]: Array<{ n: number }> = await this.ds.query(`SELECT count(*)::int AS n FROM payment_routes WHERE deleted_at IS NULL AND enabled`);
+    return r.n > 0;
   }
 
   async get(user: AuthUser, code: string) {
@@ -188,7 +216,12 @@ export class AggregatorService {
         return { created: false, view: await this.fullView(m, same) };
       }
       if (await m.findOne(PaymentAggregator, { where: { code: input.code }, withDeleted: true })) {
-        throw Errors.conflict('Ce code est deja utilise', { rule: 'PAY-AGG-CODE' });
+        throw Errors.conflict('Ce code est deja utilise', { rule: 'PAY-AGG-CODE', reason: 'base' });
+      }
+      // A code a file connector carries: created in the database it MASKS that connector from the creation (even as a draft), so it is explicit.
+      const masks = this.registry?.fileConnectorCodes().includes(input.code) ?? false;
+      if (masks && input.mask_file_connector !== true) {
+        throw Errors.conflict('Un connecteur du fichier porte deja ce code', { rule: 'PAY-AGG-CODE', reason: 'fichier' });
       }
       let descriptor: Record<string, unknown> = {};
       let templateVersion: string | null = null;
@@ -211,7 +244,9 @@ export class AggregatorService {
       });
       const a = await m.findOneOrFail(PaymentAggregator, { where: { id: input.id } });
       await m.insert(PaymentAggregatorVersion, this.newVersionRow(a.id, 1, user, descriptor, null, params));
-      await this.audit(m, a, user, 'creation', { version: 1, source: input.source, template: templateCode });
+      await this.audit(m, a, user, 'creation', { version: 1, source: input.source, template: templateCode, masks_file_connector: masks });
+      // The file connector stops being served at once: the other instances reload on the generation.
+      if (masks) await this.bump(m);
       return { created: true, view: await this.fullView(m, a) };
     });
   }
@@ -238,8 +273,9 @@ export class AggregatorService {
       await m.update(PaymentAggregator, { id: a.id }, { state: 'suspendu', suspended_at: new Date(), suspended_by: user.id, suspended_reason: reason.trim(), updated_by: user.id });
       await this.bump(m);
       await this.audit(m, a, user, 'suspension', { version: a.active_version, reason: reason.trim() });
+      await this.notifications?.notify(m, user, { action: 'suspension', entity: 'payment_aggregator', entityId: a.id, aggregatorCode: a.code, version: a.active_version, reason: reason.trim() });
       return this.fullView(m, await this.byCode(m, code));
-    });
+    }).then((v) => (this.notifications?.changed('suspension'), v));
   }
 
   /** Back on the active version, already approved: no new approval (contract). */
@@ -254,8 +290,9 @@ export class AggregatorService {
       // Back in service with a clean slate: the counters that opened the breaker must not shut it again at the first failure.
       await this.breaker?.reset(a.code);
       await this.audit(m, a, user, 'reprise', { version: a.active_version, reason: reason.trim() });
+      await this.notifications?.notify(m, user, { action: 'reprise', entity: 'payment_aggregator', entityId: a.id, aggregatorCode: a.code, version: a.active_version, reason: reason.trim() });
       return this.fullView(m, await this.byCode(m, code));
-    });
+    }).then((v) => (this.notifications?.changed('reprise'), v));
   }
 
   /* ------------------------------ versions ------------------------------ */
@@ -403,8 +440,9 @@ export class AggregatorService {
       await m.update(PaymentAggregator, { id: a.id }, { active_version: v.version, updated_by: user.id, ...(first.ok ? { state: 'actif' as const } : {}) });
       await this.bump(m);
       await this.audit(m, a, user, 'activation', { version: v.version, reason: reason.trim(), mode: v.mode, sha256: v.sha256, kid: v.integrity_kid });
+      await this.notifications?.notify(m, user, { action: 'activation', entity: 'payment_aggregator', entityId: a.id, aggregatorCode: a.code, version: v.version, reason: reason.trim() });
       return this.versionView(m, await this.byCode(m, code), await this.versionOf(m, a, n));
-    });
+    }).then((view) => (this.notifications?.changed('activation'), view));
   }
 
   /* ------------------------------ internals ------------------------------ */
@@ -421,7 +459,7 @@ export class AggregatorService {
       if (err.code === '23505' && err.constraint === 'payment_aggregator_versions_open_uq') {
         throw Errors.conflict('Une version est deja ouverte pour cet agregateur', { rule: 'PAY-AGG-DRAFT-OPEN' });
       }
-      if (err.code === '23505' && err.constraint === 'payment_aggregators_code_key') throw Errors.conflict('Ce code est deja utilise', { rule: 'PAY-AGG-CODE' });
+      if (err.code === '23505' && err.constraint === 'payment_aggregators_code_key') throw Errors.conflict('Ce code est deja utilise', { rule: 'PAY-AGG-CODE', reason: 'base' });
       throw e;
     }
   }
@@ -590,6 +628,18 @@ export class AggregatorService {
 
   /* ------------------------------ views ------------------------------ */
 
+  /**
+   * What an admin test (I-07) runs against: the aggregator, the version, the fingerprint a `connexion` test must record for it and the secret
+   * generations it uses (a draft: the ones it would freeze now; any other state: the frozen ones). 404 for an unknown code or version.
+   */
+  async testTarget(code: string, n: number): Promise<{ aggregator: PaymentAggregator; version: PaymentAggregatorVersion; sha256: string; generations: Record<string, number> }> {
+    const m = this.ds.manager;
+    const aggregator = await this.byCode(m, code);
+    const version = await this.versionOf(m, aggregator, n);
+    const generations = version.state === 'brouillon' ? await this.currentGenerations(m, aggregator.id, version) : version.secret_generations;
+    return { aggregator, version, sha256: await this.fingerprintOf(m, aggregator, version), generations };
+  }
+
   /** Frozen fingerprint once submitted; for a draft, the fingerprint of its content NOW (the one a `connexion` test must record). */
   private async fingerprintOf(m: EntityManager, a: PaymentAggregator, v: PaymentAggregatorVersion): Promise<string> {
     if (v.state !== 'brouillon' && v.sha256) return v.sha256;
@@ -624,7 +674,7 @@ export class AggregatorService {
       editors: v.editors,
       reviews: v.reviews,
       tests: tests.map((t) => ({
-        id: t.id, kind: t.kind, version: v.version, sha256: t.sha256, passed: t.passed, ran_at: t.ran_at.toISOString(), ran_by: t.ran_by, payment_id: t.payment_id, steps: t.steps,
+        id: t.request_id, kind: t.kind, version: v.version, sha256: t.sha256, passed: t.passed, ran_at: t.ran_at.toISOString(), ran_by: t.ran_by, payment_id: t.payment_id, steps: t.steps,
       })),
       diff_from_active: active ? diffPaths(active.descriptor, v.descriptor) : null,
       validation_errors: issues.map((i) => `${i.path}: ${i.message}`),
@@ -650,6 +700,7 @@ export class AggregatorService {
       is_default: routes.some((r) => r.country === null && r.priority === 1),
       health: await this.healthOf(a.code),
       unavailable: this.unavailableOf(a.code),
+      ...(this.registry?.fileConnectorCodes().includes(a.code) ? { masks_file_connector: true } : {}),
     };
   }
 

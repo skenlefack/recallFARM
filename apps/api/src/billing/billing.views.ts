@@ -76,9 +76,22 @@ export class RefundView {
   @ApiPropertyOptional() http_status?: number;
   @ApiPropertyOptional() error?: string;
   @ApiPropertyOptional({ type: PaymentPollView, description: 'Suivi par la requete de statut du remboursement' }) poll?: PaymentPollView;
+  @ApiPropertyOptional({ description: 'Geste commercial enregistre des la premiere demande (Q-PAY-29) : l’abonnement est garde malgre le remboursement' }) keep_subscription?: boolean;
+  @ApiPropertyOptional({ description: 'Motif du geste commercial (avec keep_subscription)' }) keep_reason?: string;
+}
+
+export class SubscriptionEffectView {
+  @ApiProperty({ enum: ['droits_retires_jusqu_au', 'retour_gratuit', 'droits_gardes', 'a_verifier', 'sans_objet'] }) kind: string;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true }) subscription_id: string | null;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) expires_before: string | null;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) expires_after: string | null;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Fin des droits payes apres le remboursement (avant la grace) ; null a la formule gratuite ou sans abonnement' }) rights_until: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Formule effective apres le remboursement (code du pack)' }) plan_after: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'keep_reason pour droits_gardes' }) reason: string | null;
 }
 
 export class AdminPaymentView extends PaymentView {
+  @NullableRef(SubscriptionEffectView) subscription_effect: SubscriptionEffectView | null;
   @ApiProperty({ enum: ['user', 'organisation'] }) payer_type: string;
   @ApiProperty({ format: 'uuid' }) payer_id: string;
   @ApiProperty({ type: String, nullable: true, description: 'Connecteur qui a lance le paiement' }) connector: string | null;
@@ -106,6 +119,7 @@ export class PaymentCheckView extends PaymentView {
 
 export class PaymentRefundView extends PaymentView {
   @NullableRef(RefundView) refund: RefundView | null;
+  @NullableRef(SubscriptionEffectView) subscription_effect: SubscriptionEffectView | null;
 }
 
 export class CheckoutResultView {
@@ -290,4 +304,4 @@ export class CurrentSubscriptionView {
 }
 
 /** Models referenced only through NullableRef (registered with @ApiExtraModels). */
-export const BILLING_EXTRA_MODELS = [PaymentPollView, RefundView, MoneyView, PlanPricesView, SubscriptionRefView];
+export const BILLING_EXTRA_MODELS = [PaymentPollView, RefundView, MoneyView, PlanPricesView, SubscriptionRefView, SubscriptionEffectView];

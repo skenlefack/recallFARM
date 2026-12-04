@@ -20,8 +20,10 @@ export interface AggregatorSource {
    */
   knows(code: string): boolean;
   /**
-   * Client of `code` at `version` (the version recorded on a payment), or the active version when `version` is absent.
-   * Null when the aggregator is unknown, suspended for this use, or unavailable (key, integrity, decryption: D1).
+   * Client of `code` at EXACTLY `version` (the version recorded on a payment); never another version, never the active one by default.
+   * Null when `version` is absent (null or undefined: a payment without a recorded version for a code of the database is served by no
+   * client and the status poll flags it `a_verifier`, ADR-017 D5), and when the aggregator is unknown, the version is not loaded, the
+   * aggregator is suspended for this use, or unavailable (key, integrity, decryption: D1).
    */
   client(code: string, version?: number | null): AggregatorHttp | null;
   /** Callback check: the active version first, then the retired versions still referenced by open payments (D5). */

@@ -1,4 +1,4 @@
-// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.5.0) : structure, securite par role,
+// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.6.3) : structure, securite par role,
 // DTO stricts, secrets en ecriture seule, argent en entier, codes PAY-* de l'ADR documentes, charges utiles
 // valides/invalides contre les schemas du fragment.
 import { test } from 'node:test';
@@ -14,13 +14,13 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) =>
   Object.entries(item).filter(([m]) => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map(([method, op]) => ({ path, method, op })));
 const label = ({ method, path }) => `${method.toUpperCase()} ${path}`;
 
-test('structure : OpenAPI 3.1, version 0.5.0, operationId uniques, 30 operations', () => {
+test('structure : OpenAPI 3.1, version 0.6.3, operationId uniques, 34 operations', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.5.0');
+  assert.equal(F.info.version, '0.6.3');
   const ids = OPS.map((o) => o.op.operationId);
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.every(Boolean));
-  assert.equal(OPS.length, 30);
+  assert.equal(OPS.length, 34);
 });
 
 test('structure : tous les $ref se resolvent, y compris le fichier du descripteur', () => {
@@ -53,7 +53,7 @@ test('securite par role : les ecritures admin (versions, secrets, tests, routage
   const ecritures = OPS.filter((o) => o.path.startsWith('/v1/admin') && o.method !== 'get');
   assert.ok(ecritures.length >= 15);
   // Exceptions : lancer un test de connexion/solde et interroger un paiement (existant) restent ouverts a ops.
-  const avecOps = new Set(['PaymentAggregatorTests_run', 'AdminPayments_check']);
+  const avecOps = new Set(['PaymentAggregatorTests_run', 'AdminPayments_check', 'AdminNotifications_read']);
   for (const o of ecritures) {
     const attendu = avecOps.has(o.op.operationId) ? ['platform_admin', 'ops'] : ['platform_admin'];
     assert.deepEqual(o.op['x-roles'], attendu, label(o));
@@ -184,4 +184,199 @@ test('erreurs : PAY-SUSPENDED, PAY-LIMIT et PAY-STATUS-TOO-SOON respectent leurs
   const tropTot = { error: { code: 'RATE_LIMITED', message: 'Trop tot', details: { rule: 'PAY-STATUS-TOO-SOON', retry_after_s: 12 } } };
   assert.deepEqual(V.errors(tropTot, schema('StatusTooSoonErrorView')), []);
   assert.ok(V.errors({ error: { ...tropTot.error, details: { rule: 'PAY-STATUS-TOO-SOON', retry_after_s: 0 } } }, schema('StatusTooSoonErrorView')).length > 0);
+});
+
+// ---- 0.6.0 (A-02, revue R-01) : routage du fichier visible, avertissements structures, codes alignes sur le serveur ----
+const op = (id) => OPS.find((o) => o.op.operationId === id).op;
+const enumOf = (name, prop) => F.components.schemas[name].properties[prop].enum;
+const routingView = {
+  source: 'fichier', generation: 0, routes: [],
+  file_routing: [{ country: null, method: 'mtn_momo', connector: 'nokash', shadowed: false }],
+  countries: [{ country: 'CM', pack_version: '1.4.0', methods: [{ code: 'mtn_momo', label: 'MTN MoMo' }, { code: 'carte', label: 'Carte bancaire' }] }],
+  settings: {}, halted: null,
+  warnings: [{ code: 'moyen_non_couvert', country: 'CM', method: 'carte', aggregator: null, message: 'carte : aucune route' }],
+};
+
+test('0.6.0 : x-changelog decrit la version incompatible', () => {
+  const c = F['x-changelog'].find((e) => e.version === '0.6.0');
+  assert.ok(c && c.breaking === true && c.changes.length >= 8);
+});
+
+test('M2 : PaymentRoutingView expose file_routing, countries et warnings structures (requis)', () => {
+  assert.deepEqual(V.errors(routingView, schema('PaymentRoutingView')), []);
+  for (const k of ['file_routing', 'countries', 'warnings']) {
+    const sans = { ...routingView };
+    delete sans[k];
+    assert.ok(V.errors(sans, schema('PaymentRoutingView')).length > 0, `${k} requis`);
+  }
+  assert.ok(V.errors({ ...routingView, warnings: ['texte libre'] }, schema('PaymentRoutingView')).length > 0, 'plus de chaines libres');
+  assert.ok(V.errors({ ...routingView, file_routing: [{ country: null, method: 'mtn_momo', connector: 'nokash' }] }, schema('PaymentRoutingView')).length > 0, 'shadowed requis');
+  assert.deepEqual([...enumOf('RoutingWarningView', 'code')].sort(), ['agregateur_inutilisable', 'aucune_route', 'moyen_non_couvert', 'route_fichier_masquee']);
+  assert.ok(V.errors({ code: 'autre', country: null, method: null, aggregator: null, message: 'x' }, schema('RoutingWarningView')).length > 0);
+});
+
+test('PAY-ROUTE-COVERAGE : details.uncovered = cles PAYS:moyen, jamais *, meme forme que accept_uncovered', () => {
+  const e = { error: { code: 'BUSINESS_RULE', message: 'x', details: { rule: 'PAY-ROUTE-COVERAGE', uncovered: ['CM:mtn_momo'] } } };
+  assert.deepEqual(V.errors(e, schema('RouteCoverageErrorView')), []);
+  for (const bad of [['*:mtn_momo'], [], ['cm:mtn_momo'], ['CM']]) {
+    assert.ok(V.errors({ error: { ...e.error, details: { rule: 'PAY-ROUTE-COVERAGE', uncovered: bad } } }, schema('RouteCoverageErrorView')).length > 0, JSON.stringify(bad));
+  }
+  const dto = { expected_generation: 0, routes: [{ country: null, method: 'mtn_momo', aggregator: 'nokash', priority: 1 }], reason: 'Premiere table', accept_uncovered: ['CM:orange_money'] };
+  assert.deepEqual(V.errors(dto, schema('PaymentRoutingDto')), []);
+  assert.ok(V.errors({ ...dto, accept_uncovered: ['*:orange_money'] }, schema('PaymentRoutingDto')).length > 0);
+  assert.ok(V.errors({ ...dto, accept_uncovered: ['CM:orange_money', 'CM:orange_money'] }, schema('PaymentRoutingDto')).length > 0);
+  assert.match(op('PaymentRouting_replace').summary, /shadowed = false/);
+  assert.match(JSON.stringify(op('PaymentRouting_replace').responses['422']), /RouteCoverageErrorView/);
+  assert.match(JSON.stringify(op('PaymentRouting_replace').responses['409']), /RouteStaleErrorView/);
+});
+
+test('Q-WEB-PAY-03 : priorite 1 = la plus haute', () => {
+  assert.match(F.components.schemas.Route.properties.priority.description, /^1 = priorite la plus haute/);
+});
+
+test('liste : lignes fichier en lecture seule, shadowed_by_admin retire, masks_file_connector ajoute', () => {
+  const sv = F.components.schemas.AggregatorSummaryView;
+  assert.equal(sv.properties.shadowed_by_admin, undefined);
+  assert.equal(sv.properties.masks_file_connector.type, 'boolean');
+  assert.deepEqual(sv.properties.source.enum, ['admin', 'fichier']);
+  assert.ok(sv.properties.unavailable.properties.reason.enum.includes('descripteur_invalide'));
+  const ligneFichier = { code: 'nokash', label: 'NOKASH', source: 'fichier', state: 'actif', mode: null, active_version: null, methods: ['mtn_momo'], routed_for: ['*:mtn_momo'], is_default: true, health: { breaker: 'ferme' }, unavailable: null };
+  assert.deepEqual(V.errors(ligneFichier, schema('AggregatorSummaryView')), []);
+});
+
+test('creation : un seul nom de regle PAY-AGG-CODE (base ou fichier), PAY-AGG-CODE-TAKEN retire', () => {
+  assert.ok(!JSON.stringify(F.paths).includes('PAY-AGG-CODE-TAKEN'));
+  const e = { error: { code: 'CONFLICT', message: 'x', details: { rule: 'PAY-AGG-CODE', reason: 'fichier' } } };
+  assert.deepEqual(V.errors(e, schema('AggregatorCodeTakenErrorView')), []);
+  assert.ok(V.errors({ error: { ...e.error, details: { rule: 'PAY-AGG-CODE-TAKEN', reason: 'base' } } }, schema('AggregatorCodeTakenErrorView')).length > 0);
+  const c = { id: UUID, code: 'nokash', label: 'NOKASH', source: 'modele', template_code: 'nokash', mask_file_connector: true };
+  assert.deepEqual(V.errors(c, schema('AggregatorCreateDto')), []);
+});
+
+test('remboursement manuel : PAY-REFUND-REF-USED (details.field = external_ref) separe de PAY-REFUND-MANUAL-CONFLICT', () => {
+  const r409 = JSON.stringify(op('AdminPayments_manualRefund').responses['409']);
+  assert.match(r409, /PAY-REFUND-MANUAL-CONFLICT/);
+  assert.match(r409, /PAY-REFUND-REF-USED/);
+  const e = { error: { code: 'CONFLICT', message: 'x', details: { rule: 'PAY-REFUND-REF-USED', field: 'external_ref' } } };
+  assert.deepEqual(V.errors(e, schema('RefundRefUsedErrorView')), []);
+  assert.ok(V.errors({ error: { ...e.error, details: { rule: 'PAY-REFUND-REF-USED', field: 'reason' } } }, schema('RefundRefUsedErrorView')).length > 0);
+});
+
+test('journal : vocabulaire du serveur, routage dans son propre journal, rien d emis hors liste', () => {
+  const agg = enumOf('AggregatorJournalEntryView', 'action');
+  for (const a of ['route_modifiee', 'arret_global', 'fin_arret_global', 'routage_remplace', 'reprise_globale', 'disjoncteur_ouvert', 'disjoncteur_ferme', 'rechargement_echoue']) assert.ok(!agg.includes(a), a);
+  assert.ok(agg.includes('test') && agg.includes('renvoi'));
+  assert.deepEqual(enumOf('RoutingJournalEntryView', 'action'), ['routage_remplace', 'arret_global', 'reprise_globale']);
+  const j = op('PaymentRouting_journal');
+  assert.deepEqual(j['x-roles'], ['platform_admin', 'ops']);
+  assert.ok(j.responses['200'] && j.responses['401'] && j.responses['403']);
+});
+
+test('tests d agregateur : roles par type, 5/min, codes d erreur ; paiement_plafonne exige pays, moyen, montant', () => {
+  const run = op('PaymentAggregatorTests_run');
+  assert.deepEqual(run['x-roles-by-kind'], { connexion: ['platform_admin', 'ops'], solde: ['platform_admin', 'ops'], paiement_plafonne: ['platform_admin'] });
+  assert.deepEqual(run['x-rate-limit'], { limit: 5, window_s: 60, key: 'administrateur', rule: 'PAY-AGG-TEST-RATE' });
+  for (const c of ['403', '404', '422', '429']) assert.ok(run.responses[c], c);
+  assert.ok(run.responses['429'].headers['Retry-After']);
+  for (const r of ['PAY-AGG-TEST-KIND', 'PAY-AGG-TEST-UNAPPROVED', 'PAY-AGG-ENV-FORBIDDEN', 'PAY-AGG-KEYRING', 'PAY-SUSPENDED', 'PAY-LIMIT']) assert.match(run.responses['422'].description, new RegExp(r));
+  assert.ok(V.errors({ id: UUID, kind: 'paiement_plafonne', version: 2 }, schema('AggregatorTestDto')).length > 0);
+  assert.deepEqual(V.errors({ id: UUID, kind: 'connexion', version: 1 }, schema('AggregatorTestDto')), []);
+});
+
+test('ecarts du code integres : no-store sur les secrets, PAY-AGG-INTEGRITY et VALIDATOR-INCOMPLETE, evenement recu', () => {
+  const secrets = F.paths['/v1/admin/payment-aggregators/{code}/secrets'].get;
+  assert.equal(secrets.responses['200'].headers['Cache-Control'].schema.const, 'no-store');
+  assert.equal(F.paths['/v1/admin/payment-secrets/keyring'].get.responses['200'].headers['Cache-Control'].schema.const, 'no-store');
+  assert.match(JSON.stringify(F.paths['/v1/admin/payment-aggregators/{code}/versions/{version}/activate']), /PAY-AGG-INTEGRITY/);
+  assert.match(JSON.stringify(F.paths['/v1/admin/payment-aggregators/{code}/versions/{version}/submit']), /PAY-AGG-VALIDATOR-INCOMPLETE/);
+  assert.deepEqual(V.errors({ received: { amount_minor: 100, currency: 'XAF' } }, schema('PaymentEventView')), []);
+  assert.ok(V.errors({ received: { amount_minor: 1.5, currency: 'XAF' } }, schema('PaymentEventView')).length > 0);
+});
+
+// ---- 0.6.1 (decisions PO du 2026-12-05 : Q-PAY-28, Q-PAY-29, Q-PAY-33) ----
+test('0.6.1 : x-changelog dit que 0.6.0 n a ete implemente par personne', () => {
+  const c = F['x-changelog'].find((e) => e.version === '0.6.1');
+  assert.ok(c && c.changes.length >= 3);
+  assert.match(c.compatibility, /0\.6\.0/);
+});
+
+test('Q-PAY-28 : notifications des autres administrateurs (liste, non lues, lecture), portee = soi-meme', () => {
+  const list = op('AdminNotifications_list');
+  const read = op('AdminNotifications_read');
+  assert.deepEqual(list['x-roles'], ['platform_admin', 'ops']);
+  assert.deepEqual(read['x-roles'], ['platform_admin', 'ops']);
+  assert.match(list.summary, /destinataire/);
+  const view = { id: UUID, action: 'arret_global', entity: 'payment_routing', aggregator: null, version: null, actor_id: UUID, actor_name: 'Awa', reason: 'Incident', created_at: '2026-12-05T08:00:00Z', read_at: null };
+  assert.deepEqual(V.errors(view, schema('AdminNotificationView')), []);
+  assert.deepEqual([...enumOf('AdminNotificationView', 'action')].sort(), ['activation', 'arret_global', 'reprise', 'reprise_globale', 'routage_remplace', 'suspension']);
+  assert.ok(V.errors({ ...view, action: 'creation' }, schema('AdminNotificationView')).length > 0, 'creation ne notifie pas');
+  assert.deepEqual(V.errors({ ids: [UUID] }, schema('AdminNotificationsReadDto')), []);
+  assert.deepEqual(V.errors({ all: true }, schema('AdminNotificationsReadDto')), []);
+  for (const bad of [{}, { ids: [] }, { all: false }, { ids: [UUID], all: true }, { ids: ['x'] }]) {
+    assert.ok(V.errors(bad, schema('AdminNotificationsReadDto')).length > 0, JSON.stringify(bad));
+  }
+  assert.equal(list.responses['200'].headers['Cache-Control'].schema.const, 'no-store');
+  assert.match(JSON.stringify(F['x-notifications']), /rf_payment_admin_changes_total/);
+  assert.equal(F['x-notifications'].retention_days, 90);
+});
+
+test('Q-PAY-29 : remboursement manuel ET automatique retirent les droits ; garder l abonnement exige un motif', () => {
+  const ok = { reason: 'Double paiement', external_ref: 'NK-REF-001', refunded_on: '2026-12-05' };
+  assert.deepEqual(V.errors({ ...ok, keep_subscription: true, keep_reason: 'Geste commercial' }, schema('ManualRefundDto')), []);
+  assert.ok(V.errors({ ...ok, keep_subscription: true }, schema('ManualRefundDto')).length > 0, 'motif obligatoire');
+  assert.ok(V.errors({ ...ok, keep_reason: 'sans objet' }, schema('ManualRefundDto')).length > 0, 'motif sans keep_subscription');
+  assert.deepEqual(V.errors({ reason: 'Double paiement', keep_subscription: true, keep_reason: 'Geste commercial' }, schema('RefundDto')), []);
+  assert.ok(V.errors({ reason: 'Double paiement', keep_subscription: true }, schema('RefundDto')).length > 0);
+  const refund = op('AdminPayments_refund');
+  assert.deepEqual(refund['x-roles'], ['platform_admin']);
+  const eff = { kind: 'retour_gratuit', rights_until: null, subscription_id: UUID, expires_before: '2027-01-05T00:00:00Z', expires_after: '2026-12-05T00:00:00Z', plan_after: 'decouverte', reason: null };
+  assert.deepEqual(V.errors(eff, schema('SubscriptionEffectView')), []);
+  assert.deepEqual([...enumOf('SubscriptionEffectView', 'kind')].sort(), ['a_verifier', 'droits_gardes', 'droits_retires_jusqu_au', 'retour_gratuit', 'sans_objet']);
+  assert.match(F.components.schemas.SubscriptionEffectView.description, /RG-ABO-01/);
+});
+
+test('Q-PAY-33 : capacites du client par en-tete sur /plans et le checkout ; carte refusee sans capacite', () => {
+  const param = (o) => (o.parameters ?? []).find((p) => p.name === 'X-RF-Client-Capabilities');
+  for (const id of ['Billing_plans', 'Billing_checkout']) {
+    const p = param(op(id));
+    assert.ok(p && p.in === 'header' && p.required !== true, id);
+    assert.match(p.description, /payer_fields.*redirect/); // jetons inconnus ignores (clients futurs) : le motif reste generique
+    assert.ok(new RegExp(p.schema.pattern).test('payer_fields, redirect') && !new RegExp(p.schema.pattern).test('payer_fields;rm'));
+  }
+  assert.match(JSON.stringify(op('Billing_checkout').responses['422']), /PAY-CLIENT-CAPABILITY/);
+  assert.equal(op('Billing_plans').responses['200'].headers.Vary.schema.const, 'X-RF-Client-Capabilities');
+  assert.ok(!enumOf('RoutingWarningView', 'code').includes('saisie_payeur_non_supportee'), 'remplace par le filtrage par capacite');
+});
+
+// ---- 0.6.2 (questions du web Q-WEB-PAY-07, 08, 09) ----
+test('0.6.2 : source aucune = aucune_route seul ; ordre des 409 du remboursement manuel ; effet explicite', () => {
+  assert.match(F.components.schemas.RoutingWarningView.properties.code.description, /source = aucune : aucune_route SEUL/);
+  assert.match(op('AdminPayments_manualRefund').summary, /PAY-REFUND-MANUAL-CONFLICT.*avant.*PAY-REFUND-STATUS.*avant.*PAY-REFUND-REF-USED/);
+  const base = { subscription_id: UUID, expires_before: '2027-02-05T00:00:00Z', plan_after: 'pro', reason: null };
+  assert.deepEqual(V.errors({ ...base, kind: 'droits_retires_jusqu_au', expires_after: '2027-01-05T00:00:00Z', rights_until: '2027-01-05T00:00:00Z' }, schema('SubscriptionEffectView')), []);
+  assert.ok(V.errors({ ...base, kind: 'droits_retires_jusqu_au', expires_after: '2027-01-05T00:00:00Z', rights_until: null }, schema('SubscriptionEffectView')).length > 0, 'date exigee');
+  assert.ok(V.errors({ ...base, kind: 'retour_gratuit', expires_after: '2026-12-05T00:00:00Z', rights_until: '2026-12-05T00:00:00Z' }, schema('SubscriptionEffectView')).length > 0, 'pas de date au retour gratuit');
+  assert.ok(V.errors({ ...base, kind: 'droits_retires', expires_after: null, rights_until: null }, schema('SubscriptionEffectView')).length > 0, 'ancien code refuse');
+  assert.ok(F['x-changelog'].find((e) => e.version === '0.6.2'));
+});
+
+// ---- 0.6.3 (revue web, MAJEUR : une relance ne perd pas le geste commercial) ----
+test('0.6.3 : une relance garde le choix keep_subscription de la premiere demande ; 409 PAY-REFUND-KEEP-CHANGED ; choix expose', () => {
+  for (const dto of ['RefundDto', 'ManualRefundDto']) {
+    const k = F.components.schemas[dto].properties.keep_subscription;
+    assert.equal(k.default, undefined, `${dto} : pas de defaut (absent = choix enregistre)`);
+    assert.match(k.description, /premiere demande/i);
+  }
+  assert.deepEqual(V.errors({ reason: 'Relance apres delai' }, schema('RefundDto')), [], 'relance avec reason seul');
+  for (const id of ['AdminPayments_refund', 'AdminPayments_manualRefund']) {
+    assert.match(JSON.stringify(op(id).responses['409']), /PAY-REFUND-KEEP-CHANGED/, id);
+  }
+  const e = { error: { code: 'CONFLICT', message: 'x', details: { rule: 'PAY-REFUND-KEEP-CHANGED', recorded: { keep_subscription: true, keep_reason: 'Geste' } } } };
+  assert.deepEqual(V.errors(e, schema('RefundKeepChangedErrorView')), []);
+  assert.ok(V.errors({ error: { ...e.error, details: { rule: 'PAY-REFUND-KEEP-CHANGED' } } }, schema('RefundKeepChangedErrorView')).length > 0, 'choix enregistre rendu');
+  const choice = { refund: { keep_subscription: true, keep_reason: 'Geste commercial' } };
+  assert.deepEqual(V.errors(choice, schema('AdminPaymentView')), []);
+  assert.deepEqual(V.errors(choice, schema('PaymentRefundView')), []);
+  assert.ok(V.errors({ refund: { keep_subscription: 'oui', keep_reason: null } }, schema('AdminPaymentView')).length > 0);
+  assert.equal(F['x-changelog'][0].version, '0.6.3');
 });

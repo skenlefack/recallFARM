@@ -19,7 +19,7 @@ describe('PaymentBreaker', () => {
 
   it('stays closed while calls succeed or are refused for sure (refus_sur is not a failure)', async () => {
     for (let i = 0; i < 10; i++) await breaker.record('nokash', i % 2 ? 'accepte' : 'refus_sur', S);
-    expect(await breaker.admit('nokash', S)).toBe('ferme');
+    expect((await breaker.admit('nokash', S)).state).toBe('ferme');
     expect(await breaker.health('nokash')).toMatchObject({ breaker: 'ferme', calls_window: 10, failures_window: 0, opened_until: null });
   });
 
@@ -27,10 +27,10 @@ describe('PaymentBreaker', () => {
     await breaker.record('nokash', 'indisponible', S);
     await breaker.record('nokash', 'inconnu', S);
     await breaker.record('nokash', 'indisponible', S);
-    expect(await breaker.admit('nokash', S)).toBe('ferme'); // 3 calls < 4
+    expect((await breaker.admit('nokash', S)).state).toBe('ferme'); // 3 calls < 4
     await breaker.record('nokash', 'accepte', S); // 4 calls, 3 failures = 75 %
     await breaker.record('nokash', 'indisponible', S);
-    expect(await breaker.admit('nokash', S)).toBe('ouvert');
+    expect((await breaker.admit('nokash', S)).state).toBe('ouvert');
     const h = await breaker.health('nokash');
     expect(h.breaker).toBe('ouvert');
     expect(h.opened_until).toBe(new Date(now + 120_000).toISOString());
@@ -39,46 +39,81 @@ describe('PaymentBreaker', () => {
   it('does not open when failures stay under the ratio', async () => {
     for (let i = 0; i < 8; i++) await breaker.record('nokash', 'accepte', S);
     await breaker.record('nokash', 'indisponible', S); // 1 / 9
-    expect(await breaker.admit('nokash', S)).toBe('ferme');
+    expect((await breaker.admit('nokash', S)).state).toBe('ferme');
   });
 
   it('is per aggregator: another one is not affected', async () => {
     for (let i = 0; i < 5; i++) await breaker.record('nokash', 'indisponible', S);
-    expect(await breaker.admit('nokash', S)).toBe('ouvert');
-    expect(await breaker.admit('autre', S)).toBe('ferme');
+    expect((await breaker.admit('nokash', S)).state).toBe('ouvert');
+    expect((await breaker.admit('autre', S)).state).toBe('ferme');
   });
 
   it('half-open: after the open period ONE payment is the trial, the others still fail fast; its success closes the breaker', async () => {
     for (let i = 0; i < 5; i++) await breaker.record('nokash', 'indisponible', S);
     now += 121_000;
     expect(await breaker.health('nokash')).toMatchObject({ breaker: 'demi_ouvert' });
-    expect(await breaker.admit('nokash', S)).toBe('demi_ouvert');
-    expect(await breaker.admit('nokash', S)).toBe('ouvert'); // the trial is taken
-    await breaker.record('nokash', 'accepte', S, 'demi_ouvert');
-    expect(await breaker.admit('nokash', S)).toBe('ferme');
+    const first = await breaker.admit('nokash', S);
+    expect(first.state).toBe('demi_ouvert');
+    expect(first.trial).toEqual(expect.any(String));
+    expect(await breaker.admit('nokash', S)).toEqual({ state: 'ouvert', trial: null }); // the trial is taken
+    await breaker.record('nokash', 'accepte', S, 'demi_ouvert', first.trial);
+    expect((await breaker.admit('nokash', S)).state).toBe('ferme');
     expect(await breaker.health('nokash')).toMatchObject({ breaker: 'ferme', calls_window: 0 });
   });
 
   it('half-open: a failed trial opens it again for a full period', async () => {
     for (let i = 0; i < 5; i++) await breaker.record('nokash', 'indisponible', S);
     now += 121_000;
-    expect(await breaker.admit('nokash', S)).toBe('demi_ouvert');
-    await breaker.record('nokash', 'inconnu', S, 'demi_ouvert');
-    expect(await breaker.admit('nokash', S)).toBe('ouvert');
+    const trial = await breaker.admit('nokash', S);
+    expect(trial.state).toBe('demi_ouvert');
+    await breaker.record('nokash', 'inconnu', S, 'demi_ouvert', trial.trial);
+    expect((await breaker.admit('nokash', S)).state).toBe('ouvert');
     now += 119_000;
-    expect(await breaker.admit('nokash', S)).toBe('ouvert');
+    expect((await breaker.admit('nokash', S)).state).toBe('ouvert');
     now += 2_000;
-    expect(await breaker.admit('nokash', S)).toBe('demi_ouvert');
+    expect((await breaker.admit('nokash', S)).state).toBe('demi_ouvert');
   });
 
   it('a trial that never reached the aggregator releases its lock; reset closes everything', async () => {
     for (let i = 0; i < 5; i++) await breaker.record('nokash', 'indisponible', S);
     now += 121_000;
-    expect(await breaker.admit('nokash', S)).toBe('demi_ouvert');
-    await breaker.release('nokash');
-    expect(await breaker.admit('nokash', S)).toBe('demi_ouvert');
+    const t = await breaker.admit('nokash', S);
+    expect(t.state).toBe('demi_ouvert');
+    await breaker.release('nokash', t.trial);
+    expect((await breaker.admit('nokash', S)).state).toBe('demi_ouvert');
     await breaker.reset('nokash');
-    expect(await breaker.admit('nokash', S)).toBe('ferme');
+    expect((await breaker.admit('nokash', S)).state).toBe('ferme');
+  });
+
+  it('R-01 minor 1: the trial lock is owned; a trial that outlived its lock never frees the next trial (concurrent release)', async () => {
+    for (let i = 0; i < 5; i++) await breaker.record('nokash', 'indisponible', S);
+    now += 121_000;
+    const a = await breaker.admit('nokash', S);
+    expect(a.state).toBe('demi_ouvert');
+    now += 9_000;
+    for (let i = 0; i < 4; i++) await breaker.record('nokash', 'indisponible', S); // other traffic opens it again while A runs
+    now += 121_000; // A's lock (120 s) has expired, the new open period is over
+    const b = await breaker.admit('nokash', S);
+    expect(b.state).toBe('demi_ouvert');
+    expect(b.trial).not.toBe(a.trial);
+    // A comes back late (release, a duplicate release, its verdict): none of them frees B's lock
+    await breaker.release('nokash', a.trial);
+    await breaker.release('nokash', a.trial);
+    await breaker.record('nokash', 'accepte', S, 'demi_ouvert', a.trial);
+    expect((await breaker.admit('nokash', S)).state).not.toBe('demi_ouvert'); // never a third concurrent trial
+    // B's own release frees it, once; the duplicate does nothing
+    await breaker.release('nokash', b.trial);
+    await breaker.release('nokash', b.trial);
+  });
+
+  it('a release without a token frees nothing (no unowned delete)', async () => {
+    for (let i = 0; i < 5; i++) await breaker.record('nokash', 'indisponible', S);
+    now += 121_000;
+    const a = await breaker.admit('nokash', S);
+    await breaker.release('nokash', null);
+    expect(await breaker.admit('nokash', S)).toEqual({ state: 'ouvert', trial: null });
+    await breaker.release('nokash', a.trial);
+    expect((await breaker.admit('nokash', S)).state).toBe('demi_ouvert');
   });
 
   it('opening starts from zero counters; the trial lock outlasts one initiation (budget + 5 s) even with a short open period', async () => {
@@ -86,15 +121,15 @@ describe('PaymentBreaker', () => {
     for (let i = 0; i < 4; i++) await breaker.record('nokash', 'indisponible', short);
     expect(await breaker.health('nokash')).toMatchObject({ calls_window: 0, failures_window: 0 });
     now += 11_000;
-    expect(await breaker.admit('nokash', short)).toBe('demi_ouvert');
+    expect((await breaker.admit('nokash', short)).state).toBe('demi_ouvert');
     now += 20_000; // the first trial may still be running (25 s budget)
-    expect(await breaker.admit('nokash', short)).toBe('ouvert');
+    expect((await breaker.admit('nokash', short)).state).toBe('ouvert');
   });
 
   it('the window is fixed: counts of an old window are forgotten', async () => {
     for (let i = 0; i < 3; i++) await breaker.record('nokash', 'indisponible', S);
     now += 301_000;
     await breaker.record('nokash', 'indisponible', S);
-    expect(await breaker.admit('nokash', S)).toBe('ferme'); // 1 call in the new window
+    expect((await breaker.admit('nokash', S)).state).toBe('ferme'); // 1 call in the new window
   });
 });

@@ -1,15 +1,15 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiConflictResponse, ApiCreatedResponse, ApiExtraModels, ApiHeader, ApiNotFoundResponse, ApiOkResponse, ApiParam, ApiProperty, ApiTooManyRequestsResponse, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { forbiddenKeyPaths } from '../common/forbidden-keys';
 import { UnvalidatedBody } from '../common/unvalidated-body.decorator';
 import { globalValidationPipe } from '../common/validation-options';
 import { config } from '../config';
-import { BillingService } from './billing.service';
+import { BillingService, parseCapabilities } from './billing.service';
 import { CheckoutThrottlerGuard } from './checkout-throttler.guard';
 import { BILLING_EXTRA_MODELS, CheckoutConflictView, CheckoutResultView, CurrentSubscriptionView, ErrorView, PaymentView, PlansView } from './billing.views';
 
@@ -71,6 +71,8 @@ export class CurrentSubQuery {
   @ApiPropertyOptional() @IsOptional() @IsUUID() account_id?: string;
 }
 
+const CAPABILITIES_HEADER = 'X-RF-Client-Capabilities';
+
 @ApiExtraModels(...BILLING_EXTRA_MODELS)
 @ApiTags('billing')
 @Controller()
@@ -81,11 +83,14 @@ export class BillingController {
   @ApiOkResponse({ type: PlansView })
   @ApiUnprocessableEntityResponse({ type: ErrorView, description: 'PAY-CURRENCY : aucune devise parametree pour ce pays (pack pays)' })
   @Get('plans')
-  plans(@Query() q: PlansQuery) {
+  @ApiHeader({ name: CAPABILITIES_HEADER, required: false, description: 'Capacites de paiement du client (payer_fields, redirect), separees par des virgules, sans casse, jetons inconnus ignores. Un moyen qui exige une capacite absente n’est pas propose. La reponse varie selon cet en-tete (Vary).' })
+  plans(@Query() q: PlansQuery, @Headers(CAPABILITIES_HEADER) capabilities: string | undefined, @Res({ passthrough: true }) res: Response) {
     // Without ?country=, the country of the deployment (DEFAULT_COUNTRY), never a country written in the code.
     const country = q.country ?? config().defaultCountry;
     if (!country) throw Errors.validation({ country: 'obligatoire (ou DEFAULT_COUNTRY dans la configuration)' });
-    return this.billing.plans(country);
+    // The answer depends on the header: no cache may serve one client's list to another.
+    res.vary(CAPABILITIES_HEADER);
+    return this.billing.plans(country, parseCapabilities(capabilities));
   }
 
   @ApiBearerAuth()
@@ -107,9 +112,10 @@ export class BillingController {
   @SkipThrottle()
   @UseGuards(CheckoutThrottlerGuard)
   @Post('subscriptions/checkout')
-  checkout(@CurrentUser() user: AuthUser, @Body() dto: CheckoutDto, @Headers('idempotency-key') key?: string) {
+  @ApiHeader({ name: CAPABILITIES_HEADER, required: false, description: 'Capacites de paiement du client (payer_fields, redirect). Un moyen qui en exige une absente : 422 PAY-CLIENT-CAPABILITY (details.method, details.missing).' })
+  checkout(@CurrentUser() user: AuthUser, @Body() dto: CheckoutDto, @Headers('idempotency-key') key?: string, @Headers(CAPABILITIES_HEADER) capabilities?: string) {
     if (key !== undefined && !/^[\x21-\x7e]{1,100}$/.test(key)) throw Errors.validation({ 'Idempotency-Key': '1 a 100 caracteres visibles' });
-    return this.billing.checkout(user, { ...dto, ...(key ? { idempotency_key: key } : {}) });
+    return this.billing.checkout(user, { ...dto, ...(key ? { idempotency_key: key } : {}), capabilities: parseCapabilities(capabilities) });
   }
 
   @ApiBearerAuth()

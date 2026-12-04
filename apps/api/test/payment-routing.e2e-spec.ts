@@ -159,7 +159,7 @@ let B: { token: string; id: string };
 let OPS: { token: string; id: string };
 
 const checkout = (p: { token: string; id: string }, over: Record<string, unknown> = {}) =>
-  http.post('/v1/subscriptions/checkout').set(as(p)).send({ account_type: 'user', account_id: p.id, plan: 'pro', period: 'monthly', method: 'mtn_momo', phone: '+237690000001', ...over });
+  http.post('/v1/subscriptions/checkout').set(as(p)).set('x-rf-client-capabilities', 'payer_fields,redirect').send({ account_type: 'user', account_id: p.id, plan: 'pro', period: 'monthly', method: 'mtn_momo', phone: '+237690000001', ...over });
 const R = '/v1/admin/payment-routing';
 const AGG = '/v1/admin/payment-aggregators';
 const routing = async (routes: object[], extra: Record<string, unknown> = {}) => {
@@ -687,8 +687,18 @@ describe('card flow: payer fields are normalised, sent, never kept (X7, X8)', ()
       },
     });
     expect((await routing([route('carte', 'mtn_momo', 1)])).status).toBe(200);
-    const plans = await http.get('/v1/plans?country=CM').expect(200);
+    // Q-PAY-33: a client that does not declare payer_fields and redirect never sees this method, and the checkout refuses it before any insertion.
+    const old = await http.get('/v1/plans?country=CM').expect(200);
+    expect(old.body.payment_methods.find((m: { code: string }) => m.code === 'mtn_momo')).toBeUndefined();
+    expect(String(old.headers.vary).toLowerCase()).toContain('x-rf-client-capabilities');
+    const half = await http.get('/v1/plans?country=CM').set('x-rf-client-capabilities', 'REDIRECT').expect(200);
+    expect(half.body.payment_methods.find((m: { code: string }) => m.code === 'mtn_momo')).toBeUndefined();
+    const plans = await http.get('/v1/plans?country=CM').set('x-rf-client-capabilities', 'Payer_Fields, redirect, inconnue').expect(200);
     expect(plans.body.payment_methods.find((m: { code: string }) => m.code === 'mtn_momo')).toMatchObject({ payer_fields: ['payer_name', 'payer_email'], redirect: true });
+    const stranger = await payer();
+    const refused = await http.post('/v1/subscriptions/checkout').set(as(stranger)).send({ account_type: 'user', account_id: stranger.id, plan: 'pro', period: 'monthly', method: 'mtn_momo', phone: '+237690000001', payer_name: 'Serge K', payer_email: 'serge@exemple.com' }).expect(422);
+    expect(refused.body.error).toMatchObject({ code: 'BUSINESS_RULE', details: { rule: 'PAY-CLIENT-CAPABILITY', method: 'mtn_momo', missing: ['payer_fields', 'redirect'] } });
+    expect((await db.query(`SELECT count(*)::int AS n FROM payments WHERE payer_id = $1`, [stranger.id])).rows[0].n).toBe(0);
     const p = await payer();
     const missing = await checkout(p).expect(422);
     expect(missing.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { payer_name: expect.any(String), payer_email: expect.any(String) } });

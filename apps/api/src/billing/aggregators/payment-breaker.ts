@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { Injectable } from '@nestjs/common';
 import { KvService } from '../../common/kv.service';
 
@@ -39,26 +40,30 @@ export class PaymentBreaker {
 
   /**
    * Is a new payment of this aggregator admitted? `ouvert`: no. `demi_ouvert`: yes, and this payment is THE trial (one at a time).
-   * The open marker holds the end of the open period (epoch ms); once past, the first caller takes the trial lock.
+   * The open marker holds the end of the open period (epoch ms); once past, the first caller takes the trial lock. The lock is OWNED: it
+   * holds a unique value, returned as `trial`, and only that value releases it (compare-and-delete). A trial that outlived its lock never
+   * frees the lock of the trial that followed (R-01 minor 1).
    */
-  async admit(connector: string, s: BreakerSettings): Promise<BreakerState> {
+  async admit(connector: string, s: BreakerSettings): Promise<{ state: BreakerState; trial: string | null }> {
     const until = await this.kv.get(this.key(connector, 'open'));
-    if (until === null) return 'ferme';
-    if (Number(until) > Date.now()) return 'ouvert';
-    const took = await this.kv.setNx(this.key(connector, 'trial'), '1', this.trialMs(s));
-    return took ? 'demi_ouvert' : 'ouvert';
+    if (until === null) return { state: 'ferme', trial: null };
+    if (Number(until) > Date.now()) return { state: 'ouvert', trial: null };
+    const token = randomUUID();
+    const took = await this.kv.setNx(this.key(connector, 'trial'), token, this.trialMs(s));
+    return took ? { state: 'demi_ouvert', trial: token } : { state: 'ouvert', trial: null };
   }
 
   /** Records the class of an initiation. Opens the breaker when the window holds enough calls and too many failures. */
-  async record(connector: string, outcome: OutcomeClass, s: BreakerSettings, admitted: BreakerState = 'ferme'): Promise<void> {
+  async record(connector: string, outcome: OutcomeClass, s: BreakerSettings, admitted: BreakerState = 'ferme', trial: string | null = null): Promise<void> {
     const failed = FAILURE_CLASSES.includes(outcome);
     if (admitted === 'demi_ouvert') {
-      await this.kv.del(this.key(connector, 'trial'));
+      // Only our own trial lock is dropped; the verdict of the trial is applied whatever (it is a real answer of the aggregator).
+      if (trial) await this.kv.delIfEquals(this.key(connector, 'trial'), trial);
       if (failed) {
         await this.open(connector, s);
         return;
       }
-      await this.reset(connector);
+      for (const w of ['open', 'calls', 'fails']) await this.kv.del(this.key(connector, w));
       return;
     }
     const windowMs = s.breaker_window_s * 1000;
@@ -83,8 +88,8 @@ export class PaymentBreaker {
   }
 
   /** A trial payment that never reached the aggregator: the trial lock is dropped so that the next payment can be the trial. */
-  async release(connector: string): Promise<void> {
-    await this.kv.del(this.key(connector, 'trial'));
+  async release(connector: string, trial: string | null): Promise<void> {
+    if (trial) await this.kv.delIfEquals(this.key(connector, 'trial'), trial);
   }
 
   /** Back to closed (a trial succeeded, or an administrator resumed the aggregator). */

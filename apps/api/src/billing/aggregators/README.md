@@ -37,7 +37,16 @@ Stockage et cycle de vie des agregateurs de paiement ecrits dans l'administratio
   activation repondent 422 `PAY-AGG-KEYRING`, agregateurs de la base indisponibles). `PAYMENT_SECRET_BOX` (S-04, `secrets.box.ts`) porte la meme instance et est charge une seule fois.
 - `DESCRIPTOR_VALIDATOR` = `AggregatorDescriptorValidator` (I-06, R1 a R9) ; contexte : modele de l'agregateur, secrets deja stockes (R6, R3), version
   a activer (`forbidEnv`). Sans modele (agregateur cree vide) aucune reference n'est admise (R9).
-- Tests admin (**I-07**) : ecrivent `payment_aggregator_tests` avec `sha256 = versionFingerprint(contenu)` (meme fonction).
+- Tests admin (**I-07**, branches par R-01 M1) : `GET|POST /v1/admin/payment-aggregators/{code}/tests` (`AggregatorTestService` + `AdminTestRunner` des
+  integrations). `connexion` et `solde` : platform_admin et ops ; `paiement_plafonne` (vrai argent) : platform_admin seul, version approuvee ou active, par
+  `BillingService.testCheckout` (paiement `purpose = test`, sans droits, version nommee, hors table de routage, ne nourrit pas le disjoncteur). 5 tests par
+  minute et par administrateur. Ils ecrivent `payment_aggregator_tests` (ajout seul, sans `id` ni `created_at`) avec `sha256 = versionFingerprint(contenu)`
+  (meme fonction que `submit`) : c'est ce qui permet d'activer un agregateur sans aucun INSERT manuel (`test/payment-aggregator-tests.e2e-spec.ts`).
+  Un test `paiement_plafonne` lance depuis une suite de tests n'est accepte que si le `fetch` du registre est remplace (faux agregateur) : jamais un hote reel.
+- Disjoncteur : le verrou de l'essai demi-ouvert est POSSEDE (valeur unique, relache par comparaison-suppression, `KvService.delIfEquals`) ; un essai
+  trop lent ne libere jamais l'essai suivant.
+- Plafond journalier : `CAP_STATUSES` compte aussi `remboursement_en_cours` et `rembourse` (collecte brute, Q-PAY-35).
+- Alertes D-01 : `rf_payment_redirect_refused_total{connector}` (R7, `PAY-REDIRECT-HOST`) et `rf_payment_refusals_total{cause="disjoncteur"}`.
 - Routes de secrets (**S-04**) : `payment_aggregator_secrets` ; `PaymentSecretVault.open` lit une ligne ; chaque ecriture qui change l'execution
   incremente `payment_config_state.generation` ET doit appeler `PaymentRegistry.invalidate()` apres commit (ou attendre 2 s).
 - Fournisseur (**integrations**) : voir `docs/plan/requests.md` (interface `connectorFor`, `initiate(payment, ctx)`).
@@ -88,3 +97,20 @@ et lie a `PAYMENT_INTEGRITY`. Audit `secret_defini` / `secret_importe` `{nom, ge
   table ; le checkout repond 422. Seule une incoherence reelle refuse le demarrage (`routing.payment` vers un connecteur inconnu du fichier et de la base).
 - **Page de paiement** (`redirect_url`, jeton dans la query) : conservee scellee avec `PAYMENT_SECRET_BOX` (AAD = identifiant du paiement), servie au seul
   createur, au rejeu, tant que le paiement est ouvert, purgee a la sortie des statuts ouverts ; l'initiation n'est jamais relancee ; jamais journalisee.
+
+## Contrat 0.6.3 (A-02, round 2 de la correction R-01)
+- **Routage** : `GET|PUT /admin/payment-routing` rendent `file_routing[]`, `countries[]` (pack le plus recent, libelles du pack) et `warnings[]` structures
+  (`aucune_route` seul quand `source = aucune`, `moyen_non_couvert`, `route_fichier_masquee`, `agregateur_inutilisable`). La couverture du PREMIER tableau ignore les
+  routes du fichier masquees par un code de la base ; `accept_uncovered` = cles `PAYS:moyen`. Journal : `GET /admin/payment-routing/journal`.
+- **Liste** : lignes `source: fichier` (lecture seule, 404 sur la fiche et les actions) pour les connecteurs du fichier non masques ; `masks_file_connector` sur la ligne
+  admin qui en masque un. Creation : `PAY-AGG-CODE` `details.reason` = `base` | `fichier` ; `mask_file_connector: true` masque le connecteur du fichier des la creation.
+- **Essais** (`/tests`) : idempotents par `id` (colonne `request_id`, le role applicatif ne fournit pas `id`), 409 `PAY-AGG-ID`, 429 `PAY-AGG-TEST-RATE` + `Retry-After`,
+  `PAY-AGG-TEST-KIND` `reason: redirection` (carte), `PAY-SUSPENDED` pour le test paye, ligne de journal `test`.
+- **Notifications** (`admin_notifications`, migration 1761500000022) : une ligne par autre `platform_admin`/`ops` actif, dans la transaction du changement et de son audit
+  (`replace`, `halt`, `resume`, `suspend`, `resume`, `activate`), jamais pour un no-op ; `rf_payment_admin_changes_total{action}` apres la validation ; purge a 90 jours
+  (`PaymentsScheduler`, verrou ADR-013) ; `GET /admin/notifications`, `POST /admin/notifications/read`.
+- **Remboursement** : `PAY-REFUND-REF-USED` (index `payments_manual_refund_ref_uq`, migration 021) ; ordre des controles epingle (404, conflit/rejeu, statut, reference, date) ;
+  effet sur l'abonnement dans la transaction du passage a `rembourse` (manuel ET automatique) : `droits_retires_jusqu_au`, `retour_gratuit`, `droits_gardes`, `a_verifier`,
+  `sans_objet` ; `keep_subscription` enregistre a la premiere demande, `PAY-REFUND-KEEP-CHANGED` si un booleen different est fourni ensuite.
+- **Capacites client** : `X-RF-Client-Capabilities` (`payer_fields`, `redirect`) filtre `GET /plans` (`Vary`) et refuse le checkout (422 `PAY-CLIENT-CAPABILITY`).
+- Le rafraichissement periodique du registre (jauges) ne tourne qu'en mode connecteur : sinon une reconstruction de 5 requetes tombait au milieu d'une requete de synchro.

@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { addDays, dateIn, timeIn } from '../common/dates';
 import { KvService } from '../common/kv.service';
 import { config } from '../config';
+import { AdminNotificationsService } from './aggregators/admin-notifications.service';
 import { PaymentOpsService } from './payment-ops.service';
 
 /**
@@ -17,6 +18,7 @@ export class PaymentsScheduler {
   constructor(
     private readonly kv: KvService,
     private readonly ops: PaymentOpsService,
+    private readonly notifications: AdminNotificationsService,
   ) {}
 
   @Cron(CronExpression.EVERY_MINUTE, { name: 'payments-status' })
@@ -27,6 +29,20 @@ export class PaymentsScheduler {
       if (r && r.payments.checked + r.refunds.checked) this.logger.log(`paiements et remboursements en attente : ${JSON.stringify(r)}`);
     } catch (e) {
       this.logger.error(`interrogation des paiements impossible : ${(e as Error).message}`);
+    }
+  }
+
+  /** Daily: administrator notifications older than 90 days are purged (Q-PAY-28); `audit_log` keeps the trace. Under the lock of ADR-013. */
+  @Cron('17 3 * * *', { name: 'admin-notifications-purge' })
+  async purgeNotificationsTick(): Promise<number | null> {
+    if (!config().schedulerEnabled) return null;
+    try {
+      const n = await this.kv.withLock('scheduler:admin-notifications-purge', 10 * 60_000, () => this.notifications.purge());
+      if (n) this.logger.log(`notifications d'administrateurs purgees : ${n}`);
+      return n ?? null;
+    } catch (e) {
+      this.logger.error(`purge des notifications impossible : ${(e as Error).message}`);
+      return null;
     }
   }
 

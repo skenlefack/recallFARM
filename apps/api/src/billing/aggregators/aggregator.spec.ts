@@ -279,3 +279,29 @@ describe('m4: a version read with no usable key', () => {
     expect(log.warn).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('R-01 M1: testTarget, what an admin test runs against', () => {
+  const agg = { id: 'a1', code: 'demo' };
+  const build = (version: Record<string, unknown>, secretRows: Array<{ name: string; generation: number; version_id: string | null }>) => {
+    const versions = [{ id: 'v1', state: version.state }, { id: 'vOld', state: 'active' }];
+    const manager = {
+      findOne: jest.fn(async (entity: { name: string }) => (entity.name === 'PaymentAggregator' ? agg : entity.name === 'PaymentAggregatorVersion' ? { id: 'v1', version: 1, descriptor: { x: '${secret:api_key}' }, mode: 'integration', params: {}, sha256: 'a'.repeat(64), secret_generations: { api_key: 1 }, ...version } : null)),
+      find: jest.fn(async (entity: { name: string }) => (entity.name === 'PaymentAggregatorVersion' ? versions : secretRows)),
+    };
+    return new AggregatorService({ manager } as never, new NoKeyringIntegrity(), new AggregatorDescriptorValidator(), new FileTemplateSource(() => undefined), new PaymentSecretVault(null));
+  };
+
+  it('a draft: the generations it would freeze NOW and the fingerprint of that content (the one a connexion test must record)', async () => {
+    const svc = build({ state: 'brouillon', sha256: null, secret_generations: {} }, [{ name: 'api_key', generation: 1, version_id: 'vOld' }, { name: 'api_key', generation: 2, version_id: 'v1' }]);
+    const t = await svc.testTarget('demo', 1);
+    expect(t.generations).toEqual({ api_key: 2 });
+    expect(t.sha256).toBe(versionFingerprint({ descriptor: { x: '${secret:api_key}' }, mode: 'integration', params: {}, secret_generations: { api_key: 2 } }));
+  });
+
+  it('any other state: the FROZEN generations and the frozen fingerprint', async () => {
+    const svc = build({ state: 'approuvee' }, [{ name: 'api_key', generation: 9, version_id: 'v1' }]);
+    const t = await svc.testTarget('demo', 1);
+    expect(t.generations).toEqual({ api_key: 1 });
+    expect(t.sha256).toBe('a'.repeat(64));
+  });
+});

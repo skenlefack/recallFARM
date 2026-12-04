@@ -1,13 +1,15 @@
-import { Body, Controller, Get, HttpCode, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser } from '../../common/auth';
 import { PaymentRoutingService } from './payment-routing.service';
-import { ReasonDto } from './aggregator.controller';
+import { decodeCursor, encodeCursor } from '../../common/pagination';
+import { JournalQuery, ReasonDto } from './aggregator.controller';
 
 const COUNTRY = /^[A-Z]{2}$/;
 const METHOD = /^[a-z0-9_]{2,30}$/;
+const COVERAGE_KEY = /^[A-Z]{2}:[a-z0-9_]{2,30}$/;
 
 export class RouteDto {
   @ApiPropertyOptional({ type: String, nullable: true, pattern: COUNTRY.source, description: 'null ou absent = tout pays (route par defaut)' })
@@ -33,7 +35,8 @@ export class PaymentRoutingDto {
   @ApiProperty({ description: 'payment_config_state.generation lue avec GET (concurrence optimiste)' }) @IsInt() @Min(0) expected_generation: number;
   @ApiProperty({ type: [RouteDto], maxItems: 200 }) @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => RouteDto) routes: RouteDto[];
   @ApiPropertyOptional({ type: RoutingSettingsDto }) @IsOptional() @ValidateNested() @Type(() => RoutingSettingsDto) settings?: RoutingSettingsDto;
-  @ApiPropertyOptional({ type: [String], description: 'Moyens (pays:moyen) volontairement laisses sans route' }) @IsOptional() @IsArray() @IsString({ each: true }) @ArrayMaxSize(200) accept_uncovered?: string[];
+  @ApiPropertyOptional({ type: [String], maxItems: 200, uniqueItems: true, pattern: COVERAGE_KEY.source, description: 'Cles PAYS:moyen (pays explicite, jamais *) volontairement laissees sans route ; meme forme que details.uncovered de PAY-ROUTE-COVERAGE.' })
+  @IsOptional() @IsArray() @ArrayMaxSize(200) @ArrayUnique() @Matches(COVERAGE_KEY, { each: true }) accept_uncovered?: string[];
   @ApiProperty({ minLength: 3, maxLength: 300, description: 'Motif journalise dans audit_log.' }) @IsString() @MinLength(3) @MaxLength(300) reason: string;
 }
 
@@ -57,6 +60,15 @@ export class PaymentRoutingController {
   @ApiOperation({ summary: 'Remplace la table entiere (concurrence optimiste par generation, motif obligatoire, un administrateur)' })
   replace(@CurrentUser() user: AuthUser, @Body() dto: PaymentRoutingDto) {
     return this.svc.replace(user, dto);
+  }
+
+  @Get('journal')
+  @ApiOperation({ summary: 'Journal du routage : remplacements de table, arret global et reprise, du plus recent au plus ancien (curseur opaque)' })
+  async journal(@CurrentUser() user: AuthUser, @Query() q: JournalQuery) {
+    const limit = q.limit ?? 50;
+    const offset = decodeCursor(q.cursor);
+    const r = await this.svc.journal(user, limit, offset);
+    return { data: r.data, next_cursor: r.hasMore ? encodeCursor(offset + limit) : null };
   }
 
   @Post('halt')

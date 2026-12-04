@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnApplicationBootstrap, Optional } from '@nestjs/common';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { OPEN_PAYMENT_STATUSES } from './billing.constants';
 import { DataSource, EntityManager } from 'typeorm';
@@ -12,12 +12,55 @@ import { checkPayerValue } from '../connectors/aggregator-validation';
 import { hasForbiddenSegment, isKept } from '../connectors/aggregator/kept';
 import { getPath } from '../connectors/template';
 import { PaymentRegistry } from './aggregators/aggregator.registry';
+import { AggregatorTestService } from './aggregators/aggregator-tests.service';
+import type { TestCheckoutInput } from '../connectors/aggregator/admin-tests';
+import type { AggStep } from '../connectors/aggregator/aggregator-http';
 import { PAYMENT_SECRET_BOX } from './aggregators/secrets.box';
 import type { SecretBox } from '../common/security/secret-box';
 import { OutcomeClass } from './aggregators/payment-breaker';
 import { BreakerOpenRefusal, PaymentRoutingService, RouteDecision } from './aggregators/payment-routing.service';
-import { EntitlementsService } from './entitlements.service';
+import { EntitlementsService, FREE_PLAN_CODE } from './entitlements.service';
 import { initiationStep, InitiateExtra, PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, SimulatorPaymentProvider } from './payment.providers';
+
+/** Effect of a refund on the subscription (contract SubscriptionEffectView, Q-PAY-29). */
+export interface SubscriptionEffect {
+  kind: 'droits_retires_jusqu_au' | 'retour_gratuit' | 'droits_gardes' | 'a_verifier' | 'sans_objet';
+  subscription_id: string | null;
+  expires_before: string | null;
+  expires_after: string | null;
+  /** End of the paid rights after the refund (before the grace): set for `droits_retires_jusqu_au`; null for `retour_gratuit` and `sans_objet`; `expires_at` unchanged otherwise. */
+  rights_until: string | null;
+  plan_after: string | null;
+  reason: string | null;
+}
+
+/** A calendar period of a subscription payment, UTC: one month or one year (the SAME calculation for the activation and for its refund). */
+export function addPeriod(from: Date, period: string | null, sign: 1 | -1): Date {
+  const d = new Date(from);
+  if (period === 'annuel') d.setUTCFullYear(d.getUTCFullYear() + sign);
+  else d.setUTCMonth(d.getUTCMonth() + sign);
+  return d;
+}
+
+/** What a client declares it can do at a payment (header `X-RF-Client-Capabilities`, Q-PAY-33). */
+export const CLIENT_CAPABILITIES = ['payer_fields', 'redirect'] as const;
+export type ClientCapability = (typeof CLIENT_CAPABILITIES)[number];
+
+/** Tokens without case, unknown ones ignored; absent, unreadable or longer than 200 characters: no capability (an old client). */
+export function parseCapabilities(header: string | undefined): Set<ClientCapability> {
+  const out = new Set<ClientCapability>();
+  if (!header || header.length > 200) return out;
+  for (const t of header.split(',')) {
+    const token = t.trim().toLowerCase();
+    if ((CLIENT_CAPABILITIES as readonly string[]).includes(token)) out.add(token as ClientCapability);
+  }
+  return out;
+}
+
+/** The capabilities a payment method needs from its client: payer fields to ask, a payment page to open. */
+export function capabilitiesNeeded(v: { redirect: boolean; payer_fields: unknown[] }): ClientCapability[] {
+  return [...(v.payer_fields.length > 0 ? (['payer_fields'] as const) : []), ...(v.redirect ? (['redirect'] as const) : [])];
+}
 
 export interface CheckoutInput {
   account_type: 'user' | 'organisation';
@@ -35,6 +78,8 @@ export interface CheckoutInput {
   /** Asked only when the routed method declares `payer_fields` (card): normalised, sent to the aggregator, never stored (ADR-017 D8). */
   payer_name?: string;
   payer_email?: string;
+  /** Capabilities the client declared (X-RF-Client-Capabilities); none by default. */
+  capabilities?: ReadonlySet<ClientCapability>;
 }
 
 /** Statuses after which nothing can change the money flow without an operator (refund in progress or done). */
@@ -181,7 +226,10 @@ export class BillingService implements OnApplicationBootstrap {
     private readonly registry?: PaymentRegistry,
     /** Sealed box of S-01 (null without a usable keyring): seals the payment page URL kept for a replay. */
     @Inject(PAYMENT_SECRET_BOX) private readonly box?: SecretBox | null,
+    /** Executor of the admin tests (I-07): it gets this service's `testCheckout` for the capped paid test (B-06). */
+    @Optional() aggregatorTests?: AggregatorTestService,
   ) {
+    aggregatorTests?.bindTestCheckout((input) => this.testCheckout(input));
     if (provider instanceof SimulatorPaymentProvider) {
       provider.onAutoConfirm = async (id) => {
         await this.applyResult({ payment_id: id, status: 'confirme' });
@@ -263,7 +311,7 @@ export class BillingService implements OnApplicationBootstrap {
   }
 
   /** GET /plans: plans, prices (Money), features and quotas for a country. */
-  async plans(country: string) {
+  async plans(country: string, capabilities: ReadonlySet<ClientCapability> = new Set()) {
     const r = await this.params.resolveBase(country);
     const prices = Object.values(r.objects).filter((o) => o.kind === 'plan_price');
     // Currency of the country pack; a pack without one but with prices uses the currency of its prices.
@@ -273,8 +321,13 @@ export class BillingService implements OnApplicationBootstrap {
     // the payer must provide; otherwise (simulator) every method of the pack, which asks for nothing.
     const spec = this.connectorMode() ? await this.routing!.methodsFor(country) : null;
     const routed = spec ? spec.map((m) => m.code) : undefined;
+    // A method that needs a capability the client does not declare is not offered (old clients never see the card, Q-PAY-33).
+    const capable = (code: string) => {
+      const m = spec?.find((x) => x.code === code);
+      return !m || capabilitiesNeeded(m).every((c) => capabilities.has(c));
+    };
     const methods = Object.values(r.objects)
-      .filter((o) => o.kind === 'payment_method' && (!routed || routed.includes(o.code)))
+      .filter((o) => o.kind === 'payment_method' && (!routed || routed.includes(o.code)) && capable(o.code))
       .map((o) => {
         const m = spec?.find((x) => x.code === o.code);
         const money = (v: number | undefined) => (v !== undefined && m?.limits.currency === countryCurrency ? { amount_minor: v, currency: countryCurrency } : null);
@@ -367,7 +420,8 @@ export class BillingService implements OnApplicationBootstrap {
     if (known) return this.replayCheckout(user, known, input, input.plan);
     // The catalogue (prices, currency, methods) of the paying account's country, never a coded country.
     const country = await this.accountCountry(input.account_type, input.account_id);
-    const catalog = await this.plans(country);
+    // The method must EXIST for the country whatever the client can do: a client that cannot pay it is told PAY-CLIENT-CAPABILITY below, not "unavailable".
+    const catalog = await this.plans(country, new Set(CLIENT_CAPABILITIES));
     const plan = catalog.plans.find((p) => p.code === input.plan);
     const refusal: Record<string, string> | null = !plan || !plan.purchasable ? { plan: 'formule non disponible à l’achat' } : !catalog.payment_methods.some((m) => m.code === input.method) ? { method: 'moyen de paiement non disponible' } : null;
     if (!plan || refusal) {
@@ -394,7 +448,11 @@ export class BillingService implements OnApplicationBootstrap {
         throw e;
       }
       try {
-        payer = this.payerFor(decision.loaded.methodVariant(input.method), input);
+        const variant = decision.loaded.methodVariant(input.method);
+        // BEFORE any insertion and before the payer's fields are asked: a client that cannot pay this method is told so (Q-PAY-33).
+        const missing = capabilitiesNeeded(variant).filter((c) => !input.capabilities?.has(c));
+        if (missing.length) throw Errors.business('PAY-CLIENT-CAPABILITY', 'Ce moyen de paiement n’est pas disponible sur cette version de l’application.', { method: input.method, missing });
+        payer = this.payerFor(variant, input);
       } catch (e) {
         await this.routing!.release(decision);
         throw e;
@@ -404,11 +462,12 @@ export class BillingService implements OnApplicationBootstrap {
     // a per-payer lock: concurrent checkouts of a payer are decided one after the other. The partial unique
     // index payments_open_payer_uq stays the last guard (two simultaneous checkouts give one payment).
     const labelOf = (code: string | null) => catalog.plans.find((p) => p.code === code)?.label ?? code ?? '';
-    // The state is reread HERE, outside the transaction (a rebuild queries and decrypts); inside, the verdict reads the registry as just read.
-    if (decision) await this.routing!.refreshState();
-    // A half-open breaker lets ONE payment through as the trial: if it ends before the call (replay, PAY-OPEN, refusal), the trial goes back.
+    // A half-open breaker lets ONE payment through as the trial: if it ends before the call (replay, PAY-OPEN, refusal, a failed reread), the
+    // trial goes back, ONCE, in the `finally` below (the lock is owned: only its token releases it). Entered BEFORE the reread (R-01 minor 1).
     let started = false;
     try {
+      // The state is reread HERE, outside the transaction (a rebuild queries and decrypts); inside, the verdict reads the registry as just read.
+      if (decision) await this.routing!.refreshState();
       for (let attempt = 0; ; attempt++) {
         const outcome = await this.ds.transaction(async (m): Promise<{ same?: Payment; created?: boolean; refused?: { code: 'limit' | 'suspended'; remaining?: number } }> => {
           // Another checkout of this payer holding the lock longer than 5 s: 409 PAY-RETRY, not a hanging request.
@@ -472,7 +531,6 @@ export class BillingService implements OnApplicationBootstrap {
         });
         if (outcome.same) return this.replayCheckout(user, outcome.same, input, input.plan);
         if (outcome.refused) {
-          if (decision) await this.routing!.release(decision);
           if (outcome.refused.code === 'limit') throw this.routing!.dailyLimitError(input.method, outcome.refused.remaining ?? 0, price.currency, decision!.limits);
           throw this.routing!.suspendedError(input.method);
         }
@@ -537,6 +595,54 @@ export class BillingService implements OnApplicationBootstrap {
     } finally {
       if (!started && decision) await this.routing!.release(decision);
     }
+  }
+
+  /**
+   * Capped test payment of an administrator (`paiement_plafonne`, I-07, B-06): a REAL payment with `purpose = 'test'` (no subscription, no
+   * entitlement, see `applyResult`), initiated by the very provider of the checkout with the connector and the version under test (approved or
+   * active: the routing table does not apply, the version is named). The amount cap of the mode was checked by the executor; the daily cap
+   * counts these payments (Q-PAY-31). The outcome does not feed the breaker (a test is not traffic). Idempotent by id: a retried test is the same
+   * payment, the aggregator is not called again.
+   */
+  async testCheckout(i: TestCheckoutInput): Promise<{ payment_id: string; status: string; step: AggStep }> {
+    if (!this.connectorMode()) throw Errors.business('PAY-AGG-TEST-KIND', 'Le paiement de test n’existe qu’en mode connecteur');
+    const repo = this.ds.getRepository(Payment);
+    const known = await repo.findOne({ where: { id: i.id } });
+    if (known) {
+      if (known.purpose !== 'test' || known.created_by !== i.actor_id) throw Errors.conflict('Cet identifiant est déjà utilisé', { rule: 'PAY-IDEMPOTENCY' });
+      const ok = known.status !== 'echoue';
+      return { payment_id: known.id, status: known.status, step: { name: 'initiate', ok, outcome: ok ? 'accepte' : 'refus_sur', latency_ms: 0, rule_index: null, error: null } };
+    }
+    // The registry as of NOW, rebuilt: a draft, a submission or an approval does not change the generation, so a code created a second ago
+    // would not be known to the provider yet.
+    await this.registry?.reload();
+    // Same gates as a real payment naming its aggregator: global halt, suspended or unavailable aggregator, open breaker (422 PAY-SUSPENDED).
+    await this.routing?.assertTestAdmissible(i.code);
+    await repo.insert({
+      id: i.id, payer_type: 'user', payer_id: i.actor_id, purpose: 'test', plan: null, period: null, amount_minor: i.amount_minor, currency: i.currency,
+      method: i.method, phone: i.phone, status: 'initie', created_by: i.actor_id, connector: i.code, connector_version: i.version, country: i.country,
+    });
+    const payment = (await repo.findOne({ where: { id: i.id } }))!;
+    const started = Date.now();
+    let init: Awaited<ReturnType<PaymentProvider['initiate']>> | null = null;
+    let failure: unknown = null;
+    try {
+      init = await this.provider.initiate(payment, { connector: i.code, version: i.version }, {});
+    } catch (e) {
+      failure = e;
+    }
+    const step = initiationStep(failure, Date.now() - started);
+    if (init) {
+      await this.settle(i.id, { status: 'en_attente', provider_ref: init.provider_ref }, { ussd_push: init.ussd_push, outcome: 'accepte', ...this.sealedRedirect(i.id, init.redirect_url) }, init.connector);
+      return { payment_id: i.id, status: 'en_attente', step };
+    }
+    const typed = failure instanceof PaymentProviderError ? failure : null;
+    const definitive = typed?.definitive === true;
+    const code = typed ? typed.code : (failure as Error | null)?.name === 'TimeoutError' ? 'timeout' : 'network';
+    this.logger.warn(`payment ${i.id} (test): initiation failed (${code})`);
+    // Sure refusal: nothing was debited. Otherwise the payer may still validate on the phone: the payment stays pending for the status poll.
+    await this.settle(i.id, { status: definitive ? 'echoue' : 'en_attente' }, { error_code: code, outcome: outcomeOfFailure(failure) }, i.code);
+    return { payment_id: i.id, status: definitive ? 'echoue' : 'en_attente', step };
   }
 
   private payOpen(open: Payment) {
@@ -898,13 +1004,57 @@ export class BillingService implements OnApplicationBootstrap {
     return name ? (this.registry?.peek(name, p.connector_version)?.keepFields ?? []) : [];
   }
 
+  /**
+   * What a refund does to the subscription (Q-PAY-29), IN the transaction that makes the payment `rembourse`:
+   *  - `droits_gardes`: the commercial gesture (`keep`), nothing changes;
+   *  - `sans_objet`: not a subscription payment, or no subscription;
+   *  - `a_verifier`: the subscription carries another plan than the payment (changed since) or has no end: nothing is subtracted;
+   *  - `droits_retires_jusqu_au` / `retour_gratuit` (audit action `droits_retires`): the paid period is subtracted from `expires_at`; still in the future: a new grace (usual delay); nothing left: the
+   *    subscription ends NOW without grace and the account is back on the free plan (data kept, read-only, RG-ABO-01).
+   * The trail is `audit_log` (entity subscription): `droits_retires` or `droits_gardes`.
+   */
+  async refundEffectOnSubscription(m: EntityManager, p: Payment, keep: { keep: boolean; reason?: string | null }, actor: AuthUser | null, now = new Date()): Promise<SubscriptionEffect> {
+    const none: SubscriptionEffect = { kind: 'sans_objet', subscription_id: null, expires_before: null, expires_after: null, rights_until: null, plan_after: null, reason: null };
+    if (p.purpose !== 'abonnement') return none;
+    const repo = m.getRepository(Subscription);
+    const sub = await repo.findOne({ where: { account_type: p.payer_type, account_id: p.payer_id }, lock: { mode: 'pessimistic_write' } });
+    if (!sub) return none;
+    const before = sub.expires_at;
+    const audit = (action: 'droits_retires' | 'droits_gardes', diff: Record<string, unknown>) =>
+      m.query(`INSERT INTO audit_log (entity, entity_id, action, actor_id, actor_role, diff) VALUES ('subscription', $1, $2, $3, $4, $5)`, [
+        sub.id, action, actor?.id ?? null, actor ? actor.platform_roles.join(',') : 'systeme', JSON.stringify(diff),
+      ]);
+    if (keep.keep) {
+      await audit('droits_gardes', { payment_id: p.id, reason: keep.reason ?? null });
+      return { kind: 'droits_gardes', subscription_id: sub.id, expires_before: before?.toISOString() ?? null, expires_after: before?.toISOString() ?? null, rights_until: before?.toISOString() ?? null, plan_after: sub.plan, reason: keep.reason ?? null };
+    }
+    if (sub.plan !== p.plan || !before) {
+      return { kind: 'a_verifier', subscription_id: sub.id, expires_before: before?.toISOString() ?? null, expires_after: before?.toISOString() ?? null, rights_until: before?.toISOString() ?? null, plan_after: sub.plan, reason: null };
+    }
+    const graceBefore = sub.grace_until;
+    const left = addPeriod(before, p.period, -1);
+    const ended = left <= now;
+    const expires = ended ? now : left;
+    const grace = ended ? now : new Date(left.getTime() + GRACE_DAYS * 86400_000);
+    sub.expires_at = expires;
+    sub.grace_until = grace;
+    await repo.save(sub);
+    const planAfter = ended ? FREE_PLAN_CODE : sub.plan;
+    await audit('droits_retires', {
+      payment_id: p.id, period: p.period, expires_before: before.toISOString(), expires_after: expires.toISOString(),
+      grace_before: graceBefore?.toISOString() ?? null, grace_after: grace.toISOString(), plan_after: planAfter,
+    });
+    return {
+      kind: ended ? 'retour_gratuit' : 'droits_retires_jusqu_au', subscription_id: sub.id, expires_before: before.toISOString(), expires_after: expires.toISOString(),
+      rights_until: ended ? null : expires.toISOString(), plan_after: planAfter, reason: null,
+    };
+  }
+
   private async activate(repo: import('typeorm').Repository<Subscription>, p: Payment): Promise<Subscription> {
     const now = new Date();
     let sub = await repo.findOne({ where: { account_type: p.payer_type, account_id: p.payer_id } });
     const startFrom = sub && sub.plan === p.plan && sub.expires_at && sub.expires_at > now ? sub.expires_at : now;
-    const expires = new Date(startFrom);
-    if (p.period === 'annuel') expires.setUTCFullYear(expires.getUTCFullYear() + 1);
-    else expires.setUTCMonth(expires.getUTCMonth() + 1);
+    const expires = addPeriod(startFrom, p.period, 1);
     const grace = new Date(expires.getTime() + GRACE_DAYS * 86400_000);
     if (!sub) sub = repo.create({ account_type: p.payer_type, account_id: p.payer_id });
     Object.assign(sub, {

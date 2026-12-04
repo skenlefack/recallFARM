@@ -94,6 +94,8 @@ describe('GET /v1/metrics', () => {
       'rf_reminders_recomputed_total',
       'rf_reminders_recompute_failures_total',
       'rf_payments_pending_webhook_oldest_seconds',
+      'rf_payment_redirect_refused_total',
+      'rf_payment_refusals_total',
       'rf_sync_cursor_lag',
       'rf_sync_cursor_hold_age_seconds',
       'process_cpu_user_seconds_total',
@@ -106,6 +108,7 @@ describe('GET /v1/metrics', () => {
     }
     expect(sample(r.text, 'rf_outbound_queue_depth', { channel: 'sms' })).toBe(0);
     expect(sample(r.text, 'rf_payments_pending_webhook_oldest_seconds')).toBe(0);
+    expect(sample(r.text, 'rf_payment_refusals_total', { rule: 'PAY-SUSPENDED', cause: 'disjoncteur' })).toBe(0); // the breaker alert sees the first refusal
     expect(sample(r.text, 'rf_sync_cursor_lag')).toBe(0); // initialised: no write transaction in flight
     expect(sample(r.text, 'rf_sync_cursor_hold_age_seconds')).toBe(0);
     expect(sample(r.text, 'rf_metrics_collect_failures_total', { gauge: 'sync_cursor_hold' })).toBe(0);
