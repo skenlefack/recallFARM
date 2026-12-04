@@ -45,7 +45,7 @@ Stockage et cycle de vie des agregateurs de paiement ecrits dans l'administratio
   Un test `paiement_plafonne` lance depuis une suite de tests n'est accepte que si le `fetch` du registre est remplace (faux agregateur) : jamais un hote reel.
 - Disjoncteur : le verrou de l'essai demi-ouvert est POSSEDE (valeur unique, relache par comparaison-suppression, `KvService.delIfEquals`) ; un essai
   trop lent ne libere jamais l'essai suivant.
-- Plafond journalier : `CAP_STATUSES` compte aussi `remboursement_en_cours` et `rembourse` (collecte brute, Q-PAY-33).
+- Plafond journalier : `CAP_STATUSES` compte aussi `remboursement_en_cours` et `rembourse` (collecte brute, Q-PAY-35).
 - Alertes D-01 : `rf_payment_redirect_refused_total{connector}` (R7, `PAY-REDIRECT-HOST`) et `rf_payment_refusals_total{cause="disjoncteur"}`.
 - Routes de secrets (**S-04**) : `payment_aggregator_secrets` ; `PaymentSecretVault.open` lit une ligne ; chaque ecriture qui change l'execution
   incremente `payment_config_state.generation` ET doit appeler `PaymentRegistry.invalidate()` apres commit (ou attendre 2 s).
