@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useRef, useState, type FormEvent } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { aggApi, type Aggregator, type SecretStatus } from '../../api/aggregators';
 import { Card, Dialog, EmptyState, Pill, useToast } from '../../components/ui';
 import { dateTime } from '../../lib/format';
@@ -9,13 +9,14 @@ import { ActionError, shortId } from './common';
 function SecretDialog({ code, secret, draft, onClose }: { code: string; secret: SecretStatus | null; draft: number | null; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  // La valeur vit dans ce champ seulement : videe des l'envoi, jamais copiee dans un etat, un cache ou une mutation.
-  const [value, setValue] = useState('');
+  // Champ NON controle : React ne recopie pas la valeur dans l'attribut `value` du DOM. Elle n'existe que dans le champ,
+  // lue a l'envoi puis videe ; seul un booleen « vide » est garde en etat. Jamais dans un etat, un cache ou une mutation.
+  const field = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [empty, setEmpty] = useState(false);
   const close = () => {
-    setValue('');
+    if (field.current) field.current.value = '';
     setError(null);
     setEmpty(false);
     onClose();
@@ -23,12 +24,13 @@ function SecretDialog({ code, secret, draft, onClose }: { code: string; secret: 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (pending || !secret || draft == null) return;
-    if (!value) {
+    const sent = field.current?.value ?? '';
+    if (!sent) {
       setEmpty(true);
       return;
     }
-    const sent = value;
-    setValue('');
+    setEmpty(false);
+    if (field.current) field.current.value = '';
     setPending(true);
     setError(null);
     try {
@@ -64,7 +66,7 @@ function SecretDialog({ code, secret, draft, onClose }: { code: string; secret: 
       <form id="agg-secret-form" className="stack" onSubmit={submit} noValidate autoComplete="off">
         <div className="field">
           <label htmlFor="agg-secret-value">{t('agg.secret.value')}</label>
-          <input id="agg-secret-value" className="input mono" type="password" autoComplete="new-password" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)} aria-invalid={empty} aria-describedby="agg-secret-help" data-autofocus />
+          <input id="agg-secret-value" className="input mono" type="password" autoComplete="new-password" spellCheck={false} ref={field} onChange={() => empty && setEmpty(false)} aria-invalid={empty} aria-describedby="agg-secret-help" data-autofocus />
           <span id="agg-secret-help" className={empty ? 'field-err' : 'muted small'}>
             {empty ? t('agg.secret.empty') : t('agg.secret.value.help')}
           </span>
@@ -75,9 +77,70 @@ function SecretDialog({ code, secret, draft, onClose }: { code: string; secret: 
   );
 }
 
+/** Import unique depuis l'environnement du serveur : confirmation, puis seuls les noms importes sont affiches. */
+function ImportDialog({ code, names, draft, open, onClose }: { code: string; names: string[]; draft: number | null; open: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [imported, setImported] = useState<string[] | null>(null);
+  const run = useMutation({
+    mutationFn: () => aggApi.importEnv(code, { version: draft!, names }),
+    onSuccess: () => {
+      setImported(names);
+      qc.invalidateQueries({ queryKey: ['admin-aggregator', code] });
+      qc.invalidateQueries({ queryKey: ['admin-aggregators'] });
+    },
+  });
+  const close = () => {
+    run.reset();
+    setImported(null);
+    onClose();
+  };
+  return (
+    <Dialog
+      open={open}
+      onClose={close}
+      size="sm"
+      title={t('agg.import.title')}
+      description={imported ? undefined : t('agg.import.body', { n: String(draft ?? '') })}
+      footer={
+        imported ? (
+          <button type="button" className="btn btn-primary" onClick={close}>
+            {t('agg.version.close')}
+          </button>
+        ) : (
+          <>
+            <button type="button" className="btn btn-ghost" onClick={close}>
+              {t('agg.cancel')}
+            </button>
+            <button type="button" className="btn btn-primary" disabled={run.isPending || draft == null} aria-busy={run.isPending} onClick={() => run.mutate()}>
+              {run.isPending ? t('agg.busy') : t('agg.import.confirm')}
+            </button>
+          </>
+        )
+      }
+    >
+      <div className="stack">
+        {imported ? (
+          <p role="status">{t('agg.import.done', { names: imported.join(', ') })}</p>
+        ) : (
+          <ul style={{ margin: 0, paddingLeft: 16 }}>
+            {names.map((n) => (
+              <li key={n} className="mono">
+                {n}
+              </li>
+            ))}
+          </ul>
+        )}
+        <ActionError error={run.error} />
+      </div>
+    </Dialog>
+  );
+}
+
 /** Etat des secrets : jamais leur valeur. Ecriture seule, rattachee au brouillon ouvert. */
 export default function SecretsCard({ agg, draft, canWrite }: { agg: Aggregator; draft: number | null; canWrite: boolean }) {
   const [editing, setEditing] = useState<SecretStatus | null>(null);
+  const [importing, setImporting] = useState(false);
+  const fromEnv = agg.secrets.filter((x) => x.source === 'env' && x.defined).map((x) => x.name);
   return (
     <Card id="agg-secrets" title={t('agg.card.secrets')} padded>
       <p className="muted small">{t('agg.secrets.help')}</p>
@@ -112,7 +175,15 @@ export default function SecretsCard({ agg, draft, canWrite }: { agg: Aggregator;
           ))}
         </ul>
       )}
+      {canWrite && fromEnv.length > 0 && (
+        <p>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={draft == null} onClick={() => setImporting(true)}>
+            {t('agg.import.button')}
+          </button>
+        </p>
+      )}
       {canWrite && draft == null && agg.secrets.length > 0 && <p className="muted small">{t('agg.secret.nodraft')}</p>}
+      <ImportDialog code={agg.code} names={fromEnv} draft={draft} open={importing} onClose={() => setImporting(false)} />
       <SecretDialog code={agg.code} secret={editing} draft={draft} onClose={() => setEditing(null)} />
     </Card>
   );
