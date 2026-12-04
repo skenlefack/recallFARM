@@ -47,6 +47,11 @@ const DICT: Record<Locale, Record<string, string>> = {
   },
 };
 
+/** Un module charge a la demande (console d'administration) ajoute ses textes sans alourdir le site public. */
+export function extendDict(l: Locale, entries: Record<string, string>): void {
+  Object.assign(DICT[l], entries);
+}
+
 let locale: Locale = 'fr';
 export function setLocale(l: Locale): void {
   locale = l;

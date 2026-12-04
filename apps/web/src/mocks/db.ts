@@ -113,6 +113,26 @@ export const users: MockUser[] = [
     farms: [],
     plan: 'institution',
   },
+  {
+    id: 'u-admin2',
+    phone: '+237690000010',
+    name: 'Second admin',
+    language: 'fr',
+    platform_roles: ['platform_admin'],
+    memberships: [],
+    farms: [],
+    plan: 'institution',
+  },
+  {
+    id: 'u-ops',
+    phone: '+237690000011',
+    name: 'Équipe exploitation',
+    language: 'fr',
+    platform_roles: ['ops'],
+    memberships: [],
+    farms: [],
+    plan: 'decouverte',
+  },
 ];
 
 export const meOf = (u: MockUser): Me => {
