@@ -190,7 +190,7 @@ describe('R-01 minor 3: external_ref of a manual refund is unique under concurre
     const refund = (id: string) => s.http.post(`/v1/admin/payments/${id}/manual-refund`).set(as(A)).send({ reason: 'Rembourse dans la console', external_ref: 'NK-CONCURRENT-1', refunded_on: day });
     const results = await Promise.all(ids.map((id) => refund(id)));
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
-    expect(rule(results.find((r) => r.status === 409)!)).toBe('PAY-REFUND-MANUAL-CONFLICT');
+    expect(rule(results.find((r) => r.status === 409)!)).toBe('PAY-REFUND-REF-USED'); // BE-A02-7: the other payment's reference is used
     const used = (await s.db.query(`SELECT count(*)::int AS n FROM payments WHERE raw->'refund'->>'external_ref' = 'NK-CONCURRENT-1'`)).rows[0].n;
     expect(used).toBe(1);
   });

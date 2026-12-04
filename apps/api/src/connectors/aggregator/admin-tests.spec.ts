@@ -117,7 +117,7 @@ describe('droits, version, limite de debit', () => {
     const { runner } = setup(replies);
     for (let i = 0; i < 5; i++) await runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, ADMIN);
     const e = await runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, ADMIN).catch((x) => x);
-    expect(e).toMatchObject({ status: 429, extra: { details: { retry_after_s: expect.any(Number) } } });
+    expect(e).toMatchObject({ status: 429, extra: { details: { rule: 'PAY-AGG-TEST-RATE', retry_after_s: expect.any(Number) } } });
     await expect(runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, OPS)).resolves.toMatchObject({ passed: true });
   });
 });
@@ -147,6 +147,39 @@ describe('paiement_plafonne', () => {
     t = setup([], 'active', { mode: 'production' });
     await expect(t.runner.run('nokash', dto, ADMIN)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-LIMIT' } } });
     expect(t.ports.testCheckout).not.toHaveBeenCalled();
+  });
+
+  it('BE-A02-9 : un moyen a redirection ou a champs du payeur (la carte) : 422 PAY-AGG-TEST-KIND reason redirection, avant le telephone ; le telephone est exige que sans redirection', async () => {
+    for (const variant of [{ redirect: true }, { payer_fields: [{ name: 'payer_name' }] }]) {
+      const t = setup([], 'active');
+      (t.ports.load as jest.Mock).mockImplementation(async () => {
+        const loaded = await (setup([], 'active').ports.load as jest.Mock)('nokash', 1);
+        loaded.client.descriptor.payment.methods = { carte: variant };
+        return loaded;
+      });
+      await expect(t.runner.run('nokash', { ...dto, method: 'carte', phone: undefined }, ADMIN)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-AGG-TEST-KIND', reason: 'redirection' } } });
+      expect(t.ports.testCheckout).not.toHaveBeenCalled();
+    }
+    const t = setup([], 'active');
+    await expect(t.runner.run('nokash', { ...dto, phone: undefined }, ADMIN)).rejects.toMatchObject({ status: 422, extra: { fields: { phone: 'requis' } } });
+  });
+
+  it('BE-A02-9 : sans sonde decrite, connexion = 422 PAY-AGG-TEST-KIND reason type_inconnu', async () => {
+    const t = setup([], 'active');
+    (t.ports.load as jest.Mock).mockImplementation(async () => {
+      const loaded = await (setup([], 'active').ports.load as jest.Mock)('nokash', 1);
+      delete loaded.client.descriptor.payment.probe;
+      return loaded;
+    });
+    await expect(t.runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1 }, ADMIN)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-AGG-TEST-KIND', reason: 'type_inconnu' } } });
+  });
+
+  it('BE-A02-9 : un rejeu (meme id) rend le rapport enregistre AVANT la limite de debit, sans rien envoyer', async () => {
+    const t = setup([], 'brouillon');
+    const stored = { id: TEST_ID, kind: 'connexion' as const, version: 1, sha256: 'a'.repeat(64), passed: true, ran_at: '2026-12-04T10:00:00.000Z', ran_by: ADMIN.id, payment_id: null, steps: [] };
+    (t.ports as { replay?: unknown }).replay = jest.fn(async () => stored);
+    for (let i = 0; i < 8; i++) await expect(t.runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1 }, ADMIN)).resolves.toEqual(stored);
+    expect(t.ports.load).not.toHaveBeenCalled();
   });
 
   it('montant non entier : 422 VALIDATION_ERROR, aucun paiement (revue m3)', async () => {

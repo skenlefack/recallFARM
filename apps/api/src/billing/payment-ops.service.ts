@@ -302,8 +302,7 @@ export class PaymentOpsService {
       outcome: raw.outcome ?? null,
       error_code: raw.error_code ?? null,
       poll: raw.poll ?? null,
-      refund: raw.refund ?? null,
-      subscription_effect: ((raw.refund ?? {}) as { subscription_effect?: unknown }).subscription_effect ?? null,
+      ...this.refundParts(p),
       needs_review: raw.needs_review === true,
     };
   }
@@ -357,7 +356,7 @@ export class PaymentOpsService {
       await repo.save(p);
       return { p, done: false };
     });
-    if (prepared.done) return { ...this.billing.serialize(prepared.p, 'admin'), refund: (prepared.p.raw as { refund?: unknown }).refund ?? null };
+    if (prepared.done) return this.refundView(prepared.p);
     const p = prepared.p;
     const refundId = (p.raw as { refund: { id: string } }).refund.id;
     await this.audit(p.id, 'refund_requested', user, { reason, refund_id: refundId, amount_minor: Number(p.amount_minor), currency: p.currency });
@@ -448,6 +447,17 @@ export class PaymentOpsService {
     return { keep_subscription: was, ...(was ? { keep_reason: recorded.keep_reason } : {}) };
   }
 
+  /** `refund` as documented (RefundView: the effect is NOT inside it) and `subscription_effect` beside it (AdminPaymentView, PaymentRefundView). */
+  private refundParts(p: Payment) {
+    const { subscription_effect: effect, ...refund } = (((p.raw ?? {}) as { refund?: Record<string, unknown> }).refund ?? {}) as Record<string, unknown>;
+    const has = ((p.raw ?? {}) as { refund?: unknown }).refund !== undefined;
+    return { refund: has ? refund : null, subscription_effect: effect ?? null };
+  }
+
+  private refundView(p: Payment) {
+    return { ...this.billing.serialize(p, 'admin'), ...this.refundParts(p) };
+  }
+
   private refUsed(): AppError {
     return Errors.conflict('Cette référence de remboursement est déjà utilisée pour un autre paiement.', { rule: 'PAY-REFUND-REF-USED', field: 'external_ref' });
   }
@@ -525,7 +535,7 @@ export class PaymentOpsService {
     });
     await this.audit(id, `refund_${refundPatch.status as string}`, user, refundPatch);
     const fresh = (await this.ds.getRepository(Payment).findOne({ where: { id } }))!;
-    return { ...this.billing.serialize(fresh, 'admin'), refund: (fresh.raw as { refund?: unknown }).refund ?? null };
+    return this.refundView(fresh);
   }
 
   /**

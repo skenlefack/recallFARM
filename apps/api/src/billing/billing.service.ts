@@ -420,7 +420,8 @@ export class BillingService implements OnApplicationBootstrap {
     if (known) return this.replayCheckout(user, known, input, input.plan);
     // The catalogue (prices, currency, methods) of the paying account's country, never a coded country.
     const country = await this.accountCountry(input.account_type, input.account_id);
-    const catalog = await this.plans(country);
+    // The method must EXIST for the country whatever the client can do: a client that cannot pay it is told PAY-CLIENT-CAPABILITY below, not "unavailable".
+    const catalog = await this.plans(country, new Set(CLIENT_CAPABILITIES));
     const plan = catalog.plans.find((p) => p.code === input.plan);
     const refusal: Record<string, string> | null = !plan || !plan.purchasable ? { plan: 'formule non disponible à l’achat' } : !catalog.payment_methods.some((m) => m.code === input.method) ? { method: 'moyen de paiement non disponible' } : null;
     if (!plan || refusal) {
@@ -828,7 +829,6 @@ export class BillingService implements OnApplicationBootstrap {
       paid_at: p.paid_at,
       created_at: p.created_at,
       events: paymentEvents(p.raw, view),
-      ...(view === 'admin' ? { subscription_effect: ((p.raw ?? {}) as { refund?: { subscription_effect?: SubscriptionEffect } }).refund?.subscription_effect ?? null } : {}),
     };
   }
 

@@ -73,7 +73,7 @@ describe('B2: connector mode without any route', () => {
     const admin = await login('+237690088001', ['platform_admin']);
     const view = await http.get('/v1/admin/payment-routing').set(as(admin)).expect(200);
     expect(view.body).toMatchObject({ source: 'aucune', routes: [], halted: null });
-    expect(view.body.warnings).toEqual([expect.stringMatching(/aucune route.*checkout est ferme/)]);
+    expect(view.body.warnings).toEqual([expect.objectContaining({ code: 'aucune_route', country: null, method: null, aggregator: null, message: expect.stringMatching(/Aucune route.*checkout est fermé/) })]);
     // The administration can still write: the endpoint answers (here a refusal for an unknown aggregator, not an outage).
     const put = await http
       .put('/v1/admin/payment-routing')
