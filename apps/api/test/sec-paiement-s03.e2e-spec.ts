@@ -1,7 +1,7 @@
 /**
  * S-03 (ADR-017 annexe STRIDE ; EF-ABO-01, RG-PAR-04) : tests negatifs de bout en bout VERTS des aujourd'hui.
  * Les tests qui attendent un branchement d'une autre tache (validateur I-06 lie au cycle, executeur I-07, client garde I-09,
- * registre B-02, analyseur I-03, rappels B-08) sont dans sec-paiement-s03.attente-e2e.ts, hors de la suite qui tourne.
+ * registre B-02, analyseur I-03, rappels B-08) sont dans sec-paiement-s03-attente.e2e-spec.ts, en it.failing.
  *
  * - Elevation : ops et eleveur n'ecrivent rien (cycle des versions, secrets, import) ; anonyme 401.
  * - Quatre yeux : l'auteur, l'auteur d'un secret, n'approuvent pas.
@@ -12,7 +12,7 @@
  */
 import { randomUUID } from 'crypto';
 import { validateAggregatorDescriptor } from '../src/connectors/aggregator-validation';
-import { API, as, bootSecStack, randomSecret, recordConnexion, rule, S03_TEMPLATE, s03Descriptor, SecStack, secretForms, Who } from './sec-paiement-boot';
+import { API, as, bootSecStack, markValidatorComplete, randomSecret, recordConnexion, rule, S03_TEMPLATE, s03Descriptor, SecStack, secretForms, Who } from './sec-paiement-boot';
 
 let s: SecStack;
 let A: Who;
@@ -98,16 +98,28 @@ describe('S-03 exfiltration par import-env : seules les variables declarees par 
   });
 });
 
-describe('S-03 quatre yeux : la meme personne n approuve pas', () => {
-  it('l auteur ne peut pas approuver ; C, qui a defini un secret du brouillon, non plus ; B oui', async () => {
+describe('S-03 verrou fail-closed (revue M1) : validateur incomplet -> ni soumission ni activation', () => {
+  it('validateur structurel lie : submit 422 PAY-AGG-VALIDATOR-INCOMPLETE, rien n est fige', async () => {
+    await s.http.put(`${API}/demo/versions/1`).set(as(A)).send({ descriptor: s03Descriptor(), mode: 'integration' }).expect(200);
     const k = randomSecret();
     values.push(k);
     await s.http.put(`${API}/demo/secrets/api_key`).set(as(C)).send({ version: 1, value: k }).expect(204);
     await recordConnexion(s, A, 'demo', 1);
+    expect(rule(await s.http.post(`${API}/demo/versions/1/submit`).set(as(A)).expect(422))).toBe('PAY-AGG-VALIDATOR-INCOMPLETE');
+    expect((await s.db.query(`SELECT v.state FROM payment_aggregator_versions v JOIN payment_aggregators a ON a.id = v.aggregator_id WHERE a.code = 'demo'`)).rows).toEqual([{ state: 'brouillon' }]);
+  });
+});
+
+describe('S-03 quatre yeux : la meme personne n approuve pas', () => {
+  it('l auteur ne peut pas approuver ; C, qui a defini un secret du brouillon, non plus ; B oui ; activation encore verrouillee sans validateur complet', async () => {
+    const restore = markValidatorComplete(s);
     await s.http.post(`${API}/demo/versions/1/submit`).set(as(A)).expect(200);
     expect(rule(await s.http.post(`${API}/demo/versions/1/approve`).set(as(A)).send({}).expect(422))).toBe('PAY-AGG-4YEUX');
     expect(rule(await s.http.post(`${API}/demo/versions/1/approve`).set(as(C)).send({}).expect(422))).toBe('PAY-AGG-4YEUX');
     await s.http.post(`${API}/demo/versions/1/approve`).set(as(B)).send({}).expect(200);
+    restore();
+    expect(rule(await s.http.post(`${API}/demo/versions/1/activate`).set(as(B)).send({ reason: 'verrou' }).expect(422))).toBe('PAY-AGG-VALIDATOR-INCOMPLETE');
+    expect((await s.db.query(`SELECT active_version FROM payment_aggregators WHERE code = 'demo'`)).rows[0].active_version).toBeNull();
   });
 });
 

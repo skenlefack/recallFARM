@@ -146,3 +146,18 @@ export async function recordConnexion(s: SecStack, by: Who, code: string, n: num
     [ids.aggregator, ids.version, sha256, by.id, JSON.stringify([{ name: 'probe', ok: true, http_status: 200, outcome: 'accepte' }])],
   );
 }
+
+/**
+ * Verrou fail-closed (revue S-04, M1) : la soumission et l'activation exigent le validateur COMPLET (I-06). Tant qu'il n'est pas lie,
+ * un test du cycle marque complet le validateur lie (memes controles) et retablit l'original ensuite. Rend la fonction de retour.
+ */
+export function markValidatorComplete(s: SecStack): () => void {
+  /* eslint-disable-next-line @typescript-eslint/no-var-requires */
+  const { AggregatorService } = require('../src/billing/aggregators/aggregator.service');
+  const agg = s.app.get(AggregatorService) as { validator: { isComplete?: boolean; validate: (d: unknown, c: unknown) => unknown } };
+  const bound = agg.validator;
+  agg.validator = { isComplete: true, validate: (d, c) => bound.validate(d, c) };
+  return () => {
+    agg.validator = bound;
+  };
+}

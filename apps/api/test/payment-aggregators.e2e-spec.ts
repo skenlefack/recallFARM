@@ -75,8 +75,9 @@ const fakeIntegrity = {
 let app: NestExpressApplication;
 let http: ReturnType<typeof request>;
 let db: Client;
-let svc: { integrity: unknown };
+let svc: { integrity: unknown; validator: { isComplete?: boolean; validate: (d: unknown, c: unknown) => unknown } };
 let originalIntegrity: unknown;
+let originalValidator: typeof svc.validator;
 const tokens: Record<string, { token: string; id: string }> = {};
 
 async function login(phone: string, roles: string[] = []) {
@@ -127,8 +128,12 @@ beforeAll(async () => {
   await app.init();
   await runSeed(app);
   http = request(app.getHttpServer()) as unknown as ReturnType<typeof request>;
-  svc = app.get(AggregatorService) as unknown as { integrity: unknown };
+  svc = app.get(AggregatorService) as unknown as typeof svc;
   originalIntegrity = svc.integrity;
+  // Fail-closed lock (S-04 revue M1): submit/activate need the COMPLETE validator (I-06, not bound yet). This file tests the lifecycle:
+  // it marks the bound validator complete, same checks. The lock itself is proved by test/sec-paiement-s03.e2e-spec.ts.
+  originalValidator = svc.validator;
+  svc.validator = { isComplete: true, validate: (d, c) => originalValidator.validate(d, c) };
   A = await login('+237690011001', ['platform_admin']);
   B = await login('+237690011002', ['platform_admin']);
   C = await login('+237690011003', ['platform_admin']);
@@ -137,7 +142,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  if (svc) svc.integrity = originalIntegrity;
+  if (svc) {
+    svc.integrity = originalIntegrity;
+    svc.validator = originalValidator;
+  }
   await app?.close();
   await db?.end();
 });

@@ -24,6 +24,8 @@ export class NoKeyringIntegrity implements IntegrityPort {
  * this binding through `DESCRIPTOR_VALIDATOR` without touching the lifecycle.
  */
 export class StructuralDescriptorValidator implements DescriptorValidatorPort {
+  /** Not the complete validator: submission and activation stay locked (PAY-AGG-VALIDATOR-INCOMPLETE). */
+  readonly isComplete = false;
   validate(descriptor: unknown): DescriptorIssue[] {
     const d = descriptor as Record<string, unknown>;
     const out: DescriptorIssue[] = [];
