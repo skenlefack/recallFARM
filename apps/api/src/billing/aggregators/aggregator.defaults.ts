@@ -6,7 +6,7 @@ import {
 } from './aggregator.types';
 
 /**
- * Integrity port used while the sealed box of S-01 is not bound: there is no key, so nothing is signed and nothing verifies.
+ * Integrity port used while the sealed box of S-01 is not bound: there is no key, so nothing is signed and nothing verifies (verify throws: the verdict is "keyring", not "altered").
  * Submission then answers PAY-AGG-KEYRING instead of recording an unsigned version. NOT a stand-in: it refuses.
  */
 export class NoKeyringIntegrity implements IntegrityPort {
@@ -14,7 +14,7 @@ export class NoKeyringIntegrity implements IntegrityPort {
     throw new KeyringUnavailableError();
   }
   verify(): boolean {
-    return false;
+    throw new KeyringUnavailableError();
   }
 }
 

@@ -103,7 +103,7 @@ export function integrityPayload(aggregatorId: string, version: number, c: Versi
   };
 }
 
-const SECRET_REF = /\$\{secret:([a-z][a-z0-9_]{0,40})\}/g;
+const SECRET_REF = /\$\{secret:([a-z0-9_]{1,40})\}/g;
 
 /** Names of the secrets a descriptor refers to (`${secret:name}`), sorted, without duplicates. Reads strings at every depth. */
 export function secretRefs(descriptor: unknown): string[] {

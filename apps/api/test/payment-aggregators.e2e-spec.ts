@@ -16,6 +16,7 @@ import { check, OPENAPI } from './openapi-contract';
 import { RESET_SQL, appUrl } from './db-harness';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
+// A recognisable string placed in the stored envelope (as the sealed value would be): it must never come back in any answer or journal line.
 const SECRET_VALUE = 'zz-secret-value-never-in-a-journal-0123456789';
 const TEMPLATES = mkdtempSync(join(tmpdir(), 'rf-templates-'));
 writeFileSync(
@@ -136,6 +137,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (svc) svc.integrity = originalIntegrity;
   await app?.close();
   await db?.end();
 });
@@ -157,8 +159,8 @@ async function setSecret(by: { id: string }, generationNo: number, versionNo: nu
   const v = versionNo === null ? null : (await db.query(`SELECT id FROM payment_aggregator_versions WHERE aggregator_id = $1 AND version = $2`, [aggregator, versionNo])).rows[0].id;
   await db.query(
     `INSERT INTO payment_aggregator_secrets (id, aggregator_id, name, generation, version_id, envelope, kid, hint, set_by)
-     VALUES ($1, $2, 'api_key', $3, $4, 'rfsb1.k1.a.b.c.d', 'k1', 'cdef', $5)`,
-    [randomUUID(), aggregator, generationNo, v, by.id],
+     VALUES ($1, $2, 'api_key', $3, $4, $6, 'k1', 'cdef', $5)`,
+    [randomUUID(), aggregator, generationNo, v, by.id, `rfsb1.k1.a.b.c.${SECRET_VALUE}`],
   );
 }
 
@@ -309,7 +311,7 @@ describe('EF-ABO-01 payment aggregators: drafts, submission, four eyes, activati
     const g0 = await generation();
     await db.query(`UPDATE payment_aggregator_versions SET integrity = $2 WHERE aggregator_id = $1 AND version = 1`, [aggId, '0'.repeat(64)]);
     const tampered = await http.post(`${API}/${CODE}/versions/1/activate`).set(as(A)).send({ reason: 'mise en service' }).expect(422);
-    expect(tampered.body.error.details.rule).toBe('PAY-AGG-KEYRING');
+    expect(tampered.body.error.details.rule).toBe('PAY-AGG-INTEGRITY');
     expect(await generation()).toBe(g0);
     const view = (await http.get(`${API}/${CODE}/versions/1`).set(as(OPS))).body;
     expect(view.integrity_ok).toBe(false);
@@ -376,7 +378,10 @@ describe('EF-ABO-01 payment aggregators: drafts, submission, four eyes, activati
     // Author of v1 (A) and its editor (B) and its secret setter (C) cannot re-approve it.
     for (const who of [A, B, C]) expect((await http.post(`${API}/${CODE}/versions/1/approve`).set(as(who)).send({}).expect(422)).body.error.details.rule).toBe('PAY-AGG-4YEUX');
     const D = tokens['+237690011006'];
-    const re = await http.post(`${API}/${CODE}/versions/1/approve`).set(as(D)).send({ comment: 'retour a la v1' }).expect(200);
+    // D approved v1 the first time: a rollback needs somebody new (E).
+    expect((await http.post(`${API}/${CODE}/versions/1/approve`).set(as(D)).send({}).expect(422)).body.error.details.rule).toBe('PAY-AGG-4YEUX');
+    const E = await login('+237690011007', ['platform_admin']);
+    const re = await http.post(`${API}/${CODE}/versions/1/approve`).set(as(E)).send({ comment: 'retour a la v1' }).expect(200);
     expect(re.body.state).toBe('approuvee');
     // The open (approuvee) v1 blocks any new draft.
     await http.post(`${API}/${CODE}/versions`).set(as(B)).send({ id: randomUUID() }).expect(409);
@@ -421,6 +426,29 @@ describe('EF-ABO-01 payment aggregators: drafts, submission, four eyes, activati
   });
 });
 
+describe('EF-ABO-01 payment aggregators: submitter, races', () => {
+  it('the submitter cannot approve what he submitted, and two approvals (or two activations) at once give one winner and one 409', async () => {
+    const E = tokens['+237690011007'];
+    const D = tokens['+237690011006'];
+    const F = await login('+237690011008', ['platform_admin']);
+    const draft = await http.post(`${API}/${CODE}/versions`).set(as(B)).send({ id: randomUUID() }).expect(201);
+    await recordConnexion(draft.body.version, draft.body.sha256);
+    // E submits a draft written by B: E now counts among the authors.
+    const sub = await http.post(`${API}/${CODE}/versions/${draft.body.version}/submit`).set(as(E)).expect(200);
+    expect(sub.body.editors).toEqual(expect.arrayContaining([B.id, E.id]));
+    expect((await http.post(`${API}/${CODE}/versions/${draft.body.version}/approve`).set(as(E)).send({}).expect(422)).body.error.details.rule).toBe('PAY-AGG-4YEUX');
+    const approvals = await Promise.all([D, F].map((who) => http.post(`${API}/${CODE}/versions/${draft.body.version}/approve`).set(as(who)).send({})));
+    expect(approvals.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(approvals.find((r) => r.status === 409)?.body.error.details.rule).toBe('PAY-AGG-STATE');
+    const g = await generation();
+    const acts = await Promise.all([A, B].map((who) => http.post(`${API}/${CODE}/versions/${draft.body.version}/activate`).set(as(who)).send({ reason: 'course' })));
+    expect(acts.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await generation()).toBe(g + 1);
+    const states = (await http.get(`${API}/${CODE}/versions`).set(as(OPS))).body.data.map((v: { state: string }) => v.state);
+    expect(states.filter((x: string) => x === 'active').length).toBe(1);
+  });
+});
+
 describe('EF-ABO-01 payment aggregators: journal (audit_log), no secret value anywhere', () => {
   it('journals every action with actor and role, paginated, newest first, and no descriptor nor secret in any diff', async () => {
     const all = await audit(aggId);
@@ -448,6 +476,9 @@ describe('EF-ABO-01 payment aggregators: journal (audit_log), no secret value an
     expect(n).toBe(all.length);
     await http.get(`${API}/${CODE}/journal?cursor=abc`).set(as(OPS)).expect(422);
     await http.get(`${API}/${CODE}/journal?limit=0`).set(as(OPS)).expect(422);
-    expect(originalIntegrity).toBeDefined();
+    // The service was given a test HMAC port: the bound default is the refusing one (no key, nothing signed).
+    expect((originalIntegrity as object).constructor.name).toBe('NoKeyringIntegrity');
+    expect(JSON.stringify([p1.body, p2.body])).not.toContain(SECRET_VALUE);
+    expect(JSON.stringify((await http.get(`${API}/${CODE}`).set(as(OPS))).body)).not.toContain(SECRET_VALUE);
   });
 });

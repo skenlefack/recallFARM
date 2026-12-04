@@ -5,6 +5,7 @@
 import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { VERSION_STATE_TRANSITIONS } from '../../database/migrations/1761500000021-PaymentAggregators';
 import { diffPaths } from './aggregator.service';
 import { FileTemplateSource, NoKeyringIntegrity, StructuralDescriptorValidator } from './aggregator.defaults';
 import { canonicalJson, integrityPayload, KeyringUnavailableError, secretRefs, VersionContent, versionFingerprint } from './aggregator.types';
@@ -52,8 +53,8 @@ describe('canonicalJson, fingerprint, integrity payload', () => {
 
 describe('secretRefs', () => {
   it('lists every ${secret:name} at any depth, sorted, once, and ignores ${env:} and ${param:}', () => {
-    const d = { auth: { key: '${secret:i_space_key}' }, headers: ['x ${secret:app_space_key} y', '${env:NOKASH_X}', '${param:country}'], deep: { a: { b: '${secret:i_space_key}-${secret:Bad}' } }, n: 3 };
-    expect(secretRefs(d)).toEqual(['app_space_key', 'i_space_key']);
+    const d = { auth: { key: '${secret:i_space_key}' }, headers: ['x ${secret:app_space_key} y', '${env:NOKASH_X}', '${param:country}'], deep: { a: { b: '${secret:i_space_key}-${secret:Bad}-${secret:1key}' } }, n: 3 };
+    expect(secretRefs(d)).toEqual(['1key', 'app_space_key', 'i_space_key']);
     expect(secretRefs(null)).toEqual([]);
   });
 });
@@ -78,7 +79,7 @@ describe('state machines (workflow engine)', () => {
   });
 
   it('the version graph is the one of the database trigger rf_payment_version_guard', () => {
-    const allowed = new Set(['brouillon>soumise', 'soumise>approuvee', 'soumise>brouillon', 'approuvee>active', 'active>retiree', 'retiree>approuvee']);
+    const allowed = new Set(VERSION_STATE_TRANSITIONS.map(([a, b]) => `${a}>${b}`));
     const fromEngine = new Set(VERSION_WORKFLOW.transitions.map((t) => t.from.map((f) => `${f}>${t.to}`)).flat());
     expect(fromEngine).toEqual(allowed);
   });
@@ -134,7 +135,7 @@ describe('defaults bound until S-01 and I-06', () => {
   it('without a keyring nothing is signed and nothing verifies', () => {
     const i = new NoKeyringIntegrity();
     expect(() => i.sign()).toThrow(KeyringUnavailableError);
-    expect(i.verify()).toBe(false);
+    expect(() => i.verify()).toThrow(KeyringUnavailableError);
   });
 
   it('the structural validator wants base_url in https, inbound_auth and payment', () => {

@@ -3,7 +3,8 @@ import { validateTransition, workflowErrors } from '../../params/engine/workflow
 /**
  * State machines of the aggregators (dossier 01 section 5, ADR-017 D5), declared as data and run by the workflow engine
  * (ENGINES.md section 7, same engine as the packs): no `if` on a state elsewhere in the module. The database trigger
- * `rf_payment_version_guard` enforces the same graph (defence in depth); `aggregator.workflows.spec.ts` keeps both equal.
+ * `rf_payment_version_guard` enforces the same graph (defence in depth), generated from `VERSION_STATE_TRANSITIONS` (migration 021);
+ * `aggregator.spec.ts` compares the engine to that constant.
  * Guards are expressions of the shared language over `subject`.
  *
  * `abandonnee` exists only because the engine requires a final state: no transition reaches it (a version is never

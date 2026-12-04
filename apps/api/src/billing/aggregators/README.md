@@ -37,3 +37,11 @@ Stockage et cycle de vie des agregateurs de paiement ecrits dans l'administratio
 `down` recopie `connector_version` et `country` dans `payments.raw`, supprime colonnes et index, puis DEPLACE les 7 tables dans le schema
 `rf_backup_payment` (aucun secret perdu) ; le `up` suivant les reprend. Le harnais e2e (`test/db-harness.ts`) ne connait que `rf_backup` : voir
 `docs/plan/requests.md`.
+
+## Notes
+- L'etat `abandonnee` du workflow de version n'existe que parce que le moteur exige un etat final : aucune transition n'y mene.
+- Decision de revue `renvoye` (contrat) ; l'action de journal est `renvoi` (enum du journal du contrat).
+- Refus d'activation : `PAY-AGG-KEYRING` (cle absente ou inutilisable) ou `PAY-AGG-INTEGRITY` (HMAC altere).
+- Droits de `rf_app` (app-role.ts) : pas de DELETE sur versions et secrets, pas d'UPDATE de `kid`/`envelope` (rewrap sous le proprietaire),
+  `payment_aggregator_tests` en ajout seul (INSERT sans `id` ni `created_at`).
+- Remplissage de `payments` : sur une grosse base, creer les deux index a la main avec CONCURRENTLY (comme pour la 011).

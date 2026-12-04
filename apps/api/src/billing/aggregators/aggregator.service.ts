@@ -155,6 +155,22 @@ export class AggregatorService {
     this.admin(user);
     const params = this.cleanParams(input.params);
     const label = input.label.trim();
+    try {
+      return await this.createOnce(user, input, params, label);
+    } catch (e) {
+      // Two requests with the same id at once: the loser answers like a replay (idempotent POST).
+      if ((e as { code?: string }).code === '23505' && (e as { constraint?: string }).constraint === 'payment_aggregators_pkey') {
+        return this.tx(async (m) => {
+          const same = await m.findOneOrFail(PaymentAggregator, { where: { id: input.id } });
+          if (same.code !== input.code) throw Errors.conflict('Identifiant deja utilise par un autre agregateur', { rule: 'PAY-AGG-ID' });
+          return { created: false, view: await this.fullView(m, same) };
+        });
+      }
+      throw e;
+    }
+  }
+
+  private async createOnce(user: AuthUser, input: CreateAggregatorInput, params: Record<string, string>, label: string) {
     return this.tx(async (m) => {
       const same = await m.findOne(PaymentAggregator, { where: { id: input.id } });
       if (same) {
@@ -301,8 +317,10 @@ export class AggregatorService {
       const passed = await m.findOne(PaymentAggregatorTest, { where: { aggregator_id: a.id, version_id: v.id, kind: 'connexion', passed: true, sha256 } });
       if (!passed) throw this.refuse({ rule: 'PAY-AGG-TEST-REQUIRED', message: 'Test « connexion » reussi requis sur le contenu actuel', details: { sha256 } });
       const signed = this.sign(integrityPayload(a.id, v.version, content));
+      // The submitter answers for the content too: he can no more approve it (four eyes).
+      const editors = v.editors.includes(user.id) ? v.editors : [...v.editors, user.id];
       await m.update(PaymentAggregatorVersion, { id: v.id }, {
-        state: 'soumise', secret_generations: generations, sha256, integrity: signed.integrity, integrity_kid: signed.integrity_kid, submitted_at: new Date(), updated_by: user.id,
+        editors, state: 'soumise', secret_generations: generations, sha256, integrity: signed.integrity, integrity_kid: signed.integrity_kid, submitted_at: new Date(), updated_by: user.id,
       });
       await this.audit(m, a, user, 'soumission', { version: v.version, sha256, kid: signed.integrity_kid, mode: v.mode });
       return this.versionView(m, a, await this.versionOf(m, a, n));
@@ -315,8 +333,9 @@ export class AggregatorService {
     return this.tx(async (m) => {
       const a = await this.lock(m, code);
       const v = await this.versionOf(m, a, n);
-      const independent = !(await this.authors(m, a, v)).has(user.id);
       const transition = v.state === 'retiree' ? 'reapprove' : 'approve';
+      // A rollback needs a NEW approval: not the one who approved this version before (the trigger says the same).
+      const independent = !(await this.authors(m, a, v)).has(user.id) && !(transition === 'reapprove' && v.approved_by === user.id);
       this.move(VERSION_WORKFLOW, v, transition, { independent }, { guard: { rule: 'PAY-AGG-4YEUX', message: 'Quatre yeux : l’approbation doit venir d’une autre personne que celles qui ont ecrit la version ou defini ses secrets' } });
       const reviews = [...v.reviews, { reviewer_id: user.id, decision: 'approuve' as const, ...(comment ? { comment } : {}), at: new Date().toISOString() }];
       await this.stillOpenElsewhere(m, a, v);
@@ -350,9 +369,9 @@ export class AggregatorService {
       const a = await this.lock(m, code);
       const v = await this.versionOf(m, a, n);
       this.move(VERSION_WORKFLOW, v, 'activate', {});
-      if (!this.integrityOk(a, v)) {
-        throw this.refuse({ rule: 'PAY-AGG-KEYRING', message: 'Cle maitresse absente ou empreinte d’integrite invalide : activation refusee' });
-      }
+      const verdict = this.integrityVerdict(a, v);
+      if (verdict === 'keyring') throw this.refuse({ rule: 'PAY-AGG-KEYRING', message: 'Cle maitresse absente ou inutilisable : activation refusee' });
+      if (verdict === 'integrity') throw this.refuse({ rule: 'PAY-AGG-INTEGRITY', message: 'Empreinte d’integrite invalide (version alteree) : activation refusee' });
       const rows = await m.find(PaymentAggregatorSecret, { where: { aggregator_id: a.id }, select: { name: true, generation: true } });
       const missing = Object.entries(v.secret_generations).filter(([name, g]) => !rows.some((r) => r.name === name && r.generation === g)).map(([name]) => name);
       if (missing.length) throw this.refuse({ rule: 'PAY-AGG-SECRET-MISSING', message: `Secrets manquants : ${missing.join(', ')}`, details: { missing } });
@@ -470,15 +489,20 @@ export class AggregatorService {
     }
   }
 
-  private integrityOk(a: PaymentAggregator, v: PaymentAggregatorVersion): boolean {
-    if (!v.integrity || !v.integrity_kid) return false;
+  /** `keyring`: the key cannot be used (absent, not loaded); `integrity`: the key works and the HMAC does not match (altered row). */
+  private integrityVerdict(a: PaymentAggregator, v: PaymentAggregatorVersion): 'ok' | 'keyring' | 'integrity' {
+    if (!v.integrity || !v.integrity_kid) return 'integrity';
     const content: VersionContent = { descriptor: v.descriptor, mode: v.mode, params: v.params, secret_generations: v.secret_generations };
     try {
-      return this.integrity.verify(integrityPayload(a.id, v.version, content), v.integrity, v.integrity_kid);
+      return this.integrity.verify(integrityPayload(a.id, v.version, content), v.integrity, v.integrity_kid) ? 'ok' : 'integrity';
     } catch (e) {
       this.log.error(`verification d'integrite impossible (${a.code} v${v.version}) : ${(e as Error).message}`);
-      return false;
+      return 'keyring';
     }
+  }
+
+  private integrityOk(a: PaymentAggregator, v: PaymentAggregatorVersion): boolean {
+    return this.integrityVerdict(a, v) === 'ok';
   }
 
   private checkMode(mode: string | null): void {
