@@ -34,7 +34,13 @@ export interface SchedulerReport {
   sent: number;
   capped: number;
   push: number;
+  /** Reminders left for the next pass because the lock deadline was near. */
+  deferred?: number;
 }
+
+/** Lock of one pass, and the margin kept before its expiry (no SMS may still be in flight then). */
+const LOCK_TTL_MS = 55_000;
+const LOCK_MARGIN_MS = 5_000;
 
 /** True when HH:MM `t` is inside a quiet window that may wrap midnight. */
 export function inQuietHours(t: string, q?: { start: string; end: string }): boolean {
@@ -87,14 +93,20 @@ export class NotificationsScheduler {
   async tick(): Promise<void> {
     if (!config().schedulerEnabled) return;
     try {
-      const r = await this.kv.withLock('scheduler:notifications', 55_000, () => this.runOnce());
-      if (r && r.sent + r.capped + r.push > 0) this.logger.log(`notifications: ${JSON.stringify(r)}`);
+      const r = await this.kv.withLock('scheduler:notifications', LOCK_TTL_MS, () => this.runOnce(new Date(), Date.now() + LOCK_TTL_MS - LOCK_MARGIN_MS));
+      if (r && r.sent + r.capped + r.push + (r.deferred ?? 0) > 0) this.logger.log(`notifications: ${JSON.stringify(r)}`);
     } catch (e) {
       this.logger.error(`scheduler failed: ${(e as Error).message}`);
     }
   }
 
-  async runOnce(now = new Date()): Promise<SchedulerReport> {
+  /**
+   * One pass. `deadline` (epoch ms, default: start + lock TTL - margin): no SMS is started that could end
+   * after it; the remaining groups are not journaled and wait for the next pass (revue P1.3 B1).
+   */
+  async runOnce(now = new Date(), deadline: number = Date.now() + LOCK_TTL_MS - LOCK_MARGIN_MS): Promise<SchedulerReport> {
+    // Connectors that answered 429/5xx in this pass: no immediate retry for the following messages.
+    const throttled = new Set<string>();
     const tz = config().tz;
     const today = dateIn(now, tz);
     const localTime = timeIn(now, tz);
@@ -181,12 +193,18 @@ export class NotificationsScheduler {
       group.push(e);
     }
 
+    const deferred = new Set<Eligible>();
     for (const [, group] of smsGroups) {
       const first = group[0];
       const channel: 'sms' | 'whatsapp' = first.entry.channels.includes('whatsapp') ? 'whatsapp' : 'sms';
       // Skip items already sent on this channel
       const unsent = group.filter((e) => !e.doneCh.has(channel));
       if (!unsent.length) continue;
+      // Too close to the end of the lock: nothing journaled, the next pass sends it (same reminder, one message).
+      if (deferred.size || !this.messaging.canStart(channel, deadline)) {
+        unsent.forEach((e) => deferred.add(e));
+        continue;
+      }
 
       // RG-NOT-02 daily cap
       const sentToday = await this.messaging.smsSentToday(first.row.phone, startOfDay);
@@ -210,7 +228,10 @@ export class NotificationsScheduler {
       const text = lines.length === 1 ? lines[0] : lines.join('\n');
 
       // Send one grouped SMS, journaled against the first reminder
-      const msg = await this.messaging.send({ phone: first.row.phone, text, channel, template_code: 'rappel_sms', user_id: first.row.owner_id, reminder_id: first.row.id, organisation_id: first.row.organisation_id, plan_offset: first.entry.offset, lang: first.lang });
+      const msg = await this.messaging.send(
+        { phone: first.row.phone, text, channel, template_code: 'rappel_sms', user_id: first.row.owner_id, reminder_id: first.row.id, organisation_id: first.row.organisation_id, plan_offset: first.entry.offset, lang: first.lang },
+        { deadline, throttled },
+      );
       if (msg.status === 'envoye') {
         await this.messaging.incrementUsage(account.t, account.id, period);
         report.sent++;
@@ -222,7 +243,9 @@ export class NotificationsScheduler {
     }
 
     // ---- Phase 4: mark reminders as sent ----
+    if (deferred.size) report.deferred = deferred.size;
     for (const e of eligible) {
+      if (deferred.has(e)) continue;
       if (e.row.status === 'a_venir') {
         await this.ds.query(`UPDATE reminders SET status = 'envoye', sent_at = now() WHERE id = $1 AND status = 'a_venir'`, [e.row.id]);
       }

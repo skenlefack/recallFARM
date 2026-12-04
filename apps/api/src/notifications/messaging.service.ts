@@ -1,11 +1,17 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { dbOf, TxContext } from '../common/tx-context';
 import { OutboundMessage } from '../database/entities';
 import { MetricsService } from '../metrics/metrics.service';
-import { SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
+import { SendOptions, SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
 
 export type DeliveryStatus = 'delivre' | 'echoue' | 'envoye';
+
+/** Run-level send options (the journal id is set by the service). */
+export type RunOptions = Omit<SendOptions, 'message_id'>;
+
+/** `rf_sms_sent_total{status}`: sent, accepted pending (202), failed, unknown outcome (e.g. 409 on a replayed key). */
+const SMS_METRIC_STATUSES = ['sent', 'pending', 'failed', 'unknown'] as const;
 
 export interface OutboundInput {
   channel: 'sms' | 'whatsapp' | 'push';
@@ -25,6 +31,8 @@ export interface OutboundInput {
 /** Sends through the channel adapters and journals every message in outbound_messages (RG-NOT-02). */
 @Injectable()
 export class MessagingService {
+  private readonly logger = new Logger('Messaging');
+
   private get db() {
     return dbOf(this.ds);
   }
@@ -36,7 +44,13 @@ export class MessagingService {
     private readonly metrics: MetricsService,
   ) {
     // The series of the active SMS provider start at 0 (see MetricsService).
-    for (const status of ['sent', 'failed']) this.metrics.smsSent.inc({ provider: this.sms.name, status }, 0);
+    for (const status of SMS_METRIC_STATUSES) this.metrics.smsSent.inc({ provider: this.sms.name, status }, 0);
+  }
+
+  /** True when `deadline` leaves room for a first attempt of the channel provider (callers bound by a lock). */
+  canStart(channel: 'sms' | 'whatsapp', deadline: number, now: number = Date.now()): boolean {
+    const provider = channel === 'whatsapp' ? this.whatsapp : this.sms;
+    return now + (provider.attemptMs ?? 0) <= deadline;
   }
 
   get smsProviderName(): string {
@@ -63,24 +77,29 @@ export class MessagingService {
     );
   }
 
-  async send(input: OutboundInput): Promise<OutboundMessage> {
+  async send(input: OutboundInput, opts: RunOptions = {}): Promise<OutboundMessage> {
     if (input.channel === 'push') {
       // Push is delivered through the app inbox / sync in the MVP; journaled as sent.
       return this.record(input, 'envoye', { sent_at: new Date(), provider_ref: 'app' });
     }
-    return this.sendWith(input.channel === 'whatsapp' ? this.whatsapp : this.sms, input);
+    return this.sendWith(input.channel === 'whatsapp' ? this.whatsapp : this.sms, input, opts);
   }
 
   /**
    * Journals the message first ("en_file"), then sends it with the journal id as idempotency key
    * (`{{message_id}}`, m6), then stores the outcome. A delivery report can quote either reference.
+   * `opts` (deadline, throttled connectors) comes from a scheduler run bound by its lock.
    */
-  async sendWith(provider: SmsProvider | WhatsAppProvider, input: OutboundInput): Promise<OutboundMessage> {
+  async sendWith(provider: SmsProvider | WhatsAppProvider, input: OutboundInput, opts: RunOptions = {}): Promise<OutboundMessage> {
     const row = await this.record(input, 'en_file', { provider: provider.name });
     const deliver = async (): Promise<OutboundMessage> => {
-      const res = await provider.send(input.phone, input.text, { message_id: row.id });
+      const res = await provider.send(input.phone, input.text, { ...opts, message_id: row.id });
       const sent = res.status === 'envoye';
-      if (input.channel === 'sms') this.metrics.smsSent.inc({ provider: provider.name, status: sent ? 'sent' : 'failed' });
+      const metric = res.status === 'inconnu' ? 'unknown' : !sent ? 'failed' : res.pending ? 'pending' : 'sent';
+      if (input.channel === 'sms') this.metrics.smsSent.inc({ provider: provider.name, status: metric });
+      // A pending send can still fail at the provider without telling us (no status query yet): leave a trace (M1).
+      if (res.pending) this.logger.warn(`${provider.name}: message ${row.id} accepte en attente (ref ${res.provider_ref ?? '-'}), issue finale non suivie`);
+      if (res.status === 'inconnu') this.logger.warn(`${provider.name}: message ${row.id} d'issue inconnue (${res.error_code ?? '-'}), non relance`);
       Object.assign(row, {
         status: res.status,
         provider_ref: res.provider_ref ?? null,
@@ -124,7 +143,7 @@ export class MessagingService {
       `SELECT count(*)::int AS total,
               count(*) FILTER (WHERE r.priority IN ('haute','critique'))::int AS high
          FROM outbound_messages o LEFT JOIN reminders r ON r.id = o.reminder_id
-        WHERE o.recipient_phone = $1 AND o.channel IN ('sms','whatsapp') AND o.status IN ('envoye','delivre')
+        WHERE o.recipient_phone = $1 AND o.channel IN ('sms','whatsapp') AND o.status IN ('envoye','delivre','inconnu')
           AND o.template_code <> 'otp_sms' AND o.queued_at >= $2`,
       [phone, sinceIso],
     );
