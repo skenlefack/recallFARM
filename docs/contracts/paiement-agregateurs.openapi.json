@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — agregateurs de paiement configurables (fragment ADR-017)",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "description": "Fragment a fusionner dans apps/api/openapi.json par la tache A-02 apres B-07 (le fichier genere reste la source finale). Les chemins existants modifies (checkout, plans, check) sont decrits en entier ci-dessous avec leurs nouveaux schemas. x-roles : roles de plateforme autorises (platform_admin a toujours acces). Toute erreur suit ErrorView ; details.rule porte le code PAY-*. Les $ref vers schemas/ sont relatifs a docs/contracts."
   },
   "servers": [
@@ -1265,7 +1265,7 @@
       ],
       "post": {
         "operationId": "PaymentAggregatorSecrets_importEnv",
-        "summary": "Import unique depuis les variables d'environnement declarees par le modele (champ env, ex. NOKASH_I_SPACE_KEY) vers le magasin chiffre, rattache a un brouillon ; le brouillon passe de ${env:X} a ${secret:nom}. La variable reste une source de repli.",
+        "summary": "Import unique depuis les variables d'environnement declarees par le modele (champ env, ex. NOKASH_I_SPACE_KEY) vers le magasin chiffre, rattache a un brouillon ; le brouillon passe de ${env:X} a ${secret:nom} (R6). Apres test connexion reussi, la variable est purgee de connectors.env (runbook) : aucun repli sur l'environnement (Q-PAY-19).",
         "tags": [
           "payment-aggregators"
         ],
@@ -2471,7 +2471,7 @@
         "type": "object"
       },
       "AdminPaymentView": {
-        "description": "Defini dans apps/api/openapi.json (non repete) ; ajouts : connector_version, attempted_connectors, attempts, needs_review.reason double_confirmation.",
+        "description": "Defini dans apps/api/openapi.json (non repete) ; ajouts : connector_version, outcome (une seule tentative, pas de repli : Q-PAY-18).",
         "type": "object",
         "properties": {
           "connector_version": {
@@ -2480,35 +2480,16 @@
               "null"
             ]
           },
-          "attempted_connectors": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Connecteurs appeles pour ce paiement : un rappel de l'un d'eux est accepte ; une 2e confirmation par un autre passe needs_review (double_confirmation) pour remboursement manuel"
-          },
-          "attempts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "connector",
-                "outcome",
-                "at"
-              ],
-              "properties": {
-                "connector": {
-                  "type": "string"
-                },
-                "outcome": {
-                  "$ref": "#/components/schemas/OutcomeClass"
-                },
-                "at": {
-                  "type": "string",
-                  "format": "date-time"
-                }
+          "outcome": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeClass"
+              },
+              {
+                "type": "null"
               }
-            }
+            ],
+            "description": "Classe de la reponse de l'agregateur a l'initiation"
           }
         }
       },
@@ -3490,9 +3471,7 @@
               "fin_arret_global",
               "disjoncteur_ouvert",
               "disjoncteur_ferme",
-              "rechargement_echoue",
-              "repli_env",
-              "double_confirmation"
+              "rechargement_echoue"
             ]
           },
           "actor_id": {
@@ -3576,12 +3555,6 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "max_attempts": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 3,
-            "default": 2
-          },
           "breaker_window_s": {
             "type": "integer",
             "minimum": 30,
@@ -3611,7 +3584,7 @@
             "minimum": 5,
             "maximum": 25,
             "default": 25,
-            "description": "Temps total de toutes les tentatives d'une initiation (client mobile : receiveTimeout 40 s) ; chaque tentative recoit min(timeout_ms, reste)"
+            "description": "Delai maximal de l'initiation (une seule tentative ; client mobile : receiveTimeout 40 s) : min(timeout_ms, initiate_budget_s)"
           }
         },
         "description": "Bornes fixes. La tolerance des anciens secrets (secret_grace_h) n'est pas ici : reglage de deploiement PAYMENT_SECRET_GRACE_H, plafonne a 72 h."

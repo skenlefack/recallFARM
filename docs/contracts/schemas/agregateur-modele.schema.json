@@ -164,7 +164,7 @@
           "env": {
             "type": "string",
             "pattern": "^[A-Z0-9_]{1,64}$",
-            "description": "Variable d'environnement autorisee pour ce champ (R1 : seule cette variable, ou PAYMENT_ENV_ALLOWLIST, peut etre referencee par ${env:}). Source de l'import unique vers le magasin chiffre ; apres import, ${secret:} est exige (R6) et tout repli explicite sur ${env:} est journalise."
+            "description": "Variable d'environnement autorisee pour ce champ AVANT import (R1). Source de l'import unique vers le magasin chiffre ; ensuite ${secret:} seul (R6) et la variable est purgee de connectors.env (runbook, Q-PAY-19)."
           }
         },
         "if": {

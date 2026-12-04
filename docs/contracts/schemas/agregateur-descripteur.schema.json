@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://recallfarm.app/contracts/agregateur-descripteur.schema.json",
   "title": "Descripteur d'agregateur de paiement (ADR-002 etendu par ADR-017)",
-  "description": "ConnectorSpec limite au paiement pour les agregateurs stockes en base. Cles X1..X13 : extensions generiques d'ADR-017 (D8). Le validateur (connector.validation.ts) refuse AU MOINS ce que refuse ce schema, et applique en plus R1-R9 (ADR-017 D2) : R1 ${env:X} seulement si X est declare par le modele (fields[].env) ou couvert par PAYMENT_ENV_ALLOWLIST (422 PAY-AGG-ENV-FORBIDDEN, aussi a l'execution) ; R2 chaque chemin de secret_paths porte une reference (chaine composee admise) ; R3 pour un secret d'au moins 16 caracteres, aucune valeur ni aucun jeton (decoupe sur les caracteres non alphanumeriques) du descripteur n'est egal a sa valeur (422 PAY-AGG-LITERAL-SECRET ; pas de sous-chaine, pas d'oracle sur les secrets courts) ; R4 toute URL en https vers un hote de PAYMENT_ALLOWED_HOSTS ; R5 tout chemin lu par un rappel est signe dans chaque variante ; R6 apres import, ${secret:} exige ; R7 redirect_url dans redirect_hosts ; R8 un agregateur dont une regle porte failover: true doit lire webhook.payment_id (notre reference) ; R9 une reference ${secret:}/${env:} n'est admise QU'aux chemins secret_paths du modele (422 PAY-AGG-SECRET-REF).",
+  "description": "ConnectorSpec limite au paiement pour les agregateurs stockes en base. Cles X1..X13 : extensions generiques d'ADR-017 (D8). Le validateur (connector.validation.ts) refuse AU MOINS ce que refuse ce schema, et applique en plus R1-R9 (ADR-017 D2) : R1 ${env:X} seulement si X est declare par le modele (fields[].env) ou couvert par PAYMENT_ENV_ALLOWLIST (422 PAY-AGG-ENV-FORBIDDEN, aussi a l'execution) ; R2 chaque chemin de secret_paths porte une reference (chaine composee admise) ; R3 pour un secret d'au moins 16 caracteres, aucune valeur ni aucun jeton (decoupe sur les caracteres non alphanumeriques) du descripteur n'est egal a sa valeur (422 PAY-AGG-LITERAL-SECRET ; pas de sous-chaine, pas d'oracle sur les secrets courts) ; R4 toute URL en https vers un hote de PAYMENT_ALLOWED_HOSTS ; R5 tout chemin lu par un rappel est signe dans chaque variante ; R6 apres import d'un secret, seul ${secret:} est admis pour lui (aucun repli sur l'environnement, Q-PAY-19) ; R7 redirect_url dans redirect_hosts ; R8 failover: true refuse (Q-PAY-18) ; R9 une reference ${secret:}/${env:} n'est admise QU'aux chemins secret_paths du modele (422 PAY-AGG-SECRET-REF).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -449,7 +449,8 @@
               "failover": {
                 "type": "boolean",
                 "default": false,
-                "description": "Seulement avec class indisponible : autorise le repli du paiement en cours vers la route suivante. Le rappel tardif de cet agregateur reste accepte (attempted_connectors)."
+                "description": "DESACTIVE (PO 2026-12-04, Q-PAY-18) : seul false est admis. Reserve au lot qui implementera le repli automatique (attempted_connectors, double_confirmation) apres revue.",
+                "const": false
               }
             }
           }
@@ -461,7 +462,7 @@
       }
     },
     "outcomeClass": {
-      "description": "accepte : demande prise ; refus_sur : refus certain, rien debite, pas de repli, ne compte pas dans le disjoncteur ; indisponible : refus certain, compte dans le disjoncteur, repli seulement si la regle porte failover: true ; inconnu : on ne conclut pas (en_attente, statut interroge, jamais de repli) et COMPTE dans le disjoncteur (delai, 5xx, _UNKNOW : une panne lente ouvre le disjoncteur pour les paiements SUIVANTS).",
+      "description": "accepte : demande prise ; refus_sur : refus certain, rien debite ; indisponible : refus certain, compte dans le disjoncteur ; inconnu : on ne conclut pas (en_attente, statut interroge) et compte dans le disjoncteur. Aucune classe ne declenche de repli vers un autre agregateur (Q-PAY-18).",
       "enum": [
         "accepte",
         "refus_sur",

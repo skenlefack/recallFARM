@@ -26,10 +26,11 @@
       "Statut interrogeable au plus une fois toutes les 30 s par transaction, et seulement par l'identifiant NOKASH.",
       "Pas de remboursement natif. Pilote (decision PO 2026-12-04) : remboursements manuels, faits chez NOKASH puis enregistres dans l'admin ; le versement automatique (payout : code d'auth puis payout, jamais renvoye en doute) est une extension future du descripteur (pre, safe_retry, refund_webhook).",
       "Pas de liste des transactions : le rapprochement quotidien interroge le statut de chaque paiement.",
-      "Secrets : references ${env:NOKASH_*} (infra/providers/connectors.env, hors depot) ; ADR-017 D2 prevoit leur import unique dans le magasin chiffre, la variable restant source de repli.",
+      "Secrets : references ${env:NOKASH_*} (infra/providers/connectors.env, hors depot) jusqu'a leur import dans le magasin chiffre ; ensuite ${secret:} seul et purge des NOKASH_* (runbook, Q-PAY-19).",
       "Hypotheses a verifier sur reponses reelles (tache I-08, Q-PAY-16) AVANT toute route : statut en formulaire (la doc accepte query ou formulaire ; le formulaire evite la cle dans l'URL), enveloppe REQUEST_OK/_OK des statuts et options, hote de payment_url, chemin du solde.",
       "Signature du payin carte : user_phone est toujours fourni (le checkout exige un telephone) et signe tel quel (sign.empty = as_is) ; si NOKASH attend \"null\" pour un telephone absent, passer empty a missing (Q-PAY-16 c).",
-      "Les cles passent dans l'URL des appels d'auth et de solde (seule forme documentee) : les URL sortantes ne sont jamais journalisees ni renvoyees (S-02)."
+      "Les cles passent dans l'URL des appels d'auth et de solde (seule forme documentee) : les URL sortantes ne sont jamais journalisees ni renvoyees (S-02).",
+      "Pas de repli automatique vers un autre agregateur (PO 2026-12-04, Q-PAY-18) : bascule manuelle par suspension ou priorite."
     ]
   },
   "fields": [
@@ -282,8 +283,7 @@
               "message": {
                 "contains": "provider is not available"
               },
-              "class": "indisponible",
-              "failover": true
+              "class": "indisponible"
             },
             {
               "match": {
