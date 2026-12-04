@@ -1,8 +1,12 @@
 /** Small, dependency-free helpers used by the declarative connectors. */
+import type { RefResolver } from './ref-resolver';
 
+/** Template variables. A namespace is written in the name: {{method.payment_type}} reads vars['method.payment_type']. */
 export type Vars = Record<string, string | number | boolean | null | undefined>;
 
-const SINGLE_VAR = /^\{\{\s*([a-z0-9_]+)\s*\}\}$/i;
+/** Variable name, with optional namespaces: "amount", "method.payment_type". */
+const VAR_NAME = '[a-z0-9_]+(?:\\.[a-z0-9_]+)*';
+const SINGLE_VAR = new RegExp(`^\\{\\{\\s*(${VAR_NAME})\\s*\\}\\}$`, 'i');
 const ENV_REF = /\$\{env:([A-Z0-9_]+)\}/g;
 
 export class TemplateError extends Error {}
@@ -29,19 +33,19 @@ export function envRefs(value: unknown, out = new Set<string>()): Set<string> {
 }
 
 /** One pass over the template: values inserted for {{var}} are never rescanned for ${env:...}. */
-const TOKEN = /\{\{\s*([a-z0-9_]+)\s*\}\}|\$\{env:([A-Z0-9_]+)\}/gi;
+const TOKEN = new RegExp(`\\{\\{\\s*(${VAR_NAME})\\s*\\}\\}|\\$\\{env:([A-Z0-9_]+)\\}`, 'gi');
 
 function renderString(s: string, vars: Vars, encode?: (v: string) => string): string | number | boolean | null {
   const single = SINGLE_VAR.exec(s);
   if (single) {
-    if (!(single[1] in vars)) throw new TemplateError(`variable inconnue {{${single[1]}}}`);
+    if (!Object.hasOwn(vars, single[1])) throw new TemplateError(`variable inconnue {{${single[1]}}}`);
     const v = vars[single[1]];
     return v === undefined ? null : v;
   }
   return s.replace(TOKEN, (_m, name: string | undefined, envName: string | undefined) => {
     if (envName) return resolveEnv(`\${env:${envName}}`);
     const key = name as string;
-    if (!(key in vars)) throw new TemplateError(`variable inconnue {{${key}}}`);
+    if (!Object.hasOwn(vars, key)) throw new TemplateError(`variable inconnue {{${key}}}`);
     const v = vars[key];
     const text = v === undefined || v === null ? '' : String(v);
     return encode ? encode(text) : text;
@@ -67,9 +71,75 @@ export function renderText(template: string, vars: Vars, encode?: (v: string) =>
   return encode && SINGLE_VAR.test(template) ? encode(String(v)) : String(v);
 }
 
+/*
+ * Restricted rendering for aggregator descriptors stored in the database (ADR-017 D2, I-01).
+ * References ${secret:name}, ${param:name} and ${env:NAME} go through an injected RefResolver that knows the
+ * descriptor path of each value (R1, R9 at run time). One pass: an inserted value is never rescanned. Anything
+ * that looks like a reference but is not one of the three exact forms is refused.
+ */
+const RESTRICTED_TOKEN = new RegExp(`\\{\\{\\s*(${VAR_NAME})\\s*\\}\\}|\\$\\{([^}]*)\\}?`, 'gi');
+const REF_EXACT = /^(secret|param|env):([A-Za-z0-9_]+)$/;
+const REF_NAME = { secret: /^[a-z0-9_]{1,40}$/, param: /^[a-z0-9_]{1,40}$/, env: /^[A-Z0-9_]{1,64}$/ } as const;
+
+function restrictedString(s: string, vars: Vars, refs: RefResolver, path: string, encode?: (v: string) => string): string | number | boolean | null {
+  const single = SINGLE_VAR.exec(s);
+  if (single && !encode) {
+    if (!Object.hasOwn(vars, single[1])) throw new TemplateError(`${path} : variable inconnue {{${single[1]}}}`);
+    const v = vars[single[1]];
+    return v === undefined ? null : v;
+  }
+  // A lone surrogate ("\ud800") makes encodeURIComponent throw URIError: reported as a TemplateError, without the value.
+  const enc = (v: string): string => {
+    if (!encode) return v;
+    try {
+      return encode(v);
+    } catch {
+      throw new TemplateError(`${path} : valeur non encodable dans une URL`);
+    }
+  };
+  return s.replace(RESTRICTED_TOKEN, (m: string, name: string | undefined, inner: string | undefined) => {
+    if (name !== undefined) {
+      if (!Object.hasOwn(vars, name)) throw new TemplateError(`${path} : variable inconnue {{${name}}}`);
+      const v = vars[name];
+      return enc(v === undefined || v === null ? '' : String(v));
+    }
+    const ref = REF_EXACT.exec(inner ?? '');
+    if (!m.endsWith('}') || !ref || !REF_NAME[ref[1] as keyof typeof REF_NAME].test(ref[2]))
+      throw new TemplateError(`${path} : reference invalide (attendu \${secret:nom}, \${param:nom} ou \${env:NOM})`);
+    return enc(refs.resolve(ref[1] as 'secret' | 'param' | 'env', ref[2], path));
+  });
+}
+
+/** Renders a descriptor value at `path` (e.g. "payment.initiate.body"): objects and arrays extend the path. */
+export function renderRestricted(template: unknown, vars: Vars, refs: RefResolver, path: string): unknown {
+  if (typeof template === 'string') return restrictedString(template, vars, refs, path);
+  if (Array.isArray(template)) return template.map((t, i) => renderRestricted(t, vars, refs, `${path}.${i}`));
+  if (template && typeof template === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(template)) {
+      // A key with a dot (or empty) would make the path ambiguous for secret_paths (R9).
+      if (!k || k.includes('.')) throw new TemplateError(`${path} : cle vide ou contenant un point`);
+      out[k] = renderRestricted(v, vars, refs, `${path}.${k}`);
+    }
+    return out;
+  }
+  return template;
+}
+
+/** Renders a header (or any text) at `path`. */
+export function renderRestrictedText(template: string, vars: Vars, refs: RefResolver, path: string): string {
+  const v = restrictedString(template, vars, refs, path);
+  return v === null ? '' : String(v);
+}
+
+/** Renders a URL at `path`: every inserted value, variables AND references, is percent-encoded. */
+export function renderRestrictedUrl(template: string, vars: Vars, refs: RefResolver, path: string): string {
+  return String(restrictedString(template, vars, refs, path, encodeURIComponent));
+}
+
 /** True when a templated value (string, object, array) uses {{name}}. */
 export function usesVar(template: unknown, name: string): boolean {
-  if (typeof template === 'string') return new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`, 'i').test(template);
+  if (typeof template === 'string') return new RegExp(`\\{\\{\\s*${name.replace(/\./g, '\\.')}\\s*\\}\\}`, 'i').test(template);
   if (Array.isArray(template)) return template.some((t) => usesVar(t, name));
   if (template && typeof template === 'object') return Object.values(template).some((t) => usesVar(t, name));
   return false;

@@ -1,0 +1,22 @@
+{
+  "_note": "Reponse reelle NOKASH (mode integration), capturee par scripts/nokash-capture.ts (I-08a). Cles remplacees par <nom>, jetons opaques par <jeton:longueur>.",
+  "captured_at": "2026-12-04T08:38:35.988Z",
+  "doc": "Guide v6 §9 p. 18 et §6 p. 13 ; Postman 5",
+  "request": {
+    "method": "POST",
+    "url": "https://api.nokash.app/lapas-on-trans/trans/auth?i_space_key=<i_space_key>",
+    "headers": {
+      "X-NK-Integration": "<nk_integration>"
+    }
+  },
+  "response": {
+    "http_status": 200,
+    "content_type": "application/json",
+    "body": {
+      "status": "LOGIN_SUCCESS",
+      "data": "<code_auth>",
+      "message": "clé de la requête généré avec succès",
+      "code": null
+    }
+  }
+}
