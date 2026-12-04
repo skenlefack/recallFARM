@@ -155,7 +155,7 @@ simulation offsets read from `events[].notifications`; inherited labels fetched 
   Rights: `aggregatorRights` (read: `platform_admin` + `ops`; write: `platform_admin`; `support` and no role: nothing).
   Texts: `admin/aggregators/i18n*.ts` and `routing-i18n.ts` (fr + en, same keys, enforced by a test). No country, currency or
   amount is written in the screens (mocks excluded, and never in the production bundle). Screenshots of the mock build:
-  `node scripts/captures-p12.cjs <dir>` (output committed in `captures-p12/`).
+  `node scripts/captures-p12.cjs <dir>` (output in `captures-p12/`, git-ignored).
 - **Tests**: vitest + testing-library for every screen and state (loading, empty, error, forbidden); axe-core on each screen
   (`src/test/a11y.ts`, ADR-005); Playwright `e2e/admin-paiements.spec.ts` against the mock build
   (`SHOT_DIR=<dir>` saves screenshots).
