@@ -9,11 +9,13 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 export const readJson = (rel) => JSON.parse(readFileSync(resolve(ROOT, rel), 'utf8'));
 
-const ANNOTATIONS = new Set([
+// NB : `format` est une annotation, JAMAIS verifiee (date, date-time, uuid, email ne sont pas controles) ; les tests
+// qui en dependent controlent le motif a part.
+export const ANNOTATIONS = new Set([
   '$schema', '$id', '$defs', 'title', 'description', 'default', 'format', 'examples', 'example', 'deprecated',
   'writeOnly', 'readOnly', 'nullable', 'externalDocs', 'xml',
 ]);
-const ASSERTIONS = new Set([
+export const ASSERTIONS = new Set([
   '$ref', 'type', 'enum', 'const', 'pattern', 'required', 'properties', 'additionalProperties', 'propertyNames',
   'items', 'minItems', 'maxItems', 'uniqueItems', 'minimum', 'maximum', 'minLength', 'maxLength', 'minProperties',
   'maxProperties', 'oneOf', 'anyOf', 'allOf', 'not', 'if', 'then', 'else', 'unevaluatedProperties',
@@ -21,7 +23,10 @@ const ASSERTIONS = new Set([
 
 const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : Number.isInteger(v) ? 'integer' : typeof v);
 const isType = (v, t) => (t === 'number' ? typeof v === 'number' : t === 'integer' ? Number.isInteger(v) : typeOf(v) === t);
-const deepEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Egalite profonde, independante de l'ordre des cles (enum, const, uniqueItems).
+const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v));
+const deepEq = (a, b) => canon(a) === canon(b);
+const has = (o, k) => Object.hasOwn(o, k);
 
 /** documents : { nomDeFichier -> schema } pour resoudre les $ref de fichier. */
 export function makeValidator(root, documents = {}) {
@@ -67,7 +72,7 @@ export function makeValidator(root, documents = {}) {
       if (!ts.some((t) => isType(value, t))) { err(`type ${typeOf(value)} (attendu ${ts.join('|')})`); return evaluated; }
     }
     if (schema.enum && !schema.enum.some((e) => deepEq(e, value))) err('valeur hors enum');
-    if ('const' in schema && !deepEq(schema.const, value)) err(`different de const ${JSON.stringify(schema.const)}`);
+    if (has(schema, 'const') && !deepEq(schema.const, value)) err(`different de const ${JSON.stringify(schema.const)}`);
     if (typeof value === 'string') {
       if (schema.pattern && !new RegExp(schema.pattern, 'u').test(value)) err(`ne respecte pas le motif ${schema.pattern}`);
       if (schema.minLength !== undefined && [...value].length < schema.minLength) err(`trop court (${schema.minLength})`);
@@ -80,21 +85,21 @@ export function makeValidator(root, documents = {}) {
     if (Array.isArray(value)) {
       if (schema.minItems !== undefined && value.length < schema.minItems) err(`moins de ${schema.minItems} elements`);
       if (schema.maxItems !== undefined && value.length > schema.maxItems) err(`plus de ${schema.maxItems} elements`);
-      if (schema.uniqueItems && new Set(value.map((v) => JSON.stringify(v))).size !== value.length) err('elements dupliques');
+      if (schema.uniqueItems && new Set(value.map(canon)).size !== value.length) err('elements dupliques');
       if (schema.items) value.forEach((v, i) => errors.push(...sub(schema.items, v, `${path}/${i}`).e));
     }
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       const keys = Object.keys(value);
-      for (const r of schema.required ?? []) if (!(r in value)) err(`propriete requise absente : ${r}`);
+      for (const r of schema.required ?? []) if (!has(value, r)) err(`propriete requise absente : ${r}`);
       if (schema.minProperties !== undefined && keys.length < schema.minProperties) err(`moins de ${schema.minProperties} proprietes`);
       if (schema.maxProperties !== undefined && keys.length > schema.maxProperties) err(`plus de ${schema.maxProperties} proprietes`);
       if (schema.propertyNames) for (const k of keys) errors.push(...sub(schema.propertyNames, k, `${path}/${k}(nom)`).e);
       for (const [k, s] of Object.entries(schema.properties ?? {})) {
-        if (k in value) { evaluated.add(k); errors.push(...sub(s, value[k], `${path}/${k}`).e); }
+        if (has(value, k)) { evaluated.add(k); errors.push(...sub(s, value[k], `${path}/${k}`).e); }
       }
       if (schema.additionalProperties !== undefined) {
         for (const k of keys) {
-          if (schema.properties && k in schema.properties) continue;
+          if (schema.properties && has(schema.properties, k)) continue;
           evaluated.add(k);
           if (schema.additionalProperties === false) err(`propriete non prevue : ${k}`);
           else if (schema.additionalProperties !== true) errors.push(...sub(schema.additionalProperties, value[k], `${path}/${k}`).e);
@@ -137,6 +142,21 @@ export function makeValidator(root, documents = {}) {
       return this.errors(value, schema).length === 0;
     },
   };
+}
+
+/** Mots-cles de sous-schemas : parcours statique de TOUT le schema (branches jamais visitees par une valeur comprises). */
+export function unknownKeywords(root) {
+  const unknown = [];
+  const known = (k) => ANNOTATIONS.has(k) || ASSERTIONS.has(k);
+  const walk = (s, path) => {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return;
+    for (const k of Object.keys(s)) if (!known(k) && !k.startsWith('x-')) unknown.push(`${path}/${k}`);
+    for (const k of ['properties', '$defs']) for (const [n, c] of Object.entries(s[k] ?? {})) walk(c, `${path}/${k}/${n}`);
+    for (const k of ['items', 'additionalProperties', 'propertyNames', 'not', 'if', 'then', 'else', 'unevaluatedProperties']) walk(s[k], `${path}/${k}`);
+    for (const k of ['oneOf', 'anyOf', 'allOf']) (s[k] ?? []).forEach((c, i) => walk(c, `${path}/${k}/${i}`));
+  };
+  walk(root, '');
+  return unknown;
 }
 
 export function loadSchemas() {

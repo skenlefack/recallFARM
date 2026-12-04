@@ -1,7 +1,8 @@
 // Oracle de reference des regles R1-R9 d'ADR-017 (D2) pour un MODELE (modele + descripteur), sans dependance.
 // Le schema JSON ne peut pas exprimer ces regles (ex. `${env:JWT_ACCESS_SECRET}` a la forme d'une reference valide) ;
 // le validateur d'I-06 (apps/api/src/connectors/connector.validation.ts) doit refuser AU MOINS la meme chose.
-// Branche en vague 2 : le meme jeu de cas (cases/*.json) est rejoue contre le validateur reel (voir README).
+// ATTENTION : ce n'est PAS la couverture du produit. Tant que ces cas ne sont pas rejoues contre le validateur reel
+// (aggregator-validation.ts, branche feat/P1.2-integrations), R1-R9 ne sont verifies que sur cet oracle (voir README).
 // Chaque violation : { rule: 'R1'.., code: 'PAY-AGG-*', path }. Les codes sont ceux du fragment 0.4.0 ; R2 (litteral
 // a un chemin de secret) est rattache a PAY-AGG-LITERAL-SECRET, R5 et R8 a PAY-AGG-INVALID (hypothese de QA, a confirmer
 // par integrations : seuls R1, R3, R4 et R9 ont un code explicite dans l'ADR et le fragment).
@@ -83,14 +84,16 @@ export function checkModelRules(model, config = {}) {
     if (!runtimeOnly && !/\$\{(secret|env):[^}]+\}/.test(leaf.value)) add('R2', leaf.path, 'litteral a un chemin de secret');
   }
 
-  // R3 : une valeur de secret (>= 16 caracteres) n'apparait ni telle quelle ni comme jeton du descripteur.
+  // R3 : une valeur de secret (>= 16 caracteres) n'apparait ni telle quelle, ni comme jeton du descripteur. Jetons : decoupes sur
+  // les caracteres non alphanumeriques (le secret a ses - et _ coupes) ET sur les blancs et separateurs d'en-tete ou d'URL
+  // (espace, virgule, point-virgule, deux-points, =, &, ?, /) en gardant intacts les - et _ (\« Bearer <secret> \»).
   for (const [name, secret] of Object.entries(config.secretValues ?? {})) {
     if (typeof secret !== 'string' || secret.length < 16) continue;
     for (const leaf of all) {
       if (typeof leaf.value !== 'string') continue;
       const stripped = leaf.value.replace(REF, ' ');
-      const tokens = stripped.split(/[^A-Za-z0-9]+/).filter(Boolean);
-      if (stripped === secret || tokens.includes(secret)) add('R3', leaf.path, name);
+      const tokens = [...stripped.split(/[^A-Za-z0-9]+/), ...stripped.split(/[\s,;:=&?/]+/)].filter(Boolean);
+      if (stripped === secret || leaf.value === secret || tokens.includes(secret)) add('R3', leaf.path, name);
     }
   }
 

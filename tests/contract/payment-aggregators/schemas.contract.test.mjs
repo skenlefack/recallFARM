@@ -249,3 +249,31 @@ test('nom : « Hélène N\'Guessan » devient « Helene N Guessan » (ascii_alnu
   assert.equal(accepte('payer_name', '<script>'), true, 'les caracteres speciaux deviennent des espaces : "script" reste un nom valide, jamais de balise');
   assert.equal(normalize('ascii_alnum_space', '<script>'), 'script');
 });
+
+test('validateur de test : parcours statique de tout le schema (descripteur, modele, composants du fragment) sans mot-cle inconnu', async () => {
+  const { unknownKeywords } = await import('./lib/schema-validator.mjs');
+  const { readJson } = await import('./lib/schema-validator.mjs');
+  assert.deepEqual(unknownKeywords(S.descripteur), []);
+  assert.deepEqual(unknownKeywords(S.modele), []);
+  const F = readJson('docs/contracts/paiement-agregateurs.openapi.json');
+  for (const [name, s] of Object.entries(F.components.schemas)) assert.deepEqual(unknownKeywords(s), [], `composant ${name}`);
+  assert.deepEqual(unknownKeywords({ properties: { a: { frobnicate: 1 } } }), ['/properties/a/frobnicate'], 'le detecteur detecte');
+});
+
+test('validateur de test : proprietes heritees (constructor, __proto__, toString) ne comptent pas comme presentes', () => {
+  const v = makeValidator({ type: 'object', required: ['constructor'], properties: { toString: { type: 'string' } } });
+  assert.ok(v.errors({}).length > 0, 'required: constructor sur {}');
+  assert.deepEqual(v.errors(JSON.parse('{"constructor":1,"toString":"x"}')), []);
+  const strict = makeValidator({ type: 'object', additionalProperties: false, properties: { a: { type: 'integer' } } });
+  assert.ok(strict.errors(JSON.parse('{"__proto__":1}')).length > 0, '__proto__ propre = propriete inconnue');
+  assert.ok(strict.errors({}).length === 0);
+});
+
+test('validateur de test : enum, const et uniqueItems comparent en profondeur, sans dependre de l\'ordre des cles', () => {
+  const v = makeValidator({});
+  assert.deepEqual(v.errors({ b: 1, a: [1, { y: 2, x: 1 }] }, { enum: [{ a: [1, { x: 1, y: 2 }], b: 1 }] }), []);
+  assert.deepEqual(v.errors({ b: 1, a: 2 }, { const: { a: 2, b: 1 } }), []);
+  assert.ok(v.errors([{ a: 1, b: 2 }, { b: 2, a: 1 }], { uniqueItems: true }).length > 0, 'doublon a l\'ordre pres');
+  assert.deepEqual(v.errors([{ a: 1 }, { a: 2 }], { uniqueItems: true }), []);
+  assert.ok(v.errors({ a: 1 }, { enum: [{ a: 2 }] }).length > 0);
+});

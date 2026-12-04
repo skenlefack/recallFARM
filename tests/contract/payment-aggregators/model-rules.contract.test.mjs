@@ -174,3 +174,16 @@ test('R2 : une valeur faite de {{variables}} d\'execution ({{auth_code}} du sold
   m.descriptor.payment.balance.headers['auth-code'] = 'Bearer-litteral-0123456789';
   assert.equal(only(rules(m), 'R2').length, 1);
 });
+
+test('R3 : secret contenant - ou _ retrouve dans « Bearer <secret> », un parametre d\'URL ou une paire d\'en-tete : refuse ; sous-chaine : admise', () => {
+  const secret = 'Zx9Q-pLmN_2vBcT7wA';
+  const cfg = { ...CONFIG, secretValues: { cle: secret } };
+  for (const valeur of [`Bearer ${secret}`, `k=${secret}&b=1`, `t=1,s=${secret}`, `/x?key=${secret}`, secret]) {
+    const m = model();
+    m.descriptor.label = valeur;
+    assert.equal(only(rules(m, cfg), 'R3').length, 1, valeur);
+  }
+  const m = model();
+  m.descriptor.label = `Bearer ${secret}xx`;
+  assert.equal(only(rules(m, cfg), 'R3').length, 0, 'sous-chaine : pas de refus');
+});

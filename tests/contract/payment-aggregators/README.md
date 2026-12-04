@@ -11,3 +11,9 @@ Lancer : `node --test "tests/contract/payment-aggregators/*.test.mjs"` (Node >= 
 
 Pourquoi un validateur maison : aucun validateur 2020-12 dans le depot (ajv 6 dans apps/api ne gere ni `$defs` ni `unevaluatedProperties`) ;
 ajouter ajv 8 demande une ADR (CLAUDE.md). Voir docs/plan/requests.md.
+
+## Portee exacte (a lire)
+
+- **R1 a R9 ne sont PAS une couverture du produit.** Ils sont verifies sur `lib/model-rules.mjs`, un oracle ecrit par QA. Tant que les memes cas ne sont pas rejoues contre le vrai validateur (`aggregator-validation.ts`, branche `feat/P1.2-integrations`), ils documentent l'attendu sans prouver le code. Rejeu prevu en vague 2.
+- `format` (date, uuid, email...) est une annotation : le validateur de test ne le verifie pas.
+- Le garde `unknownKeywords` parcourt statiquement tous les schemas et composants et echoue sur tout mot-cle inconnu.

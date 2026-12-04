@@ -42,13 +42,11 @@ test('aucune spec n\'est desactivee ni affaiblie : pas de .skip/.only/xit/xdescr
   }
 });
 
-test('chaque spec contient des assertions (au moins une par test)', () => {
+test('chaque test (it) contient au moins une assertion (expect ou helper expectRule/expectOk)', () => {
   for (const f of specs) {
-    const t = text(f);
-    const its = [...t.matchAll(/\bit\(/g)].length;
-    const expects = [...t.matchAll(/\bexpect\(/g)].length;
-    assert.ok(its >= 2, `${f} : ${its} tests`);
-    assert.ok(expects >= its, `${f} : ${expects} expect pour ${its} tests`);
+    const blocs = text(f).split(/\bit\(/).slice(1);
+    assert.ok(blocs.length >= 2, `${f} : ${blocs.length} tests`);
+    blocs.forEach((b, i) => assert.ok(/\bexpect(Rule|Ok)?\(/.test(b), `${f} : le test ${i + 1} n'a aucune assertion`));
   }
 });
 
