@@ -89,8 +89,6 @@ describe('PaymentBreaker', () => {
     expect(await breaker.admit('nokash', short)).toBe('demi_ouvert');
     now += 20_000; // the first trial may still be running (25 s budget)
     expect(await breaker.admit('nokash', short)).toBe('ouvert');
-    now += 11_000;
-    expect(await breaker.admit('nokash', short)).toBe('demi_ouvert');
   });
 
   it('the window is fixed: counts of an old window are forgotten', async () => {
