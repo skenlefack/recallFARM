@@ -1,7 +1,16 @@
 import { extendDict } from '../../lib/i18n';
+import { AGG_EN } from './i18n-en';
 
 /** Textes des ecrans « Agregateurs » (ADR-017 D9), par cles. Francais par defaut, anglais prepare. */
 export const AGG_FR: Record<string, string> = {
+  'agg.import.button': 'Importer depuis l’environnement',
+  'agg.import.title': 'Importer depuis l’environnement',
+  'agg.import.body': 'Les secrets ci-dessous, lus sur le serveur, seront copiés dans le coffre chiffré et rattachés au brouillon v{n}. Aucune valeur n’est affichée.',
+  'agg.import.confirm': 'Importer',
+  'agg.import.done': 'Secrets importés : {names}.',
+  'agg.rule.PAY-AGG-ENV-MISSING': 'Une variable à importer est absente du serveur.',
+  'agg.rule.PAY-AGG-TEST-REQUIRED': 'Un test de connexion réussi est requis sur cette version.',
+  'agg.rule.PAY-AGG-SECRET-FORMAT': 'La valeur du secret n’a pas le bon format.',
   'agg.title': 'Agrégateurs de paiement',
   'agg.subtitle': 'Qui encaisse, dans quel état, avec quelle version',
   'agg.nav': 'Agrégateurs',
@@ -254,60 +263,7 @@ export const AGG_FR: Record<string, string> = {
   'agg.rule.PAY-AGG-INVALID': 'Le descripteur est invalide.',
 };
 
-export const AGG_EN: Record<string, string> = {
-  'agg.title': 'Payment aggregators',
-  'agg.subtitle': 'Who collects, in what state, with which version',
-  'agg.nav': 'Aggregators',
-  'agg.denied.title': 'Restricted access',
-  'agg.denied.body': 'Payment aggregators are restricted to platform administration.',
-  'agg.list.empty.title': 'No aggregator',
-  'agg.list.empty.body': 'No aggregator is configured yet.',
-  'agg.refresh': 'Refresh',
-  'agg.col.name': 'Aggregator',
-  'agg.col.state': 'State',
-  'agg.col.health': 'Health',
-  'agg.col.methods': 'Methods covered',
-  'agg.col.version': 'Version',
-  'agg.default': 'Default',
-  'agg.state.brouillon': 'Draft',
-  'agg.state.actif': 'Active',
-  'agg.state.suspendu': 'Suspended',
-  'agg.state.archive': 'Archived',
-  'agg.health.ferme': 'Healthy',
-  'agg.health.ouvert': 'Cut off (too many failures)',
-  'agg.health.demi_ouvert': 'Recovering',
-  'agg.health.inconnu': 'Unknown',
-  'agg.stop': 'Emergency stop',
-  'agg.resume': 'Resume',
-  'agg.cancel': 'Cancel',
-  'agg.reason': 'Reason',
-  'agg.card.params': 'Settings',
-  'agg.card.secrets': 'Secrets',
-  'agg.card.versions': 'Versions',
-  'agg.card.tests': 'Tests',
-  'agg.card.journal': 'Journal',
-  'agg.card.callback': 'To declare with the aggregator',
-  'agg.vstate.brouillon': 'Draft',
-  'agg.vstate.soumise': 'Submitted',
-  'agg.vstate.approuvee': 'Approved',
-  'agg.vstate.active': 'Active',
-  'agg.vstate.retiree': 'Retired',
-  'agg.submit': 'Submit',
-  'agg.approve': 'Approve',
-  'agg.approve.self': 'Four eyes: you wrote this version or set its secrets, someone else must approve it.',
-  'agg.reject': 'Send back',
-  'agg.activate': 'Activate',
-  'agg.tests.connexion': 'Test the connection',
-  'agg.tests.solde': 'Read the balance',
-  'agg.tests.paiement': 'Paid test',
-  'agg.tests.paiement.locked': 'The paid test needs an approved or active version.',
-  'agg.secret.defined': 'Set',
-  'agg.secret.missing': 'Not set',
-  'agg.secret.set': 'Set',
-  'agg.secret.replace': 'Replace',
-  'agg.callback.copy': 'Copy',
-  'agg.back': 'Back to aggregators',
-};
+export { AGG_EN };
 
 extendDict('fr', AGG_FR);
 extendDict('en', AGG_EN);

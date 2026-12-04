@@ -7,7 +7,9 @@ import { mockTransport } from '../mocks/server';
 import { expectNoSeriousViolations } from '../test/a11y';
 import { failingTransport, login, logout, openAdmin } from './testkit';
 import { isSelfReview } from './aggregators/VersionsCard';
-import { canPaidTest, resultText, stepText } from './aggregators/TestsCard';
+import { canPaidTest, resultText, singleCountry, stepText, suggestedCurrency } from './aggregators/TestsCard';
+import { actionLabel } from './aggregators/JournalCard';
+import { AGG_EN, AGG_FR } from './aggregators/i18n';
 import { aggregatorError } from './aggregators/common';
 import { ApiError } from '../api/client';
 import { aggregatorRights } from './aggregators/common';
@@ -135,7 +137,8 @@ describe('fiche d’un agregateur', () => {
     expect(within(secrets).getByText('i_space_key')).toBeInTheDocument();
     expect(within(secrets).getByText(/se termine par a1b2/)).toBeInTheDocument();
     expect(within(secrets).getByText(/génération 3 en attente/)).toBeInTheDocument();
-    expect(within(secrets).getByText('Non défini')).toBeInTheDocument();
+    expect(within(secrets).getByText('x_nk_integration')).toBeInTheDocument();
+    expect(within(secrets).getByText(/Variable du serveur/)).toBeInTheDocument();
     expect(screen.getByTestId('agg-url-payment')).toHaveTextContent('https://api.recallfarm.example/v1/connectors/nokash/payment');
     expect(screen.getByText('196.200.10.20')).toBeInTheDocument();
     expect(screen.getByText('pay.nokash.example')).toBeInTheDocument();
@@ -212,6 +215,9 @@ describe('secrets en ecriture seule', () => {
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer le secret' }));
     expect(within(dlg).getByText(/Saisissez la valeur/)).toBeInTheDocument();
     await user.type(field, 'SUPER-SECRET-VALUE-1234');
+    // PENDANT la saisie : champ non controle, la valeur n'est jamais recopiee dans l'attribut `value` du DOM
+    expect(document.body.innerHTML).not.toContain('SUPER-SECRET-VALUE-1234');
+    expect(field.getAttribute('value')).toBeNull();
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer le secret' }));
     expect(await screen.findByText('Secret api_key enregistré.')).toBeInTheDocument();
     expect(seen).toEqual([JSON.stringify({ version: 1, value: 'SUPER-SECRET-VALUE-1234' })]);
@@ -233,7 +239,7 @@ describe('secrets en ecriture seule', () => {
     const dlg = await screen.findByRole('dialog');
     await user.type(within(dlg).getByLabelText('Valeur du secret'), 'abc');
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer le secret' }));
-    expect(await within(dlg).findByRole('alert')).toHaveTextContent('Forme invalide');
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(/bon format/);
     expect(within(dlg).getByLabelText('Valeur du secret')).toHaveValue('');
   });
 
@@ -357,10 +363,12 @@ describe('tests', () => {
     await openDetail('nokash');
     const paid = screen.getByRole('button', { name: 'Test payant' });
     // version par defaut : la v3 soumise
-    expect(paid).toBeDisabled();
+    expect(paid).toHaveAttribute('aria-disabled', 'true');
     expect(paid).toHaveAccessibleDescription(/approuvée ou active/);
+    await user.click(paid);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText('Version à tester'), '2');
-    expect(paid).toBeEnabled();
+    expect(paid).toHaveAttribute('aria-disabled', 'false');
   });
 
   it('un test de connexion annonce son resultat (aria-live) et alimente l’historique', async () => {
@@ -398,7 +406,10 @@ describe('tests', () => {
     expect(within(dlg).getByText(/montant entier/)).toBeInTheDocument();
     await user.type(within(dlg).getByLabelText('Numéro à débiter'), '+237600000000');
     await user.type(within(dlg).getByLabelText('Montant (unité mineure)'), '200');
-    expect(within(dlg).getByLabelText('Devise')).toHaveValue('');
+    // devise proposee d'apres params.currency, pays d'apres l'unique pays des routes
+    expect(within(dlg).getByLabelText('Devise')).toHaveValue('XAF');
+    expect(within(dlg).getByLabelText('Pays')).toHaveValue('CM');
+    await user.clear(within(dlg).getByLabelText('Devise'));
     await user.click(within(dlg).getByRole('button', { name: 'Lancer le test' }));
     expect(within(dlg).getByText(/Trois lettres majuscules/)).toBeInTheDocument();
     await user.type(within(dlg).getByLabelText('Devise'), 'xaf');
@@ -419,7 +430,6 @@ describe('tests', () => {
     const dlg = await screen.findByRole('dialog');
     await user.type(within(dlg).getByLabelText('Numéro à débiter'), '+237600000000');
     await user.type(within(dlg).getByLabelText('Montant (unité mineure)'), '200');
-    await user.type(within(dlg).getByLabelText('Devise'), 'XAF');
     await user.click(within(dlg).getByRole('button', { name: 'Lancer le test' }));
     expect(await within(dlg).findByRole('alert')).toHaveTextContent(/version approuvée/);
   });
@@ -454,5 +464,72 @@ describe('journal', () => {
     await waitFor(() => expect(within(journal).getAllByText('Test')).toHaveLength(25));
     expect(screen.queryByRole('button', { name: 'Voir plus' })).not.toBeInTheDocument();
     expect(screen.getAllByText(/le système/).length).toBeGreaterThan(0);
+  });
+});
+
+describe('import depuis l’environnement (RB-13)', () => {
+  it('confirmation, puis seuls les noms importes sont affiches', async () => {
+    const user = userEvent.setup();
+    await openDetail('essai');
+    await user.click(screen.getByRole('button', { name: 'Importer depuis l’environnement' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Importer depuis l’environnement' });
+    expect(within(dlg).getByText('env_key')).toBeInTheDocument();
+    await user.click(within(dlg).getByRole('button', { name: 'Importer' }));
+    expect(await within(dlg).findByText('Secrets importés : env_key.')).toBeInTheDocument();
+    await user.click(within(dlg).getAllByRole('button', { name: 'Fermer' }).at(-1)!);
+    expect(await screen.findByText(/Coffre chiffré/)).toBeInTheDocument();
+  });
+  it('bloque sans brouillon', async () => {
+    await openDetail('nokash');
+    expect(screen.getByRole('button', { name: 'Importer depuis l’environnement' })).toBeDisabled();
+  });
+  it('absent pour ops', async () => {
+    await openDetail('essai', 'u-ops');
+    expect(screen.queryByRole('button', { name: 'Importer depuis l’environnement' })).not.toBeInTheDocument();
+  });
+  it('refus : message de la regle', async () => {
+    const user = userEvent.setup();
+    const refuse: Transport = (m, u, i) => (m === 'POST' && u.endsWith('/secrets/import-env') ? Promise.resolve(json(422, { error: { code: 'BUSINESS_RULE', message: 'x', details: { rule: 'PAY-AGG-ENV-MISSING' } } })) : mockTransport(m, u, i));
+    login('u-super');
+    setTransport(refuse);
+    openAdmin('/admin/agregateurs/essai');
+    await user.click(await screen.findByRole('button', { name: 'Importer depuis l’environnement' }));
+    const dlg = await screen.findByRole('dialog');
+    await user.click(within(dlg).getByRole('button', { name: 'Importer' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(/absente du serveur/);
+  });
+});
+
+describe('details de revue', () => {
+  it('pays et devise proposes sans valeur en dur', () => {
+    expect(singleCountry(['CM:orange_money', 'CM:mtn_momo', '*:carte'])).toBe('CM');
+    expect(singleCountry(['CM:a', 'SN:b'])).toBe('');
+    expect(singleCountry([])).toBe('');
+    expect(suggestedCurrency({ currency: 'xaf' })).toBe('XAF');
+    expect(suggestedCurrency({ currency: 'xx' })).toBe('');
+    expect(suggestedCurrency({})).toBe('');
+  });
+  it('action de journal inconnue : libelle lisible', () => {
+    expect(actionLabel('creation')).toBe('Création');
+    expect(actionLabel('nouvelle_action-future')).toBe('Nouvelle action future');
+    expect(actionLabel('')).toBe('—');
+  });
+  it('l’anglais couvre toutes les cles du francais', () => {
+    expect(Object.keys(AGG_EN).sort()).toEqual(Object.keys(AGG_FR).sort());
+  });
+  it('le montant du test payant est borne aux entiers surs', async () => {
+    const user = userEvent.setup();
+    await openDetail('nokash');
+    await user.selectOptions(screen.getByLabelText('Version à tester'), '2');
+    await user.click(screen.getByRole('button', { name: 'Test payant' }));
+    const dlg = await screen.findByRole('dialog');
+    await user.type(within(dlg).getByLabelText('Numéro à débiter'), '+237600000000');
+    await user.type(within(dlg).getByLabelText('Montant (unité mineure)'), '99999999999999999999');
+    await user.click(within(dlg).getByRole('button', { name: 'Lancer le test' }));
+    expect(within(dlg).getByText(/montant entier/)).toBeInTheDocument();
+  });
+  it('clé i18n en double : erreur en développement', async () => {
+    const { extendDict } = await import('../lib/i18n');
+    expect(() => extendDict('fr', { 'agg.title': 'x' })).toThrow(/deja definies/);
   });
 });

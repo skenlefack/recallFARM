@@ -49,6 +49,10 @@ const DICT: Record<Locale, Record<string, string>> = {
 
 /** Un module charge a la demande (console d'administration) ajoute ses textes sans alourdir le site public. */
 export function extendDict(l: Locale, entries: Record<string, string>): void {
+  if (import.meta.env.DEV) {
+    const dup = Object.keys(entries).filter((k) => k in DICT[l]);
+    if (dup.length) throw new Error(`Cles i18n deja definies (${l}) : ${dup.join(', ')}`);
+  }
   Object.assign(DICT[l], entries);
 }
 

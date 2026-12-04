@@ -158,6 +158,8 @@ export const aggApi = {
   secrets: (code: string) => http.get<List<SecretStatus>>(`${base(code)}/secrets`),
   /** Ecriture seule : la valeur part dans la requete et n'est conservee nulle part (reponse 204). */
   setSecret: (code: string, name: string, body: { version: number; value: string }) => request<void>('PUT', `${base(code)}/secrets/${encodeURIComponent(name)}`, { body }),
+  /** Import unique des variables d'environnement declarees par le modele vers le coffre, rattache a un brouillon. Reponse sans valeur. */
+  importEnv: (code: string, body: { version: number; names: string[] }) => http.post<List<SecretStatus>>(`${base(code)}/secrets/import-env`, body),
   tests: (code: string) => http.get<List<AggregatorTest>>(`${base(code)}/tests`),
   runTest: (code: string, body: AggregatorTestRequest) => http.post<AggregatorTest>(`${base(code)}/tests`, body),
   suspend: (code: string, reason: string) => http.post<Aggregator>(`${base(code)}/suspend`, { reason }),

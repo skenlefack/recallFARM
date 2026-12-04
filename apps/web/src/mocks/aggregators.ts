@@ -130,7 +130,7 @@ function seed(): Record<string, Rec> {
         ],
         secrets: [
           secret('i_space_key', { defined: true, source: 'magasin', generation: 2, pending_generation: 3, kid: 'k1', set_at: ago(40), set_by: A1, hint: 'a1b2' }),
-          secret('x_nk_integration', { defined: false, source: 'env' }),
+          secret('x_nk_integration', { defined: true, source: 'env' }),
         ],
         params: { merchant: 'recallfarm', currency: 'XAF' },
         balance: { amount_minor: 1250000, currency: 'XAF', at: ago(120) },
@@ -165,7 +165,7 @@ function seed(): Record<string, Rec> {
         mode: null,
         pending_version: 1,
         methods: ['mtn_momo'],
-        secrets: [secret('api_key')],
+        secrets: [secret('api_key'), secret('env_key', { defined: true, source: 'env' })],
         health: { breaker: 'inconnu' },
       }),
       versions: [essaiV1],
@@ -351,6 +351,23 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     if (!v.editors.includes(u.id)) v.editors.push(u.id);
     note(r, u, 'secret_defini', v.version);
     return undefined;
+  });
+  on('POST', '/admin/payment-aggregators/:code/secrets/import-env', ({ user, body }, p) => {
+    const u = platformRole(user);
+    const r = find(p.code);
+    const b = body as { version?: number; names?: string[] };
+    const v = r.versions.find((x) => x.version === b.version);
+    if (!v || v.state !== 'brouillon') throw err(409, 'CONFLICT', 'L’import se rattache à un brouillon.', 'PAY-AGG-STATE');
+    const names = b.names ?? [];
+    for (const n of names) if (!r.agg.secrets.some((s) => s.name === n && s.source === 'env' && s.defined)) throw err(422, 'BUSINESS_RULE', 'Variable absente.', 'PAY-AGG-ENV-MISSING');
+    for (const n of names) {
+      const s = r.agg.secrets.find((x) => x.name === n)!;
+      Object.assign(s, { source: 'magasin', pending_generation: (s.generation ?? 0) + 1, kid: 'k1', set_at: new Date().toISOString(), set_by: u.id, hint: null });
+      v.secret_generations[n] = s.pending_generation as number;
+    }
+    if (!v.editors.includes(u.id)) v.editors.push(u.id);
+    note(r, u, 'secret_importe', v.version);
+    return { data: r.agg.secrets };
   });
   on('GET', '/admin/payment-aggregators/:code/tests', ({ user }, p) => {
     platformRole(user, 'ops');

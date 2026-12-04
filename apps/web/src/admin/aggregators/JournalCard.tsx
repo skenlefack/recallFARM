@@ -5,6 +5,15 @@ import { dateTime } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { shortId } from './common';
 
+/** Libelle d'une action ; une action inconnue (API plus recente) reste lisible : « disjoncteur_ouvert » -> « Disjoncteur ouvert ». */
+export function actionLabel(action: string): string {
+  const key = `agg.action.${action}`;
+  const txt = t(key);
+  if (txt !== key) return txt;
+  const words = action.replace(/[_-]+/g, ' ').trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : '—';
+}
+
 /** Journal de l'agregateur (audit_log), pagine par curseur. Le serveur n'y met jamais de valeur secrete. */
 export default function JournalCard({ code }: { code: string }) {
   const q = useInfiniteQuery({
@@ -28,7 +37,7 @@ export default function JournalCard({ code }: { code: string }) {
             {rows.map((e, i) => (
               <li key={`${e.at}-${i}`}>
                 <span>
-                  <strong>{t(`agg.action.${e.action}`)}</strong>
+                  <strong>{actionLabel(e.action)}</strong>
                   {e.version != null && ` · ${t('agg.journal.version', { n: String(e.version) })}`}
                   <span className="cell-sub">
                     {t('agg.journal.by', { actor: e.actor_id ? shortId(e.actor_id) : t('agg.journal.system') })}
