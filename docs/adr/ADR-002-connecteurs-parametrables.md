@@ -71,9 +71,16 @@ Toujours sans code par fournisseur ni dependance nouvelle :
   (`results.0.smsCount`), en-tete a gabarit (`Idempotency-Key: {{message_id}}`), 202 accepte
   (`success.http`), refus metier en 200 (`success.path`), `phone_format` e164.
 - Ajouts generiques (aucun nom de fournisseur dans le code) : `sms.send.retry` (reprise immediate
-  des 408/425/429/5xx et erreurs reseau, delai exponentiel plafonne, **`{{message_id}}` exige** pour
-  qu'une reprise ne double jamais l'envoi), `result.error_code` (`http_400:INVALID_PHONE_NUMBER`),
-  `result.segments` (parts facturees) ; `SendResult.retryable` distingue echec temporaire et definitif.
+  des 408/425/429/5xx et erreurs reseau, delai exponentiel plafonne ou `Retry-After` borne,
+  **`{{message_id}}` exige dans ce qui est vraiment emis** ; une reprise ne double pas l'envoi
+  **a condition que le fournisseur dedoublonne sur ce champ, a l'operateur de le verifier**),
+  `unknown_http` (issue inconnue, ex. 409 sur une cle rejouee : journalise `inconnu`, jamais repris),
+  `result.error_code` (`http_400:INVALID_PHONE_NUMBER`), `result.segments` (parts facturees, bornees) ;
+  `SendResult.retryable` distingue echec temporaire et definitif, `SendResult.pending` marque un 202.
+- Bornes de temps (revue P1.3 B1) : un envoi dure 30 s au plus (essais x `timeout_ms` + pauses,
+  verifie au demarrage) ; un passage planifie ne commence plus d'envoi qui finirait apres son
+  echeance (verrou 55 s - marge 5 s), et apres un 429/5xx d'un connecteur, plus de reprise immediate
+  pour la suite du passage ; `withLock` ne libere que son propre verrou (comparer-supprimer atomique).
 - Modele : `infra/providers/modeles/mboasms.json`, sans `sms.inbound` ni `sms.dlr` (non documentes) et
   sans cout (credits sans devise). Relance differee, file morte et suivi `sms.status` : demandes du
   2026-12-04 (docs/plan/requests.md), questions Q-SMS-01 a Q-SMS-06.
