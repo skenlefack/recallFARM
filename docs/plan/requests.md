@@ -175,75 +175,91 @@ Changements demandes dans le job `mobile` :
 - Ajouter un test Studio qui clique « Voir ses formulaires » (`src/studio/Workspace.tsx:717`, seul lien relatif
   `relative="path"`) et verifie `/admin/studio/v/<id>/formulaires`. Option : suivre la taille du bundle en CI (m1).
 
-## 2026-12-04 — architecte (P1.2 agregateurs de paiement configurables, ADR-017, branche feat/P1.2-architecte-paiement) — REVISE apres revue
+## 2026-12-04 — architecte (P1.2 agregateurs de paiement configurables, ADR-017, branche feat/P1.2-architecte-paiement) — v3 apres contre-revue et decisions PO
 
-Contrats ecrits AVANT le code : `docs/adr/ADR-017-agregateurs-de-paiement-configurables.md` (revisee),
-`docs/contracts/paiement-agregateurs.openapi.json` (0.2.0 : 24 chemins dont checkout, plans et check modifies, 36 schemas),
-`docs/contracts/schemas/agregateur-descripteur.schema.json` (X1-X13, regles R1-R8), `docs/contracts/schemas/agregateur-modele.schema.json`,
-`infra/providers/modeles/nokash.json` (secrets en `${env:NOKASH_*}`, aucune valeur). Decisions PO du 2026-12-04 integrees.
-Estimations en jours-agent (j), revues a la hausse apres la revue (version precedente : 39 j, chemin critique sous-estime).
+Contrats ecrits AVANT le code : `docs/adr/ADR-017-agregateurs-de-paiement-configurables.md`,
+`docs/contracts/paiement-agregateurs.openapi.json` (0.4.0 : 24 chemins dont checkout, plans et check modifies, 36 schemas),
+`docs/contracts/schemas/agregateur-descripteur.schema.json` (X1-X13, R1-R9), `docs/contracts/schemas/agregateur-modele.schema.json`,
+`infra/providers/modeles/nokash.json` (secrets `${env:NOKASH_*}` jusqu'a l'import, aucune valeur). Decisions PO du 2026-12-04
+integrees : pas de repli automatique (Q-PAY-18), secrets `${secret:}` seuls apres import puis purge (Q-PAY-19), aucune
+dependance nouvelle (Q-PAY-20 : `https.request` + `lookup`), routage par un seul administrateur (Q-PAY-06).
 
-**DoD commune** (CLAUDE.md) : exigences listees (EF-ABO-01, EF-ABO-02, RG-ABO-01, regles R1-R8 et decisions D1-D9 de l'ADR)
-avec le test qui prouve chacune ; lint + typage ; unitaires et e2e verts ; couverture >= 80 % des lignes du code nouveau,
-**100 % des branches** pour les classes d'issue (X3), la signature et l'analyseur (X1, X2), la garde SSRF, le choix de route et
-le repli (D4) ; migrations **up, down, up** (sorties collees, down sans perte) ; seed idempotent ; tests de contrat contre le
-fragment ; test qui cherche les valeurs de secrets et d'env de test dans reponses, journaux, `audit_log`, rapports, `payments.raw` ;
+**DoD commune** (CLAUDE.md) : exigences listees (EF-ABO-01, EF-ABO-02, RG-ABO-01, R1-R9 et D1-D9 de l'ADR) avec le test qui
+prouve chacune ; lint + typage ; unitaires et e2e verts ; couverture >= 80 % des lignes du code nouveau, **100 % des branches**
+pour X1-X3 (signature, analyseur, classes d'issue), la garde de sortie et le choix de route ; migrations **up, down, up**
+(sorties collees, down sans perte) ; seed idempotent ; tests de contrat contre le fragment 0.4.0 ; test qui cherche les
+valeurs de secrets et d'env de test (et leurs formes encodees) dans reponses, journaux, `audit_log`, rapports, `payments.raw` ;
 revue `relecteur` sans point bloquant ; README/CHANGELOG/runbook a jour.
 
 | ID | Agent | Tache | j | Depend de |
 |----|-------|-------|---|-----------|
-| A-01 | architecte | Relire les migrations B-01 (reversibilite sans perte, index des cles de filtre, champs de synchro) | 0,5 | B-01 |
-| A-02 | architecte | Fusionner le fragment dans `apps/api/openapi.json` apres B-07 ; clients web/mobile alignes ; ADR-017 -> ACCEPTE | 0,5 | B-07 |
-| I-01 | integrations | `template.ts` : `${secret:}`, `${param:}`, variables a espace, `{{country}}`, `{{payer_*}}` ; **resolveur injecte et restreint** (R1 : variables du modele + `PAYMENT_ENV_ALLOWLIST`, jamais `process.env` pour un descripteur en base) | 1,5 | ADR |
-| I-06 | integrations | `connector.validation.ts` aligne sur le schema + R1-R8 (`PAY-AGG-ENV-FORBIDDEN`, `-LITERAL-SECRET`, `-SECRET-REF`, `-HOST`) ; test de contrat schema = validateur (nokash.json, providers.example.json, cas negatifs) | 2 | I-01 |
-| I-04 | integrations | X3 `outcome` + `failover` ; **N3** (les deux cas : `_ERROR`/`_UNKNOW` en 200, `_BAD_INFOS` sans `success.path`) ; **N10** | 1,5 | I-01 |
-| I-03 | integrations | X2 : analyseur JSON unique (valeur + litteral, **cle en double -> 401**), en-tete a paires, variantes en temps constant + coherence moyen, R5, `dedupe`, `keep_fields` ; tests a corps forges | 2,5 | I-01 |
-| I-02 | integrations | X1 `sign` (`missing`, `empty`), X9 resolution souple, X10 en-tetes par mode | 1 | I-01 |
-| I-09 | integrations | Brancher la garde SSRF (S-02) sur TOUTES les requetes (initiate et surcharges, status, refund, probe, balance, `pre.request`, `token_url`), `redirect: 'error'`, agent undici ; `redirect_hosts` | 1 | S-02, I-02 |
-| I-05 | integrations | X5 `pre`, X11 `probe` et `balance` ; X12 `amount_unit` | 1 | I-02 |
-| I-07 | integrations | Executeur des tests admin (masquage des valeurs resolues, `paiement_plafonne` en `purpose = test` sur version approuvee, 5/min/admin) | 1 | I-05, S-02, B-03 |
-| I-08 | integrations | Fixtures NOKASH reelles anonymisees (mode integration) : REQUEST_OK, `_BAD_INFOS`, `_ERROR` indisponible, `_UNKNOW`, statut en formulaire ET en query, rappels MoMo/carte signes ; trancher les hypotheses du modele **avant toute route** ; citer les pages NOKASH | 1,5 | I-03, I-04, D-01 |
-| B-01 | backend-economie-reseau | Migration reversible : 7 tables (index : versions unique (aggregator_id, version) ; secrets unique (aggregator_id, name, generation) ; routes (country, method) WHERE enabled AND deleted_at IS NULL ; tests (aggregator_id, ran_at)), declencheur d'immuabilite ; `payments.connector`, `connector_version`, `country`, `attempted_connectors` + remplissage ; 2 index payments ; **down recopie dans `raw` avant suppression** | 2 | ADR |
-| B-03 | backend-economie-reseau | Cycle des versions, quatre yeux (RG-PAR-04), mode porte par la version, HMAC d'integrite (cle HKDF de S-01), `audit_log` sans valeur, routes CRUD/submit/approve/reject/activate/suspend/resume/journal | 2,5 | B-01, S-01 |
-| B-02 | backend-economie-reseau | Registre fichier ∪ base, generation relue (cache 2 s), reconstruction a chaud, versions retirees gardees pour les paiements ouverts, integrite verifiee au chargement, metrique d'echec | 2,5 | B-03, I-06 |
-| B-08 | backend-economie-reseau | `applyResult` sur `payments.connector` / `attempted_connectors` (fin de `raw->>'connector'`, `billing.service.ts:589`, `:597-603`), `double_confirmation` -> `needs_review`, `raw.events[].body` filtre par `keep_fields` (`:609`) ; e2e repli + rappel tardif | 1,5 | B-02 |
-| B-04 | backend-economie-reseau | Routage D4 (couverture, poids sale), disjoncteur comptant `inconnu`, repli `failover`, budget 25 s, plafonds sous verrou consultatif (ADR-013), `PAY-SUSPENDED`, `PAY-LIMIT`, `GET /plans` par pays, X4 (`check` -> 429) | 3,5 | B-08, I-04 |
-| B-06 | backend-economie-reseau | `manual-refund` (idempotent par `external_ref`, droits retires, audit) ; checkout carte : `payer_fields` normalises (ascii_alnum_space), jamais gardes ; `purpose = test` exclu des droits | 1,5 | B-04 |
-| B-07 | backend-economie-reseau | DTO/vues alignes, `Errors.rateLimited(retryAfterS, rule?)`, OpenAPI regenere (tests de contrat ecrits par Q-02) | 1 | B-06, Q-02 |
-| S-01 | securite-conformite | `common/security/secret-box.ts` : enveloppe AES-256-GCM, trousseau, `kid`, HKDF (integrite), `secrets:rewrap` ; tests alteration, echange de lignes, kid inconnu, KEK absente | 1,5 | ADR |
-| S-02 | securite-conformite | Garde SSRF (`common/security/egress-guard.ts` : https, liste d'hotes, DNS epingle, plages interdites) + masquage des valeurs resolues ; ADR courte de dependance si l'architecte la separe d'ADR-017 (undici) | 1,5 | S-01 |
-| S-04 | securite-conformite | Routes secrets (ecriture seule, generations, `import-env` R6, `keyring`) — **demande de chemin** dans `apps/api/src/billing/aggregators/secrets*` accordee par backend-economie-reseau | 1 | S-01, B-03 |
-| S-03 | securite-conformite | STRIDE de l'annexe ; tests negatifs : exfiltration `${env:JWT_ACCESS_SECRET}` (champ renvoye, `?country=`, echo d'erreur), litteral de secret, SSRF (URL absolue, redirection, `token_url`, DNS prive), corps a cle en double, ops qui ecrit, meme personne approuve ; nom/courriel absents de `raw` et des journaux ; registre des traitements | 1,5 | B-06, I-09 |
-| W-01 | web-frontend | Types API + liste + fiche (secrets en ecriture seule, URL de rappel, hotes, IP) ; demarre sur le fragment | 2 | ADR |
-| W-02 | web-frontend | Versions (editeur JSON + erreurs R1-R8, diff, mode, soumettre/approuver/renvoyer/activer, retour arriere), tests, journal | 2 | W-01 |
-| W-03 | web-frontend | Routage (priorite, poids, couverture), arret global, suspension, sante ; « Remboursement manuel » ; checkout carte (nom/courriel, ouverture de `redirect_url`) | 2,5 | W-01, B-07 |
+| A-01 | architecte | Relire la migration B-01 (reversible sans perte, index des cles de filtre, champs de synchro) | 0,5 | B-01 |
+| A-02 | architecte | Fusionner le fragment dans `apps/api/openapi.json` apres B-07 ; clients alignes ; ADR-017 -> ACCEPTE | 0,5 | B-07 |
+| I-08a | integrations | **D'abord** : script hors application (lit `connectors.env` sur le serveur, ne stocke aucune valeur) qui capture les reponses reelles du mode integration (options, statut formulaire ET query, solde, payin 200 XAF refuse puis accepte) ; fixtures anonymisees ; tranche Q-PAY-16 (b, c, e, j, k) | 0,5 | ADR |
+| I-01 | integrations | `template.ts` : `${secret:}`, `${param:}`, espaces de variables, `{{country}}`, `{{payer_*}}` ; resolveur injecte et restreint (R1, R9 a l'execution) ; references encodees dans les URL | 1,5 | I-08a |
+| I-06 | integrations | `connector.validation.ts` : refuse au moins ce que refuse le schema + R1-R9 ; **validation de forme seulement** (aucune dependance a I-02..I-05) ; test de contrat schema = validateur ; cas : `serge@exemple.com` accepte, « a b@x.y » refuse, « Hélène N'Guessan » -> « Helene N Guessan » | 2 | I-01 |
+| I-04 | integrations | X3 `outcome` (`failover` refuse) ; N3 (les deux cas) ; N10 | 1,5 | I-01 |
+| I-03 | integrations | X2 : analyseur unique (valeur + litteral, cle en double apres decodage -> 401, lecture du rappel sur sa sortie), en-tete a paires, variantes en temps constant, R5, `dedupe`, `keep_fields` | 2,5 | I-01 |
+| I-02 | integrations | X1 `sign` (`missing`, `empty`), X9, X10 | 1 | I-01 |
+| I-09 | integrations | Client `fetchLike` sur `https.request` + `lookup` de S-02, branche sur TOUTES les requetes (initiate et surcharges, status, probe, balance, `pre.request`, `token_url`) ; aucune redirection ; `redirect_hosts` -> `PAY-PENDING` + alerte | 1,5 | S-02, I-02 |
+| I-05 | integrations | X5 `pre`, X11 `probe`/`balance`, X12 `amount_unit` | 1 | I-02 |
+| I-07 | integrations | Executeur des tests admin (rapports sans message de l'agregateur, `paiement_plafonne` sur version approuvee, meme chemin que le checkout, 5/min/admin) | 1 | I-05, S-02, B-03 |
+| I-08b | integrations | e2e sur serveur simule a partir des fixtures I-08a ; citer les pages NOKASH dans l'ADR | 1 | I-03, I-04, I-09 |
+| B-01 | backend-economie-reseau | Migration reversible `1761500000020-PaymentAggregators` : 7 tables + index (versions unique (aggregator_id, version) ; secrets unique (aggregator_id, name, generation) ; routes (country, method) WHERE enabled AND deleted_at IS NULL ; tests (aggregator_id, ran_at)), immuabilite par declencheur ; `payments.connector`, `connector_version`, `country` + remplissage ; 2 index payments ; down sans perte ; entites | 1,5 | ADR |
+| B-03 | backend-economie-reseau | Cycle des versions, quatre yeux (RG-PAR-04), mode porte par la version, `integrity` + `integrity_kid` (S-01), `audit_log` sans valeur, routes CRUD/submit/approve/reject/activate/suspend/resume/journal | 2,5 | B-01, S-01 |
+| B-02 | backend-economie-reseau | Registre fichier ∪ base, generation (cache 2 s), reconstruction a chaud, versions retirees gardees pour les paiements ouverts, agregateur indisponible (cle, integrite, dechiffrement) | 2,5 | B-03, I-06 |
+| B-08 | backend-economie-reseau | `applyResult` sur `payments.connector` (fin de `raw->>'connector'`, `billing.service.ts:589`) ; `raw.events[].body` filtre par `keep_fields` (`:609`) | 1 | B-02 |
+| B-04 | backend-economie-reseau | Routage D4 (couverture, poids sale), disjoncteur a echec rapide **sans repli**, delai <= 25 s, plafonds sous verrou consultatif (si limite), `PAY-SUSPENDED`, `PAY-LIMIT`, `GET /plans` par pays, X4 (`check` -> 429) | 2,5 | B-08, I-04 |
+| B-06 | backend-economie-reseau | `manual-refund` ; checkout carte (`payer_fields` normalises, jamais gardes) ; `purpose = test` exclu des droits | 1,5 | B-04 |
+| B-07 | backend-economie-reseau | DTO/vues, `Errors.rateLimited(retryAfterS, rule?)`, OpenAPI regenere | 1 | B-06, Q-02 |
+| S-01 | securite-conformite | `common/security/secret-box.ts` : enveloppe, trousseau, `kid`, HKDF d'integrite, `secrets:rewrap` (DEK + HMAC) ; tests rotation puis retrait, alteration, echange de lignes, KEK absente | 2 | ADR |
+| S-02 | securite-conformite | `common/security/egress-guard.ts` : classification d'adresses (unicast global seulement, toutes les adresses), `lookup` epingle, cas proxy ; masquage des valeurs resolues et de leurs formes encodees, sans casse | 1,5 | ADR |
+| S-04 | securite-conformite | Routes secrets (ecriture seule, generations, `import-env` R6, `keyring` avec versions) ; chemin `apps/api/src/billing/aggregators/secrets*` accorde par backend-economie-reseau | 1 | S-01, B-03 |
+| S-03 | securite-conformite | STRIDE ; tests negatifs : `${env:JWT_ACCESS_SECRET}` et `${secret:}` hors `secret_paths`, valeur renvoyee encodee/majuscules/tronquee, litteral de secret, SSRF (URL absolue, redirection, `token_url`, DNS prive, NAT64, `::ffff:`), cle en double echappee, ops qui ecrit, meme personne approuve ; nom/courriel absents de `raw` | 1,5 | B-06, I-09 |
+| W-01 | web-frontend | Types + liste (etat, indisponibilite, sante) + fiche (secrets en ecriture seule, URL de rappel, hotes, IP) sur le fragment | 2 | ADR |
+| W-02 | web-frontend | Versions (editeur JSON + erreurs R1-R9, diff, mode, cycle a quatre yeux), tests, journal | 2 | W-01 |
+| W-03 | web-frontend | Routage, arret global, suspension, « Remboursement manuel », checkout carte — **sur le fragment** (dependance souple a B-07) | 2,5 | W-01 |
 | W-04 | web-frontend | axe-core, i18n fr/en, vitest des droits, captures | 1 | W-02, W-03 |
+| W-05 | web-frontend | Branchement sur l'API reelle (ecarts au fragment) | 0,5 | B-07 |
 | M-01 | moteurs-parametrage | `pays.CM` version mineure avec `payment_method` `carte` (ADR-007) | 0,5 | Q-PAY-15 |
-| M-02 | mobile-ecrans | Checkout carte (nom, courriel preremplis, page NOKASH, retour) ; delai d'attente compatible avec le budget de 25 s | 1,5 | M-01, B-06 |
-| D-01 | devops-sre | Trousseau KEK (0400) + sequestre + runbook ; `PAYMENT_ALLOWED_HOSTS`, `PAYMENT_ENV_ALLOWLIST=NOKASH_*`, `PAYMENT_EGRESS_IPS`, `PAYMENT_TEMPLATES_DIR`, `PAYMENT_SECRET_GRACE_H` ; IPv4 sortante fixe declaree chez NOKASH ; variables `NOKASH_*` transmises a l'API ; runbook : purge des `NOKASH_*` de `connectors.env` apres import et test reussi (Q-PAY-19) ; alertes disjoncteur et rechargement | 2 | S-01 |
-| Q-01 | qa-automatisation | Scenarios de recette ecrits d'abord (bascule, repli + rappel tardif, double confirmation, arret, quatre yeux, rechargement 2 instances, aucun secret visible) | 1 | ADR |
-| Q-02 | qa-automatisation | Tests de contrat contre le fragment 0.2.0 (`tests/contract/payment-aggregators`) | 1 | ADR |
-| Q-03 | qa-automatisation | Automatisation + recette reelle **etalee sur 3 jours** : chaque jour 20 tests `paiement_plafonne` de 200 XAF (4 000 XAF <= 5 000/jour) sur MTN, Orange, carte ; 3 remboursements manuels ; la formule Pro (2 500 XAF) n'est payee de bout en bout qu'en mode production | 3 | B-07, W-03, I-08 |
+| M-02 | mobile-ecrans | Checkout carte (nom, courriel, page NOKASH, retour) ; delai compatible 25 s | 1,5 | M-01, B-06 |
+| D-01 | devops-sre | Trousseau KEK (0400) + sequestre ; `PAYMENT_ALLOWED_HOSTS`, `PAYMENT_ENV_ALLOWLIST=NOKASH_*`, `PAYMENT_EGRESS_IPS`, `PAYMENT_TEMPLATES_DIR`, `PAYMENT_SECRET_GRACE_H` ; IPv4 sortante fixe declaree chez NOKASH ; runbooks : purge verifiee des `NOKASH_*` apres import et test OK (Q-PAY-19), premier paiement Pro reel par l'equipe, rotation de KEK ; alertes indisponible, disjoncteur, rechargement | 2,5 | S-01 |
+| Q-01 | qa-automatisation | Scenarios de recette (bascule manuelle, arret, quatre yeux, rechargement 2 instances, agregateur indisponible apres retrait de cle, aucun secret visible) | 1 | ADR |
+| Q-02 | qa-automatisation | Tests de contrat contre le fragment 0.4.0 (`tests/contract/payment-aggregators`) | 1 | ADR |
+| Q-03 | qa-automatisation | Automatisation + recette reelle sur 3 jours : 20 `paiement_plafonne` de 200 XAF par jour (MTN, Orange, carte), 3 remboursements manuels ; Pro de bout en bout seulement en production | 3 | B-07, W-05, I-08b |
 | R-01 | relecteur | Revue independante de l'ensemble | 1,5 | tout |
 
-**Total** : environ 52 j-agent (integrations 13 ; backend 14,5 ; securite 5,5 ; web 7,5 ; qa 5 ; devops 2 ; mobile 1,5 ;
-architecte 1 ; moteurs 0,5 ; relecteur 1,5). Option Q-PAY-09 (OTP recent avant les actions sensibles) : +3 j (backend 1,5,
-web 1, securite 0,5), dont +1,5 j sur le chemin critique.
+**Total** : environ 52 j-agent (integrations 13,5 ; backend 12,5 ; web 8 ; securite 6 ; qa 5 ; devops 2,5 ; mobile 1,5 ;
+relecteur 1,5 ; architecte 1 ; moteurs 0,5). Q-PAY-18 a retire le repli (attempted_connectors, double confirmation,
+tentatives multiples) ; le reste des corrections de revue l'a compense. Option Q-PAY-09 (OTP recent) : +3 j.
 
-**Chemin critique** (un agent fait ses taches a la suite) : B-01 (0-2) -> B-03 (2-4,5) -> B-02 (4,5-7 ; attend I-06 fini a
-J3,5 et S-01 a J1,5) -> B-08 (7-8,5) -> B-04 (8,5-12 ; attend I-04 fini a J5) -> B-06 (12-13,5) -> B-07 (13,5-14,5) ->
-Q-03 (14,5-17,5) -> R-01 (17,5-19) = **environ 19 jours ouvres**. I-01, I-06, I-04 sont ordonnes en premier chez
-integrations pour sortir B-02 et B-04 de leur dependance ; I-03 (J5-7,5) n'est pas sur le chemin. Integrations finit a J13
-(marge 1,5 j avant Q-03). Reduire davantage demanderait un second agent backend (B-06 et B-08 en parallele : ~17 j).
-**Ordre de mise en service** : (1) S-01, B-01, I-01, I-06 ; (2) registre, versions, secrets (import `NOKASH_*`) ; (3) test
-connexion et solde en integration ; (4) I-08 tranche les hypotheses ; (5) routes CM orange_money, mtn_momo, carte -> nokash ;
-(6) recette Q-03 (3 jours) ; (7) mode production = nouvelle version a quatre yeux apres declaration des IP.
+**Chemin critique** : integrations, I-08a (0-0,5) -> I-01 (-2) -> I-06 (-4) -> I-04 (-5,5) -> I-03 (-8) -> I-02 (-9) -> I-09
+(-10,5) -> I-05 (-11,5) -> I-07 (-12,5) -> I-08b (-13,5) -> Q-03 (13,5-16,5) -> R-01 (-18) = **environ 18 jours ouvres**.
+Backend en parallele : B-01 (0-1,5) -> B-03 (-4) -> B-02 (-6,5 ; I-06 fini a J4) -> B-08 (-7,5) -> B-04 (-10 ; I-04 fini a
+J5,5) -> B-06 (-11,5) -> B-07 (-12,5) ; W-05 (12,5-13). Marge backend : 1 j. Pour descendre a ~17 j : confier I-07 a
+securite-conformite (libre de J5 a J11).
+
+## Vague 1 de lancement (J0, en parallele, apres la verification finale de la conception)
+| Agent | Taches | Chemins possedes pour la vague | Depend de |
+|-------|--------|-------------------------------|-----------|
+| integrations | I-08a puis I-01, I-06 | `apps/api/src/connectors/**` (template, validation, specs), `apps/api/scripts/nokash-capture.ts`, `apps/api/test/fixtures/nokash/**` | ADR-017 ; acces serveur a `connectors.env` (orchestrateur) |
+| backend-economie-reseau | B-01 puis B-03 | `apps/api/src/database/migrations/1761500000020-PaymentAggregators.ts`, `apps/api/src/database/entities/payment-aggregator*.ts`, `apps/api/src/billing/aggregators/**` (sauf `secrets*`) | B-03 attend S-01 (J2) |
+| securite-conformite | S-01, S-02 | `apps/api/src/common/security/{secret-box,egress-guard}.ts` (+ specs), `apps/api/scripts/secrets-rewrap.ts`, `docs/security/modele-menace-paiement.md` | ADR-017 |
+| web-frontend | W-01 puis W-02 | `apps/web/src/admin/pages/Aggregators*.tsx`, `apps/web/src/admin/aggregators/**`, `apps/web/src/api/` (types ajoutes), cles i18n | fragment 0.4.0 |
+| qa-automatisation | Q-01, Q-02 | `tests/contract/payment-aggregators/**`, `tests/e2e/payment-aggregators/**` (scenarios) | fragment 0.4.0 |
+| devops-sre | D-01 | `infra/**` (dont `infra/providers/modeles/`), compose, `docs/DEPLOIEMENT.md` (runbooks) | S-01 pour le format du trousseau (J2) |
+| moteurs-parametrage | M-01 | `packages/params/packs/pays.CM.json` ; copie mobile des packs : demande a mobile-socle | Q-PAY-15 (code `carte` : recommande) |
+| architecte | A-01 des que B-01 est pret | revue seulement | B-01 |
+
+**Vague 2** (au fil des dependances) : I-04, I-03, I-02, I-09, I-05, I-07, I-08b ; B-02, B-08, B-04, B-06, B-07 ; S-04, S-03 ;
+W-03, W-04, W-05 ; M-02 ; Q-03 ; A-02 ; R-01. **Interdit avant I-04 et I-08a** : router un paiement reel vers NOKASH (N3).
 
 | Date | Demandeur | Fichier(s) | Proprietaire | Action demandee | Statut |
 |------|-----------|------------|--------------|-----------------|--------|
-| 2026-12-04 | architecte (ADR-017) | infra/providers/modeles/nokash.json, infra/providers/README.md | devops-sre | Le modele NOKASH a ete ecrit par l'architecte a la demande de l'orchestrateur (chemin infra/) : en prendre possession ; section « Modeles » du README ; reprise des `NOKASH_*` vers le magasin chiffre (D-01) | ouverte |
-| 2026-12-04 | architecte (ADR-017, N3) | apps/api/src/billing/payment.providers.ts (`initiate`) | integrations | **Bloquant avant tout paiement NOKASH reel** : `_ERROR`/`_UNKNOW` en HTTP 200 classes echoue a tort ; sans `success.path`, `_BAD_INFOS` devient un faux `en_attente` sous PAY-OPEN. Corrige par I-04 ; ne pas router NOKASH avant | ouverte |
-| 2026-12-04 | architecte (ADR-017, N10) | apps/api/src/billing/billing.service.ts (l. 326-331), payment.providers.ts | integrations, backend-economie-reseau | `initiate` utilise le connecteur enregistre, pas la route relue | ouverte |
-| 2026-12-04 | architecte (ADR-017, N11, N12, N13) | apps/api/src/billing/billing.service.ts (l. 589, 597-603, 609), connectors.controller.ts (l. 238) | backend-economie-reseau | Colonnes et index `payments.connector` ; rappels acceptes des connecteurs tentes ; corps de rappel filtre par `keep_fields` (B-01, B-08) | ouverte |
-| 2026-12-04 | architecte (ADR-017, N14) | apps/api/src/connectors/template.ts (l. 11-16), connector-http.ts (l. 34, 55-67, 134) | integrations, securite-conformite | Resolveur restreint et garde SSRF avant d'accepter des descripteurs ecrits dans l'admin (I-01, S-02, I-09) | ouverte |
+| 2026-12-04 | architecte (ADR-017) | infra/providers/modeles/nokash.json, infra/providers/README.md | devops-sre | Le modele NOKASH a ete ecrit par l'architecte a la demande de l'orchestrateur (chemin infra/) : en prendre possession ; section « Modeles » du README (D-01) | ouverte |
+| 2026-12-04 | architecte (ADR-017, N3) | apps/api/src/billing/payment.providers.ts (`initiate`) | integrations | **Bloquant avant tout paiement NOKASH reel** : `_ERROR`/`_UNKNOW` en 200 classes echoue a tort ; sans `success.path`, `_BAD_INFOS` devient un faux `en_attente` sous PAY-OPEN (I-04) | ouverte |
+| 2026-12-04 | architecte (ADR-017, N10) | apps/api/src/billing/billing.service.ts (l. 326-331), payment.providers.ts | integrations, backend-economie-reseau | `initiate` utilise le connecteur enregistre | ouverte |
+| 2026-12-04 | architecte (ADR-017, N11, N13) | apps/api/src/billing/billing.service.ts (l. 589, 609), connectors.controller.ts (l. 238) | backend-economie-reseau | Colonnes et index `payments.connector` ; corps de rappel filtre par `keep_fields` (B-01, B-08) | ouverte |
+| 2026-12-04 | architecte (ADR-017, N14) | apps/api/src/connectors/template.ts (l. 11-16), connector-http.ts (l. 34, 55-67, 134) | integrations, securite-conformite | Resolveur restreint et garde de sortie avant d'accepter des descripteurs ecrits dans l'admin (I-01, S-02, I-09) | ouverte |
 | 2026-12-04 | architecte (ADR-017) | apps/api/src/billing/aggregators/secrets* | backend-economie-reseau | Autoriser securite-conformite a ecrire les routes de secrets (S-04) | ouverte |
+| 2026-12-04 | architecte (ADR-017, M-01) | apps/mobile/assets/packs/pays.CM.json | mobile-socle | Copier la nouvelle version de `pays.CM` (moyen `carte`) dans les packs embarques | ouverte |
