@@ -252,7 +252,8 @@ export class BillingService implements OnApplicationBootstrap {
     const known = await repo.findOne({ where: { id } });
     if (known) return this.replayCheckout(user, known, input, input.plan);
     // The catalogue (prices, currency, methods) of the paying account's country, never a coded country.
-    const catalog = await this.plans(await this.accountCountry(input.account_type, input.account_id));
+    const country = await this.accountCountry(input.account_type, input.account_id);
+    const catalog = await this.plans(country);
     const plan = catalog.plans.find((p) => p.code === input.plan);
     const refusal: Record<string, string> | null = !plan || !plan.purchasable ? { plan: 'formule non disponible à l’achat' } : !catalog.payment_methods.some((m) => m.code === input.method) ? { method: 'moyen de paiement non disponible' } : null;
     if (!plan || refusal) {
@@ -297,6 +298,9 @@ export class BillingService implements OnApplicationBootstrap {
             phone: input.phone,
             status: 'initie',
             created_by: user.id,
+            // ADR-017 D4/D6: connector and country are written with the row (connector_version: B-04, when the route reads the version).
+            connector: this.provider.routeOf?.(input.method) ?? null,
+            country,
             ...(repeatOf ? { raw: { events: [{ at: new Date().toISOString(), status: 'initie', source: 'client', detail: 'repeat_confirmed' }] } } : {}),
           })
           .orIgnore()
