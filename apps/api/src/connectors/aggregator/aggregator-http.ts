@@ -31,6 +31,19 @@ export interface AggStep {
   latency_ms: number;
   rule_index: number | null;
   error: StepError | null;
+  /**
+   * Finer cause for the billing's error_code, never in a report (reportStep copies contract keys only): `jeton_oauth2` =
+   * the OAuth2 token could not be obtained, so the payment request itself was never sent (revue m2).
+   */
+  cause?: 'jeton_oauth2';
+}
+
+/** The OAuth2 token request failed: nothing of the payment left, `indisponible` whatever the network error (revue m2). */
+export class TokenError extends Error {
+  constructor(readonly inner: unknown) {
+    super('jeton oauth2 indisponible');
+    this.name = 'TokenError';
+  }
 }
 
 export interface AggCall {
@@ -64,8 +77,9 @@ const MAX_TIMEOUT_MS = 25_000;
 const PRE_SEND_GUARD = new Set(['EGRESS_SCHEME', 'EGRESS_HOST', 'EGRESS_ADDRESS', 'EGRESS_CONFIG']);
 
 /** Maps a failure to the contract's error code and its class (X3: timeout and network = inconnu). */
-export function stepErrorOf(e: unknown): { error: StepError; outcome: OutcomeClass } {
+export function stepErrorOf(e: unknown): { error: StepError; outcome: OutcomeClass; cause?: 'jeton_oauth2' } {
   if (e instanceof RefPolicyError) throw e; // R1/R9: a refusal of the configuration, answered 422 by the caller.
+  if (e instanceof TokenError) return { error: stepErrorOf(e.inner).error, outcome: 'indisponible', cause: 'jeton_oauth2' };
   if (e instanceof TemplateError) return { error: 'reference_absente', outcome: 'indisponible' };
   const name = (e as { name?: unknown } | null)?.name;
   if (name === 'KeyringUnavailableError') return { error: 'cle_maitresse_absente', outcome: 'indisponible' };
@@ -144,8 +158,8 @@ export class AggregatorHttp {
     const elapsed = () => Math.max(0, Math.round(this.now() - t0));
     const v: Vars = { ...vars };
     let pre: AggStep | undefined;
-    const failed = (error: StepError, outcome: OutcomeClass, http_status?: number): AggCall => ({
-      step: { name, ok: false, ...(http_status !== undefined ? { http_status } : {}), outcome, latency_ms: elapsed(), rule_index: null, error },
+    const failed = (error: StepError, outcome: OutcomeClass, cause?: 'jeton_oauth2'): AggCall => ({
+      step: { name, ok: false, outcome, latency_ms: elapsed(), rule_index: null, error, ...(cause ? { cause } : {}) },
       body: null,
       classified: { class: outcome, rule_index: null, by: 'error' },
       ...(pre ? { pre } : {}),
@@ -184,7 +198,7 @@ export class AggregatorHttp {
       };
     } catch (e) {
       const m = stepErrorOf(e);
-      return failed(m.error, m.outcome);
+      return failed(m.error, m.outcome, m.cause);
     }
   }
 
@@ -299,16 +313,16 @@ export class AggregatorHttp {
       form.set('client_id', id);
       form.set('client_secret', secret);
     }
-    const res = await this.fetchFn(tokenUrl, { method: 'POST', headers, body: form.toString(), redirect: 'manual', signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS) });
-    if (!res.ok) throw new EgressError('EGRESS_NETWORK', `jeton oauth2 refuse (HTTP ${res.status})`);
     let parsed: unknown = null;
     try {
+      const res = await this.fetchFn(tokenUrl, { method: 'POST', headers, body: form.toString(), redirect: 'manual', signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS) });
+      if (!res.ok) throw new EgressError('EGRESS_NETWORK', `jeton oauth2 refuse (HTTP ${res.status})`);
       parsed = JSON.parse(await res.text());
-    } catch {
-      parsed = null;
+    } catch (e) {
+      throw new TokenError(e);
     }
     const token = getString(parsed, a.token_path ?? 'access_token');
-    if (!token) throw new EgressError('EGRESS_NETWORK', 'jeton oauth2 absent');
+    if (!token) throw new TokenError(new EgressError('EGRESS_NETWORK', 'jeton oauth2 absent'));
     this.resolved.add(token);
     const ttl = Number(getPath(parsed, a.expires_path ?? 'expires_in'));
     const lifetimeMs = (Number.isFinite(ttl) && ttl > 0 ? ttl : 300) * 1000;

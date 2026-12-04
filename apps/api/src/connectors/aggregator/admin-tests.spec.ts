@@ -146,6 +146,12 @@ describe('paiement_plafonne', () => {
     expect(t.ports.testCheckout).not.toHaveBeenCalled();
   });
 
+  it('montant non entier : 422 VALIDATION_ERROR, aucun paiement (revue m3)', async () => {
+    const t = setup([], 'active');
+    await expect(t.runner.run('nokash', { ...dto, amount: { amount_minor: 200.5, currency: 'XAF' } }, ADMIN)).rejects.toMatchObject({ status: 422, extra: { fields: { amount: expect.any(String) } } });
+    expect(t.ports.testCheckout).not.toHaveBeenCalled();
+  });
+
   it('champs manquants : 422 VALIDATION_ERROR', async () => {
     const t = setup([], 'active');
     await expect(t.runner.run('nokash', { id: TEST_ID, kind: 'paiement_plafonne', version: 1 }, ADMIN)).rejects.toMatchObject({ status: 422, extra: { fields: { method: 'requis', phone: 'requis', amount: 'requis', country: 'requis' } } });
@@ -161,6 +167,11 @@ describe('paiement_plafonne', () => {
 });
 
 describe('initiationStep et reportStep', () => {
+  it("erreur portant l'etape de l'appel : http_status et rule_index gardes (revue m3)", () => {
+    const step = { name: 'initiate', ok: false, http_status: 200, outcome: 'refus_sur' as const, latency_ms: 9, rule_index: 1, error: null };
+    expect(initiationStep(new PaymentProviderError('refus_sur', 'x', true, 'nokash', step), 40)).toEqual({ ...step, latency_ms: 40 });
+  });
+
   it('erreurs typees, HTTP, erreurs inconnues', () => {
     expect(initiationStep(new PaymentProviderError('delai', 'x', false), 1)).toMatchObject({ ok: false, outcome: 'inconnu', error: 'delai' });
     expect(initiationStep(new PaymentProviderError('garde_sortie', 'x', true), 1)).toMatchObject({ outcome: 'indisponible', error: 'garde_sortie' });

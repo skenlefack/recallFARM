@@ -69,6 +69,29 @@ describe('initiation NOKASH (agregateur en base)', () => {
     await expect(t.p.initiate(payment())).rejects.toMatchObject({ code: 'garde_sortie', definitive: false });
   });
 
+  it("revue m1 et m3 : message passe par le masqueur unique ; etape de l'appel portee par l'erreur", async () => {
+    const t = setup([{ body: { status: 'REQUEST_BAD_INFOS' } }]);
+    const spy = jest.spyOn(t.client, 'redact');
+    const err = await t.p.initiate(payment()).catch((e) => e);
+    expect(spy).toHaveBeenCalledWith(expect.stringContaining('refus_sur'));
+    expect(err.step).toMatchObject({ name: 'initiate', http_status: 200, outcome: 'refus_sur', rule_index: 1 });
+  });
+
+  it("revue m2 : jeton oauth2 indisponible : refus definitif (rien n'est parti), code jeton_oauth2", async () => {
+    const d = loadModel().descriptor;
+    const oauth = { ...d, auth: { type: 'oauth2_client_credentials', token_url: 'https://api.nokash.app/token', client_id: 'c', client_secret: '${env:NOKASH_APP_SPACE_KEY}' } };
+    const m = loadModel();
+    const calls: string[] = [];
+    const client = createAggregatorClient({
+      code: 'nokash', version: 1, mode: 'integration', descriptor: oauth as never,
+      template: { ...m, secret_paths: [...m.secret_paths, 'auth.client_secret'] }, secrets: () => undefined, envSource: FAKE_ENV,
+      fetch: async (u) => (calls.push(String(u)), new Response('{}', { status: 503 })),
+    });
+    const p = new ConnectorPaymentProvider(ConnectorRegistry.empty(), { knows: () => true, client: () => client, inboundCandidates: () => [], codes: () => [] });
+    await expect(p.initiate(payment())).rejects.toMatchObject({ code: 'jeton_oauth2', definitive: true });
+    expect(calls).toEqual(['https://api.nokash.app/token']);
+  });
+
   it('accepte sans reference : issue inconnue (le rappel ou le statut trancheront)', async () => {
     const { p } = setup([{ body: { status: 'REQUEST_OK', data: {} } }]);
     await expect(p.initiate(payment())).rejects.toMatchObject({ code: 'no_reference', definitive: false });

@@ -316,8 +316,11 @@ describe('authentification du descripteur, jeton oauth2 par la meme garde (token
     expect(body.egressCalls[0].body).toContain('client_secret=val-cs');
     expect(body.client.redact('a tok2-long b')).toBe('a [masque] b');
     const refused = make(auth, [{ status: 401, body: {} }], ['auth.client_secret', 'auth.token_url', 'auth.client_id']);
-    expect((await refused.client.call('probe', probe, vars(), () => 'payment.probe')).step.error).toBe('reseau');
+    // Revue m2: nothing of the request left without a token -> indisponible, cause jeton_oauth2 (not in reports).
+    expect((await refused.client.call('probe', probe, vars(), () => 'payment.probe')).step).toMatchObject({ error: 'reseau', outcome: 'indisponible', cause: 'jeton_oauth2' });
     const noToken = make(auth, [{ text: 'html' }], ['auth.client_secret', 'auth.token_url', 'auth.client_id']);
-    expect((await noToken.client.call('probe', probe, vars(), () => 'payment.probe')).step.error).toBe('reseau');
+    expect((await noToken.client.call('probe', probe, vars(), () => 'payment.probe')).step).toMatchObject({ error: 'reseau', outcome: 'indisponible', cause: 'jeton_oauth2' });
+    const timeout = make(auth, [new EgressError('EGRESS_TIMEOUT', 'delai depasse')], ['auth.client_secret', 'auth.token_url', 'auth.client_id']);
+    expect((await timeout.client.call('probe', probe, vars(), () => 'payment.probe')).step).toMatchObject({ error: 'delai', outcome: 'indisponible', cause: 'jeton_oauth2' });
   });
 });

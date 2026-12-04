@@ -398,6 +398,8 @@ export class PaymentProviderError extends Error {
     /** True when the aggregator explicitly refused (nothing can have been debited). */
     readonly definitive = false,
     readonly connector?: string,
+    /** Step of a database aggregator call (http_status, outcome, rule_index, our error code): for test reports (I-07). */
+    readonly step?: AggStep,
   ) {
     super(message);
   }
@@ -444,7 +446,9 @@ export function redirectAllowed(url: string, hosts: readonly string[]): boolean 
 function failUnlessAccepted(client: AggregatorHttp, r: AggCall, what: string): void {
   const c = r.classified.class;
   if (c === 'accepte') return;
-  throw new PaymentProviderError(r.step.error ?? c, `${client.code} : ${what} ${c}${r.step.http_status ? ` (HTTP ${r.step.http_status})` : ''}`, isDefinitiveRefusal(c), client.code);
+  // Messages carry codes only; they still go through the single masker of S-02 (revue m1).
+  const message = client.redact(`${client.code} : ${what} ${c}${r.step.http_status ? ` (HTTP ${r.step.http_status})` : ''}`);
+  throw new PaymentProviderError(r.step.cause ?? r.step.error ?? c, message, isDefinitiveRefusal(c), client.code, r.step);
 }
 
 /** Status query of a database aggregator (X3 outcome, X12 amount_unit). The aggregator reference is required when used. */
@@ -455,7 +459,8 @@ async function aggregatorStatus(client: AggregatorHttp, payment: Payment): Promi
     throw new PaymentProviderError('non_interrogeable_sans_reference', `${client.code}: paiement ${payment.id} sans reference agregateur`, true, client.code);
   const r = await client.call('status', s, aggregatorVars(client, payment), () => 'payment.status');
   // A status that cannot be read is never a verdict on the payment (403 on an unknown id: inconnu).
-  if (r.classified.class !== 'accepte') throw new PaymentProviderError(r.step.error ?? r.classified.class, `${client.code}: statut illisible`, false, client.code);
+  if (r.classified.class !== 'accepte')
+    throw new PaymentProviderError(r.step.cause ?? r.step.error ?? r.classified.class, client.redact(`${client.code}: statut illisible`), false, client.code, r.step);
   const raw = getString(r.body, s.result.status) ?? '';
   const status = Object.hasOwn(s.result.status_map, raw) ? s.result.status_map[raw] : 'inconnu';
   // A described amount that is absent or unreadable is NaN, never omitted: the billing then refuses the confirmation
@@ -481,6 +486,8 @@ const CLASSES = new Set(['accepte', 'refus_sur', 'indisponible', 'inconnu']);
  */
 export function initiationStep(err: unknown, latencyMs: number): AggStep {
   if (!err) return { name: 'initiate', ok: true, outcome: 'accepte', latency_ms: latencyMs, rule_index: null, error: null };
+  // The step of the aggregator call, when there was one, keeps http_status and rule_index (revue m3).
+  if (err instanceof PaymentProviderError && err.step) return { ...err.step, name: 'initiate', latency_ms: latencyMs };
   const known = err instanceof PaymentProviderError;
   const code = known ? err.code : '';
   const definitive = known && err.definitive;

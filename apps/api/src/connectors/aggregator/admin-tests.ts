@@ -6,7 +6,11 @@
  * - `paiement_plafonne` (a real payment, purpose `test`, excluded from entitlements): platform_admin only, approved or
  *   active version only (422 PAY-AGG-TEST-UNAPPROVED), amount within the cap of the version's mode (422 PAY-LIMIT), through
  *   THE SAME PATH AS THE CHECKOUT (routing, signature, callback, status): the `testCheckout` port is bound by the billing
- *   (backend-economie-reseau, B-06) to its checkout with `purpose = test`.
+ *   (backend-economie-reseau, B-06) to its checkout with `purpose = test`. On that path a reference refused at run time
+ *   (R1/R9) is NOT a 422: the initiation fails definitively without any call (`reference_refusee`) and the report says so.
+ *   A mode without `limits.max_amount_minor` + `currency` has no cap: the test is refused (PAY-LIMIT). NOKASH declares a cap
+ *   for `integration` only, so `paiement_plafonne` is impossible in `production`; the first real Pro payment is made by the
+ *   team through the normal checkout (runbook, ADR-017 D5).
  * - 5 tests per minute and per administrator (429).
  * - Reports carry HTTP status, outcome class, rule index and our own error code only: NEVER a message or a body of the
  *   aggregator (a secret could come back in it, encoded or truncated). Steps are rebuilt key by key.
@@ -176,6 +180,7 @@ export class AdminTestRunner {
     if (Object.keys(missing).length) throw Errors.validation(missing);
     const cap = modeCap(v.client);
     const amount = dto.amount!;
+    if (!Number.isSafeInteger(amount.amount_minor)) throw Errors.validation({ amount: 'entier en unite mineure attendu' });
     if (!cap || amount.currency !== cap.currency || amount.amount_minor > cap.max_amount_minor! || amount.amount_minor < 1)
       throw Errors.business('PAY-LIMIT', 'Montant hors du plafond du mode de la version', cap ? { max_amount_minor: cap.max_amount_minor, currency: cap.currency } : {});
     return this.ports.testCheckout({
