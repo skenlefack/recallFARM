@@ -38,7 +38,7 @@ afterAll(() => closeStack(s));
 describe('PA-11 : aucun secret visible', () => {
   it('lecture : les secrets sont en ecriture seule (defini, source, generation, kid, indice de 4 caracteres au plus)', async () => {
     const r = await s.http.get('/v1/admin/payment-aggregators/nokash/secrets').set(a.h).expect(200);
-    const list = Array.isArray(r.body) ? r.body : r.body.items;
+    const list = r.body.data;
     expect(list.map((x: { name: string }) => x.name).sort()).toEqual(['app_space_key', 'i_space_key', 'nk_integration']);
     for (const item of list) {
       expect(item.defined).toBe(true);
@@ -67,9 +67,9 @@ describe('PA-11 : aucun secret visible', () => {
     const rows = await sql(`SELECT action, diff::text AS diff FROM audit_log WHERE object_type LIKE 'payment_%'`);
     expect(rows.length).toBeGreaterThan(0);
     hidden(JSON.stringify(rows), Object.values(secrets));
-    const sets = rows.filter((r) => r.action === 'secret_set');
+    const sets = rows.filter((r) => r.action === 'secret_defini');
     expect(sets.length).toBeGreaterThanOrEqual(3);
-    for (const r of sets) expect(Object.keys(JSON.parse(String(r.diff))).sort()).toEqual(['generation', 'kid', 'name']);
+    for (const r of sets) expect(Object.keys(JSON.parse(String(r.diff))).sort()).toEqual(['generation', 'kid', 'nom']);
   });
 
   it('rapport de test : statut HTTP, classe, indice de regle ; JAMAIS le message ni le corps de l\'agregateur, meme si ce corps renvoie la cle encodee', async () => {
@@ -82,9 +82,10 @@ describe('PA-11 : aucun secret visible', () => {
     expect(r.status).toBe(200);
     hidden(r.body, [secret]);
     for (const step of r.body.steps) {
-      expect(Object.keys(step).sort()).toEqual(expect.arrayContaining(['name', 'ok']));
-      expect(step).not.toHaveProperty('message');
-      expect(step).not.toHaveProperty('body');
+      // Liste blanche (AggregatorTestView.steps) : toute autre cle (message, body, url...) est une fuite possible.
+      const permis = ['name', 'ok', 'http_status', 'outcome', 'latency_ms', 'rule_index', 'error'];
+      expect(Object.keys(step).filter((k) => !permis.includes(k))).toEqual([]);
+      if (step.error) expect(['delai', 'reseau', 'garde_sortie', 'reference_absente', 'cle_maitresse_absente']).toContain(step.error);
     }
     hidden(await sql(`SELECT * FROM payment_aggregator_tests`), [secret]);
   });
@@ -101,13 +102,22 @@ describe('PA-11 : aucun secret visible', () => {
   it("URL sortantes jamais journalisees : les cles passees dans l'URL du solde n'apparaissent dans aucune ligne de journal de l'application", async () => {
     const lines: string[] = [];
     const push = (...a: unknown[]) => void lines.push(a.map(String).join(' '));
-    Logger.overrideLogger({ log: push, error: push, warn: push, debug: push, verbose: push });
-    new Logger('canary').log('canari-de-capture'); // controle : le dispositif de capture fonctionne
-    expect(lines.join(String.fromCharCode(10))).toContain('canari-de-capture');
-    await testConnexion(s, a, 1, 'solde');
-    await testConnexion(s, a, 1, 'connexion');
-    hidden(lines.join(String.fromCharCode(10)), Object.values(secrets));
-    Logger.overrideLogger(false);
+    const saved = { log: console.log, info: console.info, warn: console.warn, error: console.error, debug: console.debug };
+    const NL = String.fromCharCode(10);
+    try {
+      Logger.overrideLogger({ log: push, error: push, warn: push, debug: push, verbose: push });
+      for (const k of Object.keys(saved) as Array<keyof typeof saved>) console[k] = push;
+      new Logger('canary').log('canari-logger'); // controles : les deux dispositifs de capture fonctionnent
+      console.log('canari-console');
+      expect(lines.join(NL)).toContain('canari-logger');
+      expect(lines.join(NL)).toContain('canari-console');
+      await testConnexion(s, a, 1, 'solde');
+      await testConnexion(s, a, 1, 'connexion');
+      hidden(lines.join(NL), Object.values(secrets));
+    } finally {
+      Logger.overrideLogger(false);
+      Object.assign(console, saved);
+    }
   });
 });
 
@@ -146,8 +156,8 @@ describe('PA-12 : refus a l\'API des descripteurs qui exfiltrent (codes du fragm
   it('R8 : failover true -> refuse', async () => {
     const d = descriptorWithSecrets() as D;
     d.payment.initiate.outcome.rules[0].failover = true;
-    const r = await post(d);
-    expect(r.status).toBe(422);
+    const r = await expectRule(d, 'PAY-AGG-INVALID'); // R8 : code suppose (Q-QA-03) ; la cause doit etre nommee
+    expect(JSON.stringify(r.body.error.fields ?? r.body.error.details)).toContain('failover');
   });
   it('ops (ecriture) et eleveur : 403 sur la creation d\'une version', async () => {
     const { actor } = await import('./harness');

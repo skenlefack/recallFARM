@@ -186,9 +186,11 @@ export function descriptorWithSecrets(): Record<string, unknown> {
   return JSON.parse(text);
 }
 
-export async function createDraft(s: Stack, by: Actor, mode: 'integration' | 'production' = 'integration'): Promise<number> {
+export async function createDraft(s: Stack, by: Actor, mode: 'integration' | 'production' = 'integration', mutate?: (d: any) => void): Promise<number> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const descriptor = descriptorWithSecrets();
+  mutate?.(descriptor);
   const r = await s.http.post('/v1/admin/payment-aggregators/nokash/versions').set(by.h)
-    .send({ id: randomUUID(), descriptor: descriptorWithSecrets(), mode }).expect(201);
+    .send({ id: randomUUID(), descriptor, mode }).expect(201);
   return r.body.version as number;
 }
 
@@ -208,8 +210,8 @@ export const approve = (s: Stack, by: Actor, v: number) => s.http.post(vurl(v, '
 export const activate = (s: Stack, by: Actor, v: number) => s.http.post(vurl(v, 'activate')).set(by.h).send({});
 
 /** Cycle complet a deux administrateurs : a ecrit, pose les secrets et soumet ; b approuve et active. */
-export async function goLive(s: Stack, a: Actor, b: Actor, mode: 'integration' | 'production' = 'integration'): Promise<{ version: number; secrets: Record<string, string> }> {
-  const version = await createDraft(s, a, mode);
+export async function goLive(s: Stack, a: Actor, b: Actor, mode: 'integration' | 'production' = 'integration', mutate?: (d: any) => void): Promise<{ version: number; secrets: Record<string, string> }> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const version = await createDraft(s, a, mode, mutate);
   const secrets = await setSecrets(s, a, version);
   expectOk(await submit(s, a, version), 'submit');
   expectOk(await approve(s, b, version), 'approve');

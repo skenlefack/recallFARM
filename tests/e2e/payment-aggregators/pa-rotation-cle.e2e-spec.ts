@@ -4,13 +4,16 @@
  * S-04 (keyring), B-02 (agregateur indisponible), B-04 (PAY-SUSPENDED). PRET A BRANCHER : voir harness.ts.
  *
  * Le trousseau est un fichier (PAYMENT_SECRETS_KEYRING_FILE, 0400) reecrit entre deux demarrages d'instance.
- * Les cles vivent en memoire dans le test (jamais relues du disque). Le format du fichier est fixe par S-01 :
- * `writeKeyring` est le SEUL point de couplage a ajuster ({ active, keys: { kid: base64 } } suppose).
+ * Les cles vivent en memoire dans le test (jamais relues du disque). Format du trousseau : rf-keyring-v1 (secret-box.ts,
+ * branche feat/P1.2-securite-conformite) : { format, active, keys: [{ kid, key: base64 de 32 octets }] }.
+ * Rewrap : scripts/secrets-rewrap.ts --apply ; retrait : --retire <kid> --out <fichier> (nouveau trousseau, 0400).
  */
 import { randomBytes } from 'crypto';
-import { chmodSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { spawnSync } from 'child_process';
-import { resolve } from 'path';
+import { resolve, dirname } from 'path';
 import { Stack, Actor, bootStack, startApps, closeStack, admin, payer, createNokash, goLive, routeAll, checkout, sql } from './harness';
 
 let s: Stack;
@@ -19,8 +22,8 @@ let b: Actor;
 const KEYS: Record<string, string> = { k1: randomBytes(32).toString('base64') };
 
 function writeKeyring(active: string, kids: string[]): void {
-  chmodSync(s.secretsFile, 0o600);
-  writeFileSync(s.secretsFile, JSON.stringify({ active, keys: Object.fromEntries(kids.map((k) => [k, KEYS[k]])) }));
+  if (existsSync(s.secretsFile)) chmodSync(s.secretsFile, 0o600);
+  writeFileSync(s.secretsFile, JSON.stringify({ format: 'rf-keyring-v1', active, keys: kids.map((kid) => ({ kid, key: KEYS[kid] })) }));
   chmodSync(s.secretsFile, 0o400);
 }
 const keyring = async () => (await s.http.get('/v1/admin/payment-secrets/keyring').set(a.h).expect(200)).body;
@@ -63,10 +66,9 @@ describe('PA-05 : rotation de la cle maitresse, rewrap, puis retrait', () => {
   });
 
   it('secrets:rewrap : DEK re-enveloppees ET HMAC d\'integrite recalcules avec k2 ; k1 devient retirable', async () => {
-    const run = spawnSync('npx', ['ts-node', resolve(__dirname, '../scripts/secrets-rewrap.ts')], {
+    const run = spawnSync('node', ['-r', 'ts-node/register/transpile-only', resolve(__dirname, '../scripts/secrets-rewrap.ts'), '--apply'], {
       env: { ...process.env, PAYMENT_SECRETS_KEYRING_FILE: s.secretsFile, DATABASE_URL: process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL },
       encoding: 'utf8',
-      shell: true,
     });
     expect(run.status).toBe(0);
     const k = await keyring();
@@ -76,7 +78,16 @@ describe('PA-05 : rotation de la cle maitresse, rewrap, puis retrait', () => {
     expect(integ).toEqual([{ integrity_kid: 'k2' }]);
   });
 
-  it('retrait de k1 (apres rewrap) : redemarrage normal, paiement accepte', async () => {
+  it('retrait de k1 (apres rewrap) par --retire : nouveau trousseau sans k1, redemarrage normal, paiement accepte ; --retire de la cle active refuse', async () => {
+    const out = join(mkdtempSync(join(tmpdir(), 'rf-retire-')), 'keyring.json');
+    const env = { ...process.env, PAYMENT_SECRETS_KEYRING_FILE: s.secretsFile, DATABASE_URL: process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL };
+    const script = resolve(__dirname, '../scripts/secrets-rewrap.ts');
+    const refus = spawnSync('node', ['-r', 'ts-node/register/transpile-only', script, '--retire', 'k2', '--out', join(dirname(out), 'refus.json')], { env, encoding: 'utf8' });
+    expect(refus.status).toBe(3);
+    const ok = spawnSync('node', ['-r', 'ts-node/register/transpile-only', script, '--retire', 'k1', '--out', out], { env, encoding: 'utf8' });
+    expect(ok.status).toBe(0);
+    const neuf = JSON.parse(readFileSync(out, 'utf8'));
+    expect(neuf.keys.map((k: { kid: string }) => k.kid)).toEqual(['k2']);
     writeKeyring('k2', ['k2']);
     await startApps(s, 1);
     expect((await checkout(s, await payer(s))).status).toBe(201);
@@ -94,9 +105,8 @@ describe('PA-05 : rotation de la cle maitresse, rewrap, puis retrait', () => {
     expect(s.sim.calls).toHaveLength(0);
     expect(await sql(`SELECT 1 FROM payments WHERE payer_id = $1`, [p.id])).toEqual([]);
     const sum = (await s.http.get('/v1/admin/payment-aggregators').set(a.h).expect(200)).body;
-    const nokash = (Array.isArray(sum) ? sum : sum.items).find((x: { code: string }) => x.code === 'nokash');
-    expect(nokash.state).toBe('indisponible');
-    expect(nokash.unavailable.reason).toEqual(expect.stringMatching(/cle|keyring|integrite|dechiffrement/i));
+    const nokash = sum.data.find((x: { code: string }) => x.code === 'nokash');
+    expect(nokash.unavailable.reason).toBe('cle_maitresse_absente');
   });
 
   it('k2 revient dans le trousseau : l\'agregateur redevient disponible, sans toucher aux donnees', async () => {
@@ -114,5 +124,8 @@ describe('PA-05 : rotation de la cle maitresse, rewrap, puis retrait', () => {
     expect(r.status).toBe(422);
     expect(r.body.error.details.rule).toBe('PAY-SUSPENDED');
     expect(s.sim.calls.filter((c) => c.url.includes('evil.example'))).toHaveLength(0);
+    const adm = await admin(s);
+    const nokash = (await s.http.get('/v1/admin/payment-aggregators').set(adm.h).expect(200)).body.data.find((x: { code: string }) => x.code === 'nokash');
+    expect(nokash.unavailable.reason).toBe('integrite_invalide');
   });
 });
