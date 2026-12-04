@@ -410,3 +410,19 @@ describe('revue I-06 mineurs 3 et 5', () => {
     expect(msg).toMatch(/attendu/);
   });
 });
+
+describe("vague 2 : __proto__ dans un objet libre, outcome d'initiation (I-09, I-04)", () => {
+  it("__proto__ dans le corps ou l'accuse (objets libres) est refuse", () => {
+    const d = JSON.parse(JSON.stringify(fresh()).replace('"order_id":', '"__proto__":{"polluted":true},"order_id":'));
+    expect(Object.hasOwn(d.payment.methods.carte.initiate.body, '__proto__')).toBe(true);
+    expect(run(d)).toEqual(expect.arrayContaining([expect.objectContaining({ rule: 'PAY-AGG-INVALID', message: expect.stringMatching(/__proto__/) })]));
+    const e = fresh();
+    e.payment.webhook.ack = JSON.parse('{"__proto__":{"x":1}}');
+    expect(rules(e)).toContain('PAY-AGG-INVALID');
+  });
+  it('N3 : payment.initiate sans outcome refuse', () => {
+    const d = fresh();
+    delete d.payment.initiate.outcome;
+    expect(run(d)).toEqual([expect.objectContaining({ rule: 'PAY-AGG-INVALID', path: 'payment.initiate.outcome' })]);
+  });
+});

@@ -231,3 +231,16 @@ describe('revue I-06 mineurs 3, 4, 5', () => {
     }
   });
 });
+
+describe('renderRestricted : __proto__ (revue vague 1, I-09)', () => {
+  it('une cle __proto__ propre est refusee et ne change jamais le prototype', () => {
+    const body = JSON.parse('{"a":"x","__proto__":{"polluted":"oui"}}');
+    expect(() => renderRestricted(body, {}, resolver(), 'payment.initiate.body')).toThrow(/__proto__/);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+  it('les autres cles sont des proprietes propres', () => {
+    const out = renderRestricted({ constructor: 'c', a: { b: '{{v}}' } }, { v: 1 }, resolver(), 'payment.initiate.body') as Record<string, unknown>;
+    expect(Object.hasOwn(out, 'constructor')).toBe(true);
+    expect(out).toEqual({ constructor: 'c', a: { b: 1 } });
+  });
+});

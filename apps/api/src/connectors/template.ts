@@ -119,7 +119,10 @@ export function renderRestricted(template: unknown, vars: Vars, refs: RefResolve
     for (const [k, v] of Object.entries(template)) {
       // A key with a dot (or empty) would make the path ambiguous for secret_paths (R9).
       if (!k || k.includes('.')) throw new TemplateError(`${path} : cle vide ou contenant un point`);
-      out[k] = renderRestricted(v, vars, refs, `${path}.${k}`);
+      // "__proto__" as an own key (JSON.parse makes one) would set the prototype of `out` on assignment: refused.
+      if (k === '__proto__') throw new TemplateError(`${path} : cle __proto__ interdite`);
+      // defineProperty: an own data property whatever the key (no inherited setter can run).
+      Object.defineProperty(out, k, { value: renderRestricted(v, vars, refs, `${path}.${k}`), enumerable: true, writable: true, configurable: true });
     }
     return out;
   }

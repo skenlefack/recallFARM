@@ -2,7 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { config } from '../config';
 import { ConnectorRegistry } from '../connectors/connector-registry';
-import { ConnectorHttp } from '../connectors/connector-http';
+import { ConnectorHttp, HttpResult } from '../connectors/connector-http';
+import type { OutcomeSpec } from '../connectors/aggregator/descriptor.types';
+import { classifyOutcome, isDefinitiveRefusal } from '../connectors/aggregator/outcome';
 import { ConnectorSpec, PaymentSpec } from '../connectors/connector.types';
 import { amountMajor, formatPhone, getPath, getString, usesVar } from '../connectors/template';
 import { Payment } from '../database/entities';
@@ -14,6 +16,12 @@ export interface PaymentInitResult {
   redirect_url?: string;
   /** Connector that initiated the payment; only it may later confirm it. */
   connector?: string;
+}
+
+/** Connector (and version, for a descriptor stored in the database) recorded on a payment before the call (N10). */
+export interface RecordedConnector {
+  connector: string;
+  version?: number | null;
 }
 
 /** Status read from the aggregator (status query or transaction list). */
@@ -49,7 +57,12 @@ export function isNetworkError(e: unknown): boolean {
 /** Mobile-money aggregator adapter (05 §16). Optional operations depend on what the aggregator offers. */
 export interface PaymentProvider {
   readonly name: string;
-  initiate(payment: Payment): Promise<PaymentInitResult>;
+  /**
+   * Initiates a payment with the connector RECORDED on it (ADR-017 D4, N10): `recorded` (written before the call, in the
+   * transaction that inserted the payment) wins; without it, `payment.connector` / `payment.connector_version`; the current
+   * route is read only for a payment that has none (legacy rows). Never follows a route change made in between.
+   */
+  initiate(payment: Payment, recorded?: RecordedConnector): Promise<PaymentInitResult>;
   /** Method codes that can be paid (undefined = every method of the country pack). */
   methods?(): string[];
   /** Connector that will initiate a payment by this method (recorded before the call). */
@@ -126,8 +139,7 @@ export class ConnectorPaymentProvider implements PaymentProvider {
 
   /** Connector that initiated the payment (it alone may answer for it), else the current route. */
   private connectorOf(payment: Payment): { client: ConnectorHttp; spec: ConnectorSpec; p: PaymentSpec } {
-    const recorded = (payment.raw as { connector?: unknown } | null)?.connector;
-    const name = typeof recorded === 'string' ? recorded : this.registry.paymentRoute(payment.method);
+    const { name } = this.recordedOf(payment);
     const found = name ? this.registry.get(name) : null;
     if (!found?.spec.payment) throw new PaymentProviderError('not_configured', `aucun connecteur pour le paiement ${payment.id}`, true);
     return { client: found.client, spec: found.spec, p: found.spec.payment };
@@ -223,10 +235,22 @@ export class ConnectorPaymentProvider implements PaymentProvider {
     });
   }
 
-  async initiate(payment: Payment): Promise<PaymentInitResult> {
-    const name = this.registry.paymentRoute(payment.method);
+  /** Connector recorded for the payment (N10): explicit argument, then the columns, then raw (legacy), then the route. */
+  private recordedOf(payment: Payment, recorded?: RecordedConnector): { name: string | undefined; version: number | null; fromRoute: boolean } {
+    if (recorded) return { name: recorded.connector, version: recorded.version ?? null, fromRoute: false };
+    if (payment.connector) return { name: payment.connector, version: payment.connector_version ?? null, fromRoute: false };
+    const raw = (payment.raw as { connector?: unknown } | null)?.connector;
+    if (typeof raw === 'string') return { name: raw, version: null, fromRoute: false };
+    return { name: this.registry.paymentRoute(payment.method), version: null, fromRoute: true };
+  }
+
+  async initiate(payment: Payment, recorded?: RecordedConnector): Promise<PaymentInitResult> {
+    const { name, fromRoute } = this.recordedOf(payment, recorded);
     const found = name ? this.registry.get(name) : null;
-    if (!found?.spec.payment) throw new PaymentProviderError('not_configured', `aucun connecteur pour le moyen ${payment.method}`, true);
+    if (!found?.spec.payment) {
+      // Nothing was sent: a definitive refusal. A recorded connector that disappeared is never replaced by the route (N10).
+      throw new PaymentProviderError('not_configured', fromRoute ? `aucun connecteur pour le moyen ${payment.method}` : `connecteur ${name} du paiement introuvable`, true, name);
+    }
     const { client, spec } = found;
     const p = spec.payment!;
     const cfg = config();
@@ -243,15 +267,29 @@ export class ConnectorPaymentProvider implements PaymentProvider {
       callback_url: `${cfg.publicApiUrl.replace(/\/+$/, '')}/v1/connectors/${client.name}/payment`,
       return_url: cfg.publicAppUrl,
     });
-    if (!res.ok) {
-      // 4xx, or 2xx with a refusal status: explicit refusal. 5xx: unknown outcome.
-      throw new PaymentProviderError(`http_${res.http_status}`, `${client.name} a refuse le paiement`, res.http_status < 500, client.name);
-    }
+    initiateVerdict(client.name, p.initiate.outcome, res);
     const ref = getString(res.body, p.initiate.result.ref);
     if (!ref) throw new PaymentProviderError('no_reference', `${client.name} n'a pas renvoye de reference`, false, client.name);
     const redirect = getString(res.body, p.initiate.result.redirect_url);
     return { provider_ref: ref, ussd_push: p.initiate.ussd_push ?? true, connector: client.name, ...(redirect ? { redirect_url: redirect } : {}) };
   }
+}
+
+/**
+ * Verdict on an initiation answer (N3). With `outcome` (X3): `accepte` goes on, `refus_sur` / `indisponible` are definitive
+ * refusals (nothing debited), `inconnu` leaves the payment pending. Without `outcome`: only a 4xx is a refusal; a 5xx, or a
+ * 2xx whose business check (`success.path`) fails, is an UNKNOWN outcome (a 200 "_ERROR" / "_UNKNOW" is never a failure).
+ */
+export function initiateVerdict(connector: string, outcome: OutcomeSpec | undefined, res: HttpResult): void {
+  if (outcome) {
+    const c = classifyOutcome(outcome, { http_status: res.http_status, body: res.body });
+    if (c.class === 'accepte') return;
+    throw new PaymentProviderError(c.class, `${connector} : issue ${c.class} (HTTP ${res.http_status})`, isDefinitiveRefusal(c.class), connector);
+  }
+  if (res.ok) return;
+  const http2xx = res.http_status >= 200 && res.http_status < 300;
+  if (http2xx) throw new PaymentProviderError('statut_inconnu', `${connector} : statut metier non reconnu (HTTP ${res.http_status})`, false, connector);
+  throw new PaymentProviderError(`http_${res.http_status}`, `${connector} a refuse le paiement`, res.http_status >= 400 && res.http_status < 500, connector);
 }
 
 export class PaymentProviderError extends Error {

@@ -441,13 +441,17 @@ function checkReferences(d: Record<string, unknown>, o: AggregatorValidationOpti
   }
 }
 
-/** Keys with a dot (or empty) make paths ambiguous for secret_paths (R2, R9): refused everywhere, even in body and ack. */
+/**
+ * Keys with a dot (or empty) make paths ambiguous for secret_paths (R2, R9): refused everywhere, even in body and ack.
+ * `__proto__` is refused everywhere too: in a free object (body, ack) it would change the prototype of the rendered copy.
+ */
 function checkKeys(v: unknown, path: string, out: AggregatorIssue[]) {
   if (Array.isArray(v)) v.forEach((x, i) => checkKeys(x, join(path, i), out));
   else if (isObj(v))
     for (const [k, x] of Object.entries(v)) {
       if (!k || k.includes('.'))
         out.push({ rule: 'PAY-AGG-INVALID', path: path || 'descriptor', message: `${path || 'descripteur'} : cle vide ou contenant un point (chemins ambigus)` });
+      else if (k === '__proto__') out.push({ rule: 'PAY-AGG-INVALID', path: path || 'descriptor', message: `${path || 'descripteur'} : cle __proto__ interdite` });
       else checkKeys(x, join(path, k), out);
     }
 }
@@ -562,6 +566,8 @@ function checkSemantics(d: Record<string, unknown>, out: AggregatorIssue[]) {
   const hasRedirectHosts = Array.isArray(d.redirect_hosts) && d.redirect_hosts.length > 0;
   const redirectPath = (r: unknown) => isObj(r) && typeof r.redirect_url === 'string';
   if (redirectPath(init.result) && !hasRedirectHosts) bad('payment.initiate.result.redirect_url', 'redirect_hosts requis (R7)');
+  // N3: an initiation is classified by explicit classes; without them a 200 + business status would be guessed.
+  if (isObj(p.initiate) && !isObj(init.outcome)) bad('payment.initiate.outcome', "requis : classes d'issue explicites (N3, X3)");
   for (const [code, mv] of Object.entries(methods)) {
     if (!isObj(mv)) continue;
     const mInit = isObj(mv.initiate) ? mv.initiate : {};
