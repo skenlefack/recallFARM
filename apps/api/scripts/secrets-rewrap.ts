@@ -12,6 +12,7 @@
  *                   cle est active ou encore utilisee (secrets + versions > 0). Le fichier monte n'est jamais modifie :
  *                   l'exploitation remplace le montage puis redemarre (runbook D-01).
  *
+ * Chaque --apply et chaque --retire ecrit une ligne dans audit_log (entity payment_keyring : kid et compteurs, sans valeur).
  * Entrees : PAYMENT_SECRETS_KEYRING_FILE (trousseau), DATABASE_URL (role proprietaire : la mise a jour de integrity et
  * integrity_kid doit etre permise par le declencheur des versions). Sortie : compteurs, identifiants de ligne et codes
  * d'erreur seulement. Codes : 0 ok, 2 lignes en echec, 3 retrait refuse, 64 usage, 70 trousseau ou base indisponible.
@@ -46,6 +47,8 @@ const SQL = {
   updateSecret: `UPDATE payment_aggregator_secrets SET kid = $2, envelope = $3 WHERE id = $1`,
   updateVersion: `UPDATE payment_aggregator_versions SET integrity = $2, integrity_kid = $3 WHERE id = $1`,
   bumpGeneration: `UPDATE payment_config_state SET generation = generation + 1`,
+  // Journal en ajout seul (repudiation) : kid et compteurs, jamais une valeur ni une enveloppe.
+  audit: `INSERT INTO audit_log (entity, entity_id, action, actor_id, actor_role, diff) VALUES ('payment_keyring', NULL, $1, NULL, 'exploitation', $2)`,
 };
 
 interface SecretRow {
@@ -125,6 +128,7 @@ async function main(): Promise<void> {
         throw e;
       }
       writeFileSync(args.out, text, { mode: 0o400, flag: 'wx' });
+      await db.query(SQL.audit, ['retire', { kid: args.kid, active_kid: view.active_kid }]);
       out(`trousseau sans ${args.kid} ecrit (0400) ; remplacer le montage puis redemarrer`);
       return;
     }
@@ -172,6 +176,15 @@ async function main(): Promise<void> {
         for (const u of res.secretUpdates) await db.query(SQL.updateSecret, [u.id, u.sealed.kid, u.sealed.envelope]);
         for (const u of res.versionUpdates) await db.query(SQL.updateVersion, [u.id, u.integrity, u.integrity_kid]);
         if (res.secretUpdates.length + res.versionUpdates.length > 0) await db.query(SQL.bumpGeneration);
+        await db.query(SQL.audit, [
+          'rewrap',
+          {
+            active_kid: box.keyring.activeKid,
+            secrets_rewrapped: r.secrets.rewrapped,
+            versions_resigned: r.versions.resigned,
+            failed: r.secrets.failed.length + r.versions.failed.length + malformed.length,
+          },
+        ]);
         await db.query('COMMIT');
         out('ecrit (transaction validee)');
       } else {
