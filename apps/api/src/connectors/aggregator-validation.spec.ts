@@ -15,14 +15,22 @@ import {
   validateAggregatorDescriptor,
 } from './aggregator-validation';
 
+/**
+ * `any` justifie (revue I-06 m6) : copie JSON du descripteur de test, mutee en profondeur par des dizaines de cas
+ * (d.payment.initiate.body.x = ...). Rien n'est lu sans controle : chaque document mute passe par le validateur,
+ * dont l'entree est `unknown`. Le seul alias est ici.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- voir ci-dessus
+type TestDoc = Record<string, any>;
+
 const MODEL = JSON.parse(readFileSync(join(__dirname, '../../../../infra/providers/modeles/nokash.json'), 'utf8')) as {
   fields: AggregatorTemplateRef['fields'];
   secret_paths: string[];
-  descriptor: Record<string, any>;
+  descriptor: TestDoc;
 };
 const template: AggregatorTemplateRef = { fields: MODEL.fields, secret_paths: MODEL.secret_paths };
 const base: AggregatorValidationOptions = { template, allowedHosts: ['api.nokash.app'] };
-const fresh = () => JSON.parse(JSON.stringify(MODEL.descriptor)) as Record<string, any>;
+const fresh = () => JSON.parse(JSON.stringify(MODEL.descriptor)) as TestDoc;
 const run = (d: unknown, o: Partial<AggregatorValidationOptions> = {}) => validateAggregatorDescriptor(d, { ...base, ...o });
 const rules = (d: unknown, o: Partial<AggregatorValidationOptions> = {}) => run(d, o).map((i) => i.rule);
 
@@ -102,7 +110,7 @@ describe('R3 : aucune valeur ni aucun jeton egal a un secret de 16 caracteres ou
   const SECRET = 'Zx9+fake/Secret=Value0123456789';
   const ALNUM = 'FakeSecretValue0123456789abcdef';
   it('valeur exacte, jeton d\'une URL, forme encodee, cle d\'objet', () => {
-    const cases: Array<(d: Record<string, any>) => void> = [
+    const cases: Array<(d: TestDoc) => void> = [
       (d) => (d.label = SECRET),
       (d) => (d.payment.probe.url = `/transaction-options/payin?country=CM&k=${ALNUM}`),
       (d) => (d.payment.probe.url = `/transaction-options/payin?k=${encodeURIComponent(SECRET)}`),
@@ -137,8 +145,8 @@ describe('R4 : URL https vers un hote autorise (PAY-AGG-HOST)', () => {
   ])('%s = %s refuse', (path, url) => {
     const d = fresh();
     const keys = path.split('.');
-    let o: any = d;
-    for (const k of keys.slice(0, -1)) o = o[k];
+    let o: TestDoc = d;
+    for (const k of keys.slice(0, -1)) o = o[k] as TestDoc;
     o[keys[keys.length - 1]] = url;
     expect(rules(d)).toContain('PAY-AGG-HOST');
   });
@@ -225,7 +233,7 @@ describe('R7 et R8', () => {
 });
 
 describe('forme : ce que le schema refuse', () => {
-  it.each<[string, (d: Record<string, any>) => void]>([
+  it.each<[string, (d: TestDoc) => void]>([
     ['cle inconnue a la racine', (d) => (d.sms = {})],
     ['cle inconnue dans une requete', (d) => (d.payment.status.retry = 3)],
     ['base_url absent', (d) => delete d.base_url],

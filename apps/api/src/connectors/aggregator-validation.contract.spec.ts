@@ -12,10 +12,48 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { AggregatorTemplateRef, validateAggregatorDescriptor } from './aggregator-validation';
 
-type Schema = Record<string, any> | boolean;
+/** Keywords read by the interpreter; any other keyword makes it throw (see KNOWN). */
+interface SchemaObject {
+  [keyword: string]: unknown;
+  $ref?: string;
+  type?: string | string[];
+  enum?: unknown[];
+  const?: unknown;
+  pattern?: string;
+  minLength?: number;
+  maxLength?: number;
+  minimum?: number;
+  maximum?: number;
+  required?: string[];
+  properties?: Record<string, Schema>;
+  additionalProperties?: Schema;
+  propertyNames?: Schema;
+  minProperties?: number;
+  maxProperties?: number;
+  unevaluatedProperties?: boolean;
+  items?: Schema;
+  minItems?: number;
+  maxItems?: number;
+  uniqueItems?: boolean;
+  oneOf?: Schema[];
+  anyOf?: Schema[];
+  not?: Schema;
+}
+type Schema = SchemaObject | boolean;
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** A JSON Schema is an object or a boolean; anything else in the schema file is an error of the test. */
+function asSchema(v: unknown): Schema {
+  if (typeof v === 'boolean') return v;
+  if (isRecord(v)) return v as SchemaObject;
+  throw new Error('schema attendu (objet ou booleen)');
+}
 
 const ROOT = join(__dirname, '../../../..');
-const SCHEMA = JSON.parse(readFileSync(join(ROOT, 'docs/contracts/schemas/agregateur-descripteur.schema.json'), 'utf8')) as Record<string, any>;
+const SCHEMA = asSchema(JSON.parse(readFileSync(join(ROOT, 'docs/contracts/schemas/agregateur-descripteur.schema.json'), 'utf8')));
 const MODEL = JSON.parse(readFileSync(join(ROOT, 'infra/providers/modeles/nokash.json'), 'utf8')) as {
   fields: AggregatorTemplateRef['fields'];
   secret_paths: string[];
@@ -33,10 +71,12 @@ const KNOWN = new Set([
 
 function resolveRef(ref: string): Schema {
   if (!ref.startsWith('#/')) throw new Error(`$ref non gere : ${ref}`);
-  return ref
-    .slice(2)
-    .split('/')
-    .reduce((o: any, k) => o[k], SCHEMA);
+  let cur: unknown = SCHEMA;
+  for (const k of ref.slice(2).split('/')) {
+    if (!isRecord(cur) || !Object.hasOwn(cur, k)) throw new Error(`$ref introuvable : ${ref}`);
+    cur = cur[k];
+  }
+  return asSchema(cur);
 }
 
 function typeOk(t: string, v: unknown): boolean {
@@ -89,7 +129,7 @@ export function schemaValid(schema: Schema, v: unknown): boolean {
   for (const k of Object.keys(schema)) if (!KNOWN.has(k)) throw new Error(`mot-cle non gere par l'interpreteur : ${k}`);
   if (schema.$ref && !schemaValid(resolveRef(schema.$ref), v)) return false;
   if (schema.type !== undefined) {
-    const types: string[] = Array.isArray(schema.type) ? schema.type : [schema.type];
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type];
     if (!types.some((t) => typeOk(t, v))) return false;
   }
   if (schema.enum && !schema.enum.some((e: unknown) => canonical(e) === canonical(v))) return false;
@@ -108,28 +148,31 @@ export function schemaValid(schema: Schema, v: unknown): boolean {
     if (schema.minItems !== undefined && v.length < schema.minItems) return false;
     if (schema.maxItems !== undefined && v.length > schema.maxItems) return false;
     if (schema.uniqueItems && new Set(v.map(canonical)).size !== v.length) return false;
-    if (schema.items !== undefined && !v.every((x) => schemaValid(schema.items, x))) return false;
+    const items = schema.items;
+    if (items !== undefined && !v.every((x) => schemaValid(items, x))) return false;
   }
   if (v && typeof v === 'object' && !Array.isArray(v)) {
     const o = v as Record<string, unknown>;
     const keys = Object.keys(o);
-    if (schema.required && !schema.required.every((r: string) => Object.hasOwn(o, r))) return false;
+    if (schema.required && !schema.required.every((r) => Object.hasOwn(o, r))) return false;
     if (schema.minProperties !== undefined && keys.length < schema.minProperties) return false;
     if (schema.maxProperties !== undefined && keys.length > schema.maxProperties) return false;
-    if (schema.propertyNames && !keys.every((k) => schemaValid(schema.propertyNames, k))) return false;
+    const names = schema.propertyNames;
+    if (names !== undefined && !keys.every((k) => schemaValid(names, k))) return false;
     const props = schema.properties ?? {};
+    const extra = schema.additionalProperties;
     for (const k of keys) {
       if (Object.hasOwn(props, k)) {
         if (!schemaValid(props[k], o[k])) return false;
-      } else if (schema.additionalProperties !== undefined && !schemaValid(schema.additionalProperties, o[k])) return false;
+      } else if (extra !== undefined && !schemaValid(extra, o[k])) return false;
     }
     if (schema.unevaluatedProperties === false) {
       const ev = evaluatedKeys(schema, o);
       if (ev !== 'all' && keys.some((k) => !ev.has(k))) return false;
     }
   }
-  if (schema.oneOf && schema.oneOf.filter((s: Schema) => schemaValid(s, v)).length !== 1) return false;
-  if (schema.anyOf && !schema.anyOf.some((s: Schema) => schemaValid(s, v))) return false;
+  if (schema.oneOf && schema.oneOf.filter((s) => schemaValid(s, v)).length !== 1) return false;
+  if (schema.anyOf && !schema.anyOf.some((s) => schemaValid(s, v))) return false;
   if (schema.not && schemaValid(schema.not, v)) return false;
   return true;
 }
@@ -149,14 +192,23 @@ function nodes(v: unknown, path: Path = [], out: Array<{ path: Path; value: unkn
 function setAt(doc: unknown, path: Path, value: unknown, del = false): unknown {
   const d = clone(doc);
   if (!path.length) return value;
-  let o: any = d;
-  for (const k of path.slice(0, -1)) o = o[k];
+  let o: unknown = d;
+  for (const k of path.slice(0, -1)) o = child(o, k);
   const last = path[path.length - 1];
-  if (del) {
-    if (Array.isArray(o)) o.splice(last as number, 1);
-    else delete o[last];
-  } else o[last] = value;
+  if (Array.isArray(o)) {
+    if (del) o.splice(Number(last), 1);
+    else o[Number(last)] = value;
+  } else if (isRecord(o)) {
+    if (del) delete o[String(last)];
+    else o[String(last)] = value;
+  } else throw new Error(`chemin ${path.join('.')} hors du document`);
   return d;
+}
+
+function child(o: unknown, k: string | number): unknown {
+  if (Array.isArray(o)) return o[Number(k)];
+  if (isRecord(o)) return o[String(k)];
+  throw new Error(`segment ${String(k)} hors du document`);
 }
 
 const PROTO_KEYS = ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty'];
@@ -202,14 +254,15 @@ describe('contrat : le validateur refuse au moins ce que refuse le schema', () =
   });
 
   it("l'interpreteur suit le schema sur des cas connus (garde-fou du test lui-meme)", () => {
-    const d = clone(MODEL.descriptor) as any;
+    const d = MODEL.descriptor;
     expect(schemaValid(SCHEMA, { ...d, sms: {} })).toBe(false);
-    d.payment.initiate.outcome.rules[0].failover = true;
-    expect(schemaValid(SCHEMA, d)).toBe(false);
-    d.payment.initiate.outcome.rules[0].failover = false;
-    expect(schemaValid(SCHEMA, d)).toBe(true);
-    d.payment.status.unknown = 1;
-    expect(schemaValid(SCHEMA, d)).toBe(false);
+    const failover: Path = ['payment', 'initiate', 'outcome', 'rules', 0, 'failover'];
+    expect(schemaValid(SCHEMA, setAt(d, failover, true))).toBe(false);
+    expect(schemaValid(SCHEMA, setAt(d, failover, false))).toBe(true);
+    expect(schemaValid(SCHEMA, setAt(d, ['payment', 'status', 'unknown'], 1))).toBe(false);
+    expect(() => setAt(d, ['label', 'x', 'y'], 1)).toThrow(/hors du document/);
+    expect(() => resolveRef('#/$defs/absent')).toThrow(/introuvable/);
+    expect(() => asSchema(3)).toThrow(/schema attendu/);
     expect(() => schemaValid({ if: {} }, 1)).toThrow(/non gere/);
     expect(() => schemaValid({ $ref: 'autre.json' }, 1)).toThrow(/non gere/);
     expect(schemaValid(false, 1)).toBe(false);
@@ -228,7 +281,7 @@ describe('contrat : le validateur refuse au moins ce que refuse le schema', () =
   });
 
   it('valeurs ciblees refusees par le schema', () => {
-    const d = MODEL.descriptor as any;
+    const d = MODEL.descriptor;
     const targeted: Array<[string, unknown]> = [
       ['jsonPath', setAt(d, ['payment', 'webhook', 'ref'], 'a.')],
       ['jsonPath vide', setAt(d, ['payment', 'webhook', 'ref'], '')],
