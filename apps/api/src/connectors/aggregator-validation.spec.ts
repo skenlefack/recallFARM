@@ -10,6 +10,7 @@ import {
   AggregatorValidationOptions,
   checkPayerValue,
   normalizePayerValue,
+  parsePayerFormat,
   patternIssue,
   validateAggregatorDescriptor,
 } from './aggregator-validation';
@@ -290,7 +291,7 @@ describe('forme : ce que le schema refuse', () => {
     expect(run(e)[0].path).toBe('national_prefix');
     const f = fresh();
     f.payment.methods.carte.payer_fields[0].pattern = '^(a+)+$';
-    expect(run(f)[0].message).toMatch(/imbrique/);
+    expect(run(f)[0].message).toMatch(/format non admis/);
   });
 
   it('aggregatorIssuesAsError : fields par chemin et regle de la premiere issue', () => {
@@ -327,11 +328,36 @@ describe('payer_fields (X8) : normalisation au checkout', () => {
     expect(checkPayerValue({ name: 'payer_name' }, 'Libre ! 1')).toEqual({ value: 'Libre ! 1' });
     expect(normalizePayerValue('X', 'none')).toBe('X');
   });
-  it('patternIssue : compile, sans reference arriere ni quantificateur imbrique', () => {
+  it('liste fermee de formats : les formes connues et leurs longueurs', () => {
+    expect(parsePayerFormat('^[A-Za-z0-9 ]{2,60}$')).toEqual({ kind: 'ascii_alnum_space', min: 2, max: 60 });
+    expect(parsePayerFormat('^[^@\\s]{1,64}@[^@\\s]{1,190}$')).toEqual({ kind: 'email', localMin: 1, localMax: 64, domainMin: 1, domainMax: 190 });
+    expect(parsePayerFormat('^\\+[0-9]{8,15}$')).toEqual({ kind: 'phone_e164', min: 8, max: 15 });
+    expect(parsePayerFormat('^[0-9]{4,6}$')).toEqual({ kind: 'digits', min: 4, max: 6 });
+    expect(parsePayerFormat('^[0-9]{6,4}$')).toBeNull();
+    expect(parsePayerFormat('^[0-9]{1,999}$')).toBeNull();
     expect(patternIssue('^[A-Za-z0-9 ]{2,60}$')).toBeNull();
-    expect(patternIssue('(')).toBe('expression invalide');
-    expect(patternIssue('(a)\\1')).toBe('reference arriere interdite');
-    expect(patternIssue('(?<x>a)\\k<x>')).toBe('reference arriere interdite');
-    expect(patternIssue('(a{1,3}){2}')).toBe('quantificateur imbrique interdit');
+    expect(checkPayerValue({ name: 'payer_name', pattern: '^\\+[0-9]{8,15}$' }, '+237690000000')).toEqual({ value: '+237690000000' });
+    expect(checkPayerValue({ name: 'payer_name', pattern: '^\\+[0-9]{8,15}$' }, '237690000000')).toEqual({ error: 'payer_name : forme invalide' });
+    expect(checkPayerValue({ name: 'payer_name', pattern: '^[0-9]{4,6}$' }, '12a4')).toEqual({ error: 'payer_name : forme invalide' });
+    expect(checkPayerValue({ name: 'payer_name', pattern: '^[0-9]{4,6}$' }, '1234')).toEqual({ value: '1234' });
+    expect(checkPayerValue(email, 'sans-arobase')).toEqual({ error: 'payer_email : forme invalide' });
+    expect(checkPayerValue({ name: 'payer_name', pattern: '^[A-Za-z0-9 ]{2,60}$' }, 'Abé')).toEqual({ error: 'payer_name : forme invalide' });
+  });
+
+  it('revue I-06 bloquant 1 : toute expression libre est refusee, sans jamais etre compilee ni executee (borne de temps)', () => {
+    const redos = ['((a+))+$', '(a|a)*$', '(a|aa)*$', 'a*a*a*a*a*a*$', '^(a+)+$', '(', '(a)\\1', '(?<x>a)\\k<x>', '(a{1,3}){2}', '^[A-Za-z0-9 ]{2,60}$|(a+)+$'];
+    const attack = `${'a'.repeat(253)}!`;
+    for (const pattern of redos) {
+      expect([pattern, patternIssue(pattern)]).toEqual([pattern, expect.stringMatching(/format non admis/)]);
+      const t0 = process.hrtime.bigint();
+      expect(checkPayerValue({ name: 'payer_name', pattern, max_length: 254 }, attack)).toEqual({ error: 'payer_name : controle du modele invalide' });
+      expect(Number(process.hrtime.bigint() - t0) / 1e6).toBeLessThan(50);
+      const d = fresh();
+      d.payment.methods.carte.payer_fields[0].pattern = pattern;
+      expect(rules(d)).toContain('PAY-AGG-INVALID');
+    }
+    const t0 = process.hrtime.bigint();
+    for (const f of [name, email]) checkPayerValue(f, attack);
+    expect(Number(process.hrtime.bigint() - t0) / 1e6).toBeLessThan(50);
   });
 });

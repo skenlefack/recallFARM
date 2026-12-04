@@ -585,18 +585,71 @@ function checkSemantics(d: Record<string, unknown>, out: AggregatorIssue[]) {
 /* ------------------------------------------------------------------ payer fields (X8) */
 
 /**
- * Refuses a payer field pattern that does not compile or that risks catastrophic backtracking (nested quantifier,
- * back-reference). Input is also bounded by max_length (<= 254) before any test.
+ * Closed list of payer formats (no free regular expression: an admin-written regex is a ReDoS vector, revue I-06
+ * bloquant 1). The schema still carries `pattern` (a format field is requested in requests.md); a pattern is
+ * admitted only when it is, character for character, one of the four forms below, with its lengths. It is
+ * recognised by a strict grammar and NEVER compiled: the value is checked by fixed code.
  */
-export function patternIssue(pattern: string): string | null {
-  try {
-    new RegExp(pattern);
-  } catch {
-    return 'expression invalide';
+export type PayerFormat =
+  | { kind: 'ascii_alnum_space'; min: number; max: number }
+  | { kind: 'digits'; min: number; max: number }
+  | { kind: 'phone_e164'; min: number; max: number }
+  | { kind: 'email'; localMin: number; localMax: number; domainMin: number; domainMax: number };
+
+const RANGE = '\\{([0-9]{1,3}),([0-9]{1,3})\\}';
+const FORMS: Array<[RegExp, (n: number[]) => PayerFormat]> = [
+  [new RegExp(`^\\^\\[A-Za-z0-9 \\]${RANGE}\\$$`), ([min, max]) => ({ kind: 'ascii_alnum_space', min, max })],
+  [new RegExp(`^\\^\\[0-9\\]${RANGE}\\$$`), ([min, max]) => ({ kind: 'digits', min, max })],
+  [new RegExp(`^\\^\\\\\\+\\[0-9\\]${RANGE}\\$$`), ([min, max]) => ({ kind: 'phone_e164', min, max })],
+  [
+    new RegExp(`^\\^\\[\\^@\\\\s\\]${RANGE}@\\[\\^@\\\\s\\]${RANGE}\\$$`),
+    ([localMin, localMax, domainMin, domainMax]) => ({ kind: 'email', localMin, localMax, domainMin, domainMax }),
+  ],
+];
+
+/** Recognises one of the closed forms, or null (refused). */
+export function parsePayerFormat(pattern: string): PayerFormat | null {
+  if (typeof pattern !== 'string' || pattern.length > 60) return null;
+  for (const [re, make] of FORMS) {
+    const m = re.exec(pattern);
+    if (!m) continue;
+    const n = m.slice(1).map(Number);
+    for (let i = 0; i < n.length; i += 2) if (n[i] > n[i + 1] || n[i + 1] > 254) return null;
+    return make(n);
   }
-  if (/\\[1-9]|\\k</.test(pattern)) return 'reference arriere interdite';
-  if (/\([^()]*[+*}][^()]*\)\s*[+*{]/.test(pattern)) return 'quantificateur imbrique interdit';
   return null;
+}
+
+/** Why a pattern is refused, or null. */
+export function patternIssue(pattern: string): string | null {
+  return parsePayerFormat(pattern)
+    ? null
+    : 'format non admis : ^[A-Za-z0-9 ]{m,n}$, ^[0-9]{m,n}$, ^\\+[0-9]{m,n}$ ou ^[^@\\s]{m,n}@[^@\\s]{m,n}$ (aucune expression libre)';
+}
+
+const isAlnumSpace = (c: number) => c === 32 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isDigit = (c: number) => c >= 48 && c <= 57;
+const isEmailChar = (ch: string) => ch !== '@' && !/\s/.test(ch);
+
+/** Linear check of a value against a closed format (code points; no backtracking). */
+export function matchesPayerFormat(f: PayerFormat, value: string): boolean {
+  const chars = [...value];
+  const within = (len: number, min: number, max: number) => len >= min && len <= max;
+  switch (f.kind) {
+    case 'ascii_alnum_space':
+      return within(chars.length, f.min, f.max) && chars.every((ch) => isAlnumSpace(ch.charCodeAt(0)) && ch.length === 1);
+    case 'digits':
+      return within(chars.length, f.min, f.max) && chars.every((ch) => isDigit(ch.charCodeAt(0)));
+    case 'phone_e164':
+      return chars[0] === '+' && within(chars.length - 1, f.min, f.max) && chars.slice(1).every((ch) => isDigit(ch.charCodeAt(0)));
+    case 'email': {
+      const at = chars.indexOf('@');
+      if (at < 0) return false;
+      const local = chars.slice(0, at);
+      const domain = chars.slice(at + 1);
+      return within(local.length, f.localMin, f.localMax) && within(domain.length, f.domainMin, f.domainMax) && [...local, ...domain].every(isEmailChar);
+    }
+  }
 }
 
 export interface PayerFieldSpec {
@@ -625,9 +678,10 @@ export function checkPayerValue(spec: PayerFieldSpec, raw: string): { value: str
   const value = normalizePayerValue(raw, spec.normalize);
   if (!value) return { error: `${spec.name} : requis` };
   if ([...value].length > max) return { error: `${spec.name} : au plus ${max} caracteres` };
-  if (spec.pattern) {
-    if (patternIssue(spec.pattern)) return { error: `${spec.name} : controle du modele invalide` };
-    if (!new RegExp(spec.pattern).test(value)) return { error: `${spec.name} : forme invalide` };
+  if (spec.pattern !== undefined) {
+    const format = parsePayerFormat(spec.pattern);
+    if (!format) return { error: `${spec.name} : controle du modele invalide` };
+    if (!matchesPayerFormat(format, value)) return { error: `${spec.name} : forme invalide` };
   }
   return { value };
 }
