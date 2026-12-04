@@ -4,6 +4,7 @@
  * (key, integrity, secret) without touching the others. Real sealed box (S-01) for the fixtures; fake database and builder.
  */
 import { randomBytes } from 'crypto';
+import * as configModule from '../../config';
 import { Keyring, SecretBox } from '../../common/security/secret-box';
 import { ConnectorRegistry } from '../../connectors/connector-registry';
 import * as source from '../../connectors/aggregator/source';
@@ -369,11 +370,11 @@ describe('aggregator unavailable (D1): key, integrity, secret, build', () => {
 });
 
 describe('every active version is validated again at load (fail closed)', () => {
-  it('a version the complete validator refuses is unavailable (rechargement_echoue, the contract value), alerted, never loaded; the others and the file are untouched', async () => {
+  it('a version the complete validator refuses is unavailable (descripteur_invalide, BE-A02-8), alerted, never loaded; the others and the file are untouched', async () => {
     const t = setup({ issues: [{ path: 'payment.initiate.url', rule: 'PAY-AGG-HOST', message: 'hote non autorise' }] });
     addAggregator(t);
     const s = await t.registry.current();
-    expect(s.aggregators.get('agg')!.unavailable).toMatchObject({ reason: 'rechargement_echoue' });
+    expect(s.aggregators.get('agg')!.unavailable).toMatchObject({ reason: 'descripteur_invalide' });
     expect(s.current.has('agg')).toBe(false);
     expect(s.current.has('filecon')).toBe(true);
     expect(t.built).toHaveLength(0);
@@ -621,5 +622,24 @@ describe('R-01 M1: what the admin tests and the paid test need from the registry
     expect(client).toMatchObject({ code: 'agg', version: 7 });
     expect(t.built.at(-1)).toEqual({ code: 'agg', version: 7, secret: 'S-1' });
     expect((source.createAggregatorClient as jest.Mock).mock.calls.at(-1)![0].fetch).toBe(fake);
+  });
+});
+
+describe('R-02: the periodic refresh of the gauges runs in connector mode only', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('simulator mode: no timer (no background rebuild in the middle of a request); connector mode: one timer, stopped on destroy', () => {
+    const spy = jest.spyOn(global, 'setInterval');
+    const cfg = jest.spyOn(configModule, 'config');
+    cfg.mockReturnValue({ paymentProvider: 'simulator', openapiExport: false } as never);
+    const sim = setup().registry;
+    sim.onModuleInit();
+    expect(spy).not.toHaveBeenCalled();
+    cfg.mockReturnValue({ paymentProvider: 'connector', openapiExport: false } as never);
+    const real = setup().registry;
+    real.onModuleInit();
+    expect(spy).toHaveBeenCalledTimes(1);
+    real.onModuleDestroy();
+    sim.onModuleDestroy();
   });
 });

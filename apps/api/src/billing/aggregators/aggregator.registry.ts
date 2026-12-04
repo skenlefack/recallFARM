@@ -138,6 +138,9 @@ export class PaymentRegistry implements OnModuleInit, OnModuleDestroy {
   onModuleInit(): void {
     if (config().openapiExport) return;
     assertEgressStartupSafe();
+    // Only in connector mode: otherwise nothing routes through the registry (the simulator pays), its gauges mean nothing, and a rebuild
+    // (5 queries) falling in the middle of a request is noise (it broke the exact SQL round-trip bounds of sync-roundtrips.e2e-spec.ts).
+    if (config().paymentProvider !== 'connector') return;
     // An idle instance (no checkout, no callback) must still publish its gauges (rf_payment_without_route, unavailable aggregators): refresh
     // at the cache delay of the metrics scrape, unref'd so that it never keeps the process alive.
     this.timer = setInterval(() => void this.current().catch((e: Error) => this.log.error(`rafraichissement periodique : ${e.name}`)), 15_000);
