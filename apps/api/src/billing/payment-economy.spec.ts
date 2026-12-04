@@ -7,10 +7,18 @@ import { Payment } from '../database/entities';
 import { workflowErrors } from '../params/engine/workflows';
 import { isKept } from '../connectors/aggregator/kept';
 import { keepFields, parseStrictJson } from '../connectors/aggregator/strict-json';
-import { BillingService, keepCallbackFields, outcomeOfFailure } from './billing.service';
+import { BillingService, keepCallbackFields, outcomeOfFailure, paymentEvents } from './billing.service';
 import { PaymentOpsService } from './payment-ops.service';
 import { PaymentProviderError } from './payment.providers';
 import { PAYMENT_WORKFLOW, paymentTransition } from './payment.workflows';
+
+describe('m-9: the admin journal keeps what a refused event carried', () => {
+  it('received {amount_minor, currency} is shown to the administration only, sanitised', () => {
+    const raw = { events: [{ at: '2026-12-04T10:00:00Z', status: 'confirme', source: 'webhook', ignored: true, reason: 'montant', received: { amount_minor: 100, currency: 'XAFXXXXXXXXXXXXX' } }, { at: '2026-12-04T10:01:00Z', status: 'confirme', source: 'webhook', ignored: true, reason: 'montant', received: { amount_minor: 'x', currency: 5 } }] };
+    expect(paymentEvents(raw, 'payeur')).toEqual([]);
+    expect(paymentEvents(raw, 'admin').map((e) => e.received)).toEqual([{ amount_minor: 100, currency: 'XAFXXXXX' }, { amount_minor: null, currency: null }]);
+  });
+});
 
 describe('callback bodies marked by keepFields (m-4) and forbidden path segments (m-5)', () => {
   it('a body produced by keepFields is marked; a hand-made one (even with the same shape) is not', () => {
@@ -279,7 +287,72 @@ describe('status answer: the amount check never depends on where the connector i
       expect(await ops.checkOne(p)).not.toBe('confirmed');
       expect(p.status).toBe('en_attente');
       expect(subs.save).not.toHaveBeenCalled();
-      expect((p.raw as { events: Array<Record<string, unknown>> }).events[0]).toMatchObject({ source: 'statut', ignored: true, reason: 'montant' });
+      expect((p.raw as { events: Array<Record<string, unknown>> }).events[0]).toMatchObject({ source: 'statut', ignored: true, reason: 'montant', received: { amount_minor: null, currency: null } }); // m-9: what arrived stays in the audit
     }
+  });
+});
+
+/* ------------------------------------------------------------------------------------------ B2: start-up without a route */
+
+import * as configModule from '../config';
+import { RegistryAggregatorSource } from './aggregators/aggregator.source';
+import { PaymentRegistry } from './aggregators/aggregator.registry';
+
+describe('B2: connector mode without any route does not stop the API (first deployment, RB-13); a real inconsistency does', () => {
+  const snap = (over: object) => ({ fileRouting: {}, routes: [], current: new Map(), knownCodes: new Set(), ...over });
+  function billingWith(snapshot: object, noRoute: boolean) {
+    jest.spyOn(configModule, 'config').mockReturnValue({ paymentProvider: 'connector', openapiExport: false } as never);
+    const registry = { current: jest.fn().mockResolvedValue(snapshot), noRoute: jest.fn().mockReturnValue(noRoute) };
+    const svc = new BillingService({} as never, { publishedPacks: jest.fn().mockResolvedValue([]) } as never, {} as never, {} as never, { name: 'x', initiate: jest.fn(), methods: () => [] }, undefined, registry as unknown as PaymentRegistry);
+    const logger = (svc as unknown as { logger: { error: jest.Mock; warn: jest.Mock } }).logger;
+    logger.error = jest.fn();
+    logger.warn = jest.fn();
+    return { svc, logger };
+  }
+  afterEach(() => jest.restoreAllMocks());
+
+  it('no file routing and an empty table: the API starts, an error log says so, the checkout stays closed (PAY-SUSPENDED, tested in the e2e)', async () => {
+    const t = billingWith(snap({}), true);
+    await expect(t.svc.onApplicationBootstrap()).resolves.toBeUndefined();
+    expect(t.logger.error).toHaveBeenCalledWith(expect.stringContaining('paiement sans route'));
+  });
+
+  it('with a route nothing is logged as an error', async () => {
+    const t = billingWith(snap({ routes: [{ method: 'mtn_momo' }] }), false);
+    await expect(t.svc.onApplicationBootstrap()).resolves.toBeUndefined();
+    expect(t.logger.error).not.toHaveBeenCalled();
+  });
+
+  it('the file routes a method to a connector that neither the file nor the database has: refuses to start', async () => {
+    const t = billingWith(snap({ fileRouting: { orange_money: 'ghost' } }), false);
+    await expect(t.svc.onApplicationBootstrap()).rejects.toThrow(/routing\.payment\.orange_money.*ghost/);
+    const known = billingWith(snap({ fileRouting: { orange_money: 'nokash' }, knownCodes: new Set(['nokash']) }), false);
+    await expect(known.svc.onApplicationBootstrap()).resolves.toBeUndefined();
+  });
+});
+
+describe('m-3: a payment without a recorded version, for a code the database holds, is served by no client', () => {
+  it('the source gives no client without a version (never the current one)', () => {
+    const agg = { code: 'nokash' };
+    const registry = { peek: jest.fn((_c: string, v: number | null) => (v === 2 ? { agg } : { agg: { code: 'current' } })), knows: jest.fn(), verifiersSync: jest.fn(), codes: jest.fn() };
+    const source = new RegistryAggregatorSource(registry as unknown as PaymentRegistry);
+    expect(source.client('nokash')).toBeNull();
+    expect(source.client('nokash', null)).toBeNull();
+    expect(source.client('nokash', 2)).toBe(agg);
+    expect(registry.peek).toHaveBeenCalledTimes(1);
+  });
+
+  it('the status poll flags it a_verifier at once (no point asking again)', async () => {
+    const p = payment({ status: 'en_attente', connector: 'nokash', connector_version: null, raw: {} } as Partial<Payment>);
+    const ds = { query: jest.fn().mockResolvedValue([]) };
+    const provider = { name: 'x', initiate: jest.fn(), status: jest.fn().mockRejectedValue(new PaymentProviderError('suspended', 'x', true, 'nokash')) };
+    const registry = { knows: jest.fn().mockReturnValue(true), connectorFor: jest.fn().mockResolvedValue(null) };
+    const svc = new PaymentOpsService(ds as unknown as DataSource, { applyResult: jest.fn() } as never, provider as never, registry as never);
+    expect(await svc.checkOne(p)).toBe('flagged');
+    const update = ds.query.mock.calls.find((c) => /UPDATE payments SET raw/.test(c[0]));
+    expect(update![1][2]).toBe(true); // exhausted -> a_verifier
+    // A payment WITH a version is not flagged by one refusal.
+    const withVersion = payment({ status: 'en_attente', connector: 'nokash', connector_version: 1, raw: {} } as Partial<Payment>);
+    expect(await svc.checkOne(withVersion)).not.toBe('flagged');
   });
 });

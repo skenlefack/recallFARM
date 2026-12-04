@@ -120,6 +120,7 @@ export async function bootSecStack(extraEnv: Record<string, string> = {}): Promi
   // The stack starts with the fail-closed lock ON (revue S-04 M1): the bound validator keeps its checks but declares itself incomplete, so
   // submit and activate answer PAY-AGG-VALIDATOR-INCOMPLETE until a test lifts it with `markValidatorComplete`. In production the complete
   // validator (I-06) declares `isComplete = true` itself.
+  /* eslint-disable-next-line @typescript-eslint/no-var-requires */
   const aggregators = app.get(require('../src/billing/aggregators/aggregator.service').AggregatorService) as { validator: { isComplete?: boolean; validate: (d: unknown, c: unknown) => unknown } };
   const complete = aggregators.validator;
   aggregators.validator = { isComplete: false, validate: (d, c) => complete.validate(d, c) };

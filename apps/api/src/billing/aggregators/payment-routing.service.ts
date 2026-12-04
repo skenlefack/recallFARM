@@ -17,6 +17,12 @@ const CAP_STATUSES = ['initie', 'en_attente', 'a_verifier', 'confirme'];
 /** Space 1 of the advisory locks is billing's (ADR-013 R2): two int4, objsubid 2, invisible to the sync cursor. */
 const ADVISORY_SPACE_BILLING = 1;
 
+/**
+ * PAY-SUSPENDED because the breaker of the chosen aggregator is open. A subclass only so that the checkout can tell it apart: a payer whose
+ * own duplicate request holds the half-open trial must be shown his open payment (409 PAY-OPEN), not "unavailable".
+ */
+export class BreakerOpenRefusal extends AppError {}
+
 /** What the routing decided for one NEW payment, kept by the checkout until the initiation is recorded. */
 export interface RouteDecision {
   connector: string;
@@ -140,7 +146,10 @@ export class PaymentRoutingService {
     const loaded = s.current.get(out.choice.aggregator)!;
     const settings = s.settings;
     const state = await this.breaker.admit(loaded.code, settings);
-    if (state === 'ouvert') throw this.refuse('PAY-SUSPENDED', 'disjoncteur', i.method);
+    if (state === 'ouvert') {
+      const e = this.refuse('PAY-SUSPENDED', 'disjoncteur', i.method);
+      throw new BreakerOpenRefusal(e.code, e.extra.details ? 'Le paiement est momentanément indisponible. Réessayez plus tard.' : '', e.extra);
+    }
     const timeoutMs = loaded.timeoutMs;
     const budgetMs = Math.min(timeoutMs ?? settings.initiate_budget_s * 1000, settings.initiate_budget_s * 1000);
     return { connector: loaded.code, version: loaded.version, limits: out.choice.limits, breaker: state, budgetMs, loaded, breakerSettings: settings };

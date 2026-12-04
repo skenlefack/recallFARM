@@ -91,8 +91,6 @@ function routedMessaging(registry: ConnectorRegistry, channel: 'sms' | 'whatsapp
 /** Channel adapters (simulator | HTTP | declarative connector, ADR-002) + outbound journal. */
 @Global()
 @Module({
-  // The aggregators of the database answer the callback route (AGGREGATOR_SOURCE); the module is imported where it is used, not global.
-  imports: [PaymentAggregatorsModule],
   providers: [
     {
       provide: CONNECTOR_REGISTRY,
@@ -180,7 +178,8 @@ export class InboxModule {}
 
 /** Scheduler (J-7/J-1/J/J+3, quiet hours, caps) and inbound SMS / USSD. */
 @Module({
-  imports: [HealthModule, JournalModule],
+  // The aggregators of the database answer the callback route of ConnectorsController (AGGREGATOR_SOURCE): imported where it is used.
+  imports: [HealthModule, JournalModule, PaymentAggregatorsModule],
   providers: [NotificationsScheduler, InboundService, UssdSessionService],
   controllers: [InboundController, ConnectorsController],
   exports: [NotificationsScheduler],

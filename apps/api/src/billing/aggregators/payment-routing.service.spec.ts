@@ -6,7 +6,7 @@
 import { DataSource } from 'typeorm';
 import { LoadedConnector, RegistrySnapshot } from './aggregator.registry';
 import { BreakerSettings } from './payment-breaker';
-import { PaymentRoutingService } from './payment-routing.service';
+import { BreakerOpenRefusal, PaymentRoutingService } from './payment-routing.service';
 import { RouteRow } from './payment-routing.logic';
 
 const SETTINGS: BreakerSettings & { initiate_budget_s: number } = { breaker_window_s: 300, breaker_min_calls: 5, breaker_failure_ratio_pct: 50, breaker_open_s: 120, initiate_budget_s: 25 };
@@ -127,6 +127,32 @@ describe('M-3: a code of the database is never served by the file route', () => 
     // Even if an admin version of that code is loaded, the FILE route does not reach it (only the table may name it).
     const loaded = setup(snapshot({ connectors: [connector('filecon')], routes: [], fileRouting: { mtn_momo: 'filecon' }, knownCodes: new Set(['filecon']) }));
     await expect(loaded.svc.decide(input)).rejects.toMatchObject({ code: 'BUSINESS_RULE' });
+  });
+});
+
+describe('m-7: bestFor and methodsFor apply the same rule as decide (GET /plans never offers what decide refuses)', () => {
+  it('a file route to a code the database also holds is not a route: no method offered, no best connector', async () => {
+    const s = snapshot({ connectors: [connector('filecon', { methods: ['mtn_momo'] })], routes: [], fileRouting: { mtn_momo: 'filecon' }, knownCodes: new Set(['filecon']) });
+    const t = setup(s);
+    expect(await t.svc.methodsFor('CM')).toEqual([]);
+    expect(t.svc.bestFor(s, 'CM', 'mtn_momo')).toBeNull();
+    await expect(t.svc.decide(input)).rejects.toMatchObject({ code: 'BUSINESS_RULE' });
+    // The same file route without a database homonym is offered and decided.
+    const ok = snapshot({ connectors: [connector('filecon', { methods: ['mtn_momo'], version: null, source: 'fichier' })], routes: [], fileRouting: { mtn_momo: 'filecon' } });
+    const u = setup(ok);
+    expect((await u.svc.methodsFor('CM')).map((m) => m.code)).toEqual(['mtn_momo']);
+    await expect(u.svc.decide(input)).resolves.toMatchObject({ connector: 'filecon' });
+  });
+});
+
+describe('m-11: the refusal of an open breaker is told apart (the checkout shows the payer his open payment)', () => {
+  it('BreakerOpenRefusal is a PAY-SUSPENDED with the usual body; the other refusals are not instances of it', async () => {
+    const open = setup(snapshot(), { breaker: 'ouvert' });
+    const e = await open.svc.decide(input).catch((x) => x);
+    expect(e).toBeInstanceOf(BreakerOpenRefusal);
+    expect(e.extra.details).toMatchObject({ rule: 'PAY-SUSPENDED', method: 'mtn_momo' });
+    const halted = setup(snapshot({ halted: { at: new Date(), by: null, reason: null } }));
+    expect(await halted.svc.decide(input).catch((x) => x)).not.toBeInstanceOf(BreakerOpenRefusal);
   });
 });
 

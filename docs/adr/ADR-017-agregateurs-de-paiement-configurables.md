@@ -212,3 +212,10 @@ identifiant inconnu -> HTTP 403 Unauthorized, 30 s entre deux requetes) : §7 p.
 (id, status) une fois, 401 si signature fausse) : §8 p. 16-17. Solde (`data.totalBalance`, `balancePerApps[]`) : §9 p. 18
 (fixture 06). Carte : payin I_CARD v2 §II, reponse et `payment_url` (checkout.nokash.co) §III, rappel
 `id:amount:orderId:status:user_name` §IV, statut §V. Fixtures : `apps/api/test/fixtures/nokash/` (capture I-08a, anonymisees).
+
+## Precisions de la couture (backend, contre-revue 2026-12-04)
+- D1 : un code present en base (tout etat, archive compris) n'est jamais servi par le fichier ; un premier chargement en echec ferme le registre.
+- D5 : la version enregistree est exacte ou rien ; un paiement sans version pour un code de la base n'est servi par aucun client et passe `a_verifier`
+  (decision de l'orchestrateur : aucun paiement reel n'existe encore, pas de migration de donnees).
+- Page de paiement : scellee a la ligne du paiement (coffre S-01), servie au createur seul tant que le paiement est ouvert, purgee ensuite.
+

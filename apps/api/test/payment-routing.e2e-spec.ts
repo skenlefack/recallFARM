@@ -71,15 +71,15 @@ const fakeFetch = async (input: unknown, init?: { method?: string; body?: unknow
   if (u.pathname.endsWith('/pay')) {
     if (mode === '503') return new Response('{}', { status: 503 });
     if (mode === '400') return new Response('{"e":1}', { status: 400 });
-    return new Response(JSON.stringify({ id: `${u.host}-${++counter}`, code: 'OK', url: 'https://pay.b.example/p' }), { status: 200 });
+    return new Response(JSON.stringify({ id: `${u.host}-${++counter}`, code: 'OK', url: `https://pay.b.example/p?token=TOK-${counter}-SESSION` }), { status: 200 });
   }
   if (u.pathname.includes('/status/')) return new Response(JSON.stringify({ state: pendingStatus.has(u.host) ? 'PENDING' : 'OK', amount: PRICE }), { status: 200 });
   return new Response('{}', { status: 404 });
 };
 
-const descriptor = (host: string, over: { limits?: object; status?: object; methods?: object; redirect?: boolean } = {}) => ({
+const descriptor = (host: string, over: { limits?: object; status?: object; methods?: object; redirect?: boolean; inboundName?: string } = {}) => ({
   base_url: `https://${host}/api`,
-  inbound_auth: { type: 'header', name: 'x-agg-key', value: '${secret:api_key}' },
+  inbound_auth: { type: 'header', name: over.inboundName ?? 'x-agg-key', value: '${secret:api_key}' },
   payment: {
     methods: over.methods ?? { mtn_momo: {}, orange_money: {} },
     initiate: { url: '/pay', headers: { 'x-key': '${secret:api_key}' }, body: { amount: '{{amount_minor}}', reference: '{{reference}}' }, result: { ref: 'id', ...(over.redirect ? { redirect_url: 'url' } : {}) },
@@ -518,6 +518,26 @@ describe('circuit breaker without fallback (D4, Q-PAY-18)', () => {
   });
 });
 
+describe('m-11: an open breaker shows the payer his own open payment (409 PAY-OPEN), not "unavailable"', () => {
+  it('the payer who already has an open payment and taps again gets 409 PAY-OPEN; any other payer gets 422 PAY-SUSPENDED', async () => {
+    expect((await routing([route('agga', 'mtn_momo', 1)])).status).toBe(200);
+    const p = await payer();
+    const first = await checkout(p).expect(201);
+    const breaker = app.get(require('../src/billing/aggregators/payment-breaker').PaymentBreaker);
+    const settings = { breaker_window_s: 300, breaker_min_calls: 2, breaker_failure_ratio_pct: 50, breaker_open_s: 60, initiate_budget_s: 25 };
+    await breaker.reset('agga'); // the window holds the successes of the earlier tests: start from zero
+    for (let i = 0; i < 3; i++) await breaker.record('agga', 'indisponible', settings);
+    try {
+      const again = await checkout(p, { id: randomUUID() }).expect(409);
+      expect(again.body.error.details).toMatchObject({ rule: 'PAY-OPEN', payment_id: first.body.payment_id });
+      const other = await checkout(await payer()).expect(422);
+      expect(other.body.error.details).toMatchObject({ rule: 'PAY-SUSPENDED', method: 'mtn_momo' });
+    } finally {
+      await breaker.reset('agga');
+    }
+  });
+});
+
 describe('aggregator unavailable (D1): integrity, secret', () => {
   it('a tampered version (wrong HMAC) makes the aggregator unavailable: new payments PAY-SUSPENDED, the reason is shown, the other aggregators work', async () => {
     const h = await seedAggregator('tampered', 'a.example');
@@ -557,31 +577,73 @@ describe('aggregator unavailable (D1): integrity, secret', () => {
   });
 });
 
+describe('M3: the daily reconciliation looks at every code of the day, not only the loaded ones', () => {
+  it('an archived aggregator with payments of the day and an unavailable one are reported in non_verifies and the report is incomplete', async () => {
+    const gone = await seedAggregator('gone', 'a.example');
+    const p = await payer();
+    await db.query(
+      `INSERT INTO payments (id, payer_type, payer_id, purpose, amount_minor, currency, method, phone, provider_ref, status, connector, connector_version, country, created_by)
+       VALUES ($1, 'user', $2, 'abonnement', 2500, 'XAF', 'mtn_momo', '+237690000001', 'GONE-1', 'confirme', 'gone', 1, 'CM', $2)`,
+      [randomUUID(), p.id],
+    );
+    await db.query(`UPDATE payment_aggregators SET state = 'archive', active_version = NULL WHERE id = $1`, [gone.id]);
+    await bump();
+    await sleep(2100);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Douala' }).format(new Date());
+    const r = await http.post('/v1/admin/payments/reconciliations').set(as(A)).send({ day: today }).expect(200);
+    const codes = r.body.non_verifies.map((x: { connector: string }) => x.connector);
+    expect(codes).toContain('gone');
+    expect(r.body.non_verifies.find((x: { connector: string }) => x.connector === 'gone').raison).toMatch(/archive/);
+    expect(r.body.complet).toBe(false);
+    // The aggregator made unavailable by the integrity test is reported with its reason, never checked through the file.
+    expect(codes).toContain('tampered');
+    expect(r.body.non_verifies.find((x: { connector: string }) => x.connector === 'tampered').raison).toMatch(/indisponible \(integrite_invalide\)/);
+  });
+});
+
 describe('a payment stays with the version that initiated it (D5)', () => {
   it('a new active version retires the old one; the open payment keeps being served by the RETIRED version, new payments use the new one', async () => {
     const seeded = await seedAggregator('versioned', 'a.example');
     expect((await routing([route('versioned', 'mtn_momo', 1)])).status).toBe(200);
     const old = await payer();
     const co = await checkout(old).expect(201);
+    const old2 = await payer();
+    const co1b = await checkout(old2).expect(201);
     expect(await payment(co.body.payment_id)).toMatchObject({ connector: 'versioned', connector_version: 1 });
-    // Version 2: the same descriptor on another host path; version 1 is retired.
-    const d2 = descriptor('a.example');
+    // Version 2 lives on ANOTHER host and reads the callback key from ANOTHER header: any call that reaches b.example, or any callback that
+    // needs the v2 header, would show that version 2 served a payment of version 1. Version 1 is retired.
+    const d2 = descriptor('b.example', { inboundName: 'x-agg-key-v2' });
     const v2 = await insertVersion(seeded.id, 2, d2, { api_key: 1 });
     await db.query(`UPDATE payment_aggregator_versions SET state = 'retiree', retired_at = now() WHERE id = $1`, [seeded.versionId]);
     await submitApproveActivate(seeded.id, 2, v2, d2, { api_key: 1 });
     await db.query(`UPDATE payment_aggregators SET active_version = 2 WHERE id = $1`, [seeded.id]);
     await bump();
     await sleep(2100);
+    const hitsBeforeV2 = { b: hitsOf('b.example', '/pay').length };
     const fresh = await payer();
     const co2 = await checkout(fresh).expect(201);
     expect(await payment(co2.body.payment_id)).toMatchObject({ connector: 'versioned', connector_version: 2 });
+    // A callback for the NEW payment is verified by the active version (its own header).
+    const cb2 = { reference: co2.body.payment_id, id: co2.body.provider_ref, status: 'OK', amount: PRICE };
+    await http.post('/v1/connectors/versioned/payment').set({ 'x-agg-key-v2': SECRET_VALUE }).send(cb2).expect(200);
+    expect((await payment(co2.body.payment_id)).status).toBe('confirme');
     const loaded = await registry.connectorFor('versioned', 1);
     expect(loaded).toMatchObject({ code: 'versioned', version: 1 });
     expect((await registry.current()).versions.has('versioned@1')).toBe(true); // kept: an open payment refers to it
     const verifiers = await registry.verifiers('versioned');
     expect(verifiers.map((v: { version: number }) => v.version)).toEqual([2, 1]); // a callback is verified by the active version, then by the retired one
+    expect(hitsOf('b.example', '/pay')).toHaveLength(1 + hitsBeforeV2.b); // the new payment (v2) went to b.example, and only it
+    const statusA = hitsOf('a.example', '/status/').length;
+    const statusB = hitsOf('b.example', '/status/').length;
     const checked = await http.post(`/v1/admin/payments/${co.body.payment_id}/check`).set(as(A)).expect(200);
     expect(checked.body.status).toBe('confirme');
+    // The status of the v1 payment was asked of a.example (+1) and NOT of b.example (the host of the active version): exact version.
+    expect(hitsOf('a.example', '/status/')).toHaveLength(statusA + 1);
+    expect(hitsOf('b.example', '/status/')).toHaveLength(statusB);
+    // A callback of the v1 payment carries the v1 header name: only the RETIRED version (kept for its open payments) can verify it.
+    const cb = { reference: co1b.body.payment_id, id: co1b.body.provider_ref, status: 'OK', amount: PRICE };
+    await http.post('/v1/connectors/versioned/payment').set({ 'x-agg-key': SECRET_VALUE }).send(cb).expect(200);
+    expect((await payment(co1b.body.payment_id)).status).toBe('confirme');
     // A version that no open payment refers to is not kept but is loaded on demand.
     await db.query(`UPDATE payments SET status = 'confirme' WHERE id = $1`, [co.body.payment_id]);
     await bump();
@@ -641,6 +703,37 @@ describe('card flow: payer fields are normalised, sent, never kept (X7, X8)', ()
       JSON.stringify(ok.body) +
       JSON.stringify((await db.query(`SELECT * FROM audit_log`)).rows);
     for (const pii of ['Helene', 'Guessan', 'serge@exemple.com', 'Serge@Exemple']) expect(dump).not.toContain(pii);
+  });
+
+  it('M5: the payment page (its token is in the query) is sealed in the payment, served again ONLY to its creator while it is open, purged when it closes, and the aggregator is never called again', async () => {
+    const p = await payer();
+    const body = { payer_name: 'Serge K', payer_email: 'serge@exemple.com', id: randomUUID() };
+    const first = await checkout(p, body).expect(201);
+    const url = first.body.redirect_url as string;
+    expect(url).toMatch(/^https:\/\/pay\.b\.example\/p\?token=TOK-\d+-SESSION$/);
+    const row = await payment(first.body.payment_id);
+    // At rest: sealed with the box (AAD = the payment id), no clear token anywhere in the payment.
+    expect(row.raw.redirect_enc).toMatchObject({ kid: 'k1', envelope: expect.stringMatching(/^rfsb1\./) });
+    expect(JSON.stringify(row)).not.toContain('TOK-');
+    expect(row.raw).not.toHaveProperty('redirect_url');
+    const calls = hitsOf('b.example', '/pay').length;
+    // Replay by the creator: the FULL page again, no second initiation.
+    const replay = await checkout(p, body).expect(201);
+    expect(replay.body).toMatchObject({ payment_id: first.body.payment_id, replayed: true, redirect_url: url });
+    expect(hitsOf('b.example', '/pay')).toHaveLength(calls);
+    // Another user learns nothing (404, no URL), even knowing the id.
+    const other = await payer();
+    const stolen = await checkout(other, body);
+    expect(stolen.status).toBe(404);
+    expect(JSON.stringify(stolen.body)).not.toContain('TOK-');
+    // The payment closes: the URL is gone from the payment and from the replay.
+    await billing.applyResult({ payment_id: first.body.payment_id, status: 'confirme' }, { source: 'webhook', connector: 'carte', amount_minor: PRICE, currency: 'XAF', body: {} });
+    const done = await payment(first.body.payment_id);
+    expect(done.status).toBe('confirme');
+    expect(done.raw).not.toHaveProperty('redirect_enc');
+    const closed = await checkout(p, body);
+    expect(JSON.stringify(closed.body)).not.toContain('TOK-');
+    expect(closed.body).not.toHaveProperty('redirect_url');
   });
 });
 

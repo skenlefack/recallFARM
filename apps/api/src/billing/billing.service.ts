@@ -15,7 +15,7 @@ import { PaymentRegistry } from './aggregators/aggregator.registry';
 import { PAYMENT_SECRET_BOX } from './aggregators/secrets.box';
 import type { SecretBox } from '../common/security/secret-box';
 import { OutcomeClass } from './aggregators/payment-breaker';
-import { PaymentRoutingService, RouteDecision } from './aggregators/payment-routing.service';
+import { BreakerOpenRefusal, PaymentRoutingService, RouteDecision } from './aggregators/payment-routing.service';
 import { EntitlementsService } from './entitlements.service';
 import { initiationStep, InitiateExtra, PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, SimulatorPaymentProvider } from './payment.providers';
 
@@ -380,7 +380,17 @@ export class BillingService implements OnApplicationBootstrap {
     let decision: RouteDecision | null = null;
     let payer: InitiateExtra | undefined;
     if (this.connectorMode()) {
-      decision = await this.routing!.decide({ country, method: input.method, amountMinor: price.amount_minor, currency: price.currency, paymentId: id });
+      try {
+        decision = await this.routing!.decide({ country, method: input.method, amountMinor: price.amount_minor, currency: price.currency, paymentId: id });
+      } catch (e) {
+        // The breaker is open because THIS payer's own request holds the half-open trial (a double tap with another id): he gets his
+        // open payment (409 PAY-OPEN), the way to follow it, not "unavailable".
+        if (e instanceof BreakerOpenRefusal) {
+          const open = await this.openPayment(this.ds, input.account_type, input.account_id);
+          if (open) throw this.payOpen(open);
+        }
+        throw e;
+      }
       try {
         payer = this.payerFor(decision.loaded.methodVariant(input.method), input);
       } catch (e) {

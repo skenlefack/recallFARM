@@ -75,3 +75,16 @@ et lie a `PAYMENT_INTEGRITY`. Audit `secret_defini` / `secret_importe` `{nom, ge
 - Droits de `rf_app` (app-role.ts) : pas de DELETE sur versions et secrets, pas d'UPDATE de `kid`/`envelope` (rewrap sous le proprietaire),
   `payment_aggregator_tests` en ajout seul (INSERT sans `id` ni `created_at`).
 - Remplissage de `payments` : sur une grosse base, creer les deux index a la main avec CONCURRENTLY (comme pour la 011).
+
+## Fermeture par defaut (contre-revue de la couture)
+- **Premier chargement en echec** : le registre est FERME (arret global, aucun connecteur charge) et tout code que la base detient est connu (requete
+  minimale ; si elle echoue aussi, tout connecteur de paiement du fichier compte comme connu). Le fichier ne verifie alors aucun rappel, ne sert aucun
+  statut et ne route rien pour un homonyme. Une ligne qui leve une exception rend CET agregateur indisponible (`rechargement_echoue`) sans geler le reste
+  (arret global et routes compris).
+- **Version obligatoire** : `AGGREGATOR_SOURCE.client(code, version)` ne rend JAMAIS la version courante par defaut. Un paiement sans version pour un code
+  connu en base n'est servi par aucun client (statut : refus definitif, le paiement passe `a_verifier` au premier sondage). Une version enregistree
+  designe toujours un agregateur de la base : le fichier ne repond jamais pour elle (statut, remboursement, liste).
+- **Demarrage sans route** (RB-13) : l'API demarre, journal d'erreur, jauge `rf_payment_without_route` (alerte `PaymentWithoutRoute`), `warnings` de la
+  table ; le checkout repond 422. Seule une incoherence reelle refuse le demarrage (`routing.payment` vers un connecteur inconnu du fichier et de la base).
+- **Page de paiement** (`redirect_url`, jeton dans la query) : conservee scellee avec `PAYMENT_SECRET_BOX` (AAD = identifiant du paiement), servie au seul
+  createur, au rejeu, tant que le paiement est ouvert, purgee a la sortie des statuts ouverts ; l'initiation n'est jamais relancee ; jamais journalisee.

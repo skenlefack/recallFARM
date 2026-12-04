@@ -264,6 +264,17 @@ describe('generation and cache (D5)', () => {
     expect(t.ds.query.mock.calls.length).toBeGreaterThan(before);
   });
 
+  it('m-10: useFetch is for tests only: any other NODE_ENV throws', () => {
+    const t = setup();
+    const env = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      expect(() => t.registry.useFetch(jest.fn() as never)).toThrow(/reserve aux tests/);
+    } finally {
+      process.env.NODE_ENV = env;
+    }
+  });
+
   it('useFetch() forces a rebuild with the new fetch', async () => {
     const t = setup();
     addAggregator(t);
