@@ -322,15 +322,15 @@ export class PaymentRegistry implements OnModuleInit, OnModuleDestroy {
   }
 
   private async build(generation: number): Promise<RegistrySnapshot> {
-    let [aggs, routeRows, settingsRows] = await Promise.all([
+    const [aggsAll, routeRows, settingsRows] = await Promise.all([
       // Soft-deleted rows included: a deleted code is still a database code (the file never serves it, D1); only the live ones are loaded.
       this.ds.getRepository(PaymentAggregator).find({ withDeleted: true }),
       this.ds.getRepository(PaymentRoute).find({ where: {} }),
       this.ds.getRepository(PaymentRoutingSettings).find({ take: 1 }),
     ]);
     const st = settingsRows[0];
-    const allAggs = aggs;
-    aggs = aggs.filter((a) => !a.deleted_at);
+    const allAggs = aggsAll;
+    const aggs = aggsAll.filter((a) => !a.deleted_at);
     const s: RegistrySnapshot = {
       generation, builtAt: Date.now(), current: new Map(), versions: new Map(), aggregators: new Map(),
       routes: [],
