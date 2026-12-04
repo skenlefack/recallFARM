@@ -4,7 +4,7 @@
  */
 import { createHmac } from 'crypto';
 import { EgressError } from '../../common/security/egress-guard';
-import { FAKE_ENV, fixture, loadModel, nokashClient } from '../../../test/fixtures/nokash/kit';
+import { FAKE_ENV, fixture, loadModel, nokashClient, type Reply } from '../../../test/fixtures/nokash/kit';
 import { RefPolicyError } from '../ref-resolver';
 import { TemplateError } from '../template';
 import { AggregatorHttp, stepErrorOf } from './aggregator-http';
@@ -257,7 +257,7 @@ describe('erreurs de notre cote (contrat steps[].error) et garde de sortie (I-09
 
 describe('authentification du descripteur, jeton oauth2 par la meme garde (token_url, D3)', () => {
   const desc = (auth: unknown): AggregatorDescriptor => ({ ...loadModel().descriptor, auth } as AggregatorDescriptor);
-  const make = (auth: unknown, replies: Parameters<typeof nokashClient>[0]['replies'], extraPaths: string[] = []) => {
+  const make = (auth: unknown, replies: Reply[], extraPaths: string[] = []) => {
     const m = loadModel();
     const egressCalls: Array<{ url: string; headers: Record<string, string>; body?: string }> = [];
     const client = new AggregatorHttp({
@@ -270,7 +270,7 @@ describe('authentification du descripteur, jeton oauth2 par la meme garde (token
         const headers: Record<string, string> = {};
         new Headers(init.headers ?? undefined).forEach((v, k) => (headers[k] = v));
         egressCalls.push({ url: String(input), headers, ...(typeof init.body === 'string' ? { body: init.body } : {}) });
-        const r = replies!.shift()!;
+        const r = replies.shift()!;
         if (r instanceof Error) throw r;
         return new Response(r.text ?? JSON.stringify(r.body ?? {}), { status: r.status ?? 200 });
       },
