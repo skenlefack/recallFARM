@@ -1,4 +1,4 @@
-# Agregateurs de paiement configurables (ADR-017, B-01 et B-03)
+# Agregateurs de paiement configurables (ADR-017, B-01 a B-08)
 
 Stockage et cycle de vie des agregateurs de paiement ecrits dans l'administration. Contrat :
 `docs/contracts/paiement-agregateurs.openapi.json` (fusion dans `apps/api/openapi.json` : tache A-02).
@@ -12,7 +12,15 @@ Stockage et cycle de vie des agregateurs de paiement ecrits dans l'administratio
 | `aggregator.workflows.ts` | machines a etats (version, agregateur) executees par le moteur de workflows (`params/engine/workflows.ts`) |
 | `aggregator.controller.ts` | routes `/v1/admin/payment-aggregators/**` (liste, fiche, versions, submit, approve, reject, activate, suspend, resume, journal) |
 | `aggregator.types.ts` | ports (`PAYMENT_INTEGRITY`, `DESCRIPTOR_VALIDATOR`, `PAYMENT_TEMPLATES`), JSON canonique, empreinte, charge utile d'integrite |
-| `aggregator.defaults.ts` | liaisons par defaut (voir ci-dessous) |
+| `aggregator.defaults.ts` | validateur I-06, coffre S-01 (`loadPaymentBox`), liste et lecture des modeles |
+| `aggregator.vault.ts` | seul endroit qui dechiffre les secrets (valeurs en memoire, jamais dans une vue ni une erreur) |
+| `aggregator.registry.ts` | **B-02** registre fichier UNION base : generation (cache 2 s), reconstruction a chaud, versions gardees, agregateur indisponible |
+| `connector.builder.ts` | descripteur d'une version -> connecteur : references resolues une fois (R1, R9 a l'execution), garde de sortie (S-02) |
+| `payment-routing.logic.ts` | **B-04** regles pures du choix de route (pays puis tout pays, priorite, poids sale par HMAC, limites) |
+| `payment-routing.service.ts` | decision pour un NOUVEAU paiement, plafond journalier sous verrou, arret global, table de routage (GET/PUT/halt/resume) |
+| `payment-breaker.ts` | disjoncteur (Redis `KvService`, sinon par instance), echec rapide, essai demi-ouvert |
+| `payment-routing.controller.ts` | `/v1/admin/payment-routing` (table, arret global) |
+| `routed-payment.provider.ts` | fournisseur du mode `connector` : chaque operation va au connecteur ET a la version du paiement |
 
 ## Regles
 - Une version est immuable des la soumission (declencheur `rf_payment_version_guard`) ; le graphe d'etats du declencheur est celui du moteur
@@ -24,14 +32,29 @@ Stockage et cycle de vie des agregateurs de paiement ecrits dans l'administratio
   changent l'execution (activation, suspension, reprise) incrementent `payment_config_state.generation`.
 - Droits : lecture `platform_admin` ou `ops` ; ecriture `platform_admin`.
 
-## Liaisons en attente d'autres taches (ports)
-- `PAYMENT_INTEGRITY` : **S-01** (coffre `common/security/secret-box.ts`), lie par S-04 au coffre charge (`PAYMENT_SECRET_BOX`). Sans trousseau
-  utilisable : `NoKeyringIntegrity`, rien n'est signe, la soumission repond 422 `PAY-AGG-KEYRING`. Interface = celle de `SecretBox` (`sign(payload) -> {integrity, integrity_kid}`, `verify(payload, integrity, kid)`) : un `SecretBox` se lie tel quel.
-- `DESCRIPTOR_VALIDATOR` : **I-06**. Par defaut `StructuralDescriptorValidator` (racine du descripteur seulement).
-- Tests admin (**I-07**) : ecrivent `payment_aggregator_tests` avec `sha256 = versionFingerprint(contenu)` (meme fonction) ; `submit` exige un test
-  `connexion` reussi sur cette empreinte.
-- Routes de secrets (**S-04**) : ecrivent `payment_aggregator_secrets` ; colonnes `envelope` (texte `rfsb1.<kid>...`, format S-01) et `kid`, seules
-  modifiables (rewrap, comme lit `scripts/secrets-rewrap.ts` de S-01) ; le reste de la ligne est immuable.
+## Liaisons (vague 2)
+- `PAYMENT_INTEGRITY` = le `SecretBox` de S-01 quand `PAYMENT_SECRETS_KEYRING_FILE` est lisible ; sinon `NoKeyringIntegrity` (refuse : soumission et
+  activation repondent 422 `PAY-AGG-KEYRING`, agregateurs de la base indisponibles). `PAYMENT_SECRET_BOX` (S-04, `secrets.box.ts`) porte la meme instance et est charge une seule fois.
+- `DESCRIPTOR_VALIDATOR` = `AggregatorDescriptorValidator` (I-06, R1 a R9) ; contexte : modele de l'agregateur, secrets deja stockes (R6, R3), version
+  a activer (`forbidEnv`). Sans modele (agregateur cree vide) aucune reference n'est admise (R9).
+- Tests admin (**I-07**) : ecrivent `payment_aggregator_tests` avec `sha256 = versionFingerprint(contenu)` (meme fonction).
+- Routes de secrets (**S-04**) : `payment_aggregator_secrets` ; `PaymentSecretVault.open` lit une ligne ; chaque ecriture qui change l'execution
+  incremente `payment_config_state.generation` ET doit appeler `PaymentRegistry.invalidate()` apres commit (ou attendre 2 s).
+- Fournisseur (**integrations**) : voir `docs/plan/requests.md` (interface `connectorFor`, `initiate(payment, ctx)`).
+
+## Execution d'un paiement (D4, D5, D6)
+1. `PaymentRoutingService.decide` AVANT l'insertion : arret global, route (pays puis tout pays), agregateur suspendu ou indisponible, moyen non decrit,
+   montant hors `limits` (PAY-LIMIT), disjoncteur ouvert. Refus = 422 `PAY-SUSPENDED` / `PAY-LIMIT`, **aucune ligne, aucun appel** : PAY-OPEN ne retient jamais le payeur.
+2. Insertion avec `connector`, `connector_version`, `country`. Sous `pg_advisory_xact_lock(1, hashtext('limit:<connecteur>:<jour de day_tz>'))`
+   (espace 1 d'ADR-013), le plafond journalier (`daily_payin_minor`, statuts initie, en_attente, a_verifier, confirme) : au-dela le paiement passe
+   `echoue` (`error_code = limit`, ou `suspended` si l'etat a change) dans la meme transaction.
+3. Une seule tentative, delai `min(timeout_ms, initiate_budget_s)`. La classe de l'issue (`accepte`, `refus_sur`, `indisponible`, `inconnu`, ecrite
+   dans `raw.outcome`) nourrit le disjoncteur ; ouvert, il fait echouer vite **sans envoyer ailleurs** (Q-PAY-18, aucun repli automatique).
+4. Statut, remboursement, rappel : toujours le connecteur et la version de `payments` ; une version retiree reste chargee tant qu'un paiement ouvert
+   la cite, sinon elle est chargee a la demande.
+5. Rappel : `raw.events[].body` ne garde que `webhook.keep_fields` (rien sans liste). `purpose = test` : confirme, aucun droit.
+6. Remboursement manuel (`POST /v1/admin/payments/{id}/manual-refund`) : `confirme -> rembourse` par le moteur (`payment.workflows.ts`), idempotent par
+   `external_ref`. X4 : `payment.status.min_interval_s` pris atomiquement (UPDATE conditionnel) -> 429 `PAY-STATUS-TOO-SOON`.
 
 ## Routes de secrets (S-04, securite-conformite)
 `secrets.{rules,box,service,controller}.ts` : `PUT {code}/secrets/{name}` (ecriture seule, generation rattachee au brouillon, la personne

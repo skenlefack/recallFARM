@@ -1,0 +1,243 @@
+/**
+ * EF-ABO-01, ADR-017 D4, D6, D8 (B-04, B-06, B-08): callback body reduced to keep_fields, outcome class of a failed initiation, the state
+ * machine of a payment run by the engine, the manual refund and the status interval (X4) on a fake database, the payer fields of the card.
+ */
+import { DataSource } from 'typeorm';
+import { Payment } from '../database/entities';
+import { workflowErrors } from '../params/engine/workflows';
+import { BillingService, keepCallbackFields, outcomeOfFailure } from './billing.service';
+import { PaymentOpsService } from './payment-ops.service';
+import { PaymentProviderError } from './payment.providers';
+import { PAYMENT_WORKFLOW, paymentTransition } from './payment.workflows';
+
+describe('keepCallbackFields (N13: names, emails and phones never reach payments.raw)', () => {
+  const body = { reference: 'r-1', status: 'OK', amount: 2500, ok: true, customer: { name: 'Helene', email: 'h@x.y' }, data: { id: 'T-1', long: 'x'.repeat(300) }, list: [1, 2] };
+
+  it('keeps only the listed scalar fields, nested paths rebuilt as in the callback', () => {
+    expect(keepCallbackFields(body, ['reference', 'status', 'amount', 'ok', 'data.id'])).toEqual({ reference: 'r-1', status: 'OK', amount: 2500, ok: true, data: { id: 'T-1' } });
+  });
+
+  it('drops objects, arrays, long texts and absent fields; nothing kept without a list or a body', () => {
+    expect(keepCallbackFields(body, ['customer', 'list', 'data.long', 'missing', 'customer.name'])).toEqual({ customer: { name: 'Helene' } });
+    expect(keepCallbackFields(body, ['customer', 'list', 'data.long', 'missing'])).toBeNull();
+    expect(keepCallbackFields(body, [])).toBeNull();
+    expect(keepCallbackFields(null, ['a'])).toBeNull();
+    expect(keepCallbackFields('text', ['a'])).toBeNull();
+  });
+});
+
+describe('outcomeOfFailure (what the breaker counts)', () => {
+  it('a sure refusal is refus_sur; an unknown answer is inconnu; a timeout or network error is indisponible', () => {
+    expect(outcomeOfFailure(new PaymentProviderError('http_400', 'x', true))).toBe('refus_sur');
+    expect(outcomeOfFailure(new PaymentProviderError('http_503', 'x', false))).toBe('inconnu');
+    expect(outcomeOfFailure(Object.assign(new Error('t'), { name: 'TimeoutError' }))).toBe('indisponible');
+    expect(outcomeOfFailure(new TypeError('fetch failed'))).toBe('indisponible');
+  });
+});
+
+describe('state machine of a payment (engine, dossier 01 section 5)', () => {
+  it('the definition runs on the engine', () => {
+    expect(workflowErrors(PAYMENT_WORKFLOW)).toEqual([]);
+  });
+
+  it('manual_refund: only a confirmed payment becomes rembourse', () => {
+    expect(paymentTransition('confirme', 'manual_refund')).toEqual({ ok: true, to: 'rembourse' });
+    for (const from of ['initie', 'en_attente', 'a_verifier', 'echoue', 'remboursement_en_cours', 'rembourse']) {
+      expect(paymentTransition(from, 'manual_refund')).toEqual({ ok: false, error: 'state' });
+    }
+  });
+
+  it('the transitions the module performs exist: acceptance, refusal, late confirmation, flag, refund cycle', () => {
+    expect(paymentTransition('initie', 'accept')).toEqual({ ok: true, to: 'en_attente' });
+    expect(paymentTransition('en_attente', 'refuse')).toEqual({ ok: true, to: 'echoue' });
+    expect(paymentTransition('echoue', 'confirm')).toEqual({ ok: true, to: 'confirme' });
+    expect(paymentTransition('en_attente', 'flag')).toEqual({ ok: true, to: 'a_verifier' });
+    expect(paymentTransition('confirme', 'refund_start')).toEqual({ ok: true, to: 'remboursement_en_cours' });
+    expect(paymentTransition('remboursement_en_cours', 'refund_done')).toEqual({ ok: true, to: 'rembourse' });
+    expect(paymentTransition('remboursement_en_cours', 'refund_refused')).toEqual({ ok: true, to: 'confirme' });
+    expect(paymentTransition('rembourse', 'confirm')).toEqual({ ok: false, error: 'state' });
+  });
+});
+
+/* ------------------------------------------------------------------------------------------ manual refund on a fake database */
+
+const user = { id: 'u-admin', platform_roles: ['platform_admin'] } as never;
+const payment = (over: Partial<Payment> = {}) =>
+  Object.assign(new Payment(), { id: '0b7c6f2e-1d2a-4c3b-9e8f-7a6b5c4d3e2f', status: 'confirme', amount_minor: 2500, currency: 'XAF', country: 'CM', raw: {}, ...over });
+
+function ops(p: Payment | null, today = '2026-12-04') {
+  const repo = { findOne: jest.fn(async () => p), save: jest.fn(async (x: Payment) => x) };
+  const m = { getRepository: () => repo, query: jest.fn().mockResolvedValue([]) };
+  const ds = {
+    transaction: jest.fn(async (fn: (m: unknown) => unknown) => fn(m)),
+    query: jest.fn(async (sql: string) => (/SELECT country/.test(sql) ? (p ? [{ country: p.country }] : []) : [])),
+  };
+  const billing = { serialize: (x: Payment) => ({ id: x.id, status: x.status }), countryTimezone: jest.fn().mockResolvedValue('Africa/Douala') };
+  const svc = new PaymentOpsService(ds as unknown as DataSource, billing as never, { name: 'x', initiate: jest.fn() });
+  jest.useFakeTimers({ now: new Date(`${today}T12:00:00Z`), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval'] });
+  return { svc, repo, m, ds, billing };
+}
+afterEach(() => jest.useRealTimers());
+
+describe('PaymentOpsService.manualRefund', () => {
+  const dto = { reason: 'Rembourse dans la console', external_ref: 'NK-1', refunded_on: '2026-12-04' };
+
+  it('confirme -> rembourse by the engine, the refund recorded with its reference, journaled in the same transaction', async () => {
+    const p = payment({ raw: { needs_review: true } });
+    const t = ops(p);
+    const out = await t.svc.manualRefund(user, p.id, dto);
+    expect(p.status).toBe('rembourse');
+    expect(p.raw).toMatchObject({ needs_review: false, refund: { status: 'rembourse', manual: true, external_ref: 'NK-1', refunded_on: '2026-12-04', reason: 'Rembourse dans la console', requested_by: 'u-admin' } });
+    expect(t.repo.save).toHaveBeenCalledTimes(1);
+    const audit = t.m.query.mock.calls.find((c) => /audit_log/.test(c[0]));
+    expect(audit![1].slice(1, 3)).toEqual(['manual_refund', 'u-admin']);
+    expect(JSON.parse(audit![1][4])).toMatchObject({ external_ref: 'NK-1', amount_minor: 2500, currency: 'XAF' });
+    expect(out).toMatchObject({ id: p.id, status: 'rembourse' });
+  });
+
+  it('the same reference again answers the same payment and writes nothing; another reference is a conflict; an automatic refund is not a manual one', async () => {
+    const done = payment({ status: 'rembourse', raw: { refund: { manual: true, external_ref: 'NK-1' } } });
+    let t = ops(done);
+    await expect(t.svc.manualRefund(user, done.id, dto)).resolves.toMatchObject({ status: 'rembourse' });
+    expect(t.repo.save).not.toHaveBeenCalled();
+    await expect(t.svc.manualRefund(user, done.id, { ...dto, external_ref: 'NK-2' })).rejects.toMatchObject({ extra: { details: { rule: 'PAY-REFUND-MANUAL-CONFLICT' } } });
+    const auto = payment({ status: 'rembourse', raw: { refund: { id: 'x', status: 'rembourse' } } });
+    t = ops(auto);
+    await expect(t.svc.manualRefund(user, auto.id, dto)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-REFUND-MANUAL-CONFLICT' } } });
+  });
+
+  it('refuses any payment that is not confirmed (PAY-REFUND-STATUS, with the status) and an unknown payment (404)', async () => {
+    for (const status of ['initie', 'en_attente', 'a_verifier', 'echoue', 'remboursement_en_cours']) {
+      const t = ops(payment({ status }));
+      await expect(t.svc.manualRefund(user, '0b7c6f2e-1d2a-4c3b-9e8f-7a6b5c4d3e2f', dto)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-REFUND-STATUS', status } } });
+    }
+    const none = ops(null);
+    await expect(none.svc.manualRefund(user, 'x', dto)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('the business date must be a real calendar date and not in the future in the country of the payment', async () => {
+    const p = payment();
+    for (const bad of ['2026-02-30', '2026-13-01', '04/12/2026', '2026-12-05', '2999-01-01']) {
+      const t = ops(p);
+      await expect(t.svc.manualRefund(user, p.id, { ...dto, refunded_on: bad })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    }
+    // 23:30 UTC on the 4th is already the 5th in a country at UTC+1 (Africa/Douala): a refund dated the 5th there is today, not the future.
+    const t = ops(payment(), '2026-12-04');
+    jest.setSystemTime(new Date('2026-12-04T23:30:00Z'));
+    await expect(t.svc.manualRefund(user, p.id, { ...dto, refunded_on: '2026-12-05' })).resolves.toMatchObject({ status: 'rembourse' });
+  });
+
+  it('a country without a known time zone: the UTC day, with a trace, never a crash', async () => {
+    const t = ops(payment());
+    t.billing.countryTimezone.mockResolvedValue('Not/AZone');
+    await expect(t.svc.manualRefund(user, '0b7c6f2e-1d2a-4c3b-9e8f-7a6b5c4d3e2f', dto)).resolves.toMatchObject({ status: 'rembourse' });
+    const noCountry = ops(payment({ country: null }));
+    await expect(noCountry.svc.manualRefund(user, '0b7c6f2e-1d2a-4c3b-9e8f-7a6b5c4d3e2f', dto)).resolves.toMatchObject({ status: 'rembourse' });
+  });
+});
+
+describe('X4: statusWaitS', () => {
+  const connectorWith = (minIntervalS: number) => ({ connectorFor: jest.fn().mockResolvedValue({ minIntervalS }) });
+  function svcWith(registry: unknown, rows: { claim: Array<{ id: string }>; left?: string }) {
+    const ds = { query: jest.fn(async (sql: string) => (/UPDATE payments/.test(sql) ? [rows.claim, rows.claim.length] : [{ left: rows.left }])) };
+    return { svc: new PaymentOpsService(ds as unknown as DataSource, {} as never, { name: 'x', initiate: jest.fn() }, registry as never), ds };
+  }
+  const wait = (s: PaymentOpsService, p: Payment) => (s as unknown as { statusWaitS: (p: Payment) => Promise<number> }).statusWaitS(p);
+
+  it('no interval (file connector, no registry, no connector): never waits, no query', async () => {
+    const a = svcWith(connectorWith(0), { claim: [] });
+    expect(await wait(a.svc, payment({ connector: 'c' }))).toBe(0);
+    expect(a.ds.query).not.toHaveBeenCalled();
+    const b = svcWith(undefined, { claim: [] });
+    expect(await wait(b.svc, payment({ connector: 'c' }))).toBe(0);
+    const c = svcWith(connectorWith(30), { claim: [] });
+    expect(await wait(c.svc, payment({ connector: null }))).toBe(0);
+  });
+
+  it('the claim is atomic: claimed -> 0; refused -> the seconds left (at least 1)', async () => {
+    const free = svcWith(connectorWith(30), { claim: [{ id: 'x' }] });
+    expect(await wait(free.svc, payment({ connector: 'c' }))).toBe(0);
+    const busy = svcWith(connectorWith(30), { claim: [], left: '12' });
+    expect(await wait(busy.svc, payment({ connector: 'c' }))).toBe(12);
+    const odd = svcWith(connectorWith(30), { claim: [], left: undefined });
+    expect(await wait(odd.svc, payment({ connector: 'c' }))).toBe(30);
+    const zero = svcWith(connectorWith(30), { claim: [], left: '0' });
+    expect(await wait(zero.svc, payment({ connector: 'c' }))).toBe(1);
+  });
+});
+
+/* ------------------------------------------------------------------------------------------ payer fields of the card flow */
+
+describe('BillingService payer fields (X7, X8): normalised, checked, returned in memory only', () => {
+  const variant = (fields: object[]) => ({ redirect: true, payer_fields: fields }) as never;
+  const svc = new BillingService({} as never, {} as never, {} as never, {} as never, { name: 'x', initiate: jest.fn() });
+  const payerFor = (v: unknown, input: object) => (svc as unknown as { payerFor: (v: unknown, i: object) => unknown }).payerFor(v, input);
+
+  it('asks nothing when the method asks nothing (given fields are dropped: minimisation)', () => {
+    expect(payerFor(variant([]), { payer_name: 'Serge', payer_email: 'a@b.c' })).toEqual({});
+  });
+
+  it('normalises the name (accents, apostrophe) and the email as the descriptor says, and returns only what was asked', () => {
+    const v = variant([{ name: 'payer_name', normalize: 'ascii_alnum_space', format: 'ascii_alnum_space', min_length: 2, max_length: 60 }, { name: 'payer_email', normalize: 'lower_trim', format: 'email' }]);
+    expect(payerFor(v, { payer_name: 'Hélène N\'Guessan', payer_email: 'Serge@Exemple.COM', phone: '+237690000001' })).toEqual({ payer_name: 'Helene N Guessan', payer_email: 'serge@exemple.com' });
+    expect(payerFor(variant([{ name: 'payer_email', format: 'email' }]), { payer_name: 'ignored', payer_email: 'a@b.c' })).toEqual({ payer_email: 'a@b.c' });
+  });
+
+  it('a missing or invalid field is a 422 VALIDATION_ERROR naming the field, never its value', () => {
+    const v = variant([{ name: 'payer_name', normalize: 'ascii_alnum_space', format: 'ascii_alnum_space', min_length: 2, max_length: 60 }, { name: 'payer_email', format: 'email' }]);
+    for (const input of [{}, { payer_name: '', payer_email: 'a@b.c' }, { payer_name: '!!', payer_email: 'a@b.c' }, { payer_name: 'Serge' }]) {
+      try {
+        payerFor(v, input);
+        throw new Error('should have refused');
+      } catch (e) {
+        expect(e).toMatchObject({ code: 'VALIDATION_ERROR' });
+        expect(JSON.stringify((e as { extra?: unknown }).extra ?? {})).not.toContain('Serge');
+      }
+    }
+  });
+});
+
+/* ------------------------------------------------------------------------------------------ amount check on a status answer */
+
+describe('status answer: the amount check never depends on where the connector is recorded', () => {
+  const unreadable = { status: 'confirme' as const, raw_status: 'SUCCESS', amount_minor: Number.NaN };
+
+  it.each([
+    ['the column only', { connector: 'agg', raw: {} }, 'agg'],
+    ['raw only (row older than migration 021)', { connector: null, raw: { connector: 'agg' } }, 'agg'],
+    ['both', { connector: 'agg', raw: { connector: 'agg' } }, 'agg'],
+    ['neither', { connector: null, raw: {} }, undefined],
+  ])('checkOne passes the amount of the status answer as a provider event (%s)', async (_name, over, connector) => {
+    const p = payment({ status: 'en_attente', ...over } as Partial<Payment>);
+    const applyResult = jest.fn().mockResolvedValue({ status: 'en_attente' });
+    const ds = { query: jest.fn().mockResolvedValue([]) };
+    const provider = { name: 'x', initiate: jest.fn(), status: jest.fn().mockResolvedValue(unreadable) };
+    const svc = new PaymentOpsService(ds as unknown as DataSource, { applyResult, serialize: jest.fn() } as never, provider as never);
+    await svc.checkOne(p);
+    expect(applyResult).toHaveBeenCalledTimes(1);
+    const from = applyResult.mock.calls[0][1];
+    expect(from).toMatchObject({ source: 'statut' });
+    expect(Number.isNaN(from.amount_minor)).toBe(true);
+    expect(from.connector).toBe(connector);
+  });
+
+  it('SUCCESS with an unreadable amount on a payment without raw.connector does NOT confirm: journaled as ignored (montant), nothing activated', async () => {
+    for (const over of [{ connector: null, raw: {} }, { connector: 'agg', raw: {} }, { connector: null, raw: { connector: 'agg' } }]) {
+      const p = payment({ status: 'en_attente', ...over } as Partial<Payment>);
+      const q: Record<string, jest.Mock> = {};
+      for (const k of ['setLock', 'where', 'andWhere']) q[k] = jest.fn(() => q);
+      q.getOne = jest.fn().mockResolvedValue(p);
+      const repo = { createQueryBuilder: jest.fn(() => q), save: jest.fn(async (x: Payment) => x) };
+      const subs = { findOne: jest.fn(), create: jest.fn(), save: jest.fn() };
+      const m = { getRepository: (e: unknown) => (e === Payment ? repo : subs), query: jest.fn().mockResolvedValue([]) };
+      const ds = { transaction: jest.fn(async (fn: (m: unknown) => unknown) => fn(m)), query: jest.fn().mockResolvedValue([]) };
+      const billing = new BillingService(ds as unknown as DataSource, {} as never, {} as never, {} as never, { name: 'x', initiate: jest.fn() });
+      const provider = { name: 'x', initiate: jest.fn(), status: jest.fn().mockResolvedValue(unreadable) };
+      const ops = new PaymentOpsService(ds as unknown as DataSource, billing, provider as never);
+      expect(await ops.checkOne(p)).not.toBe('confirmed');
+      expect(p.status).toBe('en_attente');
+      expect(subs.save).not.toHaveBeenCalled();
+      expect((p.raw as { events: Array<Record<string, unknown>> }).events[0]).toMatchObject({ source: 'statut', ignored: true, reason: 'montant' });
+    }
+  });
+});

@@ -1,12 +1,20 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuthUser } from '../common/auth';
 import { AppError, Errors } from '../common/errors';
 import { config } from '../config';
 import { Payment } from '../database/entities';
+import { PaymentRegistry } from './aggregators/aggregator.registry';
 import { BillingService } from './billing.service';
+import { paymentTransition } from './payment.workflows';
 import { isNetworkError, PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, ProviderPaymentStatus, ProviderTransaction, RefundResult } from './payment.providers';
+
+/** Connector of a payment: the column, else the legacy `raw.connector` of a row written before migration 021. */
+function connectorOf(p: Payment): string | undefined {
+  const legacy = (p.raw as { connector?: unknown } | null)?.connector;
+  return p.connector ?? (typeof legacy === 'string' ? legacy : undefined);
+}
 
 /** Lease written on claimed rows: another run (or instance) does not take them meanwhile (m1). */
 const LEASE_MS = 5 * 60_000;
@@ -86,6 +94,7 @@ export class PaymentOpsService {
     private readonly ds: DataSource,
     private readonly billing: BillingService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
+    @Optional() private readonly registry?: PaymentRegistry,
   ) {}
 
   /* ---------------- pending payments ---------------- */
@@ -125,12 +134,14 @@ export class PaymentOpsService {
   }
 
   /** One status query; returns how the payment ended up. */
-  async checkOne(p: Payment, now = new Date()): Promise<'confirmed' | 'failed' | 'still_pending' | 'flagged' | 'errors'> {
+  async checkOne(p: Payment, now = new Date(), claimed = false): Promise<'confirmed' | 'failed' | 'still_pending' | 'flagged' | 'errors'> {
     const cfg = config();
-    const raw = (p.raw ?? {}) as { poll?: { count?: number }; connector?: string };
+    const raw = (p.raw ?? {}) as { poll?: { count?: number } };
     const attempt = (raw.poll?.count ?? 0) + 1;
     let st: ProviderPaymentStatus | null = null;
     let error: string | null = null;
+    // X4: not before `min_interval_s` since the last status request of this payment (the scheduler waits, the button gets 429).
+    if (!claimed && (await this.statusWaitS(p)) > 0) return 'still_pending';
     try {
       st = this.provider.status ? await this.provider.status(p) : null;
     } catch (e) {
@@ -141,15 +152,15 @@ export class PaymentOpsService {
     if (st && (st.status === 'confirme' || st.status === 'echoue')) {
       const res = await this.billing.applyResult(
         { payment_id: p.id, status: st.status, ...(st.fees_minor !== undefined ? { fees_minor: st.fees_minor } : {}) },
-        raw.connector
-          ? {
-              source: 'statut' as const,
-              connector: raw.connector,
-              body: { status: st.raw_status },
-              ...(st.amount_minor !== undefined ? { amount_minor: st.amount_minor } : {}),
-              ...(st.currency ? { currency: st.currency } : {}),
-            }
-          : undefined,
+        // Always a provider event: the amount and currency check never depends on where the connector is recorded
+        // (column, legacy raw.connector, or neither). An unreadable amount arrives as NaN and refuses the confirmation.
+        {
+          source: 'statut' as const,
+          ...(connectorOf(p) ? { connector: connectorOf(p) } : {}),
+          body: { status: st.raw_status },
+          ...(st.amount_minor !== undefined ? { amount_minor: st.amount_minor } : {}),
+          ...(st.currency ? { currency: st.currency } : {}),
+        },
       );
       if (res.status === 'confirme') return 'confirmed';
       if (res.status === 'echoue') return 'failed';
@@ -175,10 +186,34 @@ export class PaymentOpsService {
     const p = await this.ds.getRepository(Payment).findOne({ where: { id } });
     if (!p) throw Errors.notFound('Paiement');
     if (![...OPEN, 'a_verifier'].includes(p.status)) return { ...this.billing.serialize(p, 'admin'), checked: false };
-    // An "a_verifier" payment is queried again without changing its status if nothing is known.
-    const outcome = p.status === 'a_verifier' ? await this.checkFlagged(p) : await this.checkOne(p);
+    const wait = await this.statusWaitS(p);
+    if (wait > 0) throw Errors.rateLimited(wait, 'PAY-STATUS-TOO-SOON');
+    // An "a_verifier" payment is queried again without changing its status if nothing is known. The interval was claimed just above, once.
+    const outcome = p.status === 'a_verifier' ? await this.checkFlagged(p) : await this.checkOne(p, new Date(), true);
     const fresh = (await this.ds.getRepository(Payment).findOne({ where: { id } }))!;
     return { ...this.billing.serialize(fresh, 'admin'), checked: true, outcome };
+  }
+
+  /**
+   * X4 (`payment.status.min_interval_s`): seconds to wait before this payment may be queried again, 0 when it may be now. Taken ATOMICALLY:
+   * the request time is written by the claim itself, so two simultaneous requests (button and scheduler, two instances) send one query.
+   */
+  private async statusWaitS(p: Payment): Promise<number> {
+    const c = p.connector && this.registry ? await this.registry.connectorFor(p.connector, p.connector_version) : null;
+    const min = c?.minIntervalS ?? 0;
+    if (min <= 0) return 0;
+    // TypeORM answers an UPDATE ... RETURNING with [rows, count].
+    const [claimed]: [Array<{ id: string }>, number] = await this.ds.query(
+      `UPDATE payments SET raw = raw || jsonb_build_object('poll', COALESCE(raw->'poll', '{}'::jsonb) || jsonb_build_object('last_at', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))
+        WHERE id = $1 AND (raw->'poll'->>'last_at' IS NULL OR (raw->'poll'->>'last_at')::timestamptz <= now() - make_interval(secs => $2)) RETURNING id`,
+      [p.id, min],
+    );
+    if (claimed.length) return 0;
+    const [row]: Array<{ left: string }> = await this.ds.query(
+      `SELECT ceil(GREATEST($2 - extract(epoch FROM now() - (raw->'poll'->>'last_at')::timestamptz), 1))::text AS left FROM payments WHERE id = $1`,
+      [p.id, min],
+    );
+    return Math.max(Number(row?.left ?? min), 1);
   }
 
   private async checkFlagged(p: Payment): Promise<string> {
@@ -189,8 +224,13 @@ export class PaymentOpsService {
       return errorCode(e);
     }
     if (!st || (st.status !== 'confirme' && st.status !== 'echoue')) return st?.status ?? 'pas_de_requete_de_statut';
-    const raw = (p.raw ?? {}) as { connector?: string };
-    const res = await this.billing.applyResult({ payment_id: p.id, status: st.status }, raw.connector ? { source: 'statut', connector: raw.connector, body: { status: st.raw_status } } : undefined);
+    const res = await this.billing.applyResult({ payment_id: p.id, status: st.status }, {
+      source: 'statut',
+      ...(connectorOf(p) ? { connector: connectorOf(p) } : {}),
+      body: { status: st.raw_status },
+      ...(st.amount_minor !== undefined ? { amount_minor: st.amount_minor } : {}),
+      ...(st.currency ? { currency: st.currency } : {}),
+    });
     return res.status;
   }
 
@@ -245,12 +285,14 @@ export class PaymentOpsService {
   }
 
   private adminView(p: Payment) {
-    const raw = (p.raw ?? {}) as { connector?: string; poll?: unknown; refund?: unknown; error_code?: string; needs_review?: unknown };
+    const raw = (p.raw ?? {}) as { poll?: unknown; refund?: unknown; error_code?: string; outcome?: string; needs_review?: unknown };
     return {
       ...this.billing.serialize(p, 'admin'),
       payer_type: p.payer_type,
       payer_id: p.payer_id,
-      connector: raw.connector ?? null,
+      connector: p.connector,
+      connector_version: p.connector_version,
+      outcome: raw.outcome ?? null,
       error_code: raw.error_code ?? null,
       poll: raw.poll ?? null,
       refund: raw.refund ?? null,
@@ -321,6 +363,58 @@ export class PaymentOpsService {
       (r as RefundResult & { error?: string }).error = code;
     }
     return this.applyRefund(p, r, user);
+  }
+
+  /**
+   * Pilot refund (decision PO 2026-12-04): the money went back through the console of the aggregator; it is RECORDED here, no call.
+   * `confirme -> rembourse` by the workflow engine, journaled in audit_log with the reason, the external reference and the business date.
+   * Idempotent by `external_ref` (same reference again: the same answer, nothing written twice); another reference on an already
+   * refunded payment: 409 PAY-REFUND-MANUAL-CONFLICT; a payment that is not `confirme`: 422 PAY-REFUND-STATUS. As for the automatic refund,
+   * the subscription is not touched here (Q-INT-01, questions.md).
+   */
+  async manualRefund(user: AuthUser, id: string, input: { reason: string; external_ref: string; refunded_on: string }) {
+    const reason = input.reason.trim();
+    const ref = input.external_ref.trim();
+    const day = await this.checkBusinessDay(id, input.refunded_on);
+    const result = await this.ds.transaction(async (m) => {
+      const repo = m.getRepository(Payment);
+      const p = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!p) throw Errors.notFound('Paiement');
+      const refund = (p.raw as { refund?: { manual?: boolean; external_ref?: string } } | null)?.refund;
+      if (p.status === 'rembourse') {
+        if (refund?.manual === true && refund.external_ref === ref) return { p, replay: true };
+        throw Errors.conflict('Ce paiement est déjà remboursé avec une autre référence.', { rule: 'PAY-REFUND-MANUAL-CONFLICT' });
+      }
+      const t = paymentTransition(p.status, 'manual_refund');
+      if (!t.ok) throw Errors.business('PAY-REFUND-STATUS', 'Seul un paiement confirmé peut être remboursé.', { status: p.status });
+      const now = new Date().toISOString();
+      p.status = t.to;
+      p.raw = { ...p.raw, refund: { id: randomUUID(), status: 'rembourse', manual: true, external_ref: ref, refunded_on: day, reason, requested_by: user.id, requested_at: now, done_at: now }, ...(((p.raw as { needs_review?: unknown }).needs_review === true) ? { needs_review: false } : {}) };
+      await repo.save(p);
+      await this.audit(id, 'manual_refund', user, { reason, external_ref: ref, refunded_on: day, amount_minor: Number(p.amount_minor), currency: p.currency }, m);
+      return { p, replay: false };
+    });
+    if (!result.replay) this.logger.warn(`payment ${id}: remboursement manuel enregistre par ${user.id}`);
+    return this.adminView(result.p);
+  }
+
+  /** A calendar date YYYY-MM-DD, not in the future in the time zone of the payment's country (business dates are dated where the payer is). */
+  private async checkBusinessDay(id: string, day: string): Promise<string> {
+    const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(`${day}T00:00:00Z`)) && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day;
+    if (!valid) throw Errors.validation({ refunded_on: 'date AAAA-MM-JJ valide attendue' });
+    const [row]: Array<{ country: string | null }> = await this.ds.query(`SELECT country FROM payments WHERE id = $1`, [id]);
+    if (!row) throw Errors.notFound('Paiement');
+    const tz = row.country ? await this.billing.countryTimezone(row.country) : null;
+    let today: string;
+    try {
+      today = new Intl.DateTimeFormat('en-CA', { timeZone: tz ?? 'UTC' }).format(new Date());
+    } catch (e) {
+      // A time zone the runtime does not know: the UTC day, with a trace (never a silent fallback).
+      this.logger.warn(`fuseau "${String(tz).slice(0, 40)}" inconnu (${(e as Error).name}) : jour UTC`);
+      today = new Date().toISOString().slice(0, 10);
+    }
+    if (day > today) throw Errors.validation({ refunded_on: 'ne peut pas être dans le futur' });
+    return day;
   }
 
   /** Applies a refund outcome (call or status query). */
@@ -457,7 +551,7 @@ export class PaymentOpsService {
       sources: [],
     };
     for (const connector of this.provider.connectors?.() ?? []) {
-      const ours = payments.filter((p) => (p.raw as { connector?: string } | null)?.connector === connector);
+      const ours = payments.filter((p) => p.connector === connector);
       try {
         const list = this.provider.list ? await this.provider.list(connector, day, from, to) : null;
         if (list) {
@@ -516,7 +610,7 @@ export class PaymentOpsService {
       if (!p && (tx.payment_id || tx.provider_ref)) {
         // The transaction may belong to a payment created another day (late validation).
         const rows: Payment[] = await this.ds.getRepository(Payment).query(
-          `SELECT * FROM payments WHERE raw->>'connector' = $1 AND (($2::text IS NOT NULL AND id::text = $2) OR ($3::text IS NOT NULL AND provider_ref = $3)) LIMIT 1`,
+          `SELECT * FROM payments WHERE connector = $1 AND (($2::text IS NOT NULL AND id::text = $2) OR ($3::text IS NOT NULL AND provider_ref = $3)) LIMIT 1`,
           [connector, tx.payment_id ?? null, tx.provider_ref ?? null],
         );
         p = rows[0];

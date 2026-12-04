@@ -24,11 +24,16 @@ writeFileSync(
   JSON.stringify({
     template: { code: 'demo', version: '1.0.0', label: 'Demo', hosts: ['agg.example'], default_code: 'demo', modes: ['integration', 'production'] },
     fields: [{ name: 'country', kind: 'param', label: 'Pays', required: false }, { name: 'api_key', kind: 'secret', label: 'Cle', required: true }],
-    secret_paths: ['payment.initiate.headers.x-key'],
+    secret_paths: ['payment.initiate.headers.x-key', 'inbound_auth.value'],
+    // A descriptor the real validator (I-06) accepts: webhook and result paths are required by the schema.
     descriptor: {
       base_url: 'https://agg.example/api',
-      inbound_auth: { type: 'none' },
-      payment: { methods: { orange_money: {}, mtn_momo: {} }, initiate: { url: '/pay', headers: { 'x-key': '${secret:api_key}' } } },
+      inbound_auth: { type: 'header', name: 'x-agg-key', value: '${secret:api_key}' },
+      payment: {
+        methods: { orange_money: {}, mtn_momo: {} },
+        initiate: { url: '/pay', headers: { 'x-key': '${secret:api_key}' }, body: { amount: '{{amount_minor}}', ref: '{{reference}}' }, result: { ref: 'data.id' } },
+        webhook: { status: 'status', payment_id: 'reference', ref: 'id', status_map: { OK: 'confirme', KO: 'echoue' } },
+      },
     },
   }),
 );
@@ -55,7 +60,7 @@ const { runMigrations } = require('../src/database/data-source');
 const { createApp } = require('../src/bootstrap');
 const { runSeed } = require('../src/seed/seed');
 const { AggregatorService } = require('../src/billing/aggregators/aggregator.service');
-const { integrityPayload, canonicalJson } = require('../src/billing/aggregators/aggregator.types');
+const { versionIntegrityPayload: integrityPayload, canonicalJson } = require('../src/billing/aggregators/aggregator.types');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 /** HMAC port standing for the sealed box (S-01): two keys so that a key id can be checked. */
@@ -221,10 +226,22 @@ describe('EF-ABO-01 payment aggregators: rights and creation', () => {
     expect(dup.body.error.details.rule).toBe('PAY-AGG-CODE');
   });
 
+  it('GET /admin/payment-templates lists the template files with their fields (platform roles only), no secret, contract PaymentTemplateView', async () => {
+    await http.get('/v1/admin/payment-templates').set(as(FARMER)).expect(403);
+    await http.get('/v1/admin/payment-templates').expect(401);
+    const r = await http.get('/v1/admin/payment-templates').set(as(OPS)).expect(200);
+    expect(r.body.data).toHaveLength(1);
+    expect(r.body.data[0]).toMatchObject({ code: 'demo', version: '1.0.0', hosts: ['agg.example'], methods: ['mtn_momo', 'orange_money'], modes: ['integration', 'production'] });
+    expect(r.body.data[0].fields.map((f: { name: string; kind: string }) => `${f.kind}:${f.name}`)).toEqual(['param:country', 'secret:api_key']);
+    expect(conforms('PaymentTemplateView', r.body.data[0])).toEqual([]);
+  });
+
   it('lists and shows (contract), and renames without touching the execution generation', async () => {
     const list = await http.get(API).set(as(OPS)).expect(200);
     expect(list.body.data.map((a: { code: string }) => a.code)).toEqual([CODE]);
-    expect(list.body.data[0].health).toEqual({ breaker: 'inconnu' });
+    // Health is the live breaker (B-04): closed and empty for an aggregator that has never been called; nothing unavailable.
+    expect(list.body.data[0].health).toEqual({ breaker: 'ferme', failures_window: 0, calls_window: 0, last_failure_at: null, last_success_at: null, opened_until: null });
+    expect(list.body.data[0].unavailable).toBeNull();
     for (const a of list.body.data) expect(conforms('AggregatorSummaryView', a)).toEqual([]);
     await http.get(`${API}/inconnu`).set(as(OPS)).expect(404);
     const g = await generation();

@@ -1,29 +1,40 @@
 import { Module } from '@nestjs/common';
 import type { SecretBox } from '../../common/security/secret-box';
-import { AggregatorController } from './aggregator.controller';
-import { FileTemplateSource, NoKeyringIntegrity, StructuralDescriptorValidator } from './aggregator.defaults';
+import { AggregatorController, PaymentTemplatesController } from './aggregator.controller';
+import { AggregatorDescriptorValidator, FileTemplateSource, NoKeyringIntegrity } from './aggregator.defaults';
 import { AggregatorService } from './aggregator.service';
 import { DESCRIPTOR_VALIDATOR, PAYMENT_INTEGRITY, PAYMENT_TEMPLATES } from './aggregator.types';
+import { PaymentSecretVault } from './aggregator.vault';
+import { PaymentRegistry } from './aggregator.registry';
+import { CONNECTOR_BUILDER, DefaultConnectorBuilder } from './connector.builder';
+import { PaymentBreaker } from './payment-breaker';
+import { PaymentRoutingController } from './payment-routing.controller';
+import { PaymentRoutingService } from './payment-routing.service';
 import { loadSecretBox, PAYMENT_SECRET_BOX } from './secrets.box';
 import { PaymentKeyringController, PaymentSecretsController } from './secrets.controller';
 import { PAYMENT_SECRET_ENV, PaymentSecretsService } from './secrets.service';
 
 /**
- * Lifecycle of the payment aggregators (ADR-017, tasks B-01 and B-03) and their secrets (S-04). The sealed box of S-01 is loaded
- * once at start-up (`PAYMENT_SECRET_BOX`, null without a usable keyring) and is also the integrity key of the versions; without it
- * `NoKeyringIntegrity` refuses (PAY-AGG-KEYRING). I-06 (validator) replaces the `DESCRIPTOR_VALIDATOR` binding below.
+ * Lifecycle of the payment aggregators (ADR-017, tasks B-01 and B-03), their secrets (S-04), the registry and the routing (B-02, B-04).
+ * The sealed box of S-01 is loaded ONCE at start-up (`PAYMENT_SECRET_BOX`, null without a usable keyring) and is also the integrity key of
+ * the versions; without it `NoKeyringIntegrity` refuses (PAY-AGG-KEYRING). The validator is the complete one of I-06 (`isComplete`).
  */
 @Module({
-  controllers: [AggregatorController, PaymentSecretsController, PaymentKeyringController],
+  controllers: [AggregatorController, PaymentTemplatesController, PaymentRoutingController, PaymentSecretsController, PaymentKeyringController],
   providers: [
     AggregatorService,
     PaymentSecretsService,
+    PaymentSecretVault,
+    PaymentRegistry,
+    PaymentBreaker,
+    PaymentRoutingService,
+    { provide: CONNECTOR_BUILDER, useClass: DefaultConnectorBuilder },
     { provide: PAYMENT_SECRET_BOX, useFactory: () => loadSecretBox() },
     { provide: PAYMENT_SECRET_ENV, useValue: process.env },
     { provide: PAYMENT_INTEGRITY, useFactory: (box: SecretBox | null) => box ?? new NoKeyringIntegrity(), inject: [PAYMENT_SECRET_BOX] },
-    { provide: DESCRIPTOR_VALIDATOR, useClass: StructuralDescriptorValidator },
+    { provide: DESCRIPTOR_VALIDATOR, useClass: AggregatorDescriptorValidator },
     { provide: PAYMENT_TEMPLATES, useFactory: () => new FileTemplateSource() },
   ],
-  exports: [AggregatorService, PAYMENT_SECRET_BOX],
+  exports: [AggregatorService, PaymentSecretVault, PaymentRegistry, PaymentBreaker, PaymentRoutingService, PAYMENT_SECRET_BOX, PAYMENT_INTEGRITY, PAYMENT_TEMPLATES],
 })
 export class PaymentAggregatorsModule {}

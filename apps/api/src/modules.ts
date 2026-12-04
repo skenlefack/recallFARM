@@ -8,7 +8,9 @@ import { EntitlementsService } from './billing/entitlements.service';
 import { PaymentAggregatorsModule } from './billing/aggregators/aggregators.module';
 import { PaymentOpsService } from './billing/payment-ops.service';
 import { PaymentsScheduler } from './billing/payments.scheduler';
-import { ConnectorPaymentProvider, PAYMENT_PROVIDER, SimulatorPaymentProvider } from './billing/payment.providers';
+import { PAYMENT_PROVIDER, SimulatorPaymentProvider } from './billing/payment.providers';
+import { PaymentRegistry } from './billing/aggregators/aggregator.registry';
+import { RoutedPaymentProvider } from './billing/aggregators/routed-payment.provider';
 import { assertUssdLockBackend, CONNECTOR_REGISTRY, ConnectorRegistry } from './connectors/connector-registry';
 import { ConnectorsController } from './connectors/connectors.controller';
 import { AuditService } from './audit/audit.service';
@@ -128,14 +130,10 @@ export class MessagingModule {}
     PaymentOpsService,
     PaymentsScheduler,
     {
+      // Connector mode: the registry (providers file UNION database, ADR-017) routes and executes; the simulator stays the default.
       provide: PAYMENT_PROVIDER,
-      inject: [CONNECTOR_REGISTRY],
-      useFactory: (registry: ConnectorRegistry) => {
-        if (config().paymentProvider !== 'connector') return new SimulatorPaymentProvider();
-        const p = new ConnectorPaymentProvider(registry);
-        if (!p.methods().length) throw new Error('PAYMENT_PROVIDER=connector mais routing.payment absent de PROVIDERS_CONFIG(_FILE)');
-        return p;
-      },
+      inject: [PaymentRegistry],
+      useFactory: (registry: PaymentRegistry) => (config().paymentProvider !== 'connector' ? new SimulatorPaymentProvider() : new RoutedPaymentProvider(registry)),
     },
   ],
   controllers: [BillingController, AdminPaymentsController],

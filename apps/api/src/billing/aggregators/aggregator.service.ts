@@ -1,18 +1,22 @@
 import { randomUUID } from 'crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { AuthUser, hasPlatformRole } from '../../common/auth';
 import { AppError, Errors } from '../../common/errors';
+import { SecretBoxError } from '../../common/security/secret-box';
 import { config } from '../../config';
 import {
   AggregatorMode, PaymentAggregator, PaymentAggregatorSecret, PaymentAggregatorTest, PaymentAggregatorVersion, PaymentRoute,
 } from '../../database/entities';
+import { PaymentSecretVault } from './aggregator.vault';
+import { PaymentRegistry } from './aggregator.registry';
+import { PaymentBreaker } from './payment-breaker';
 import {
   AGGREGATOR_WORKFLOW, runTransition, VERSION_WORKFLOW, workflowDefinitionErrors,
 } from './aggregator.workflows';
 import {
-  DESCRIPTOR_VALIDATOR, DescriptorIssue, DescriptorValidatorPort, integrityPayload, IntegrityPort, KeyringUnavailableError,
-  PAYMENT_INTEGRITY, PAYMENT_TEMPLATES, secretRefs, TemplateSourcePort, VersionContent, versionFingerprint,
+  DESCRIPTOR_VALIDATOR, DescriptorIssue, DescriptorValidatorPort, IntegrityPort, KeyringUnavailableError, PAYMENT_INTEGRITY, PAYMENT_TEMPLATES,
+  secretRefs, TemplateSourcePort, ValidationContext, VersionContent, versionFingerprint, versionIntegrityPayload,
 } from './aggregator.types';
 
 /** Entity name of every line of the journal of an aggregator (`audit_log.entity`). */
@@ -72,6 +76,9 @@ export class AggregatorService {
     @Inject(PAYMENT_INTEGRITY) private readonly integrity: IntegrityPort,
     @Inject(DESCRIPTOR_VALIDATOR) private readonly validator: DescriptorValidatorPort,
     @Inject(PAYMENT_TEMPLATES) private readonly templates: TemplateSourcePort,
+    private readonly vault: PaymentSecretVault,
+    @Optional() private readonly registry?: PaymentRegistry,
+    @Optional() private readonly breaker?: PaymentBreaker,
   ) {
     const bad = workflowDefinitionErrors();
     if (bad.length) throw new Error(`machines a etats des agregateurs invalides : ${bad.join(', ')}`);
@@ -269,7 +276,7 @@ export class AggregatorService {
       const mode = input.mode ?? base?.mode ?? null;
       const params = input.params === undefined ? { ...(base?.params ?? a.params) } : this.cleanParams(input.params);
       this.checkMode(mode);
-      this.checkDescriptor(descriptor, mode, params);
+      await this.checkDescriptor(m, a, descriptor, mode, params);
       const next = ((await m.maximum(PaymentAggregatorVersion, 'version', { aggregator_id: a.id })) ?? 0) + 1;
       await m.insert(PaymentAggregatorVersion, this.newVersionRow(a.id, next, user, descriptor, mode, params, input.id));
       await this.audit(m, a, user, 'brouillon_modifie', { version: next, based_on: base?.version ?? null });
@@ -287,7 +294,7 @@ export class AggregatorService {
       const mode = input.mode ?? v.mode;
       const params = input.params === undefined ? v.params : this.cleanParams(input.params);
       this.checkMode(mode);
-      this.checkDescriptor(input.descriptor, mode, params);
+      await this.checkDescriptor(m, a, input.descriptor, mode, params);
       const editors = v.editors.includes(user.id) ? v.editors : [...v.editors, user.id];
       // Whatever a previous submission left (fingerprint, integrity, frozen generations) no longer matches the new content.
       await m.update(PaymentAggregatorVersion, { id: v.id }, {
@@ -310,7 +317,7 @@ export class AggregatorService {
       this.move(VERSION_WORKFLOW, v, 'submit', {});
       this.requireCompleteValidator();
       if (v.mode === null) throw this.refuse({ rule: 'PAY-AGG-INVALID', message: 'Mode requis (integration ou production)', details: { field: 'mode' } });
-      this.checkDescriptor(v.descriptor, v.mode, v.params);
+      await this.checkDescriptor(m, a, v.descriptor, v.mode, v.params);
       const generations = await this.currentGenerations(m, a.id, v);
       const missing = secretRefs(v.descriptor).filter((s) => generations[s] === undefined);
       if (missing.length) throw this.refuse({ rule: 'PAY-AGG-SECRET-MISSING', message: `Secrets a definir : ${missing.join(', ')}`, details: { missing } });
@@ -318,7 +325,7 @@ export class AggregatorService {
       const sha256 = versionFingerprint(content);
       const passed = await m.findOne(PaymentAggregatorTest, { where: { aggregator_id: a.id, version_id: v.id, kind: 'connexion', passed: true, sha256 } });
       if (!passed) throw this.refuse({ rule: 'PAY-AGG-TEST-REQUIRED', message: 'Test « connexion » reussi requis sur le contenu actuel', details: { sha256 } });
-      const signed = this.sign(integrityPayload(a.id, v.version, content));
+      const signed = this.sign(versionIntegrityPayload(a.id, v.version, content));
       // The submitter answers for the content too: he can no more approve it (four eyes).
       const editors = v.editors.includes(user.id) ? v.editors : [...v.editors, user.id];
       await m.update(PaymentAggregatorVersion, { id: v.id }, {
@@ -372,6 +379,8 @@ export class AggregatorService {
       const v = await this.versionOf(m, a, n);
       this.move(VERSION_WORKFLOW, v, 'activate', {});
       this.requireCompleteValidator();
+      // R6 (Q-PAY-19): a version in force never falls back on the environment. Re-checked here, with the secrets stored by now.
+      await this.checkDescriptor(m, a, v.descriptor, v.mode, v.params, { forbidEnv: true });
       const verdict = this.integrityVerdict(a, v);
       if (verdict === 'keyring') throw this.refuse({ rule: 'PAY-AGG-KEYRING', message: 'Cle maitresse absente ou inutilisable : activation refusee' });
       if (verdict === 'integrity') throw this.refuse({ rule: 'PAY-AGG-INTEGRITY', message: 'Empreinte d’integrite invalide (version alteree) : activation refusee' });
@@ -398,7 +407,10 @@ export class AggregatorService {
 
   private async tx<T>(fn: (m: EntityManager) => Promise<T>): Promise<T> {
     try {
-      return await this.ds.transaction(fn);
+      const out = await this.ds.transaction(fn);
+      // This instance sees its own change at once (the others within 2 s, by the generation).
+      this.registry?.invalidate();
+      return out;
     } catch (e) {
       // The unique index "one open version per aggregator" is the last word under a race.
       const err = e as { code?: string; constraint?: string };
@@ -497,8 +509,10 @@ export class AggregatorService {
     if (!v.integrity || !v.integrity_kid) return 'integrity';
     const content: VersionContent = { descriptor: v.descriptor, mode: v.mode, params: v.params, secret_generations: v.secret_generations };
     try {
-      return this.integrity.verify(integrityPayload(a.id, v.version, content), v.integrity, v.integrity_kid) ? 'ok' : 'integrity';
+      return this.integrity.verify(versionIntegrityPayload(a.id, v.version, content), v.integrity, v.integrity_kid) ? 'ok' : 'integrity';
     } catch (e) {
+      // The key is there and the content cannot be signed (a payload the signer refuses): an altered row, not a missing key.
+      if (e instanceof SecretBoxError && (e.code === 'PAYLOAD_INVALID' || e.code === 'REF_INVALID')) return 'integrity';
       // Key not usable (no keyring bound yet, key not loaded): a state, not an incident per read. One warning per version and process.
       const key = `${a.id}:${v.version}`;
       if (!this.warnedKeyring.has(key)) {
@@ -524,11 +538,28 @@ export class AggregatorService {
     if (mode !== null && !MODES.includes(mode)) throw Errors.validation({ mode: 'integration ou production' });
   }
 
-  private checkDescriptor(descriptor: unknown, mode: string | null, params: Record<string, string>): void {
+  /**
+   * Context the validator needs (R3, R6, R9): the template of the aggregator, the names of the secrets already stored and, when a keyring
+   * is loaded, their values (for R3 only; they never leave this call).
+   */
+  private async validationContext(m: EntityManager, a: PaymentAggregator, mode: string | null, params: Record<string, string>, forbidEnv = false): Promise<ValidationContext> {
+    const t = a.template_code ? this.templates.template(a.template_code) : null;
+    const rows = await m.find(PaymentAggregatorSecret, { where: { aggregator_id: a.id } });
+    return {
+      mode,
+      params,
+      ...(t ? { template: { fields: t.fields, secret_paths: t.secret_paths } } : {}),
+      importedSecrets: [...new Set(rows.map((r) => r.name))],
+      secretValues: this.vault.newestValues(a.id, rows),
+      ...(forbidEnv ? { forbidEnv } : {}),
+    };
+  }
+
+  private async checkDescriptor(m: EntityManager, a: PaymentAggregator, descriptor: unknown, mode: string | null, params: Record<string, string>, opts: { forbidEnv?: boolean } = {}): Promise<void> {
     if (descriptor === null || typeof descriptor !== 'object' || Array.isArray(descriptor)) {
       throw this.refuse({ rule: 'PAY-AGG-INVALID', message: 'Le descripteur doit etre un objet' });
     }
-    const issues = this.validator.validate(descriptor, { mode, params });
+    const issues = this.validator.validate(descriptor, await this.validationContext(m, a, mode, params, opts.forbidEnv));
     if (issues.length) throw this.issues(issues);
   }
 
@@ -580,7 +611,7 @@ export class AggregatorService {
   private async versionView(m: EntityManager, a: PaymentAggregator, v: PaymentAggregatorVersion) {
     const tests = await m.find(PaymentAggregatorTest, { where: { aggregator_id: a.id, version_id: v.id }, order: { ran_at: 'DESC' }, take: 20 });
     const active = a.active_version !== null && a.active_version !== v.version ? await m.findOne(PaymentAggregatorVersion, { where: { aggregator_id: a.id, version: a.active_version } }) : null;
-    const issues = v.state === 'brouillon' ? this.validator.validate(v.descriptor, { mode: v.mode, params: v.params }) : [];
+    const issues = v.state === 'brouillon' ? this.validator.validate(v.descriptor, await this.validationContext(m, a, v.mode, v.params)) : [];
     return {
       ...(await this.versionSummary(m, a, v)),
       descriptor: v.descriptor,
@@ -613,10 +644,22 @@ export class AggregatorService {
       methods,
       routed_for: routes.map((r) => `${r.country ?? '*'}:${r.method}`).sort(),
       is_default: routes.some((r) => r.country === null && r.priority === 1),
-      // Live health belongs to the breaker (B-04): "inconnu" until then.
-      health: { breaker: 'inconnu' as const },
-      unavailable: null,
+      health: await this.healthOf(a.code),
+      unavailable: await this.unavailableOf(a.code),
     };
+  }
+
+  /** Live health from the breaker; "inconnu" without one (no Redis nor memory facade bound, tests of the lifecycle alone). */
+  private async healthOf(code: string) {
+    if (!this.breaker) return { breaker: 'inconnu' as const };
+    const h = await this.breaker.health(code);
+    return { breaker: h.breaker, failures_window: h.failures_window, calls_window: h.calls_window, last_failure_at: null, last_success_at: null, opened_until: h.opened_until };
+  }
+
+  private async unavailableOf(code: string): Promise<{ reason: string; since: string } | null> {
+    if (!this.registry) return null;
+    const u = (await this.registry.current()).aggregators.get(code)?.unavailable;
+    return u ? { reason: u.reason, since: u.since.toISOString() } : null;
   }
 
   private async fullView(m: EntityManager, a: PaymentAggregator) {

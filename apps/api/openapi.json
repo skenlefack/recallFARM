@@ -60,6 +60,13 @@
               "null"
             ]
           },
+          "connector_version": {
+            "description": "Version du descripteur avec laquelle le paiement a ete lance (null : connecteur du fichier)",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -88,6 +95,19 @@
           "needs_review": {
             "description": "true : a revoir par un operateur (confirmation du fournisseur apres une decision « echoue »). Repasse a false au remboursement termine ou par POST /admin/payments/:id/reviewed",
             "type": "boolean"
+          },
+          "outcome": {
+            "description": "Classe de la reponse de l’agregateur a l’initiation (une seule tentative, pas de repli : Q-PAY-18)",
+            "enum": [
+              "accepte",
+              "refus_sur",
+              "indisponible",
+              "inconnu"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "paid_at": {
             "format": "date-time",
@@ -179,10 +199,129 @@
           "payer_type",
           "payer_id",
           "connector",
+          "connector_version",
+          "outcome",
           "error_code",
           "poll",
           "refund",
           "needs_review"
+        ],
+        "type": "object"
+      },
+      "AggregatorCreateDto": {
+        "properties": {
+          "code": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{1,40}$",
+            "type": "string"
+          },
+          "file_connector": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 2,
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "source": {
+            "enum": [
+              "modele",
+              "fichier",
+              "vide"
+            ],
+            "type": "string"
+          },
+          "template_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "label",
+          "source"
+        ],
+        "type": "object"
+      },
+      "AggregatorPatchDto": {
+        "properties": {
+          "label": {
+            "maxLength": 80,
+            "minLength": 2,
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
+      },
+      "AggregatorVersionCreateDto": {
+        "properties": {
+          "based_on": {
+            "description": "Version a copier (defaut : l’active)",
+            "minimum": 1,
+            "type": "number"
+          },
+          "descriptor": {
+            "type": "object"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "integration",
+              "production"
+            ],
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "AggregatorVersionUpdateDto": {
+        "properties": {
+          "descriptor": {
+            "type": "object"
+          },
+          "mode": {
+            "enum": [
+              "integration",
+              "production"
+            ],
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "descriptor"
         ],
         "type": "object"
       },
@@ -340,6 +479,15 @@
           "id",
           "sync_version"
         ],
+        "type": "object"
+      },
+      "ApproveDto": {
+        "properties": {
+          "comment": {
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "BatchDto": {
@@ -644,6 +792,18 @@
           "method": {
             "description": "Code d’un moyen de paiement du pack pays (GET /plans → payment_methods)",
             "example": "orange_money",
+            "type": "string"
+          },
+          "payer_email": {
+            "description": "Idem payer_email (prerempli par le client depuis le compte si connu).",
+            "format": "email",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "payer_name": {
+            "description": "Exige si le moyen route declare payer_fields payer_name (carte) ; normalise au serveur (ex. « Helene N Guessan ») puis envoye a l’agregateur ; jamais conserve ni journalise. Ignore pour les autres moyens.",
+            "maxLength": 120,
+            "minLength": 2,
             "type": "string"
           },
           "period": {
@@ -2650,6 +2810,35 @@
         ],
         "type": "object"
       },
+      "ManualRefundDto": {
+        "properties": {
+          "external_ref": {
+            "description": "Reference du versement chez l’agregateur ; rend l’enregistrement idempotent",
+            "example": "NK-REF-2026-0001",
+            "maxLength": 100,
+            "minLength": 3,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Motif journalise dans audit_log.",
+            "example": "Remboursement fait dans la console NOKASH",
+            "maxLength": 300,
+            "minLength": 3,
+            "type": "string"
+          },
+          "refunded_on": {
+            "description": "Date metier AAAA-MM-JJ (fuseau du pays du paiement), pas dans le futur",
+            "example": "2026-12-04",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "external_ref",
+          "refunded_on"
+        ],
+        "type": "object"
+      },
       "MatingCheckDto": {
         "properties": {
           "dam_id": {
@@ -3041,11 +3230,52 @@
           "label": {
             "example": "Orange Money",
             "type": "string"
+          },
+          "max": {
+            "description": "Montant maximal par transaction pour ce moyen, null : aucun",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MoneyView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "min": {
+            "description": "Montant minimal par transaction pour ce moyen, null : aucun",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MoneyView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payer_fields": {
+            "description": "Ce que le payeur doit fournir au checkout pour ce moyen (vide : rien de plus que le telephone)",
+            "items": {
+              "enum": [
+                "payer_name",
+                "payer_email"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "redirect": {
+            "description": "Le payeur ouvre une page de l’agregateur (carte) : aucune donnee de carte ne transite chez nous",
+            "type": "boolean"
           }
         },
         "required": [
           "code",
-          "label"
+          "label",
+          "payer_fields",
+          "redirect",
+          "min",
+          "max"
         ],
         "type": "object"
       },
@@ -3161,6 +3391,43 @@
           "created_at",
           "events",
           "refund"
+        ],
+        "type": "object"
+      },
+      "PaymentRoutingDto": {
+        "properties": {
+          "accept_uncovered": {
+            "description": "Moyens (pays:moyen) volontairement laisses sans route",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expected_generation": {
+            "description": "payment_config_state.generation lue avec GET (concurrence optimiste)",
+            "type": "number"
+          },
+          "reason": {
+            "description": "Motif journalise dans audit_log.",
+            "maxLength": 300,
+            "minLength": 3,
+            "type": "string"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/RouteDto"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/RoutingSettingsDto"
+          }
+        },
+        "required": [
+          "expected_generation",
+          "routes",
+          "reason"
         ],
         "type": "object"
       },
@@ -3535,6 +3802,20 @@
         ],
         "type": "object"
       },
+      "ReasonDto": {
+        "properties": {
+          "reason": {
+            "description": "Motif journalise dans audit_log.",
+            "maxLength": 300,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "ReconcileDto": {
         "properties": {
           "day": {
@@ -3809,6 +4090,19 @@
         ],
         "type": "object"
       },
+      "RejectDto": {
+        "properties": {
+          "comment": {
+            "maxLength": 500,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "comment"
+        ],
+        "type": "object"
+      },
       "RejectedDto": {
         "properties": {
           "error": {
@@ -3924,6 +4218,86 @@
           "to_version",
           "reason"
         ],
+        "type": "object"
+      },
+      "RouteDto": {
+        "properties": {
+          "aggregator": {
+            "description": "Code de l’agregateur",
+            "type": "string"
+          },
+          "country": {
+            "description": "null ou absent = tout pays (route par defaut)",
+            "pattern": "^[A-Z]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "default": true,
+            "type": "boolean"
+          },
+          "method": {
+            "description": "Code de moyen d’un pack pays publie",
+            "pattern": "^[a-z0-9_]{2,30}$",
+            "type": "string"
+          },
+          "priority": {
+            "description": "1 = priorite la plus haute",
+            "maximum": 9,
+            "minimum": 1,
+            "type": "number"
+          },
+          "weight": {
+            "default": 100,
+            "description": "Partage a priorite egale : HMAC(sel serveur, payment_id)",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "method",
+          "aggregator",
+          "priority"
+        ],
+        "type": "object"
+      },
+      "RoutingSettingsDto": {
+        "properties": {
+          "breaker_failure_ratio_pct": {
+            "default": 50,
+            "maximum": 100,
+            "minimum": 10,
+            "type": "number"
+          },
+          "breaker_min_calls": {
+            "default": 5,
+            "maximum": 100,
+            "minimum": 1,
+            "type": "number"
+          },
+          "breaker_open_s": {
+            "default": 120,
+            "maximum": 3600,
+            "minimum": 10,
+            "type": "number"
+          },
+          "breaker_window_s": {
+            "default": 300,
+            "maximum": 3600,
+            "minimum": 30,
+            "type": "number"
+          },
+          "initiate_budget_s": {
+            "default": 25,
+            "description": "Delai maximal de l’initiation (une seule tentative)",
+            "maximum": 25,
+            "minimum": 5,
+            "type": "number"
+          }
+        },
         "type": "object"
       },
       "SaleDto": {
@@ -4567,6 +4941,701 @@
         ]
       }
     },
+    "/v1/admin/payment-aggregators": {
+      "get": {
+        "operationId": "Aggregator_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Liste : etat, sante, defaut, moyens couverts, source",
+        "tags": [
+          "billing"
+        ]
+      },
+      "post": {
+        "operationId": "Aggregator_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregatorCreateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Cree un agregateur (brouillon v1) depuis un modele ou vide. Idempotent par id.",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}": {
+      "get": {
+        "operationId": "Aggregator_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fiche : parametres, etat des secrets (jamais leur valeur), URL de rappel, hotes, version active",
+        "tags": [
+          "billing"
+        ]
+      },
+      "patch": {
+        "operationId": "Aggregator_rename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregatorPatchDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Change le libelle (sans effet sur l’execution)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/journal": {
+      "get": {
+        "operationId": "Aggregator_journal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "description": "Curseur opaque (next_cursor)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Journal (audit_log, entity = payment_aggregator), pagine",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/resume": {
+      "post": {
+        "operationId": "Aggregator_resume",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reprise sur la version active deja approuvee",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/suspend": {
+      "post": {
+        "operationId": "Aggregator_suspend",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Arret d’urgence : plus aucun nouveau paiement par cet agregateur. Rappels, statuts et remboursements continuent.",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/versions": {
+      "get": {
+        "operationId": "Aggregator_versions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Historique des versions (plus recente d’abord)",
+        "tags": [
+          "billing"
+        ]
+      },
+      "post": {
+        "operationId": "Aggregator_createVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregatorVersionCreateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Nouveau brouillon (copie de based_on, ou descripteur fourni). Un seul brouillon ouvert. Idempotent par id.",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/versions/{version}": {
+      "get": {
+        "operationId": "Aggregator_version",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Version : descripteur, empreinte, generations de secrets, approbations, tests, diff avec la version active",
+        "tags": [
+          "billing"
+        ]
+      },
+      "put": {
+        "operationId": "Aggregator_updateVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregatorVersionUpdateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Modifie un brouillon (refus si soumise ou plus loin)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/versions/{version}/activate": {
+      "post": {
+        "operationId": "Aggregator_activate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "approuvee -> active (l’ancienne active -> retiree) ; incremente la generation de configuration",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/versions/{version}/approve": {
+      "post": {
+        "operationId": "Aggregator_approve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "soumise -> approuvee, par un administrateur qui n’a ni ecrit la version ni defini ses secrets (quatre yeux, RG-PAR-04)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/versions/{version}/reject": {
+      "post": {
+        "operationId": "Aggregator_reject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "soumise -> brouillon, avec commentaire",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/versions/{version}/submit": {
+      "post": {
+        "operationId": "Aggregator_submit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "brouillon -> soumise : validation, secrets definis, test « connexion » reussi sur cette empreinte",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-routing": {
+      "get": {
+        "operationId": "PaymentRouting_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Table de routage, reglages du disjoncteur, source (base ou fichier), arret global",
+        "tags": [
+          "billing"
+        ]
+      },
+      "put": {
+        "operationId": "PaymentRouting_replace",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentRoutingDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remplace la table entiere (concurrence optimiste par generation, motif obligatoire, un administrateur)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-routing/halt": {
+      "post": {
+        "operationId": "PaymentRouting_halt",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Arret global des nouveaux paiements (422 PAY-SUSPENDED) ; rappels, statuts et remboursements continuent",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-routing/resume": {
+      "post": {
+        "operationId": "PaymentRouting_resume",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fin de l’arret global",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-templates": {
+      "get": {
+        "operationId": "PaymentTemplates_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Modeles disponibles (fichiers de PAYMENT_TEMPLATES_DIR) : champs a saisir, hotes, moyens, variables de repli (jamais leur valeur)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/v1/admin/payments": {
       "get": {
         "operationId": "AdminPayments_list",
@@ -4787,6 +5856,73 @@
           }
         ],
         "summary": "Interroge tout de suite le fournisseur sur un paiement en attente ou a verifier",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payments/{id}/manual-refund": {
+      "post": {
+        "operationId": "AdminPayments_manualRefund",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualRefundDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPaymentView"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "PAY-REFUND-MANUAL-CONFLICT : deja rembourse avec une autre reference"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "PAY-REFUND-STATUS : seul un paiement confirme est remboursable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Enregistre un remboursement fait hors RecallFarm (console de l’agregateur) : confirme -> rembourse, sans appel ; idempotent par external_ref (pilote, decision PO 2026-12-04)",
         "tags": [
           "billing"
         ]

@@ -48,6 +48,24 @@ export class MetricsService {
     registers: [this.registry],
   });
 
+  /** Payment registry (ADR-017 D5): a rebuild that failed keeps the previous registry; an unavailable aggregator refuses new payments. */
+  readonly paymentRegistryReloadFailures = new Counter({
+    name: 'rf_payment_registry_reload_failures_total',
+    help: 'Rechargements du registre des paiements en echec (registre precedent conserve)',
+    registers: [this.registry],
+  });
+  readonly paymentAggregatorsUnavailable = new Gauge({
+    name: 'rf_payment_aggregators_unavailable',
+    help: 'Agregateurs de la base indisponibles (cle maitresse absente, integrite invalide, secret indechiffrable)',
+    registers: [this.registry],
+  });
+  readonly paymentRefusals = new Counter({
+    name: 'rf_payment_refusals_total',
+    help: 'Nouveaux paiements refuses avant tout appel a un agregateur, par regle (PAY-SUSPENDED, PAY-LIMIT) et cause (arret, suspendu, disjoncteur, plafond, montant)',
+    labelNames: ['rule', 'cause'] as const,
+    registers: [this.registry],
+  });
+
   /** Collections that failed (bounded SQL error or timeout), per gauge: a silent series must be visible (alert on it). */
   readonly collectFailures = new Counter({
     name: 'rf_metrics_collect_failures_total',
