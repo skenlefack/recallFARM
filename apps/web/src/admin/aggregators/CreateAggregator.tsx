@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { aggApi, type PaymentTemplate } from '../../api/aggregators';
@@ -8,6 +8,9 @@ import { t } from '../../lib/i18n';
 import { ActionError, newId, tOr } from './common';
 
 const CODE_RE = /^[a-z0-9][a-z0-9_-]{1,40}$/;
+
+/** 409 PAY-AGG-CODE : code deja pris (details.reason : base = en base, fichier = connecteur du fichier sans mask_file_connector). */
+export const isCodeConflict = (e: unknown): e is ApiError => e instanceof ApiError && e.status === 409 && e.rule === 'PAY-AGG-CODE';
 
 /** Code propose a partir du modele : minuscules, chiffres, - et _. */
 export const suggestCode = (templateCode: string, taken: string[]): string => {
@@ -30,8 +33,15 @@ export default function CreateAggregator({ open, takenCodes, onClose }: { open: 
   const [codeEdited, setCodeEdited] = useState(false);
   const [params, setParams] = useState<Record<string, string>>({});
   const [touched, setTouched] = useState(false);
+  /** Code refuse par le serveur (409 PAY-AGG-CODE, reason base) : l'erreur reste sur le champ tant que le code n'a pas change. */
+  const [takenCode, setTakenCode] = useState<string | null>(null);
+  /** Code d'un connecteur du fichier (409 reason fichier) : en attente de la confirmation du remplacement. */
+  const [maskCode, setMaskCode] = useState<string | null>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (open) {
+      setTakenCode(null);
+      setMaskCode(null);
       setId(newId());
       setTplCode('');
       setLabel('');
@@ -43,11 +53,23 @@ export default function CreateAggregator({ open, takenCodes, onClose }: { open: 
   }, [open]);
   const tpl: PaymentTemplate | undefined = useMemo(() => q.data?.find((x) => x.code === tplCode), [q.data, tplCode]);
   const create = useMutation({
-    mutationFn: () => {
+    // `mask` : le connecteur du fichier de meme code est remplace (mask_file_connector) ; meme id, la creation reste idempotente
+    mutationFn: (mask: boolean) => {
       const given = Object.fromEntries(Object.entries(params).filter(([, v]) => v.trim() !== '').map(([k, v]) => [k, v.trim()]));
-      return aggApi.create({ id, code, label: label.trim(), source: 'modele', template_code: tplCode, params: given });
+      return aggApi.create({ id, code, label: label.trim(), source: 'modele', template_code: tplCode, params: given, ...(mask ? { mask_file_connector: true } : {}) });
+    },
+    onError: (e) => {
+      if (isCodeConflict(e)) {
+        if (e.details?.reason === 'fichier') setMaskCode(code);
+        else {
+          setMaskCode(null);
+          setTakenCode(code);
+          setTimeout(() => codeRef.current?.focus(), 0);
+        }
+      } else setMaskCode(null);
     },
     onSuccess: (a) => {
+      setMaskCode(null);
       toast(t('agg.create.done'));
       qc.invalidateQueries({ queryKey: ['admin-aggregators'] });
       onClose();
@@ -76,16 +98,22 @@ export default function CreateAggregator({ open, takenCodes, onClose }: { open: 
     e.preventDefault();
     setTouched(true);
     if (invalid || create.isPending) return;
-    create.mutate();
+    create.mutate(false);
   };
   const close = () => {
     create.reset();
     onClose();
   };
-  const codeErr = touched && bad.code ? t('agg.create.code.bad') : create.error instanceof ApiError ? create.error.fields?.code : undefined;
+  const codeErr = touched && bad.code ? t('agg.create.code.bad') : takenCode !== null && takenCode === code ? t('agg.create.code.taken') : create.error instanceof ApiError ? create.error.fields?.code : undefined;
+  const cancelMask = () => {
+    setMaskCode(null);
+    create.reset();
+    setTimeout(() => codeRef.current?.focus(), 0);
+  };
   return (
+    <>
     <Dialog
-      open={open}
+      open={open && maskCode === null}
       onClose={close}
       size="md"
       title={t('agg.create.title')}
@@ -158,6 +186,7 @@ export default function CreateAggregator({ open, takenCodes, onClose }: { open: 
             <label htmlFor="agg-create-code">{t('agg.create.code')}</label>
             <input
               id="agg-create-code"
+              ref={codeRef}
               className="input mono"
               maxLength={41}
               value={code}
@@ -207,9 +236,29 @@ export default function CreateAggregator({ open, takenCodes, onClose }: { open: 
               </ul>
             </section>
           )}
-          <ActionError error={create.error} hideFields />
+          <ActionError error={isCodeConflict(create.error) ? null : create.error} hideFields />
         </form>
       )}
     </Dialog>
+    <Dialog
+      open={open && maskCode !== null}
+      onClose={cancelMask}
+      size="sm"
+      title={t('agg.create.mask.title')}
+      description={t('agg.create.mask.body', { code: maskCode ?? '' })}
+      footer={
+        <>
+          <button type="button" className="btn btn-ghost" onClick={cancelMask} data-autofocus>
+            {t('agg.create.mask.cancel')}
+          </button>
+          <button type="button" className="btn btn-primary" disabled={create.isPending} aria-busy={create.isPending} onClick={() => create.mutate(true)}>
+            {create.isPending ? t('agg.busy') : t('agg.create.mask.confirm')}
+          </button>
+        </>
+      }
+    >
+      <ActionError error={isCodeConflict(create.error) ? null : create.error} hideFields />
+    </Dialog>
+    </>
   );
 }
