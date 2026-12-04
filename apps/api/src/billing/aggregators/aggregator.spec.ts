@@ -188,6 +188,45 @@ describe('ports bound to S-01 (sealed box) and I-06 (validator)', () => {
     expect(() => vault.open('0e0e0e0e-0e0e-4e0e-8e0e-0e0e0e0e0e0e', { name: 'k', generation: 1, kid: 'a', envelope: 'x' })).toThrow();
   });
 
+  it('lists the templates of the directory with their fields; an env variable is reported as set or not, NEVER with its value', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rf-tpl-list-'));
+    writeFileSync(
+      join(dir, 'demo.json'),
+      JSON.stringify({
+        template: { code: 'demo', version: '1.2.0', label: 'Demo', description: 'd', docs_url: 'https://docs.example', hosts: ['agg.example'], modes: ['integration', 'bogus'], egress_ip_required: true, notes: ['n'] },
+        fields: [
+          { name: 'key', kind: 'secret', label: 'Cle', help: 'h', required: true, required_in_modes: ['production', 'x'], env: 'RF_TEST_TPL_KEY' },
+          { name: 'country', kind: 'param' },
+          { name: 'ignored', kind: 'weird' },
+        ],
+        descriptor: { payment: { methods: { orange_money: {}, mtn_momo: {} } } },
+      }),
+    );
+    writeFileSync(join(dir, 'minimal.json'), JSON.stringify({ template: { code: 'minimal', version: '1.0.0' }, descriptor: {} }));
+    writeFileSync(join(dir, 'broken.json'), '{nope');
+    writeFileSync(join(dir, 'readme.txt'), 'x');
+    process.env.RF_TEST_TPL_KEY = 'super-secret-value-0123456789';
+    try {
+      const list = new FileTemplateSource(() => dir).list();
+      expect(list.map((t) => t.code)).toEqual(['demo', 'minimal']);
+      expect(list[0]).toMatchObject({
+        code: 'demo', version: '1.2.0', label: 'Demo', description: 'd', docs_url: 'https://docs.example', hosts: ['agg.example'], modes: ['integration'], methods: ['mtn_momo', 'orange_money'], egress_ip_required: true, notes: ['n'],
+      });
+      expect(list[0].fields).toEqual([
+        { name: 'key', kind: 'secret', label: 'Cle', help: 'h', required: true, required_in_modes: ['production'], env: 'RF_TEST_TPL_KEY', env_present: true },
+        { name: 'country', kind: 'param', label: 'country', required: false },
+      ]);
+      expect(list[1]).toMatchObject({ label: 'minimal', hosts: [], modes: ['integration', 'production'], methods: [], fields: [] });
+      expect(JSON.stringify(list)).not.toContain('super-secret-value');
+      delete process.env.RF_TEST_TPL_KEY;
+      expect(new FileTemplateSource(() => dir).list()[0].fields[0]).toMatchObject({ env_present: false });
+    } finally {
+      delete process.env.RF_TEST_TPL_KEY;
+    }
+    expect(new FileTemplateSource(() => undefined).list()).toEqual([]);
+    expect(new FileTemplateSource(() => join(dir, 'absent')).list()).toEqual([]);
+  });
+
   it('reads a template file by code, only the params as paramNames, and refuses anything else', () => {
     const dir = mkdtempSync(join(tmpdir(), 'rf-tpl-'));
     writeFileSync(

@@ -1,11 +1,13 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Inject, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import type { Response } from 'express';
-import { AuthUser, CurrentUser } from '../../common/auth';
+import { AuthUser, CurrentUser, hasPlatformRole } from '../../common/auth';
+import { Errors } from '../../common/errors';
 import { decodeCursor, encodeCursor } from '../../common/pagination';
 import { AggregatorService } from './aggregator.service';
+import { PAYMENT_TEMPLATES, PaymentTemplateView, TemplateSourcePort } from './aggregator.types';
 
 const CODE = /^[a-z0-9][a-z0-9_-]{1,40}$/;
 const MODES = ['integration', 'production'] as const;
@@ -53,6 +55,21 @@ export class RejectDto {
 export class JournalQuery {
   @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
   @ApiPropertyOptional({ description: 'Curseur opaque (next_cursor)' }) @IsOptional() @IsString() cursor?: string;
+}
+
+/** Templates of PAYMENT_TEMPLATES_DIR (contract PaymentTemplates_list): what can be created without writing code. Reading: platform_admin and ops. */
+@ApiTags('billing')
+@ApiBearerAuth()
+@Controller('admin/payment-templates')
+export class PaymentTemplatesController {
+  constructor(@Inject(PAYMENT_TEMPLATES) private readonly templates: TemplateSourcePort) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Modeles disponibles (fichiers de PAYMENT_TEMPLATES_DIR) : champs a saisir, hotes, moyens, variables de repli (jamais leur valeur)' })
+  list(@CurrentUser() user: AuthUser): { data: PaymentTemplateView[] } {
+    if (!hasPlatformRole(user, 'ops')) throw Errors.forbidden();
+    return { data: this.templates.list() };
+  }
 }
 
 /**

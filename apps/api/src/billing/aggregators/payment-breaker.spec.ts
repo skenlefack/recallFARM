@@ -1,0 +1,90 @@
+/**
+ * ADR-017 D4 (B-04): circuit breaker per aggregator, on the in-memory KvService (the Redis path is the same calls). Opens on failure RATIO
+ * with a minimum of calls in the window, fails fast while open, lets ONE trial through when the open period ends, closes on its success.
+ */
+import { KvService } from '../../common/kv.service';
+import { BreakerSettings, PaymentBreaker } from './payment-breaker';
+
+const S: BreakerSettings = { breaker_window_s: 300, breaker_min_calls: 4, breaker_failure_ratio_pct: 50, breaker_open_s: 120 };
+
+describe('PaymentBreaker', () => {
+  let now: number;
+  let breaker: PaymentBreaker;
+  beforeEach(() => {
+    now = 1_800_000_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    breaker = new PaymentBreaker(new KvService());
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('stays closed while calls succeed or are refused for sure (refus_sur is not a failure)', async () => {
+    for (let i = 0; i < 10; i++) await breaker.record('nokash', i % 2 ? 'accepte' : 'refus_sur', S);
+    expect(await breaker.admit('nokash', S)).toBe('ferme');
+    expect(await breaker.health('nokash')).toMatchObject({ breaker: 'ferme', calls_window: 10, failures_window: 0, opened_until: null });
+  });
+
+  it('does not open below the minimum of calls, opens at the ratio (indisponible and inconnu count), and fails fast', async () => {
+    await breaker.record('nokash', 'indisponible', S);
+    await breaker.record('nokash', 'inconnu', S);
+    await breaker.record('nokash', 'indisponible', S);
+    expect(await breaker.admit('nokash', S)).toBe('ferme'); // 3 calls < 4
+    await breaker.record('nokash', 'accepte', S); // 4 calls, 3 failures = 75 %
+    await breaker.record('nokash', 'indisponible', S);
+    expect(await breaker.admit('nokash', S)).toBe('ouvert');
+    const h = await breaker.health('nokash');
+    expect(h.breaker).toBe('ouvert');
+    expect(h.opened_until).toBe(new Date(now + 120_000).toISOString());
+  });
+
+  it('does not open when failures stay under the ratio', async () => {
+    for (let i = 0; i < 8; i++) await breaker.record('nokash', 'accepte', S);
+    await breaker.record('nokash', 'indisponible', S); // 1 / 9
+    expect(await breaker.admit('nokash', S)).toBe('ferme');
+  });
+
+  it('is per aggregator: another one is not affected', async () => {
+    for (let i = 0; i < 5; i++) await breaker.record('nokash', 'indisponible', S);
+    expect(await breaker.admit('nokash', S)).toBe('ouvert');
+    expect(await breaker.admit('autre', S)).toBe('ferme');
+  });
+
+  it('half-open: after the open period ONE payment is the trial, the others still fail fast; its success closes the breaker', async () => {
+    for (let i = 0; i < 5; i++) await breaker.record('nokash', 'indisponible', S);
+    now += 121_000;
+    expect(await breaker.health('nokash')).toMatchObject({ breaker: 'demi_ouvert' });
+    expect(await breaker.admit('nokash', S)).toBe('demi_ouvert');
+    expect(await breaker.admit('nokash', S)).toBe('ouvert'); // the trial is taken
+    await breaker.record('nokash', 'accepte', S, 'demi_ouvert');
+    expect(await breaker.admit('nokash', S)).toBe('ferme');
+    expect(await breaker.health('nokash')).toMatchObject({ breaker: 'ferme', calls_window: 0 });
+  });
+
+  it('half-open: a failed trial opens it again for a full period', async () => {
+    for (let i = 0; i < 5; i++) await breaker.record('nokash', 'indisponible', S);
+    now += 121_000;
+    expect(await breaker.admit('nokash', S)).toBe('demi_ouvert');
+    await breaker.record('nokash', 'inconnu', S, 'demi_ouvert');
+    expect(await breaker.admit('nokash', S)).toBe('ouvert');
+    now += 119_000;
+    expect(await breaker.admit('nokash', S)).toBe('ouvert');
+    now += 2_000;
+    expect(await breaker.admit('nokash', S)).toBe('demi_ouvert');
+  });
+
+  it('a trial that never reached the aggregator releases its lock; reset closes everything', async () => {
+    for (let i = 0; i < 5; i++) await breaker.record('nokash', 'indisponible', S);
+    now += 121_000;
+    expect(await breaker.admit('nokash', S)).toBe('demi_ouvert');
+    await breaker.release('nokash');
+    expect(await breaker.admit('nokash', S)).toBe('demi_ouvert');
+    await breaker.reset('nokash');
+    expect(await breaker.admit('nokash', S)).toBe('ferme');
+  });
+
+  it('the window is fixed: counts of an old window are forgotten', async () => {
+    for (let i = 0; i < 3; i++) await breaker.record('nokash', 'indisponible', S);
+    now += 301_000;
+    await breaker.record('nokash', 'indisponible', S);
+    expect(await breaker.admit('nokash', S)).toBe('ferme'); // 1 call in the new window
+  });
+});

@@ -68,8 +68,34 @@ export interface PaymentTemplate {
   fields: Array<{ name: string; kind: 'secret' | 'param'; env?: string; min_length?: number }>;
   secret_paths: string[];
 }
+/** What GET /admin/payment-templates says about a template (contract PaymentTemplateView). Never a value, only whether an env variable is set. */
+export interface PaymentTemplateView {
+  code: string;
+  version: string;
+  label: string;
+  description?: string;
+  docs_url?: string;
+  hosts: string[];
+  modes: Array<'integration' | 'production'>;
+  methods: string[];
+  egress_ip_required?: boolean;
+  notes?: string[];
+  fields: Array<{
+    name: string;
+    kind: 'secret' | 'param';
+    label: string;
+    help?: string;
+    required: boolean;
+    required_in_modes?: Array<'integration' | 'production'>;
+    env?: string;
+    env_present?: boolean;
+  }>;
+}
+
 export interface TemplateSourcePort {
   template(code: string): PaymentTemplate | null;
+  /** Every valid template of the directory, by code. */
+  list(): PaymentTemplateView[];
 }
 export const PAYMENT_TEMPLATES = Symbol('PAYMENT_TEMPLATES');
 

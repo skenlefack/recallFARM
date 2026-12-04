@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { AuthUser, hasPlatformRole } from '../../common/auth';
 import { AppError, Errors } from '../../common/errors';
@@ -9,6 +9,8 @@ import {
   AggregatorMode, PaymentAggregator, PaymentAggregatorSecret, PaymentAggregatorTest, PaymentAggregatorVersion, PaymentRoute,
 } from '../../database/entities';
 import { PaymentSecretVault } from './aggregator.vault';
+import { PaymentRegistry } from './aggregator.registry';
+import { PaymentBreaker } from './payment-breaker';
 import {
   AGGREGATOR_WORKFLOW, runTransition, VERSION_WORKFLOW, workflowDefinitionErrors,
 } from './aggregator.workflows';
@@ -75,6 +77,8 @@ export class AggregatorService {
     @Inject(DESCRIPTOR_VALIDATOR) private readonly validator: DescriptorValidatorPort,
     @Inject(PAYMENT_TEMPLATES) private readonly templates: TemplateSourcePort,
     private readonly vault: PaymentSecretVault,
+    @Optional() private readonly registry?: PaymentRegistry,
+    @Optional() private readonly breaker?: PaymentBreaker,
   ) {
     const bad = workflowDefinitionErrors();
     if (bad.length) throw new Error(`machines a etats des agregateurs invalides : ${bad.join(', ')}`);
@@ -401,7 +405,10 @@ export class AggregatorService {
 
   private async tx<T>(fn: (m: EntityManager) => Promise<T>): Promise<T> {
     try {
-      return await this.ds.transaction(fn);
+      const out = await this.ds.transaction(fn);
+      // This instance sees its own change at once (the others within 2 s, by the generation).
+      this.registry?.invalidate();
+      return out;
     } catch (e) {
       // The unique index "one open version per aggregator" is the last word under a race.
       const err = e as { code?: string; constraint?: string };
@@ -628,10 +635,22 @@ export class AggregatorService {
       methods,
       routed_for: routes.map((r) => `${r.country ?? '*'}:${r.method}`).sort(),
       is_default: routes.some((r) => r.country === null && r.priority === 1),
-      // Live health belongs to the breaker (B-04): "inconnu" until then.
-      health: { breaker: 'inconnu' as const },
-      unavailable: null,
+      health: await this.healthOf(a.code),
+      unavailable: await this.unavailableOf(a.code),
     };
+  }
+
+  /** Live health from the breaker; "inconnu" without one (no Redis nor memory facade bound, tests of the lifecycle alone). */
+  private async healthOf(code: string) {
+    if (!this.breaker) return { breaker: 'inconnu' as const };
+    const h = await this.breaker.health(code);
+    return { breaker: h.breaker, failures_window: h.failures_window, calls_window: h.calls_window, last_failure_at: null, last_success_at: null, opened_until: h.opened_until };
+  }
+
+  private async unavailableOf(code: string): Promise<{ reason: string; since: string } | null> {
+    if (!this.registry) return null;
+    const u = (await this.registry.current()).aggregators.get(code)?.unavailable;
+    return u ? { reason: u.reason, since: u.since.toISOString() } : null;
   }
 
   private async fullView(m: EntityManager, a: PaymentAggregator) {

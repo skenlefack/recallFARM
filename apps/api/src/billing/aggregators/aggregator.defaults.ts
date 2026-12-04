@@ -1,12 +1,12 @@
 import { Logger } from '@nestjs/common';
-import { readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { parseAllowedHosts } from '../../common/security/egress-guard';
 import { loadKeyringFromEnv, SecretBox, SecretBoxError } from '../../common/security/secret-box';
 import { validateAggregatorDescriptor } from '../../connectors/aggregator-validation';
 import { parseEnvAllowlist } from '../../connectors/ref-resolver';
 import {
-  DescriptorIssue, DescriptorValidatorPort, IntegrityPort, KeyringUnavailableError, PaymentTemplate, TemplateSourcePort, ValidationContext,
+  DescriptorIssue, DescriptorValidatorPort, IntegrityPort, KeyringUnavailableError, PaymentTemplate, PaymentTemplateView, TemplateSourcePort, ValidationContext,
 } from './aggregator.types';
 
 /**
@@ -70,6 +70,55 @@ export class FileTemplateSource implements TemplateSourcePort {
   private readonly log = new Logger('PaymentTemplates');
 
   constructor(private readonly dir: () => string | undefined = () => process.env.PAYMENT_TEMPLATES_DIR) {}
+
+  /** Every template of the directory that parses and carries its own code; a broken file is skipped with a warning, never fatal. */
+  list(): PaymentTemplateView[] {
+    const dir = this.dir();
+    if (!dir) return [];
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch (e) {
+      this.log.warn(`repertoire des modeles illisible : ${(e as NodeJS.ErrnoException).code ?? 'erreur'}`);
+      return [];
+    }
+    const out: PaymentTemplateView[] = [];
+    for (const file of names.filter((n) => n.endsWith('.json')).sort()) {
+      const code = file.slice(0, -5);
+      if (!this.template(code)) continue;
+      const j = JSON.parse(readFileSync(join(dir, file), 'utf8')) as {
+        template: { code: string; version: string; label?: string; description?: string; docs_url?: string; hosts?: string[]; modes?: string[]; egress_ip_required?: boolean; notes?: string[] };
+        fields?: Array<{ name: string; kind: 'secret' | 'param'; label?: string; help?: string; required?: boolean; required_in_modes?: string[]; env?: string }>;
+        descriptor: { payment?: { methods?: Record<string, unknown> } };
+      };
+      const modes = (j.template.modes ?? ['integration', 'production']).filter((m): m is 'integration' | 'production' => m === 'integration' || m === 'production');
+      out.push({
+        code,
+        version: j.template.version,
+        label: j.template.label ?? code,
+        ...(j.template.description ? { description: j.template.description } : {}),
+        ...(j.template.docs_url ? { docs_url: j.template.docs_url } : {}),
+        hosts: j.template.hosts ?? [],
+        modes,
+        methods: Object.keys(j.descriptor.payment?.methods ?? {}).sort(),
+        ...(j.template.egress_ip_required !== undefined ? { egress_ip_required: j.template.egress_ip_required } : {}),
+        ...(j.template.notes ? { notes: j.template.notes } : {}),
+        fields: (j.fields ?? [])
+          .filter((f) => typeof f.name === 'string' && (f.kind === 'secret' || f.kind === 'param'))
+          .map((f) => ({
+            name: f.name,
+            kind: f.kind,
+            label: f.label ?? f.name,
+            ...(f.help ? { help: f.help } : {}),
+            required: f.required ?? false,
+            ...(f.required_in_modes ? { required_in_modes: f.required_in_modes.filter((m): m is 'integration' | 'production' => m === 'integration' || m === 'production') } : {}),
+            // Only the NAME of the variable and whether it is set on this server: never its value.
+            ...(f.env ? { env: f.env, env_present: (process.env[f.env] ?? '') !== '' } : {}),
+          })),
+      });
+    }
+    return out;
+  }
 
   template(code: string): PaymentTemplate | null {
     const dir = this.dir();
