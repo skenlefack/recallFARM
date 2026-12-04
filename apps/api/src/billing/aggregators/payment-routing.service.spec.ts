@@ -151,6 +151,7 @@ describe('m-11: the refusal of an open breaker is told apart (the checkout shows
     const e = await open.svc.decide(input).catch((x) => x);
     expect(e).toBeInstanceOf(BreakerOpenRefusal);
     expect(e.extra.details).toMatchObject({ rule: 'PAY-SUSPENDED', method: 'mtn_momo' });
+    expect(e.message).not.toBe('');
     const halted = setup(snapshot({ halted: { at: new Date(), by: null, reason: null } }));
     expect(await halted.svc.decide(input).catch((x) => x)).not.toBeInstanceOf(BreakerOpenRefusal);
   });

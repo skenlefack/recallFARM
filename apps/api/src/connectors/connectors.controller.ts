@@ -64,7 +64,7 @@ export class ConnectorsController implements OnModuleInit {
     private readonly sessions: UssdSessionService,
     private readonly kv: KvService,
     /** Database aggregators (B-02). Absent: only file connectors (ADR-002). */
-    @Optional() @Inject(AGGREGATOR_SOURCE) private readonly aggregators?: AggregatorSource,
+    @Inject(AGGREGATOR_SOURCE) private readonly aggregators?: AggregatorSource,
     @Optional() private readonly ds?: DataSource,
   ) {}
 

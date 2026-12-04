@@ -737,6 +737,46 @@ describe('card flow: payer fields are normalised, sent, never kept (X7, X8)', ()
   });
 });
 
+describe('m-10: the sealed payment page is purged on echoue and on a_verifier, and never written back after a fast callback', () => {
+  const sealed = async (id: string) => (await payment(id)).raw.redirect_enc;
+
+  it('webhook failure (echoue) removes it; the status poll flagging a_verifier removes it; a replay then shows no URL', async () => {
+    // The card aggregator of the M5 test is still routed for mtn_momo.
+    const failed = await checkout(await payer(), { payer_name: 'Serge K', payer_email: 'serge@exemple.com' }).expect(201);
+    expect(await sealed(failed.body.payment_id)).toBeDefined();
+    await billing.applyResult({ payment_id: failed.body.payment_id, status: 'echoue' }, { source: 'webhook', connector: 'carte', body: {} });
+    expect((await payment(failed.body.payment_id)).status).toBe('echoue');
+    expect(await sealed(failed.body.payment_id)).toBeUndefined();
+
+    const flagged = await checkout(await payer(), { payer_name: 'Serge K', payer_email: 'serge@exemple.com' }).expect(201);
+    expect(await sealed(flagged.body.payment_id)).toBeDefined();
+    // A payment without a recorded version for a code the database holds can never be served: the poll flags it a_verifier at once.
+    await db.query(`UPDATE payments SET connector_version = NULL WHERE id = $1`, [flagged.body.payment_id]);
+    const ops = app.get(require('../src/billing/payment-ops.service').PaymentOpsService);
+    const row = await db.query(`SELECT * FROM payments WHERE id = $1`, [flagged.body.payment_id]).then((r) => Object.assign(new (require('../src/database/entities').Payment)(), r.rows[0]));
+    expect(await ops.checkOne(row)).toBe('flagged');
+    const after = await payment(flagged.body.payment_id);
+    expect(after.status).toBe('a_verifier');
+    expect(after.raw.redirect_enc).toBeUndefined();
+  });
+
+  it('a callback that closes the payment BEFORE the initiation is recorded: the page is not written back (conditional merge on the row)', async () => {
+    const id = randomUUID();
+    const p = await payer();
+    await db.query(
+      `INSERT INTO payments (id, payer_type, payer_id, purpose, plan, period, amount_minor, currency, method, phone, status, connector, connector_version, country, created_by)
+       VALUES ($1, 'user', $2, 'abonnement', 'pro', 'mensuel', $3, 'XAF', 'mtn_momo', '+237690000001', 'confirme', 'carte', 1, 'CM', $2)`,
+      [id, p.id, PRICE],
+    );
+    const settle = (billing as unknown as { settle: (i: string, set: object, raw: object, c?: string) => Promise<void> }).settle.bind(billing);
+    await settle(id, { status: 'en_attente', provider_ref: 'late' }, { outcome: 'accepte', redirect_enc: { kid: 'k1', envelope: 'rfsb1.x.y.z.t.u' } }, 'carte');
+    const row = await payment(id);
+    expect(row.status).toBe('confirme');
+    expect(row.raw.redirect_enc).toBeUndefined();
+    expect(row.raw.outcome).toBe('accepte');
+  });
+});
+
 describe('manual refund (B-06, pilot decision of the PO)', () => {
   let confirmedId: string;
   let openId: string;

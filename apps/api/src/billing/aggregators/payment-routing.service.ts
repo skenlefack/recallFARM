@@ -148,7 +148,7 @@ export class PaymentRoutingService {
     const state = await this.breaker.admit(loaded.code, settings);
     if (state === 'ouvert') {
       const e = this.refuse('PAY-SUSPENDED', 'disjoncteur', i.method);
-      throw new BreakerOpenRefusal(e.code, e.extra.details ? 'Le paiement est momentanément indisponible. Réessayez plus tard.' : '', e.extra);
+      throw new BreakerOpenRefusal(e.code, e.message, e.extra);
     }
     const timeoutMs = loaded.timeoutMs;
     const budgetMs = Math.min(timeoutMs ?? settings.initiate_budget_s * 1000, settings.initiate_budget_s * 1000);

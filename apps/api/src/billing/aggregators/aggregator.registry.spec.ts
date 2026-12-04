@@ -452,6 +452,28 @@ describe('M1: the FIRST build fails, with a file homonym of a database code', ()
   });
 });
 
+describe('m-9: a soft-deleted database code is still a database code', () => {
+  it('known (the file never serves it), but not loaded', async () => {
+    const t = setup();
+    addAggregator(t, { code: 'filecon' });
+    (t.state.aggregators[0] as { deleted_at?: Date }).deleted_at = new Date();
+    const s = await t.registry.current();
+    expect(s.knownCodes.has('filecon')).toBe(true);
+    expect(s.current.has('filecon')).toBe(false);
+    expect(s.aggregators.has('filecon')).toBe(false);
+  });
+});
+
+describe('m-6: the gauges are published on a closed snapshot too', () => {
+  it('a first build that fails still publishes without_route and unavailable', async () => {
+    const t = setup();
+    t.state.failQuery = true;
+    await t.registry.current();
+    expect(t.metrics.paymentWithoutRoute.set).toHaveBeenCalled();
+    expect(t.metrics.paymentAggregatorsUnavailable.set).toHaveBeenCalledWith(0);
+  });
+});
+
 describe('knows / codes for the aggregator source of the integrations branch', () => {
   it('knows is true for any state of a database code (draft, suspended, archived, unavailable) and false otherwise; codes lists the loaded ones', async () => {
     const t = setup();

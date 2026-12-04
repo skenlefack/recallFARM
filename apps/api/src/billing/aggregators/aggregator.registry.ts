@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { assertEgressStartupSafe } from '../../common/security/egress-guard';
 import { SecretBoxError } from '../../common/security/secret-box';
@@ -111,7 +111,7 @@ const limitsOf = (v: unknown): Limits => {
 type LoadOutcome = { connector: LoadedConnector } | { reason: UnavailableReason };
 
 @Injectable()
-export class PaymentRegistry implements OnModuleInit {
+export class PaymentRegistry implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('PaymentRegistry');
   private snap: RegistrySnapshot | null = null;
   private checkedAt = 0;
@@ -122,6 +122,7 @@ export class PaymentRegistry implements OnModuleInit {
   /** Versions loaded on demand (not part of the snapshot: kept while their generation lasts). */
   private onDemand = new Map<string, LoadedConnector>();
   private fetchOverride: EgressFetch | undefined;
+  private timer: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly ds: DataSource,
@@ -135,7 +136,16 @@ export class PaymentRegistry implements OnModuleInit {
 
   /** Refuses to start with TLS verification off or an invalid PAYMENT_ALLOWED_HOSTS (egress guard, ADR-017 D3). */
   onModuleInit(): void {
-    if (!config().openapiExport) assertEgressStartupSafe();
+    if (config().openapiExport) return;
+    assertEgressStartupSafe();
+    // An idle instance (no checkout, no callback) must still publish its gauges (rf_payment_without_route, unavailable aggregators): refresh
+    // at the cache delay of the metrics scrape, unref'd so that it never keeps the process alive.
+    this.timer = setInterval(() => void this.current().catch((e: Error) => this.log.error(`rafraichissement periodique : ${e.name}`)), 15_000);
+    this.timer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.timer) clearInterval(this.timer);
   }
 
   /** Replaces the fetch of the aggregator clients (tests only: a fake aggregator cannot be reached through the egress guard). */
@@ -194,6 +204,7 @@ export class PaymentRegistry implements OnModuleInit {
       // code the database holds is known). Retried at the next delay.
       this.snap = await this.closedSnapshot();
       this.mustRebuild = true;
+      this.publishMetrics(this.snap);
       return this.snap;
     }
   }
@@ -311,12 +322,15 @@ export class PaymentRegistry implements OnModuleInit {
   }
 
   private async build(generation: number): Promise<RegistrySnapshot> {
-    const [aggs, routeRows, settingsRows] = await Promise.all([
-      this.ds.getRepository(PaymentAggregator).find(),
+    let [aggs, routeRows, settingsRows] = await Promise.all([
+      // Soft-deleted rows included: a deleted code is still a database code (the file never serves it, D1); only the live ones are loaded.
+      this.ds.getRepository(PaymentAggregator).find({ withDeleted: true }),
       this.ds.getRepository(PaymentRoute).find({ where: {} }),
       this.ds.getRepository(PaymentRoutingSettings).find({ take: 1 }),
     ]);
     const st = settingsRows[0];
+    const allAggs = aggs;
+    aggs = aggs.filter((a) => !a.deleted_at);
     const s: RegistrySnapshot = {
       generation, builtAt: Date.now(), current: new Map(), versions: new Map(), aggregators: new Map(),
       routes: [],
@@ -326,7 +340,7 @@ export class PaymentRegistry implements OnModuleInit {
       halted: st?.halted_at ? { at: st.halted_at, by: st.halted_by, reason: st.halted_reason } : null,
       fileRouting: { ...(this.file.config.routing?.payment ?? {}) },
       shadowed: [],
-      knownCodes: new Set(aggs.map((a) => a.code)),
+      knownCodes: new Set(allAggs.map((a) => a.code)),
     };
     // Routes name the aggregator by id in the table: translated to codes here, once.
     const codeOf = new Map(aggs.map((a) => [a.id, a.code]));

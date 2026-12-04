@@ -659,6 +659,40 @@ tests:
               summary: "Aucune route de paiement : le checkout est ferme"
               action: "RB-13 : ecrire la table de routage (PUT /v1/admin/payment-routing) apres avoir active l'agregateur"
 
+  - name: "PaymentAggregatorUnavailable : un agregateur indisponible"
+    interval: 1m
+    input_series:
+      - series: "rf_payment_aggregators_unavailable"
+        values: "0 0 1+0x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PaymentAggregatorUnavailable
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: PaymentAggregatorUnavailable
+        exp_alerts:
+          - exp_labels: { severity: "critical" }
+            exp_annotations:
+              summary: "Un agregateur de paiement est indisponible (nouveaux paiements refuses)"
+              action: "Admin > Agregateurs (raison affichee), docs/DEPLOIEMENT.md 10 (trousseau, integrite)"
+
+  - name: "PaymentRegistryReloadFailing : un rechargement en echec"
+    interval: 1m
+    input_series:
+      - series: "rf_payment_registry_reload_failures_total"
+        values: "0 0 0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PaymentRegistryReloadFailing
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: PaymentRegistryReloadFailing
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Le registre des paiements ne se recharge pas (derniere configuration conservee ou ligne empoisonnee)"
+              action: "Journaux de l'API (service PaymentRegistry), ecriture recente de la configuration des agregateurs"
+
   - name: "MetricsCollectFailing : une jauge en echec"
     interval: 1m
     input_series:

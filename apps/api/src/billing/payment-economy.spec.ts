@@ -332,6 +332,44 @@ describe('B2: connector mode without any route does not stop the API (first depl
   });
 });
 
+describe('m-4: nothing is said about consistency when the registry never loaded', () => {
+  it('generation -1 (database unreachable at start-up): a file route to an unknown connector does not stop the start', async () => {
+    jest.spyOn(configModule, 'config').mockReturnValue({ paymentProvider: 'connector', openapiExport: false } as never);
+    const snapshot = { generation: -1, fileRouting: { orange_money: 'ghost' }, routes: [], current: new Map(), knownCodes: new Set() };
+    const registry = { current: jest.fn().mockResolvedValue(snapshot), noRoute: jest.fn().mockReturnValue(false) };
+    const svc = new BillingService({} as never, { publishedPacks: jest.fn().mockResolvedValue([]) } as never, {} as never, {} as never, { name: 'x', initiate: jest.fn(), methods: () => [] }, undefined, registry as unknown as PaymentRegistry);
+    (svc as unknown as { logger: { warn: jest.Mock; error: jest.Mock } }).logger = { warn: jest.fn(), error: jest.fn() };
+    await expect(svc.onApplicationBootstrap()).resolves.toBeUndefined();
+    jest.restoreAllMocks();
+  });
+});
+
+describe('m-1, m-2: the sealed payment page leaves with the open statuses and is written only while open', () => {
+  it('the status poll that flags a_verifier removes redirect_enc in the same statement', async () => {
+    const p = payment({ status: 'en_attente', connector: 'nokash', connector_version: null, raw: {} } as Partial<Payment>);
+    const ds = { query: jest.fn().mockResolvedValue([]) };
+    const provider = { name: 'x', initiate: jest.fn(), status: jest.fn().mockRejectedValue(new PaymentProviderError('suspended', 'x', true, 'nokash')) };
+    const svc = new PaymentOpsService(ds as unknown as DataSource, { applyResult: jest.fn() } as never, provider as never, { knows: () => true, connectorFor: jest.fn() } as never);
+    await svc.checkOne(p);
+    const update = ds.query.mock.calls.find((c) => /UPDATE payments SET raw/.test(c[0]))!;
+    expect(update[0]).toContain("- 'redirect_enc'");
+    expect(update[1][2]).toBe(true);
+  });
+
+  it('settle writes redirect_enc only under a conditional merge on the row status (a callback that closed the payment meanwhile wins)', async () => {
+    const ds = { query: jest.fn().mockResolvedValue([]) };
+    const svc = new BillingService(ds as unknown as DataSource, {} as never, {} as never, {} as never, { name: 'x', initiate: jest.fn() });
+    const settle = (svc as unknown as { settle: (id: string, set: object, raw: object, c?: string) => Promise<void> }).settle.bind(svc);
+    await settle('id', { status: 'en_attente' }, { outcome: 'accepte', redirect_enc: { kid: 'k1', envelope: 'rfsb1.x' } });
+    const [sql, params] = ds.query.mock.calls[0];
+    expect(sql).toMatch(/CASE WHEN status IN \('initie', 'en_attente'\) THEN \$6::jsonb ELSE '\{\}'::jsonb END/);
+    expect(JSON.parse(params[3])).toEqual({ outcome: 'accepte' }); // never in the unconditional part
+    expect(JSON.parse(params[5])).toEqual({ redirect_enc: { kid: 'k1', envelope: 'rfsb1.x' } });
+    await settle('id', { status: 'echoue' }, { error_code: 'x' });
+    expect(JSON.parse(ds.query.mock.calls[1][1][5])).toEqual({});
+  });
+});
+
 describe('m-3: a payment without a recorded version, for a code the database holds, is served by no client', () => {
   it('the source gives no client without a version (never the current one)', () => {
     const agg = { code: 'nokash' };

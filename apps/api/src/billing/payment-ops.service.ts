@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuthUser } from '../common/auth';
@@ -94,7 +94,8 @@ export class PaymentOpsService {
     private readonly ds: DataSource,
     private readonly billing: BillingService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
-    @Optional() private readonly registry?: PaymentRegistry,
+    // No @Optional: a missing registry is a wiring error that must stop the start-up, not a silent loss of the version rule (unit tests pass undefined).
+    private readonly registry?: PaymentRegistry,
   ) {}
 
   /* ---------------- pending payments ---------------- */
@@ -174,7 +175,9 @@ export class PaymentOpsService {
     const poll = { count: attempt, last_at: now.toISOString(), next_at: next.toISOString(), last: st ? st.raw_status || st.status : (error ?? 'pas_de_requete_de_statut') };
     // Conditional update: a confirmation applied meanwhile is kept.
     await this.ds.query(
-      `UPDATE payments SET raw = raw || $2::jsonb, status = CASE WHEN $3 THEN 'a_verifier' ELSE status END, updated_at = now()
+      // Leaving the open statuses (a_verifier) the sealed payment page goes too: it is only served while the payment is initie or en_attente.
+      `UPDATE payments SET raw = CASE WHEN $3 THEN (raw || $2::jsonb) - 'redirect_enc' ELSE raw || $2::jsonb END,
+              status = CASE WHEN $3 THEN 'a_verifier' ELSE status END, updated_at = now()
         WHERE id = $1 AND status = ANY($4)`,
       [p.id, JSON.stringify({ poll }), exhausted, OPEN],
     );

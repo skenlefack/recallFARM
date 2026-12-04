@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, OnApplicationBootstrap, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { OPEN_PAYMENT_STATUSES } from './billing.constants';
 import { DataSource, EntityManager } from 'typeorm';
@@ -176,10 +176,11 @@ export class BillingService implements OnApplicationBootstrap {
     private readonly entitlements: EntitlementsService,
     private readonly access: AccessService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
-    @Optional() private readonly routing?: PaymentRoutingService,
-    @Optional() private readonly registry?: PaymentRegistry,
+    // No @Optional on the three below: missing, the application must not start (unit tests pass undefined explicitly).
+    private readonly routing?: PaymentRoutingService,
+    private readonly registry?: PaymentRegistry,
     /** Sealed box of S-01 (null without a usable keyring): seals the payment page URL kept for a replay. */
-    @Optional() @Inject(PAYMENT_SECRET_BOX) private readonly box?: SecretBox | null,
+    @Inject(PAYMENT_SECRET_BOX) private readonly box?: SecretBox | null,
   ) {
     if (provider instanceof SimulatorPaymentProvider) {
       provider.onAutoConfirm = async (id) => {
@@ -199,7 +200,8 @@ export class BillingService implements OnApplicationBootstrap {
     let routed = this.provider.methods?.();
     if (config().paymentProvider === 'connector' && this.registry) {
       const snap = await this.registry.current();
-      for (const [method, connector] of Object.entries(snap.fileRouting)) {
+      // Never loaded (generation -1: database unreachable at start-up): the codes are not known, nothing can be said about consistency.
+      for (const [method, connector] of snap.generation === -1 ? [] : Object.entries(snap.fileRouting)) {
         if (!snap.current.has(connector) && !snap.knownCodes.has(connector)) {
           throw new Error(`PAYMENT_PROVIDER=connector : routing.payment.${method} designe le connecteur ${connector}, absent de PROVIDERS_CONFIG(_FILE) et de la base`);
         }
@@ -626,11 +628,15 @@ export class BillingService implements OnApplicationBootstrap {
   private async settle(id: string, set: { status?: string; provider_ref?: string }, raw: Record<string, unknown>, connector?: string): Promise<void> {
     // `payments.connector` (ADR-017 D6, m5) is written by the insert; here it is only completed when it was empty (simulator, legacy row),
     // never changed: a payment stays with the connector that initiated it.
+    // The sealed payment page is written only while the payment is still open: a fast callback that closed it meanwhile must not get a URL
+    // back (conditional merge, evaluated on the row at the time of the update).
+    const { redirect_enc: sealed, ...rest } = raw;
     await this.ds.query(
       `UPDATE payments SET status = CASE WHEN status = 'initie' THEN COALESCE($2, status) ELSE status END,
-              provider_ref = COALESCE(provider_ref, $3), connector = COALESCE(connector, $5), raw = raw || $4::jsonb, updated_at = now()
+              provider_ref = COALESCE(provider_ref, $3), connector = COALESCE(connector, $5),
+              raw = raw || $4::jsonb || CASE WHEN status IN ('initie', 'en_attente') THEN $6::jsonb ELSE '{}'::jsonb END, updated_at = now()
         WHERE id = $1`,
-      [id, set.status ?? null, set.provider_ref ?? null, JSON.stringify(raw), connector ?? null],
+      [id, set.status ?? null, set.provider_ref ?? null, JSON.stringify(rest), connector ?? null, JSON.stringify(sealed ? { redirect_enc: sealed } : {})],
     );
   }
 
