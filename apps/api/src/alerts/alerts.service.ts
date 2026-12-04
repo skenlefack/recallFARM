@@ -12,7 +12,6 @@ import { config } from '../config';
 import { AlertEvent, DailyLog, Device, Farm, FarmSettings, Telemetry, User } from '../database/entities';
 import { evaluate, evaluateCondition } from '../params/expr';
 import { ParamsService } from '../params/params.service';
-import { SEND_BUDGET_MS } from '../connectors/send-policy';
 import { DEFERRED_STATUS, MessagingService, RunOptions } from '../notifications/messaging.service';
 import { SubjectInfo } from '../health/subjects.service';
 import { registerDeviceConfigGuard } from './device-config';
@@ -183,12 +182,15 @@ export class AlertsService {
       let res: { status: string } | null;
       if (!row) res = await this.messaging.send({ ...base, channel }, opts);
       else if (row.status !== 'en_file') continue;
-      else if (Date.now() - new Date(row.queued_at).getTime() > SEND_BUDGET_MS) res = await this.messaging.resend(row.id, { ...base, channel }, opts);
       else {
-        waiting = true;
-        continue;
+        // Claimed atomically on the database clock (older than the send budget + 5 s), else left for the next pass.
+        res = await this.messaging.resend(row.id, { ...base, channel }, opts);
+        if (!res) {
+          waiting = true;
+          continue;
+        }
       }
-      if (res?.status === DEFERRED_STATUS) return 'reporte';
+      if (res.status === DEFERRED_STATUS) return 'reporte';
     }
     return waiting ? 'en_attente' : 'fait';
   }

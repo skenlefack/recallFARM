@@ -7,7 +7,7 @@ import { Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { OutboundMessage } from '../database/entities';
 import { MetricsService } from '../metrics/metrics.service';
-import { MessagingService } from './messaging.service';
+import { MessagingService, RESEND_AFTER_MS } from './messaging.service';
 import { SendOptions, SendResult, SmsProvider } from './providers';
 
 class StubProvider implements SmsProvider {
@@ -24,9 +24,14 @@ class StubProvider implements SmsProvider {
   }
 }
 
-function service(sms: SmsProvider, whatsapp: SmsProvider = new StubProvider('wa', { status: 'envoye' }), o: { failDelete?: boolean; stored?: Partial<OutboundMessage>[] } = {}) {
+function service(
+  sms: SmsProvider,
+  whatsapp: SmsProvider = new StubProvider('wa', { status: 'envoye' }),
+  o: { failDelete?: boolean; stored?: Partial<OutboundMessage>[]; claimable?: string[] } = {},
+) {
   const saved: Array<Partial<OutboundMessage>> = [];
   const deleted: unknown[] = [];
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
   const repo = {
     delete: async (id: unknown) => {
       if (o.failDelete) throw new Error('connexion perdue');
@@ -40,9 +45,15 @@ function service(sms: SmsProvider, whatsapp: SmsProvider = new StubProvider('wa'
       return x;
     },
   };
-  const ds = { manager: { getRepository: () => repo } } as unknown as DataSource;
+  // The claim UPDATE ... RETURNING answers [rows, count] like pg through TypeORM; the database decides the age.
+  const query = async (sql: string, params: unknown[]) => {
+    queries.push({ sql, params });
+    const id = params[0] as string;
+    return (o.claimable ?? []).includes(id) ? [[{ id }], 1] : [[], 0];
+  };
+  const ds = { manager: { getRepository: () => repo, query } } as unknown as DataSource;
   const metrics = new MetricsService(ds);
-  return { svc: new MessagingService(ds, sms, whatsapp, metrics), saved, metrics, deleted };
+  return { svc: new MessagingService(ds, sms, whatsapp, metrics), saved, metrics, deleted, queries };
 }
 
 async function counter(metrics: MetricsService, provider: string, status: string): Promise<number> {
@@ -131,26 +142,32 @@ describe('MessagingService: pending, unknown outcome, run options', () => {
     expect((await service(silent).svc.sendWith(silent, INPUT)).retryable).toBeUndefined();
   });
 
-  it('resend: a row still "en_file" is sent again with THE SAME id as message_id (MB-1)', async () => {
+  it('resend: claims the row atomically on the database clock (en_file, older than budget + 5 s), then sends with THE SAME id (MB-1, mn-A, mn-B)', async () => {
     const p = new StubProvider('prov', { status: 'envoye', provider_ref: 'R' });
     const stored = [{ id: 'old-row-id', status: 'en_file', channel: 'sms' }];
-    const { svc } = service(p, undefined, { stored });
+    const { svc, queries } = service(p, undefined, { stored, claimable: ['old-row-id'] });
     const throttled = new Set<string>();
     const row = await svc.resend('old-row-id', INPUT, { deadline: 99, throttled });
+    expect(queries).toHaveLength(1);
+    expect(queries[0].sql).toMatch(/UPDATE outbound_messages SET queued_at = now\(\)\s+WHERE id = \$1 AND status = 'en_file' AND queued_at < now\(\) - make_interval\(secs => \$2\)\s+RETURNING id/);
+    expect(queries[0].params).toEqual(['old-row-id', (RESEND_AFTER_MS / 1000)]);
+    expect(RESEND_AFTER_MS).toBe(35_000);
     expect(p.calls).toEqual([{ to: INPUT.phone, opts: { deadline: 99, throttled, message_id: 'old-row-id' } }]);
     expect(row).toMatchObject({ id: 'old-row-id', status: 'envoye', provider_ref: 'R' });
   });
 
-  it('resend: a row no longer "en_file" (or missing) is returned as is, nothing sent; a push row is closed "envoye"', async () => {
+  it('resend: a row not claimed (recent, already handled, or claimed by another pass) sends nothing and returns null (mn-A)', async () => {
     const p = new StubProvider('prov', { status: 'envoye' });
-    const { svc } = service(p, undefined, {
-      stored: [
-        { id: 'done', status: 'envoye', channel: 'sms' },
-        { id: 'push', status: 'en_file', channel: 'push', provider_ref: null },
-      ],
-    });
-    expect(await svc.resend('done', INPUT)).toMatchObject({ id: 'done', status: 'envoye' });
+    const { svc } = service(p, undefined, { stored: [{ id: 'recent', status: 'en_file', channel: 'sms' }] });
+    expect(await svc.resend('recent', INPUT)).toBeNull();
     expect(await svc.resend('missing', INPUT)).toBeNull();
+    expect(p.calls).toEqual([]);
+  });
+
+  it('resend: a claimed row that vanished before it is read sends nothing; a claimed push row is closed "envoye"', async () => {
+    const p = new StubProvider('prov', { status: 'envoye' });
+    const { svc } = service(p, undefined, { stored: [{ id: 'push', status: 'en_file', channel: 'push', provider_ref: null }], claimable: ['gone', 'push'] });
+    expect(await svc.resend('gone', INPUT)).toBeNull();
     expect(await svc.resend('push', { ...INPUT, channel: 'push' })).toMatchObject({ id: 'push', status: 'envoye', provider_ref: 'app' });
     expect(p.calls).toEqual([]);
   });

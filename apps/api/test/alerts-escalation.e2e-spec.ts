@@ -35,6 +35,7 @@ const { createApp } = require('../src/bootstrap');
 const { runSeed } = require('../src/seed/seed');
 const { Farm } = require('../src/database/entities');
 const { AlertsService } = require('../src/alerts/alerts.service');
+const { MessagingService } = require('../src/notifications/messaging.service');
 const { DataSource } = require('typeorm');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
@@ -120,6 +121,27 @@ describe('escalade sur une vraie base : un envoi par canal et par niveau (mn-3, 
     expect(after).toHaveLength(2);
     expect(after.find((r) => r.channel === 'sms')).toMatchObject({ id: sms.id, status: 'envoye' });
     expect(await step2()).toMatchObject({ done: true });
+  });
+
+  it('seuil compte par l’horloge de la base : en_file depuis 33 s (< 30 s + 5 s) n’est pas reprise (mn-B)', async () => {
+    const sms = (await rows(2)).find((r) => r.channel === 'sms')!;
+    await owner.query(`UPDATE outbound_messages SET status = 'en_file', queued_at = now() - interval '33 seconds' WHERE id = $1`, [sms.id]);
+    await reopenStep2();
+    expect(await escalate()).toBe(0);
+    expect((await rows(2)).find((r) => r.channel === 'sms')).toMatchObject({ id: sms.id, status: 'en_file' });
+  });
+
+  it('reservation atomique : deux reprises simultanees de la meme ligne, un seul envoi (mn-A)', async () => {
+    const sms = (await rows(2)).find((r) => r.channel === 'sms')!;
+    await owner.query(`UPDATE outbound_messages SET status = 'en_file', queued_at = now() - interval '1 minute' WHERE id = $1`, [sms.id]);
+    const messaging = app.get(MessagingService);
+    const input = { channel: 'sms', phone: PHONE, text: 'test', template_code: 'alerte', alert_event_id: alertId, plan_offset: 2 };
+    const [a, b] = await Promise.all([messaging.resend(sms.id, input), messaging.resend(sms.id, input)]);
+    expect([a, b].filter((r) => r !== null)).toHaveLength(1);
+    expect((await rows(2)).find((r) => r.channel === 'sms')).toMatchObject({ id: sms.id, status: 'envoye' });
+    expect(await rows(2)).toHaveLength(2);
+    // Back to the state of the previous test for the next one.
+    await owner.query(`UPDATE outbound_messages SET status = 'en_file', queued_at = now() WHERE id = $1`, [sms.id]);
   });
 
   it('ligne SMS en_file recente : aucun envoi, l’etape reste en_cours', async () => {

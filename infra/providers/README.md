@@ -118,6 +118,12 @@ typographique est remplacee par l'apostrophe droite (GSM-7).
   choisie par la date du jour) : compte `rf_notifications_deferred_total{outcome="lost"}` et journalise
   en erreur ; un report au jour suivant demanderait une marque persistante par rappel et etape (non fait).
   L'escalade n'a pas d'heures calmes : ses etapes reportees partent toujours au passage suivant.
+- **Reprise apres un arret pendant l'envoi** (escalade des alertes) : une ligne restee `en_file` plus de
+  35 s (budget d'envoi + 5 s, compte par l'horloge de la base) est reservee atomiquement puis renvoyee
+  avec le meme id, donc le meme `{{message_id}}`. Ce renvoi n'est idempotent qu'avec un fournisseur qui
+  dedoublonne sur `{{message_id}}`. Avec `SMS_PROVIDER=http` (HttpSmsProvider, sans cle) ou un connecteur
+  qui n'envoie pas `{{message_id}}`, une alerte critique peut partir **en double** : c'est voulu, un double
+  vaut mieux qu'une alerte critique perdue.
   `POST /v1/admin/connectors/<nom>/test-sms` suit la meme politique d'envoi : jusqu'a 30 s de reponse.
 - **SMS groupe** (plusieurs rappels du meme jour pour un numero) : un seul SMS ; ses autres rappels sont
   journalises avec la meme issue (`envoye`, `inconnu`, `echoue`, delai depasse), reference du SMS ou

@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { dbOf, TxContext } from '../common/tx-context';
+import { SEND_BUDGET_MS } from '../connectors/send-policy';
 import { OutboundMessage } from '../database/entities';
 import { MetricsService } from '../metrics/metrics.service';
 import { SendOptions, SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
@@ -15,6 +16,9 @@ export type RunOptions = Omit<SendOptions, 'message_id'>;
 
 /** `rf_sms_sent_total{status}`: sent, accepted pending (202), failed, unknown outcome (e.g. 409 on a replayed key). */
 const SMS_METRIC_STATUSES = ['sent', 'pending', 'failed', 'unknown'] as const;
+
+/** A row "en_file" older than this (send budget + 5 s) is a crashed send: it may be resent with its own id. */
+export const RESEND_AFTER_MS = SEND_BUDGET_MS + 5000;
 
 /** Time kept between canStart and the provider's guard for the journal writes. */
 const CAN_START_MARGIN_MS = 2000;
@@ -103,12 +107,23 @@ export class MessagingService {
   }
 
   /**
-   * Sends again a message left "en_file" (crash during its send), with THE SAME journal id as `message_id`, hence the
-   * same provider idempotency key. A row that is no longer "en_file" is returned as is (already handled).
+   * Sends again a message left "en_file" by a crash during its send, with THE SAME journal id as `message_id`, hence
+   * the same provider idempotency key. The row is first claimed atomically, on the database clock: only a row still
+   * "en_file" and queued more than RESEND_AFTER_MS ago is taken, and its queued_at is renewed, so two passes or two
+   * instances never resend it together. Returns null when the row was not claimed (recent, already handled, missing).
    */
   async resend(id: string, input: OutboundInput, opts: RunOptions = {}): Promise<SentMessage | null> {
+    const res: unknown = await this.db.query(
+      `UPDATE outbound_messages SET queued_at = now()
+        WHERE id = $1 AND status = 'en_file' AND queued_at < now() - make_interval(secs => $2)
+        RETURNING id`,
+      [id, RESEND_AFTER_MS / 1000],
+    );
+    // pg through TypeORM answers [rows, count] for an UPDATE ... RETURNING.
+    const claimed = Array.isArray(res) && Array.isArray(res[0]) ? res[0] : res;
+    if (!Array.isArray(claimed) || claimed.length === 0) return null;
     const row = await this.db.getRepository(OutboundMessage).findOne({ where: { id } });
-    if (!row || row.status !== 'en_file') return row;
+    if (!row) return null;
     if (input.channel === 'push') {
       Object.assign(row, { status: 'envoye', sent_at: new Date(), provider_ref: row.provider_ref ?? 'app' });
       return this.db.getRepository(OutboundMessage).save(row);

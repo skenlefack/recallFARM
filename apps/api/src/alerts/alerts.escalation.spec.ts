@@ -72,7 +72,13 @@ function setup(alerts: AlertEvent[], o: { canStart?: boolean[]; smsStatus?: stri
       }
       return { status, opts };
     }),
+    // Like MessagingService.resend: claimed only when the row is older than RESEND_AFTER_MS (35 s), else null.
     resend: jest.fn(async (id: string, input: { channel: string; alert_event_id: string; plan_offset: number }, opts?: unknown) => {
+      const row = [...journal.values()].flat().find((r) => r.id === id);
+      if (!row || Date.now() - row.queued_at.getTime() <= 35_000) {
+        events.push(`resend-refused:${id}`);
+        return null;
+      }
       events.push(`resend:${id}:${input.channel}`);
       return { id, status: 'envoye', opts };
     }),
@@ -140,7 +146,7 @@ describe('AlertsService.escalate: bounded and idempotent', () => {
   });
 
   it('an SMS row left "en_file" older than the send budget (crash during the send) is sent again with THE SAME id (MB-1)', async () => {
-    const old = new Date(Date.now() - 31_000);
+    const old = new Date(Date.now() - 60_000);
     const { svc, messaging, events } = setup([alert('a1', [{ state: 'en_cours' }])], {
       journal: { 'a1|2': [{ channel: 'push' }, { id: 'sms-row-1', channel: 'sms', status: 'en_file', queued_at: old }] },
     });
@@ -151,13 +157,14 @@ describe('AlertsService.escalate: bounded and idempotent', () => {
     expect(messaging.send).not.toHaveBeenCalled();
   });
 
-  it('a recent "en_file" SMS row (maybe still in flight): no send, the step stays "en_cours", other alerts go on (MB-1)', async () => {
+  it('a recent "en_file" SMS row (claim refused by the database): no send, the step stays "en_cours", other alerts go on (MB-1, mn-A)', async () => {
     const { svc, messaging, events } = setup([alert('a1', [{ state: 'en_cours' }]), alert('a2', [{}])], {
-      journal: { 'a1|2': [{ channel: 'push' }, { channel: 'sms', status: 'en_file', queued_at: new Date(Date.now() - 5000) }] },
+      journal: { 'a1|2': [{ channel: 'push' }, { id: 'recent-sms', channel: 'sms', status: 'en_file', queued_at: new Date(Date.now() - 5000) }] },
     });
     expect(await svc.escalate(new Date(), Date.now() + 50_000)).toBe(1);
     expect(events.filter((e) => e.includes(':a1:'))).toEqual(['save:a1:1D2C']);
-    expect(messaging.resend).not.toHaveBeenCalled();
+    expect(events).toContain('resend-refused:recent-sms');
+    expect(messaging.send).toHaveBeenCalledTimes(2); // a2's push and SMS only
     // a2 is not held back by a1.
     expect(events).toContain('save:a2:1D2D');
     expect(messaging.countDeferred).toHaveBeenCalledWith('escalade', 'next_pass', 0);
