@@ -173,7 +173,8 @@ export function parseAllowedHosts(raw: string | undefined): string[] {
     const port = m?.[2] === undefined ? null : Number(m[2]);
     const bad = !m || !HOSTNAME.test(m[1]) || /^\d+$/.test(m[1].split('.').pop()!) || (port !== null && (port < 1 || port > 65535));
     if (bad) throw new EgressError('EGRESS_CONFIG', `${ALLOWED_HOSTS_ENV} : entree invalide (nom d'hote exact attendu, sans joker ni IP)`);
-    out.push(e);
+    // `hote:443` est le port par defaut : normalise en `hote`, seule forme comparee par la garde.
+    out.push(port === 443 ? m![1] : e);
   }
   return out;
 }
@@ -264,7 +265,7 @@ function checkTarget(raw: string | URL, allowed: readonly string[]): Target {
   if (isIP(hostname.replace(/^\[|\]$/g, '')) !== 0) throw new EgressError('EGRESS_HOST', 'adresse IP litterale interdite');
   const port = url.port === '' ? 443 : Number(url.port);
   const key = port === 443 ? hostname : `${hostname}:${port}`;
-  if (!allowed.includes(key)) throw new EgressError('EGRESS_HOST', `hote hors de ${ALLOWED_HOSTS_ENV}`);
+  if (!allowed.some((a) => a.toLowerCase().replace(/:443$/, '') === key)) throw new EgressError('EGRESS_HOST', `hote hors de ${ALLOWED_HOSTS_ENV}`);
   return { hostname, port, path: `${url.pathname}${url.search}` };
 }
 
@@ -299,6 +300,8 @@ export async function egressRequest(url: string | URL, init: EgressInit, policy:
     throw new EgressError('EGRESS_CONFIG', 'en-tete invalide', host);
   }
   if ('host' in headers) throw new EgressError('EGRESS_CONFIG', 'en-tete host interdit', host);
+  // Headers admet des caracteres de controle que http refuse (ERR_INVALID_CHAR, leve de facon synchrone) : refus ici.
+  if (Object.values(headers).some((v) => /[^\t\x20-\x7e\x80-\xff]/.test(v))) throw new EgressError('EGRESS_CONFIG', 'en-tete invalide', host);
   headers['accept-encoding'] = 'identity';
   headers.connection = 'close';
   let body: Buffer | null = null;
@@ -338,11 +341,12 @@ export async function egressRequest(url: string | URL, init: EgressInit, policy:
       clearTimeout(timer);
       init.signal?.removeEventListener('abort', onAbort);
     };
+    let req: ReturnType<typeof https.request> | undefined;
     const fail = (e: EgressError) => {
       if (settled) return;
       settled = true;
       cleanup();
-      req.destroy();
+      req?.destroy();
       reject(e);
     };
     const succeed = (r: EgressResponse) => {
@@ -351,7 +355,10 @@ export async function egressRequest(url: string | URL, init: EgressInit, policy:
       resolve(r);
     };
 
-    const req = https.request(options, (res) => {
+    // Avant l'appel : fail() (meme synchrone) lit ce minuteur.
+    const timer = setTimeout(() => fail(new EgressError('EGRESS_TIMEOUT', 'delai depasse', host)), timeout);
+    try {
+      req = https.request(options, (res) => {
       // Toujours renseigne sur une reponse cliente (http.ClientRequest).
       const status = res.statusCode as number;
       if (status >= 300 && status < 400) return fail(new EgressError('EGRESS_REDIRECT', `redirection refusee (HTTP ${status})`, host));
@@ -374,8 +381,11 @@ export async function egressRequest(url: string | URL, init: EgressInit, policy:
         succeed({ status, headers: out, body: Buffer.concat(chunks) });
       });
     });
+    } catch (e) {
+      // Derniere barriere : jamais une erreur brute (son message peut citer une valeur d'en-tete).
+      return fail(new EgressError('EGRESS_CONFIG', `requete refusee (${errCode(e)})`, host));
+    }
     req.on('error', (e) => fail(mapError(e, host)));
-    const timer = setTimeout(() => fail(new EgressError('EGRESS_TIMEOUT', 'delai depasse', host)), timeout);
     init.signal?.addEventListener('abort', onAbort, { once: true });
     req.end(body ?? undefined);
   });

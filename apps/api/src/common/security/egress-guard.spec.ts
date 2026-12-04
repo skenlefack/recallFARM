@@ -262,6 +262,7 @@ describe('guardedLookup : toutes les adresses verifiees, all vrai ou faux', () =
 describe('parseAllowedHosts et demarrage (PAYMENT_ALLOWED_HOSTS, rejectUnauthorized)', () => {
   it('lit une liste, en minuscules, avec port facultatif', () => {
     expect(parseAllowedHosts(' API.Nokash.app, pay.example.test:8443\nx.y ')).toEqual(['api.nokash.app', 'pay.example.test:8443', 'x.y']);
+    expect(parseAllowedHosts('api.nokash.app:443')).toEqual(['api.nokash.app']);
     expect(parseAllowedHosts(undefined)).toEqual([]);
     expect(parseAllowedHosts('')).toEqual([]);
   });
@@ -352,6 +353,16 @@ describe('egressRequest : refus avant tout appel', () => {
     expect(await codeOf(egressRequest(`https://${HOST}/`, { timeoutMs: -1 }, policy(null), { resolve: r }))).toBe('EGRESS_CONFIG');
     expect(await codeOf(egressRequest(`https://${HOST}/`, { headers: { a: 'x\r\ninjecte: 1' } }, policy(null), { resolve: r }))).toBe('EGRESS_CONFIG');
     expect(await codeOf(egressRequest(`https://${HOST}/`, { method: 'GE T' }, policy(null), { resolve: r }))).toBe('EGRESS_CONFIG');
+    for (const bad of ['a\x01b', 'a\x7fb', 'a\x00b']) {
+      let err: unknown;
+      try {
+        await egressRequest(`https://${HOST}/`, { headers: [['x-a', bad]] }, policy(null), { resolve: r });
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(EgressError);
+      expect((err as EgressError).code).toBe('EGRESS_CONFIG');
+    }
     expect(r.calls).toEqual([]);
   });
 
@@ -374,6 +385,34 @@ describe('egressRequest : refus avant tout appel', () => {
     } finally {
       if (saved === undefined) delete process.env[ALLOWED_HOSTS_ENV];
       else process.env[ALLOWED_HOSTS_ENV] = saved;
+    }
+  });
+
+  it('hote:443 dans la liste (env ou politique) admis comme hote', async () => {
+    const r = fakeResolver([{ address: '10.0.0.1', family: 4 }]);
+    // Admis par la liste : on va jusqu'a la resolution, refusee ensuite (adresse privee).
+    expect(await codeOf(egressRequest(`https://${HOST}/x`, {}, { allowedHosts: parseAllowedHosts(`${HOST}:443`) }, { resolve: r }))).toBe('EGRESS_ADDRESS');
+    expect(await codeOf(egressRequest(`https://${HOST}:443/x`, {}, { allowedHosts: [`${HOST.toUpperCase()}:443`] }, { resolve: r }))).toBe('EGRESS_ADDRESS');
+    expect(r.calls).toHaveLength(2);
+  });
+
+  it('erreur synchrone de https.request -> EgressError, jamais une erreur brute', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const spy = jest.spyOn(require('node:https') as typeof https, 'request').mockImplementation(() => {
+      throw Object.assign(new TypeError('Invalid character in header content ["x-a"] valeur-secrete'), { code: 'ERR_INVALID_CHAR' });
+    });
+    try {
+      let err: unknown;
+      try {
+        await egressRequest(`https://${HOST}/`, {}, policy(null), { resolve: fakeResolver(LOOP) });
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(EgressError);
+      expect((err as EgressError).code).toBe('EGRESS_CONFIG');
+      expect((err as EgressError).message).toBe('requete refusee (ERR_INVALID_CHAR)');
+    } finally {
+      spy.mockRestore();
     }
   });
 
