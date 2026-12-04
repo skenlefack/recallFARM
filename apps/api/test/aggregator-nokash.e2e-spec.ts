@@ -19,7 +19,7 @@ import { Test } from '@nestjs/testing';
 import { Client } from 'pg';
 import request from 'supertest';
 import { appUrl, RESET_SQL } from './db-harness';
-import { FAKE_ENV, loadModel, startFakeNokash } from '../src/testing/nokash-kit';
+import { FAKE_ENV, loadModel, startFakeNokash, startTlsRecorder } from '../src/testing/nokash-kit';
 import { createEgressFetch } from '../src/common/security/egress-guard';
 import type { AggregatorHttp } from '../src/connectors/aggregator/aggregator-http';
 import type { AggregatorDescriptor } from '../src/connectors/aggregator/descriptor.types';
@@ -111,16 +111,17 @@ describe('I-08b moteur : NOKASH simule a travers la garde de sortie', () => {
     expect(await p.status(Object.assign(pay, { provider_ref: 'NK-E2E-1' }))).toEqual({ status: 'confirme', raw_status: 'SUCCESS', amount_minor: 200 });
   });
 
-  it('payin carte, modele actuel : page checkout.nokash.co (I_CARD v2 §III) hors redirect_hosts -> PAY-PENDING + alerte (demande M3)', async () => {
+  it('payin carte, redirect_hosts sans checkout.nokash.co (ancien modele) : page I_CARD v2 §III refusee -> PAY-PENDING + alerte', async () => {
     const onAlert = jest.fn();
-    const p = new ConnectorPaymentProvider(ConnectorRegistry.empty(), source(), onAlert);
+    const old = client(5, 'integration');
+    (old.descriptor as { redirect_hosts?: string[] }).redirect_hosts = ['api.nokash.app'];
+    const p = new ConnectorPaymentProvider(ConnectorRegistry.empty(), { ...source(), client: () => old }, onAlert);
     await expect(p.initiate(payment({ method: 'carte' }), undefined, { payer_name: 'Helene N Guessan', payer_email: 'serge@exemple.com' })).rejects.toMatchObject({ code: 'redirect_host', definitive: false });
     expect(onAlert).toHaveBeenCalledWith('PAY-REDIRECT-HOST', 'nokash');
   });
 
-  it('payin carte, redirect_hosts corrige (checkout.nokash.co) : page de paiement rendue ; nom et courriel transmis', async () => {
+  it('payin carte, modele du contrat 0.5.0 (redirect_hosts checkout.nokash.co) : page de paiement rendue ; nom et courriel transmis', async () => {
     const fixed = client(4, 'integration');
-    (fixed.descriptor as { redirect_hosts?: string[] }).redirect_hosts = ['api.nokash.app', 'checkout.nokash.co'];
     const p = new ConnectorPaymentProvider(ConnectorRegistry.empty(), { ...source(), client: () => fixed });
     const init = await p.initiate(payment({ method: 'carte', connector_version: 4 }), undefined, { payer_name: 'Helene N Guessan', payer_email: 'serge@exemple.com' });
     expect(init).toMatchObject({ redirect_url: 'https://checkout.nokash.co/pay?t=NK-E2E-1', ussd_push: false });
@@ -149,6 +150,40 @@ describe('I-08b moteur : NOKASH simule a travers la garde de sortie', () => {
     const p = new ConnectorPaymentProvider(ConnectorRegistry.empty(), source());
     await expect(p.initiate(payment({ connector_version: 3 }))).rejects.toMatchObject({ code: 'indisponible' });
     expect(fake.hits.pop()!.headers['x-nk-integration']).toBeUndefined();
+  });
+
+  it('Q-PAY-24 : echec TLS (certificat refuse) avant tout octet ecrit -> indisponible, le serveur ne recoit aucun octet de la requete', async () => {
+    const rec = await startTlsRecorder();
+    try {
+      const m = loadModel();
+      const fetch = createEgressFetch(
+        { allowedHosts: [`api.nokash.app:${rec.port}`], timeoutMs: 5000 },
+        // The client trusts the fake NOKASH certificate authority, not the recorder's: the handshake fails.
+        { resolve: (_h, _o, cb) => setImmediate(() => cb(null, [{ address: '127.0.0.1', family: 4 }])), test: { allowAddress: (ip) => ip === '127.0.0.1', ca: fake.cert } },
+      );
+      const c = createAggregatorClient({ code: 'nokash', version: 9, mode: 'integration', descriptor: { ...descriptorFor(rec.port) }, template: m, secrets: () => undefined, envSource: FAKE_ENV, fetch });
+      const p = new ConnectorPaymentProvider(ConnectorRegistry.empty(), { knows: () => true, client: () => c, inboundCandidates: () => [], codes: () => [] });
+      await expect(p.initiate(payment({ connector_version: 9 }))).rejects.toMatchObject({ code: 'garde_sortie', definitive: true });
+      await new Promise((r) => setTimeout(r, 100));
+      // The TCP connection was opened (the test is meaningful), yet no decrypted byte of the request arrived.
+      expect(rec.connections()).toBeGreaterThan(0);
+      expect(rec.received()).toBe(0);
+    } finally {
+      await rec.close();
+    }
+  });
+
+  it('Q-PAY-24 : echec DNS -> indisponible (definitif), aucune connexion', async () => {
+    const m = loadModel();
+    const before = fake.hits.length;
+    const fetch = createEgressFetch(
+      { allowedHosts: [`api.nokash.app:${fake.port}`], timeoutMs: 5000 },
+      { resolve: (_h, _o, cb) => setImmediate(() => cb(Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }), [])), test: { allowAddress: (ip) => ip === '127.0.0.1', ca: fake.cert } },
+    );
+    const c = createAggregatorClient({ code: 'nokash', version: 9, mode: 'integration', descriptor: descriptorFor(fake.port), template: m, secrets: () => undefined, envSource: FAKE_ENV, fetch });
+    const p = new ConnectorPaymentProvider(ConnectorRegistry.empty(), { knows: () => true, client: () => c, inboundCandidates: () => [], codes: () => [] });
+    await expect(p.initiate(payment({ connector_version: 9 }))).rejects.toMatchObject({ code: 'reseau', definitive: true });
+    expect(fake.hits.length).toBe(before);
   });
 
   it('garde : redirection jamais suivie ; hote hors liste refuse sans connexion', async () => {

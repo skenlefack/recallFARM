@@ -201,7 +201,9 @@ describe('erreurs de notre cote (contrat steps[].error) et garde de sortie (I-09
       [new EgressError('EGRESS_TIMEOUT', 'x'), 'delai', 'inconnu'],
       [new EgressError('EGRESS_HOST', 'x'), 'garde_sortie', 'indisponible'],
       [new EgressError('EGRESS_REDIRECT', 'x'), 'garde_sortie', 'inconnu'],
-      [new EgressError('EGRESS_DNS', 'x'), 'reseau', 'inconnu'],
+      [new EgressError('EGRESS_DNS', 'x'), 'reseau', 'indisponible'],
+      [new EgressError('EGRESS_TLS', 'x'), 'garde_sortie', 'indisponible'],
+      [new EgressError('EGRESS_TOO_LARGE', 'x'), 'garde_sortie', 'inconnu'],
       [Object.assign(new Error('t'), { name: 'TimeoutError' }), 'delai', 'inconnu'],
       [new TypeError('fetch failed'), 'reseau', 'inconnu'],
     ];

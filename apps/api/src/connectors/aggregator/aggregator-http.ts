@@ -73,8 +73,11 @@ export type Origin = (key: string) => string;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 25_000;
 
-/** Errors raised before any byte left: nothing can have happened at the aggregator. */
-const PRE_SEND_GUARD = new Set(['EGRESS_SCHEME', 'EGRESS_HOST', 'EGRESS_ADDRESS', 'EGRESS_CONFIG']);
+/**
+ * Errors raised before any byte of the request was written (Q-PAY-24, tranchee par l'architecte) : guard refusal, DNS,
+ * TLS handshake. Nothing can have happened at the aggregator: `indisponible`. From the first byte written: `inconnu`.
+ */
+const PRE_SEND_GUARD = new Set(['EGRESS_SCHEME', 'EGRESS_HOST', 'EGRESS_ADDRESS', 'EGRESS_CONFIG', 'EGRESS_TLS']);
 
 /** Maps a failure to the contract's error code and its class (X3: timeout and network = inconnu). */
 export function stepErrorOf(e: unknown): { error: StepError; outcome: OutcomeClass; cause?: 'jeton_oauth2' } {
@@ -86,7 +89,8 @@ export function stepErrorOf(e: unknown): { error: StepError; outcome: OutcomeCla
   if (e instanceof EgressError) {
     if (e.code === 'EGRESS_TIMEOUT' || e.code === 'EGRESS_ABORTED') return { error: 'delai', outcome: 'inconnu' };
     if (PRE_SEND_GUARD.has(e.code)) return { error: 'garde_sortie', outcome: 'indisponible' };
-    if (e.code === 'EGRESS_NETWORK' || e.code === 'EGRESS_DNS') return { error: 'reseau', outcome: 'inconnu' };
+    if (e.code === 'EGRESS_DNS') return { error: 'reseau', outcome: 'indisponible' };
+    if (e.code === 'EGRESS_NETWORK') return { error: 'reseau', outcome: 'inconnu' };
     return { error: 'garde_sortie', outcome: 'inconnu' };
   }
   if (name === 'TimeoutError' || name === 'AbortError') return { error: 'delai', outcome: 'inconnu' };

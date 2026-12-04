@@ -5,6 +5,7 @@
  */
 import { generateKeyPairSync, randomBytes, sign as edSign, createHmac } from 'crypto';
 import * as https from 'https';
+import * as tls from 'tls';
 import type { IncomingMessage, ServerResponse } from 'http';
 import type { AddressInfo } from 'net';
 import { readFileSync } from 'fs';
@@ -244,5 +245,31 @@ export async function startFakeNokash(): Promise<{ port: number; cert: string; h
         srv.closeAllConnections();
         srv.close(() => r());
       }),
+  };
+}
+
+/**
+ * TLS server that records every DECRYPTED byte it receives (Q-PAY-24 proof): with a certificate the client refuses, the
+ * handshake fails before the client writes anything of the request, so `received()` stays 0.
+ */
+export async function startTlsRecorder(certFor = 'api.nokash.app'): Promise<{ port: number; received(): number; handshakes(): number; connections(): number; close(): Promise<void> }> {
+  const c = testCert(certFor);
+  let bytes = 0;
+  let handshakes = 0;
+  const srv = tls.createServer({ cert: c.cert, key: c.key }, (socket) => {
+    handshakes++;
+    socket.on('data', (d: Buffer) => (bytes += d.length));
+    socket.on('error', () => undefined); // The client aborts the connection: expected.
+  });
+  let connections = 0;
+  srv.on('connection', () => connections++);
+  srv.on('tlsClientError', () => undefined);
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  return {
+    port: (srv.address() as AddressInfo).port,
+    received: () => bytes,
+    handshakes: () => handshakes,
+    connections: () => connections,
+    close: () => new Promise<void>((r) => srv.close(() => r())),
   };
 }

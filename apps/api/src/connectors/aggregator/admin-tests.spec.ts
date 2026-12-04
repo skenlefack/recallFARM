@@ -51,8 +51,11 @@ describe('connexion et solde (sans argent)', () => {
 
   it('solde : code d\'auth puis solde ; ni le code, ni le message, ni le montant, ni une cle dans le rapport', async () => {
     const { runner } = setup([{ body: { status: 'LOGIN_SUCCESS', data: 'code-auth-FICTIF-123', message: 'clé de la requête généré avec succès' } }, reply('06-solde')]);
+    // Contract 0.5.0: the template has no balance.result (totalBalance is multi-currency): only the outcome is reported.
+    expect(loadModel().descriptor.payment.balance!.result).toBeUndefined();
     const r = await runner.run('nokash', { id: TEST_ID, kind: 'solde', version: 1 }, ADMIN);
     expect(r.passed).toBe(true);
+    expect(Object.keys(r.steps[1]).sort()).toEqual(['error', 'http_status', 'latency_ms', 'name', 'ok', 'outcome', 'rule_index']);
     expect(r.steps.map((s) => [s.name, s.ok, s.outcome])).toEqual([
       ['pre', true, 'accepte'],
       ['balance', true, 'accepte'],
