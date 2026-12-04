@@ -12,8 +12,12 @@ import { CandidateAggregator, chooseRoute, coveredMethods, Limits } from './paym
 
 /** Entity name of the routing lines of `audit_log`. */
 export const ROUTING_AUDIT_ENTITY = 'payment_routing';
-/** Statuses that count against a daily cap (ADR-017 D4, X12). */
-const CAP_STATUSES = ['initie', 'en_attente', 'a_verifier', 'confirme'];
+/**
+ * Statuses that count against a daily cap (ADR-017 D4, X12). The cap is the aggregator's limit on GROSS collection (payin): a payment that
+ * was collected and then refunded (`remboursement_en_cours`, `rembourse`) used the cap that day and stays counted; only payments that never
+ * took money (`echoue`, `expire`, ...) are left out (R-01 suggestion, Q-PAY-27).
+ */
+export const CAP_STATUSES = ['initie', 'en_attente', 'a_verifier', 'confirme', 'remboursement_en_cours', 'rembourse'];
 /** Space 1 of the advisory locks is billing's (ADR-013 R2): two int4, objsubid 2, invisible to the sync cursor. */
 const ADVISORY_SPACE_BILLING = 1;
 

@@ -192,7 +192,7 @@ describe('after the insertion: state re-check, daily cap, outcome', () => {
     expect(await t.svc.reserveDaily(m as never, d, { id: 'p', amountMinor: 2500, currency: 'XAF' })).toEqual({ ok: true });
     expect(m.query.mock.calls[0][0]).toMatch(/pg_advisory_xact_lock\(\$1, hashtext/);
     expect(m.query.mock.calls[0][1]).toEqual([1, 'limit:agg', 'Africa/Douala']);
-    expect(m.query.mock.calls[1][1]).toEqual(['agg', 'XAF', 'p', ['initie', 'en_attente', 'a_verifier', 'confirme'], 'Africa/Douala']);
+    expect(m.query.mock.calls[1][1]).toEqual(['agg', 'XAF', 'p', ['initie', 'en_attente', 'a_verifier', 'confirme', 'remboursement_en_cours', 'rembourse'], 'Africa/Douala']);
     const over = { query: jest.fn(async (sql: string) => (/SUM/.test(sql) ? [{ used: '3000' }] : [])) };
     expect(await t.svc.reserveDaily(over as never, d, { id: 'p', amountMinor: 2500, currency: 'XAF' })).toEqual({ ok: false, remaining: 2000 });
     expect(t.metrics.paymentRefusals.inc).toHaveBeenCalledWith({ rule: 'PAY-LIMIT', cause: 'plafond' });
