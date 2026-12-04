@@ -33,7 +33,7 @@ function snapshot(over: Partial<RegistrySnapshot> & { connectors?: LoadedConnect
 
 function setup(snap: RegistrySnapshot = snapshot(), over: { breaker?: 'ferme' | 'ouvert' | 'demi_ouvert' } = {}) {
   const registry = { current: jest.fn(async () => snap), last: jest.fn(() => snap), invalidate: jest.fn() };
-  const breaker = { admit: jest.fn(async () => ({ state: over.breaker ?? 'ferme', trial: (over.breaker ?? 'ferme') === 'demi_ouvert' ? 'tok-1' : null })), record: jest.fn(), release: jest.fn() };
+  const breaker = { health: jest.fn(async () => ({ breaker: 'ferme' })), admit: jest.fn(async () => ({ state: over.breaker ?? 'ferme', trial: (over.breaker ?? 'ferme') === 'demi_ouvert' ? 'tok-1' : null })), record: jest.fn(), release: jest.fn() };
   const params = { publishedPacks: jest.fn(async () => [{ doc: { level: 'pays', country: 'CM', objects: [{ kind: 'payment_method', code: 'mtn_momo' }, { kind: 'payment_method', code: 'orange_money' }] } }]) };
   const metrics = { paymentRefusals: { inc: jest.fn() } };
   const ds = { query: jest.fn(async () => []), transaction: jest.fn() };
@@ -411,7 +411,7 @@ describe('the salt of the weighted sharing', () => {
 });
 
 describe('BE-A02-1, BE-A02-2: file routing, countries, structured warnings, coverage without masked routes, journal', () => {
-  const live = (over: object = {}) => ({ aggregators: new Map([['agg', { code: 'agg', state: 'actif', activeVersion: 3, suspended: false, unavailable: null }]]), ...over });
+  const live = (over: object = {}) => ({ aggregators: new Map([['agg', { code: 'agg', state: 'actif', activeVersion: 3, suspended: false, unavailable: null }]]), ...over }) as unknown as Partial<RegistrySnapshot>;
 
   it('file_routing lists routing.payment (country null, shadowed when a database code has that name); countries come from the newest published pack, with its labels', async () => {
     const t = adminSetup({ fileRouting: { orange_money: 'filecon', mtn_momo: 'agg' } });

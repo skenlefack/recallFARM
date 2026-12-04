@@ -24,10 +24,12 @@ import { initiationStep, InitiateExtra, PAYMENT_PROVIDER, PaymentProvider, Payme
 
 /** Effect of a refund on the subscription (contract SubscriptionEffectView, Q-PAY-29). */
 export interface SubscriptionEffect {
-  kind: 'droits_retires' | 'droits_gardes' | 'sans_objet' | 'a_verifier';
+  kind: 'droits_retires_jusqu_au' | 'retour_gratuit' | 'droits_gardes' | 'a_verifier' | 'sans_objet';
   subscription_id: string | null;
   expires_before: string | null;
   expires_after: string | null;
+  /** End of the paid rights after the refund (before the grace): set for `droits_retires_jusqu_au`; null for `retour_gratuit` and `sans_objet`; `expires_at` unchanged otherwise. */
+  rights_until: string | null;
   plan_after: string | null;
   reason: string | null;
 }
@@ -1007,12 +1009,12 @@ export class BillingService implements OnApplicationBootstrap {
    *  - `droits_gardes`: the commercial gesture (`keep`), nothing changes;
    *  - `sans_objet`: not a subscription payment, or no subscription;
    *  - `a_verifier`: the subscription carries another plan than the payment (changed since) or has no end: nothing is subtracted;
-   *  - `droits_retires`: the paid period is subtracted from `expires_at`; still in the future: a new grace (usual delay); nothing left: the
+   *  - `droits_retires_jusqu_au` / `retour_gratuit` (audit action `droits_retires`): the paid period is subtracted from `expires_at`; still in the future: a new grace (usual delay); nothing left: the
    *    subscription ends NOW without grace and the account is back on the free plan (data kept, read-only, RG-ABO-01).
    * The trail is `audit_log` (entity subscription): `droits_retires` or `droits_gardes`.
    */
   async refundEffectOnSubscription(m: EntityManager, p: Payment, keep: { keep: boolean; reason?: string | null }, actor: AuthUser | null, now = new Date()): Promise<SubscriptionEffect> {
-    const none: SubscriptionEffect = { kind: 'sans_objet', subscription_id: null, expires_before: null, expires_after: null, plan_after: null, reason: null };
+    const none: SubscriptionEffect = { kind: 'sans_objet', subscription_id: null, expires_before: null, expires_after: null, rights_until: null, plan_after: null, reason: null };
     if (p.purpose !== 'abonnement') return none;
     const repo = m.getRepository(Subscription);
     const sub = await repo.findOne({ where: { account_type: p.payer_type, account_id: p.payer_id }, lock: { mode: 'pessimistic_write' } });
@@ -1024,10 +1026,10 @@ export class BillingService implements OnApplicationBootstrap {
       ]);
     if (keep.keep) {
       await audit('droits_gardes', { payment_id: p.id, reason: keep.reason ?? null });
-      return { kind: 'droits_gardes', subscription_id: sub.id, expires_before: before?.toISOString() ?? null, expires_after: before?.toISOString() ?? null, plan_after: sub.plan, reason: keep.reason ?? null };
+      return { kind: 'droits_gardes', subscription_id: sub.id, expires_before: before?.toISOString() ?? null, expires_after: before?.toISOString() ?? null, rights_until: before?.toISOString() ?? null, plan_after: sub.plan, reason: keep.reason ?? null };
     }
     if (sub.plan !== p.plan || !before) {
-      return { kind: 'a_verifier', subscription_id: sub.id, expires_before: before?.toISOString() ?? null, expires_after: before?.toISOString() ?? null, plan_after: sub.plan, reason: null };
+      return { kind: 'a_verifier', subscription_id: sub.id, expires_before: before?.toISOString() ?? null, expires_after: before?.toISOString() ?? null, rights_until: before?.toISOString() ?? null, plan_after: sub.plan, reason: null };
     }
     const graceBefore = sub.grace_until;
     const left = addPeriod(before, p.period, -1);
@@ -1042,7 +1044,10 @@ export class BillingService implements OnApplicationBootstrap {
       payment_id: p.id, period: p.period, expires_before: before.toISOString(), expires_after: expires.toISOString(),
       grace_before: graceBefore?.toISOString() ?? null, grace_after: grace.toISOString(), plan_after: planAfter,
     });
-    return { kind: 'droits_retires', subscription_id: sub.id, expires_before: before.toISOString(), expires_after: expires.toISOString(), plan_after: planAfter, reason: null };
+    return {
+      kind: ended ? 'retour_gratuit' : 'droits_retires_jusqu_au', subscription_id: sub.id, expires_before: before.toISOString(), expires_after: expires.toISOString(),
+      rights_until: ended ? null : expires.toISOString(), plan_after: planAfter, reason: null,
+    };
   }
 
   private async activate(repo: import('typeorm').Repository<Subscription>, p: Payment): Promise<Subscription> {

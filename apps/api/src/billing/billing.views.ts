@@ -79,10 +79,11 @@ export class RefundView {
 }
 
 export class SubscriptionEffectView {
-  @ApiProperty({ enum: ['droits_retires', 'droits_gardes', 'sans_objet', 'a_verifier'] }) kind: string;
+  @ApiProperty({ enum: ['droits_retires_jusqu_au', 'retour_gratuit', 'droits_gardes', 'a_verifier', 'sans_objet'] }) kind: string;
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) subscription_id: string | null;
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) expires_before: string | null;
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) expires_after: string | null;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Fin des droits payes apres le remboursement (avant la grace) ; null a la formule gratuite ou sans abonnement' }) rights_until: string | null;
   @ApiProperty({ type: String, nullable: true, description: 'Formule effective apres le remboursement (code du pack)' }) plan_after: string | null;
   @ApiProperty({ type: String, nullable: true, description: 'keep_reason pour droits_gardes' }) reason: string | null;
 }

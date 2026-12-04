@@ -15,7 +15,7 @@ const ID = '2f0e4c6a-8b1d-4e3f-9a5c-7b6d8e0f1a2b';
 const user = (roles: string[], id = '7d1c2b3a-4e5f-4a6b-8c9d-0e1f2a3b4c5d') => ({ id, platform_roles: roles }) as unknown as AuthUser;
 const rule = (e: unknown) => (e as AppError).extra?.details?.rule;
 
-function setup(over: { fetchFaked?: boolean; secretRows?: Array<Partial<PaymentAggregatorSecret>>; openFails?: boolean; generations?: Record<string, number>; state?: string } = {}) {
+function setup(over: { replayRows?: unknown[]; fetchFaked?: boolean; secretRows?: Array<Partial<PaymentAggregatorSecret>>; openFails?: boolean; generations?: Record<string, number>; state?: string } = {}) {
   const { client } = nokashClient({ replies: [{ status: fixture('01-options-payin').response.http_status, body: fixture('01-options-payin').response.body }] });
   const aggregator = { id: 'a1', code: 'nokash', template_code: 'nokash' } as PaymentAggregator;
   const version = { id: 'v1', version: 1, state: over.state ?? 'brouillon', mode: 'integration', descriptor: {}, params: {} } as unknown as PaymentAggregatorVersion;
@@ -33,9 +33,12 @@ function setup(over: { fetchFaked?: boolean; secretRows?: Array<Partial<PaymentA
     [PaymentAggregatorTest, { find: jest.fn(async () => rows) }],
     [PaymentAggregatorVersion, { find: jest.fn(async () => [{ id: 'v1', version: 1 }]) }],
   ]);
+  const m = { query: jest.fn(async (sql: string, params: unknown[]) => (queries.push([sql, params]), /^INSERT INTO payment_aggregator_tests/.test(sql.trim()) ? [{ ran_at: new Date('2026-12-04T10:00:00Z') }] : [])) };
   const ds = {
     getRepository: (e: unknown) => repos.get(e)!,
-    query: jest.fn(async (sql: string, params: unknown[]) => (queries.push([sql, params]), [{ ran_at: new Date('2026-12-04T10:00:00Z') }])),
+    // The replay lookup (SELECT ... WHERE t.id): nothing ran with this id, unless the test says so.
+    query: jest.fn(async () => over.replayRows ?? []),
+    transaction: jest.fn(async (fn: (x: typeof m) => unknown) => fn(m)),
   };
   const vault = { open: jest.fn(() => { if (over.openFails) throw new SecretBoxError('KEYRING_MISSING', 'trousseau absent'); return 'secret-value-FICTIVE'; }) };
   const registry = { clientForTest: jest.fn(() => client), fetchIsFaked: jest.fn(() => over.fetchFaked ?? true) };
@@ -48,11 +51,13 @@ describe('AggregatorTestService.run: connexion and solde', () => {
     const t = setup();
     const r = await t.svc.run(user(['ops']), 'nokash', { id: ID, kind: 'connexion', version: 1, country: 'CM' });
     expect(r).toMatchObject({ kind: 'connexion', version: 1, sha256: 'e'.repeat(64), passed: true, payment_id: null });
-    expect(t.queries).toHaveLength(1);
+    expect(t.queries).toHaveLength(2);
     const [sql, params] = t.queries[0];
-    expect(sql).toMatch(/^INSERT INTO payment_aggregator_tests \(aggregator_id, version_id, kind, passed, sha256, payment_id, steps, ran_by, created_by\)/);
-    expect(sql).not.toMatch(/\bid\b,|created_at/);
-    expect(params.slice(0, 5)).toEqual(['a1', 'v1', 'connexion', true, 'e'.repeat(64)]);
+    expect(sql).toMatch(/^INSERT INTO payment_aggregator_tests \(id, aggregator_id, version_id, kind, passed, sha256, payment_id, steps, ran_by, created_by\)/);
+    expect(sql).not.toMatch(/created_at/);
+    expect(params.slice(0, 6)).toEqual([ID, 'a1', 'v1', 'connexion', true, 'e'.repeat(64)]);
+    // the journal line `test` goes with it, in the same transaction
+    expect(t.queries[1][0]).toMatch(/INSERT INTO audit_log[\s\S]*'test'/);
     expect(t.vault.open).toHaveBeenCalledWith('a1', expect.objectContaining({ name: 'api_key', generation: 2 }));
     expect(t.registry.clientForTest).toHaveBeenCalledWith(expect.objectContaining({ code: 'nokash' }), expect.objectContaining({ version: 1 }), { api_key: 'secret-value-FICTIVE' });
   });
@@ -131,6 +136,27 @@ describe('AggregatorTestService: the paid test moves real money', () => {
     const r = await t.svc.run(user(['platform_admin']), 'nokash', body);
     expect(port).toHaveBeenCalledWith(expect.objectContaining({ id: ID, code: 'nokash', version: 1, amount_minor: 200, currency: 'XAF', method: 'orange_money' }));
     expect(r.payment_id).toBe(ID);
-    expect(t.queries[0][1][5]).toBe(ID);
+    expect(t.queries[0][1][6]).toBe(ID);
+  });
+});
+
+describe('BE-A02-9: idempotency by test id', () => {
+  const stored = { id: ID, kind: 'connexion', version: 1, code: 'nokash', sha256: 'e'.repeat(64), passed: true, ran_at: new Date('2026-12-04T10:00:00Z'), ran_by: 'u1', payment_id: null, steps: [{ name: 'probe', ok: true, rule_index: 0, error: null }] };
+
+  it('the same id for the same aggregator, version and kind: the stored report, nothing sent, nothing written, no rate limit consumed', async () => {
+    const t = setup({ replayRows: [stored] });
+    const r = await t.svc.run(user(['ops']), 'nokash', { id: ID, kind: 'connexion', version: 1 });
+    expect(r).toEqual({ id: ID, kind: 'connexion', version: 1, sha256: 'e'.repeat(64), passed: true, ran_at: '2026-12-04T10:00:00.000Z', ran_by: 'u1', payment_id: null, steps: stored.steps });
+    expect(t.aggregators.testTarget).not.toHaveBeenCalled();
+    expect(t.queries).toHaveLength(0);
+  });
+
+  it('the same id for another aggregator, version or kind: 409 PAY-AGG-ID', async () => {
+    for (const dto of [{ kind: 'connexion' as const, version: 2 }, { kind: 'solde' as const, version: 1 }]) {
+      const t = setup({ replayRows: [stored] });
+      await expect(t.svc.run(user(['ops']), 'nokash', { id: ID, ...dto })).rejects.toMatchObject({ code: 'CONFLICT', extra: { details: { rule: 'PAY-AGG-ID' } } });
+    }
+    const other = setup({ replayRows: [{ ...stored, code: 'autre' }] });
+    await expect(other.svc.run(user(['ops']), 'nokash', { id: ID, kind: 'connexion', version: 1 })).rejects.toMatchObject({ extra: { details: { rule: 'PAY-AGG-ID' } } });
   });
 });

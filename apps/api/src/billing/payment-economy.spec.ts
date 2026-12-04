@@ -99,6 +99,7 @@ const user = { id: 'u-admin', platform_roles: ['platform_admin'] } as never;
 const payment = (over: Partial<Payment> = {}) =>
   Object.assign(new Payment(), { id: '0b7c6f2e-1d2a-4c3b-9e8f-7a6b5c4d3e2f', status: 'confirme', amount_minor: 2500, currency: 'XAF', country: 'CM', raw: {}, ...over });
 
+const effect = { kind: 'sans_objet', subscription_id: null, expires_before: null, expires_after: null, rights_until: null, plan_after: null, reason: null };
 function ops(p: Payment | null, today = '2026-12-04') {
   const repo = { findOne: jest.fn(async () => p), save: jest.fn(async (x: Payment) => x) };
   const m = { getRepository: () => repo, query: jest.fn().mockResolvedValue([]) };
@@ -106,7 +107,11 @@ function ops(p: Payment | null, today = '2026-12-04') {
     transaction: jest.fn(async (fn: (m: unknown) => unknown) => fn(m)),
     query: jest.fn(async (sql: string) => (/SELECT country/.test(sql) ? (p ? [{ country: p.country }] : []) : [])),
   };
-  const billing = { serialize: (x: Payment) => ({ id: x.id, status: x.status }), countryTimezone: jest.fn().mockResolvedValue('Africa/Douala') };
+  const billing = {
+    serialize: (x: Payment) => ({ id: x.id, status: x.status }),
+    countryTimezone: jest.fn().mockResolvedValue('Africa/Douala'),
+    refundEffectOnSubscription: jest.fn(async () => effect),
+  };
   const svc = new PaymentOpsService(ds as unknown as DataSource, billing as never, { name: 'x', initiate: jest.fn() });
   jest.useFakeTimers({ now: new Date(`${today}T12:00:00Z`), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval'] });
   return { svc, repo, m, ds, billing };
@@ -165,7 +170,7 @@ describe('PaymentOpsService.manualRefund', () => {
     const p = payment();
     let t = ops(p);
     t.m.query.mockImplementation(async (sql: string) => (/raw->'refund'->>'external_ref'/.test(sql) ? [{ id: 'other' }] : []));
-    await expect(t.svc.manualRefund(user, p.id, dto)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-REFUND-MANUAL-CONFLICT' } } });
+    await expect(t.svc.manualRefund(user, p.id, dto)).rejects.toMatchObject({ code: 'CONFLICT', extra: { details: { rule: 'PAY-REFUND-REF-USED', field: 'external_ref' } } });
     expect(p.status).toBe('confirme');
     const paid = payment({ paid_at: new Date('2026-12-04T10:00:00Z') });
     t = ops(paid);
@@ -175,6 +180,61 @@ describe('PaymentOpsService.manualRefund', () => {
     await t.svc.manualRefund(user, retried.id, dto);
     expect((retried.raw as { refund_history: unknown[] }).refund_history).toEqual([{ id: 'older' }, { id: 'old', status: 'refuse' }]);
     expect((retried.raw as { refund: { manual: boolean } }).refund.manual).toBe(true);
+  });
+
+  it('BE-A02-14: the order of the checks is pinned: 404, MANUAL-CONFLICT (a replay of the same reference is a 200 before all), STATUS, REF-USED, date before the payment', async () => {
+    const used = (t: ReturnType<typeof ops>) => t.m.query.mockImplementation(async (sql: string) => (/raw->'refund'->>'external_ref'/.test(sql) ? [{ id: 'other' }] : []));
+    const early = { ...dto, refunded_on: '2026-12-03' };
+    const rule = (e: unknown) => (e as { extra: { details: { rule: string } } }).extra.details.rule;
+    // 404 first, whatever the rest says
+    const none = ops(null);
+    used(none);
+    await expect(none.svc.manualRefund(user, 'x', early)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    // already refunded (another reference): MANUAL-CONFLICT even though the reference is used elsewhere and the date is early
+    const done = payment({ status: 'rembourse', paid_at: new Date('2026-12-04T10:00:00Z'), raw: { refund: { manual: true, external_ref: 'OTHER' } } });
+    const a = ops(done);
+    used(a);
+    expect(rule(await a.svc.manualRefund(user, done.id, early).catch((e) => e))).toBe('PAY-REFUND-MANUAL-CONFLICT');
+    // the SAME reference on the same payment: the replay, 200, before everything
+    const replay = payment({ status: 'rembourse', paid_at: new Date('2026-12-04T10:00:00Z'), raw: { refund: { manual: true, external_ref: 'NK-1' } } });
+    const r = ops(replay);
+    used(r);
+    await expect(r.svc.manualRefund(user, replay.id, early)).resolves.toMatchObject({ status: 'rembourse' });
+    // not refundable (status) before the reference and the date
+    const open = payment({ status: 'en_attente', paid_at: new Date('2026-12-04T10:00:00Z') });
+    const s2 = ops(open);
+    used(s2);
+    expect(rule(await s2.svc.manualRefund(user, open.id, early).catch((e) => e))).toBe('PAY-REFUND-STATUS');
+    // confirmed: the reference used elsewhere comes before the date
+    const ok = payment({ paid_at: new Date('2026-12-04T10:00:00Z') });
+    const s3 = ops(ok);
+    used(s3);
+    expect(rule(await s3.svc.manualRefund(user, ok.id, early).catch((e) => e))).toBe('PAY-REFUND-REF-USED');
+    // last: the date before the payment
+    const s4 = ops(payment({ paid_at: new Date('2026-12-04T10:00:00Z') }));
+    await expect(s4.svc.manualRefund(user, '0b7c6f2e-1d2a-4c3b-9e8f-7a6b5c4d3e2f', early)).rejects.toMatchObject({ code: 'VALIDATION_ERROR', extra: { fields: { refunded_on: expect.any(String) } } });
+  });
+
+  it('BE-A02-7: a violation of the unique index (two administrators at once) is the same 409 PAY-REFUND-REF-USED', async () => {
+    const t = ops(payment());
+    t.ds.transaction.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: '23505', constraint: 'payments_manual_refund_ref_uq' }));
+    await expect(t.svc.manualRefund(user, '0b7c6f2e-1d2a-4c3b-9e8f-7a6b5c4d3e2f', dto)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-REFUND-REF-USED', field: 'external_ref' } } });
+    const other = ops(payment());
+    other.ds.transaction.mockRejectedValueOnce(new Error('autre'));
+    await expect(other.svc.manualRefund(user, '0b7c6f2e-1d2a-4c3b-9e8f-7a6b5c4d3e2f', dto)).rejects.toThrow('autre');
+  });
+
+  it('BE-A02-12: the subscription effect is part of the refund (kept in raw.refund, kept choice and reason passed on, a_verifier flags the payment for review)', async () => {
+    const p = payment();
+    const t = ops(p);
+    await t.svc.manualRefund(user, p.id, { ...dto, keep_subscription: true, keep_reason: 'Geste commercial' });
+    expect(t.billing.refundEffectOnSubscription).toHaveBeenCalledWith(expect.anything(), p, { keep: true, reason: 'Geste commercial' }, user);
+    expect((p.raw as { refund: { keep_subscription: boolean; keep_reason: string } }).refund).toMatchObject({ keep_subscription: true, keep_reason: 'Geste commercial', subscription_effect: { kind: 'sans_objet' } });
+    const q = payment();
+    const u = ops(q);
+    u.billing.refundEffectOnSubscription.mockResolvedValueOnce({ ...effect, kind: 'a_verifier' });
+    await u.svc.manualRefund(user, q.id, dto);
+    expect(q.raw).toMatchObject({ needs_review: true });
   });
 
   it('the business date must be a real calendar date and not in the future in the country of the payment', async () => {
