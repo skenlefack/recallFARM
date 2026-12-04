@@ -3198,6 +3198,24 @@
             ],
             "type": "string"
           },
+          "received": {
+            "description": "Administration seulement : montant (unite mineure, null si illisible) et devise portes par l’evenement refuse (audit d’un refus pour montant)",
+            "properties": {
+              "amount_minor": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "currency": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
           "source": {
             "description": "Ecrite par l’API a l’enregistrement : webhook (notification du fournisseur), statut (requete de statut), operateur (decision d’un administrateur), client (confirmation explicite du payeur)",
             "enum": [

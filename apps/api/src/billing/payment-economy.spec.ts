@@ -9,7 +9,7 @@ import { isKept } from '../connectors/aggregator/kept';
 import { keepFields, parseStrictJson } from '../connectors/aggregator/strict-json';
 import { BillingService, keepCallbackFields, outcomeOfFailure, paymentEvents } from './billing.service';
 import { PaymentOpsService } from './payment-ops.service';
-import { PaymentProviderError } from './payment.providers';
+import { ConnectorPaymentProvider, PaymentProviderError } from './payment.providers';
 import { PAYMENT_WORKFLOW, paymentTransition } from './payment.workflows';
 
 describe('m-9: the admin journal keeps what a refused event carried', () => {
@@ -295,6 +295,7 @@ describe('status answer: the amount check never depends on where the connector i
 /* ------------------------------------------------------------------------------------------ B2: start-up without a route */
 
 import * as configModule from '../config';
+import { ConnectorRegistry } from '../connectors/connector-registry';
 import { RegistryAggregatorSource } from './aggregators/aggregator.source';
 import { PaymentRegistry } from './aggregators/aggregator.registry';
 
@@ -354,5 +355,28 @@ describe('m-3: a payment without a recorded version, for a code the database hol
     // A payment WITH a version is not flagged by one refusal.
     const withVersion = payment({ status: 'en_attente', connector: 'nokash', connector_version: 1, raw: {} } as Partial<Payment>);
     expect(await svc.checkOne(withVersion)).not.toBe('flagged');
+  });
+});
+
+describe('M1: a recorded version never reaches the providers file, whatever the source knows', () => {
+  const files = new ConnectorRegistry({
+    connectors: { filecon: { base_url: 'http://127.0.0.1:1', inbound_auth: { type: 'header', name: 'x', value: 'v' }, payment: { initiate: { url: '/p', result: { ref: 'r' } }, webhook: { status: 's', status_map: {} }, status: { method: 'GET', url: '/s/{{reference}}', result: { status: 's', status_map: {} } }, refund: { url: '/r', body: { k: '{{refund_id}}' } }, refund_status: { method: 'GET', url: '/rs/{{refund_id}}', result: { status: 's', status_map: {} } } } } },
+    routing: { payment: { mtn_momo: 'filecon' } },
+  });
+  // The source does NOT know the code (the first load failed and the fallback knew nothing): the version alone must close the door.
+  const blind = { knows: () => false, client: () => null, inboundCandidates: () => [], codes: () => [] };
+  const provider = new ConnectorPaymentProvider(files, blind);
+  const versioned = () => payment({ connector: 'filecon', connector_version: 3, raw: {}, provider_ref: 'T1' } as Partial<Payment>);
+
+  it('status, refund, refund status and its availability refuse or answer nothing for a payment that records a version', async () => {
+    await expect(provider.status(versioned())).rejects.toMatchObject({ code: 'not_configured', definitive: true });
+    await expect(provider.refund(versioned(), 'rid', 'why')).rejects.toMatchObject({ code: 'not_configured', definitive: true });
+    expect(await provider.refundStatus(versioned(), 'rid')).toBeNull();
+    expect(provider.refundStatusAvailable(versioned())).toBe(false);
+    await expect(provider.initiate(versioned(), { connector: 'filecon', version: 3 })).rejects.toMatchObject({ code: 'not_configured' });
+  });
+
+  it('the same payment without a version IS served by the file connector (a file payment): availability true', () => {
+    expect(provider.refundStatusAvailable(payment({ connector: 'filecon', connector_version: null, raw: {} } as Partial<Payment>))).toBe(true);
   });
 });
