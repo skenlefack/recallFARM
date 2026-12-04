@@ -3,17 +3,18 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setTransport, type Transport } from '../api/client';
 import type { PlatformRole } from '../api/types';
-import { resetAggregators } from '../mocks/aggregators';
+import { bumpRouting, resetAggregators } from '../mocks/aggregators';
 import { payments } from '../mocks/db';
 import { mockTransport } from '../mocks/server';
 import { expectNoSeriousViolations } from '../test/a11y';
 import { setLocale, t } from '../lib/i18n';
 import { failingTransport, login, logout, openAdmin } from './testkit';
 import { AGG_EN, AGG_FR } from './aggregators/i18n';
-import { aggregatorRights } from './aggregators/common';
+import { aggregatorError, aggregatorRights } from './aggregators/common';
+import { ApiError } from '../api/client';
 import { suggestCode } from './aggregators/CreateAggregator';
-import { manualRefundProblems } from './aggregators/ManualRefund';
-import { coverageKey, fromDraft, lostCoverage, routeProblems, toDraft } from './pages/PaymentRouting';
+import { localToday, manualRefundProblems } from './aggregators/ManualRefund';
+import { coverageKey, coverageLabel, duplicateRoutes, fromDraft, lostCoverage, routeProblems, toDraft } from './pages/PaymentRouting';
 import { paymentRights } from './pages/Payments';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -123,8 +124,21 @@ describe('fonctions pures du routage', () => {
     expect(suggestCode('', [])).toBe('agregateur');
   });
   it('remboursement manuel : bornes du fragment', () => {
-    expect(manualRefundProblems({ reason: 'ok!', ref: 'REF', date: '2026-12-01' })).toEqual({ reason: false, ref: false, date: false });
-    expect(manualRefundProblems({ reason: ' a ', ref: 'ab', date: '1/12/2026' })).toEqual({ reason: true, ref: true, date: true });
+    expect(manualRefundProblems({ reason: 'ok!', ref: 'REF', date: '2026-12-01' }, '2026-12-01')).toEqual({ reason: false, ref: false, date: false, future: false });
+    expect(manualRefundProblems({ reason: ' a ', ref: 'ab', date: '1/12/2026' }, '2026-12-01')).toEqual({ reason: true, ref: true, date: true, future: false });
+    expect(manualRefundProblems({ reason: 'ok!', ref: 'REF', date: '2026-12-02' }, '2026-12-01').future).toBe(true);
+    expect(localToday(new Date(2026, 0, 5))).toBe('2026-01-05');
+  });
+  it('libelles de couverture lisibles, doublons et messages de regles du contrat 0.5.0', () => {
+    expect(coverageLabel('*:mtn_momo')).toBe('Tous les pays · mtn momo');
+    expect(coverageLabel('CM:orange_money')).toMatch(/ · orange money$/);
+    expect(coverageLabel('CM:orange_money')).not.toContain('CM');
+    expect(coverageLabel('ZZZZ:x')).toContain('·'); // code de region inconnu du navigateur : le code est garde
+    const d = (c: string, m: string, a: string) => toDraft({ country: c || null, method: m, aggregator: a, priority: 5 });
+    expect(duplicateRoutes([d('', 'a', 'x'), d('', 'a', 'y'), d('', 'a', 'x'), d('CM', 'a', 'x')])).toEqual([3]);
+    for (const rule of ['PAY-AGG-CODE', 'PAY-AGG-CODE-TAKEN', 'PAY-REFUND-MANUAL-CONFLICT']) {
+      expect(aggregatorError(new ApiError(409, 'CONFLICT', 'brut', undefined, { rule }))).not.toBe('brut');
+    }
   });
   it('anglais complet : meme jeu de cles et aucune valeur vide', () => {
     expect(Object.keys(AGG_EN).sort()).toEqual(Object.keys(AGG_FR).sort());
@@ -184,67 +198,140 @@ describe('ecran de routage', () => {
     expect(screen.getByRole('button', { name: 'Enregistrer le routage' })).toBeDisabled();
   });
 
-  it('un moyen qui ne serait plus couvert demande une confirmation explicite', async () => {
+  it('un moyen qui ne serait plus couvert demande une confirmation, a refaire pour la liste du serveur', async () => {
     const user = userEvent.setup();
     openAdmin('/admin/routage');
     await screen.findByRole('table');
-    await user.click(screen.getByRole('button', { name: 'Retirer la route 1' })); // *:mtn_momo
+    await user.click(screen.getByRole('button', { name: 'Retirer la route 1' })); // tout pays : mtn_momo
     expect(await screen.findByText('Moyens qui ne seraient plus couverts')).toBeInTheDocument();
-    expect(screen.getAllByText('*:mtn_momo').length).toBeGreaterThan(0);
+    expect(screen.getAllByTitle('*:mtn_momo').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Tous les pays · mtn momo').length).toBeGreaterThan(0); // texte humain
     await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
     const dlg = await screen.findByRole('dialog');
     await user.type(within(dlg).getByLabelText('Motif'), 'Retrait volontaire');
     const confirm = within(dlg).getByRole('button', { name: 'Enregistrer' });
     expect(confirm).toBeDisabled();
-    await user.click(within(dlg).getByLabelText('Je laisse volontairement ces moyens sans route.'));
+    const box = within(dlg).getByLabelText('Je laisse volontairement ces moyens sans route.');
+    await user.click(box);
     expect(confirm).toBeEnabled();
     await user.click(confirm);
+    // le serveur compte par pays (CM:mtn_momo) : la liste change, la confirmation donnee ne vaut plus
+    expect(await within(dlg).findByText(/ne seraient plus couverts : confirmez/)).toBeInTheDocument();
+    expect(within(dlg).getByTitle('CM:mtn_momo')).toBeInTheDocument();
+    expect(box).not.toBeChecked();
+    expect(within(dlg).getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
+    await user.click(box);
+    await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
     expect(await screen.findByText('Routage enregistré.')).toBeInTheDocument();
     expect(screen.getAllByRole('row')).toHaveLength(3);
   });
 
-  it('le serveur refuse la couverture : message de la regle et case de confirmation proposee', async () => {
+  it('le serveur refuse la couverture avec d’autres moyens : case decochee tant que la liste complete n’est pas reconfirmee', async () => {
     const user = userEvent.setup();
-    // le serveur voit un moyen en plus que la page (table modifiee ailleurs sans changer de generation)
-    const sneaky: Transport = (m, u, i) => {
-      if (m === 'PUT' && u.endsWith('/admin/payment-routing')) {
-        return Promise.resolve(json(422, { error: { code: 'BUSINESS_RULE', message: 'Couverture', details: { rule: 'PAY-ROUTE-COVERAGE', uncovered: ['SN:orange_money'] } } }));
-      }
-      return mockTransport(m, u, i);
-    };
     openAdmin('/admin/routage');
     await screen.findByRole('table');
-    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
-    await user.type(screen.getByLabelText('Moyen de la route 4'), 'carte');
-    await user.selectOptions(screen.getByLabelText('Agrégateur de la route 4'), 'nokash');
-    setTransport(sneaky);
+    await user.click(screen.getByRole('button', { name: 'Retirer la route 1' }));
+    setTransport((m, u, i) =>
+      m === 'PUT' && u.endsWith('/admin/payment-routing')
+        ? Promise.resolve(json(422, { error: { code: 'BUSINESS_RULE', message: 'Couverture', details: { rule: 'PAY-ROUTE-COVERAGE', uncovered: ['SN:orange_money', 'CM:mtn_momo'] } } }))
+        : mockTransport(m, u, i),
+    );
     await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
     const dlg = await screen.findByRole('dialog');
     await user.type(within(dlg).getByLabelText('Motif'), 'Essai de couverture');
+    await user.click(within(dlg).getByLabelText('Je laisse volontairement ces moyens sans route.'));
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
-    expect(await within(dlg).findByText(/ne seraient plus couverts : confirmez/)).toBeInTheDocument();
-    expect(within(dlg).getByText('SN:orange_money')).toBeInTheDocument();
+    expect(await within(dlg).findByTitle('SN:orange_money')).toBeInTheDocument();
+    expect(within(dlg).getByTitle('CM:mtn_momo')).toBeInTheDocument();
+    expect(within(dlg).getByLabelText('Je laisse volontairement ces moyens sans route.')).not.toBeChecked();
     expect(within(dlg).getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
   });
 
-  it('table modifiee entre-temps : message, rechargement, le brouillon repart du serveur', async () => {
+  it('table modifiee par un autre administrateur : refus a l’enregistrement, la table est rechargee et la ligne ajoutee disparait', async () => {
     const user = userEvent.setup();
     openAdmin('/admin/routage');
     await screen.findByRole('table');
     await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
     await user.type(screen.getByLabelText('Moyen de la route 4'), 'carte');
     await user.selectOptions(screen.getByLabelText('Agrégateur de la route 4'), 'nokash');
-    setTransport((m, u, i) =>
-      m === 'PUT' && u.endsWith('/admin/payment-routing')
-        ? Promise.resolve(json(409, { error: { code: 'CONFLICT', message: 'Obsolète', details: { rule: 'PAY-ROUTE-STALE' } } }))
-        : mockTransport(m, u, i),
-    );
+    expect(screen.getAllByRole('row')).toHaveLength(5);
+    bumpRouting(); // un autre administrateur a change la table : la generation du serveur n'est plus celle du brouillon
     await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
     const dlg = await screen.findByRole('dialog');
     await user.type(within(dlg).getByLabelText('Motif'), 'Essai concurrent');
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
     expect(await screen.findByText(/La table a changé entre-temps/)).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3)); // ligne 4 disparue, table du serveur (2 routes)
+    expect(screen.queryByLabelText('Moyen de la route 4')).not.toBeInTheDocument();
+  });
+
+  it('un brouillon modifie est garde quand la vue change (arret global, actualiser) et dit pourquoi', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/routage');
+    await screen.findByRole('table');
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+    await user.type(screen.getByLabelText('Moyen de la route 4'), 'carte');
+    // arret global : la generation change, pas les routes
+    await user.click(screen.getByRole('button', { name: 'Arrêt global' }));
+    const dlg = await screen.findByRole('dialog');
+    await user.type(within(dlg).getByLabelText('Motif'), 'Incident');
+    await user.click(within(dlg).getByRole('button', { name: 'Arrêter tous les paiements' }));
+    await screen.findByText('Paiements arrêtés.');
+    expect(screen.getAllByRole('row')).toHaveLength(5);
+    expect(screen.getByLabelText('Moyen de la route 4')).toHaveValue('carte');
+    // un autre administrateur change la table, puis « Actualiser » : brouillon garde et avis
+    bumpRouting();
+    await user.click(screen.getByRole('button', { name: 'Actualiser' }));
+    expect(await screen.findByText('La table a changé, vos changements sont gardés.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Moyen de la route 4')).toHaveValue('carte');
+    // « Annuler les changements » repart du serveur et efface l'avis
+    await user.click(screen.getByRole('button', { name: 'Annuler les changements' }));
+    expect(screen.queryByText('La table a changé, vos changements sont gardés.')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('row')).toHaveLength(3);
+  });
+
+  it('route en double : refusee avant l’envoi', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/routage');
+    await screen.findByRole('table');
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+    await user.type(screen.getByLabelText('Pays de la route 4'), 'cm');
+    await user.type(screen.getByLabelText('Moyen de la route 4'), 'orange_money');
+    await user.selectOptions(screen.getByLabelText('Agrégateur de la route 4'), 'nokash');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
+    expect(await screen.findByText(/Route 4 : la même route .* existe déjà/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('valeurs inconnues de l’API : texte de repli, jamais une cle brute (fr et en)', async () => {
+    const odd: Transport = (m, u, i) => {
+      if (m === 'GET' && u.endsWith('/admin/payment-routing')) return Promise.resolve(json(200, { source: 'inedite', generation: 1, routes: [], settings: {}, halted: null }));
+      if (m === 'GET' && u.endsWith('/admin/payment-aggregators')) {
+        return Promise.resolve(json(200, { data: [{ code: 'x', label: 'Xagg', source: 'admin', state: 'actif', mode: 'futur', methods: [], routed_for: [], is_default: false, health: { breaker: 'ferme' }, unavailable: { reason: 'raison_future' } }] }));
+      }
+      return mockTransport(m, u, i);
+    };
+    for (const loc of ['fr', 'en'] as const) {
+      setLocale(loc);
+      setTransport(odd);
+      const { unmount } = openAdmin('/admin/agregateurs');
+      await screen.findByText('Xagg');
+      expect(document.body.textContent).toContain(loc === 'fr' ? 'Raison non reconnue, voir le journal.' : 'Unrecognised reason, see the journal.');
+      expect(document.body.textContent).toContain(loc === 'fr' ? 'Mode non reconnu' : 'Unrecognised mode');
+      expect(document.body.textContent).not.toMatch(/agg\.(unavailable|mode)\./);
+      unmount();
+      const r = openAdmin('/admin/routage');
+      await screen.findByText(loc === 'fr' ? 'Origine de la table non reconnue.' : 'Unrecognised origin of the table.');
+      expect(document.body.textContent).not.toMatch(/route\.source\./);
+      r.unmount();
+    }
+  });
+
+  it('la raison rechargement_echoue du contrat a un texte', async () => {
+    expect(t('agg.unavailable.rechargement_echoue')).toBe('rechargement en échec');
+    setLocale('en');
+    expect(t('agg.unavailable.rechargement_echoue')).not.toBe('agg.unavailable.rechargement_echoue');
   });
 
   it('annuler les changements remet la table du serveur', async () => {
@@ -275,7 +362,7 @@ describe('ecran de routage', () => {
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
     // *:mtn_momo est devenu SN:mtn_momo : la couverture de *:mtn_momo est perdue, la case est exigee
     await waitFor(() => expect(within(dlg).getByRole('button', { name: 'Enregistrer' })).toBeDisabled());
-    expect(within(dlg).getByText('*:mtn_momo')).toBeInTheDocument();
+    expect(within(dlg).getByTitle('*:mtn_momo')).toBeInTheDocument();
   });
 
   it('chargement, erreur avec reessai et table vide', async () => {
@@ -423,6 +510,30 @@ describe('creation depuis un modele', () => {
     expect(await within(dlg).findByLabelText('Modèle')).toBeInTheDocument();
   });
 
+  it('erreur de code renvoyee par le serveur : affichee une seule fois', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/agregateurs');
+    await user.click(await screen.findByRole('button', { name: 'Nouvel agrégateur' }));
+    const dlg = await screen.findByRole('dialog');
+    await user.selectOptions(await within(dlg).findByLabelText('Modèle'), 'nokash');
+    await user.type(within(dlg).getByLabelText(/Identifiant marchand/), 'rf');
+    setTransport((m, u, i) =>
+      m === 'POST' && u.endsWith('/admin/payment-aggregators') ? Promise.resolve(json(422, { error: { code: 'VALIDATION_ERROR', message: 'Invalide', fields: { code: 'Code déjà réservé' } } })) : mockTransport(m, u, i),
+    );
+    await user.click(within(dlg).getByRole('button', { name: 'Créer le brouillon' }));
+    await within(dlg).findByText('Code déjà réservé');
+    expect(within(dlg).getAllByText(/Code déjà réservé/)).toHaveLength(1);
+  });
+
+  it('bouton Creer desactive quand les modeles sont en erreur ou absents', async () => {
+    const user = userEvent.setup();
+    setTransport((m, u, i) => (u.endsWith('/admin/payment-templates') ? Promise.resolve(json(200, { data: [] })) : mockTransport(m, u, i)));
+    openAdmin('/admin/agregateurs');
+    await user.click(await screen.findByRole('button', { name: 'Nouvel agrégateur' }));
+    await screen.findByText('Aucun modèle');
+    expect(screen.getByRole('button', { name: 'Créer le brouillon' })).toBeDisabled();
+  });
+
   it('erreur du serveur sur les modeles : reessai ; liste vide : message', async () => {
     const user = userEvent.setup();
     setTransport((m, u, i) => (u.endsWith('/admin/payment-templates') ? Promise.resolve(json(500, { code: 'SRV', message: 'Panne' })) : mockTransport(m, u, i)));
@@ -472,6 +583,71 @@ describe('remboursement manuel (fiche d’un paiement)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await user.selectOptions(screen.getByLabelText('Statut'), 'rembourse');
     expect((await screen.findAllByRole('button', { name: /Détails du paiement/ })).length).toBeGreaterThan(1);
+  });
+
+  it('date du jour en borne haute, date future refusee', async () => {
+    const { user, detail } = await openConfirmed();
+    await user.click(within(detail).getByRole('button', { name: 'Remboursement manuel' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Remboursement manuel' });
+    const date = within(dlg).getByLabelText('Date du versement');
+    expect(date).toHaveAttribute('max', localToday());
+    await user.type(within(dlg).getByLabelText('Référence du versement'), 'NK-REF-F');
+    await user.type(within(dlg).getByLabelText('Motif'), 'Test');
+    await user.type(date, '2999-01-01');
+    await user.click(within(dlg).getByRole('button', { name: 'Enregistrer le remboursement' }));
+    expect(await within(dlg).findByText('La date ne peut pas être dans le futur.')).toBeInTheDocument();
+  });
+
+  it('double clic : un seul envoi', async () => {
+    const { user, detail } = await openConfirmed();
+    await user.click(within(detail).getByRole('button', { name: 'Remboursement manuel' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Remboursement manuel' });
+    await user.type(within(dlg).getByLabelText('Référence du versement'), 'NK-REF-D');
+    await user.type(within(dlg).getByLabelText('Date du versement'), '2026-12-01');
+    await user.type(within(dlg).getByLabelText('Motif'), 'Double clic');
+    let posts = 0;
+    setTransport((m, u, i) => {
+      if (m === 'POST' && u.endsWith('/manual-refund')) posts++;
+      return mockTransport(m, u, i);
+    });
+    const btn = within(dlg).getByRole('button', { name: 'Enregistrer le remboursement' });
+    await user.dblClick(btn);
+    await screen.findByText('Remboursement enregistré.');
+    expect(posts).toBe(1);
+  });
+
+  it('erreurs du serveur par champ : texte rattache au champ, sans nom technique', async () => {
+    const { user, detail } = await openConfirmed();
+    await user.click(within(detail).getByRole('button', { name: 'Remboursement manuel' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Remboursement manuel' });
+    setTransport((m, u, i) =>
+      u.endsWith('/manual-refund') ? Promise.resolve(json(422, { error: { code: 'VALIDATION_ERROR', message: 'Champs invalides.', fields: { external_ref: 'Référence déjà utilisée', refunded_on: 'Date hors période' } } })) : mockTransport(m, u, i),
+    );
+    await user.type(within(dlg).getByLabelText('Référence du versement'), 'NK-REF-X');
+    await user.type(within(dlg).getByLabelText('Date du versement'), '2026-12-01');
+    await user.type(within(dlg).getByLabelText('Motif'), 'Erreur de champ');
+    await user.click(within(dlg).getByRole('button', { name: 'Enregistrer le remboursement' }));
+    expect(await within(dlg).findByText('Référence déjà utilisée')).toBeInTheDocument();
+    expect(within(dlg).getByText('Date hors période')).toBeInTheDocument();
+    expect(within(dlg).getByLabelText('Référence du versement')).toHaveAttribute('aria-invalid', 'true');
+    expect(dlg.textContent).not.toMatch(/external_ref|refunded_on/);
+  });
+
+  it('409 deja rembourse : message de la regle et liste des paiements rechargee', async () => {
+    const { user, detail } = await openConfirmed();
+    await user.click(within(detail).getByRole('button', { name: 'Remboursement manuel' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Remboursement manuel' });
+    let lists = 0;
+    setTransport((m, u, i) => {
+      if (m === 'GET' && /\/admin\/payments(\?|$)/.test(u)) lists++;
+      return u.endsWith('/manual-refund') ? Promise.resolve(json(409, { error: { code: 'CONFLICT', message: 'brut', details: { rule: 'PAY-REFUND-MANUAL-CONFLICT' } } })) : mockTransport(m, u, i);
+    });
+    await user.type(within(dlg).getByLabelText('Référence du versement'), 'NK-REF-Y');
+    await user.type(within(dlg).getByLabelText('Date du versement'), '2026-12-01');
+    await user.type(within(dlg).getByLabelText('Motif'), 'Conflit');
+    await user.click(within(dlg).getByRole('button', { name: 'Enregistrer le remboursement' }));
+    expect(await within(dlg).findByText(/déjà remboursé avec une autre référence/)).toBeInTheDocument();
+    await waitFor(() => expect(lists).toBeGreaterThan(0));
   });
 
   it('refus du serveur : message de la regle, la fenetre reste ouverte', async () => {
