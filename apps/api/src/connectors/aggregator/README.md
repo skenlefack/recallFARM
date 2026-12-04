@@ -33,6 +33,15 @@ une fois valides par `../aggregator-validation.ts` (I-06). Aucun code propre a u
 - Erreur avant tout envoi (garde, reference absente, cle maitresse absente) = `indisponible` : rien n'a pu etre debite.
 - Rappel : corps reduit a `keep_fields` avant stockage et journal (N13) ; un evenement (`dedupe`) traite une fois (7 jours).
 
+## Changement de comportement des connecteurs fichier (N3, revue m5)
+Un connecteur fichier (ADR-002) SANS `payment.initiate.outcome` ne lit plus un 2xx dont le controle `success.path` echoue comme un refus :
+l'issue est inconnue, le paiement reste `en_attente` (PAY-PENDING) jusqu'au rappel, au statut ou a l'expiration. Seul un 4xx reste un refus.
+Pour qu'un refus metier en 2xx libere le payeur tout de suite, ajouter `outcome` (classes `refus_sur`/`indisponible`) au connecteur.
+
+## La base l'emporte (ADR-017 D1, revue M2)
+Un code connu en base (`AggregatorSource.knows`), quel que soit son etat, n'est JAMAIS servi par le connecteur fichier du meme nom : agregateur
+suspendu ou indisponible = refus definitif sans appel (`suspended`) a l'initiation, au statut et au remboursement, 401 au rappel.
+
 ## Tests
 `npm test -- src/connectors/aggregator src/billing/payment.providers` ; e2e (serveur NOKASH simule, garde reelle, base) :
 `TEST_DATABASE_URL=... npm run test:e2e -- test/aggregator-nokash`. Aides de test : `src/testing/nokash-kit.ts` (cles fictives, exclu du build).
