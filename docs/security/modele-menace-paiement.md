@@ -112,10 +112,12 @@ non la fusion de cette vague.
 
 ## Vague 2 : routes de secrets (S-04) et tests négatifs de bout en bout (S-03)
 
-Code : `apps/api/src/billing/aggregators/secrets.{rules,box,service,controller}.ts` (chemin accordé par backend-economie-reseau),
-liaison dans `aggregators.module.ts`. Tests : `secrets.spec.ts` (26 cas, 100 % des lignes et des branches de `secrets.rules.ts`
-et `secrets.box.ts`), `test/sec-payment-secrets.e2e-spec.ts` (18 cas, API réelle et vrai coffre), `test/sec-paiement-s03.e2e-spec.ts`
-(7 cas verts), `test/sec-paiement-s03.attente-e2e.ts` (16 cas en attente, hors suite, rouges pour la bonne raison).
+Code : `apps/api/src/billing/aggregators/secrets.{rules,box,service,controller,throttler}.ts` (chemin accordé par backend-economie-reseau),
+liaison dans `aggregators.module.ts`. Tests : `secrets.spec.ts` (29 cas, 100 % des lignes et des branches de `secrets.rules.ts`
+et `secrets.box.ts`), `test/sec-payment-secrets.e2e-spec.ts` (21 cas, API réelle et vrai coffre), `test/sec-paiement-s03.e2e-spec.ts`
+(8 cas), `test/sec-paiement-s03-attente.e2e-spec.ts` (16 cas en `it.failing`). Couverture fusionnée de `secrets*` : lignes 100 %,
+branches 176/181 ; les 5 restantes sont les gardes `typeof X === "function"` émises par TypeScript pour les métadonnées des
+constructeurs Nest (inatteignables).
 
 ### Flux nouveaux
 
@@ -153,16 +155,24 @@ et `secrets.box.ts`), `test/sec-payment-secrets.e2e-spec.ts` (18 cas, API réell
 | Divulgation (I), A2 | Exfiltrer une variable de l'application (`JWT_ACCESS_SECRET`) par import-env | Seuls les `fields[].env` du modèle sont lus ; nom hors modèle : 422 `non_declaree` | S-03 « un nom hors du modele (jwt_access_secret) : 422 non_declaree » ; e2e « nom sans variable declaree » |
 | Divulgation (I), A2 | Écrire le secret en clair dans le descripteur (R3) | Refus à la définition du secret (`PAY-AGG-LITERAL-SECRET`, chemins) ; au dépôt d'une version : validateur I-06 (liaison en attente) | e2e « R3 : une valeur deja ecrite en clair dans le brouillon est refusee » ; attente « R3 : la valeur d un secret deja defini ecrite en clair » |
 | Répudiation (R) | « Je n'ai pas posé ce secret » | `set_by`, `set_at` immuables (déclencheur), ligne `audit_log` dans la même transaction | e2e « audit {nom, generation, kid} » |
-| Déni de service (D) | Écritures en rafale (session volée) | `@Throttle` sur PUT et import-env (max(30, THROTTLE_LIMIT/10) par minute), valeur bornée à 4 096 octets, 20 noms par import | revue du code ; borne de taille : e2e « 4097 » |
+| Déni de service (D) | Écritures en rafale (session volée, plusieurs adresses) | `PaymentSecretsThrottlerGuard` par utilisateur (`user:<id>`, max(10, THROTTLE_LIMIT/30) par minute) en plus de la limite globale par adresse ; valeur bornée à 4 096 octets, 20 noms par import | unitaire « per-user limit of the secret writes » ; borne de taille : e2e « 4097 » |
+| Élévation (E), A2 | Activer un descripteur qui n'a passé que le contrôle structurel (R1, R3, R4, R9 non vérifiés) | Verrou fail-closed : `submit` et `activate` répondent 422 `PAY-AGG-VALIDATOR-INCOMPLETE` tant que le validateur lié n'a pas `isComplete = true` (I-06) | S-03 « validateur structurel lie : submit 422 », « activation encore verrouillee sans validateur complet » |
+| Divulgation (I), A2 | Génération « magasin » posée alors que le brouillon lit encore `${env:X}` (vue trompeuse, génération jamais figée) | PUT refusé : 422 `PAY-AGG-ENV-FORBIDDEN` (importer ou remplacer la référence d'abord) | e2e « nom, champ inconnu… » (cas M2) |
+| Divulgation (I), A2 | Importer une variable de l'application déclarée par un modèle (PAY-SEC-11) | Variable exigée dans `PAYMENT_ENV_ALLOWLIST` et hors liste noire (`JWT_*`, `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `PAYMENT_WEBHOOK_SECRET`, `PAYMENT_SECRETS_KEYRING_FILE`, `REDIS_URL`, `*_PASSWORD`) | unitaire « defence in depth of import-env », e2e (deny_key, other_key) |
+| Altération (T) | Réimport qui écrase en silence une valeur du magasin (R6 « import unique ») | 409 `PAY-AGG-STATE` `deja_au_magasin` si le nom a déjà une génération (magasin du brouillon ou en vigueur) ; seul le rejeu du même import sur le même brouillon est idempotent | e2e « import unique (R6) » (2 cas) |
+| Divulgation (I), A4 | Modèle nommé mais illisible : repli silencieux sur « tout nom référencé » | 422 `PAY-AGG-TEMPLATE`, un avertissement avec le code seul | unitaire « named template unreadable » |
+| Divulgation (I), A4 | Valeur dans la pile d'une erreur interne (500) journalisée | Le coffre et le service ne citent jamais la valeur ; e2e avec journal ACTIF (`useLogger`) | e2e « erreur interne… 500 journalise AVEC sa pile, sans la valeur », « aucun journal ni sortie… » |
 | Déni de service (D) | Trousseau absent ou invalide | Démarrage normal ; écriture refusée (422 `PAY-AGG-KEYRING`), rien n'est stocké en clair ; un seul avertissement avec le code | unitaire « configured but unusable », e2e « cle maitresse absente : 422 PAY-AGG-KEYRING » |
-| SSRF, Divulgation, A2 et A3 | R1, R9, R4, R6 au dépôt et à l'exécution ; réponse qui renvoie la valeur encodée, en majuscules ou tronquée ; DNS privé, NAT64, `::ffff:`, redirection, `token_url`, URL absolue ; test payant sur un brouillon ; clé en double échappée ; nom et courriel dans `raw` | Validateur I-06, résolveur restreint I-01, garde S-02 branchée par I-09, exécuteur I-07 sans message de l'agrégateur, analyseur I-03, `keep_fields` B-08 | `test/sec-paiement-s03.attente-e2e.ts` (16 cas, rouges aujourd'hui : « Tests en attente ») ; garde déjà prouvée en unitaire (`egress-guard.spec.ts`) |
+| SSRF, Divulgation, A2 et A3 | R1, R9, R4, R6 au dépôt et à l'exécution ; réponse qui renvoie la valeur encodée, en majuscules ou tronquée ; DNS privé, NAT64, `::ffff:`, redirection, `token_url`, URL absolue ; test payant sur un brouillon ; clé en double échappée ; nom et courriel dans `raw` | Validateur I-06, résolveur restreint I-01, garde S-02 branchée par I-09, exécuteur I-07 sans message de l'agrégateur, analyseur I-03, `keep_fields` B-08 | `test/sec-paiement-s03-attente.e2e-spec.ts` (16 cas en `it.failing` : « Tests en attente ») ; garde déjà prouvée en unitaire (`egress-guard.spec.ts`) |
 
-### Tests en attente (hors suite, aucun `.skip`)
+### Tests en attente (dans la suite, en `it.failing`, aucun `.skip`)
 
-`apps/api/test/sec-paiement-s03.attente-e2e.ts` : type-checké et linté avec `apps/api` (`npm run lint`, `tsconfig.test.json`), lancé
-à la demande par `npx jest --config test/jest-e2e.config.js --runInBand --testRegex 'test/sec-paiement-s03\.attente-e2e\.ts$'`.
-Un descripteur de référence validé par I-06 garantit que chaque refus attendu vient de la règle visée ; les tests de rappel ont un
-témoin (rappel valide accepté) pour qu'un 401 ne prouve rien par accident. État au 2026-12-04 : 16 rouges.
+`apps/api/test/sec-paiement-s03-attente.e2e-spec.ts` tourne avec la suite e2e. Chaque test est un `it.failing` (Jest 29.7) : la suite
+reste verte tant que la fonction manque, et devient rouge le jour où la tâche est livrée (passer alors `it.failing` en `it` et le
+ranger dans `sec-paiement-s03.e2e-spec.ts`). Les préparations sont dans `beforeAll` (qui, lui, doit réussir) pour que seul le refus
+attendu puisse faire échouer un test. Un descripteur de référence validé par I-06 garantit que chaque refus vient de la règle visée ;
+les tests de rappel ont un témoin. Raisons vérifiées le 2026-12-04 (copie temporaire en `it`) : 5 fois 200 au lieu de 422, 1 fois 404,
+8 fois « I-09 non branche », 2 fois 401 au témoin.
 
 | Bloc | Rouge aujourd'hui parce que | Vert avec |
 |---|---|---|
@@ -172,6 +182,13 @@ témoin (rappel valide accepté) pour qu'un 401 ne prouve rien par accident. Ét
 | Clé en double échappée (1) ; nom et courriel hors de `raw` (1) | agrégateur en base inconnu du registre : 401 au témoin | B-02 + I-03 ; B-02 + B-08 |
 
 ### Données personnelles et conservation (S-04)
+
+Le déclencheur `rf_payment_secret_guard` (B-01) refuse DELETE et TRUNCATE, et toute mise à jour sauf celle des colonnes `kid` et
+`envelope` ; dans `envelope`, il n'admet de changement que sur les parties 2 à 4 (kid, IV de la DEK, DEK enveloppée) : les parties 5
+et 6 (IV et chiffré de la valeur) doivent rester identiques. Le contrôle « chiffré inchangé au rewrap » existe donc déjà en base ; le
+rewrap ne peut pas remplacer une valeur, seulement ré-envelopper sa DEK (GCM vérifie ensuite que la DEK ouvre bien ce chiffré).
+
+### Données personnelles
 
 Les routes de secrets ne traitent aucune donnée personnelle du payeur. Elles conservent l'identifiant (UUID) de l'administrateur
 auteur (`set_by`, `audit_log.actor_id`) aussi longtemps que la génération et le journal ; rien d'autre. Les variables `NOKASH_*`
@@ -184,10 +201,12 @@ sont purgées de `connectors.env` après import et test réussi (runbook D-01, Q
 | PAY-SEC-01 | **élevé** (ouvert) | Garde de sortie toujours non branchée (I-09) : prouvé par 8 tests en attente. | Inchangé : bloque l'activation de descripteurs écrits dans l'admin (B-02), pas la fusion de S-04. |
 | PAY-SEC-09 | **élevé** (ouvert) | `DESCRIPTOR_VALIDATOR` est lié au validateur structurel : un administrateur peut déposer `${env:JWT_ACCESS_SECRET}`, `${secret:}` hors `secret_paths`, une valeur de secret en clair ou une URL hors liste. Aucune résolution n'a lieu aujourd'hui (registre B-02 non branché) : aucune fuite possible à ce jour. | **Bloquant pour activer un agrégateur en base** : lier I-06 (avec `secretValues` et `importedSecrets`) avant B-02. Demande dans requests.md. Prouvé par 5 tests en attente. |
 | PAY-SEC-10 | moyen | Le harnais de QA (`tests/e2e/payment-aggregators/harness.ts`) prévoit de remplacer `fetch` par celui du simulateur : la garde de sortie serait contournée et aucun e2e ne la prouverait. | Jeton `PAYMENT_EGRESS_DEPS` (egress-guard.ts) à fournir par I-09 ; le simulateur passe par `resolve` et les crochets `test` (refusés hors NODE_ENV=test). Demande dans requests.md. |
-| PAY-SEC-11 | faible | Un modèle qui déclarerait `env: JWT_ACCESS_SECRET` permettrait de l'importer (R1 admet les variables déclarées par le modèle). Les modèles sont des fichiers de déploiement relus, pas des écritures d'administrateur. | Proposer que la validation des modèles refuse une variable hors `PAYMENT_ENV_ALLOWLIST` (D-01, I-06). |
+| PAY-SEC-11 | ~~faible~~ traité | Un modèle qui déclarerait `env: JWT_ACCESS_SECRET` permettait de l'importer. | Défense en profondeur dans le service : `PAYMENT_ENV_ALLOWLIST` exigée et liste noire (revue S-04, mineur 4). |
+| PAY-SEC-14 | ~~majeur~~ traité | Lier `PAYMENT_INTEGRITY` au coffre levait le seul verrou qui empêchait d'activer un descripteur validé structurellement (revue S-04, M1). | Verrou `isComplete` (422 `PAY-AGG-VALIDATOR-INCOMPLETE`) ; B-02 doit lier le validateur complet ET revalider chaque version active au chargement (requests.md). |
+| PAY-SEC-15 | faible | R6 « aucun `${env:}` après import » au dépôt d'une version dépend de la liaison I-06 (`importedSecrets`) ; la route d'import, elle, refuse déjà tout réimport (409). | Couvert par le test en attente « R6 : apres import… ». |
 | PAY-SEC-12 | faible | Rejouer un PUT de secret crée une nouvelle génération (journalisée, sans effet tant que le brouillon n'est pas activé). | Accepté : comparer à la valeur précédente exigerait de la déchiffrer. |
 | PAY-SEC-13 | faible | La fiche d'agrégateur de B-03 (`GET .../{code}`, `secrets[]`) prend pour génération en vigueur la plus récente des versions en vigueur, alors que `GET .../secrets` donne celle figée par la version active (ce qui s'exécute). | Demande d'alignement à backend-economie-reseau (requests.md). |
 
-Aucun constat critique. Deux constats élevés, tous deux bloquants pour l'**activation** d'agrégateurs en base (B-02), pas pour
+Aucun constat critique. Après la revue, deux constats élevés restent ouverts (PAY-SEC-01, PAY-SEC-09), tous deux bloquants pour l'**activation** d'agrégateurs en base (B-02), pas pour
 la fusion de S-04 et S-03 : les routes de secrets n'ouvrent aucune résolution ni aucun appel sortant. `npm audit --omit=dev` :
 13 avis modérés, inchangés depuis PAY-SEC-04 ; aucune dépendance ajoutée.
