@@ -156,7 +156,7 @@ describe('PA-12 : refus a l\'API des descripteurs qui exfiltrent (codes du fragm
   it('R8 : failover true -> refuse', async () => {
     const d = descriptorWithSecrets() as D;
     d.payment.initiate.outcome.rules[0].failover = true;
-    const r = await expectRule(d, 'PAY-AGG-INVALID'); // R8 : code suppose (Q-QA-03) ; la cause doit etre nommee
+    const r = await expectRule(d, 'PAY-AGG-INVALID'); // R8 : code suppose (Q-QA-PAY-03) ; la cause doit etre nommee
     expect(JSON.stringify(r.body.error.fields ?? r.body.error.details)).toContain('failover');
   });
   it('ops (ecriture) et eleveur : 403 sur la creation d\'une version', async () => {
