@@ -86,9 +86,15 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
     );
     await q.query(`CREATE INDEX IF NOT EXISTS payments_connector_ref_idx ON payments (connector, provider_ref) WHERE provider_ref IS NOT NULL`);
     await q.query(`CREATE INDEX IF NOT EXISTS payments_connector_created_idx ON payments (connector, created_at)`);
+    // One external reference designates ONE manual refund (BE-A02-7): the filter key of `manualRefund` on ~600 000 payments a year, and the last
+    // word under a race (two administrators at once: 23505 -> 409 PAY-REFUND-REF-USED).
+    await q.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS payments_manual_refund_ref_uq ON payments ((raw->'refund'->>'external_ref')) WHERE raw->'refund'->>'manual' = 'true'`,
+    );
   }
 
   async down(q: QueryRunner): Promise<void> {
+    await q.query(`DROP INDEX IF EXISTS payments_manual_refund_ref_uq`);
     await q.query(`DROP INDEX IF EXISTS payments_connector_created_idx`);
     await q.query(`DROP INDEX IF EXISTS payments_connector_ref_idx`);
     // Nothing is lost: what the columns know goes back where the previous code reads it.

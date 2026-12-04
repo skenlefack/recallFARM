@@ -36,7 +36,7 @@ import { Limits, RouteRow } from './payment-routing.logic';
 export const CACHE_MS = 2000;
 
 /** The four values of the contract (`AggregatorSummaryView.unavailable.reason`): no other value is ever emitted. */
-export type UnavailableReason = 'cle_maitresse_absente' | 'integrite_invalide' | 'secret_indechiffrable' | 'rechargement_echoue';
+export type UnavailableReason = 'cle_maitresse_absente' | 'integrite_invalide' | 'secret_indechiffrable' | 'descripteur_invalide' | 'rechargement_echoue';
 
 export interface LoadedConnector {
   code: string;
@@ -273,6 +273,11 @@ export class PaymentRegistry implements OnModuleInit, OnModuleDestroy {
     return s.versions.get(`${code}@${version}`) ?? this.onDemand.get(`${code}@${version}`) ?? null;
   }
 
+  /** Codes of the connectors of the providers file that carry a payment section (whether or not a database code masks them). */
+  fileConnectorCodes(): string[] {
+    return Object.entries(this.file.config.connectors).filter(([, c]) => c.payment).map(([name]) => name);
+  }
+
   /** True when `code` exists in the database, WHATEVER its state: the database wins over a file connector of the same name (D1). Synchronous, from the last registry. */
   knows(code: string): boolean {
     return this.snap?.knownCodes.has(code) ?? false;
@@ -474,8 +479,8 @@ export class PaymentRegistry implements OnModuleInit, OnModuleDestroy {
     });
     if (issues.length) {
       this.log.error(`ALERTE agregateur ${a.code} v${v.version} : descripteur actif invalide (${issues.length} point(s), ex. ${issues[0].rule} a ${issues[0].path || 'racine'}) : indisponible`);
-      // Closest value of the contract: the version could not be loaded (the alert line names the rule that refused it).
-      return { reason: 'rechargement_echoue' };
+      // The validator refused the active version at load: its own reason (the alert line names the rule); `rechargement_echoue` stays for the other causes.
+      return { reason: 'descripteur_invalide' };
     }
     try {
       // Execution client of the version (I-09): references resolved by the restricted resolver (R1, R9 at run time, no environment: the

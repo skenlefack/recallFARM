@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Inject, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 import type { Response } from 'express';
 import { AuthUser, CurrentUser, hasPlatformRole } from '../../common/auth';
 import { Errors } from '../../common/errors';
@@ -22,6 +22,8 @@ export class AggregatorCreateDto {
   @ApiPropertyOptional() @ValidateIf((o: AggregatorCreateDto) => o.source === 'modele') @IsString() template_code?: string;
   @ApiPropertyOptional() @ValidateIf((o: AggregatorCreateDto) => o.source === 'fichier') @IsString() file_connector?: string;
   @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string', maxLength: 500 } }) @IsOptional() @IsObject() params?: Record<string, string>;
+  @ApiPropertyOptional({ default: false, description: 'A mettre a true pour creer en base un code deja porte par un connecteur du fichier : des la creation (meme en brouillon) ce connecteur n’est plus servi et ses moyens ferment jusqu’a l’activation et l’ecriture de la table (D1). Sans lui : 409 PAY-AGG-CODE, details.reason = fichier.' })
+  @IsOptional() @IsBoolean() mask_file_connector?: boolean;
 }
 
 export class AggregatorPatchDto {

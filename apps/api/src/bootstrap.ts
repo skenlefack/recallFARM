@@ -34,6 +34,7 @@ export function configureApp(app: NestExpressApplication): void {
   // First middleware: also observes what the body parser refuses (400 invalid JSON, 413) and the requests dropped by the client.
   app.use(httpMetricsMiddleware(app.get(MetricsService)));
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+  // No `allowedHeaders` list: the preflight reflects the headers asked, so X-RF-Client-Capabilities (Q-PAY-33) passes (test/payment-capabilities.e2e-spec.ts).
   app.enableCors({ origin: cfg.corsOrigins, credentials: true, exposedHeaders: ['x-export-job-id', 'content-disposition'] });
   app.useBodyParser('json', { limit: '2mb' });
   app.useGlobalPipes(new ForbiddenKeysPipe(), globalValidationPipe());

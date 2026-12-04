@@ -18,6 +18,9 @@ export interface Entitlements {
   token?: string;
 }
 
+/** Plan in force when no subscription is (RG-ABO-01): the free one. */
+export const FREE_PLAN_CODE = 'decouverte';
+
 /** Feature gating (EF-ABO, RG-ABO-01): effective plan, features and quotas, signed for offline use. */
 @Injectable()
 export class EntitlementsService {
@@ -52,7 +55,7 @@ export class EntitlementsService {
     const rank = (code: string) => plans.find((p) => p.code === code)?.rank ?? -1;
     const active = subs.filter((s) => this.subState(s) !== 'expire').sort((a, b) => rank(b.plan) - rank(a.plan));
     const best = active[0];
-    const planCode = best?.plan ?? 'decouverte';
+    const planCode = best?.plan ?? FREE_PLAN_CODE;
     const plan = plans.find((p) => p.code === planCode) ?? plans[0];
     const features = plan.features.includes('*') ? this.allFeatures(plans) : [...plan.features].sort();
     return {

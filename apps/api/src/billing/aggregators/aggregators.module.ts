@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { AGGREGATOR_SOURCE } from '../../connectors/aggregator/source';
 import { RegistryAggregatorSource } from './aggregator.source';
 import type { SecretBox } from '../../common/security/secret-box';
+import { AdminNotificationsController } from './admin-notifications.controller';
+import { AdminNotificationsService } from './admin-notifications.service';
 import { AggregatorController, PaymentTemplatesController } from './aggregator.controller';
 import { AggregatorDescriptorValidator, FileTemplateSource, NoKeyringIntegrity } from './aggregator.defaults';
 import { AggregatorTestService } from './aggregator-tests.service';
@@ -22,8 +24,9 @@ import { PAYMENT_SECRET_ENV, PaymentSecretsService } from './secrets.service';
  * the versions; without it `NoKeyringIntegrity` refuses (PAY-AGG-KEYRING). The validator is the complete one of I-06 (`isComplete`).
  */
 @Module({
-  controllers: [AggregatorController, PaymentTemplatesController, PaymentRoutingController, PaymentSecretsController, PaymentKeyringController],
+  controllers: [AdminNotificationsController, AggregatorController, PaymentTemplatesController, PaymentRoutingController, PaymentSecretsController, PaymentKeyringController],
   providers: [
+    AdminNotificationsService,
     AggregatorService,
     AggregatorTestService,
     PaymentSecretsService,
@@ -40,6 +43,6 @@ import { PAYMENT_SECRET_ENV, PaymentSecretsService } from './secrets.service';
     { provide: PAYMENT_TEMPLATES, useFactory: () => new FileTemplateSource() },
   ],
   // Only what other modules use: the registry and the routing (billing), the source (callback route), the sealed box (billing seals the page URL).
-  exports: [AggregatorTestService, PaymentRegistry, RegistryAggregatorSource, AGGREGATOR_SOURCE, PaymentRoutingService, PAYMENT_SECRET_BOX],
+  exports: [AdminNotificationsService, AggregatorTestService, PaymentRegistry, RegistryAggregatorSource, AGGREGATOR_SOURCE, PaymentRoutingService, PAYMENT_SECRET_BOX],
 })
 export class PaymentAggregatorsModule {}
