@@ -17,7 +17,7 @@ const minimal = () => ({
   inbound_auth: { type: 'header', name: 'x-token', value: '${secret:webhook_token}' },
   payment: {
     initiate: { method: 'POST', url: '/pay', format: 'json', result: { ref: 'data.id' } },
-    webhook: { status: 'status', status_map: { OK: 'confirme' } },
+    webhook: { status: 'status', status_map: { OK: 'confirme' }, amount_minor: 'amount' },
     methods: { mtn_momo: {} },
   },
 });
@@ -60,6 +60,15 @@ test('positif : descripteur NOKASH conforme au schema du descripteur', () => {
 
 test('positif : descripteur minimal (sans extension X1..X13) accepte', () => {
   assert.deepEqual(S.descripteurValidator.errors(minimal()), []);
+});
+
+test('negatif : montant du rappel et du statut exiges (webhook.amount_minor, status.result.amount_minor)', () => {
+  const d = minimal();
+  delete d.payment.webhook.amount_minor;
+  assertRefused(S.descripteurValidator.errors(d), 'amount_minor');
+  const n = desc();
+  delete n.payment.status.result.amount_minor;
+  assertRefused(S.descripteurValidator.errors(n), 'amount_minor');
 });
 
 test('positif : NOKASH declare trois variantes de moyen, la carte exige nom et courriel, pas les moyens mobiles', () => {
@@ -227,14 +236,40 @@ test('le modele ne contient aucune valeur de secret : 0 chaine ressemblant a une
   assert.equal(/\b[A-Za-z0-9]{32,}\b/.test(texte), false);
 });
 
-// ---- courriel et nom du payeur (R-X8) : motif du modele + normalisations de reference ----
+// ---- courriel et nom du payeur (R-X8) : `format` ferme du modele + normalisations de reference ----
+// Controle de reference, lineaire, sans expression ecrite par un administrateur (miroir de matchesPayerFormat).
 const carte = S.nokash.descriptor.payment.methods.carte.payer_fields;
 const field = (n) => carte.find((f) => f.name === n);
+const isAlnumSpace = (c) => /^[A-Za-z0-9 ]$/.test(c);
+const isDigit = (c) => c >= '0' && c <= '9';
+const formatOk = (format, v) => {
+  const ch = [...v];
+  if (format === 'ascii_alnum_space') return ch.every(isAlnumSpace);
+  if (format === 'digits') return ch.every(isDigit);
+  if (format === 'phone_e164') return ch[0] === '+' && ch.length > 1 && ch.slice(1).every(isDigit);
+  if (format === 'email') {
+    const at = ch.indexOf('@');
+    if (at < 1 || ch.lastIndexOf('@') !== at) return false;
+    const local = ch.slice(0, at), domain = ch.slice(at + 1);
+    return local.length <= 64 && domain.length >= 1 && domain.length <= 190 && ch.every((c) => !/\s/.test(c));
+  }
+  return false;
+};
 const accepte = (nom, brut) => {
   const f = field(nom);
   const v = normalize(f.normalize, brut);
-  return v.length <= f.max_length && new RegExp(f.pattern, 'u').test(v);
+  const n = [...v].length;
+  return n >= (f.min_length ?? 1) && n <= (f.max_length ?? 254) && formatOk(f.format, v);
 };
+test('payer_fields : format ferme exige, plus aucun motif libre (pattern refuse)', () => {
+  for (const f of carte) assert.ok(['ascii_alnum_space', 'digits', 'phone_e164', 'email'].includes(f.format), f.name);
+  const d = desc();
+  d.payment.methods.carte.payer_fields[0].pattern = '^((a+))+$';
+  assertRefused(S.descripteurValidator.errors(d), 'pattern');
+  const e = desc();
+  e.payment.methods.carte.payer_fields[1].format = 'regex';
+  assertRefused(S.descripteurValidator.errors(e), 'format');
+});
 test('courriel : serge@gmail.com accepte, « a b@x.y » refuse (motif du modele apres lower_trim)', () => {
   assert.equal(accepte('payer_email', 'serge@gmail.com'), true);
   assert.equal(accepte('payer_email', '  Serge@Gmail.COM '), true);
