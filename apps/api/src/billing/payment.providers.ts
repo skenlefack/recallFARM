@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto';
 import { config } from '../config';
 import { ConnectorRegistry } from '../connectors/connector-registry';
 import { ConnectorHttp, HttpResult } from '../connectors/connector-http';
-import type { AggregatorHttp, AggCall } from '../connectors/aggregator/aggregator-http';
+import type { AggregatorHttp, AggCall, AggStep } from '../connectors/aggregator/aggregator-http';
 import { toMinorUnits } from '../connectors/aggregator/amount';
 import type { OutcomeSpec } from '../connectors/aggregator/descriptor.types';
 import { classifyOutcome, isDefinitiveRefusal } from '../connectors/aggregator/outcome';
@@ -446,4 +446,22 @@ async function aggregatorStatus(client: AggregatorHttp, payment: Payment): Promi
     ...(amount !== null ? { amount_minor: amount } : {}),
     ...(currency ? { currency } : {}),
   };
+}
+
+const STEP_ERRORS = new Set(['delai', 'reseau', 'garde_sortie', 'reference_absente', 'cle_maitresse_absente']);
+const CLASSES = new Set(['accepte', 'refus_sur', 'indisponible', 'inconnu']);
+
+/**
+ * Report step of an initiation (admin test `paiement_plafonne`, I-07): built from the result or the typed error of
+ * `initiate`, never from a message. For the billing's `testCheckout` port (B-06).
+ */
+export function initiationStep(err: unknown, latencyMs: number): AggStep {
+  if (!err) return { name: 'initiate', ok: true, outcome: 'accepte', latency_ms: latencyMs, rule_index: null, error: null };
+  const known = err instanceof PaymentProviderError;
+  const code = known ? err.code : '';
+  const definitive = known && err.definitive;
+  const outcome = (CLASSES.has(code) ? code : definitive ? 'refus_sur' : 'inconnu') as AggStep['outcome'];
+  const error = (STEP_ERRORS.has(code) ? code : known ? null : 'reseau') as AggStep['error'];
+  const http = /^http_(\d{3})$/.exec(code);
+  return { name: 'initiate', ok: false, ...(http ? { http_status: Number(http[1]) } : {}), outcome: STEP_ERRORS.has(code) ? (definitive ? 'indisponible' : 'inconnu') : outcome, latency_ms: latencyMs, rule_index: null, error };
 }

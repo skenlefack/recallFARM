@@ -1,0 +1,181 @@
+/**
+ * I-07 (ADR-017 D2, D5, contrat AggregatorTestDto / AggregatorTestView) : executeur des tests admin.
+ * Rapports sans message de l'agregateur, paiement_plafonne sur version approuvee par le chemin du checkout, 5/min/admin.
+ * Reponses : fixtures I-08a ; cles FICTIVES ; serveur simule.
+ */
+import { KvService } from '../../common/kv.service';
+import { FAKE_ENV, fixture, loadModel, nokashClient, type Reply } from '../../../test/fixtures/nokash/kit';
+import { initiationStep, PaymentProviderError } from '../../billing/payment.providers';
+import { AdminActor, AdminTestPorts, AdminTestRunner, LoadedTestVersion, modeCap, reportStep } from './admin-tests';
+import type { AggregatorDescriptor } from './descriptor.types';
+
+const ADMIN: AdminActor = { id: '7d1c2b3a-4e5f-4a6b-8c9d-0e1f2a3b4c5d', platformAdmin: true, ops: false };
+const OPS: AdminActor = { id: '8d1c2b3a-4e5f-4a6b-8c9d-0e1f2a3b4c5d', platformAdmin: false, ops: true };
+const NOBODY: AdminActor = { id: '9d1c2b3a-4e5f-4a6b-8c9d-0e1f2a3b4c5d', platformAdmin: false, ops: false };
+const TEST_ID = '2f0e4c6a-8b1d-4e3f-9a5c-7b6d8e0f1a2b';
+const reply = (id: string): Reply => ({ status: fixture(id).response.http_status, body: fixture(id).response.body });
+
+function setup(replies: Reply[], state: LoadedTestVersion['state'] = 'brouillon', over: Parameters<typeof nokashClient>[0] = {}) {
+  const { client, calls } = nokashClient({ replies, ...over });
+  const recorded: Array<Parameters<AdminTestPorts['record']>[0]> = [];
+  const ports: AdminTestPorts = {
+    load: jest.fn(async (code, version) => (code === 'nokash' && version === 1 ? { aggregator_id: 'a1', version_id: 'v1', state, sha256: 'f'.repeat(64), client } : null)),
+    record: jest.fn(async (row) => {
+      recorded.push(row);
+      return { ran_at: new Date('2026-12-04T10:00:00Z') };
+    }),
+    testCheckout: jest.fn(async (input) => ({ payment_id: input.id, status: 'en_attente', step: initiationStep(null, 12) })),
+  };
+  return { runner: new AdminTestRunner(ports, new KvService()), ports, calls, recorded };
+}
+
+describe('connexion et solde (sans argent)', () => {
+  it('connexion : sonde des options payin, rapport sans message, enregistre avec l\'empreinte', async () => {
+    const { runner, calls, recorded } = setup([reply('01-options-payin')]);
+    const r = await runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, OPS);
+    expect(r).toEqual({
+      id: TEST_ID,
+      kind: 'connexion',
+      version: 1,
+      sha256: 'f'.repeat(64),
+      passed: true,
+      ran_at: '2026-12-04T10:00:00.000Z',
+      ran_by: OPS.id,
+      payment_id: null,
+      steps: [{ name: 'probe', ok: true, http_status: 200, outcome: 'accepte', latency_ms: expect.any(Number), rule_index: 0, error: null }],
+    });
+    expect(calls).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({ aggregator_id: 'a1', version_id: 'v1', kind: 'connexion', passed: true, ran_by: OPS.id, payment_id: null });
+    expect(JSON.stringify(r)).not.toMatch(/success|paymentMethods|MTN_MOMO/);
+  });
+
+  it('solde : code d\'auth puis solde ; ni le code, ni le message, ni le montant, ni une cle dans le rapport', async () => {
+    const { runner } = setup([{ body: { status: 'LOGIN_SUCCESS', data: 'code-auth-FICTIF-123', message: 'clé de la requête généré avec succès' } }, reply('06-solde')]);
+    const r = await runner.run('nokash', { id: TEST_ID, kind: 'solde', version: 1 }, ADMIN);
+    expect(r.passed).toBe(true);
+    expect(r.steps.map((s) => [s.name, s.ok, s.outcome])).toEqual([
+      ['pre', true, 'accepte'],
+      ['balance', true, 'accepte'],
+    ]);
+    const text = JSON.stringify(r);
+    for (const leak of ['code-auth-FICTIF-123', 'clé', '4200', 'totalBalance', 'anonymise', ...Object.values(FAKE_ENV), encodeURIComponent(FAKE_ENV.NOKASH_I_SPACE_KEY)]) expect(text).not.toContain(leak);
+  });
+
+  it('echec : 403 Unauthorized -> non reussi, statut HTTP et classe seulement', async () => {
+    const { runner } = setup([reply('03-statut-formulaire-inconnu')]);
+    const r = await runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, ADMIN);
+    expect(r.passed).toBe(false);
+    expect(r.steps[0]).toMatchObject({ ok: false, http_status: 403, outcome: 'inconnu', error: null });
+    expect(JSON.stringify(r)).not.toContain('Unauthorized');
+  });
+
+  it('pays requis par la sonde ; sonde ou solde non decrits : 422 PAY-AGG-TEST-KIND', async () => {
+    const { runner } = setup([]);
+    await expect(runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1 }, ADMIN)).rejects.toMatchObject({ status: 422, code: 'VALIDATION_ERROR' });
+    const d = loadModel().descriptor;
+    const bare = { ...d, payment: { ...d.payment, probe: undefined, balance: undefined } } as AggregatorDescriptor;
+    const t = setup([], 'brouillon', { descriptor: bare });
+    for (const kind of ['connexion', 'solde'] as const)
+      await expect(t.runner.run('nokash', { id: TEST_ID, kind, version: 1, country: 'CM' }, ADMIN)).rejects.toMatchObject({ status: 422, extra: { details: { rule: 'PAY-AGG-TEST-KIND' } } });
+  });
+
+  it('R9 a l\'execution : reference interdite -> 422 PAY-AGG-SECRET-REF, rien n\'est envoye ni enregistre', async () => {
+    const d = loadModel().descriptor;
+    const leak = { ...d, payment: { ...d.payment, probe: { ...d.payment.probe!, url: '/x?k=${env:NOKASH_I_SPACE_KEY}' } } } as AggregatorDescriptor;
+    const t = setup([], 'brouillon', { descriptor: leak });
+    const e = await t.runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, ADMIN).catch((x) => x);
+    expect(e).toMatchObject({ status: 422, extra: { details: { rule: 'PAY-AGG-SECRET-REF', path: 'payment.probe.url' } } });
+    expect(JSON.stringify(e.getResponse())).not.toContain(FAKE_ENV.NOKASH_I_SPACE_KEY);
+    expect(t.calls).toHaveLength(0);
+    expect(t.recorded).toHaveLength(0);
+  });
+
+  it('une erreur inattendue remonte telle quelle', async () => {
+    const t = setup([]);
+    (t.ports.load as jest.Mock).mockRejectedValueOnce(new Error('base'));
+    await expect(t.runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, ADMIN)).rejects.toThrow('base');
+    const u = setup([]);
+    jest.spyOn(u.ports, 'testCheckout').mockRejectedValueOnce(new Error('boom'));
+    await expect(u.runner.run('nokash', { id: TEST_ID, kind: 'paiement_plafonne', version: 1, method: 'orange_money', phone: '+237690000001', country: 'CM', amount: { amount_minor: 200, currency: 'XAF' } }, ADMIN)).rejects.toThrow();
+  });
+});
+
+describe('droits, version, limite de debit', () => {
+  it('ni admin ni ops : 403 ; ops ne lance pas de paiement ; type inconnu : 422 ; version inconnue : 404', async () => {
+    const { runner } = setup([]);
+    await expect(runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1 }, NOBODY)).rejects.toMatchObject({ status: 403 });
+    await expect(runner.run('nokash', { id: TEST_ID, kind: 'paiement_plafonne', version: 1 }, OPS)).rejects.toMatchObject({ status: 403 });
+    await expect(runner.run('nokash', { id: TEST_ID, kind: 'autre' as never, version: 1 }, ADMIN)).rejects.toMatchObject({ status: 422, extra: { details: { rule: 'PAY-AGG-TEST-KIND' } } });
+    await expect(runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 2, country: 'CM' }, ADMIN)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('5 tests par minute et par administrateur, puis 429 avec delai ; un autre administrateur n\'est pas bloque', async () => {
+    const replies = Array.from({ length: 7 }, () => reply('01-options-payin'));
+    const { runner } = setup(replies);
+    for (let i = 0; i < 5; i++) await runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, ADMIN);
+    const e = await runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, ADMIN).catch((x) => x);
+    expect(e).toMatchObject({ status: 429, extra: { details: { retry_after_s: expect.any(Number) } } });
+    await expect(runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, OPS)).resolves.toMatchObject({ passed: true });
+  });
+});
+
+describe('paiement_plafonne', () => {
+  const dto = { id: TEST_ID, kind: 'paiement_plafonne' as const, version: 1, method: 'orange_money', phone: '+237690000001', country: 'CM', amount: { amount_minor: 200, currency: 'XAF' } };
+
+  it('version brouillon ou soumise : 422 PAY-AGG-TEST-UNAPPROVED, aucun paiement', async () => {
+    for (const state of ['brouillon', 'soumise', 'retiree'] as const) {
+      const t = setup([], state);
+      await expect(t.runner.run('nokash', dto, ADMIN)).rejects.toMatchObject({ status: 422, extra: { details: { rule: 'PAY-AGG-TEST-UNAPPROVED' } } });
+      expect(t.ports.testCheckout).not.toHaveBeenCalled();
+    }
+  });
+
+  it('version approuvee : chemin du checkout (meme id), rapport avec payment_id', async () => {
+    const t = setup([], 'approuvee');
+    const r = await t.runner.run('nokash', dto, ADMIN);
+    expect(t.ports.testCheckout).toHaveBeenCalledWith({ id: TEST_ID, code: 'nokash', version: 1, method: 'orange_money', phone: '+237690000001', amount_minor: 200, currency: 'XAF', country: 'CM', actor_id: ADMIN.id });
+    expect(r).toMatchObject({ passed: true, payment_id: TEST_ID, steps: [{ name: 'initiate', ok: true, outcome: 'accepte' }] });
+  });
+
+  it('montant au-dessus du plafond du mode, autre devise, mode sans plafond : 422 PAY-LIMIT', async () => {
+    let t = setup([], 'active');
+    await expect(t.runner.run('nokash', { ...dto, amount: { amount_minor: 1001, currency: 'XAF' } }, ADMIN)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-LIMIT', max_amount_minor: 1000 } } });
+    await expect(t.runner.run('nokash', { ...dto, amount: { amount_minor: 200, currency: 'EUR' } }, ADMIN)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-LIMIT' } } });
+    t = setup([], 'active', { mode: 'production' });
+    await expect(t.runner.run('nokash', dto, ADMIN)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-LIMIT' } } });
+    expect(t.ports.testCheckout).not.toHaveBeenCalled();
+  });
+
+  it('champs manquants : 422 VALIDATION_ERROR', async () => {
+    const t = setup([], 'active');
+    await expect(t.runner.run('nokash', { id: TEST_ID, kind: 'paiement_plafonne', version: 1 }, ADMIN)).rejects.toMatchObject({ status: 422, extra: { fields: { method: 'requis', phone: 'requis', amount: 'requis', country: 'requis' } } });
+  });
+
+  it('initiation refusee : rapport non reussi, code de notre cote ou classe, sans message', async () => {
+    const t = setup([], 'active');
+    (t.ports.testCheckout as jest.Mock).mockResolvedValueOnce({ payment_id: TEST_ID, status: 'echoue', step: initiationStep(new PaymentProviderError('refus_sur', 'NOKASH : REQUEST_BAD_INFOS montant invalide', true, 'nokash'), 30) });
+    const r = await t.runner.run('nokash', dto, ADMIN);
+    expect(r).toMatchObject({ passed: false, steps: [{ name: 'initiate', ok: false, outcome: 'refus_sur', error: null }] });
+    expect(JSON.stringify(r)).not.toContain('BAD_INFOS');
+  });
+});
+
+describe('initiationStep et reportStep', () => {
+  it('erreurs typees, HTTP, erreurs inconnues', () => {
+    expect(initiationStep(new PaymentProviderError('delai', 'x', false), 1)).toMatchObject({ ok: false, outcome: 'inconnu', error: 'delai' });
+    expect(initiationStep(new PaymentProviderError('garde_sortie', 'x', true), 1)).toMatchObject({ outcome: 'indisponible', error: 'garde_sortie' });
+    expect(initiationStep(new PaymentProviderError('http_402', 'x', true), 1)).toMatchObject({ outcome: 'refus_sur', http_status: 402, error: null });
+    expect(initiationStep(new PaymentProviderError('no_reference', 'x', false), 1)).toMatchObject({ outcome: 'inconnu', error: null });
+    expect(initiationStep(new Error('fetch failed'), 1)).toMatchObject({ outcome: 'inconnu', error: 'reseau' });
+  });
+
+  it('reportStep ne recopie que les cles du contrat', () => {
+    const extra = { name: 'probe', ok: true, outcome: 'accepte' as const, latency_ms: 3, rule_index: 0, error: null, message: 'secret !' };
+    expect(reportStep(extra)).toEqual({ name: 'probe', ok: true, outcome: 'accepte', latency_ms: 3, rule_index: 0, error: null });
+  });
+
+  it('modeCap : plafond du mode seulement avec une devise', () => {
+    expect(modeCap(nokashClient().client)).toMatchObject({ max_amount_minor: 1000, currency: 'XAF' });
+    expect(modeCap(nokashClient({ mode: null }).client)).toBeNull();
+  });
+});
