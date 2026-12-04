@@ -54,7 +54,7 @@ describe('INSERT par colonnes, fonctions SECURITY DEFINER (vague 7 m-2, m-6)', (
     expect(APPEND_ONLY_SERVER_COLUMNS).toEqual(expect.arrayContaining(['id', 'at']));
     expect(sql).toContain('REVOKE INSERT ON public.%I FROM %I');
     expect(sql).toContain("GRANT INSERT (%s) ON public.%I TO %I");
-    expect(sql).toContain("a.attname <> ALL (ARRAY['id', 'at', 'created_at'])");
+    expect(sql).toContain("a.attname <> ALL (ARRAY['id', 'at', 'created_at', 'ran_at'])");
   });
 
   it('EXECUTE des fonctions SECURITY DEFINER retire a PUBLIC et accorde au role applicatif', () => {

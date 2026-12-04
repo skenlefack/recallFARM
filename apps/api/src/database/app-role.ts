@@ -19,7 +19,8 @@ export const APPEND_ONLY_MARKER = 'rf:append-only';
  * Colonnes que le role applicatif ne peut PAS fournir a l'insertion d'une table en ajout seul (INSERT par colonnes) : l'identifiant et la
  * date viennent des valeurs par defaut du serveur, une ligne d'audit ne peut donc pas etre antidatee ni reordonnee (contre-revue vague 7, m-2).
  */
-export const APPEND_ONLY_SERVER_COLUMNS: readonly string[] = ['id', 'at', 'created_at'];
+/** `ran_at` : date d'un test d'agregateur (migration 021), posee par le serveur seul. */
+export const APPEND_ONLY_SERVER_COLUMNS: readonly string[] = ['id', 'at', 'created_at', 'ran_at'];
 
 /**
  * Tables que le role applicatif ne peut que LIRE. `membership_scope_history` (migration 018, m-7) n'est ecrite que par la fonction SECURITY

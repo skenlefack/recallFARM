@@ -65,6 +65,7 @@ type Rule = { rule: string; message: string; details?: Record<string, unknown> }
 @Injectable()
 export class AggregatorService {
   private readonly log = new Logger(AggregatorService.name);
+  private readonly warnedKeyring = new Set<string>();
 
   constructor(
     private readonly ds: DataSource,
@@ -496,7 +497,12 @@ export class AggregatorService {
     try {
       return this.integrity.verify(integrityPayload(a.id, v.version, content), v.integrity, v.integrity_kid) ? 'ok' : 'integrity';
     } catch (e) {
-      this.log.error(`verification d'integrite impossible (${a.code} v${v.version}) : ${(e as Error).message}`);
+      // Key not usable (no keyring bound yet, key not loaded): a state, not an incident per read. One warning per version and process.
+      const key = `${a.id}:${v.version}`;
+      if (!this.warnedKeyring.has(key)) {
+        this.warnedKeyring.add(key);
+        this.log.warn(`cle d'integrite inutilisable (${a.code} v${v.version}) : ${(e as Error).message}`);
+      }
       return 'keyring';
     }
   }

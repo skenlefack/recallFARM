@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { VERSION_STATE_TRANSITIONS } from '../../database/migrations/1761500000021-PaymentAggregators';
-import { diffPaths } from './aggregator.service';
+import { AggregatorService, diffPaths } from './aggregator.service';
 import { FileTemplateSource, NoKeyringIntegrity, StructuralDescriptorValidator } from './aggregator.defaults';
 import { canonicalJson, integrityPayload, KeyringUnavailableError, secretRefs, VersionContent, versionFingerprint } from './aggregator.types';
 import { AGGREGATOR_WORKFLOW, runTransition, VERSION_WORKFLOW, workflowDefinitionErrors } from './aggregator.workflows';
@@ -162,5 +162,22 @@ describe('defaults bound until S-01 and I-06', () => {
     expect(src.template('absent')).toBeNull();
     expect(src.template('../etc')).toBeNull(); // not a template code: no path walk
     expect(new FileTemplateSource(() => undefined).template('demo')).toBeNull();
+  });
+});
+
+describe('m4: a version read with no usable key', () => {
+  it('answers "keyring" without an error log per read: one warning per version, never an error', () => {
+    const svc = new AggregatorService(null as never, new NoKeyringIntegrity(), new StructuralDescriptorValidator(), new FileTemplateSource(() => undefined));
+    const log = (svc as unknown as { log: { error: jest.Mock; warn: jest.Mock } }).log;
+    log.error = jest.fn();
+    log.warn = jest.fn();
+    const verdict = (svc as unknown as { integrityVerdict: (a: unknown, v: unknown) => string }).integrityVerdict.bind(svc);
+    const a = { id: 'a1', code: 'demo' };
+    const v = { version: 1, integrity: 'h', integrity_kid: 'k', descriptor: {}, mode: 'integration', params: {}, secret_generations: {} };
+    expect(verdict(a, v)).toBe('keyring');
+    expect(verdict(a, v)).toBe('keyring');
+    expect(verdict(a, { ...v, version: 2 })).toBe('keyring');
+    expect(log.error).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledTimes(2);
   });
 });

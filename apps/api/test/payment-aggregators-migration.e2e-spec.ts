@@ -301,6 +301,8 @@ describe('EF-ABO-01 / RG-PAR-04 immutability by trigger', () => {
     await refused(`UPDATE payment_aggregator_secrets SET envelope = 'rfsb1.k2.a.b.c.CHANGED' WHERE id = $1`, [id], /rewrap/);
     await refused(`UPDATE payment_aggregator_secrets SET envelope = 'rfsb1.k2.a.b.OTHERIV.d' WHERE id = $1`, [id], /rewrap/);
     await refused(`UPDATE payment_aggregator_secrets SET hint = 'zzzz' WHERE id = $1`, [id], /rewrap/);
+    // m1: no soft delete of a secret either.
+    await refused(`UPDATE payment_aggregator_secrets SET deleted_at = now() WHERE id = $1`, [id], /rewrap/);
     // The key id column must be the one of the envelope; the name follows the contract pattern (secret-box SECRET_NAME).
     await refused(`UPDATE payment_aggregator_secrets SET kid = 'k9' WHERE id = $1`, [id], /payment_aggregator_secrets_kid_ck/);
     await refused(`INSERT INTO payment_aggregator_secrets (id, aggregator_id, name, generation, envelope, kid) VALUES ($1, $2, 'k', 7, 'rfsb1.k1.a.b.c', 'k1')`, [randomUUID(), agg], /envelope/);
@@ -360,6 +362,8 @@ describe('EF-ABO-01 rights of the application role', () => {
       await app.query(`UPDATE payment_aggregator_secrets SET hint = NULL WHERE id = $1`, [sec]);
       await app.query(`INSERT INTO payment_aggregator_tests (aggregator_id, version_id, kind, passed, sha256, ran_by) VALUES ($1, $2, 'connexion', true, $3, $4)`, [agg, v, HASH, randomUUID()]);
       await expect(app.query(`INSERT INTO payment_aggregator_tests (id, aggregator_id, version_id, kind, passed, sha256, ran_by) VALUES ($1, $2, $3, 'connexion', true, $4, $5)`, [randomUUID(), agg, v, HASH, randomUUID()])).rejects.toThrow(/permission|droit/i);
+      // m2: the date of a test is the server's: rf_app cannot supply ran_at.
+      await expect(app.query(`INSERT INTO payment_aggregator_tests (aggregator_id, version_id, kind, passed, sha256, ran_by, ran_at) VALUES ($1, $2, 'connexion', true, $3, $4, now() - interval '1 year')`, [agg, v, HASH, randomUUID()])).rejects.toThrow(/permission|droit/i);
       await expect(app.query(`UPDATE payment_aggregator_tests SET passed = false`)).rejects.toThrow(/permission|droit/i);
       await expect(app.query(`ALTER TABLE payment_aggregator_versions DISABLE TRIGGER payment_aggregator_versions_guard`)).rejects.toThrow(/must be owner|proprietaire/i);
       await expect(app.query(`SET session_replication_role = replica`)).rejects.toThrow(/permission|droit/i);

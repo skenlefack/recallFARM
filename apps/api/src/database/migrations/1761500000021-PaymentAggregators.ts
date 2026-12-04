@@ -308,10 +308,10 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
           RAISE EXCEPTION 'payment_aggregator_secrets: un secret ne se supprime pas (nouvelle generation)' USING ERRCODE = '23514';
         END IF;
         -- Rewrap re-wraps the DEK only: the value's IV and ciphertext (parts 5 and 6 of the envelope) stay.
-        IF (NEW.aggregator_id, NEW.name, NEW.generation, NEW.source, NEW.set_by, NEW.set_at, NEW.version_id, NEW.hint,
+        IF (NEW.aggregator_id, NEW.name, NEW.generation, NEW.source, NEW.set_by, NEW.set_at, NEW.version_id, NEW.hint, NEW.deleted_at,
             split_part(NEW.envelope, '.', 5), split_part(NEW.envelope, '.', 6))
            IS DISTINCT FROM
-           (OLD.aggregator_id, OLD.name, OLD.generation, OLD.source, OLD.set_by, OLD.set_at, OLD.version_id, OLD.hint,
+           (OLD.aggregator_id, OLD.name, OLD.generation, OLD.source, OLD.set_by, OLD.set_at, OLD.version_id, OLD.hint, OLD.deleted_at,
             split_part(OLD.envelope, '.', 5), split_part(OLD.envelope, '.', 6)) THEN
           RAISE EXCEPTION 'payment_aggregator_secrets: seuls envelope et kid changent (rewrap) ; une valeur se remplace par une nouvelle generation' USING ERRCODE = '23514';
         END IF;
