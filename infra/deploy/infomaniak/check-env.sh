@@ -44,5 +44,54 @@ fi
 if command -v docker >/dev/null 2>&1 && docker volume inspect recallfarm_pgdata_deb12 >/dev/null 2>&1 && [ -z "$(val PGDATA_VOLUME)" ]; then
   err "le volume recallfarm_pgdata_deb12 existe (chemin A) mais PGDATA_VOLUME est absent du .env : compose rouvrirait l'ancien volume (donnees perimees). Ajouter PGDATA_VOLUME=recallfarm_pgdata_deb12 (et PITR_STANZA=recallfarm-deb12)"
 fi
+# Agregateurs de paiement (ADR-017 D2, D3) : aucune valeur secrete dans .env, mais des garde-fous sur ce qui elargit la surface.
+g=$(val PAYMENT_SECRET_GRACE_H)
+if [ -n "$g" ]; then printf '%s' "$g" | grep -Eq '^[0-9]+$' && [ "$g" -le 72 ] || err "PAYMENT_SECRET_GRACE_H : entier de 0 a 72 (heures), plafond de l'ADR-017 (recu une valeur hors plage ou non numerique)"; fi
+h=$(val PAYMENT_ALLOWED_HOSTS)
+if [ -n "$h" ]; then
+  printf '%s' "$h" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(,[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)*$' || err "PAYMENT_ALLOWED_HOSTS : noms d'hote exacts separes par des virgules, sans schema, chemin, port ni joker"
+fi
+a=$(val PAYMENT_ENV_ALLOWLIST)
+if [ -n "$a" ]; then
+  printf '%s' "$a" | grep -Eq '^[A-Z][A-Z0-9_]*\*?(,[A-Z][A-Z0-9_]*\*?)*$' || err "PAYMENT_ENV_ALLOWLIST : noms ou prefixes en majuscules (ex. NOKASH_*), jamais un joker seul"
+  # chaque motif est confronte aux variables sensibles connues : `JWT_*`, mais aussi `J*` ou `JWT_ACCESS_SECRET`, sont refuses
+  for pat in $(printf '%s' "$a" | tr ',' ' '); do
+    case "$pat" in *'*') [ "${#pat}" -ge 5 ] || err "PAYMENT_ENV_ALLOWLIST : le motif $pat est trop court (5 caracteres dont le * au moins, ex. NOKASH_*)" ;; esac
+    for sens in JWT_ACCESS_SECRET JWT_REFRESH_SECRET PAYMENT_WEBHOOK_SECRET INBOUND_SECRET METRICS_TOKEN SMS_HTTP_TOKEN DATABASE_URL REDIS_URL POSTGRES_PASSWORD RF_OWNER_PASSWORD RF_APP_PASSWORD REDIS_PASSWORD MIGRATION_DATABASE_URL GRAFANA_ADMIN_PASSWORD SMTP_PASSWORD PITR_SECRETS_FILE; do
+      # shellcheck disable=SC2254
+      case "$sens" in $pat) err "PAYMENT_ENV_ALLOWLIST : le motif $pat couvre $sens (secret ou variable d'exploitation) : un descripteur pourrait l'exfiltrer" ;; esac
+    done
+  done
+fi
+e=$(val PAYMENT_EGRESS_IPS)
+if [ -n "$e" ]; then
+  printf '%s' "$e" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}(,([0-9]{1,3}\.){3}[0-9]{1,3})*$' || err "PAYMENT_EGRESS_IPS : adresses IPv4 separees par des virgules"
+fi
+k=$(val PAYMENT_KEYRING_HOST_FILE)
+if [ -n "$k" ]; then
+  # Le repertoire doit etre traversable par l'utilisateur du deploiement (ubuntu, sans sudo) : 0711 ; le FICHIER reste 0400 pour l'uid de l'API.
+  kd=$(dirname "$k")
+  if [ ! -x "$kd" ]; then err "PAYMENT_KEYRING_HOST_FILE : le repertoire $kd n'est pas traversable par cet utilisateur (chmod 711 : le fichier, lui, reste en 0400)"
+  elif [ ! -s "$k" ]; then err "PAYMENT_KEYRING_HOST_FILE=$k est absent ou vide : les agregateurs de paiement seraient indisponibles (bash infra/scripts/payment-keyring.sh init, ou restaurer depuis le sequestre)"
+  else
+    ks=$(stat -c '%a %u' "$k" 2>/dev/null || stat -f '%Lp %u' "$k" 2>/dev/null || true)
+    if [ -z "$ks" ]; then err "PAYMENT_KEYRING_HOST_FILE : droits illisibles (stat a echoue) : controle impossible, deploiement refuse"
+    else
+      [ "${ks% *}" = 400 ] || err "PAYMENT_KEYRING_HOST_FILE : droits ${ks% *} (400 attendu : la cle maitresse ne doit etre lisible que par son proprietaire)"
+      [ "${ks#* }" = "${KEYRING_OWNER_UID:-1000}" ] || err "PAYMENT_KEYRING_HOST_FILE : proprietaire uid ${ks#* } (uid ${KEYRING_OWNER_UID:-1000} attendu, celui de l'utilisateur node de l'API : sinon l'API ne peut pas lire le fichier)"
+    fi
+    kreal=$(realpath "$k" 2>/dev/null || readlink -f "$k" 2>/dev/null || true)
+    if [ -z "$kreal" ]; then err "PAYMENT_KEYRING_HOST_FILE : chemin reel introuvable (realpath a echoue)"
+    else
+      repo=$(cd "$(dirname "$0")/../../.." && pwd -P)
+      case "$kreal" in "$repo"/*|"$(pwd -P)"/*) err "PAYMENT_KEYRING_HOST_FILE est dans le depot : la cle maitresse doit rester hors depot" ;; esac
+    fi
+  fi
+fi
+if [ -n "$h" ] && printf '%s' "$h" | tr ',' '
+' | grep -Eq '^[0-9]+(\.[0-9]+){3}$|^[0-9]+$|^0[xX]'; then
+  echo "ATTENTION : PAYMENT_ALLOWED_HOSTS contient un litteral IP : une garde sur nom d'hote n'a pas de sens pour une adresse (utiliser le nom DNS de l'agregateur)" >&2
+fi
+[ "$(val NODE_ENV)" != production ] || [ -z "$(val PAYMENT_ALLOWED_HOSTS)" ] || [ -n "$k" ] || echo "NOTE : PAYMENT_ALLOWED_HOSTS defini sans PAYMENT_KEYRING_HOST_FILE : les agregateurs en base resteront indisponibles (PAY-SUSPENDED)" >&2
 if [ "$bad" = 1 ]; then echo "Deploiement refuse : corriger $ENV (aucune valeur n'est affichee)." >&2; exit 1; fi
 echo ".env verifie : secrets valides, pas d'echo OTP, pas de seed de demonstration"

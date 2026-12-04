@@ -32,9 +32,14 @@ PAYMENT_WEBHOOK_SECRET=PAYHOOK_0123456789abcdef0123456789
 METRICS_TOKEN=METRICS_0123456789abcdef
 SMS_HTTP_TOKEN=SMS_AGGREGATOR_TOKEN
 CORS_ORIGINS=https://exemple.org
+PAYMENT_KEYRING_HOST_FILE=/etc/recallfarm/payment-keyring.json
+PAYMENT_ALLOWED_HOSTS=api.nokash.app
+PAYMENT_ENV_ALLOWLIST=NOKASH_*
+PAYMENT_EGRESS_IPS=203.0.113.10
+PAYMENT_SECRET_GRACE_H=24
 EOF
 command -v docker >/dev/null && docker compose version >/dev/null 2>&1 || ko "docker compose requis"
-docker compose --env-file "$T/env" -f docker-compose.yml config --format json > "$T/cfg.json" 2>"$T/cfg.err" || { cat "$T/cfg.err" >&2; ko "docker compose config"; }
+docker compose --env-file "$T/env" --profile tools --profile demo --profile backup -f docker-compose.yml config --format json > "$T/cfg.json" 2>"$T/cfg.err" || { cat "$T/cfg.err" >&2; ko "docker compose config"; }
 python - "$T/cfg.json" <<'PYEOF' || ko "environnement des services api et migrate"
 import json, sys
 cfg = json.load(open(sys.argv[1]))['services']
@@ -56,12 +61,30 @@ assert dep.get('migrate', {}).get('condition') == 'service_completed_successfull
 assert 'OWNER_SECRET' in mig['MIGRATION_DATABASE_URL'] and mig['DB_APP_ROLE'] == 'rf_app', 'migrate doit recevoir MIGRATION_DATABASE_URL et DB_APP_ROLE'
 assert mig['DATABASE_URL'].startswith('postgres://rf_app:APP_SECRET'), 'migrate : le seed utilise le role applicatif'
 assert cfg['migrate'].get('restart') in ('no', None) and cfg['migrate'].get('command') == ['migrate'], 'migrate : execution unique'
-assert not any('OWNER_SECRET' in str(v) for n, c in cfg.items() if n not in ('migrate', 'postgres') for v in (c.get('environment') or {}).values() if v), 'le proprietaire fuit dans un autre service'
+assert not any('OWNER_SECRET' in str(v) for n, c in cfg.items() if n not in ('migrate', 'postgres', 'secrets-rewrap') for v in (c.get('environment') or {}).values() if v), 'le proprietaire fuit dans un autre service'
 need = {'JWT_ACCESS_SECRET': 'JWT_ACCESS_', 'JWT_REFRESH_SECRET': 'JWT_REFRESH_', 'PAYMENT_WEBHOOK_SECRET': 'PAYHOOK_', 'METRICS_TOKEN': 'METRICS_', 'SMS_HTTP_TOKEN': 'SMS_AGGREGATOR', 'CORS_ORIGINS': 'https://exemple.org'}
 for k, p in need.items():
     assert k in api and str(api[k]).startswith(p), 'variable utile a l API absente : %s' % k
 assert api['DATABASE_URL'].startswith('postgres://rf_app:APP_SECRET'), 'DATABASE_URL doit utiliser le role applicatif'
 assert 'JWT_ACCESS_TTL' not in api, 'une variable non definie ne doit pas etre transmise (le defaut du code s applique)'
+# ADR-017 D2 : agregateurs de paiement. Variables de deploiement transmises ; la cle maitresse est un FICHIER monte en lecture seule dans `api` seulement.
+for k, v in {'PAYMENT_ALLOWED_HOSTS': 'api.nokash.app', 'PAYMENT_ENV_ALLOWLIST': 'NOKASH_*', 'PAYMENT_EGRESS_IPS': '203.0.113.10', 'PAYMENT_SECRET_GRACE_H': '24'}.items():
+    assert api.get(k) == v, 'variable de paiement absente de l API : %s' % k
+assert api.get('PAYMENT_TEMPLATES_DIR') == '/run/providers/modeles', 'PAYMENT_TEMPLATES_DIR par defaut'
+assert api.get('PAYMENT_SECRETS_KEYRING_FILE') == '/run/secrets/payment_keyring', 'chemin du trousseau dans l API'
+assert 'PAYMENT_KEYRING_HOST_FILE' not in api and 'PAYMENT_KEYRING_HOST_FILE' not in mig, 'le chemin hote du trousseau ne doit pas etre une variable du conteneur'
+mounts = [v for v in cfg['api'].get('volumes', []) if v.get('target') == '/run/secrets/payment_keyring']
+assert len(mounts) == 1 and mounts[0].get('read_only') is True and mounts[0]['source'] == '/etc/recallfarm/payment-keyring.json', 'trousseau : montage en lecture seule du fichier hote'
+# compose omet create_host_path quand il vaut false (il affiche true pour les autres montages) : l'absence = false ; le moteur Linux refuse alors un fichier absent
+assert mounts[0].get('bind', {}).get('create_host_path', False) is False, 'trousseau : create_host_path: false (compose ne doit jamais creer un repertoire a la place du fichier)'
+# le trousseau n'existe QUE dans api (service permanent) et secrets-rewrap (profil tools, le temps de l'operation) : aucun autre service, ni variable
+for name, c in cfg.items():
+    has = any(v.get('target') == '/run/secrets/payment_keyring' for v in (c.get('volumes') or [])) or 'PAYMENT_SECRETS_KEYRING_FILE' in (c.get('environment') or {})
+    assert has == (name in ('api', 'secrets-rewrap')), 'trousseau present dans le service %s ou absent d un service attendu' % name
+assert 'secrets-rewrap' in cfg and cfg['secrets-rewrap'].get('profiles') == ['tools'], 'service secrets-rewrap (profil tools) attendu'
+sr = cfg['secrets-rewrap']
+assert 'OWNER_SECRET' in sr['environment']['MIGRATION_DATABASE_URL'] and 'JWT_ACCESS_SECRET' not in sr['environment'], 'secrets-rewrap : proprietaire, et pas les secrets de l API'
+assert sr.get('entrypoint', [])[-2:] == ['docker-entrypoint.sh', 'secrets-rewrap'], 'secrets-rewrap : mode de l entrypoint'
 print('api : %d variables (liste explicite), migrate : %d ; l API ne recoit rien du proprietaire' % (len(api), len(mig)))
 PYEOF
 ok "compose : api = liste explicite sans variable d'exploitation ni identifiant du proprietaire ; migrate (execution unique) est le seul a recevoir rf_owner ; api en depend (service_completed_successfully)"
@@ -71,7 +94,7 @@ mkdir -p "$T/bin"
 cat > "$T/bin/node" <<'EOF'
 #!/bin/sh
 # faux node : journalise l'environnement vu par chaque etape (migrate.js, seed.js)
-echo "== $1" >> "$NODE_LOG"; env | sort >> "$NODE_LOG"
+echo "== $*" >> "$NODE_LOG"; env | sort >> "$NODE_LOG"
 EOF
 chmod +x "$T/bin/node"
 OWNER="MIGRATION_DATABASE_URL=postgres://rf_owner:OWNER_SECRET@db/x DB_APP_ROLE=rf_app"
@@ -104,6 +127,17 @@ grep -q '^== dist/scripts/purge-scope-history.js' "$T/purge.log" || ko "la purge
 grep -Eq '^== dist/scripts/(migrate|seed).js' "$T/purge.log" && ko "le mode purge-scope-history ne doit lancer ni migration ni seed"
 awk '/^== dist\/scripts\/purge-scope-history.js/{f=1;next} /^== /{f=0} f' "$T/purge.log" | grep -q '^MIGRATION_DATABASE_URL=' || ko "la purge doit recevoir MIGRATION_DATABASE_URL"
 ok "mode purge-scope-history : purge de l'historique de portee avec le proprietaire, sans migration ni seed"
+# a3. mode secrets-rewrap : compte proprietaire rendu au script sous DATABASE_URL, options transmises, refus sans identifiant ni trousseau
+: > "$T/rw.log"
+run_entry "$T/rw.log" "$OWNER $APPENV PAYMENT_SECRETS_KEYRING_FILE=/run/secrets/payment_keyring" secrets-rewrap --retire kek-x --out /out/n.json > "$T/rw.out" 2>&1 || { cat "$T/rw.out" >&2; ko "mode secrets-rewrap"; }
+grep -q '^== dist/scripts/secrets-rewrap.js --retire kek-x --out /out/n.json' "$T/rw.log" || ko "secrets-rewrap : script ou options non transmis"
+RW_ENV=$(awk '/^== dist\/scripts\/secrets-rewrap.js/{f=1;next} /^== /{f=0} f' "$T/rw.log")
+echo "$RW_ENV" | grep -q '^DATABASE_URL=postgres://rf_owner' || ko "secrets-rewrap doit recevoir le compte proprietaire sous DATABASE_URL"
+echo "$RW_ENV" | grep -q '^MIGRATION_DATABASE_URL=' && ko "MIGRATION_DATABASE_URL reste dans l'environnement du script"
+grep -Eq '^== dist/scripts/(migrate|seed).js' "$T/rw.log" && ko "secrets-rewrap ne doit lancer ni migration ni seed"
+if run_entry "$T/rw2.log" "$APPENV PAYMENT_SECRETS_KEYRING_FILE=/k" secrets-rewrap >/dev/null 2>&1; then ko "secrets-rewrap accepte sans identifiant proprietaire"; fi
+if run_entry "$T/rw3.log" "$OWNER $APPENV" secrets-rewrap >/dev/null 2>&1; then ko "secrets-rewrap accepte sans trousseau"; fi
+ok "mode secrets-rewrap : proprietaire sous DATABASE_URL, options transmises, refus sans identifiant ni trousseau"
 # b. mode API : refus de demarrer si le conteneur recoit une variable du proprietaire ou du superutilisateur (valeurs jamais affichees)
 for bad in "MIGRATION_DATABASE_URL=postgres://rf_owner:OWNER_SECRET@db/x" "POSTGRES_PASSWORD=SUPERUSER_SECRET" "RF_OWNER_PASSWORD=OWNER_SECRET" "DB_APP_ROLE=rf_app" "GRAFANA_ADMIN_PASSWORD=GR_SECRET"; do
   : > "$T/api.log"
