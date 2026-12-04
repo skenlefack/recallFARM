@@ -1,4 +1,4 @@
-// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.6.2) : structure, securite par role,
+// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.6.3) : structure, securite par role,
 // DTO stricts, secrets en ecriture seule, argent en entier, codes PAY-* de l'ADR documentes, charges utiles
 // valides/invalides contre les schemas du fragment.
 import { test } from 'node:test';
@@ -14,9 +14,9 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) =>
   Object.entries(item).filter(([m]) => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map(([method, op]) => ({ path, method, op })));
 const label = ({ method, path }) => `${method.toUpperCase()} ${path}`;
 
-test('structure : OpenAPI 3.1, version 0.6.2, operationId uniques, 34 operations', () => {
+test('structure : OpenAPI 3.1, version 0.6.3, operationId uniques, 34 operations', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.6.2');
+  assert.equal(F.info.version, '0.6.3');
   const ids = OPS.map((o) => o.op.operationId);
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.every(Boolean));
@@ -358,4 +358,25 @@ test('0.6.2 : source aucune = aucune_route seul ; ordre des 409 du remboursement
   assert.ok(V.errors({ ...base, kind: 'retour_gratuit', expires_after: '2026-12-05T00:00:00Z', rights_until: '2026-12-05T00:00:00Z' }, schema('SubscriptionEffectView')).length > 0, 'pas de date au retour gratuit');
   assert.ok(V.errors({ ...base, kind: 'droits_retires', expires_after: null, rights_until: null }, schema('SubscriptionEffectView')).length > 0, 'ancien code refuse');
   assert.ok(F['x-changelog'].find((e) => e.version === '0.6.2'));
+});
+
+// ---- 0.6.3 (revue web, MAJEUR : une relance ne perd pas le geste commercial) ----
+test('0.6.3 : une relance garde le choix keep_subscription de la premiere demande ; 409 PAY-REFUND-KEEP-CHANGED ; choix expose', () => {
+  for (const dto of ['RefundDto', 'ManualRefundDto']) {
+    const k = F.components.schemas[dto].properties.keep_subscription;
+    assert.equal(k.default, undefined, `${dto} : pas de defaut (absent = choix enregistre)`);
+    assert.match(k.description, /premiere demande/i);
+  }
+  assert.deepEqual(V.errors({ reason: 'Relance apres delai' }, schema('RefundDto')), [], 'relance avec reason seul');
+  for (const id of ['AdminPayments_refund', 'AdminPayments_manualRefund']) {
+    assert.match(JSON.stringify(op(id).responses['409']), /PAY-REFUND-KEEP-CHANGED/, id);
+  }
+  const e = { error: { code: 'CONFLICT', message: 'x', details: { rule: 'PAY-REFUND-KEEP-CHANGED', recorded: { keep_subscription: true, keep_reason: 'Geste' } } } };
+  assert.deepEqual(V.errors(e, schema('RefundKeepChangedErrorView')), []);
+  assert.ok(V.errors({ error: { ...e.error, details: { rule: 'PAY-REFUND-KEEP-CHANGED' } } }, schema('RefundKeepChangedErrorView')).length > 0, 'choix enregistre rendu');
+  const choice = { refund: { keep_subscription: true, keep_reason: 'Geste commercial' } };
+  assert.deepEqual(V.errors(choice, schema('AdminPaymentView')), []);
+  assert.deepEqual(V.errors(choice, schema('PaymentRefundView')), []);
+  assert.ok(V.errors({ refund: { keep_subscription: 'oui', keep_reason: null } }, schema('AdminPaymentView')).length > 0);
+  assert.equal(F['x-changelog'][0].version, '0.6.3');
 });

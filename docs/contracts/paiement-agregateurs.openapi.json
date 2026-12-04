@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — agregateurs de paiement configurables (fragment ADR-017)",
-    "version": "0.6.2",
-    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache A-02 apres B-07 (le fichier genere reste la source finale). Les chemins existants modifies (checkout, plans, check) sont decrits en entier ci-dessous avec leurs nouveaux schemas. x-roles : roles de plateforme autorises (platform_admin a toujours acces). Toute erreur suit ErrorView ; details.rule porte le code PAY-*. Les $ref vers schemas/ sont relatifs a docs/contracts. 0.6.0 (A-02, 2026-12-04) est INCOMPATIBLE avec 0.5.0 (PaymentRoutingView.warnings structure, file_routing et countries requis, shadowed_by_admin remplace par masks_file_connector, actions de routage sorties du journal par agregateur) : le seul client est l'administration web livree dans la meme vague. Voir x-changelog et ADR-017 « Decisions A-02 ». 0.6.1 (2026-12-05) : decisions PO Q-PAY-28, Q-PAY-29, Q-PAY-33. 0.6.2 (2026-12-05) : Q-WEB-PAY-07, 08, 09."
+    "version": "0.6.3",
+    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache A-02 apres B-07 (le fichier genere reste la source finale). Les chemins existants modifies (checkout, plans, check) sont decrits en entier ci-dessous avec leurs nouveaux schemas. x-roles : roles de plateforme autorises (platform_admin a toujours acces). Toute erreur suit ErrorView ; details.rule porte le code PAY-*. Les $ref vers schemas/ sont relatifs a docs/contracts. 0.6.0 (A-02, 2026-12-04) est INCOMPATIBLE avec 0.5.0 (PaymentRoutingView.warnings structure, file_routing et countries requis, shadowed_by_admin remplace par masks_file_connector, actions de routage sorties du journal par agregateur) : le seul client est l'administration web livree dans la meme vague. Voir x-changelog et ADR-017 « Decisions A-02 ». 0.6.1 (2026-12-05) : decisions PO Q-PAY-28, Q-PAY-29, Q-PAY-33. 0.6.2 (2026-12-05) : Q-WEB-PAY-07, 08, 09. 0.6.3 (2026-12-05) : une relance de remboursement garde le choix keep_subscription de la premiere demande."
   },
   "servers": [
     {
@@ -2558,7 +2558,7 @@
       ],
       "post": {
         "operationId": "AdminPayments_manualRefund",
-        "summary": "Pilote (decision PO 2026-12-04) : enregistre un remboursement fait hors RecallFarm (console de l’agregateur), sans appel. confirme -> rembourse ; retire par defaut la periode payee (Q-PAY-29, SubscriptionEffectView), sauf keep_subscription. Idempotent : meme paiement et meme external_ref = meme reponse 200, rien d’ecrit deux fois. Journal (audit_log, entity subscription, entity_id = abonnement) dans la meme transaction : droits_retires (diff {payment_id, period, expires_before, expires_after, grace_before, grace_after, plan_after}) ou droits_gardes (diff {payment_id, reason = keep_reason}). Ordre des controles (le premier qui s’applique repond) : paiement inconnu 404 ; deja rembourse 409 PAY-REFUND-MANUAL-CONFLICT (meme external_ref sur ce paiement : 200 rejoue, avant tout autre controle) ; avant statut non remboursable 422 PAY-REFUND-STATUS ; avant reference deja utilisee ailleurs 409 PAY-REFUND-REF-USED ; enfin refunded_on anterieure au paiement 422. Les erreurs de forme du corps (VALIDATION_ERROR) passent avant tout.",
+        "summary": "Pilote (decision PO 2026-12-04) : enregistre un remboursement fait hors RecallFarm (console de l’agregateur), sans appel. confirme -> rembourse ; retire par defaut la periode payee (Q-PAY-29, SubscriptionEffectView), sauf keep_subscription. Idempotent : meme paiement et meme external_ref = meme reponse 200, rien d’ecrit deux fois. Journal (audit_log, entity subscription, entity_id = abonnement) dans la meme transaction : droits_retires (diff {payment_id, period, expires_before, expires_after, grace_before, grace_after, plan_after}) ou droits_gardes (diff {payment_id, reason = keep_reason}). Ordre des controles (le premier qui s’applique repond) : paiement inconnu 404 ; deja rembourse 409 PAY-REFUND-MANUAL-CONFLICT (meme external_ref sur ce paiement : 200 rejoue, avant tout autre controle) ; avant statut non remboursable 422 PAY-REFUND-STATUS ; avant reference deja utilisee ailleurs 409 PAY-REFUND-REF-USED ; enfin refunded_on anterieure au paiement 422. Les erreurs de forme du corps (VALIDATION_ERROR) passent avant tout. Rejeu (meme external_ref) : meme regle keep_subscription que la relance du remboursement automatique (0.6.3).",
         "tags": [
           "payment-aggregators"
         ],
@@ -2622,13 +2622,16 @@
             }
           },
           "409": {
-            "description": "PAY-REFUND-MANUAL-CONFLICT : ce paiement est deja rembourse (autre reference ou remboursement automatique). PAY-REFUND-REF-USED : external_ref deja enregistree pour un AUTRE paiement (details.field = external_ref, RefundRefUsedErrorView).",
+            "description": "PAY-REFUND-MANUAL-CONFLICT : ce paiement est deja rembourse (autre reference ou remboursement automatique). PAY-REFUND-REF-USED : external_ref deja enregistree pour un AUTRE paiement (details.field = external_ref, RefundRefUsedErrorView). PAY-REFUND-KEEP-CHANGED : rejeu avec un keep_subscription different du choix enregistre (verifie juste apres la reconnaissance du rejeu, avant tout autre controle ; details.recorded, RefundKeepChangedErrorView).",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
                     {
                       "$ref": "#/components/schemas/RefundRefUsedErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RefundKeepChangedErrorView"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorView"
@@ -2762,7 +2765,7 @@
       ],
       "post": {
         "operationId": "AdminPayments_refund",
-        "summary": "EXISTANT, MODIFIE en 0.6.1 (fusion dans apps/api/openapi.json en A-02-bis) : rembourse un paiement confirme par l'agregateur (journalise ; une relance ne rembourse jamais deux fois). A la confirmation du remboursement, la periode payee est retiree sauf keep_subscription (Q-PAY-29, remplace Q-INT-01) ; le choix est garde dans le paiement des la demande. Journal (audit_log, entity subscription, entity_id = abonnement) dans la meme transaction : droits_retires (diff {payment_id, period, expires_before, expires_after, grace_before, grace_after, plan_after}) ou droits_gardes (diff {payment_id, reason = keep_reason}).",
+        "summary": "EXISTANT, MODIFIE en 0.6.1 (fusion dans apps/api/openapi.json en A-02-bis) : rembourse un paiement confirme par l'agregateur (journalise ; une relance ne rembourse jamais deux fois). A la confirmation du remboursement, la periode payee est retiree sauf keep_subscription (Q-PAY-29, remplace Q-INT-01) ; le choix est garde dans le paiement des la demande. Journal (audit_log, entity subscription, entity_id = abonnement) dans la meme transaction : droits_retires (diff {payment_id, period, expires_before, expires_after, grace_before, grace_after, plan_after}) ou droits_gardes (diff {payment_id, reason = keep_reason}). Relance (remboursement deja demande, inconnu, a verifier ou en cours depuis plus de 10 min) : meme cle de remboursement ET meme choix keep_subscription que la premiere demande (0.6.3).",
         "tags": [
           "payment-aggregators"
         ],
@@ -2826,11 +2829,18 @@
             }
           },
           "409": {
-            "description": "Remboursement deja en cours (details.rule : PAY-REFUND-IN-PROGRESS)",
+            "description": "PAY-REFUND-IN-PROGRESS : remboursement deja en cours. PAY-REFUND-KEEP-CHANGED : keep_subscription fourni sur une relance et different du choix enregistre (details.recorded, RefundKeepChangedErrorView).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorView"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RefundKeepChangedErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
                 }
               }
             }
@@ -3118,7 +3128,7 @@
         "type": "object"
       },
       "AdminPaymentView": {
-        "description": "Defini dans apps/api/openapi.json (non repete) ; ajouts : connector_version, outcome (une seule tentative, pas de repli : Q-PAY-18). 0.6.1 : subscription_effect (Q-PAY-29).",
+        "description": "Defini dans apps/api/openapi.json (non repete) ; ajouts : connector_version, outcome (une seule tentative, pas de repli : Q-PAY-18). 0.6.1 : subscription_effect (Q-PAY-29). 0.6.3 : refund.keep_subscription, refund.keep_reason.",
         "type": "object",
         "properties": {
           "connector_version": {
@@ -3148,6 +3158,28 @@
               }
             ],
             "description": "Present apres un remboursement termine (manuel ou automatique) ; null avant."
+          },
+          "refund": {
+            "oneOf": [
+              {
+                "type": "object",
+                "description": "Ajouts a refund (RefundView existant) : choix enregistre a la premiere demande, celui qui sera applique a la confirmation.",
+                "properties": {
+                  "keep_subscription": {
+                    "type": "boolean"
+                  },
+                  "keep_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -4689,14 +4721,13 @@
           },
           "keep_subscription": {
             "type": "boolean",
-            "default": false,
-            "description": "Geste commercial : garder l'abonnement malgre le remboursement (Q-PAY-29). Exige keep_reason ; journalise (droits_gardes)."
+            "description": "Geste commercial : garder l'abonnement malgre le remboursement (Q-PAY-29). Fixe a la PREMIERE demande du remboursement (absent alors = false). Sur une relance ou un rejeu, absent = choix enregistre ; fourni et different = 409 PAY-REFUND-KEEP-CHANGED. Exige keep_reason quand il vaut true ; journalise (droits_gardes) a la confirmation."
           },
           "keep_reason": {
             "type": "string",
             "minLength": 3,
             "maxLength": 300,
-            "description": "Motif du geste commercial, obligatoire avec keep_subscription, interdit sans."
+            "description": "Motif du geste commercial : obligatoire avec keep_subscription true, interdit sinon. Sur une relance avec le meme choix, ignore (le motif enregistre reste)."
           }
         },
         "if": {
@@ -5113,14 +5144,13 @@
           },
           "keep_subscription": {
             "type": "boolean",
-            "default": false,
-            "description": "Geste commercial : garder l'abonnement malgre le remboursement (Q-PAY-29). Exige keep_reason ; journalise (droits_gardes)."
+            "description": "Geste commercial : garder l'abonnement malgre le remboursement (Q-PAY-29). Fixe a la PREMIERE demande du remboursement (absent alors = false). Sur une relance ou un rejeu, absent = choix enregistre ; fourni et different = 409 PAY-REFUND-KEEP-CHANGED. Exige keep_reason quand il vaut true ; journalise (droits_gardes) a la confirmation."
           },
           "keep_reason": {
             "type": "string",
             "minLength": 3,
             "maxLength": 300,
-            "description": "Motif du geste commercial, obligatoire avec keep_subscription, interdit sans."
+            "description": "Motif du geste commercial : obligatoire avec keep_subscription true, interdit sinon. Sur une relance avec le meme choix, ignore (le motif enregistre reste)."
           }
         },
         "if": {
@@ -5259,13 +5289,35 @@
         ]
       },
       "PaymentRefundView": {
-        "description": "Defini dans apps/api/openapi.json (non repete) ; ajout 0.6.1 : subscription_effect (null tant que le remboursement n’est pas confirme).",
+        "description": "Defini dans apps/api/openapi.json (non repete) ; ajout 0.6.1 : subscription_effect (null tant que le remboursement n’est pas confirme). 0.6.3 : refund.keep_subscription, refund.keep_reason.",
         "type": "object",
         "properties": {
           "subscription_effect": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/SubscriptionEffectView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refund": {
+            "oneOf": [
+              {
+                "type": "object",
+                "description": "Ajouts a refund (RefundView existant) : choix enregistre a la premiere demande, celui qui sera applique a la confirmation.",
+                "properties": {
+                  "keep_subscription": {
+                    "type": "boolean"
+                  },
+                  "keep_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
               },
               {
                 "type": "null"
@@ -5401,6 +5453,64 @@
             }
           }
         ]
+      },
+      "RefundKeepChangedErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "message": {
+                "type": "string",
+                "examples": [
+                  "Le choix « garder l’abonnement » a été fixé à la première demande de ce remboursement. Relancez sans le modifier ; il ne pourra plus changer une fois le remboursement parti chez l’agrégateur."
+                ]
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule",
+                  "recorded"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "PAY-REFUND-KEEP-CHANGED"
+                  },
+                  "recorded": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "keep_subscription",
+                      "keep_reason"
+                    ],
+                    "properties": {
+                      "keep_subscription": {
+                        "type": "boolean"
+                      },
+                      "keep_reason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -5463,6 +5573,18 @@
     }
   ],
   "x-changelog": [
+    {
+      "version": "0.6.3",
+      "date": "2026-12-05",
+      "task": "A-02 (revue web, point majeur : la relance perdait le geste commercial ; decision de l orchestrateur)",
+      "breaking": false,
+      "compatibility": "Ajouts (refund.keep_subscription et keep_reason dans les vues, 409 PAY-REFUND-KEEP-CHANGED) et changement de semantique de keep_subscription absent (n'est plus false par defaut sur une relance) ; ni le serveur (BE-A02-12 ouverte) ni le web n'avaient livre 0.6.2.",
+      "changes": [
+        "RefundDto et ManualRefundDto : keep_subscription sans defaut. Premiere demande : absent = false. Relance (POST .../refund sur un remboursement deja demande) ou rejeu (manual-refund meme external_ref) : absent = choix enregistre, keep_reason absent = motif enregistre.",
+        "Fourni et different du choix enregistre (keep_subscription seul compare ; un keep_reason different avec le meme choix est ignore, le motif enregistre reste) : 409 PAY-REFUND-KEEP-CHANGED, details.recorded = choix enregistre.",
+        "AdminPaymentView.refund et PaymentRefundView.refund : keep_subscription et keep_reason (choix en vigueur)."
+      ]
+    },
     {
       "version": "0.6.2",
       "date": "2026-12-05",
