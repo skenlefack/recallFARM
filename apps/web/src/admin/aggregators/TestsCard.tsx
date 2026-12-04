@@ -4,7 +4,13 @@ import { aggApi, type Aggregator, type AggregatorTest, type TestKind, type TestS
 import { Card, Dialog, EmptyState, ErrorState, Pill, SkeletonRows } from '../../components/ui';
 import { dateTime } from '../../lib/format';
 import { t } from '../../lib/i18n';
-import { ActionError, newId, tOr } from './common';
+import { ApiError } from '../../api/client';
+import { ActionError, TEST_RATE_WINDOW_S, newId, retrySeconds, tOr } from './common';
+
+/** 429 PAY-AGG-TEST-RATE (5 tests par minute et par administrateur) : delai avant le prochain essai, en secondes (Retry-After, sinon la fenetre). Null pour toute autre erreur. */
+export function testRateDelay(e: unknown): number | null {
+  return e instanceof ApiError && e.status === 429 && e.rule === 'PAY-AGG-TEST-RATE' ? (retrySeconds(e) ?? TEST_RATE_WINDOW_S) : null;
+}
 
 /** Le test payant (vrai paiement) demande une version approuvee ou active. */
 export const canPaidTest = (state: string | undefined) => state === 'approuvee' || state === 'active';
@@ -38,7 +44,7 @@ export function resultText(r: AggregatorTest): string {
   return t(r.passed ? 'agg.tests.result.ok' : 'agg.tests.result.ko', { kind: t(`agg.kind.${r.kind}`), n: String(r.version) });
 }
 
-function PaidDialog({ agg, version, open, onClose, onResult }: { agg: Aggregator; version: number; open: boolean; onClose: () => void; onResult: (r: AggregatorTest) => void }) {
+function PaidDialog({ agg, version, open, blocked, onClose, onResult, onRate }: { agg: Aggregator; version: number; open: boolean; blocked: boolean; onClose: () => void; onResult: (r: AggregatorTest) => void; onRate: (seconds: number) => void }) {
   const [phone, setPhone] = useState('');
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('');
@@ -59,6 +65,10 @@ function PaidDialog({ agg, version, open, onClose, onResult }: { agg: Aggregator
       onResult(r);
       close();
     },
+    onError: (e) => {
+      const wait = testRateDelay(e);
+      if (wait != null) onRate(wait);
+    },
   });
   const errs = {
     phone: PHONE_RE.test(phone.trim()) ? '' : t('agg.tests.phone.invalid'),
@@ -75,7 +85,7 @@ function PaidDialog({ agg, version, open, onClose, onResult }: { agg: Aggregator
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (bad || run.isPending) return;
+    if (bad || run.isPending || blocked) return;
     run.mutate();
   };
   const err = (k: keyof typeof errs) => (touched ? errs[k] : '');
@@ -91,7 +101,7 @@ function PaidDialog({ agg, version, open, onClose, onResult }: { agg: Aggregator
           <button type="button" className="btn btn-ghost" onClick={close}>
             {t('agg.cancel')}
           </button>
-          <button type="submit" form="agg-paid-form" className="btn btn-danger" disabled={run.isPending} aria-busy={run.isPending}>
+          <button type="submit" form="agg-paid-form" className="btn btn-danger" disabled={run.isPending || blocked} aria-busy={run.isPending}>
             {run.isPending ? t('agg.tests.running') : t('agg.tests.run')}
           </button>
         </>
@@ -158,7 +168,24 @@ export default function TestsCard({ agg, canTest, canPay }: { agg: Aggregator; c
   const run = useMutation({
     mutationFn: (kind: Exclude<TestKind, 'paiement_plafonne'>) => aggApi.runTest(agg.code, { id: newId(), kind, version: version! }),
     onSuccess: (r) => finish(r),
+    onError: (e) => {
+      const wait = testRateDelay(e);
+      if (wait != null) block(wait);
+    },
   });
+  // apres un 429, les tests restent bloques le temps du Retry-After (le serveur refuserait de toute facon)
+  const [blockedUntil, setBlockedUntil] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const block = (seconds: number) => {
+    setNow(Date.now());
+    setBlockedUntil(Date.now() + seconds * 1000);
+  };
+  useEffect(() => {
+    if (blockedUntil <= Date.now()) return;
+    const id = setTimeout(() => setNow(Date.now()), blockedUntil - Date.now() + 20);
+    return () => clearTimeout(id);
+  }, [blockedUntil]);
+  const blocked = blockedUntil > now;
   function finish(r: AggregatorTest) {
     setResult(r);
     qc.invalidateQueries({ queryKey: ['admin-aggregator', agg.code] });
@@ -181,10 +208,10 @@ export default function TestsCard({ agg, canTest, canPay }: { agg: Aggregator; c
                 ))}
               </select>
             </div>
-            <button type="button" className="btn btn-ghost btn-sm" disabled={version == null || run.isPending} aria-busy={run.isPending} onClick={() => run.mutate('connexion')}>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={version == null || run.isPending || blocked} aria-busy={run.isPending} onClick={() => run.mutate('connexion')}>
               {t('agg.tests.connexion')}
             </button>
-            <button type="button" className="btn btn-ghost btn-sm" disabled={version == null || run.isPending} aria-busy={run.isPending} onClick={() => run.mutate('solde')}>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={version == null || run.isPending || blocked} aria-busy={run.isPending} onClick={() => run.mutate('solde')}>
               {t('agg.tests.solde')}
             </button>
             {canPay && (
@@ -260,7 +287,7 @@ export default function TestsCard({ agg, canTest, canPay }: { agg: Aggregator; c
           )}
         </section>
       </div>
-      {version != null && <PaidDialog agg={agg} version={version} open={paying} onClose={() => setPaying(false)} onResult={finish} />}
+      {version != null && <PaidDialog agg={agg} version={version} open={paying} blocked={blocked} onClose={() => setPaying(false)} onResult={finish} onRate={block} />}
     </Card>
   );
 }
