@@ -98,14 +98,14 @@ describe('initiation NOKASH (agregateur en base)', () => {
   });
 
   it('carte : nom et courriel envoyes et signes ; page de paiement sur redirect_hosts admise', async () => {
-    const { p, calls } = setup([{ body: { status: 'REQUEST_OK', data: { id: 'NK-2', payment_url: 'https://api.nokash.app/pay/abc' } } }]);
+    const { p, calls } = setup([{ body: { status: 'REQUEST_OK', data: { id: 'NK-2', payment_url: 'https://checkout.nokash.co/pay?t=abc' } } }]);
     const res = await p.initiate(payment({ method: 'carte' }), undefined, { payer_name: 'Helene N Guessan', payer_email: 'serge@exemple.com' });
-    expect(res).toEqual({ provider_ref: 'NK-2', ussd_push: false, connector: 'nokash', connector_version: 1, redirect_url: 'https://api.nokash.app/pay/abc' });
+    expect(res).toEqual({ provider_ref: 'NK-2', ussd_push: false, connector: 'nokash', connector_version: 1, redirect_url: 'https://checkout.nokash.co/pay?t=abc' });
     expect(JSON.parse(calls[0].body!).user_data).toEqual({ user_name: 'Helene N Guessan', user_email: 'serge@exemple.com', user_phone: '237690000001' });
   });
 
   it('R7 : page hors redirect_hosts, en http ou absente : PAY-PENDING (non definitif) et alerte', async () => {
-    for (const url of ['https://evil.example/pay', 'http://api.nokash.app/pay', 'https://api.nokash.app:8443/pay', undefined]) {
+    for (const url of ['https://evil.example/pay', 'https://api.nokash.app/pay', 'http://checkout.nokash.co/pay', 'https://checkout.nokash.co:8443/pay', undefined]) {
       const { p, onAlert } = setup([{ body: { status: 'REQUEST_OK', data: { id: 'NK-3', ...(url ? { payment_url: url } : {}) } } }]);
       await expect(p.initiate(payment({ method: 'carte' }))).rejects.toMatchObject({ code: 'redirect_host', definitive: false });
       expect(onAlert).toHaveBeenCalledWith('PAY-REDIRECT-HOST', 'nokash');

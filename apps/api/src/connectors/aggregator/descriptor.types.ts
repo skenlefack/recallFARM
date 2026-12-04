@@ -127,7 +127,8 @@ export interface Limits {
 export interface PayerFieldDecl {
   name: 'payer_name' | 'payer_email';
   normalize?: 'none' | 'ascii_alnum_space' | 'lower_trim';
-  pattern?: string;
+  format: 'ascii_alnum_space' | 'digits' | 'phone_e164' | 'email';
+  min_length?: number;
   max_length?: number;
 }
 

@@ -22,8 +22,37 @@ export interface NokashModel {
   descriptor: AggregatorDescriptor;
 }
 
+/**
+ * The NOKASH template as published by the architect in contract 0.5.0 (feat/P1.2v2-architecte, commit 2115152):
+ * payer_fields in a closed `format` (no `pattern`), redirect_hosts = checkout.nokash.co, balance without `result`.
+ * This branch still carries the previous file (the template is not ours to edit): the same changes are applied here,
+ * and the function becomes a no-op once the architect's template is merged.
+ */
+export function toContract05(m: NokashModel): NokashModel {
+  const d = m.descriptor as unknown as {
+    payment: { methods: Record<string, { payer_fields?: Array<Record<string, unknown>> }>; balance?: Record<string, unknown> };
+    redirect_hosts?: string[];
+  };
+  const formats: Record<string, Record<string, unknown>> = {
+    payer_name: { format: 'ascii_alnum_space', min_length: 2, max_length: 60 },
+    payer_email: { format: 'email', min_length: 3, max_length: 254 },
+  };
+  for (const mv of Object.values(d.payment.methods)) {
+    if (!mv.payer_fields) continue;
+    mv.payer_fields = mv.payer_fields.map((f) => {
+      if (!('pattern' in f)) return f;
+      const { pattern: _drop, ...rest } = f;
+      void _drop;
+      return { ...rest, ...formats[String(f.name)] };
+    });
+  }
+  if (!d.redirect_hosts?.includes('checkout.nokash.co')) d.redirect_hosts = ['checkout.nokash.co'];
+  if (d.payment.balance) delete d.payment.balance.result;
+  return m;
+}
+
 export function loadModel(): NokashModel {
-  return JSON.parse(readFileSync(MODEL_PATH, 'utf8')) as NokashModel;
+  return toContract05(JSON.parse(readFileSync(MODEL_PATH, 'utf8')) as NokashModel);
 }
 
 export function fixture(id: string): { request: { method: string; url: string }; response: { http_status: number; body: unknown } } {

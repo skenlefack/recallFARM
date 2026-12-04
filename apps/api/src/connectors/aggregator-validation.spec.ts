@@ -2,16 +2,15 @@
  * I-06 (ADR-017 D2, D8) : validateur des descripteurs d'agregateurs (forme + R1-R9). Le modele NOKASH reel
  * (infra/providers/modeles/nokash.json) sert de base ; chaque regle est prouvee par une mutation. Valeurs fictives.
  */
-import { readFileSync } from 'fs';
-import { join } from 'path';
+import { loadModel } from '../testing/nokash-kit';
 import {
   AggregatorTemplateRef,
+  PayerFieldSpec,
   aggregatorIssuesAsError,
   AggregatorValidationOptions,
   checkPayerValue,
   normalizePayerValue,
-  parsePayerFormat,
-  patternIssue,
+  matchesPayerFormat,
   validateAggregatorDescriptor,
 } from './aggregator-validation';
 
@@ -23,7 +22,8 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- voir ci-dessus
 type TestDoc = Record<string, any>;
 
-const MODEL = JSON.parse(readFileSync(join(__dirname, '../../../../infra/providers/modeles/nokash.json'), 'utf8')) as {
+// Template of contract 0.5.0 (format ferme, redirect_hosts checkout.nokash.co, solde sans result) : see toContract05.
+const MODEL = loadModel() as unknown as {
   fields: AggregatorTemplateRef['fields'];
   secret_paths: string[];
   descriptor: TestDoc;
@@ -299,7 +299,7 @@ describe('forme : ce que le schema refuse', () => {
     expect(run(e)[0].path).toBe('national_prefix');
     const f = fresh();
     f.payment.methods.carte.payer_fields[0].pattern = '^(a+)+$';
-    expect(run(f)[0].message).toMatch(/format non admis/);
+    expect(run(f)[0].message).toMatch(/cle inconnue/);
   });
 
   it('aggregatorIssuesAsError : fields par chemin et regle de la premiere issue', () => {
@@ -314,11 +314,15 @@ describe('forme : ce que le schema refuse', () => {
   });
 });
 
-describe('payer_fields (X8) : normalisation au checkout', () => {
-  const carte = MODEL.descriptor.payment.methods.carte.payer_fields as Array<{ name: 'payer_name' | 'payer_email'; normalize: 'ascii_alnum_space' | 'lower_trim'; pattern: string; max_length: number }>;
+describe('payer_fields (X8, contrat 0.5.0) : format ferme, normalisation au checkout', () => {
+  const carte = MODEL.descriptor.payment.methods.carte.payer_fields as PayerFieldSpec[];
   const name = carte.find((f) => f.name === 'payer_name')!;
   const email = carte.find((f) => f.name === 'payer_email')!;
 
+  it('le modele de l\'architecte (format, min_length, max_length) est accepte', () => {
+    expect(name).toMatchObject({ format: 'ascii_alnum_space', min_length: 2, max_length: 60 });
+    expect(run(fresh())).toEqual([]);
+  });
   it("« Hélène N'Guessan » -> « Helene N Guessan »", () => {
     expect(normalizePayerValue("Hélène N'Guessan", 'ascii_alnum_space')).toBe('Helene N Guessan');
     expect(checkPayerValue(name, "  Hélène   N'Guessan ")).toEqual({ value: 'Helene N Guessan' });
@@ -328,42 +332,44 @@ describe('payer_fields (X8) : normalisation au checkout', () => {
     expect(checkPayerValue(email, '  Serge@Exemple.COM ')).toEqual({ value: 'serge@exemple.com' });
     expect(checkPayerValue(email, 'a b@x.y')).toEqual({ error: expect.stringMatching(/forme invalide/) });
   });
-  it('vide, trop long, controle du modele dangereux', () => {
+  it('vide, trop court, trop long', () => {
     expect(checkPayerValue(name, "'''")).toEqual({ error: 'payer_name : requis' });
+    expect(checkPayerValue(name, 'A')).toEqual({ error: 'payer_name : forme invalide' });
     expect(checkPayerValue(name, 'a'.repeat(61))).toEqual({ error: 'payer_name : au plus 60 caracteres' });
     expect(checkPayerValue(name, 'a'.repeat(1000))).toEqual({ error: 'payer_name : trop long' });
-    expect(checkPayerValue({ name: 'payer_name', pattern: '(a*)*b' }, 'aaa')).toEqual({ error: 'payer_name : controle du modele invalide' });
-    expect(checkPayerValue({ name: 'payer_name' }, 'Libre ! 1')).toEqual({ value: 'Libre ! 1' });
     expect(normalizePayerValue('X', 'none')).toBe('X');
+    expect(checkPayerValue({ name: 'payer_name', format: 'ascii_alnum_space' }, 'Libre 1')).toEqual({ value: 'Libre 1' });
   });
-  it('liste fermee de formats : les formes connues et leurs longueurs', () => {
-    expect(parsePayerFormat('^[A-Za-z0-9 ]{2,60}$')).toEqual({ kind: 'ascii_alnum_space', min: 2, max: 60 });
-    expect(parsePayerFormat('^[^@\\s]{1,64}@[^@\\s]{1,190}$')).toEqual({ kind: 'email', localMin: 1, localMax: 64, domainMin: 1, domainMax: 190 });
-    expect(parsePayerFormat('^\\+[0-9]{8,15}$')).toEqual({ kind: 'phone_e164', min: 8, max: 15 });
-    expect(parsePayerFormat('^[0-9]{4,6}$')).toEqual({ kind: 'digits', min: 4, max: 6 });
-    expect(parsePayerFormat('^[0-9]{6,4}$')).toBeNull();
-    expect(parsePayerFormat('^[0-9]{1,999}$')).toBeNull();
-    expect(patternIssue('^[A-Za-z0-9 ]{2,60}$')).toBeNull();
-    expect(checkPayerValue({ name: 'payer_name', pattern: '^\\+[0-9]{8,15}$' }, '+237690000000')).toEqual({ value: '+237690000000' });
-    expect(checkPayerValue({ name: 'payer_name', pattern: '^\\+[0-9]{8,15}$' }, '237690000000')).toEqual({ error: 'payer_name : forme invalide' });
-    expect(checkPayerValue({ name: 'payer_name', pattern: '^[0-9]{4,6}$' }, '12a4')).toEqual({ error: 'payer_name : forme invalide' });
-    expect(checkPayerValue({ name: 'payer_name', pattern: '^[0-9]{4,6}$' }, '1234')).toEqual({ value: '1234' });
-    expect(checkPayerValue(email, 'sans-arobase')).toEqual({ error: 'payer_email : forme invalide' });
-    expect(checkPayerValue({ name: 'payer_name', pattern: '^[A-Za-z0-9 ]{2,60}$' }, 'Abé')).toEqual({ error: 'payer_name : forme invalide' });
+  it('les quatre formats et leurs longueurs (lineaires)', () => {
+    expect(matchesPayerFormat('ascii_alnum_space', 'Abé', 1, 10)).toBe(false);
+    expect(matchesPayerFormat('digits', '1234', 4, 6)).toBe(true);
+    expect(matchesPayerFormat('digits', '12a4', 4, 6)).toBe(false);
+    expect(matchesPayerFormat('phone_e164', '+237690000000', 8, 15)).toBe(true);
+    expect(matchesPayerFormat('phone_e164', '237690000000', 8, 15)).toBe(false);
+    expect(matchesPayerFormat('phone_e164', '+1234567', 8, 15)).toBe(false);
+    expect(matchesPayerFormat('email', 'sans-arobase')).toBe(false);
+    expect(matchesPayerFormat('email', `${'a'.repeat(65)}@x.y`)).toBe(false);
+    expect(matchesPayerFormat('email', `a@${'b'.repeat(191)}`)).toBe(false);
+    expect(matchesPayerFormat('email', 'a@b', 4, 254)).toBe(false);
+    expect(matchesPayerFormat('email', 'a@')).toBe(false);
+    expect(matchesPayerFormat('autre' as never, 'x')).toBe(false);
   });
-
-  it('revue I-06 bloquant 1 : toute expression libre est refusee, sans jamais etre compilee ni executee (borne de temps)', () => {
-    const redos = ['((a+))+$', '(a|a)*$', '(a|aa)*$', 'a*a*a*a*a*a*$', '^(a+)+$', '(', '(a)\\1', '(?<x>a)\\k<x>', '(a{1,3}){2}', '^[A-Za-z0-9 ]{2,60}$|(a+)+$'];
+  it('pattern refuse (cle inconnue), format inconnu ou absent refuse, min_length > max_length refuse', () => {
+    const p = fresh();
+    p.payment.methods.carte.payer_fields[0].pattern = '((a+))+$';
+    expect(run(p)).toEqual([expect.objectContaining({ rule: 'PAY-AGG-INVALID', path: 'payment.methods.carte.payer_fields.0.pattern' })]);
+    const f = fresh();
+    f.payment.methods.carte.payer_fields[0].format = 'regex';
+    expect(rules(f)).toEqual(['PAY-AGG-INVALID']);
+    const a = fresh();
+    delete a.payment.methods.carte.payer_fields[0].format;
+    expect(run(a).map((i) => i.path)).toEqual(['payment.methods.carte.payer_fields.0.format']);
+    const m = fresh();
+    m.payment.methods.carte.payer_fields[0].min_length = 61;
+    expect(run(m).map((i) => i.path)).toEqual(['payment.methods.carte.payer_fields.0.min_length']);
+  });
+  it('revue I-06 bloquant 1 : aucune expression n\'est jamais compilee, controle borne en temps', () => {
     const attack = `${'a'.repeat(253)}!`;
-    for (const pattern of redos) {
-      expect([pattern, patternIssue(pattern)]).toEqual([pattern, expect.stringMatching(/format non admis/)]);
-      const t0 = process.hrtime.bigint();
-      expect(checkPayerValue({ name: 'payer_name', pattern, max_length: 254 }, attack)).toEqual({ error: 'payer_name : controle du modele invalide' });
-      expect(Number(process.hrtime.bigint() - t0) / 1e6).toBeLessThan(50);
-      const d = fresh();
-      d.payment.methods.carte.payer_fields[0].pattern = pattern;
-      expect(rules(d)).toContain('PAY-AGG-INVALID');
-    }
     const t0 = process.hrtime.bigint();
     for (const f of [name, email]) checkPayerValue(f, attack);
     expect(Number(process.hrtime.bigint() - t0) / 1e6).toBeLessThan(50);
