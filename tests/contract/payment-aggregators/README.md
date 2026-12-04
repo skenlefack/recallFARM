@@ -4,7 +4,7 @@ Lancer : `node --test "tests/contract/payment-aggregators/*.test.mjs"` (Node >= 
 
 - `schemas.contract.test.mjs` : schemas `agregateur-descripteur` et `agregateur-modele` : bien formes, modele NOKASH conforme, cas negatifs du schema.
 - `model-rules.contract.test.mjs` : regles R1-R9 d'ADR-017 que le schema ne peut pas exprimer, sur le modele NOKASH et des mutations.
-- `openapi-fragment.contract.test.mjs` : fragment 0.4.0 (structure, roles, secrets en ecriture seule, argent entier, codes PAY-*, DTO).
+- `openapi-fragment.contract.test.mjs` : fragment 0.6.0 (structure, roles, secrets en ecriture seule, argent entier, codes PAY-*, DTO ; A-02 : routage du fichier, avertissements structures, PAY-ROUTE-COVERAGE, PAY-AGG-CODE, PAY-REFUND-REF-USED, journaux, tests).
 - `scenarios.contract.test.mjs` : garde des scenarios e2e (Q-01).
 - `lib/schema-validator.mjs` : validateur JSON Schema 2020-12 (sous-ensemble) sans dependance ; leve sur un mot-cle inconnu.
 - `lib/model-rules.mjs` : oracle R1-R9 ; en vague 2, rejouer les memes cas contre `connector.validation.ts` (I-06 : « test de contrat schema = validateur »).
