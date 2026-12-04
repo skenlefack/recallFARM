@@ -27,7 +27,13 @@ if [ "$mode" = 400 ]; then bash "$S" check "$KR" >/dev/null || ko "check refuse 
 # retrait : fait par secrets-rewrap --retire --out ; ici on simule son fichier de sortie (une cle en moins) et on l'installe
 "$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d["keys"]=d["keys"][1:]; json.dump(d,open(sys.argv[2],"w"),indent=2)' "$KR" "$T/sans-ancienne.json"
 chmod 600 "$T/sans-ancienne.json"; chmod u+w "$KR" 2>/dev/null || true
-bash "$S" install "$T/sans-ancienne.json" "$KR" >/dev/null 2>&1 || ko "install"; [ "$(keyval | wc -l)" = 1 ] || ko "install n'a pas remplace le trousseau"; ok "install : trousseau sans l'ancienne cle en service"
+bash "$S" install "$T/sans-ancienne.json" "$KR" >/dev/null 2>&1 || ko "install"; [ "$(keyval | wc -l)" = 1 ] || ko "install n'a pas remplace le trousseau"; [ ! -e "$T/sans-ancienne.json" ] || ko "install doit supprimer le fichier source en clair"; ok "install : trousseau sans l'ancienne cle en service, fichier source supprime"
+if command -v flock >/dev/null 2>&1; then
+  ( exec 9>"$KR.lock"; flock 9; sleep 3 ) & sleep 1
+  if bash "$S" rotate "$KR" >/dev/null 2>&1; then ko "rotate passe malgre le verrou"; fi; wait; ok "rotate refuse pendant qu'un autre operateur tient le verrou"
+fi
+# creation exclusive : une creation concurrente ne remplace jamais un trousseau apparu entre-temps
+before="$(keyval | head -1)"; bash "$S" init "$KR" >/dev/null 2>&1 && ko "init a remplace"; [ "$(keyval | head -1)" = "$before" ] || ko "trousseau modifie par init"
 printf '{"format":"rf-keyring-v1","active":"k9","keys":[]}
 ' > "$T/mauvais.json"; chmod 400 "$T/mauvais.json"
 if bash "$S" check "$T/mauvais.json" >/dev/null 2>&1; then ko "check accepte un trousseau invalide"; fi; ok "check refuse un trousseau invalide"

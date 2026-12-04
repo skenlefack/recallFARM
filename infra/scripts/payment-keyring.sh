@@ -9,7 +9,7 @@
 # JAMAIS de cle sur la sortie : seuls les kid et des empreintes (SHA-256 tronque, inexploitable) sont affiches.
 # FORMAT rf-keyring-v1 (source : apps/api/src/common/security/secret-box.ts, S-01) :
 #   {"format":"rf-keyring-v1","active":"<kid>","keys":[{"kid":"<kid>","key":"<32 octets aleatoires, base64 standard, 44 caracteres>"}]}
-#   kid : /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/ ; ici kek-AAAA-MM-JJ (suffixe -2, -3... si deja pris). 0400 exige par l'API (0440/0600/0640 toleres).
+#   kid : /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/ ; ici kek-AAAA-MM-JJ (suffixe -2, -3... si deja pris). 0400 exige (l'API tolere 0440/0600/0640, nous non), proprietaire uid 1000.
 # Fichier cree en umask 077 puis chmod 400. Proprietaire : KEYRING_OWNER_UID (defaut 1000 = utilisateur `node` de l'image API) si root ou sudo.
 set -euo pipefail
 umask 077
@@ -48,13 +48,24 @@ print(kid)
 ' "$1" "$2" "$KEYRING_FORMAT"
 }
 
-# $1 = fichier pret, $2 = destination ; installe atomiquement en 0400, proprietaire de l'API si possible
+# $1 = fichier pret, $2 = destination, $3 = new (creation exclusive : ln atomique, echoue si la destination existe) ou replace (mv -f, sous verrou)
 finalize() {
   chmod 400 "$1"
   if [ "$(id -u)" = 0 ]; then chown "$KEYRING_OWNER_UID:$KEYRING_OWNER_UID" "$1"
   elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then sudo chown "$KEYRING_OWNER_UID:$KEYRING_OWNER_UID" "$1"
   else echo "ATTENTION : proprietaire inchange (pas root) : le fichier doit appartenir a l'uid $KEYRING_OWNER_UID pour que l'API le lise (chmod 400)." >&2; fi
-  mv -f "$1" "$2"
+  if [ "${3:-replace}" = new ]; then
+    ln "$1" "$2" || { rm -f "$1"; echo "REFUS : $2 existe deja (creation exclusive : jamais d'ecrasement)" >&2; exit 1; }
+    rm -f "$1"
+  else
+    mv -f "$1" "$2"
+  fi
+}
+
+# Verrou exclusif sur <fichier>.lock pour rotate et install (deux operateurs en meme temps ne se marchent pas dessus).
+lock() {
+  command -v flock >/dev/null 2>&1 || { echo "ERREUR : flock requis (util-linux)" >&2; exit 1; }
+  exec 9>"$1.lock"; flock -n 9 || { echo "REFUS : une autre operation sur le trousseau est en cours ($1.lock)" >&2; exit 1; }
 }
 
 report() { # kid, empreinte de chaque cle, jamais la cle
@@ -82,7 +93,6 @@ assert d.get("active") in kids, "cle active absente du trousseau"
 ' "$1" || { echo "ECHEC : trousseau invalide" >&2; exit 1; }
 }
 
-modeof() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 newkey() { openssl rand -base64 "$KEYRING_KEY_BYTES" | tr -d '\n'; }
 
 case "$cmd" in
@@ -90,13 +100,13 @@ case "$cmd" in
     [ ! -e "$F" ] || { echo "REFUS : $F existe deja (jamais ecrase : sans cette cle, tous les secrets d'agregateurs sont perdus). Utiliser rotate." >&2; exit 1; }
     T="$(mktemp "$F.XXXXXX")"; trap 'rm -f "$T"' EXIT
     newkey | python_add "" "$T" >/dev/null
-    finalize "$T" "$F"; trap - EXIT
+    finalize "$T" "$F" new; trap - EXIT
     echo "trousseau cree : $F (0400)"; report "$F"
     echo "A FAIRE MAINTENANT : sequestre de la copie (docs/DEPLOIEMENT.md 10.5, Q-PAY-13) ; sans elle, une restauration perd tous les secrets d'agregateurs."
     ;;
   rotate)
     [ -s "$F" ] || { echo "REFUS : $F absent ou vide (utiliser init)" >&2; exit 1; }
-    validate "$F"
+    lock "$F"; validate "$F"
     T="$(mktemp "$F.XXXXXX")"; trap 'rm -f "$T"' EXIT
     kid="$(newkey | python_add "$F" "$T")"
     finalize "$T" "$F"; trap - EXIT
@@ -104,16 +114,20 @@ case "$cmd" in
     ;;
   install)
     [ -s "$F" ] && [ -s "$F2" ] || { echo "usage : install <nouveau trousseau> <fichier en service>" >&2; exit 2; }
-    validate "$F"
+    lock "$F2"; validate "$F"
     T="$(mktemp "$F2.XXXXXX")"; trap 'rm -f "$T"' EXIT
     cp "$F" "$T"
-    finalize "$T" "$F2"; trap - EXIT
-    echo "trousseau installe : $F2 (0400). Supprimer le fichier source $F, puis redemarrer l'API."; report "$F2"
+    finalize "$T" "$F2" replace; trap - EXIT
+    rm -f "$F"   # le .new.json produit par secrets-rewrap --retire contenait des cles en clair : supprime des l'installation
+    echo "trousseau installe : $F2 (0400) ; fichier source supprime. Redemarrer l'API."; report "$F2"
     ;;
   check)
     [ -s "$F" ] || { echo "ECHEC : $F absent ou vide" >&2; exit 1; }
-    mode="$(modeof "$F")"
-    case "$mode" in 400|440|600|640) ;; *) echo "ECHEC : droits $mode sur $F (400 attendu)" >&2; exit 1 ;; esac
+    st="$(stat -c '%a %u' "$F" 2>/dev/null || stat -f '%Lp %u' "$F" 2>/dev/null || true)"
+    [ -n "$st" ] || { echo "ECHEC : droits illisibles (stat a echoue) sur $F" >&2; exit 1; }
+    mode="${st% *}"
+    [ "$mode" = 400 ] || { echo "ECHEC : droits $mode sur $F (400 attendu)" >&2; exit 1; }
+    [ "${st#* }" = "$KEYRING_OWNER_UID" ] || { echo "ECHEC : proprietaire uid ${st#* } sur $F (uid $KEYRING_OWNER_UID attendu : celui de l'utilisateur node de l'API)" >&2; exit 1; }
     validate "$F"
     echo "trousseau valide ($mode)"; report "$F"
     ;;
