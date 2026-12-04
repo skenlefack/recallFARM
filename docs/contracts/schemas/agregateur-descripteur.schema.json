@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://recallfarm.app/contracts/agregateur-descripteur.schema.json",
   "title": "Descripteur d'agregateur de paiement (ADR-002 etendu par ADR-017)",
-  "description": "ConnectorSpec limite au paiement pour les agregateurs stockes en base. Les cles marquees X1..X12 sont les extensions generiques d'ADR-017 (D7). Aucun secret en clair : tout champ secret est une reference ${secret:NOM} ou ${env:NOM}. Le validateur de reference reste apps/api/src/connectors/connector.validation.ts, a etendre a l'identique.",
+  "description": "ConnectorSpec limite au paiement pour les agregateurs stockes en base. Les cles marquees X1..X13 sont les extensions generiques d'ADR-017 (D7). Aucun secret en clair : tout champ secret est une reference ${secret:NOM} ou ${env:NOM}. Le validateur de reference reste apps/api/src/connectors/connector.validation.ts, a etendre a l'identique.",
   "type": "object",
   "additionalProperties": false,
   "required": [
