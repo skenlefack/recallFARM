@@ -14,6 +14,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { Client } from 'pg';
 import request from 'supertest';
+import { Logger } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { check, OPENAPI } from './openapi-contract';
 import { RESET_SQL, appUrl } from './db-harness';
@@ -34,6 +35,8 @@ writeFileSync(
     fields: [
       { name: 'api_key', kind: 'secret', label: 'Cle', required: true, min_length: 16, env: 'S04_DEMO_API_KEY' },
       { name: 'hdr_key', kind: 'secret', label: 'En-tete', required: true, min_length: 16 },
+      { name: 'deny_key', kind: 'secret', label: 'Variable de l application', required: false, min_length: 16, env: 'JWT_S04_TEST' },
+      { name: 'other_key', kind: 'secret', label: 'Hors liste', required: false, min_length: 16, env: 'OTHER_S04_KEY' },
       { name: 'country', kind: 'param', label: 'Pays', required: false },
     ],
     secret_paths: ['payment.initiate.headers.*'],
@@ -61,6 +64,9 @@ Object.assign(process.env, {
   KEYS_DIR: mkdtempSync(join(tmpdir(), 'rf-keys-')),
   EXPORTS_DIR: mkdtempSync(join(tmpdir(), 'rf-exports-')),
   S04_DEMO_API_KEY: ENV_VALUE,
+  PAYMENT_ENV_ALLOWLIST: 'S04_*,JWT_S04_TEST',
+  JWT_S04_TEST: randomBytes(20).toString('hex'),
+  OTHER_S04_KEY: randomBytes(20).toString('hex'),
 });
 delete process.env.REDIS_URL;
 
@@ -70,6 +76,7 @@ const { runMigrations } = require('../src/database/data-source');
 const { createApp } = require('../src/bootstrap');
 const { runSeed } = require('../src/seed/seed');
 const { PaymentSecretsService } = require('../src/billing/aggregators/secrets.service');
+const { AggregatorService } = require('../src/billing/aggregators/aggregator.service');
 const { Keyring, SecretBox } = require('../src/common/security/secret-box');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
@@ -144,6 +151,11 @@ beforeAll(async () => {
   D = await login('+237690041006', ['platform_admin']);
   OPS = await login('+237690041004', ['ops']);
   FARMER = await login('+237690041005');
+  // Verrou fail-closed (revue M1) : soumission et activation exigent le validateur COMPLET (I-06, pas encore lie). Ce fichier eprouve
+  // les secrets : il marque complet le validateur lie, memes controles. Le verrou lui-meme : sec-paiement-s03.e2e-spec.ts.
+  const agg = app.get(AggregatorService) as { validator: { validate: (d: unknown, c: unknown) => unknown } };
+  const bound = agg.validator;
+  agg.validator = { isComplete: true, validate: (d, c) => bound.validate(d, c) } as typeof bound;
   await http.post(API).set(as(A)).send({ id: aggId, code: CODE, label: 'Demo', source: 'modele', template_code: 'demo' }).expect(201);
 });
 
@@ -189,6 +201,11 @@ describe('S-04 formes invalides : 422/404 sans jamais renvoyer la valeur', () =>
       [() => importEnv(A, { version: 1, names: [] }), 422],
       [() => importEnv(A, { version: 1, names: ['Bad-Name'] }), 422],
       [() => importEnv(A, { version: 99, names: ['api_key'] }), 404],
+      // M2 : le brouillon lit encore api_key par ${env:} : un PUT creerait une generation que la soumission ne figerait pas.
+      [() => put(A, 'api_key', { version: 1, value: v }), 422, 'PAY-AGG-ENV-FORBIDDEN'],
+      // PAY-SEC-11 : variable declaree par le modele mais de l'application (liste noire) ou hors PAYMENT_ENV_ALLOWLIST.
+      [() => importEnv(A, { version: 1, names: ['deny_key'] }), 422, 'PAY-AGG-ENV-FORBIDDEN'],
+      [() => importEnv(A, { version: 1, names: ['other_key'] }), 422, 'PAY-AGG-ENV-FORBIDDEN'],
     ];
     for (const [call, status, r] of cases) {
       const res = await call();
@@ -198,6 +215,10 @@ describe('S-04 formes invalides : 422/404 sans jamais renvoyer la valeur', () =>
     }
     const short = await put(A, 'hdr_key', { version: 1, value: v.slice(0, 15) });
     expect(short.body.error.details).toMatchObject({ reason: 'trop_court', min_length: 16 });
+    expect((await put(A, 'api_key', { version: 1, value: v })).body.error.details).toEqual({ rule: 'PAY-AGG-ENV-FORBIDDEN', name: 'api_key', variables: ['S04_DEMO_API_KEY'] });
+    const deny = await importEnv(A, { version: 1, names: ['deny_key'] });
+    expect(deny.body.error.details).toMatchObject({ variables: ['JWT_S04_TEST'] });
+    hidden(deny.body, [process.env.JWT_S04_TEST as string, process.env.OTHER_S04_KEY as string]);
     expect(await secretsRows()).toEqual([]);
   });
 
@@ -357,19 +378,18 @@ describe('S-04 trousseau (ADR-017 D1)', () => {
     expect(JSON.stringify(r.body)).not.toContain(KEYS.k2);
   });
 
-  it('cle maitresse absente : 422 PAY-AGG-KEYRING (PUT et import-env), rien n est ecrit ; la vue montre les kid encore utilises, non charges', async () => {
+  it('cle maitresse absente (agregateur deja actif, neutralisee ensuite) : 422 PAY-AGG-KEYRING, rien n est ecrit ; la vue montre les kid encore utilises, non charges', async () => {
+    // D'abord activer la version 2 et ouvrir la 3 AVEC le coffre ; seulement ensuite le neutraliser.
+    await http.post(`${API}/${CODE}/versions/2/activate`).set(as(D)).send({ reason: 'e2e' }).expect(200);
+    await http.post(`${API}/${CODE}/versions`).set(as(A)).send({ id: randomUUID() }).expect(201);
     const svc = app.get(PaymentSecretsService) as unknown as { box: unknown };
     const saved = svc.box;
     svc.box = null;
     try {
-      // La version 2 est approuvee : on travaille sur une version 3 apres activation de la 2.
-      await http.post(`${API}/${CODE}/versions/2/activate`).set(as(D)).send({ reason: 'e2e' }).expect(200);
-      await http.post(`${API}/${CODE}/versions`).set(as(A)).send({ id: randomUUID() }).expect(201);
       const before = (await secretsRows()).length;
       const v = value();
       written.push(v);
       expect(rule(await put(A, 'hdr_key', { version: 3, value: v }).expect(422))).toBe('PAY-AGG-KEYRING');
-      expect(rule(await importEnv(A, { version: 3, names: ['api_key'] }).expect(422))).toBe('PAY-AGG-KEYRING');
       expect((await secretsRows()).length).toBe(before);
       const k = await http.get('/v1/admin/payment-secrets/keyring').set(as(A)).expect(200);
       expect(k.body.active_kid).toBeNull();
@@ -380,24 +400,70 @@ describe('S-04 trousseau (ADR-017 D1)', () => {
   });
 });
 
-describe('S-04 aucune valeur dans les journaux de processus', () => {
-  it('ecriture et import : rien sur stdout ni stderr ne contient une valeur ou une forme encodee', async () => {
+describe('S-04 import unique (R6) : un nom deja au magasin ne se reimporte pas', () => {
+  it('nom deja en vigueur (importe pour la version 1) : 409 PAY-AGG-STATE deja_au_magasin sur le brouillon 3', async () => {
+    const r = await importEnv(A, { version: 3, names: ['api_key'] }).expect(409);
+    expect(r.body.error.details).toMatchObject({ rule: 'PAY-AGG-STATE', reason: 'deja_au_magasin', names: ['api_key'] });
+  });
+
+  it('generation « magasin » deja rattachee au brouillon : 409 (un import ne la remplace pas en silence)', async () => {
+    const id = randomUUID();
+    await http.post(API).set(as(A)).send({ id, code: 'demo2', label: 'Demo 2', source: 'modele', template_code: 'demo' }).expect(201);
+    const d = (await http.get(`${API}/demo2/versions/1`).set(as(A)).expect(200)).body.descriptor;
+    d.payment.initiate.headers['x-key'] = '${secret:api_key}';
+    await http.put(`${API}/demo2/versions/1`).set(as(A)).send({ descriptor: d }).expect(200);
+    const v = value();
+    written.push(v);
+    await http.put(`${API}/demo2/secrets/api_key`).set(as(A)).send({ version: 1, value: v }).expect(204);
+    const r = await http.post(`${API}/demo2/secrets/import-env`).set(as(A)).send({ version: 1, names: ['api_key'] }).expect(409);
+    expect(r.body.error.details).toMatchObject({ reason: 'deja_au_magasin' });
+    expect((await db.query(`SELECT count(*)::int AS n FROM payment_aggregator_secrets WHERE aggregator_id = $1`, [id])).rows[0].n).toBe(1);
+  });
+});
+
+describe('S-04 aucune valeur dans les journaux de l application (logger actif)', () => {
+  const captured: string[] = [];
+  const capture = (...a: unknown[]) => void captured.push(a.map((x) => (x instanceof Error ? `${x.message}\n${x.stack}` : String(x))).join(' '));
+  beforeAll(() => app.useLogger({ log: capture, error: capture, warn: capture, debug: capture, verbose: capture, fatal: capture }));
+  afterAll(() => Logger.overrideLogger(false));
+
+  it('ecriture, refus et import : aucun journal ni sortie ne contient une valeur ou une forme encodee', async () => {
     const out: string[] = [];
-    const spies = [process.stdout, process.stderr].map((s) =>
-      jest.spyOn(s, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+    const spies = [process.stdout, process.stderr].map((w) =>
+      jest.spyOn(w, 'write').mockImplementation(((chunk: string | Uint8Array) => {
         out.push(String(chunk));
         return true;
       }) as never),
     );
     const v = value();
+    written.push(v);
     try {
       await put(A, 'hdr_key', { version: 3, value: v }).expect(204);
       await put(A, 'hdr_key', { version: 3, value: `${v}\u0007` }).expect(422);
-      await importEnv(A, { version: 3, names: ['api_key'] }).expect(200);
+      await put(A, 'inconnu', { version: 3, value: v }).expect(422);
+      await http.put(`${API}/${CODE}/secrets/hdr_key`).set(as(A)).set('content-type', 'application/json').send(`{"version":3,"value":"${v}`).expect(422);
     } finally {
-      spies.forEach((s) => s.mockRestore());
+      spies.forEach((x) => x.mockRestore());
     }
-    hidden(out.join('\n'), [v, ENV_VALUE]);
-    hidden(await auditRows(), [...written, v, ENV_VALUE]);
+    hidden([...out, ...captured].join('\n'), [v, ENV_VALUE]);
+    hidden(await auditRows(), [...written, ENV_VALUE]);
+  });
+
+  it('erreur interne (coffre qui leve une erreur inconnue) : 500 journalise AVEC sa pile, sans la valeur', async () => {
+    const svc = app.get(PaymentSecretsService) as unknown as { box: unknown };
+    const saved = svc.box as { keyring: unknown };
+    svc.box = { keyring: saved.keyring, seal: () => { throw new Error('panne inattendue du coffre'); } };
+    const v = value();
+    captured.length = 0;
+    try {
+      const r = await put(A, 'hdr_key', { version: 3, value: v }).expect(500);
+      hidden(r.body, [v]);
+    } finally {
+      svc.box = saved;
+    }
+    const text = captured.join('\n');
+    expect(text).toContain('panne inattendue du coffre'); // preuve que le journal est actif et que la pile est ecrite
+    expect(text).toMatch(/at .*secrets\.service/);
+    hidden(text, [v]);
   });
 });

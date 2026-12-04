@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuthUser, hasPlatformRole } from '../../common/auth';
 import { Errors } from '../../common/errors';
@@ -6,13 +6,12 @@ import { keyringView, KeyringUsage, KeyringView, SecretBox, SecretBoxError } fro
 import { REWRAP_SQL } from '../../common/security/secrets-rewrap.runner';
 import { PAYMENT_SECRET_BOX } from './secrets.box';
 import {
-  FORMAT_MESSAGES, literalSecretPaths, minLengthOf, openVersionOf, readSecretTemplate, replaceEnvRefs, SecretField, secretFormatIssue,
-  secretHint, SecretRowMeta, SecretStatusView, secretStatuses, SecretTemplate, VersionMeta,
+  envImportAllowed, envRefsOf, FORMAT_MESSAGES, literalSecretPaths, minLengthOf, openVersionOf, readSecretTemplate, replaceEnvRefs, SECRET_NAME,
+  SecretField, secretFormatIssue, secretHint, SecretRowMeta, SecretStatusView, secretStatuses, SecretTemplate, TemplateUnavailableError, VersionMeta,
 } from './secrets.rules';
 
 /** Same entity as the lifecycle's journal (aggregator.service.ts AGGREGATOR_AUDIT_ENTITY): one journal per aggregator. */
 const AUDIT_ENTITY = 'payment_aggregator';
-const SECRET_NAME = /^[a-z0-9_]{1,40}$/;
 /** Where the routes read a declared environment variable (import-env). Only names declared by the template are ever read. */
 export const PAYMENT_SECRET_ENV = Symbol('PAYMENT_SECRET_ENV');
 
@@ -40,6 +39,8 @@ interface VersionRow extends VersionMeta {
  */
 @Injectable()
 export class PaymentSecretsService {
+  private readonly log = new Logger('PaymentSecrets');
+
   constructor(
     private readonly ds: DataSource,
     @Inject(PAYMENT_SECRET_BOX) private readonly box: SecretBox | null,
@@ -70,9 +71,16 @@ export class PaymentSecretsService {
     if (!SECRET_NAME.test(name)) throw Errors.validation({ name: 'nom de secret invalide' });
     await this.ds.transaction(async (m) => {
       const a = await this.aggregator(m, code, true);
-      const template = readSecretTemplate(a.template_code);
+      const template = this.template(a);
       const v = await this.draft(m, a, version);
       const field = this.field(template, v, name);
+      // The draft still reads this secret from the environment: a stored generation would not be frozen by the submission and the
+      // state would mislead (revue S-04, M2). Import it (R6) or replace the reference first.
+      if (field?.env && envRefsOf(v.descriptor).has(field.env)) {
+        throw Errors.business('PAY-AGG-ENV-FORBIDDEN', 'Le brouillon lit encore ce secret dans l’environnement : importer ou remplacer la reference ${env:} d’abord', {
+          name, variables: [field.env],
+        });
+      }
       this.checkValue(template, v, name, field, value);
       const box = this.requireBox();
       await this.store(m, box, a, v, name, value, 'magasin', user);
@@ -89,16 +97,31 @@ export class PaymentSecretsService {
     const wanted = [...new Set(names)].sort();
     return this.ds.transaction(async (m) => {
       const a = await this.aggregator(m, code, true);
-      const template = readSecretTemplate(a.template_code);
+      const template = this.template(a);
       const v = await this.draft(m, a, version);
       const fields = new Map((template?.fields ?? []).map((f) => [f.name, f]));
       const undeclared = wanted.filter((n) => !fields.get(n)?.env);
       if (undeclared.length) {
         throw Errors.business('PAY-AGG-ENV-MISSING', `Aucune variable declaree par le modele pour : ${undeclared.join(', ')}`, { missing: undeclared, reason: 'non_declaree' });
       }
-      const already = new Set<string>(
-        (await m.query(`SELECT DISTINCT name FROM payment_aggregator_secrets WHERE version_id = $1 AND source = 'env'`, [v.id])).map((r: { name: string }) => r.name),
+      // Defence in depth (PAY-SEC-11): even declared by the template, a variable outside PAYMENT_ENV_ALLOWLIST or of the application is never read.
+      const forbidden = wanted.filter((n) => !envImportAllowed(fields.get(n)!.env!, this.env.PAYMENT_ENV_ALLOWLIST));
+      if (forbidden.length) {
+        throw Errors.business('PAY-AGG-ENV-FORBIDDEN', `Variable non autorisee a l’import : ${forbidden.join(', ')}`, {
+          names: forbidden, variables: forbidden.map((n) => fields.get(n)!.env!),
+        });
+      }
+      // One-time import (R6): a name already imported into THIS draft is skipped (idempotent replay); a name that already has any
+      // other generation in the store (set by PUT, or imported for another version) is refused: the store is the source from then on.
+      const rows: Array<{ name: string; source: string; version_id: string | null }> = await m.query(
+        `SELECT name, source, version_id FROM payment_aggregator_secrets WHERE aggregator_id = $1 AND name = ANY($2::text[])`,
+        [a.id, wanted],
       );
+      const already = new Set(rows.filter((r) => r.version_id === v.id && r.source === 'env').map((r) => r.name));
+      const stored = wanted.filter((n) => !already.has(n) && rows.some((r) => r.name === n));
+      if (stored.length) {
+        throw Errors.conflict(`Deja au magasin chiffre (remplacer par une nouvelle valeur) : ${stored.join(', ')}`, { rule: 'PAY-AGG-STATE', reason: 'deja_au_magasin', names: stored });
+      }
       const todo = wanted.filter((n) => !already.has(n));
       const values = new Map<string, string>();
       const missing: string[] = [];
@@ -134,6 +157,17 @@ export class PaymentSecretsService {
   }
 
   /* ------------------------------ internals ------------------------------ */
+
+  /** Template of the aggregator; a named template that cannot be read refuses (fail-closed), with a warning carrying the code only. */
+  private template(a: AggregatorRow): SecretTemplate | null {
+    try {
+      return readSecretTemplate(a.template_code);
+    } catch (e) {
+      if (!(e instanceof TemplateUnavailableError)) throw e;
+      this.log.warn(`modele d'agregateur illisible (${e.code})`);
+      throw Errors.business('PAY-AGG-TEMPLATE', 'Modele de l’agregateur illisible : secrets indisponibles', { reason: e.code });
+    }
+  }
 
   private requireBox(): SecretBox {
     if (!this.box) throw Errors.business('PAY-AGG-KEYRING', 'Cle maitresse absente : impossible d’enregistrer un secret');
@@ -206,7 +240,7 @@ export class PaymentSecretsService {
   }
 
   private async statuses(m: EntityManager, a: AggregatorRow): Promise<SecretStatusView[]> {
-    const template = readSecretTemplate(a.template_code);
+    const template = this.template(a);
     const versions: VersionRow[] = await m.query(
       `SELECT v.id, v.version, v.state, v.mode, v.descriptor, v.secret_generations, v.editors
          FROM payment_aggregator_versions v JOIN payment_aggregators g ON g.id = v.aggregator_id

@@ -12,8 +12,10 @@ import { Keyring, KeyringIo, SecretBox, SecretBoxError } from '../../common/secu
 import { loadSecretBox } from './secrets.box';
 import {
   envRefsOf, literalSecretPaths, minLengthOf, openVersionOf, parseSecretTemplate, readSecretTemplate, replaceEnvRefs, secretFormatIssue,
-  secretHint, SecretRowMeta, secretStatuses, SecretTemplate, VersionMeta,
+  secretHint, SecretRowMeta, secretStatuses, SecretTemplate, TemplateUnavailableError, VersionMeta, envImportAllowed,
 } from './secrets.rules';
+import * as rules from './secrets.rules';
+import { secretsTracker, secretsWriteLimit } from './secrets.throttler';
 import { PaymentSecretsService } from './secrets.service';
 
 const KEY = () => randomBytes(32).toString('base64');
@@ -68,14 +70,26 @@ describe('parseSecretTemplate / readSecretTemplate', () => {
     expect(parseSecretTemplate('3', 'demo')).toBeNull();
     expect(parseSecretTemplate(raw({ template: { code: 'demo' } }), 'demo')).toEqual({ code: 'demo', fields: [], params: [], secret_paths: [] });
   });
-  it('reads <dir>/<code>.json; null without code, directory, valid code, or file', () => {
+  it('reads <dir>/<code>.json; null only without template; a named template that cannot be read throws (fail-closed) with a code', () => {
     const dir = mkdtempSync(join(tmpdir(), 'rf-sec-tpl-'));
     writeFileSync(join(dir, 'demo.json'), raw({ template: { code: 'demo' }, fields: [{ name: 'k', kind: 'secret' }] }));
+    writeFileSync(join(dir, 'bad.json'), '{');
     expect(readSecretTemplate('demo', dir)?.fields).toEqual([{ name: 'k', required: true }]);
     expect(readSecretTemplate(null, dir)).toBeNull();
-    expect(readSecretTemplate('demo', undefined)).toBeNull();
-    expect(readSecretTemplate('../demo', dir)).toBeNull();
-    expect(readSecretTemplate('absent', dir)).toBeNull();
+    const code = (f: () => unknown) => {
+      try {
+        f();
+      } catch (e) {
+        expect(e).toBeInstanceOf(TemplateUnavailableError);
+        return (e as TemplateUnavailableError).code;
+      }
+      return 'aucune erreur';
+    };
+    expect(code(() => readSecretTemplate('demo', undefined))).toBe('DIR_MISSING');
+    expect(code(() => readSecretTemplate('../demo', dir))).toBe('CODE_INVALID');
+    expect(code(() => readSecretTemplate('absent', dir))).toBe('FILE_UNREADABLE');
+    expect(code(() => readSecretTemplate('bad', dir))).toBe('TEMPLATE_INVALID');
+    expect(new TemplateUnavailableError('DIR_MISSING').message).not.toContain(dir);
     const prev = process.env.PAYMENT_TEMPLATES_DIR;
     process.env.PAYMENT_TEMPLATES_DIR = dir;
     try {
@@ -84,6 +98,32 @@ describe('parseSecretTemplate / readSecretTemplate', () => {
       if (prev === undefined) delete process.env.PAYMENT_TEMPLATES_DIR;
       else process.env.PAYMENT_TEMPLATES_DIR = prev;
     }
+  });
+});
+
+describe('defence in depth of import-env (PAY-SEC-11)', () => {
+  it('variable covered by PAYMENT_ENV_ALLOWLIST (name or prefix*) and not of the application', () => {
+    expect(envImportAllowed('NOKASH_I_SPACE_KEY', 'NOKASH_*')).toBe(true);
+    expect(envImportAllowed('CAMPAY_KEY', ' NOKASH_* , CAMPAY_KEY ')).toBe(true);
+    expect(envImportAllowed('CAMPAY_KEY', 'NOKASH_*')).toBe(false);
+    expect(envImportAllowed('NOKASH_KEY', undefined)).toBe(false);
+    expect(envImportAllowed('NOKASH_KEY', '')).toBe(false);
+    expect(envImportAllowed('NOKASH_KEY', '*')).toBe(false); // a bare star is not a prefix
+    expect(envImportAllowed('NOKASH_KEY', 'NO*')).toBe(false); // prefix of less than 3 characters: not admitted
+    for (const n of ['JWT_ACCESS_SECRET', 'DATABASE_URL', 'MIGRATION_DATABASE_URL', 'PAYMENT_WEBHOOK_SECRET', 'PAYMENT_SECRETS_KEYRING_FILE', 'REDIS_URL', 'SMTP_PASSWORD']) {
+      expect(envImportAllowed(n, `${n},JWT_*,DATABASE_*,PAYMENT_*,REDIS_*,SMTP_*`)).toBe(false);
+    }
+  });
+});
+
+describe('per-user limit of the secret writes', () => {
+  it('counter per authenticated user, else per address; limit max(10, THROTTLE_LIMIT/30)', () => {
+    expect(secretsTracker({ user: { id: 'u1' }, ip: '1.2.3.4' })).toBe('user:u1');
+    expect(secretsTracker({ ip: '1.2.3.4' })).toBe('ip:1.2.3.4');
+    expect(secretsTracker({})).toBe('ip:');
+    expect(secretsWriteLimit(300)).toBe(10);
+    expect(secretsWriteLimit(3000)).toBe(100);
+    expect(secretsWriteLimit()).toBeGreaterThanOrEqual(10);
   });
 });
 
@@ -269,6 +309,25 @@ describe('PaymentSecretsService: refusals of the sealed box and unknown errors',
     const svc = new PaymentSecretsService(ds as never, box, env);
     const err = (await svc.importEnv(admin, 'demo', 1, ['k']).catch((e: unknown) => e)) as AppError;
     expect(JSON.stringify(err.getResponse())).toContain('PAY-AGG-ENV-MISSING');
+  });
+  it('named template unreadable: 422 PAY-AGG-TEMPLATE and ONE warning with the code only; any other error propagates', async () => {
+    const query = jest.fn(async (sql: string) => (sql.includes('FROM payment_aggregators') ? [{ id: aggId, code: 'demo', template_code: 'demo' }] : []));
+    const ds = { transaction: (fn: (m: unknown) => Promise<unknown>) => fn({ query }), query };
+    const svc = new PaymentSecretsService(ds as never, box, {});
+    const warn = jest.spyOn((svc as unknown as { log: { warn: (m: string) => void } }).log, 'warn').mockImplementation(() => undefined);
+    const prev = process.env.PAYMENT_TEMPLATES_DIR;
+    process.env.PAYMENT_TEMPLATES_DIR = mkdtempSync(join(tmpdir(), 'rf-sec-empty-'));
+    try {
+      const err = (await svc.list(admin, 'demo').catch((e: unknown) => e)) as AppError;
+      expect(JSON.stringify(err.getResponse())).toContain('PAY-AGG-TEMPLATE');
+      expect(warn).toHaveBeenCalledWith("modele d'agregateur illisible (FILE_UNREADABLE)");
+      const spy = jest.spyOn(rules, 'readSecretTemplate').mockImplementation(() => { throw new RangeError('bug'); });
+      await expect(svc.list(admin, 'demo')).rejects.toBeInstanceOf(RangeError);
+      spy.mockRestore();
+    } finally {
+      if (prev === undefined) delete process.env.PAYMENT_TEMPLATES_DIR;
+      else process.env.PAYMENT_TEMPLATES_DIR = prev;
+    }
   });
   it('an editor already listed is not added twice', async () => {
     const { ds, query } = fakeDs();

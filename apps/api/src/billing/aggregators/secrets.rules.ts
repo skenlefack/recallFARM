@@ -26,6 +26,8 @@ export interface SecretTemplate {
 
 const TEMPLATE_CODE = /^[a-z0-9_]{2,30}$/;
 const FIELD_NAME = /^[a-z0-9_]{1,40}$/;
+/** Name of a secret (path parameter, DTO, column CHECK of B-01): single definition. */
+export const SECRET_NAME = FIELD_NAME;
 const ENV_NAME = /^[A-Z0-9_]{1,64}$/;
 
 /** Floor of every secret field (ADR-017 D2 : `min_length` >= 12). */
@@ -69,16 +71,46 @@ export function parseSecretTemplate(raw: string, code: string): SecretTemplate |
   return { code, fields, params, secret_paths };
 }
 
-/** Reads `<PAYMENT_TEMPLATES_DIR>/<code>.json`. No directory, bad code, missing or unreadable file: `null`. */
+/** A template that the aggregator names but that cannot be read: the secret routes refuse (fail-closed), never "no template". */
+export class TemplateUnavailableError extends Error {
+  constructor(readonly code: 'DIR_MISSING' | 'CODE_INVALID' | 'FILE_UNREADABLE' | 'TEMPLATE_INVALID') {
+    super(`modele illisible (${code})`);
+    this.name = 'TemplateUnavailableError';
+  }
+}
+
+/**
+ * Template of an aggregator: `null` only when it has none (`template_code` NULL, source « vide »). A named template that cannot be
+ * read (no PAYMENT_TEMPLATES_DIR, bad code, missing or unreadable file, invalid content) throws TemplateUnavailableError: the
+ * routes answer 422 PAY-AGG-TEMPLATE instead of falling back on « any name referenced by the draft » (revue S-04, mineur 1).
+ */
 export function readSecretTemplate(code: string | null, dir: string | undefined = process.env.PAYMENT_TEMPLATES_DIR): SecretTemplate | null {
-  if (!code || !dir || !TEMPLATE_CODE.test(code)) return null;
+  if (code === null) return null;
+  if (!dir) throw new TemplateUnavailableError('DIR_MISSING');
+  if (!TEMPLATE_CODE.test(code)) throw new TemplateUnavailableError('CODE_INVALID');
   let raw: string;
   try {
     raw = readFileSync(join(dir, `${code}.json`), 'utf8');
-  } catch {
-    return null; // absent or unreadable: same answer as "no template"
+  } catch (e) {
+    throw Object.assign(new TemplateUnavailableError('FILE_UNREADABLE'), { cause: (e as NodeJS.ErrnoException).code });
   }
-  return parseSecretTemplate(raw, code);
+  const t = parseSecretTemplate(raw, code);
+  if (!t) throw new TemplateUnavailableError('TEMPLATE_INVALID');
+  return t;
+}
+
+/**
+ * Variables an import may read (revue S-04, mineur 4 ; PAY-SEC-11), in depth with R1: declared by the template (checked by the
+ * caller) AND covered by PAYMENT_ENV_ALLOWLIST (`NOM` or `PREFIXE*`, empty = nothing) AND never a variable of the application itself.
+ */
+export const ENV_DENYLIST: readonly RegExp[] = [
+  /^JWT_/, /^DATABASE_URL$/, /^MIGRATION_DATABASE_URL$/, /^PAYMENT_WEBHOOK_SECRET$/, /^PAYMENT_SECRETS_KEYRING_FILE$/, /^REDIS_URL$/, /_PASSWORD$/,
+];
+
+export function envImportAllowed(name: string, allowlistRaw: string | undefined): boolean {
+  if (ENV_DENYLIST.some((r) => r.test(name))) return false;
+  const items = (allowlistRaw ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  return items.some((a) => (/^[A-Z][A-Z0-9_]{2,63}\*$/.test(a) ? name.startsWith(a.slice(0, -1)) : a === name));
 }
 
 /** Minimum length of a secret field: the template's `min_length`, never below 12. */

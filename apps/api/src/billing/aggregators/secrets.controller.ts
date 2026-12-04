@@ -1,13 +1,11 @@
-import { Body, Controller, Get, Header, HttpCode, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiTags } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsString, Matches, MaxLength, Min, MinLength } from 'class-validator';
 import { CurrentUser } from '../../common/auth';
 import type { AuthUser } from '../../common/auth';
-import { config } from '../../config';
+import { SECRET_NAME } from './secrets.rules';
 import { PaymentSecretsService } from './secrets.service';
-
-const SECRET_NAME = /^[a-z0-9_]{1,40}$/;
+import { PaymentSecretsThrottlerGuard } from './secrets.throttler';
 
 /** SecretSetDto of the contract. `value` is write-only: never returned, never logged (class-validator messages never cite it). */
 export class SecretSetDto {
@@ -29,9 +27,6 @@ export class SecretImportEnvDto {
   names: string[];
 }
 
-/** Writes are rare (a few per aggregator and year): a tight bound limits guessing and abuse of a stolen session. */
-const WRITE_THROTTLE = { default: { limit: () => Math.max(30, Math.floor(config().throttleLimit / 10)), ttl: 60_000 } };
-
 /**
  * Secrets of an aggregator (ADR-017 D2, task S-04). Contract: docs/contracts/paiement-agregateurs.openapi.json.
  * Read: `platform_admin` or `ops` (state only); write: `platform_admin`. No answer ever carries a value.
@@ -52,7 +47,7 @@ export class PaymentSecretsController {
   @Post(':code/secrets/import-env')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
-  @Throttle(WRITE_THROTTLE)
+  @UseGuards(PaymentSecretsThrottlerGuard)
   @ApiOperation({ summary: 'Import unique des variables declarees par le modele vers le magasin chiffre, rattache a un brouillon ; le brouillon passe a ${secret:nom} (R6).' })
   importEnv(@CurrentUser() user: AuthUser, @Param('code') code: string, @Body() dto: SecretImportEnvDto) {
     return this.svc.importEnv(user, code, dto.version, dto.names);
@@ -60,7 +55,8 @@ export class PaymentSecretsController {
 
   @Put(':code/secrets/:name')
   @HttpCode(204)
-  @Throttle(WRITE_THROTTLE)
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(PaymentSecretsThrottlerGuard)
   @ApiOperation({ summary: 'Nouvelle generation du secret, rattachee au brouillon indique (effective a son activation). Ecriture seule.' })
   async set(@CurrentUser() user: AuthUser, @Param('code') code: string, @Param('name') name: string, @Body() dto: SecretSetDto) {
     await this.svc.set(user, code, name, dto.version, dto.value);
