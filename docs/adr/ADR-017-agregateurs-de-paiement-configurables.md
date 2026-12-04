@@ -3,7 +3,7 @@
 Statut : **ACCEPTÉ propose par l'architecte (A-02, 2026-12-04)**, a confirmer par l'orchestrateur a la fusion de
 `docs/P1.2v2-A02-architecte` ; rien ne reste ouvert cote architecte (voir « Décisions A-02 »). Revise apres revue, contre-revue et
 revue R-01 du 2026-12-04 ; decisions PO du 2026-12-04 integrees (Q-PAY-01 a 06, 18 a 20 TRANCHEES).
-Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json` (0.6.0),
+Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json` (0.6.1),
 `docs/contracts/schemas/agregateur-descripteur.schema.json`, `docs/contracts/schemas/agregateur-modele.schema.json`,
 modele `infra/providers/modeles/nokash.json`. Plan et vague de lancement : `docs/plan/requests.md` (section P1.2 agregateurs).
 
@@ -210,19 +210,44 @@ tous les points : garder 0.5.0 et documenter les ecarts (le web resterait faux s
    avertissement `aucune_route` (« aucune route : le checkout est ferme »).
 7. **Avertissements structures** `{code, country, method, aggregator, message}`, traduits par code, `message` en repli. Pas de
    compatibilite gardee : le seul client est l'administration web de la meme vague ; d'ou 0.6.0.
-8. **Moyen a `payer_fields` ou `redirect` route avant que les clients sachent le payer** (M-02, Q-WEB-PAY-05) : **avertissement**
-   `saisie_payeur_non_supportee`, pas de refus. Le serveur ne peut pas connaitre les capacites des clients installes ; un refus
-   empecherait aussi de preparer la table. Interrupteur de deploiement `PAYMENT_PAYER_FIELDS_READY` (faux par defaut) ; ligne de
-   runbook : ne pas activer de route `carte` avant la livraison de M-02. Les anciennes versions mobiles resteront incapables : Q-PAY-33.
+8. **Moyen a `payer_fields` ou `redirect` route avant que les clients sachent le payer** : jamais de refus au PUT. **Remplace en
+   0.6.1** (Q-PAY-33) : l'avertissement `saisie_payeur_non_supportee` et `PAYMENT_PAYER_FIELDS_READY` sont retires, le filtrage par
+   capacite du client les rend inutiles (voir ci-dessous).
 9. **Route des tests confirmee** telle quelle : `connexion` et `solde` pour `platform_admin` et `ops`, `paiement_plafonne` pour
    `platform_admin` seul (403 sinon), 5 tests/min/administrateur (429 `PAY-AGG-TEST-RATE`, `Retry-After`), idempotente par `id`.
    `paiement_plafonne` exige pays, moyen, montant ; un moyen a redirection (carte) n'est pas testable ainsi au pilote (422
    `PAY-AGG-TEST-KIND`, `reason: redirection`) : la carte se verifie par le premier paiement reel de l'equipe.
 10. **Numerotation des migrations** : une migration fusionnee prend un horodatage superieur a toutes celles de main et de la
-   branche d'integration ; on renumerote AVANT la fusion, jamais apres. 021 (paiement) garde son numero ; les canaux (BE-1) prennent
-   `1761500000022` ou le suivant libre ; 020 reste un trou. L'index de l'etape 4 va dans 021 (jamais appliquee hors dev et CI).
+   branche d'integration ; on renumerote AVANT la fusion, jamais apres. 021 (paiement) garde son numero ; la table des notifications
+   (Q-PAY-28) prend `1761500000022`, les canaux (BE-1) le suivant libre (`1761500000023` ou plus) ; 020 reste un trou. L'index de l'etape 4 va dans 021 (jamais appliquee hors dev et CI).
 11. Commentaire de `AggregatorSource.client()` corrige (null sans version). Q-PAY-30 (agregateur vide avec secrets) : R9 reste
    strict au pilote, un `secret_paths` porte par la fiche viendra avec un lot ulterieur.
+
+## Décisions PO du 2026-12-05 traduites (fragment 0.6.1 ; 0.6.0 n'avait ete implemente par personne)
+- **Q-PAY-28 Notifications.** Options : reutiliser `GET /inbox` (rejete : boite d'une ferme, pas d'administrateur), courriel ou SMS
+  (rejete : aucun canal d'exploitation applicatif), table dediee (retenu). Table `admin_notifications` en eventail (une ligne par
+  destinataire, ecrite dans la transaction du changement et de son `audit_log`), migration `1761500000022`, champs de synchro, jamais
+  synchronisee. Actions : `routage_remplace`, `arret_global`, `reprise_globale`, `suspension`, `reprise`, `activation` ; une operation
+  sans effet ne notifie pas. Destinataires : utilisateurs actifs ayant `platform_admin` ou `ops`, sauf l'auteur ; les roles de
+  plateforme valent pour tout le deploiement, qui n'a qu'une organisation exploitante (portee « meme entreprise » ; multi-exploitants =
+  colonne de portee, lot ulterieur). `GET /v1/admin/notifications` (les siennes, `unread_count`) et `POST .../read` (ids ou all,
+  idempotent). Retention 90 jours, `audit_log` reste la trace permanente. Compteur `rf_payment_admin_changes_total{action}` apres
+  validation, alerte `PaymentAdminChange` (info) sur le canal d'exploitation existant, sans motif ni nom. Volume : quelques lignes par
+  mois ; index (destinataire, date) et partiel des non lues ; index partiel du personnel de plateforme sur `users`.
+- **Q-PAY-29 Remboursement et droits** (remplace Q-INT-01). Manuel ou automatique, dans la transaction qui passe le paiement a
+  `rembourse` (automatique : a la confirmation, jamais a la demande) : la periode du paiement est retranchee de `expires_at` (meme
+  calcul que l'activation) ; resultat futur = nouvelle grace habituelle ; sinon fin immediate sans grace, formule gratuite, donnees en
+  lecture selon RG-ABO-01. Formule changee depuis le paiement : rien retranche, `a_verifier`. `keep_subscription` + `keep_reason`
+  obligatoire = geste commercial. Journal `audit_log` (entity `subscription`) `droits_retires` ou `droits_gardes` ; vue
+  `subscription_effect` sur le paiement ; `GET /subscriptions/current` sans changement de schema. Aucune migration (choix garde dans
+  `payments.raw.refund`). Limite assumee : un jeton hors ligne deja delivre vaut jusqu'a son `exp` tant que l'appareil ne se
+  resynchronise pas.
+- **Q-PAY-33 Capacites du client.** Options : version minimale d'application (rejetee : table de versions par plateforme a tenir, le
+  site n'a pas de version, un client derive se trompe) ; **en-tete `X-RF-Client-Capabilities`** (retenu : explicite, teste, meme regle
+  pour mobile et web). Jetons `payer_fields`, `redirect` ; absent = aucun : les anciens clients ne voient pas la carte. `GET /plans`
+  filtre et repond `Vary` ; le checkout refuse un moyen non couvert (422 `PAY-CLIENT-CAPABILITY`). Le mobile l'envoie des la version
+  qui livre M-02 ; le site web seulement apres Q-WEB-PAY-05. CORS : l'en-tete est ajoute aux en-tetes autorises.
+
 Consequence : backend et web ont chacun une liste fermee dans `docs/plan/requests.md` (A-02) ; `apps/api/openapi.json` est
 regenere par le backend apres implementation, et un test de contrat compare alors les vues au fragment.
 
