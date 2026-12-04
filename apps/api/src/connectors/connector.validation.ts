@@ -228,3 +228,7 @@ export function validateProvidersConfig(cfg: unknown): string[] {
 export function missingEnv(cfg: ProvidersConfig, env: NodeJS.ProcessEnv = process.env): string[] {
   return [...envRefs(cfg)].filter((n) => env[n] === undefined || env[n] === '').sort();
 }
+
+/* Aggregator descriptors stored in the database (ADR-017 D8, I-06): shape of the JSON Schema + R1-R9. */
+export { aggregatorIssuesAsError, checkPayerValue, normalizePayerValue, validateAggregatorDescriptor } from './aggregator-validation';
+export type { AggregatorIssue, AggregatorRule, AggregatorTemplateRef, AggregatorValidationOptions } from './aggregator-validation';
