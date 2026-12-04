@@ -391,11 +391,13 @@ function keepOf(b: { keep_subscription?: unknown; keep_reason?: unknown }): { ke
   if (!keep && b.keep_reason !== undefined) throw new HttpError(422, 'VALIDATION_ERROR', 'Motif sans geste commercial.', { keep_reason: 'interdit sans keep_subscription' });
   return { keep, reason };
 }
+/** Abonnement simule : le simule n'a pas d'abonnements, l'id du payeur n'en est pas un. */
+const MOCK_SUBSCRIPTION_ID = '00000000-0000-4000-8000-0000000005b1';
 /** Effet sur l'abonnement applique avec le passage a « rembourse » (approximation du simule : periode d'un mois retiree, retour a la formule gratuite). */
-function effectOf(pay: MockPayment, keep: { keep: boolean; reason: string | null }): NonNullable<MockPayment['subscription_effect']> {
+function effectOf(_pay: MockPayment, keep: { keep: boolean; reason: string | null }): NonNullable<MockPayment['subscription_effect']> {
   const now = new Date().toISOString();
-  if (keep.keep) return { kind: 'droits_gardes', subscription_id: pay.payer_id, expires_before: null, expires_after: null, rights_until: null, plan_after: null, reason: keep.reason };
-  return { kind: 'retour_gratuit', subscription_id: pay.payer_id, expires_before: new Date(Date.now() + 10 * 86_400_000).toISOString(), expires_after: now, rights_until: null, plan_after: 'free', reason: null };
+  if (keep.keep) return { kind: 'droits_gardes', subscription_id: MOCK_SUBSCRIPTION_ID, expires_before: null, expires_after: null, rights_until: null, plan_after: null, reason: keep.reason };
+  return { kind: 'retour_gratuit', subscription_id: MOCK_SUBSCRIPTION_ID, expires_before: new Date(Date.now() + 10 * 86_400_000).toISOString(), expires_after: now, rights_until: null, plan_after: 'free', reason: null };
 }
 const adminView = (p: MockPayment) => {
   const { created: _c, phone: _p, sim: _s, idem: _i, ...rest } = p;

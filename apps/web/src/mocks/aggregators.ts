@@ -314,6 +314,15 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
   const note = (r: Rec, u: MockUser, action: JournalEntry['action'], version?: number, reason?: string) =>
     r.journal.unshift({ at: new Date().toISOString(), action, actor_id: u.id, actor_role: 'platform_admin', version: version ?? null, reason: reason ?? null });
   /** Notifie les AUTRES administrateurs (Q-PAY-28) : une ligne par destinataire, ecrite avec le changement. */
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  /** `limit` du fragment : entier de 1 a 100, sinon 422 (VALIDATION_ERROR, fields.limit). */
+  const limitOf = (query: URLSearchParams, dflt: number): number => {
+    const raw = query.get('limit');
+    if (raw === null) return dflt;
+    const n = Number(raw);
+    if (!/^\d+$/.test(raw) || n < 1 || n > 100) throw err(422, 'VALIDATION_ERROR', 'limit invalide.', undefined, { limit: 'entier de 1 a 100' });
+    return n;
+  };
   const notify = (u: MockUser, action: string, entity: string, extra: { aggregator?: string; version?: number | null; reason?: string | null } = {}) => {
     for (const to of Object.keys(ADMINS).filter((x) => x !== u.id)) {
       notifications.unshift({ id: newPaymentId(), to, action, entity, aggregator: extra.aggregator ?? null, version: extra.version ?? null, actor_id: u.id, actor_name: ADMINS[u.id] ?? null, reason: extra.reason ?? null, created_at: new Date().toISOString(), read_at: null });
@@ -524,8 +533,12 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
       if (v.state !== 'approuvee' && v.state !== 'active') throw err(422, 'BUSINESS_RULE', 'Version non approuvée.', 'PAY-AGG-TEST-UNAPPROVED');
       if (PAYER_INPUT_METHODS.includes(b.method as string)) throw err(422, 'BUSINESS_RULE', 'Ce moyen ne se teste pas ainsi.', 'PAY-AGG-TEST-KIND', undefined, { reason: 'redirection' });
     }
-    const replay = r.tests.find((x) => x.id === b.id);
-    if (replay) return replay; // idempotent par id : meme rapport, pas un test de plus
+    const owner = Object.values(db).find((x) => x.tests.some((t) => t.id === b.id));
+    const replay = owner?.tests.find((x) => x.id === b.id);
+    if (owner && replay) {
+      if (owner !== r || replay.kind !== b.kind || replay.version !== b.version) throw err(409, 'CONFLICT', 'Cet identifiant sert déjà à un autre test.', 'PAY-AGG-ID');
+      return replay; // idempotent par id : meme rapport, pas un test de plus
+    }
     // 5 tests par minute et par administrateur (x-rate-limit du fragment)
     const now = Date.now();
     const recent = (testRuns.get(u.id) ?? []).filter((at) => now - at < 60_000);
@@ -547,6 +560,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     const u = platformRole(user);
     const r = find(p.code);
     const reason = reasonOf(body);
+    if (r.agg.state === 'suspendu') return r.agg; // deja suspendu : idempotent, ni journal ni notification
     r.agg.state = 'suspendu';
     r.agg.suspended = { at: new Date().toISOString(), by: u.id, reason };
     note(r, u, 'suspension', undefined, reason);
@@ -557,6 +571,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     const u = platformRole(user);
     const r = find(p.code);
     const reason = reasonOf(body);
+    if (r.agg.state !== 'suspendu') return r.agg; // rien a reprendre : ni journal ni notification
     if (!r.versions.some((v) => v.state === 'active')) throw err(409, 'CONFLICT', 'Aucune version active.', 'PAY-AGG-STATE');
     r.agg.state = 'actif';
     r.agg.suspended = null;
@@ -619,7 +634,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     };
     db[b.code] = { agg, versions: [draft], tests: [], journal: [] };
     note(db[b.code], u, 'creation', 1);
-    return agg;
+    return new Response(JSON.stringify(agg), { status: 201, headers: { 'Content-Type': 'application/json' } }); // cree : 201 (un rejeu rend 200)
   });
 
   /* --------------------------------------------------------- routage */
@@ -665,7 +680,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     platformRole(user, 'ops');
     const from = Number(query.get('cursor') ?? 0);
     if (!Number.isInteger(from) || from < 0) throw err(422, 'VALIDATION_ERROR', 'Curseur illisible.', undefined, { cursor: 'illisible' });
-    const next = from + 20;
+    const next = from + limitOf(query, 50);
     return { data: routing.journal.slice(from, next), next_cursor: next < routing.journal.length ? String(next) : null };
   });
   on('PUT', '/admin/payment-routing', ({ user, body }) => {
@@ -673,6 +688,8 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     const b = body as { expected_generation: number; routes: Route[]; settings?: RoutingSettings; accept_uncovered?: string[]; reason: string };
     const reason = reasonOf(body);
     if (b.expected_generation !== routing.generation) throw err(409, 'CONFLICT', 'La table a changé entre-temps.', 'PAY-ROUTE-STALE', undefined, { generation: routing.generation });
+    const accepted0 = b.accept_uncovered ?? [];
+    if (accepted0.length > 200 || new Set(accepted0).size !== accepted0.length || accepted0.some((k) => typeof k !== 'string' || !/^[A-Z]{2}:[a-z0-9_]{2,30}$/.test(k))) throw err(422, 'VALIDATION_ERROR', 'accept_uncovered invalide.', undefined, { accept_uncovered: 'cles PAYS:moyen uniques (jamais *)' });
     const live = b.routes.filter((x) => x.enabled !== false);
     if (!live.length) throw err(422, 'BUSINESS_RULE', 'La table doit garder au moins une route active.', 'PAY-ROUTE-EMPTY');
     for (const x of b.routes) {
@@ -700,6 +717,8 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
       }
       if (uncovered.size) throw err(422, 'BUSINESS_RULE', 'Des moyens ne seraient plus couverts.', 'PAY-ROUTE-COVERAGE', undefined, { uncovered: [...uncovered].sort() });
     }
+    const norm = (rs: Route[]) => JSON.stringify(rs.map((x) => [x.country ?? null, x.method, x.aggregator, x.priority, x.weight ?? 100, x.enabled ?? true]).sort());
+    if (norm(b.routes) === norm(routing.routes) && JSON.stringify(b.settings ?? routing.settings) === JSON.stringify(routing.settings)) return routingView(); // table identique : rien n'est ecrit, ni journal ni notification
     const avant = routing.routes;
     routing = { ...routing, generation: routing.generation + 1, routes: b.routes, settings: b.settings ?? routing.settings };
     logRouting(u, 'routage_remplace', reason, { avant, apres: b.routes, parametres: routing.settings });
@@ -708,6 +727,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
   on('POST', '/admin/payment-routing/halt', ({ user, body }) => {
     const u = platformRole(user);
     const reason = reasonOf(body);
+    if (routing.halted) return routingView(); // deja arrete : ni journal ni notification
     routing.halted = { at: new Date().toISOString(), by: u.id, reason };
     logRouting(u, 'arret_global', reason, {});
     return routingView();
@@ -718,7 +738,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     const mine = notifications.filter((n) => n.to === u.id);
     const from = Number(query.get('cursor') ?? 0);
     if (!Number.isInteger(from) || from < 0) throw err(422, 'VALIDATION_ERROR', 'Curseur illisible.', undefined, { cursor: 'illisible' });
-    const limit = Math.min(100, Math.max(1, Number(query.get('limit') ?? 20)));
+    const limit = limitOf(query, 20);
     const list = query.get('unread_only') === 'true' ? mine.filter((n) => !n.read_at) : mine;
     const data = list.slice(from, from + limit).map(({ to: _to, ...n }) => n);
     return new Response(JSON.stringify({ data, unread_count: mine.filter((n) => !n.read_at).length, next_cursor: from + limit < list.length ? String(from + limit) : null }), {
@@ -731,7 +751,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     const b = (body ?? {}) as { ids?: unknown; all?: unknown };
     const hasIds = Array.isArray(b.ids);
     if (hasIds === (b.all === true)) throw err(422, 'VALIDATION_ERROR', 'ids ou all, pas les deux.', undefined, { ids: 'ids ou all: true' });
-    if (hasIds && ((b.ids as unknown[]).length < 1 || (b.ids as unknown[]).length > 100 || (b.ids as unknown[]).some((x) => typeof x !== 'string'))) throw err(422, 'VALIDATION_ERROR', 'ids invalides.', undefined, { ids: '1 a 100 identifiants' });
+    if (hasIds && ((b.ids as unknown[]).length < 1 || (b.ids as unknown[]).length > 100 || (b.ids as unknown[]).some((x) => typeof x !== 'string' || !UUID_RE.test(x)) || new Set(b.ids as string[]).size !== (b.ids as unknown[]).length)) throw err(422, 'VALIDATION_ERROR', 'ids invalides.', undefined, { ids: '1 a 100 identifiants UUID uniques' });
     const now = new Date().toISOString();
     // les siennes seulement : l'id d'un autre destinataire ou inconnu est ignore, sans erreur
     for (const n of notifications) if (n.to === u.id && !n.read_at && (b.all === true || (b.ids as string[]).includes(n.id))) n.read_at = now;
@@ -740,6 +760,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
   on('POST', '/admin/payment-routing/resume', ({ user, body }) => {
     const u = platformRole(user);
     const reason = reasonOf(body);
+    if (!routing.halted) return routingView(); // rien a reprendre : ni journal ni notification
     routing.halted = null;
     logRouting(u, 'reprise_globale', reason, {});
     return routingView();

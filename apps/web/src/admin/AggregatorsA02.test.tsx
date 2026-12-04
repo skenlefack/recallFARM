@@ -426,7 +426,7 @@ describe('W-A02-6 : 409 PAY-AGG-CODE', () => {
     const r2 = await post({ ...base, code: 'campay' });
     expect(((await r2.json()) as { error: { details: unknown } }).error.details).toEqual({ rule: 'PAY-AGG-CODE', reason: 'fichier' });
     const r3 = await post({ ...base, code: 'campay', mask_file_connector: true });
-    expect(r3.status).toBe(200);
+    expect(r3.status).toBe(201);
     const list = (await (await mockTransport('GET', '/v1/admin/payment-aggregators', { headers: auth })).json()) as { data: { code: string; source: string; masks_file_connector?: boolean }[] };
     expect(list.data.filter((a) => a.code === 'campay')).toEqual([expect.objectContaining({ source: 'admin', masks_file_connector: true })]);
     // meme id pour un autre code : PAY-AGG-ID
