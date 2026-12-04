@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — agregateurs de paiement configurables (fragment ADR-017)",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Fragment a fusionner dans apps/api/openapi.json par la tache A-02 apres B-07 (le fichier genere reste la source finale). Les chemins existants modifies (checkout, plans, check) sont decrits en entier ci-dessous avec leurs nouveaux schemas. x-roles : roles de plateforme autorises (platform_admin a toujours acces). Toute erreur suit ErrorView ; details.rule porte le code PAY-*. Les $ref vers schemas/ sont relatifs a docs/contracts."
   },
   "servers": [
@@ -2778,6 +2778,27 @@
           "shadowed_by_admin": {
             "type": "boolean",
             "description": "Source fichier masquee par un agregateur de meme code en base"
+          },
+          "unavailable": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Agregateur inutilisable (nouveaux paiements -> PAY-SUSPENDED, alerte, bandeau admin)",
+            "properties": {
+              "reason": {
+                "enum": [
+                  "cle_maitresse_absente",
+                  "integrite_invalide",
+                  "secret_indechiffrable",
+                  "rechargement_echoue"
+                ]
+              },
+              "since": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
           }
         }
       },
@@ -3008,6 +3029,13 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "integrity_kid": {
+            "type": "string",
+            "description": "Cle maitresse ayant servi au HMAC d'integrite"
+          },
+          "integrity_ok": {
+            "type": "boolean"
           }
         }
       },
@@ -3408,9 +3436,23 @@
                 "latency_ms": {
                   "type": "integer"
                 },
-                "message": {
-                  "type": "string",
-                  "description": "Masque : aucune valeur secrete, aucune donnee personnelle"
+                "rule_index": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Indice de la regle outcome qui a classe la reponse. Le rapport ne contient JAMAIS le message ni le corps de l'agregateur (une valeur secrete pourrait y revenir encodee ou tronquee)."
+                },
+                "error": {
+                  "enum": [
+                    null,
+                    "delai",
+                    "reseau",
+                    "garde_sortie",
+                    "reference_absente",
+                    "cle_maitresse_absente"
+                  ],
+                  "description": "Erreur de notre cote, sans texte libre"
                 }
               }
             }
@@ -3675,6 +3717,7 @@
           "active_kid",
           "keys"
         ],
+        "description": "Une cle maitresse ne se retire que si secrets + versions = 0 (secrets:rewrap re-enveloppe les DEK ET recalcule les HMAC d'integrite).",
         "properties": {
           "active_kid": {
             "type": [
@@ -3688,7 +3731,8 @@
               "type": "object",
               "required": [
                 "kid",
-                "secrets"
+                "secrets",
+                "versions"
               ],
               "properties": {
                 "kid": {
@@ -3699,7 +3743,16 @@
                 },
                 "secrets": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "description": "DEK enveloppees par cette cle"
+                },
+                "versions": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Versions dont integrity_kid = cette cle"
+                },
+                "removable": {
+                  "type": "boolean"
                 }
               }
             }
