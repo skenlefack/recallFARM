@@ -15,6 +15,9 @@ export function manualRefundProblems(v: { reason: string; ref: string; date: str
   return { reason: v.reason.trim().length < 3, ref: v.ref.trim().length < 3, date: !DATE_RE.test(v.date), future: DATE_RE.test(v.date) && v.date > today };
 }
 
+/** 409 PAY-REFUND-REF-USED : la reference est deja enregistree sur un AUTRE paiement (details.field = external_ref). */
+export const isRefUsed = (e: unknown): e is ApiError => e instanceof ApiError && e.status === 409 && e.rule === 'PAY-REFUND-REF-USED';
+
 /** Date du jour AAAA-MM-JJ de l'appareil (borne haute du champ date). */
 export function localToday(now = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -50,6 +53,8 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
     },
     onError: (e) => {
       sent.current = false;
+      // reference deja prise par un autre paiement : l'erreur reste sous le champ, la fiche reste ouverte pour la corriger
+      if (isRefUsed(e)) return;
       // le paiement a change cote serveur (deja rembourse, autre statut) : on le dit, la fiche se ferme et la liste est rechargee
       if (e instanceof ApiError && (e.status === 409 || e.rule === 'PAY-REFUND-STATUS')) {
         toast(aggregatorError(e), 'err');
@@ -68,7 +73,13 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
     m.mutate();
   };
   // refus du serveur par champ : son texte est rattache au champ concerne, jamais le nom technique
+  const refUsed = isRefUsed(m.error);
   const srv = m.error instanceof ApiError ? m.error.fields : undefined;
+  const refErr = refUsed ? t('padm.manual.ref.used') : srv?.external_ref;
+  const refInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (refUsed) refInput.current?.focus();
+  }, [refUsed]);
   const close = () => {
     m.reset();
     onClose();
@@ -94,9 +105,22 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
       <form id="manual-refund-form" className="stack" onSubmit={submit} noValidate>
         <div className="field">
           <label htmlFor="manual-ref">{t('padm.manual.ref')}</label>
-          <input id="manual-ref" className="input mono" maxLength={100} value={ref} onChange={(e) => setRef(e.target.value)} aria-invalid={(touched && bad.ref) || !!srv?.external_ref} aria-describedby="manual-ref-help" data-autofocus />
-          <span id="manual-ref-help" className={(touched && bad.ref) || srv?.external_ref ? 'field-err' : 'muted small'}>
-            {touched && bad.ref ? t('padm.manual.bad.ref') : (srv?.external_ref ?? t('padm.manual.ref.help'))}
+          <input
+            id="manual-ref"
+            ref={refInput}
+            className="input mono"
+            maxLength={100}
+            value={ref}
+            onChange={(e) => {
+              setRef(e.target.value);
+              if (refUsed) m.reset(); // une autre reference : l'ancienne erreur ne vaut plus
+            }}
+            aria-invalid={(touched && bad.ref) || !!refErr}
+            aria-describedby="manual-ref-help"
+            data-autofocus
+          />
+          <span id="manual-ref-help" className={(touched && bad.ref) || refErr ? 'field-err' : 'muted small'}>
+            {touched && bad.ref ? t('padm.manual.bad.ref') : (refErr ?? t('padm.manual.ref.help'))}
           </span>
         </div>
         <div className="field">
@@ -113,7 +137,7 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
             {touched && bad.reason ? t('padm.manual.bad.reason') : (srv?.reason ?? t('padm.manual.reason.help'))}
           </span>
         </div>
-        <ActionError error={m.error} hideFields />
+        <ActionError error={refUsed ? null : m.error} hideFields />
       </form>
     </Dialog>
   );
