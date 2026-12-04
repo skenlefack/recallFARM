@@ -1,11 +1,13 @@
-import { Body, Controller, Get, HttpCode, Inject, Logger, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Logger, OnModuleInit, Optional, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiOperation, ApiProperty, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Matches } from 'class-validator';
 import type { Request, Response } from 'express';
+import { DataSource } from 'typeorm';
 import { AuthUser, CurrentUser, hasPlatformRole, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { KvService } from '../common/kv.service';
+import { assertEgressStartupSafe } from '../common/security/egress-guard';
 import { UnvalidatedBody } from '../common/unvalidated-body.decorator';
 import { BillingService } from '../billing/billing.service';
 import { InboundService } from '../notifications/inbound.service';
@@ -18,6 +20,11 @@ import { inspectInbound } from './connector-http';
 import { ConnectorSpec } from './connector.types';
 import { getPath, getString, toE164 } from './template';
 import { renderUssdResponse, ussdOptions } from './ussd';
+import { PaymentFacts, readPaymentCallback } from './aggregator/callback';
+import { AGGREGATOR_SOURCE, AggregatorSource } from './aggregator/source';
+
+/** Anti-replay memory of a callback event key (X2 dedupe): 7 days. */
+const DEDUPE_TTL_MS = 7 * 24 * 3600 * 1000;
 
 export class ConnectorTestSmsDto {
   @ApiProperty({ example: '+237690000001' }) @Matches(/^\+[1-9]\d{7,14}$/) phone: string;
@@ -46,7 +53,7 @@ export function logSafe(v: string): string {
  */
 @ApiTags('connectors')
 @Controller()
-export class ConnectorsController {
+export class ConnectorsController implements OnModuleInit {
   private readonly logger = new Logger('Connectors');
 
   constructor(
@@ -56,7 +63,57 @@ export class ConnectorsController {
     private readonly billing: BillingService,
     private readonly sessions: UssdSessionService,
     private readonly kv: KvService,
+    /** Database aggregators (B-02). Absent: only file connectors (ADR-002). */
+    @Optional() @Inject(AGGREGATOR_SOURCE) private readonly aggregators?: AggregatorSource,
+    @Optional() private readonly ds?: DataSource,
   ) {}
+
+  /** D3: refuses NODE_TLS_REJECT_UNAUTHORIZED=0 and an invalid PAYMENT_ALLOWED_HOSTS at start-up (I-09). */
+  onModuleInit(): void {
+    assertEgressStartupSafe();
+  }
+
+  /** Method and currency of the payment a callback designates, among this connector's payments only. */
+  private async paymentFacts(connector: string, q: { payment_id?: string; provider_ref?: string }): Promise<PaymentFacts | null> {
+    if (!this.ds) return null;
+    const rows = (await this.ds.query(
+      q.payment_id
+        ? 'SELECT method, currency FROM payments WHERE id = $1 AND connector = $2 LIMIT 1'
+        : 'SELECT method, currency FROM payments WHERE provider_ref = $1 AND connector = $2 LIMIT 1',
+      [q.payment_id ?? q.provider_ref, connector],
+    )) as Array<{ method: string; currency: string }>;
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Callback of a database aggregator (ADR-017 D8 X2): single analyzer, duplicate key -> 401, every read on its output,
+   * variants in constant time, method coverage, dedupe, keep_fields. Null when `name` is not a database aggregator.
+   */
+  private async aggregatorPayment(name: string, req: InboundReq): Promise<unknown> {
+    const candidates = this.aggregators?.inboundCandidates(name) ?? [];
+    if (!candidates.length) return null;
+    const v = await readPaymentCallback(candidates, req.rawBody, req.headers, (q) => this.paymentFacts(name, q));
+    if (v.kind === 'refused') {
+      this.logger.warn(`${name}: rappel refuse (${v.reason})`);
+      throw Errors.unauthenticated('Authentification du connecteur invalide');
+    }
+    if (v.kind === 'ignored') {
+      if (v.reason !== 'en_attente') this.logger.warn(`${name}: rappel ignore (${v.reason}${v.raw_status ? ` "${logSafe(v.raw_status)}"` : ''})`);
+      return v.ack;
+    }
+    const auth: Authorised = { spec: {}, replay: v.dedupe ? { key: `dedupe:${name}:${v.dedupe}`, ttlMs: DEDUPE_TTL_MS } : null };
+    const apply = () =>
+      this.billing.applyResult(v.input, {
+        source: 'webhook',
+        connector: name,
+        // keep_fields only (N13): nothing else of the callback is stored or logged.
+        body: v.body,
+        ...(v.amount_minor !== undefined ? { amount_minor: v.amount_minor } : {}),
+        ...(v.currency !== undefined ? { currency: v.currency } : {}),
+      });
+    await this.once<unknown>(auth, apply, async () => null);
+    return v.ack;
+  }
 
   /**
    * Finds the connector and checks the caller (shared secret or HMAC, constant time). An unknown
@@ -215,6 +272,9 @@ export class ConnectorsController {
   @ApiOperation({ summary: 'Resultat asynchrone d’un paiement mobile money' })
   @ApiBody({ schema: { type: 'object', additionalProperties: true } })
   async payment(@Param('name') name: string, @Req() req: InboundReq, @UnvalidatedBody() body: Record<string, unknown>) {
+    // A database aggregator wins over a file connector of the same name (ADR-017 D1).
+    const fromDb = await this.aggregatorPayment(name, req);
+    if (fromDb !== null) return fromDb;
     const auth = await this.authorise(name, req);
     const w = auth.spec.payment?.webhook;
     if (!w) throw Errors.notFound('Paiement');
