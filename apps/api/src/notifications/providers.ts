@@ -134,11 +134,11 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
     };
     const retry = this.spec.send.retry;
     const attempts = retry?.max_attempts ?? 1;
-    let outcome: SendResult = { status: 'echoue', error_code: 'network', retryable: true };
-    for (let n = 1; n <= attempts; n++) {
-      if (n > 1) await this.sleep(Math.min(retry?.cap_ms ?? 4000, (retry?.base_ms ?? 1000) * 2 ** (n - 2)));
+    let outcome = await this.attempt(vars, seg.segments);
+    // A timeout is not retried at once: it already took timeout_ms, and the caller's run is time-bound.
+    for (let n = 2; n <= attempts && outcome.retryable && outcome.error_code !== 'timeout'; n++) {
+      await this.sleep(Math.min(retry?.cap_ms ?? 4000, (retry?.base_ms ?? 1000) * 2 ** (n - 2)));
       outcome = await this.attempt(vars, seg.segments);
-      if (outcome.status === 'envoye' || !outcome.retryable) return outcome;
     }
     return outcome;
   }

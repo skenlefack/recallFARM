@@ -132,11 +132,12 @@ describe('ConnectorMessageProvider: generic send outcome', () => {
     expect(sleeps).toEqual([1000]);
   });
 
-  it('network errors and timeouts are temporary and retried', async () => {
+  it('a network error is temporary and retried; a timeout is temporary but not retried at once (time-bound run)', async () => {
     const timeout = Object.assign(new Error('t'), { name: 'TimeoutError' });
-    const { p, calls } = setup([new TypeError('fetch failed'), timeout, timeout], sms({ retry: { max_attempts: 3, base_ms: 100, cap_ms: 100 } }));
+    const { p, calls, sleeps } = setup([new TypeError('fetch failed'), timeout, { status: 200 }], sms({ retry: { max_attempts: 3, base_ms: 100, cap_ms: 100 } }));
     expect(await p.send('+237690000001', 'x', { message_id: MESSAGE_ID })).toEqual({ status: 'echoue', error_code: 'timeout', retryable: true });
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(2);
+    expect(sleeps).toEqual([100]);
   });
 
   it('without "retry", a temporary failure is tried once and reported as retryable', async () => {
