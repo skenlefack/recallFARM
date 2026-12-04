@@ -98,6 +98,10 @@ export class Payment {
   @Column('timestamptz', { nullable: true }) paid_at: Date | null;
   @Column('bigint', { nullable: true }) fees_minor: number | null;
   @Column('uuid', { nullable: true }) created_by: string | null;
+  /** Connector that initiated the payment (ADR-017 D4/D6), version of its descriptor and country of the payer: written before the call. */
+  @Column('text', { nullable: true }) connector: string | null;
+  @Column('int', { nullable: true }) connector_version: number | null;
+  @Column('text', { nullable: true }) country: string | null;
   @Column('jsonb', { default: () => "'{}'::jsonb" }) raw: Record<string, unknown>;
   @CreateDateColumn({ type: 'timestamptz' }) created_at: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at: Date;

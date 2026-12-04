@@ -1,0 +1,169 @@
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import type { Response } from 'express';
+import { AuthUser, CurrentUser } from '../../common/auth';
+import { decodeCursor, encodeCursor } from '../../common/pagination';
+import { AggregatorService } from './aggregator.service';
+
+const CODE = /^[a-z0-9][a-z0-9_-]{1,40}$/;
+const MODES = ['integration', 'production'] as const;
+
+export class AggregatorCreateDto {
+  @ApiProperty({ format: 'uuid' }) @IsUUID('4') id: string;
+  @ApiProperty({ pattern: CODE.source }) @Matches(CODE) code: string;
+  @ApiProperty({ minLength: 2, maxLength: 80 }) @IsString() @MinLength(2) @MaxLength(80) label: string;
+  @ApiProperty({ enum: ['modele', 'fichier', 'vide'] }) @IsIn(['modele', 'fichier', 'vide']) source: 'modele' | 'fichier' | 'vide';
+  @ApiPropertyOptional() @ValidateIf((o: AggregatorCreateDto) => o.source === 'modele') @IsString() template_code?: string;
+  @ApiPropertyOptional() @ValidateIf((o: AggregatorCreateDto) => o.source === 'fichier') @IsString() file_connector?: string;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string', maxLength: 500 } }) @IsOptional() @IsObject() params?: Record<string, string>;
+}
+
+export class AggregatorPatchDto {
+  @ApiProperty({ minLength: 2, maxLength: 80 }) @IsString() @MinLength(2) @MaxLength(80) label: string;
+}
+
+export class AggregatorVersionCreateDto {
+  @ApiProperty({ format: 'uuid' }) @IsUUID('4') id: string;
+  @ApiPropertyOptional({ minimum: 1, description: 'Version a copier (defaut : l’active)' }) @IsOptional() @IsInt() @Min(1) based_on?: number;
+  @ApiPropertyOptional({ type: 'object' }) @IsOptional() @IsObject() descriptor?: Record<string, unknown>;
+  @ApiPropertyOptional({ enum: MODES }) @IsOptional() @IsIn(MODES) mode?: 'integration' | 'production';
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string', maxLength: 500 } }) @IsOptional() @IsObject() params?: Record<string, string>;
+}
+
+export class AggregatorVersionUpdateDto {
+  @ApiProperty({ type: 'object' }) @IsObject() descriptor: Record<string, unknown>;
+  @ApiPropertyOptional({ enum: MODES }) @IsOptional() @IsIn(MODES) mode?: 'integration' | 'production';
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string', maxLength: 500 } }) @IsOptional() @IsObject() params?: Record<string, string>;
+}
+
+export class ReasonDto {
+  @ApiProperty({ minLength: 3, maxLength: 300, description: 'Motif journalise dans audit_log.' }) @IsString() @MinLength(3) @MaxLength(300) reason: string;
+}
+
+export class ApproveDto {
+  @ApiPropertyOptional({ maxLength: 500 }) @IsOptional() @IsString() @MaxLength(500) comment?: string;
+}
+
+export class RejectDto {
+  @ApiProperty({ minLength: 3, maxLength: 500 }) @IsString() @MinLength(3) @MaxLength(500) comment: string;
+}
+
+export class JournalQuery {
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
+  @ApiPropertyOptional({ description: 'Curseur opaque (next_cursor)' }) @IsOptional() @IsString() cursor?: string;
+}
+
+/**
+ * Aggregators of payment (ADR-017 D9): list, sheet, versions and their cycle, suspension, journal. Contract:
+ * docs/contracts/paiement-agregateurs.openapi.json. Reading: platform roles `platform_admin` and `ops`; writing: `platform_admin`.
+ * Secrets (S-04), tests (I-07) and the routing table (B-04) are other routes of the same family, owned elsewhere.
+ */
+@ApiTags('billing')
+@ApiBearerAuth()
+@Controller('admin/payment-aggregators')
+export class AggregatorController {
+  constructor(private readonly svc: AggregatorService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Liste : etat, sante, defaut, moyens couverts, source' })
+  list(@CurrentUser() user: AuthUser) {
+    return this.svc.list(user);
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Cree un agregateur (brouillon v1) depuis un modele ou vide. Idempotent par id.' })
+  async create(@CurrentUser() user: AuthUser, @Body() dto: AggregatorCreateDto, @Res({ passthrough: true }) res: Response) {
+    const r = await this.svc.create(user, dto);
+    res.status(r.created ? HttpStatus.CREATED : HttpStatus.OK);
+    return r.view;
+  }
+
+  @Get(':code')
+  @ApiOperation({ summary: 'Fiche : parametres, etat des secrets (jamais leur valeur), URL de rappel, hotes, version active' })
+  get(@CurrentUser() user: AuthUser, @Param('code') code: string) {
+    return this.svc.get(user, code);
+  }
+
+  @Patch(':code')
+  @ApiOperation({ summary: 'Change le libelle (sans effet sur l’execution)' })
+  rename(@CurrentUser() user: AuthUser, @Param('code') code: string, @Body() dto: AggregatorPatchDto) {
+    return this.svc.rename(user, code, dto.label);
+  }
+
+  @Get(':code/versions')
+  @ApiOperation({ summary: 'Historique des versions (plus recente d’abord)' })
+  versions(@CurrentUser() user: AuthUser, @Param('code') code: string) {
+    return this.svc.versions(user, code);
+  }
+
+  @Post(':code/versions')
+  @ApiOperation({ summary: 'Nouveau brouillon (copie de based_on, ou descripteur fourni). Un seul brouillon ouvert. Idempotent par id.' })
+  createVersion(@CurrentUser() user: AuthUser, @Param('code') code: string, @Body() dto: AggregatorVersionCreateDto) {
+    return this.svc.createVersion(user, code, dto);
+  }
+
+  @Get(':code/versions/:version')
+  @ApiOperation({ summary: 'Version : descripteur, empreinte, generations de secrets, approbations, tests, diff avec la version active' })
+  version(@CurrentUser() user: AuthUser, @Param('code') code: string, @Param('version', ParseIntPipe) version: number) {
+    return this.svc.version(user, code, version);
+  }
+
+  @Put(':code/versions/:version')
+  @ApiOperation({ summary: 'Modifie un brouillon (refus si soumise ou plus loin)' })
+  updateVersion(@CurrentUser() user: AuthUser, @Param('code') code: string, @Param('version', ParseIntPipe) version: number, @Body() dto: AggregatorVersionUpdateDto) {
+    return this.svc.updateVersion(user, code, version, dto);
+  }
+
+  @Post(':code/versions/:version/submit')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'brouillon -> soumise : validation, secrets definis, test « connexion » reussi sur cette empreinte' })
+  submit(@CurrentUser() user: AuthUser, @Param('code') code: string, @Param('version', ParseIntPipe) version: number) {
+    return this.svc.submit(user, code, version);
+  }
+
+  @Post(':code/versions/:version/approve')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'soumise -> approuvee, par un administrateur qui n’a ni ecrit la version ni defini ses secrets (quatre yeux, RG-PAR-04)' })
+  approve(@CurrentUser() user: AuthUser, @Param('code') code: string, @Param('version', ParseIntPipe) version: number, @Body() dto: ApproveDto) {
+    return this.svc.approve(user, code, version, dto.comment);
+  }
+
+  @Post(':code/versions/:version/reject')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'soumise -> brouillon, avec commentaire' })
+  reject(@CurrentUser() user: AuthUser, @Param('code') code: string, @Param('version', ParseIntPipe) version: number, @Body() dto: RejectDto) {
+    return this.svc.reject(user, code, version, dto.comment);
+  }
+
+  @Post(':code/versions/:version/activate')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'approuvee -> active (l’ancienne active -> retiree) ; incremente la generation de configuration' })
+  activate(@CurrentUser() user: AuthUser, @Param('code') code: string, @Param('version', ParseIntPipe) version: number, @Body() dto: ReasonDto) {
+    return this.svc.activate(user, code, version, dto.reason);
+  }
+
+  @Post(':code/suspend')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Arret d’urgence : plus aucun nouveau paiement par cet agregateur. Rappels, statuts et remboursements continuent.' })
+  suspend(@CurrentUser() user: AuthUser, @Param('code') code: string, @Body() dto: ReasonDto) {
+    return this.svc.suspend(user, code, dto.reason);
+  }
+
+  @Post(':code/resume')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Reprise sur la version active deja approuvee' })
+  resume(@CurrentUser() user: AuthUser, @Param('code') code: string, @Body() dto: ReasonDto) {
+    return this.svc.resume(user, code, dto.reason);
+  }
+
+  @Get(':code/journal')
+  @ApiOperation({ summary: 'Journal (audit_log, entity = payment_aggregator), pagine' })
+  async journal(@CurrentUser() user: AuthUser, @Param('code') code: string, @Query() q: JournalQuery) {
+    const limit = q.limit ?? 50;
+    const offset = decodeCursor(q.cursor);
+    const r = await this.svc.journal(user, code, limit, offset);
+    return { data: r.data, next_cursor: r.hasMore ? encodeCursor(offset + limit) : null };
+  }
+}

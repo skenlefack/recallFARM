@@ -19,7 +19,8 @@ export const APPEND_ONLY_MARKER = 'rf:append-only';
  * Colonnes que le role applicatif ne peut PAS fournir a l'insertion d'une table en ajout seul (INSERT par colonnes) : l'identifiant et la
  * date viennent des valeurs par defaut du serveur, une ligne d'audit ne peut donc pas etre antidatee ni reordonnee (contre-revue vague 7, m-2).
  */
-export const APPEND_ONLY_SERVER_COLUMNS: readonly string[] = ['id', 'at', 'created_at'];
+/** `ran_at` : date d'un test d'agregateur (migration 021), posee par le serveur seul. */
+export const APPEND_ONLY_SERVER_COLUMNS: readonly string[] = ['id', 'at', 'created_at', 'ran_at'];
 
 /**
  * Tables que le role applicatif ne peut que LIRE. `membership_scope_history` (migration 018, m-7) n'est ecrite que par la fonction SECURITY
@@ -33,6 +34,18 @@ export const READ_ONLY_TABLES: readonly string[] = ['typeorm_migrations', 'membe
  * `membership_scope_history` n'y est PAS (revue v8 MAJ-1) : elle est lancee par le proprietaire (mode `purge-scope-history` du service migrate).
  */
 export const DEFINER_FUNCTIONS: readonly string[] = ['rf_purge_audit_log', 'rf_sync_cursor_hold_age', 'rf_sync_record_visible', 'rf_sync_revoked_farm_ids'];
+
+/**
+ * Tables dont le role applicatif ne peut PAS supprimer de ligne (migration 021, ADR-017 : versions et secrets d'agregateurs ne se suppriment
+ * pas ; la desactivation passe par l'etat).
+ */
+export const NO_DELETE_TABLES: readonly string[] = ['payment_aggregator_secrets', 'payment_aggregator_versions'];
+
+/**
+ * Colonnes qu'il ne peut PAS mettre a jour (UPDATE accorde colonne par colonne pour le reste) : le re-enveloppement des secrets
+ * (`kid`, `envelope`) tourne sous le proprietaire (`secrets-rewrap`), jamais sous le role de l'API.
+ */
+export const NO_UPDATE_COLUMNS: Readonly<Record<string, readonly string[]>> = { payment_aggregator_secrets: ['kid', 'envelope'] };
 
 const ROLE = /^[a-z_][a-z0-9_]{0,62}$/;
 
@@ -82,6 +95,21 @@ BEGIN
             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND pg_get_userbyid(c.relowner) = current_user
               AND c.relname = ANY (ARRAY[${list(READ_ONLY_TABLES)}]) LOOP
     EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.%I FROM %I', r.relname, app);
+  END LOOP;
+  -- Pas de suppression (versions et secrets d'agregateurs) ; colonnes non modifiables (rewrap sous le proprietaire).
+  FOR r IN SELECT c.oid, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND pg_get_userbyid(c.relowner) = current_user
+              AND c.relname = ANY (ARRAY[${list(NO_DELETE_TABLES)}]) LOOP
+    EXECUTE format('REVOKE DELETE, TRUNCATE ON public.%I FROM %I', r.relname, app);
+  END LOOP;
+  FOR r IN SELECT c.oid, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND pg_get_userbyid(c.relowner) = current_user
+              AND c.relname = ANY (ARRAY[${list(Object.keys(NO_UPDATE_COLUMNS))}]) LOOP
+    EXECUTE format('REVOKE UPDATE ON public.%I FROM %I', r.relname, app);
+    SELECT string_agg(quote_ident(a.attname), ', ' ORDER BY a.attnum) INTO cols FROM pg_attribute a
+     WHERE a.attrelid = r.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
+       AND a.attname <> ALL (CASE r.relname ${Object.entries(NO_UPDATE_COLUMNS).map(([t, c]) => `WHEN '${t}' THEN ARRAY[${list(c)}]`).join(' ')} ELSE ARRAY[]::text[] END);
+    IF cols IS NOT NULL THEN EXECUTE format('GRANT UPDATE (%s) ON public.%I TO %I', cols, r.relname, app); END IF;
   END LOOP;
   -- Fonctions SECURITY DEFINER : EXECUTE nominatif (retire a PUBLIC).
   FOR r IN SELECT p.oid::regprocedure AS sig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
