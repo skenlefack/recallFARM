@@ -11,10 +11,11 @@
     "callbacks": [],
     "notes": [
       "Authentification : en-tete X-API-Key ; la cle reste dans infra/providers/connectors.env (MBOASMS_API_KEY), jamais dans ce fichier.",
-      "Idempotence : notre identifiant de message (outbound_messages.id) part en en-tete Idempotency-Key ; une reprise reutilise la meme cle (409 si le contenu differe).",
-      "202 PENDING n'est pas un echec : credit reserve, statut en cours de verification. La reference gardee est requestId, seule cle du statut GET /api/v1/developer/sms/requests/{requestId}.",
+      "Idempotence : notre identifiant de message (outbound_messages.id) part en en-tete Idempotency-Key ; une reprise reutilise la meme cle. MboaSMS documente le dedoublonnage sur cet en-tete (409 si le contenu differe) ; le comportement sur un rejeu au contenu identique reste a verifier (Q-SMS-05).",
+      "409 : issue inconnue (le message a pu partir sous la meme cle), journalise inconnu, jamais repris ni compte comme refus (unknown_http).",
+      "202 PENDING n'est pas un echec : credit reserve, statut en cours de verification ; journalise envoye avec la marque pending (metrique status=pending, trace dans les journaux). Un FAILED final n'est pas suivi tant que sms.status n'existe pas : avant le routage en production, sms.status ou acceptation ecrite du risque par le PO (Q-SMS-07). La reference gardee est requestId, seule cle du statut GET /api/v1/developer/sms/requests/{requestId}.",
       "ACCEPTED signifie accepte par MboaSMS, pas remis au telephone (seul DLVR, visible dans l'historique des campagnes, confirme la remise).",
-      "Refus definitifs : 400 (parametres, INVALID_PHONE_NUMBER), 401 (cle), 402 (credits insuffisants), 403 (nom d'expediteur non autorise), 409 (cle d'idempotence reutilisee). Temporaires : 429 (attendre au moins 1 s) et 5xx, repris 3 fois au plus (1 s puis 2 s).",
+      "Refus definitifs : 400 (parametres, INVALID_PHONE_NUMBER), 401 (cle), 402 (credits insuffisants), 403 (nom d'expediteur non autorise). Temporaires : 429 (attendre au moins 1 s, Retry-After respecte jusqu'a 2 s) et 5xx : 3 essais au plus (2 reprises, apres 1 s puis 2 s), delai de 8 s par essai, soit 27 s au pire (budget 30 s).",
       "Cout en credits MboaSMS, pas en devise : aucun cout n'est enregistre (regle montant + devise) tant que le prix d'un credit n'est pas connu (Q-SMS-02).",
       "Nom d'expediteur RecallFarm a faire valider chez MboaSMS (Q-SMS-01), sinon 403.",
       "Encodage : accents francais admis ; emojis, euro et symboles supprimes ; autres accents ramenes a la lettre de base. Le nombre de parts facturees est lu dans results.0.smsCount.",
@@ -45,12 +46,13 @@
         "method": "POST",
         "url": "/api/v1/developer/sms/send",
         "format": "json",
-        "timeout_ms": 15000,
+        "timeout_ms": 8000,
         "headers": { "Idempotency-Key": "{{message_id}}" },
         "body": { "phoneNumbers": ["{{to}}"], "message": "{{text}}", "senderId": "{{sender}}" },
         "success": { "http": [200, 202], "path": "status", "equals": ["ACCEPTED", "PENDING"] },
         "result": { "ref": "requestId", "segments": "results.0.smsCount", "error_code": "error.code" },
-        "retry": { "max_attempts": 3, "base_ms": 1000, "cap_ms": 2000 }
+        "retry": { "max_attempts": 3, "base_ms": 1000, "cap_ms": 2000 },
+        "unknown_http": [409]
       }
     }
   }

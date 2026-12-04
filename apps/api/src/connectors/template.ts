@@ -67,9 +67,12 @@ export function renderText(template: string, vars: Vars, encode?: (v: string) =>
   return encode && SINGLE_VAR.test(template) ? encode(String(v)) : String(v);
 }
 
-/** True when a templated value (string, object, array) uses {{name}}. */
+/**
+ * True when a templated value (string, object, array) uses {{name}}. Case-sensitive, like the variable
+ * lookup of `render`: `{{MESSAGE_ID}}` is not `{{message_id}}` (it would fail at send time).
+ */
 export function usesVar(template: unknown, name: string): boolean {
-  if (typeof template === 'string') return new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`, 'i').test(template);
+  if (typeof template === 'string') return new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`).test(template);
   if (Array.isArray(template)) return template.some((t) => usesVar(t, name));
   if (template && typeof template === 'object') return Object.values(template).some((t) => usesVar(t, name));
   return false;

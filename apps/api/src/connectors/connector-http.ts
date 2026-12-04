@@ -6,6 +6,17 @@ export interface HttpResult {
   http_status: number;
   ok: boolean;
   body: unknown;
+  /** Wait asked by the provider (`Retry-After`, seconds or HTTP date), in ms, when present and valid. */
+  retry_after_ms?: number;
+}
+
+/** `Retry-After` in ms: delta-seconds or an HTTP date; undefined when absent, invalid or in the past. */
+export function parseRetryAfter(v: string | null, now: number = Date.now()): number | undefined {
+  if (!v) return undefined;
+  const s = v.trim();
+  if (/^\d{1,6}$/.test(s)) return Number(s) * 1000;
+  const at = Date.parse(s);
+  return Number.isFinite(at) && at > now ? at - now : undefined;
 }
 
 export type FetchFn = typeof fetch;
@@ -146,7 +157,8 @@ export class ConnectorHttp {
       const v = getPath(parsed, req.success.path);
       ok = (req.success.equals ?? [true]).some((e) => String(e) === String(v));
     }
-    return { http_status: res.status, ok, body: parsed };
+    const retryAfter = parseRetryAfter(res.headers.get('retry-after'), this.now());
+    return { http_status: res.status, ok, body: parsed, ...(retryAfter !== undefined ? { retry_after_ms: retryAfter } : {}) };
   }
 }
 

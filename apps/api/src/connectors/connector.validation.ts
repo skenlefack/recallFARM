@@ -1,4 +1,5 @@
 import { AuthSpec, ConnectorSpec, InboundAuthSpec, ProvidersConfig, RequestSpec, SmsSendSpec } from './connector.types';
+import { DEFAULT_RETRY_BASE_MS, DEFAULT_TIMEOUT_MS, emitsVar, SEND_BUDGET_MS, sendBudgetMs } from './send-policy';
 import { envRefs, usesVar } from './template';
 
 const NAME = /^[a-z0-9][a-z0-9_-]{1,40}$/;
@@ -78,16 +79,29 @@ function checkSendExtras(send: SmsSendSpec, where: string, errs: string[]) {
       const v = send.result[k];
       if (v !== undefined && typeof v !== 'string') errs.push(`${where}.result.${k}: chemin texte attendu`);
     }
+  if (send.unknown_http !== undefined) {
+    if (!Array.isArray(send.unknown_http) || send.unknown_http.some((c) => !intIn(c, 400, 599)))
+      errs.push(`${where}.unknown_http: liste de codes HTTP 4xx ou 5xx`);
+    else if (send.unknown_http.some((c) => send.success?.http?.includes(c))) errs.push(`${where}.unknown_http: code deja dans success.http`);
+  }
+  const before = errs.length;
   const r = send.retry;
-  if (r === undefined) return;
-  if (!isObj(r)) return void errs.push(`${where}.retry: objet attendu`);
-  if (!intIn(r.max_attempts, 1, 5)) errs.push(`${where}.retry.max_attempts: entier entre 1 et 5`);
-  if (r.base_ms !== undefined && !intIn(r.base_ms, 100, 10_000)) errs.push(`${where}.retry.base_ms: entier entre 100 et 10000`);
-  const base = intIn(r.base_ms, 100, 10_000) ? (r.base_ms as number) : 1000;
-  if (r.cap_ms !== undefined && !intIn(r.cap_ms, base, 30_000)) errs.push(`${where}.retry.cap_ms: entier entre base_ms et 30000`);
-  // Each attempt must carry the same idempotency key, or a retry could send the message twice.
-  if (!usesVar([send.url, send.headers, send.body], 'message_id'))
-    errs.push(`${where}.retry: {{message_id}} requis (url, headers ou body) comme cle d'idempotence`);
+  if (r !== undefined) {
+    if (!isObj(r)) return void errs.push(`${where}.retry: objet attendu`);
+    if (!intIn(r.max_attempts, 1, 5)) errs.push(`${where}.retry.max_attempts: entier entre 1 et 5`);
+    if (r.base_ms !== undefined && !intIn(r.base_ms, 100, 10_000)) errs.push(`${where}.retry.base_ms: entier entre 100 et 10000`);
+    const base = intIn(r.base_ms, 100, 10_000) ? (r.base_ms as number) : DEFAULT_RETRY_BASE_MS;
+    if (r.cap_ms !== undefined && !intIn(r.cap_ms, base, 30_000)) errs.push(`${where}.retry.cap_ms: entier entre base_ms et 30000`);
+    // Each attempt must carry the same idempotency key in what is really sent (not a GET body).
+    if (!emitsVar(send, 'message_id'))
+      errs.push(`${where}.retry: {{message_id}} requis (url, en-tetes ou corps envoye) comme cle d'idempotence`);
+  }
+  // Worst case of one send (attempts x timeout + pauses), checked once the values are valid.
+  if (errs.length === before && intIn(send.timeout_ms ?? DEFAULT_TIMEOUT_MS, 1000, 60_000)) {
+    const budget = sendBudgetMs(send);
+    if (budget > SEND_BUDGET_MS)
+      errs.push(`${where}: duree maximale d'un envoi ${budget} ms (essais x timeout_ms + pauses), ${SEND_BUDGET_MS} ms au plus : reduire timeout_ms ou retry.max_attempts`);
+  }
 }
 
 function checkMessaging(s: ConnectorSpec['sms'], where: string, c: ConnectorSpec, errs: string[]) {

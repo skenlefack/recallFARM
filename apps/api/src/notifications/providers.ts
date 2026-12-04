@@ -3,14 +3,18 @@ import { randomBytes, randomUUID } from 'crypto';
 import { config } from '../config';
 import { ConnectorHttp } from '../connectors/connector-http';
 import { SmsSpec } from '../connectors/connector.types';
-import { formatPhone, getPath, getString, smsSegments, Vars } from '../connectors/template';
+import { DEFAULT_RETRY_CAP_MS, DEFAULT_TIMEOUT_MS, retryDelay, SEND_BUDGET_MS } from '../connectors/send-policy';
+import { formatPhone, getPath, getString, smsSegments, TemplateError, Vars } from '../connectors/template';
 
 export interface SendResult {
-  status: 'envoye' | 'echoue';
+  /** "inconnu": the provider answered a code declared in `unknown_http` (the message may have left). */
+  status: 'envoye' | 'echoue' | 'inconnu';
   provider_ref?: string;
   error_code?: string;
   /** On failure: true when the cause is temporary (rate limit, 5xx, network) and a later send may succeed. */
   retryable?: boolean;
+  /** Sent but accepted "pending" (HTTP 202): the provider is still verifying it; a final failure is not reported to us. */
+  pending?: boolean;
   /** SMS parts billed, as reported by the provider (`sms.send.result.segments`). */
   segments?: number;
   /** Cost in ISO 4217 minor units, when known. */
@@ -18,9 +22,15 @@ export interface SendResult {
   currency?: string;
 }
 
-/** Per-message options: `message_id` is our journal id (outbound_messages.id), sent as the provider idempotency key (m6). */
+/**
+ * Per-message options: `message_id` is our journal id (outbound_messages.id), sent as the provider idempotency key (m6).
+ * `deadline` (epoch ms): no retry nor new attempt that could end after it (the caller's lock expires).
+ * `throttled`: connectors that answered 429/5xx earlier in the same run; they get no immediate retry (circuit breaker).
+ */
 export interface SendOptions {
   message_id?: string;
+  deadline?: number;
+  throttled?: Set<string>;
 }
 
 /** SMS adapter (simulator | generic HTTP | declarative connector). */
@@ -28,11 +38,14 @@ export interface SmsProvider {
   readonly name: string;
   /** Whether message bodies may be stored in outbound_messages (simulator only). */
   readonly storesBody: boolean;
+  /** Longest first attempt in ms (request timeout); a caller with a deadline starts no send it cannot finish. */
+  readonly attemptMs?: number;
   send(to: string, text: string, opts?: SendOptions): Promise<SendResult>;
 }
 
 export interface WhatsAppProvider {
   readonly name: string;
+  readonly attemptMs?: number;
   send(to: string, text: string, opts?: SendOptions): Promise<SendResult>;
 }
 
@@ -68,6 +81,7 @@ export class SimulatorSmsProvider implements SmsProvider {
 export class HttpSmsProvider implements SmsProvider {
   readonly name = 'http';
   readonly storesBody = false;
+  readonly attemptMs = 10_000;
   private readonly logger = new Logger('SmsHttp');
 
   async send(to: string, text: string): Promise<SendResult> {
@@ -110,15 +124,22 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
     private readonly client: ConnectorHttp,
     private readonly spec: SmsSpec,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+    private readonly now: () => number = Date.now,
   ) {}
 
   get name(): string {
     return this.client.name;
   }
 
+  get attemptMs(): number {
+    return this.spec.send.timeout_ms ?? DEFAULT_TIMEOUT_MS;
+  }
+
   /**
    * Sends once, or up to `send.retry.max_attempts` times while the failure is temporary, always with the
-   * same `{{message_id}}` (provider idempotency key). A failure says whether a later retry makes sense.
+   * same `{{message_id}}` (provider idempotency key). Retries stop at the end of the send budget (30 s),
+   * at `opts.deadline`, and for a connector already throttled in this run. A failure says whether a
+   * later send makes sense.
    */
   async send(to: string, text: string, opts: SendOptions = {}): Promise<SendResult> {
     const seg = smsSegments(text);
@@ -132,33 +153,46 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
       encoding: seg.encoding,
       message_id: opts.message_id ?? randomUUID(),
     };
-    const retry = this.spec.send.retry;
-    const attempts = retry?.max_attempts ?? 1;
+    const send = this.spec.send;
+    const end = Math.min(this.now() + SEND_BUDGET_MS, opts.deadline ?? Infinity);
+    // Guard: the caller should not start a send it cannot finish; nothing is sent then.
+    if (this.now() + this.attemptMs > end) return { status: 'echoue', error_code: 'deadline', retryable: true };
+    const attempts = opts.throttled?.has(this.name) ? 1 : (send.retry?.max_attempts ?? 1);
     let outcome = await this.attempt(vars, seg.segments);
-    // A timeout is not retried at once: it already took timeout_ms, and the caller's run is time-bound.
-    for (let n = 2; n <= attempts && outcome.retryable && outcome.error_code !== 'timeout'; n++) {
-      await this.sleep(Math.min(retry?.cap_ms ?? 4000, (retry?.base_ms ?? 1000) * 2 ** (n - 2)));
+    let throttled = !!outcome.result.retryable;
+    for (let n = 2; n <= attempts && outcome.result.retryable; n++) {
+      // A timeout already took timeout_ms: no immediate retry.
+      if (outcome.result.error_code === 'timeout') break;
+      const asked = outcome.retryAfterMs !== undefined ? Math.min(outcome.retryAfterMs, send.retry?.cap_ms ?? DEFAULT_RETRY_CAP_MS) : 0;
+      const pause = Math.max(retryDelay(send, n), asked);
+      if (this.now() + pause + this.attemptMs > end) break;
+      await this.sleep(pause);
       outcome = await this.attempt(vars, seg.segments);
+      throttled ||= !!outcome.result.retryable;
     }
-    return outcome;
+    // Circuit breaker for the rest of the run: after a 429/5xx/network failure, no more immediate retries.
+    if (throttled) opts.throttled?.add(this.name);
+    return outcome.result;
   }
 
-  private async attempt(vars: Vars, localSegments: number): Promise<SendResult> {
-    const result = this.spec.send.result;
+  private async attempt(vars: Vars, localSegments: number): Promise<{ result: SendResult; retryAfterMs?: number }> {
+    const send = this.spec.send;
+    const result = send.result;
     try {
-      const res = await this.client.call(this.spec.send, vars);
+      const res = await this.client.call(send, vars);
       if (!res.ok) {
         const code = getString(res.body, result?.error_code);
+        const error_code = `http_${res.http_status}${code && PROVIDER_CODE.test(code) ? `:${code}` : ''}`;
+        // e.g. 409 "idempotency key already used": the message may have left; never retried, never a refusal.
+        if (send.unknown_http?.includes(res.http_status)) return { result: { status: 'inconnu', error_code, retryable: false } };
         const temporary = TEMPORARY_HTTP.has(res.http_status) || res.http_status >= 500;
-        return {
-          status: 'echoue',
-          error_code: `http_${res.http_status}${code && PROVIDER_CODE.test(code) ? `:${code}` : ''}`,
-          // A business refusal in a 2xx answer is definitive.
-          retryable: temporary,
-        };
+        // A business refusal in a 2xx answer is definitive (its free-text reason is not journaled).
+        return { result: { status: 'echoue', error_code, retryable: temporary }, retryAfterMs: res.retry_after_ms };
       }
       const billed = getPath(res.body, result?.segments);
-      const segments = Number.isSafeInteger(billed) && (billed as number) > 0 ? (billed as number) : undefined;
+      // A provider count far above ours is ignored (it would distort cost and metrics).
+      const plausible = Number.isSafeInteger(billed) && (billed as number) > 0 && (billed as number) <= Math.max(10, 2 * localSegments);
+      const segments = plausible ? (billed as number) : undefined;
       const read = parseMinor(getPath(res.body, result?.cost_minor));
       const readCurrency = getString(res.body, result?.currency);
       const currency = readCurrency && /^[A-Z]{3}$/.test(readCurrency) ? readCurrency : this.spec.cost?.currency;
@@ -166,14 +200,23 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
       const cost = read ?? (this.spec.cost ? this.spec.cost.per_segment_minor * (segments ?? localSegments) : undefined);
       // A cost is recorded only with its currency (amount + currency rule, m3).
       return {
-        status: 'envoye',
-        provider_ref: getString(res.body, result?.ref),
-        ...(segments !== undefined ? { segments } : {}),
-        ...(cost !== undefined && currency ? { cost_minor: cost, currency } : {}),
+        result: {
+          status: 'envoye',
+          provider_ref: getString(res.body, result?.ref),
+          // 202: accepted while the provider verifies it; its final outcome is not pushed to us.
+          ...(res.http_status === 202 ? { pending: true } : {}),
+          ...(segments !== undefined ? { segments } : {}),
+          ...(cost !== undefined && currency ? { cost_minor: cost, currency } : {}),
+        },
       };
     } catch (e) {
+      // Descriptor problem (unknown variable, missing environment variable): nothing was sent, a retry cannot help.
+      if (e instanceof TemplateError) {
+        this.logger.error(`${this.name}: gabarit d'envoi invalide (${e.message})`);
+        return { result: { status: 'echoue', error_code: 'template', retryable: false } };
+      }
       this.logger.warn(`${this.name}: envoi impossible (${(e as Error).message})`);
-      return { status: 'echoue', error_code: (e as Error).name === 'TimeoutError' ? 'timeout' : 'network', retryable: true };
+      return { result: { status: 'echoue', error_code: (e as Error).name === 'TimeoutError' ? 'timeout' : 'network', retryable: true } };
     }
   }
 }

@@ -1,5 +1,5 @@
 {
-  "_source": "Exemples de la documentation officielle https://mboasms.com/api-docs (lue le 2026-12-04), numeros et identifiants fictifs. Aucun appel reel a api.mboasms.com : a remplacer par des reponses enregistrees (anonymisees) apres le premier envoi autorise par le PO. Seul INVALID_PHONE_NUMBER est un code d'erreur documente ; les codes des 402, 403 et 429 sont supposes (non documentes) et ne servent qu'au journal.",
+  "_source": "Exemples de la documentation officielle https://mboasms.com/api-docs (lue le 2026-12-04), numeros et identifiants fictifs. Aucun appel reel a api.mboasms.com : a remplacer par des reponses enregistrees (anonymisees) apres le premier envoi autorise par le PO. Seul INVALID_PHONE_NUMBER est un code d'erreur documente ; les codes des 402, 403, 409 et 429 sont supposes (non documentes) et ne servent qu'au journal.",
   "accepted": {
     "status": 200,
     "body": {
@@ -45,6 +45,10 @@
   "sender_not_allowed": {
     "status": 403,
     "body": { "success": false, "message": "Sender ID not allowed", "error": { "code": "SENDER_ID_NOT_ALLOWED", "details": "Sender ID is not approved" } }
+  },
+  "idempotency_conflict": {
+    "status": 409,
+    "body": { "success": false, "message": "Idempotency key already used", "error": { "code": "IDEMPOTENCY_KEY_CONFLICT", "details": "Same key with a different request" } }
   },
   "rate_limited": {
     "status": 429,

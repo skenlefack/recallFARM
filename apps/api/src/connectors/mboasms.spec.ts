@@ -10,6 +10,7 @@ import { resolve } from 'path';
 import { ConnectorMessageProvider } from '../notifications/providers';
 import { ConnectorRegistry, ConnectorConfigError, parseProvidersConfig } from './connector-registry';
 import { ConnectorSpec, ProvidersConfig } from './connector.types';
+import { sendBudgetMs } from './send-policy';
 import { envRefs, smsSegments } from './template';
 
 const MODEL_PATH = resolve(__dirname, '../../../../infra/providers/modeles/mboasms.json');
@@ -62,6 +63,11 @@ describe('MboaSMS model: start-up validation', () => {
     expect(model.template.callbacks).toEqual([]);
     expect(model.template.hosts).toEqual(['api.mboasms.com']);
     expect(model.descriptor.base_url).toBe('https://api.mboasms.com');
+  });
+
+  it('fits the 30 s send budget (3 attempts of 8 s, pauses 1 s then 2 s) and treats 409 as an unknown outcome', () => {
+    expect(sendBudgetMs(model.descriptor.sms!.send)).toBe(27_000);
+    expect(model.descriptor.sms?.send.unknown_http).toEqual([409]);
   });
 
   it('records no cost: MboaSMS bills credits, not a currency', () => {
@@ -145,14 +151,23 @@ describe('MboaSMS model against a local fake server', () => {
     expect(r.body).toEqual({ phoneNumbers: ['+237690000001'], message: TEXT, senderId: 'RecallFarm' });
   });
 
-  it('202 PENDING: accepted (credit reserved), not a failure; the request id is kept for a status query', async () => {
+  it('202 PENDING: accepted (credit reserved), not a failure, marked pending; the request id is kept for a status query', async () => {
     queue.push('pending');
     const { p } = provider();
     expect(await p.send('+237690000001', 'x', { message_id: MESSAGE_ID })).toEqual({
       status: 'envoye',
       provider_ref: '9a7e1b52-0c3d-4f8e-8b2a-6d1c4e5f7a90',
+      pending: true,
       segments: 1,
     });
+  });
+
+  it('409 on our idempotency key: unknown outcome (the SMS may have left), never retried nor counted as a refusal', async () => {
+    queue.push('idempotency_conflict');
+    const { p, sleeps } = provider();
+    expect(await p.send('+237690000001', 'x', { message_id: MESSAGE_ID })).toEqual({ status: 'inconnu', error_code: 'http_409:IDEMPOTENCY_KEY_CONFLICT', retryable: false });
+    expect(received).toHaveLength(1);
+    expect(sleeps).toEqual([]);
   });
 
   it.each([
@@ -175,11 +190,11 @@ describe('MboaSMS model against a local fake server', () => {
     expect(received.map((r) => r.headers['idempotency-key'])).toEqual([MESSAGE_ID, MESSAGE_ID, MESSAGE_ID]);
   });
 
-  it('429 on every attempt: temporary failure, left for a later send', async () => {
+  it('429 on every attempt: reported retryable, no deferred resend yet (3 attempts, pauses 1 s then 2 s)', async () => {
     queue.push('rate_limited', 'rate_limited', 'rate_limited');
     const { p, sleeps } = provider();
     expect(await p.send('+237690000001', 'x', { message_id: MESSAGE_ID })).toEqual({ status: 'echoue', error_code: 'http_429:RATE_LIMIT_EXCEEDED', retryable: true });
     expect(received).toHaveLength(3);
-    expect(sleeps.every((ms) => ms >= 1000)).toBe(true);
+    expect(sleeps).toEqual([1000, 2000]);
   });
 });
