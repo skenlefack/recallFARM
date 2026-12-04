@@ -144,18 +144,28 @@ simulation offsets read from `events[].notifications`; inherited labels fetched 
 - **Administration** (`/admin/paiements`, `pages/Payments.tsx`): list filtered by status, detail with history, « Interroger »
   (`ops`), « Rembourser » with a reason (`platform_admin` only), daily reconciliation reports and manual run
   (`platform_admin`). Rights mirror `admin-payments.controller.ts` (`paymentRights`). Texts: `lib/i18n-payments.ts` (fr + en keys).
-- **Payment aggregators** (ADR-017, fragment `docs/contracts/paiement-agregateurs.openapi.json` 0.5.0; `/admin/agregateurs`,
-  `/admin/routage`): list, page (write-only secrets, versions with four eyes, tests, journal), **creation from a template**
-  (`GET /admin/payment-templates`, `CreateAggregator.tsx`: only parameters are typed, secrets are listed and written later on the
-  page), **routing by country and method** (`pages/PaymentRouting.tsx`: priority 1-9, weight, active, one `platform_admin` is
-  enough with a reason, `expected_generation` sent back, `PAY-ROUTE-STALE` reloads the table, a method that would lose its last
-  active route needs an explicit confirmation = `accept_uncovered`; the server checks coverage only for the FIRST table in the database, by `COUNTRY:method` keys of the packs, so the screen announces losses locally only when the table comes from the file and always trusts the server list after a 422, asking for the confirmation again; a modified draft is kept when the view changes, with its base generation), **global stop / resume** with a reason, per-aggregator stop,
-  and **« Remboursement manuel »** on a confirmed payment (`aggregators/ManualRefund.tsx`, `platform_admin`, idempotent by
-  payout reference). **No automatic fallback** (Q-PAY-18): no fallback option exists anywhere in the UI, a note says so.
+- **Payment aggregators** (ADR-017, fragment `docs/contracts/paiement-agregateurs.openapi.json` **0.6.1**, task A-02;
+  `/admin/agregateurs`, `/admin/routage`, `/admin/notifications`): list (file connectors are read-only rows: badge, no link, no
+  action; an admin row that replaces one says `masks_file_connector`), page (write-only secrets, versions with four eyes, tests,
+  journal), **creation from a template** (`CreateAggregator.tsx`: only parameters are typed; 409 `PAY-AGG-CODE` `reason: base`
+  shows the error on the code field, `reason: fichier` asks to confirm the replacement of the file connector then resends the
+  same request with `mask_file_connector: true`), **routing by country and method** (`pages/PaymentRouting.tsx`: **priority 1 =
+  highest, goes first**, rows sorted by increasing priority, weight, active; countries and methods are chosen in `countries`
+  (labels of the pack, « Tous les pays » = null); the file routing (`file_routing`, masked rows flagged) is a read-only table shown
+  when `source = fichier`; coverage losses use the contract rule (only when the database has no active route; non-masked file
+  routes x countries; keys `COUNTRY:method`, never `*`; sent as is in `accept_uncovered`; after a 422 `details.uncovered` is
+  authoritative); `warnings` are structured (`RoutingWarningView`), one fr/en text per code, `message` as fallback; routing journal
+  from `GET /admin/payment-routing/journal`), **global stop / resume**, per-aggregator stop, **admin notifications** (header badge
+  polled every 60 s with `limit=1` while the tab is visible, list page, mark read by ids or all), **« Remboursement manuel »** and
+  « Rembourser » (both with « Garder l'abonnement » = `keep_subscription` + mandatory `keep_reason`; the payment detail shows
+  `subscription_effect`) and **tests** (`paiement_plafonne` hidden for `ops`; 429 `PAY-AGG-TEST-RATE` blocks the buttons for the
+  `Retry-After` delay; `PAY-AGG-TEST-KIND` / `redirection` explained). **No automatic fallback** (Q-PAY-18). The web does **not**
+  send `X-RF-Client-Capabilities` (Q-PAY-33) until Q-WEB-PAY-05 (card checkout on the site) is delivered; a test asserts it.
   Rights: `aggregatorRights` (read: `platform_admin` + `ops`; write: `platform_admin`; `support` and no role: nothing).
-  Texts: `admin/aggregators/i18n*.ts` and `routing-i18n.ts` (fr + en, same keys, enforced by a test). No country, currency or
-  amount is written in the screens (mocks excluded, and never in the production bundle). Screenshots of the mock build:
-  `node scripts/captures-p12.cjs <dir>` (output in `captures-p12/`, git-ignored).
+  Texts: `admin/aggregators/*i18n*.ts` (fr + en, same keys, enforced by a test). No country, currency or amount is written in the
+  screens (mocks excluded, and never in the production bundle). The mock (`src/mocks/aggregators.ts`) follows the fragment: file
+  routing, packs, `PAY-ROUTE-COVERAGE` rule, 5 tests/min with `Retry-After`, notifications per recipient; `resetAggregators('fichier')`
+  starts with no route in the database.
 - **Tests**: vitest + testing-library for every screen and state (loading, empty, error, forbidden); axe-core on each screen
   (`src/test/a11y.ts`, ADR-005); Playwright `e2e/admin-paiements.spec.ts` against the mock build
   (`SHOT_DIR=<dir>` saves screenshots).

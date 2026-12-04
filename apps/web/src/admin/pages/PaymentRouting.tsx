@@ -223,6 +223,7 @@ export default function PaymentRouting() {
       loadDraft(v);
       qc.setQueryData(ROUTING_KEY, v);
       qc.invalidateQueries({ queryKey: AGGREGATORS_KEY });
+      qc.invalidateQueries({ queryKey: [...ROUTING_KEY, 'journal'] });
       setSaving(false);
       setAccept(false);
     },
@@ -250,6 +251,7 @@ export default function PaymentRouting() {
     onSuccess: (v) => {
       toast(t(view?.halted ? 'route.resume.done' : 'route.halt.done'));
       qc.setQueryData(ROUTING_KEY, v);
+      qc.invalidateQueries({ queryKey: [...ROUTING_KEY, 'journal'] });
       setHalting(false);
     },
   });

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { KeepSubscriptionFields, SubscriptionEffect } from '../../api/types';
 import { dateShort } from '../../lib/format';
 import { t } from '../../lib/i18n';
@@ -22,6 +23,13 @@ export const keepFields = (k: KeepState): KeepSubscriptionFields => (k.keep ? { 
  */
 export default function KeepSubscription({ value, onChange, showError, serverError, idPrefix }: { value: KeepState; onChange: (v: KeepState) => void; showError: boolean; serverError?: string; idPrefix: string }) {
   const bad = showError && keepProblem(value);
+  // le motif apparait quand on coche : le focus l'y suit (pas a l'ouverture de la fenetre)
+  const area = useRef<HTMLTextAreaElement>(null);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) first.current = false;
+    else if (value.keep) area.current?.focus();
+  }, [value.keep]);
   const err = bad ? t('padm.keep.reason.bad') : serverError;
   return (
     <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0 }}>
@@ -34,7 +42,7 @@ export default function KeepSubscription({ value, onChange, showError, serverErr
       {value.keep && (
         <div className="field">
           <label htmlFor={`${idPrefix}-keep-reason`}>{t('padm.keep.reason')}</label>
-          <textarea id={`${idPrefix}-keep-reason`} className="input" rows={2} maxLength={300} value={value.reason} onChange={(e) => onChange({ ...value, reason: e.target.value })} aria-invalid={!!err} aria-describedby={`${idPrefix}-keep-reason-help`} data-autofocus />
+          <textarea id={`${idPrefix}-keep-reason`} ref={area} className="input" rows={2} maxLength={300} value={value.reason} onChange={(e) => onChange({ ...value, reason: e.target.value })} aria-invalid={!!err} aria-describedby={`${idPrefix}-keep-reason-help`} />
           <span id={`${idPrefix}-keep-reason-help`} className={err ? 'field-err' : 'muted small'}>
             {err ?? t('padm.keep.reason.help')}
           </span>
