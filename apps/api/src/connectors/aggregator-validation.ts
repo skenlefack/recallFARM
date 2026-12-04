@@ -588,6 +588,10 @@ function checkSemantics(d: Record<string, unknown>, out: AggregatorIssue[]) {
     if (isObj(sign) && typeof sign.header_format === 'string' && sign.header_format.split('{{signature}}').length !== 2)
       bad(`${where}.header_format`, 'doit contenir {{signature}} une seule fois');
   if (isObj(p.webhook) && !p.webhook.payment_id && !p.webhook.ref) bad('payment.webhook', 'payment_id ou ref requis');
+  // Money (revue M1): a confirmation is always checked against the amount of the payment, by callback and by status.
+  if (isObj(p.webhook) && typeof p.webhook.amount_minor !== 'string') bad('payment.webhook.amount_minor', 'requis : une confirmation est toujours controlee sur le montant');
+  if (isObj(p.status) && isObj(p.status.result) && typeof p.status.result.amount_minor !== 'string')
+    bad('payment.status.result.amount_minor', 'requis : une confirmation est toujours controlee sur le montant');
   if (isObj(p.refund)) {
     const r = p.refund;
     const text = JSON.stringify([r.url, r.headers, r.body]);

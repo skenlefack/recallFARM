@@ -120,9 +120,20 @@ describe('statut NOKASH (X12 amount_unit, 403 sur identifiant inconnu)', () => {
     expect(new URLSearchParams(calls[0].body).get('transaction_id')).toBe('NK-1');
   });
 
-  it('montant non entier en unite mineure : absent ; statut inconnu du descripteur : inconnu', async () => {
-    const { p } = setup([{ body: { status: 'REQUEST_OK', data: { status: 'NOUVEAU', amount: 200.5 } } }]);
-    await expect(p.status(payment({ provider_ref: 'NK-1' }))).resolves.toEqual({ status: 'inconnu', raw_status: 'NOUVEAU' });
+  it('statut inconnu du descripteur : inconnu', async () => {
+    const { p } = setup([{ body: { status: 'REQUEST_OK', data: { status: 'NOUVEAU', amount: '200' } } }]);
+    await expect(p.status(payment({ provider_ref: 'NK-1' }))).resolves.toEqual({ status: 'inconnu', raw_status: 'NOUVEAU', amount_minor: 200 });
+  });
+
+  it('revue M1 : SUCCESS avec montant absent, "200.5", "1 000" ou 1e21 : montant NaN (la facturation refuse la confirmation)', async () => {
+    for (const data of [{ status: 'SUCCESS' }, { status: 'SUCCESS', amount: '200.5' }, { status: 'SUCCESS', amount: '1 000' }, { status: 'SUCCESS', amount: 1e21 }, { status: 'SUCCESS', amount: null }]) {
+      const { p } = setup([{ body: { status: 'REQUEST_OK', data } }]);
+      const st = await p.status(payment({ provider_ref: 'NK-1' }));
+      expect(st?.status).toBe('confirme');
+      expect(Number.isNaN(st?.amount_minor)).toBe(true);
+      // The billing compares the amount: NaN never equals the payment amount (reason "montant").
+      expect(st?.amount_minor === 200).toBe(false);
+    }
   });
 
   it('403 REQUEST_ERROR (fixture reelle) : jamais un verdict, erreur non definitive', async () => {

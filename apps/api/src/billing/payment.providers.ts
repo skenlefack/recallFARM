@@ -444,7 +444,9 @@ async function aggregatorStatus(client: AggregatorHttp, payment: Payment): Promi
   if (r.classified.class !== 'accepte') throw new PaymentProviderError(r.step.error ?? r.classified.class, `${client.code}: statut illisible`, false, client.code);
   const raw = getString(r.body, s.result.status) ?? '';
   const status = Object.hasOwn(s.result.status_map, raw) ? s.result.status_map[raw] : 'inconnu';
-  const amount = s.result.amount_minor ? toMinorUnits(getString(r.body, s.result.amount_minor), s.amount_unit, payment.currency) : null;
+  // A described amount that is absent or unreadable is NaN, never omitted: the billing then refuses the confirmation
+  // (reason "montant") instead of confirming without control (revue M1), exactly as for a callback.
+  const amount = s.result.amount_minor ? (toMinorUnits(getString(r.body, s.result.amount_minor), s.amount_unit, payment.currency) ?? NaN) : null;
   const fees = s.result.fees_minor ? toMinorUnits(getString(r.body, s.result.fees_minor), s.amount_unit, payment.currency) : null;
   const currency = getString(r.body, s.result.currency);
   return {

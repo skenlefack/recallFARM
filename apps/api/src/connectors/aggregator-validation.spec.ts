@@ -426,3 +426,12 @@ describe("vague 2 : __proto__ dans un objet libre, outcome d'initiation (I-09, I
     expect(run(d)).toEqual([expect.objectContaining({ rule: 'PAY-AGG-INVALID', path: 'payment.initiate.outcome' })]);
   });
 });
+
+describe('revue vague 2 M1 : montant exige au rappel et au statut', () => {
+  it('webhook.amount_minor et status.result.amount_minor requis', () => {
+    const d = fresh();
+    delete d.payment.webhook.amount_minor;
+    delete d.payment.status.result.amount_minor;
+    expect(run(d).map((i) => i.path).sort()).toEqual(['payment.status.result.amount_minor', 'payment.webhook.amount_minor']);
+  });
+});
