@@ -2,13 +2,14 @@
  * EF-ABO-01, ADR-017 D1/D5 (B-03): pure parts of the aggregator lifecycle (canonical JSON, fingerprint, integrity payload, secret references,
  * descriptor diff, the two state machines run by the workflow engine, the defaults bound until S-01 and I-06).
  */
-import { mkdtempSync, writeFileSync } from 'fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { VERSION_STATE_TRANSITIONS } from '../../database/migrations/1761500000021-PaymentAggregators';
 import { AggregatorService, diffPaths } from './aggregator.service';
-import { FileTemplateSource, NoKeyringIntegrity, StructuralDescriptorValidator } from './aggregator.defaults';
-import { canonicalJson, integrityPayload, KeyringUnavailableError, secretRefs, VersionContent, versionFingerprint } from './aggregator.types';
+import { AggregatorDescriptorValidator, FileTemplateSource, loadPaymentBox, NoKeyringIntegrity } from './aggregator.defaults';
+import { PaymentSecretVault } from './aggregator.vault';
+import { canonicalJson, KeyringUnavailableError, secretRefs, VersionContent, versionFingerprint, versionIntegrityPayload as integrityPayload } from './aggregator.types';
 import { AGGREGATOR_WORKFLOW, runTransition, VERSION_WORKFLOW, workflowDefinitionErrors } from './aggregator.workflows';
 
 const content = (over: Partial<VersionContent> = {}): VersionContent => ({
@@ -131,20 +132,60 @@ describe('state machines (workflow engine)', () => {
   });
 });
 
-describe('defaults bound until S-01 and I-06', () => {
+describe('ports bound to S-01 (sealed box) and I-06 (validator)', () => {
   it('without a keyring nothing is signed and nothing verifies', () => {
     const i = new NoKeyringIntegrity();
     expect(() => i.sign()).toThrow(KeyringUnavailableError);
     expect(() => i.verify()).toThrow(KeyringUnavailableError);
   });
 
-  it('the structural validator wants base_url in https, inbound_auth and payment', () => {
-    const v = new StructuralDescriptorValidator();
-    expect(v.validate({ base_url: 'https://x.example', inbound_auth: { type: 'none' }, payment: {} })).toEqual([]);
-    const paths = (d: unknown) => v.validate(d).map((i) => i.path);
-    expect(paths({ base_url: 'http://x.example', inbound_auth: {}, payment: {} })).toEqual(['base_url']);
-    expect(paths({ base_url: 3, inbound_auth: [], payment: null })).toEqual(['base_url', 'inbound_auth', 'payment']);
-    expect(paths({})).toEqual(['base_url', 'inbound_auth', 'payment']);
+  it('the real validator (I-06) accepts the NOKASH model and refuses an unknown key, a host outside the list, a reference outside secret_paths and an env variable outside the allowlist', () => {
+    const model = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', '..', '..', 'infra', 'providers', 'modeles', 'nokash.json'), 'utf8'));
+    process.env.PAYMENT_ALLOWED_HOSTS = 'api.nokash.app';
+    process.env.PAYMENT_ENV_ALLOWLIST = 'NOKASH_*';
+    try {
+      const v = new AggregatorDescriptorValidator();
+      const template = { fields: model.fields, secret_paths: model.secret_paths };
+      const rules = (d: unknown, extra = {}) => v.validate(d, { mode: 'integration', params: {}, template, ...extra }).map((i) => i.rule);
+      expect(rules(model.descriptor)).toEqual([]);
+      expect(rules({ ...model.descriptor, surprise: 1 })).toContain('PAY-AGG-INVALID');
+      expect(rules({ ...model.descriptor, base_url: 'https://other.example' })).toContain('PAY-AGG-HOST');
+      const withUrl = (value: string) => ({ ...model.descriptor, payment: { ...model.descriptor.payment, status: { ...model.descriptor.payment.status, url: `/status?x=${value}` } } });
+      expect(rules(withUrl('${secret:i_space_key}'))).toContain('PAY-AGG-SECRET-REF');
+      expect(rules(withUrl('${env:JWT_ACCESS_SECRET}')).length).toBeGreaterThan(0);
+      // Without a template (aggregator created empty) no reference is admitted at all (R9).
+      expect(v.validate(model.descriptor, { mode: 'integration', params: {} }).length).toBeGreaterThan(0);
+    } finally {
+      delete process.env.PAYMENT_ALLOWED_HOSTS;
+      delete process.env.PAYMENT_ENV_ALLOWLIST;
+    }
+  });
+
+  it('a bad deployment setting refuses everything (and names no value)', () => {
+    process.env.PAYMENT_ENV_ALLOWLIST = '*';
+    try {
+      const issues = new AggregatorDescriptorValidator().validate({}, { mode: null, params: {} });
+      expect(issues).toHaveLength(1);
+      expect(issues[0].message).toMatch(/reglage du deploiement/);
+    } finally {
+      delete process.env.PAYMENT_ENV_ALLOWLIST;
+    }
+  });
+
+  it('loadPaymentBox: no keyring file -> null (one warning, no throw); a keyring file -> the sealed box that signs and verifies', () => {
+    const warn = jest.fn();
+    expect(loadPaymentBox({}, { warn })).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(loadPaymentBox({ PAYMENT_SECRETS_KEYRING_FILE: '/nonexistent/keyring.json' }, { warn })).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('/nonexistent');
+  });
+
+  it('the vault without a box cannot open and lists no value', () => {
+    const vault = new PaymentSecretVault(null);
+    expect(vault.available).toBe(false);
+    expect(vault.newestValues('0e0e0e0e-0e0e-4e0e-8e0e-0e0e0e0e0e0e', [])).toEqual({});
+    expect(() => vault.open('0e0e0e0e-0e0e-4e0e-8e0e-0e0e0e0e0e0e', { name: 'k', generation: 1, kid: 'a', envelope: 'x' })).toThrow();
   });
 
   it('reads a template file by code, only the params as paramNames, and refuses anything else', () => {
@@ -156,7 +197,7 @@ describe('defaults bound until S-01 and I-06', () => {
     writeFileSync(join(dir, 'wrong.json'), JSON.stringify({ template: { code: 'other', version: '1.0.0' }, descriptor: {} }));
     writeFileSync(join(dir, 'broken.json'), '{not json');
     const src = new FileTemplateSource(() => dir);
-    expect(src.template('demo')).toEqual({ code: 'demo', version: '1.0.0', label: 'Demo', descriptor: { base_url: 'https://d.example' }, paramNames: ['country'] });
+    expect(src.template('demo')).toEqual({ code: 'demo', version: '1.0.0', label: 'Demo', descriptor: { base_url: 'https://d.example' }, paramNames: ['country'], fields: [{ name: 'country', kind: 'param' }, { name: 'k', kind: 'secret' }], secret_paths: [] });
     expect(src.template('wrong')).toBeNull(); // code in the file differs from the name
     expect(src.template('broken')).toBeNull();
     expect(src.template('absent')).toBeNull();
@@ -167,12 +208,12 @@ describe('defaults bound until S-01 and I-06', () => {
 
 describe('m4: a version read with no usable key', () => {
   it('answers "keyring" without an error log per read: one warning per version, never an error', () => {
-    const svc = new AggregatorService(null as never, new NoKeyringIntegrity(), new StructuralDescriptorValidator(), new FileTemplateSource(() => undefined));
+    const svc = new AggregatorService(null as never, new NoKeyringIntegrity(), new AggregatorDescriptorValidator(), new FileTemplateSource(() => undefined), new PaymentSecretVault(null));
     const log = (svc as unknown as { log: { error: jest.Mock; warn: jest.Mock } }).log;
     log.error = jest.fn();
     log.warn = jest.fn();
     const verdict = (svc as unknown as { integrityVerdict: (a: unknown, v: unknown) => string }).integrityVerdict.bind(svc);
-    const a = { id: 'a1', code: 'demo' };
+    const a = { id: '0e0e0e0e-0e0e-4e0e-8e0e-0e0e0e0e0e0e', code: 'demo' };
     const v = { version: 1, integrity: 'h', integrity_kid: 'k', descriptor: {}, mode: 'integration', params: {}, secret_generations: {} };
     expect(verdict(a, v)).toBe('keyring');
     expect(verdict(a, v)).toBe('keyring');

@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { descriptorIntegrityPayload } from '../../common/security/secret-box';
 
 /**
  * Ports of the aggregator lifecycle (ADR-017 D1, D2, D5). The service codes against these interfaces; the real binding of
@@ -18,6 +19,8 @@ export interface IntegrityPort {
   verify(payload: unknown, integrity: string, integrityKid: string): boolean;
 }
 export const PAYMENT_INTEGRITY = Symbol('PAYMENT_INTEGRITY');
+/** The sealed box of S-01 (`SecretBox`) when the keyring is loaded, else null (aggregators of the database are then unavailable). */
+export const PAYMENT_BOX = Symbol('PAYMENT_BOX');
 
 export class KeyringUnavailableError extends Error {
   constructor(message = 'cle maitresse absente') {
@@ -34,9 +37,23 @@ export interface DescriptorIssue {
   message: string;
 }
 
+/** What the validator needs about the aggregator (R3 values, R6 import state, R9 paths): none of it is a descriptor field. */
+export interface ValidationContext {
+  mode: string | null;
+  params: Record<string, string>;
+  /** Fields and `secret_paths` of the template of the aggregator; absent (aggregator without template): no reference is admitted (R9). */
+  template?: { fields: PaymentTemplate['fields']; secret_paths: string[] };
+  /** Names of the secrets already stored (R6: their `${env:}` is refused). */
+  importedSecrets?: string[];
+  /** Known secret values by name (R3: no literal equal to a secret). Never logged, never returned. */
+  secretValues?: Record<string, string>;
+  /** Version about to be activated: no `${env:}` at all (R6, Q-PAY-19). */
+  forbidEnv?: boolean;
+}
+
 /** Complete validation of a descriptor (schema + R1 to R9). Returns every issue, never throws. */
 export interface DescriptorValidatorPort {
-  validate(descriptor: unknown, ctx: { mode: string | null; params: Record<string, string> }): DescriptorIssue[];
+  validate(descriptor: unknown, ctx: ValidationContext): DescriptorIssue[];
 }
 export const DESCRIPTOR_VALIDATOR = Symbol('DESCRIPTOR_VALIDATOR');
 
@@ -48,6 +65,8 @@ export interface PaymentTemplate {
   descriptor: Record<string, unknown>;
   /** Names of the fields of kind `param` (the only ones `params` may carry at creation). */
   paramNames: string[];
+  fields: Array<{ name: string; kind: 'secret' | 'param'; env?: string; min_length?: number }>;
+  secret_paths: string[];
 }
 export interface TemplateSourcePort {
   template(code: string): PaymentTemplate | null;
@@ -88,19 +107,14 @@ export function versionFingerprint(c: VersionContent): string {
 }
 
 /**
- * Signed content of a version: identical, key for key, to `descriptorIntegrityPayload` of S-01 (aggregator id and version number included,
- * so a version line moved to another row does not verify). Once S-01 is merged this function is replaced by that import (one line).
+ * Signed content of a version: the single form of S-01 (`descriptorIntegrityPayload`, aggregator id and version number included, so a
+ * version line moved to another row does not verify). A version that was never submitted has no mode and no signature: its mode is
+ * read as the empty string, which no signed payload carries (verify then answers "altered").
  */
-export function integrityPayload(aggregatorId: string, version: number, c: VersionContent): Record<string, unknown> {
-  return {
-    format: 'payment-descriptor-v1',
-    aggregator_id: aggregatorId.toLowerCase(),
-    version,
-    descriptor: c.descriptor,
-    mode: c.mode,
-    params: c.params,
-    secrets: c.secret_generations,
-  };
+export function versionIntegrityPayload(aggregatorId: string, version: number, c: VersionContent): Record<string, unknown> {
+  return descriptorIntegrityPayload({
+    aggregatorId, version, descriptor: c.descriptor, mode: c.mode ?? '', params: c.params, secretGenerations: c.secret_generations,
+  });
 }
 
 const SECRET_REF = /\$\{secret:([a-z0-9_]{1,40})\}/g;

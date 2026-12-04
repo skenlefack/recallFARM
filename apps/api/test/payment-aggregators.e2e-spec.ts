@@ -24,11 +24,16 @@ writeFileSync(
   JSON.stringify({
     template: { code: 'demo', version: '1.0.0', label: 'Demo', hosts: ['agg.example'], default_code: 'demo', modes: ['integration', 'production'] },
     fields: [{ name: 'country', kind: 'param', label: 'Pays', required: false }, { name: 'api_key', kind: 'secret', label: 'Cle', required: true }],
-    secret_paths: ['payment.initiate.headers.x-key'],
+    secret_paths: ['payment.initiate.headers.x-key', 'inbound_auth.value'],
+    // A descriptor the real validator (I-06) accepts: webhook and result paths are required by the schema.
     descriptor: {
       base_url: 'https://agg.example/api',
-      inbound_auth: { type: 'none' },
-      payment: { methods: { orange_money: {}, mtn_momo: {} }, initiate: { url: '/pay', headers: { 'x-key': '${secret:api_key}' } } },
+      inbound_auth: { type: 'header', name: 'x-agg-key', value: '${secret:api_key}' },
+      payment: {
+        methods: { orange_money: {}, mtn_momo: {} },
+        initiate: { url: '/pay', headers: { 'x-key': '${secret:api_key}' }, body: { amount: '{{amount_minor}}', ref: '{{reference}}' }, result: { ref: 'data.id' } },
+        webhook: { status: 'status', payment_id: 'reference', ref: 'id', status_map: { OK: 'confirme', KO: 'echoue' } },
+      },
     },
   }),
 );
@@ -55,7 +60,7 @@ const { runMigrations } = require('../src/database/data-source');
 const { createApp } = require('../src/bootstrap');
 const { runSeed } = require('../src/seed/seed');
 const { AggregatorService } = require('../src/billing/aggregators/aggregator.service');
-const { integrityPayload, canonicalJson } = require('../src/billing/aggregators/aggregator.types');
+const { versionIntegrityPayload: integrityPayload, canonicalJson } = require('../src/billing/aggregators/aggregator.types');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 /** HMAC port standing for the sealed box (S-01): two keys so that a key id can be checked. */
