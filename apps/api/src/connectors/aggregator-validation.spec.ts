@@ -383,3 +383,22 @@ describe('revue I-06 majeur 2 : cles heritees du prototype', () => {
     expect(rules(d)).toContain('PAY-AGG-INVALID');
   });
 });
+
+describe('revue I-06 mineurs 3 et 5', () => {
+  it('3 : cle contenant un point ou vide refusee partout, meme dans un corps libre', () => {
+    const d = fresh();
+    d.payment.initiate.body['user.data'] = 'x';
+    expect(run(d)).toEqual(expect.arrayContaining([expect.objectContaining({ rule: 'PAY-AGG-INVALID', path: 'payment.initiate.body', message: expect.stringMatching(/point/) })]));
+    const e = fresh();
+    e.payment.webhook.ack = { '': 1 };
+    expect(rules(e)).toContain('PAY-AGG-INVALID');
+    expect(run({ '': 1 } as unknown)[0]).toBeDefined();
+  });
+  it('5 : une reference invalide n\'est pas recopiee dans le message', () => {
+    const d = fresh();
+    d.payment.initiate.body.i_space_key = '${vault:CONTENU-A-NE-PAS-RECOPIER}';
+    const msg = run(d).map((i) => i.message).join(' ');
+    expect(msg).not.toContain('CONTENU-A-NE-PAS-RECOPIER');
+    expect(msg).toMatch(/attendu/);
+  });
+});

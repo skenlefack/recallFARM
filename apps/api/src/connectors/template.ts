@@ -88,7 +88,15 @@ function restrictedString(s: string, vars: Vars, refs: RefResolver, path: string
     const v = vars[single[1]];
     return v === undefined ? null : v;
   }
-  const enc = encode ?? ((v: string) => v);
+  // A lone surrogate ("\ud800") makes encodeURIComponent throw URIError: reported as a TemplateError, without the value.
+  const enc = (v: string): string => {
+    if (!encode) return v;
+    try {
+      return encode(v);
+    } catch {
+      throw new TemplateError(`${path} : valeur non encodable dans une URL`);
+    }
+  };
   return s.replace(RESTRICTED_TOKEN, (m: string, name: string | undefined, inner: string | undefined) => {
     if (name !== undefined) {
       if (!Object.hasOwn(vars, name)) throw new TemplateError(`${path} : variable inconnue {{${name}}}`);
@@ -97,7 +105,7 @@ function restrictedString(s: string, vars: Vars, refs: RefResolver, path: string
     }
     const ref = REF_EXACT.exec(inner ?? '');
     if (!m.endsWith('}') || !ref || !REF_NAME[ref[1] as keyof typeof REF_NAME].test(ref[2]))
-      throw new TemplateError(`${path} : reference invalide ${m.slice(0, 60)}`);
+      throw new TemplateError(`${path} : reference invalide (attendu \${secret:nom}, \${param:nom} ou \${env:NOM})`);
     return enc(refs.resolve(ref[1] as 'secret' | 'param' | 'env', ref[2], path));
   });
 }
@@ -108,7 +116,11 @@ export function renderRestricted(template: unknown, vars: Vars, refs: RefResolve
   if (Array.isArray(template)) return template.map((t, i) => renderRestricted(t, vars, refs, `${path}.${i}`));
   if (template && typeof template === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(template)) out[k] = renderRestricted(v, vars, refs, `${path}.${k}`);
+    for (const [k, v] of Object.entries(template)) {
+      // A key with a dot (or empty) would make the path ambiguous for secret_paths (R9).
+      if (!k || k.includes('.')) throw new TemplateError(`${path} : cle vide ou contenant un point`);
+      out[k] = renderRestricted(v, vars, refs, `${path}.${k}`);
+    }
     return out;
   }
   return template;

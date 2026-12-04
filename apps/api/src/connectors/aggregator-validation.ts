@@ -411,7 +411,7 @@ function checkReferences(d: Record<string, unknown>, o: AggregatorValidationOpti
       const wellFormed =
         !!ref && (kind === 'env' ? /^[A-Z0-9_]{1,64}$/.test(name) : /^[a-z0-9_]{1,40}$/.test(name)) && (kind === 'env' || fields.has(name));
       if (!wellFormed) {
-        out.push({ rule: 'PAY-AGG-INVALID', path, message: `${path} : reference invalide ou champ inconnu du modele (${m[0].slice(0, 60)})` });
+        out.push({ rule: 'PAY-AGG-INVALID', path, message: `${path} : reference invalide ou champ inconnu du modele (attendu \${secret:nom} ou \${param:nom} d'un champ du modele, ou \${env:NOM})` });
         continue;
       }
       if (kind === 'param') {
@@ -439,6 +439,17 @@ function checkReferences(d: Record<string, unknown>, o: AggregatorValidationOpti
       }
     }
   }
+}
+
+/** Keys with a dot (or empty) make paths ambiguous for secret_paths (R2, R9): refused everywhere, even in body and ack. */
+function checkKeys(v: unknown, path: string, out: AggregatorIssue[]) {
+  if (Array.isArray(v)) v.forEach((x, i) => checkKeys(x, join(path, i), out));
+  else if (isObj(v))
+    for (const [k, x] of Object.entries(v)) {
+      if (!k || k.includes('.'))
+        out.push({ rule: 'PAY-AGG-INVALID', path: path || 'descriptor', message: `${path || 'descripteur'} : cle vide ou contenant un point (chemins ambigus)` });
+      else checkKeys(x, join(path, k), out);
+    }
 }
 
 /** R2: every concrete path matching secret_paths carries a reference (a composed string is admitted). */
@@ -696,6 +707,7 @@ export function validateAggregatorDescriptor(descriptor: unknown, options: Aggre
   const out: AggregatorIssue[] = [];
   check(DESCRIPTOR, descriptor, '', out);
   if (!isObj(descriptor)) return out;
+  checkKeys(descriptor, '', out);
   checkReferences(descriptor, options, out);
   checkSecretPathsCarryRefs(descriptor, options, out);
   checkLiteralSecrets(descriptor, options, out);

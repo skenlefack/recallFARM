@@ -209,3 +209,25 @@ describe('revue I-06 majeur 2 : variables et parametres herites du prototype', (
     expect(() => resolver().resolve('param', 'constructor', 'payment.probe.url')).toThrow(/absent/);
   });
 });
+
+describe('revue I-06 mineurs 3, 4, 5', () => {
+  it('3 : une cle vide ou contenant un point est refusee (chemin ambigu pour R9)', () => {
+    expect(() => renderRestricted({ 'body.i_space_key': '${secret:i_space_key}' }, {}, resolver(), 'payment.initiate')).toThrow(/contenant un point/);
+    expect(() => renderRestricted({ '': 'x' }, {}, resolver(), 'payment.initiate.body')).toThrow(/cle vide/);
+  });
+  it('4 : un caractere de substitution isole dans une URL donne une TemplateError, sans la valeur', () => {
+    const lone = 'a\ud800b';
+    expect(() => renderRestrictedUrl('/x?c={{country}}', { country: lone }, resolver(), 'payment.probe.url')).toThrow(TemplateError);
+    expect(() => renderRestrictedUrl('/x?c={{country}}', { country: lone }, resolver(), 'payment.probe.url')).toThrow(/non encodable/);
+    expect(() => renderRestrictedUrl('/x?c={{country}}', { country: lone }, resolver(), 'payment.probe.url')).not.toThrow(URIError);
+  });
+  it('5 : le message d\'une reference invalide cite le chemin et la forme attendue, pas le descripteur', () => {
+    const bad = '${vault:CONTENU-DU-DESCRIPTEUR-A-NE-PAS-RECOPIER}';
+    try {
+      renderRestricted(bad, {}, resolver(), 'payment.initiate.body.i_space_key');
+      throw new Error('aurait du refuser');
+    } catch (e) {
+      expect((e as Error).message).toBe('payment.initiate.body.i_space_key : reference invalide (attendu ${secret:nom}, ${param:nom} ou ${env:NOM})');
+    }
+  });
+});
