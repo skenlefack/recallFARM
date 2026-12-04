@@ -4,7 +4,7 @@
  * Reponses : fixtures I-08a ; cles FICTIVES ; serveur simule.
  */
 import { KvService } from '../../common/kv.service';
-import { FAKE_ENV, fixture, loadModel, nokashClient, type Reply } from '../../../test/fixtures/nokash/kit';
+import { FAKE_ENV, fixture, loadModel, nokashClient, type Reply } from '../../testing/nokash-kit';
 import { initiationStep, PaymentProviderError } from '../../billing/payment.providers';
 import { AdminActor, AdminTestPorts, AdminTestRunner, LoadedTestVersion, modeCap, reportStep } from './admin-tests';
 import type { AggregatorDescriptor } from './descriptor.types';

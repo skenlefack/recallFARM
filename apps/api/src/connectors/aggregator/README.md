@@ -35,4 +35,4 @@ une fois valides par `../aggregator-validation.ts` (I-06). Aucun code propre a u
 
 ## Tests
 `npm test -- src/connectors/aggregator src/billing/payment.providers` ; e2e (serveur NOKASH simule, garde reelle, base) :
-`TEST_DATABASE_URL=... npm run test:e2e -- test/aggregator-nokash`. Aides de test : `test/fixtures/nokash/kit.ts` (cles fictives).
+`TEST_DATABASE_URL=... npm run test:e2e -- test/aggregator-nokash`. Aides de test : `src/testing/nokash-kit.ts` (cles fictives, exclu du build).

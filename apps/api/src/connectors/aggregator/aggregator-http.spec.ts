@@ -4,7 +4,7 @@
  */
 import { createHmac } from 'crypto';
 import { EgressError } from '../../common/security/egress-guard';
-import { FAKE_ENV, fixture, loadModel, nokashClient, type Reply } from '../../../test/fixtures/nokash/kit';
+import { FAKE_ENV, fixture, loadModel, nokashClient, type Reply } from '../../testing/nokash-kit';
 import { RefPolicyError } from '../ref-resolver';
 import { TemplateError } from '../template';
 import { AggregatorHttp, stepErrorOf } from './aggregator-http';

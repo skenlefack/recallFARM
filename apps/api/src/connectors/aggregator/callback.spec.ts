@@ -3,7 +3,7 @@
  * Le rappel signe reel n'a pas ete capture (Q-PAY-21) : corps construit d'apres le modele NOKASH ; cles FICTIVES.
  */
 import { createHmac } from 'crypto';
-import { FAKE_ENV, loadModel, nokashClient } from '../../../test/fixtures/nokash/kit';
+import { FAKE_ENV, loadModel, nokashClient } from '../../testing/nokash-kit';
 import { readPaymentCallback } from './callback';
 import type { AggregatorDescriptor } from './descriptor.types';
 

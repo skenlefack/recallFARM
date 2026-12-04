@@ -9,7 +9,7 @@ import { KvService } from '../../common/kv.service';
 import { InboundService } from '../../notifications/inbound.service';
 import { MessagingService } from '../../notifications/messaging.service';
 import { UssdSessionService } from '../../notifications/ussd-session.service';
-import { FAKE_ENV, nokashClient } from '../../../test/fixtures/nokash/kit';
+import { FAKE_ENV, nokashClient } from '../../testing/nokash-kit';
 import { ConnectorRegistry } from '../connector-registry';
 import { ConnectorsController } from '../connectors.controller';
 import type { AggregatorSource } from './source';

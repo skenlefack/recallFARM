@@ -3,7 +3,7 @@
  * Le rappel signe reel n'a pas ete capture (Q-PAY-21) : le corps est construit d'apres le modele, la cle est FICTIVE.
  */
 import { createHmac } from 'crypto';
-import { loadModel } from '../../../test/fixtures/nokash/kit';
+import { loadModel } from '../../testing/nokash-kit';
 import type { HmacFieldsAuth } from './descriptor.types';
 import { coversMethod, dedupeKey, readSignatureHeader, signedChain, verifyHmacFields } from './hmac-fields';
 import { parseStrictJson } from './strict-json';

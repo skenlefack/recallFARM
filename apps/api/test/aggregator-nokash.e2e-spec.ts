@@ -19,7 +19,7 @@ import { Test } from '@nestjs/testing';
 import { Client } from 'pg';
 import request from 'supertest';
 import { appUrl, RESET_SQL } from './db-harness';
-import { FAKE_ENV, loadModel, startFakeNokash } from './fixtures/nokash/kit';
+import { FAKE_ENV, loadModel, startFakeNokash } from '../src/testing/nokash-kit';
 import { createEgressFetch } from '../src/common/security/egress-guard';
 import type { AggregatorHttp } from '../src/connectors/aggregator/aggregator-http';
 import type { AggregatorDescriptor } from '../src/connectors/aggregator/descriptor.types';
@@ -111,10 +111,21 @@ describe('I-08b moteur : NOKASH simule a travers la garde de sortie', () => {
     expect(await p.status(Object.assign(pay, { provider_ref: 'NK-E2E-1' }))).toEqual({ status: 'confirme', raw_status: 'SUCCESS', amount_minor: 200 });
   });
 
-  it('payin carte : page de paiement sur redirect_hosts ; nom et courriel transmis', async () => {
-    const p = new ConnectorPaymentProvider(ConnectorRegistry.empty(), source());
-    const init = await p.initiate(payment({ method: 'carte' }), undefined, { payer_name: 'Helene N Guessan', payer_email: 'serge@exemple.com' });
-    expect(init).toMatchObject({ redirect_url: 'https://api.nokash.app/checkout/NK-E2E-1', ussd_push: false });
+  it('payin carte, modele actuel : page checkout.nokash.co (I_CARD v2 §III) hors redirect_hosts -> PAY-PENDING + alerte (demande M3)', async () => {
+    const onAlert = jest.fn();
+    const p = new ConnectorPaymentProvider(ConnectorRegistry.empty(), source(), onAlert);
+    await expect(p.initiate(payment({ method: 'carte' }), undefined, { payer_name: 'Helene N Guessan', payer_email: 'serge@exemple.com' })).rejects.toMatchObject({ code: 'redirect_host', definitive: false });
+    expect(onAlert).toHaveBeenCalledWith('PAY-REDIRECT-HOST', 'nokash');
+  });
+
+  it('payin carte, redirect_hosts corrige (checkout.nokash.co) : page de paiement rendue ; nom et courriel transmis', async () => {
+    const fixed = client(4, 'integration');
+    (fixed.descriptor as { redirect_hosts?: string[] }).redirect_hosts = ['api.nokash.app', 'checkout.nokash.co'];
+    const p = new ConnectorPaymentProvider(ConnectorRegistry.empty(), { ...source(), client: () => fixed });
+    const init = await p.initiate(payment({ method: 'carte', connector_version: 4 }), undefined, { payer_name: 'Helene N Guessan', payer_email: 'serge@exemple.com' });
+    expect(init).toMatchObject({ redirect_url: 'https://checkout.nokash.co/pay?t=NK-E2E-1', ussd_push: false });
+    const body = JSON.parse(fake.hits.filter((h) => h.path.endsWith('/api-payin-request/407')).pop()!.body);
+    expect(body.user_data).toEqual({ user_name: 'Helene N Guessan', user_email: 'serge@exemple.com', user_phone: '237690000001' });
   });
 
   it('signature fausse (autre cle) : _BAD_INFOS -> refus sur, definitif', async () => {
@@ -220,7 +231,8 @@ describe('I-08b application : rappel signe NOKASH sur /v1/connectors/nokash/paym
   }
 
   const signed = (id: string, status: string, key: string, extraJson = '') => {
-    const body = `{"id":"NK-${id.slice(0, 8)}","amount":200,"orderId":"${id}","status":"${status}","phone":"237690000001"${extraJson}}`;
+    // Guide v6 §8 p. 16: amount is a string, signed exactly as received.
+    const body = `{"id":"NK-${id.slice(0, 8)}","amount":"200","orderId":"${id}","status":"${status}","phone":"237690000001"${extraJson}}`;
     const s = createHmac('sha256', key).update(`NK-${id.slice(0, 8)}:200:${id}:${status}:237690000001`).digest('hex');
     return { body, header: `t=${Math.floor(Date.now() / 1000)},s=${s}` };
   };
@@ -235,7 +247,7 @@ describe('I-08b application : rappel signe NOKASH sur /v1/connectors/nokash/paym
     expect(row.status).toBe('confirme');
     const events = row.raw.events as Array<{ body: Record<string, unknown>; source: string }>;
     expect(events).toHaveLength(1);
-    expect(events[0].body).toEqual({ id: `NK-${id.slice(0, 8)}`, orderId: id, status: 'SUCCESS', amount: 200 });
+    expect(events[0].body).toEqual({ id: `NK-${id.slice(0, 8)}`, orderId: id, status: 'SUCCESS', amount: '200' });
     expect(JSON.stringify(row.raw)).not.toContain('237690000001');
   });
 
@@ -254,10 +266,33 @@ describe('I-08b application : rappel signe NOKASH sur /v1/connectors/nokash/paym
     expect((await db.query(`SELECT status FROM payments WHERE id = $1`, [id])).rows[0].status).toBe('echoue');
   });
 
+  it('revue M1 : statut SUCCESS avec montant absent, "200.5", "1 000" ou 1e21 : jamais confirme (chemin du planificateur)', async () => {
+    /* eslint-disable @typescript-eslint/no-var-requires */
+    const { BillingService } = require('../src/billing/billing.service');
+    /* eslint-enable @typescript-eslint/no-var-requires */
+    const billing = app.get(BillingService);
+    const p = new ConnectorPaymentProvider(ConnectorRegistry.empty(), { knows: () => true, client: () => clients.v1, inboundCandidates: () => [], codes: () => [] });
+    for (const ref of ['NK-E2E-ABSENT', 'NK-E2E-DEC', 'NK-E2E-SPACE', 'NK-E2E-EXP']) {
+      await db.query(`UPDATE payments SET status = 'echoue' WHERE status IN ('initie', 'en_attente', 'a_verifier')`);
+      const id = await openPayment(1);
+      const row = Object.assign(new Payment(), (await db.query(`SELECT * FROM payments WHERE id = $1`, [id])).rows[0], { provider_ref: ref, amount_minor: 200 });
+      const st = await p.status(row);
+      expect(st?.status).toBe('confirme');
+      // Same call as PaymentOpsService.checkOne.
+      const res = await billing.applyResult(
+        { payment_id: id, status: st!.status },
+        { source: 'statut', connector: 'nokash', body: { status: st!.raw_status }, ...(st!.amount_minor !== undefined ? { amount_minor: st!.amount_minor } : {}) },
+      );
+      expect(res.status).not.toBe('confirme');
+      const raw = (await db.query(`SELECT raw FROM payments WHERE id = $1`, [id])).rows[0].raw;
+      expect(raw.events.pop()).toMatchObject({ ignored: true, reason: 'montant' });
+    }
+  });
+
   it('montant different : confirmation ignoree (journalisee, raison montant)', async () => {
     const id = await openPayment(2);
     const key = 'nouvelle-cle-FICTIVE-0123456789abcdef';
-    const body = `{"id":"NK-${id.slice(0, 8)}","amount":150,"orderId":"${id}","status":"SUCCESS","phone":"237690000001"}`;
+    const body = `{"id":"NK-${id.slice(0, 8)}","amount":"150","orderId":"${id}","status":"SUCCESS","phone":"237690000001"}`;
     const s = createHmac('sha256', key).update(`NK-${id.slice(0, 8)}:150:${id}:SUCCESS:237690000001`).digest('hex');
     await post({ body, header: `t=1,s=${s}` }).expect(200);
     const row = (await db.query(`SELECT status, raw FROM payments WHERE id = $1`, [id])).rows[0];

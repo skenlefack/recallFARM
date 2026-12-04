@@ -1,5 +1,6 @@
 /**
- * Test helpers shared by the aggregator specs and e2e (never imported by the application, outside src/).
+ * Test helpers shared by the aggregator specs and e2e. Never imported by the application; excluded from the build
+ * (tsconfig.build.json: src/testing).
  * Values are FICTITIOUS: no NOKASH key is ever read (connectors.env is never opened by tests).
  */
 import { generateKeyPairSync, randomBytes, sign as edSign, createHmac } from 'crypto';
@@ -8,12 +9,12 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import type { AddressInfo } from 'net';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import type { EgressFetch } from '../../../src/common/security/egress-guard';
-import type { AggregatorDescriptor, AggregatorMode } from '../../../src/connectors/aggregator/descriptor.types';
-import { createAggregatorClient } from '../../../src/connectors/aggregator/source';
+import type { EgressFetch } from '../common/security/egress-guard';
+import type { AggregatorDescriptor, AggregatorMode } from '../connectors/aggregator/descriptor.types';
+import { createAggregatorClient } from '../connectors/aggregator/source';
 
-export const MODEL_PATH = join(__dirname, '..', '..', '..', '..', '..', 'infra', 'providers', 'modeles', 'nokash.json');
-export const FIXTURES = __dirname;
+export const MODEL_PATH = join(__dirname, '..', '..', '..', '..', 'infra', 'providers', 'modeles', 'nokash.json');
+export const FIXTURES = join(__dirname, '..', '..', 'test', 'fixtures', 'nokash');
 
 export interface NokashModel {
   fields: Array<{ name: string; kind: 'secret' | 'param'; env?: string; min_length?: number }>;
@@ -146,7 +147,7 @@ export interface FakeHit {
 
 /**
  * Simulated NOKASH on 127.0.0.1 (certificate for api.nokash.app). Answers come from the I-08a fixtures; the payin and
- * the known-transaction status (no capture before Q-PAY-21) are built after the model and marked as such.
+ * the known-transaction status (no capture before Q-PAY-21) follow the official documentation (Guide v6 §5, §7; I_CARD v2 §III).
  * The server checks what NOKASH documents: X-NK-Integration in integration mode, the payin HMAC, the auth-code.
  */
 export async function startFakeNokash(): Promise<{ port: number; cert: string; hits: FakeHit[]; close(): Promise<void> }> {
@@ -177,8 +178,11 @@ export async function startFakeNokash(): Promise<{ port: number; cert: string; h
       }
       if (p === '/trans/611/status-request') {
         const id = new URLSearchParams(body).get('transaction_id');
-        // Built after the model (no capture of a known transaction yet): envelope REQUEST_OK, data.status, data.amount.
-        if (id === 'NK-E2E-1') return json(res, 200, { status: 'REQUEST_OK', data: { id, status: 'SUCCESS', amount: 200 }, message: 'success', code: null });
+        // Shape of Guide v6 §7 p. 14-15 (no capture of a known transaction yet): REQUEST_OK, data.status, data.amount as a string.
+        if (id === 'NK-E2E-1') return json(res, 200, { status: 'REQUEST_OK', message: '...', data: { id, orderId: 'o', amount: '200', status: 'SUCCESS', statusReason: null, phone: '237690000001' } });
+        // Revue M1: SUCCESS whose amount is absent or unreadable.
+        const bad: Record<string, unknown> = { 'NK-E2E-ABSENT': undefined, 'NK-E2E-DEC': '200.5', 'NK-E2E-SPACE': '1 000', 'NK-E2E-EXP': 1e21 };
+        if (id && Object.hasOwn(bad, id)) return json(res, 200, { status: 'REQUEST_OK', message: '...', data: { id, status: 'SUCCESS', ...(bad[id] !== undefined ? { amount: bad[id] } : {}) } });
         const f = fixture('03-statut-formulaire-inconnu').response;
         return json(res, f.http_status, f.body);
       }
@@ -189,8 +193,10 @@ export async function startFakeNokash(): Promise<{ port: number; cert: string; h
         const given = /(?:^|,)s=([0-9a-f]+)/.exec(String(req.headers['hmac-signature']))?.[1];
         if (given !== expected) return json(res, 200, { status: 'REQUEST_BAD_INFOS', data: null, message: 'bad signature', code: null });
         if (b.amount === '999') return json(res, 200, { status: 'REQUEST_ERROR', data: null, message: 'provider is not available', code: null });
-        // Built after the model (Q-PAY-21): REQUEST_OK, data.id, data.payment_url for the card.
-        return json(res, 200, { status: 'REQUEST_OK', data: { id: 'NK-E2E-1', ...(b.payment_method === 'I_CARD' ? { payment_url: 'https://api.nokash.app/checkout/NK-E2E-1' } : {}) }, message: 'success', code: null });
+        // Shapes of Guide v6 §5 p. 11 (mobile money) and I_CARD v2 §III (card: payment_url on checkout.nokash.co).
+        if (b.payment_method === 'I_CARD')
+          return json(res, 200, { status: 'REQUEST_OK', message: 'Payment pending validation', data: { id: 'NK-E2E-1', order_id: b.order_id, amount: b.amount, currency: 'XAF', country: 'CM', status: 'PENDING', payment_url: 'https://checkout.nokash.co/pay?t=NK-E2E-1' } });
+        return json(res, 200, { status: 'REQUEST_OK', message: '...', data: { id: 'NK-E2E-1', status: 'PENDING', amount: b.amount, orderId: b.order_id, phone: b.user_data.user_phone } });
       }
       if (p === '/redirect') {
         res.writeHead(302, { location: 'https://169.254.169.254/latest/meta-data' });

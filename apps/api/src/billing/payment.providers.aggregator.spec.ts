@@ -8,7 +8,7 @@ import { ConnectorRegistry } from '../connectors/connector-registry';
 import type { AggregatorHttp } from '../connectors/aggregator/aggregator-http';
 import { createAggregatorClient, type AggregatorSource } from '../connectors/aggregator/source';
 import { Payment } from '../database/entities';
-import { FAKE_ENV, fixture, loadModel, nokashClient, type Reply } from '../../test/fixtures/nokash/kit';
+import { FAKE_ENV, fixture, loadModel, nokashClient, type Reply } from '../testing/nokash-kit';
 import { ConnectorPaymentProvider, redirectAllowed } from './payment.providers';
 
 const PID = '0b7c6f2e-1d2a-4c3b-9e8f-7a6b5c4d3e2f';
