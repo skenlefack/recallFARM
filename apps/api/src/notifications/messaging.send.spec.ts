@@ -24,11 +24,15 @@ class StubProvider implements SmsProvider {
   }
 }
 
-function service(sms: SmsProvider, whatsapp: SmsProvider = new StubProvider('wa', { status: 'envoye' })) {
+function service(sms: SmsProvider, whatsapp: SmsProvider = new StubProvider('wa', { status: 'envoye' }), o: { failDelete?: boolean; stored?: Partial<OutboundMessage>[] } = {}) {
   const saved: Array<Partial<OutboundMessage>> = [];
   const deleted: unknown[] = [];
   const repo = {
-    delete: async (id: unknown) => void deleted.push(id),
+    delete: async (id: unknown) => {
+      if (o.failDelete) throw new Error('connexion perdue');
+      deleted.push(id);
+    },
+    findOne: async ({ where }: { where: { id: string } }) => (o.stored ?? []).find((r) => r.id === where.id) ?? null,
     create: (x: Partial<OutboundMessage>) => ({ ...x }),
     save: async (x: Partial<OutboundMessage>) => {
       x.id ??= '6b1f2d4e-0a3c-4b5d-8e7f-9a0b1c2d3e4f';
@@ -107,6 +111,48 @@ describe('MessagingService: pending, unknown outcome, run options', () => {
     expect(row.status).toBe('reporte');
     expect(deleted).toEqual([row.id]);
     for (const status of ['sent', 'pending', 'failed', 'unknown']) expect(await counter(metrics, 'prov', status)).toBe(0);
+  });
+
+  it('if the "deadline" row cannot be deleted, the error is logged and the row is closed "echoue" / deadline (mn-1)', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const p = new StubProvider('prov', { status: 'echoue', error_code: 'deadline', retryable: true });
+    const { svc, saved } = service(p, undefined, { failDelete: true });
+    const row = await svc.sendWith(p, INPUT, { deadline: 1 });
+    expect(row).toMatchObject({ status: 'echoue', error_code: 'deadline', retryable: true });
+    expect(saved.at(-1)).toMatchObject({ status: 'echoue', error_code: 'deadline' });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('ligne non supprimee : connexion perdue'));
+    error.mockRestore();
+  });
+
+  it('the result carries retryable from the provider (MB-2), not when the provider says nothing', async () => {
+    const temp = new StubProvider('prov', { status: 'echoue', error_code: 'http_429', retryable: true });
+    expect((await service(temp).svc.sendWith(temp, INPUT)).retryable).toBe(true);
+    const silent = new StubProvider('prov', { status: 'echoue', error_code: 'http_503' });
+    expect((await service(silent).svc.sendWith(silent, INPUT)).retryable).toBeUndefined();
+  });
+
+  it('resend: a row still "en_file" is sent again with THE SAME id as message_id (MB-1)', async () => {
+    const p = new StubProvider('prov', { status: 'envoye', provider_ref: 'R' });
+    const stored = [{ id: 'old-row-id', status: 'en_file', channel: 'sms' }];
+    const { svc } = service(p, undefined, { stored });
+    const throttled = new Set<string>();
+    const row = await svc.resend('old-row-id', INPUT, { deadline: 99, throttled });
+    expect(p.calls).toEqual([{ to: INPUT.phone, opts: { deadline: 99, throttled, message_id: 'old-row-id' } }]);
+    expect(row).toMatchObject({ id: 'old-row-id', status: 'envoye', provider_ref: 'R' });
+  });
+
+  it('resend: a row no longer "en_file" (or missing) is returned as is, nothing sent; a push row is closed "envoye"', async () => {
+    const p = new StubProvider('prov', { status: 'envoye' });
+    const { svc } = service(p, undefined, {
+      stored: [
+        { id: 'done', status: 'envoye', channel: 'sms' },
+        { id: 'push', status: 'en_file', channel: 'push', provider_ref: null },
+      ],
+    });
+    expect(await svc.resend('done', INPUT)).toMatchObject({ id: 'done', status: 'envoye' });
+    expect(await svc.resend('missing', INPUT)).toBeNull();
+    expect(await svc.resend('push', { ...INPUT, channel: 'push' })).toMatchObject({ id: 'push', status: 'envoye', provider_ref: 'app' });
+    expect(p.calls).toEqual([]);
   });
 
   it('countDeferred adds to rf_notifications_deferred_total only for a positive count', async () => {

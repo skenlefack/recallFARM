@@ -200,6 +200,7 @@ export class NotificationsScheduler {
       // Skip items already sent on this channel
       const unsent = group.filter((e) => !e.doneCh.has(channel));
       if (!unsent.length) continue;
+      const lead = unsent[0];
       // Too close to the end of the lock: nothing journaled, the next pass sends it (same reminder, one message).
       if (deferred.size || !this.messaging.canStart(channel, deadline)) {
         unsent.forEach((e) => deferred.add(e));
@@ -229,7 +230,8 @@ export class NotificationsScheduler {
 
       // Send one grouped SMS, journaled against the first reminder
       const msg = await this.messaging.send(
-        { phone: first.row.phone, text, channel, template_code: 'rappel_sms', user_id: first.row.owner_id, reminder_id: first.row.id, organisation_id: first.row.organisation_id, plan_offset: first.entry.offset, lang: first.lang },
+        // Journaled against the first reminder NOT yet sent (group[0] may already have its row from an earlier pass).
+        { phone: lead.row.phone, text, channel, template_code: 'rappel_sms', user_id: lead.row.owner_id, reminder_id: lead.row.id, organisation_id: lead.row.organisation_id, plan_offset: lead.entry.offset, lang: lead.lang },
         { deadline, throttled },
       );
       // The provider's guard sent nothing (deadline): no journal row is left, the whole group waits for the next pass.
@@ -241,8 +243,11 @@ export class NotificationsScheduler {
       // An unknown outcome may have been billed: it counts in the monthly quota like a sent SMS (m-3).
       if (sent || msg.status === 'inconnu') await this.messaging.incrementUsage(account.t, account.id, period);
       if (sent) report.sent++;
-      // The group is ONE SMS: its other reminders share its outcome (sent, unknown, failed, timeout) and are journaled
-      // with it, so that the next pass never sends them again in a second SMS (m-2).
+      // The group is ONE SMS: its other reminders share its outcome when the SMS may have left (sent, unknown, timeout)
+      // or when the failure is definitive, so that the next pass never sends them in a second SMS (m-2). After a
+      // temporary failure they stay without journal row and leave in the next pass (contre-revue MB-2).
+      const share = sent || msg.status === 'inconnu' || msg.error_code === 'timeout' || msg.retryable === false;
+      if (!share) continue;
       for (const e of unsent.slice(1)) {
         await this.messaging.record(
           { phone: e.row.phone, text, channel, template_code: 'rappel_sms', user_id: e.row.owner_id, reminder_id: e.row.id, organisation_id: e.row.organisation_id, plan_offset: e.entry.offset, lang: e.lang },

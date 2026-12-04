@@ -12,6 +12,7 @@ import { config } from '../config';
 import { AlertEvent, DailyLog, Device, Farm, FarmSettings, Telemetry, User } from '../database/entities';
 import { evaluate, evaluateCondition } from '../params/expr';
 import { ParamsService } from '../params/params.service';
+import { SEND_BUDGET_MS } from '../connectors/send-policy';
 import { DEFERRED_STATUS, MessagingService, RunOptions } from '../notifications/messaging.service';
 import { SubjectInfo } from '../health/subjects.service';
 import { registerDeviceConfigGuard } from './device-config';
@@ -144,11 +145,16 @@ export class AlertsService {
   }
 
   /**
-   * Sends the push and, for a critical alert, the SMS of one level. Idempotent per (alert, level, channel): a channel
-   * already journaled for this level (`outbound_messages.plan_offset` = level) is never sent again, a missing one is
-   * sent. Returns "reporte" when the SMS could not start before `opts.deadline` (nothing journaled for it).
+   * Sends the push and, for a critical alert, the SMS of one level, idempotent per (alert, level, channel) through the
+   * journal (`outbound_messages.plan_offset` = level), for each channel:
+   * - no row: sent (never attempted);
+   * - a row no longer "en_file": handled, never sent again;
+   * - a row "en_file" older than the send budget (crash during its send): sent again with THE SAME id, hence the same
+   *   provider idempotency key (contre-revue MB-1);
+   * - a recent row "en_file": maybe still in flight elsewhere, nothing now ("en_attente"; the next pass looks again).
+   * Returns "reporte" when the SMS could not start before `opts.deadline` (nothing journaled for it).
    */
-  private async notify(a: AlertEvent, farm: Farm, level: number, opts: RunOptions = {}): Promise<'fait' | 'reporte'> {
+  private async notify(a: AlertEvent, farm: Farm, level: number, opts: RunOptions = {}): Promise<'fait' | 'reporte' | 'en_attente'> {
     let phone: string | null = null;
     let userId: string | null = null;
     if (level === 1) {
@@ -165,15 +171,26 @@ export class AlertsService {
     }
     if (!phone) return 'fait';
     const text = `RecallFarm ALERTE ${a.severity.toUpperCase()}${level > 1 ? ` · NIVEAU ${level}` : ''} : ${a.title ?? a.rule_code} — ${a.reason ?? ''}`.slice(0, 300);
-    const done: Array<{ channel: string }> = await this.db.query(`SELECT channel FROM outbound_messages WHERE alert_event_id = $1 AND plan_offset = $2`, [a.id, level]);
-    const has = new Set(done.map((d) => d.channel));
+    const rows: Array<{ id: string; channel: string; status: string; queued_at: Date | string }> = await this.db.query(
+      `SELECT id, channel, status, queued_at FROM outbound_messages WHERE alert_event_id = $1 AND plan_offset = $2 ORDER BY queued_at DESC`,
+      [a.id, level],
+    );
     const base = { phone, text, template_code: 'alerte', user_id: userId, alert_event_id: a.id, organisation_id: farm.organisation_id, plan_offset: level };
-    if (!has.has('push')) await this.messaging.send({ ...base, channel: 'push' });
-    if (a.severity === 'critique' && !has.has('sms')) {
-      const sms = await this.messaging.send({ ...base, channel: 'sms' }, opts);
-      if (sms.status === DEFERRED_STATUS) return 'reporte';
+    const channels: Array<'push' | 'sms'> = a.severity === 'critique' ? ['push', 'sms'] : ['push'];
+    let waiting = false;
+    for (const channel of channels) {
+      const row = rows.find((r) => r.channel === channel);
+      let res: { status: string } | null;
+      if (!row) res = await this.messaging.send({ ...base, channel }, opts);
+      else if (row.status !== 'en_file') continue;
+      else if (Date.now() - new Date(row.queued_at).getTime() > SEND_BUDGET_MS) res = await this.messaging.resend(row.id, { ...base, channel }, opts);
+      else {
+        waiting = true;
+        continue;
+      }
+      if (res?.status === DEFERRED_STATUS) return 'reporte';
     }
-    return 'fait';
+    return waiting ? 'en_attente' : 'fait';
   }
 
   /** Evaluates the resolved `alert_rule` objects with source daily_logs after a log is recorded. */
@@ -444,10 +461,13 @@ export class AlertsService {
         step.state = 'en_cours';
         a.escalation = [...a.escalation];
         await repo.save(a);
-        if ((await this.notify(a, farm, step.level, { deadline, throttled })) === 'reporte') {
+        const outcome = await this.notify(a, farm, step.level, { deadline, throttled });
+        if (outcome === 'reporte') {
           deferred++;
           continue;
         }
+        // A recent "en_file" row: the step stays "en_cours", the next pass looks again (the other alerts go on).
+        if (outcome === 'en_attente') continue;
         step.done = true;
         delete step.state;
         a.escalation = [...a.escalation];

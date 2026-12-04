@@ -7,6 +7,9 @@ import { SendOptions, SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProv
 
 export type DeliveryStatus = 'delivre' | 'echoue' | 'envoye';
 
+/** A journaled message, with whether its failure is temporary (from the provider; not a column). */
+export type SentMessage = OutboundMessage & { retryable?: boolean };
+
 /** Run-level send options (the journal id is set by the service). */
 export type RunOptions = Omit<SendOptions, 'message_id'>;
 
@@ -91,7 +94,7 @@ export class MessagingService {
     );
   }
 
-  async send(input: OutboundInput, opts: RunOptions = {}): Promise<OutboundMessage> {
+  async send(input: OutboundInput, opts: RunOptions = {}): Promise<SentMessage> {
     if (input.channel === 'push') {
       // Push is delivered through the app inbox / sync in the MVP; journaled as sent.
       return this.record(input, 'envoye', { sent_at: new Date(), provider_ref: 'app' });
@@ -100,19 +103,41 @@ export class MessagingService {
   }
 
   /**
+   * Sends again a message left "en_file" (crash during its send), with THE SAME journal id as `message_id`, hence the
+   * same provider idempotency key. A row that is no longer "en_file" is returned as is (already handled).
+   */
+  async resend(id: string, input: OutboundInput, opts: RunOptions = {}): Promise<SentMessage | null> {
+    const row = await this.db.getRepository(OutboundMessage).findOne({ where: { id } });
+    if (!row || row.status !== 'en_file') return row;
+    if (input.channel === 'push') {
+      Object.assign(row, { status: 'envoye', sent_at: new Date(), provider_ref: row.provider_ref ?? 'app' });
+      return this.db.getRepository(OutboundMessage).save(row);
+    }
+    return this.sendWith(input.channel === 'whatsapp' ? this.whatsapp : this.sms, input, opts, row);
+  }
+
+  /**
    * Journals the message first ("en_file"), then sends it with the journal id as idempotency key
    * (`{{message_id}}`, m6), then stores the outcome. A delivery report can quote either reference.
-   * `opts` (deadline, throttled connectors) comes from a scheduler run bound by its lock.
+   * `opts` (deadline, throttled connectors) comes from a scheduler run bound by its lock. `existing`: a row already
+   * journaled ("en_file") sent again with its own id. The result carries `retryable` (not stored).
    */
-  async sendWith(provider: SmsProvider | WhatsAppProvider, input: OutboundInput, opts: RunOptions = {}): Promise<OutboundMessage> {
-    const row = await this.record(input, 'en_file', { provider: provider.name });
-    const deliver = async (): Promise<OutboundMessage> => {
+  async sendWith(provider: SmsProvider | WhatsAppProvider, input: OutboundInput, opts: RunOptions = {}, existing?: OutboundMessage): Promise<SentMessage> {
+    const row: SentMessage = existing ?? (await this.record(input, 'en_file', { provider: provider.name }));
+    const deliver = async (): Promise<SentMessage> => {
       const res = await provider.send(input.phone, input.text, { ...opts, message_id: row.id });
       // The provider's guard sent nothing (deadline too close): drop the journal row so that the reminder or alert
       // is not seen as handled and leaves again in the next pass (revue P1.3 m-1).
       if (res.error_code === 'deadline') {
-        await this.db.getRepository(OutboundMessage).delete(row.id);
-        return Object.assign(row, { status: DEFERRED_STATUS });
+        try {
+          await this.db.getRepository(OutboundMessage).delete(row.id);
+          return Object.assign(row, { status: DEFERRED_STATUS, retryable: true });
+        } catch (e) {
+          // The row could not be dropped: it must not stay "en_file" (seen as in flight), it is closed as failed.
+          this.logger.error(`message ${row.id} non envoye (echeance) et ligne non supprimee : ${(e as Error).message}`);
+          Object.assign(row, { status: 'echoue', error_code: 'deadline' });
+          return Object.assign(await this.db.getRepository(OutboundMessage).save(row), { retryable: true });
+        }
       }
       const sent = res.status === 'envoye';
       const metric = res.status === 'inconnu' ? 'unknown' : !sent ? 'failed' : res.pending ? 'pending' : 'sent';
@@ -128,7 +153,8 @@ export class MessagingService {
         cost_minor: sent && res.cost_minor !== undefined && res.currency ? res.cost_minor : null,
         currency: sent && res.cost_minor !== undefined && res.currency ? res.currency : null,
       });
-      return this.db.getRepository(OutboundMessage).save(row);
+      const saved: SentMessage = await this.db.getRepository(OutboundMessage).save(row);
+      return res.retryable === undefined ? saved : Object.assign(saved, { retryable: res.retryable });
     };
     // Inside a sync change the row stays "en_file" in the transaction and the provider is called after the COMMIT (never on a
     // rollback, never while the change holds its locks): a resent change cannot send the same alert twice (M1).

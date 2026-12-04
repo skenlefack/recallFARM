@@ -148,10 +148,10 @@ describe('NotificationsScheduler.runOnce: deadline of the pass', () => {
   });
 
   it.each([
-    ['inconnu', { status: 'inconnu', error_code: 'http_409:X', provider: 'prov' }, true],
-    ['timeout', { status: 'echoue', error_code: 'timeout', provider: 'prov' }, false],
-    ['echoue', { status: 'echoue', error_code: 'http_400:INVALID_PHONE_NUMBER', provider: 'prov' }, false],
-  ])('grouped SMS %s: the other reminders get the same journal status, no second SMS next pass (m-2); quota (m-3)', async (_n, outcome, counted) => {
+    ['inconnu', { status: 'inconnu', error_code: 'http_409:X', provider: 'prov', retryable: false }, true],
+    ['timeout', { status: 'echoue', error_code: 'timeout', provider: 'prov', retryable: true }, false],
+    ['definitive failure (retryable false)', { status: 'echoue', error_code: 'http_400:INVALID_PHONE_NUMBER', provider: 'prov', retryable: false }, false],
+  ])('grouped SMS %s: the other reminders get the same journal status, no second SMS next pass (m-2, MB-2); quota (m-3)', async (_n, outcome, counted) => {
     const same = '+237690000009';
     const { scheduler, messaging, now } = setup({ phones: [same, same], sends: [outcome] });
     await scheduler.runOnce(now, Date.now() + 50_000);
@@ -166,6 +166,22 @@ describe('NotificationsScheduler.runOnce: deadline of the pass', () => {
     // Next pass: both reminders are journaled, nothing leaves again.
     await scheduler.runOnce(now, Date.now() + 50_000);
     expect(messaging.send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['temporary failure (retryable true)', { status: 'echoue', error_code: 'http_429', provider: 'prov', retryable: true }],
+    ['failure without retryable information', { status: 'echoue', error_code: 'http_503', provider: 'http' }],
+  ])('grouped SMS %s: reminders 2..n stay without journal row and leave in the next pass (MB-2)', async (_n, outcome) => {
+    const same = '+237690000009';
+    const { scheduler, messaging, now } = setup({ phones: [same, same], sends: [outcome] });
+    await scheduler.runOnce(now, Date.now() + 50_000);
+    expect(messaging.send).toHaveBeenCalledTimes(1);
+    expect(messaging.record).not.toHaveBeenCalled();
+    expect(messaging.incrementUsage).not.toHaveBeenCalled();
+    // Next pass: the first reminder is journaled (failed), the second leaves alone.
+    await scheduler.runOnce(now, Date.now() + 50_000);
+    expect(messaging.send).toHaveBeenCalledTimes(2);
+    expect((messaging.send.mock.calls[1] as unknown as [{ reminder_id: string }])[0].reminder_id).toBe('r1');
   });
 
   it('a sent grouped SMS journals the others as sent, with its reference', async () => {

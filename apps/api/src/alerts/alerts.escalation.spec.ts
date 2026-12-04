@@ -28,10 +28,20 @@ function alert(id: string, steps: Array<Partial<Step>>): AlertEvent {
   } as unknown as AlertEvent;
 }
 
-function setup(alerts: AlertEvent[], o: { canStart?: boolean[]; smsStatus?: string[]; journal?: Record<string, string[]> } = {}) {
+interface Row {
+  id: string;
+  channel: string;
+  status: string;
+  queued_at: Date;
+}
+
+function setup(alerts: AlertEvent[], o: { canStart?: boolean[]; smsStatus?: string[]; journal?: Record<string, Array<Partial<Row> & { channel: string }>> } = {}) {
   const events: string[] = [];
   /** Journal rows per "alert|level": simulates outbound_messages. */
-  const journal = new Map<string, string[]>(Object.entries(o.journal ?? {}));
+  let seq = 0;
+  const journal = new Map<string, Row[]>(
+    Object.entries(o.journal ?? {}).map(([k, rows]) => [k, rows.map((r) => ({ id: `row-${++seq}`, status: 'envoye', queued_at: new Date(), ...r }))]),
+  );
   const repos: Record<string, unknown> = {
     AlertEvent: {
       find: async () => alerts,
@@ -46,7 +56,7 @@ function setup(alerts: AlertEvent[], o: { canStart?: boolean[]; smsStatus?: stri
   };
   const manager = {
     getRepository: (e: { name: string }) => repos[e.name],
-    query: async (_sql: string, params: unknown[]) => (journal.get(`${params[0]}|${params[1]}`) ?? []).map((channel) => ({ channel })),
+    query: async (_sql: string, params: unknown[]) => journal.get(`${params[0]}|${params[1]}`) ?? [],
   };
   const ds = { manager, subscribers: [] } as unknown as DataSource;
   const canStart = o.canStart ? [...o.canStart] : undefined;
@@ -58,9 +68,13 @@ function setup(alerts: AlertEvent[], o: { canStart?: boolean[]; smsStatus?: stri
       events.push(`send:${input.alert_event_id}:${input.plan_offset}:${input.channel}:${status}`);
       if (status !== 'reporte') {
         const key = `${input.alert_event_id}|${input.plan_offset}`;
-        journal.set(key, [...(journal.get(key) ?? []), input.channel]);
+        journal.set(key, [...(journal.get(key) ?? []), { id: `row-${++seq}`, channel: input.channel, status, queued_at: new Date() }]);
       }
       return { status, opts };
+    }),
+    resend: jest.fn(async (id: string, input: { channel: string; alert_event_id: string; plan_offset: number }, opts?: unknown) => {
+      events.push(`resend:${id}:${input.channel}`);
+      return { id, status: 'envoye', opts };
     }),
     countDeferred: jest.fn(),
   };
@@ -111,16 +125,50 @@ describe('AlertsService.escalate: bounded and idempotent', () => {
     expect(events).toEqual(['save:a1:1D2C', 'send:a1:2:sms:envoye', 'save:a1:1D2D']);
   });
 
-  it('a step found "en_cours" after a crash with both channels journaled is closed without sending anything (no double)', async () => {
-    const { svc, events } = setup([alert('a1', [{ state: 'en_cours' }])], { journal: { 'a1|2': ['push', 'sms'] } });
+  it('a step found "en_cours" with both channels already handled ("envoye") is closed without sending anything (no double)', async () => {
+    const { svc, messaging, events } = setup([alert('a1', [{ state: 'en_cours' }])], { journal: { 'a1|2': [{ channel: 'push' }, { channel: 'sms' }] } });
     expect(await svc.escalate(new Date(), Date.now() + 50_000)).toBe(1);
     expect(events).toEqual(['save:a1:1D2C', 'save:a1:1D2D']);
+    expect(messaging.send).not.toHaveBeenCalled();
+    expect(messaging.resend).not.toHaveBeenCalled();
   });
 
   it('a step found "en_cours" with no SMS row sends the SMS (never lost)', async () => {
-    const { svc, events } = setup([alert('a1', [{ state: 'en_cours' }])], { journal: { 'a1|2': ['push'] } });
+    const { svc, events } = setup([alert('a1', [{ state: 'en_cours' }])], { journal: { 'a1|2': [{ channel: 'push' }] } });
     await svc.escalate(new Date(), Date.now() + 50_000);
     expect(events).toEqual(['save:a1:1D2C', 'send:a1:2:sms:envoye', 'save:a1:1D2D']);
+  });
+
+  it('an SMS row left "en_file" older than the send budget (crash during the send) is sent again with THE SAME id (MB-1)', async () => {
+    const old = new Date(Date.now() - 31_000);
+    const { svc, messaging, events } = setup([alert('a1', [{ state: 'en_cours' }])], {
+      journal: { 'a1|2': [{ channel: 'push' }, { id: 'sms-row-1', channel: 'sms', status: 'en_file', queued_at: old }] },
+    });
+    const deadline = Date.now() + 50_000;
+    expect(await svc.escalate(new Date(), deadline)).toBe(1);
+    expect(events).toEqual(['save:a1:1D2C', 'resend:sms-row-1:sms', 'save:a1:1D2D']);
+    expect(messaging.resend).toHaveBeenCalledWith('sms-row-1', expect.objectContaining({ channel: 'sms', alert_event_id: 'a1', plan_offset: 2 }), { deadline, throttled: expect.any(Set) });
+    expect(messaging.send).not.toHaveBeenCalled();
+  });
+
+  it('a recent "en_file" SMS row (maybe still in flight): no send, the step stays "en_cours", other alerts go on (MB-1)', async () => {
+    const { svc, messaging, events } = setup([alert('a1', [{ state: 'en_cours' }]), alert('a2', [{}])], {
+      journal: { 'a1|2': [{ channel: 'push' }, { channel: 'sms', status: 'en_file', queued_at: new Date(Date.now() - 5000) }] },
+    });
+    expect(await svc.escalate(new Date(), Date.now() + 50_000)).toBe(1);
+    expect(events.filter((e) => e.includes(':a1:'))).toEqual(['save:a1:1D2C']);
+    expect(messaging.resend).not.toHaveBeenCalled();
+    // a2 is not held back by a1.
+    expect(events).toContain('save:a2:1D2D');
+    expect(messaging.countDeferred).toHaveBeenCalledWith('escalade', 'next_pass', 0);
+  });
+
+  it('a push row left "en_file" is closed through resend like the SMS (same rule for both channels)', async () => {
+    const { svc, events } = setup([alert('a1', [{ state: 'en_cours' }])], {
+      journal: { 'a1|2': [{ id: 'push-row', channel: 'push', status: 'en_file', queued_at: new Date(Date.now() - 60_000) }, { channel: 'sms' }] },
+    });
+    await svc.escalate(new Date(), Date.now() + 50_000);
+    expect(events).toEqual(['save:a1:1D2C', 'resend:push-row:push', 'save:a1:1D2D']);
   });
 
   it('a step not yet due and an alert without farm are left alone', async () => {
