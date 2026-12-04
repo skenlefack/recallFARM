@@ -592,6 +592,7 @@ transaction d'ecriture ouverte : une ecriture validee plus tard ne peut plus etr
 |---|---|---|
 | `SMS_PROVIDER=connector` + `PROVIDERS_CONFIG_FILE` (ou `http` + `SMS_HTTP_URL`) | agrégateur SMS (D-07) décrit en JSON | envois réels des OTP et rappels |
 | `PAYMENT_PROVIDER=connector` + `PROVIDERS_CONFIG_FILE` | n'importe quel agrégateur décrit en JSON (ADR-002, `infra/providers/README.md`) | paiement réel |
+| agrégateurs configurables dans l'admin (ADR-017) | trousseau de clé maîtresse + `PAYMENT_*` | voir la section 10 (installation, rotation, import des `NOKASH_*`, premier paiement réel) |
 | `PAYMENT_WEBHOOK_SECRET` | secret HMAC fourni par l'agrégateur | vérification des webhooks |
 | `METRICS_TOKEN` | jeton aléatoire de 16 caractères au moins (`openssl rand -hex 24`), le même que celui du job Prometheus `api` | obligatoire en production : l'API refuse de démarrer sans lui ; protège `GET /v1/metrics` (Bearer) |
 **L'API refuse de démarrer en production** avec `OTP_DEV_ECHO=true`, avec `SEED_ON_START=true` (sauf recette fictive : `ALLOW_DEMO_SEED=1` en plus, et l'entrypoint du conteneur applique la même règle avant le seed), avec un secret JWT / `PAYMENT_WEBHOOK_SECRET` / `INBOUND_SECRET` de moins de 32 caractères, identique à un autre ou contenant `change-me`. `deploy.sh` génère les secrets absents et **refuse** un `.env` dangereux (`infra/deploy/infomaniak/check-env.sh`, test : `test-check-env.sh`). Swagger (`/v1/docs`, `/v1/openapi.json`) est coupé en production (`ENABLE_SWAGGER=1` pour une recette fermée). Sans écho OTP, une recette se connecte avec de vrais SMS ou un fournisseur de test, pas avec `dev_code`.
@@ -638,6 +639,109 @@ les sources publiables sont comparées entre elles et aux versions servies jusqu
 n'apparaisse. Cette boucle est **conservatrice** : une source mise en `teste` à cause d'une autre source qui échoue
 ensuite pour une autre raison reste en `teste` (journal `error` qui nomme l'autre source). Corriger la source fautive,
 redémarrer, puis publier au studio la source restée en `teste` (ou lui donner un nouveau numéro).
+
+## 10. Agrégateurs de paiement configurables (ADR-017, RB-10 à RB-15)
+
+Les agrégateurs (NOKASH par défaut) se décrivent dans l'administration ; leurs secrets sont chiffrés en base par une
+**clé maîtresse** (KEK) tenue dans un **fichier** monté dans le conteneur `api` seulement. Sans cette clé, l'API démarre mais
+les agrégateurs de la base sont **indisponibles** (nouveaux paiements 422 `PAY-SUSPENDED`, bandeau admin) : aucun repli
+automatique vers un autre agrégateur (décision PO Q-PAY-18), aucun repli sur l'environnement (Q-PAY-19). Le simulateur et les
+connecteurs du fichier `providers.json` ne sont pas touchés. Le format exact du trousseau vient de S-01 : celui de
+`infra/scripts/payment-keyring.sh` est provisoire (JSON `{"version":1,"active":"k1","keys":[{"kid","key","created"}]}`, clés
+de 32 octets en base64) et se règle à un seul endroit du script.
+
+### 10.1 Variables de déploiement (`.env`, aucune valeur secrète)
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `PAYMENT_KEYRING_HOST_FILE` | chemin **hôte** du trousseau, monté en lecture seule sur `/run/secrets/payment_keyring` (`PAYMENT_SECRETS_KEYRING_FILE` est fixé par le compose) | vide : agrégateurs indisponibles |
+| `PAYMENT_ALLOWED_HOSTS` | hôtes sortants autorisés (noms exacts, virgules) : `api.nokash.app` | vide |
+| `PAYMENT_ENV_ALLOWLIST` | motifs `${env:}` admis en plus des champs des modèles : `NOKASH_*` **le temps de l'import seulement** | vide |
+| `PAYMENT_EGRESS_IPS` | IPv4 sortantes fixes du serveur, affichées à l'admin pour la déclaration | vide |
+| `PAYMENT_TEMPLATES_DIR` | modèles (`infra/providers/modeles`, monté en lecture seule) | `/run/providers/modeles` |
+| `PAYMENT_SECRET_GRACE_H` | tolérance des anciennes générations de secret en entrée, **0 à 72 h** | défaut du code |
+
+`check-env.sh` refuse : grâce hors de 0-72, hôte avec schéma ou joker, motif de `PAYMENT_ENV_ALLOWLIST` qui couvre un secret de l'API
+(`JWT_*`, `METRICS_TOKEN`...) ou de moins de 5 caractères, IPv4 mal formée, trousseau déclaré mais absent, vide ou aux droits
+autres que 400/600. Test : `bash infra/deploy/infomaniak/test-check-env.sh`.
+
+### 10.2 RB-10 Première installation du trousseau
+```bash
+sudo install -d -m 700 -o root /etc/recallfarm
+sudo bash infra/scripts/payment-keyring.sh init /etc/recallfarm/payment-keyring.json   # 0400, propriétaire uid 1000 ; la clé n'est JAMAIS affichée
+echo 'PAYMENT_KEYRING_HOST_FILE=/etc/recallfarm/payment-keyring.json' >> .env
+bash infra/deploy/infomaniak/check-env.sh .env                                         # refuse un fichier absent ou mal protégé
+docker compose up -d api                                                               # recréé : le montage change
+# GET /v1/admin/payment-secrets/keyring (jeton platform_admin) : kid seulement, ici k1
+```
+**Tout de suite après** : séquestre (10.5). Les sauvegardes du serveur (`pg_dump`, pgBackRest) ne contiennent PAS la clé : c'est voulu
+(la base seule ne suffit pas à lire les secrets), mais la clé est donc à conserver à part. Le fichier n'est ni dans le dépôt ni dans
+l'archive de `deploy.sh`.
+
+### 10.3 RB-11 Rotation de la clé maîtresse, puis retrait de l'ancienne
+Rythme : annuel et après tout départ d'un détenteur (Q-PAY-13, recommandation). Une rotation n'interrompt aucun paiement.
+1. `sudo bash infra/scripts/payment-keyring.sh rotate /etc/recallfarm/payment-keyring.json` : ajoute `k2` et la rend active, **garde `k1`**.
+2. `docker compose up -d --force-recreate api` (le fichier est lu au démarrage).
+3. Ré-envelopper : `secrets:rewrap` (ADR-017 D1, route de S-04) ré-enveloppe les clés de données et recalcule les HMAC d'intégrité avec `k2`.
+4. Vérifier : `GET /v1/admin/payment-secrets/keyring` affiche **0 secret et 0 version** sous `k1`.
+5. Retirer : `sudo bash infra/scripts/payment-keyring.sh retire /etc/recallfarm/payment-keyring.json k1`, puis `up -d --force-recreate api`.
+6. Remplacer la copie du séquestre (10.5) et détruire l'ancienne selon la politique du coffre.
+
+Ne jamais retirer `k1` tant que l'étape 4 n'affiche pas 0 : les secrets et versions encore liés à `k1` deviendraient indisponibles.
+Retour arrière avant l'étape 5 : rien à faire (`k1` est toujours là, l'API déchiffre avec l'une ou l'autre).
+
+### 10.4 RB-12 Retrait d'un agrégateur, perte ou compromission de la clé
+- **Retirer un agrégateur** : `POST /v1/admin/payment-aggregators/<code>/suspend` (motif obligatoire, audit), nouvelle table de routage sans lui ;
+  les paiements ouverts restent à ce connecteur jusqu'à leur issue (statut, rappel, remboursement). Garder ses secrets en base tant qu'un paiement est ouvert.
+- **Clé perdue** (ni serveur ni séquestre) : tous les secrets sont indéchiffrables, les agrégateurs passent « indisponibles ». Créer un nouveau trousseau
+  (`init`), ressaisir chaque secret dans l'admin (nouvelle génération, quatre yeux), puis relancer les tests « connexion ». Aucun paiement n'est perdu.
+- **Clé compromise** : rotation (10.3) immédiate **et** rotation des secrets chez l'agrégateur (les anciennes valeurs sont à considérer comme connues),
+  puis ressaisie ; arrêt global `POST /v1/admin/payment-routing/halt` le temps de l'opération si un doute pèse sur les rappels.
+
+### 10.5 Séquestre de la clé maîtresse (Q-PAY-13 : OUVERTE, décision du PO attendue)
+Le besoin : la clé n'est pas dans la base, donc **une restauration après sinistre ne la ramène pas** ; la copie doit survivre à la perte de la VM et à celle d'une personne.
+
+| Option | Principe | Pour | Contre |
+|---|---|---|---|
+| A (recommandation du dossier) | deux détenteurs (PO + responsable exploitation), copie hors ligne **scellée** (papier ou clé USB chiffrée, deux lieux), rotation annuelle et après tout départ | simple, hors de portée d'une compromission du serveur | dépend de deux personnes ; contrôle annuel de lisibilité à planifier |
+| B | partage de secret (Shamir 2 sur 3) entre trois détenteurs | aucun détenteur seul ne peut lire ; tolère la perte d'un | outillage et formation à prévoir ; lourd pour un pilote |
+| C | coffre de mots de passe de l'équipe (copie chiffrée) | accessible vite, déjà en place | le coffre devient une cible unique ; droits d'accès à encadrer |
+| D | coffre externe ou KMS (Vault, KMS d'hébergeur), possible plus tard grâce au `kid` | rotation et audit natifs | dépendance et coût ; reporté par l'ADR-017 (option 4) |
+
+Dans tous les cas : empreinte notée avec la copie (`payment-keyring.sh check` l'affiche), test de lecture **annuel** sur un poste isolé, journal des accès.
+Tant que Q-PAY-13 n'est pas tranchée, aucun paiement réel en production sans au moins un séquestre de type A fait.
+
+### 10.6 RB-13 Importer les `NOKASH_*` dans le coffre, tester, PUIS purger `connectors.env` (Q-PAY-19)
+Décision du PO : la voie la plus sûre. L'ordre ne se discute pas : **import, test, purge, vérification**. Les clés ne sont jamais affichées ni collées dans un terminal ou un ticket.
+1. Préalable : trousseau en place et séquestré (10.2, 10.5). `PAYMENT_ENV_ALLOWLIST=NOKASH_*` et `PAYMENT_ALLOWED_HOSTS=api.nokash.app` dans `.env`, les trois `NOKASH_*` dans `connectors.env` ; `docker compose up -d --force-recreate api`.
+2. Import : admin > Agrégateurs > NOKASH > Secrets > « Importer depuis l'environnement » (`POST .../secrets/import-env`). Les trois secrets passent « défini, source import, génération 1 ».
+3. Descripteur : passer les références du brouillon de `${env:NOKASH_*}` à `${secret:...}` (règle R6), soumettre, faire approuver par un autre administrateur (quatre yeux), activer.
+4. **Test OK avec `${secret:}`** : tests « connexion » puis « solde » sur la version active : verts. Sinon **ne pas purger**.
+5. Purge, vérifiée par script (aucune valeur affichée, refus sans confirmation du test) :
+   ```bash
+   CONFIRM_TEST_OK=1 bash infra/scripts/purge-connectors-env.sh NOKASH_
+   ```
+   Le script retire les lignes `NOKASH_*` de `infra/providers/connectors.env` (sans copie de sauvegarde : ce serait le même secret en clair), recrée `api` et `migrate`, puis vérifie (a) zéro ligne `NOKASH_*` dans le fichier, (b) zéro variable `NOKASH_*` dans la configuration du conteneur et dans `/proc/1/environ`. Il échoue (code 1) à la moindre trace.
+6. Retirer `NOKASH_*` de `PAYMENT_ENV_ALLOWLIST` dans `.env`, `docker compose up -d --force-recreate api`, relancer le test « connexion » : il doit rester vert (preuve qu'aucun repli sur l'environnement n'existait).
+7. Restes à nettoyer : historique du shell (`history -c`), fichiers d'éditeur (`~`, `.swp`), presse-papiers, toute copie du fichier sur un poste ou dans un message. Sur SSD ou système de fichiers journalisé, l'écrasement (`shred`) n'est pas fiable : **si une copie a pu fuiter, faire tourner les clés chez NOKASH** puis les ressaisir (10.4).
+
+Retour arrière : aucun nécessaire (les clés sont dans le coffre chiffré) ; en cas d'échec du test avant l'étape 5, rien n'a été retiré.
+
+### 10.7 RB-14 Déclarer les IPv4 sortantes fixes chez NOKASH
+NOKASH n'accepte, en mode production, que les IPv4 déclarées (`egress_ip_required` du modèle). La sortie est directe depuis le serveur (pas de proxy au pilote, ADR-017 D3).
+1. Relever l'adresse réellement vue de l'extérieur, depuis le conteneur : `docker compose exec -T api wget -qO- https://api.ipify.org` (ou un service équivalent de confiance), et la comparer à celle de l'hébergeur ; elle doit être **fixe** (IP réservée chez l'hébergeur). Provisoire : serveur Infomaniak de recette ; en production réelle, serveur au Cameroun (D-01) : **à redéclarer à chaque déménagement**.
+2. La saisir dans `PAYMENT_EGRESS_IPS` (affichage à l'admin), recréer `api`.
+3. Déclarer l'adresse chez NOKASH (portail ou courriel du compte) pour le **mode production** ; noter la date et la confirmation. Le mode intégration n'a pas cette restriction.
+4. Vérifier par un test « connexion » en mode production avant tout paiement ; un refus avec une adresse correcte = déclaration pas encore effective.
+
+Toute seconde instance d'API ou changement de sortie (NAT, VPN) se déclare **avant** d'y router des paiements.
+
+### 10.8 RB-15 Premier paiement Pro réel en production, par l'équipe
+Pas avant : RB-10 à RB-14 faits, mode `production` approuvé (quatre yeux), routes actives, Q-PAY-13 tranchée.
+1. Prévenir l'astreinte ; vérifier `GET /v1/ready` et l'absence d'alerte paiement ouverte ; agrégateur « actif » et sain dans l'admin.
+2. Un membre de l'équipe achète lui-même la formule Pro mensuelle depuis un compte de test réel (mobile money réel).
+3. Contrôler dans l'ordre : paiement `confirme` ; **rappel reçu et signature valide** (journal du rappel, sans corps secret) ; droits Pro activés sur le compte ; montant et devise conformes au plan.
+4. Rembourser **à la main** (décision PO : remboursements manuels) : console NOKASH, puis `POST /v1/admin/payments/{id}/manual-refund` ; vérifier le droit retiré et la ligne d'audit.
+5. Consigner dans le journal d'exploitation : date, identifiant du paiement, résultat de chaque contrôle. En cas d'écart : `POST /v1/admin/payment-aggregators/<code>/suspend` (ou arrêt global), puis analyse ; aucune route vers un autre agrégateur n'est automatique.
 
 ## Conservation des données et journal d'audit (loi 2024/017)
 
