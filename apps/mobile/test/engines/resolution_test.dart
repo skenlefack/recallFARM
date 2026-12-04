@@ -89,7 +89,7 @@ void main() {
       const FarmScope(country: 'CM', speculations: ['chien']),
     );
     final res = Resolver.resolve(packs);
-    expect(res.provenance['vaccination_protocol:chien_cm']!['steps'], 'pays.CM@1.3.0');
+    expect(res.provenance['vaccination_protocol:chien_cm']!['steps'], 'pays.CM@1.4.0');
     expect(res.label('rage', 'en'), 'Rabies');
     expect(res.label('puce', 'en'), 'Microchip (15 digits)');
     expect(res.label('robe', 'en'), 'Robe'); // falls back to fr
