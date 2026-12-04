@@ -3,12 +3,16 @@ import { randomBytes, randomUUID } from 'crypto';
 import { config } from '../config';
 import { ConnectorHttp } from '../connectors/connector-http';
 import { SmsSpec } from '../connectors/connector.types';
-import { formatPhone, getPath, getString, smsSegments } from '../connectors/template';
+import { formatPhone, getPath, getString, smsSegments, Vars } from '../connectors/template';
 
 export interface SendResult {
   status: 'envoye' | 'echoue';
   provider_ref?: string;
   error_code?: string;
+  /** On failure: true when the cause is temporary (rate limit, 5xx, network) and a later send may succeed. */
+  retryable?: boolean;
+  /** SMS parts billed, as reported by the provider (`sms.send.result.segments`). */
+  segments?: number;
   /** Cost in ISO 4217 minor units, when known. */
   cost_minor?: number;
   currency?: string;
@@ -105,40 +109,74 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
   constructor(
     private readonly client: ConnectorHttp,
     private readonly spec: SmsSpec,
+    private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   ) {}
 
   get name(): string {
     return this.client.name;
   }
 
+  /**
+   * Sends once, or up to `send.retry.max_attempts` times while the failure is temporary, always with the
+   * same `{{message_id}}` (provider idempotency key). A failure says whether a later retry makes sense.
+   */
   async send(to: string, text: string, opts: SendOptions = {}): Promise<SendResult> {
     const seg = smsSegments(text);
     const c = this.client.spec;
+    const vars = {
+      to: formatPhone(to, c.phone_format, c.national_prefix),
+      to_e164: to,
+      text,
+      sender: this.spec.sender_id ?? config().smsSenderId,
+      segments: seg.segments,
+      encoding: seg.encoding,
+      message_id: opts.message_id ?? randomUUID(),
+    };
+    const retry = this.spec.send.retry;
+    const attempts = retry?.max_attempts ?? 1;
+    let outcome: SendResult = { status: 'echoue', error_code: 'network', retryable: true };
+    for (let n = 1; n <= attempts; n++) {
+      if (n > 1) await this.sleep(Math.min(retry?.cap_ms ?? 4000, (retry?.base_ms ?? 1000) * 2 ** (n - 2)));
+      outcome = await this.attempt(vars, seg.segments);
+      if (outcome.status === 'envoye' || !outcome.retryable) return outcome;
+    }
+    return outcome;
+  }
+
+  private async attempt(vars: Vars, localSegments: number): Promise<SendResult> {
+    const result = this.spec.send.result;
     try {
-      const res = await this.client.call(this.spec.send, {
-        to: formatPhone(to, c.phone_format, c.national_prefix),
-        to_e164: to,
-        text,
-        sender: this.spec.sender_id ?? config().smsSenderId,
-        segments: seg.segments,
-        encoding: seg.encoding,
-        message_id: opts.message_id ?? randomUUID(),
-      });
-      if (!res.ok) return { status: 'echoue', error_code: `http_${res.http_status}` };
-      const result = this.spec.send.result;
+      const res = await this.client.call(this.spec.send, vars);
+      if (!res.ok) {
+        const code = getString(res.body, result?.error_code);
+        const temporary = TEMPORARY_HTTP.has(res.http_status) || res.http_status >= 500;
+        return {
+          status: 'echoue',
+          error_code: `http_${res.http_status}${code && PROVIDER_CODE.test(code) ? `:${code}` : ''}`,
+          // A business refusal in a 2xx answer is definitive.
+          retryable: temporary,
+        };
+      }
+      const segments = getPath(res.body, result?.segments);
       const read = parseMinor(getPath(res.body, result?.cost_minor));
       const readCurrency = getString(res.body, result?.currency);
       const currency = readCurrency && /^[A-Z]{3}$/.test(readCurrency) ? readCurrency : this.spec.cost?.currency;
-      const cost = read ?? (this.spec.cost ? this.spec.cost.per_segment_minor * seg.segments : undefined);
+      const cost = read ?? (this.spec.cost ? this.spec.cost.per_segment_minor * localSegments : undefined);
       // A cost is recorded only with its currency (amount + currency rule, m3).
       return {
         status: 'envoye',
         provider_ref: getString(res.body, result?.ref),
+        ...(Number.isSafeInteger(segments) && (segments as number) > 0 ? { segments: segments as number } : {}),
         ...(cost !== undefined && currency ? { cost_minor: cost, currency } : {}),
       };
     } catch (e) {
       this.logger.warn(`${this.name}: envoi impossible (${(e as Error).message})`);
-      return { status: 'echoue', error_code: (e as Error).name === 'TimeoutError' ? 'timeout' : 'network' };
+      return { status: 'echoue', error_code: (e as Error).name === 'TimeoutError' ? 'timeout' : 'network', retryable: true };
     }
   }
 }
+
+/** HTTP codes of a temporary refusal (besides 5xx): timeout, too early, rate limit. */
+const TEMPORARY_HTTP = new Set([408, 425, 429]);
+/** A provider error code is kept only when it is a short identifier (no free text from the network in the journal). */
+const PROVIDER_CODE = /^[A-Za-z0-9_.-]{1,64}$/;

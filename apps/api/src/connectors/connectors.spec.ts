@@ -585,9 +585,9 @@ describe('ConnectorMessageProvider (SMS through any aggregator)', () => {
 
   it('reports HTTP and network failures without throwing', async () => {
     const { p } = provider([{ status: 503 }, new TypeError('fetch failed'), Object.assign(new Error('t'), { name: 'TimeoutError' })]);
-    expect(await p.send('+237690000001', 'x')).toEqual({ status: 'echoue', error_code: 'http_503' });
-    expect(await p.send('+237690000001', 'x')).toEqual({ status: 'echoue', error_code: 'network' });
-    expect(await p.send('+237690000001', 'x')).toEqual({ status: 'echoue', error_code: 'timeout' });
+    expect(await p.send('+237690000001', 'x')).toEqual({ status: 'echoue', error_code: 'http_503', retryable: true });
+    expect(await p.send('+237690000001', 'x')).toEqual({ status: 'echoue', error_code: 'network', retryable: true });
+    expect(await p.send('+237690000001', 'x')).toEqual({ status: 'echoue', error_code: 'timeout', retryable: true });
   });
 });
 

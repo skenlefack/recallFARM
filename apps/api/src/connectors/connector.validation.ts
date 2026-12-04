@@ -1,4 +1,4 @@
-import { AuthSpec, ConnectorSpec, InboundAuthSpec, ProvidersConfig, RequestSpec } from './connector.types';
+import { AuthSpec, ConnectorSpec, InboundAuthSpec, ProvidersConfig, RequestSpec, SmsSendSpec } from './connector.types';
 import { envRefs, usesVar } from './template';
 
 const NAME = /^[a-z0-9][a-z0-9_-]{1,40}$/;
@@ -69,10 +69,32 @@ function checkRequest(r: RequestSpec | undefined, where: string, c: ConnectorSpe
   checkAuth(r.auth, `${where}.auth`, errs);
 }
 
+const intIn = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+
+/** Response paths and retry policy of a message send. */
+function checkSendExtras(send: SmsSendSpec, where: string, errs: string[]) {
+  if (isObj(send.result))
+    for (const k of ['ref', 'cost_minor', 'currency', 'segments', 'error_code'] as const) {
+      const v = send.result[k];
+      if (v !== undefined && typeof v !== 'string') errs.push(`${where}.result.${k}: chemin texte attendu`);
+    }
+  const r = send.retry;
+  if (r === undefined) return;
+  if (!isObj(r)) return void errs.push(`${where}.retry: objet attendu`);
+  if (!intIn(r.max_attempts, 1, 5)) errs.push(`${where}.retry.max_attempts: entier entre 1 et 5`);
+  if (r.base_ms !== undefined && !intIn(r.base_ms, 100, 10_000)) errs.push(`${where}.retry.base_ms: entier entre 100 et 10000`);
+  const base = intIn(r.base_ms, 100, 10_000) ? (r.base_ms as number) : 1000;
+  if (r.cap_ms !== undefined && !intIn(r.cap_ms, base, 30_000)) errs.push(`${where}.retry.cap_ms: entier entre base_ms et 30000`);
+  // Each attempt must carry the same idempotency key, or a retry could send the message twice.
+  if (!usesVar([send.url, send.headers, send.body], 'message_id'))
+    errs.push(`${where}.retry: {{message_id}} requis (url, headers ou body) comme cle d'idempotence`);
+}
+
 function checkMessaging(s: ConnectorSpec['sms'], where: string, c: ConnectorSpec, errs: string[]) {
   if (s === undefined) return;
   if (!isObj(s)) return void errs.push(`${where}: objet attendu`);
   checkRequest(s.send, `${where}.send`, c, errs);
+  if (isObj(s.send)) checkSendExtras(s.send, `${where}.send`, errs);
   if (s.cost) {
     if (!Number.isInteger(s.cost.per_segment_minor) || s.cost.per_segment_minor < 0) errs.push(`${where}.cost.per_segment_minor: entier >= 0`);
     if (!ISO4217.test(s.cost.currency ?? '')) errs.push(`${where}.cost.currency: code ISO 4217`);

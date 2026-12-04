@@ -52,9 +52,29 @@ export interface RequestSpec {
   timeout_ms?: number;
 }
 
+/**
+ * Immediate retry of a send that failed for a temporary reason (HTTP 408, 425, 429, 5xx, network error,
+ * timeout). Every attempt carries the same `{{message_id}}`, which the request must send as the provider
+ * idempotency key (checked at start-up): a retry can never send the message twice. Definitive refusals
+ * (other 4xx, business check failed) are never retried. Delay before attempt n+1: min(cap_ms, base_ms * 2^(n-1)).
+ */
+export interface SmsRetrySpec {
+  /** Total attempts, first one included (1 to 5). */
+  max_attempts: number;
+  /** First delay in ms (100 to 10000, default 1000). */
+  base_ms?: number;
+  /** Longest delay in ms (base_ms to 30000, default 4000). */
+  cap_ms?: number;
+}
+
 export interface SmsSendSpec extends RequestSpec {
-  /** Paths read in the response. A cost is kept only with a currency (`currency` path, or `cost.currency`). */
-  result?: { ref?: JsonPath; cost_minor?: JsonPath; currency?: JsonPath };
+  /**
+   * Paths read in the response. A cost is kept only with a currency (`currency` path, or `cost.currency`).
+   * `segments`: number of SMS parts billed by the provider. `error_code`: provider error code of a refusal,
+   * kept after the HTTP code (`http_400:INVALID_PHONE_NUMBER`).
+   */
+  result?: { ref?: JsonPath; cost_minor?: JsonPath; currency?: JsonPath; segments?: JsonPath; error_code?: JsonPath };
+  retry?: SmsRetrySpec;
 }
 
 export interface CostSpec {
