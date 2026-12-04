@@ -1,4 +1,4 @@
-// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.6.0) : structure, securite par role,
+// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.6.1) : structure, securite par role,
 // DTO stricts, secrets en ecriture seule, argent en entier, codes PAY-* de l'ADR documentes, charges utiles
 // valides/invalides contre les schemas du fragment.
 import { test } from 'node:test';
@@ -14,13 +14,13 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) =>
   Object.entries(item).filter(([m]) => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map(([method, op]) => ({ path, method, op })));
 const label = ({ method, path }) => `${method.toUpperCase()} ${path}`;
 
-test('structure : OpenAPI 3.1, version 0.6.0, operationId uniques, 31 operations', () => {
+test('structure : OpenAPI 3.1, version 0.6.1, operationId uniques, 34 operations', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.6.0');
+  assert.equal(F.info.version, '0.6.1');
   const ids = OPS.map((o) => o.op.operationId);
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.every(Boolean));
-  assert.equal(OPS.length, 31);
+  assert.equal(OPS.length, 34);
 });
 
 test('structure : tous les $ref se resolvent, y compris le fichier du descripteur', () => {
@@ -53,7 +53,7 @@ test('securite par role : les ecritures admin (versions, secrets, tests, routage
   const ecritures = OPS.filter((o) => o.path.startsWith('/v1/admin') && o.method !== 'get');
   assert.ok(ecritures.length >= 15);
   // Exceptions : lancer un test de connexion/solde et interroger un paiement (existant) restent ouverts a ops.
-  const avecOps = new Set(['PaymentAggregatorTests_run', 'AdminPayments_check']);
+  const avecOps = new Set(['PaymentAggregatorTests_run', 'AdminPayments_check', 'AdminNotifications_read']);
   for (const o of ecritures) {
     const attendu = avecOps.has(o.op.operationId) ? ['platform_admin', 'ops'] : ['platform_admin'];
     assert.deepEqual(o.op['x-roles'], attendu, label(o));
@@ -211,7 +211,7 @@ test('M2 : PaymentRoutingView expose file_routing, countries et warnings structu
   }
   assert.ok(V.errors({ ...routingView, warnings: ['texte libre'] }, schema('PaymentRoutingView')).length > 0, 'plus de chaines libres');
   assert.ok(V.errors({ ...routingView, file_routing: [{ country: null, method: 'mtn_momo', connector: 'nokash' }] }, schema('PaymentRoutingView')).length > 0, 'shadowed requis');
-  assert.deepEqual([...enumOf('RoutingWarningView', 'code')].sort(), ['agregateur_inutilisable', 'aucune_route', 'moyen_non_couvert', 'route_fichier_masquee', 'saisie_payeur_non_supportee']);
+  assert.deepEqual([...enumOf('RoutingWarningView', 'code')].sort(), ['agregateur_inutilisable', 'aucune_route', 'moyen_non_couvert', 'route_fichier_masquee']);
   assert.ok(V.errors({ code: 'autre', country: null, method: null, aggregator: null, message: 'x' }, schema('RoutingWarningView')).length > 0);
 });
 
@@ -291,4 +291,59 @@ test('ecarts du code integres : no-store sur les secrets, PAY-AGG-INTEGRITY et V
   assert.match(JSON.stringify(F.paths['/v1/admin/payment-aggregators/{code}/versions/{version}/submit']), /PAY-AGG-VALIDATOR-INCOMPLETE/);
   assert.deepEqual(V.errors({ received: { amount_minor: 100, currency: 'XAF' } }, schema('PaymentEventView')), []);
   assert.ok(V.errors({ received: { amount_minor: 1.5, currency: 'XAF' } }, schema('PaymentEventView')).length > 0);
+});
+
+// ---- 0.6.1 (decisions PO du 2026-12-05 : Q-PAY-28, Q-PAY-29, Q-PAY-33) ----
+test('0.6.1 : x-changelog dit que 0.6.0 n a ete implemente par personne', () => {
+  const c = F['x-changelog'].find((e) => e.version === '0.6.1');
+  assert.ok(c && c.changes.length >= 3);
+  assert.match(c.compatibility, /0\.6\.0/);
+});
+
+test('Q-PAY-28 : notifications des autres administrateurs (liste, non lues, lecture), portee = soi-meme', () => {
+  const list = op('AdminNotifications_list');
+  const read = op('AdminNotifications_read');
+  assert.deepEqual(list['x-roles'], ['platform_admin', 'ops']);
+  assert.deepEqual(read['x-roles'], ['platform_admin', 'ops']);
+  assert.match(list.summary, /destinataire/);
+  const view = { id: UUID, action: 'arret_global', entity: 'payment_routing', aggregator: null, version: null, actor_id: UUID, actor_name: 'Awa', reason: 'Incident', created_at: '2026-12-05T08:00:00Z', read_at: null };
+  assert.deepEqual(V.errors(view, schema('AdminNotificationView')), []);
+  assert.deepEqual([...enumOf('AdminNotificationView', 'action')].sort(), ['activation', 'arret_global', 'reprise', 'reprise_globale', 'routage_remplace', 'suspension']);
+  assert.ok(V.errors({ ...view, action: 'creation' }, schema('AdminNotificationView')).length > 0, 'creation ne notifie pas');
+  assert.deepEqual(V.errors({ ids: [UUID] }, schema('AdminNotificationsReadDto')), []);
+  assert.deepEqual(V.errors({ all: true }, schema('AdminNotificationsReadDto')), []);
+  for (const bad of [{}, { ids: [] }, { all: false }, { ids: [UUID], all: true }, { ids: ['x'] }]) {
+    assert.ok(V.errors(bad, schema('AdminNotificationsReadDto')).length > 0, JSON.stringify(bad));
+  }
+  assert.equal(list.responses['200'].headers['Cache-Control'].schema.const, 'no-store');
+  assert.match(JSON.stringify(F['x-notifications']), /rf_payment_admin_changes_total/);
+  assert.equal(F['x-notifications'].retention_days, 90);
+});
+
+test('Q-PAY-29 : remboursement manuel ET automatique retirent les droits ; garder l abonnement exige un motif', () => {
+  const ok = { reason: 'Double paiement', external_ref: 'NK-REF-001', refunded_on: '2026-12-05' };
+  assert.deepEqual(V.errors({ ...ok, keep_subscription: true, keep_reason: 'Geste commercial' }, schema('ManualRefundDto')), []);
+  assert.ok(V.errors({ ...ok, keep_subscription: true }, schema('ManualRefundDto')).length > 0, 'motif obligatoire');
+  assert.ok(V.errors({ ...ok, keep_reason: 'sans objet' }, schema('ManualRefundDto')).length > 0, 'motif sans keep_subscription');
+  assert.deepEqual(V.errors({ reason: 'Double paiement', keep_subscription: true, keep_reason: 'Geste commercial' }, schema('RefundDto')), []);
+  assert.ok(V.errors({ reason: 'Double paiement', keep_subscription: true }, schema('RefundDto')).length > 0);
+  const refund = op('AdminPayments_refund');
+  assert.deepEqual(refund['x-roles'], ['platform_admin']);
+  const eff = { kind: 'droits_retires', subscription_id: UUID, expires_before: '2027-01-05T00:00:00Z', expires_after: '2026-12-05T00:00:00Z', plan_after: 'decouverte', reason: null };
+  assert.deepEqual(V.errors(eff, schema('SubscriptionEffectView')), []);
+  assert.deepEqual([...enumOf('SubscriptionEffectView', 'kind')].sort(), ['a_verifier', 'droits_gardes', 'droits_retires', 'sans_objet']);
+  assert.match(F.components.schemas.SubscriptionEffectView.description, /RG-ABO-01/);
+});
+
+test('Q-PAY-33 : capacites du client par en-tete sur /plans et le checkout ; carte refusee sans capacite', () => {
+  const param = (o) => (o.parameters ?? []).find((p) => p.name === 'X-RF-Client-Capabilities');
+  for (const id of ['Billing_plans', 'Billing_checkout']) {
+    const p = param(op(id));
+    assert.ok(p && p.in === 'header' && p.required !== true, id);
+    assert.match(p.description, /payer_fields.*redirect/); // jetons inconnus ignores (clients futurs) : le motif reste generique
+    assert.ok(new RegExp(p.schema.pattern).test('payer_fields, redirect') && !new RegExp(p.schema.pattern).test('payer_fields;rm'));
+  }
+  assert.match(JSON.stringify(op('Billing_checkout').responses['422']), /PAY-CLIENT-CAPABILITY/);
+  assert.equal(op('Billing_plans').responses['200'].headers.Vary.schema.const, 'X-RF-Client-Capabilities');
+  assert.ok(!enumOf('RoutingWarningView', 'code').includes('saisie_payeur_non_supportee'), 'remplace par le filtrage par capacite');
 });

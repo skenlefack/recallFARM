@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — agregateurs de paiement configurables (fragment ADR-017)",
-    "version": "0.6.0",
-    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache A-02 apres B-07 (le fichier genere reste la source finale). Les chemins existants modifies (checkout, plans, check) sont decrits en entier ci-dessous avec leurs nouveaux schemas. x-roles : roles de plateforme autorises (platform_admin a toujours acces). Toute erreur suit ErrorView ; details.rule porte le code PAY-*. Les $ref vers schemas/ sont relatifs a docs/contracts. 0.6.0 (A-02, 2026-12-04) est INCOMPATIBLE avec 0.5.0 (PaymentRoutingView.warnings structure, file_routing et countries requis, shadowed_by_admin remplace par masks_file_connector, actions de routage sorties du journal par agregateur) : le seul client est l'administration web livree dans la meme vague. Voir x-changelog et ADR-017 « Decisions A-02 »."
+    "version": "0.6.1",
+    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache A-02 apres B-07 (le fichier genere reste la source finale). Les chemins existants modifies (checkout, plans, check) sont decrits en entier ci-dessous avec leurs nouveaux schemas. x-roles : roles de plateforme autorises (platform_admin a toujours acces). Toute erreur suit ErrorView ; details.rule porte le code PAY-*. Les $ref vers schemas/ sont relatifs a docs/contracts. 0.6.0 (A-02, 2026-12-04) est INCOMPATIBLE avec 0.5.0 (PaymentRoutingView.warnings structure, file_routing et countries requis, shadowed_by_admin remplace par masks_file_connector, actions de routage sorties du journal par agregateur) : le seul client est l'administration web livree dans la meme vague. Voir x-changelog et ADR-017 « Decisions A-02 ». 0.6.1 (2026-12-05) : decisions PO Q-PAY-28, Q-PAY-29, Q-PAY-33."
   },
   "servers": [
     {
@@ -1006,7 +1006,7 @@
       ],
       "post": {
         "operationId": "PaymentAggregatorVersions_activate",
-        "summary": "approuvee -> active (l'ancienne active -> retiree) ; incremente payment_config_state.generation. Une version retiree se reactive apres une nouvelle approbation (retour arriere).",
+        "summary": "approuvee -> active (l'ancienne active -> retiree) ; incremente payment_config_state.generation. Une version retiree se reactive apres une nouvelle approbation (retour arriere). Notifie les autres administrateurs (Q-PAY-28, x-notifications).",
         "tags": [
           "payment-aggregators"
         ],
@@ -1695,7 +1695,7 @@
       ],
       "post": {
         "operationId": "PaymentAggregators_suspend",
-        "summary": "Arret d'urgence : plus aucun nouveau paiement par cet agregateur (repli sur la route suivante). Rappels, statuts et remboursements continuent. Un seul administrateur, motif obligatoire. Deja suspendu : 200 idempotent, rien d’ecrit.",
+        "summary": "Arret d'urgence : plus aucun nouveau paiement par cet agregateur (repli sur la route suivante). Rappels, statuts et remboursements continuent. Un seul administrateur, motif obligatoire. Deja suspendu : 200 idempotent, rien d’ecrit. Notifie les autres administrateurs (Q-PAY-28, x-notifications).",
         "tags": [
           "payment-aggregators"
         ],
@@ -1787,7 +1787,7 @@
       ],
       "post": {
         "operationId": "PaymentAggregators_resume",
-        "summary": "Reprise sur la version active deja approuvee",
+        "summary": "Reprise sur la version active deja approuvee Notifie les autres administrateurs (Q-PAY-28, x-notifications).",
         "tags": [
           "payment-aggregators"
         ],
@@ -2021,7 +2021,7 @@
       },
       "put": {
         "operationId": "PaymentRouting_replace",
-        "summary": "Remplace la table entiere (concurrence optimiste par generation). Un administrateur, motif obligatoire (Q-PAY-06). Couverture (PAY-ROUTE-COVERAGE) controlee SEULEMENT quand la base n'a aucune route active (source fichier ou aucune) : pour chaque pays C de countries et chaque entree F de file_routing avec shadowed = false, F.country null ou C, et F.method parmi les moyens de C, la cle 'C:'+F.method est perdue si la nouvelle table n'a aucune route enabled de ce moyen pour C ou pour tout pays (country null) et si la cle n'est pas dans accept_uncovered. Le web fait le meme calcul a partir de file_routing et countries, affiche les cles perdues et renvoie exactement cette liste dans accept_uncovered apres confirmation ; la liste du 422 fait foi. Les avertissements de la reponse (warnings) ne bloquent pas : une route vers un moyen a payer_fields ou redirect est acceptee avec saisie_payeur_non_supportee tant que les clients ne le gerent pas.",
+        "summary": "Remplace la table entiere (concurrence optimiste par generation). Un administrateur, motif obligatoire (Q-PAY-06). Couverture (PAY-ROUTE-COVERAGE) controlee SEULEMENT quand la base n'a aucune route active (source fichier ou aucune) : pour chaque pays C de countries et chaque entree F de file_routing avec shadowed = false, F.country null ou C, et F.method parmi les moyens de C, la cle 'C:'+F.method est perdue si la nouvelle table n'a aucune route enabled de ce moyen pour C ou pour tout pays (country null) et si la cle n'est pas dans accept_uncovered. Le web fait le meme calcul a partir de file_routing et countries, affiche les cles perdues et renvoie exactement cette liste dans accept_uncovered apres confirmation ; la liste du 422 fait foi. Les avertissements de la reponse (warnings) ne bloquent jamais. Une route vers un moyen a payer_fields ou redirect est acceptee : seuls les clients qui declarent ces capacites le proposent (Q-PAY-33). Notifie les autres administrateurs (Q-PAY-28).",
         "tags": [
           "payment-aggregators"
         ],
@@ -2107,7 +2107,7 @@
     "/v1/admin/payment-routing/halt": {
       "post": {
         "operationId": "PaymentRouting_halt",
-        "summary": "Arret global des nouveaux paiements (checkout -> 422 PAY-SUSPENDED) ; rappels, statuts, remboursements continuent Idempotent ; journal routage (arret_global / reprise_globale). Notification des autres administrateurs non livree (Q-PAY-28).",
+        "summary": "Arret global des nouveaux paiements (checkout -> 422 PAY-SUSPENDED) ; rappels, statuts, remboursements continuent Idempotent ; journal routage (arret_global / reprise_globale). Notifie les autres administrateurs (Q-PAY-28, x-notifications).",
         "tags": [
           "payment-aggregators"
         ],
@@ -2178,7 +2178,7 @@
     "/v1/admin/payment-routing/resume": {
       "post": {
         "operationId": "PaymentRouting_resume",
-        "summary": "Fin de l'arret global Idempotent ; journal routage (arret_global / reprise_globale). Notification des autres administrateurs non livree (Q-PAY-28).",
+        "summary": "Fin de l'arret global Idempotent ; journal routage (arret_global / reprise_globale). Notifie les autres administrateurs (Q-PAY-28, x-notifications).",
         "tags": [
           "payment-aggregators"
         ],
@@ -2365,7 +2365,7 @@
             }
           },
           "422": {
-            "description": "PAY-SUSPENDED, PAY-LIMIT, VALIDATION_ERROR (payer_name/payer_email exiges ou invalides apres normalisation), plus les 422 existants",
+            "description": "PAY-SUSPENDED, PAY-LIMIT, VALIDATION_ERROR (payer_name/payer_email exiges ou invalides apres normalisation), plus les 422 existants ; PAY-CLIENT-CAPABILITY (details.method, details.missing = capacites manquantes) : moyen qui exige une capacite que le client ne declare pas (Q-PAY-33).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2384,13 +2384,29 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-RF-Client-Capabilities",
+            "in": "header",
+            "required": false,
+            "description": "Capacites de paiement du client, separees par des virgules, sans casse, jetons inconnus ignores : payer_fields (sait demander nom et courriel du payeur), redirect (sait ouvrir la page de l'agregateur et revenir). Un moyen dont la variante a des payer_fields exige payer_fields ; un moyen a redirect exige redirect. Absent = aucune capacite : les anciens clients ne voient pas la carte. Mobile : envoye a partir de la version qui livre M-02 ; site web : seulement apres Q-WEB-PAY-05.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[A-Za-z_]+( *, *[A-Za-z_]+)*$",
+              "examples": [
+                "payer_fields,redirect"
+              ]
+            }
+          }
+        ]
       }
     },
     "/v1/plans": {
       "get": {
         "operationId": "Billing_plans",
-        "summary": "MODIFIE : payment_methods = moyens du pack pays ayant au moins une route active pour ce pays ; chaque moyen dit ce que le payeur doit fournir",
+        "summary": "MODIFIE : payment_methods = moyens du pack pays ayant au moins une route active pour ce pays ; chaque moyen dit ce que le payeur doit fournir ; un moyen qui exige une capacite (payer_fields, redirect) absente de X-RF-Client-Capabilities n'est pas propose (Q-PAY-33).",
         "tags": [
           "billing"
         ],
@@ -2402,6 +2418,20 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Z]{2}$"
+            }
+          },
+          {
+            "name": "X-RF-Client-Capabilities",
+            "in": "header",
+            "required": false,
+            "description": "Capacites de paiement du client, separees par des virgules, sans casse, jetons inconnus ignores : payer_fields (sait demander nom et courriel du payeur), redirect (sait ouvrir la page de l'agregateur et revenir). Un moyen dont la variante a des payer_fields exige payer_fields ; un moyen a redirect exige redirect. Absent = aucune capacite : les anciens clients ne voient pas la carte. Mobile : envoye a partir de la version qui livre M-02 ; site web : seulement apres Q-WEB-PAY-05.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[A-Za-z_]+( *, *[A-Za-z_]+)*$",
+              "examples": [
+                "payer_fields,redirect"
+              ]
             }
           }
         ],
@@ -2427,6 +2457,15 @@
                       }
                     }
                   ]
+                }
+              }
+            },
+            "headers": {
+              "Vary": {
+                "description": "La liste depend des capacites declarees (caches partages)",
+                "schema": {
+                  "type": "string",
+                  "const": "X-RF-Client-Capabilities"
                 }
               }
             }
@@ -2519,7 +2558,7 @@
       ],
       "post": {
         "operationId": "AdminPayments_manualRefund",
-        "summary": "Pilote (decision PO 2026-12-04) : enregistre un remboursement fait hors RecallFarm (console de l’agregateur), sans appel. confirme -> rembourse ; abonnement non touche au pilote (Q-PAY-29). Idempotent : meme paiement et meme external_ref = meme reponse 200, rien d’ecrit deux fois.",
+        "summary": "Pilote (decision PO 2026-12-04) : enregistre un remboursement fait hors RecallFarm (console de l’agregateur), sans appel. confirme -> rembourse ; retire par defaut la periode payee (Q-PAY-29, SubscriptionEffectView), sauf keep_subscription. Idempotent : meme paiement et meme external_ref = meme reponse 200, rien d’ecrit deux fois. Journal (audit_log, entity subscription, entity_id = abonnement) dans la meme transaction : droits_retires (diff {payment_id, period, expires_before, expires_after, grace_before, grace_after, plan_after}) ou droits_gardes (diff {payment_id, reason = keep_reason}).",
         "tags": [
           "payment-aggregators"
         ],
@@ -2600,7 +2639,7 @@
             }
           },
           "422": {
-            "description": "Statut non remboursable (details.rule : PAY-REFUND-STATUS) ; refunded_on anterieure au paiement (VALIDATION_ERROR, fields.refunded_on)",
+            "description": "Statut non remboursable (details.rule : PAY-REFUND-STATUS) ; refunded_on anterieure au paiement (VALIDATION_ERROR, fields.refunded_on) ; keep_reason manquant ou sans keep_subscription (VALIDATION_ERROR)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2708,6 +2747,304 @@
           }
         }
       }
+    },
+    "/v1/admin/payments/{id}/refund": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "AdminPayments_refund",
+        "summary": "EXISTANT, MODIFIE en 0.6.1 (fusion dans apps/api/openapi.json en A-02-bis) : rembourse un paiement confirme par l'agregateur (journalise ; une relance ne rembourse jamais deux fois). A la confirmation du remboursement, la periode payee est retiree sauf keep_subscription (Q-PAY-29, remplace Q-INT-01) ; le choix est garde dans le paiement des la demande. Journal (audit_log, entity subscription, entity_id = abonnement) dans la meme transaction : droits_retires (diff {payment_id, period, expires_before, expires_after, grace_before, grace_after, plan_after}) ou droits_gardes (diff {payment_id, reason = keep_reason}).",
+        "tags": [
+          "payment-aggregators"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-roles": [
+          "platform_admin"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "PaymentRefundView existant + subscription_effect",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRefundView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role insuffisant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Paiement inconnu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Remboursement deja en cours (details.rule : PAY-REFUND-IN-PROGRESS)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "details.rule : PAY-REFUND-UNSUPPORTED, PAY-REFUND-STATUS, PAY-REFUND-REFUSED, PAY-REFUND-PENDING ; keep_reason manquant ou sans keep_subscription (VALIDATION_ERROR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/notifications": {
+      "parameters": [
+        {
+          "name": "unread_only",
+          "in": "query",
+          "schema": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        {
+          "name": "cursor",
+          "in": "query",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "limit",
+          "in": "query",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          }
+        }
+      ],
+      "get": {
+        "operationId": "AdminNotifications_list",
+        "summary": "Notifications dont l'appelant est le destinataire (jamais celles d'un autre), de la plus recente a la plus ancienne, et nombre de non lues (badge : interroger avec limit=1). Q-PAY-28.",
+        "tags": [
+          "payment-aggregators"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
+        ],
+        "responses": {
+          "200": {
+            "description": "Notifications",
+            "headers": {
+              "Cache-Control": {
+                "description": "Jamais mis en cache",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "unread_count",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AdminNotificationView"
+                      }
+                    },
+                    "unread_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role insuffisant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Curseur illisible (VALIDATION_ERROR, fields.cursor)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/notifications/read": {
+      "post": {
+        "operationId": "AdminNotifications_read",
+        "summary": "Marque comme lues des notifications de l'appelant (ids) ou toutes (all). Idempotent ; rend le nombre de non lues restantes.",
+        "tags": [
+          "payment-aggregators"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminNotificationsReadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Non lues restantes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "unread_count"
+                  ],
+                  "properties": {
+                    "unread_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role insuffisant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Corps invalide (VALIDATION_ERROR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2781,7 +3118,7 @@
         "type": "object"
       },
       "AdminPaymentView": {
-        "description": "Defini dans apps/api/openapi.json (non repete) ; ajouts : connector_version, outcome (une seule tentative, pas de repli : Q-PAY-18).",
+        "description": "Defini dans apps/api/openapi.json (non repete) ; ajouts : connector_version, outcome (une seule tentative, pas de repli : Q-PAY-18). 0.6.1 : subscription_effect (Q-PAY-29).",
         "type": "object",
         "properties": {
           "connector_version": {
@@ -2800,6 +3137,17 @@
               }
             ],
             "description": "Classe de la reponse de l'agregateur a l'initiation"
+          },
+          "subscription_effect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubscriptionEffectView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present apres un remboursement termine (manuel ou automatique) ; null avant."
           }
         }
       },
@@ -4338,6 +4686,39 @@
             "type": "string",
             "format": "date",
             "description": "Date metier YYYY-MM-DD (fuseau du pays)"
+          },
+          "keep_subscription": {
+            "type": "boolean",
+            "default": false,
+            "description": "Geste commercial : garder l'abonnement malgre le remboursement (Q-PAY-29). Exige keep_reason ; journalise (droits_gardes)."
+          },
+          "keep_reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300,
+            "description": "Motif du geste commercial, obligatoire avec keep_subscription, interdit sans."
+          }
+        },
+        "if": {
+          "properties": {
+            "keep_subscription": {
+              "const": true
+            }
+          },
+          "required": [
+            "keep_subscription"
+          ]
+        },
+        "then": {
+          "required": [
+            "keep_reason"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "keep_reason"
+            ]
           }
         }
       },
@@ -4433,10 +4814,9 @@
               "aucune_route",
               "moyen_non_couvert",
               "route_fichier_masquee",
-              "agregateur_inutilisable",
-              "saisie_payeur_non_supportee"
+              "agregateur_inutilisable"
             ],
-            "description": "aucune_route : ni route active en base ni route du fichier non masquee, le checkout est ferme (422 PAY-SUSPENDED). moyen_non_couvert (country, method) : moyen du pack pays sans route utilisable (base : aucune route active du pays ou tout pays ; fichier : aucune route non masquee). route_fichier_masquee (method, aggregator = connecteur) : route du fichier masquee par un agregateur de meme code en base, emis seulement si source = fichier. agregateur_inutilisable (country, method, aggregator) : route active vers un agregateur sans version active, suspendu ou indisponible. saisie_payeur_non_supportee (country, method, aggregator) : route active vers un moyen dont la variante demande payer_fields ou redirect alors que le deploiement declare que les clients ne savent pas encore le payer (PAYMENT_PAYER_FIELDS_READY=false, M-02 et Q-WEB-PAY-05 non livres)."
+            "description": "aucune_route : ni route active en base ni route du fichier non masquee, le checkout est ferme (422 PAY-SUSPENDED). moyen_non_couvert (country, method) : moyen du pack pays sans route utilisable (base : aucune route active du pays ou tout pays ; fichier : aucune route non masquee). route_fichier_masquee (method, aggregator = connecteur) : route du fichier masquee par un agregateur de meme code en base, emis seulement si source = fichier. agregateur_inutilisable (country, method, aggregator) : route active vers un agregateur sans version active, suspendu ou indisponible. (0.6.1 : saisie_payeur_non_supportee retire, la carte n’est proposee qu’aux clients qui declarent la savoir payer, Q-PAY-33.)"
           },
           "country": {
             "type": [
@@ -4714,6 +5094,259 @@
             }
           }
         }
+      },
+      "RefundDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "description": "Remplace RefundDto de apps/api/openapi.json (A-02-bis) : reason inchange, ajout de keep_subscription et keep_reason.",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 300,
+            "examples": [
+              "Double paiement constate par le support"
+            ]
+          },
+          "keep_subscription": {
+            "type": "boolean",
+            "default": false,
+            "description": "Geste commercial : garder l'abonnement malgre le remboursement (Q-PAY-29). Exige keep_reason ; journalise (droits_gardes)."
+          },
+          "keep_reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300,
+            "description": "Motif du geste commercial, obligatoire avec keep_subscription, interdit sans."
+          }
+        },
+        "if": {
+          "properties": {
+            "keep_subscription": {
+              "const": true
+            }
+          },
+          "required": [
+            "keep_subscription"
+          ]
+        },
+        "then": {
+          "required": [
+            "keep_reason"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "keep_reason"
+            ]
+          }
+        }
+      },
+      "SubscriptionEffectView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "subscription_id",
+          "expires_before",
+          "expires_after",
+          "plan_after",
+          "reason"
+        ],
+        "description": "Effet d'un remboursement sur l'abonnement (Q-PAY-29), applique dans la transaction qui fait passer le paiement a rembourse (manuel : a l'enregistrement ; automatique : quand l'agregateur confirme le remboursement, jamais a la demande). droits_retires : la periode du paiement (mensuel : 1 mois, annuel : 1 an, meme calcul calendaire UTC que l’activation) est retranchee de expires_at ; si le resultat est dans le futur, grace_until = expires_at + delai de grace habituel ; sinon expires_at = grace_until = instant du remboursement (aucune grace) et le compte revient a la formule gratuite, donnees conservees et en lecture seule selon RG-ABO-01. droits_gardes : keep_subscription, rien ne change. sans_objet : paiement hors abonnement (purpose test ou autre) ou abonnement introuvable. a_verifier : l'abonnement porte une autre formule que le paiement (changement de formule depuis) : rien n'est retranche, needs_review leve. GET /v1/subscriptions/current reflete aussitot expires_at, grace_until, status (gratuit) et plan ; le jeton signe hors ligne deja delivre reste valable jusqu’a son exp (grace_until ancien) tant que l’appareil ne se resynchronise pas.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "droits_retires",
+              "droits_gardes",
+              "sans_objet",
+              "a_verifier"
+            ]
+          },
+          "subscription_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "expires_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "expires_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "plan_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Formule effective apres le remboursement (code du pack)"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "keep_reason pour droits_gardes"
+          }
+        }
+      },
+      "PaymentRefundView": {
+        "description": "Defini dans apps/api/openapi.json (non repete) ; ajout 0.6.1 : subscription_effect (null tant que le remboursement n’est pas confirme).",
+        "type": "object",
+        "properties": {
+          "subscription_effect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubscriptionEffectView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AdminNotificationView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "action",
+          "entity",
+          "aggregator",
+          "version",
+          "actor_id",
+          "actor_name",
+          "reason",
+          "created_at",
+          "read_at"
+        ],
+        "description": "Changement fait par un AUTRE administrateur (Q-PAY-28). Le detail (avant/apres) est dans le journal du routage ou de l’agregateur.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "action": {
+            "enum": [
+              "routage_remplace",
+              "arret_global",
+              "reprise_globale",
+              "suspension",
+              "reprise",
+              "activation"
+            ]
+          },
+          "entity": {
+            "enum": [
+              "payment_routing",
+              "payment_aggregator"
+            ]
+          },
+          "aggregator": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Code de l'agregateur (suspension, reprise, activation)"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Version activee (activation)"
+          },
+          "actor_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "actor_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nom affiche de l'auteur (null si compte supprime)"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Motif saisi par l’auteur"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "AdminNotificationsReadDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "ids (les siens seulement : un id d’un autre destinataire ou inconnu est ignore, sans erreur ni oracle) OU all: true. Idempotent.",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          "all": {
+            "const": true
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "ids"
+            ],
+            "not": {
+              "required": [
+                "all"
+              ]
+            }
+          },
+          {
+            "required": [
+              "all"
+            ],
+            "not": {
+              "required": [
+                "ids"
+              ]
+            }
+          }
+        ]
       }
     }
   },
@@ -4745,10 +5378,6 @@
       ]
     },
     {
-      "path": "POST /v1/admin/payments/{id}/refund",
-      "change": "Inchange au pilote (422 PAY-REFUND-UNSUPPORTED sans payment.refund) ; futur : 409 PAY-REFUND-UNKNOWN (X6)."
-    },
-    {
       "path": "POST /v1/connectors/{name}/payment",
       "change": "Reponses inchangees (200 ack, 401) ; 401 aussi pour un corps a cle en double."
     },
@@ -4765,9 +5394,33 @@
     {
       "path": "POST /v1/admin/payments/{id}/manual-refund",
       "change": "0.6.0 : 409 PAY-REFUND-REF-USED separe de PAY-REFUND-MANUAL-CONFLICT ; recherche de la reference sur un index (requests.md, A-02)."
+    },
+    {
+      "path": "POST /v1/admin/payments/{id}/refund",
+      "schemas": [
+        "RefundDto",
+        "PaymentRefundView (subscription_effect)"
+      ],
+      "change": "0.6.1 : Q-PAY-29 ; payout futur : 409 PAY-REFUND-UNKNOWN (X6)."
+    },
+    {
+      "path": "GET /v1/subscriptions/current",
+      "change": "0.6.1 : schema inchange ; un remboursement peut avancer expires_at et grace_until et faire passer status a gratuit (Q-PAY-29)."
     }
   ],
   "x-changelog": [
+    {
+      "version": "0.6.1",
+      "date": "2026-12-05",
+      "task": "A-02 (decisions PO du 2026-12-05)",
+      "breaking": false,
+      "compatibility": "0.6.0 n'a ete implemente par aucun client ni par le serveur (BE-A02 et W-A02 ouvertes au 2026-12-05) : le retrait de saisie_payeur_non_supportee et de PAYMENT_PAYER_FIELDS_READY est sans effet ; tout le reste est un ajout.",
+      "changes": [
+        "Q-PAY-28 : GET /v1/admin/notifications et POST /v1/admin/notifications/read (destinataire = l'appelant) ; table admin_notifications (migration 1761500000022, retention 90 jours) ; compteur rf_payment_admin_changes_total{action} et alerte PaymentAdminChange (x-notifications).",
+        "Q-PAY-29 : un remboursement manuel ou automatique retire la periode payee (SubscriptionEffectView) ; keep_subscription + keep_reason ; POST /v1/admin/payments/{id}/refund decrit en entier (RefundDto, a fusionner dans openapi.json en A-02-bis). Remplace Q-INT-01.",
+        "Q-PAY-33 : en-tete X-RF-Client-Capabilities (payer_fields, redirect) sur GET /v1/plans et le checkout ; un moyen qui exige une capacite non declaree n'est pas propose et le checkout repond 422 PAY-CLIENT-CAPABILITY ; Vary sur /plans. Remplace l'avertissement saisie_payeur_non_supportee (retire)."
+      ]
+    },
     {
       "version": "0.6.0",
       "date": "2026-12-04",
@@ -4787,5 +5440,23 @@
         "Ecarts du code integres (B-03, S-04, revue S-04, B-07) : PAY-AGG-INTEGRITY, PAY-AGG-VALIDATOR-INCOMPLETE, PAY-AGG-TEMPLATE, details de PAY-AGG-SECRET-FORMAT et PAY-AGG-ENV-MISSING, 404 et 429 des secrets, Cache-Control no-store, suspend idempotent, Health sans horodatages au pilote."
       ]
     }
-  ]
+  ],
+  "x-notifications": {
+    "decision": "Q-PAY-28 (PO, 2026-12-05)",
+    "actions": [
+      "routage_remplace",
+      "arret_global",
+      "reprise_globale",
+      "suspension",
+      "reprise",
+      "activation"
+    ],
+    "recipients": "Tous les utilisateurs actifs (deleted_at NULL) qui ont platform_admin ou ops, sauf l'auteur. Les roles de plateforme valent pour tout le deploiement et un deploiement n'a qu'une organisation exploitante : c'est la portee « meme entreprise ». Un deploiement multi-exploitants demandera une colonne de portee (lot ulterieur).",
+    "write": "Une ligne admin_notifications par destinataire, inseree dans la transaction de l'ecriture et de sa ligne audit_log ; une operation sans effet (arret deja actif, suspension deja faite) ne notifie pas.",
+    "retention_days": 90,
+    "retention": "Purge quotidienne des lignes de plus de 90 jours, lues ou non ; audit_log reste la trace permanente.",
+    "metric": "rf_payment_admin_changes_total{action} incremente apres la validation de la transaction (action = une valeur de actions ; ni acteur ni code en etiquette).",
+    "alert": "PaymentAdminChange : sum by (action) (increase(rf_payment_admin_changes_total[5m])) > 0, severite info, canal d’exploitation existant ; texte sans motif ni nom (le detail est dans la console).",
+    "table": "admin_notifications(id uuid, recipient_id uuid -> users ON DELETE CASCADE, action text CHECK, entity text, entity_id uuid NULL, aggregator_code text NULL, version int NULL, actor_id uuid NULL, reason text NULL, read_at timestamptz NULL, created_at, updated_at, deleted_at, sync_version, client_rev) ; index (recipient_id, created_at DESC, id DESC), partiel (recipient_id) WHERE read_at IS NULL AND deleted_at IS NULL, (created_at) pour la purge ; jamais synchronisee vers le mobile."
+  }
 }
