@@ -11,7 +11,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { AggregatorTemplateRef, validateAggregatorDescriptor } from './aggregator-validation';
-import { toContract05 } from '../testing/nokash-kit';
 
 /** Keywords read by the interpreter; any other keyword makes it throw (see KNOWN). */
 interface SchemaObject {
@@ -54,20 +53,8 @@ function asSchema(v: unknown): Schema {
 }
 
 const ROOT = join(__dirname, '../../../..');
-/** payer_fields of contract 0.5.0 (closed `format`, `pattern` refused); a no-op once the architect's schema is merged. */
-function schemaContract05(raw: Record<string, unknown>): Record<string, unknown> {
-  const defs = raw.$defs as Record<string, { properties: Record<string, { items: { properties: Record<string, unknown>; required: string[] } }> }>;
-  const items = defs.methodVariant.properties.payer_fields.items;
-  if ('format' in items.properties) return raw;
-  delete items.properties.pattern;
-  items.properties.format = { enum: ['ascii_alnum_space', 'digits', 'phone_e164', 'email'] };
-  items.properties.min_length = { type: 'integer', minimum: 1, maximum: 254 };
-  items.required = ['name', 'format'];
-  return raw;
-}
-const SCHEMA = asSchema(schemaContract05(JSON.parse(readFileSync(join(ROOT, 'docs/contracts/schemas/agregateur-descripteur.schema.json'), 'utf8'))));
-// Template and schema of contract 0.5.0 (feat/P1.2v2-architecte): no-ops once the architect's files are merged.
-const MODEL = toContract05(JSON.parse(readFileSync(join(ROOT, 'infra/providers/modeles/nokash.json'), 'utf8'))) as unknown as {
+const SCHEMA = asSchema(JSON.parse(readFileSync(join(ROOT, 'docs/contracts/schemas/agregateur-descripteur.schema.json'), 'utf8')));
+const MODEL = JSON.parse(readFileSync(join(ROOT, 'infra/providers/modeles/nokash.json'), 'utf8')) as unknown as {
   fields: AggregatorTemplateRef['fields'];
   secret_paths: string[];
   descriptor: Record<string, unknown>;

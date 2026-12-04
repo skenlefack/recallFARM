@@ -22,7 +22,7 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- voir ci-dessus
 type TestDoc = Record<string, any>;
 
-// Template of contract 0.5.0 (format ferme, redirect_hosts checkout.nokash.co, solde sans result) : see toContract05.
+// Template of contract 0.5.0 (format ferme, redirect_hosts checkout.nokash.co, solde sans result).
 const MODEL = loadModel() as unknown as {
   fields: AggregatorTemplateRef['fields'];
   secret_paths: string[];
