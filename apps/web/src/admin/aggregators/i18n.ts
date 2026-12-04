@@ -1,5 +1,6 @@
 import { extendDict } from '../../lib/i18n';
 import { AGG_EN } from './i18n-en';
+import { ROUTING_FR } from './routing-i18n';
 
 /** Textes des ecrans « Agregateurs » (ADR-017 D9), par cles. Francais par defaut, anglais prepare. */
 export const AGG_FR: Record<string, string> = {
@@ -261,6 +262,7 @@ export const AGG_FR: Record<string, string> = {
   'agg.rule.PAY-AGG-ENV-FORBIDDEN': 'Une variable d’environnement du descripteur n’est pas autorisée.',
   'agg.rule.PAY-AGG-SECRET-REF': 'Une référence de secret est placée à un endroit non prévu par le modèle.',
   'agg.rule.PAY-AGG-INVALID': 'Le descripteur est invalide.',
+  ...ROUTING_FR,
 };
 
 export { AGG_EN };

@@ -79,6 +79,8 @@ export function ReasonDialog({
   error,
   onConfirm,
   onClose,
+  children,
+  confirmDisabled,
 }: {
   open: boolean;
   title: string;
@@ -93,6 +95,9 @@ export function ReasonDialog({
   error: unknown;
   onConfirm: (reason: string) => void;
   onClose: () => void;
+  /** Contenu en plus du motif (ex. une case a cocher). */
+  children?: ReactNode;
+  confirmDisabled?: boolean;
 }) {
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
@@ -122,7 +127,7 @@ export function ReasonDialog({
           <button type="button" className="btn btn-ghost" onClick={onClose}>
             {t('agg.cancel')}
           </button>
-          <button type="submit" form={formId} className={danger ? 'btn btn-danger' : 'btn btn-primary'} disabled={pending} aria-busy={pending}>
+          <button type="submit" form={formId} className={danger ? 'btn btn-danger' : 'btn btn-primary'} disabled={pending || confirmDisabled} aria-busy={pending}>
             {pending ? t('agg.busy') : confirmLabel}
           </button>
         </>
@@ -136,6 +141,7 @@ export function ReasonDialog({
             {touched && short ? tooShort : help}
           </span>
         </div>
+        {children}
         <ActionError error={error} />
       </form>
     </Dialog>

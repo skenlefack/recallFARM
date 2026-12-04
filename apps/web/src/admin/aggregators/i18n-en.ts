@@ -1,3 +1,4 @@
+import { ROUTING_EN } from './routing-i18n';
 /** English texts of the « Aggregators » screens (same keys as the French dictionary in i18n.ts). */
 export const AGG_EN: Record<string, string> = {
   'agg.import.button': 'Import from the environment',
@@ -258,4 +259,5 @@ export const AGG_EN: Record<string, string> = {
   'agg.rule.PAY-AGG-ENV-FORBIDDEN': 'An environment variable in the descriptor is not allowed.',
   'agg.rule.PAY-AGG-SECRET-REF': 'A secret reference is placed where the template does not allow it.',
   'agg.rule.PAY-AGG-INVALID': 'The descriptor is invalid.',
+  ...ROUTING_EN,
 };
