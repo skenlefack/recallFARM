@@ -177,7 +177,7 @@ export interface CountryMethods {
   methods: { code: string; label: string }[];
 }
 
-export type RoutingWarningCode = 'aucune_route' | 'moyen_non_couvert' | 'route_fichier_masquee' | 'agregateur_inutilisable' | 'saisie_payeur_non_supportee';
+export type RoutingWarningCode = 'aucune_route' | 'moyen_non_couvert' | 'route_fichier_masquee' | 'agregateur_inutilisable';
 
 /** Avertissement du routage : texte traduit par `code`, `message` (francais) en repli pour un code inconnu. */
 export interface RoutingWarning {
@@ -302,4 +302,31 @@ export const routingApi = {
   halt: (reason: string) => http.post<RoutingView>('/admin/payment-routing/halt', { reason }),
   resume: (reason: string) => http.post<RoutingView>('/admin/payment-routing/resume', { reason }),
   journal: (cursor?: string) => http.get<List<RoutingJournalEntry>>('/admin/payment-routing/journal', { cursor }),
+};
+
+/** Changement du paiement fait par un AUTRE administrateur (fragment 0.6.1, Q-PAY-28) ; le detail est au journal concerne. */
+export interface AdminNotification {
+  id: string;
+  action: 'routage_remplace' | 'arret_global' | 'reprise_globale' | 'suspension' | 'reprise' | 'activation' | (string & {});
+  entity: 'payment_routing' | 'payment_aggregator' | (string & {});
+  aggregator: string | null;
+  version: number | null;
+  actor_id: string | null;
+  actor_name: string | null;
+  reason: string | null;
+  created_at: string;
+  read_at: string | null;
+}
+
+export interface NotificationsPage {
+  data: AdminNotification[];
+  unread_count: number;
+  next_cursor: string | null;
+}
+
+export const notificationsApi = {
+  /** Les siennes seulement, de la plus recente a la plus ancienne ; `limit: 1` suffit pour le badge. */
+  list: (q: { unread_only?: boolean; cursor?: string; limit?: number } = {}) => http.get<NotificationsPage>('/admin/notifications', q),
+  /** Marque des notifications (ids) ou toutes (all) ; rend le nombre de non lues restantes. Idempotent. */
+  read: (body: { ids: string[] } | { all: true }) => http.post<{ unread_count: number }>('/admin/notifications/read', body),
 };

@@ -442,6 +442,7 @@ export interface MockPayment extends Payment {
   error_code: string | null;
   poll: AdminPayment['poll'];
   refund: AdminPayment['refund'];
+  subscription_effect?: AdminPayment['subscription_effect'];
 }
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();

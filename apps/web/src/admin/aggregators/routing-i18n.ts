@@ -1,3 +1,6 @@
+import { NOTIF_EN, NOTIF_FR } from './notif-i18n';
+import { REFUND_EN, REFUND_FR } from './refund-i18n';
+
 /** Textes du routage, de l'arret global, de la creation depuis un modele et du remboursement manuel (ADR-017, W-03). Fusionnes dans AGG_FR et AGG_EN. */
 export const ROUTING_FR: Record<string, string> = {
   'route.nav': 'Routage',
@@ -160,7 +163,6 @@ export const ROUTING_FR: Record<string, string> = {
   'route.warning.moyen_non_couvert': '{country} · {method} : aucune route utilisable, ce moyen n’est pas proposé.',
   'route.warning.route_fichier_masquee': 'La route du fichier pour {method} vers {aggregator} est masquée par un agrégateur du même code : ce moyen n’est pas proposé.',
   'route.warning.agregateur_inutilisable': '{country} · {method} : l’agrégateur {aggregator} est inutilisable (sans version active, arrêté ou indisponible).',
-  'route.warning.saisie_payeur_non_supportee': '{country} · {method} ({aggregator}) : les payeurs ne peuvent pas encore payer par ce moyen.',
   'route.journal.title': 'Journal du routage',
   'route.journal.empty': 'Rien au journal du routage pour le moment.',
   'route.journal.more': 'Voir plus',
@@ -187,6 +189,8 @@ export const ROUTING_FR: Record<string, string> = {
   'agg.rule.PAY-AGG-TEST-KIND': 'Ce test n’existe pas pour cet agrégateur.',
   'agg.rule.PAY-AGG-TEST-KIND.redirection': 'La carte se vérifie par un vrai paiement : le test payant n’est pas possible sur ce moyen.',
   'route.empty.file': 'Aucune route n’est enregistrée ici : le routage du fichier ci-dessous s’applique encore. La première table enregistrée le remplace.',
+  ...NOTIF_FR,
+  ...REFUND_FR,
 };
 
 export const ROUTING_EN: Record<string, string> = {
@@ -350,7 +354,6 @@ export const ROUTING_EN: Record<string, string> = {
   'route.warning.moyen_non_couvert': '{country} · {method}: no usable route, this method is not offered.',
   'route.warning.route_fichier_masquee': 'The file route for {method} to {aggregator} is masked by an aggregator with the same code: this method is not offered.',
   'route.warning.agregateur_inutilisable': '{country} · {method}: aggregator {aggregator} is unusable (no active version, stopped or unavailable).',
-  'route.warning.saisie_payeur_non_supportee': '{country} · {method} ({aggregator}): payers cannot pay with this method yet.',
   'route.journal.title': 'Routing journal',
   'route.journal.empty': 'Nothing in the routing journal yet.',
   'route.journal.more': 'Show more',
@@ -377,4 +380,6 @@ export const ROUTING_EN: Record<string, string> = {
   'agg.rule.PAY-AGG-TEST-KIND': 'This test does not exist for this aggregator.',
   'agg.rule.PAY-AGG-TEST-KIND.redirection': 'The card is checked by a real payment: the paid test is not possible with this method.',
   'route.empty.file': 'No route is saved here: the file routing below still applies. The first table saved replaces it.',
+  ...NOTIF_EN,
+  ...REFUND_EN,
 };

@@ -13,6 +13,7 @@ import FarmDetail from './pages/FarmDetail';
 import Farms from './pages/Farms';
 import Login from './pages/Login';
 import Reminders from './pages/Reminders';
+import Notifications from './pages/Notifications';
 import PaymentRouting from './pages/PaymentRouting';
 import Payments from './pages/Payments';
 import Subscriptions from './pages/Subscriptions';
@@ -71,6 +72,7 @@ export default function AdminApp() {
         <Route path="agregateurs" element={<Aggregators />} />
         <Route path="agregateurs/:code" element={<AggregatorDetail />} />
         <Route path="routage" element={<PaymentRouting />} />
+        <Route path="notifications" element={<Notifications />} />
         <Route path="exports" element={<Exports />} />
         <Route path="utilisateurs" element={<Users />} />
         <Route path="*" element={<AdminNotFound />} />

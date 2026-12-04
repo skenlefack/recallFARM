@@ -7,6 +7,7 @@ import { Dialog, useToast } from '../../components/ui';
 import { money } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { ActionError, aggregatorError } from './common';
+import KeepSubscription, { NO_KEEP, keepFields, keepProblem, type KeepState } from './KeepSubscription';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -36,8 +37,10 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
   const [ref, setRef] = useState('');
   const [date, setDate] = useState('');
   const [touched, setTouched] = useState(false);
+  const [keep, setKeep] = useState<KeepState>(NO_KEEP);
   useEffect(() => {
     if (payment) {
+      setKeep(NO_KEEP);
       setReason('');
       setRef('');
       setDate('');
@@ -46,7 +49,7 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
     }
   }, [payment]);
   const m = useMutation({
-    mutationFn: () => api.adminManualRefund(payment!.id, { reason: reason.trim(), external_ref: ref.trim(), refunded_on: date }),
+    mutationFn: () => api.adminManualRefund(payment!.id, { reason: reason.trim(), external_ref: ref.trim(), refunded_on: date, ...keepFields(keep) }),
     onSuccess: () => {
       toast(t('padm.manual.done'));
       onDone();
@@ -68,7 +71,7 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (bad.reason || bad.ref || bad.date || bad.future || m.isPending || sent.current) return;
+    if (bad.reason || bad.ref || bad.date || bad.future || keepProblem(keep) || m.isPending || sent.current) return;
     sent.current = true; // un double clic ne part qu'une fois, avant meme le rendu suivant
     m.mutate();
   };
@@ -137,6 +140,7 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
             {touched && bad.reason ? t('padm.manual.bad.reason') : (srv?.reason ?? t('padm.manual.reason.help'))}
           </span>
         </div>
+        <KeepSubscription idPrefix="manual" value={keep} onChange={setKeep} showError={touched} serverError={srv?.keep_reason} />
         <ActionError error={refUsed ? null : m.error} hideFields />
       </form>
     </Dialog>

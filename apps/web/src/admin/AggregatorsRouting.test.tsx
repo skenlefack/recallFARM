@@ -14,7 +14,7 @@ import { aggregatorError, aggregatorRights } from './aggregators/common';
 import { ApiError } from '../api/client';
 import { suggestCode } from './aggregators/CreateAggregator';
 import { localToday, manualRefundProblems } from './aggregators/ManualRefund';
-import { coverageKey, coverageLabel, duplicateRoutes, fromDraft, lostCoverage, routeProblems, toDraft } from './pages/PaymentRouting';
+import { coverageKey, coverageLabel, duplicateRoutes, fromDraft, lostCoverage, routeProblems, sortRoutes, toDraft } from './pages/PaymentRouting';
 import { paymentRights } from './pages/Payments';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -97,12 +97,40 @@ describe('droits : platform_admin, ops, support, sans role', () => {
 });
 
 describe('fonctions pures du routage', () => {
-  const r = (country: string | null, method: string, enabled = true) => ({ country, method, aggregator: 'x', priority: 5, enabled });
-  it('cle de couverture et couvertures perdues (seules les routes actives comptent)', () => {
+  const r = (country: string | null, method: string, aggregator = 'x', enabled = true) => ({ country, method, aggregator, priority: 5, enabled });
+  const packs = [
+    { country: 'CM', pack_version: '1', methods: [{ code: 'mtn_momo', label: 'MTN' }, { code: 'orange_money', label: 'OM' }] },
+    { country: 'SN', pack_version: '1', methods: [{ code: 'orange_money', label: 'OM' }, { code: 'wave', label: 'Wave' }] },
+  ];
+  const file = (method: string, shadowed = false) => ({ country: null, method, connector: 'f', shadowed });
+  it('cle de couverture', () => {
     expect(coverageKey({ country: null, method: 'a' })).toBe('*:a');
     expect(coverageKey({ country: 'SN', method: 'a' })).toBe('SN:a');
-    expect(lostCoverage([r(null, 'a'), r('SN', 'b'), r('SN', 'c', false)], [r(null, 'a'), r('SN', 'b', false)])).toEqual(['SN:b']);
-    expect(lostCoverage([r(null, 'a')], [r(null, 'a'), r(null, 'z')])).toEqual([]);
+  });
+  it('couvertures perdues : regle du contrat 0.6.0 (routes du fichier non masquees x pays, cles PAYS:moyen, jamais *)', () => {
+    const view = { routes: [], file_routing: [file('mtn_momo'), file('orange_money')], countries: packs };
+    // rien dans le brouillon : tout ce que le fichier sert dans un pack est perdu, par pays
+    expect(lostCoverage(view, [])).toEqual(['CM:mtn_momo', 'CM:orange_money', 'SN:orange_money']);
+    // une route tout pays couvre tous les pays dont le pack a le moyen
+    expect(lostCoverage(view, [r(null, 'orange_money')])).toEqual(['CM:mtn_momo']);
+    // une route d'un pays ne couvre que ce pays
+    expect(lostCoverage(view, [r('CM', 'mtn_momo'), r('CM', 'orange_money')])).toEqual(['SN:orange_money']);
+    // une route desactivee ne couvre rien
+    expect(lostCoverage(view, [r(null, 'mtn_momo', 'x', false), r(null, 'orange_money')])).toEqual(['CM:mtn_momo']);
+    // un moyen du fichier absent du pack d'un pays n'est pas perdu pour ce pays (wave n'est pas au fichier)
+    expect(lostCoverage(view, [r(null, 'mtn_momo'), r(null, 'orange_money')])).toEqual([]);
+  });
+  it('couvertures perdues : routes du fichier masquees ignorees, rien si la base a deja une route active', () => {
+    expect(lostCoverage({ routes: [], file_routing: [file('mtn_momo', true)], countries: packs }, [])).toEqual([]);
+    expect(lostCoverage({ routes: [r(null, 'mtn_momo', 'x', false)], file_routing: [file('mtn_momo')], countries: packs }, [])).toEqual(['CM:mtn_momo']);
+    expect(lostCoverage({ routes: [r(null, 'mtn_momo')], file_routing: [file('mtn_momo')], countries: packs }, [])).toEqual([]);
+    // une route du fichier qui ne vise qu'un pays n'engage que ce pays
+    expect(lostCoverage({ routes: [], file_routing: [{ country: 'SN', method: 'orange_money', connector: 'f', shadowed: false }], countries: packs }, [])).toEqual(['SN:orange_money']);
+    expect(lostCoverage({ routes: [], file_routing: [file('mtn_momo')], countries: [] }, [])).toEqual([]);
+  });
+  it('tri par priorite croissante : 1 passe en premier, tri stable', () => {
+    const rs = [r(null, 'a', 'p9'), r(null, 'b', 'p1'), r(null, 'c', 'p5'), r(null, 'd', 'p1b')].map((x, i) => ({ ...x, priority: [9, 1, 5, 1][i] }));
+    expect(sortRoutes(rs).map((x) => x.aggregator)).toEqual(['p1', 'p1b', 'p5', 'p9']);
   });
   it('validation d’une ligne : pays, moyen, agregateur, priorite, poids', () => {
     const ok = toDraft({ country: 'CM', method: 'mtn_momo', aggregator: 'nokash', priority: 5 });
@@ -129,16 +157,21 @@ describe('fonctions pures du routage', () => {
     expect(manualRefundProblems({ reason: 'ok!', ref: 'REF', date: '2026-12-02' }, '2026-12-01').future).toBe(true);
     expect(localToday(new Date(2026, 0, 5))).toBe('2026-01-05');
   });
-  it('libelles de couverture lisibles, doublons et messages de regles du contrat 0.5.0', () => {
-    expect(coverageLabel('*:mtn_momo')).toBe('Tous les pays · mtn momo');
+  it('libelles de couverture lisibles, doublons et messages de regles du contrat 0.6.0', () => {
+    expect(coverageLabel('*:mtn_momo')).toBe('Tous les pays · mtn momo'); // sans pack : le code lisible
     expect(coverageLabel('CM:orange_money')).toMatch(/ · orange money$/);
     expect(coverageLabel('CM:orange_money')).not.toContain('CM');
+    const packs = [{ country: 'CM', pack_version: '1', methods: [{ code: 'orange_money', label: 'Orange Money' }] }];
+    expect(coverageLabel('CM:orange_money', packs)).toMatch(/ · Orange Money$/); // libelle du pack
+    expect(coverageLabel('*:orange_money', packs)).toBe('Tous les pays · Orange Money');
     expect(coverageLabel('ZZZZ:x')).toContain('·'); // code de region inconnu du navigateur : le code est garde
     const d = (c: string, m: string, a: string) => toDraft({ country: c || null, method: m, aggregator: a, priority: 5 });
     expect(duplicateRoutes([d('', 'a', 'x'), d('', 'a', 'y'), d('', 'a', 'x'), d('CM', 'a', 'x')])).toEqual([3]);
-    for (const rule of ['PAY-AGG-CODE', 'PAY-AGG-CODE-TAKEN', 'PAY-REFUND-MANUAL-CONFLICT']) {
+    for (const rule of ['PAY-AGG-CODE', 'PAY-REFUND-MANUAL-CONFLICT', 'PAY-AGG-TEST-KIND']) {
       expect(aggregatorError(new ApiError(409, 'CONFLICT', 'brut', undefined, { rule }))).not.toBe('brut');
     }
+    // PAY-AGG-CODE-TAKEN n'existe plus : le serveur emet PAY-AGG-CODE
+    expect(aggregatorError(new ApiError(409, 'CONFLICT', 'brut', undefined, { rule: 'PAY-AGG-CODE-TAKEN' }))).toBe('brut');
   });
   it('anglais complet : meme jeu de cles et aucune valeur vide', () => {
     expect(Object.keys(AGG_EN).sort()).toEqual(Object.keys(AGG_FR).sort());
@@ -151,16 +184,20 @@ describe('fonctions pures du routage', () => {
 });
 
 describe('ecran de routage', () => {
-  it('montre la table, l’avertissement de couverture, les reglages et la regle sans repli', async () => {
+  it('montre la table triee par priorite, les avertissements par code, les reglages et la regle sans repli', async () => {
     openAdmin('/admin/routage');
     const table = await screen.findByRole('table', { name: /routes de paiement par pays/i });
     expect(within(table).getAllByRole('row')).toHaveLength(4);
+    // priorite 1 = la plus haute : elle passe en premier, la 2 ensuite
     expect(within(table).getByLabelText('Pays de la route 1')).toHaveValue('');
     expect(within(table).getByLabelText('Moyen de la route 1')).toHaveValue('mtn_momo');
-    expect(within(table).getByLabelText('Agrégateur de la route 2')).toHaveValue('nokash');
-    expect(within(table).getByLabelText('Priorité de la route 3')).toHaveValue('3');
-    expect(screen.getByText('Moyens sans route')).toBeInTheDocument();
-    expect(screen.getByText('Moyen carte : aucune route active.')).toBeInTheDocument();
+    expect(within(table).getByLabelText('Agrégateur de la route 2')).toHaveValue('orange_direct');
+    expect(within(table).getByLabelText('Priorité de la route 2')).toHaveValue('1');
+    expect(within(table).getByLabelText('Agrégateur de la route 3')).toHaveValue('nokash');
+    expect(within(table).getByLabelText('Priorité de la route 3')).toHaveValue('2');
+    expect(screen.getByText('Points à vérifier')).toBeInTheDocument();
+    expect(screen.getByText(/Carte bancaire : aucune route utilisable/)).toBeInTheDocument();
+    expect(screen.getByText(/l’agrégateur orange_direct est inutilisable|l’agrégateur Orange direct est inutilisable/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Coupure automatique' })).toBeInTheDocument();
     expect(screen.getByText('Fenêtre de mesure (secondes)')).toBeInTheDocument();
     expect(screen.getByText(/Pas de repli automatique/)).toBeInTheDocument();
@@ -173,7 +210,7 @@ describe('ecran de routage', () => {
   it('ajoute une route, valide la saisie, demande un motif, enregistre et recharge', async () => {
     const user = userEvent.setup();
     openAdmin('/admin/routage');
-    await screen.findByRole('table');
+    await screen.findByRole('table', { name: /routes de paiement par pays/i });
     const save = screen.getByRole('button', { name: 'Enregistrer le routage' });
     expect(save).toBeDisabled(); // rien n'a change
     await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
@@ -184,7 +221,7 @@ describe('ecran de routage', () => {
     expect(within(alert).getByText(/Route 4 : le moyen est requis/)).toBeInTheDocument();
     expect(within(alert).getByText(/Route 4 : choisissez un agrégateur/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await user.type(screen.getByLabelText('Moyen de la route 4'), 'carte');
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 4'), 'carte');
     await user.selectOptions(screen.getByLabelText('Agrégateur de la route 4'), 'nokash');
     await user.click(save);
     const dlg = await screen.findByRole('dialog', { name: 'Enregistrer le routage ?' });
@@ -193,54 +230,57 @@ describe('ecran de routage', () => {
     await user.type(within(dlg).getByLabelText('Motif'), 'Ouverture de la carte');
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
     expect(await screen.findByText('Routage enregistré.')).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByText('Moyen carte : aucune route active.')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/Carte bancaire : aucune route utilisable/)).not.toBeInTheDocument());
     expect(screen.getAllByRole('row')).toHaveLength(5);
     expect(screen.getByRole('button', { name: 'Enregistrer le routage' })).toBeDisabled();
   });
 
-  it('un moyen qui ne serait plus couvert demande une confirmation, a refaire pour la liste du serveur', async () => {
+  it('un moyen qui ne serait plus couvert demande une confirmation et part tel quel dans accept_uncovered (cles PAYS:moyen)', async () => {
+    resetAggregators('fichier');
     const user = userEvent.setup();
     openAdmin('/admin/routage');
-    await screen.findByRole('table');
+    await screen.findByText('Routage du fichier');
     const puts: { accept_uncovered?: string[] }[] = [];
     setTransport((m, u, i) => {
       if (m === 'PUT' && u.endsWith('/admin/payment-routing')) puts.push(JSON.parse(String(i.body)));
       return mockTransport(m, u, i);
     });
-    await user.click(screen.getByRole('button', { name: 'Retirer la route 1' })); // tout pays : mtn_momo
+    // le fichier sert mtn_momo et orange_money ; la nouvelle table ne couvre que mtn_momo partout
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 1'), 'mtn_momo');
+    await user.selectOptions(screen.getByLabelText('Agrégateur de la route 1'), 'nokash');
     expect(await screen.findByText('Moyens qui ne seraient plus couverts')).toBeInTheDocument();
-    expect(screen.getAllByTitle('*:mtn_momo').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Tous les pays · mtn momo').length).toBeGreaterThan(0); // texte humain
+    expect(screen.getAllByTitle('CM:orange_money').length).toBeGreaterThan(0);
+    expect(screen.getAllByTitle('SN:orange_money').length).toBeGreaterThan(0);
+    expect(screen.queryByTitle(/^\*:/)).not.toBeInTheDocument(); // jamais « * »
+    expect(screen.queryByTitle('CM:mtn_momo')).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Orange Money/).length).toBeGreaterThan(0); // libelle du pack, pas le code
     await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
     const dlg = await screen.findByRole('dialog');
-    await user.type(within(dlg).getByLabelText('Motif'), 'Retrait volontaire');
+    await user.type(within(dlg).getByLabelText('Motif'), 'Premiere table');
     const confirm = within(dlg).getByRole('button', { name: 'Enregistrer' });
     expect(confirm).toBeDisabled();
-    const box = within(dlg).getByLabelText('Je laisse volontairement ces moyens sans route.');
-    await user.click(box);
+    await user.click(within(dlg).getByLabelText('Je laisse volontairement ces moyens sans route.'));
     expect(confirm).toBeEnabled();
     await user.click(confirm);
-    // le serveur compte par pays (CM:mtn_momo) : la liste change, la confirmation donnee ne vaut plus
-    expect(await within(dlg).findByText(/ne seraient plus couverts : confirmez/)).toBeInTheDocument();
-    expect(within(dlg).getByTitle('CM:mtn_momo')).toBeInTheDocument();
-    expect(box).not.toBeChecked();
-    expect(within(dlg).getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
-    await user.click(box);
-    await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
     expect(await screen.findByText('Routage enregistré.')).toBeInTheDocument();
-    expect(screen.getAllByRole('row')).toHaveLength(3);
-    // corps exacts : d'abord la liste locale, puis seulement celle que le serveur a donnee et que l'admin a reconfirmee
-    expect(puts.map((b) => b.accept_uncovered)).toEqual([['*:mtn_momo'], ['CM:mtn_momo']]);
+    expect(puts.map((b) => b.accept_uncovered)).toEqual([['CM:orange_money', 'SN:orange_money']]);
+    // la table est en base : plus de calcul de couverture ni de tableau du fichier
+    expect(screen.queryByText('Routage du fichier')).not.toBeInTheDocument();
   });
 
   it('le serveur refuse la couverture avec d’autres moyens : case decochee tant que la liste complete n’est pas reconfirmee', async () => {
+    resetAggregators('fichier');
     const user = userEvent.setup();
     openAdmin('/admin/routage');
-    await screen.findByRole('table');
-    await user.click(screen.getByRole('button', { name: 'Retirer la route 1' }));
+    await screen.findByText('Routage du fichier');
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+    await user.selectOptions(screen.getByLabelText('Pays de la route 1'), 'CM');
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 1'), 'mtn_momo');
+    await user.selectOptions(screen.getByLabelText('Agrégateur de la route 1'), 'nokash');
     setTransport((m, u, i) =>
       m === 'PUT' && u.endsWith('/admin/payment-routing')
-        ? Promise.resolve(json(422, { error: { code: 'BUSINESS_RULE', message: 'Couverture', details: { rule: 'PAY-ROUTE-COVERAGE', uncovered: ['SN:orange_money', 'CM:mtn_momo'] } } }))
+        ? Promise.resolve(json(422, { error: { code: 'BUSINESS_RULE', message: 'Couverture', details: { rule: 'PAY-ROUTE-COVERAGE', uncovered: ['SN:orange_money', 'CM:orange_money', 'SN:wave'] } } }))
         : mockTransport(m, u, i),
     );
     await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
@@ -248,20 +288,23 @@ describe('ecran de routage', () => {
     await user.type(within(dlg).getByLabelText('Motif'), 'Essai de couverture');
     await user.click(within(dlg).getByLabelText('Je laisse volontairement ces moyens sans route.'));
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
-    expect(await within(dlg).findByTitle('SN:orange_money')).toBeInTheDocument();
-    expect(within(dlg).getByTitle('CM:mtn_momo')).toBeInTheDocument();
+    expect(await within(dlg).findByTitle('SN:wave')).toBeInTheDocument();
+    expect(within(dlg).getByTitle('SN:orange_money')).toBeInTheDocument();
     expect(within(dlg).getByLabelText('Je laisse volontairement ces moyens sans route.')).not.toBeChecked();
     expect(within(dlg).getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
   });
 
   it('une modification du brouillon efface l’ancienne liste du serveur : le calcul local reprend', async () => {
+    resetAggregators('fichier');
     const user = userEvent.setup();
     openAdmin('/admin/routage');
-    await screen.findByRole('table');
-    await user.click(screen.getByRole('button', { name: 'Retirer la route 1' }));
+    await screen.findByText('Routage du fichier');
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 1'), 'mtn_momo');
+    await user.selectOptions(screen.getByLabelText('Agrégateur de la route 1'), 'nokash');
     setTransport((m, u, i) =>
       m === 'PUT' && u.endsWith('/admin/payment-routing')
-        ? Promise.resolve(json(422, { error: { code: 'BUSINESS_RULE', message: 'Couverture', details: { rule: 'PAY-ROUTE-COVERAGE', uncovered: ['SN:orange_money'] } } }))
+        ? Promise.resolve(json(422, { error: { code: 'BUSINESS_RULE', message: 'Couverture', details: { rule: 'PAY-ROUTE-COVERAGE', uncovered: ['SN:wave'] } } }))
         : mockTransport(m, u, i),
     );
     await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
@@ -269,12 +312,12 @@ describe('ecran de routage', () => {
     await user.type(within(dlg).getByLabelText('Motif'), 'Essai');
     await user.click(within(dlg).getByLabelText('Je laisse volontairement ces moyens sans route.'));
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
-    await within(dlg).findByTitle('SN:orange_money');
+    await within(dlg).findByTitle('SN:wave');
     await user.click(within(dlg).getByRole('button', { name: 'Annuler' }));
-    expect(screen.getAllByTitle('SN:orange_money').length).toBeGreaterThan(0); // liste du serveur affichee
-    await user.selectOptions(screen.getByLabelText('Priorité de la route 2'), '6'); // le brouillon change
-    expect(screen.queryByTitle('SN:orange_money')).not.toBeInTheDocument();
-    expect(screen.getAllByTitle('*:mtn_momo').length).toBeGreaterThan(0); // calcul local
+    expect(screen.getAllByTitle('SN:wave').length).toBeGreaterThan(0); // liste du serveur affichee
+    await user.selectOptions(screen.getByLabelText('Priorité de la route 1'), '6'); // le brouillon change
+    expect(screen.queryByTitle('SN:wave')).not.toBeInTheDocument();
+    expect(screen.getAllByTitle('CM:orange_money').length).toBeGreaterThan(0); // calcul local
   });
 
   it('table modifiee par un autre administrateur : refus a l’enregistrement, la table est rechargee et la ligne ajoutee disparait', async () => {
@@ -282,7 +325,7 @@ describe('ecran de routage', () => {
     openAdmin('/admin/routage');
     await screen.findByRole('table');
     await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
-    await user.type(screen.getByLabelText('Moyen de la route 4'), 'carte');
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 4'), 'carte');
     await user.selectOptions(screen.getByLabelText('Agrégateur de la route 4'), 'nokash');
     expect(screen.getAllByRole('row')).toHaveLength(5);
     bumpRouting(); // un autre administrateur a change la table : la generation du serveur n'est plus celle du brouillon
@@ -301,7 +344,7 @@ describe('ecran de routage', () => {
     openAdmin('/admin/routage');
     await screen.findByRole('table');
     await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
-    await user.type(screen.getByLabelText('Moyen de la route 4'), 'carte');
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 4'), 'carte');
     // arret global : la generation change, pas les routes
     await user.click(screen.getByRole('button', { name: 'Arrêt global' }));
     const dlg = await screen.findByRole('dialog');
@@ -326,8 +369,8 @@ describe('ecran de routage', () => {
     openAdmin('/admin/routage');
     await screen.findByRole('table');
     await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
-    await user.type(screen.getByLabelText('Pays de la route 4'), 'cm');
-    await user.type(screen.getByLabelText('Moyen de la route 4'), 'orange_money');
+    await user.selectOptions(screen.getByLabelText('Pays de la route 4'), 'CM');
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 4'), 'orange_money');
     await user.selectOptions(screen.getByLabelText('Agrégateur de la route 4'), 'nokash');
     await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
     expect(await screen.findByText(/Route 4 : la même route .* existe déjà/)).toBeInTheDocument();
@@ -390,22 +433,37 @@ describe('ecran de routage', () => {
   it('modifier priorite, poids, activation et pays d’une route', async () => {
     const user = userEvent.setup();
     openAdmin('/admin/routage');
-    await screen.findByRole('table');
+    await screen.findByRole('table', { name: /routes de paiement par pays/i });
+    const puts: { routes: Record<string, unknown>[] }[] = [];
+    setTransport((m, u, i) => {
+      if (m === 'PUT' && u.endsWith('/admin/payment-routing')) puts.push(JSON.parse(String(i.body)));
+      return mockTransport(m, u, i);
+    });
+    // ligne 3 : nokash, Cameroun, orange_money, priorite 2
     await user.selectOptions(screen.getByLabelText('Priorité de la route 3'), '7');
     const w = screen.getByLabelText('Poids de la route 3');
     await user.clear(w);
     await user.type(w, '40');
     await user.click(screen.getByLabelText('Route 3 active'));
-    const c = screen.getByLabelText('Pays de la route 1');
-    await user.type(c, 'sn');
-    expect(c).toHaveValue('SN');
+    await user.selectOptions(screen.getByLabelText('Pays de la route 3'), 'SN'); // orange_money existe aussi dans le pack du Senegal
+    expect(screen.getByLabelText('Moyen de la route 3')).toHaveValue('orange_money');
     await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
     const dlg = await screen.findByRole('dialog');
     await user.type(within(dlg).getByLabelText('Motif'), 'Reglage fin');
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
-    // *:mtn_momo est devenu SN:mtn_momo : la couverture de *:mtn_momo est perdue, la case est exigee
-    await waitFor(() => expect(within(dlg).getByRole('button', { name: 'Enregistrer' })).toBeDisabled());
-    expect(within(dlg).getByTitle('*:mtn_momo')).toBeInTheDocument();
+    expect(await screen.findByText('Routage enregistré.')).toBeInTheDocument();
+    expect(puts[0].routes).toContainEqual({ country: 'SN', method: 'orange_money', aggregator: 'nokash', priority: 7, weight: 40, enabled: false });
+  });
+
+  it('changer le pays retire un moyen que le pack du nouveau pays ne propose pas', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/routage');
+    await screen.findByRole('table', { name: /routes de paiement par pays/i });
+    expect(screen.getByLabelText('Moyen de la route 1')).toHaveValue('mtn_momo');
+    await user.selectOptions(screen.getByLabelText('Pays de la route 1'), 'SN'); // pas de mtn_momo au Senegal
+    expect(screen.getByLabelText('Moyen de la route 1')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
+    expect(await screen.findByText(/Route 1 : le moyen est requis/)).toBeInTheDocument();
   });
 
   it('chargement, erreur avec reessai et table vide', async () => {
@@ -531,10 +589,10 @@ describe('creation depuis un modele', () => {
     await user.type(within(dlg).getByLabelText(/Identifiant marchand/), 'rf');
     // le serveur voit un code que la liste ne montrait pas
     setTransport((m, u, i) =>
-      m === 'POST' && u.endsWith('/admin/payment-aggregators') ? Promise.resolve(json(409, { error: { code: 'CONFLICT', message: 'Pris', details: { rule: 'PAY-AGG-CODE' } } })) : mockTransport(m, u, i),
+      m === 'POST' && u.endsWith('/admin/payment-aggregators') ? Promise.resolve(json(409, { error: { code: 'CONFLICT', message: 'Pris', details: { rule: 'PAY-AGG-CODE', reason: 'base' } } })) : mockTransport(m, u, i),
     );
     await user.click(within(dlg).getByRole('button', { name: 'Créer le brouillon' }));
-    expect(await within(dlg).findByText('Ce code est déjà utilisé par un autre agrégateur.')).toBeInTheDocument();
+    expect(await within(dlg).findByText(/déjà pris par un agrégateur de la base/)).toBeInTheDocument();
   });
 
   it('chargement des modeles annonce a l’ecran, puis le choix apparait', async () => {
@@ -689,7 +747,7 @@ describe('remboursement manuel (fiche d’un paiement)', () => {
     await user.type(within(dlg).getByLabelText('Date du versement'), '2026-12-01');
     await user.type(within(dlg).getByLabelText('Motif'), 'Conflit');
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer le remboursement' }));
-    expect(await screen.findByText(/déjà remboursé avec une autre référence/)).toBeInTheDocument();
+    expect(await screen.findByText('Ce paiement est déjà remboursé.')).toBeInTheDocument();
     // la fiche ouverte se ferme (elle ne garde pas « Confirmé ») et la liste est rechargee
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(lists).toBeGreaterThan(0));
@@ -737,7 +795,7 @@ describe('anglais', () => {
     expect(await screen.findByRole('table', { name: 'Payment routes by country and method' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Global stop' })).toBeInTheDocument();
     expect(screen.getByText(/No automatic fallback/)).toBeInTheDocument();
-    expect(screen.getByText('Methods without a route')).toBeInTheDocument();
+    expect(screen.getByText('Points to check')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/\broute\.[a-z]+\.[a-z_]+\b/);
     expect(t('padm.manual')).toBe('Manual refund');
     await user.click(screen.getByRole('button', { name: 'Global stop' }));

@@ -9,6 +9,7 @@ import { t } from '../../lib/i18n';
 import { PAYMENT_STATUSES, PAYMENT_TONE, type PayStatus } from '../../lib/payment';
 import { useAuth } from '../auth';
 import ManualRefund from '../aggregators/ManualRefund';
+import KeepSubscription, { NO_KEEP, effectText, keepFields, keepProblem, type KeepState } from '../aggregators/KeepSubscription';
 import { usePageMeta } from '../hooks';
 
 type View = 'payments' | 'reconciliation';
@@ -87,14 +88,16 @@ function RefundDialog({ payment, retry, onClose, onDone }: { payment: AdminPayme
   const toast = useToast();
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
+  const [keep, setKeep] = useState<KeepState>(NO_KEEP);
   useEffect(() => {
     if (payment) {
+      setKeep(NO_KEEP);
       setReason(retry ? (payment.refund?.reason ?? '') : '');
       setTouched(false);
     }
   }, [payment, retry]);
   const m = useMutation({
-    mutationFn: () => api.adminRefundPayment(payment!.id, reason.trim()),
+    mutationFn: () => api.adminRefundPayment(payment!.id, reason.trim(), keepFields(keep)),
     onSuccess: () => {
       toast(t('padm.refund.done'));
       onDone();
@@ -111,7 +114,7 @@ function RefundDialog({ payment, retry, onClose, onDone }: { payment: AdminPayme
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (tooShort || m.isPending) return;
+    if (tooShort || keepProblem(keep) || m.isPending) return;
     m.mutate();
   };
   const close = () => {
@@ -156,6 +159,7 @@ function RefundDialog({ payment, retry, onClose, onDone }: { payment: AdminPayme
             {err ?? t('padm.refund.help')}
           </span>
         </div>
+        <KeepSubscription idPrefix="refund" value={keep} onChange={setKeep} showError={touched} serverError={m.error instanceof ApiError ? m.error.fields?.keep_reason : undefined} />
         {m.error && !reasonErr && <FieldErrors error={m.error} />}
       </form>
     </Dialog>
@@ -190,6 +194,7 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
     onClose();
   };
   const events = p ? eventsOf(p) : [];
+  const effect = p ? (p.subscription_effect ?? p.refund?.subscription_effect ?? null) : null;
   return (
     <>
       <Dialog
@@ -260,6 +265,14 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
                 </dd>
               </div>
             </dl>
+            {effect && (
+              <section aria-labelledby="pay-effect-title">
+                <h3 id="pay-effect-title" className="card-title" style={{ fontSize: 15, marginBottom: 8 }}>
+                  {t('padm.effect.title')}
+                </h3>
+                <p data-effect={effect.kind}>{effectText(effect, p?.refund?.done_at)}</p>
+              </section>
+            )}
             <section aria-labelledby="pay-history-title">
               <h3 id="pay-history-title" className="card-title" style={{ fontSize: 15, marginBottom: 8 }}>
                 {t('padm.history')}

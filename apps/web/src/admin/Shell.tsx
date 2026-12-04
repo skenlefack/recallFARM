@@ -27,6 +27,7 @@ import { initials, num, PLAN_LABEL, ROLE_LABEL, shortName, since } from '../lib/
 import { t } from '../lib/i18n';
 import { useAuth } from './auth';
 import { paymentRights } from './pages/Payments';
+import { useUnreadCount } from './pages/Notifications';
 import { aggregatorRights } from './aggregators/common';
 import { PageMetaCtx, useOpenAlerts, useOrganisation, useOverdueCount, type PageMeta } from './hooks';
 
@@ -112,6 +113,27 @@ export function UserMenu({ roleLabel, onSettings }: { roleLabel: string; onSetti
         </div>
       )}
     </div>
+  );
+}
+
+/** Changements du paiement faits par les autres administrateurs : pastille des non lues, annonce polie, lien vers la liste (W-A02-10). */
+function PaymentChangesButton() {
+  const unread = useUnreadCount(true);
+  const n = unread.data ?? 0;
+  return (
+    <>
+      <Link to="/admin/notifications" className="icon-btn" aria-label={n > 0 ? t('notif.badge.label', { n: String(n) }) : t('notif.badge.none')} title={t('notif.nav')}>
+        <IconReceipt />
+        {n > 0 && (
+          <span className="icon-badge" aria-hidden="true">
+            {n > 99 ? '99+' : n}
+          </span>
+        )}
+      </Link>
+      <span className="sr-only" role="status" aria-live="polite">
+        {n > 0 ? t('notif.live', { n: String(n) }) : ''}
+      </span>
+    </>
   );
 }
 
@@ -416,6 +438,7 @@ export default function AdminShell() {
             <HeaderSearch />
             <div className="header-actions">
               <SyncButton />
+              {aggregatorRights(me).read && <PaymentChangesButton />}
               <NotificationsButton />
               <IconButton label="Aide" onClick={() => setHelp(true)}>
                 <HHelp />

@@ -5,6 +5,7 @@
  */
 import type {
   Aggregator,
+  AdminNotification,
   AggregatorSummary,
   AggregatorTest,
   AggregatorVersion,
@@ -22,6 +23,7 @@ import type {
   TestKind,
 } from '../api/aggregators';
 import type { MockUser } from './db';
+import { newPaymentId } from '../lib/payment';
 
 type HttpErrorCtor = new (status: number, code: string, message: string, fields?: Record<string, string>, details?: Record<string, unknown>) => Error;
 type Ctx = { query: URLSearchParams; body: unknown; user: MockUser | null };
@@ -212,7 +214,7 @@ const COUNTRIES: CountryMethods[] = [
   },
 ];
 
-/** Moyens dont la variante demande payer_fields ou redirect : tant que les clients ne le gerent pas (M-02), une route les vise avec un avertissement. */
+/** Moyens a redirection ou a saisie du payeur (carte) : non testables par paiement_plafonne au pilote (422 PAY-AGG-TEST-KIND, reason redirection). */
 const PAYER_INPUT_METHODS = ['carte'];
 
 /** routing.payment du fichier des fournisseurs : country toujours null (le fichier ne connait pas les pays). `shadowed` se calcule sur la base. */
@@ -274,6 +276,14 @@ const TEMPLATES: PaymentTemplate[] = [
 ];
 
 let db = seed();
+/** Notifications d'administration (fragment 0.6.1) : une ligne par destinataire, jamais l'auteur du changement. */
+const ADMINS: Record<string, string> = { 'u-super': 'Super admin', 'u-admin2': 'Second admin', 'u-ops': 'Équipe exploitation' };
+const seedNotifications = (): (AdminNotification & { to: string })[] => [
+  { id: '00000000-0000-4000-8000-0000000000c3', to: 'u-super', action: 'activation', entity: 'payment_aggregator', aggregator: 'nokash', version: 2, actor_id: A2, actor_name: ADMINS[A2], reason: 'Passage en production', created_at: ago(30), read_at: null },
+  { id: '00000000-0000-4000-8000-0000000000c2', to: 'u-super', action: 'arret_global', entity: 'payment_routing', aggregator: null, version: null, actor_id: A2, actor_name: ADMINS[A2], reason: 'Incident chez un agrégateur', created_at: ago(60 * 25), read_at: null },
+  { id: '00000000-0000-4000-8000-0000000000c1', to: 'u-super', action: 'reprise_globale', entity: 'payment_routing', aggregator: null, version: null, actor_id: A2, actor_name: ADMINS[A2], reason: 'Incident clos', created_at: ago(60 * 24), read_at: ago(60 * 20) },
+];
+let notifications = seedNotifications();
 let routing = seedRouting('base');
 let testRuns = new Map<string, number[]>();
 /** Simule la modification de la table par un autre administrateur (la generation change, une route disparait). */
@@ -285,6 +295,7 @@ export function resetAggregators(routingMode: 'base' | 'fichier' = 'base'): void
   db = seed();
   routing = seedRouting(routingMode);
   testRuns = new Map();
+  notifications = seedNotifications();
 }
 
 export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platformRole: (u: MockUser | null, ...r: string[]) => MockUser): void {
@@ -302,6 +313,12 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
   };
   const note = (r: Rec, u: MockUser, action: JournalEntry['action'], version?: number, reason?: string) =>
     r.journal.unshift({ at: new Date().toISOString(), action, actor_id: u.id, actor_role: 'platform_admin', version: version ?? null, reason: reason ?? null });
+  /** Notifie les AUTRES administrateurs (Q-PAY-28) : une ligne par destinataire, ecrite avec le changement. */
+  const notify = (u: MockUser, action: string, entity: string, extra: { aggregator?: string; version?: number | null; reason?: string | null } = {}) => {
+    for (const to of Object.keys(ADMINS).filter((x) => x !== u.id)) {
+      notifications.unshift({ id: newPaymentId(), to, action, entity, aggregator: extra.aggregator ?? null, version: extra.version ?? null, actor_id: u.id, actor_name: ADMINS[u.id] ?? null, reason: extra.reason ?? null, created_at: new Date().toISOString(), read_at: null });
+    }
+  };
   const summary = (a: Aggregator) => {
     const { id: _i, template: _t, callback_urls: _c, hosts: _h, egress_ips: _e, secrets: _s, params: _p, suspended: _su, balance: _b, ...s } = a;
     return s;
@@ -440,6 +457,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     for (const s of r.agg.secrets) if (s.pending_generation) Object.assign(s, { generation: s.pending_generation, pending_generation: null });
     touch(r);
     note(r, u, 'activation', v.version, reason);
+    notify(u, 'activation', 'payment_aggregator', { aggregator: r.agg.code, version: v.version, reason });
     return viewVer(r, v);
   });
   on('GET', '/admin/payment-aggregators/:code/secrets', ({ user }, p) => {
@@ -532,6 +550,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     r.agg.state = 'suspendu';
     r.agg.suspended = { at: new Date().toISOString(), by: u.id, reason };
     note(r, u, 'suspension', undefined, reason);
+    notify(u, 'suspension', 'payment_aggregator', { aggregator: r.agg.code, reason });
     return r.agg;
   });
   on('POST', '/admin/payment-aggregators/:code/resume', ({ user, body }, p) => {
@@ -543,6 +562,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     r.agg.suspended = null;
     r.agg.unavailable = null;
     note(r, u, 'reprise', undefined, reason);
+    notify(u, 'reprise', 'payment_aggregator', { aggregator: r.agg.code, reason });
     return r.agg;
   });
   on('GET', '/admin/payment-aggregators/:code/journal', ({ user, query }, p) => {
@@ -625,7 +645,6 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     for (const r of activeRoutes()) {
       const rec = db[r.aggregator];
       if (rec && (rec.agg.state !== 'actif' || !rec.agg.active_version || rec.agg.unavailable)) w('agregateur_inutilisable', r.country ?? null, r.method, r.aggregator, `${r.aggregator} est inutilisable.`);
-      if (PAYER_INPUT_METHODS.includes(r.method)) w('saisie_payeur_non_supportee', r.country ?? null, r.method, r.aggregator, `${r.method} demande une saisie que les clients ne gèrent pas encore.`);
     }
     return out;
   };
@@ -634,7 +653,10 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     return { source, generation: routing.generation, routes: routing.routes, file_routing: fileRouting(), countries: COUNTRIES, settings: routing.settings, halted: routing.halted, warnings: warningsOf(source) };
   };
   const logRouting = (u: MockUser, action: RoutingJournalEntry['action'], reason: string, diff: Record<string, unknown>) =>
-    routing.journal.unshift({ at: new Date().toISOString(), action, actor_id: u.id, actor_role: 'platform_admin', reason, diff: { reason, ...diff } });
+    {
+      routing.journal.unshift({ at: new Date().toISOString(), action, actor_id: u.id, actor_role: 'platform_admin', reason, diff: { reason, ...diff } });
+      notify(u, action, 'payment_routing', { reason });
+    }
   on('GET', '/admin/payment-routing', ({ user }) => {
     platformRole(user, 'ops');
     return routingView();
@@ -689,6 +711,31 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     routing.halted = { at: new Date().toISOString(), by: u.id, reason };
     logRouting(u, 'arret_global', reason, {});
     return routingView();
+  });
+  /* ---------------------------------------------- notifications (0.6.1) */
+  on('GET', '/admin/notifications', ({ user, query }) => {
+    const u = platformRole(user, 'ops');
+    const mine = notifications.filter((n) => n.to === u.id);
+    const from = Number(query.get('cursor') ?? 0);
+    if (!Number.isInteger(from) || from < 0) throw err(422, 'VALIDATION_ERROR', 'Curseur illisible.', undefined, { cursor: 'illisible' });
+    const limit = Math.min(100, Math.max(1, Number(query.get('limit') ?? 20)));
+    const list = query.get('unread_only') === 'true' ? mine.filter((n) => !n.read_at) : mine;
+    const data = list.slice(from, from + limit).map(({ to: _to, ...n }) => n);
+    return new Response(JSON.stringify({ data, unread_count: mine.filter((n) => !n.read_at).length, next_cursor: from + limit < list.length ? String(from + limit) : null }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    });
+  });
+  on('POST', '/admin/notifications/read', ({ user, body }) => {
+    const u = platformRole(user, 'ops');
+    const b = (body ?? {}) as { ids?: unknown; all?: unknown };
+    const hasIds = Array.isArray(b.ids);
+    if (hasIds === (b.all === true)) throw err(422, 'VALIDATION_ERROR', 'ids ou all, pas les deux.', undefined, { ids: 'ids ou all: true' });
+    if (hasIds && ((b.ids as unknown[]).length < 1 || (b.ids as unknown[]).length > 100 || (b.ids as unknown[]).some((x) => typeof x !== 'string'))) throw err(422, 'VALIDATION_ERROR', 'ids invalides.', undefined, { ids: '1 a 100 identifiants' });
+    const now = new Date().toISOString();
+    // les siennes seulement : l'id d'un autre destinataire ou inconnu est ignore, sans erreur
+    for (const n of notifications) if (n.to === u.id && !n.read_at && (b.all === true || (b.ids as string[]).includes(n.id))) n.read_at = now;
+    return { unread_count: notifications.filter((n) => n.to === u.id && !n.read_at).length };
   });
   on('POST', '/admin/payment-routing/resume', ({ user, body }) => {
     const u = platformRole(user);

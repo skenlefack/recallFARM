@@ -77,12 +77,13 @@ describe('liste des agregateurs', () => {
     expect(within(nokash).getByText(/mtn_momo, orange_money, carte/)).toBeInTheDocument();
     expect(within(nokash).getByText('v2 active')).toBeInTheDocument();
     expect(within(nokash).getByText('v3 en cours')).toBeInTheDocument();
+    expect(within(nokash).getByText('Remplace le connecteur du fichier')).toBeInTheDocument();
     const orange = within(table).getByRole('row', { name: /Orange direct/ });
     expect(within(orange).getByText('Suspendu')).toBeInTheDocument();
     expect(within(orange).getByText(/Coupé/)).toBeInTheDocument();
     expect(within(orange).getByText(/secret illisible/)).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(/1 agrégateur\(s\) inutilisable/);
-    expect(await screen.findByText('3 agrégateurs')).toBeInTheDocument();
+    expect(await screen.findByText('4 agrégateurs')).toBeInTheDocument(); // 3 en base + la ligne du fichier
     await expectNoSeriousViolations();
   });
 

@@ -340,6 +340,23 @@ export interface Payment {
 }
 
 /** GET /admin/payments : un paiement vu par l'administration. */
+/** Effet d'un remboursement sur l'abonnement (fragment 0.6.1, Q-PAY-29) ; null avant la fin du remboursement. */
+export interface SubscriptionEffect {
+  kind: 'droits_retires' | 'droits_gardes' | 'sans_objet' | 'a_verifier';
+  subscription_id: UUID | null;
+  expires_before: ISODateTime | null;
+  expires_after: ISODateTime | null;
+  plan_after: string | null;
+  /** keep_reason pour droits_gardes. */
+  reason: string | null;
+}
+
+/** Corps de remboursement : `keep_subscription` (geste commercial) exige `keep_reason` (3 a 300) et l'interdit sinon. */
+export interface KeepSubscriptionFields {
+  keep_subscription?: boolean;
+  keep_reason?: string;
+}
+
 export interface AdminPayment extends Payment {
   payer_type: 'user' | 'organisation';
   payer_id: UUID;
@@ -356,7 +373,9 @@ export interface AdminPayment extends Payment {
     done_at?: ISODateTime;
     ref?: string;
     error?: string;
+    subscription_effect?: SubscriptionEffect | null;
   } | null;
+  subscription_effect?: SubscriptionEffect | null;
 }
 
 /** POST /admin/payments/:id/check : paiement + resultat de l'interrogation. */
