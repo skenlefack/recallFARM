@@ -27,7 +27,7 @@ import { initials, num, PLAN_LABEL, ROLE_LABEL, shortName, since } from '../lib/
 import { t } from '../lib/i18n';
 import { useAuth } from './auth';
 import { paymentRights } from './pages/Payments';
-import { useUnreadCount } from './pages/Notifications';
+import { unreadLabel, unreadLive, useUnreadCount } from './pages/Notifications';
 import { aggregatorRights } from './aggregators/common';
 import { PageMetaCtx, useOpenAlerts, useOrganisation, useOverdueCount, type PageMeta } from './hooks';
 
@@ -122,7 +122,7 @@ function PaymentChangesButton() {
   const n = unread.data ?? 0;
   return (
     <>
-      <Link to="/admin/notifications" className="icon-btn" aria-label={n > 0 ? t('notif.badge.label', { n: String(n) }) : t('notif.badge.none')} title={t('notif.nav')}>
+      <Link to="/admin/notifications" className="icon-btn" aria-label={unreadLabel(n)} title={t('notif.nav')}>
         <IconReceipt />
         {n > 0 && (
           <span className="icon-badge" aria-hidden="true">
@@ -131,7 +131,7 @@ function PaymentChangesButton() {
         )}
       </Link>
       <span className="sr-only" role="status" aria-live="polite">
-        {n > 0 ? t('notif.live', { n: String(n) }) : ''}
+        {n > 0 ? unreadLive(n) : ''}
       </span>
     </>
   );

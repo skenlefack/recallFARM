@@ -13,6 +13,13 @@ export const NOTIFICATIONS_KEY = ['admin-notifications'] as const;
 /** Interrogation du badge : toutes les 60 s, onglet visible seulement (aucune requete en arriere-plan). */
 export const BADGE_POLL_MS = 60_000;
 
+/** Delai d'interrogation du badge : 60 s onglet visible, aucune interrogation onglet cache. */
+export const badgeInterval = (): number | false => (typeof document !== 'undefined' && document.visibilityState === 'visible' ? BADGE_POLL_MS : false);
+
+/** Textes du nombre de non lues, au singulier ou au pluriel. */
+export const unreadLabel = (n: number): string => (n === 0 ? t('notif.badge.none') : n === 1 ? t('notif.badge.one') : t('notif.badge.label', { n: String(n) }));
+export const unreadLive = (n: number): string => (n === 0 ? t('notif.live.none') : n === 1 ? t('notif.live.one') : t('notif.live', { n: String(n) }));
+
 /** Nombre de non lues pour le badge de l'en-tete (GET /admin/notifications?limit=1). */
 export function useUnreadCount(enabled: boolean) {
   return useQuery({
@@ -20,7 +27,7 @@ export function useUnreadCount(enabled: boolean) {
     queryFn: () => notificationsApi.list({ limit: 1 }),
     select: (x) => x.unread_count,
     enabled,
-    refetchInterval: () => (typeof document !== 'undefined' && document.visibilityState === 'visible' ? BADGE_POLL_MS : false),
+    refetchInterval: badgeInterval,
     refetchIntervalInBackground: false,
   });
 }
@@ -86,9 +93,8 @@ export default function Notifications() {
   return (
     <>
       <div className="toolbar">
-        <span className="muted" role="status" aria-live="polite">
-          {q.data ? (unread > 0 ? t('notif.live', { n: String(unread) }) : t('notif.live.none')) : ''}
-        </span>
+        {/* pas de role=status ici : l'annonce polie est celle de l'en-tete (une seule, pas deux) */}
+        <span className="muted">{q.data ? unreadLive(unread) : ''}</span>
         <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} /> {t('notif.unread_only')}
         </label>

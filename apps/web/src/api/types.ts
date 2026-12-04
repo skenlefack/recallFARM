@@ -339,7 +339,6 @@ export interface Payment {
   updated_at?: ISODateTime;
 }
 
-/** GET /admin/payments : un paiement vu par l'administration. */
 /** Effet d'un remboursement sur l'abonnement (fragment 0.6.1, Q-PAY-29) ; null avant la fin du remboursement. */
 export interface SubscriptionEffect {
   kind: 'droits_retires_jusqu_au' | 'retour_gratuit' | 'droits_gardes' | 'sans_objet' | 'a_verifier';
@@ -359,6 +358,7 @@ export interface KeepSubscriptionFields {
   keep_reason?: string;
 }
 
+/** GET /admin/payments : un paiement vu par l'administration. */
 export interface AdminPayment extends Payment {
   payer_type: 'user' | 'organisation';
   payer_id: UUID;

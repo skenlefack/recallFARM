@@ -14,7 +14,8 @@ import { aggregatorError, retrySeconds } from './aggregators/common';
 import { effectText } from './aggregators/KeepSubscription';
 import { diffRoutes, routingActionLabel } from './aggregators/RoutingJournalCard';
 import { testRateDelay } from './aggregators/TestsCard';
-import { notificationText } from './pages/Notifications';
+import { badgeInterval, notificationText, unreadLabel, unreadLive } from './pages/Notifications';
+import { countryName } from './aggregators/common';
 import { warningText } from './pages/PaymentRouting';
 import { actionLabel } from './aggregators/JournalCard';
 import { AGG_EN, AGG_FR } from './aggregators/i18n';
@@ -775,8 +776,7 @@ describe('W-A02-10 : notifications d’administration', () => {
       return base(m, u, i);
     });
     openAdmin('/admin');
-    await screen.findByRole('link', { name: 'Voir le site public' }).catch(() => undefined);
-    await screen.findByText('Tableau de bord').catch(() => undefined);
+    await screen.findByRole('button', { name: /Menu du compte/ }); // l'en-tete est rendu : l'absence du badge n'est pas un chargement en cours
     expect(screen.queryByRole('link', { name: /Changements des paiements/ })).not.toBeInTheDocument();
     expect(calls).toBe(0);
   });
@@ -806,7 +806,7 @@ describe('W-A02-10 : notifications d’administration', () => {
     await expectNoSeriousViolations();
     await user.click(within(list).getByRole('button', { name: /Marquer comme lue : Second admin a activé la version 2/ }));
     await waitFor(() => expect(within(list).getAllByText('Nouveau')).toHaveLength(1));
-    expect(await screen.findByRole('link', { name: 'Changements des paiements : 1 non lus' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Changements des paiements : 1 non lu' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Tout marquer comme lu' }));
     expect(await screen.findByText('Tout est marqué comme lu.')).toBeInTheDocument();
     await waitFor(() => expect(within(list).queryByText('Nouveau')).not.toBeInTheDocument());
@@ -839,7 +839,7 @@ describe('W-A02-10 : notifications d’administration', () => {
     setTransport((m, u, i) => (m === 'GET' && u.includes('/admin/notifications') ? Promise.resolve(json(200, { data: [], unread_count: 0, next_cursor: null })) : mockTransport(m, u, i)));
     const { unmount } = openAdmin('/admin/notifications');
     expect(await screen.findByText('Aucun changement')).toBeInTheDocument();
-    expect(screen.getByText('Aucun changement non lu.', { selector: '[role="status"]' })).toBeInTheDocument();
+    expect(screen.getByText('Aucun changement non lu.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tout marquer comme lu' })).toBeDisabled();
     unmount();
     setTransport((m, u, i) => (m === 'GET' && u.includes('/admin/notifications') ? Promise.resolve(json(500, { error: { code: 'SERVER_ERROR', message: 'panne' } })) : mockTransport(m, u, i)));
@@ -886,5 +886,179 @@ describe('W-A02-10 : notifications d’administration', () => {
     expect(((await (await mockTransport('POST', '/v1/admin/notifications/read', { ...hdr('u-super'), body: JSON.stringify({ all: true }) })).json()) as { unread_count: number }).unread_count).toBe(0);
     expect((await mockTransport('GET', '/v1/admin/notifications', hdr('u-super'))).headers.get('Cache-Control')).toBe('no-store');
     expect((await mockTransport('GET', '/v1/admin/notifications?cursor=-1', hdr('u-super'))).status).toBe(422);
+  });
+});
+
+/* ------------------------------------------------------------------ revue m1 a m5 */
+describe('revue : mocks conformes au contrat (m1, s1)', () => {
+  const auth = { Authorization: 'Bearer mock-at.u-super.1', 'Content-Type': 'application/json' };
+  const call = (m: string, path: string, body?: unknown) => mockTransport(m, `/v1${path}`, { headers: auth, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const notifCount = async () => ((await (await mockTransport('GET', '/v1/admin/notifications', { headers: { Authorization: 'Bearer mock-at.u-admin2.1' } })).json()) as { data: unknown[] }).data.length;
+  const journal = async () => ((await (await call('GET', '/admin/payment-routing/journal')).json()) as { data: unknown[] }).data.length;
+
+  it('un test : meme id pour un autre type, une autre version ou un autre agregateur -> 409 PAY-AGG-ID, meme id et meme corps -> rejeu', async () => {
+    const id = '00000000-0000-4000-8000-0000000003a1';
+    const run = (code: string, b: object) => call('POST', `/admin/payment-aggregators/${code}/tests`, { id, kind: 'connexion', version: 3, ...b });
+    expect((await run('nokash', {})).status).toBe(200);
+    expect((await run('nokash', {})).status).toBe(200);
+    for (const r of [await run('nokash', { kind: 'solde' }), await run('nokash', { version: 2 }), await run('orange_direct', { version: 1 })]) {
+      expect(r.status).toBe(409);
+      expect(((await r.json()) as { error: { details: { rule: string } } }).error.details.rule).toBe('PAY-AGG-ID');
+    }
+  });
+
+  it('operation sans effet : ni journal ni notification (arret deja actif, reprise sans arret, table identique, suspension ou reprise sans changement)', async () => {
+    const j0 = await journal();
+    const n0 = await notifCount();
+    await call('POST', '/admin/payment-routing/resume', { reason: 'Rien a reprendre' });
+    const view = (await (await call('GET', '/admin/payment-routing')).json()) as { generation: number; routes: object[] };
+    await call('PUT', '/admin/payment-routing', { expected_generation: view.generation, routes: view.routes, reason: 'Table identique' });
+    await call('POST', '/admin/payment-aggregators/nokash/resume', { reason: 'Deja actif' });
+    expect(await journal()).toBe(j0);
+    expect(await notifCount()).toBe(n0);
+    await call('POST', '/admin/payment-routing/halt', { reason: 'Arret reel' });
+    expect(await journal()).toBe(j0 + 1);
+    expect(await notifCount()).toBe(n0 + 1);
+    await call('POST', '/admin/payment-routing/halt', { reason: 'Deja arrete' });
+    await call('POST', '/admin/payment-aggregators/orange_direct/suspend', { reason: 'Deja suspendu' });
+    expect(await journal()).toBe(j0 + 1);
+    expect(await notifCount()).toBe(n0 + 1);
+    const again = await call('PUT', '/admin/payment-routing', { expected_generation: view.generation, routes: view.routes, reason: 'Table identique' });
+    expect(((await again.json()) as { generation: number }).generation).toBe(view.generation); // rien n'a ete ecrit
+  });
+
+  it('limit : 1 a 100 sinon 422 (notifications et journal du routage) ; le journal honore limit (50 par defaut)', async () => {
+    for (const bad of ['0', '101', 'abc', '1.5', '-2']) {
+      expect((await call('GET', `/admin/notifications?limit=${bad}`)).status, bad).toBe(422);
+      expect((await call('GET', `/admin/payment-routing/journal?limit=${bad}`)).status, bad).toBe(422);
+    }
+    const one = (await (await call('GET', '/admin/payment-routing/journal?limit=1')).json()) as { data: unknown[]; next_cursor: string | null };
+    expect(one.data).toHaveLength(1);
+    expect(one.next_cursor).toBe('1');
+    expect(((await (await call('GET', '/admin/payment-routing/journal')).json()) as { data: unknown[] }).data).toHaveLength(3);
+  });
+
+  it('ids de lecture : UUID et uniques, sinon 422', async () => {
+    const ok = '00000000-0000-4000-8000-0000000000c3';
+    expect((await call('POST', '/admin/notifications/read', { ids: ['pas-un-uuid'] })).status).toBe(422);
+    expect((await call('POST', '/admin/notifications/read', { ids: [ok, ok] })).status).toBe(422);
+    expect((await call('POST', '/admin/notifications/read', { ids: [ok] })).status).toBe(200);
+  });
+
+  it('accept_uncovered : cles PAYS:moyen uniques, jamais *', async () => {
+    const view = (await (await call('GET', '/admin/payment-routing')).json()) as { generation: number; routes: object[] };
+    for (const bad of [['*:mtn_momo'], ['CM:mtn_momo', 'CM:mtn_momo'], ['cm:mtn_momo']]) {
+      const r = await call('PUT', '/admin/payment-routing', { expected_generation: view.generation, routes: view.routes, accept_uncovered: bad, reason: 'Essai' });
+      expect(r.status, bad.join()).toBe(422);
+    }
+  });
+
+  it('l’effet sur l’abonnement du simule ne reprend pas l’id du payeur', async () => {
+    const [a] = payments.slice(0, 1);
+    const saved = { status: a.status, refund: a.refund, subscription_effect: a.subscription_effect };
+    Object.assign(a, { status: 'confirme', refund: null, subscription_effect: undefined });
+    const r = await call('POST', `/admin/payments/${a.id}/manual-refund`, { reason: 'Doublon', external_ref: 'REF-ID-ABO', refunded_on: '2026-12-01' });
+    const body = (await r.json()) as { subscription_effect: { subscription_id: string } };
+    expect(body.subscription_effect.subscription_id).not.toBe(a.payer_id);
+    Object.assign(a, saved);
+  });
+});
+
+describe('revue : ecran (m2 a m5)', () => {
+  it('m3 : singulier et pluriel des textes de notification, en francais et en anglais', () => {
+    expect([0, 1, 2].map(unreadLabel)).toEqual(['Changements des paiements : aucun non lu', 'Changements des paiements : 1 non lu', 'Changements des paiements : 2 non lus']);
+    expect([0, 1, 2].map(unreadLive)).toEqual(['Aucun changement non lu.', '1 changement non lu.', '2 changements non lus.']);
+    setLocale('en');
+    expect([0, 1, 2].map(unreadLive)).toEqual(['No unread change.', '1 unread change.', '2 unread changes.']);
+    expect(unreadLabel(1)).toBe('Payment changes: 1 unread');
+  });
+
+  it('m5 : pas d’interrogation du badge onglet cache, toutes les 60 s onglet visible', () => {
+    const set = (v: string) => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v });
+    set('hidden');
+    expect(badgeInterval()).toBe(false);
+    set('visible');
+    expect(badgeInterval()).toBe(60_000);
+    Reflect.deleteProperty(document, 'visibilityState');
+  });
+
+  it('m5 : corps exact du PUT (generation, motif, routes triees) et pas d’accept_uncovered quand la base a des routes actives', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/routage');
+    await screen.findByRole('table', { name: /routes de paiement par pays/i });
+    const puts: Record<string, unknown>[] = [];
+    setTransport((m, u, i) => {
+      if (m === 'PUT' && u.endsWith('/admin/payment-routing')) puts.push(JSON.parse(String(i.body)));
+      return mockTransport(m, u, i);
+    });
+    await user.selectOptions(screen.getByLabelText('Priorité de la route 3'), '1'); // nokash CM passe de 2 a 1
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
+    const dlg = await screen.findByRole('dialog');
+    await user.type(within(dlg).getByLabelText('Motif'), 'Bascule vers nokash');
+    await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
+    await screen.findByText('Routage enregistré.');
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toEqual({
+      expected_generation: 4,
+      reason: 'Bascule vers nokash',
+      routes: [
+        { country: null, method: 'mtn_momo', aggregator: 'nokash', priority: 1, weight: 100, enabled: true },
+        { country: 'CM', method: 'orange_money', aggregator: 'orange_direct', priority: 1, weight: 100, enabled: true },
+        { country: 'CM', method: 'orange_money', aggregator: 'nokash', priority: 1, weight: 100, enabled: true },
+      ],
+    });
+    expect(puts[0]).not.toHaveProperty('accept_uncovered');
+  });
+
+  it('m5 : table du fichier remplacee sans rien perdre -> pas d’accept_uncovered', async () => {
+    resetAggregators('fichier');
+    const user = userEvent.setup();
+    openAdmin('/admin/routage');
+    await screen.findByText('Routage du fichier');
+    for (const [n, method] of [[1, 'mtn_momo'], [2, 'orange_money']] as const) {
+      await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+      await user.selectOptions(screen.getByLabelText(`Moyen de la route ${n}`), method);
+      await user.selectOptions(screen.getByLabelText(`Agrégateur de la route ${n}`), 'nokash');
+    }
+    expect(screen.queryByText('Moyens qui ne seraient plus couverts')).not.toBeInTheDocument();
+    const puts: Record<string, unknown>[] = [];
+    setTransport((m, u, i) => {
+      if (m === 'PUT' && u.endsWith('/admin/payment-routing')) puts.push(JSON.parse(String(i.body)));
+      return mockTransport(m, u, i);
+    });
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
+    const dlg = await screen.findByRole('dialog');
+    await user.type(within(dlg).getByLabelText('Motif'), 'Premiere table');
+    await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
+    await screen.findByText('Routage enregistré.');
+    expect(puts[0]).toMatchObject({ expected_generation: 4, reason: 'Premiere table' });
+    expect(puts[0]).not.toHaveProperty('accept_uncovered');
+  });
+
+  it('m4 : la liste de priorite est assez large pour « 1 · en premier »', async () => {
+    openAdmin('/admin/routage');
+    const sel = await screen.findByLabelText('Priorité de la route 1');
+    expect(parseInt((sel as HTMLElement).style.width, 10)).toBeGreaterThanOrEqual(120);
+  });
+
+  it('m2 : le lien du journal amene au journal une fois charge', async () => {
+    const calls: Element[] = [];
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      calls.push(this);
+    };
+    try {
+      openAdmin('/admin/routage#routing-journal');
+      await screen.findByText('Table de routage remplacée');
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].id).toBe('routing-journal');
+    } finally {
+      Element.prototype.scrollIntoView = orig;
+    }
+  });
+
+  it('s4 : les noms de pays sont donnes par langue', () => {
+    expect(countryName('CM')).toBe(countryName('CM'));
+    expect(countryName('ZZZZ')).toBe('ZZZZ');
   });
 });

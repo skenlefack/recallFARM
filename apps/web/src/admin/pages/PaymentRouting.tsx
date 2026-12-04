@@ -10,7 +10,6 @@ import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
 import { ReasonDialog, Row, aggregatorRights, countryName, methodLabel, tOr } from '../aggregators/common';
 
-export { countryName, methodLabel };
 import RoutingJournalCard from '../aggregators/RoutingJournalCard';
 import { AGGREGATORS_KEY } from './Aggregators';
 
@@ -428,7 +427,7 @@ export default function PaymentRouting() {
                             </select>
                           </td>
                           <td>
-                            <select className="input input-sm" style={{ width: 64 }} value={String(r.priority)} disabled={!w} aria-label={t('route.priority.label', { n })} onChange={(e) => edit(r.key, { priority: Number(e.target.value) })}>
+                            <select className="input input-sm" style={{ width: 120 }} value={String(r.priority)} disabled={!w} aria-label={t('route.priority.label', { n })} onChange={(e) => edit(r.key, { priority: Number(e.target.value) })}>
                               {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((p) => (
                                 <option key={p} value={p}>
                                   {p === 1 ? t('route.priority.first', { n: '1' }) : p === 9 ? t('route.priority.last', { n: '9' }) : p}

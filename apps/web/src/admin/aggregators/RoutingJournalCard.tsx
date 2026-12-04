@@ -1,4 +1,6 @@
+import { useEffect, useRef } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
+import { useLocation } from 'react-router';
 import { routingApi, type CountryMethods, type Route, type RoutingJournalEntry } from '../../api/aggregators';
 import { Card, EmptyState, ErrorState, SkeletonRows } from '../../components/ui';
 import { dateTime } from '../../lib/format';
@@ -75,7 +77,18 @@ export default function RoutingJournalCard({ countries }: { countries: CountryMe
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   });
   const rows = q.data?.pages.flatMap((p) => p.data ?? []) ?? [];
+  // le lien « Voir le journal du routage » (#routing-journal) amene ici une fois le journal charge
+  const { hash } = useLocation();
+  const box = useRef<HTMLDivElement>(null);
+  const done = useRef(false);
+  useEffect(() => {
+    if (hash !== '#routing-journal' || q.isLoading || done.current) return;
+    done.current = true;
+    box.current?.scrollIntoView?.({ block: 'start' });
+    box.current?.focus({ preventScroll: true });
+  }, [hash, q.isLoading]);
   return (
+    <div id="routing-journal" ref={box} tabIndex={-1} style={{ outline: 'none' }}>
     <Card id="routing-journal" title={t('route.journal.title')} padded>
       {q.isLoading ? (
         <SkeletonRows rows={3} cols={3} />
@@ -100,5 +113,6 @@ export default function RoutingJournalCard({ countries }: { countries: CountryMe
         </>
       )}
     </Card>
+    </div>
   );
 }

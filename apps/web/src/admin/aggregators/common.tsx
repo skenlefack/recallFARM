@@ -1,10 +1,9 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, errorMessage } from '../../api/client';
-import type { AggregatorState, BreakerState, Health, VersionState } from '../../api/aggregators';
+import type { AggregatorState, BreakerState, CountryMethods, Health, VersionState } from '../../api/aggregators';
 import type { Me } from '../../api/types';
 import { Dialog, Pill } from '../../components/ui';
 import { getLocale, t } from '../../lib/i18n';
-import type { CountryMethods } from '../../api/aggregators';
 import './i18n';
 
 type Tone = 'ok' | 'warn' | 'crit' | 'info' | 'neutral' | 'blue';
@@ -40,11 +39,20 @@ export const tOr = (key: string, fallback: string, vars?: Record<string, string>
 };
 
 /** Nom d'un pays donne par le navigateur (jamais ecrit ici) ; un code qu'il ne connait pas reste tel quel. */
+const regionNames = new Map<string, Intl.DisplayNames | null>();
 export function countryName(code: string): string {
+  const loc = getLocale();
+  if (!regionNames.has(loc)) {
+    try {
+      regionNames.set(loc, new Intl.DisplayNames([loc], { type: 'region' })); // un Intl.DisplayNames par langue, pas un par appel
+    } catch {
+      regionNames.set(loc, null);
+    }
+  }
   try {
-    return new Intl.DisplayNames([getLocale()], { type: 'region' }).of(code) ?? code;
+    return regionNames.get(loc)?.of(code) ?? code;
   } catch {
-    return code;
+    return code; // code de region que le navigateur ne connait pas
   }
 }
 
