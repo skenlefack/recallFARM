@@ -100,6 +100,12 @@ describe('chooseRoute', () => {
     expect(chooseRoute(input({ aggregators: new Map([['nokash', noMin]]) }))).toMatchObject({ ok: false, rule: 'PAY-LIMIT', min: null, max: 10 });
   });
 
+  it('the bounds of several excluded candidates are merged: a later candidate without a bound keeps the earlier one', () => {
+    const routes = [row({ aggregator: 'x', priority: 1 }), row({ aggregator: 'y', priority: 2 })];
+    const aggregators = new Map([['x', cand({ code: 'x', limits: { currency: 'XAF', min_amount_minor: 100, max_amount_minor: 1000 } })], ['y', cand({ code: 'y', limits: { max_amount_minor: 2000 } })]]);
+    expect(chooseRoute(input({ routes, aggregators, amountMinor: 5000 }))).toMatchObject({ ok: false, rule: 'PAY-LIMIT', min: 100, max: 2000, currency: 'XAF' });
+  });
+
   it('with an amount that fits one of two aggregators, the other is simply removed', () => {
     const routes = [row({ aggregator: 'small', priority: 1 }), row({ aggregator: 'big', priority: 2 })];
     const aggregators = new Map([['small', cand({ code: 'small', limits: { max_amount_minor: 100 } })], ['big', cand({ code: 'big' })]]);

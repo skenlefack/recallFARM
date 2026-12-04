@@ -61,10 +61,9 @@ export class PaymentBreaker {
     }
     const windowMs = s.breaker_window_s * 1000;
     const calls = await this.kv.hit(this.key(connector, 'calls'), windowMs);
-    const fails = failed ? await this.kv.hit(this.key(connector, 'fails'), windowMs) : null;
     if (!failed) return;
-    const failures = fails?.count ?? 0;
-    if (calls.count >= s.breaker_min_calls && failures * 100 >= calls.count * s.breaker_failure_ratio_pct) await this.open(connector, s);
+    const fails = await this.kv.hit(this.key(connector, 'fails'), windowMs);
+    if (calls.count >= s.breaker_min_calls && fails.count * 100 >= calls.count * s.breaker_failure_ratio_pct) await this.open(connector, s);
   }
 
   private async open(connector: string, s: BreakerSettings): Promise<void> {
