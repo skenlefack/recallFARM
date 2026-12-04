@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiConflictResponse, ApiExtraModels, ApiForbiddenResponse, ApiOkResponse, ApiOperation, ApiParam, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiConflictResponse, ApiExtraModels, ApiForbiddenResponse, ApiOkResponse, ApiOperation, ApiParam, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, hasPlatformRole } from '../common/auth';
@@ -23,6 +23,12 @@ export class AdminPaymentsQuery {
 
 export class RefundDto {
   @ApiProperty({ example: 'Double paiement constate par le support', minLength: 5, maxLength: 300 }) @IsString() @MinLength(5) @MaxLength(300) reason: string;
+}
+
+export class ManualRefundDto {
+  @ApiProperty({ example: 'Remboursement fait dans la console NOKASH', minLength: 3, maxLength: 300, description: 'Motif journalise dans audit_log.' }) @IsString() @MinLength(3) @MaxLength(300) reason: string;
+  @ApiProperty({ example: 'NK-REF-2026-0001', minLength: 3, maxLength: 100, description: 'Reference du versement chez l’agregateur ; rend l’enregistrement idempotent' }) @IsString() @MinLength(3) @MaxLength(100) external_ref: string;
+  @ApiProperty({ example: '2026-12-04', description: 'Date metier AAAA-MM-JJ (fuseau du pays du paiement), pas dans le futur' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) refunded_on: string;
 }
 
 export class ReviewedDto {
@@ -126,6 +132,18 @@ export class AdminPaymentsController {
     const reason = dto.reason.trim();
     if (reason.length < 5) throw Errors.validation({ reason: 'au moins 5 caracteres hors espaces' });
     return this.ops.reviewed(user, id, reason);
+  }
+
+  @Post(':id/manual-refund')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Enregistre un remboursement fait hors RecallFarm (console de l’agregateur) : confirme -> rembourse, sans appel ; idempotent par external_ref (pilote, decision PO 2026-12-04)' })
+  @ApiOkResponse({ type: AdminPaymentView })
+  @ApiConflictResponse({ type: ErrorView, description: 'PAY-REFUND-MANUAL-CONFLICT : deja rembourse avec une autre reference' })
+  @ApiUnprocessableEntityResponse({ type: ErrorView, description: 'PAY-REFUND-STATUS : seul un paiement confirme est remboursable' })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  manualRefund(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ManualRefundDto) {
+    if (!user.platform_roles.includes('platform_admin')) throw Errors.forbidden();
+    return this.ops.manualRefund(user, id, dto);
   }
 
   @Post(':id/refund')
