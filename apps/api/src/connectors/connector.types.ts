@@ -27,6 +27,8 @@ export type AuthSpec =
       token_path?: JsonPath;
       /** Path of the lifetime in seconds (default "expires_in"). */
       expires_path?: JsonPath;
+      /** Timeout of the token request in ms (1000 to 30000, default 15000); counted in the send budget. */
+      token_timeout_ms?: number;
     };
 
 export interface SuccessSpec {

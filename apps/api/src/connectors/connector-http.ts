@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 import { AuthSpec, ConnectorSpec, InboundAuthSpec, RequestSpec } from './connector.types';
+import { DEFAULT_TIMEOUT_MS, DEFAULT_TOKEN_TIMEOUT_MS } from './send-policy';
 import { getPath, getString, render, renderText, resolveEnv, Vars } from './template';
 
 export interface HttpResult {
@@ -8,6 +9,15 @@ export interface HttpResult {
   body: unknown;
   /** Wait asked by the provider (`Retry-After`, seconds or HTTP date), in ms, when present and valid. */
   retry_after_ms?: number;
+}
+
+/** Rejects with a TimeoutError if `p` has not settled within `ms`. */
+function raceTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error('echeance atteinte'), { name: 'TimeoutError' })), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
 
 /** `Retry-After` in ms: delta-seconds or an HTTP date; undefined when absent, invalid or in the past. */
@@ -51,18 +61,28 @@ export class ConnectorHttp {
     return `${resolveEnv(a.token_url)}|${a.client_id}`;
   }
 
-  private async oauthToken(a: Extract<AuthSpec, { type: 'oauth2_client_credentials' }>): Promise<string> {
+  /** `ms`, shortened to what is left before `deadline`; a TimeoutError when nothing is left. */
+  private within(ms: number, deadline?: number): number {
+    if (deadline === undefined) return ms;
+    const left = deadline - this.now();
+    if (left <= 0) throw Object.assign(new Error('echeance atteinte'), { name: 'TimeoutError' });
+    return Math.min(ms, left);
+  }
+
+  private async oauthToken(a: Extract<AuthSpec, { type: 'oauth2_client_credentials' }>, deadline?: number): Promise<string> {
     const key = this.tokenKey(a);
     const cached = this.tokens.get(key);
     if (cached && cached.expiresAt > this.now()) return cached.token;
+    const waitMs = this.within(a.token_timeout_ms ?? DEFAULT_TOKEN_TIMEOUT_MS, deadline);
     const inFlight = this.pending.get(key);
-    if (inFlight) return inFlight;
-    const request = this.fetchToken(a, key).finally(() => this.pending.delete(key));
+    // A request already in flight is shared, but a caller never waits for it beyond its own deadline.
+    if (inFlight) return deadline === undefined ? inFlight : raceTimeout(inFlight, waitMs);
+    const request = this.fetchToken(a, key, waitMs).finally(() => this.pending.delete(key));
     this.pending.set(key, request);
     return request;
   }
 
-  private async fetchToken(a: Extract<AuthSpec, { type: 'oauth2_client_credentials' }>, key: string): Promise<string> {
+  private async fetchToken(a: Extract<AuthSpec, { type: 'oauth2_client_credentials' }>, key: string, timeoutMs: number): Promise<string> {
     const tokenUrl = resolveEnv(a.token_url);
     const id = resolveEnv(a.client_id);
     const secret = resolveEnv(a.client_secret);
@@ -75,7 +95,7 @@ export class ConnectorHttp {
       form.set('client_id', id);
       form.set('client_secret', secret);
     }
-    const res = await this.fetchFn(tokenUrl, { method: 'POST', headers, body: form.toString(), signal: AbortSignal.timeout(15_000) });
+    const res = await this.fetchFn(tokenUrl, { method: 'POST', headers, body: form.toString(), signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`oauth2_http_${res.status}`);
     const body = (await res.json()) as unknown;
     const token = getString(body, a.token_path ?? 'access_token');
@@ -87,7 +107,7 @@ export class ConnectorHttp {
     return token;
   }
 
-  private async applyAuth(a: AuthSpec | undefined, headers: Record<string, string>, url: URL) {
+  private async applyAuth(a: AuthSpec | undefined, headers: Record<string, string>, url: URL, deadline?: number) {
     if (!a || a.type === 'none') return;
     switch (a.type) {
       case 'bearer':
@@ -103,7 +123,7 @@ export class ConnectorHttp {
         url.searchParams.set(a.name, resolveEnv(a.value));
         return;
       case 'oauth2_client_credentials':
-        headers.authorization = `Bearer ${await this.oauthToken(a)}`;
+        headers.authorization = `Bearer ${await this.oauthToken(a, deadline)}`;
         return;
     }
   }
@@ -111,22 +131,23 @@ export class ConnectorHttp {
   /**
    * Renders and sends one request; never throws on HTTP errors (returns ok=false).
    * With OAuth2, a 401 drops the cached token and the call is retried once with a new one (revoked token, m7).
+   * `deadline` (epoch ms): the token request and the request are cut to the time left (TimeoutError).
    */
-  async call(req: RequestSpec, vars: Vars): Promise<HttpResult> {
+  async call(req: RequestSpec, vars: Vars, deadline?: number): Promise<HttpResult> {
     const auth = req.auth ?? this.spec.auth;
-    const first = await this.callOnce(req, vars, auth);
+    const first = await this.callOnce(req, vars, auth, deadline);
     if (first.http_status !== 401 || auth?.type !== 'oauth2_client_credentials') return first;
     this.tokens.delete(this.tokenKey(auth));
-    return this.callOnce(req, vars, auth);
+    return this.callOnce(req, vars, auth, deadline);
   }
 
-  private async callOnce(req: RequestSpec, vars: Vars, auth: AuthSpec | undefined): Promise<HttpResult> {
+  private async callOnce(req: RequestSpec, vars: Vars, auth: AuthSpec | undefined, deadline?: number): Promise<HttpResult> {
     const url = this.url(req.url, vars);
     const method = req.method ?? 'POST';
     const format = req.format ?? (method === 'GET' ? 'none' : 'json');
     const headers: Record<string, string> = { accept: 'application/json' };
     for (const [k, v] of Object.entries(req.headers ?? {})) headers[k.toLowerCase()] = renderText(v, vars);
-    await this.applyAuth(auth, headers, url);
+    await this.applyAuth(auth, headers, url, deadline);
     let body: string | undefined;
     if (format !== 'none' && req.body !== undefined) {
       const rendered = render(req.body, vars);
@@ -142,7 +163,7 @@ export class ConnectorHttp {
         body = form.toString();
       }
     }
-    const res = await this.fetchFn(url.toString(), { method, headers, body, signal: AbortSignal.timeout(req.timeout_ms ?? 15_000) });
+    const res = await this.fetchFn(url.toString(), { method, headers, body, signal: AbortSignal.timeout(this.within(req.timeout_ms ?? DEFAULT_TIMEOUT_MS, deadline)) });
     const text = await res.text();
     let parsed: unknown = text;
     try {

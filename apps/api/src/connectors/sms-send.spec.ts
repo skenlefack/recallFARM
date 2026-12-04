@@ -8,7 +8,7 @@ import { ConnectorMessageProvider } from '../notifications/providers';
 import { ConnectorHttp, FetchFn, parseRetryAfter } from './connector-http';
 import { ConnectorSpec, SmsSpec } from './connector.types';
 import { validateProvidersConfig } from './connector.validation';
-import { emitsVar, sendBudgetMs } from './send-policy';
+import { attemptMs, emitsVar, sendBudgetMs } from './send-policy';
 import { formatPhone, getPath, render, renderText, usesVar } from './template';
 
 interface Call {
@@ -296,6 +296,72 @@ describe('ConnectorMessageProvider: time bounds and circuit breaker (revue P1.3 
     const throttled = new Set<string>();
     await p.send('+237690000001', 'x', { throttled });
     expect(throttled.size).toBe(0);
+  });
+});
+
+describe('OAuth2 in the send budget (contre-revue P1.3 M-A)', () => {
+  const OAUTH = { type: 'oauth2_client_credentials' as const, token_url: 'https://auth.example/token', client_id: 'id', client_secret: 'secret' };
+
+  it('one OAuth2 attempt counts token + request, twice (401 then new token): 2 x (token_timeout_ms + timeout_ms)', () => {
+    expect(attemptMs({ url: '/s', timeout_ms: 5000 })).toBe(5000);
+    expect(attemptMs({ url: '/s', timeout_ms: 5000 }, OAUTH)).toBe(2 * (15_000 + 5000));
+    expect(attemptMs({ url: '/s', timeout_ms: 3000 }, { ...OAUTH, token_timeout_ms: 2000 })).toBe(10_000);
+    // The request's own auth wins over the connector's.
+    expect(attemptMs({ url: '/s', timeout_ms: 3000, auth: { type: 'none' } }, OAUTH)).toBe(3000);
+    expect(sendBudgetMs({ url: '/s', timeout_ms: 3000, retry: { max_attempts: 2, base_ms: 1000 } }, { ...OAUTH, token_timeout_ms: 2000 })).toBe(21_000);
+  });
+
+  const cfg = (auth: Record<string, unknown>, send: Record<string, unknown>) => ({
+    connectors: { oauth: { base_url: 'https://sms.example', auth, sms: { send: { url: '/send', headers: { 'Idempotency-Key': '{{message_id}}' }, ...send } } } },
+  });
+
+  it('refuses an OAuth2 descriptor whose worst case exceeds 30 s', () => {
+    expect(validateProvidersConfig(cfg(OAUTH, { timeout_ms: 5000 }))).toEqual([
+      "connectors.oauth.sms.send: duree maximale d'un envoi 40000 ms (essais x 2 x (token_timeout_ms + timeout_ms) + pauses), 30000 ms au plus : reduire token_timeout_ms, timeout_ms ou retry.max_attempts",
+    ]);
+    expect(validateProvidersConfig(cfg({ ...OAUTH, token_timeout_ms: 3000 }, { timeout_ms: 5000, retry: { max_attempts: 2 } }))).toEqual([
+      "connectors.oauth.sms.send: duree maximale d'un envoi 33000 ms (essais x 2 x (token_timeout_ms + timeout_ms) + pauses), 30000 ms au plus : reduire token_timeout_ms, timeout_ms ou retry.max_attempts",
+    ]);
+  });
+
+  it('accepts an OAuth2 descriptor within the budget, and checks token_timeout_ms', () => {
+    expect(validateProvidersConfig(cfg({ ...OAUTH, token_timeout_ms: 3000 }, { timeout_ms: 4000, retry: { max_attempts: 2, base_ms: 1000 } }))).toEqual([]);
+    expect(validateProvidersConfig(cfg({ ...OAUTH, token_timeout_ms: 500 }, { timeout_ms: 4000 }))).toEqual(['connectors.oauth.auth.token_timeout_ms: entier entre 1000 et 30000']);
+  });
+
+  function oauthClient(fn: FetchFn, now: () => number = Date.now) {
+    return new ConnectorHttp('oauth', { base_url: 'https://sms.example', auth: { ...OAUTH, token_timeout_ms: 3000 } }, fn, now);
+  }
+
+  it('the provider attempt and its guard count the OAuth2 worst case', async () => {
+    const spec = sms({ timeout_ms: 4000 });
+    const c = clock();
+    const fetched: string[] = [];
+    const p = new ConnectorMessageProvider(oauthClient(async (u) => void fetched.push(String(u)) as never, c.now), spec, async () => undefined, c.now);
+    expect(p.attemptMs).toBe(14_000);
+    expect(await p.send('+237690000001', 'x', { deadline: c.now() + 13_999 })).toEqual({ status: 'echoue', error_code: 'deadline', retryable: true });
+    expect(fetched).toEqual([]);
+  });
+
+  it('the token request is not sent once the deadline has passed', async () => {
+    const fetched: string[] = [];
+    const client = oauthClient(async (u) => {
+      fetched.push(String(u));
+      return new Response('{}');
+    });
+    await expect(client.call({ url: '/send' }, {}, Date.now() - 1)).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(fetched).toEqual([]);
+  });
+
+  it('a caller waiting for a token request already in flight gives up at its own deadline', async () => {
+    let release: (r: Response) => void = () => undefined;
+    const slowToken = new Promise<Response>((r) => (release = r));
+    const client = oauthClient(async (u) => (String(u).includes('/token') ? slowToken : new Response(JSON.stringify({ ok: true }))));
+    const first = client.call({ url: '/send' }, {});
+    const second = client.call({ url: '/send' }, {}, Date.now() + 30);
+    await expect(second).rejects.toMatchObject({ name: 'TimeoutError' });
+    release(new Response(JSON.stringify({ access_token: 'T', expires_in: 3600 })));
+    await expect(first).resolves.toMatchObject({ http_status: 200 });
   });
 });
 
