@@ -1,8 +1,8 @@
 # ADR-017 — Agregateurs de paiement configurables dans l'administration (NOKASH par defaut)
 
-Statut : **ACCEPTÉ propose par l'architecte (A-02, 2026-12-04)**, a confirmer par l'orchestrateur a la fusion de
-`docs/P1.2v2-A02-architecte` ; rien ne reste ouvert cote architecte (voir « Décisions A-02 »). Revise apres revue, contre-revue et
-revue R-01 du 2026-12-04 ; decisions PO du 2026-12-04 integrees (Q-PAY-01 a 06, 18 a 20 TRANCHEES).
+Statut : **ACCEPTÉ** (architecte, A-02-bis, 2026-12-05) : aucune decision ne reste ouverte cote architecte ; contrat 0.6.3
+fusionne dans `apps/api/openapi.json` (A-02-bis) ; Q-PAY-34 confirmee sous condition (voir « A-02-bis »). Revise apres revue,
+contre-revue et revue R-01 du 2026-12-04 ; decisions PO du 2026-12-04 integrees (Q-PAY-01 a 06, 18 a 20 TRANCHEES).
 Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json` (0.6.3),
 `docs/contracts/schemas/agregateur-descripteur.schema.json`, `docs/contracts/schemas/agregateur-modele.schema.json`,
 modele `infra/providers/modeles/nokash.json`. Plan et vague de lancement : `docs/plan/requests.md` (section P1.2 agregateurs).
@@ -255,6 +255,22 @@ tous les points : garder 0.5.0 et documenter les ecarts (le web resterait faux s
 
 Consequence : backend et web ont chacun une liste fermee dans `docs/plan/requests.md` (A-02) ; `apps/api/openapi.json` est
 regenere par le backend apres implementation, et un test de contrat compare alors les vues au fragment.
+
+## A-02-bis (architecte, 2026-12-05)
+- **Fusion du contrat dans `apps/api/openapi.json`** : par une etape de l'export (`src/scripts/openapi-fragments.ts`, appelee par
+  `export-openapi.ts`), pas par des decorateurs Swagger. Raisons : le fragment reste la seule source de ces vues (aucune double saisie,
+  aucun ecart possible entre decorateurs et fragment), les mots-cles 2020-12 du fragment (`const`, `if/then`, `anyOf`) ne
+  s'expriment pas proprement en decorateurs, et l'export reste deterministe (`npm run openapi` deux fois : aucun ecart). Regles :
+  seules 12 operations listees sont touchees ; une reponse que le code decrit deja et un schema que le code genere ne sont jamais
+  remplaces ; seuls les codes absents, le contenu des reponses nues, `x-roles` et (remboursement) le resume viennent du fragment ;
+  route absente ou `$ref` de fichier = echec de l'export.
+- **Q-PAY-34 confirmee** : le paiement de test (`paiement_plafonne`) passe par `BillingService.testCheckout`, hors table de routage,
+  avec la version approuvee chargee a la demande. Le routage choisirait la version ACTIVE, pas celle qu'on teste : le contourner est
+  necessaire. Ecart assume a D5 (« meme chemin que le checkout ») : le choix de route et l'alimentation du disjoncteur sont exceptes
+  (un test n'est pas du trafic) ; signature, rappel, statut, arret global, suspension, indisponibilite, disjoncteur ouvert restent
+  communs. **Condition (BE-A02-16)** : le plafond journalier doit etre controle sous verrou comme au checkout (aujourd'hui le test est
+  seulement compte pour les autres paiements), et une version approuvee chargee pour un test ne doit jamais servir un paiement ordinaire
+  (test e2e).
 
 ## Consequences
 - NOKASH s'active sans code : modele + 3 secrets, tests, quatre yeux, routes. N3, N10, N11, N13, N14 corriges en passant.
