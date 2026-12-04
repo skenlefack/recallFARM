@@ -59,6 +59,15 @@ x-api-env: &api-env
   CHECKOUT_THROTTLE_LIMIT:
   PROVIDERS_CONFIG_FILE:
   PROVIDERS_CONFIG:
+  # Agregateurs de paiement configurables (ADR-017). Aucune valeur secrete ici : la cle maitresse est un FICHIER monte dans `api` seulement (voir plus bas).
+  # PAYMENT_TEMPLATES_DIR : modeles (infra/providers/modeles, monte en lecture seule). PAYMENT_ALLOWED_HOSTS : hotes sortants autorises (liste separee par des virgules).
+  # PAYMENT_ENV_ALLOWLIST : motifs ${env:} admis en plus des champs `env` des modeles (vide apres l'import et la purge des NOKASH_*, Q-PAY-19).
+  # PAYMENT_EGRESS_IPS : IPv4 sortantes fixes (affichees a l'admin pour la declaration chez l'agregateur). PAYMENT_SECRET_GRACE_H : 0 a 72 (check-env.sh refuse plus).
+  PAYMENT_TEMPLATES_DIR: ${PAYMENT_TEMPLATES_DIR:-/run/providers/modeles}
+  PAYMENT_ALLOWED_HOSTS:
+  PAYMENT_ENV_ALLOWLIST:
+  PAYMENT_EGRESS_IPS:
+  PAYMENT_SECRET_GRACE_H:
   PUBLIC_API_URL:
   PUBLIC_APP_URL:
   PUBLIC_VERIFY_URL:
@@ -163,11 +172,16 @@ services:
         required: false
     environment:
       <<: *api-env
+      # Trousseau de la cle maitresse (ADR-017 D2) : chemin FIXE dans le conteneur, le fichier vient de l'hote (PAYMENT_KEYRING_HOST_FILE).
+      PAYMENT_SECRETS_KEYRING_FILE: /run/secrets/payment_keyring
     volumes:
       - apikeys:/app/keys
       - exports:/app/var
       # Connecteurs d'agregateurs (ADR-002) : providers.json reste sur le serveur, hors depot.
       - ./infra/providers:/run/providers:ro
+      # Cle maitresse des secrets d'agregateurs : fichier hors depot, lecture seule, proprietaire uid 1000 (utilisateur `node`), chmod 400. Genere par
+      # infra/scripts/payment-keyring.sh (jamais affiche). Absent (/dev/null) : l'API demarre, les agregateurs en base sont INDISPONIBLES (422 PAY-SUSPENDED), jamais de repli.
+      - ${PAYMENT_KEYRING_HOST_FILE:-/dev/null}:/run/secrets/payment_keyring:ro
     depends_on:
       migrate: { condition: service_completed_successfully }
       postgres: { condition: service_healthy }

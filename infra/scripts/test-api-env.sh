@@ -32,6 +32,11 @@ PAYMENT_WEBHOOK_SECRET=PAYHOOK_0123456789abcdef0123456789
 METRICS_TOKEN=METRICS_0123456789abcdef
 SMS_HTTP_TOKEN=SMS_AGGREGATOR_TOKEN
 CORS_ORIGINS=https://exemple.org
+PAYMENT_KEYRING_HOST_FILE=/etc/recallfarm/payment-keyring.json
+PAYMENT_ALLOWED_HOSTS=api.nokash.app
+PAYMENT_ENV_ALLOWLIST=NOKASH_*
+PAYMENT_EGRESS_IPS=203.0.113.10
+PAYMENT_SECRET_GRACE_H=24
 EOF
 command -v docker >/dev/null && docker compose version >/dev/null 2>&1 || ko "docker compose requis"
 docker compose --env-file "$T/env" -f docker-compose.yml config --format json > "$T/cfg.json" 2>"$T/cfg.err" || { cat "$T/cfg.err" >&2; ko "docker compose config"; }
@@ -62,6 +67,15 @@ for k, p in need.items():
     assert k in api and str(api[k]).startswith(p), 'variable utile a l API absente : %s' % k
 assert api['DATABASE_URL'].startswith('postgres://rf_app:APP_SECRET'), 'DATABASE_URL doit utiliser le role applicatif'
 assert 'JWT_ACCESS_TTL' not in api, 'une variable non definie ne doit pas etre transmise (le defaut du code s applique)'
+# ADR-017 D2 : agregateurs de paiement. Variables de deploiement transmises ; la cle maitresse est un FICHIER monte en lecture seule dans `api` seulement.
+for k, v in {'PAYMENT_ALLOWED_HOSTS': 'api.nokash.app', 'PAYMENT_ENV_ALLOWLIST': 'NOKASH_*', 'PAYMENT_EGRESS_IPS': '203.0.113.10', 'PAYMENT_SECRET_GRACE_H': '24'}.items():
+    assert api.get(k) == v, 'variable de paiement absente de l API : %s' % k
+assert api.get('PAYMENT_TEMPLATES_DIR') == '/run/providers/modeles', 'PAYMENT_TEMPLATES_DIR par defaut'
+assert api.get('PAYMENT_SECRETS_KEYRING_FILE') == '/run/secrets/payment_keyring', 'chemin du trousseau dans l API'
+assert 'PAYMENT_KEYRING_HOST_FILE' not in api and 'PAYMENT_KEYRING_HOST_FILE' not in mig, 'le chemin hote du trousseau ne doit pas etre une variable du conteneur'
+mounts = [v for v in cfg['api'].get('volumes', []) if v.get('target') == '/run/secrets/payment_keyring']
+assert len(mounts) == 1 and mounts[0].get('read_only') is True and mounts[0]['source'] == '/etc/recallfarm/payment-keyring.json', 'trousseau : montage en lecture seule du fichier hote'
+assert not any(v.get('target') == '/run/secrets/payment_keyring' for v in cfg['migrate'].get('volumes', [])) and 'PAYMENT_SECRETS_KEYRING_FILE' not in mig, 'migrate ne recoit pas la cle maitresse'
 print('api : %d variables (liste explicite), migrate : %d ; l API ne recoit rien du proprietaire' % (len(api), len(mig)))
 PYEOF
 ok "compose : api = liste explicite sans variable d'exploitation ni identifiant du proprietaire ; migrate (execution unique) est le seul a recevoir rf_owner ; api en depend (service_completed_successfully)"
