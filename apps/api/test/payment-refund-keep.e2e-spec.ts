@@ -72,7 +72,7 @@ describe('BE-A02-15: the recorded keep choice', () => {
       [mid, payer.id],
     );
     await s.db.query(`INSERT INTO subscriptions (account_type, account_id, plan, period, status, expires_at, grace_until) VALUES ('user', $1, 'pro', 'mensuel', 'actif', now() + interval '40 days', now() + interval '47 days')`, [payer.id]);
-    const body = { reason: 'Rembourse dans la console', external_ref: 'NK-KEEP-1', refunded_on: new Date().toISOString().slice(0, 10) };
+    const body = { reason: 'Rembourse dans la console', external_ref: 'NK-KEEP-1', refunded_on: new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Douala' }).format(new Date()) };
     const first = await s.http.post(`/v1/admin/payments/${mid}/manual-refund`).set(as(A)).send({ ...body, keep_subscription: true, keep_reason: 'Geste' }).expect(200);
     expect(first.body.subscription_effect.kind).toBe('droits_gardes');
     const replay = await s.http.post(`/v1/admin/payments/${mid}/manual-refund`).set(as(A)).send(body).expect(200);

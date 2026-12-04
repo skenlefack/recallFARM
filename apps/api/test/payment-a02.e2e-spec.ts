@@ -251,7 +251,8 @@ describe('BE-A02-11: notifications of the administrators', () => {
 
 describe('BE-A02-7, BE-A02-12, BE-A02-14: manual refund', () => {
   const payer = async (n: number) => s.login(`+2376900820${String(n).padStart(2, '0')}`);
-  const day = () => new Date().toISOString().slice(0, 10);
+  // The business date is the day in the time zone of the country (Africa/Douala), not the UTC day: the two differ around midnight.
+  const day = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Douala' }).format(new Date());
   async function confirmedPayment(p: Who, over: { plan?: string; subPlan?: string; expiresInDays?: number; period?: string } = {}) {
     const id = randomUUID();
     await s.db.query(

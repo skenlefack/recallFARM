@@ -186,7 +186,7 @@ describe('R-01 minor 3: external_ref of a manual refund is unique under concurre
         [id, payer.id],
       );
     }
-    const day = new Date().toISOString().slice(0, 10);
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Douala' }).format(new Date()); // the business day of the country, not the UTC day
     const refund = (id: string) => s.http.post(`/v1/admin/payments/${id}/manual-refund`).set(as(A)).send({ reason: 'Rembourse dans la console', external_ref: 'NK-CONCURRENT-1', refunded_on: day });
     const results = await Promise.all(ids.map((id) => refund(id)));
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
