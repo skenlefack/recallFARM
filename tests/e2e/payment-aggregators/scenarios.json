@@ -1,0 +1,19 @@
+{
+  "lot": "P1.2",
+  "adr": "ADR-017",
+  "tasks": ["B-02", "B-03", "B-04", "B-06", "B-08", "I-03", "I-06", "I-07", "I-09", "S-01", "S-02", "S-04"],
+  "scenarios": [
+    { "id": "PA-01", "title": "Refus avant tout appel, sans paiement initie (PAY-OPEN ne bloque pas)", "spec": "pa-refus-avant-appel.e2e-spec.ts", "green_with": ["B-04", "B-03", "I-09"], "requirements": ["EF-ABO-01", "ADR-017 D4", "Q-PAY-18"] },
+    { "id": "PA-02", "title": "Rappel a cle JSON dupliquee (st\\u0061tus) refuse en 401", "spec": "pa-rappel-securite.e2e-spec.ts", "green_with": ["I-03", "B-08"], "requirements": ["ADR-017 D8 X2", "STRIDE usurpation"] },
+    { "id": "PA-03", "title": "Nom et courriel absents de payments.raw, de l'audit et des journaux", "spec": "pa-rappel-securite.e2e-spec.ts", "green_with": ["B-08", "B-06", "I-06"], "requirements": ["ADR-017 D6 N13", "loi 2024/017"] },
+    { "id": "PA-04", "title": "Quatre yeux : auteur, auteur d'un secret, editeur ne peuvent pas approuver", "spec": "pa-quatre-yeux.e2e-spec.ts", "green_with": ["B-03", "S-04"], "requirements": ["RG-PAR-04", "ADR-017 D5"] },
+    { "id": "PA-05", "title": "Rotation de la cle maitresse, rewrap, retrait, agregateur indisponible", "spec": "pa-rotation-cle.e2e-spec.ts", "green_with": ["S-01", "S-04", "B-02", "B-04"], "requirements": ["ADR-017 D1", "ADR-017 D2"] },
+    { "id": "PA-06", "title": "Plafonds journaliers sous verrou consultatif, sur 2 instances", "spec": "pa-plafonds-verrou.e2e-spec.ts", "green_with": ["B-04"], "requirements": ["ADR-017 D4", "N9"] },
+    { "id": "PA-07", "title": "Test payant interdit sur un brouillon ou une version soumise", "spec": "pa-quatre-yeux.e2e-spec.ts", "green_with": ["B-03", "I-07"], "requirements": ["PAY-AGG-TEST-UNAPPROVED", "ADR-017 D5"] },
+    { "id": "PA-08", "title": "Bascule manuelle : un paiement reste a l'agregateur qui l'a initie", "spec": "pa-bascule-rechargement.e2e-spec.ts", "green_with": ["B-03", "B-04", "B-08"], "requirements": ["Q-PAY-06", "Q-PAY-18", "ADR-017 D4"] },
+    { "id": "PA-09", "title": "Arret global effectif en 2 s au plus", "spec": "pa-refus-avant-appel.e2e-spec.ts", "green_with": ["B-04"], "requirements": ["ADR-017 D4"] },
+    { "id": "PA-10", "title": "Rechargement a chaud sur 2 instances (generation, versions retirees gardees)", "spec": "pa-bascule-rechargement.e2e-spec.ts", "green_with": ["B-02", "B-04"], "requirements": ["ADR-017 D5"] },
+    { "id": "PA-11", "title": "Aucun secret visible (reponses, audit, rapports, journaux, formes encodees)", "spec": "pa-secrets-invisibles.e2e-spec.ts", "green_with": ["S-04", "I-07", "S-02", "B-03"], "requirements": ["ADR-017 D2", "ASVS V8"] },
+    { "id": "PA-12", "title": "Descripteurs qui exfiltrent refuses a l'API (R1, R3, R4, R8, R9)", "spec": "pa-secrets-invisibles.e2e-spec.ts", "green_with": ["I-06", "B-03"], "requirements": ["ADR-017 D2 R1-R9"] }
+  ]
+}
