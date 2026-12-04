@@ -5,7 +5,7 @@
  * references encodees dans les URL. Valeurs de test fictives.
  */
 import { matchesSecretPath, parseEnvAllowlist, RefPolicyError, RestrictedResolver } from './ref-resolver';
-import { render, renderRestricted, renderRestrictedText, renderRestrictedUrl, TemplateError, usesVar } from './template';
+import { render, renderRestricted, renderRestrictedText, renderRestrictedUrl, renderText, TemplateError, usesVar } from './template';
 
 const SECRET_PATHS = ['payment.*.body.i_space_key', 'payment.*.headers.*', 'payment.balance.url', 'modes.*.headers.X-NK-Integration'];
 const ISK = 'k3y+With/Odd=Chars&more_0123456789';
@@ -197,5 +197,15 @@ describe('mode fichier (ADR-002) : espaces de variables', () => {
     expect(render({ t: '{{method.payment_type}}', u: 'x-{{method.payment_type}}' }, { 'method.payment_type': 'MTN_MOMO' })).toEqual({ t: 'MTN_MOMO', u: 'x-MTN_MOMO' });
     expect(usesVar({ a: ['{{ method.payment_type }}'] }, 'method.payment_type')).toBe(true);
     expect(usesVar('{{methodXpayment_type}}', 'method.payment_type')).toBe(false);
+  });
+});
+
+describe('revue I-06 majeur 2 : variables et parametres herites du prototype', () => {
+  it('{{constructor}}, {{toString}} et ${param:constructor} sont inconnus', () => {
+    expect(() => renderRestricted('{{constructor}}', {}, resolver(), 'payment.initiate.body.x')).toThrow(/variable inconnue/);
+    expect(() => renderRestricted('a {{tostring}}', {}, resolver(), 'payment.initiate.body.x')).toThrow(/variable inconnue/);
+    expect(() => render('{{constructor}}', {})).toThrow(TemplateError);
+    expect(() => renderText('x {{constructor}}', {})).toThrow(TemplateError);
+    expect(() => resolver().resolve('param', 'constructor', 'payment.probe.url')).toThrow(/absent/);
   });
 });

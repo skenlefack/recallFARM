@@ -360,7 +360,7 @@ function check(shape: Shape, v: unknown, path: string, out: AggregatorIssue[]): 
       const keys = Object.keys(v);
       if (shape.minProps !== undefined && keys.length < shape.minProps) bad(`au moins ${shape.minProps} cle(s)`);
       if (shape.maxProps !== undefined && keys.length > shape.maxProps) bad(`au plus ${shape.maxProps} cle(s)`);
-      for (const r of shape.required ?? []) if (!(r in v)) out.push({ rule: 'PAY-AGG-INVALID', path: join(path, r), message: `${join(path, r)} : requis` });
+      for (const r of shape.required ?? []) if (!Object.hasOwn(v, r)) out.push({ rule: 'PAY-AGG-INVALID', path: join(path, r), message: `${join(path, r)} : requis` });
       for (const k of keys) {
         const p = join(path, k);
         if (shape.keys) {
@@ -370,7 +370,7 @@ function check(shape: Shape, v: unknown, path: string, out: AggregatorIssue[]): 
             continue;
           }
         }
-        const known = shape.props?.[k];
+        const known = shape.props && Object.hasOwn(shape.props, k) ? shape.props[k] : undefined;
         if (known) check(known, v[k], p, out);
         else if (shape.extra) check(shape.extra, v[k], p, out);
         else out.push({ rule: 'PAY-AGG-INVALID', path: p, message: `${p} : cle inconnue` });

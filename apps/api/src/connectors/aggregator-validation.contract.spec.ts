@@ -74,7 +74,7 @@ function canonical(v: unknown): string {
 function evaluatedKeys(schema: Schema, v: Record<string, unknown>): Set<string> | 'all' {
   if (typeof schema === 'boolean') return new Set();
   if (schema.additionalProperties !== undefined) return 'all';
-  const keys = new Set<string>(Object.keys(schema.properties ?? {}).filter((k) => k in v));
+  const keys = new Set<string>(Object.keys(schema.properties ?? {}).filter((k) => Object.hasOwn(v, k)));
   if (schema.$ref) {
     const inner = evaluatedKeys(resolveRef(schema.$ref), v);
     if (inner === 'all') return 'all';
@@ -113,13 +113,13 @@ export function schemaValid(schema: Schema, v: unknown): boolean {
   if (v && typeof v === 'object' && !Array.isArray(v)) {
     const o = v as Record<string, unknown>;
     const keys = Object.keys(o);
-    if (schema.required && !schema.required.every((r: string) => r in o)) return false;
+    if (schema.required && !schema.required.every((r: string) => Object.hasOwn(o, r))) return false;
     if (schema.minProperties !== undefined && keys.length < schema.minProperties) return false;
     if (schema.maxProperties !== undefined && keys.length > schema.maxProperties) return false;
     if (schema.propertyNames && !keys.every((k) => schemaValid(schema.propertyNames, k))) return false;
     const props = schema.properties ?? {};
     for (const k of keys) {
-      if (k in props) {
+      if (Object.hasOwn(props, k)) {
         if (!schemaValid(props[k], o[k])) return false;
       } else if (schema.additionalProperties !== undefined && !schemaValid(schema.additionalProperties, o[k])) return false;
     }
@@ -159,6 +159,13 @@ function setAt(doc: unknown, path: Path, value: unknown, del = false): unknown {
   return d;
 }
 
+const PROTO_KEYS = ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty'];
+
+function withOwnKey(o: unknown, k: string, v: unknown): unknown {
+  Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true, writable: true });
+  return o;
+}
+
 const WRONG = [7, 1.5, -1, '', 'x', 'http://evil.example', true, null, [], {}, ['x'], { zz: 1 }];
 
 function mutations(doc: Record<string, unknown>): Array<{ name: string; doc: unknown }> {
@@ -167,7 +174,11 @@ function mutations(doc: Record<string, unknown>): Array<{ name: string; doc: unk
     const at = path.join('.') || '(racine)';
     for (const w of WRONG) if (canonical(w) !== canonical(value)) out.push({ name: `${at} = ${JSON.stringify(w)}`, doc: setAt(doc, path, w) });
     if (path.length) out.push({ name: `${at} supprime`, doc: setAt(doc, path, undefined, true) });
-    if (value && typeof value === 'object' && !Array.isArray(value)) out.push({ name: `${at} + cle inconnue`, doc: setAt(doc, path, { ...value, zz_inconnue: 'x' }) });
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      out.push({ name: `${at} + cle inconnue`, doc: setAt(doc, path, { ...value, zz_inconnue: 'x' }) });
+      // Revue I-06 majeur 2 : cles heritees du prototype, en cles PROPRES (comme les produit JSON.parse).
+      for (const k of PROTO_KEYS) out.push({ name: `${at} + ${k}`, doc: setAt(doc, path, withOwnKey(clone(value), k, 'x')) });
+    }
     if (Array.isArray(value) && value.length) out.push({ name: `${at} + doublon`, doc: setAt(doc, path, [...value, clone(value[0])]) });
     if (typeof value === 'string') {
       out.push({ name: `${at} tres long`, doc: setAt(doc, path, value + 'x'.repeat(600)) });

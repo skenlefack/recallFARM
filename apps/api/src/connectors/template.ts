@@ -38,14 +38,14 @@ const TOKEN = new RegExp(`\\{\\{\\s*(${VAR_NAME})\\s*\\}\\}|\\$\\{env:([A-Z0-9_]
 function renderString(s: string, vars: Vars, encode?: (v: string) => string): string | number | boolean | null {
   const single = SINGLE_VAR.exec(s);
   if (single) {
-    if (!(single[1] in vars)) throw new TemplateError(`variable inconnue {{${single[1]}}}`);
+    if (!Object.hasOwn(vars, single[1])) throw new TemplateError(`variable inconnue {{${single[1]}}}`);
     const v = vars[single[1]];
     return v === undefined ? null : v;
   }
   return s.replace(TOKEN, (_m, name: string | undefined, envName: string | undefined) => {
     if (envName) return resolveEnv(`\${env:${envName}}`);
     const key = name as string;
-    if (!(key in vars)) throw new TemplateError(`variable inconnue {{${key}}}`);
+    if (!Object.hasOwn(vars, key)) throw new TemplateError(`variable inconnue {{${key}}}`);
     const v = vars[key];
     const text = v === undefined || v === null ? '' : String(v);
     return encode ? encode(text) : text;
@@ -84,14 +84,14 @@ const REF_NAME = { secret: /^[a-z0-9_]{1,40}$/, param: /^[a-z0-9_]{1,40}$/, env:
 function restrictedString(s: string, vars: Vars, refs: RefResolver, path: string, encode?: (v: string) => string): string | number | boolean | null {
   const single = SINGLE_VAR.exec(s);
   if (single && !encode) {
-    if (!(single[1] in vars)) throw new TemplateError(`${path} : variable inconnue {{${single[1]}}}`);
+    if (!Object.hasOwn(vars, single[1])) throw new TemplateError(`${path} : variable inconnue {{${single[1]}}}`);
     const v = vars[single[1]];
     return v === undefined ? null : v;
   }
   const enc = encode ?? ((v: string) => v);
   return s.replace(RESTRICTED_TOKEN, (m: string, name: string | undefined, inner: string | undefined) => {
     if (name !== undefined) {
-      if (!(name in vars)) throw new TemplateError(`${path} : variable inconnue {{${name}}}`);
+      if (!Object.hasOwn(vars, name)) throw new TemplateError(`${path} : variable inconnue {{${name}}}`);
       const v = vars[name];
       return enc(v === undefined || v === null ? '' : String(v));
     }

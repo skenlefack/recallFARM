@@ -99,7 +99,7 @@ export class RestrictedResolver implements RefResolver {
     const ref = `\${${kind}:${name}}`;
     let value: string | undefined;
     if (kind === 'param') {
-      value = this.opts.params?.[name];
+      value = this.opts.params && Object.hasOwn(this.opts.params, name) ? this.opts.params[name] : undefined;
       if (value === undefined) throw new TemplateError(`${path} : parametre ${name} absent`);
     } else {
       if (!matchesSecretPath(path, this.opts.secretPaths)) throw new RefPolicyError('PAY-AGG-SECRET-REF', path, ref);

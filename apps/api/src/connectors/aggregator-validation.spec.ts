@@ -361,3 +361,25 @@ describe('payer_fields (X8) : normalisation au checkout', () => {
     expect(Number(process.hrtime.bigint() - t0) / 1e6).toBeLessThan(50);
   });
 });
+
+describe('revue I-06 majeur 2 : cles heritees du prototype', () => {
+  const withOwnKey = (o: Record<string, unknown>, k: string, v: unknown) => {
+    Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true, writable: true });
+    return o;
+  };
+  it.each(['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty'])('%s refuse dans un objet ferme et absent d\'un objet requis', (k) => {
+    const root = withOwnKey(fresh(), k, {});
+    expect(rules(root)).toContain('PAY-AGG-INVALID');
+    const d = fresh();
+    withOwnKey(d.payment.status, k, 'x');
+    expect(rules(d)).toContain('PAY-AGG-INVALID');
+    // Une cle requise ne peut pas etre « presente » par heritage.
+    const e = fresh();
+    delete e.payment.webhook.status;
+    expect(run(e).map((i) => i.path)).toContain('payment.webhook.status');
+  });
+  it('JSON.parse d\'un corps avec "__proto__" : cle propre, refusee', () => {
+    const d = JSON.parse(JSON.stringify(fresh()).replace('{"label"', '{"__proto__":{"x":1},"label"'));
+    expect(rules(d)).toContain('PAY-AGG-INVALID');
+  });
+});
