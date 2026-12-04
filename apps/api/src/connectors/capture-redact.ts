@@ -1,0 +1,89 @@
+/**
+ * Masking helpers for the capture of real aggregator answers (I-08a, ADR-017 D2).
+ * A secret value is hidden in every form it can take in a request or an answer: as is, upper or lower case,
+ * percent-encoded, JSON-escaped, base64 and hex. Nothing here prints or stores a value.
+ */
+
+export interface NamedSecret {
+  /** Name written in place of the value, e.g. "i_space_key". */
+  name: string;
+  value: string;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Every encoded form of a value that could appear in a URL, a header, a JSON body or a log. */
+export function encodedForms(value: string): string[] {
+  const forms = new Set<string>([
+    value,
+    encodeURIComponent(value),
+    encodeURI(value),
+    JSON.stringify(value).slice(1, -1),
+    Buffer.from(value, 'utf8').toString('base64'),
+    Buffer.from(value, 'utf8').toString('base64url'),
+    Buffer.from(value, 'utf8').toString('hex'),
+    new URLSearchParams({ v: value }).toString().slice(2),
+  ]);
+  return [...forms].filter((f) => f.length > 0).sort((a, b) => b.length - a.length);
+}
+
+/** Builds a function that replaces every form of every secret by `<name>`, case-insensitively. */
+export function redactor(secrets: NamedSecret[]): (text: string) => string {
+  const rules = secrets
+    .filter((s) => s.value.length > 0)
+    .flatMap((s) => encodedForms(s.value).map((form) => ({ re: new RegExp(escapeRegExp(form), 'gi'), name: s.name, len: form.length })))
+    .sort((a, b) => b.len - a.len);
+  return (text: string) => rules.reduce((acc, r) => acc.replace(r.re, `<${r.name}>`), text);
+}
+
+/** True when a text still holds a secret in any form (checked before anything is written). */
+export function leaksSecret(text: string, secrets: NamedSecret[]): boolean {
+  const lower = text.toLowerCase();
+  return secrets.some((s) => s.value.length > 0 && encodedForms(s.value).some((f) => lower.includes(f.toLowerCase())));
+}
+
+/** Codes kept as is in an anonymised body: ISO codes, payment methods, statuses (upper case and underscores). */
+const CODE = /^[A-Z][A-Z0-9_]{1,30}$/;
+const NUMERIC = /^-?\d+(\.\d+)?$/;
+
+/**
+ * Replaces every amount of a balance answer by a fictitious value and every free text (application names,
+ * identifiers) by a placeholder. Keys, codes, booleans and null are kept, so the shape stays exact.
+ */
+export function anonymiseAmounts(value: unknown, fictitious = 4200): unknown {
+  if (typeof value === 'number') return fictitious;
+  if (typeof value === 'string') {
+    if (NUMERIC.test(value)) return String(fictitious);
+    return CODE.test(value) ? value : '<anonymise>';
+  }
+  if (Array.isArray(value)) return value.map((v) => anonymiseAmounts(v, fictitious));
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = anonymiseAmounts(v, fictitious);
+    return out;
+  }
+  return value;
+}
+
+/** An opaque token mixes letters and digits ("Zq81kLmN0pQr"); a plain word ("Unauthorized") is not one. */
+function isOpaque(t: string): boolean {
+  return /[0-9]/.test(t) && /[A-Za-z]/.test(t);
+}
+
+/**
+ * Hides long opaque tokens (transaction ids, authorization codes) inside string VALUES of a JSON document,
+ * keeping their length; keys, plain words, codes and the values listed in `keep` (ours) are left untouched.
+ */
+export function maskOpaqueValues(value: unknown, keep: string[] = []): unknown {
+  if (typeof value === 'string')
+    return value.replace(/[A-Za-z0-9]{12,}/g, (t) => (keep.includes(t) || CODE.test(t) || !isOpaque(t) ? t : `<jeton:${t.length}>`));
+  if (Array.isArray(value)) return value.map((v) => maskOpaqueValues(v, keep));
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = maskOpaqueValues(v, keep);
+    return out;
+  }
+  return value;
+}

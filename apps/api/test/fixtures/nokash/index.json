@@ -1,0 +1,54 @@
+{
+  "updated_at": "2026-12-04T08:40:09.797Z",
+  "note": "Index reconstruit depuis les fixtures (aucun appel). Appels reels au total : 8 (6 le 2026-12-04 a 08:38Z, puis 03 et 04 refaits a 08:39Z apres correction du masquage du message).",
+  "results": [
+    {
+      "id": "01-options-payin",
+      "captured_at": "2026-12-04T08:38:34.264Z",
+      "http_status": 200,
+      "content_type": "application/json",
+      "status": "REQUEST_OK",
+      "data": "objet"
+    },
+    {
+      "id": "02-options-payout",
+      "captured_at": "2026-12-04T08:38:35.154Z",
+      "http_status": 200,
+      "content_type": "application/json",
+      "status": "REQUEST_OK",
+      "data": "objet"
+    },
+    {
+      "id": "03-statut-formulaire-inconnu",
+      "captured_at": "2026-12-04T08:39:49.077Z",
+      "http_status": 403,
+      "content_type": "application/json",
+      "status": "REQUEST_ERROR",
+      "data": "null"
+    },
+    {
+      "id": "04-statut-query-inconnu",
+      "captured_at": "2026-12-04T08:39:49.761Z",
+      "http_status": 403,
+      "content_type": "application/json",
+      "status": "REQUEST_ERROR",
+      "data": "null"
+    },
+    {
+      "id": "05-auth-solde",
+      "captured_at": "2026-12-04T08:38:35.988Z",
+      "http_status": 200,
+      "content_type": "application/json",
+      "status": "LOGIN_SUCCESS",
+      "data": "string"
+    },
+    {
+      "id": "06-solde",
+      "captured_at": "2026-12-04T08:38:36.937Z",
+      "http_status": 200,
+      "content_type": "application/json",
+      "status": "GET_SUCCESS",
+      "data": "objet"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "_note": "Reponse reelle NOKASH (mode integration), capturee par scripts/nokash-capture.ts (I-08a). Cles remplacees par <nom>, jetons opaques par <jeton:longueur>.",
+  "captured_at": "2026-12-04T08:39:49.077Z",
+  "doc": "Guide v6 §7 p. 15 (« query parameters or as a form ») ; I_CARD v2 §V",
+  "request": {
+    "method": "POST",
+    "url": "https://api.nokash.app/lapas-on-trans/trans/611/status-request",
+    "headers": {
+      "X-NK-Integration": "<nk_integration>"
+    },
+    "form": "i_space_key=<i_space_key>&transaction_id=rfcapture9c5dd23a201b344f5f92e437"
+  },
+  "response": {
+    "http_status": 403,
+    "content_type": "application/json",
+    "body": {
+      "status": "REQUEST_ERROR",
+      "data": null,
+      "message": "Unauthorized",
+      "code": null
+    }
+  }
+}
