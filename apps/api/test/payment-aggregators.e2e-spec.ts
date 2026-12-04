@@ -218,10 +218,22 @@ describe('EF-ABO-01 payment aggregators: rights and creation', () => {
     expect(dup.body.error.details.rule).toBe('PAY-AGG-CODE');
   });
 
+  it('GET /admin/payment-templates lists the template files with their fields (platform roles only), no secret, contract PaymentTemplateView', async () => {
+    await http.get('/v1/admin/payment-templates').set(as(FARMER)).expect(403);
+    await http.get('/v1/admin/payment-templates').expect(401);
+    const r = await http.get('/v1/admin/payment-templates').set(as(OPS)).expect(200);
+    expect(r.body.data).toHaveLength(1);
+    expect(r.body.data[0]).toMatchObject({ code: 'demo', version: '1.0.0', hosts: ['agg.example'], methods: ['mtn_momo', 'orange_money'], modes: ['integration', 'production'] });
+    expect(r.body.data[0].fields.map((f: { name: string; kind: string }) => `${f.kind}:${f.name}`)).toEqual(['param:country', 'secret:api_key']);
+    expect(conforms('PaymentTemplateView', r.body.data[0])).toEqual([]);
+  });
+
   it('lists and shows (contract), and renames without touching the execution generation', async () => {
     const list = await http.get(API).set(as(OPS)).expect(200);
     expect(list.body.data.map((a: { code: string }) => a.code)).toEqual([CODE]);
-    expect(list.body.data[0].health).toEqual({ breaker: 'inconnu' });
+    // Health is the live breaker (B-04): closed and empty for an aggregator that has never been called; nothing unavailable.
+    expect(list.body.data[0].health).toEqual({ breaker: 'ferme', failures_window: 0, calls_window: 0, last_failure_at: null, last_success_at: null, opened_until: null });
+    expect(list.body.data[0].unavailable).toBeNull();
     for (const a of list.body.data) expect(conforms('AggregatorSummaryView', a)).toEqual([]);
     await http.get(`${API}/inconnu`).set(as(OPS)).expect(404);
     const g = await generation();
