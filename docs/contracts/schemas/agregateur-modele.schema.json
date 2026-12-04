@@ -8,7 +8,8 @@
   "required": [
     "template",
     "fields",
-    "descriptor"
+    "descriptor",
+    "secret_paths"
   ],
   "properties": {
     "$schema": {
@@ -163,7 +164,7 @@
           "env": {
             "type": "string",
             "pattern": "^[A-Z0-9_]{1,64}$",
-            "description": "Variable d'environnement de repli (connectors.env) referencee par ${env:NOM} dans le descripteur ; source de l'import unique vers le magasin chiffre (ADR-017 D2)."
+            "description": "Variable d'environnement autorisee pour ce champ (R1 : seule cette variable, ou PAYMENT_ENV_ALLOWLIST, peut etre referencee par ${env:}). Source de l'import unique vers le magasin chiffre ; apres import, ${secret:} est exige (R6) et tout repli explicite sur ${env:} est journalise."
           }
         },
         "if": {
@@ -184,6 +185,15 @@
     },
     "descriptor": {
       "$ref": "agregateur-descripteur.schema.json"
+    },
+    "secret_paths": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "description": "R2. Chemins du descripteur (notation pointee, '*' pour une cle quelconque, ex. payment.*.body.i_space_key) qui portent un secret : doivent etre ${secret:} ou ${env:} autorise. Complete la regle R3 (aucun litteral egal a un secret connu)."
     }
   }
 }
