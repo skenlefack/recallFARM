@@ -1,5 +1,17 @@
 /** I-08a (ADR-017 D2) : masquage des cles dans la capture des reponses reelles. Valeurs de test fictives. */
-import { anonymiseAmounts, encodedForms, leaksSecret, maskOpaqueValues, redactor } from './capture-redact';
+import { readdirSync, readFileSync } from 'fs';
+import { join } from 'path';
+import {
+  anonymiseAmounts,
+  buildFixtureIndex,
+  encodedForms,
+  envelopeDataKind,
+  FixtureIndex,
+  fixtureIndexEntry,
+  leaksSecret,
+  maskOpaqueValues,
+  redactor,
+} from './capture-redact';
 
 const KEY = 'Ab+c/Def=ghIJkl0123456789xyzZYX9';
 const secrets = [
@@ -52,5 +64,28 @@ describe('capture-redact', () => {
       list: ['<jeton:13>'],
       n: 3,
     });
+  });
+});
+
+describe('index des fixtures (revue I-06 mineur 7 : un seul format, celui du script)', () => {
+  const dir = join(__dirname, '../../test/fixtures/nokash');
+  const fixtures = readdirSync(dir)
+    .filter((f) => /^\d{2}-[a-z0-9-]+\.json$/.test(f))
+    .map((f) => ({ id: f.replace(/\.json$/, ''), fixture: JSON.parse(readFileSync(join(dir, f), 'utf8')) as unknown }));
+
+  it("l'index committe est exactement celui que reconstruit le script depuis les fixtures", () => {
+    const committed = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')) as FixtureIndex;
+    expect(Object.keys(committed).sort()).toEqual(['calls_last_run', 'results', 'updated_at']);
+    expect(committed.results).toEqual(buildFixtureIndex(fixtures, 0).results);
+    expect(committed.results.map((r) => r.id)).toEqual(['01-options-payin', '02-options-payout', '03-statut-formulaire-inconnu', '04-statut-query-inconnu', '05-auth-solde', '06-solde']);
+  });
+
+  it('entrees de forme inattendue : null et genre de data, jamais d\'exception', () => {
+    expect(fixtureIndexEntry('x', null)).toEqual({ id: 'x', captured_at: null, http_status: null, content_type: null, status: null, data: 'pas une enveloppe' });
+    expect(envelopeDataKind({ data: [1] })).toBe('tableau');
+    expect(envelopeDataKind({})).toBe('absent');
+    expect(envelopeDataKind({ data: 3 })).toBe('number');
+    const idx = buildFixtureIndex([{ id: 'b', fixture: {} }, { id: 'a', fixture: { response: { body: 'texte' } } }], 2, new Date('2026-12-04T00:00:00Z'));
+    expect(idx).toEqual({ updated_at: '2026-12-04T00:00:00.000Z', calls_last_run: 2, results: [expect.objectContaining({ id: 'a', data: 'pas une enveloppe' }), expect.objectContaining({ id: 'b' })] });
   });
 });

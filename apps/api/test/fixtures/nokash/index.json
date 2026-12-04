@@ -1,6 +1,6 @@
 {
-  "updated_at": "2026-12-04T08:40:09.797Z",
-  "note": "Index reconstruit depuis les fixtures (aucun appel). Appels reels au total : 8 (6 le 2026-12-04 a 08:38Z, puis 03 et 04 refaits a 08:39Z apres correction du masquage du message).",
+  "updated_at": "2026-12-04T09:31:49.656Z",
+  "calls_last_run": 0,
   "results": [
     {
       "id": "01-options-payin",

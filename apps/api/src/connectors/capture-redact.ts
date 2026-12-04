@@ -87,3 +87,61 @@ export function maskOpaqueValues(value: unknown, keep: string[] = []): unknown {
   }
   return value;
 }
+
+/** One line of test/fixtures/nokash/index.json, derived from a fixture written by scripts/nokash-capture.ts. */
+export interface FixtureIndexEntry {
+  id: string;
+  captured_at: string | null;
+  http_status: number | null;
+  content_type: string | null;
+  status: string | null;
+  /** Kind of the envelope's `data`: objet, tableau, null, absent, string, number, boolean, or "pas une enveloppe". */
+  data: string;
+}
+
+export interface FixtureIndex {
+  updated_at: string;
+  /** Real calls made by the run that wrote this index (0 with --index-only). */
+  calls_last_run: number;
+  results: FixtureIndexEntry[];
+}
+
+function record(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+/** Kind of the `data` field of an answer envelope (same words as the capture log). */
+export function envelopeDataKind(body: unknown): string {
+  const o = record(body);
+  if (!o) return 'pas une enveloppe';
+  const d = o.data;
+  if (d === null) return 'null';
+  if (d === undefined) return 'absent';
+  if (Array.isArray(d)) return 'tableau';
+  return typeof d === 'object' ? 'objet' : typeof d;
+}
+
+/** Index line of one fixture; unknown shapes give nulls, never an exception. */
+export function fixtureIndexEntry(id: string, fixture: unknown): FixtureIndexEntry {
+  const f = record(fixture);
+  const response = record(f?.response);
+  const body = response?.body;
+  const status = record(body)?.status;
+  return {
+    id,
+    captured_at: typeof f?.captured_at === 'string' ? f.captured_at : null,
+    http_status: typeof response?.http_status === 'number' ? response.http_status : null,
+    content_type: typeof response?.content_type === 'string' ? response.content_type : null,
+    status: typeof status === 'string' ? status : null,
+    data: envelopeDataKind(body),
+  };
+}
+
+/** The whole index, sorted by fixture id: the single format written by the capture script. */
+export function buildFixtureIndex(fixtures: Array<{ id: string; fixture: unknown }>, callsLastRun: number, now: Date = new Date()): FixtureIndex {
+  return {
+    updated_at: now.toISOString(),
+    calls_last_run: callsLastRun,
+    results: fixtures.map((x) => fixtureIndexEntry(x.id, x.fixture)).sort((a, b) => a.id.localeCompare(b.id)),
+  };
+}

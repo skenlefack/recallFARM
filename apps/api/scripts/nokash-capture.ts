@@ -18,19 +18,23 @@
  *
  * Usage (depuis apps/api) :
  *   node -r ts-node/register/transpile-only scripts/nokash-capture.ts --env ../../infra/providers/connectors.env [--out test/fixtures/nokash] [--dry-run] [--only id1,id2]
- * --only refait seulement les appels cites (le solde suit toujours l'auth) ; l'index est fusionne.
+ * --only refait seulement les appels cites (le solde suit toujours l'auth).
+ * --index-only reecrit index.json depuis les fixtures presentes, sans cle ni appel reseau.
+ * L'index est TOUJOURS reconstruit depuis les fixtures sur disque (un seul format : buildFixtureIndex).
  */
 import { randomBytes } from 'crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
-import { anonymiseAmounts, leaksSecret, maskOpaqueValues, NamedSecret, redactor } from '../src/connectors/capture-redact';
+import { anonymiseAmounts, buildFixtureIndex, leaksSecret, maskOpaqueValues, NamedSecret, redactor } from '../src/connectors/capture-redact';
 
 const BASE = 'https://api.nokash.app/lapas-on-trans';
 const NAMES = { nk_integration: 'NOKASH_INTEGRATION_HEADER', i_space_key: 'NOKASH_I_SPACE_KEY', app_space_key: 'NOKASH_APP_SPACE_KEY' } as const;
 const MAX_CALLS = 6;
 
 interface Args {
-  env: string;
+  /** Absent only with --index-only. */
+  env?: string;
+  indexOnly: boolean;
   out: string;
   dryRun: boolean;
   /** Ids of the calls to make again (e.g. 03-statut-formulaire-inconnu); empty = all. */
@@ -42,10 +46,11 @@ function parseArgs(argv: string[]): Args {
     const i = argv.indexOf(flag);
     return i >= 0 ? argv[i + 1] : undefined;
   };
+  const indexOnly = argv.includes('--index-only');
   const env = get('--env') ?? process.env.NOKASH_CAPTURE_ENV_FILE;
-  if (!env) throw new Error('chemin du fichier de cles absent : --env <fichier> ou NOKASH_CAPTURE_ENV_FILE');
+  if (!env && !indexOnly) throw new Error('chemin du fichier de cles absent : --env <fichier> ou NOKASH_CAPTURE_ENV_FILE');
   const only = (get('--only') ?? '').split(',').filter(Boolean);
-  return { env: resolve(env), out: resolve(get('--out') ?? 'test/fixtures/nokash'), dryRun: argv.includes('--dry-run'), only };
+  return { env: env ? resolve(env) : undefined, indexOnly, out: resolve(get('--out') ?? 'test/fixtures/nokash'), dryRun: argv.includes('--dry-run'), only };
 }
 
 /** Reads only the three NOKASH_* names of an env file; never returns or prints anything else. */
@@ -111,9 +116,24 @@ function envelope(json: unknown): { status?: unknown; message?: unknown; data_ty
   return { status: o.status, message: o.message, data_type };
 }
 
+/** Rebuilds index.json from the fixtures on disk (single source, single format); checked for secrets before writing. */
+function writeIndex(out: string, callsLastRun: number, secrets: NamedSecret[]): void {
+  const fixtures = readdirSync(out)
+    .filter((f) => /^\d{2}-[a-z0-9-]+\.json$/.test(f))
+    .map((f) => ({ id: f.replace(/\.json$/, ''), fixture: JSON.parse(readFileSync(join(out, f), 'utf8')) as unknown }));
+  const text = `${JSON.stringify(buildFixtureIndex(fixtures, callsLastRun), null, 2)}\n`;
+  if (leaksSecret(text, secrets)) throw new Error('index : une valeur secrete subsiste');
+  writeFileSync(join(out, 'index.json'), text);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const keys = readKeys(args.env);
+  if (args.indexOnly) {
+    writeIndex(args.out, 0, []);
+    console.log(`[index] index.json reconstruit depuis les fixtures de ${args.out} (aucun appel)`);
+    return;
+  }
+  const keys = readKeys(args.env!);
   const unknownId = `rfcapture${randomBytes(12).toString('hex')}`;
   const secrets: NamedSecret[] = (Object.keys(NAMES) as Array<keyof typeof NAMES>).map((name) => ({ name, value: keys[name] }));
   let redact = redactor(secrets);
@@ -160,7 +180,6 @@ async function main() {
   }
 
   mkdirSync(args.out, { recursive: true });
-  const index: Array<Record<string, unknown>> = [];
   let sent = 0;
   const queue = args.only.length ? calls.filter((c) => args.only.includes(c.id)) : [...calls];
   if (!queue.length) throw new Error('--only : aucun appel connu');
@@ -207,8 +226,6 @@ async function main() {
     const text = `${JSON.stringify(fixture, null, 2)}\n`;
     if (leaksSecret(text, secrets)) throw new Error(`fixture ${c.id} : une valeur secrete subsiste, rien n'est ecrit`);
     writeFileSync(join(args.out, `${c.id}.json`), text);
-    const summary = { id: c.id, http_status: r.http_status, content_type: r.content_type, status: env.status ?? null, data: env.data_type };
-    index.push(summary);
     console.log(`[capture] ${c.id} ${c.method} ${redact(c.url)} -> HTTP ${r.http_status} status=${String(env.status ?? '-')} data=${env.data_type}`);
 
     if (r.http_status >= 300 && r.http_status < 400) {
@@ -224,19 +241,7 @@ async function main() {
       else console.log('[info] pas de LOGIN_SUCCESS : solde non demande');
     }
   }
-  let results = index;
-  if (args.only.length) {
-    try {
-      const previous = JSON.parse(readFileSync(join(args.out, 'index.json'), 'utf8')) as { results?: Array<Record<string, unknown>> };
-      const fresh = new Set(index.map((r) => r.id));
-      results = [...(previous.results ?? []).filter((r) => !fresh.has(r.id)), ...index].sort((a, b) => String(a.id).localeCompare(String(b.id)));
-    } catch (e) {
-      console.log(`[info] index precedent illisible, remplace (${e instanceof Error ? e.message : String(e)})`);
-    }
-  }
-  const indexText = `${JSON.stringify({ updated_at: new Date().toISOString(), calls_last_run: sent, results }, null, 2)}\n`;
-  if (leaksSecret(indexText, secrets)) throw new Error('index : une valeur secrete subsiste');
-  writeFileSync(join(args.out, 'index.json'), indexText);
+  writeIndex(args.out, sent, secrets);
   console.log(`[fin] ${sent} appel(s) envoye(s) ; fixtures dans ${args.out}`);
 }
 
