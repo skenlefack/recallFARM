@@ -157,16 +157,18 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
           retryable: temporary,
         };
       }
-      const segments = getPath(res.body, result?.segments);
+      const billed = getPath(res.body, result?.segments);
+      const segments = Number.isSafeInteger(billed) && (billed as number) > 0 ? (billed as number) : undefined;
       const read = parseMinor(getPath(res.body, result?.cost_minor));
       const readCurrency = getString(res.body, result?.currency);
       const currency = readCurrency && /^[A-Z]{3}$/.test(readCurrency) ? readCurrency : this.spec.cost?.currency;
-      const cost = read ?? (this.spec.cost ? this.spec.cost.per_segment_minor * localSegments : undefined);
+      // The per-segment fallback uses the parts billed by the provider when it reports them.
+      const cost = read ?? (this.spec.cost ? this.spec.cost.per_segment_minor * (segments ?? localSegments) : undefined);
       // A cost is recorded only with its currency (amount + currency rule, m3).
       return {
         status: 'envoye',
         provider_ref: getString(res.body, result?.ref),
-        ...(Number.isSafeInteger(segments) && (segments as number) > 0 ? { segments: segments as number } : {}),
+        ...(segments !== undefined ? { segments } : {}),
         ...(cost !== undefined && currency ? { cost_minor: cost, currency } : {}),
       };
     } catch (e) {

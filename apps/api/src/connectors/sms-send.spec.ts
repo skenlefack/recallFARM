@@ -146,6 +146,19 @@ describe('ConnectorMessageProvider: generic send outcome', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('prices the per-segment fallback with the parts billed by the provider, else with our own count', async () => {
+    const priced: SmsSpec = { ...sms(), cost: { per_segment_minor: 15, currency: 'XAF' } };
+    const { p } = setup(
+      [
+        { status: 200, body: { requestId: 'r1', status: 'ACCEPTED', results: [{ smsCount: 3 }] } },
+        { status: 200, body: { requestId: 'r2', status: 'ACCEPTED' } },
+      ],
+      priced,
+    );
+    expect(await p.send('+237690000001', 'x')).toEqual({ status: 'envoye', provider_ref: 'r1', segments: 3, cost_minor: 45, currency: 'XAF' });
+    expect(await p.send('+237690000001', 'a'.repeat(161))).toEqual({ status: 'envoye', provider_ref: 'r2', cost_minor: 30, currency: 'XAF' });
+  });
+
   it('ignores a segment count that is not a positive integer', async () => {
     const { p } = setup([{ status: 200, body: { requestId: 'r', status: 'ACCEPTED', results: [{ smsCount: '2.5' }] } }]);
     expect(await p.send('+237690000001', 'x')).toEqual({ status: 'envoye', provider_ref: 'r' });
