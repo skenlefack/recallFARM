@@ -9,6 +9,18 @@ import { ActionError, newId } from './common';
 /** Le test payant (vrai paiement) demande une version approuvee ou active. */
 export const canPaidTest = (state: string | undefined) => state === 'approuvee' || state === 'active';
 
+/** Pays propose : seulement s'il n'y en a qu'un dans les routes de l'agregateur (« CM:orange_money »). Sinon vide et obligatoire. */
+export function singleCountry(routedFor: string[]): string {
+  const set = new Set(routedFor.map((r) => r.split(':')[0]).filter((c) => /^[A-Z]{2}$/.test(c)));
+  return set.size === 1 ? [...set][0] : '';
+}
+
+/** Devise proposee d'apres le parametre `currency` de l'agregateur, jamais une valeur en dur. */
+export function suggestedCurrency(params: Record<string, string>): string {
+  const c = (params.currency ?? '').toUpperCase();
+  return /^[A-Z]{3}$/.test(c) ? c : '';
+}
+
 const PHONE_RE = /^\+[1-9]\d{7,14}$/;
 
 export function stepText(s: TestStep): string {
@@ -31,14 +43,16 @@ function PaidDialog({ agg, version, open, onClose, onResult }: { agg: Aggregator
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('');
   const [method, setMethod] = useState('');
-  const [country, setCountry] = useState('CM');
+  const [country, setCountry] = useState('');
   const [touched, setTouched] = useState(false);
   useEffect(() => {
     if (open) {
       setTouched(false);
       setMethod(agg.methods[0] ?? '');
+      setCountry(singleCountry(agg.routed_for));
+      setCurrency(suggestedCurrency(agg.params));
     }
-  }, [open, agg.methods]);
+  }, [open, agg.methods, agg.routed_for, agg.params]);
   const run = useMutation({
     mutationFn: () => aggApi.runTest(agg.code, { id: newId(), kind: 'paiement_plafonne', version, country, method, phone: phone.trim(), amount: { amount_minor: Number(amount), currency } }),
     onSuccess: (r) => {
@@ -48,7 +62,7 @@ function PaidDialog({ agg, version, open, onClose, onResult }: { agg: Aggregator
   });
   const errs = {
     phone: PHONE_RE.test(phone.trim()) ? '' : t('agg.tests.phone.invalid'),
-    amount: /^[1-9]\d*$/.test(amount) ? '' : t('agg.tests.amount.invalid'),
+    amount: /^[1-9]\d*$/.test(amount) && Number.isSafeInteger(Number(amount)) ? '' : t('agg.tests.amount.invalid'),
     currency: /^[A-Z]{3}$/.test(currency) ? '' : t('agg.tests.currency.invalid'),
     method: method ? '' : t('agg.tests.method.invalid'),
     country: /^[A-Z]{2}$/.test(country) ? '' : t('agg.tests.country.invalid'),
@@ -174,7 +188,7 @@ export default function TestsCard({ agg, canTest, canPay }: { agg: Aggregator; c
               {t('agg.tests.solde')}
             </button>
             {canPay && (
-              <button type="button" className="btn btn-danger btn-sm" disabled={!paidOk || version == null} aria-describedby="agg-paid-hint" onClick={() => setPaying(true)}>
+              <button type="button" className="btn btn-danger btn-sm" aria-disabled={!paidOk || version == null} aria-describedby="agg-paid-hint" onClick={() => paidOk && version != null && setPaying(true)}>
                 {t('agg.tests.paiement')}
               </button>
             )}

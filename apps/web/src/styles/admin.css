@@ -598,8 +598,17 @@
     font-weight: 600;
     border: 0;
   }
-  .btn-danger:hover:not(:disabled) {
+  .btn-danger:hover:not(:disabled):not([aria-disabled='true']) {
     background: #b83a20;
+  }
+  /* Bouton dangereux bloque : fond attenue sans ombre, texte fonce (contraste AA), curseur interdit. */
+  .btn-danger:disabled,
+  .btn-danger[aria-disabled='true'] {
+    background: #f1d3cc;
+    color: #6e2514;
+    box-shadow: none;
+    cursor: not-allowed;
+    opacity: 1;
   }
   .btn-ok {
     background: var(--green-ok);
