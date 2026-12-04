@@ -266,6 +266,48 @@
         ],
         "type": "object"
       },
+      "AggregatorTestDto": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/MoneyDto"
+          },
+          "country": {
+            "description": "Pays d’un pack publie (variable {{country}})",
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "connexion",
+              "solde",
+              "paiement_plafonne"
+            ],
+            "type": "string"
+          },
+          "method": {
+            "pattern": "^[a-z0-9_]{2,30}$",
+            "type": "string"
+          },
+          "phone": {
+            "pattern": "^\\+[1-9]\\d{7,14}$",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "version"
+        ],
+        "type": "object"
+      },
       "AggregatorVersionCreateDto": {
         "properties": {
           "based_on": {
@@ -5352,6 +5394,72 @@
           }
         ],
         "summary": "Arret d’urgence : plus aucun nouveau paiement par cet agregateur. Rappels, statuts et remboursements continuent.",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-aggregators/{code}/tests": {
+      "get": {
+        "operationId": "Aggregator_testsList",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tests passes (rapports masques : jamais de message ni de corps de l’agregateur). platform_admin et ops.",
+        "tags": [
+          "billing"
+        ]
+      },
+      "post": {
+        "operationId": "Aggregator_runTest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregatorTestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Lance un test. connexion (sonde, sans argent) et solde : platform_admin ou ops, toute version. paiement_plafonne (vrai paiement, purpose test, exclu des droits, montant <= plafond du mode) : platform_admin seul, version approuvee ou active. 5 tests par minute et par administrateur (429). 422 : PAY-AGG-TEST-KIND, PAY-AGG-TEST-UNAPPROVED, PAY-AGG-ENV-FORBIDDEN, PAY-LIMIT.",
         "tags": [
           "billing"
         ]

@@ -37,7 +37,16 @@ Stockage et cycle de vie des agregateurs de paiement ecrits dans l'administratio
   activation repondent 422 `PAY-AGG-KEYRING`, agregateurs de la base indisponibles). `PAYMENT_SECRET_BOX` (S-04, `secrets.box.ts`) porte la meme instance et est charge une seule fois.
 - `DESCRIPTOR_VALIDATOR` = `AggregatorDescriptorValidator` (I-06, R1 a R9) ; contexte : modele de l'agregateur, secrets deja stockes (R6, R3), version
   a activer (`forbidEnv`). Sans modele (agregateur cree vide) aucune reference n'est admise (R9).
-- Tests admin (**I-07**) : ecrivent `payment_aggregator_tests` avec `sha256 = versionFingerprint(contenu)` (meme fonction).
+- Tests admin (**I-07**, branches par R-01 M1) : `GET|POST /v1/admin/payment-aggregators/{code}/tests` (`AggregatorTestService` + `AdminTestRunner` des
+  integrations). `connexion` et `solde` : platform_admin et ops ; `paiement_plafonne` (vrai argent) : platform_admin seul, version approuvee ou active, par
+  `BillingService.testCheckout` (paiement `purpose = test`, sans droits, version nommee, hors table de routage, ne nourrit pas le disjoncteur). 5 tests par
+  minute et par administrateur. Ils ecrivent `payment_aggregator_tests` (ajout seul, sans `id` ni `created_at`) avec `sha256 = versionFingerprint(contenu)`
+  (meme fonction que `submit`) : c'est ce qui permet d'activer un agregateur sans aucun INSERT manuel (`test/payment-aggregator-tests.e2e-spec.ts`).
+  Un test `paiement_plafonne` lance depuis une suite de tests n'est accepte que si le `fetch` du registre est remplace (faux agregateur) : jamais un hote reel.
+- Disjoncteur : le verrou de l'essai demi-ouvert est POSSEDE (valeur unique, relache par comparaison-suppression, `KvService.delIfEquals`) ; un essai
+  trop lent ne libere jamais l'essai suivant.
+- Plafond journalier : `CAP_STATUSES` compte aussi `remboursement_en_cours` et `rembourse` (collecte brute, Q-PAY-33).
+- Alertes D-01 : `rf_payment_redirect_refused_total{connector}` (R7, `PAY-REDIRECT-HOST`) et `rf_payment_refusals_total{cause="disjoncteur"}`.
 - Routes de secrets (**S-04**) : `payment_aggregator_secrets` ; `PaymentSecretVault.open` lit une ligne ; chaque ecriture qui change l'execution
   incremente `payment_config_state.generation` ET doit appeler `PaymentRegistry.invalidate()` apres commit (ou attendre 2 s).
 - Fournisseur (**integrations**) : voir `docs/plan/requests.md` (interface `connectorFor`, `initiate(payment, ctx)`).

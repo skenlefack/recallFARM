@@ -71,6 +71,14 @@ export class MetricsService {
     registers: [this.registry],
   });
 
+  /** R7 (ADR-017 D8): a payment page outside `redirect_hosts` after an accepted outcome. The payment stays pending; someone must look (alert PaymentRedirectRefused). */
+  readonly paymentRedirectRefused = new Counter({
+    name: 'rf_payment_redirect_refused_total',
+    help: 'Pages de paiement refusees (hors https ou redirect_hosts, regle R7, alerte PAY-REDIRECT-HOST), par connecteur',
+    labelNames: ['connector'] as const,
+    registers: [this.registry],
+  });
+
   /** Collections that failed (bounded SQL error or timeout), per gauge: a silent series must be visible (alert on it). */
   readonly collectFailures = new Counter({
     name: 'rf_metrics_collect_failures_total',
@@ -85,6 +93,8 @@ export class MetricsService {
     for (const gauge of ['outbound_queue', 'payments_pending', 'sync_cursor', 'sync_cursor_hold', 'reminder_recompute'] as const) this.collectFailures.inc({ gauge }, 0);
     for (const result of ['applied', 'conflict', 'rejected', 'replayed']) this.syncPushChanges.inc({ result }, 0);
     this.remindersRecomputed.inc({ trigger: 'pack_publish' }, 0);
+    // The breaker alert (increase over refusals by cause) must see the very first refusal.
+    this.paymentRefusals.inc({ rule: 'PAY-SUSPENDED', cause: 'disjoncteur' }, 0);
     // Gauges computed at collection time: read-only, bounded SQL, never fatal for the scrape.
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;

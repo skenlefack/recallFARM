@@ -1,12 +1,14 @@
 import { Body, Controller, Get, Inject, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 import type { Response } from 'express';
 import { AuthUser, CurrentUser, hasPlatformRole } from '../../common/auth';
 import { Errors } from '../../common/errors';
 import { decodeCursor, encodeCursor } from '../../common/pagination';
+import { AggregatorTestService } from './aggregator-tests.service';
 import { AggregatorService } from './aggregator.service';
+import { MoneyDto } from '../../health/dto';
 import { PAYMENT_TEMPLATES, PaymentTemplateView, TemplateSourcePort } from './aggregator.types';
 
 const CODE = /^[a-z0-9][a-z0-9_-]{1,40}$/;
@@ -52,6 +54,17 @@ export class RejectDto {
   @ApiProperty({ minLength: 3, maxLength: 500 }) @IsString() @MinLength(3) @MaxLength(500) comment: string;
 }
 
+/** Contract AggregatorTestDto. Unknown fields are refused by the global pipe (whitelist + forbid). */
+export class AggregatorTestDto {
+  @ApiProperty({ format: 'uuid' }) @IsUUID('4') id: string;
+  @ApiProperty({ enum: ['connexion', 'solde', 'paiement_plafonne'] }) @IsIn(['connexion', 'solde', 'paiement_plafonne']) kind: 'connexion' | 'solde' | 'paiement_plafonne';
+  @ApiProperty({ minimum: 1 }) @IsInt() @Min(1) version: number;
+  @ApiPropertyOptional({ pattern: '^[A-Z]{2}$', description: 'Pays d’un pack publie (variable {{country}})' }) @IsOptional() @Matches(/^[A-Z]{2}$/) country?: string;
+  @ApiPropertyOptional({ pattern: '^[a-z0-9_]{2,30}$' }) @IsOptional() @Matches(/^[a-z0-9_]{2,30}$/) method?: string;
+  @ApiPropertyOptional({ pattern: '^\\+[1-9]\\d{7,14}$' }) @IsOptional() @Matches(/^\+[1-9]\d{7,14}$/) phone?: string;
+  @ApiPropertyOptional({ type: MoneyDto }) @IsOptional() @ValidateNested() @Type(() => MoneyDto) amount?: MoneyDto;
+}
+
 export class JournalQuery {
   @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
   @ApiPropertyOptional({ description: 'Curseur opaque (next_cursor)' }) @IsOptional() @IsString() cursor?: string;
@@ -81,7 +94,7 @@ export class PaymentTemplatesController {
 @ApiBearerAuth()
 @Controller('admin/payment-aggregators')
 export class AggregatorController {
-  constructor(private readonly svc: AggregatorService) {}
+  constructor(private readonly svc: AggregatorService, private readonly tests: AggregatorTestService) {}
 
   @Get()
   @ApiOperation({ summary: 'Liste : etat, sante, defaut, moyens couverts, source' })
@@ -159,6 +172,22 @@ export class AggregatorController {
   @ApiOperation({ summary: 'approuvee -> active (l’ancienne active -> retiree) ; incremente la generation de configuration' })
   activate(@CurrentUser() user: AuthUser, @Param('code') code: string, @Param('version', ParseIntPipe) version: number, @Body() dto: ReasonDto) {
     return this.svc.activate(user, code, version, dto.reason);
+  }
+
+  @Get(':code/tests')
+  @ApiOperation({ summary: 'Tests passes (rapports masques : jamais de message ni de corps de l’agregateur). platform_admin et ops.' })
+  testsList(@CurrentUser() user: AuthUser, @Param('code') code: string) {
+    return this.tests.list(user, code);
+  }
+
+  @Post(':code/tests')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Lance un test. connexion (sonde, sans argent) et solde : platform_admin ou ops, toute version. paiement_plafonne (vrai paiement, purpose test, exclu des droits, montant <= plafond du mode) : platform_admin seul, version approuvee ou active. 5 tests par minute et par administrateur (429). 422 : PAY-AGG-TEST-KIND, PAY-AGG-TEST-UNAPPROVED, PAY-AGG-ENV-FORBIDDEN, PAY-LIMIT.',
+  })
+  runTest(@CurrentUser() user: AuthUser, @Param('code') code: string, @Body() dto: AggregatorTestDto) {
+    return this.tests.run(user, code, dto);
   }
 
   @Post(':code/suspend')

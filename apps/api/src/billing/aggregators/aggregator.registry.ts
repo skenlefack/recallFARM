@@ -156,9 +156,35 @@ export class PaymentRegistry implements OnModuleInit, OnModuleDestroy {
     this.invalidate();
   }
 
+  /** True when the clients of this registry send through a replaced fetch (tests): a paid admin test must never reach a real host from a test. */
+  fetchIsFaked(): boolean {
+    return this.fetchOverride !== undefined;
+  }
+
+  /**
+   * Execution client of ONE version for an admin test (I-07), whatever its state (a draft included): the same restricted resolver and egress
+   * guard as the version in service, with the secrets the caller decrypted for the generations of this version.
+   */
+  clientForTest(a: PaymentAggregator, v: PaymentAggregatorVersion, secrets: Record<string, string>): AggregatorHttp {
+    const template = a.template_code ? this.templates.template(a.template_code) : null;
+    return createAggregatorClient({
+      code: a.code, version: v.version, mode: v.mode, descriptor: v.descriptor as unknown as AggregatorDescriptor,
+      template: { secret_paths: template?.secret_paths ?? [], fields: template?.fields ?? [] },
+      secrets: (name) => secrets[name], params: v.params, envAllowlist: [], envSource: {},
+      ...(this.fetchOverride ? { fetch: this.fetchOverride } : {}),
+    });
+  }
+
   /** The next call rereads the generation whatever the cache says (after a write of this instance: its own change is seen at once). */
   invalidate(): void {
     this.checkedAt = 0;
+  }
+
+  /** Rebuilds the registry now, whatever the generation says (a paid admin test of a version that no generation change announced). */
+  async reload(): Promise<RegistrySnapshot> {
+    this.mustRebuild = true;
+    this.invalidate();
+    return this.current();
   }
 
   /** The registry as of at most `CACHE_MS` ago. Never throws: a failed rebuild answers the previous registry. */
@@ -212,6 +238,8 @@ export class PaymentRegistry implements OnModuleInit, OnModuleDestroy {
   private publishMetrics(s: RegistrySnapshot): void {
     this.metrics?.paymentAggregatorsUnavailable.set([...s.aggregators.values()].filter((a) => a.unavailable).length);
     this.metrics?.paymentWithoutRoute.set(this.noRoute(s) ? 1 : 0);
+    // Every loaded aggregator has its R7 series at 0: increase() must see the first refused payment page of a connector.
+    for (const code of s.aggregators.keys()) this.metrics?.paymentRedirectRefused.inc({ connector: code }, 0);
   }
 
   /** Connector mode and nothing routes payments: the file routes nothing and the table is empty. The checkout is closed (PAY-SUSPENDED). */
@@ -274,7 +302,8 @@ export class PaymentRegistry implements OnModuleInit, OnModuleDestroy {
   private async loadVersion(s: RegistrySnapshot, code: string, version: number): Promise<LoadedConnector | null> {
     const a = await this.ds.getRepository(PaymentAggregator).findOne({ where: { code } });
     const v = a ? await this.ds.getRepository(PaymentAggregatorVersion).findOne({ where: { aggregator_id: a.id, version } }) : null;
-    if (!a || !v || (v.state !== 'active' && v.state !== 'retiree')) return null;
+    // `approuvee`: the paid test of an approved version (I-07 `paiement_plafonne`) is initiated with it before it is activated.
+    if (!a || !v || (v.state !== 'active' && v.state !== 'retiree' && v.state !== 'approuvee')) return null;
     const out = await this.loadOne(a, v);
     if ('reason' in out) return null;
     this.onDemand.set(`${code}@${version}`, out.connector);

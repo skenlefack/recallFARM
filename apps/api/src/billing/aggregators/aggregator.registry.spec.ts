@@ -78,7 +78,7 @@ function setup(over: { issues?: Array<{ path: string; rule: string; message: str
     (over.fileConfig ?? { connectors: { filecon: { base_url: 'http://127.0.0.1:1', payment: { initiate: { url: '/p', result: { ref: 'r' } }, webhook: { status: 's', status_map: {} } } }, other: { base_url: 'http://127.0.0.1:1', payment: { initiate: { url: '/p', result: { ref: 'r' } }, webhook: { status: 's', status_map: {} } } } }, routing: { payment: { orange_money: 'filecon' } } }) as never,
   );
   const integrity = box ?? new NoKeyringIntegrity();
-  const metrics = { paymentRegistryReloadFailures: { inc: jest.fn() }, paymentAggregatorsUnavailable: { set: jest.fn() }, paymentWithoutRoute: { set: jest.fn() } };
+  const metrics = { paymentRegistryReloadFailures: { inc: jest.fn() }, paymentAggregatorsUnavailable: { set: jest.fn() }, paymentWithoutRoute: { set: jest.fn() }, paymentRedirectRefused: { inc: jest.fn() } };
   const registry = new PaymentRegistry(ds as never, file, over.verify ? { sign: () => ({ integrity: '', integrity_kid: '' }), verify: over.verify } : integrity, { template: () => null, list: () => [] }, new PaymentSecretVault(box), { validate: jest.fn(() => over.issues ?? []) }, metrics as never);
   return { box, state, counts, ds, registry, built, metrics, validate: (registry as unknown as { validator: { validate: jest.Mock } }).validator.validate };
 }
@@ -581,5 +581,45 @@ describe('versions kept for open payments, on-demand loading, callback verifiers
     const s = await t.registry.current();
     expect(s.aggregators.get('agg')!.unavailable).toMatchObject({ reason: 'rechargement_echoue' });
     expect((await t.registry.verifiers('agg')).map((c) => c.version)).toEqual([1]);
+  });
+});
+
+describe('R-01 M1: what the admin tests and the paid test need from the registry', () => {
+  it('an APPROVED version is loaded on demand (its paid test runs before the activation); a draft or submitted one is not', async () => {
+    const t = setup();
+    addAggregator(t, { version: 2 });
+    const d = descriptor();
+    const signed = t.box!.sign(versionIntegrityPayload(AGG, 3, { descriptor: d as never, mode: 'integration', params: {}, secret_generations: { k: 1 } }));
+    const row = (version: number, state: PaymentAggregatorVersion['state']) => ({ id: `${AGG}-v${version}`, aggregator_id: AGG, version, state, descriptor: d as never, mode: 'integration' as const, params: {}, secret_generations: { k: 1 }, integrity: signed.integrity, integrity_kid: signed.integrity_kid });
+    t.state.versions.push(row(3, 'approuvee'), { ...row(4, 'soumise') }, { ...row(5, 'brouillon') });
+    // Only version 3 carries the signature of its own number; the others are refused for their state before any check.
+    expect((await t.registry.connectorFor('agg', 3))!.version).toBe(3);
+    expect(await t.registry.connectorFor('agg', 4)).toBeNull();
+    expect(await t.registry.connectorFor('agg', 5)).toBeNull();
+  });
+
+  it('reload() rebuilds whatever the generation says: a code created without a generation change becomes known', async () => {
+    const t = setup();
+    await t.registry.current();
+    expect(t.registry.knows('later')).toBe(false);
+    t.state.aggregators.push({ id: AGG2, code: 'later', state: 'brouillon', active_version: null, template_code: null, params: {} });
+    await t.registry.current(); // cache: nothing changes
+    expect(t.registry.knows('later')).toBe(false);
+    await t.registry.reload();
+    expect(t.registry.knows('later')).toBe(true);
+  });
+
+  it('clientForTest builds the client of ANY version (a draft included) with the given secrets and the replaced fetch; fetchIsFaked tells whether it is replaced', () => {
+    const t = setup();
+    expect(t.registry.fetchIsFaked()).toBe(false);
+    const fake = jest.fn();
+    t.registry.useFetch(fake as never);
+    expect(t.registry.fetchIsFaked()).toBe(true);
+    const a = { code: 'agg', template_code: null } as PaymentAggregator;
+    const v = { version: 7, mode: null, descriptor: descriptor(), params: {} } as unknown as PaymentAggregatorVersion;
+    const client = t.registry.clientForTest(a, v, { k: 'S-1' });
+    expect(client).toMatchObject({ code: 'agg', version: 7 });
+    expect(t.built.at(-1)).toEqual({ code: 'agg', version: 7, secret: 'S-1' });
+    expect((source.createAggregatorClient as jest.Mock).mock.calls.at(-1)![0].fetch).toBe(fake);
   });
 });

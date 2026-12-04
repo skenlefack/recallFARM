@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnApplicationBootstrap, Optional } from '@nestjs/common';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { OPEN_PAYMENT_STATUSES } from './billing.constants';
 import { DataSource, EntityManager } from 'typeorm';
@@ -12,6 +12,9 @@ import { checkPayerValue } from '../connectors/aggregator-validation';
 import { hasForbiddenSegment, isKept } from '../connectors/aggregator/kept';
 import { getPath } from '../connectors/template';
 import { PaymentRegistry } from './aggregators/aggregator.registry';
+import { AggregatorTestService } from './aggregators/aggregator-tests.service';
+import type { TestCheckoutInput } from '../connectors/aggregator/admin-tests';
+import type { AggStep } from '../connectors/aggregator/aggregator-http';
 import { PAYMENT_SECRET_BOX } from './aggregators/secrets.box';
 import type { SecretBox } from '../common/security/secret-box';
 import { OutcomeClass } from './aggregators/payment-breaker';
@@ -181,7 +184,10 @@ export class BillingService implements OnApplicationBootstrap {
     private readonly registry?: PaymentRegistry,
     /** Sealed box of S-01 (null without a usable keyring): seals the payment page URL kept for a replay. */
     @Inject(PAYMENT_SECRET_BOX) private readonly box?: SecretBox | null,
+    /** Executor of the admin tests (I-07): it gets this service's `testCheckout` for the capped paid test (B-06). */
+    @Optional() aggregatorTests?: AggregatorTestService,
   ) {
+    aggregatorTests?.bindTestCheckout((input) => this.testCheckout(input));
     if (provider instanceof SimulatorPaymentProvider) {
       provider.onAutoConfirm = async (id) => {
         await this.applyResult({ payment_id: id, status: 'confirme' });
@@ -537,6 +543,52 @@ export class BillingService implements OnApplicationBootstrap {
     } finally {
       if (!started && decision) await this.routing!.release(decision);
     }
+  }
+
+  /**
+   * Capped test payment of an administrator (`paiement_plafonne`, I-07, B-06): a REAL payment with `purpose = 'test'` (no subscription, no
+   * entitlement, see `applyResult`), initiated by the very provider of the checkout with the connector and the version under test (approved or
+   * active: the routing table does not apply, the version is named). The amount cap of the mode was checked by the executor; the daily cap
+   * counts these payments (Q-PAY-31). The outcome does not feed the breaker (a test is not traffic). Idempotent by id: a retried test is the same
+   * payment, the aggregator is not called again.
+   */
+  async testCheckout(i: TestCheckoutInput): Promise<{ payment_id: string; status: string; step: AggStep }> {
+    if (!this.connectorMode()) throw Errors.business('PAY-AGG-TEST-KIND', 'Le paiement de test n’existe qu’en mode connecteur');
+    const repo = this.ds.getRepository(Payment);
+    const known = await repo.findOne({ where: { id: i.id } });
+    if (known) {
+      if (known.purpose !== 'test' || known.created_by !== i.actor_id) throw Errors.conflict('Cet identifiant est déjà utilisé', { rule: 'PAY-IDEMPOTENCY' });
+      const ok = known.status !== 'echoue';
+      return { payment_id: known.id, status: known.status, step: { name: 'initiate', ok, outcome: ok ? 'accepte' : 'refus_sur', latency_ms: 0, rule_index: null, error: null } };
+    }
+    await repo.insert({
+      id: i.id, payer_type: 'user', payer_id: i.actor_id, purpose: 'test', plan: null, period: null, amount_minor: i.amount_minor, currency: i.currency,
+      method: i.method, phone: i.phone, status: 'initie', created_by: i.actor_id, connector: i.code, connector_version: i.version, country: i.country,
+    });
+    const payment = (await repo.findOne({ where: { id: i.id } }))!;
+    // The registry as of NOW, rebuilt: a draft, a submission or an approval does not change the generation, so a code created a second ago
+    // would not be known to the provider yet.
+    await this.registry?.reload();
+    const started = Date.now();
+    let init: Awaited<ReturnType<PaymentProvider['initiate']>> | null = null;
+    let failure: unknown = null;
+    try {
+      init = await this.provider.initiate(payment, { connector: i.code, version: i.version }, {});
+    } catch (e) {
+      failure = e;
+    }
+    const step = initiationStep(failure, Date.now() - started);
+    if (init) {
+      await this.settle(i.id, { status: 'en_attente', provider_ref: init.provider_ref }, { ussd_push: init.ussd_push, outcome: 'accepte', ...this.sealedRedirect(i.id, init.redirect_url) }, init.connector);
+      return { payment_id: i.id, status: 'en_attente', step };
+    }
+    const typed = failure instanceof PaymentProviderError ? failure : null;
+    const definitive = typed?.definitive === true;
+    const code = typed ? typed.code : (failure as Error | null)?.name === 'TimeoutError' ? 'timeout' : 'network';
+    this.logger.warn(`payment ${i.id} (test): initiation failed (${code})`);
+    // Sure refusal: nothing was debited. Otherwise the payer may still validate on the phone: the payment stays pending for the status poll.
+    await this.settle(i.id, { status: definitive ? 'echoue' : 'en_attente' }, { error_code: code, outcome: outcomeOfFailure(failure) }, i.code);
+    return { payment_id: i.id, status: definitive ? 'echoue' : 'en_attente', step };
   }
 
   private payOpen(open: Payment) {

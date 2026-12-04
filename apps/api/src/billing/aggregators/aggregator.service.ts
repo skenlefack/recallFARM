@@ -590,6 +590,18 @@ export class AggregatorService {
 
   /* ------------------------------ views ------------------------------ */
 
+  /**
+   * What an admin test (I-07) runs against: the aggregator, the version, the fingerprint a `connexion` test must record for it and the secret
+   * generations it uses (a draft: the ones it would freeze now; any other state: the frozen ones). 404 for an unknown code or version.
+   */
+  async testTarget(code: string, n: number): Promise<{ aggregator: PaymentAggregator; version: PaymentAggregatorVersion; sha256: string; generations: Record<string, number> }> {
+    const m = this.ds.manager;
+    const aggregator = await this.byCode(m, code);
+    const version = await this.versionOf(m, aggregator, n);
+    const generations = version.state === 'brouillon' ? await this.currentGenerations(m, aggregator.id, version) : version.secret_generations;
+    return { aggregator, version, sha256: await this.fingerprintOf(m, aggregator, version), generations };
+  }
+
   /** Frozen fingerprint once submitted; for a draft, the fingerprint of its content NOW (the one a `connexion` test must record). */
   private async fingerprintOf(m: EntityManager, a: PaymentAggregator, v: PaymentAggregatorVersion): Promise<string> {
     if (v.state !== 'brouillon' && v.sha256) return v.sha256;
