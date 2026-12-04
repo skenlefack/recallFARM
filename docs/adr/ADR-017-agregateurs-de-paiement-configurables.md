@@ -1,6 +1,22 @@
 # ADR-017 — Agregateurs de paiement configurables dans l'administration (NOKASH par defaut)
 
-Statut : PROPOSE (architecte, 2026-12-04). Arbitrages PO ouverts : Q-PAY-01 a Q-PAY-12 (docs/plan/questions.md).
+Statut : PROPOSE (architecte, 2026-12-04) ; recommandations acceptees par le PO le 2026-12-04 (« ok pour tes
+recommandations »), voir « Decisions PO ». Restent ouvertes les questions Q-PAY-xx non tranchees de docs/plan/questions.md.
+
+## Decisions PO du 2026-12-04 (TRANCHEES)
+- **D-07 cote paiement : NOKASH retenu.** CamPay n'est plus le defaut ; il reste un modele possible plus tard (un fichier de plus).
+- **Pilote : formules seules** (Pro mensuel/annuel). Pas de panier multi-articles.
+- **Moyens au pilote : mobile money (MTN MoMo, Orange Money) ET carte (I_CARD).** Le nom et le courriel du payeur
+  sont recueillis pour la carte seulement (`payer_fields`) ; un moyen `carte` est ajoute au pack pays (tache M-01).
+- **Remboursements manuels au pilote** : faits dans la console NOKASH puis enregistres dans l'admin
+  (`POST /v1/admin/payments/{id}/manual-refund`). Le payout automatique (X5 `pre`, X6 `safe_retry`, X13
+  `refund_webhook`) reste une extension future du descripteur, specifiee mais non livree.
+- **Recommandations D1-D8 acceptees**, y compris : routage et suspension par un seul administrateur (motif + audit +
+  notification), activation des versions et des secrets a quatre yeux.
+- **Secrets NOKASH (mode integration)** deja poses par l'orchestrateur dans `infra/providers/connectors.env` (hors depot)
+  sous `NOKASH_INTEGRATION_HEADER`, `NOKASH_I_SPACE_KEY`, `NOKASH_APP_SPACE_KEY` : le modele les reference en
+  `${env:...}`. Import unique vers le magasin chiffre prevu (`POST .../secrets/import-env`, tache B-05) ; la variable
+  reste une source de repli.
 Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json`,
 `docs/contracts/schemas/agregateur-descripteur.schema.json`, `docs/contracts/schemas/agregateur-modele.schema.json`,
 modele `infra/providers/modeles/nokash.json`. Plan : `docs/plan/requests.md` (section 2026-12-04 P1.2 agregateurs).
@@ -19,7 +35,7 @@ Ecarts du code actuel avec la documentation NOKASH (verifies dans le code, fichi
 - **N3 (bloquant argent)** NOKASH repond HTTP 200 + `status` metier. Avec `success.path`, un `_ERROR`/`_UNKNOW` donne `ok=false`, puis `definitive = http_status < 500` (`payment.providers.ts` `initiate`) : le paiement passe **echoue** alors que l'issue est inconnue (le payeur peut avoir valide). Il faut des classes d'issue.
 - **N4** statut seulement par `transaction_id` NOKASH : deja gere (`needsRef` -> « non interrogeable »), mais un payin expire sans reponse n'a aucun moyen de verification hors operateur.
 - **N5** <= 1 statut / 30 s / transaction : la tache planifiee respecte (5 min min.), **pas** `POST /admin/payments/{id}/check` (clic repete).
-- **N6** remboursement = code d'auth (2 min, usage unique) puis payout ; et « ne jamais renvoyer un payout en doute » contredit la relance actuelle apres issue inconnue (README providers : « une relance reutilise le meme refund_id ») : sans deduplication cote NOKASH, double versement possible.
+- **N6** (futur, remboursements manuels au pilote) remboursement = code d'auth (2 min, usage unique) puis payout ; et « ne jamais renvoyer un payout en doute » contredit la relance actuelle apres issue inconnue (README providers : « une relance reutilise le meme refund_id ») : sans deduplication cote NOKASH, double versement possible.
 - **N7** pas de liste : le rapprochement par `payment.status` existe deja (payment-ops `sources: statut`), sans extension.
 - **N8** pas de variables `country`, code de moyen chez l'agregateur (`MTN_MOMO`, `CM_MOBILEMONEY`), nom/courriel du payeur (carte) ; `methods()` ne connait pas le pays.
 - **N9** en-tete `X-NK-Integration` a envoyer seulement en mode integration ; plafonds 1 000 XAF/tx et 5 000/jour (jour WAT) ; minimum 200 XAF : aucune notion de limites ni de mode.
@@ -110,7 +126,8 @@ en-tete a paires cle=valeur, `variants` essayees en temps constant, chacune liee
 regex : pas de ReDoS ; defaut `inconnu`) sur initiate, status, refund ; X4 `payment.status.min_interval_s` (planifie et
 admin) ; X5 `pre` (appel prealable dont une valeur devient une variable, ex. `{{auth_code}}`, jamais journalisee) ;
 X6 `payment.refund.safe_retry` (false = aucune relance apres issue inconnue, 409 `PAY-REFUND-UNKNOWN`, resolution
-operateur seulement) ; X7 variables `{{country}}`, `{{payer_name}}`, `{{payer_email}}` (carte, minimisation) et
+operateur seulement) ; X13 `payment.refund_webhook` + `POST /v1/connectors/<code>/refund` (le rappel d'un versement
+n'arrive jamais sur `/payment`) — X5 sert au pilote pour le solde ; X6 et X13 sont FUTURS (remboursements manuels) ; X7 variables `{{country}}`, `{{payer_name}}`, `{{payer_email}}` (carte, minimisation) et
 espaces `{{method.x}}`, `${param:x}`, `${secret:x}` ; X8 `payment.methods.<code>` (`vars`, surcharges `initiate`,
 `ussd_push`, `limits`) ; X9 `optional_headers` (en-tete omis si vide) ; X10 `modes` (`integration`|`production` :
 en-tetes et plafonds par mode, jour selon `day_tz`) ; X11 `payment.probe` et `payment.balance` (test sans mouvement
@@ -128,7 +145,7 @@ de routage, versions (diff, approbation, activation, retour arriere), tests, jou
   borne par la deduplication `(connecteur, id, statut)` et l'idempotence de `applyResult`.
 - Couts : ~1 lecture par cle primaire par operation de paiement ; registre reconstruit seulement a changement.
 - Hors perimetre : panier (non tranche), canaux SMS/USSD/WhatsApp (ADR-016, branche non fusionnee, aucune dependance),
-  IP sortantes fixes (devops), carte = moyen absent du pack `pays.CM` (Q-PAY-06).
+  IP sortantes fixes (devops). La carte demande un moyen `carte` dans le pack `pays.CM` (nouvelle version, ADR-007) : tache M-01.
 - Conformite (loi camerounaise 2024/017, ASVS 4.0 L2 V6.4/V7.1/V8/V4.3) : modele de menaces dans l'annexe.
 
 ## Annexe — modele de menaces (STRIDE court)
