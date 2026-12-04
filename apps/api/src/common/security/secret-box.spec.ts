@@ -3,7 +3,9 @@ import { inspect } from 'node:util';
 import {
   canonicalIntegrityJson,
   descriptorIntegrityPayload,
+  INTEGRITY_PURPOSES,
   Keyring,
+  KeyringIo,
   keyringView,
   keyringWithout,
   KEYRING_FILE_ENV,
@@ -50,6 +52,10 @@ describe('Keyring : format rf-keyring-v1 (ADR-017 D2)', () => {
     expect(shown).not.toContain(k1);
     expect(shown).not.toContain(Buffer.from(k1, 'base64').toString('hex'));
     expect(shown).toContain('kek-2026-12');
+    // Aucune methode ni propriete ne rend le materiel des cles.
+    expect((r as unknown as Record<string, unknown>).material).toBeUndefined();
+    const props = [...Object.getOwnPropertyNames(r), ...Object.getOwnPropertyNames(Object.getPrototypeOf(r))];
+    expect(props.sort()).toEqual(['activeKid', 'constructor', 'has', 'kids', 'toJSON', 'toString']);
   });
 
   it.each([
@@ -85,20 +91,44 @@ describe('Keyring : format rf-keyring-v1 (ADR-017 D2)', () => {
 
   describe('fichier monte (PAYMENT_SECRETS_KEYRING_FILE)', () => {
     const text = JSON.stringify({ format: 'rf-keyring-v1', active: 'a', keys: [{ kid: 'a', key: k1 }] });
-    const io = (over: Partial<{ mode: number; isFile: boolean; size: number; text: string; statThrows: boolean; readThrows: boolean }>) => ({
+    const closed: number[] = [];
+    const io = (
+      over: Partial<{ mode: number; isFile: boolean; size: number; text: string; statThrows: boolean; fstatThrows: boolean; readThrows: boolean }>,
+    ): KeyringIo => ({
       platform: 'linux' as NodeJS.Platform,
-      stat: () => {
+      open: () => {
         if (over.statThrows) throw Object.assign(new Error('ENOENT: /run/secrets/keyring'), { code: 'ENOENT' });
+        return 42;
+      },
+      fstat: (fd: number) => {
+        expect(fd).toBe(42);
+        if (over.fstatThrows) throw Object.assign(new Error('EIO'), { code: 'EIO' });
         return { mode: 0o100000 | (over.mode ?? 0o400), isFile: () => over.isFile ?? true, size: over.size ?? 100 };
       },
-      read: () => {
+      read: (fd: number) => {
+        expect(fd).toBe(42);
         if (over.readThrows) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
         return over.text ?? text;
       },
+      close: (fd: number) => {
+        closed.push(fd);
+      },
+    });
+
+    it('controle et lecture sur le MEME descripteur, toujours ferme (pas d ecart stat/lecture)', () => {
+      closed.length = 0;
+      expect(Keyring.fromFile('/k', io({})).activeKid).toBe('a');
+      expect(code(() => Keyring.fromFile('/k', io({ mode: 0o644 })))).toBe('KEYRING_INVALID');
+      expect(code(() => Keyring.fromFile('/k', io({ fstatThrows: true })))).toBe('KEYRING_MISSING');
+      expect(closed).toEqual([42, 42, 42]);
+    });
+
+    it('fichier qui grossit entre fstat et la lecture -> KEYRING_INVALID', () => {
+      expect(code(() => Keyring.fromFile('/k', io({ size: 100, text: 'x'.repeat(70_000) })))).toBe('KEYRING_INVALID');
     });
 
     it('erreur d E/S sans code -> KEYRING_MISSING generique', () => {
-      const noCode = { ...io({}), stat: () => { throw new Error('boom /secret/path'); } };
+      const noCode = { ...io({}), open: () => { throw new Error('boom /secret/path'); } };
       let err: SecretBoxError | undefined;
       try {
         Keyring.fromFile('/k', noCode);
@@ -204,6 +234,9 @@ describe('SecretBox : enveloppe AES-256-GCM (ADR-017 D2)', () => {
     expect(code(() => boxA.seal(ref(), ''))).toBe('VALUE_INVALID');
     expect(code(() => boxA.seal(ref(), 'x'.repeat(4097)))).toBe('VALUE_INVALID');
     expect(code(() => boxA.seal(ref(), 42 as unknown as string))).toBe('VALUE_INVALID');
+    expect(code(() => boxA.sealBytes(ref(), Buffer.alloc(0)))).toBe('VALUE_INVALID');
+    expect(code(() => boxA.sealBytes(ref(), Buffer.alloc(4097, 1)))).toBe('VALUE_INVALID');
+    expect(boxA.open(ref(), boxA.sealBytes(ref(), Buffer.alloc(4096, 0x61)))).toBe('a'.repeat(4096));
   });
 
   it.each([
@@ -349,9 +382,12 @@ describe('Integrite des versions : HMAC-SHA256(HKDF(KEK integrity_kid)) (ADR-017
     expect(boxA.verify(altered, s.integrity, s.integrity_kid)).toBe(false);
   });
 
-  it('autre usage (purpose) -> false ; HMAC mal forme -> false', () => {
+  it('usage hors liste fermee refuse (pas de derivation de la cle d enveloppe) ; HMAC mal forme -> false', () => {
     const s = boxA.sign(payload);
-    expect(boxA.verify(payload, s.integrity, 'kA', 'autre-usage-v1')).toBe(false);
+    expect(INTEGRITY_PURPOSES).toEqual(['payment-descriptor-v1']);
+    expect(code(() => boxA.verify(payload, s.integrity, 'kA', 'autre-usage-v1'))).toBe('PAYLOAD_INVALID');
+    expect(code(() => boxA.sign(payload, 'rf-secret-box/dek-wrap/v1'))).toBe('PAYLOAD_INVALID');
+    expect(code(() => boxA.sign(payload, 'constructor'))).toBe('PAYLOAD_INVALID');
     expect(boxA.verify(payload, 'zz', 'kA')).toBe(false);
     expect(boxA.verify(payload, 42 as unknown as string, 'kA')).toBe(false);
   });

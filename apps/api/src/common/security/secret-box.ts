@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { inspect } from 'node:util';
 
 /**
@@ -41,6 +41,11 @@ export const DESCRIPTOR_INTEGRITY_PURPOSE = 'payment-descriptor-v1';
 export const MAX_SECRET_BYTES = 4096;
 const MAX_KEYRING_BYTES = 64 * 1024;
 const DEK_WRAP_INFO = 'rf-secret-box/dek-wrap/v1';
+/**
+ * Usages admis pour le HMAC d'integrite : liste FERMEE. Un usage libre permettrait de deriver une autre cle du trousseau
+ * (par exemple DEK_WRAP_INFO, la cle d'enveloppe) et d'en faire un oracle.
+ */
+export const INTEGRITY_PURPOSES: readonly string[] = Object.freeze([DESCRIPTOR_INTEGRITY_PURPOSE]);
 
 const KID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const KEY_B64 = /^[A-Za-z0-9+/]{43}=$/;
@@ -102,17 +107,31 @@ interface KeyMaterial {
   integrity: Map<string, Buffer>;
 }
 
+/** Acces au fichier par UN descripteur : le controle (fstat) et la lecture portent sur le meme fichier ouvert. */
 export interface KeyringIo {
   platform: NodeJS.Platform;
-  stat(path: string): { mode: number; size: number; isFile(): boolean };
-  read(path: string): string;
+  open(path: string): number;
+  fstat(fd: number): { mode: number; size: number; isFile(): boolean };
+  read(fd: number): string;
+  close(fd: number): void;
 }
 
 const defaultIo: KeyringIo = {
   platform: process.platform,
-  stat: (p) => statSync(p),
-  read: (p) => readFileSync(p, 'utf8'),
+  open: (p) => openSync(p, 'r'),
+  fstat: (fd) => fstatSync(fd),
+  read: (fd) => readFileSync(fd, 'utf8'),
+  close: (fd) => closeSync(fd),
 };
+
+/** Materiel des cles, hors de l'objet Keyring : aucune methode ni propriete publique ne le rend. */
+const MATERIAL = new WeakMap<Keyring, Map<string, KeyMaterial>>();
+
+function material(keyring: Keyring, kid: string): KeyMaterial {
+  const m = MATERIAL.get(keyring)!.get(kid);
+  if (!m) throw new SecretBoxError('KID_UNKNOWN', `cle maitresse ${KID.test(kid) ? kid : '[invalide]'} absente du trousseau`);
+  return m;
+}
 
 function invalid(message: string): SecretBoxError {
   return new SecretBoxError('KEYRING_INVALID', `trousseau invalide : ${message}`);
@@ -154,13 +173,11 @@ function parseKeyringText(text: string): ParsedKeyring {
 
 /** Cles maitresses chargees. Ne revele jamais une cle (inspect, JSON, toString). */
 export class Keyring {
-  readonly #keys: Map<string, KeyMaterial>;
-
   private constructor(
     readonly activeKid: string,
     keys: Map<string, KeyMaterial>,
   ) {
-    this.#keys = keys;
+    MATERIAL.set(this, keys);
   }
 
   static fromJson(text: string): Keyring {
@@ -181,37 +198,38 @@ export class Keyring {
 
   /** Lit le fichier monte. Absent ou illisible : KEYRING_MISSING ; mal forme ou droits trop larges : KEYRING_INVALID. */
   static fromFile(path: string, io: KeyringIo = defaultIo): Keyring {
-    let st: ReturnType<KeyringIo['stat']>;
-    let text: string;
+    let fd: number;
     try {
-      st = io.stat(path);
+      fd = io.open(path);
     } catch (e) {
       throw new SecretBoxError('KEYRING_MISSING', `trousseau introuvable (${ioCode(e)})`);
     }
-    if (!st.isFile()) throw invalid('fichier ordinaire attendu');
-    if (st.size > MAX_KEYRING_BYTES) throw invalid('fichier trop gros');
-    if (io.platform !== 'win32' && (st.mode & 0o037) !== 0) throw invalid('droits trop larges (0400 attendu)');
     try {
-      text = io.read(path);
-    } catch (e) {
-      throw new SecretBoxError('KEYRING_MISSING', `trousseau illisible (${ioCode(e)})`);
+      let st: ReturnType<KeyringIo['fstat']>;
+      let text: string;
+      try {
+        st = io.fstat(fd);
+        if (st.isFile() && st.size <= MAX_KEYRING_BYTES) text = io.read(fd);
+      } catch (e) {
+        throw new SecretBoxError('KEYRING_MISSING', `trousseau illisible (${ioCode(e)})`);
+      }
+      if (!st.isFile()) throw invalid('fichier ordinaire attendu');
+      if (st.size > MAX_KEYRING_BYTES) throw invalid('fichier trop gros');
+      if (io.platform !== 'win32' && (st.mode & 0o037) !== 0) throw invalid('droits trop larges (0400 attendu)');
+      // Le fichier a pu grossir entre fstat et la lecture : la borne s'applique aussi au contenu lu.
+      if (Buffer.byteLength(text!, 'utf8') > MAX_KEYRING_BYTES) throw invalid('fichier trop gros');
+      return Keyring.fromJson(text!);
+    } finally {
+      io.close(fd);
     }
-    return Keyring.fromJson(text);
   }
 
   kids(): string[] {
-    return [...this.#keys.keys()].sort();
+    return [...MATERIAL.get(this)!.keys()].sort();
   }
 
   has(kid: string): boolean {
-    return this.#keys.has(kid);
-  }
-
-  /** @internal utilise par SecretBox. */
-  material(kid: string): KeyMaterial {
-    const m = this.#keys.get(kid);
-    if (!m) throw new SecretBoxError('KID_UNKNOWN', `cle maitresse ${KID.test(kid) ? kid : '[invalide]'} absente du trousseau`);
-    return m;
+    return MATERIAL.get(this)!.has(kid);
   }
 
   toJSON(): { active: string; kids: string[] } {
@@ -295,9 +313,8 @@ export class SecretBox {
   constructor(readonly keyring: Keyring) {}
 
   seal(ref: SecretRef, value: string): SealedSecret {
-    if (typeof value !== 'string' || value.length === 0) throw new SecretBoxError('VALUE_INVALID', 'valeur vide');
+    if (typeof value !== 'string') throw new SecretBoxError('VALUE_INVALID', 'texte attendu');
     const bytes = Buffer.from(value, 'utf8');
-    if (bytes.length > MAX_SECRET_BYTES) throw new SecretBoxError('VALUE_INVALID', `valeur de plus de ${MAX_SECRET_BYTES} octets`);
     try {
       return this.sealBytes(ref, bytes);
     } finally {
@@ -307,6 +324,8 @@ export class SecretBox {
 
   /** Comme seal, sur des octets (les octets non UTF-8 seront refuses a l'ouverture). */
   sealBytes(ref: SecretRef, bytes: Buffer): SealedSecret {
+    if (bytes.length === 0) throw new SecretBoxError('VALUE_INVALID', 'valeur vide');
+    if (bytes.length > MAX_SECRET_BYTES) throw new SecretBoxError('VALUE_INVALID', `valeur de plus de ${MAX_SECRET_BYTES} octets`);
     const aad = checkRef(ref);
     const dek = randomBytes(32);
     try {
@@ -363,8 +382,8 @@ export class SecretBox {
   }
 
   private mac(kid: string, purpose: string, payload: unknown): string {
-    if (typeof purpose !== 'string' || purpose.length === 0) throw new SecretBoxError('PAYLOAD_INVALID', 'usage du HMAC vide');
-    const m = this.keyring.material(kid);
+    if (!INTEGRITY_PURPOSES.includes(purpose)) throw new SecretBoxError('PAYLOAD_INVALID', 'usage du HMAC non admis');
+    const m = material(this.keyring, kid);
     let key = m.integrity.get(purpose);
     if (!key) {
       key = Buffer.from(hkdfSync('sha256', m.kek, Buffer.alloc(0), purpose, 32));
@@ -374,12 +393,12 @@ export class SecretBox {
   }
 
   private wrapDek(kid: string, valueAad: string, dek: Buffer, iv: Buffer, ct: Buffer): SealedSecret {
-    const w = gcmEncrypt(this.keyring.material(kid).wrap, `${ENVELOPE_PREFIX}|dek|${kid}|${valueAad}`, dek);
+    const w = gcmEncrypt(material(this.keyring, kid).wrap, `${ENVELOPE_PREFIX}|dek|${kid}|${valueAad}`, dek);
     return { kid, envelope: [ENVELOPE_PREFIX, kid, b64u(w.iv), b64u(w.out), b64u(iv), b64u(ct)].join('.') };
   }
 
   private unwrapDek(env: ParsedEnvelope, valueAad: string): Buffer {
-    const wrap = this.keyring.material(env.kid).wrap;
+    const wrap = material(this.keyring, env.kid).wrap;
     return gcmDecrypt(wrap, `${ENVELOPE_PREFIX}|dek|${env.kid}|${valueAad}`, env.wrapIv, env.wrapped);
   }
 }
