@@ -13,7 +13,7 @@ export type AggregatorMode = 'integration' | 'production';
 
 export interface VersionReview {
   reviewer_id: string;
-  decision: 'approuve' | 'renvoi' | 'renvoye';
+  decision: 'approuve' | 'renvoye';
   comment?: string;
   at: string;
 }

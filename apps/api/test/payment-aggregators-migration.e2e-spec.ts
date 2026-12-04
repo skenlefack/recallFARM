@@ -41,9 +41,10 @@ async function newAggregator(code = `agg${randomUUID().slice(0, 8)}`) {
 
 async function newVersion(aggregator: string, v: number, editors: string[] = []) {
   const id = randomUUID();
+  const list = editors.length ? editors : [randomUUID()];
   await db.query(
     `INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor, mode, created_by, editors) VALUES ($1, $2, $3, '{"base_url":"https://x.example"}', 'integration', $4, $5)`,
-    [id, aggregator, v, editors[0] ?? randomUUID(), editors],
+    [id, aggregator, v, list[0], list],
   );
   return id;
 }
@@ -136,6 +137,9 @@ describe('EF-ABO-01 migration PaymentAggregators: up, down, up without loss', ()
       [randomUUID(), agg, ver],
     );
 
+    // A payment whose column and raw disagree (written by the new code after a reroute): the column wins in raw on the way down.
+    const p5 = randomUUID();
+    await db.query(`INSERT INTO payments (id, payer_type, payer_id, amount_minor, currency, method, connector, raw) VALUES ($1, 'user', $2, 2500, 'XAF', 'mtn_momo', 'nokash2', '{"connector":"old"}')`, [p5, randomUUID()]);
     const again = await undoThrough(ds, TARGET);
     // Down: columns gone, what they knew is back in raw (nothing lost).
     expect(await col('payments', 'connector')).toBe(false);
@@ -145,6 +149,7 @@ describe('EF-ABO-01 migration PaymentAggregators: up, down, up without loss', ()
     expect(raws[p2]).toEqual({ connector: 'camp', country: 'CI' });
     expect(raws[p3]).toEqual({ events: [] });
     expect(raws[p4]).toEqual({ connector: 'nokash', connector_version: 7, country: 'CM' });
+    expect((await one(`SELECT raw->>'connector' AS c FROM payments WHERE id = $1`, [p5])).c).toBe('nokash2');
     // Tables are kept in the backup schema (no secret lost), no index nor trigger function left behind.
     for (const t of PAYMENT_AGGREGATOR_TABLES) {
       expect(await tableIn('public', t)).toBe(false);
@@ -180,8 +185,8 @@ describe('EF-ABO-01 / RG-PAR-04 immutability by trigger', () => {
   it('a version is created as a draft only, and a draft stays editable', async () => {
     const agg = await newAggregator();
     await refused(
-      `INSERT INTO payment_aggregator_versions (id, aggregator_id, version, state, descriptor) VALUES ($1, $2, 1, 'active', '{}')`,
-      [randomUUID(), agg],
+      `INSERT INTO payment_aggregator_versions (id, aggregator_id, version, state, descriptor, created_by, editors) VALUES ($1, $2, 1, 'active', '{}', $3, ARRAY[$3]::uuid[])`,
+      [randomUUID(), agg, randomUUID()],
       /nait en brouillon/,
     );
     const v = await newVersion(agg, 1);
@@ -223,10 +228,54 @@ describe('EF-ABO-01 / RG-PAR-04 immutability by trigger', () => {
     await db.query(`UPDATE payment_aggregator_versions SET state = 'approuvee', approved_by = $2 WHERE id = $1`, [v, randomUUID()]);
   });
 
+  it('M1: after submission the authors, the soft delete, the approval and the review trail cannot be rewritten; an approved version is never edited again', async () => {
+    const author = randomUUID();
+    const reviewer = randomUUID();
+    const agg = await newAggregator();
+    const v = await newVersion(agg, 1, [author, randomUUID()]);
+    await submit(v);
+    // editors cannot be emptied (then approved by an editor), nor deleted_at set.
+    await refused(`UPDATE payment_aggregator_versions SET editors = '{}' WHERE id = $1`, [v], /immuable/);
+    await refused(`UPDATE payment_aggregator_versions SET deleted_at = now() WHERE id = $1`, [v], /immuable/);
+    await refused(`UPDATE payment_aggregator_versions SET submitted_at = now() WHERE id = $1`, [v], /immuable/);
+    // reviews move only with a state change; approval cannot be written without the transition.
+    await refused(`UPDATE payment_aggregator_versions SET reviews = '[{"x":1}]' WHERE id = $1`, [v], /revues/);
+    await refused(`UPDATE payment_aggregator_versions SET approved_by = $2, approved_at = now() WHERE id = $1`, [v, reviewer], /approbation/);
+    await db.query(`UPDATE payment_aggregator_versions SET state = 'approuvee', approved_by = $2, approved_at = now(), reviews = '[{"x":1}]' WHERE id = $1`, [v, reviewer]);
+    // approved: approved_by cannot be rewritten without a state change; the version cannot go back to draft (descriptor swap, old approval kept).
+    await refused(`UPDATE payment_aggregator_versions SET approved_by = $2 WHERE id = $1`, [v, randomUUID()], /approbation/);
+    await refused(`UPDATE payment_aggregator_versions SET approved_at = now() WHERE id = $1`, [v], /approbation/);
+    await refused(`UPDATE payment_aggregator_versions SET state = 'brouillon' WHERE id = $1`, [v], /transition approuvee -> brouillon/);
+    await db.query(`UPDATE payment_aggregator_versions SET state = 'active', activated_at = now() WHERE id = $1`, [v]);
+    await refused(`UPDATE payment_aggregator_versions SET deleted_at = now() WHERE id = $1`, [v], /immuable/);
+    // unsigned beyond the draft is refused by a constraint (M4).
+    await refused(`UPDATE payment_aggregator_versions SET integrity = NULL WHERE id = $1`, [v], /payment_aggregator_versions_signed_ck/);
+    await refused(`UPDATE payment_aggregator_versions SET integrity_kid = NULL WHERE id = $1`, [v], /payment_aggregator_versions_signed_ck/);
+  });
+
+  it('M1: a version cannot be created without an author, nor with an author who is not among its editors', async () => {
+    const agg = await newAggregator();
+    await refused(`INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor) VALUES ($1, $2, 1, '{}')`, [randomUUID(), agg], /created_by|author_ck/);
+    await refused(`INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor, created_by) VALUES ($1, $2, 1, '{}', $3)`, [randomUUID(), agg, randomUUID()], /author_ck/);
+    await refused(`INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor, created_by, editors) VALUES ($1, $2, 1, '{}', $3, ARRAY[$4]::uuid[])`, [randomUUID(), agg, randomUUID(), randomUUID()], /author_ck/);
+  });
+
+  it('M1: the re-approval of a retired version must come from somebody else than the previous approver', async () => {
+    const agg = await newAggregator();
+    const v = await newVersion(agg, 1);
+    const first = randomUUID();
+    await submit(v);
+    await db.query(`UPDATE payment_aggregator_versions SET state = 'approuvee', approved_by = $2, approved_at = now() WHERE id = $1`, [v, first]);
+    await db.query(`UPDATE payment_aggregator_versions SET state = 'active' WHERE id = $1`, [v]);
+    await db.query(`UPDATE payment_aggregator_versions SET state = 'retiree' WHERE id = $1`, [v]);
+    await refused(`UPDATE payment_aggregator_versions SET state = 'approuvee', approved_by = $2, approved_at = now() WHERE id = $1`, [v, first], /approbation/);
+    await db.query(`UPDATE payment_aggregator_versions SET state = 'approuvee', approved_by = $2, approved_at = now() WHERE id = $1`, [v, randomUUID()]);
+  });
+
   it('a rejected version goes back to draft and is editable again; one open version per aggregator', async () => {
     const agg = await newAggregator();
     const v = await newVersion(agg, 1);
-    await refused(`INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor) VALUES ($1, $2, 2, '{}')`, [randomUUID(), agg], /payment_aggregator_versions_open_uq/);
+    await refused(`INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor, created_by, editors) VALUES ($1, $2, 2, '{}', $3, ARRAY[$3]::uuid[])`, [randomUUID(), agg, randomUUID()], /payment_aggregator_versions_open_uq/);
     await submit(v);
     await db.query(`UPDATE payment_aggregator_versions SET state = 'brouillon' WHERE id = $1`, [v]);
     await db.query(`UPDATE payment_aggregator_versions SET descriptor = '{"base_url":"https://z.example"}' WHERE id = $1`, [v]);
@@ -238,10 +287,10 @@ describe('EF-ABO-01 / RG-PAR-04 immutability by trigger', () => {
     const v = await newVersion(agg, 1);
     await submit(v);
     await db.query(`UPDATE payment_aggregator_versions SET state = 'approuvee', approved_by = $2 WHERE id = $1`, [v, randomUUID()]);
-    await refused(`INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor) VALUES ($1, $2, 1, '{}')`, [randomUUID(), agg], /payment_aggregator_versions_uq/);
+    await refused(`INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor, created_by, editors) VALUES ($1, $2, 1, '{}', $3, ARRAY[$3]::uuid[])`, [randomUUID(), agg, randomUUID()], /payment_aggregator_versions_uq/);
   });
 
-  it('a secret keeps its ciphertext; only envelope and kid move (rewrap); a generation is unique; nothing is deleted', async () => {
+  it('a secret keeps its value (IV, ciphertext), its version and hint; only the DEK wrapping (envelope parts 2 to 4) and kid move (rewrap); a generation is unique; nothing is deleted', async () => {
     const agg = await newAggregator();
     const id = randomUUID();
     const insert = (gen: number) =>
@@ -249,6 +298,14 @@ describe('EF-ABO-01 / RG-PAR-04 immutability by trigger', () => {
     await insert(1);
     await db.query(`UPDATE payment_aggregator_secrets SET envelope = 'rfsb1.k2.a.b.c.d', kid = 'k2' WHERE id = $1`, [id]);
     await refused(`UPDATE payment_aggregator_secrets SET source = 'env' WHERE id = $1`, [id], /rewrap/);
+    await refused(`UPDATE payment_aggregator_secrets SET envelope = 'rfsb1.k2.a.b.c.CHANGED' WHERE id = $1`, [id], /rewrap/);
+    await refused(`UPDATE payment_aggregator_secrets SET envelope = 'rfsb1.k2.a.b.OTHERIV.d' WHERE id = $1`, [id], /rewrap/);
+    await refused(`UPDATE payment_aggregator_secrets SET hint = 'zzzz' WHERE id = $1`, [id], /rewrap/);
+    // The key id column must be the one of the envelope; the name follows the contract pattern (secret-box SECRET_NAME).
+    await refused(`UPDATE payment_aggregator_secrets SET kid = 'k9' WHERE id = $1`, [id], /payment_aggregator_secrets_kid_ck/);
+    await refused(`INSERT INTO payment_aggregator_secrets (id, aggregator_id, name, generation, envelope, kid) VALUES ($1, $2, 'k', 7, 'rfsb1.k1.a.b.c', 'k1')`, [randomUUID(), agg], /envelope/);
+    await db.query(`INSERT INTO payment_aggregator_secrets (id, aggregator_id, name, generation, envelope, kid) VALUES ($1, $2, '1key', 1, 'rfsb1.k1.a.b.c.d', 'k1')`, [randomUUID(), agg]);
+    await refused(`INSERT INTO payment_aggregator_secrets (id, aggregator_id, name, generation, envelope, kid) VALUES ($1, $2, $3, 1, 'rfsb1.k1.a.b.c.d', 'k1')`, [randomUUID(), agg, 'n'.repeat(41)], /payment_aggregator_secrets_name_check/);
     await refused(`UPDATE payment_aggregator_secrets SET generation = 2 WHERE id = $1`, [id], /rewrap/);
     await refused(`DELETE FROM payment_aggregator_secrets WHERE id = $1`, [id], /ne se supprime pas/);
     await refused(`TRUNCATE payment_aggregator_secrets`, [], /TRUNCATE refuse/);
@@ -278,7 +335,7 @@ describe('EF-ABO-01 / RG-PAR-04 immutability by trigger', () => {
     await refused(`INSERT INTO payment_routes (id, country, method, aggregator_id, priority) VALUES ($1, 'cm', 'orange_money', $2, 1)`, [randomUUID(), agg], /country/);
     await refused(`UPDATE payment_routing_settings SET initiate_budget_s = 26`, [], /initiate_budget_s/);
     await refused(`INSERT INTO payment_routing_settings (singleton) VALUES (true)`, [], /singleton|duplicate/);
-    await refused(`INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor, mode) VALUES ($1, $2, 3, '{}', 'sandbox')`, [randomUUID(), agg], /mode/);
+    await refused(`INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor, mode, created_by, editors) VALUES ($1, $2, 3, '{}', 'sandbox', $3, ARRAY[$3]::uuid[])`, [randomUUID(), agg, randomUUID()], /mode/);
   });
 });
 
@@ -290,9 +347,20 @@ describe('EF-ABO-01 rights of the application role', () => {
       const agg = randomUUID();
       await app.query(`INSERT INTO payment_aggregators (id, code, label, source) VALUES ($1, $2, 'Agregateur', 'vide')`, [agg, `a${agg.slice(0, 8)}`]);
       const v = randomUUID();
-      await app.query(`INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor) VALUES ($1, $2, 1, '{}')`, [v, agg]);
+      await app.query(`INSERT INTO payment_aggregator_versions (id, aggregator_id, version, descriptor, created_by, editors) VALUES ($1, $2, 1, '{}', $3, ARRAY[$3]::uuid[])`, [v, agg, randomUUID()]);
       await app.query(`UPDATE payment_aggregator_versions SET state = 'soumise', sha256 = $2, integrity = 'h', integrity_kid = 'k' WHERE id = $1`, [v, HASH]);
       await expect(app.query(`UPDATE payment_aggregator_versions SET descriptor = '{"a":1}' WHERE id = $1`, [v])).rejects.toThrow(/immuable/);
+      // M5: no DELETE on versions and secrets, no UPDATE of kid / envelope, tests append only (INSERT without id nor created_at).
+      await expect(app.query(`DELETE FROM payment_aggregator_versions WHERE id = $1`, [v])).rejects.toThrow(/permission|droit/i);
+      const sec = randomUUID();
+      await app.query(`INSERT INTO payment_aggregator_secrets (id, aggregator_id, name, generation, envelope, kid) VALUES ($1, $2, 'k', 1, 'rfsb1.k1.a.b.c.d', 'k1')`, [sec, agg]);
+      await expect(app.query(`DELETE FROM payment_aggregator_secrets WHERE id = $1`, [sec])).rejects.toThrow(/permission|droit/i);
+      await expect(app.query(`UPDATE payment_aggregator_secrets SET kid = 'k1' WHERE id = $1`, [sec])).rejects.toThrow(/permission|droit/i);
+      await expect(app.query(`UPDATE payment_aggregator_secrets SET envelope = envelope WHERE id = $1`, [sec])).rejects.toThrow(/permission|droit/i);
+      await app.query(`UPDATE payment_aggregator_secrets SET hint = NULL WHERE id = $1`, [sec]);
+      await app.query(`INSERT INTO payment_aggregator_tests (aggregator_id, version_id, kind, passed, sha256, ran_by) VALUES ($1, $2, 'connexion', true, $3, $4)`, [agg, v, HASH, randomUUID()]);
+      await expect(app.query(`INSERT INTO payment_aggregator_tests (id, aggregator_id, version_id, kind, passed, sha256, ran_by) VALUES ($1, $2, $3, 'connexion', true, $4, $5)`, [randomUUID(), agg, v, HASH, randomUUID()])).rejects.toThrow(/permission|droit/i);
+      await expect(app.query(`UPDATE payment_aggregator_tests SET passed = false`)).rejects.toThrow(/permission|droit/i);
       await expect(app.query(`ALTER TABLE payment_aggregator_versions DISABLE TRIGGER payment_aggregator_versions_guard`)).rejects.toThrow(/must be owner|proprietaire/i);
       await expect(app.query(`SET session_replication_role = replica`)).rejects.toThrow(/permission|droit/i);
     } finally {

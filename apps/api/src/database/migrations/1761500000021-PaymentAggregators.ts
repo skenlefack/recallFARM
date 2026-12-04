@@ -17,6 +17,20 @@ export const PAYMENT_AGGREGATOR_TABLES: readonly string[] = [
   'payment_config_state',
 ];
 
+/**
+ * Legal state changes of a version (dossier 01 section 5). Single source: the trigger below is generated from it, and
+ * `aggregator.spec.ts` compares the workflow engine to it. `approuvee -> brouillon` does not exist: an approved version is never edited again.
+ */
+export const VERSION_STATE_TRANSITIONS: ReadonlyArray<readonly [string, string]> = [
+  ['brouillon', 'soumise'],
+  ['soumise', 'approuvee'],
+  ['soumise', 'brouillon'],
+  ['approuvee', 'active'],
+  ['active', 'retiree'],
+  ['retiree', 'approuvee'],
+];
+const TRANSITIONS_SQL = VERSION_STATE_TRANSITIONS.map(([a, b]) => `('${a}', '${b}')`).join(', ');
+
 /** Synchronisation columns of every table (03 section 0.1); `sync_version` is set by `rf_bump_sync_version`. */
 const SYNC_COLUMNS = `
       created_at timestamptz NOT NULL DEFAULT now(),
@@ -58,15 +72,18 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
     await q.query(`ALTER TABLE payments ADD COLUMN IF NOT EXISTS connector text`);
     await q.query(`ALTER TABLE payments ADD COLUMN IF NOT EXISTS connector_version int`);
     await q.query(`ALTER TABLE payments ADD COLUMN IF NOT EXISTS country text`);
-    // Fill from `raw` and the payer's account (idempotent: only empty cells).
-    await q.query(`UPDATE payments SET connector = NULLIF(raw->>'connector', '') WHERE connector IS NULL AND raw ? 'connector'`);
+    // Fill from `raw` and the payer's account, in ONE pass (idempotent: only empty cells are written).
+    // Runbook: on a large `payments` table run the two CREATE INDEX below by hand with CONCURRENTLY (outside a transaction), as for 011.
     await q.query(
-      `UPDATE payments SET connector_version = (raw->>'connector_version')::int
-        WHERE connector_version IS NULL AND (raw->>'connector_version') ~ '^[0-9]{1,9}$'`,
+      `UPDATE payments p SET
+         connector = COALESCE(p.connector, NULLIF(p.raw->>'connector', '')),
+         connector_version = COALESCE(p.connector_version, CASE WHEN (p.raw->>'connector_version') ~ '^[0-9]{1,9}$' THEN (p.raw->>'connector_version')::int END),
+         country = COALESCE(p.country, NULLIF(p.raw->>'country', ''), u.country, o.country)
+       FROM payments q
+       LEFT JOIN users u ON q.payer_type = 'user' AND u.id = q.payer_id
+       LEFT JOIN organisations o ON q.payer_type = 'organisation' AND o.id = q.payer_id
+       WHERE q.id = p.id AND (p.connector IS NULL OR p.connector_version IS NULL OR p.country IS NULL)`,
     );
-    await q.query(`UPDATE payments p SET country = NULLIF(raw->>'country', '') WHERE p.country IS NULL AND p.raw ? 'country'`);
-    await q.query(`UPDATE payments p SET country = u.country FROM users u WHERE p.country IS NULL AND p.payer_type = 'user' AND u.id = p.payer_id`);
-    await q.query(`UPDATE payments p SET country = o.country FROM organisations o WHERE p.country IS NULL AND p.payer_type = 'organisation' AND o.id = p.payer_id`);
     await q.query(`CREATE INDEX IF NOT EXISTS payments_connector_ref_idx ON payments (connector, provider_ref) WHERE provider_ref IS NOT NULL`);
     await q.query(`CREATE INDEX IF NOT EXISTS payments_connector_created_idx ON payments (connector, created_at)`);
   }
@@ -77,10 +94,10 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
     // Nothing is lost: what the columns know goes back where the previous code reads it.
     await q.query(
       `UPDATE payments SET raw = raw || jsonb_strip_nulls(jsonb_build_object(
-          'connector', CASE WHEN raw ? 'connector' THEN NULL ELSE connector END,
+          'connector', connector,
           'connector_version', connector_version,
           'country', country))
-        WHERE connector_version IS NOT NULL OR country IS NOT NULL OR (connector IS NOT NULL AND NOT raw ? 'connector')`,
+        WHERE connector_version IS NOT NULL OR country IS NOT NULL OR connector IS NOT NULL`,
     );
     await q.query(`ALTER TABLE payments DROP COLUMN IF EXISTS country`);
     await q.query(`ALTER TABLE payments DROP COLUMN IF EXISTS connector_version`);
@@ -149,21 +166,25 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
       approved_at timestamptz,
       activated_at timestamptz,
       retired_at timestamptz,${SYNC_COLUMNS},
-      CONSTRAINT payment_aggregator_versions_uq UNIQUE (aggregator_id, version)
+      CONSTRAINT payment_aggregator_versions_uq UNIQUE (aggregator_id, version),
+      CONSTRAINT payment_aggregator_versions_author_ck CHECK (created_by IS NOT NULL AND created_by = ANY (editors)),
+      -- No unsigned version beyond the draft (ADR-017 D1): the integrity is written at submission.
+      CONSTRAINT payment_aggregator_versions_signed_ck CHECK (state = 'brouillon' OR (integrity IS NOT NULL AND integrity_kid IS NOT NULL))
     )`,
       payment_aggregator_secrets: `CREATE TABLE payment_aggregator_secrets (
       id uuid PRIMARY KEY,
       aggregator_id uuid NOT NULL REFERENCES payment_aggregators(id),
-      name text NOT NULL CHECK (name ~ '^[a-z][a-z0-9_]{0,40}$'),
+      name text NOT NULL CHECK (name ~ '^[a-z0-9_]{1,40}$'),
       generation int NOT NULL CHECK (generation >= 1),
       version_id uuid REFERENCES payment_aggregator_versions(id),
       source text NOT NULL DEFAULT 'magasin' CHECK (source IN ('magasin', 'env')),
-      envelope text NOT NULL CHECK (char_length(envelope) <= 6144),
-      kid text NOT NULL,
+      envelope text NOT NULL CHECK (char_length(envelope) <= 6144 AND envelope ~ '^rfsb1(\\.[A-Za-z0-9_-]+){5}$'),
+      kid text NOT NULL CHECK (kid ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$'),
       hint text CHECK (hint IS NULL OR char_length(hint) = 4),
       set_by uuid,
       set_at timestamptz NOT NULL DEFAULT now(),${SYNC_COLUMNS},
-      CONSTRAINT payment_aggregator_secrets_uq UNIQUE (aggregator_id, name, generation)
+      CONSTRAINT payment_aggregator_secrets_uq UNIQUE (aggregator_id, name, generation),
+      CONSTRAINT payment_aggregator_secrets_kid_ck CHECK (split_part(envelope, '.', 2) = kid)
     )`,
       payment_routes: `CREATE TABLE payment_routes (
       id uuid PRIMARY KEY,
@@ -237,15 +258,26 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
           RETURN OLD;
         END IF;
         IF OLD.state <> 'brouillon' THEN
-          IF (NEW.aggregator_id, NEW.version, NEW.descriptor, NEW.mode, NEW.params, NEW.secret_generations, NEW.sha256, NEW.created_at, NEW.created_by)
+          -- Frozen from submission: the content, the authors, the soft delete. Only integrity / integrity_kid (rewrap, PAY-SEC-02) and the
+          -- state with its review trail may move.
+          IF (NEW.aggregator_id, NEW.version, NEW.descriptor, NEW.mode, NEW.params, NEW.secret_generations, NEW.sha256, NEW.created_at, NEW.created_by,
+              NEW.editors, NEW.submitted_at, NEW.deleted_at)
              IS DISTINCT FROM
-             (OLD.aggregator_id, OLD.version, OLD.descriptor, OLD.mode, OLD.params, OLD.secret_generations, OLD.sha256, OLD.created_at, OLD.created_by) THEN
-            RAISE EXCEPTION 'payment_aggregator_versions: une version soumise est immuable (contenu fige a la soumission)' USING ERRCODE = '23514';
+             (OLD.aggregator_id, OLD.version, OLD.descriptor, OLD.mode, OLD.params, OLD.secret_generations, OLD.sha256, OLD.created_at, OLD.created_by,
+              OLD.editors, OLD.submitted_at, OLD.deleted_at) THEN
+            RAISE EXCEPTION 'payment_aggregator_versions: une version soumise est immuable (contenu, auteurs et suppression figes a la soumission)' USING ERRCODE = '23514';
+          END IF;
+          IF NEW.reviews IS DISTINCT FROM OLD.reviews AND NEW.state IS NOT DISTINCT FROM OLD.state THEN
+            RAISE EXCEPTION 'payment_aggregator_versions: les revues ne changent qu''avec une transition d''etat' USING ERRCODE = '23514';
+          END IF;
+        END IF;
+        IF (NEW.approved_by, NEW.approved_at) IS DISTINCT FROM (OLD.approved_by, OLD.approved_at) THEN
+          IF NEW.state <> 'approuvee' OR OLD.state = 'approuvee' OR NEW.approved_by IS NOT DISTINCT FROM OLD.approved_by THEN
+            RAISE EXCEPTION 'payment_aggregator_versions: l''approbation ne s''ecrit que par la transition vers approuvee, par une autre personne' USING ERRCODE = '23514';
           END IF;
         END IF;
         IF NEW.state IS DISTINCT FROM OLD.state THEN
-          IF NOT ((OLD.state, NEW.state) IN (('brouillon', 'soumise'), ('soumise', 'approuvee'), ('soumise', 'brouillon'),
-                                              ('approuvee', 'active'), ('approuvee', 'brouillon'), ('active', 'retiree'), ('retiree', 'approuvee'))) THEN
+          IF NOT ((OLD.state, NEW.state) IN (${TRANSITIONS_SQL})) THEN
             RAISE EXCEPTION 'payment_aggregator_versions: transition % -> % refusee', OLD.state, NEW.state USING ERRCODE = '23514';
           END IF;
           IF NEW.state = 'soumise' AND (NEW.sha256 IS NULL OR NEW.integrity IS NULL OR NEW.integrity_kid IS NULL) THEN
@@ -275,9 +307,12 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
         IF TG_OP = 'DELETE' THEN
           RAISE EXCEPTION 'payment_aggregator_secrets: un secret ne se supprime pas (nouvelle generation)' USING ERRCODE = '23514';
         END IF;
-        IF (NEW.aggregator_id, NEW.name, NEW.generation, NEW.source, NEW.set_by, NEW.set_at)
+        -- Rewrap re-wraps the DEK only: the value's IV and ciphertext (parts 5 and 6 of the envelope) stay.
+        IF (NEW.aggregator_id, NEW.name, NEW.generation, NEW.source, NEW.set_by, NEW.set_at, NEW.version_id, NEW.hint,
+            split_part(NEW.envelope, '.', 5), split_part(NEW.envelope, '.', 6))
            IS DISTINCT FROM
-           (OLD.aggregator_id, OLD.name, OLD.generation, OLD.source, OLD.set_by, OLD.set_at) THEN
+           (OLD.aggregator_id, OLD.name, OLD.generation, OLD.source, OLD.set_by, OLD.set_at, OLD.version_id, OLD.hint,
+            split_part(OLD.envelope, '.', 5), split_part(OLD.envelope, '.', 6)) THEN
           RAISE EXCEPTION 'payment_aggregator_secrets: seuls envelope et kid changent (rewrap) ; une valeur se remplace par une nouvelle generation' USING ERRCODE = '23514';
         END IF;
         RETURN NEW;
@@ -291,6 +326,7 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
       BEGIN
         RAISE EXCEPTION '%: ajout seul (% refuse)', TG_TABLE_NAME, TG_OP USING ERRCODE = '23514';
       END $$ LANGUAGE plpgsql`);
+    await q.query(`COMMENT ON TABLE payment_aggregator_tests IS 'rf:append-only'`);
     await q.query(`DROP TRIGGER IF EXISTS payment_aggregator_tests_guard ON payment_aggregator_tests`);
     await q.query(`CREATE TRIGGER payment_aggregator_tests_guard BEFORE UPDATE OR DELETE ON payment_aggregator_tests FOR EACH ROW EXECUTE FUNCTION rf_payment_append_only()`);
     await q.query(`DROP TRIGGER IF EXISTS payment_aggregator_tests_truncate ON payment_aggregator_tests`);
