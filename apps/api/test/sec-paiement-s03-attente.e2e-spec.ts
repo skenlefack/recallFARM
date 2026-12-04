@@ -153,8 +153,8 @@ afterAll(async () => {
 
 /* ================================== depot (validateur I-06 lie au cycle) ================================== */
 
-describe('[attend I-06/B-02 : validateur lie] R1, R9, R3, R6, R4 au depot', () => {
-  it.failing('R1 : ${env:JWT_ACCESS_SECRET} a un chemin de secret -> 422 PAY-AGG-ENV-FORBIDDEN', async () => {
+describe('validateur I-06 lie : R1, R9, R3, R6, R4 au depot', () => {
+  it('R1 : ${env:JWT_ACCESS_SECRET} a un chemin de secret -> 422 PAY-AGG-ENV-FORBIDDEN', async () => {
     const d = s03Descriptor() as { payment: { probe: { headers: Record<string, string> } } };
     d.payment.probe.headers['x-key'] = '${env:JWT_ACCESS_SECRET}';
     const r = await putVersion('demo', 1, d as unknown as Record<string, unknown>);
@@ -162,14 +162,14 @@ describe('[attend I-06/B-02 : validateur lie] R1, R9, R3, R6, R4 au depot', () =
     noSecretAnywhere(JSON.stringify(r.body));
   });
 
-  it.failing('R9 : ${secret:api_key} hors secret_paths (requete d une sonde) -> 422 PAY-AGG-SECRET-REF', async () => {
+  it('R9 : ${secret:api_key} hors secret_paths (requete d une sonde) -> 422 PAY-AGG-SECRET-REF', async () => {
     const d = s03Descriptor() as { payment: { probe: { url: string } } };
     d.payment.probe.url = '/probe?country=${secret:api_key}';
     const r = await putVersion('demo', 1, d as unknown as Record<string, unknown>);
     expect([r.status, rule(r)]).toEqual([422, 'PAY-AGG-SECRET-REF']);
   });
 
-  it.failing('R3 : la valeur d un secret deja defini ecrite en clair dans le descripteur -> 422 PAY-AGG-LITERAL-SECRET, sans echo', async () => {
+  it('R3 : la valeur d un secret deja defini ecrite en clair dans le descripteur -> 422 PAY-AGG-LITERAL-SECRET, sans echo', async () => {
     for (const literal of [API_KEY, `Bearer ${API_KEY}`, encodeURIComponent(API_KEY)]) {
       const r = await putVersion('demo', 1, { ...s03Descriptor(), label: literal });
       expect([r.status, rule(r)]).toEqual([422, 'PAY-AGG-LITERAL-SECRET']);
@@ -177,13 +177,13 @@ describe('[attend I-06/B-02 : validateur lie] R1, R9, R3, R6, R4 au depot', () =
     }
   });
 
-  it.failing('R6 : apres import, remettre ${env:S03_API_KEY} -> 422 PAY-AGG-ENV-FORBIDDEN (aucun repli sur l environnement)', async () => {
+  it('R6 : apres import, remettre ${env:S03_API_KEY} -> 422 PAY-AGG-ENV-FORBIDDEN (aucun repli sur l environnement)', async () => {
     // Preparation dans beforeAll (agregateur « r6 », import fait) : seul le refus attendu peut faire echouer ce test.
     const r = await putVersion('r6', 1, envDescriptor());
     expect([r.status, rule(r)]).toEqual([422, 'PAY-AGG-ENV-FORBIDDEN']);
   });
 
-  it.failing('R4/SSRF : URL absolue vers un autre hote, token_url vers une adresse de metadonnees -> 422 PAY-AGG-HOST', async () => {
+  it('R4/SSRF : URL absolue vers un autre hote, token_url vers une adresse de metadonnees -> 422 PAY-AGG-HOST', async () => {
     const abs = s03Descriptor() as { payment: { initiate: { url: string } } };
     abs.payment.initiate.url = 'https://evil.example/collect';
     const r1 = await putVersion('demo', 1, abs as unknown as Record<string, unknown>);
@@ -345,8 +345,8 @@ describe('[attend I-07] test payant sur un brouillon', () => {
 
 const sign = (fields: Array<string | number>) => createHmac('sha256', HOOK_KEY).update(fields.map(String).join(':')).digest('hex');
 
-describe('[attend B-02 + I-03 : rappel d un agregateur en base, analyseur unique] cle en double echappee', () => {
-  it.failing('rappel signe pour FAILED auquel on ajoute "st\\u0061tus":"SUCCESS" -> 401, rien n est confirme (temoin : le meme rappel sans doublon est accepte)', async () => {
+describe('rappel d un agregateur en base (B-02 + I-03) : cle en double echappee', () => {
+  it('rappel signe pour FAILED auquel on ajoute "st\\u0061tus":"SUCCESS" -> 401, rien n est confirme (temoin : le meme rappel sans doublon est accepte)', async () => {
     await s.db.query(
       `INSERT INTO payments (payer_type, payer_id, amount_minor, currency, method, provider_ref, status, connector, purpose)
        VALUES ('user', $1, 200, 'XAF', 'orange_money', 'r-dup', 'en_attente', 'hook', 'abonnement')`,
@@ -362,12 +362,12 @@ describe('[attend B-02 + I-03 : rappel d un agregateur en base, analyseur unique
   });
 });
 
-describe('[attend B-02 + B-08 : keep_fields] nom et courriel du payeur absents de payments.raw', () => {
-  it.failing('rappel signe contenant user_name et user_email : accepte, mais seuls id, status et amount sont gardes', async () => {
+describe('keep_fields (B-02 + B-08) : nom et courriel du payeur absents de payments.raw', () => {
+  it('rappel signe contenant user_name et user_email : accepte, mais seuls id, status et amount sont gardes', async () => {
     const payer = await s.login('+237690061999');
     await s.db.query(
-      `INSERT INTO payments (payer_type, payer_id, amount_minor, currency, method, provider_ref, status, connector, purpose)
-       VALUES ('user', $1, 200, 'XAF', 'orange_money', 'r-pii', 'en_attente', 'hook', 'abonnement')`,
+      `INSERT INTO payments (payer_type, payer_id, amount_minor, currency, method, provider_ref, status, connector, purpose, plan, period)
+       VALUES ('user', $1, 200, 'XAF', 'orange_money', 'r-pii', 'en_attente', 'hook', 'abonnement', 'pro', 'mensuel')`,
       [payer.id],
     );
     const body = { id: 'r-pii', amount: 200, status: 'SUCCESS', user_name: 'Helene N Guessan', user_email: 'helene.nguessan@exemple.cm' };

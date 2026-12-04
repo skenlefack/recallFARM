@@ -31,8 +31,8 @@ writeFileSync(
       inbound_auth: { type: 'header', name: 'x-agg-key', value: '${secret:api_key}' },
       payment: {
         methods: { orange_money: {}, mtn_momo: {} },
-        initiate: { url: '/pay', headers: { 'x-key': '${secret:api_key}' }, body: { amount: '{{amount_minor}}', ref: '{{reference}}' }, result: { ref: 'data.id' } },
-        webhook: { status: 'status', payment_id: 'reference', ref: 'id', status_map: { OK: 'confirme', KO: 'echoue' } },
+        initiate: { url: '/pay', headers: { 'x-key': '${secret:api_key}' }, body: { amount: '{{amount_minor}}', ref: '{{reference}}' }, result: { ref: 'data.id' }, outcome: { path: 'code', http: { '400': 'refus_sur', '5xx': 'inconnu' }, rules: [{ match: { equals: 'OK' }, class: 'accepte' }], default: 'inconnu' } },
+        webhook: { status: 'status', payment_id: 'reference', ref: 'id', status_map: { OK: 'confirme', KO: 'echoue' }, amount_minor: 'amount' },
       },
     },
   }),

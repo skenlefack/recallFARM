@@ -39,7 +39,7 @@ export function s03Descriptor(): Record<string, unknown> {
     },
     payment: {
       methods: { orange_money: {} },
-      initiate: { method: 'POST', url: '/pay', format: 'json', headers: { 'x-key': '${secret:api_key}' }, body: { amount: '{{amount}}', ref: '{{reference}}' }, result: { ref: 'data.id' } },
+      initiate: { method: 'POST', url: '/pay', format: 'json', headers: { 'x-key': '${secret:api_key}' }, body: { amount: '{{amount}}', ref: '{{reference}}' }, result: { ref: 'data.id' }, outcome: { path: 'status', rules: [{ match: { equals: 'OK' }, class: 'accepte' }], default: 'inconnu' } },
       webhook: { ref: 'id', status: 'status', status_map: { SUCCESS: 'confirme', FAILED: 'echoue' }, amount_minor: 'amount', keep_fields: ['id', 'status', 'amount'] },
       probe: { method: 'GET', url: '/probe', headers: { 'x-key': '${secret:api_key}' }, outcome: { path: 'status', rules: [{ match: { equals: 'OK' }, class: 'accepte' }], default: 'inconnu' } },
     },
@@ -117,6 +117,12 @@ export async function bootSecStack(extraEnv: Record<string, string> = {}): Promi
   const app: NestExpressApplication = await createApp({ databaseUrl: appUrl(TEST_DB), logger: false });
   await app.init();
   await runSeed(app);
+  // The stack starts with the fail-closed lock ON (revue S-04 M1): the bound validator keeps its checks but declares itself incomplete, so
+  // submit and activate answer PAY-AGG-VALIDATOR-INCOMPLETE until a test lifts it with `markValidatorComplete`. In production the complete
+  // validator (I-06) declares `isComplete = true` itself.
+  const aggregators = app.get(require('../src/billing/aggregators/aggregator.service').AggregatorService) as { validator: { isComplete?: boolean; validate: (d: unknown, c: unknown) => unknown } };
+  const complete = aggregators.validator;
+  aggregators.validator = { isComplete: false, validate: (d, c) => complete.validate(d, c) };
   const http = request(app.getHttpServer()) as unknown as ReturnType<typeof request>;
   const login = async (phone: string, roles: string[] = []): Promise<Who> => {
     const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);

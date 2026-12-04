@@ -160,6 +160,8 @@ export interface ResultSource {
   currency?: string;
   /** Kept for audit in payments.raw, never shown. */
   body?: unknown;
+  /** The caller already reduced `body` to the connector's `webhook.keep_fields` (callback route of a database aggregator): stored as is. */
+  body_filtered?: true;
   /** Applied only from this status (operator decision), 409 PAY-RESOLVE-STATUS otherwise. */
   expect_status?: string;
 }
@@ -772,7 +774,7 @@ export class BillingService implements OnApplicationBootstrap {
       else if (ok && from.currency !== undefined && from.currency !== found.currency) ignored = 'devise';
       const events = Array.isArray(raw.events) ? raw.events : [];
       // Provider events keep only the `keep_fields` of the connector (N13): names, emails and phones never reach `raw`. Our own events carry what we wrote.
-      const body = from.source === 'operateur' || from.source === 'client' ? (from.body ?? null) : keepCallbackFields(from.body, this.keepFieldsOf(found, from));
+      const body = from.source === 'operateur' || from.source === 'client' || from.body_filtered ? (from.body ?? null) : keepCallbackFields(from.body, this.keepFieldsOf(found, from));
       event = { at: new Date().toISOString(), status: input.status, source: from.source, ...(ignored ? { ignored: true, reason: ignored } : {}), body };
       found.raw = { ...found.raw, events: [...events, event].slice(-20) };
       // An operator decision is remembered: a later provider confirmation must be reviewed.

@@ -112,8 +112,9 @@ export class ConnectorsController implements OnModuleInit {
       this.billing.applyResult(v.input, {
         source: 'webhook',
         connector: name,
-        // keep_fields only (N13): nothing else of the callback is stored or logged.
+        // keep_fields only (N13): nothing else of the callback is stored or logged. Already reduced here: billing keeps it as is.
         body: v.body,
+        body_filtered: true,
         ...(v.amount_minor !== undefined ? { amount_minor: v.amount_minor } : {}),
         ...(v.currency !== undefined ? { currency: v.currency } : {}),
       });

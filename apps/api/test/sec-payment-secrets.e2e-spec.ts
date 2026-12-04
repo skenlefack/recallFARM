@@ -39,11 +39,19 @@ writeFileSync(
       { name: 'other_key', kind: 'secret', label: 'Hors liste', required: false, min_length: 16, env: 'OTHER_S04_KEY' },
       { name: 'country', kind: 'param', label: 'Pays', required: false },
     ],
-    secret_paths: ['payment.initiate.headers.*'],
+    secret_paths: ['payment.initiate.headers.*', 'inbound_auth.value'],
+    // A descriptor the complete validator (I-06) accepts: callback key, webhook, explicit outcome classes (N3, X3).
     descriptor: {
       base_url: 'https://agg.example/api',
-      inbound_auth: { type: 'none' },
-      payment: { methods: { orange_money: {} }, initiate: { url: '/pay', headers: { 'x-key': '${env:S04_DEMO_API_KEY}', 'x-hdr': '${secret:hdr_key}' } } },
+      inbound_auth: { type: 'header', name: 'x-agg-key', value: '${secret:hdr_key}' },
+      payment: {
+        methods: { orange_money: {} },
+        initiate: {
+          url: '/pay', headers: { 'x-key': '${env:S04_DEMO_API_KEY}', 'x-hdr': '${secret:hdr_key}' }, result: { ref: 'id' },
+          outcome: { path: 'code', rules: [{ match: { equals: 'OK' }, class: 'accepte' }], default: 'inconnu' },
+        },
+        webhook: { status: 'status', payment_id: 'reference', status_map: { OK: 'confirme' }, amount_minor: 'amount' },
+      },
     },
   }),
 );
