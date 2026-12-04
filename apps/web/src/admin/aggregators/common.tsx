@@ -19,18 +19,24 @@ const STATE_TONE: Record<AggregatorState, Tone> = { brouillon: 'neutral', actif:
 const VERSION_TONE: Record<VersionState, Tone> = { brouillon: 'neutral', soumise: 'info', approuvee: 'blue', active: 'ok', retiree: 'neutral' };
 const BREAKER_TONE: Record<BreakerState, Tone> = { ferme: 'ok', ouvert: 'crit', demi_ouvert: 'warn', inconnu: 'neutral' };
 
-export const AggregatorStatePill = ({ state }: { state: AggregatorState }) => <Pill tone={STATE_TONE[state] ?? 'neutral'}>{t(`agg.state.${state}`)}</Pill>;
-export const VersionStatePill = ({ state }: { state: VersionState }) => <Pill tone={VERSION_TONE[state] ?? 'neutral'}>{t(`agg.vstate.${state}`)}</Pill>;
+export const AggregatorStatePill = ({ state }: { state: AggregatorState }) => <Pill tone={STATE_TONE[state] ?? 'neutral'}>{tOr(`agg.state.${state}`, t('agg.state.unknown'))}</Pill>;
+export const VersionStatePill = ({ state }: { state: VersionState }) => <Pill tone={VERSION_TONE[state] ?? 'neutral'}>{tOr(`agg.vstate.${state}`, t('agg.vstate.unknown'))}</Pill>;
 
 export function HealthCell({ health }: { health: Health }) {
   const detail = health.calls_window ? t('agg.health.detail', { f: String(health.failures_window ?? 0), c: String(health.calls_window) }) : '';
   return (
     <>
-      <Pill tone={BREAKER_TONE[health.breaker] ?? 'neutral'}>{t(`agg.health.${health.breaker}`)}</Pill>
+      <Pill tone={BREAKER_TONE[health.breaker] ?? 'neutral'}>{tOr(`agg.health.${health.breaker}`, t('agg.health.unknown'))}</Pill>
       {detail && <span className="cell-sub">{detail}</span>}
     </>
   );
 }
+
+/** Texte d'une cle i18n dynamique, ou `fallback` si la cle est inconnue (valeur de l'API apparue apres ce client). */
+export const tOr = (key: string, fallback: string, vars?: Record<string, string>): string => {
+  const v = t(key, vars);
+  return v === key ? fallback : v;
+};
 
 export const shortId = (id: string | null | undefined) => (id ? id.slice(0, 8) : '—');
 
@@ -45,9 +51,9 @@ export function aggregatorError(e: unknown): string {
 }
 
 /** Erreur d'une action : message de la regle, puis erreurs de champs du validateur (R1-R9). */
-export function ActionError({ error }: { error: unknown }) {
+export function ActionError({ error, hideFields }: { error: unknown; hideFields?: boolean }) {
   if (error == null) return null;
-  const fields = error instanceof ApiError ? error.fields : undefined;
+  const fields = hideFields ? undefined : error instanceof ApiError ? error.fields : undefined;
   return (
     <div className="form-error" role="alert">
       <p>{aggregatorError(error)}</p>
@@ -79,6 +85,8 @@ export function ReasonDialog({
   error,
   onConfirm,
   onClose,
+  children,
+  confirmDisabled,
 }: {
   open: boolean;
   title: string;
@@ -93,6 +101,9 @@ export function ReasonDialog({
   error: unknown;
   onConfirm: (reason: string) => void;
   onClose: () => void;
+  /** Contenu en plus du motif (ex. une case a cocher). */
+  children?: ReactNode;
+  confirmDisabled?: boolean;
 }) {
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
@@ -122,7 +133,7 @@ export function ReasonDialog({
           <button type="button" className="btn btn-ghost" onClick={onClose}>
             {t('agg.cancel')}
           </button>
-          <button type="submit" form={formId} className={danger ? 'btn btn-danger' : 'btn btn-primary'} disabled={pending} aria-busy={pending}>
+          <button type="submit" form={formId} className={danger ? 'btn btn-danger' : 'btn btn-primary'} disabled={pending || confirmDisabled} aria-busy={pending}>
             {pending ? t('agg.busy') : confirmLabel}
           </button>
         </>
@@ -136,6 +147,7 @@ export function ReasonDialog({
             {touched && short ? tooShort : help}
           </span>
         </div>
+        {children}
         <ActionError error={error} />
       </form>
     </Dialog>

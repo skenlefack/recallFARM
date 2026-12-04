@@ -389,7 +389,7 @@ export default function AdminShell() {
     { to: '/admin/studio', label: 'Studio', icon: <IconSliders /> },
     { to: '/admin/abonnements', label: 'Abonnements', icon: <IconCard /> },
     ...(paymentRights(me).read ? [{ to: '/admin/paiements', label: t('padm.title'), icon: <IconReceipt /> }] : []),
-    ...(aggregatorRights(me).read ? [{ to: '/admin/agregateurs', label: t('agg.nav'), icon: <IconReceipt /> }] : []),
+    ...(aggregatorRights(me).read ? [{ to: '/admin/agregateurs', label: t('agg.nav'), icon: <IconReceipt /> }, { to: '/admin/routage', label: t('route.nav'), icon: <IconReceipt /> }] : []),
     { to: '/admin/exports', label: 'Exports', icon: <IconDownload /> },
     { to: '/admin/utilisateurs', label: 'Utilisateurs', icon: <IconUsers /> },
   ];

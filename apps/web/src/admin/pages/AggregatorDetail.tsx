@@ -8,7 +8,7 @@ import { dateTime, money } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
-import { AggregatorStatePill, HealthCell, ReasonDialog, Row, aggregatorRights } from '../aggregators/common';
+import { AggregatorStatePill, HealthCell, ReasonDialog, Row, aggregatorRights, tOr } from '../aggregators/common';
 import CallbackCard from '../aggregators/CallbackCard';
 import JournalCard from '../aggregators/JournalCard';
 import SecretsCard from '../aggregators/SecretsCard';
@@ -68,7 +68,7 @@ export default function AggregatorDetail() {
           <div>
             <h3>{t('agg.unavailable.title')}</h3>
             <p>
-              {t('agg.unavailable.body')} ({t(`agg.unavailable.${agg.unavailable.reason}`)})
+              {t('agg.unavailable.body')} ({tOr(`agg.unavailable.${agg.unavailable.reason}`, t('agg.unavailable.unknown'))})
             </p>
           </div>
         </div>
@@ -94,10 +94,10 @@ export default function AggregatorDetail() {
           </Row>
           <Row label={t('agg.col.methods')}>{agg.methods.join(', ') || '—'}</Row>
           <Row label={t('agg.col.version')}>
-            {agg.active_version ? t('agg.version.active', { n: String(agg.active_version) }) : t('agg.version.none')} · {agg.mode ? t(`agg.mode.${agg.mode}`) : t('agg.mode.none')}
+            {agg.active_version ? t('agg.version.active', { n: String(agg.active_version) }) : t('agg.version.none')} · {agg.mode ? tOr(`agg.mode.${agg.mode}`, t('agg.mode.unknown')) : t('agg.mode.none')}
           </Row>
           <Row label="Code">
-            <span className="mono">{agg.code}</span> · {t(`agg.source.${agg.source}`)}
+            <span className="mono">{agg.code}</span> · {tOr(`agg.source.${agg.source}`, t('agg.source.unknown'))}
           </Row>
         </dl>
         {agg.balance && <p className="muted small">{t('agg.balance', { amount: money(agg.balance.amount_minor, agg.balance.currency), date: dateTime(agg.balance.at) })}</p>}

@@ -8,6 +8,7 @@ import { dateShort, dateTime, money } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { PAYMENT_STATUSES, PAYMENT_TONE, type PayStatus } from '../../lib/payment';
 import { useAuth } from '../auth';
+import ManualRefund from '../aggregators/ManualRefund';
 import { usePageMeta } from '../hooks';
 
 type View = 'payments' | 'reconciliation';
@@ -169,6 +170,7 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
   const qc = useQueryClient();
   const toast = useToast();
   const [refunding, setRefunding] = useState<AdminPayment | null>(null);
+  const [manual, setManual] = useState<AdminPayment | null>(null);
   const check = useMutation({
     mutationFn: () => api.adminCheckPayment(payment!.id),
     onSuccess: (r) => {
@@ -191,7 +193,7 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
   return (
     <>
       <Dialog
-        open={!!p && !refunding}
+        open={!!p && !refunding && !manual}
         onClose={close}
         size="md"
         title={p ? t('padm.detail.title', { id: shortId(p.id) }) : ''}
@@ -203,6 +205,11 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
             {canCheck && (
               <button type="button" className="btn btn-ghost" onClick={() => check.mutate()} disabled={check.isPending} aria-busy={check.isPending}>
                 {check.isPending ? t('padm.check.busy') : t('padm.check')}
+              </button>
+            )}
+            {rights.refund && p?.status === 'confirme' && (
+              <button type="button" className="btn btn-ghost" onClick={() => setManual(p)}>
+                {t('padm.manual')}
               </button>
             )}
             {canRefund && (
@@ -275,6 +282,15 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
           </div>
         )}
       </Dialog>
+      <ManualRefund
+        payment={manual}
+        onClose={() => setManual(null)}
+        onDone={() => {
+          setManual(null);
+          qc.invalidateQueries({ queryKey: ['admin-payments'] });
+          onClose();
+        }}
+      />
       <RefundDialog
         payment={refunding}
         retry={!!refunding && refundAction(refunding) === 'retry'}

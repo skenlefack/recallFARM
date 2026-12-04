@@ -7,7 +7,8 @@ import { t } from '../../lib/i18n';
 import { dateTime } from '../../lib/format';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
-import { AggregatorStatePill, HealthCell, ReasonDialog, aggregatorRights } from '../aggregators/common';
+import CreateAggregator from '../aggregators/CreateAggregator';
+import { AggregatorStatePill, HealthCell, ReasonDialog, aggregatorRights, tOr } from '../aggregators/common';
 
 export const AGGREGATORS_KEY = ['admin-aggregators'] as const;
 
@@ -26,7 +27,7 @@ function VersionCell({ a }: { a: AggregatorSummary }) {
     <>
       {a.active_version ? t('agg.version.active', { n: String(a.active_version) }) : t('agg.version.none')}
       {a.pending_version ? <span className="cell-sub">{t('agg.version.pending', { n: String(a.pending_version) })}</span> : null}
-      <span className="cell-sub">{a.mode ? t(`agg.mode.${a.mode}`) : t('agg.mode.none')}</span>
+      <span className="cell-sub">{a.mode ? tOr(`agg.mode.${a.mode}`, t('agg.mode.unknown')) : t('agg.mode.none')}</span>
     </>
   );
 }
@@ -39,6 +40,7 @@ export default function Aggregators() {
   const toast = useToast();
   const q = useQuery({ queryKey: AGGREGATORS_KEY, queryFn: aggApi.list, select: (x) => x.data ?? [], enabled: rights.read });
   const [target, setTarget] = useState<AggregatorSummary | null>(null);
+  const [creating, setCreating] = useState(false);
   const toggle = useMutation({
     mutationFn: (reason: string) => (target!.state === 'suspendu' ? aggApi.resume(target!.code, reason) : aggApi.suspend(target!.code, reason)),
     onSuccess: () => {
@@ -66,6 +68,14 @@ export default function Aggregators() {
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => q.refetch()} disabled={q.isFetching}>
           {t('agg.refresh')}
         </button>
+        <Link to="/admin/routage" className="btn btn-ghost btn-sm">
+          {t('route.go')}
+        </Link>
+        {rights.write && (
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setCreating(true)}>
+            {t('agg.create.button')}
+          </button>
+        )}
       </div>
       {broken.length > 0 && (
         <div className="error-state compact" role="alert">
@@ -118,7 +128,7 @@ export default function Aggregators() {
                       <AggregatorStatePill state={a.state} />
                       {a.unavailable && (
                         <span className="cell-sub">
-                          <Pill tone="crit">{t('agg.unavailable.title')}</Pill> {t(`agg.unavailable.${a.unavailable.reason}`)}
+                          <Pill tone="crit">{t('agg.unavailable.title')}</Pill> {tOr(`agg.unavailable.${a.unavailable.reason}`, t('agg.unavailable.unknown'))}
                           {a.unavailable.since ? ` · ${dateTime(a.unavailable.since)}` : ''}
                         </span>
                       )}
@@ -149,6 +159,7 @@ export default function Aggregators() {
           </div>
         )}
       </Card>
+      <CreateAggregator open={creating} takenCodes={rows.map((a) => a.code)} onClose={() => setCreating(false)} />
       <ReasonDialog
         open={!!target}
         title={target ? t(resuming ? 'agg.resume.title' : 'agg.stop.title', { name: target.label }) : ''}
