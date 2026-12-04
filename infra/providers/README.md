@@ -104,15 +104,28 @@ typographique est remplacee par l'apostrophe droite (GSM-7).
   jamais repris ; le motif en texte libre d'un 200 refuse n'est pas journalise (seul `http_200`).
   Apres le dernier essai, le message reste `echoue` ; pas encore de relance differee ni de file morte
   (demande du 2026-12-04 dans docs/plan/requests.md).
-- **Duree d'un envoi** : `essais x timeout_ms + pauses` doit rester sous **30 s** (refus au demarrage
-  sinon ; `timeout_ms` vaut 15 s par defaut, donc 1 essai seulement sans le reduire). Les passages
-  planifies tiennent un verrou de 55 s : ils ne commencent plus d'envoi qui finirait apres 50 s
-  (le reste attend le passage suivant, sans etre journalise), et apres un 429 ou un 5xx d'un
-  connecteur, les messages suivants du meme passage n'ont plus de reprise immediate.
-  `POST /v1/admin/connectors/<nom>/test-sms` suit la meme politique : jusqu'a 30 s de reponse.
+- **Duree d'un envoi** : `essais x duree d'un essai + pauses` doit rester sous **30 s** (refus au
+  demarrage sinon). Un essai dure `timeout_ms` (15 s par defaut, donc 1 essai seulement sans le
+  reduire) ; avec OAuth2, `2 x (auth.token_timeout_ms + timeout_ms)` (jeton, requete, puis sur un 401
+  nouveau jeton et seconde requete ; `token_timeout_ms` vaut 15 s par defaut). Le jeton et la requete
+  sont aussi coupes au temps restant avant l'echeance de l'appelant.
+- **Passages planifies** (rappels et escalade des alertes, verrou de 55 s) : un envoi ne commence que si
+  un essai + 2 s de marge finissent avant l'echeance (50 s apres le debut du passage) ; le reste attend
+  le passage suivant, sans ligne de journal. Si la garde du fournisseur arrete quand meme l'envoi, la
+  ligne `en_file` est supprimee et le rappel repart au passage suivant. Apres un 429 ou un 5xx d'un
+  connecteur, les messages suivants du meme passage n'ont plus de reprise immediate. Un rappel reporte
+  par le dernier passage avant les heures calmes ou avant minuit ne part pas (son etape du plan est
+  choisie par la date du jour) : compte `rf_notifications_deferred_total{outcome="lost"}` et journalise
+  en erreur ; un report au jour suivant demanderait une marque persistante par rappel et etape (non fait).
+  L'escalade n'a pas d'heures calmes : ses etapes reportees partent toujours au passage suivant.
+  `POST /v1/admin/connectors/<nom>/test-sms` suit la meme politique d'envoi : jusqu'a 30 s de reponse.
+- **SMS groupe** (plusieurs rappels du meme jour pour un numero) : un seul SMS ; ses autres rappels sont
+  journalises avec la meme issue (`envoye`, `inconnu`, `echoue`, delai depasse), reference du SMS ou
+  `grouped`, pour qu'aucun second SMS ne parte au passage suivant.
 - `unknown_http` : codes dont l'issue est inconnue (ex. `[409]` « cle d'idempotence deja utilisee » :
-  le message a pu partir sous cette cle). Journalise `inconnu`, jamais repris, compte dans le plafond
-  journalier, ni succes ni refus (metrique `rf_sms_sent_total{status="unknown"}`).
+  le message a pu partir sous cette cle, donc peut-etre facture). Journalise `inconnu`, jamais repris,
+  compte dans le plafond journalier **et dans le quota mensuel**, ni succes ni refus (metrique
+  `rf_sms_sent_total{status="unknown"}`).
 - `result.error_code` : chemin du code d'erreur du fournisseur, garde apres le code HTTP
   (`http_400:INVALID_PHONE_NUMBER`) s'il s'agit d'un identifiant court (64 caracteres au plus,
   lettres, chiffres, `_.-`).

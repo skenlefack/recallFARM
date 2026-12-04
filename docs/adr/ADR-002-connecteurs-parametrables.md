@@ -81,6 +81,10 @@ Toujours sans code par fournisseur ni dependance nouvelle :
   verifie au demarrage) ; un passage planifie ne commence plus d'envoi qui finirait apres son
   echeance (verrou 55 s - marge 5 s), et apres un 429/5xx d'un connecteur, plus de reprise immediate
   pour la suite du passage ; `withLock` ne libere que son propre verrou (comparer-supprimer atomique).
+  En OAuth2, un essai compte 2 x (`auth.token_timeout_ms` + `timeout_ms`) (jeton, requete, puis sur un 401
+  nouveau jeton et seconde requete), et le jeton respecte l'echeance restante. L'escalade des alertes suit
+  les memes bornes ; chaque etape est sauvee `en_cours` avant l'envoi et `done` juste apres, et chaque canal
+  d'un niveau n'est envoye que s'il n'a pas de ligne de journal (jamais perdu, jamais double).
 - Modele : `infra/providers/modeles/mboasms.json`, sans `sms.inbound` ni `sms.dlr` (non documentes) et
   sans cout (credits sans devise). Relance differee, file morte et suivi `sms.status` : demandes du
   2026-12-04 (docs/plan/requests.md), questions Q-SMS-01 a Q-SMS-06.
