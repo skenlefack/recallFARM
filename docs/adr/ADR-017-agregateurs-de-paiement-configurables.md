@@ -3,7 +3,7 @@
 Statut : **ACCEPTÉ propose par l'architecte (A-02, 2026-12-04)**, a confirmer par l'orchestrateur a la fusion de
 `docs/P1.2v2-A02-architecte` ; rien ne reste ouvert cote architecte (voir « Décisions A-02 »). Revise apres revue, contre-revue et
 revue R-01 du 2026-12-04 ; decisions PO du 2026-12-04 integrees (Q-PAY-01 a 06, 18 a 20 TRANCHEES).
-Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json` (0.6.1),
+Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json` (0.6.3),
 `docs/contracts/schemas/agregateur-descripteur.schema.json`, `docs/contracts/schemas/agregateur-modele.schema.json`,
 modele `infra/providers/modeles/nokash.json`. Plan et vague de lancement : `docs/plan/requests.md` (section P1.2 agregateurs).
 
@@ -242,6 +242,11 @@ tous les points : garder 0.5.0 et documenter les ecarts (le web resterait faux s
   `subscription_effect` sur le paiement ; `GET /subscriptions/current` sans changement de schema. Aucune migration (choix garde dans
   `payments.raw.refund`). Limite assumee : un jeton hors ligne deja delivre vaut jusqu'a son `exp` tant que l'appareil ne se
   resynchronise pas.
+  **Relance (0.6.3, decision de l'orchestrateur apres la revue web)** : le choix `keep_subscription` est fixe a la PREMIERE
+  demande et garde dans `payments.raw.refund`. Une relance (`refund`) ou un rejeu (`manual-refund`, meme `external_ref`) sans
+  `keep_*` garde ce choix ; fourni et different : 409 `PAY-REFUND-KEEP-CHANGED` (`details.recorded`). Seul le booleen est compare :
+  un motif different avec le meme choix est ignore. « Annuler puis recommencer » n'est pas offert : aucune annulation n'existe et le
+  remboursement peut deja etre parti chez l'agregateur sous la meme cle. Les vues exposent `refund.keep_subscription` et `keep_reason`.
 - **Q-PAY-33 Capacites du client.** Options : version minimale d'application (rejetee : table de versions par plateforme a tenir, le
   site n'a pas de version, un client derive se trompe) ; **en-tete `X-RF-Client-Capabilities`** (retenu : explicite, teste, meme regle
   pour mobile et web). Jetons `payer_fields`, `redirect` ; absent = aucun : les anciens clients ne voient pas la carte. `GET /plans`
