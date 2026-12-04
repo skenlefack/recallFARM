@@ -1,4 +1,4 @@
-// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.6.1) : structure, securite par role,
+// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.6.2) : structure, securite par role,
 // DTO stricts, secrets en ecriture seule, argent en entier, codes PAY-* de l'ADR documentes, charges utiles
 // valides/invalides contre les schemas du fragment.
 import { test } from 'node:test';
@@ -14,9 +14,9 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) =>
   Object.entries(item).filter(([m]) => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map(([method, op]) => ({ path, method, op })));
 const label = ({ method, path }) => `${method.toUpperCase()} ${path}`;
 
-test('structure : OpenAPI 3.1, version 0.6.1, operationId uniques, 34 operations', () => {
+test('structure : OpenAPI 3.1, version 0.6.2, operationId uniques, 34 operations', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.6.1');
+  assert.equal(F.info.version, '0.6.2');
   const ids = OPS.map((o) => o.op.operationId);
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.every(Boolean));
@@ -329,9 +329,9 @@ test('Q-PAY-29 : remboursement manuel ET automatique retirent les droits ; garde
   assert.ok(V.errors({ reason: 'Double paiement', keep_subscription: true }, schema('RefundDto')).length > 0);
   const refund = op('AdminPayments_refund');
   assert.deepEqual(refund['x-roles'], ['platform_admin']);
-  const eff = { kind: 'droits_retires', subscription_id: UUID, expires_before: '2027-01-05T00:00:00Z', expires_after: '2026-12-05T00:00:00Z', plan_after: 'decouverte', reason: null };
+  const eff = { kind: 'retour_gratuit', rights_until: null, subscription_id: UUID, expires_before: '2027-01-05T00:00:00Z', expires_after: '2026-12-05T00:00:00Z', plan_after: 'decouverte', reason: null };
   assert.deepEqual(V.errors(eff, schema('SubscriptionEffectView')), []);
-  assert.deepEqual([...enumOf('SubscriptionEffectView', 'kind')].sort(), ['a_verifier', 'droits_gardes', 'droits_retires', 'sans_objet']);
+  assert.deepEqual([...enumOf('SubscriptionEffectView', 'kind')].sort(), ['a_verifier', 'droits_gardes', 'droits_retires_jusqu_au', 'retour_gratuit', 'sans_objet']);
   assert.match(F.components.schemas.SubscriptionEffectView.description, /RG-ABO-01/);
 });
 
@@ -346,4 +346,16 @@ test('Q-PAY-33 : capacites du client par en-tete sur /plans et le checkout ; car
   assert.match(JSON.stringify(op('Billing_checkout').responses['422']), /PAY-CLIENT-CAPABILITY/);
   assert.equal(op('Billing_plans').responses['200'].headers.Vary.schema.const, 'X-RF-Client-Capabilities');
   assert.ok(!enumOf('RoutingWarningView', 'code').includes('saisie_payeur_non_supportee'), 'remplace par le filtrage par capacite');
+});
+
+// ---- 0.6.2 (questions du web Q-WEB-PAY-07, 08, 09) ----
+test('0.6.2 : source aucune = aucune_route seul ; ordre des 409 du remboursement manuel ; effet explicite', () => {
+  assert.match(F.components.schemas.RoutingWarningView.properties.code.description, /source = aucune : aucune_route SEUL/);
+  assert.match(op('AdminPayments_manualRefund').summary, /PAY-REFUND-MANUAL-CONFLICT.*avant.*PAY-REFUND-STATUS.*avant.*PAY-REFUND-REF-USED/);
+  const base = { subscription_id: UUID, expires_before: '2027-02-05T00:00:00Z', plan_after: 'pro', reason: null };
+  assert.deepEqual(V.errors({ ...base, kind: 'droits_retires_jusqu_au', expires_after: '2027-01-05T00:00:00Z', rights_until: '2027-01-05T00:00:00Z' }, schema('SubscriptionEffectView')), []);
+  assert.ok(V.errors({ ...base, kind: 'droits_retires_jusqu_au', expires_after: '2027-01-05T00:00:00Z', rights_until: null }, schema('SubscriptionEffectView')).length > 0, 'date exigee');
+  assert.ok(V.errors({ ...base, kind: 'retour_gratuit', expires_after: '2026-12-05T00:00:00Z', rights_until: '2026-12-05T00:00:00Z' }, schema('SubscriptionEffectView')).length > 0, 'pas de date au retour gratuit');
+  assert.ok(V.errors({ ...base, kind: 'droits_retires', expires_after: null, rights_until: null }, schema('SubscriptionEffectView')).length > 0, 'ancien code refuse');
+  assert.ok(F['x-changelog'].find((e) => e.version === '0.6.2'));
 });
