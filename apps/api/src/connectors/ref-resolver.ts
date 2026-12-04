@@ -16,6 +16,9 @@ export interface RefResolver {
 
 export type RefPolicyCode = 'PAY-AGG-ENV-FORBIDDEN' | 'PAY-AGG-SECRET-REF';
 
+/** A reference that is admitted but has no value (secret, env or param absent): X9 omits an optional header on it. */
+export class MissingRefError extends TemplateError {}
+
 /** A reference refused by R1 or R9: maps to a 422 with `code`. Carries the reference name, never a value. */
 export class RefPolicyError extends TemplateError {
   constructor(
@@ -100,16 +103,16 @@ export class RestrictedResolver implements RefResolver {
     let value: string | undefined;
     if (kind === 'param') {
       value = this.opts.params && Object.hasOwn(this.opts.params, name) ? this.opts.params[name] : undefined;
-      if (value === undefined) throw new TemplateError(`${path} : parametre ${name} absent`);
+      if (value === undefined) throw new MissingRefError(`${path} : parametre ${name} absent`);
     } else {
       if (!matchesSecretPath(path, this.opts.secretPaths)) throw new RefPolicyError('PAY-AGG-SECRET-REF', path, ref);
       if (kind === 'env') {
         if (!envAdmitted(name, this.opts.templateEnv, this.opts.envAllowlist)) throw new RefPolicyError('PAY-AGG-ENV-FORBIDDEN', path, ref);
         value = this.env.get(name);
-        if (value === undefined) throw new TemplateError(`${path} : variable d'environnement ${name} absente`);
+        if (value === undefined) throw new MissingRefError(`${path} : variable d'environnement ${name} absente`);
       } else {
         value = this.opts.secrets?.(name);
-        if (value === undefined || value === '') throw new TemplateError(`${path} : secret ${name} absent`);
+        if (value === undefined || value === '') throw new MissingRefError(`${path} : secret ${name} absent`);
       }
     }
     this.opts.onResolved?.(value);

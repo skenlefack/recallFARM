@@ -219,8 +219,14 @@ const INBOUND_AUTH: Shape = {
 };
 
 const PAYER_FIELD = obj(
-  { name: en('payer_name', 'payer_email'), normalize: en('none', 'ascii_alnum_space', 'lower_trim'), pattern: s(undefined, { max: 200 }), max_length: int(1, 254) },
-  ['name'],
+  {
+    name: en('payer_name', 'payer_email'),
+    normalize: en('none', 'ascii_alnum_space', 'lower_trim'),
+    format: en('ascii_alnum_space', 'digits', 'phone_e164', 'email'),
+    min_length: int(1, 254),
+    max_length: int(1, 254),
+  },
+  ['name', 'format'],
 );
 
 const METHOD_VARIANT = obj({
@@ -441,13 +447,17 @@ function checkReferences(d: Record<string, unknown>, o: AggregatorValidationOpti
   }
 }
 
-/** Keys with a dot (or empty) make paths ambiguous for secret_paths (R2, R9): refused everywhere, even in body and ack. */
+/**
+ * Keys with a dot (or empty) make paths ambiguous for secret_paths (R2, R9): refused everywhere, even in body and ack.
+ * `__proto__` is refused everywhere too: in a free object (body, ack) it would change the prototype of the rendered copy.
+ */
 function checkKeys(v: unknown, path: string, out: AggregatorIssue[]) {
   if (Array.isArray(v)) v.forEach((x, i) => checkKeys(x, join(path, i), out));
   else if (isObj(v))
     for (const [k, x] of Object.entries(v)) {
       if (!k || k.includes('.'))
         out.push({ rule: 'PAY-AGG-INVALID', path: path || 'descriptor', message: `${path || 'descripteur'} : cle vide ou contenant un point (chemins ambigus)` });
+      else if (k === '__proto__') out.push({ rule: 'PAY-AGG-INVALID', path: path || 'descriptor', message: `${path || 'descripteur'} : cle __proto__ interdite` });
       else checkKeys(x, join(path, k), out);
     }
 }
@@ -562,6 +572,8 @@ function checkSemantics(d: Record<string, unknown>, out: AggregatorIssue[]) {
   const hasRedirectHosts = Array.isArray(d.redirect_hosts) && d.redirect_hosts.length > 0;
   const redirectPath = (r: unknown) => isObj(r) && typeof r.redirect_url === 'string';
   if (redirectPath(init.result) && !hasRedirectHosts) bad('payment.initiate.result.redirect_url', 'redirect_hosts requis (R7)');
+  // N3: an initiation is classified by explicit classes; without them a 200 + business status would be guessed.
+  if (isObj(p.initiate) && !isObj(init.outcome)) bad('payment.initiate.outcome', "requis : classes d'issue explicites (N3, X3)");
   for (const [code, mv] of Object.entries(methods)) {
     if (!isObj(mv)) continue;
     const mInit = isObj(mv.initiate) ? mv.initiate : {};
@@ -570,10 +582,8 @@ function checkSemantics(d: Record<string, unknown>, out: AggregatorIssue[]) {
     if (mv.redirect === true && !redirectPath(mInit.result) && !redirectPath(init.result)) bad(`${where}.redirect`, 'result.redirect_url requis pour un moyen avec redirection');
     if (Array.isArray(mv.payer_fields))
       mv.payer_fields.forEach((f, i) => {
-        if (isObj(f) && typeof f.pattern === 'string') {
-          const issue = patternIssue(f.pattern);
-          if (issue) bad(`${where}.payer_fields.${i}.pattern`, issue);
-        }
+        if (isObj(f) && typeof f.min_length === 'number' && typeof f.max_length === 'number' && f.min_length > f.max_length)
+          bad(`${where}.payer_fields.${i}.min_length`, 'doit etre inferieur ou egal a max_length');
       });
   }
   const signs: Array<[string, unknown]> = [['payment.initiate.sign', init.sign]];
@@ -582,6 +592,10 @@ function checkSemantics(d: Record<string, unknown>, out: AggregatorIssue[]) {
     if (isObj(sign) && typeof sign.header_format === 'string' && sign.header_format.split('{{signature}}').length !== 2)
       bad(`${where}.header_format`, 'doit contenir {{signature}} une seule fois');
   if (isObj(p.webhook) && !p.webhook.payment_id && !p.webhook.ref) bad('payment.webhook', 'payment_id ou ref requis');
+  // Money (revue M1): a confirmation is always checked against the amount of the payment, by callback and by status.
+  if (isObj(p.webhook) && typeof p.webhook.amount_minor !== 'string') bad('payment.webhook.amount_minor', 'requis : une confirmation est toujours controlee sur le montant');
+  if (isObj(p.status) && isObj(p.status.result) && typeof p.status.result.amount_minor !== 'string')
+    bad('payment.status.result.amount_minor', 'requis : une confirmation est toujours controlee sur le montant');
   if (isObj(p.refund)) {
     const r = p.refund;
     const text = JSON.stringify([r.url, r.headers, r.body]);
@@ -596,78 +610,46 @@ function checkSemantics(d: Record<string, unknown>, out: AggregatorIssue[]) {
 /* ------------------------------------------------------------------ payer fields (X8) */
 
 /**
- * Closed list of payer formats (no free regular expression: an admin-written regex is a ReDoS vector, revue I-06
- * bloquant 1). The schema still carries `pattern` (a format field is requested in requests.md); a pattern is
- * admitted only when it is, character for character, one of the four forms below, with its lengths. It is
- * recognised by a strict grammar and NEVER compiled: the value is checked by fixed code.
+ * Closed list of payer formats (contract 0.5.0, revue I-06 bloquant 1): no regular expression written by an administrator
+ * (ReDoS vector). `pattern` is refused by the shape (unknown key); the value is checked by fixed, linear code.
+ * Lengths count code points after normalisation; for `phone_e164` they count the digits; `email` also bounds its local
+ * part (1 to 64) and its domain (1 to 190).
  */
-export type PayerFormat =
-  | { kind: 'ascii_alnum_space'; min: number; max: number }
-  | { kind: 'digits'; min: number; max: number }
-  | { kind: 'phone_e164'; min: number; max: number }
-  | { kind: 'email'; localMin: number; localMax: number; domainMin: number; domainMax: number };
+export type PayerFormatName = 'ascii_alnum_space' | 'digits' | 'phone_e164' | 'email';
 
-const RANGE = '\\{([0-9]{1,3}),([0-9]{1,3})\\}';
-const FORMS: Array<[RegExp, (n: number[]) => PayerFormat]> = [
-  [new RegExp(`^\\^\\[A-Za-z0-9 \\]${RANGE}\\$$`), ([min, max]) => ({ kind: 'ascii_alnum_space', min, max })],
-  [new RegExp(`^\\^\\[0-9\\]${RANGE}\\$$`), ([min, max]) => ({ kind: 'digits', min, max })],
-  [new RegExp(`^\\^\\\\\\+\\[0-9\\]${RANGE}\\$$`), ([min, max]) => ({ kind: 'phone_e164', min, max })],
-  [
-    new RegExp(`^\\^\\[\\^@\\\\s\\]${RANGE}@\\[\\^@\\\\s\\]${RANGE}\\$$`),
-    ([localMin, localMax, domainMin, domainMax]) => ({ kind: 'email', localMin, localMax, domainMin, domainMax }),
-  ],
-];
-
-/** Recognises one of the closed forms, or null (refused). */
-export function parsePayerFormat(pattern: string): PayerFormat | null {
-  if (typeof pattern !== 'string' || pattern.length > 60) return null;
-  for (const [re, make] of FORMS) {
-    const m = re.exec(pattern);
-    if (!m) continue;
-    const n = m.slice(1).map(Number);
-    for (let i = 0; i < n.length; i += 2) if (n[i] > n[i + 1] || n[i + 1] > 254) return null;
-    return make(n);
-  }
-  return null;
-}
-
-/** Why a pattern is refused, or null. */
-export function patternIssue(pattern: string): string | null {
-  return parsePayerFormat(pattern)
-    ? null
-    : 'format non admis : ^[A-Za-z0-9 ]{m,n}$, ^[0-9]{m,n}$, ^\\+[0-9]{m,n}$ ou ^[^@\\s]{m,n}@[^@\\s]{m,n}$ (aucune expression libre)';
+export interface PayerFieldSpec {
+  name: 'payer_name' | 'payer_email';
+  normalize?: 'none' | 'ascii_alnum_space' | 'lower_trim';
+  format: PayerFormatName;
+  min_length?: number;
+  max_length?: number;
 }
 
 const isAlnumSpace = (c: number) => c === 32 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 const isDigit = (c: number) => c >= 48 && c <= 57;
 const isEmailChar = (ch: string) => ch !== '@' && !/\s/.test(ch);
 
-/** Linear check of a value against a closed format (code points; no backtracking). */
-export function matchesPayerFormat(f: PayerFormat, value: string): boolean {
+/** Linear check of a value against a closed format and its lengths (code points; no backtracking). */
+export function matchesPayerFormat(format: PayerFormatName, value: string, min = 1, max = 254): boolean {
   const chars = [...value];
-  const within = (len: number, min: number, max: number) => len >= min && len <= max;
-  switch (f.kind) {
+  const within = (len: number) => len >= min && len <= max;
+  switch (format) {
     case 'ascii_alnum_space':
-      return within(chars.length, f.min, f.max) && chars.every((ch) => isAlnumSpace(ch.charCodeAt(0)) && ch.length === 1);
+      return within(chars.length) && chars.every((ch) => ch.length === 1 && isAlnumSpace(ch.charCodeAt(0)));
     case 'digits':
-      return within(chars.length, f.min, f.max) && chars.every((ch) => isDigit(ch.charCodeAt(0)));
+      return within(chars.length) && chars.every((ch) => isDigit(ch.charCodeAt(0)));
     case 'phone_e164':
-      return chars[0] === '+' && within(chars.length - 1, f.min, f.max) && chars.slice(1).every((ch) => isDigit(ch.charCodeAt(0)));
+      return chars[0] === '+' && within(chars.length - 1) && chars.slice(1).every((ch) => isDigit(ch.charCodeAt(0)));
     case 'email': {
       const at = chars.indexOf('@');
-      if (at < 0) return false;
+      if (at < 0 || !within(chars.length)) return false;
       const local = chars.slice(0, at);
       const domain = chars.slice(at + 1);
-      return within(local.length, f.localMin, f.localMax) && within(domain.length, f.domainMin, f.domainMax) && [...local, ...domain].every(isEmailChar);
+      return local.length >= 1 && local.length <= 64 && domain.length >= 1 && domain.length <= 190 && [...local, ...domain].every(isEmailChar);
     }
+    default:
+      return false; // Unknown format: refused (the shape refuses it already).
   }
-}
-
-export interface PayerFieldSpec {
-  name: 'payer_name' | 'payer_email';
-  normalize?: 'none' | 'ascii_alnum_space' | 'lower_trim';
-  pattern?: string;
-  max_length?: number;
 }
 
 /** Normalises a payer value as the checkout does, before it is sent and signed (« Hélène N'Guessan » -> « Helene N Guessan »). */
@@ -685,15 +667,12 @@ export function normalizePayerValue(value: string, normalize: PayerFieldSpec['no
 /** Normalises then checks a payer value: `{ value }` or `{ error }` (422 VALIDATION_ERROR at the checkout). */
 export function checkPayerValue(spec: PayerFieldSpec, raw: string): { value: string } | { error: string } {
   const max = spec.max_length ?? 254;
+  const min = spec.min_length ?? 1;
   if (typeof raw !== 'string' || raw.length > max * 4) return { error: `${spec.name} : trop long` };
   const value = normalizePayerValue(raw, spec.normalize);
   if (!value) return { error: `${spec.name} : requis` };
   if ([...value].length > max) return { error: `${spec.name} : au plus ${max} caracteres` };
-  if (spec.pattern !== undefined) {
-    const format = parsePayerFormat(spec.pattern);
-    if (!format) return { error: `${spec.name} : controle du modele invalide` };
-    if (!matchesPayerFormat(format, value)) return { error: `${spec.name} : forme invalide` };
-  }
+  if (!matchesPayerFormat(spec.format, value, min, max)) return { error: `${spec.name} : forme invalide` };
   return { value };
 }
 
