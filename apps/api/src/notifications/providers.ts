@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'crypto';
 import { config } from '../config';
 import { ConnectorHttp } from '../connectors/connector-http';
 import { SmsSpec } from '../connectors/connector.types';
-import { DEFAULT_RETRY_CAP_MS, DEFAULT_TIMEOUT_MS, retryDelay, SEND_BUDGET_MS } from '../connectors/send-policy';
+import { attemptMs, DEFAULT_RETRY_CAP_MS, retryDelay, SEND_BUDGET_MS } from '../connectors/send-policy';
 import { formatPhone, getPath, getString, smsSegments, TemplateError, Vars } from '../connectors/template';
 
 export interface SendResult {
@@ -132,7 +132,7 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
   }
 
   get attemptMs(): number {
-    return this.spec.send.timeout_ms ?? DEFAULT_TIMEOUT_MS;
+    return attemptMs(this.spec.send, this.client.spec.auth);
   }
 
   /**
@@ -158,7 +158,7 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
     // Guard: the caller should not start a send it cannot finish; nothing is sent then.
     if (this.now() + this.attemptMs > end) return { status: 'echoue', error_code: 'deadline', retryable: true };
     const attempts = opts.throttled?.has(this.name) ? 1 : (send.retry?.max_attempts ?? 1);
-    let outcome = await this.attempt(vars, seg.segments);
+    let outcome = await this.attempt(vars, seg.segments, end);
     let throttled = !!outcome.result.retryable;
     for (let n = 2; n <= attempts && outcome.result.retryable; n++) {
       // A timeout already took timeout_ms: no immediate retry.
@@ -167,7 +167,7 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
       const pause = Math.max(retryDelay(send, n), asked);
       if (this.now() + pause + this.attemptMs > end) break;
       await this.sleep(pause);
-      outcome = await this.attempt(vars, seg.segments);
+      outcome = await this.attempt(vars, seg.segments, end);
       throttled ||= !!outcome.result.retryable;
     }
     // Circuit breaker for the rest of the run: after a 429/5xx/network failure, no more immediate retries.
@@ -175,11 +175,11 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
     return outcome.result;
   }
 
-  private async attempt(vars: Vars, localSegments: number): Promise<{ result: SendResult; retryAfterMs?: number }> {
+  private async attempt(vars: Vars, localSegments: number, end: number): Promise<{ result: SendResult; retryAfterMs?: number }> {
     const send = this.spec.send;
     const result = send.result;
     try {
-      const res = await this.client.call(send, vars);
+      const res = await this.client.call(send, vars, end);
       if (!res.ok) {
         const code = getString(res.body, result?.error_code);
         const error_code = `http_${res.http_status}${code && PROVIDER_CODE.test(code) ? `:${code}` : ''}`;

@@ -26,7 +26,9 @@ class StubProvider implements SmsProvider {
 
 function service(sms: SmsProvider, whatsapp: SmsProvider = new StubProvider('wa', { status: 'envoye' })) {
   const saved: Array<Partial<OutboundMessage>> = [];
+  const deleted: unknown[] = [];
   const repo = {
+    delete: async (id: unknown) => void deleted.push(id),
     create: (x: Partial<OutboundMessage>) => ({ ...x }),
     save: async (x: Partial<OutboundMessage>) => {
       x.id ??= '6b1f2d4e-0a3c-4b5d-8e7f-9a0b1c2d3e4f';
@@ -36,7 +38,7 @@ function service(sms: SmsProvider, whatsapp: SmsProvider = new StubProvider('wa'
   };
   const ds = { manager: { getRepository: () => repo } } as unknown as DataSource;
   const metrics = new MetricsService(ds);
-  return { svc: new MessagingService(ds, sms, whatsapp, metrics), saved, metrics };
+  return { svc: new MessagingService(ds, sms, whatsapp, metrics), saved, metrics, deleted };
 }
 
 async function counter(metrics: MetricsService, provider: string, status: string): Promise<number> {
@@ -89,12 +91,31 @@ describe('MessagingService: pending, unknown outcome, run options', () => {
     expect(await counter(metrics, 'prov', 'failed')).toBe(1);
   });
 
-  it('canStart: a first attempt must end before the deadline (provider timeout), per channel', () => {
+  it('canStart: a first attempt plus a 2 s margin must end before the deadline, per channel (m-1)', () => {
     const { svc } = service(new StubProvider('prov', { status: 'envoye' }, 8000), new StubProvider('wa', { status: 'envoye' }));
-    expect(svc.canStart('sms', 10_000, 2000)).toBe(true);
-    expect(svc.canStart('sms', 10_000, 2001)).toBe(false);
-    // A provider without network call (simulator) can always start before the deadline.
-    expect(svc.canStart('whatsapp', 10_000, 10_000)).toBe(true);
-    expect(svc.canStart('whatsapp', 10_000, 10_001)).toBe(false);
+    expect(svc.canStart('sms', 10_000, 0)).toBe(true);
+    expect(svc.canStart('sms', 10_000, 1)).toBe(false);
+    // A provider without network call (simulator): only the margin.
+    expect(svc.canStart('whatsapp', 10_000, 8000)).toBe(true);
+    expect(svc.canStart('whatsapp', 10_000, 8001)).toBe(false);
+  });
+
+  it('a send stopped by the provider guard (deadline) leaves no journal row and is returned "reporte", not counted (m-1)', async () => {
+    const p = new StubProvider('prov', { status: 'echoue', error_code: 'deadline', retryable: true });
+    const { svc, metrics, deleted } = service(p);
+    const row = await svc.sendWith(p, INPUT, { deadline: 1 });
+    expect(row.status).toBe('reporte');
+    expect(deleted).toEqual([row.id]);
+    for (const status of ['sent', 'pending', 'failed', 'unknown']) expect(await counter(metrics, 'prov', status)).toBe(0);
+  });
+
+  it('countDeferred adds to rf_notifications_deferred_total only for a positive count', async () => {
+    const { svc, metrics } = service(new StubProvider('prov', { status: 'envoye' }));
+    svc.countDeferred('rappels', 'lost', 0);
+    svc.countDeferred('escalade', 'next_pass', 3);
+    const values = (await metrics.notificationsDeferred.get()).values;
+    const v = (source: string, outcome: string) => values.find((x) => x.labels.source === source && x.labels.outcome === outcome)?.value;
+    expect(v('rappels', 'lost')).toBe(0);
+    expect(v('escalade', 'next_pass')).toBe(3);
   });
 });

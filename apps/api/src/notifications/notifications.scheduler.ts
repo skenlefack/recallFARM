@@ -9,7 +9,7 @@ import { config } from '../config';
 import { notificationPlan } from '../params/engine/reminders';
 import { Resolved } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
-import { MessagingService } from './messaging.service';
+import { DEFERRED_STATUS, MessagingService } from './messaging.service';
 
 interface DueRow {
   id: string;
@@ -232,18 +232,31 @@ export class NotificationsScheduler {
         { phone: first.row.phone, text, channel, template_code: 'rappel_sms', user_id: first.row.owner_id, reminder_id: first.row.id, organisation_id: first.row.organisation_id, plan_offset: first.entry.offset, lang: first.lang },
         { deadline, throttled },
       );
-      if (msg.status === 'envoye') {
-        await this.messaging.incrementUsage(account.t, account.id, period);
-        report.sent++;
-        // Record additional reminders in the group (without re-sending)
-        for (const e of unsent.slice(1)) {
-          await this.messaging.record({ phone: e.row.phone, text, channel, template_code: 'rappel_sms', user_id: e.row.owner_id, reminder_id: e.row.id, organisation_id: e.row.organisation_id, plan_offset: e.entry.offset, lang: e.lang }, 'envoye', { sent_at: new Date(), provider_ref: msg.provider_ref ?? 'grouped' });
-        }
+      // The provider's guard sent nothing (deadline): no journal row is left, the whole group waits for the next pass.
+      if (msg.status === DEFERRED_STATUS) {
+        unsent.forEach((e) => deferred.add(e));
+        continue;
+      }
+      const sent = msg.status === 'envoye';
+      // An unknown outcome may have been billed: it counts in the monthly quota like a sent SMS (m-3).
+      if (sent || msg.status === 'inconnu') await this.messaging.incrementUsage(account.t, account.id, period);
+      if (sent) report.sent++;
+      // The group is ONE SMS: its other reminders share its outcome (sent, unknown, failed, timeout) and are journaled
+      // with it, so that the next pass never sends them again in a second SMS (m-2).
+      for (const e of unsent.slice(1)) {
+        await this.messaging.record(
+          { phone: e.row.phone, text, channel, template_code: 'rappel_sms', user_id: e.row.owner_id, reminder_id: e.row.id, organisation_id: e.row.organisation_id, plan_offset: e.entry.offset, lang: e.lang },
+          msg.status,
+          { sent_at: sent ? new Date() : null, provider_ref: msg.provider_ref ?? 'grouped', error_code: msg.error_code ?? null, provider: msg.provider },
+        );
       }
     }
 
     // ---- Phase 4: mark reminders as sent ----
-    if (deferred.size) report.deferred = deferred.size;
+    if (deferred.size) {
+      report.deferred = deferred.size;
+      this.reportDeferred([...deferred], now, today, tz);
+    }
     for (const e of eligible) {
       if (deferred.has(e)) continue;
       if (e.row.status === 'a_venir') {
@@ -251,5 +264,21 @@ export class NotificationsScheduler {
       }
     }
     return report;
+  }
+
+  /**
+   * Deferred reminders leave in the next pass (one minute later) only if it is still the same day and outside the
+   * quiet hours of their plan: the plan entry is picked by `send_date = today`. Otherwise they are lost for this
+   * plan step: counted `lost` and logged as an error (m-4). Carrying them over a day change would need a persistent
+   * "deferred" mark per reminder and plan step (not done: see docs/plan/requests.md).
+   */
+  private reportDeferred(items: Array<{ row: DueRow; plan: { quiet_hours?: { start: string; end: string } } | undefined }>, now: Date, today: string, tz: string): void {
+    const next = new Date(now.getTime() + 60_000);
+    const sameDay = dateIn(next, tz) === today;
+    const lost = items.filter((e) => !sameDay || inQuietHours(timeIn(next, tz), e.plan?.quiet_hours));
+    this.messaging.countDeferred('rappels', 'next_pass', items.length - lost.length);
+    this.messaging.countDeferred('rappels', 'lost', lost.length);
+    if (lost.length)
+      this.logger.error(`notifications: ${lost.length} rappel(s) reporte(s) faute de temps ne partiront pas aujourd'hui (${sameDay ? 'heures calmes' : 'changement de jour'}) : ${lost.map((e) => e.row.id).join(', ')}`);
   }
 }

@@ -12,13 +12,16 @@ import { config } from '../config';
 import { AlertEvent, DailyLog, Device, Farm, FarmSettings, Telemetry, User } from '../database/entities';
 import { evaluate, evaluateCondition } from '../params/expr';
 import { ParamsService } from '../params/params.service';
-import { MessagingService } from '../notifications/messaging.service';
+import { DEFERRED_STATUS, MessagingService, RunOptions } from '../notifications/messaging.service';
 import { SubjectInfo } from '../health/subjects.service';
 import { registerDeviceConfigGuard } from './device-config';
 
 export const ALERT_OPEN = ['ouverte', 'escaladee', 'acquittee'];
 const COOLDOWN_MS = 3600_000; // RG-IOT-01
 const ESCALATION_MS = 15 * 60_000;
+/** Lock of one escalation pass, and the margin kept before its expiry (same bounds as the notifications pass). */
+const ESCALATION_LOCK_MS = 55_000;
+const ESCALATION_MARGIN_MS = 5_000;
 
 export function parseDuration(s: unknown): number {
   if (typeof s === 'number') return s * 1000;
@@ -140,7 +143,12 @@ export class AlertsService {
     return saved;
   }
 
-  private async notify(a: AlertEvent, farm: Farm, level: number): Promise<void> {
+  /**
+   * Sends the push and, for a critical alert, the SMS of one level. Idempotent per (alert, level, channel): a channel
+   * already journaled for this level (`outbound_messages.plan_offset` = level) is never sent again, a missing one is
+   * sent. Returns "reporte" when the SMS could not start before `opts.deadline` (nothing journaled for it).
+   */
+  private async notify(a: AlertEvent, farm: Farm, level: number, opts: RunOptions = {}): Promise<'fait' | 'reporte'> {
     let phone: string | null = null;
     let userId: string | null = null;
     if (level === 1) {
@@ -155,12 +163,17 @@ export class AlertsService {
         phone = owner?.phone ?? null;
       }
     }
-    if (!phone) return;
+    if (!phone) return 'fait';
     const text = `RecallFarm ALERTE ${a.severity.toUpperCase()}${level > 1 ? ` · NIVEAU ${level}` : ''} : ${a.title ?? a.rule_code} — ${a.reason ?? ''}`.slice(0, 300);
-    await this.messaging.send({ channel: 'push', phone, text, template_code: 'alerte', user_id: userId, alert_event_id: a.id, organisation_id: farm.organisation_id });
-    if (a.severity === 'critique') {
-      await this.messaging.send({ channel: 'sms', phone, text, template_code: 'alerte', user_id: userId, alert_event_id: a.id, organisation_id: farm.organisation_id });
+    const done: Array<{ channel: string }> = await this.db.query(`SELECT channel FROM outbound_messages WHERE alert_event_id = $1 AND plan_offset = $2`, [a.id, level]);
+    const has = new Set(done.map((d) => d.channel));
+    const base = { phone, text, template_code: 'alerte', user_id: userId, alert_event_id: a.id, organisation_id: farm.organisation_id, plan_offset: level };
+    if (!has.has('push')) await this.messaging.send({ ...base, channel: 'push' });
+    if (a.severity === 'critique' && !has.has('sms')) {
+      const sms = await this.messaging.send({ ...base, channel: 'sms' }, opts);
+      if (sms.status === DEFERRED_STATUS) return 'reporte';
     }
+    return 'fait';
   }
 
   /** Evaluates the resolved `alert_rule` objects with source daily_logs after a log is recorded. */
@@ -390,26 +403,63 @@ export class AlertsService {
   @Cron(CronExpression.EVERY_MINUTE, { name: 'alert-escalation' })
   async escalationTick(): Promise<void> {
     if (!config().schedulerEnabled) return;
-    await this.kv.withLock('scheduler:escalation', 55_000, () => this.escalate()).catch((e) => this.logger.error(e.message));
+    await this.kv
+      .withLock('scheduler:escalation', ESCALATION_LOCK_MS, () => this.escalate(new Date(), Date.now() + ESCALATION_LOCK_MS - ESCALATION_MARGIN_MS))
+      .catch((e) => this.logger.error(e.message));
   }
 
-  async escalate(now = new Date()): Promise<number> {
-    const alerts = await this.db.getRepository(AlertEvent).find({ where: { status: In(['ouverte', 'escaladee']), severity: 'critique' } });
+  /**
+   * Notifies the due escalation steps of unacknowledged critical alerts, bound by `deadline` (end of the lock minus a
+   * margin) and sharing one throttled-connector set per pass (revue P1.3 M-B).
+   *
+   * Order per step, chosen so that a critical alert is never lost and never doubled:
+   * 1. no SMS is started if it cannot end before the deadline: the step stays as it is for the next pass;
+   * 2. the step is saved `state: 'en_cours'` BEFORE sending (a crash after this point is visible);
+   * 3. `notify` journals each channel before calling the provider and skips a channel already journaled for this
+   *    level: a step found `en_cours` by the next pass sends only what has no journal row (never lost: a missing row
+   *    means never attempted; never doubled: an existing row means attempted with its own idempotency key);
+   * 4. the step is saved `done` right after its notification, not at the end of the loop.
+   */
+  async escalate(now = new Date(), deadline: number = Date.now() + ESCALATION_LOCK_MS - ESCALATION_MARGIN_MS): Promise<number> {
+    const repo = this.db.getRepository(AlertEvent);
+    const alerts = await repo.find({ where: { status: In(['ouverte', 'escaladee']), severity: 'critique' } });
+    const throttled = new Set<string>();
     let n = 0;
+    let deferred = 0;
     for (const a of alerts) {
       const due = (a.escalation ?? []).filter((e) => !e.done && new Date(e.at) <= now);
       if (!due.length || !a.farm_id) continue;
+      if (deferred) {
+        deferred += due.length;
+        continue;
+      }
       const farm = await this.db.getRepository(Farm).findOne({ where: { id: a.farm_id } });
       if (!farm) continue;
+      let notified = false;
       for (const step of due) {
+        if (deferred || !this.messaging.canStart('sms', deadline)) {
+          deferred++;
+          continue;
+        }
+        step.state = 'en_cours';
+        a.escalation = [...a.escalation];
+        await repo.save(a);
+        if ((await this.notify(a, farm, step.level, { deadline, throttled })) === 'reporte') {
+          deferred++;
+          continue;
+        }
         step.done = true;
-        await this.notify(a, farm, step.level);
+        delete step.state;
+        a.escalation = [...a.escalation];
+        a.status = 'escaladee';
+        await repo.save(a);
+        notified = true;
       }
-      a.escalation = [...a.escalation];
-      a.status = 'escaladee';
-      await this.db.getRepository(AlertEvent).save(a);
-      n++;
+      if (notified) n++;
     }
+    // The next pass is one minute later and escalations have no quiet hours: deferred steps leave then.
+    this.messaging.countDeferred('escalade', 'next_pass', deferred);
+    if (deferred) this.logger.warn(`escalade : ${deferred} etape(s) reportee(s) au passage suivant (echeance du passage)`);
     return n;
   }
 

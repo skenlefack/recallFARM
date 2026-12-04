@@ -13,6 +13,12 @@ export type RunOptions = Omit<SendOptions, 'message_id'>;
 /** `rf_sms_sent_total{status}`: sent, accepted pending (202), failed, unknown outcome (e.g. 409 on a replayed key). */
 const SMS_METRIC_STATUSES = ['sent', 'pending', 'failed', 'unknown'] as const;
 
+/** Time kept between canStart and the provider's guard for the journal writes. */
+const CAN_START_MARGIN_MS = 2000;
+
+/** Status returned (never stored) when nothing was sent because the caller's deadline was too close. */
+export const DEFERRED_STATUS = 'reporte';
+
 export interface OutboundInput {
   channel: 'sms' | 'whatsapp' | 'push';
   phone: string;
@@ -47,10 +53,18 @@ export class MessagingService {
     for (const status of SMS_METRIC_STATUSES) this.metrics.smsSent.inc({ provider: this.sms.name, status }, 0);
   }
 
-  /** True when `deadline` leaves room for a first attempt of the channel provider (callers bound by a lock). */
+  /**
+   * True when `deadline` leaves room for a first attempt of the channel provider (callers bound by a lock), plus a
+   * margin for the journal writes between this check and the provider's own guard (revue P1.3 m-1).
+   */
   canStart(channel: 'sms' | 'whatsapp', deadline: number, now: number = Date.now()): boolean {
     const provider = channel === 'whatsapp' ? this.whatsapp : this.sms;
-    return now + (provider.attemptMs ?? 0) <= deadline;
+    return now + (provider.attemptMs ?? 0) + CAN_START_MARGIN_MS <= deadline;
+  }
+
+  /** Counts notifications not started for lack of time in a pass (`rf_notifications_deferred_total`). */
+  countDeferred(source: 'rappels' | 'escalade', outcome: 'next_pass' | 'lost', n: number): void {
+    if (n > 0) this.metrics.notificationsDeferred.inc({ source, outcome }, n);
   }
 
   get smsProviderName(): string {
@@ -94,6 +108,12 @@ export class MessagingService {
     const row = await this.record(input, 'en_file', { provider: provider.name });
     const deliver = async (): Promise<OutboundMessage> => {
       const res = await provider.send(input.phone, input.text, { ...opts, message_id: row.id });
+      // The provider's guard sent nothing (deadline too close): drop the journal row so that the reminder or alert
+      // is not seen as handled and leaves again in the next pass (revue P1.3 m-1).
+      if (res.error_code === 'deadline') {
+        await this.db.getRepository(OutboundMessage).delete(row.id);
+        return Object.assign(row, { status: DEFERRED_STATUS });
+      }
       const sent = res.status === 'envoye';
       const metric = res.status === 'inconnu' ? 'unknown' : !sent ? 'failed' : res.pending ? 'pending' : 'sent';
       if (input.channel === 'sms') this.metrics.smsSent.inc({ provider: provider.name, status: metric });
