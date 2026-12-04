@@ -144,12 +144,12 @@ simulation offsets read from `events[].notifications`; inherited labels fetched 
 - **Administration** (`/admin/paiements`, `pages/Payments.tsx`): list filtered by status, detail with history, « Interroger »
   (`ops`), « Rembourser » with a reason (`platform_admin` only), daily reconciliation reports and manual run
   (`platform_admin`). Rights mirror `admin-payments.controller.ts` (`paymentRights`). Texts: `lib/i18n-payments.ts` (fr + en keys).
-- **Payment aggregators** (ADR-017, fragment `docs/contracts/paiement-agregateurs.openapi.json` 0.4.0; `/admin/agregateurs`,
+- **Payment aggregators** (ADR-017, fragment `docs/contracts/paiement-agregateurs.openapi.json` 0.5.0; `/admin/agregateurs`,
   `/admin/routage`): list, page (write-only secrets, versions with four eyes, tests, journal), **creation from a template**
   (`GET /admin/payment-templates`, `CreateAggregator.tsx`: only parameters are typed, secrets are listed and written later on the
   page), **routing by country and method** (`pages/PaymentRouting.tsx`: priority 1-9, weight, active, one `platform_admin` is
   enough with a reason, `expected_generation` sent back, `PAY-ROUTE-STALE` reloads the table, a method that would lose its last
-  active route needs an explicit confirmation = `accept_uncovered`), **global stop / resume** with a reason, per-aggregator stop,
+  active route needs an explicit confirmation = `accept_uncovered`; the server checks coverage only for the FIRST table in the database, by `COUNTRY:method` keys of the packs, so the screen announces losses locally only when the table comes from the file and always trusts the server list after a 422, asking for the confirmation again; a modified draft is kept when the view changes, with its base generation), **global stop / resume** with a reason, per-aggregator stop,
   and **« Remboursement manuel »** on a confirmed payment (`aggregators/ManualRefund.tsx`, `platform_admin`, idempotent by
   payout reference). **No automatic fallback** (Q-PAY-18): no fallback option exists anywhere in the UI, a note says so.
   Rights: `aggregatorRights` (read: `platform_admin` + `ops`; write: `platform_admin`; `support` and no role: nothing).
