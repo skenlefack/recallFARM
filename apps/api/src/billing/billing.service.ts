@@ -357,124 +357,132 @@ export class BillingService implements OnApplicationBootstrap {
     // a per-payer lock: concurrent checkouts of a payer are decided one after the other. The partial unique
     // index payments_open_payer_uq stays the last guard (two simultaneous checkouts give one payment).
     const labelOf = (code: string | null) => catalog.plans.find((p) => p.code === code)?.label ?? code ?? '';
-    for (let attempt = 0; ; attempt++) {
-      const outcome = await this.ds.transaction(async (m): Promise<{ same?: Payment; created?: boolean; refused?: { code: 'limit' | 'suspended'; remaining?: number } }> => {
-        // Another checkout of this payer holding the lock longer than 5 s: 409 PAY-RETRY, not a hanging request.
-        await m.query(`SET LOCAL lock_timeout = '5s'`);
-        await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`checkout:${input.account_type}:${input.account_id}`]).catch((e: unknown) => {
-          if (isLockTimeout(e)) throw Errors.conflict('Un autre paiement de ce compte est en cours de traitement. Réessayez dans un instant.', { rule: 'PAY-RETRY' });
-          throw e;
-        });
-        // Same id created by a concurrent request a moment ago: answered like a replay.
-        const same = await m.getRepository(Payment).findOne({ where: { id } });
-        if (same) return { same };
-        const open = await this.openPayment(m, input.account_type, input.account_id);
-        if (open) throw this.payOpen(open);
-        const repeatOf = await this.recentGuard(m, input, labelOf);
-        const r = await m
-          .createQueryBuilder()
-          .insert()
-          .into(Payment)
-          .values({
-            id,
-            payer_type: input.account_type,
-            payer_id: input.account_id,
-            purpose: 'abonnement',
-            plan: plan.code,
-            period: input.period === 'yearly' ? 'annuel' : 'mensuel',
-            amount_minor: price.amount_minor,
-            currency: price.currency,
-            method: input.method,
-            phone: input.phone,
-            status: 'initie',
-            created_by: user.id,
-            // ADR-017 D4/D6: the connector the routing chose, its version and the country are written WITH the row, before any call.
-            connector: decision?.connector ?? null,
-            connector_version: decision?.version ?? null,
-            country,
-            ...(repeatOf ? { raw: { events: [{ at: new Date().toISOString(), status: 'initie', source: 'client', detail: 'repeat_confirmed' }] } } : {}),
-          })
-          .orIgnore()
-          .returning('id')
-          .execute();
-        const created = r.raw.length > 0;
-        if (created && decision) {
-          // The state may have changed since the decision (halt, suspension): the payment then ends `echoue` (suspended), no call.
-          if (!(await this.routing!.stillAdmissible(decision, input.method))) {
-            await this.endWithoutCall(m, id, 'suspended');
-            return { created, refused: { code: 'suspended' } };
-          }
-          // Daily cap (X12) under the advisory lock of the connector and day: over it, the payment ends `echoue` (limit), same transaction.
-          const cap = await this.routing!.reserveDaily(m, decision, { id, amountMinor: price.amount_minor, currency: price.currency });
-          if (!cap.ok) {
-            await this.endWithoutCall(m, id, 'limit');
-            return { created, refused: { code: 'limit', remaining: cap.remaining } };
-          }
-        }
-        // The payer's confirmation is journaled with the payment, in the same transaction.
-        if (created && repeatOf) {
-          const role = await this.payerRole(user, input);
-          await this.audit(m, id, 'checkout_repeat_confirmed', user, { recent_payment_id: repeatOf.id, plan: repeatOf.plan, paid_at: repeatOf.paid_at, new_plan: plan.code }, role);
-        }
-        return { created };
-      });
-      if (outcome.same) return this.replayCheckout(user, outcome.same, input, input.plan);
-      if (outcome.refused) {
-        if (decision) await this.routing!.release(decision);
-        if (outcome.refused.code === 'limit') throw this.routing!.dailyLimitError(input.method, outcome.refused.remaining ?? 0, price.currency, decision!.limits);
-        throw this.routing!.suspendedError(input.method);
-      }
-      if (outcome.created) break;
-      // Insert ignored by the index: another subscription payment of this payer is open (EF-ABO-01).
-      const open = await this.openPayment(this.ds, input.account_type, input.account_id);
-      if (open) throw this.payOpen(open);
-      // The open payment ended between the insert and the read: tried again, then a clean 409.
-      if (attempt >= MAX_INSERT_ATTEMPTS - 1) {
-        this.logger.warn(`checkout ${id}: insertion ignoree ${MAX_INSERT_ATTEMPTS} fois sans paiement ouvert lisible`);
-        throw Errors.conflict('Un autre paiement de ce compte vient de changer d’état. Réessayez dans un instant.', { rule: 'PAY-RETRY' });
-      }
-    }
-    // The connector was recorded with the row, before the call: a webhook faster than the HTTP answer is accepted.
-    const payment = (await repo.findOne({ where: { id } }))!;
-    let init: Awaited<ReturnType<PaymentProvider['initiate']>>;
+    // A half-open breaker lets ONE payment through as the trial: if it ends before the call (replay, PAY-OPEN, refusal), the trial goes back.
+    let started = false;
     try {
-      init = await (this.provider as PaymentProviderWithContext).initiate(payment, { country, ...(payer ? { payer } : {}), ...(decision ? { budgetMs: decision.budgetMs } : {}) });
-    } catch (e) {
-      const known = e instanceof PaymentProviderError;
-      const code = known ? e.code : (e as Error).name === 'TimeoutError' ? 'timeout' : 'network';
-      const connector = known && e.connector ? { connector: e.connector } : {};
-      const outcomeClass = outcomeOfFailure(e);
-      if (decision) await this.routing!.record(decision, outcomeClass);
-      this.logger.warn(`payment ${payment.id}: initiation failed (${code}) ${(e as Error).name}`);
-      if (known && e.definitive) {
-        // Explicit refusal by the aggregator: nothing can have been debited.
-        await this.settle(id, { status: 'echoue' }, { error_code: code, outcome: outcomeClass }, connector.connector);
-        throw Errors.business('PAY-INIT', 'Le paiement n’a pas pu être lancé. Réessayez dans quelques minutes.', { payment_id: payment.id, error_code: code });
+      for (let attempt = 0; ; attempt++) {
+        const outcome = await this.ds.transaction(async (m): Promise<{ same?: Payment; created?: boolean; refused?: { code: 'limit' | 'suspended'; remaining?: number } }> => {
+          // Another checkout of this payer holding the lock longer than 5 s: 409 PAY-RETRY, not a hanging request.
+          await m.query(`SET LOCAL lock_timeout = '5s'`);
+          await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`checkout:${input.account_type}:${input.account_id}`]).catch((e: unknown) => {
+            if (isLockTimeout(e)) throw Errors.conflict('Un autre paiement de ce compte est en cours de traitement. Réessayez dans un instant.', { rule: 'PAY-RETRY' });
+            throw e;
+          });
+          // Same id created by a concurrent request a moment ago: answered like a replay.
+          const same = await m.getRepository(Payment).findOne({ where: { id } });
+          if (same) return { same };
+          const open = await this.openPayment(m, input.account_type, input.account_id);
+          if (open) throw this.payOpen(open);
+          const repeatOf = await this.recentGuard(m, input, labelOf);
+          const r = await m
+            .createQueryBuilder()
+            .insert()
+            .into(Payment)
+            .values({
+              id,
+              payer_type: input.account_type,
+              payer_id: input.account_id,
+              purpose: 'abonnement',
+              plan: plan.code,
+              period: input.period === 'yearly' ? 'annuel' : 'mensuel',
+              amount_minor: price.amount_minor,
+              currency: price.currency,
+              method: input.method,
+              phone: input.phone,
+              status: 'initie',
+              created_by: user.id,
+              // ADR-017 D4/D6: the connector the routing chose, its version and the country are written WITH the row, before any call.
+              connector: decision?.connector ?? null,
+              connector_version: decision?.version ?? null,
+              country,
+              ...(repeatOf ? { raw: { events: [{ at: new Date().toISOString(), status: 'initie', source: 'client', detail: 'repeat_confirmed' }] } } : {}),
+            })
+            .orIgnore()
+            .returning('id')
+            .execute();
+          const created = r.raw.length > 0;
+          if (created && decision) {
+            // The state may have changed since the decision (halt, suspension): the payment then ends `echoue` (suspended), no call.
+            if (!(await this.routing!.stillAdmissible(decision, input.method))) {
+              await this.endWithoutCall(m, id, 'suspended');
+              return { created, refused: { code: 'suspended' } };
+            }
+            // Daily cap (X12) under the advisory lock of the connector and day: over it, the payment ends `echoue` (limit), same transaction.
+            const cap = await this.routing!.reserveDaily(m, decision, { id, amountMinor: price.amount_minor, currency: price.currency });
+            if (!cap.ok) {
+              await this.endWithoutCall(m, id, 'limit');
+              return { created, refused: { code: 'limit', remaining: cap.remaining } };
+            }
+          }
+          // The payer's confirmation is journaled with the payment, in the same transaction.
+          if (created && repeatOf) {
+            const role = await this.payerRole(user, input);
+            await this.audit(m, id, 'checkout_repeat_confirmed', user, { recent_payment_id: repeatOf.id, plan: repeatOf.plan, paid_at: repeatOf.paid_at, new_plan: plan.code }, role);
+          }
+          return { created };
+        });
+        if (outcome.same) return this.replayCheckout(user, outcome.same, input, input.plan);
+        if (outcome.refused) {
+          if (decision) await this.routing!.release(decision);
+          if (outcome.refused.code === 'limit') throw this.routing!.dailyLimitError(input.method, outcome.refused.remaining ?? 0, price.currency, decision!.limits);
+          throw this.routing!.suspendedError(input.method);
+        }
+        if (outcome.created) break;
+        // Insert ignored by the index: another subscription payment of this payer is open (EF-ABO-01).
+        const open = await this.openPayment(this.ds, input.account_type, input.account_id);
+        if (open) throw this.payOpen(open);
+        // The open payment ended between the insert and the read: tried again, then a clean 409.
+        if (attempt >= MAX_INSERT_ATTEMPTS - 1) {
+          this.logger.warn(`checkout ${id}: insertion ignoree ${MAX_INSERT_ATTEMPTS} fois sans paiement ouvert lisible`);
+          throw Errors.conflict('Un autre paiement de ce compte vient de changer d’état. Réessayez dans un instant.', { rule: 'PAY-RETRY' });
+        }
       }
-      // Unknown outcome (timeout, network, 5xx): the payer may still validate the request on the phone.
-      // The payment stays pending so that a later confirmation (webhook or status query) is applied, never lost.
-      await this.settle(id, { status: 'en_attente' }, { error_code: code, outcome: outcomeClass }, connector.connector);
-      throw Errors.business('PAY-PENDING', 'Paiement en cours de vérification. Ne relancez pas : vous serez prévenu dès sa confirmation.', {
+      // The connector was recorded with the row, before the call: a webhook faster than the HTTP answer is accepted.
+      const payment = (await repo.findOne({ where: { id } }))!;
+      let init: Awaited<ReturnType<PaymentProvider['initiate']>>;
+      // From here the outcome of the call resolves the breaker (record); before, a half-open trial must be given back.
+      started = true;
+      try {
+        init = await (this.provider as PaymentProviderWithContext).initiate(payment, { country, ...(payer ? { payer } : {}), ...(decision ? { budgetMs: decision.budgetMs } : {}) });
+      } catch (e) {
+        const known = e instanceof PaymentProviderError;
+        const code = known ? e.code : (e as Error).name === 'TimeoutError' ? 'timeout' : 'network';
+        const connector = known && e.connector ? { connector: e.connector } : {};
+        const outcomeClass = outcomeOfFailure(e);
+        if (decision) await this.routing!.record(decision, outcomeClass);
+        this.logger.warn(`payment ${payment.id}: initiation failed (${code}) ${(e as Error).name}`);
+        if (known && e.definitive) {
+          // Explicit refusal by the aggregator: nothing can have been debited.
+          await this.settle(id, { status: 'echoue' }, { error_code: code, outcome: outcomeClass }, connector.connector);
+          throw Errors.business('PAY-INIT', 'Le paiement n’a pas pu être lancé. Réessayez dans quelques minutes.', { payment_id: payment.id, error_code: code });
+        }
+        // Unknown outcome (timeout, network, 5xx): the payer may still validate the request on the phone.
+        // The payment stays pending so that a later confirmation (webhook or status query) is applied, never lost.
+        await this.settle(id, { status: 'en_attente' }, { error_code: code, outcome: outcomeClass }, connector.connector);
+        throw Errors.business('PAY-PENDING', 'Paiement en cours de vérification. Ne relancez pas : vous serez prévenu dès sa confirmation.', {
+          payment_id: payment.id,
+          status: 'en_attente',
+          error_code: code,
+        });
+      }
+      if (decision) await this.routing!.record(decision, 'accepte');
+      await this.settle(
+        id,
+        { status: 'en_attente', provider_ref: init.provider_ref },
+        { ussd_push: init.ussd_push, outcome: 'accepte', ...(init.redirect_url ? { redirect_url: init.redirect_url } : {}) },
+        init.connector,
+      );
+      return {
         payment_id: payment.id,
-        status: 'en_attente',
-        error_code: code,
-      });
+        status: 'initie' as const,
+        ussd_push: init.ussd_push,
+        ...(init.redirect_url ? { redirect_url: init.redirect_url } : {}),
+        amount: { amount_minor: Number(payment.amount_minor), currency: payment.currency },
+        provider_ref: init.provider_ref,
+      };
+    } finally {
+      if (!started && decision) await this.routing!.release(decision);
     }
-    if (decision) await this.routing!.record(decision, 'accepte');
-    await this.settle(
-      id,
-      { status: 'en_attente', provider_ref: init.provider_ref },
-      { ussd_push: init.ussd_push, outcome: 'accepte', ...(init.redirect_url ? { redirect_url: init.redirect_url } : {}) },
-      init.connector,
-    );
-    return {
-      payment_id: payment.id,
-      status: 'initie' as const,
-      ussd_push: init.ussd_push,
-      ...(init.redirect_url ? { redirect_url: init.redirect_url } : {}),
-      amount: { amount_minor: Number(payment.amount_minor), currency: payment.currency },
-      provider_ref: init.provider_ref,
-    };
   }
 
   private payOpen(open: Payment) {

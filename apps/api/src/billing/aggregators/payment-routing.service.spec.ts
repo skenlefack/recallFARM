@@ -150,7 +150,7 @@ describe('after the insertion: state re-check, daily cap, outcome', () => {
   it('reserveDaily: takes the advisory lock (space 1, connector and day in day_tz), sums the other payments, refuses over the cap with what is left', async () => {
     const t = setup(snapshot({ connectors: [connector('agg', { limits: { daily_payin_minor: 5000, day_tz: 'Africa/Douala' } })] }));
     const d = await t.svc.decide(input);
-    const m = { query: jest.fn(async (sql: string) => (/SUM/.test(sql) ? [{ used: '2500' }] : [])) };
+    const m = { query: jest.fn(async (sql: string, _params?: unknown[]) => (/SUM/.test(sql) ? [{ used: '2500' }] : [])) };
     expect(await t.svc.reserveDaily(m as never, d, { id: 'p', amountMinor: 2500, currency: 'XAF' })).toEqual({ ok: true });
     expect(m.query.mock.calls[0][0]).toMatch(/pg_advisory_xact_lock\(\$1, hashtext/);
     expect(m.query.mock.calls[0][1]).toEqual([1, 'limit:agg', 'Africa/Douala']);
@@ -168,9 +168,9 @@ describe('after the insertion: state re-check, daily cap, outcome', () => {
     for (const tz of [undefined, 'Not/AZone']) {
       const t = setup(snapshot({ connectors: [connector('agg', { limits: { daily_payin_minor: 5000, ...(tz ? { day_tz: tz } : {}) } })] }));
       const d = await t.svc.decide(input);
-      const m = { query: jest.fn(async () => []) };
+      const m = { query: jest.fn(async (_sql: string, _params?: unknown[]) => []) };
       await t.svc.reserveDaily(m as never, d, { id: 'p', amountMinor: 1, currency: 'XAF' });
-      expect(m.query.mock.calls[0][1][2]).toBe('UTC');
+      expect(m.query.mock.calls[0][1]![2]).toBe('UTC');
     }
   });
 

@@ -1,7 +1,8 @@
 import { Module } from '@nestjs/common';
 import { AggregatorController, PaymentTemplatesController } from './aggregator.controller';
 import { PaymentRoutingController } from './payment-routing.controller';
-import { AggregatorDescriptorValidator, FileTemplateSource, loadPaymentBox, NoKeyringIntegrity } from './aggregator.defaults';
+import { AggregatorDescriptorValidator, FileTemplateSource } from './aggregator.defaults';
+import { PAYMENT_BOX_PROVIDERS } from './payment-box.providers';
 import { AggregatorService } from './aggregator.service';
 import { DESCRIPTOR_VALIDATOR, PAYMENT_BOX, PAYMENT_INTEGRITY, PAYMENT_TEMPLATES } from './aggregator.types';
 import { PaymentSecretVault } from './aggregator.vault';
@@ -23,8 +24,7 @@ import { PaymentRoutingService } from './payment-routing.service';
     PaymentBreaker,
     PaymentRoutingService,
     { provide: CONNECTOR_BUILDER, useClass: DefaultConnectorBuilder },
-    { provide: PAYMENT_BOX, useFactory: () => loadPaymentBox() },
-    { provide: PAYMENT_INTEGRITY, inject: [PAYMENT_BOX], useFactory: (box: ReturnType<typeof loadPaymentBox>) => box ?? new NoKeyringIntegrity() },
+    ...PAYMENT_BOX_PROVIDERS,
     { provide: DESCRIPTOR_VALIDATOR, useClass: AggregatorDescriptorValidator },
     { provide: PAYMENT_TEMPLATES, useFactory: () => new FileTemplateSource() },
   ],

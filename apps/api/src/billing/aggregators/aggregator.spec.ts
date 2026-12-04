@@ -161,6 +161,10 @@ describe('ports bound to S-01 (sealed box) and I-06 (validator)', () => {
     }
   });
 
+  it('the bound validator declares itself complete (the security branch refuses submit and activate otherwise)', () => {
+    expect(new AggregatorDescriptorValidator().isComplete).toBe(true);
+  });
+
   it('a bad deployment setting refuses everything (and names no value)', () => {
     process.env.PAYMENT_ENV_ALLOWLIST = '*';
     try {

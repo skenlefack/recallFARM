@@ -53,6 +53,8 @@ export interface ValidationContext {
 
 /** Complete validation of a descriptor (schema + R1 to R9). Returns every issue, never throws. */
 export interface DescriptorValidatorPort {
+  /** True for the complete validator (schema + R1 to R9, task I-06): submit and activate are refused while the bound one is not complete. */
+  readonly isComplete?: boolean;
   validate(descriptor: unknown, ctx: ValidationContext): DescriptorIssue[];
 }
 export const DESCRIPTOR_VALIDATOR = Symbol('DESCRIPTOR_VALIDATOR');

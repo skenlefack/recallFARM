@@ -27,6 +27,8 @@ export class NoKeyringIntegrity implements IntegrityPort {
  * The environment (PAYMENT_ENV_ALLOWLIST, PAYMENT_ALLOWED_HOSTS) is read at each call: a deployment setting, not a constant.
  */
 export class AggregatorDescriptorValidator implements DescriptorValidatorPort {
+  readonly isComplete = true;
+
   validate(descriptor: unknown, ctx: ValidationContext): DescriptorIssue[] {
     let envAllowlist: string[];
     let allowedHosts: string[];

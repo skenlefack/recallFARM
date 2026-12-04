@@ -47,7 +47,7 @@ interface State {
   failQuery: boolean;
 }
 
-function setup(over: { box?: SecretBox | null; verify?: (p: unknown, i: string, k: string) => boolean; builder?: ConnectorBuilderPort; fileConfig?: object } = {}) {
+function setup(over: { issues?: Array<{ path: string; rule: string; message: string }>; box?: SecretBox | null; verify?: (p: unknown, i: string, k: string) => boolean; builder?: ConnectorBuilderPort; fileConfig?: object } = {}) {
   const box = over.box === undefined ? new SecretBox(keyring()) : over.box;
   const state: State = { generation: 1, aggregators: [], versions: [], secrets: [], routes: [], settings: [], openPayments: [], failQuery: false };
   const counts = { generation: 0, aggregators: 0 };
@@ -85,8 +85,8 @@ function setup(over: { box?: SecretBox | null; verify?: (p: unknown, i: string, 
   );
   const integrity = box ?? new NoKeyringIntegrity();
   const metrics = { paymentRegistryReloadFailures: { inc: jest.fn() }, paymentAggregatorsUnavailable: { set: jest.fn() } };
-  const registry = new PaymentRegistry(ds as never, file, over.verify ? { sign: () => ({ integrity: '', integrity_kid: '' }), verify: over.verify } : integrity, { template: () => null, list: () => [] }, new PaymentSecretVault(box), builder, metrics as never);
-  return { box, state, counts, ds, registry, built, metrics };
+  const registry = new PaymentRegistry(ds as never, file, over.verify ? { sign: () => ({ integrity: '', integrity_kid: '' }), verify: over.verify } : integrity, { template: () => null, list: () => [] }, new PaymentSecretVault(box), builder, { validate: jest.fn(() => over.issues ?? []) }, metrics as never);
+  return { box, state, counts, ds, registry, built, metrics, validate: (registry as unknown as { validator: { validate: jest.Mock } }).validator.validate };
 }
 
 /** A signed, sealed, active version of an aggregator in the fake database. */
@@ -336,6 +336,39 @@ describe('aggregator unavailable (D1): key, integrity, secret, build', () => {
     t.state.generation = 3;
     t.registry.invalidate();
     expect((await t.registry.current()).aggregators.get('agg')!.unavailable).toBeNull();
+  });
+});
+
+describe('every active version is validated again at load (fail closed)', () => {
+  it('a version the complete validator refuses is unavailable (descripteur_invalide), alerted, never loaded; the others and the file are untouched', async () => {
+    const t = setup({ issues: [{ path: 'payment.initiate.url', rule: 'PAY-AGG-HOST', message: 'hote non autorise' }] });
+    addAggregator(t);
+    const s = await t.registry.current();
+    expect(s.aggregators.get('agg')!.unavailable).toMatchObject({ reason: 'descripteur_invalide' });
+    expect(s.current.has('agg')).toBe(false);
+    expect(s.current.has('filecon')).toBe(true);
+    expect(t.built).toHaveLength(0);
+    expect(t.metrics.paymentAggregatorsUnavailable.set).toHaveBeenLastCalledWith(1);
+  });
+
+  it('the validator gets the mode, the params, the opened secrets (R3) and forbids the environment (R6)', async () => {
+    const t = setup();
+    addAggregator(t);
+    await t.registry.current();
+    expect(t.validate).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mode: 'integration', forbidEnv: true, secretValues: { k: 'SECRET-VALUE-0123456789' }, importedSecrets: ['k'] }));
+  });
+});
+
+describe('knows / codes for the aggregator source of the integrations branch', () => {
+  it('knows is true for any state of a database code (draft, suspended, archived, unavailable) and false otherwise; codes lists the loaded ones', async () => {
+    const t = setup();
+    expect(t.registry.knows('agg')).toBe(false); // nothing read yet
+    addAggregator(t);
+    t.state.aggregators.push({ id: AGG2, code: 'draft', state: 'brouillon', active_version: null }, { id: 'x', code: 'old', state: 'archive', active_version: null });
+    await t.registry.current();
+    for (const c of ['agg', 'draft', 'old']) expect(t.registry.knows(c)).toBe(true);
+    expect(t.registry.knows('filecon')).toBe(false);
+    expect(t.registry.codes()).toEqual(['agg']);
   });
 });
 

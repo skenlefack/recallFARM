@@ -13,7 +13,7 @@ import {
 } from '../../database/entities';
 import { CONNECTOR_BUILDER, ConnectorBuilderPort } from './connector.builder';
 import {
-  IntegrityPort, KeyringUnavailableError, PAYMENT_INTEGRITY, PAYMENT_TEMPLATES, TemplateSourcePort, versionIntegrityPayload,
+  DESCRIPTOR_VALIDATOR, DescriptorValidatorPort, IntegrityPort, KeyringUnavailableError, PAYMENT_INTEGRITY, PAYMENT_TEMPLATES, TemplateSourcePort, versionIntegrityPayload,
 } from './aggregator.types';
 import { PaymentSecretVault } from './aggregator.vault';
 import { Limits, RouteRow } from './payment-routing.logic';
@@ -33,7 +33,7 @@ import { Limits, RouteRow } from './payment-routing.logic';
  */
 export const CACHE_MS = 2000;
 
-export type UnavailableReason = 'cle_maitresse_absente' | 'integrite_invalide' | 'secret_indechiffrable' | 'rechargement_echoue';
+export type UnavailableReason = 'cle_maitresse_absente' | 'integrite_invalide' | 'secret_indechiffrable' | 'rechargement_echoue' | 'descripteur_invalide';
 
 export interface LoadedConnector {
   code: string;
@@ -87,6 +87,8 @@ export interface RegistrySnapshot {
   fileRouting: Record<string, string>;
   /** File connectors hidden by a database aggregator of the same code. */
   shadowed: string[];
+  /** Codes that exist in the database, whatever their state (draft, active, suspended, archived, unavailable). */
+  knownCodes: Set<string>;
 }
 
 const DEFAULT_SETTINGS: RegistrySnapshot['settings'] = { breaker_window_s: 300, breaker_min_calls: 5, breaker_failure_ratio_pct: 50, breaker_open_s: 120, initiate_budget_s: 25 };
@@ -122,6 +124,7 @@ export class PaymentRegistry implements OnModuleInit {
     @Inject(PAYMENT_TEMPLATES) private readonly templates: TemplateSourcePort,
     private readonly vault: PaymentSecretVault,
     @Inject(CONNECTOR_BUILDER) private builder: ConnectorBuilderPort,
+    @Inject(DESCRIPTOR_VALIDATOR) private readonly validator: DescriptorValidatorPort,
     @Optional() private readonly metrics?: MetricsService,
   ) {}
 
@@ -216,6 +219,16 @@ export class PaymentRegistry implements OnModuleInit {
     return s.current.get(code) ?? null;
   }
 
+  /** True when `code` exists in the database, WHATEVER its state: the database wins over a file connector of the same name (D1). Synchronous, from the last registry. */
+  knows(code: string): boolean {
+    return this.snap?.knownCodes.has(code) ?? false;
+  }
+
+  /** Codes of the aggregators of the database that are loaded (reconciliation). */
+  codes(): string[] {
+    return this.snap ? [...this.snap.current.values()].filter((c) => c.source === 'admin').map((c) => c.code).sort() : [];
+  }
+
   /** Connectors that may verify a callback sent to `code`: the current one, then retired versions open payments refer to (D5). */
   async verifiers(code: string): Promise<LoadedConnector[]> {
     const s = await this.current();
@@ -240,7 +253,7 @@ export class PaymentRegistry implements OnModuleInit {
   private fileOnly(): RegistrySnapshot {
     const s: RegistrySnapshot = {
       generation: -1, builtAt: Date.now(), current: new Map(), versions: new Map(), aggregators: new Map(), routes: [], settings: DEFAULT_SETTINGS, halted: null,
-      fileRouting: { ...(this.file.config.routing?.payment ?? {}) }, shadowed: [],
+      fileRouting: { ...(this.file.config.routing?.payment ?? {}) }, shadowed: [], knownCodes: new Set(),
     };
     this.addFileConnectors(s);
     return s;
@@ -276,6 +289,7 @@ export class PaymentRegistry implements OnModuleInit {
       halted: st?.halted_at ? { at: st.halted_at, by: st.halted_by, reason: st.halted_reason } : null,
       fileRouting: { ...(this.file.config.routing?.payment ?? {}) },
       shadowed: [],
+      knownCodes: new Set(aggs.map((a) => a.code)),
     };
     // Routes name the aggregator by id in the table: translated to codes here, once.
     const codeOf = new Map(aggs.map((a) => [a.id, a.code]));
@@ -360,8 +374,17 @@ export class PaymentRegistry implements OnModuleInit {
         throw e;
       }
     }
+    const template = a.template_code ? this.templates.template(a.template_code) : null;
+    // Fail closed: EVERY active version is validated again at load (a row written around the lifecycle, a rule that became stricter).
+    const issues = this.validator.validate(v.descriptor, {
+      mode: v.mode, params: v.params, forbidEnv: true, secretValues: secrets, importedSecrets: Object.keys(secrets),
+      ...(template ? { template: { fields: template.fields, secret_paths: template.secret_paths } } : {}),
+    });
+    if (issues.length) {
+      this.log.error(`ALERTE agregateur ${a.code} v${v.version} : descripteur actif invalide (${issues.length} point(s), ex. ${issues[0].rule} a ${issues[0].path || 'racine'}) : indisponible`);
+      return { reason: 'descripteur_invalide' };
+    }
     try {
-      const template = a.template_code ? this.templates.template(a.template_code) : null;
       const built = this.builder.build({ code: a.code, version: v.version, mode: v.mode, descriptor: v.descriptor, params: v.params, secrets, template });
       return { connector: this.describe(a.code, v, built.client, built.spec, built.resolved) };
     } catch (e) {

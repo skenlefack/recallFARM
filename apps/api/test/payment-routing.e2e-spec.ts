@@ -22,6 +22,17 @@ const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfa
 const SECRET_VALUE = 'zz-routing-secret-never-in-a-journal-0123456789';
 const KEYRING_DIR = mkdtempSync(join(tmpdir(), 'rf-keyring-'));
 const KEYRING = join(KEYRING_DIR, 'keyring.json');
+// Every active version is validated again when the registry loads it (fail closed): the aggregators carry a template with their secret paths.
+const TEMPLATES = mkdtempSync(join(tmpdir(), 'rf-tpl-'));
+writeFileSync(
+  join(TEMPLATES, 'e2etpl.json'),
+  JSON.stringify({
+    template: { code: 'e2etpl', version: '1.0.0', label: 'E2E' },
+    fields: [{ name: 'api_key', kind: 'secret', label: 'Cle', required: true, min_length: 16 }],
+    secret_paths: ['payment.initiate.headers.x-key', 'payment.status.headers.x-key', 'inbound_auth.value'],
+    descriptor: {},
+  }),
+);
 writeFileSync(KEYRING, JSON.stringify({ format: 'rf-keyring-v1', active: 'k1', keys: [{ kid: 'k1', key: randomBytes(32).toString('base64') }] }), { mode: 0o400 });
 
 let fileServer: Server;
@@ -75,23 +86,25 @@ function testBuilder() {
       // The registry really decrypted the stored envelope (S-01): the value is the one that was sealed.
       if (i.secrets.api_key !== SECRET_VALUE) throw new Error('secret not opened as sealed');
       built.push({ code: i.code, version: i.version });
-      const resolver = new RestrictedResolver({ secretPaths: ['payment.initiate.headers.x-key', 'payment.status.headers.x-key'], templateEnv: [], secrets: (n: string) => i.secrets[n], params: i.params });
+      const resolver = new RestrictedResolver({ secretPaths: ['payment.initiate.headers.x-key', 'payment.status.headers.x-key', 'inbound_auth.value'], templateEnv: [], secrets: (n: string) => i.secrets[n], params: i.params });
       const spec = resolveDescriptorRefs(i.descriptor, resolver);
       return { client: new ConnectorHttp(i.code, spec, fakeFetch), spec, resolved: Object.values(i.secrets) };
     },
   };
 }
 
-const descriptor = (host: string, over: { limits?: object; status?: object; methods?: object } = {}) => ({
+const descriptor = (host: string, over: { limits?: object; status?: object; methods?: object; redirect?: boolean } = {}) => ({
   base_url: `https://${host}/api`,
-  inbound_auth: { type: 'none' },
+  inbound_auth: { type: 'header', name: 'x-agg-key', value: '${secret:api_key}' },
   payment: {
     methods: over.methods ?? { mtn_momo: {}, orange_money: {} },
-    initiate: { url: '/pay', headers: { 'x-key': '${secret:api_key}' }, body: { amount: '{{amount_minor}}', reference: '{{reference}}' }, result: { ref: 'id' } },
+    initiate: { url: '/pay', headers: { 'x-key': '${secret:api_key}' }, body: { amount: '{{amount_minor}}', reference: '{{reference}}' }, result: { ref: 'id', ...(over.redirect ? { redirect_url: 'url' } : {}) } },
     webhook: { payment_id: 'reference', ref: 'id', status: 'status', status_map: { OK: 'confirme', KO: 'echoue' }, amount_minor: 'amount', keep_fields: ['reference', 'status', 'amount'] },
     status: { url: '/status/{{reference}}', headers: { 'x-key': '${secret:api_key}' }, ...(over.status ?? {}), result: { status: 'state', status_map: { OK: 'confirme' } } },
-    ...(over.limits ? { limits: over.limits } : {}),
   },
+  // Limits of the mode (X10, X12): the registry reads them for the version's mode.
+  ...(over.limits ? { modes: { integration: { limits: over.limits } } } : {}),
+  ...(over.redirect ? { redirect_hosts: ['pay.b.example'] } : {}),
 });
 
 
@@ -101,7 +114,7 @@ async function seedAggregator(code: string, host: string, over: Parameters<typeo
   const id = randomUUID();
   const d = descriptor(host, over);
   await db.query(
-    `INSERT INTO payment_aggregators (id, code, label, source, params, state, active_version, created_by) VALUES ($1, $2, $3, 'vide', '{}', 'actif', 1, $4)`,
+    `INSERT INTO payment_aggregators (id, code, label, source, template_code, template_version, params, state, active_version, created_by) VALUES ($1, $2, $3, 'modele', 'e2etpl', '1.0.0', '{}', 'actif', 1, $4)`,
     [id, code, code.toUpperCase(), creator],
   );
   const sealed = box.seal({ aggregatorId: id, name: 'api_key', generation: 1 }, SECRET_VALUE);
@@ -193,7 +206,8 @@ beforeAll(async () => {
     PAYMENT_WEBHOOK_SECRET: 'e2e-webhook-secret',
     PAYMENT_PROVIDER: 'connector',
     PAYMENT_SECRETS_KEYRING_FILE: KEYRING,
-    PAYMENT_ALLOWED_HOSTS: 'a.example,b.example',
+    PAYMENT_ALLOWED_HOSTS: 'a.example,b.example,slow.example',
+    PAYMENT_TEMPLATES_DIR: TEMPLATES,
     PUBLIC_API_URL: 'https://farm.example',
     KEYS_DIR: mkdtempSync(join(tmpdir(), 'rf-keys-')),
     EXPORTS_DIR: mkdtempSync(join(tmpdir(), 'rf-exports-')),
@@ -591,6 +605,7 @@ describe('X4: status requests of one payment keep their minimal interval (check 
 describe('card flow: payer fields are normalised, sent, never kept (X7, X8)', () => {
   it('GET /plans says what the payer must give; the checkout refuses a missing or invalid field and passes the NORMALISED value in memory only', async () => {
     await seedAggregator('carte', 'b.example', {
+      redirect: true,
       methods: {
         mtn_momo: {
           redirect: true,
