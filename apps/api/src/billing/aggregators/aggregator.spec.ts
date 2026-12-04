@@ -2,6 +2,8 @@
  * EF-ABO-01, ADR-017 D1/D5 (B-03): pure parts of the aggregator lifecycle (canonical JSON, fingerprint, integrity payload, secret references,
  * descriptor diff, the two state machines run by the workflow engine, the defaults bound until S-01 and I-06).
  */
+import { randomBytes } from 'crypto';
+import { Keyring, SecretBox } from '../../common/security/secret-box';
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -183,6 +185,18 @@ describe('ports bound to S-01 (sealed box) and I-06 (validator)', () => {
     expect(loadPaymentBox({ PAYMENT_SECRETS_KEYRING_FILE: '/nonexistent/keyring.json' }, { warn })).toBeNull();
     expect(warn).toHaveBeenCalledTimes(2);
     expect(warn.mock.calls.flat().join(' ')).not.toContain('/nonexistent');
+  });
+
+  it('the vault WITH a loaded keyring opens a sealed secret and lists the newest generation of each; a row it cannot open is left out', () => {
+    const box = new SecretBox(Keyring.fromJson(JSON.stringify({ format: 'rf-keyring-v1', active: 'k1', keys: [{ kid: 'k1', key: randomBytes(32).toString('base64') }] })));
+    const id = '0e0e0e0e-0e0e-4e0e-8e0e-0e0e0e0e0e0e';
+    const row = (name: string, generation: number, value: string) => ({ name, generation, ...box.seal({ aggregatorId: id, name, generation }, value) }) as never;
+    const vault = new PaymentSecretVault(box);
+    expect(vault.available).toBe(true);
+    expect(vault.open(id, row('k', 1, 'first-value-0123456789'))).toBe('first-value-0123456789');
+    const broken = { ...(row('bad', 1, 'x-value-0123456789') as object), envelope: 'rfsb1.k1.a.b.c.d' } as never;
+    expect(vault.newestValues(id, [row('k', 1, 'old-value-0123456789'), row('k', 2, 'new-value-0123456789'), row('o', 1, 'other-value-0123456789'), broken])).toEqual({ k: 'new-value-0123456789', o: 'other-value-0123456789' });
+    expect(() => vault.open(id, { ...(row('k', 1, 'v-0123456789') as object), generation: 2 } as never)).toThrow();
   });
 
   it('the vault without a box cannot open and lists no value', () => {

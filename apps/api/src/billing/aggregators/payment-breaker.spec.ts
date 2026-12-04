@@ -81,6 +81,18 @@ describe('PaymentBreaker', () => {
     expect(await breaker.admit('nokash', S)).toBe('ferme');
   });
 
+  it('opening starts from zero counters; the trial lock outlasts one initiation (budget + 5 s) even with a short open period', async () => {
+    const short: BreakerSettings = { ...S, breaker_open_s: 10, initiate_budget_s: 25 };
+    for (let i = 0; i < 4; i++) await breaker.record('nokash', 'indisponible', short);
+    expect(await breaker.health('nokash')).toMatchObject({ calls_window: 0, failures_window: 0 });
+    now += 11_000;
+    expect(await breaker.admit('nokash', short)).toBe('demi_ouvert');
+    now += 20_000; // the first trial may still be running (25 s budget)
+    expect(await breaker.admit('nokash', short)).toBe('ouvert');
+    now += 11_000;
+    expect(await breaker.admit('nokash', short)).toBe('demi_ouvert');
+  });
+
   it('the window is fixed: counts of an old window are forgotten', async () => {
     for (let i = 0; i < 3; i++) await breaker.record('nokash', 'indisponible', S);
     now += 301_000;

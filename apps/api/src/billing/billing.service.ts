@@ -130,6 +130,20 @@ export function keepCallbackFields(body: unknown, keep: readonly string[]): Reco
 }
 
 /**
+ * What is kept of a payment page URL in `payments.raw`: scheme, host and path. The query and the fragment (session token, payer data) are
+ * never stored; the answer of the checkout carries the full URL once, a replay gets the stored short form.
+ */
+export function redirectForRaw(url: string): string | undefined {
+  try {
+    const u = new URL(url);
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    // Not a URL: nothing is kept (a value of the aggregator that is not a URL is dropped, not an error of ours).
+    return undefined;
+  }
+}
+
+/**
  * Outcome class of an initiation that failed (contract OutcomeClass), as the provider exposes it (`initiationStep`, X3): what the breaker
  * counts. A failure before any byte was written (DNS, TLS, guard: Q-PAY-24) is `indisponible`; an unknown answer is `inconnu`.
  */
@@ -483,7 +497,7 @@ export class BillingService implements OnApplicationBootstrap {
       await this.settle(
         id,
         { status: 'en_attente', provider_ref: init.provider_ref },
-        { ussd_push: init.ussd_push, outcome: 'accepte', ...(init.redirect_url ? { redirect_url: init.redirect_url } : {}) },
+        { ussd_push: init.ussd_push, outcome: 'accepte', ...(init.redirect_url && redirectForRaw(init.redirect_url) ? { redirect_url: redirectForRaw(init.redirect_url) } : {}) },
         init.connector,
       );
       return {

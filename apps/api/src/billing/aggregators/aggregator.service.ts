@@ -113,12 +113,14 @@ export class AggregatorService {
 
   async list(user: AuthUser) {
     this.reader(user);
+    await this.registry?.current();
     const rows = await this.ds.getRepository(PaymentAggregator).find({ where: {}, order: { code: 'ASC' } });
     return { data: await Promise.all(rows.map((a) => this.summary(this.ds.manager, a))) };
   }
 
   async get(user: AuthUser, code: string) {
     this.reader(user);
+    await this.registry?.current();
     const a = await this.byCode(this.ds.manager, code);
     return this.fullView(this.ds.manager, a);
   }
@@ -249,6 +251,8 @@ export class AggregatorService {
       if (!t.ok) throw this.stateConflict('Aucune version active a reprendre', { state: a.state });
       await m.update(PaymentAggregator, { id: a.id }, { state: 'actif', suspended_at: null, suspended_by: null, suspended_reason: null, updated_by: user.id });
       await this.bump(m);
+      // Back in service with a clean slate: the counters that opened the breaker must not shut it again at the first failure.
+      await this.breaker?.reset(a.code);
       await this.audit(m, a, user, 'reprise', { version: a.active_version, reason: reason.trim() });
       return this.fullView(m, await this.byCode(m, code));
     });
@@ -645,7 +649,7 @@ export class AggregatorService {
       routed_for: routes.map((r) => `${r.country ?? '*'}:${r.method}`).sort(),
       is_default: routes.some((r) => r.country === null && r.priority === 1),
       health: await this.healthOf(a.code),
-      unavailable: await this.unavailableOf(a.code),
+      unavailable: this.unavailableOf(a.code),
     };
   }
 
@@ -656,9 +660,12 @@ export class AggregatorService {
     return { breaker: h.breaker, failures_window: h.failures_window, calls_window: h.calls_window, last_failure_at: null, last_success_at: null, opened_until: h.opened_until };
   }
 
-  private async unavailableOf(code: string): Promise<{ reason: string; since: string } | null> {
-    if (!this.registry) return null;
-    const u = (await this.registry.current()).aggregators.get(code)?.unavailable;
+  /**
+   * From the registry as last read: a view is built inside a transaction in the write paths, and a registry REBUILD (reads, decryption)
+   * must not run there. The read paths (`list`, `get`) refresh the registry before, outside any transaction.
+   */
+  private unavailableOf(code: string): { reason: string; since: string } | null {
+    const u = this.registry?.last()?.aggregators.get(code)?.unavailable;
     return u ? { reason: u.reason, since: u.since.toISOString() } : null;
   }
 

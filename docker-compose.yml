@@ -68,6 +68,8 @@ x-api-env: &api-env
   PAYMENT_ENV_ALLOWLIST:
   PAYMENT_EGRESS_IPS:
   PAYMENT_SECRET_GRACE_H:
+  # PAYMENT_ROUTING_SALT : sel du partage par poids (16 caracteres au moins, identique sur toutes les instances ; voir DEPLOIEMENT.md).
+  PAYMENT_ROUTING_SALT:
   PUBLIC_API_URL:
   PUBLIC_APP_URL:
   PUBLIC_VERIFY_URL:

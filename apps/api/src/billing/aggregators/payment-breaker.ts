@@ -12,6 +12,8 @@ export interface BreakerSettings {
   breaker_min_calls: number;
   breaker_failure_ratio_pct: number;
   breaker_open_s: number;
+  /** Delay of one initiation: the trial lock must outlast it, or a second trial could start while the first still runs. */
+  initiate_budget_s?: number;
 }
 
 export type BreakerState = 'ferme' | 'ouvert' | 'demi_ouvert';
@@ -43,7 +45,7 @@ export class PaymentBreaker {
     const until = await this.kv.get(this.key(connector, 'open'));
     if (until === null) return 'ferme';
     if (Number(until) > Date.now()) return 'ouvert';
-    const took = await this.kv.setNx(this.key(connector, 'trial'), '1', Math.max(s.breaker_open_s, 10) * 1000);
+    const took = await this.kv.setNx(this.key(connector, 'trial'), '1', this.trialMs(s));
     return took ? 'demi_ouvert' : 'ouvert';
   }
 
@@ -66,10 +68,18 @@ export class PaymentBreaker {
     if (calls.count >= s.breaker_min_calls && fails.count * 100 >= calls.count * s.breaker_failure_ratio_pct) await this.open(connector, s);
   }
 
+  /** How long one trial may hold the lock: at least one initiation (budget + 5 s) and at least the open period. */
+  private trialMs(s: BreakerSettings): number {
+    return Math.max(s.breaker_open_s, (s.initiate_budget_s ?? 25) + 5, 10) * 1000;
+  }
+
   private async open(connector: string, s: BreakerSettings): Promise<void> {
     const until = Date.now() + s.breaker_open_s * 1000;
+    // A new period starts from zero: the failures that opened it must not count again against the next trial window.
+    await this.kv.del(this.key(connector, 'calls'));
+    await this.kv.del(this.key(connector, 'fails'));
     // The marker outlives its end by one period so that the half-open trial can find it.
-    await this.kv.set(this.key(connector, 'open'), String(until), s.breaker_open_s * 2000);
+    await this.kv.set(this.key(connector, 'open'), String(until), s.breaker_open_s * 1000 + this.trialMs(s));
   }
 
   /** A trial payment that never reached the aggregator: the trial lock is dropped so that the next payment can be the trial. */

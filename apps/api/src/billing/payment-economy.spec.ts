@@ -5,10 +5,17 @@
 import { DataSource } from 'typeorm';
 import { Payment } from '../database/entities';
 import { workflowErrors } from '../params/engine/workflows';
-import { BillingService, keepCallbackFields, outcomeOfFailure } from './billing.service';
+import { BillingService, keepCallbackFields, outcomeOfFailure, redirectForRaw } from './billing.service';
 import { PaymentOpsService } from './payment-ops.service';
 import { PaymentProviderError } from './payment.providers';
 import { PAYMENT_WORKFLOW, paymentTransition } from './payment.workflows';
+
+describe('redirectForRaw (m-5): only scheme, host and path of a payment page are kept', () => {
+  it('drops the query and the fragment (tokens, payer data); an invalid value is dropped', () => {
+    expect(redirectForRaw('https://pay.example/checkout/abc?token=SECRET&name=Helene#frag')).toBe('https://pay.example/checkout/abc');
+    expect(redirectForRaw('not a url')).toBeUndefined();
+  });
+});
 
 describe('keepCallbackFields (N13: names, emails and phones never reach payments.raw)', () => {
   const body = { reference: 'r-1', status: 'OK', amount: 2500, ok: true, customer: { name: 'Helene', email: 'h@x.y' }, data: { id: 'T-1', long: 'x'.repeat(300) }, list: [1, 2] };
@@ -116,6 +123,22 @@ describe('PaymentOpsService.manualRefund', () => {
     }
     const none = ops(null);
     await expect(none.svc.manualRefund(user, 'x', dto)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('a reference already used by ANOTHER payment is a conflict; a refund cannot be dated before the payment; an earlier refund attempt stays in the history', async () => {
+    const p = payment();
+    let t = ops(p);
+    t.m.query.mockImplementation(async (sql: string) => (/raw->'refund'->>'external_ref'/.test(sql) ? [{ id: 'other' }] : []));
+    await expect(t.svc.manualRefund(user, p.id, dto)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-REFUND-MANUAL-CONFLICT' } } });
+    expect(p.status).toBe('confirme');
+    const paid = payment({ paid_at: new Date('2026-12-04T10:00:00Z') });
+    t = ops(paid);
+    await expect(t.svc.manualRefund(user, paid.id, { ...dto, refunded_on: '2026-12-03' })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    const retried = payment({ raw: { refund: { id: 'old', status: 'refuse' }, refund_history: [{ id: 'older' }] } });
+    t = ops(retried);
+    await t.svc.manualRefund(user, retried.id, dto);
+    expect((retried.raw as { refund_history: unknown[] }).refund_history).toEqual([{ id: 'older' }, { id: 'old', status: 'refuse' }]);
+    expect((retried.raw as { refund: { manual: boolean } }).refund.manual).toBe(true);
   });
 
   it('the business date must be a real calendar date and not in the future in the country of the payment', async () => {

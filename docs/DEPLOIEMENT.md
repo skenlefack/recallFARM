@@ -659,6 +659,7 @@ connecteurs du fichier `providers.json` ne sont pas touchés. Format du troussea
 | `PAYMENT_ENV_ALLOWLIST` | motifs `${env:}` admis en plus des champs des modèles : `NOKASH_*` **le temps de l'import seulement** | vide |
 | `PAYMENT_EGRESS_IPS` | IPv4 sortantes fixes du serveur, affichées à l'admin pour la déclaration | vide |
 | `PAYMENT_TEMPLATES_DIR` | modèles (`infra/providers/modeles`, monté en lecture seule) | `/run/providers/modeles` |
+| `PAYMENT_ROUTING_SALT` | sel du partage par poids entre agrégateurs de même priorité (`HMAC(sel, payment_id)`) : **16 caractères au moins**, secret, identique sur toutes les instances ; sans lui le sel est dérivé du secret des jetons d'accès (rotation de ce secret = nouveau partage, sans effet sur les paiements déjà lancés) | dérivé |
 | `PAYMENT_SECRET_GRACE_H` | tolérance des anciennes générations de secret en entrée, **0 à 72 h** | défaut du code |
 
 `check-env.sh` refuse : grâce hors de 0-72, hôte avec schéma ou joker, motif de `PAYMENT_ENV_ALLOWLIST` qui couvre un secret de l'API

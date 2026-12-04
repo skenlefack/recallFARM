@@ -387,9 +387,17 @@ export class PaymentOpsService {
       }
       const t = paymentTransition(p.status, 'manual_refund');
       if (!t.ok) throw Errors.business('PAY-REFUND-STATUS', 'Seul un paiement confirmé peut être remboursé.', { status: p.status });
+      // One external reference designates ONE refund of the aggregator: the same one on another payment is a mistake (or a double count).
+      const used: Array<{ id: string }> = await m.query(`SELECT id FROM payments WHERE id <> $1 AND raw->'refund'->>'external_ref' = $2 LIMIT 1`, [id, ref]);
+      if (used.length) throw Errors.conflict('Cette référence de remboursement est déjà utilisée pour un autre paiement.', { rule: 'PAY-REFUND-MANUAL-CONFLICT' });
+      // A refund cannot be dated before the payment it refunds (business dates, in the country's time zone).
+      if (p.paid_at && day < (await this.localDay(p.country, p.paid_at))) throw Errors.validation({ refunded_on: 'antérieure au paiement' });
       const now = new Date().toISOString();
       p.status = t.to;
-      p.raw = { ...p.raw, refund: { id: randomUUID(), status: 'rembourse', manual: true, external_ref: ref, refunded_on: day, reason, requested_by: user.id, requested_at: now, done_at: now }, ...(((p.raw as { needs_review?: unknown }).needs_review === true) ? { needs_review: false } : {}) };
+      // An earlier refund attempt (refused, interrupted) stays in the history: nothing of the trail is overwritten.
+      const previous = (p.raw as { refund?: unknown; refund_history?: unknown[] } | null)?.refund;
+      const history = Array.isArray((p.raw as { refund_history?: unknown[] } | null)?.refund_history) ? (p.raw as { refund_history: unknown[] }).refund_history : [];
+      p.raw = { ...p.raw, ...(previous ? { refund_history: [...history, previous] } : {}), refund: { id: randomUUID(), status: 'rembourse', manual: true, external_ref: ref, refunded_on: day, reason, requested_by: user.id, requested_at: now, done_at: now }, ...(((p.raw as { needs_review?: unknown }).needs_review === true) ? { needs_review: false } : {}) };
       await repo.save(p);
       await this.audit(id, 'manual_refund', user, { reason, external_ref: ref, refunded_on: day, amount_minor: Number(p.amount_minor), currency: p.currency }, m);
       return { p, replay: false };
@@ -398,21 +406,24 @@ export class PaymentOpsService {
     return this.adminView(result.p);
   }
 
+  /** The business day (YYYY-MM-DD) of an instant in the time zone of a country; the UTC day, with a trace, for a zone the runtime does not know. */
+  private async localDay(country: string | null, at: Date): Promise<string> {
+    const tz = country ? await this.billing.countryTimezone(country) : null;
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: tz ?? 'UTC' }).format(at);
+    } catch (e) {
+      this.logger.warn(`fuseau "${String(tz).slice(0, 40)}" inconnu (${(e as Error).name}) : jour UTC`);
+      return at.toISOString().slice(0, 10);
+    }
+  }
+
   /** A calendar date YYYY-MM-DD, not in the future in the time zone of the payment's country (business dates are dated where the payer is). */
   private async checkBusinessDay(id: string, day: string): Promise<string> {
     const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(`${day}T00:00:00Z`)) && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day;
     if (!valid) throw Errors.validation({ refunded_on: 'date AAAA-MM-JJ valide attendue' });
     const [row]: Array<{ country: string | null }> = await this.ds.query(`SELECT country FROM payments WHERE id = $1`, [id]);
     if (!row) throw Errors.notFound('Paiement');
-    const tz = row.country ? await this.billing.countryTimezone(row.country) : null;
-    let today: string;
-    try {
-      today = new Intl.DateTimeFormat('en-CA', { timeZone: tz ?? 'UTC' }).format(new Date());
-    } catch (e) {
-      // A time zone the runtime does not know: the UTC day, with a trace (never a silent fallback).
-      this.logger.warn(`fuseau "${String(tz).slice(0, 40)}" inconnu (${(e as Error).name}) : jour UTC`);
-      today = new Date().toISOString().slice(0, 10);
-    }
+    const today = await this.localDay(row.country, new Date());
     if (day > today) throw Errors.validation({ refunded_on: 'ne peut pas être dans le futur' });
     return day;
   }
