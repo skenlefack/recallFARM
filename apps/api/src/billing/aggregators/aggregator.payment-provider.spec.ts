@@ -4,7 +4,7 @@
  */
 import { Payment } from '../../database/entities';
 import { ConnectorPaymentProvider } from '../payment.providers';
-import { PrimedPaymentProvider } from './aggregator.payment-provider';
+import { paymentAlertSink, PrimedPaymentProvider } from './aggregator.payment-provider';
 import { PaymentRegistry } from './aggregator.registry';
 
 const payment = (over: Partial<Payment> = {}) => Object.assign(new Payment(), { id: 'p1', connector: 'nokash', connector_version: 2, method: 'mtn_momo', ...over });
@@ -93,5 +93,17 @@ describe('PrimedPaymentProvider', () => {
     const boom = new Error('refused');
     t.inner.status.mockRejectedValueOnce(boom);
     await expect(t.provider.status(payment())).rejects.toBe(boom);
+  });
+});
+
+describe('R-01 minor 7: the sink of the provider alerts counts the R7 refusal per connector', () => {
+  it('PAY-REDIRECT-HOST increments rf_payment_redirect_refused_total{connector}; any other code, and no metrics, change nothing', () => {
+    const inc = jest.fn();
+    const sink = paymentAlertSink({ paymentRedirectRefused: { inc } });
+    sink('PAY-REDIRECT-HOST', 'nokash');
+    sink('AUTRE', 'nokash');
+    expect(inc).toHaveBeenCalledTimes(1);
+    expect(inc).toHaveBeenCalledWith({ connector: 'nokash' });
+    expect(() => paymentAlertSink()('PAY-REDIRECT-HOST', 'nokash')).not.toThrow();
   });
 });

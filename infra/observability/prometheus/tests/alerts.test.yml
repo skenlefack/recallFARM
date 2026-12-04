@@ -1,4 +1,4 @@
-# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (33), avec les bornes de `for:`
+# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (35), avec les bornes de `for:`
 # (jamais avant, toujours apres) et un cas negatif lorsque le seuil le permet.
 rule_files:
   - ../alerts.yml
@@ -692,6 +692,48 @@ tests:
             exp_annotations:
               summary: "Le registre des paiements ne se recharge pas (derniere configuration conservee ou ligne empoisonnee)"
               action: "Journaux de l'API (service PaymentRegistry), ecriture recente de la configuration des agregateurs"
+
+  - name: "PaymentRedirectRefused : une page de paiement refusee (R7)"
+    interval: 1m
+    input_series:
+      - series: "rf_payment_redirect_refused_total{connector=\"nokash\"}"
+        values: "0 0 0 1 1 1 1"
+      - series: "rf_payment_redirect_refused_total{connector=\"autre\"}"
+        values: "0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PaymentRedirectRefused
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: PaymentRedirectRefused
+        exp_alerts:
+          - exp_labels: { severity: "critical", connector: "nokash" }
+            exp_annotations:
+              summary: "Un agregateur de paiement a renvoye une page de paiement hors de ses hotes declares (paiement laisse en attente)"
+              action: "Admin > Agregateurs : verifier redirect_hosts de la version active ; suspendre l'agregateur si l'hote est inattendu (RB-12)"
+
+  - name: "PaymentBreakerOpen : le disjoncteur refuse des paiements"
+    interval: 1m
+    input_series:
+      - series: "rf_payment_refusals_total{rule=\"PAY-SUSPENDED\",cause=\"disjoncteur\"}"
+        values: "0 0 0 2 5 5 5 5 5 5 5 5 5 5 5 5 5"
+      - series: "rf_payment_refusals_total{rule=\"PAY-SUSPENDED\",cause=\"arret\"}"
+        values: "0 0 0 0 4 9 9 9 9 9 9 9 9 9 9 9 9"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PaymentBreakerOpen
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: PaymentBreakerOpen
+        exp_alerts:
+          - exp_labels: { severity: "warning" }
+            exp_annotations:
+              summary: "Le disjoncteur d'un agregateur de paiement refuse de nouveaux paiements"
+              action: "Admin > Agregateurs (sante, disjoncteur) ; contacter l'agregateur ; basculer la route si la panne dure (PUT /v1/admin/payment-routing)"
+      # Plus aucun refus par disjoncteur depuis 10 min : l'alerte se resout. (La cause "arret", qui continue de croitre, ne la declenche pas.)
+      - eval_time: 16m
+        alertname: PaymentBreakerOpen
+        exp_alerts: []
 
   - name: "MetricsCollectFailing : une jauge en echec"
     interval: 1m

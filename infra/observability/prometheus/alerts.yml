@@ -272,6 +272,23 @@ groups:
         annotations:
           summary: "Le registre des paiements ne se recharge pas (derniere configuration conservee ou ligne empoisonnee)"
           action: "Journaux de l'API (service PaymentRegistry), ecriture recente de la configuration des agregateurs"
+      - alert: PaymentRedirectRefused
+        # R7 (ADR-017 D8, PAY-REDIRECT-HOST) : l'agregateur a accepte le paiement mais sa page de paiement est hors https ou hors redirect_hosts.
+        # Le paiement reste en_attente (le payeur ne recoit pas la page) : un hote inattendu peut etre une compromission de l'agregateur ou du descripteur.
+        expr: sum by (connector) (increase(rf_payment_redirect_refused_total[15m])) > 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "Un agregateur de paiement a renvoye une page de paiement hors de ses hotes declares (paiement laisse en attente)"
+          action: "Admin > Agregateurs : verifier redirect_hosts de la version active ; suspendre l'agregateur si l'hote est inattendu (RB-12)"
+      - alert: PaymentBreakerOpen
+        # Disjoncteur ouvert (ADR-017 D4) : de nouveaux paiements ont ete refuses (422 PAY-SUSPENDED, cause disjoncteur) sans appel a l'agregateur.
+        expr: sum(increase(rf_payment_refusals_total{cause="disjoncteur"}[10m])) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Le disjoncteur d'un agregateur de paiement refuse de nouveaux paiements"
+          action: "Admin > Agregateurs (sante, disjoncteur) ; contacter l'agregateur ; basculer la route si la panne dure (PUT /v1/admin/payment-routing)"
       - alert: RemindersRecomputeFailing
         # Le compteur doit etre initialise a 0 au demarrage de l'API (sinon increase() rate le premier echec).
         expr: increase(rf_reminders_recompute_failures_total[30m]) > 0
