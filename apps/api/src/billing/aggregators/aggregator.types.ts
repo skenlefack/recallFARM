@@ -36,6 +36,12 @@ export interface DescriptorIssue {
 
 /** Complete validation of a descriptor (schema + R1 to R9). Returns every issue, never throws. */
 export interface DescriptorValidatorPort {
+  /**
+   * True only for the COMPLETE validator (schema + R1 to R9, I-06). Fail-closed lock (revue S-04, M1): while the bound validator is not
+   * complete, `submit` and `activate` answer 422 PAY-AGG-VALIDATOR-INCOMPLETE, so no descriptor written in the admin is ever activated
+   * after a structural check only. Absent = false.
+   */
+  readonly isComplete?: boolean;
   validate(descriptor: unknown, ctx: { mode: string | null; params: Record<string, string> }): DescriptorIssue[];
 }
 export const DESCRIPTOR_VALIDATOR = Symbol('DESCRIPTOR_VALIDATOR');

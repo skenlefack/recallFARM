@@ -308,6 +308,7 @@ export class AggregatorService {
       const a = await this.lock(m, code);
       const v = await this.versionOf(m, a, n);
       this.move(VERSION_WORKFLOW, v, 'submit', {});
+      this.requireCompleteValidator();
       if (v.mode === null) throw this.refuse({ rule: 'PAY-AGG-INVALID', message: 'Mode requis (integration ou production)', details: { field: 'mode' } });
       this.checkDescriptor(v.descriptor, v.mode, v.params);
       const generations = await this.currentGenerations(m, a.id, v);
@@ -370,6 +371,7 @@ export class AggregatorService {
       const a = await this.lock(m, code);
       const v = await this.versionOf(m, a, n);
       this.move(VERSION_WORKFLOW, v, 'activate', {});
+      this.requireCompleteValidator();
       const verdict = this.integrityVerdict(a, v);
       if (verdict === 'keyring') throw this.refuse({ rule: 'PAY-AGG-KEYRING', message: 'Cle maitresse absente ou inutilisable : activation refusee' });
       if (verdict === 'integrity') throw this.refuse({ rule: 'PAY-AGG-INTEGRITY', message: 'Empreinte d’integrite invalide (version alteree) : activation refusee' });
@@ -509,6 +511,13 @@ export class AggregatorService {
 
   private integrityOk(a: PaymentAggregator, v: PaymentAggregatorVersion): boolean {
     return this.integrityVerdict(a, v) === 'ok';
+  }
+
+  /** Fail-closed lock (revue S-04, M1): no submission nor activation while the bound validator is not the complete one (I-06). */
+  private requireCompleteValidator(): void {
+    if (this.validator.isComplete !== true) {
+      throw this.refuse({ rule: 'PAY-AGG-VALIDATOR-INCOMPLETE', message: 'Validation complete des descripteurs non branchee : soumission et activation refusees' });
+    }
   }
 
   private checkMode(mode: string | null): void {

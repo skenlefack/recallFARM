@@ -25,13 +25,20 @@ Stockage et cycle de vie des agregateurs de paiement ecrits dans l'administratio
 - Droits : lecture `platform_admin` ou `ops` ; ecriture `platform_admin`.
 
 ## Liaisons en attente d'autres taches (ports)
-- `PAYMENT_INTEGRITY` : **S-01** (coffre `common/security/secret-box.ts`). Par defaut `NoKeyringIntegrity` : rien n'est signe, la soumission repond
-  422 `PAY-AGG-KEYRING`. Interface = celle de `SecretBox` (`sign(payload) -> {integrity, integrity_kid}`, `verify(payload, integrity, kid)`) : un `SecretBox` se lie tel quel.
+- `PAYMENT_INTEGRITY` : **S-01** (coffre `common/security/secret-box.ts`), lie par S-04 au coffre charge (`PAYMENT_SECRET_BOX`). Sans trousseau
+  utilisable : `NoKeyringIntegrity`, rien n'est signe, la soumission repond 422 `PAY-AGG-KEYRING`. Interface = celle de `SecretBox` (`sign(payload) -> {integrity, integrity_kid}`, `verify(payload, integrity, kid)`) : un `SecretBox` se lie tel quel.
 - `DESCRIPTOR_VALIDATOR` : **I-06**. Par defaut `StructuralDescriptorValidator` (racine du descripteur seulement).
 - Tests admin (**I-07**) : ecrivent `payment_aggregator_tests` avec `sha256 = versionFingerprint(contenu)` (meme fonction) ; `submit` exige un test
   `connexion` reussi sur cette empreinte.
 - Routes de secrets (**S-04**) : ecrivent `payment_aggregator_secrets` ; colonnes `envelope` (texte `rfsb1.<kid>...`, format S-01) et `kid`, seules
   modifiables (rewrap, comme lit `scripts/secrets-rewrap.ts` de S-01) ; le reste de la ligne est immuable.
+
+## Routes de secrets (S-04, securite-conformite)
+`secrets.{rules,box,service,controller}.ts` : `PUT {code}/secrets/{name}` (ecriture seule, generation rattachee au brouillon, la personne
+rejoint `editors`), `POST {code}/secrets/import-env` (variables declarees par le modele seulement, R6 : le brouillon passe a `${secret:}`),
+`GET {code}/secrets` (etat sans valeur), `GET /admin/payment-secrets/keyring`. Le coffre S-01 est charge au demarrage (`PAYMENT_SECRET_BOX`)
+et lie a `PAYMENT_INTEGRITY`. Audit `secret_defini` / `secret_importe` `{nom, generation, kid}`. Menaces et tests :
+`docs/security/modele-menace-paiement.md` (section « Vague 2 »).
 
 ## Retour arriere de la migration
 `down` recopie `connector_version` et `country` dans `payments.raw`, supprime colonnes et index, puis DEPLACE les 7 tables dans le schema
