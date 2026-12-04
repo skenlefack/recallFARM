@@ -39,7 +39,7 @@
       "label": "Cle du compte integrateur (i_space_key)",
       "help": "Sert aussi de cle de signature HMAC des appels et des rappels.",
       "required": true,
-      "min_length": 8,
+      "min_length": 16,
       "env": "NOKASH_I_SPACE_KEY"
     },
     {
@@ -47,19 +47,20 @@
       "kind": "secret",
       "label": "Cle de l'application (app_space_key)",
       "required": true,
-      "min_length": 8,
+      "min_length": 16,
       "env": "NOKASH_APP_SPACE_KEY"
     },
     {
       "name": "nk_integration",
       "kind": "secret",
       "label": "Valeur de l'en-tete X-NK-Integration",
-      "help": "Demandee seulement en mode integration.",
+      "help": "Demandee seulement en mode integration. Fournie par NOKASH (32 caracteres) : traitee comme un secret.",
       "required": false,
       "required_in_modes": [
         "integration"
       ],
-      "env": "NOKASH_INTEGRATION_HEADER"
+      "env": "NOKASH_INTEGRATION_HEADER",
+      "min_length": 16
     }
   ],
   "secret_paths": [
@@ -67,9 +68,12 @@
     "modes.*.headers.X-NK-Integration",
     "payment.*.body.i_space_key",
     "payment.*.body.app_space_key",
+    "payment.*.sign.secret",
+    "payment.*.headers.*",
+    "payment.*.inbound_auth.secret",
     "payment.methods.*.initiate.body.i_space_key",
     "payment.methods.*.initiate.body.app_space_key",
-    "payment.*.sign.secret",
+    "payment.methods.*.initiate.sign.secret",
     "payment.balance.url",
     "payment.balance.pre.request.url"
   ],
@@ -184,7 +188,7 @@
             {
               "name": "payer_email",
               "normalize": "lower_trim",
-              "pattern": "^[^@s]{1,64}@[^@s]{1,190}$",
+              "pattern": "^[^@\\s]{1,64}@[^@\\s]{1,190}$",
               "max_length": 254
             }
           ],

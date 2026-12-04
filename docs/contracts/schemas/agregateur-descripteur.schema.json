@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://recallfarm.app/contracts/agregateur-descripteur.schema.json",
   "title": "Descripteur d'agregateur de paiement (ADR-002 etendu par ADR-017)",
-  "description": "ConnectorSpec limite au paiement pour les agregateurs stockes en base. Les cles X1..X13 sont les extensions generiques d'ADR-017 (D7). Le schema ne suffit pas : le validateur (connector.validation.ts, a etendre a l'identique) applique en plus les regles R1-R8 d'ADR-017 D2/D7 : R1 ${env:X} seulement si X est declare par le modele (fields[].env) ou couvert par PAYMENT_ENV_ALLOWLIST (422 PAY-AGG-ENV-FORBIDDEN, controle aussi a l'execution) ; R2 chaque chemin de secret_paths du modele est une reference ${secret:}/${env:} ; R3 aucune valeur du descripteur ne contient la valeur d'un secret connu de l'agregateur (422 PAY-AGG-LITERAL-SECRET) ; R4 toute URL (base_url, url absolue, token_url, surcharges par moyen, pre.request) en https vers un hote de PAYMENT_ALLOWED_HOSTS ; R5 tout chemin lu par un rappel (payment_id, ref, status, amount_minor, currency, fees_minor) figure dans les champs signes de CHAQUE variante ; R6 apres import d'un secret dans le magasin, ce secret est reference par ${secret:} ; R7 les hotes de redirect_url sont dans redirect_hosts ; R8 un champ secret n'apparait jamais dans une URL si un autre format est documente.",
+  "description": "ConnectorSpec limite au paiement pour les agregateurs stockes en base. Cles X1..X13 : extensions generiques d'ADR-017 (D8). Le validateur (connector.validation.ts) refuse AU MOINS ce que refuse ce schema, et applique en plus R1-R9 (ADR-017 D2) : R1 ${env:X} seulement si X est declare par le modele (fields[].env) ou couvert par PAYMENT_ENV_ALLOWLIST (422 PAY-AGG-ENV-FORBIDDEN, aussi a l'execution) ; R2 chaque chemin de secret_paths porte une reference (chaine composee admise) ; R3 pour un secret d'au moins 16 caracteres, aucune valeur ni aucun jeton (decoupe sur les caracteres non alphanumeriques) du descripteur n'est egal a sa valeur (422 PAY-AGG-LITERAL-SECRET ; pas de sous-chaine, pas d'oracle sur les secrets courts) ; R4 toute URL en https vers un hote de PAYMENT_ALLOWED_HOSTS ; R5 tout chemin lu par un rappel est signe dans chaque variante ; R6 apres import, ${secret:} exige ; R7 redirect_url dans redirect_hosts ; R8 un agregateur dont une regle porte failover: true doit lire webhook.payment_id (notre reference) ; R9 une reference ${secret:}/${env:} n'est admise QU'aux chemins secret_paths du modele (422 PAY-AGG-SECRET-REF).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -514,7 +514,9 @@
         "url": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 500
+          "maxLength": 500,
+          "pattern": "^(/|https://)",
+          "description": "Chemin relatif a base_url ou URL https absolue (hote dans PAYMENT_ALLOWED_HOSTS, R4)."
         },
         "format": {
           "enum": [
@@ -641,7 +643,7 @@
           }
         },
         {
-          "description": "X2. HMAC sur une chaine de champs du corps recu. Un SEUL analyseur JSON produit la valeur ET son litteral pour chaque chemin ; un corps qui contient une cle en double (a n'importe quelle profondeur) est refuse (401) avant toute lecture. Valeur telle que recue : texte tel quel, nombre = son litteral (5000 reste \"5000\"). En-tete a paires (`t=...,s=...`) ou valeur nue. `variants` essayees toutes, en temps constant ; la variante retenue doit couvrir le moyen du paiement vise, sinon l'evenement est ignore et journalise. R5 : tout chemin lu par le rappel doit etre signe dans chaque variante.",
+          "description": "X2. HMAC sur une chaine de champs du corps recu. Un SEUL analyseur JSON produit la valeur ET son litteral pour chaque chemin ; un corps qui contient une cle en double a n'importe quelle profondeur, comparee APRES decodage des echappements (`\"st\\u0061tus\"` = `\"status\"`), est refuse (401) avant toute lecture ; toute la lecture du rappel (statut, reference, montant) se fait sur la sortie de cet analyseur, jamais sur un autre JSON.parse. Valeur telle que recue : texte tel quel, nombre = son litteral (5000 reste \"5000\"). En-tete a paires (`t=...,s=...`) ou valeur nue. `variants` essayees toutes, en temps constant ; la variante retenue doit couvrir le moyen du paiement vise, sinon l'evenement est ignore et journalise. R5 : tout chemin lu par le rappel doit etre signe dans chaque variante.",
           "type": "object",
           "additionalProperties": false,
           "required": [
@@ -878,7 +880,8 @@
                   "$ref": "#/$defs/jsonPath"
                 },
                 "redirect_url": {
-                  "$ref": "#/$defs/jsonPath"
+                  "$ref": "#/$defs/jsonPath",
+                  "description": "R7. Si l'URL lue est hors redirect_hosts (ou non https) apres une issue acceptee : paiement laisse en_attente (PAY-PENDING, il expirera), alerte."
                 }
               }
             },

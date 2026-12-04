@@ -179,6 +179,14 @@
             "required": [
               "default"
             ]
+          },
+          "required": [
+            "min_length"
+          ],
+          "properties": {
+            "min_length": {
+              "minimum": 12
+            }
           }
         }
       }
@@ -193,7 +201,7 @@
         "type": "string",
         "maxLength": 200
       },
-      "description": "R2. Chemins du descripteur (notation pointee, '*' pour une cle quelconque, ex. payment.*.body.i_space_key) qui portent un secret : doivent etre ${secret:} ou ${env:} autorise. Complete la regle R3 (aucun litteral egal a un secret connu)."
+      "description": "R2 et R9. Chemins du descripteur (notation pointee, '*' = une cle quelconque) qui portent un secret. R9 : une reference ${secret:}/${env:} n'est admise QU'a ces chemins (au depot et a l'execution) ; ailleurs 422 PAY-AGG-SECRET-REF. Une chaine composee (ex. une URL avec un parametre de requete) est admise si son chemin est liste ; ses references sont encodees a la resolution (I-01). Doit couvrir les en-tetes, sign.secret, inbound_auth.secret (connecteur, webhook, surcharges par moyen) quand ils existent."
     }
   }
 }
