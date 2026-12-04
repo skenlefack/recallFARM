@@ -1,8 +1,8 @@
 /** Textes des notifications d'administration du paiement (fragment 0.6.1, Q-PAY-28, W-A02-10). Fusionnes dans ROUTING_FR et ROUTING_EN. */
 export const NOTIF_FR: Record<string, string> = {
   'notif.nav': 'Changements des paiements',
-  'notif.title': 'Changements des paiements',
-  'notif.subtitle': 'Ce que les autres administrateurs ont changé',
+  'notif.title': 'Changements',
+  'notif.subtitle': 'Faits par les autres administrateurs',
   'notif.denied.title': 'Accès réservé',
   'notif.denied.body': 'Ces notifications sont réservées à l’administration de la plateforme.',
   'notif.badge.label': 'Changements des paiements : {n} non lus',
@@ -37,8 +37,8 @@ export const NOTIF_FR: Record<string, string> = {
 
 export const NOTIF_EN: Record<string, string> = {
   'notif.nav': 'Payment changes',
-  'notif.title': 'Payment changes',
-  'notif.subtitle': 'What the other administrators changed',
+  'notif.title': 'Changes',
+  'notif.subtitle': 'Made by the other administrators',
   'notif.denied.title': 'Restricted access',
   'notif.denied.body': 'These notifications are restricted to platform administration.',
   'notif.badge.label': 'Payment changes: {n} unread',

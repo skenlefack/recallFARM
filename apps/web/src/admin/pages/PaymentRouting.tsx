@@ -8,12 +8,17 @@ import { dateTime } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
-import { ReasonDialog, Row, aggregatorRights, countryName, methodLabel, tOr } from '../aggregators/common';
+import { ReasonDialog, Row, aggregatorRights, countryName, coverageLabel, methodLabel, tOr } from '../aggregators/common';
+
+export { coverageLabel };
 
 import RoutingJournalCard from '../aggregators/RoutingJournalCard';
 import { AGGREGATORS_KEY } from './Aggregators';
 
 export const ROUTING_KEY = ['admin-payment-routing'] as const;
+
+/** Ordre des champs d'une ligne, pour trouver le premier en erreur. */
+const FIELD_ORDER = ['country', 'method', 'aggregator', 'priority', 'weight'] as const;
 
 /** Ligne en cours d'edition : `key` est local (jamais envoye). */
 export interface DraftRoute {
@@ -54,16 +59,6 @@ export function methodsFor(countries: CountryMethods[], country: string): { code
   const seen = new Map<string, { code: string; label: string }>();
   for (const m of countries.flatMap((c) => c.methods)) if (!seen.has(m.code)) seen.set(m.code, m);
   return [...seen.values()];
-}
-
-/** Texte lisible d'une cle « pays:moyen » : « Tous les pays · MTN Mobile Money » ou « Cameroun · Orange Money » (libelle du moyen tire du pack). */
-export function coverageLabel(key: string, countries: CountryMethods[] = []): string {
-  const i = key.indexOf(':');
-  const country = key.slice(0, i);
-  const code = key.slice(i + 1);
-  const method = methodLabel(countries, code, country === '*' ? null : country);
-  if (country === '*') return t('route.cover.all', { method });
-  return t('route.cover.one', { country: countryName(country), method });
 }
 
 /** Routes par priorite croissante : 1 = la plus haute, passe en premier (tri stable, l'ordre du serveur departage). */
@@ -168,6 +163,8 @@ export default function PaymentRouting() {
   const [baseGen, setBaseGen] = useState<number | null>(null);
   const [kept, setKept] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  /** Champs en erreur apres un essai d'enregistrement : « <cle de ligne>:<champ> ». */
+  const [invalid, setInvalid] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const [accept, setAccept] = useState(false);
   const [serverLost, setServerLost] = useState<string[]>([]);
@@ -263,14 +260,36 @@ export default function PaymentRouting() {
     setServerLost([]);
     setRows(f);
   };
-  const edit = (key: number, patch: Partial<DraftRoute>) => changeRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const edit = (key: number, patch: Partial<DraftRoute>) => {
+    // un champ corrige n'est plus en erreur
+    setInvalid((prev) => {
+      const next = new Set(prev);
+      for (const f of Object.keys(patch)) next.delete(`${key}:${f}`);
+      return next.size === prev.size ? prev : next;
+    });
+    changeRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  };
   const ask = () => {
     const found = [
       ...rows.flatMap((r, i) => routeProblems(r).map((k) => t('route.error.line', { n: String(i + 1), msg: t(k) }))),
       ...duplicateRoutes(rows).map((n) => t('route.error.line', { n: String(n), msg: t('route.error.duplicate') })),
     ];
     setErrors(found);
+    // champs en erreur : aria-invalid et aria-describedby sur chacun, le focus va au premier
+    const bad = new Set<string>();
+    rows.forEach((r) => routeProblems(r).forEach((k) => bad.add(`${r.key}:${k.replace('route.error.', '')}`)));
+    duplicateRoutes(rows).forEach((n) => bad.add(`${rows[n - 1].key}:aggregator`));
+    setInvalid(bad);
     if (found.length === 0) setSaving(true);
+    else {
+      const first = rows.flatMap((r) => FIELD_ORDER.map((f) => `${r.key}:${f}`)).find((k) => bad.has(k));
+      if (first) document.getElementById(`route-${first.replace(':', '-')}`)?.focus();
+    }
+  };
+  /** Attributs d'un champ de route : identifiant (pour le focus), erreur et description. */
+  const fieldProps = (key: number, field: string) => {
+    const bad = invalid.has(`${key}:${field}`);
+    return { id: `route-${key}-${field}`, 'aria-invalid': bad || undefined, 'aria-describedby': bad ? 'routing-errors' : undefined } as const;
   };
   const add = () => changeRows((rs) => [...rs, { key: nextKey++, country: '', method: '', aggregator: '', priority: 5, weight: 100, enabled: true }]);
   const w = rights.write;
@@ -383,9 +402,10 @@ export default function PaymentRouting() {
                       const n = String(i + 1);
                       return (
                         <tr key={r.key}>
-                          <td>
+                          <td data-label={t('route.col.country')}>
                             <select
                               className="input input-sm"
+                              {...fieldProps(r.key, 'country')}
                               value={r.country}
                               disabled={!w}
                               aria-label={t('route.country.label', { n })}
@@ -405,8 +425,8 @@ export default function PaymentRouting() {
                               ))}
                             </select>
                           </td>
-                          <td>
-                            <select className="input input-sm" value={r.method} disabled={!w} aria-label={t('route.method.label', { n })} onChange={(e) => edit(r.key, { method: e.target.value })}>
+                          <td data-label={t('route.col.method')}>
+                            <select className="input input-sm" {...fieldProps(r.key, 'method')} value={r.method} disabled={!w} aria-label={t('route.method.label', { n })} onChange={(e) => edit(r.key, { method: e.target.value })}>
                               <option value="">{t('route.method.pick')}</option>
                               {r.method !== '' && !methodsFor(countries, r.country).some((m) => m.code === r.method) && <option value={r.method}>{methodLabel(countries, r.method, r.country)}</option>}
                               {methodsFor(countries, r.country).map((m) => (
@@ -416,8 +436,8 @@ export default function PaymentRouting() {
                               ))}
                             </select>
                           </td>
-                          <td>
-                            <select className="input input-sm" value={r.aggregator} disabled={!w} aria-label={t('route.aggregator.label', { n })} onChange={(e) => edit(r.key, { aggregator: e.target.value })}>
+                          <td data-label={t('route.col.aggregator')}>
+                            <select className="input input-sm" {...fieldProps(r.key, 'aggregator')} value={r.aggregator} disabled={!w} aria-label={t('route.aggregator.label', { n })} onChange={(e) => edit(r.key, { aggregator: e.target.value })}>
                               <option value="">{t('route.aggregator.pick')}</option>
                               {(aggs.data ?? []).map((a) => (
                                 <option key={a.code} value={a.code}>
@@ -426,8 +446,8 @@ export default function PaymentRouting() {
                               ))}
                             </select>
                           </td>
-                          <td>
-                            <select className="input input-sm" style={{ width: 120 }} value={String(r.priority)} disabled={!w} aria-label={t('route.priority.label', { n })} onChange={(e) => edit(r.key, { priority: Number(e.target.value) })}>
+                          <td data-label={t('route.col.priority')}>
+                            <select className="input input-sm" style={{ width: 120 }} {...fieldProps(r.key, 'priority')} value={String(r.priority)} disabled={!w} aria-label={t('route.priority.label', { n })} onChange={(e) => edit(r.key, { priority: Number(e.target.value) })}>
                               {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((p) => (
                                 <option key={p} value={p}>
                                   {p === 1 ? t('route.priority.first', { n: '1' }) : p === 9 ? t('route.priority.last', { n: '9' }) : p}
@@ -435,10 +455,10 @@ export default function PaymentRouting() {
                               ))}
                             </select>
                           </td>
-                          <td>
-                            <input className="input input-sm" style={{ width: 80 }} type="number" min={0} max={100} step={1} value={Number.isNaN(r.weight) ? '' : r.weight} disabled={!w} aria-label={t('route.weight.label', { n })} onChange={(e) => edit(r.key, { weight: e.target.value === '' ? NaN : Number(e.target.value) })} />
+                          <td data-label={t('route.col.weight')}>
+                            <input className="input input-sm" style={{ width: 80 }} {...fieldProps(r.key, 'weight')} type="number" min={0} max={100} step={1} value={Number.isNaN(r.weight) ? '' : r.weight} disabled={!w} aria-label={t('route.weight.label', { n })} onChange={(e) => edit(r.key, { weight: e.target.value === '' ? NaN : Number(e.target.value) })} />
                           </td>
-                          <td>
+                          <td data-label={t('route.col.enabled')}>
                             <input type="checkbox" checked={r.enabled} disabled={!w} aria-label={t('route.enabled.label', { n })} onChange={(e) => edit(r.key, { enabled: e.target.checked })} />
                           </td>
                           <td className="right">
@@ -474,7 +494,7 @@ export default function PaymentRouting() {
               </div>
             )}
             {errors.length > 0 && (
-              <div className="form-error" role="alert">
+              <div className="form-error" role="alert" id="routing-errors">
                 <p>{t('route.error.title')}</p>
                 <ul>
                   {errors.map((e) => (

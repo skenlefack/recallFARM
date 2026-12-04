@@ -3,7 +3,7 @@ import { aggApi } from '../../api/aggregators';
 import { Card, EmptyState, ErrorState, SkeletonRows } from '../../components/ui';
 import { dateTime } from '../../lib/format';
 import { t } from '../../lib/i18n';
-import { shortId } from './common';
+import { actorText } from './common';
 
 /** Libelle d'une action ; une action inconnue (API plus recente) reste lisible : « disjoncteur_ouvert » -> « Disjoncteur ouvert ». */
 export function actionLabel(action: string): string {
@@ -40,7 +40,7 @@ export default function JournalCard({ code }: { code: string }) {
                   <strong>{actionLabel(e.action)}</strong>
                   {e.version != null && ` · ${t('agg.journal.version', { n: String(e.version) })}`}
                   <span className="cell-sub">
-                    {t('agg.journal.by', { actor: e.actor_id ? shortId(e.actor_id) : t('agg.journal.system') })}
+                    {t('agg.journal.by', { actor: actorText(e.actor_id, e.actor_name) })}
                     {e.reason ? ` · ${e.reason}` : ''}
                   </span>
                 </span>

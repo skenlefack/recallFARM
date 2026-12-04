@@ -8,7 +8,7 @@ import { dateTime, money } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
-import { AggregatorStatePill, HealthCell, ReasonDialog, Row, aggregatorRights, tOr } from '../aggregators/common';
+import { AggregatorStatePill, HealthCell, ReasonDialog, Row, aggregatorRights, humanize, methodText, tOr } from '../aggregators/common';
 import CallbackCard from '../aggregators/CallbackCard';
 import JournalCard from '../aggregators/JournalCard';
 import SecretsCard from '../aggregators/SecretsCard';
@@ -92,7 +92,7 @@ export default function AggregatorDetail() {
           <Row label={t('agg.col.health')}>
             <HealthCell health={agg.health} />
           </Row>
-          <Row label={t('agg.col.methods')}>{agg.methods.join(', ') || '—'}</Row>
+          <Row label={t('agg.col.methods')}>{agg.methods.map(methodText).join(', ') || '—'}</Row>
           <Row label={t('agg.col.version')}>
             {agg.active_version ? t('agg.version.active', { n: String(agg.active_version) }) : t('agg.version.none')} · {agg.mode ? tOr(`agg.mode.${agg.mode}`, t('agg.mode.unknown')) : t('agg.mode.none')}
           </Row>
@@ -108,7 +108,7 @@ export default function AggregatorDetail() {
         ) : (
           <dl className="dl">
             {params.map(([k, v]) => (
-              <Row key={k} label={k}>
+              <Row key={k} label={`${tOr(`agg.param.${k}`, humanize(k))} (${k})`}>
                 <span className="mono">{v}</span>
               </Row>
             ))}

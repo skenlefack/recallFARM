@@ -58,7 +58,7 @@
   /* States */
   --amber-500: #F4B04F;
   --amber-600: #E0951A;
-  --amber-700: #B86E00;
+  --amber-700: #A15E00;  /* AA : 5,0 sur blanc (etait #B86E00, 4,0) */
   --amber-800: #9A5B00;
   --amber-50:  #FFF4E0;
   --amber-ink-bg: #2A1D14;
@@ -67,14 +67,14 @@
   --amber-ink-strong: #FBE3BE;
   --coral-500: #FF7D5C;
   --coral-600: #FF5A36;
-  --coral-700: #D4462A;
+  --coral-700: #B93A20;  /* AA : 5,7 sur blanc avec texte blanc, 5,1 sur coral-50 (etait #D4462A, 4,0) */
   --coral-50:  #FFF0EB;
 
   /* Admin light surface */
   --ink: #0B2540;
   --text-2: #3E5A74;
   --text-3: #5B7690;
-  --text-4: #7D93A8;
+  --text-4: #566C80;   /* AA : 5,4 sur blanc, 4,8 sur sable (etait #7D93A8, 3,2) */
   --line: #E6EDF5;
   --line-2: #E6EDF4;
   --line-strong: #C9D8E6;

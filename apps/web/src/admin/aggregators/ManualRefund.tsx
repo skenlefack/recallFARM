@@ -71,7 +71,13 @@ export default function ManualRefund({ payment, onClose, onDone }: { payment: Ad
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (bad.reason || bad.ref || bad.date || bad.future || keepProblem(keep) || m.isPending || sent.current) return;
+    if (bad.reason || bad.ref || bad.date || bad.future || keepProblem(keep)) {
+      // le focus va au premier champ en erreur, dans l'ordre de la fenetre
+      const first = bad.ref ? 'manual-ref' : bad.date || bad.future ? 'manual-date' : bad.reason ? 'manual-reason' : 'manual-keep-reason';
+      document.getElementById(first)?.focus();
+      return;
+    }
+    if (m.isPending || sent.current) return;
     sent.current = true; // un double clic ne part qu'une fois, avant meme le rendu suivant
     m.mutate();
   };

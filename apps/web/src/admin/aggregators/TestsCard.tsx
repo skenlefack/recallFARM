@@ -5,7 +5,7 @@ import { Card, Dialog, EmptyState, ErrorState, Pill, SkeletonRows } from '../../
 import { dateTime } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { ApiError } from '../../api/client';
-import { ActionError, TEST_RATE_WINDOW_S, newId, retrySeconds, tOr } from './common';
+import { ActionError, TEST_RATE_WINDOW_S, humanize, methodText, newId, retrySeconds, tOr } from './common';
 
 /** 429 PAY-AGG-TEST-RATE (5 tests par minute et par administrateur) : delai avant le prochain essai, en secondes (Retry-After, sinon la fenetre). Null pour toute autre erreur. */
 export function testRateDelay(e: unknown): number | null {
@@ -29,13 +29,17 @@ export function suggestedCurrency(params: Record<string, string>): string {
 
 const PHONE_RE = /^\+[1-9]\d{7,14}$/;
 
+/** Phrase humaine d'une etape de test : « Connexion reussie (240 ms) » ; en cas d'echec, la cause (erreur, reponse de l'agregateur, HTTP) suit. */
 export function stepText(s: TestStep): string {
-  const head = t(s.ok ? 'agg.step.ok' : 'agg.step.ko', { name: s.name });
+  const side = s.ok ? 'ok' : 'ko';
+  const head = tOr(`agg.step.human.${s.name}.${side}`, t(`agg.step.human.other.${side}`, { name: humanize(s.name).toLowerCase() }));
   const extra: string[] = [];
-  if (s.error) extra.push(t(`agg.step.error.${s.error}`));
-  if (s.outcome) extra.push(t(`agg.outcome.${s.outcome}`));
-  if (s.http_status) extra.push(`HTTP ${s.http_status}`);
-  if (s.latency_ms != null) extra.push(`${s.latency_ms} ms`);
+  if (!s.ok) {
+    if (s.error) extra.push(t(`agg.step.error.${s.error}`));
+    if (s.outcome) extra.push(t(`agg.outcome.${s.outcome}`));
+    if (s.http_status) extra.push(`HTTP ${s.http_status}`);
+  }
+  if (s.latency_ms != null) extra.push(t('agg.step.human.ms', { n: String(s.latency_ms) }));
   return extra.length ? `${head} (${extra.join(', ')})` : head;
 }
 
@@ -134,7 +138,7 @@ function PaidDialog({ agg, version, open, blocked, onClose, onResult, onRate }: 
           <select id="agg-paid-method" className="input" value={method} onChange={(e) => setMethod(e.target.value)} aria-invalid={!!err('method')}>
             {agg.methods.map((m) => (
               <option key={m} value={m}>
-                {m}
+                {methodText(m)}
               </option>
             ))}
           </select>

@@ -158,8 +158,9 @@ describe('fonctions pures du routage', () => {
     expect(localToday(new Date(2026, 0, 5))).toBe('2026-01-05');
   });
   it('libelles de couverture lisibles, doublons et messages de regles du contrat 0.6.0', () => {
-    expect(coverageLabel('*:mtn_momo')).toBe('Tous les pays · mtn momo'); // sans pack : le code lisible
-    expect(coverageLabel('CM:orange_money')).toMatch(/ · orange money$/);
+    expect(coverageLabel('*:mtn_momo')).toBe('Tous les pays · MTN Mobile Money'); // sans pack : repli statique, jamais le code
+    expect(coverageLabel('CM:orange_money')).toMatch(/ · Orange Money$/);
+    expect(coverageLabel('CM:moyen_inedit')).toMatch(/ · Moyen inedit$/); // moyen inconnu : le code rendu lisible
     expect(coverageLabel('CM:orange_money')).not.toContain('CM');
     const packs = [{ country: 'CM', pack_version: '1', methods: [{ code: 'orange_money', label: 'Orange Money' }] }];
     expect(coverageLabel('CM:orange_money', packs)).toMatch(/ · Orange Money$/); // libelle du pack
@@ -224,7 +225,7 @@ describe('ecran de routage', () => {
     await user.selectOptions(screen.getByLabelText('Moyen de la route 4'), 'carte');
     await user.selectOptions(screen.getByLabelText('Agrégateur de la route 4'), 'nokash');
     await user.click(save);
-    const dlg = await screen.findByRole('dialog', { name: 'Enregistrer le routage ?' });
+    const dlg = await screen.findByRole('dialog', { name: 'Enregistrer le routage ?' });
     await user.click(within(dlg).getByRole('button', { name: 'Enregistrer' }));
     expect(within(dlg).getByText(/au moins 3 caractères/)).toBeInTheDocument();
     await user.type(within(dlg).getByLabelText('Motif'), 'Ouverture de la carte');
@@ -500,7 +501,7 @@ describe('arret global', () => {
     const user = userEvent.setup();
     openAdmin('/admin/routage');
     await user.click(await screen.findByRole('button', { name: 'Arrêt global' }));
-    const dlg = await screen.findByRole('dialog', { name: 'Arrêter tous les paiements ?' });
+    const dlg = await screen.findByRole('dialog', { name: 'Arrêter tous les paiements ?' });
     await user.click(within(dlg).getByRole('button', { name: 'Arrêter tous les paiements' }));
     expect(within(dlg).getByText(/au moins 3 caractères/)).toBeInTheDocument();
     await user.type(within(dlg).getByLabelText('Motif'), 'Incident chez l’agrégateur');
@@ -509,7 +510,7 @@ describe('arret global', () => {
     expect(screen.getByText('Les nouveaux paiements sont arrêtés pour tous les agrégateurs.')).toBeInTheDocument();
     expect(screen.getByText(/Motif : Incident chez l’agrégateur/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Reprendre les paiements' }));
-    const d2 = await screen.findByRole('dialog', { name: 'Reprendre les paiements ?' });
+    const d2 = await screen.findByRole('dialog', { name: 'Reprendre les paiements ?' });
     await user.type(within(d2).getByLabelText('Motif'), 'Retour à la normale');
     await user.click(within(d2).getByRole('button', { name: 'Reprendre' }));
     expect(await screen.findByText('Paiements repris.')).toBeInTheDocument();
@@ -549,7 +550,7 @@ describe('creation depuis un modele', () => {
     await user.selectOptions(await within(dlg).findByLabelText('Modèle'), 'nokash');
     expect(within(dlg).getByLabelText('Nom affiché')).toHaveValue('NOKASH');
     expect(within(dlg).getByLabelText('Code')).toHaveValue('nokash-2'); // nokash existe deja
-    expect(within(dlg).getByText(/Moyens : mtn_momo, orange_money, carte/)).toBeInTheDocument();
+    expect(within(dlg).getByText(/Moyens : MTN Mobile Money, Orange Money, Carte bancaire/)).toBeInTheDocument();
     expect(within(dlg).getByText(/Une adresse IP sortante fixe/)).toBeInTheDocument();
     // les secrets ne sont pas saisis ici : listes seulement
     expect(within(dlg).getByText('Secrets à définir après la création')).toBeInTheDocument();
@@ -824,7 +825,7 @@ describe('accessibilite (axe-core, aucune violation serieuse)', () => {
     await expectNoSeriousViolations();
     await user.click(screen.getByRole('button', { name: 'Annuler' }));
     await user.click(screen.getByRole('button', { name: 'Arrêt global' }));
-    await screen.findByRole('dialog', { name: 'Arrêter tous les paiements ?' });
+    await screen.findByRole('dialog', { name: 'Arrêter tous les paiements ?' });
     await expectNoSeriousViolations();
   });
   it('routage en lecture seule (ops) et en arret global', async () => {

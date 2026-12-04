@@ -53,7 +53,7 @@ function NotificationRow({ n, onRead, pending }: { n: AdminNotification; onRead:
           ) : null}
         </span>
       </span>
-      <span>
+      <span style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <span className="mono muted">{dateTime(n.created_at)}</span>
         {!n.read_at && (
           <button type="button" className="btn btn-ghost btn-sm" disabled={pending} aria-label={t('notif.markread.label', { text })} onClick={() => onRead(n.id)}>

@@ -1,6 +1,7 @@
 import type { Aggregator } from '../../api/aggregators';
 import { Card, Pill, useToast } from '../../components/ui';
 import { t } from '../../lib/i18n';
+import { humanize, tOr } from './common';
 
 /** Ce que l'administrateur declare chez l'agregateur : adresses de rappel, IP sortantes, et hotes que nous appelons. */
 export default function CallbackCard({ agg }: { agg: Aggregator }) {
@@ -29,12 +30,12 @@ export default function CallbackCard({ agg }: { agg: Aggregator }) {
               {urls.map(([name, url]) => (
                 <li key={name}>
                   <span>
-                    <strong>{name}</strong>
+                    <strong>{tOr(`agg.callback.name.${name}`, humanize(name))}</strong> <span className="muted small mono">({name})</span>
                     <span className="cell-sub mono" data-testid={`agg-url-${name}`}>
                       {url}
                     </span>
                   </span>
-                  <button type="button" className="btn btn-ghost btn-sm" style={{ alignSelf: 'center', flexShrink: 0 }} onClick={() => copy(url)} aria-label={t('agg.callback.copy.label', { name })}>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => copy(url)} aria-label={t('agg.callback.copy.label', { name })}>
                     {t('agg.callback.copy')}
                   </button>
                 </li>

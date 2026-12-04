@@ -126,6 +126,8 @@ export interface JournalEntry {
   action: string;
   actor_id: string | null;
   actor_role?: string | null;
+  /** Nom affiche de l'auteur : absent du contrat 0.6.3 (demande W-A02-15) ; utilise s'il est donne. */
+  actor_name?: string | null;
   version?: number | null;
   reason?: string | null;
   diff?: Record<string, unknown> | null;
@@ -208,6 +210,7 @@ export interface RoutingJournalEntry {
   action: RoutingJournalAction | (string & {});
   actor_id: string | null;
   actor_role?: string | null;
+  actor_name?: string | null;
   reason?: string | null;
   diff?: Record<string, unknown> | null;
 }

@@ -6,6 +6,9 @@ import type { AdminCheckResult, AdminPayment, Me, Money, PaymentStatus, Reconcil
 import { Card, Dialog, EmptyState, ErrorState, FieldErrors, Pill, Seg, SkeletonRows, useToast } from '../../components/ui';
 import { dateShort, dateTime, money } from '../../lib/format';
 import { t } from '../../lib/i18n';
+import { aggApi } from '../../api/aggregators';
+import { AGGREGATORS_KEY } from './Aggregators';
+import { aggregatorRights, humanize, methodText, tOr } from '../aggregators/common';
 import { PAYMENT_STATUSES, PAYMENT_TONE, type PayStatus } from '../../lib/payment';
 import { useAuth } from '../auth';
 import ManualRefund from '../aggregators/ManualRefund';
@@ -75,7 +78,7 @@ export function eventsOf(p: AdminPayment): PayEvent[] {
   if (p.refund) {
     if (p.refund.requested_at) ev.push({ at: p.refund.requested_at, text: t('padm.event.refund_requested', { reason: p.refund.reason ?? '—' }) });
     if (p.refund.done_at) ev.push({ at: p.refund.done_at, text: t('padm.event.refund_done') });
-    else if (p.refund.status) ev.push({ at: null, text: t('padm.event.refund_status', { status: p.refund.status }) });
+    else if (p.refund.status) ev.push({ at: null, text: t('padm.event.refund_status', { status: tOr(`padm.refund.status.${p.refund.status}`, humanize(p.refund.status)) }) });
   }
   if (p.poll?.next_at && ['en_attente', 'a_verifier', 'initie'].includes(p.status)) ev.push({ at: p.poll.next_at, text: t('padm.event.poll_next') });
   // les evenements sans date restent en fin de liste, les autres par date
@@ -123,7 +126,11 @@ function RefundDialog({ payment, retry, onClose, onDone }: { payment: AdminPayme
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (tooShort || (!locked && keepProblem(keep)) || m.isPending) return;
+    if (tooShort || (!locked && keepProblem(keep))) {
+      document.getElementById(tooShort ? 'refund-reason' : 'refund-keep-reason')?.focus(); // le focus va au champ en erreur
+      return;
+    }
+    if (m.isPending) return;
     m.mutate();
   };
   const close = () => {
@@ -189,6 +196,8 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
   const { me } = useAuth();
   const rights = paymentRights(me);
   const qc = useQueryClient();
+  // nom affiche de l'agregateur (le code technique n'est qu'un repli) : seulement pour qui peut lire la liste des agregateurs
+  const aggs = useQuery({ queryKey: AGGREGATORS_KEY, queryFn: aggApi.list, select: (x) => x.data ?? [], enabled: aggregatorRights(me).read });
   const toast = useToast();
   const [refunding, setRefunding] = useState<AdminPayment | null>(null);
   const [manual, setManual] = useState<AdminPayment | null>(null);
@@ -246,10 +255,6 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
           <div className="stack">
             <dl className="dl">
               <div>
-                <dt>{t('padm.detail.id')}</dt>
-                <dd className="mono">{p.id}</dd>
-              </div>
-              <div>
                 <dt>{t('padm.detail.status')}</dt>
                 <dd>
                   <StatusPill status={p.status} />
@@ -265,11 +270,11 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
               </div>
               <div>
                 <dt>{t('padm.detail.method')}</dt>
-                <dd>{p.method ?? t('padm.detail.none')}</dd>
+                <dd>{p.method ? methodText(p.method) : t('padm.detail.none')}</dd>
               </div>
               <div>
                 <dt>{t('padm.detail.connector')}</dt>
-                <dd>{p.connector ?? t('padm.detail.none')}</dd>
+                <dd>{p.connector ? (aggs.data?.find((a) => a.code === p.connector)?.label ?? humanize(p.connector)) : t('padm.detail.none')}</dd>
               </div>
               <div>
                 <dt>{t('padm.detail.ref')}</dt>
@@ -279,6 +284,12 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
                 <dt>{t('padm.detail.payer')}</dt>
                 <dd>
                   {t(`padm.payer.${p.payer_type}`)} <span className="mono">{shortId(p.payer_id)}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>{t('agg.detail.ref')}</dt>
+                <dd className="mono" style={{ overflowWrap: 'anywhere' }}>
+                  {p.id}
                 </dd>
               </div>
             </dl>
@@ -413,7 +424,7 @@ function PaymentsList() {
                     </td>
                     <td>{[p.plan, p.period].filter(Boolean).join(' · ') || '—'}</td>
                     <td className="num">{amountOf(p.amount)}</td>
-                    <td>{p.method ?? '—'}</td>
+                    <td>{p.method ? methodText(p.method) : '—'}</td>
                     <td>
                       <StatusPill status={p.status} />
                     </td>

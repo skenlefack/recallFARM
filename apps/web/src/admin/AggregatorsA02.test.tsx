@@ -1,4 +1,5 @@
 /** Tests du lot A-02 (contrat paiement 0.6.1, ADR-017) : W-A02-1 a W-A02-11. */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -15,7 +16,7 @@ import { effectText } from './aggregators/KeepSubscription';
 import { diffRoutes, routingActionLabel } from './aggregators/RoutingJournalCard';
 import { testRateDelay } from './aggregators/TestsCard';
 import { badgeInterval, notificationText, unreadLabel, unreadLive } from './pages/Notifications';
-import { countryName } from './aggregators/common';
+import { actorText, countryName, methodText } from './aggregators/common';
 import { warningText } from './pages/PaymentRouting';
 import { actionLabel } from './aggregators/JournalCard';
 import { AGG_EN, AGG_FR } from './aggregators/i18n';
@@ -327,7 +328,7 @@ describe('W-A02-5 : lignes du fichier en lecture seule dans la liste des agregat
     openAdmin('/admin/agregateurs');
     const file = within(await screen.findByRole('table')).getByRole('row', { name: /campay/ });
     expect(within(file).getByText('Par défaut')).toBeInTheDocument();
-    expect(within(file).getByText(/\*:mtn_momo/)).toBeInTheDocument();
+    expect(within(file).getByText(/Tous les pays · MTN Mobile Money/)).toBeInTheDocument();
   });
 
   it('ops : la ligne fichier n’a pas non plus d’action', async () => {
@@ -395,7 +396,7 @@ describe('W-A02-6 : 409 PAY-AGG-CODE', () => {
       return mockTransport(m, u, i);
     });
     await user.click(within(dlg).getByRole('button', { name: 'Créer le brouillon' }));
-    const confirm = await screen.findByRole('dialog', { name: 'Remplacer le connecteur du fichier ?' });
+    const confirm = await screen.findByRole('dialog', { name: 'Remplacer le connecteur du fichier ?' });
     expect(confirm).toHaveTextContent('Le connecteur du fichier campay ne sera plus utilisé ; ses moyens de paiement ferment jusqu’à l’activation et l’écriture de la table de routage.');
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).not.toHaveProperty('mask_file_connector');
@@ -415,7 +416,7 @@ describe('W-A02-6 : 409 PAY-AGG-CODE', () => {
       return mockTransport(m, u, i);
     });
     await user.click(within(dlg).getByRole('button', { name: 'Créer le brouillon' }));
-    const confirm = await screen.findByRole('dialog', { name: 'Remplacer le connecteur du fichier ?' });
+    const confirm = await screen.findByRole('dialog', { name: 'Remplacer le connecteur du fichier ?' });
     await user.click(within(confirm).getByRole('button', { name: 'Changer le code' }));
     const back = await screen.findByRole('dialog', { name: 'Nouvel agrégateur' });
     expect(within(back).getByLabelText('Code')).toHaveValue('campay');
@@ -584,7 +585,7 @@ describe('W-A02-11 : garder l’abonnement au remboursement, effet sur l’abonn
   it('remboursement automatique : meme case, meme phrase, champs envoyes, effet « gardes » avec le motif', async () => {
     const { user, detail } = await openDetail();
     await user.click(within(detail).getByRole('button', { name: 'Rembourser' }));
-    const dlg = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
+    const dlg = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
     expect(within(dlg).getByText('Par défaut, la période payée est retirée de l’abonnement.')).toBeInTheDocument();
     await user.type(within(dlg).getByLabelText('Motif du remboursement'), 'Double paiement constaté');
     await user.click(within(dlg).getByRole('checkbox', { name: 'Garder l’abonnement (geste commercial)' }));
@@ -1077,7 +1078,7 @@ describe('W-A02-14 : relance d’un remboursement, le choix « garder l’abonne
     openAdmin('/admin/paiements');
     const detail = await openPaymentById(user, 'remboursement_en_cours', id);
     await user.click(within(detail).getByRole('button', { name: 'Relancer le remboursement' }));
-    return { user, dlg: await screen.findByRole('dialog', { name: 'Relancer ce remboursement ?' }) };
+    return { user, dlg: await screen.findByRole('dialog', { name: 'Relancer ce remboursement ?' }) };
   }
   const capture = (): Record<string, unknown>[] => {
     const bodies: Record<string, unknown>[] = [];
@@ -1128,7 +1129,7 @@ describe('W-A02-14 : relance d’un remboursement, le choix « garder l’abonne
     expect(box).toBeChecked(); // le choix enregistre remplace l'affichage
     expect(box).toBeDisabled();
     expect(within(dlg).getByText('Motif : Geste de la direction')).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Relancer ce remboursement ?' })).toBeInTheDocument(); // reste ouverte
+    expect(screen.getByRole('dialog', { name: 'Relancer ce remboursement ?' })).toBeInTheDocument(); // reste ouverte
     await expectNoSeriousViolations();
     await user.click(within(dlg).getByRole('button', { name: 'Relancer le remboursement' }));
     await screen.findByText('Remboursement effectué.');
@@ -1150,5 +1151,173 @@ describe('W-A02-14 : relance d’un remboursement, le choix « garder l’abonne
     setLocale('en');
     expect(t('padm.keep.changed', { choice: 'x' })).toMatch(/Retry without changing it/);
     expect(Object.keys(AGG_EN).filter((k) => k.startsWith('padm.keep.')).sort()).toEqual(Object.keys(AGG_FR).filter((k) => k.startsWith('padm.keep.')).sort());
+  });
+});
+
+/* ------------------------------------------------------------------ revue UX (fidelite et accessibilite) */
+describe('revue UX : textes humains (M3)', () => {
+  it('moyens : repli statique puis code lisible, jamais le code brut', () => {
+    expect(methodText('mtn_momo')).toBe('MTN Mobile Money');
+    expect(methodText('orange_money')).toBe('Orange Money');
+    expect(methodText('moyen_inedit')).toBe('Moyen inedit');
+    setLocale('en');
+    expect(methodText('carte')).toBe('Bank card');
+  });
+
+  it('liste des paiements et fiche : moyen en clair, nom de l’agregateur, statut du remboursement, reference technique en fin de fiche', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/paiements');
+    const table = await screen.findByRole('table', { name: 'Liste des paiements' });
+    expect(table.textContent).not.toMatch(/mtn_momo|orange_money/);
+    expect(table.textContent).toMatch(/MTN Mobile Money/);
+    const fiche = await openPaymentById(user, 'remboursement_en_cours', '00000000-0000-4000-8000-0000000000a7');
+    expect(within(fiche).getByText('Référence technique')).toBeInTheDocument();
+    expect(fiche.textContent).not.toMatch(/mtn_momo|a_verifier|en_attente/);
+    expect(within(fiche).queryByText('Identifiant')).not.toBeInTheDocument();
+  });
+
+  it('liste des agregateurs : moyens et routes en clair', async () => {
+    openAdmin('/admin/agregateurs');
+    const table = await screen.findByRole('table', { name: /agrégateurs de paiement/i });
+    const nokash = within(table).getByRole('row', { name: /NOKASH/ });
+    expect(nokash.textContent).not.toMatch(/mtn_momo|orange_money|\*:|CM:/);
+    expect(nokash.textContent).toMatch(/Tous les pays · MTN Mobile Money/);
+  });
+
+  it('journaux : « un administrateur » et un identifiant court, le nom quand l’API le donne', async () => {
+    expect(actorText('u-690000-xyz', null)).toBe('un administrateur (u-690000)');
+    expect(actorText('u-690000-xyz', 'Awa K.')).toBe('Awa K.');
+    expect(actorText(null)).toBe('le système');
+    openAdmin('/admin/routage');
+    const journal = (await screen.findByText('Table de routage remplacée')).closest('section') as HTMLElement;
+    expect(journal.textContent).toMatch(/par un administrateur \(u-admin2\)/);
+    expect(journal.textContent).not.toMatch(/par u-/);
+  });
+
+  it('fiche agregateur : le test de connexion se lit comme une phrase, les rappels ont un nom humain', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/agregateurs/nokash');
+    await screen.findByRole('heading', { name: 'Secrets' });
+    expect(screen.getByText('Paiement')).toBeInTheDocument();
+    expect(screen.getByText('Remboursement')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Tester la connexion' }));
+    await screen.findByText('Connexion réussie (180 ms)');
+    expect(document.body.textContent).not.toMatch(/probe : ok/);
+  });
+});
+
+describe('revue UX : champs en erreur et focus (M5)', () => {
+  it('routage : aria-invalid et aria-describedby sur le champ en erreur, focus sur le premier', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/routage');
+    await screen.findByRole('table', { name: /routes de paiement par pays/i });
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
+    const method = screen.getByLabelText('Moyen de la route 4');
+    const agg = screen.getByLabelText('Agrégateur de la route 4');
+    expect(method).toHaveAttribute('aria-invalid', 'true');
+    expect(method).toHaveAttribute('aria-describedby', 'routing-errors');
+    expect(agg).toHaveAttribute('aria-invalid', 'true');
+    expect(method).toHaveFocus(); // premier champ en erreur
+    expect(screen.getByLabelText('Pays de la route 4')).not.toHaveAttribute('aria-invalid');
+    expect(document.getElementById('routing-errors')).not.toBeNull();
+    await user.selectOptions(method, 'carte'); // corrige : plus en erreur
+    expect(method).not.toHaveAttribute('aria-invalid');
+    expect(agg).toHaveAttribute('aria-invalid', 'true');
+    await expectNoSeriousViolations();
+  });
+
+  it('remboursement manuel : le focus va au premier champ en erreur', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/paiements');
+    await user.selectOptions(await screen.findByLabelText('Statut'), 'confirme');
+    await user.click(await screen.findByRole('button', { name: /Détails du paiement/ }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remboursement manuel' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Remboursement manuel' });
+    await user.click(within(dlg).getByRole('button', { name: 'Enregistrer le remboursement' }));
+    expect(within(dlg).getByLabelText('Référence du versement')).toHaveFocus();
+    await user.type(within(dlg).getByLabelText('Référence du versement'), 'NK-F-1');
+    await user.click(within(dlg).getByRole('button', { name: 'Enregistrer le remboursement' }));
+    expect(within(dlg).getByLabelText('Date du versement')).toHaveFocus();
+  });
+
+  it('remboursement automatique : le focus va au motif en erreur, puis au motif du geste commercial', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/paiements');
+    await user.selectOptions(await screen.findByLabelText('Statut'), 'confirme');
+    await user.click(await screen.findByRole('button', { name: /Détails du paiement/ }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Rembourser' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
+    await user.click(within(dlg).getByRole('button', { name: 'Confirmer le remboursement' }));
+    expect(within(dlg).getByLabelText('Motif du remboursement')).toHaveFocus();
+    await user.type(within(dlg).getByLabelText('Motif du remboursement'), 'Double paiement');
+    await user.click(within(dlg).getByRole('checkbox', { name: 'Garder l’abonnement (geste commercial)' }));
+    await user.click(within(dlg).getByRole('button', { name: 'Confirmer le remboursement' }));
+    expect(within(dlg).getByLabelText('Motif du geste commercial')).toHaveFocus();
+  });
+
+  it('creation : « Ce champ est requis. » n’apparait qu’apres un essai, pas a l’ouverture', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/agregateurs');
+    await user.click(await screen.findByRole('button', { name: 'Nouvel agrégateur' }));
+    const dlg = await screen.findByRole('dialog');
+    await user.selectOptions(await within(dlg).findByLabelText('Modèle'), 'nokash');
+    expect(within(dlg).queryByText('Ce champ est requis.')).not.toBeInTheDocument();
+    await user.click(within(dlg).getByRole('button', { name: 'Créer le brouillon' }));
+    expect(within(dlg).getByText('Ce champ est requis.')).toBeInTheDocument();
+  });
+});
+
+describe('revue UX : feuilles de style (B1, M1, M2, m4)', () => {
+  const css = (file: string) => readFileSync(`src/styles/${file}`, 'utf8').split(String.fromCharCode(13)).join('');
+  const lum = (h: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a: string, b: string) => {
+    const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+    return (x + 0.05) / (y + 0.05);
+  };
+  const token = (name: string) => new RegExp(`--${name}:\\s*(#[0-9A-Fa-f]{6})`).exec(css('tokens.css'))![1];
+
+  it('B1 : les listes a deux colonnes passent a la ligne, les URL se coupent, le bouton prend sa ligne sur mobile', () => {
+    const c = css('admin.css');
+    expect(c).toMatch(/\.list-rows > li \{[^}]*flex-wrap: wrap/);
+    expect(c).toMatch(/\.list-rows \.mono \{[^}]*overflow-wrap: anywhere/);
+    expect(c).toMatch(/\.list-rows > li > \.btn \{[^}]*flex-basis: 100%/);
+  });
+
+  it('M1 : sur mobile le titre passe a la ligne sur sa propre ligne et le sous-titre est masque', () => {
+    const c = css('admin.css');
+    const mobile = c.slice(c.indexOf('@media (max-width: 640px)'));
+    expect(mobile).toMatch(/\.header-title \{[^}]*flex-basis: 100%/);
+    expect(mobile).toMatch(/\.header-title h1 \{[^}]*white-space: normal/);
+    expect(mobile).toMatch(/\.header-sub \{[^}]*display: none/);
+  });
+
+  it('M2 : contrastes AA des jetons corriges (texte 4,5 minimum)', () => {
+    expect(ratio(token('text-4'), '#FFFFFF')).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(token('text-4'), '#F3F1EA')).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(token('coral-700'), '#FFFFFF')).toBeGreaterThanOrEqual(4.5); // bouton dangereux (texte blanc) et message d'erreur
+    expect(ratio(token('coral-700'), token('coral-50'))).toBeGreaterThanOrEqual(4.5); // pastille critique
+    expect(ratio(token('amber-700'), '#FFFFFF')).toBeGreaterThanOrEqual(4.5);
+    expect(ratio('#0670C2', '#FFFFFF')).toBeGreaterThanOrEqual(4.5); // bouton principal
+    expect(css('admin.css')).toMatch(/\.btn-primary \{\s*background: #0670c2/);
+    expect(ratio('#2A1D14', token('amber-600'))).toBeGreaterThanOrEqual(4.5); // pastille ambre
+    expect(ratio('#2A0F08', token('coral-600'))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('m4 : les champs d’une route ont une etiquette visible sur mobile (data-label + regle)', async () => {
+    openAdmin('/admin/routage');
+    const table = await screen.findByRole('table', { name: /routes de paiement par pays/i });
+    const cells = within(table).getAllByRole('cell').filter((c) => c.hasAttribute('data-label'));
+    expect(cells.slice(0, 6).map((c) => c.getAttribute('data-label'))).toEqual(['Pays', 'Moyen', 'Agrégateur', 'Priorité', 'Poids', 'Active']);
+    expect(css('admin.css')).toMatch(/\.table-stack td\[data-label\]::before/);
+  });
+
+  it('m2 : espace insecable avant « ? » dans les titres de dialogue', () => {
+    expect(t('route.save.title')).toBe('Enregistrer le routage ?');
+    expect(t('padm.refund.title')).toBe('Rembourser ce paiement ?');
+    expect(t('agg.create.mask.title')).toBe('Remplacer le connecteur du fichier ?');
   });
 });

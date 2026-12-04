@@ -8,7 +8,7 @@ import { dateTime } from '../../lib/format';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
 import CreateAggregator from '../aggregators/CreateAggregator';
-import { AggregatorStatePill, HealthCell, ReasonDialog, aggregatorRights, tOr } from '../aggregators/common';
+import { AggregatorStatePill, HealthCell, ReasonDialog, aggregatorRights, coverageLabel, methodText, tOr } from '../aggregators/common';
 
 export const AGGREGATORS_KEY = ['admin-aggregators'] as const;
 
@@ -16,8 +16,8 @@ export const AGGREGATORS_KEY = ['admin-aggregators'] as const;
 function MethodsCell({ a }: { a: AggregatorSummary }) {
   return (
     <>
-      {a.methods.length ? a.methods.join(', ') : '—'}
-      {a.routed_for.length > 0 && <span className="cell-sub mono">{a.routed_for.join(' · ')}</span>}
+      {a.methods.length ? a.methods.map(methodText).join(', ') : '—'}
+      {a.routed_for.length > 0 && <span className="cell-sub">{a.routed_for.map((k) => coverageLabel(k)).join(' · ')}</span>}
     </>
   );
 }

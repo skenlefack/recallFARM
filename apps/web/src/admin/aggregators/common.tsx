@@ -60,8 +60,28 @@ export function countryName(code: string): string {
 export function methodLabel(countries: CountryMethods[], method: string, country?: string | null): string {
   const inCountry = country ? countries.find((c) => c.country === country)?.methods.find((m) => m.code === method) : undefined;
   const any = inCountry ?? countries.flatMap((c) => c.methods).find((m) => m.code === method);
-  return any?.label ?? method.replace(/_/g, ' ');
+  return any?.label ?? methodText(method);
 }
+
+/** Code lisible : « agregateur_cm » -> « Agregateur cm ». Dernier repli, jamais un code brut. */
+export const humanize = (code: string): string => {
+  const w = code.replace(/[_-]+/g, ' ').trim();
+  return w ? w[0].toUpperCase() + w.slice(1) : '—';
+};
+
+/** Libelle d'un moyen de paiement quand les packs ne sont pas a portee : petit repli statique (`method.*`), sinon le code rendu lisible. */
+export const methodText = (code: string): string => tOr(`method.${code}`, humanize(code));
+
+/** Texte lisible d'une cle « pays:moyen » : « Tous les pays · MTN Mobile Money » ou « Cameroun · Orange Money ». */
+export function coverageLabel(key: string, countries: CountryMethods[] = []): string {
+  const i = key.indexOf(':');
+  const country = key.slice(0, i);
+  const method = methodLabel(countries, key.slice(i + 1), country === '*' ? null : country);
+  return country === '*' ? t('route.cover.all', { method }) : t('route.cover.one', { country: countryName(country), method });
+}
+
+/** Auteur d'une ligne de journal : le nom si l'API le donne, sinon « un administrateur » et un identifiant court ; sans auteur, le systeme. */
+export const actorText = (id: string | null | undefined, name?: string | null): string => (name ? t('agg.actor.named', { name }) : id ? t('agg.actor.admin', { id: id.slice(0, 8) }) : t('agg.journal.system'));
 
 export const shortId = (id: string | null | undefined) => (id ? id.slice(0, 8) : '—');
 

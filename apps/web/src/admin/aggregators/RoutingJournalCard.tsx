@@ -5,7 +5,7 @@ import { routingApi, type CountryMethods, type Route, type RoutingJournalEntry }
 import { Card, EmptyState, ErrorState, SkeletonRows } from '../../components/ui';
 import { dateTime } from '../../lib/format';
 import { t } from '../../lib/i18n';
-import { countryName, methodLabel, shortId, tOr } from './common';
+import { actorText, countryName, methodLabel, tOr } from './common';
 
 /** Libelle d'une action du journal du routage ; une action inconnue (serveur plus recent) reste lisible. */
 export function routingActionLabel(action: string): string {
@@ -48,7 +48,7 @@ function Entry({ e, countries }: { e: RoutingJournalEntry; countries: CountryMet
       <span>
         <strong>{routingActionLabel(e.action)}</strong>
         <span className="cell-sub">
-          {t('agg.journal.by', { actor: e.actor_id ? shortId(e.actor_id) : t('agg.journal.system') })}
+          {t('agg.journal.by', { actor: actorText(e.actor_id, e.actor_name) })}
           {e.reason ? ` · ${e.reason}` : ''}
         </span>
         {e.action === 'routage_remplace' && before && after && (

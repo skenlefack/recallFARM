@@ -1,11 +1,12 @@
 import { NOTIF_EN, NOTIF_FR } from './notif-i18n';
+import { HUMAN_EN, HUMAN_FR } from './human-i18n';
 import { REFUND_EN, REFUND_FR } from './refund-i18n';
 
 /** Textes du routage, de l'arret global, de la creation depuis un modele et du remboursement manuel (ADR-017, W-03). Fusionnes dans AGG_FR et AGG_EN. */
 export const ROUTING_FR: Record<string, string> = {
   'route.nav': 'Routage',
-  'route.title': 'Routage des paiements',
-  'route.subtitle': 'Quel agrégateur encaisse, pour quel pays et quel moyen',
+  'route.title': 'Routage',
+  'route.subtitle': 'Qui encaisse, par pays et moyen',
   'route.denied.title': 'Accès réservé',
   'route.denied.body': 'Le routage des paiements est réservé à l’administration de la plateforme.',
   'route.back': 'Retour aux agrégateurs',
@@ -54,7 +55,7 @@ export const ROUTING_FR: Record<string, string> = {
   'route.error.aggregator': 'choisissez un agrégateur',
   'route.error.weight': 'le poids est un nombre entier de 0 à 100',
   'route.error.priority': 'la priorité va de 1 à 9',
-  'route.save.title': 'Enregistrer le routage ?',
+  'route.save.title': 'Enregistrer le routage ?',
   'route.save.body': 'Les nouveaux paiements suivront cette table dès maintenant. Les paiements déjà lancés restent chez leur agrégateur.',
   'route.save.confirm': 'Enregistrer',
   'route.save.done': 'Routage enregistré.',
@@ -71,12 +72,12 @@ export const ROUTING_FR: Record<string, string> = {
   'route.halt.inactive': 'Les nouveaux paiements passent normalement.',
   'route.halt.help': 'Les rappels, les statuts et les remboursements continuent.',
   'route.halt.button': 'Arrêt global',
-  'route.halt.dialog.title': 'Arrêter tous les paiements ?',
+  'route.halt.dialog.title': 'Arrêter tous les paiements ?',
   'route.halt.dialog.body': 'Aucun nouveau paiement ne sera accepté, quel que soit l’agrégateur. Les rappels, les statuts et les remboursements continuent.',
   'route.halt.confirm': 'Arrêter tous les paiements',
   'route.halt.done': 'Paiements arrêtés.',
   'route.resume.button': 'Reprendre les paiements',
-  'route.resume.dialog.title': 'Reprendre les paiements ?',
+  'route.resume.dialog.title': 'Reprendre les paiements ?',
   'route.resume.dialog.body': 'Les nouveaux paiements repasseront par la table de routage.',
   'route.resume.confirm': 'Reprendre',
   'route.resume.done': 'Paiements repris.',
@@ -177,10 +178,10 @@ export const ROUTING_FR: Record<string, string> = {
   'route.journal.line': '{country} · {method} → {aggregator} (priorité {priority}, poids {weight}{off})',
   'route.journal.off': ', désactivée',
   'agg.masks': 'Remplace le connecteur du fichier',
-  'agg.file.readonly': 'Lecture seule : défini dans la configuration du serveur, sans fiche ni action.',
+  'agg.file.readonly': 'Lecture seule.',
   'agg.unavailable.descripteur_invalide': 'Descripteur actif refusé au chargement',
   'agg.create.code.taken': 'Ce code est déjà pris par un agrégateur de la base (même archivé) : choisissez-en un autre.',
-  'agg.create.mask.title': 'Remplacer le connecteur du fichier ?',
+  'agg.create.mask.title': 'Remplacer le connecteur du fichier ?',
   'agg.create.mask.body': 'Le connecteur du fichier {code} ne sera plus utilisé ; ses moyens de paiement ferment jusqu’à l’activation et l’écriture de la table de routage.',
   'agg.create.mask.confirm': 'Remplacer et créer',
   'agg.create.mask.cancel': 'Changer le code',
@@ -191,12 +192,13 @@ export const ROUTING_FR: Record<string, string> = {
   'route.empty.file': 'Aucune route n’est enregistrée ici : le routage du fichier ci-dessous s’applique encore. La première table enregistrée le remplace.',
   ...NOTIF_FR,
   ...REFUND_FR,
+  ...HUMAN_FR,
 };
 
 export const ROUTING_EN: Record<string, string> = {
   'route.nav': 'Routing',
-  'route.title': 'Payment routing',
-  'route.subtitle': 'Which aggregator collects, for which country and method',
+  'route.title': 'Routing',
+  'route.subtitle': 'Who collects, by country and method',
   'route.denied.title': 'Restricted access',
   'route.denied.body': 'Payment routing is restricted to platform administration.',
   'route.back': 'Back to aggregators',
@@ -368,7 +370,7 @@ export const ROUTING_EN: Record<string, string> = {
   'route.journal.line': '{country} · {method} → {aggregator} (priority {priority}, weight {weight}{off})',
   'route.journal.off': ', disabled',
   'agg.masks': 'Replaces the file connector',
-  'agg.file.readonly': 'Read only: defined in the server configuration, no page and no action.',
+  'agg.file.readonly': 'Read only.',
   'agg.unavailable.descripteur_invalide': 'Active descriptor refused at load',
   'agg.create.code.taken': 'This code is already taken by an aggregator in the database (even archived): choose another.',
   'agg.create.mask.title': 'Replace the file connector?',
@@ -382,4 +384,5 @@ export const ROUTING_EN: Record<string, string> = {
   'route.empty.file': 'No route is saved here: the file routing below still applies. The first table saved replaces it.',
   ...NOTIF_EN,
   ...REFUND_EN,
+  ...HUMAN_EN,
 };
