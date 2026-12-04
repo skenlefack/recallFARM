@@ -646,9 +646,9 @@ Les agrégateurs (NOKASH par défaut) se décrivent dans l'administration ; leur
 **clé maîtresse** (KEK) tenue dans un **fichier** monté dans le conteneur `api` seulement. Sans cette clé, l'API démarre mais
 les agrégateurs de la base sont **indisponibles** (nouveaux paiements 422 `PAY-SUSPENDED`, bandeau admin) : aucun repli
 automatique vers un autre agrégateur (décision PO Q-PAY-18), aucun repli sur l'environnement (Q-PAY-19). Le simulateur et les
-connecteurs du fichier `providers.json` ne sont pas touchés. Le format exact du trousseau vient de S-01 : celui de
-`infra/scripts/payment-keyring.sh` est provisoire (JSON `{"version":1,"active":"k1","keys":[{"kid","key","created"}]}`, clés
-de 32 octets en base64) et se règle à un seul endroit du script.
+connecteurs du fichier `providers.json` ne sont pas touchés. Format du trousseau : `rf-keyring-v1`
+(JSON `{"format":"rf-keyring-v1","active":"<kid>","keys":[{"kid","key"}]}`, clés de 32 octets en base64), défini par S-01 en tête de
+`apps/api/src/common/security/secret-box.ts` ; l'API refuse un fichier aux droits plus larges que 0400/0440/0600/0640.
 
 ### 10.1 Variables de déploiement (`.env`, aucune valeur secrète)
 | Variable | Rôle | Défaut |
@@ -671,7 +671,7 @@ sudo bash infra/scripts/payment-keyring.sh init /etc/recallfarm/payment-keyring.
 echo 'PAYMENT_KEYRING_HOST_FILE=/etc/recallfarm/payment-keyring.json' >> .env
 bash infra/deploy/infomaniak/check-env.sh .env                                         # refuse un fichier absent ou mal protégé
 docker compose up -d api                                                               # recréé : le montage change
-# GET /v1/admin/payment-secrets/keyring (jeton platform_admin) : kid seulement, ici k1
+# GET /v1/admin/payment-secrets/keyring (jeton platform_admin) : kid seulement, ici `kek-AAAA-MM-JJ`
 ```
 **Tout de suite après** : séquestre (10.5). Les sauvegardes du serveur (`pg_dump`, pgBackRest) ne contiennent PAS la clé : c'est voulu
 (la base seule ne suffit pas à lire les secrets), mais la clé est donc à conserver à part. Le fichier n'est ni dans le dépôt ni dans
@@ -679,22 +679,26 @@ l'archive de `deploy.sh`.
 
 ### 10.3 RB-11 Rotation de la clé maîtresse, puis retrait de l'ancienne
 Rythme : annuel et après tout départ d'un détenteur (Q-PAY-13, recommandation). Une rotation n'interrompt aucun paiement.
-1. `sudo bash infra/scripts/payment-keyring.sh rotate /etc/recallfarm/payment-keyring.json` : ajoute `k2` et la rend active, **garde `k1`**.
+`secrets-rewrap` est `apps/api/scripts/secrets-rewrap.ts` (S-01) ; il se lance depuis une copie du dépôt (`cd apps/api && npm ci`) avec
+`PAYMENT_SECRETS_KEYRING_FILE` (le trousseau) et `DATABASE_URL` du rôle propriétaire **passés à la commande, jamais écrits dans `.env`** :
+`node -r ts-node/register/transpile-only scripts/secrets-rewrap.ts <option>`. Il n'est pas dans l'image de l'API (demande en requests.md).
+1. `sudo bash infra/scripts/payment-keyring.sh rotate /etc/recallfarm/payment-keyring.json` : ajoute une clé (`kek-AAAA-MM-JJ`) et la rend active, **garde l'ancienne**.
 2. `docker compose up -d --force-recreate api` (le fichier est lu au démarrage).
-3. Ré-envelopper : `secrets:rewrap` (ADR-017 D1, route de S-04) ré-enveloppe les clés de données et recalcule les HMAC d'intégrité avec `k2`.
-4. Vérifier : `GET /v1/admin/payment-secrets/keyring` affiche **0 secret et 0 version** sous `k1`.
-5. Retirer : `sudo bash infra/scripts/payment-keyring.sh retire /etc/recallfarm/payment-keyring.json k1`, puis `up -d --force-recreate api`.
-6. Remplacer la copie du séquestre (10.5) et détruire l'ancienne selon la politique du coffre.
+3. `secrets-rewrap` (simulation), puis `secrets-rewrap --apply` : ré-enveloppe les clés de données et **re-signe les HMAC d'intégrité des versions** avec la clé active, dans une transaction ; code 2 si une ligne est altérée ou sous une clé absente (rien n'est alors re-signé pour elle).
+4. `secrets-rewrap --usage` doit afficher **0 secret et 0 version** sous l'ancienne clé (`GET /v1/admin/payment-secrets/keyring` aussi).
+5. `secrets-rewrap --retire <ancien kid> --out /etc/recallfarm/payment-keyring.new.json` : écrit un nouveau trousseau sans l'ancienne clé ; refuse (code 3) si la clé est active ou encore utilisée.
+6. `sudo bash infra/scripts/payment-keyring.sh install /etc/recallfarm/payment-keyring.new.json /etc/recallfarm/payment-keyring.json`, supprimer le `.new.json`, `docker compose up -d --force-recreate api`.
+7. Remplacer la copie du séquestre (10.5) et détruire l'ancienne selon la politique du coffre.
 
-Ne jamais retirer `k1` tant que l'étape 4 n'affiche pas 0 : les secrets et versions encore liés à `k1` deviendraient indisponibles.
-Retour arrière avant l'étape 5 : rien à faire (`k1` est toujours là, l'API déchiffre avec l'une ou l'autre).
+Chaque `--apply` et `--retire` est journalisé dans `audit_log` (kid et compteurs, sans valeur). Ne jamais retirer une clé tant que l'étape 4 n'affiche pas 0.
+Retour arrière avant l'étape 6 : rien à faire (l'ancienne clé est toujours dans le trousseau, l'API déchiffre avec l'une ou l'autre).
 
 ### 10.4 RB-12 Retrait d'un agrégateur, perte ou compromission de la clé
 - **Retirer un agrégateur** : `POST /v1/admin/payment-aggregators/<code>/suspend` (motif obligatoire, audit), nouvelle table de routage sans lui ;
   les paiements ouverts restent à ce connecteur jusqu'à leur issue (statut, rappel, remboursement). Garder ses secrets en base tant qu'un paiement est ouvert.
 - **Clé perdue** (ni serveur ni séquestre) : tous les secrets sont indéchiffrables, les agrégateurs passent « indisponibles ». Créer un nouveau trousseau
   (`init`), ressaisir chaque secret dans l'admin (nouvelle génération, quatre yeux), puis relancer les tests « connexion ». Aucun paiement n'est perdu.
-- **Clé compromise** : rotation (10.3) immédiate **et** rotation des secrets chez l'agrégateur (les anciennes valeurs sont à considérer comme connues),
+- **Clé compromise** : rotation (10.3, étapes 1 à 6) immédiate **et** rotation des secrets chez l'agrégateur (les anciennes valeurs sont à considérer comme connues),
   puis ressaisie ; arrêt global `POST /v1/admin/payment-routing/halt` le temps de l'opération si un doute pèse sur les rappels.
 
 ### 10.5 Séquestre de la clé maîtresse (Q-PAY-13 : OUVERTE, décision du PO attendue)
