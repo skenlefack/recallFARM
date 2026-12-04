@@ -4,6 +4,7 @@
  * Cles FICTIVES ; aucun appel reseau.
  */
 import { createHmac } from 'crypto';
+import { isKept } from './kept';
 import { BillingService } from '../../billing/billing.service';
 import { KvService } from '../../common/kv.service';
 import { InboundService } from '../../notifications/inbound.service';
@@ -50,6 +51,8 @@ describe('POST /connectors/:name/payment (agregateur en base)', () => {
       { payment_id: PID, status: 'confirme' },
       { source: 'webhook', connector: 'nokash', body: { id: 'NK-77', orderId: PID, status: 'SUCCESS', amount: 200 }, amount_minor: 200 },
     );
+    // The body is the one produced by keepFields (marked): billing stores it as is.
+    expect(isKept(billing.applyResult.mock.calls[1][1].body)).toBe(true);
     expect(ds.query).toHaveBeenCalledWith(expect.stringContaining('connector = $2'), [PID, 'nokash']);
   });
 

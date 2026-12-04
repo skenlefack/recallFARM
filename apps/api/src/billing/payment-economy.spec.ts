@@ -5,6 +5,8 @@
 import { DataSource } from 'typeorm';
 import { Payment } from '../database/entities';
 import { workflowErrors } from '../params/engine/workflows';
+import { isKept } from '../connectors/aggregator/kept';
+import { keepFields, parseStrictJson } from '../connectors/aggregator/strict-json';
 import { BillingService, keepCallbackFields, outcomeOfFailure, redirectForRaw } from './billing.service';
 import { PaymentOpsService } from './payment-ops.service';
 import { PaymentProviderError } from './payment.providers';
@@ -14,6 +16,27 @@ describe('redirectForRaw (m-5): only scheme, host and path of a payment page are
   it('drops the query and the fragment (tokens, payer data); an invalid value is dropped', () => {
     expect(redirectForRaw('https://pay.example/checkout/abc?token=SECRET&name=Helene#frag')).toBe('https://pay.example/checkout/abc');
     expect(redirectForRaw('not a url')).toBeUndefined();
+  });
+});
+
+describe('callback bodies marked by keepFields (m-4) and forbidden path segments (m-5)', () => {
+  it('a body produced by keepFields is marked; a hand-made one (even with the same shape) is not', () => {
+    const marked = keepFields(parseStrictJson('{"id":"a","name":"Helene"}'), ['id']);
+    expect(isKept(marked)).toBe(true);
+    expect(marked).toEqual({ id: 'a' });
+    expect(isKept({ id: 'a' })).toBe(false);
+    expect(isKept({ ...marked })).toBe(false);
+    expect(isKept(null)).toBe(false);
+  });
+
+  it('a path through __proto__, constructor or prototype keeps nothing, in both functions, and does not pollute', () => {
+    const body = JSON.parse('{"a":{"b":"x"},"__proto__":{"polluted":"yes"},"constructor":{"prototype":{"p":"y"}}}');
+    for (const path of ['__proto__.polluted', 'constructor.prototype.p', 'a.__proto__.x', 'prototype']) {
+      expect(keepCallbackFields(body, [path])).toBeNull();
+      expect(Object.keys(keepFields(parseStrictJson('{"a":1}'), [path]))).toEqual([]);
+    }
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(keepCallbackFields(body, ['a.b', '__proto__.polluted'])).toEqual({ a: { b: 'x' } });
   });
 });
 

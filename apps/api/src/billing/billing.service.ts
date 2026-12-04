@@ -9,6 +9,7 @@ import { config } from '../config';
 import { Payment, Subscription } from '../database/entities';
 import { ParamsService } from '../params/params.service';
 import { checkPayerValue } from '../connectors/aggregator-validation';
+import { hasForbiddenSegment, isKept } from '../connectors/aggregator/kept';
 import { getPath } from '../connectors/template';
 import { PaymentRegistry } from './aggregators/aggregator.registry';
 import { OutcomeClass } from './aggregators/payment-breaker';
@@ -117,6 +118,7 @@ export function keepCallbackFields(body: unknown, keep: readonly string[]): Reco
   if (!keep.length || body === null || typeof body !== 'object') return null;
   const out: Record<string, unknown> = {};
   for (const path of keep) {
+    if (hasForbiddenSegment(path)) continue;
     const v = getPath(body, path);
     const scalar = typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && v.length <= KEPT_TEXT_MAX);
     if (!scalar) continue;
@@ -160,8 +162,6 @@ export interface ResultSource {
   currency?: string;
   /** Kept for audit in payments.raw, never shown. */
   body?: unknown;
-  /** The caller already reduced `body` to the connector's `webhook.keep_fields` (callback route of a database aggregator): stored as is. */
-  body_filtered?: true;
   /** Applied only from this status (operator decision), 409 PAY-RESOLVE-STATUS otherwise. */
   expect_status?: string;
 }
@@ -774,7 +774,7 @@ export class BillingService implements OnApplicationBootstrap {
       else if (ok && from.currency !== undefined && from.currency !== found.currency) ignored = 'devise';
       const events = Array.isArray(raw.events) ? raw.events : [];
       // Provider events keep only the `keep_fields` of the connector (N13): names, emails and phones never reach `raw`. Our own events carry what we wrote.
-      const body = from.source === 'operateur' || from.source === 'client' || from.body_filtered ? (from.body ?? null) : keepCallbackFields(from.body, this.keepFieldsOf(found, from));
+      const body = from.source === 'operateur' || from.source === 'client' || isKept(from.body) ? (from.body ?? null) : keepCallbackFields(from.body, this.keepFieldsOf(found, from));
       event = { at: new Date().toISOString(), status: input.status, source: from.source, ...(ignored ? { ignored: true, reason: ignored } : {}), body };
       found.raw = { ...found.raw, events: [...events, event].slice(-20) };
       // An operator decision is remembered: a later provider confirmation must be reviewed.

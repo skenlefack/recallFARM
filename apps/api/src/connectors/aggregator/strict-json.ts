@@ -7,6 +7,7 @@
  * Strict RFC 8259 grammar, bounded depth, no prototype: objects are Maps.
  */
 
+import { hasForbiddenSegment, markKept } from './kept';
 export type JNode =
   | { t: 'obj'; entries: Map<string, JNode>; raw: string }
   | { t: 'arr'; items: JNode[]; raw: string }
@@ -237,6 +238,8 @@ export function nodeValue(n: JNode | undefined): unknown {
 export function keepFields(root: JNode, paths: readonly string[] | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const p of paths ?? []) {
+    // A path through __proto__, constructor or prototype keeps nothing (refused by the validator too; defence in depth).
+    if (hasForbiddenSegment(p)) continue;
     const n = nodeAt(root, p);
     if (n === undefined) continue;
     const segs = p.split('.');
@@ -251,5 +254,5 @@ export function keepFields(root: JNode, paths: readonly string[] | undefined): R
     }
     Object.defineProperty(cur, segs[segs.length - 1], { value: nodeValue(n), enumerable: true, writable: true, configurable: true });
   }
-  return out;
+  return markKept(out);
 }

@@ -240,7 +240,8 @@ const METHOD_VARIANT = obj({
 
 const AMOUNT_UNIT = en('minor', 'major');
 const DEDUPE = arr(JSON_PATH, { min: 1, max: 4 });
-const KEEP = arr(JSON_PATH, { max: 20 });
+const KEEP_PATH = s(/^(?!(?:.*\.)?(?:__proto__|constructor|prototype)(?:\.|$))[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/, { min: 1, max: 200, label: 'chemin pointe (sans __proto__, constructor ni prototype)' });
+const KEEP = arr(KEEP_PATH, { max: 20 });
 
 const PAYMENT = obj(
   {

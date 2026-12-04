@@ -45,6 +45,20 @@ describe('validateAggregatorDescriptor : modele NOKASH', () => {
   });
 });
 
+describe('keep_fields : jamais un chemin par __proto__, constructor ou prototype (m-5)', () => {
+  it.each(['__proto__.x', 'a.constructor.b', 'prototype', 'a.__proto__'])('refuse %s', (path) => {
+    const d = fresh();
+    d.payment.webhook.keep_fields = ['id', path];
+    expect(run(d).map((i) => i.path)).toEqual(['payment.webhook.keep_fields.1']);
+    expect(rules(d)).toEqual(['PAY-AGG-INVALID']);
+  });
+  it('admet les noms ordinaires, dont ceux qui contiennent ces mots', () => {
+    const d = fresh();
+    d.payment.webhook.keep_fields = ['id', 'constructor_id', 'a.prototype_x', 'proto'];
+    expect(run(d)).toEqual([]);
+  });
+});
+
 describe('R1 : ${env:X} declare par le modele ou couvert par PAYMENT_ENV_ALLOWLIST (PAY-AGG-ENV-FORBIDDEN)', () => {
   it('${env:JWT_ACCESS_SECRET} a un chemin de secret est refuse', () => {
     const d = fresh();

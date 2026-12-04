@@ -84,8 +84,10 @@ describe('nodeValue et keepFields (N13)', () => {
     expect(keepFields(root, ['d', 'd.y'])).toEqual({ d: { x: [true, null], y: 2 } });
     expect(keepFields(root, ['id', 'id.z'])).toEqual({ id: 'T1' });
     expect(keepFields(root, undefined)).toEqual({});
+    // A path through __proto__, constructor or prototype is refused (the validator refuses it too): nothing is kept, nothing polluted.
     const kept = keepFields(root, ['__proto__']);
-    expect(Object.hasOwn(kept, '__proto__')).toBe(true);
+    expect(Object.keys(kept)).toEqual([]);
+    expect(Object.hasOwn(kept, '__proto__')).toBe(false);
     expect(JSON.stringify(keepFields(root, ['id', 'status']))).not.toMatch(/Helene|2376/);
   });
 
