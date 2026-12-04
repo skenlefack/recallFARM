@@ -1,0 +1,165 @@
+/**
+ * EF-ABO-01, ADR-017 D1/D5 (B-03): pure parts of the aggregator lifecycle (canonical JSON, fingerprint, integrity payload, secret references,
+ * descriptor diff, the two state machines run by the workflow engine, the defaults bound until S-01 and I-06).
+ */
+import { mkdtempSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { diffPaths } from './aggregator.service';
+import { FileTemplateSource, NoKeyringIntegrity, StructuralDescriptorValidator } from './aggregator.defaults';
+import { canonicalJson, integrityPayload, KeyringUnavailableError, secretRefs, VersionContent, versionFingerprint } from './aggregator.types';
+import { AGGREGATOR_WORKFLOW, runTransition, VERSION_WORKFLOW, workflowDefinitionErrors } from './aggregator.workflows';
+
+const content = (over: Partial<VersionContent> = {}): VersionContent => ({
+  descriptor: { base_url: 'https://x.example', payment: { a: 1, b: [1, 2] } },
+  mode: 'integration',
+  params: { p: 'v' },
+  secret_generations: { k: 1 },
+  ...over,
+});
+
+describe('canonicalJson, fingerprint, integrity payload', () => {
+  it('does not depend on the order of the keys, at any depth, and drops undefined', () => {
+    expect(canonicalJson({ b: 1, a: { d: [3, { z: 1, y: 2 }], c: null } })).toBe(canonicalJson({ a: { c: null, d: [3, { y: 2, z: 1 }] }, b: 1, u: undefined }));
+    expect(canonicalJson({ b: 1, a: 'x' })).toBe('{"a":"x","b":1}');
+    expect(canonicalJson(undefined)).toBe('null');
+  });
+
+  it('the fingerprint changes with any frozen element (descriptor, mode, params, secret generation) and is a SHA-256', () => {
+    const base = versionFingerprint(content());
+    expect(base).toMatch(/^[0-9a-f]{64}$/);
+    expect(versionFingerprint(content())).toBe(base);
+    for (const over of [
+      { descriptor: { base_url: 'https://y.example', payment: {} } },
+      { mode: 'production' },
+      { params: { p: 'w' } },
+      { secret_generations: { k: 2 } },
+    ] as Array<Partial<VersionContent>>) {
+      expect(versionFingerprint(content(over))).not.toBe(base);
+    }
+  });
+
+  it('the integrity payload binds the identity of the row: another aggregator id or version number gives another payload', () => {
+    const id = '0e0e0e0e-0e0e-4e0e-8e0e-0e0e0e0e0e0e';
+    const p = canonicalJson(integrityPayload(id, 1, content()));
+    expect(canonicalJson(integrityPayload(id, 1, content()))).toBe(p);
+    expect(canonicalJson(integrityPayload('1f1f1f1f-1f1f-4f1f-8f1f-1f1f1f1f1f1f', 1, content()))).not.toBe(p);
+    expect(canonicalJson(integrityPayload(id, 2, content()))).not.toBe(p);
+    expect(canonicalJson(integrityPayload(id, 1, content({ secret_generations: { k: 2 } })))).not.toBe(p);
+    expect(Object.keys(integrityPayload(id, 1, content())).sort()).toEqual(['aggregator_id', 'descriptor', 'format', 'mode', 'params', 'secrets', 'version']);
+  });
+});
+
+describe('secretRefs', () => {
+  it('lists every ${secret:name} at any depth, sorted, once, and ignores ${env:} and ${param:}', () => {
+    const d = { auth: { key: '${secret:i_space_key}' }, headers: ['x ${secret:app_space_key} y', '${env:NOKASH_X}', '${param:country}'], deep: { a: { b: '${secret:i_space_key}-${secret:Bad}' } }, n: 3 };
+    expect(secretRefs(d)).toEqual(['app_space_key', 'i_space_key']);
+    expect(secretRefs(null)).toEqual([]);
+  });
+});
+
+describe('diffPaths', () => {
+  it('reports added, removed and modified paths, sorted; arrays count as values', () => {
+    const before = { base_url: 'https://a', payment: { initiate: { url: '/x', keep: 1 }, methods: ['a'] }, old: true };
+    const after = { base_url: 'https://b', payment: { initiate: { url: '/x', keep: 1 }, methods: ['a', 'b'] }, fresh: 1 };
+    expect(diffPaths(before, after)).toEqual([
+      { path: 'base_url', op: 'modif', before: 'https://a', after: 'https://b' },
+      { path: 'fresh', op: 'ajout', after: 1 },
+      { path: 'old', op: 'retrait', before: true },
+      { path: 'payment.methods', op: 'modif', before: ['a'], after: ['a', 'b'] },
+    ]);
+    expect(diffPaths(before, before)).toEqual([]);
+  });
+});
+
+describe('state machines (workflow engine)', () => {
+  it('both definitions are valid for the engine', () => {
+    expect(workflowDefinitionErrors()).toEqual([]);
+  });
+
+  it('the version graph is the one of the database trigger rf_payment_version_guard', () => {
+    const allowed = new Set(['brouillon>soumise', 'soumise>approuvee', 'soumise>brouillon', 'approuvee>active', 'active>retiree', 'retiree>approuvee']);
+    const fromEngine = new Set(VERSION_WORKFLOW.transitions.map((t) => t.from.map((f) => `${f}>${t.to}`)).flat());
+    expect(fromEngine).toEqual(allowed);
+  });
+
+  it.each([
+    ['brouillon', 'submit', {}, 'soumise'],
+    ['soumise', 'approve', { independent: true }, 'approuvee'],
+    ['retiree', 'reapprove', { independent: true }, 'approuvee'],
+    ['soumise', 'reject', {}, 'brouillon'],
+    ['approuvee', 'activate', {}, 'active'],
+    ['active', 'retire', {}, 'retiree'],
+  ])('%s --%s--> %s', (from, transition, subject, to) => {
+    expect(runTransition(VERSION_WORKFLOW, from, transition, subject)).toEqual({ ok: true, to });
+  });
+
+  it.each([
+    ['brouillon', 'approve'],
+    ['brouillon', 'activate'],
+    ['soumise', 'activate'],
+    ['approuvee', 'submit'],
+    ['active', 'activate'],
+    ['retiree', 'activate'],
+    ['active', 'reject'],
+    ['soumise', 'inconnue'],
+    ['abandonnee', 'submit'],
+  ])('refuses %s --%s-->', (from, transition) => {
+    expect(runTransition(VERSION_WORKFLOW, from, transition, { independent: true })).toEqual({ ok: false, error: 'state' });
+  });
+
+  it('four eyes: the guard refuses a non independent approver, for approval and for the rollback re-approval', () => {
+    expect(runTransition(VERSION_WORKFLOW, 'soumise', 'approve', { independent: false })).toEqual({ ok: false, error: 'guard' });
+    expect(runTransition(VERSION_WORKFLOW, 'retiree', 'reapprove', { independent: false })).toEqual({ ok: false, error: 'guard' });
+    // A missing or non boolean value never passes either.
+    expect(runTransition(VERSION_WORKFLOW, 'soumise', 'approve', {})).toEqual({ ok: false, error: 'guard' });
+    expect(runTransition(VERSION_WORKFLOW, 'soumise', 'approve', { independent: 'true' })).toEqual({ ok: false, error: 'guard' });
+  });
+
+  it('aggregator: first activation, suspension, resume only with an active version', () => {
+    expect(runTransition(AGGREGATOR_WORKFLOW, 'brouillon', 'first_activation', {})).toEqual({ ok: true, to: 'actif' });
+    expect(runTransition(AGGREGATOR_WORKFLOW, 'actif', 'suspend', {})).toEqual({ ok: true, to: 'suspendu' });
+    expect(runTransition(AGGREGATOR_WORKFLOW, 'suspendu', 'resume', { has_active_version: true })).toEqual({ ok: true, to: 'actif' });
+    expect(runTransition(AGGREGATOR_WORKFLOW, 'suspendu', 'resume', { has_active_version: false })).toEqual({ ok: false, error: 'guard' });
+    expect(runTransition(AGGREGATOR_WORKFLOW, 'brouillon', 'suspend', {})).toEqual({ ok: false, error: 'state' });
+    expect(runTransition(AGGREGATOR_WORKFLOW, 'archive', 'resume', { has_active_version: true })).toEqual({ ok: false, error: 'state' });
+  });
+
+  it('an invalid definition is an internal error, never a state conflict', () => {
+    expect(runTransition({ states: [] }, 'a', 'b', {})).toEqual({ ok: false, error: 'internal' });
+  });
+});
+
+describe('defaults bound until S-01 and I-06', () => {
+  it('without a keyring nothing is signed and nothing verifies', () => {
+    const i = new NoKeyringIntegrity();
+    expect(() => i.sign()).toThrow(KeyringUnavailableError);
+    expect(i.verify()).toBe(false);
+  });
+
+  it('the structural validator wants base_url in https, inbound_auth and payment', () => {
+    const v = new StructuralDescriptorValidator();
+    expect(v.validate({ base_url: 'https://x.example', inbound_auth: { type: 'none' }, payment: {} })).toEqual([]);
+    const paths = (d: unknown) => v.validate(d).map((i) => i.path);
+    expect(paths({ base_url: 'http://x.example', inbound_auth: {}, payment: {} })).toEqual(['base_url']);
+    expect(paths({ base_url: 3, inbound_auth: [], payment: null })).toEqual(['base_url', 'inbound_auth', 'payment']);
+    expect(paths({})).toEqual(['base_url', 'inbound_auth', 'payment']);
+  });
+
+  it('reads a template file by code, only the params as paramNames, and refuses anything else', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rf-tpl-'));
+    writeFileSync(
+      join(dir, 'demo.json'),
+      JSON.stringify({ template: { code: 'demo', version: '1.0.0', label: 'Demo' }, fields: [{ name: 'country', kind: 'param' }, { name: 'k', kind: 'secret' }], descriptor: { base_url: 'https://d.example' } }),
+    );
+    writeFileSync(join(dir, 'wrong.json'), JSON.stringify({ template: { code: 'other', version: '1.0.0' }, descriptor: {} }));
+    writeFileSync(join(dir, 'broken.json'), '{not json');
+    const src = new FileTemplateSource(() => dir);
+    expect(src.template('demo')).toEqual({ code: 'demo', version: '1.0.0', label: 'Demo', descriptor: { base_url: 'https://d.example' }, paramNames: ['country'] });
+    expect(src.template('wrong')).toBeNull(); // code in the file differs from the name
+    expect(src.template('broken')).toBeNull();
+    expect(src.template('absent')).toBeNull();
+    expect(src.template('../etc')).toBeNull(); // not a template code: no path walk
+    expect(new FileTemplateSource(() => undefined).template('demo')).toBeNull();
+  });
+});

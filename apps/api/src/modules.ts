@@ -5,6 +5,7 @@ import { AdminPaymentsController } from './billing/admin-payments.controller';
 import { BillingController } from './billing/billing.controller';
 import { BillingService } from './billing/billing.service';
 import { EntitlementsService } from './billing/entitlements.service';
+import { PaymentAggregatorsModule } from './billing/aggregators/aggregators.module';
 import { PaymentOpsService } from './billing/payment-ops.service';
 import { PaymentsScheduler } from './billing/payments.scheduler';
 import { ConnectorPaymentProvider, PAYMENT_PROVIDER, SimulatorPaymentProvider } from './billing/payment.providers';
@@ -120,6 +121,7 @@ export class MessagingModule {}
 /** Plans, checkout, payments (simulator | declarative connectors), subscriptions, signed entitlements. */
 @Global()
 @Module({
+  imports: [PaymentAggregatorsModule],
   providers: [
     EntitlementsService,
     BillingService,
