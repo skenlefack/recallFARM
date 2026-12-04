@@ -342,10 +342,12 @@ export interface Payment {
 /** GET /admin/payments : un paiement vu par l'administration. */
 /** Effet d'un remboursement sur l'abonnement (fragment 0.6.1, Q-PAY-29) ; null avant la fin du remboursement. */
 export interface SubscriptionEffect {
-  kind: 'droits_retires' | 'droits_gardes' | 'sans_objet' | 'a_verifier';
+  kind: 'droits_retires_jusqu_au' | 'retour_gratuit' | 'droits_gardes' | 'sans_objet' | 'a_verifier';
   subscription_id: UUID | null;
   expires_before: ISODateTime | null;
   expires_after: ISODateTime | null;
+  /** Fin des droits payes apres le remboursement ; le client l'affiche telle quelle (jamais de comparaison de dates). */
+  rights_until: ISODateTime | null;
   plan_after: string | null;
   /** keep_reason pour droits_gardes. */
   reason: string | null;

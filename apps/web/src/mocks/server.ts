@@ -394,8 +394,8 @@ function keepOf(b: { keep_subscription?: unknown; keep_reason?: unknown }): { ke
 /** Effet sur l'abonnement applique avec le passage a « rembourse » (approximation du simule : periode d'un mois retiree, retour a la formule gratuite). */
 function effectOf(pay: MockPayment, keep: { keep: boolean; reason: string | null }): NonNullable<MockPayment['subscription_effect']> {
   const now = new Date().toISOString();
-  if (keep.keep) return { kind: 'droits_gardes', subscription_id: pay.payer_id, expires_before: null, expires_after: null, plan_after: null, reason: keep.reason };
-  return { kind: 'droits_retires', subscription_id: pay.payer_id, expires_before: new Date(Date.now() + 10 * 86_400_000).toISOString(), expires_after: now, plan_after: 'free', reason: null };
+  if (keep.keep) return { kind: 'droits_gardes', subscription_id: pay.payer_id, expires_before: null, expires_after: null, rights_until: null, plan_after: null, reason: keep.reason };
+  return { kind: 'retour_gratuit', subscription_id: pay.payer_id, expires_before: new Date(Date.now() + 10 * 86_400_000).toISOString(), expires_after: now, rights_until: null, plan_after: 'free', reason: null };
 }
 const adminView = (p: MockPayment) => {
   const { created: _c, phone: _p, sim: _s, idem: _i, ...rest } = p;
@@ -476,8 +476,8 @@ on('POST', '/admin/payments/:id/manual-refund', ({ user, body }, p) => {
   if (pay.status === 'rembourse' && pay.refund?.ref === b.external_ref) return adminView(pay); // idempotent par external_ref
   if (pay.status === 'rembourse') throw new HttpError(409, 'CONFLICT', 'Ce paiement est déjà remboursé.', undefined, { rule: 'PAY-REFUND-MANUAL-CONFLICT' });
   // reference deja enregistree sur un AUTRE paiement (index unique partiel du serveur)
-  if (payments.some((x) => x.id !== pay.id && x.refund?.ref === b.external_ref)) throw new HttpError(409, 'CONFLICT', 'Cette référence de remboursement est déjà utilisée pour un autre paiement.', undefined, { rule: 'PAY-REFUND-REF-USED', field: 'external_ref' });
   if (pay.status !== 'confirme') throw new HttpError(422, 'BUSINESS_RULE', 'Seul un paiement confirmé peut être remboursé.', undefined, { rule: 'PAY-REFUND-STATUS', status: pay.status });
+  if (payments.some((x) => x.id !== pay.id && x.refund?.ref === b.external_ref)) throw new HttpError(409, 'CONFLICT', 'Cette référence de remboursement est déjà utilisée pour un autre paiement.', undefined, { rule: 'PAY-REFUND-REF-USED', field: 'external_ref' });
   pay.status = 'rembourse';
   pay.subscription_effect = effectOf(pay, keep);
   pay.refund = { ...pay.refund, id: pay.refund?.id ?? uid(), status: 'rembourse', reason: b.reason, requested_at: new Date().toISOString(), requested_by: u.id, done_at: new Date().toISOString(), ref: b.external_ref };

@@ -270,7 +270,7 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
                 <h3 id="pay-effect-title" className="card-title" style={{ fontSize: 15, marginBottom: 8 }}>
                   {t('padm.effect.title')}
                 </h3>
-                <p data-effect={effect.kind}>{effectText(effect, p?.refund?.done_at)}</p>
+                <p data-effect={effect.kind}>{effectText(effect)}</p>
               </section>
             )}
             <section aria-labelledby="pay-history-title">

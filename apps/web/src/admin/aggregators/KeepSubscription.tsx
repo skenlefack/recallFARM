@@ -52,15 +52,8 @@ export default function KeepSubscription({ value, onChange, showError, serverErr
   );
 }
 
-/**
- * Phrase decrivant l'effet d'un remboursement sur l'abonnement (subscription_effect). `refundedAt` : instant du remboursement,
- * pour distinguer « jusqu'au <date> » (reste dans le futur) du retour a la formule gratuite (expires_after = instant du remboursement).
- */
-export function effectText(e: SubscriptionEffect, refundedAt?: string | null): string {
-  if (e.kind === 'droits_retires') {
-    const after = e.expires_after ? Date.parse(e.expires_after) : NaN;
-    const at = refundedAt ? Date.parse(refundedAt) : Date.now();
-    return !Number.isNaN(after) && after > at ? t('padm.effect.droits_retires', { date: dateShort(e.expires_after) }) : t('padm.effect.droits_retires.free');
-  }
-  return tOr(`padm.effect.${e.kind}`, t('padm.effect.unknown'), { reason: e.reason ?? '—' });
+/** Phrase decrivant l'effet d'un remboursement sur l'abonnement : `kind` et `rights_until` tels que recus, sans comparer de dates. */
+export function effectText(e: SubscriptionEffect): string {
+  if (e.kind === 'droits_retires_jusqu_au') return t('padm.effect.droits_retires_jusqu_au', { date: e.rights_until ? dateShort(e.rights_until) : '—' });
+  return tOr(`padm.effect.${e.kind}`, t('padm.effect.unknown'), { reason: e.reason ?? '—', date: e.rights_until ? dateShort(e.rights_until) : '—' });
 }

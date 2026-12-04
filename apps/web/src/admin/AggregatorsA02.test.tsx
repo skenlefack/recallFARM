@@ -571,7 +571,7 @@ describe('W-A02-11 : garder l’abonnement au remboursement, effet sur l’abonn
     expect(Object.keys(bodies[0]).sort()).toEqual(['external_ref', 'reason', 'refunded_on']);
     const fiche = await openPaymentById(user, 'rembourse', A2);
     expect(await within(fiche).findByText('Effet sur l’abonnement')).toBeInTheDocument();
-    expect(within(fiche).getByText(/Droits retirés/)).toBeInTheDocument();
+    expect(within(fiche).getByText(/formule gratuite/)).toBeInTheDocument(); // retour_gratuit du mock
   });
 
   it('remboursement automatique : meme case, meme phrase, champs envoyes, effet « gardes » avec le motif', async () => {
@@ -605,10 +605,10 @@ describe('W-A02-11 : garder l’abonnement au remboursement, effet sur l’abonn
     const e = (kind: string, over: Record<string, unknown> = {}) => ({ kind, subscription_id: null, expires_before: null, expires_after: null, plan_after: null, reason: null, ...over }) as never;
     for (const loc of ['fr', 'en'] as const) {
       setLocale(loc);
-      const refundedAt = '2026-12-01T10:00:00.000Z';
       const out = [
-        effectText(e('droits_retires', { expires_after: '2027-01-15T00:00:00.000Z' }), refundedAt),
-        effectText(e('droits_retires', { expires_after: refundedAt }), refundedAt),
+        // kind et rights_until tels que recus : expires_after n'entre pas en jeu
+        effectText(e('droits_retires_jusqu_au', { rights_until: '2027-01-15T00:00:00.000Z', expires_after: '2020-01-01T00:00:00.000Z' })),
+        effectText(e('retour_gratuit', { expires_after: '2099-01-01T00:00:00.000Z' })),
         effectText(e('droits_gardes', { reason: 'Client fidele' })),
         effectText(e('sans_objet')),
         effectText(e('a_verifier')),
@@ -617,11 +617,34 @@ describe('W-A02-11 : garder l’abonnement au remboursement, effet sur l’abonn
       expect(new Set(out).size).toBe(6);
       for (const x of out) expect(x).not.toMatch(/padm\.effect/);
       expect(out[2]).toContain('Client fidele');
+      expect(out[0]).toMatch(/2027/);
+      expect(out[1]).not.toMatch(/2099/);
     }
   });
 });
 
 /* ------------------------------------------------------------------ W-A02-8 */
+describe('W-A02-13 : ordre des controles du remboursement manuel (0.6.2)', () => {
+  const hdr = { Authorization: 'Bearer mock-at.u-super.1', 'Content-Type': 'application/json' };
+  const call = (id: string, ref: string) => mockTransport('POST', `/v1/admin/payments/${id}/manual-refund`, { headers: hdr, body: JSON.stringify({ reason: 'Doublon', external_ref: ref, refunded_on: '2026-12-01' }) });
+  const rule = async (r: Response) => ((await r.json()) as { error: { details: { rule: string } } }).error.details.rule;
+  it('404, puis MANUAL-CONFLICT (meme reference = rejeu 200), puis STATUS, puis REF-USED', async () => {
+    const [a, b, c] = payments.slice(0, 3);
+    const saved = [a, b, c].map((p) => ({ status: p.status, refund: p.refund, subscription_effect: p.subscription_effect }));
+    for (const p of [a, b, c]) Object.assign(p, { status: 'confirme', refund: null, subscription_effect: undefined });
+    expect((await call('00000000-0000-4000-8000-ffffffffffff', 'REF-X')).status).toBe(404);
+    expect((await call(a.id, 'REF-ORDRE')).status).toBe(200);
+    expect((await call(a.id, 'REF-ORDRE')).status).toBe(200); // meme reference : rejeu, avant tout autre controle
+    expect(await rule(await call(a.id, 'AUTRE-REF'))).toBe('PAY-REFUND-MANUAL-CONFLICT');
+    // reference deja prise ailleurs ET statut non remboursable : STATUS d'abord
+    b.status = 'echoue';
+    expect(await rule(await call(b.id, 'REF-ORDRE'))).toBe('PAY-REFUND-STATUS');
+    b.status = 'confirme';
+    expect(await rule(await call(b.id, 'REF-ORDRE'))).toBe('PAY-REFUND-REF-USED');
+    [a, b, c].forEach((p, i) => Object.assign(p, saved[i]));
+  });
+});
+
 describe('W-A02-8 : tests des agregateurs', () => {
   async function openDetail() {
     const user = userEvent.setup();
