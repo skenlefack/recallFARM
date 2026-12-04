@@ -130,6 +130,16 @@ export const ROUTING_FR: Record<string, string> = {
   'padm.manual.busy': 'Un instant…',
   'padm.manual.cancel': 'Annuler',
   'padm.manual.done': 'Remboursement enregistré.',
+  'agg.unavailable.unknown': 'Raison non reconnue, voir le journal.',
+  'agg.mode.unknown': 'Mode non reconnu',
+  'route.source.unknown': 'Origine de la table non reconnue.',
+  'route.kept': 'La table a changé, vos changements sont gardés.',
+  'route.error.duplicate': 'la même route (pays, moyen, agrégateur) existe déjà',
+  'route.cover.all': 'Tous les pays · {method}',
+  'route.cover.one': '{country} · {method}',
+  'padm.manual.bad.future': 'La date ne peut pas être dans le futur.',
+  'agg.rule.PAY-AGG-CODE-TAKEN': 'Ce code est déjà utilisé par un autre agrégateur.',
+  'agg.rule.PAY-REFUND-MANUAL-CONFLICT': 'Ce paiement est déjà remboursé avec une autre référence ou par le remboursement automatique.',
 };
 
 export const ROUTING_EN: Record<string, string> = {
@@ -263,4 +273,14 @@ export const ROUTING_EN: Record<string, string> = {
   'padm.manual.busy': 'One moment…',
   'padm.manual.cancel': 'Cancel',
   'padm.manual.done': 'Refund recorded.',
+  'agg.unavailable.unknown': 'Unrecognised reason, see the journal.',
+  'agg.mode.unknown': 'Unrecognised mode',
+  'route.source.unknown': 'Unrecognised origin of the table.',
+  'route.kept': 'The table changed, your changes are kept.',
+  'route.error.duplicate': 'the same route (country, method, aggregator) already exists',
+  'route.cover.all': 'All countries · {method}',
+  'route.cover.one': '{country} · {method}',
+  'padm.manual.bad.future': 'The date cannot be in the future.',
+  'agg.rule.PAY-AGG-CODE-TAKEN': 'This code is already used by another aggregator.',
+  'agg.rule.PAY-REFUND-MANUAL-CONFLICT': 'This payment is already refunded with another reference or by the automatic refund.',
 };

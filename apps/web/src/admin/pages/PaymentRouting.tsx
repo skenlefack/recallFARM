@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ApiError } from '../../api/client';
 import { aggApi, routingApi, type Route, type RoutingSettings, type RoutingView } from '../../api/aggregators';
 import { Card, EmptyState, ErrorState, Pill, SkeletonRows, useToast } from '../../components/ui';
 import { dateTime } from '../../lib/format';
-import { t } from '../../lib/i18n';
+import { getLocale, t } from '../../lib/i18n';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
-import { ReasonDialog, Row, aggregatorRights } from '../aggregators/common';
+import { ReasonDialog, Row, aggregatorRights, tOr } from '../aggregators/common';
 import { AGGREGATORS_KEY } from './Aggregators';
 
 export const ROUTING_KEY = ['admin-payment-routing'] as const;
@@ -46,6 +46,33 @@ export const fromDraft = (d: DraftRoute): Route => ({
 /** Cle « pays:moyen » d'une route (« * » = tout pays), comme `routed_for` et `accept_uncovered`. */
 export const coverageKey = (r: { country?: string | null; method: string }) => `${r.country ? r.country : '*'}:${r.method}`;
 
+/** Texte lisible d'une cle « pays:moyen » : « Tous les pays · mtn momo » ou « Cameroun · orange money » (nom du pays donne par le navigateur, jamais ecrit ici). */
+export function coverageLabel(key: string): string {
+  const i = key.indexOf(':');
+  const country = key.slice(0, i);
+  const method = key.slice(i + 1).replace(/_/g, ' ');
+  if (country === '*') return t('route.cover.all', { method });
+  let name = country;
+  try {
+    name = new Intl.DisplayNames([getLocale()], { type: 'region' }).of(country) ?? country;
+  } catch {
+    name = country; // code de region que le navigateur ne connait pas : on garde le code
+  }
+  return t('route.cover.one', { country: name, method });
+}
+
+/** Numeros (a partir de 1) des lignes en double dans le brouillon : meme pays, meme moyen, meme agregateur (refuse par le serveur). */
+export function duplicateRoutes(rows: DraftRoute[]): number[] {
+  const seen = new Set<string>();
+  const out: number[] = [];
+  rows.forEach((r, i) => {
+    const k = `${r.country.trim()}|${r.method.trim()}|${r.aggregator}`;
+    if (seen.has(k)) out.push(i + 1);
+    else seen.add(k);
+  });
+  return out;
+}
+
 /** Couvertures actives de la table enregistree qui disparaitraient avec le brouillon (regle PAY-ROUTE-COVERAGE du serveur). */
 export function lostCoverage(saved: Route[], draft: Route[]): string[] {
   const live = (rs: Route[]) => new Set(rs.filter((r) => r.enabled !== false).map(coverageKey));
@@ -64,6 +91,7 @@ export function routeProblems(d: DraftRoute): string[] {
   return out;
 }
 
+const sigOf = (rs: Route[]) => JSON.stringify(rs.map((r) => fromDraft(toDraft(r))));
 const sameRoutes = (a: Route[], b: Route[]) => JSON.stringify(a) === JSON.stringify(b);
 const SETTING_KEYS: (keyof RoutingSettings)[] = ['breaker_window_s', 'breaker_min_calls', 'breaker_failure_ratio_pct', 'breaker_open_s', 'initiate_budget_s'];
 
@@ -107,45 +135,81 @@ export default function PaymentRouting() {
   const q = useQuery({ queryKey: ROUTING_KEY, queryFn: routingApi.get, enabled: rights.read });
   const aggs = useQuery({ queryKey: AGGREGATORS_KEY, queryFn: aggApi.list, select: (x) => x.data ?? [], enabled: rights.read });
   const [rows, setRows] = useState<DraftRoute[]>([]);
+  const [baseGen, setBaseGen] = useState<number | null>(null);
+  const [kept, setKept] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [accept, setAccept] = useState(false);
   const [serverLost, setServerLost] = useState<string[]>([]);
   const [halting, setHalting] = useState(false);
   const view = q.data;
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const baseGenRef = useRef<number | null>(null);
+  baseGenRef.current = baseGen;
+  const savedSig = useRef<string | null>(null);
 
-  // la table du serveur devient le brouillon des qu'elle change (react-query garde la meme reference si rien n'a change)
+  /** Le brouillon repart de la table du serveur (generation comprise). */
+  const loadDraft = (v: RoutingView) => {
+    setRows(v.routes.map(toDraft));
+    setBaseGen(v.generation);
+    setErrors([]);
+    setServerLost([]);
+    setKept(false);
+    savedSig.current = sigOf(v.routes);
+  };
+
+  // la table du serveur change (arret global, reprise, actualiser, autre administrateur) : un brouillon intact est remplace,
+  // un brouillon modifie est GARDE avec sa generation de base : l'enregistrer reste refuse si la table a change (PAY-ROUTE-STALE)
   useEffect(() => {
-    if (view) {
-      setRows(view.routes.map(toDraft));
-      setErrors([]);
-      setServerLost([]);
+    if (!view) return;
+    const clean = savedSig.current === null || JSON.stringify(rowsRef.current.map(fromDraft)) === savedSig.current;
+    if (clean) {
+      loadDraft(view);
+      return;
     }
+    if (sigOf(view.routes) === savedSig.current) setBaseGen(view.generation); // seule la generation a change : la base du brouillon est toujours bonne
+    else if (view.generation !== baseGenRef.current) setKept(true);
+    // loadDraft n'utilise que des setters stables
   }, [view]);
 
   const draftRoutes = useMemo(() => rows.map(fromDraft), [rows]);
   const dirty = !!view && !sameRoutes(draftRoutes, view.routes.map((r) => fromDraft(toDraft(r))));
-  const lost = useMemo(() => [...new Set([...(view ? lostCoverage(view.routes, draftRoutes) : []), ...serverLost])].sort(), [view, draftRoutes, serverLost]);
+  // le serveur ne controle la couverture qu'a la 1re table en base, avec des cles « pays:moyen » des packs : localement on ne
+  // l'annonce que si la table vient du fichier, et la liste du serveur (apres un 422) fait foi
+  const localLost = view && view.source !== 'base' ? lostCoverage(view.routes, draftRoutes) : [];
+  const lost = serverLost.length > 0 ? [...serverLost].sort() : localLost;
+  const lostSig = lost.join('|');
+  // une confirmation ne vaut que pour la liste qui etait affichee
+  useEffect(() => setAccept(false), [lostSig]);
   const methodChoices = useMemo(() => [...new Set([...(aggs.data ?? []).flatMap((a) => a.methods), ...(view?.routes ?? []).map((r) => r.method)])].sort(), [aggs.data, view]);
 
   const save = useMutation({
     mutationFn: (reason: string) =>
-      routingApi.put({ expected_generation: view!.generation, routes: draftRoutes, reason, ...(accept && lost.length ? { accept_uncovered: lost } : {}) }),
+      routingApi.put({ expected_generation: baseGen ?? view!.generation, routes: draftRoutes, reason, ...(accept && lost.length ? { accept_uncovered: lost } : {}) }),
     onSuccess: (v) => {
       toast(t('route.save.done'));
+      loadDraft(v);
       qc.setQueryData(ROUTING_KEY, v);
       qc.invalidateQueries({ queryKey: AGGREGATORS_KEY });
       setSaving(false);
       setAccept(false);
     },
-    onError: (e) => {
+    onError: async (e) => {
       if (e instanceof ApiError && e.rule === 'PAY-ROUTE-STALE') {
-        // la table a change : on la recharge, le brouillon repart de la nouvelle generation
+        // la table a change depuis le debut du brouillon : on la recharge et le brouillon repart du serveur
         setSaving(false);
-        qc.invalidateQueries({ queryKey: ROUTING_KEY });
         toast(t('agg.rule.PAY-ROUTE-STALE'), 'err');
+        try {
+          const fresh = await routingApi.get();
+          loadDraft(fresh);
+          qc.setQueryData(ROUTING_KEY, fresh);
+        } catch {
+          qc.invalidateQueries({ queryKey: ROUTING_KEY }); // rechargement impossible : l'ecran montrera l'erreur
+        }
       } else if (e instanceof ApiError && e.rule === 'PAY-ROUTE-COVERAGE') {
         const u = e.details?.uncovered;
+        setAccept(false); // la liste du serveur est a reconfirmer en entier
         if (Array.isArray(u)) setServerLost(u.filter((x): x is string => typeof x === 'string'));
       }
     },
@@ -164,7 +228,10 @@ export default function PaymentRouting() {
 
   const edit = (key: number, patch: Partial<DraftRoute>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const ask = () => {
-    const found = rows.flatMap((r, i) => routeProblems(r).map((k) => t('route.error.line', { n: String(i + 1), msg: t(k) })));
+    const found = [
+      ...rows.flatMap((r, i) => routeProblems(r).map((k) => t('route.error.line', { n: String(i + 1), msg: t(k) }))),
+      ...duplicateRoutes(rows).map((n) => t('route.error.line', { n: String(n), msg: t('route.error.duplicate') })),
+    ];
     setErrors(found);
     if (found.length === 0) setSaving(true);
   };
@@ -205,12 +272,17 @@ export default function PaymentRouting() {
             </div>
           )}
           <Card id="routing-table" title={t('route.table.title')} padded>
-            <p className="muted small">{t(`route.source.${view.source}`)}</p>
+            <p className="muted small">{tOr(`route.source.${view.source}`, t('route.source.unknown'))}</p>
             <p className="muted small">{t('route.table.help')}</p>
             <div className="note" role="note">
               <strong>{t('route.nofallback.title')}</strong> {t('route.nofallback.body')}
             </div>
             {!w && <p className="muted small">{t('route.readonly')}</p>}
+            {kept && (
+              <p className="muted small" role="status" id="routing-kept">
+                {t('route.kept')}
+              </p>
+            )}
             {rows.length === 0 ? (
               <EmptyState title={t('route.empty.title')}>{t('route.empty.body')}</EmptyState>
             ) : (
@@ -295,8 +367,8 @@ export default function PaymentRouting() {
                   <p>{t('route.lost.body')}</p>
                   <ul className="small">
                     {lost.map((k) => (
-                      <li key={k} className="mono">
-                        {k}
+                      <li key={k} title={k}>
+                        {coverageLabel(k)}
                       </li>
                     ))}
                   </ul>
@@ -319,7 +391,7 @@ export default function PaymentRouting() {
                 <button type="button" className="btn btn-ghost btn-sm" onClick={add}>
                   {t('route.add')}
                 </button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => (setRows(view.routes.map(toDraft)), setErrors([]), setServerLost([]))} disabled={!dirty}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => loadDraft(view)} disabled={!dirty}>
                   {t('route.reset')}
                 </button>
                 <button type="button" className="btn btn-primary btn-sm" onClick={ask} disabled={!dirty}>
@@ -361,8 +433,8 @@ export default function PaymentRouting() {
             </label>
             <ul>
               {lost.map((k) => (
-                <li key={k} className="mono">
-                  {k}
+                <li key={k} title={k}>
+                  {coverageLabel(k)}
                 </li>
               ))}
             </ul>

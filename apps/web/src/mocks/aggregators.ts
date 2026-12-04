@@ -1,5 +1,5 @@
 /**
- * Serveur simule des agregateurs de paiement (fragment docs/contracts/paiement-agregateurs.openapi.json 0.4.0).
+ * Serveur simule des agregateurs de paiement (fragment docs/contracts/paiement-agregateurs.openapi.json 0.5.0).
  * Charge seulement avec le transport simule (mode mock et tests) : jamais dans le bundle de production.
  * Les secrets ne sont jamais conserves : seul leur etat l'est (ecriture seule, comme l'API reelle).
  */
@@ -182,7 +182,11 @@ function seed(): Record<string, Rec> {
 
 const SETTINGS: RoutingSettings = { breaker_window_s: 300, breaker_min_calls: 5, breaker_failure_ratio_pct: 50, breaker_open_s: 120, initiate_budget_s: 25 };
 
-const seedRouting = (): { generation: number; routes: Route[]; settings: RoutingSettings; halted: RoutingView['halted'] } => ({
+/** Pays connus des packs du simule : la couverture est controlee par « PAYS:moyen » comme sur le serveur (payment-routing.service.ts). */
+const PACK_COUNTRIES = ['CM'];
+
+const seedRouting = (): { source: RoutingView['source']; generation: number; routes: Route[]; settings: RoutingSettings; halted: RoutingView['halted'] } => ({
+  source: 'fichier',
   generation: 4,
   routes: [
     { country: null, method: 'mtn_momo', aggregator: 'nokash', priority: 5, weight: 100, enabled: true },
@@ -216,6 +220,10 @@ const TEMPLATES: PaymentTemplate[] = [
 
 let db = seed();
 let routing = seedRouting();
+/** Simule la modification de la table par un autre administrateur (la generation change, une route disparait). */
+export function bumpRouting(): void {
+  routing = { ...routing, generation: routing.generation + 1, routes: routing.routes.slice(0, -1) };
+}
 /** Remet les donnees de depart (tests). */
 export function resetAggregators(): void {
   db = seed();
@@ -507,7 +515,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     const methods = new Set(live.flatMap((r) => r.agg.methods));
     const covered = new Set(routing.routes.filter((x) => x.enabled !== false).map((x) => x.method));
     const warnings = [...methods].filter((m) => !covered.has(m)).sort().map((m) => `Moyen ${m} : aucune route active.`);
-    return { source: 'base', generation: routing.generation, routes: routing.routes, settings: routing.settings, halted: routing.halted, warnings };
+    return { source: routing.source, generation: routing.generation, routes: routing.routes, settings: routing.settings, halted: routing.halted, warnings };
   };
   on('GET', '/admin/payment-routing', ({ user }) => {
     platformRole(user, 'ops');
@@ -524,12 +532,20 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
       if (!db[x.aggregator]) throw err(422, 'BUSINESS_RULE', 'Agrégateur inconnu.', 'PAY-ROUTE-AGGREGATOR');
       if (!known.has(x.method)) throw err(422, 'BUSINESS_RULE', 'Moyen inconnu.', 'PAY-ROUTE-METHOD');
     }
-    const key = (x: Route) => `${x.country ?? '*'}:${x.method}`;
-    const before = new Set(routing.routes.filter((x) => x.enabled !== false).map(key));
-    const after = new Set(b.routes.filter((x) => x.enabled !== false).map(key));
-    const lost = [...before].filter((k) => !after.has(k) && !(b.accept_uncovered ?? []).includes(k));
-    if (lost.length) throw new HttpError(422, 'BUSINESS_RULE', 'Des moyens ne seraient plus couverts.', undefined, { rule: 'PAY-ROUTE-COVERAGE', uncovered: lost });
-    routing = { ...routing, generation: routing.generation + 1, routes: b.routes, settings: b.settings ?? routing.settings };
+    const seen = new Set<string>();
+    for (const x of b.routes) {
+      const k = `${x.country ?? '*'}|${x.method}|${x.aggregator}`;
+      if (seen.has(k)) throw err(422, 'VALIDATION_ERROR', 'Route en double.', undefined, { routes: `route en double : ${x.country ?? '*'}:${x.method} -> ${x.aggregator}` });
+      seen.add(k);
+    }
+    // comme le serveur : la couverture ne se verifie qu'a la 1re table en base, par « PAYS:moyen » des packs
+    if (routing.source !== 'base') {
+      const fileMethods = [...new Set(routing.routes.filter((x) => x.enabled !== false).map((x) => x.method))];
+      const live = b.routes.filter((x) => x.enabled !== false);
+      const uncovered = PACK_COUNTRIES.flatMap((c) => fileMethods.filter((m) => !live.some((x) => x.method === m && (x.country == null || x.country === c)) && !(b.accept_uncovered ?? []).includes(`${c}:${m}`)).map((m) => `${c}:${m}`));
+      if (uncovered.length) throw new HttpError(422, 'BUSINESS_RULE', 'Des moyens ne seraient plus couverts.', undefined, { rule: 'PAY-ROUTE-COVERAGE', uncovered });
+    }
+    routing = { ...routing, source: 'base', generation: routing.generation + 1, routes: b.routes, settings: b.settings ?? routing.settings };
     for (const r of Object.values(db)) note(r, u, 'route_modifiee', undefined, reason);
     return routingView();
   });
