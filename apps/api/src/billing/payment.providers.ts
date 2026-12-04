@@ -3,8 +3,11 @@ import { randomBytes } from 'crypto';
 import { config } from '../config';
 import { ConnectorRegistry } from '../connectors/connector-registry';
 import { ConnectorHttp, HttpResult } from '../connectors/connector-http';
+import type { AggregatorHttp, AggCall } from '../connectors/aggregator/aggregator-http';
+import { toMinorUnits } from '../connectors/aggregator/amount';
 import type { OutcomeSpec } from '../connectors/aggregator/descriptor.types';
 import { classifyOutcome, isDefinitiveRefusal } from '../connectors/aggregator/outcome';
+import type { AggregatorSource } from '../connectors/aggregator/source';
 import { ConnectorSpec, PaymentSpec } from '../connectors/connector.types';
 import { amountMajor, formatPhone, getPath, getString, usesVar } from '../connectors/template';
 import { Payment } from '../database/entities';
@@ -16,6 +19,14 @@ export interface PaymentInitResult {
   redirect_url?: string;
   /** Connector that initiated the payment; only it may later confirm it. */
   connector?: string;
+  /** Version of a database aggregator that initiated the payment (status and refund use it, D5). */
+  connector_version?: number;
+}
+
+/** Payer data for a method that declares `payer_fields` (X7, X8): normalised at checkout, sent and signed as is, never stored. */
+export interface InitiateExtra {
+  payer_name?: string;
+  payer_email?: string;
 }
 
 /** Connector (and version, for a descriptor stored in the database) recorded on a payment before the call (N10). */
@@ -62,7 +73,7 @@ export interface PaymentProvider {
    * transaction that inserted the payment) wins; without it, `payment.connector` / `payment.connector_version`; the current
    * route is read only for a payment that has none (legacy rows). Never follows a route change made in between.
    */
-  initiate(payment: Payment, recorded?: RecordedConnector): Promise<PaymentInitResult>;
+  initiate(payment: Payment, recorded?: RecordedConnector, extra?: InitiateExtra): Promise<PaymentInitResult>;
   /** Method codes that can be paid (undefined = every method of the country pack). */
   methods?(): string[];
   /** Connector that will initiate a payment by this method (recorded before the call). */
@@ -121,8 +132,26 @@ export class SimulatorPaymentProvider implements PaymentProvider {
  */
 export class ConnectorPaymentProvider implements PaymentProvider {
   readonly name = 'connector';
+  private readonly logger = new Logger('PaymentConnector');
 
-  constructor(private readonly registry: ConnectorRegistry) {}
+  constructor(
+    private readonly registry: ConnectorRegistry,
+    /** Database aggregators (B-02); they win over a file connector of the same name (ADR-017 D1). */
+    private readonly aggregators?: AggregatorSource,
+    /** Alert sink (R7: payment page outside redirect_hosts). An error log line is always written. */
+    private readonly onAlert: (code: string, connector: string) => void = () => undefined,
+  ) {}
+
+  private alert(code: string, connector: string, detail: string): void {
+    this.logger.error(`ALERTE ${code} ${connector} : ${detail}`);
+    this.onAlert(code, connector);
+  }
+
+  /** Database aggregator recorded for the payment (at its version), or null for a file connector. */
+  private aggregatorOf(payment: Payment, recorded?: RecordedConnector): AggregatorHttp | null {
+    const { name, version } = this.recordedOf(payment, recorded);
+    return name && this.aggregators ? this.aggregators.client(name, version) : null;
+  }
 
   /** Methods that have a configured connector. */
   methods(): string[] {
@@ -134,7 +163,7 @@ export class ConnectorPaymentProvider implements PaymentProvider {
   }
 
   connectors(): string[] {
-    return [...new Set(Object.values(this.registry.config.routing?.payment ?? {}))];
+    return [...new Set([...Object.values(this.registry.config.routing?.payment ?? {}), ...(this.aggregators?.codes() ?? [])])];
   }
 
   /** Connector that initiated the payment (it alone may answer for it), else the current route. */
@@ -176,6 +205,8 @@ export class ConnectorPaymentProvider implements PaymentProvider {
   }
 
   async status(payment: Payment): Promise<ProviderPaymentStatus | null> {
+    const agg = this.aggregatorOf(payment);
+    if (agg) return aggregatorStatus(agg, payment);
     const { client, spec, p } = this.connectorOf(payment);
     if (!p.status) return null;
     this.needsRef(p.status, payment, client);
@@ -185,6 +216,9 @@ export class ConnectorPaymentProvider implements PaymentProvider {
   }
 
   async refund(payment: Payment, refundId: string, reason: string): Promise<RefundResult> {
+    const agg = this.aggregatorOf(payment);
+    // Pilot: manual refunds (PO 2026-12-04); a database descriptor with `refund` is a later lot (X6, X13).
+    if (agg) throw new PaymentProviderError('not_supported', `${agg.code} : remboursement manuel seulement`, true, agg.code);
     const { client, spec, p } = this.connectorOf(payment);
     if (!p.refund) throw new PaymentProviderError('not_supported', `${client.name} ne propose pas de remboursement`, true, client.name);
     this.needsRef(p.refund, payment, client);
@@ -206,10 +240,12 @@ export class ConnectorPaymentProvider implements PaymentProvider {
   }
 
   refundStatusAvailable(payment: Payment): boolean {
+    if (this.aggregatorOf(payment)) return false;
     return !!this.connectorOf(payment).p.refund_status;
   }
 
   async refundStatus(payment: Payment, refundId: string, refundRef?: string): Promise<RefundResult | null> {
+    if (this.aggregatorOf(payment)) return null;
     const { client, spec, p } = this.connectorOf(payment);
     if (!p.refund_status) return null;
     if (!refundRef && usesVar([p.refund_status.url, p.refund_status.headers, p.refund_status.body], 'refund_ref')) return null;
@@ -244,8 +280,14 @@ export class ConnectorPaymentProvider implements PaymentProvider {
     return { name: this.registry.paymentRoute(payment.method), version: null, fromRoute: true };
   }
 
-  async initiate(payment: Payment, recorded?: RecordedConnector): Promise<PaymentInitResult> {
-    const { name, fromRoute } = this.recordedOf(payment, recorded);
+  async initiate(payment: Payment, recorded?: RecordedConnector, extra?: InitiateExtra): Promise<PaymentInitResult> {
+    const { name, fromRoute, version } = this.recordedOf(payment, recorded);
+    const agg = this.aggregatorOf(payment, recorded);
+    if (agg) return this.initiateAggregator(agg, payment, extra);
+    if (name && version !== null) {
+      // A version was recorded: it designates a database aggregator, unknown or unavailable. Nothing is sent (N10).
+      throw new PaymentProviderError('not_configured', `agregateur ${name} v${version} indisponible`, true, name);
+    }
     const found = name ? this.registry.get(name) : null;
     if (!found?.spec.payment) {
       // Nothing was sent: a definitive refusal. A recorded connector that disappeared is never replaced by the route (N10).
@@ -272,6 +314,41 @@ export class ConnectorPaymentProvider implements PaymentProvider {
     if (!ref) throw new PaymentProviderError('no_reference', `${client.name} n'a pas renvoye de reference`, false, client.name);
     const redirect = getString(res.body, p.initiate.result.redirect_url);
     return { provider_ref: ref, ussd_push: p.initiate.ussd_push ?? true, connector: client.name, ...(redirect ? { redirect_url: redirect } : {}) };
+  }
+
+  /**
+   * Initiation through a database aggregator (ADR-017 D3, D4, D8): one attempt, classified by X3, no failover (Q-PAY-18).
+   * After an accepted outcome, a `redirect_url` outside https + `redirect_hosts` leaves the payment pending (PAY-PENDING,
+   * it will expire) and raises an alert (R7).
+   */
+  private async initiateAggregator(client: AggregatorHttp, payment: Payment, extra?: InitiateExtra): Promise<PaymentInitResult> {
+    const d = client.descriptor;
+    if (!Object.hasOwn(d.payment.methods, payment.method)) {
+      throw new PaymentProviderError('not_configured', `${client.code} ne decrit pas le moyen ${payment.method}`, true, client.code);
+    }
+    const cfg = config();
+    const { req, origin, variant } = client.initiateRequest(payment.method);
+    const vars = aggregatorVars(client, payment, {
+      description: `RecallFarm ${payment.plan ?? payment.purpose} ${payment.period ?? ''}`.trim(),
+      callback_url: `${cfg.publicApiUrl.replace(/\/+$/, '')}/v1/connectors/${client.code}/payment`,
+      return_url: cfg.publicAppUrl,
+      payer_name: extra?.payer_name ?? '',
+      payer_email: extra?.payer_email ?? '',
+    });
+    const r = await client.call('initiate', req, vars, origin);
+    failUnlessAccepted(client, r, 'initiation');
+    const result = (req.result ?? {}) as { ref?: string; redirect_url?: string };
+    const ref = getString(r.body, result.ref);
+    if (!ref) throw new PaymentProviderError('no_reference', `${client.code} n'a pas renvoye de reference`, false, client.code);
+    const redirect = getString(r.body, result.redirect_url);
+    if (result.redirect_url || variant?.redirect) {
+      if (!redirect || !redirectAllowed(redirect, d.redirect_hosts ?? [])) {
+        this.alert('PAY-REDIRECT-HOST', client.code, `page de paiement hors redirect_hosts pour ${payment.id}`);
+        throw new PaymentProviderError('redirect_host', `${client.code} : page de paiement refusee`, false, client.code);
+      }
+    }
+    const ussd = variant?.ussd_push ?? req.ussd_push ?? true;
+    return { provider_ref: ref, ussd_push: ussd, connector: client.code, connector_version: client.version, ...(redirect ? { redirect_url: redirect } : {}) };
   }
 }
 
@@ -302,4 +379,71 @@ export class PaymentProviderError extends Error {
   ) {
     super(message);
   }
+}
+
+/** Template variables of a payment for a database aggregator (X7: country, payer fields; X8: method.<key>). */
+export function aggregatorVars(client: AggregatorHttp, payment: Payment, more: Record<string, string> = {}): Record<string, string | number> {
+  const d = client.descriptor;
+  const variant = Object.hasOwn(d.payment.methods, payment.method) ? d.payment.methods[payment.method] : undefined;
+  const methodVars = Object.fromEntries(Object.entries(variant?.vars ?? {}).map(([k, v]) => [`method.${k}`, v]));
+  return {
+    payment_id: payment.id,
+    reference: payment.id,
+    provider_ref: payment.provider_ref ?? '',
+    amount_minor: Number(payment.amount_minor),
+    amount: amountMajor(Number(payment.amount_minor), payment.currency),
+    currency: payment.currency,
+    phone: formatPhone(payment.phone ?? '', d.phone_format, d.national_prefix),
+    phone_e164: payment.phone ?? '',
+    method: payment.method,
+    country: payment.country ?? '',
+    description: '',
+    callback_url: '',
+    return_url: '',
+    payer_name: '',
+    payer_email: '',
+    ...methodVars,
+    ...more,
+  };
+}
+
+/** R7: https and a host of `redirect_hosts` (exact, case-insensitive, default port, no user info). */
+export function redirectAllowed(url: string, hosts: readonly string[]): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false; // Not a URL: refused like a foreign host.
+  }
+  return u.protocol === 'https:' && !u.username && !u.password && u.port === '' && hosts.map((h) => h.toLowerCase()).includes(u.hostname.toLowerCase());
+}
+
+/** Raises the typed error of a call that is not `accepte`: definitive only for refus_sur / indisponible. */
+function failUnlessAccepted(client: AggregatorHttp, r: AggCall, what: string): void {
+  const c = r.classified.class;
+  if (c === 'accepte') return;
+  throw new PaymentProviderError(r.step.error ?? c, `${client.code} : ${what} ${c}${r.step.http_status ? ` (HTTP ${r.step.http_status})` : ''}`, isDefinitiveRefusal(c), client.code);
+}
+
+/** Status query of a database aggregator (X3 outcome, X12 amount_unit). The aggregator reference is required when used. */
+async function aggregatorStatus(client: AggregatorHttp, payment: Payment): Promise<ProviderPaymentStatus | null> {
+  const s = client.descriptor.payment.status;
+  if (!s) return null;
+  if (!payment.provider_ref && usesVar([s.url, s.headers, s.body], 'provider_ref'))
+    throw new PaymentProviderError('non_interrogeable_sans_reference', `${client.code}: paiement ${payment.id} sans reference agregateur`, true, client.code);
+  const r = await client.call('status', s, aggregatorVars(client, payment), () => 'payment.status');
+  // A status that cannot be read is never a verdict on the payment (403 on an unknown id: inconnu).
+  if (r.classified.class !== 'accepte') throw new PaymentProviderError(r.step.error ?? r.classified.class, `${client.code}: statut illisible`, false, client.code);
+  const raw = getString(r.body, s.result.status) ?? '';
+  const status = Object.hasOwn(s.result.status_map, raw) ? s.result.status_map[raw] : 'inconnu';
+  const amount = s.result.amount_minor ? toMinorUnits(getString(r.body, s.result.amount_minor), s.amount_unit, payment.currency) : null;
+  const fees = s.result.fees_minor ? toMinorUnits(getString(r.body, s.result.fees_minor), s.amount_unit, payment.currency) : null;
+  const currency = getString(r.body, s.result.currency);
+  return {
+    status,
+    raw_status: raw.slice(0, 40),
+    ...(fees !== null ? { fees_minor: fees } : {}),
+    ...(amount !== null ? { amount_minor: amount } : {}),
+    ...(currency ? { currency } : {}),
+  };
 }

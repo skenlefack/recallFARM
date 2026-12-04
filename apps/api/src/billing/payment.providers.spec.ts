@@ -94,7 +94,7 @@ describe('N10 : le paiement reste au connecteur enregistre', () => {
   it('argument explicite, puis colonne, puis raw, puis route', async () => {
     let t = provider([{ body: { status: 'REQUEST_OK', data: { id: 'A' } } }]);
     // The route of orange_money is "autre"; the recorded connector "nk" wins.
-    await expect(t.p.initiate(payment({ connector: 'autre' }), { connector: 'nk', version: 3 })).resolves.toMatchObject({ connector: 'nk' });
+    await expect(t.p.initiate(payment({ connector: 'autre' }), { connector: 'nk', version: null })).resolves.toMatchObject({ connector: 'nk' });
     t = provider([{ body: { status: 'REQUEST_OK', data: { id: 'B' } } }]);
     await expect(t.p.initiate(payment({ connector: 'nk' }))).resolves.toMatchObject({ connector: 'nk' });
     t = provider([{ body: { status: 'REQUEST_OK', data: { id: 'C' } } }]);
