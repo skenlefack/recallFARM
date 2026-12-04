@@ -1841,7 +1841,7 @@
       },
       "put": {
         "operationId": "PaymentRouting_replace",
-        "summary": "Remplace la table entiere (concurrence optimiste par generation). Un administrateur, motif obligatoire, notification aux autres administrateurs (Q-PAY-02).",
+        "summary": "Remplace la table entiere (concurrence optimiste par generation). Un administrateur, motif obligatoire, notification aux autres administrateurs (Q-PAY-06).",
         "tags": [
           "payment-aggregators"
         ],
@@ -3047,7 +3047,7 @@
               "string",
               "null"
             ],
-            "description": "4 derniers caracteres, seulement si la valeur fait au moins 16 caracteres (Q-PAY-04)"
+            "description": "4 derniers caracteres, seulement si la valeur fait au moins 16 caracteres (Q-PAY-08)"
           }
         }
       },
@@ -3301,7 +3301,7 @@
             "minimum": 0,
             "maximum": 100,
             "default": 100,
-            "description": "Partage a priorite egale (Q-PAY-03)"
+            "description": "Partage a priorite egale (Q-PAY-07)"
           },
           "enabled": {
             "type": "boolean",

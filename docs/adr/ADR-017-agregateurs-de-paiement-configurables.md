@@ -62,7 +62,7 @@ jamais de fusion. SMS/WhatsApp/USSD restent au fichier (ADR-016). Migration douc
 fichier » -> brouillon gardant les `${env:...}` -> circuit normal d'activation.
 
 **D2 Secrets.** Saisis dans l'admin, ecriture seule (`PUT .../secrets/{nom}` -> 204 ; lecture = `defini`,
-`generation`, `kid`, `modifie_le`, `modifie_par`, indice 4 derniers caracteres seulement si longueur >= 16, Q-PAY-04).
+`generation`, `kid`, `modifie_le`, `modifie_par`, indice 4 derniers caracteres seulement si longueur >= 16, Q-PAY-08).
 Chiffrement d'enveloppe sans dependance (`node:crypto`) : une cle de donnees (DEK) aleatoire de 256 bits par valeur,
 AES-256-GCM, IV 96 bits, AAD = `aggregator_id|nom|generation` (interdit l'echange de chiffres entre lignes) ; DEK
 enveloppee par la cle maitresse (KEK) AES-256-GCM, AAD = `kid`. KEK hors base et hors depot :
@@ -81,7 +81,7 @@ restauration perd les secrets. `${env:NOM}` reste admis.
 l'agregateur par defaut = route `country NULL`. Les moyens viennent du pack pays (code jamais en dur) ; une route vers
 un moyen absent des packs publies est refusee. Choix a l'initiation : routes actives du (pays, moyen), puis toutes
 pays ; on retire agregateur suspendu, disjoncteur ouvert, moyen non decrit, montant hors `limits` ; ordre par
-`priority`, partage par `weight` a priorite egale (hachage de `payment_id`, stable ; Q-PAY-03). **Repli automatique
+`priority`, partage par `weight` a priorite egale (hachage de `payment_id`, stable ; Q-PAY-07). **Repli automatique
 seulement apres un echec SUR** (classe `indisponible`, ou disjoncteur ouvert donc aucun appel) : le connecteur
 suivant est ecrit sur le paiement AVANT l'appel, tentative journalisee dans `raw.attempts`, au plus
 `max_attempts` (2). Jamais de repli apres `inconnu` (delai, 5xx, `_UNKNOW`) ni `refus_sur`. Disjoncteur par
@@ -96,7 +96,7 @@ remboursements continuent) et arret global des nouveaux paiements (422 `PAY-SUSP
 regle RG-PAR-04 du studio, rejet 422 `PAY-AGG-4YEUX`) -> `active` (activation par un `platform_admin`, l'ancienne
 active passe `retiree`). Toute modification apres soumission = nouvelle version. Retour arriere = reactiver une
 version `retiree` : nouvelle approbation (meme regle que le studio). Routage et suspension : un seul
-`platform_admin`, motif obligatoire, audit + notification aux autres administrateurs (Q-PAY-02 : recommande, car les
+`platform_admin`, motif obligatoire, audit + notification aux autres administrateurs (Q-PAY-06 : recommande, car les
 cibles ont deja passe les quatre yeux). Hotes sortants limites par `PAYMENT_ALLOWED_HOSTS` (deploiement) + refus des
 IP privees (SSRF, exfiltration). Rechargement a chaud : chaque ecriture qui change l'execution incremente
 `payment_config_state.generation` dans sa transaction ; chaque instance relit la generation (cle primaire, cache 2 s)
@@ -136,7 +136,7 @@ d'argent) ; X12 `limits` (min, max par transaction, plafonds journaliers payin/p
 **D8 Ecrans admin (web).** « Agregateurs » sous Paiements : liste (etat, sante/disjoncteur, defaut, moyens, version
 active), fiche (parametres, secrets en ecriture seule, URL de rappel a copier, IP sortantes a declarer, hotes), table
 de routage, versions (diff, approbation, activation, retour arriere), tests, journal. Pas de maquette dans
-`docs/design` (Q-PAY-10) : style `Payments.tsx`, jetons CSS, textes FR courts + cles i18n, AA (axe-core).
+`docs/design` (Q-PAY-11) : style `Payments.tsx`, jetons CSS, textes FR courts + cles i18n, AA (axe-core).
 
 ## Consequences
 - NOKASH s'active sans code : modele + 2 secrets + 1 parametre, test, quatre yeux, route. N3 et N10 corriges en passant.
@@ -158,4 +158,4 @@ de routage, versions (diff, approbation, activation, retour arriere), tests, jou
 | Divulgation | secret dans reponse, journal, rapport, sauvegarde | ecriture seule ; masquage ; chiffre au repos, KEK hors base ; litteraux refuses |
 | Deni de service | agregateur en panne, test en boucle | disjoncteur + repli ; limitation des tests (5/min/admin) ; `min_interval_s` |
 | Elevation | `ops` qui active ou lit un secret | ecriture = `platform_admin` ; `ops` lecture + sonde ; tests d'autorisation negatifs |
-| Donnees personnelles | telephone, nom, courriel au sous-traitant | minimisation (nom/courriel seulement pour la carte), registre des traitements, contrat de sous-traitance (Q-PAY-09) |
+| Donnees personnelles | telephone, nom, courriel au sous-traitant | minimisation (nom/courriel seulement pour la carte), registre des traitements, contrat de sous-traitance (Q-PAY-10) |
