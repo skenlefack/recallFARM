@@ -739,7 +739,7 @@ describe('declarative connectors', () => {
     const adm = await http.get(`/v1/admin/payments/${id}`).set({ authorization: `Bearer ${admin.token}` }).expect(200);
     expect(adm.body).toMatchObject({ id, payer_id: m.id, connector: 'fakeagg' });
     expect(adm.body.events).toEqual([
-      { at: expect.any(String), status: 'confirme', source: 'webhook', ignored: true, reason: 'montant' },
+      { at: expect.any(String), status: 'confirme', source: 'webhook', ignored: true, reason: 'montant', received: { amount_minor: 100, currency: null } },
       { at: expect.any(String), status: 'confirme', source: 'statut' },
     ]);
     expect(JSON.stringify(adm.body)).not.toMatch(/Marthe|msisdn/);

@@ -108,7 +108,7 @@ describe('EF-ABO-01 PAY-OPEN: migration and contract', () => {
     expect(Object.keys(resolve).sort()).toEqual(['200', '403', '409']);
     expect(OPENAPI.components.schemas.ResolveDto.required?.sort()).toEqual(['outcome', 'reason']);
     const event = OPENAPI.components.schemas.PaymentEventView;
-    expect(Object.keys(event.properties ?? {}).sort()).toEqual(['at', 'detail', 'ignored', 'reason', 'source', 'status']);
+    expect(Object.keys(event.properties ?? {}).sort()).toEqual(['at', 'detail', 'ignored', 'reason', 'received', 'source', 'status']);
     expect(event.required?.sort()).toEqual(['at', 'source', 'status']);
     expect(event.properties?.source.enum).toEqual(['webhook', 'statut', 'operateur', 'client']);
     expect(event.properties?.reason.enum).toEqual(['montant', 'devise']);
