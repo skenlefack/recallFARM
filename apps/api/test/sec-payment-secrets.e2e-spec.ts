@@ -289,9 +289,11 @@ describe('S-04 import-env (R6, Q-PAY-19) : variables declarees seulement, le bro
     expect(audit.filter((x) => x.action === 'brouillon_modifie' && x.diff.references)).toEqual([expect.objectContaining({ actor_id: C.id, diff: { version: 1, references: ['api_key'] } })]);
   });
 
-  it('rejeu : 200, aucune nouvelle generation (POST idempotent)', async () => {
+  it('rejeu : 200, aucune nouvelle generation (POST idempotent) ; un rejeu sans effet ne rend personne editeur', async () => {
     await importEnv(C, { version: 1, names: ['api_key'] }).expect(200);
+    await importEnv(D, { version: 1, names: ['api_key'] }).expect(200);
     expect((await secretsRows()).filter((x) => x.name === 'api_key')).toHaveLength(1);
+    expect((await http.get(`${API}/${CODE}/versions/1`).set(as(A)).expect(200)).body.editors).not.toContain(D.id);
   });
 
   it('audit_log de l agregateur : aucune valeur ni forme encodee', async () => {

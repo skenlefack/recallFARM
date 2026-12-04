@@ -127,7 +127,8 @@ export class PaymentSecretsService {
         );
         await this.audit(m, a, user, 'brouillon_modifie', { version: v.version, references: wanted });
       }
-      await this.joinEditors(m, v, user);
+      // Four eyes: whoever imported a value or rewrote the draft answers for it; a replay that changed nothing makes nobody an editor.
+      if (values.size || rewritten.changed) await this.joinEditors(m, v, user);
       return { data: await this.statuses(m, a) };
     });
   }
