@@ -447,10 +447,8 @@
                 "$ref": "#/$defs/outcomeClass"
               },
               "failover": {
-                "type": "boolean",
-                "default": false,
-                "description": "DESACTIVE (PO 2026-12-04, Q-PAY-18) : seul false est admis. Reserve au lot qui implementera le repli automatique (attempted_connectors, double_confirmation) apres revue.",
-                "const": false
+                "const": false,
+                "description": "DESACTIVE (PO 2026-12-04, Q-PAY-18) : seul false est admis. Reserve au lot qui implementera le repli automatique (attempted_connectors, double_confirmation) apres revue."
               }
             }
           }
