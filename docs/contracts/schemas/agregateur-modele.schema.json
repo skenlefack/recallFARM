@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://recallfarm.app/contracts/agregateur-modele.schema.json",
+  "title": "Modele d'agregateur de paiement (ADR-017 D6)",
+  "description": "Un fichier par modele dans PAYMENT_TEMPLATES_DIR (infra/providers/modeles). Ajouter un agregateur = ajouter un fichier, sans code. Aucun secret ni valeur reelle : les champs a saisir sont listes dans `fields` et references dans le descripteur par ${secret:nom} ou ${param:nom}.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "template",
+    "fields",
+    "descriptor"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "version",
+        "label",
+        "hosts",
+        "default_code",
+        "modes"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{2,30}$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "description": "Semver du modele ; un modele publie ne change pas de contenu sans changer de version (ADR-007)."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "docs_url": {
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "docs_read_at": {
+          "type": "string",
+          "format": "date"
+        },
+        "hosts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9.-]+$"
+          },
+          "description": "Hotes appeles ; a ajouter a PAYMENT_ALLOWED_HOSTS au deploiement."
+        },
+        "default_code": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{1,40}$",
+          "description": "Code propose pour l'agregateur cree (= nom dans l'URL de rappel)."
+        },
+        "modes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "integration",
+              "production"
+            ]
+          }
+        },
+        "default_mode": {
+          "enum": [
+            "integration",
+            "production"
+          ]
+        },
+        "egress_ip_required": {
+          "type": "boolean",
+          "description": "L'agregateur n'accepte que des IPv4 sortantes declarees (afficher les IP a declarer)."
+        },
+        "callbacks": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "payment",
+              "refund"
+            ]
+          },
+          "description": "URL de rappel a declarer : /v1/connectors/<code>/<type>."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      }
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "kind",
+          "label",
+          "required"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,40}$"
+          },
+          "kind": {
+            "enum": [
+              "secret",
+              "param"
+            ],
+            "description": "secret : chiffre, ecriture seule ; param : en clair, lisible."
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "help": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "required_in_modes": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "integration",
+                "production"
+              ]
+            }
+          },
+          "pattern": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Controle de forme cote serveur (jamais affiche avec la valeur)."
+          },
+          "min_length": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "default": {
+            "type": "string",
+            "description": "Interdit pour kind = secret."
+          },
+          "env": {
+            "type": "string",
+            "pattern": "^[A-Z0-9_]{1,64}$",
+            "description": "Variable d'environnement de repli (connectors.env) referencee par ${env:NOM} dans le descripteur ; source de l'import unique vers le magasin chiffre (ADR-017 D2)."
+          }
+        },
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "secret"
+            }
+          }
+        },
+        "then": {
+          "not": {
+            "required": [
+              "default"
+            ]
+          }
+        }
+      }
+    },
+    "descriptor": {
+      "$ref": "agregateur-descripteur.schema.json"
+    }
+  }
+}

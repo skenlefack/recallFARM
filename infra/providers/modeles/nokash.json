@@ -1,0 +1,414 @@
+{
+  "$schema": "../../../docs/contracts/schemas/agregateur-modele.schema.json",
+  "template": {
+    "code": "nokash",
+    "version": "1.0.0",
+    "label": "NOKASH",
+    "description": "Mobile money (Orange Money, MTN MoMo) et carte bancaire, Cameroun. Un connecteur, une variante par moyen de paiement.",
+    "docs_url": "https://api.nokash.app/lapas-on-trans",
+    "docs_read_at": "2026-12-04",
+    "hosts": [
+      "api.nokash.app"
+    ],
+    "default_code": "nokash",
+    "modes": [
+      "integration",
+      "production"
+    ],
+    "default_mode": "integration",
+    "egress_ip_required": true,
+    "callbacks": [
+      "payment"
+    ],
+    "notes": [
+      "Mode integration : vraies cles, pas de bac a sable, 1 000 XAF au plus par transaction, 5 000 XAF par jour en payin et 5 000 en payout (jour WAT).",
+      "Production : seules les IPv4 sortantes declarees chez NOKASH sont acceptees.",
+      "Statut interrogeable au plus une fois toutes les 30 s par transaction, et seulement par l'identifiant NOKASH.",
+      "Pas de remboursement natif. Pilote (decision PO 2026-12-04) : remboursements manuels, faits chez NOKASH puis enregistres dans l'admin ; le versement automatique (payout : code d'auth puis payout, jamais renvoye en doute) est une extension future du descripteur (pre, safe_retry, refund_webhook).",
+      "Pas de liste des transactions : le rapprochement quotidien interroge le statut de chaque paiement.",
+      "Secrets : references ${env:NOKASH_*} (infra/providers/connectors.env, hors depot) ; ADR-017 D2 prevoit leur import unique dans le magasin chiffre, la variable restant source de repli."
+    ]
+  },
+  "fields": [
+    {
+      "name": "i_space_key",
+      "kind": "secret",
+      "label": "Cle du compte integrateur (i_space_key)",
+      "help": "Sert aussi de cle de signature HMAC des appels et des rappels.",
+      "required": true,
+      "min_length": 8,
+      "env": "NOKASH_I_SPACE_KEY"
+    },
+    {
+      "name": "app_space_key",
+      "kind": "secret",
+      "label": "Cle de l'application (app_space_key)",
+      "required": true,
+      "min_length": 8,
+      "env": "NOKASH_APP_SPACE_KEY"
+    },
+    {
+      "name": "nk_integration",
+      "kind": "secret",
+      "label": "Valeur de l'en-tete X-NK-Integration",
+      "help": "Demandee seulement en mode integration.",
+      "required": false,
+      "required_in_modes": [
+        "integration"
+      ],
+      "env": "NOKASH_INTEGRATION_HEADER"
+    }
+  ],
+  "descriptor": {
+    "label": "NOKASH",
+    "base_url": "https://api.nokash.app/lapas-on-trans",
+    "auth": {
+      "type": "none"
+    },
+    "phone_format": "e164_no_plus",
+    "optional_headers": [
+      "x-nk-integration"
+    ],
+    "modes": {
+      "integration": {
+        "headers": {
+          "X-NK-Integration": "${env:NOKASH_INTEGRATION_HEADER}"
+        },
+        "limits": {
+          "currency": "XAF",
+          "max_amount_minor": 1000,
+          "daily_payin_minor": 5000,
+          "daily_payout_minor": 5000,
+          "day_tz": "Africa/Lagos"
+        }
+      },
+      "production": {}
+    },
+    "inbound_auth": {
+      "type": "hmac_fields",
+      "algo": "sha256",
+      "secret": "${env:NOKASH_I_SPACE_KEY}",
+      "encoding": "hex",
+      "header": "hmac-signature",
+      "header_pairs": {
+        "pair_separator": ",",
+        "kv_separator": "=",
+        "signature_key": "s",
+        "timestamp_key": "t",
+        "timestamp_signed": false
+      },
+      "separator": ":",
+      "missing": "null",
+      "variants": [
+        {
+          "name": "mobile_money",
+          "fields": [
+            "id",
+            "amount",
+            "orderId",
+            "status",
+            "phone"
+          ],
+          "methods": [
+            "orange_money",
+            "mtn_momo"
+          ]
+        },
+        {
+          "name": "carte",
+          "fields": [
+            "id",
+            "amount",
+            "orderId",
+            "status",
+            "user_name"
+          ],
+          "methods": [
+            "carte"
+          ]
+        }
+      ]
+    },
+    "payment": {
+      "methods": {
+        "orange_money": {
+          "vars": {
+            "payment_method": "ORANGE_MONEY",
+            "payment_type": "CM_MOBILEMONEY"
+          },
+          "ussd_push": true,
+          "limits": {
+            "currency": "XAF",
+            "min_amount_minor": 200
+          }
+        },
+        "mtn_momo": {
+          "vars": {
+            "payment_method": "MTN_MOMO",
+            "payment_type": "CM_MOBILEMONEY"
+          },
+          "ussd_push": true,
+          "limits": {
+            "currency": "XAF",
+            "min_amount_minor": 200
+          }
+        },
+        "carte": {
+          "vars": {
+            "payment_method": "I_CARD",
+            "payment_type": "CM_I_CARD"
+          },
+          "ussd_push": false,
+          "redirect": true,
+          "payer_fields": [
+            "payer_name",
+            "payer_email"
+          ],
+          "limits": {
+            "currency": "XAF",
+            "min_amount_minor": 200
+          },
+          "initiate": {
+            "body": {
+              "i_space_key": "${env:NOKASH_I_SPACE_KEY}",
+              "app_space_key": "${env:NOKASH_APP_SPACE_KEY}",
+              "payment_type": "{{method.payment_type}}",
+              "country": "{{country}}",
+              "payment_method": "{{method.payment_method}}",
+              "order_id": "{{reference}}",
+              "amount": "{{amount}}",
+              "callback_url": "{{callback_url}}",
+              "user_data": {
+                "user_name": "{{payer_name}}",
+                "user_email": "{{payer_email}}",
+                "user_phone": "{{phone}}"
+              }
+            },
+            "result": {
+              "ref": "data.id",
+              "redirect_url": "data.payment_url"
+            }
+          }
+        }
+      },
+      "initiate": {
+        "method": "POST",
+        "url": "/trans/api-payin-request/407",
+        "format": "json",
+        "timeout_ms": 20000,
+        "body": {
+          "i_space_key": "${env:NOKASH_I_SPACE_KEY}",
+          "app_space_key": "${env:NOKASH_APP_SPACE_KEY}",
+          "payment_type": "{{method.payment_type}}",
+          "country": "{{country}}",
+          "payment_method": "{{method.payment_method}}",
+          "order_id": "{{reference}}",
+          "amount": "{{amount}}",
+          "callback_url": "{{callback_url}}",
+          "user_data": {
+            "user_phone": "{{phone}}"
+          }
+        },
+        "sign": {
+          "algo": "hmac_sha256",
+          "secret": "${env:NOKASH_I_SPACE_KEY}",
+          "fields": [
+            "order_id",
+            "amount",
+            "user_data.user_phone",
+            "app_space_key"
+          ],
+          "separator": ":",
+          "missing": "null",
+          "encoding": "hex",
+          "header": "hmac-signature",
+          "header_format": "t={{timestamp}},s={{signature}}",
+          "timestamp": "unix_s"
+        },
+        "outcome": {
+          "path": "status",
+          "message_path": "message",
+          "http": {
+            "401": "indisponible",
+            "403": "indisponible",
+            "5xx": "inconnu"
+          },
+          "rules": [
+            {
+              "match": {
+                "equals": "REQUEST_OK"
+              },
+              "class": "accepte"
+            },
+            {
+              "match": {
+                "suffix": "_BAD_INFOS"
+              },
+              "class": "refus_sur"
+            },
+            {
+              "match": {
+                "suffix": "_ERROR"
+              },
+              "message": {
+                "contains": "provider is not available"
+              },
+              "class": "indisponible"
+            },
+            {
+              "match": {
+                "suffix": "_ERROR"
+              },
+              "class": "inconnu"
+            },
+            {
+              "match": {
+                "suffix": "_UNKNOW"
+              },
+              "class": "inconnu"
+            }
+          ],
+          "default": "inconnu"
+        },
+        "result": {
+          "ref": "data.id"
+        },
+        "ussd_push": true
+      },
+      "webhook": {
+        "payment_id": "orderId",
+        "ref": "id",
+        "status": "status",
+        "status_map": {
+          "SUCCESS": "confirme",
+          "FAILED": "echoue",
+          "CANCELED": "echoue",
+          "TIMEOUT": "echoue",
+          "PENDING": "en_attente"
+        },
+        "amount_minor": "amount",
+        "dedupe": [
+          "id",
+          "status"
+        ],
+        "ack": {
+          "received": true
+        }
+      },
+      "status": {
+        "method": "POST",
+        "url": "/trans/611/status-request",
+        "format": "form",
+        "body": {
+          "i_space_key": "${env:NOKASH_I_SPACE_KEY}",
+          "transaction_id": "{{provider_ref}}"
+        },
+        "min_interval_s": 30,
+        "outcome": {
+          "path": "status",
+          "http": {
+            "403": "inconnu",
+            "5xx": "inconnu"
+          },
+          "rules": [
+            {
+              "match": {
+                "suffix": "_OK"
+              },
+              "class": "accepte"
+            },
+            {
+              "match": {
+                "suffix": "_SUCCESS"
+              },
+              "class": "accepte"
+            }
+          ],
+          "default": "inconnu"
+        },
+        "result": {
+          "status": "data.status",
+          "status_map": {
+            "SUCCESS": "confirme",
+            "FAILED": "echoue",
+            "CANCELED": "echoue",
+            "TIMEOUT": "echoue",
+            "PENDING": "en_attente"
+          },
+          "amount_minor": "data.amount"
+        }
+      },
+      "probe": {
+        "method": "GET",
+        "url": "/transaction-options/payin?country={{country}}",
+        "outcome": {
+          "path": "status",
+          "rules": [
+            {
+              "match": {
+                "suffix": "_OK"
+              },
+              "class": "accepte"
+            },
+            {
+              "match": {
+                "suffix": "_SUCCESS"
+              },
+              "class": "accepte"
+            }
+          ],
+          "default": "inconnu"
+        },
+        "result": {
+          "methods": "data.paymentMethods"
+        }
+      },
+      "balance": {
+        "method": "POST",
+        "url": "/trans/301/get-balance?i_space_key=${env:NOKASH_I_SPACE_KEY}",
+        "format": "none",
+        "pre": {
+          "as": "auth_code",
+          "request": {
+            "method": "POST",
+            "url": "/trans/auth?i_space_key=${env:NOKASH_I_SPACE_KEY}",
+            "format": "none",
+            "outcome": {
+              "path": "status",
+              "rules": [
+                {
+                  "match": {
+                    "equals": "LOGIN_SUCCESS"
+                  },
+                  "class": "accepte"
+                }
+              ],
+              "default": "indisponible"
+            }
+          },
+          "value": "data",
+          "ttl_s": 0
+        },
+        "headers": {
+          "auth-code": "{{auth_code}}"
+        },
+        "outcome": {
+          "path": "status",
+          "rules": [
+            {
+              "match": {
+                "equals": "GET_SUCCESS"
+              },
+              "class": "accepte"
+            }
+          ],
+          "default": "inconnu"
+        },
+        "result": {
+          "amount_minor": "data.balance",
+          "currency": "data.currency"
+        }
+      }
+    }
+  }
+}
