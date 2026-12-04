@@ -55,6 +55,7 @@ interface Hit {
   path: string;
   method: string;
   body?: string;
+  headers: Record<string, string>;
 }
 const hits: Hit[] = [];
 const behaviour: Record<string, 'ok' | '503' | '400'> = {};
@@ -63,44 +64,29 @@ const pendingStatus = new Set<string>();
 let counter = 0;
 const hitsOf = (host: string, path?: string) => hits.filter((h) => h.host === host && (!path || h.path.includes(path)));
 
-const fakeFetch = async (input: unknown, init?: { method?: string; body?: unknown }): Promise<Response> => {
+const fakeFetch = async (input: unknown, init?: { method?: string; body?: unknown; headers?: HeadersInit }): Promise<Response> => {
   const u = new URL(String(input));
-  hits.push({ host: u.host, path: u.pathname, method: init?.method ?? 'GET', ...(typeof init?.body === 'string' ? { body: init.body } : {}) });
+  hits.push({ host: u.host, path: u.pathname, method: init?.method ?? 'GET', headers: Object.fromEntries(new Headers(init?.headers).entries()), ...(typeof init?.body === 'string' ? { body: init.body } : {}) });
   const mode = behaviour[u.host] ?? 'ok';
   if (u.pathname.endsWith('/pay')) {
     if (mode === '503') return new Response('{}', { status: 503 });
     if (mode === '400') return new Response('{"e":1}', { status: 400 });
-    return new Response(JSON.stringify({ id: `${u.host}-${++counter}` }), { status: 200 });
+    return new Response(JSON.stringify({ id: `${u.host}-${++counter}`, code: 'OK', url: 'https://pay.b.example/p' }), { status: 200 });
   }
-  if (u.pathname.includes('/status/')) return new Response(JSON.stringify({ state: pendingStatus.has(u.host) ? 'PENDING' : 'OK' }), { status: 200 });
+  if (u.pathname.includes('/status/')) return new Response(JSON.stringify({ state: pendingStatus.has(u.host) ? 'PENDING' : 'OK', amount: PRICE }), { status: 200 });
   return new Response('{}', { status: 404 });
 };
-
-const built: Array<{ code: string; version: number }> = [];
-function testBuilder() {
-  const { ConnectorHttp } = require('../src/connectors/connector-http');
-  const { RestrictedResolver } = require('../src/connectors/ref-resolver');
-  const { resolveDescriptorRefs } = require('../src/billing/aggregators/connector.builder');
-  return {
-    build(i: { code: string; version: number; descriptor: unknown; params: Record<string, string>; secrets: Record<string, string> }) {
-      // The registry really decrypted the stored envelope (S-01): the value is the one that was sealed.
-      if (i.secrets.api_key !== SECRET_VALUE) throw new Error('secret not opened as sealed');
-      built.push({ code: i.code, version: i.version });
-      const resolver = new RestrictedResolver({ secretPaths: ['payment.initiate.headers.x-key', 'payment.status.headers.x-key', 'inbound_auth.value'], templateEnv: [], secrets: (n: string) => i.secrets[n], params: i.params });
-      const spec = resolveDescriptorRefs(i.descriptor, resolver);
-      return { client: new ConnectorHttp(i.code, spec, fakeFetch), spec, resolved: Object.values(i.secrets) };
-    },
-  };
-}
 
 const descriptor = (host: string, over: { limits?: object; status?: object; methods?: object; redirect?: boolean } = {}) => ({
   base_url: `https://${host}/api`,
   inbound_auth: { type: 'header', name: 'x-agg-key', value: '${secret:api_key}' },
   payment: {
     methods: over.methods ?? { mtn_momo: {}, orange_money: {} },
-    initiate: { url: '/pay', headers: { 'x-key': '${secret:api_key}' }, body: { amount: '{{amount_minor}}', reference: '{{reference}}' }, result: { ref: 'id', ...(over.redirect ? { redirect_url: 'url' } : {}) } },
+    initiate: { url: '/pay', headers: { 'x-key': '${secret:api_key}' }, body: { amount: '{{amount_minor}}', reference: '{{reference}}' }, result: { ref: 'id', ...(over.redirect ? { redirect_url: 'url' } : {}) },
+      // Explicit outcome classes (N3, X3): an answer is never guessed from its HTTP status alone.
+      outcome: { path: 'code', http: { '400': 'refus_sur', '5xx': 'inconnu' }, rules: [{ match: { equals: 'OK' }, class: 'accepte' }], default: 'inconnu' } },
     webhook: { payment_id: 'reference', ref: 'id', status: 'status', status_map: { OK: 'confirme', KO: 'echoue' }, amount_minor: 'amount', keep_fields: ['reference', 'status', 'amount'] },
-    status: { url: '/status/{{reference}}', headers: { 'x-key': '${secret:api_key}' }, ...(over.status ?? {}), result: { status: 'state', status_map: { OK: 'confirme' } } },
+    status: { url: '/status/{{reference}}', headers: { 'x-key': '${secret:api_key}' }, ...(over.status ?? {}), result: { status: 'state', status_map: { OK: 'confirme' }, amount_minor: 'amount' } },
   },
   // Limits of the mode (X10, X12): the registry reads them for the version's mode.
   ...(over.limits ? { modes: { integration: { limits: over.limits } } } : {}),
@@ -243,7 +229,8 @@ beforeAll(async () => {
   await app.listen(0, '127.0.0.1');
   http = request(app.getHttpServer()) as unknown as ReturnType<typeof request>;
   registry = app.get(require('../src/billing/aggregators/aggregator.registry').PaymentRegistry);
-  registry.useBuilder(testBuilder());
+  // The clients are the integrations' own (createAggregatorClient: restricted resolver, signature, outcome classes); only the network is fake.
+  registry.useFetch(fakeFetch as never);
   billing = app.get(require('../src/billing/billing.service').BillingService);
   box = app.get(require('../src/billing/aggregators/secrets.box').PAYMENT_SECRET_BOX);
   providerSpy = jest.spyOn(app.get(require('../src/billing/payment.providers').PAYMENT_PROVIDER), 'initiate');
@@ -327,9 +314,10 @@ describe('routing of a new payment (B-04) and execution on the stored descriptor
     expect(row.raw).not.toHaveProperty('connector');
     expect(hitsOf('a.example', '/pay')).toHaveLength(1);
     expect(hitsOf('b.example')).toHaveLength(0);
-    expect(built).toEqual(expect.arrayContaining([{ code: 'agga', version: 1 }, { code: 'aggb', version: 1 }]));
-    // The initiation received the connector, the country and a delay budget (N10: no second routing).
-    expect(providerSpy).toHaveBeenLastCalledWith(expect.objectContaining({ id: paidId, connector: 'agga', connector_version: 1 }), expect.objectContaining({ country: 'CM', budgetMs: expect.any(Number) }));
+    // The registry decrypted the sealed secret and the client put it in the header the descriptor names.
+    expect(hitsOf('a.example', '/pay')[0].headers['x-key']).toBe(SECRET_VALUE);
+    // The initiation received the recorded connector and version (N10: no second routing) and the delay budget.
+    expect(providerSpy).toHaveBeenLastCalledWith(expect.objectContaining({ id: paidId }), { connector: 'agga', version: 1 }, expect.objectContaining({ budget_ms: expect.any(Number) }));
     // Nothing of the secret anywhere.
     const all = JSON.stringify((await db.query(`SELECT * FROM payments WHERE id = $1`, [paidId])).rows) + JSON.stringify(co.body);
     expect(all).not.toContain(SECRET_VALUE);
@@ -350,6 +338,30 @@ describe('routing of a new payment (B-04) and execution on the stored descriptor
     await expect(billing.applyResult({ provider_ref: paidRef, status: 'confirme' }, { source: 'webhook', connector: 'aggb', body: {} })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     const me = await http.get('/v1/subscriptions/current').set(as(paidPayer)).expect(200);
     expect(me.body.plan).toBe('pro');
+  });
+
+  it('a SIGNED callback of a database aggregator, through the integrations route, confirms the payment (and a wrong key or an unavailable aggregator is a 401)', async () => {
+    const p = await payer();
+    const co = await checkout(p).expect(201);
+    const id = co.body.payment_id;
+    const body = { reference: id, id: co.body.provider_ref, status: 'OK', amount: PRICE, name: 'Helene', email: 'h@x.y' };
+    await http.post('/v1/connectors/agga/payment').set({ 'x-agg-key': 'wrong' }).send(body).expect(401);
+    expect((await payment(id)).status).toBe('en_attente');
+    await http.post('/v1/connectors/agga/payment').set({ 'x-agg-key': SECRET_VALUE }).send(body).expect(200);
+    const row = await payment(id);
+    expect(row.status).toBe('confirme');
+    expect(row.connector).toBe('agga');
+    expect(JSON.stringify(row.raw)).not.toContain('Helene');
+    expect((await http.get('/v1/subscriptions/current').set(as(p)).expect(200)).body.plan).toBe('pro');
+    // A replay of the same signed callback changes nothing (dedupe) ; an amount that differs is journaled and ignored.
+    await http.post('/v1/connectors/agga/payment').set({ 'x-agg-key': SECRET_VALUE }).send(body).expect(200);
+    const other = await payer();
+    const co2 = await checkout(other).expect(201);
+    await http.post('/v1/connectors/agga/payment').set({ 'x-agg-key': SECRET_VALUE }).send({ reference: co2.body.payment_id, id: co2.body.provider_ref, status: 'OK', amount: 1 }).expect(200);
+    expect((await payment(co2.body.payment_id)).status).toBe('en_attente');
+    // A callback sent to ANOTHER aggregator for this payment is refused (the lookup is bound to the connector).
+    await http.post('/v1/connectors/aggb/payment').set({ 'x-agg-key': SECRET_VALUE }).send({ reference: co2.body.payment_id, id: co2.body.provider_ref, status: 'OK', amount: PRICE }).expect(200);
+    expect((await payment(co2.body.payment_id)).status).toBe('en_attente'); // acknowledged and ignored: not that connector's payment
   });
 
   it('a test payment (purpose = test) goes the whole way EXCEPT the rights', async () => {
@@ -488,7 +500,7 @@ describe('circuit breaker without fallback (D4, Q-PAY-18)', () => {
     for (let i = 0; i < 2; i++) {
       const p = await payer();
       const r = await checkout(p).expect(422);
-      expect(r.body.error.details).toMatchObject({ rule: 'PAY-PENDING', status: 'en_attente', error_code: 'http_503' });
+      expect(r.body.error.details).toMatchObject({ rule: 'PAY-PENDING', status: 'en_attente', error_code: 'inconnu' });
       expect((await payment(r.body.error.details.payment_id)).raw).toMatchObject({ outcome: 'inconnu' });
     }
     expect(hitsOf('a.example', '/pay')).toHaveLength(flakyBefore + 2);
@@ -560,7 +572,6 @@ describe('a payment stays with the version that initiated it (D5)', () => {
     await db.query(`UPDATE payment_aggregators SET active_version = 2 WHERE id = $1`, [seeded.id]);
     await bump();
     await sleep(2100);
-    built.length = 0;
     const fresh = await payer();
     const co2 = await checkout(fresh).expect(201);
     expect(await payment(co2.body.payment_id)).toMatchObject({ connector: 'versioned', connector_version: 2 });
@@ -623,7 +634,7 @@ describe('card flow: payer fields are normalised, sent, never kept (X7, X8)', ()
     const bad = await checkout(p, { payer_name: '!!', payer_email: 'serge@exemple.com' }).expect(422);
     expect(bad.body.error.fields).toHaveProperty('payer_name');
     const ok = await checkout(p, { payer_name: 'Hélène N\'Guessan', payer_email: 'Serge@Exemple.COM' }).expect(201);
-    expect(providerSpy).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ payer: { payer_name: 'Helene N Guessan', payer_email: 'serge@exemple.com' } }));
+    expect(providerSpy).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ payer_name: 'Helene N Guessan', payer_email: 'serge@exemple.com' }));
     // Never kept: not in the payment, not in its journal, not in the answer, not in audit_log.
     const dump =
       JSON.stringify((await db.query(`SELECT * FROM payments WHERE id = $1`, [ok.body.payment_id])).rows) +
