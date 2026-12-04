@@ -28,9 +28,9 @@ function setup(over: { existing?: Partial<Payment> | null; initiate?: jest.Mock;
   const registry = { reload: jest.fn(async () => ({})) };
   let bound: ((i: typeof input) => Promise<unknown>) | null = null;
   const tests = { bindTestCheckout: (f: (i: typeof input) => Promise<unknown>) => (bound = f) };
-  const routing = {};
+  const routing = { assertTestAdmissible: jest.fn(async () => undefined) };
   const svc = new BillingService(ds as unknown as DataSource, {} as never, {} as never, {} as never, provider as never, routing as never, registry as unknown as PaymentRegistry, null, tests as unknown as AggregatorTestService);
-  return { svc, repo, provider, registry, queries, bound: () => bound };
+  return { svc, repo, provider, registry, routing, queries, bound: () => bound };
 }
 
 afterEach(() => jest.restoreAllMocks());

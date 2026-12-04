@@ -66,9 +66,16 @@ export interface TestCheckoutInput {
 }
 
 export interface AdminTestPorts {
+  /**
+   * Idempotency by test id (contract: same id = same report): the stored report when this id already ran FOR THIS aggregator, version and kind;
+   * 409 PAY-AGG-ID when it ran for another; null when it never ran. Called after the roles, before the rate limit (a replay costs nothing).
+   */
+  replay?(id: string, code: string, dto: AdminTestRequest): Promise<AdminTestReport | null>;
   load(code: string, version: number): Promise<LoadedTestVersion | null>;
   /** INSERT into payment_aggregator_tests (append-only: no id, no created_at); returns the server time. */
   record(row: {
+    /** The test id of the request: the row's own id, so that a retry finds it (idempotent). */
+    id: string;
     aggregator_id: string;
     version_id: string;
     kind: AdminTestKind;
@@ -138,8 +145,10 @@ export class AdminTestRunner {
     if (!ADMIN_TEST_KINDS.includes(dto.kind)) throw Errors.business('PAY-AGG-TEST-KIND', 'Type de test inconnu');
     const allowed = dto.kind === 'paiement_plafonne' ? actor.platformAdmin : actor.platformAdmin || actor.ops;
     if (!allowed) throw Errors.forbidden();
+    const replayed = await this.ports.replay?.(dto.id, code, dto);
+    if (replayed) return replayed;
     const hit = await this.limiter.hit(`payment-aggregator-tests:${actor.id}`, 60_000);
-    if (hit.count > ADMIN_TESTS_PER_MINUTE) throw Errors.rateLimited(Math.max(1, Math.ceil(hit.ttlMs / 1000)));
+    if (hit.count > ADMIN_TESTS_PER_MINUTE) throw Errors.rateLimited(Math.max(1, Math.ceil(hit.ttlMs / 1000)), 'PAY-AGG-TEST-RATE');
     const v = await this.ports.load(code, dto.version);
     if (!v) throw Errors.notFound('Version');
     let steps: ReportStep[];
@@ -156,14 +165,14 @@ export class AdminTestRunner {
       throw e;
     }
     const passed = steps.length > 0 && steps.every((s) => s.ok);
-    const { ran_at } = await this.ports.record({ aggregator_id: v.aggregator_id, version_id: v.version_id, kind: dto.kind, passed, sha256: v.sha256, payment_id: paymentId, steps, ran_by: actor.id });
+    const { ran_at } = await this.ports.record({ id: dto.id, aggregator_id: v.aggregator_id, version_id: v.version_id, kind: dto.kind, passed, sha256: v.sha256, payment_id: paymentId, steps, ran_by: actor.id });
     return { id: dto.id, kind: dto.kind, version: dto.version, sha256: v.sha256, passed, ran_at: ran_at.toISOString(), ran_by: actor.id, payment_id: paymentId, steps };
   }
 
   private async noMoney(dto: AdminTestRequest, v: LoadedTestVersion): Promise<ReportStep[]> {
     const p = v.client.descriptor.payment;
     const req = dto.kind === 'connexion' ? p.probe : p.balance;
-    if (!req) throw Errors.business('PAY-AGG-TEST-KIND', dto.kind === 'connexion' ? 'Aucune sonde decrite (payment.probe)' : 'Aucun solde decrit (payment.balance)');
+    if (!req) throw Errors.business('PAY-AGG-TEST-KIND', dto.kind === 'connexion' ? 'Aucune sonde decrite (payment.probe)' : 'Aucun solde decrit (payment.balance)', { reason: 'type_inconnu' });
     if (usesVar([req.url, req.headers, req.body], 'country') && !dto.country) throw Errors.validation({ country: 'pays requis par la requete de test' });
     const name = dto.kind === 'connexion' ? 'probe' : 'balance';
     const r = await v.client.call(name, req, { country: dto.country ?? '' }, () => `payment.${name}`);
@@ -174,10 +183,16 @@ export class AdminTestRunner {
     if (v.state !== 'approuvee' && v.state !== 'active') throw Errors.business('PAY-AGG-TEST-UNAPPROVED', 'Paiement de test seulement sur une version approuvee ou active');
     const missing: Record<string, string> = {};
     if (!dto.method) missing.method = 'requis';
-    if (!dto.phone) missing.phone = 'requis';
     if (!dto.amount) missing.amount = 'requis';
     if (!dto.country) missing.country = 'requis';
     if (Object.keys(missing).length) throw Errors.validation(missing);
+    // A method that redirects or asks the payer for data (the card) cannot be tested this way at the pilot: it is verified by the first real
+    // payment of the team (runbook). A phone is required only for a method without redirect.
+    const variant = v.client.descriptor.payment.methods?.[dto.method!] as { redirect?: boolean; payer_fields?: unknown[] } | undefined;
+    if (variant?.redirect === true || (variant?.payer_fields?.length ?? 0) > 0) {
+      throw Errors.business('PAY-AGG-TEST-KIND', 'Ce moyen ouvre une page de paiement : il se verifie par un vrai paiement', { reason: 'redirection' });
+    }
+    if (!dto.phone) throw Errors.validation({ phone: 'requis' });
     const cap = modeCap(v.client);
     const amount = dto.amount!;
     if (!Number.isSafeInteger(amount.amount_minor)) throw Errors.validation({ amount: 'entier en unite mineure attendu' });

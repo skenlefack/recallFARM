@@ -4,7 +4,7 @@ import { Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 import type { Response } from 'express';
 import { AuthUser, CurrentUser, hasPlatformRole } from '../../common/auth';
-import { Errors } from '../../common/errors';
+import { AppError, Errors } from '../../common/errors';
 import { decodeCursor, encodeCursor } from '../../common/pagination';
 import { AggregatorTestService } from './aggregator-tests.service';
 import { AggregatorService } from './aggregator.service';
@@ -188,8 +188,14 @@ export class AggregatorController {
     summary:
       'Lance un test. connexion (sonde, sans argent) et solde : platform_admin ou ops, toute version. paiement_plafonne (vrai paiement, purpose test, exclu des droits, montant <= plafond du mode) : platform_admin seul, version approuvee ou active. 5 tests par minute et par administrateur (429). 422 : PAY-AGG-TEST-KIND, PAY-AGG-TEST-UNAPPROVED, PAY-AGG-ENV-FORBIDDEN, PAY-LIMIT.',
   })
-  runTest(@CurrentUser() user: AuthUser, @Param('code') code: string, @Body() dto: AggregatorTestDto) {
-    return this.tests.run(user, code, dto);
+  async runTest(@CurrentUser() user: AuthUser, @Param('code') code: string, @Body() dto: AggregatorTestDto, @Res({ passthrough: true }) res: Response) {
+    try {
+      return await this.tests.run(user, code, dto);
+    } catch (e) {
+      // 429 PAY-AGG-TEST-RATE: the delay is also the Retry-After header (seconds, at least 1).
+      if (e instanceof AppError && e.code === 'RATE_LIMITED') res.setHeader('Retry-After', String(e.extra.details?.retry_after_s ?? 1));
+      throw e;
+    }
   }
 
   @Post(':code/suspend')

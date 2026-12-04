@@ -250,6 +250,18 @@ export class PaymentRoutingService {
     if (d.breaker === 'demi_ouvert') await this.breaker.release(d.connector, d.trial);
   }
 
+  /**
+   * A paid admin test (`paiement_plafonne`) goes through the same gates as a real payment that name its aggregator: 422 PAY-SUSPENDED for the
+   * global halt, a suspended or unavailable aggregator, an open breaker. Read from the registry as it was just rebuilt by the caller.
+   */
+  async assertTestAdmissible(code: string): Promise<void> {
+    const s = await this.registry.current();
+    const rt = s.aggregators.get(code);
+    if (s.halted) throw this.refuse('PAY-SUSPENDED', 'arret', '');
+    if (rt?.suspended || rt?.unavailable) throw this.refuse('PAY-SUSPENDED', 'suspendu', '');
+    if ((await this.breaker.health(code)).breaker === 'ouvert') throw this.refuse('PAY-SUSPENDED', 'disjoncteur', '');
+  }
+
   /** Methods payable in a country with what the payer must provide (GET /plans). */
   async methodsFor(country: string): Promise<Array<{ code: string; payer_fields: Array<'payer_name' | 'payer_email'>; redirect: boolean; limits: Limits; currency?: string }>> {
     const s = await this.registry.current();

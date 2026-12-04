@@ -610,14 +610,16 @@ export class BillingService implements OnApplicationBootstrap {
       const ok = known.status !== 'echoue';
       return { payment_id: known.id, status: known.status, step: { name: 'initiate', ok, outcome: ok ? 'accepte' : 'refus_sur', latency_ms: 0, rule_index: null, error: null } };
     }
+    // The registry as of NOW, rebuilt: a draft, a submission or an approval does not change the generation, so a code created a second ago
+    // would not be known to the provider yet.
+    await this.registry?.reload();
+    // Same gates as a real payment naming its aggregator: global halt, suspended or unavailable aggregator, open breaker (422 PAY-SUSPENDED).
+    await this.routing?.assertTestAdmissible(i.code);
     await repo.insert({
       id: i.id, payer_type: 'user', payer_id: i.actor_id, purpose: 'test', plan: null, period: null, amount_minor: i.amount_minor, currency: i.currency,
       method: i.method, phone: i.phone, status: 'initie', created_by: i.actor_id, connector: i.code, connector_version: i.version, country: i.country,
     });
     const payment = (await repo.findOne({ where: { id: i.id } }))!;
-    // The registry as of NOW, rebuilt: a draft, a submission or an approval does not change the generation, so a code created a second ago
-    // would not be known to the provider yet.
-    await this.registry?.reload();
     const started = Date.now();
     let init: Awaited<ReturnType<PaymentProvider['initiate']>> | null = null;
     let failure: unknown = null;

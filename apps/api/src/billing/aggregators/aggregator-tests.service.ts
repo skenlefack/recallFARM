@@ -35,6 +35,7 @@ export class AggregatorTestService {
     kv: KvService,
   ) {
     const ports: AdminTestPorts = {
+      replay: (id, code, dto) => this.replay(id, code, dto),
       load: (code, version) => this.load(code, version),
       record: (row) => this.record(row),
       testCheckout: (input) => this.testCheckout(input),
@@ -96,14 +97,36 @@ export class AggregatorTestService {
     };
   }
 
-  private async record(row: { aggregator_id: string; version_id: string; kind: AdminTestKind; passed: boolean; sha256: string; payment_id: string | null; steps: ReportStep[]; ran_by: string }): Promise<{ ran_at: Date }> {
-    // Append-only table: neither id nor created_at is supplied, the database gives them.
-    const r: Array<{ ran_at: Date }> = await this.ds.query(
-      `INSERT INTO payment_aggregator_tests (aggregator_id, version_id, kind, passed, sha256, payment_id, steps, ran_by, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $8) RETURNING ran_at`,
-      [row.aggregator_id, row.version_id, row.kind, row.passed, row.sha256, row.payment_id, JSON.stringify(row.steps), row.ran_by],
+  /** Same id, same aggregator, version and kind: the stored report. Same id for anything else: 409 PAY-AGG-ID. Never ran: null. */
+  private async replay(id: string, code: string, dto: AdminTestRequest): Promise<AdminTestReport | null> {
+    const rows: Array<{ id: string; kind: AdminTestKind; version: number; code: string; sha256: string; passed: boolean; ran_at: Date; ran_by: string; payment_id: string | null; steps: ReportStep[] }> = await this.ds.query(
+      `SELECT t.id, t.kind, v.version, a.code, t.sha256, t.passed, t.ran_at, t.ran_by, t.payment_id, t.steps
+         FROM payment_aggregator_tests t JOIN payment_aggregators a ON a.id = t.aggregator_id JOIN payment_aggregator_versions v ON v.id = t.version_id WHERE t.id = $1`,
+      [id],
     );
-    return { ran_at: r[0].ran_at };
+    const t = rows[0];
+    if (!t) return null;
+    if (t.code !== code || t.version !== dto.version || t.kind !== dto.kind) throw Errors.conflict('Cet identifiant de test sert deja a un autre test', { rule: 'PAY-AGG-ID' });
+    return { id: t.id, kind: t.kind, version: t.version, sha256: t.sha256, passed: t.passed, ran_at: t.ran_at.toISOString(), ran_by: t.ran_by, payment_id: t.payment_id, steps: t.steps };
+  }
+
+  private async record(row: { id: string; aggregator_id: string; version_id: string; kind: AdminTestKind; passed: boolean; sha256: string; payment_id: string | null; steps: ReportStep[]; ran_by: string }): Promise<{ ran_at: Date }> {
+    // Append-only table (the database gives created_at): the test and its journal line `test` (diff {test_id, kind, version, passed}) go together.
+    return this.ds.transaction(async (m) => {
+      const r: Array<{ ran_at: Date }> = await m.query(
+        `INSERT INTO payment_aggregator_tests (id, aggregator_id, version_id, kind, passed, sha256, payment_id, steps, ran_by, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $9) RETURNING ran_at`,
+        [row.id, row.aggregator_id, row.version_id, row.kind, row.passed, row.sha256, row.payment_id, JSON.stringify(row.steps), row.ran_by],
+      );
+      await m.query(
+        `INSERT INTO audit_log (entity, entity_id, action, actor_id, actor_role, diff)
+         SELECT 'payment_aggregator', a.id, 'test', $2, COALESCE((SELECT array_to_string(platform_roles, ',') FROM users WHERE id = $2), 'utilisateur'),
+                jsonb_build_object('code', a.code, 'test_id', $1::text, 'kind', $3::text, 'version', v.version, 'passed', $4::boolean)
+           FROM payment_aggregators a JOIN payment_aggregator_versions v ON v.id = $5 WHERE a.id = $6`,
+        [row.id, row.ran_by, row.kind, row.passed, row.version_id, row.aggregator_id],
+      );
+      return { ran_at: r[0].ran_at };
+    });
   }
 
   private async testCheckout(input: TestCheckoutInput): ReturnType<TestCheckoutPort> {

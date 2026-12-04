@@ -157,7 +157,7 @@ describe('paiement_plafonne', () => {
 
   it('champs manquants : 422 VALIDATION_ERROR', async () => {
     const t = setup([], 'active');
-    await expect(t.runner.run('nokash', { id: TEST_ID, kind: 'paiement_plafonne', version: 1 }, ADMIN)).rejects.toMatchObject({ status: 422, extra: { fields: { method: 'requis', phone: 'requis', amount: 'requis', country: 'requis' } } });
+    await expect(t.runner.run('nokash', { id: TEST_ID, kind: 'paiement_plafonne', version: 1 }, ADMIN)).rejects.toMatchObject({ status: 422, extra: { fields: { method: 'requis', amount: 'requis', country: 'requis' } } });
   });
 
   it('initiation refusee : rapport non reussi, code de notre cote ou classe, sans message', async () => {
