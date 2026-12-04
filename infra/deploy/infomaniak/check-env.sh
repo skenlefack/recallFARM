@@ -69,12 +69,28 @@ if [ -n "$e" ]; then
 fi
 k=$(val PAYMENT_KEYRING_HOST_FILE)
 if [ -n "$k" ]; then
-  if [ ! -s "$k" ]; then err "PAYMENT_KEYRING_HOST_FILE=$k est absent ou vide : les agregateurs de paiement seraient indisponibles (bash infra/scripts/payment-keyring.sh init, ou restaurer depuis le sequestre)"
+  # Le repertoire doit etre traversable par l'utilisateur du deploiement (ubuntu, sans sudo) : 0711 ; le FICHIER reste 0400 pour l'uid de l'API.
+  kd=$(dirname "$k")
+  if [ ! -x "$kd" ]; then err "PAYMENT_KEYRING_HOST_FILE : le repertoire $kd n'est pas traversable par cet utilisateur (chmod 711 : le fichier, lui, reste en 0400)"
+  elif [ ! -s "$k" ]; then err "PAYMENT_KEYRING_HOST_FILE=$k est absent ou vide : les agregateurs de paiement seraient indisponibles (bash infra/scripts/payment-keyring.sh init, ou restaurer depuis le sequestre)"
   else
-    km=$(stat -c %a "$k" 2>/dev/null || echo "")
-    case "$km" in 400|600|"") ;; *) err "PAYMENT_KEYRING_HOST_FILE : droits $km (400 attendu : la cle maitresse ne doit etre lisible que par son proprietaire)" ;; esac
-    case "$k" in "$PWD"/*|./*) err "PAYMENT_KEYRING_HOST_FILE est dans le depot : la cle maitresse doit rester hors depot" ;; esac
+    ks=$(stat -c '%a %u' "$k" 2>/dev/null || stat -f '%Lp %u' "$k" 2>/dev/null || true)
+    if [ -z "$ks" ]; then err "PAYMENT_KEYRING_HOST_FILE : droits illisibles (stat a echoue) : controle impossible, deploiement refuse"
+    else
+      [ "${ks% *}" = 400 ] || err "PAYMENT_KEYRING_HOST_FILE : droits ${ks% *} (400 attendu : la cle maitresse ne doit etre lisible que par son proprietaire)"
+      [ "${ks#* }" = "${KEYRING_OWNER_UID:-1000}" ] || err "PAYMENT_KEYRING_HOST_FILE : proprietaire uid ${ks#* } (uid ${KEYRING_OWNER_UID:-1000} attendu, celui de l'utilisateur node de l'API : sinon l'API ne peut pas lire le fichier)"
+    fi
+    kreal=$(realpath "$k" 2>/dev/null || readlink -f "$k" 2>/dev/null || true)
+    if [ -z "$kreal" ]; then err "PAYMENT_KEYRING_HOST_FILE : chemin reel introuvable (realpath a echoue)"
+    else
+      repo=$(cd "$(dirname "$0")/../../.." && pwd -P)
+      case "$kreal" in "$repo"/*|"$(pwd -P)"/*) err "PAYMENT_KEYRING_HOST_FILE est dans le depot : la cle maitresse doit rester hors depot" ;; esac
+    fi
   fi
+fi
+if [ -n "$h" ] && printf '%s' "$h" | tr ',' '
+' | grep -Eq '^[0-9]+(\.[0-9]+){3}$|^[0-9]+$|^0[xX]'; then
+  echo "ATTENTION : PAYMENT_ALLOWED_HOSTS contient un litteral IP : une garde sur nom d'hote n'a pas de sens pour une adresse (utiliser le nom DNS de l'agregateur)" >&2
 fi
 [ "$(val NODE_ENV)" != production ] || [ -z "$(val PAYMENT_ALLOWED_HOSTS)" ] || [ -n "$k" ] || echo "NOTE : PAYMENT_ALLOWED_HOSTS defini sans PAYMENT_KEYRING_HOST_FILE : les agregateurs en base resteront indisponibles (PAY-SUSPENDED)" >&2
 if [ "$bad" = 1 ]; then echo "Deploiement refuse : corriger $ENV (aucune valeur n'est affichee)." >&2; exit 1; fi

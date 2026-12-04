@@ -87,9 +87,22 @@ add_ok ip_ok 'PAYMENT_EGRESS_IPS=203.0.113.10'
 expect_refuse_add ip_mauvaise 'PAYMENT_EGRESS_IPS=203.0.113.10/32' 'PAYMENT_EGRESS_IPS'
 expect_refuse_add trousseau_absent "PAYMENT_KEYRING_HOST_FILE=$T/inexistant.json" 'absent ou vide'
 : > "$T/vide.json"; expect_refuse_add trousseau_vide "PAYMENT_KEYRING_HOST_FILE=$T/vide.json" 'absent ou vide'
-echo '{}' > "$T/kr.json"; chmod 400 "$T/kr.json"
-if [ "$(stat -c %a "$T/kr.json")" = 400 ]; then
-  add_ok trousseau_ok "PAYMENT_KEYRING_HOST_FILE=$T/kr.json"
-  chmod 644 "$T/kr.json"; expect_refuse_add trousseau_droits "PAYMENT_KEYRING_HOST_FILE=$T/kr.json" 'droits 644'
-else echo "[test] note : droits POSIX indisponibles sur ce poste, cas trousseau_ok et trousseau_droits ignores (a rejouer sous Linux)"; fi
+export KEYRING_OWNER_UID="$(id -u)"
+mkdir -p "$T/kd"; echo '{}' > "$T/kd/kr.json"; chmod 400 "$T/kd/kr.json"
+if [ "$(stat -c %a "$T/kd/kr.json")" = 400 ]; then
+  add_ok trousseau_ok "PAYMENT_KEYRING_HOST_FILE=$T/kd/kr.json"
+  KEYRING_OWNER_UID=1 expect_refuse_add trousseau_proprietaire "PAYMENT_KEYRING_HOST_FILE=$T/kd/kr.json" 'proprietaire uid'
+  # depot : un lien symbolique vers un fichier du depot ne contourne pas la garde (realpath)
+  mkdir -p "$T/depot/infra/deploy/infomaniak" "$T/depot/secret"; cp "$H" "$T/depot/infra/deploy/infomaniak/check-env.sh"
+  echo '{}' > "$T/depot/secret/kr.json"; chmod 400 "$T/depot/secret/kr.json"; ln -s "$T/depot/secret/kr.json" "$T/lien.json"
+  { good; echo "PAYMENT_KEYRING_HOST_FILE=$T/lien.json"; } > "$T/lienenv"; out=$(bash "$T/depot/infra/deploy/infomaniak/check-env.sh" "$T/lienenv" 2>&1); rc=$?
+  [ "$rc" = 1 ] && echo "$out" | grep -q 'dans le depot' || ko "trousseau_depot_lien : doit etre refuse : $out"; echo "[test] ok : trousseau_depot_lien refuse (realpath)"
+  chmod 644 "$T/kd/kr.json"; expect_refuse_add trousseau_droits "PAYMENT_KEYRING_HOST_FILE=$T/kd/kr.json" 'droits 644'
+  chmod 400 "$T/kd/kr.json"
+  if [ "$(id -u)" != 0 ]; then # root traverse tout : cas rejoue seulement en utilisateur ordinaire
+    chmod 600 "$T/kd"; expect_refuse_add trousseau_repertoire_ferme "PAYMENT_KEYRING_HOST_FILE=$T/kd/kr.json" 'pas traversable'; chmod 711 "$T/kd"
+    add_ok trousseau_repertoire_0711 "PAYMENT_KEYRING_HOST_FILE=$T/kd/kr.json"
+  else echo "[test] note : execute en root, cas repertoire non traversable ignore (rejouer sans root)"; fi
+else echo "[test] note : droits POSIX indisponibles sur ce poste, cas trousseau ignores (a rejouer sous Linux)"; fi
+{ good; echo 'PAYMENT_ALLOWED_HOSTS=203.0.113.10'; } > "$T/iplit"; run "$T/iplit"; echo "$out" | grep -q 'litteral IP' || ko "litteral IP non signale"; echo "[test] ok : litteral IP dans PAYMENT_ALLOWED_HOSTS signale"
 echo "[test] OK"

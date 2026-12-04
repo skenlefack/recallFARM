@@ -16,7 +16,7 @@ cat > "$T/bin/fakecompose" <<'EOS'
 case "$1" in
   up) cp "$FAKE_ENV_AFTER" "$FAKE_STATE" ;;
   ps) echo cid1 ;;
-  exec) cat "$FAKE_STATE" ;;
+  exec) [ "${FAKE_EXEC_FAIL:-0}" = 1 ] && exit 1; cat "$FAKE_STATE" ;;
 esac
 EOS
 cat > "$T/bin/docker" <<'EOS'
@@ -24,7 +24,13 @@ cat > "$T/bin/docker" <<'EOS'
 # docker inspect --format ... <id> : renvoie "NOM=valeur" (la valeur est factice : le script ne doit garder que les noms)
 sed 's/$/=x/' "$FAKE_STATE"
 EOS
-chmod +x "$T/bin/fakecompose" "$T/bin/docker"
+REALGREP="$(command -v grep)"
+cat > "$T/bin/grep" <<EOS
+#!/bin/sh
+[ "\${FAKE_GREP_FAIL:-0}" = 1 ] && exit 2
+exec "$REALGREP" "\$@"
+EOS
+chmod +x "$T/bin/fakecompose" "$T/bin/docker" "$T/bin/grep"
 export PATH="$T/bin:$PATH" COMPOSE="fakecompose" FAKE_STATE="$T/state" FAKE_ENV_AFTER="$T/after"
 
 mkenv
@@ -47,6 +53,30 @@ mkenv; printf 'AUTRE_VAR\nNOKASH_I_SPACE_KEY\n' > "$T/after"
 if CONFIRM_TEST_OK=1 bash "$S" NOKASH_ >/dev/null 2>"$T/err"; then ko "trace dans le conteneur non detectee"; fi
 grep -q 'NOKASH_' "$T/err" && ! grep -q "$SECRET1" "$T/err" || ko "message d'echec attendu (noms seulement)"
 ok "verification : une variable NOKASH_ restante dans le conteneur fait echouer (sans valeur dans le message)"
+
+# lignes `export` et indentees retirees aussi
+printf 'AUTRE_VAR=garde
+export NOKASH_I_SPACE_KEY=%s
+   NOKASH_APP_SPACE_KEY=%s
+	export   NOKASH_NK=%s
+AUTRE2=ok' "$SECRET1" "$SECRET2" "$SECRET1" > "$CONNECTORS_ENV"
+printf 'AUTRE_VAR
+' > "$T/after"
+CONFIRM_TEST_OK=1 bash "$S" NOKASH_ >/dev/null 2>&1 || ko "purge des lignes export/indentees"
+[ "$(grep -c NOKASH_ "$CONNECTORS_ENV")" = 0 ] && grep -q '^AUTRE2=ok' "$CONNECTORS_ENV" && grep -q '^AUTRE_VAR=garde' "$CONNECTORS_ENV" || ko "lignes export/indentees ou derniere ligne sans saut de ligne"
+ok "export NOM=, lignes indentees retirees ; derniere ligne sans saut de ligne gardee"
+
+# erreur de lecture (grep code 2) : le fichier N'EST PAS remplace
+mkenv; cp "$CONNECTORS_ENV" "$T/avant"
+if FAKE_GREP_FAIL=1 CONFIRM_TEST_OK=1 SKIP_RECREATE=1 bash "$S" NOKASH_ >/dev/null 2>&1; then ko "erreur de lecture traitee comme succes"; fi
+cmp -s "$CONNECTORS_ENV" "$T/avant" || ko "fichier modifie malgre l'erreur de lecture"
+ok "grep code 2 : echec, fichier intact"
+
+# exec en echec (API arretee) : verification non concluante = echec
+mkenv; printf 'AUTRE_VAR
+' > "$T/after"
+if FAKE_EXEC_FAIL=1 CONFIRM_TEST_OK=1 bash "$S" NOKASH_ >/dev/null 2>&1; then ko "echec de compose exec traite comme succes"; fi
+ok "compose exec en echec : verification non concluante, echec"
 
 # fichier absent : rien a purger, la verification des conteneurs a quand meme lieu
 rm -f "$CONNECTORS_ENV"; printf 'AUTRE_VAR\n' > "$T/after"
