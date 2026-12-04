@@ -3,7 +3,8 @@ import { ApiError, errorMessage } from '../../api/client';
 import type { AggregatorState, BreakerState, Health, VersionState } from '../../api/aggregators';
 import type { Me } from '../../api/types';
 import { Dialog, Pill } from '../../components/ui';
-import { t } from '../../lib/i18n';
+import { getLocale, t } from '../../lib/i18n';
+import type { CountryMethods } from '../../api/aggregators';
 import './i18n';
 
 type Tone = 'ok' | 'warn' | 'crit' | 'info' | 'neutral' | 'blue';
@@ -38,14 +39,47 @@ export const tOr = (key: string, fallback: string, vars?: Record<string, string>
   return v === key ? fallback : v;
 };
 
+/** Nom d'un pays donne par le navigateur (jamais ecrit ici) ; un code qu'il ne connait pas reste tel quel. */
+export function countryName(code: string): string {
+  try {
+    return new Intl.DisplayNames([getLocale()], { type: 'region' }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+/** Libelle du moyen tire du pack (celui du pays s'il est donne, sinon le premier pack qui le connait) ; a defaut le code lisible. */
+export function methodLabel(countries: CountryMethods[], method: string, country?: string | null): string {
+  const inCountry = country ? countries.find((c) => c.country === country)?.methods.find((m) => m.code === method) : undefined;
+  const any = inCountry ?? countries.flatMap((c) => c.methods).find((m) => m.code === method);
+  return any?.label ?? method.replace(/_/g, ' ');
+}
+
 export const shortId = (id: string | null | undefined) => (id ? id.slice(0, 8) : '—');
 
-/** Message lisible d'une erreur : la regle PAY-* connue est expliquee, sinon le message du serveur. */
+/** Delai conseille avant un nouvel essai, en secondes : en-tete Retry-After, sinon details.retry_after_s, sinon null. */
+export function retrySeconds(e: unknown): number | null {
+  if (!(e instanceof ApiError)) return null;
+  if (e.retryAfterMs) return Math.ceil(e.retryAfterMs / 1000);
+  const d = e.details?.retry_after_s;
+  return typeof d === 'number' && d > 0 ? Math.ceil(d) : null;
+}
+
+/** Fenetre du fragment (5 tests par minute) : delai de repli quand le serveur n'en donne aucun. */
+export const TEST_RATE_WINDOW_S = 60;
+
+/**
+ * Message lisible d'une erreur : la regle PAY-* connue est expliquee (texte propre a `details.reason` si le serveur en donne
+ * un, ex. PAY-AGG-TEST-KIND / redirection), sinon le message du serveur.
+ */
 export function aggregatorError(e: unknown): string {
   if (e instanceof ApiError && e.rule) {
-    const key = `agg.rule.${e.rule}`;
-    const msg = t(key);
-    if (msg !== key) return msg;
+    const reason = typeof e.details?.reason === 'string' ? e.details.reason : '';
+    const vars = e.rule === 'PAY-AGG-TEST-RATE' ? { n: String(retrySeconds(e) ?? TEST_RATE_WINDOW_S) } : undefined;
+    for (const key of reason ? [`agg.rule.${e.rule}.${reason}`, `agg.rule.${e.rule}`] : [`agg.rule.${e.rule}`]) {
+      const msg = t(key, vars);
+      if (msg !== key) return msg;
+    }
   }
   return errorMessage(e);
 }

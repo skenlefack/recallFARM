@@ -1,18 +1,23 @@
 /**
- * Serveur simule des agregateurs de paiement (fragment docs/contracts/paiement-agregateurs.openapi.json 0.5.0).
+ * Serveur simule des agregateurs de paiement (fragment docs/contracts/paiement-agregateurs.openapi.json 0.6.0, ADR-017 A-02).
  * Charge seulement avec le transport simule (mode mock et tests) : jamais dans le bundle de production.
  * Les secrets ne sont jamais conserves : seul leur etat l'est (ecriture seule, comme l'API reelle).
  */
 import type {
   Aggregator,
+  AggregatorSummary,
   AggregatorTest,
   AggregatorVersion,
   AggregatorCreate,
+  CountryMethods,
+  FileRoute,
   JournalEntry,
   PaymentTemplate,
   Route,
+  RoutingJournalEntry,
   RoutingSettings,
   RoutingView,
+  RoutingWarning,
   SecretStatus,
   TestKind,
 } from '../api/aggregators';
@@ -128,6 +133,7 @@ function seed(): Record<string, Rec> {
         is_default: true,
         health: { breaker: 'ferme', failures_window: 0, calls_window: 42, last_success_at: ago(3), last_failure_at: ago(900) },
         template: { code: 'nokash', version: '1' },
+        masks_file_connector: true,
         callback_urls: { payment: 'https://api.recallfarm.example/v1/connectors/nokash/payment', refund: 'https://api.recallfarm.example/v1/connectors/nokash/refund' },
         hosts: [
           { host: 'api.nokash.example', allowed: true },
@@ -182,19 +188,68 @@ function seed(): Record<string, Rec> {
 
 const SETTINGS: RoutingSettings = { breaker_window_s: 300, breaker_min_calls: 5, breaker_failure_ratio_pct: 50, breaker_open_s: 120, initiate_budget_s: 25 };
 
-/** Pays connus des packs du simule : la couverture est controlee par « PAYS:moyen » comme sur le serveur (payment-routing.service.ts). */
-const PACK_COUNTRIES = ['CM'];
+/**
+ * Pays des packs publies et leurs moyens (libelles du pack) : la couverture et la validation des routes se font par
+ * « PAYS:moyen » comme sur le serveur. Donnees de demonstration, jamais dans le bundle de production.
+ */
+const COUNTRIES: CountryMethods[] = [
+  {
+    country: 'CM',
+    pack_version: '1.2.0',
+    methods: [
+      { code: 'mtn_momo', label: 'MTN Mobile Money' },
+      { code: 'orange_money', label: 'Orange Money' },
+      { code: 'carte', label: 'Carte bancaire' },
+    ],
+  },
+  {
+    country: 'SN',
+    pack_version: '1.0.0',
+    methods: [
+      { code: 'orange_money', label: 'Orange Money' },
+      { code: 'wave', label: 'Wave' },
+    ],
+  },
+];
 
-const seedRouting = (): { source: RoutingView['source']; generation: number; routes: Route[]; settings: RoutingSettings; halted: RoutingView['halted'] } => ({
-  source: 'fichier',
+/** Moyens dont la variante demande payer_fields ou redirect : tant que les clients ne le gerent pas (M-02), une route les vise avec un avertissement. */
+const PAYER_INPUT_METHODS = ['carte'];
+
+/** routing.payment du fichier des fournisseurs : country toujours null (le fichier ne connait pas les pays). `shadowed` se calcule sur la base. */
+const FILE_ROUTING: Omit<FileRoute, 'shadowed'>[] = [
+  { country: null, method: 'mtn_momo', connector: 'campay' },
+  { country: null, method: 'orange_money', connector: 'campay' },
+  { country: null, method: 'carte', connector: 'nokash' },
+];
+const FILE_CONNECTORS = new Set(FILE_ROUTING.map((f) => f.connector));
+
+type RoutingState = { generation: number; routes: Route[]; settings: RoutingSettings; halted: RoutingView['halted']; journal: RoutingJournalEntry[] };
+
+/** `base` : trois routes en base (cas courant) ; `fichier` : aucune route en base, le routage du fichier est en vigueur. */
+const seedRouting = (mode: 'base' | 'fichier'): RoutingState => ({
   generation: 4,
-  routes: [
-    { country: null, method: 'mtn_momo', aggregator: 'nokash', priority: 5, weight: 100, enabled: true },
-    { country: 'CM', method: 'orange_money', aggregator: 'nokash', priority: 5, weight: 100, enabled: true },
-    { country: 'CM', method: 'orange_money', aggregator: 'orange_direct', priority: 3, weight: 100, enabled: true },
-  ],
+  routes:
+    mode === 'base'
+      ? [
+          { country: null, method: 'mtn_momo', aggregator: 'nokash', priority: 1, weight: 100, enabled: true },
+          { country: 'CM', method: 'orange_money', aggregator: 'nokash', priority: 2, weight: 100, enabled: true },
+          { country: 'CM', method: 'orange_money', aggregator: 'orange_direct', priority: 1, weight: 100, enabled: true },
+        ]
+      : [],
   settings: { ...SETTINGS },
   halted: null,
+  journal: [
+    { at: ago(60 * 24), action: 'reprise_globale', actor_id: A1, actor_role: 'platform_admin', reason: 'Incident clos', diff: { reason: 'Incident clos' } },
+    { at: ago(60 * 25), action: 'arret_global', actor_id: A1, actor_role: 'platform_admin', reason: 'Incident chez un agrégateur', diff: { reason: 'Incident chez un agrégateur' } },
+    {
+      at: ago(60 * 24 * 5),
+      action: 'routage_remplace',
+      actor_id: A2,
+      actor_role: 'platform_admin',
+      reason: 'Première table',
+      diff: { reason: 'Première table', avant: [], apres: [{ country: null, method: 'mtn_momo', aggregator: 'nokash', priority: 1, weight: 100, enabled: true }], parametres: SETTINGS },
+    },
+  ],
 });
 
 /** Modele de demonstration : decrit un agregateur par ses champs, sans aucune valeur de secret. */
@@ -219,20 +274,22 @@ const TEMPLATES: PaymentTemplate[] = [
 ];
 
 let db = seed();
-let routing = seedRouting();
+let routing = seedRouting('base');
+let testRuns = new Map<string, number[]>();
 /** Simule la modification de la table par un autre administrateur (la generation change, une route disparait). */
 export function bumpRouting(): void {
   routing = { ...routing, generation: routing.generation + 1, routes: routing.routes.slice(0, -1) };
 }
-/** Remet les donnees de depart (tests). */
-export function resetAggregators(): void {
+/** Remet les donnees de depart (tests). `fichier` : aucune route en base, le routage du fichier est en vigueur. */
+export function resetAggregators(routingMode: 'base' | 'fichier' = 'base'): void {
   db = seed();
-  routing = seedRouting();
+  routing = seedRouting(routingMode);
+  testRuns = new Map();
 }
 
 export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platformRole: (u: MockUser | null, ...r: string[]) => MockUser): void {
-  const err = (status: number, code: string, message: string, rule?: string, fields?: Record<string, string>) =>
-    new HttpError(status, code, message, fields, rule ? { rule } : undefined);
+  const err = (status: number, code: string, message: string, rule?: string, fields?: Record<string, string>, details?: Record<string, unknown>) =>
+    new HttpError(status, code, message, fields, rule || details ? { ...(rule ? { rule } : {}), ...details } : undefined);
   const find = (code: string): Rec => {
     const r = db[code];
     if (!r) throw err(404, 'NOT_FOUND', 'Agrégateur introuvable.');
@@ -274,9 +331,22 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
   };
   const viewVer = (r: Rec, v: AggregatorVersion) => withDiff(r, { ...v, tests: r.tests.filter((t) => t.version === v.version) });
 
+  /** Routage du fichier avec `shadowed` : vrai quand un agregateur de meme code existe en base (tout etat). */
+  const fileRouting = (): FileRoute[] => FILE_ROUTING.map((f) => ({ ...f, shadowed: !!db[f.connector] }));
+  const activeRoutes = () => routing.routes.filter((x) => x.enabled !== false);
+  const sourceOf = (): RoutingView['source'] => (activeRoutes().length ? 'base' : fileRouting().some((f) => !f.shadowed) ? 'fichier' : 'aucune');
+  /** Une ligne par connecteur du fichier NON masque, en lecture seule (source fichier, ni fiche ni action). */
+  const fileRows = (): AggregatorSummary[] =>
+    [...FILE_CONNECTORS]
+      .filter((c) => !db[c])
+      .map((code) => {
+        const methods = FILE_ROUTING.filter((f) => f.connector === code).map((f) => f.method);
+        const inForce = sourceOf() === 'fichier';
+        return { code, label: code, source: 'fichier', state: 'actif', mode: null, active_version: null, pending_version: null, methods, routed_for: inForce ? methods.map((m) => `*:${m}`) : [], is_default: inForce, health: { breaker: 'inconnu' }, unavailable: null };
+      });
   on('GET', '/admin/payment-aggregators', ({ user }) => {
     platformRole(user, 'ops');
-    return { data: Object.values(db).map((r) => summary(r.agg)), next_cursor: null };
+    return { data: [...Object.values(db).map((r) => summary(r.agg)), ...fileRows()], next_cursor: null };
   });
   on('GET', '/admin/payment-aggregators/:code', ({ user }, p) => {
     platformRole(user, 'ops');
@@ -425,13 +495,30 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
   on('POST', '/admin/payment-aggregators/:code/tests', ({ user, body }, p) => {
     const u = platformRole(user, 'ops');
     const r = find(p.code);
-    const b = body as { id: string; kind: TestKind; version: number; phone?: string };
+    const b = body as { id: string; kind: TestKind; version: number; country?: string; method?: string; phone?: string; amount?: unknown };
     const v = r.versions.find((x) => x.version === b.version);
     if (!v) throw err(404, 'NOT_FOUND', 'Version introuvable.');
     if (b.kind === 'paiement_plafonne') {
       if (!u.platform_roles.includes('platform_admin')) throw err(403, 'FORBIDDEN', 'Réservé aux administrateurs.');
+      const missing: Record<string, string> = {};
+      for (const f of ['country', 'method', 'amount'] as const) if (!b[f]) missing[f] = 'requis pour un test payant';
+      if (Object.keys(missing).length) throw err(422, 'VALIDATION_ERROR', 'Champs invalides.', undefined, missing);
       if (v.state !== 'approuvee' && v.state !== 'active') throw err(422, 'BUSINESS_RULE', 'Version non approuvée.', 'PAY-AGG-TEST-UNAPPROVED');
+      if (PAYER_INPUT_METHODS.includes(b.method as string)) throw err(422, 'BUSINESS_RULE', 'Ce moyen ne se teste pas ainsi.', 'PAY-AGG-TEST-KIND', undefined, { reason: 'redirection' });
     }
+    const replay = r.tests.find((x) => x.id === b.id);
+    if (replay) return replay; // idempotent par id : meme rapport, pas un test de plus
+    // 5 tests par minute et par administrateur (x-rate-limit du fragment)
+    const now = Date.now();
+    const recent = (testRuns.get(u.id) ?? []).filter((at) => now - at < 60_000);
+    if (recent.length >= 5) {
+      const wait = Math.max(1, Math.ceil((recent[0] + 60_000 - now) / 1000));
+      return new Response(JSON.stringify({ error: { code: 'RATE_LIMITED', message: 'Trop de tests.', details: { rule: 'PAY-AGG-TEST-RATE', retry_after_s: wait } } }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'Retry-After': String(wait) },
+      });
+    }
+    testRuns.set(u.id, [...recent, now]);
     const steps = b.kind === 'connexion' ? [{ name: 'probe', ok: true, http_status: 200, outcome: 'accepte' as const, latency_ms: 180 }] : b.kind === 'solde' ? [{ name: 'balance', ok: true, http_status: 200, latency_ms: 210 }] : [{ name: 'pre', ok: true }, { name: 'initiate', ok: true, http_status: 200, outcome: 'accepte' as const, latency_ms: 900 }];
     const t: AggregatorTest = { id: b.id, kind: b.kind, version: b.version, sha256: v.sha256, passed: true, ran_at: new Date().toISOString(), ran_by: u.id, payment_id: null, steps };
     r.tests.unshift(t);
@@ -474,9 +561,14 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     const u = platformRole(user);
     const b = body as AggregatorCreate;
     const known = Object.values(db).find((r) => r.agg.id === b.id);
+    if (known && known.agg.code !== b.code) throw err(409, 'CONFLICT', 'Cet identifiant sert déjà à un autre agrégateur.', 'PAY-AGG-ID');
     if (known) return known.agg; // idempotent par id
     if (!/^[a-z0-9][a-z0-9_-]{1,40}$/.test(b.code ?? '')) throw err(422, 'VALIDATION_ERROR', 'Code invalide.', undefined, { code: 'minuscules, chiffres, - et _' });
-    if (db[b.code]) throw err(409, 'CONFLICT', 'Ce code est déjà utilisé.', 'PAY-AGG-CODE');
+    if (b.source === 'fichier') throw err(422, 'VALIDATION_ERROR', 'Import non livré.', 'PAY-AGG-INVALID', { source: 'non livré au pilote' });
+    // code deja en base (tout etat) : reason base ; code d'un connecteur du fichier : reason fichier, sauf mask_file_connector
+    if (db[b.code]) throw err(409, 'CONFLICT', 'Ce code est déjà utilisé.', 'PAY-AGG-CODE', undefined, { reason: 'base' });
+    const masks = FILE_CONNECTORS.has(b.code);
+    if (masks && b.mask_file_connector !== true) throw err(409, 'CONFLICT', 'Ce code est celui d’un connecteur du fichier.', 'PAY-AGG-CODE', undefined, { reason: 'fichier' });
     const tpl = b.source === 'modele' ? TEMPLATES.find((x) => x.code === b.template_code) : undefined;
     if (b.source === 'modele' && !tpl) throw err(422, 'VALIDATION_ERROR', 'Modèle inconnu.', undefined, { template_code: 'modèle inconnu' });
     const d = descriptor({ label: b.label });
@@ -495,6 +587,7 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
       is_default: false,
       health: { breaker: 'inconnu' },
       template: tpl ? { code: tpl.code, version: tpl.version } : null,
+      ...(masks ? { masks_file_connector: true } : {}),
       callback_urls: { payment: `https://api.recallfarm.example/v1/connectors/${b.code}/payment` },
       hosts: (tpl?.hosts ?? []).map((host) => ({ host, allowed: true })),
       egress_ips: [],
@@ -510,27 +603,62 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
   });
 
   /* --------------------------------------------------------- routage */
-  const routingView = (): RoutingView => {
-    const live = Object.values(db).filter((r) => r.agg.state !== 'archive');
-    const methods = new Set(live.flatMap((r) => r.agg.methods));
-    const covered = new Set(routing.routes.filter((x) => x.enabled !== false).map((x) => x.method));
-    const warnings = [...methods].filter((m) => !covered.has(m)).sort().map((m) => `Moyen ${m} : aucune route active.`);
-    return { source: routing.source, generation: routing.generation, routes: routing.routes, settings: routing.settings, halted: routing.halted, warnings };
+  /** Avertissements du fragment 0.6.0 (RoutingWarningView), calcules sur l'etat courant. */
+  const warningsOf = (source: RoutingView['source']): RoutingWarning[] => {
+    const out: RoutingWarning[] = [];
+    const w = (code: string, country: string | null, method: string | null, aggregator: string | null, message: string) => out.push({ code, country, method, aggregator, message });
+    if (source === 'aucune') {
+      w('aucune_route', null, null, null, 'Aucune route : le checkout est fermé (422 PAY-SUSPENDED) tant que la table n’est pas écrite.');
+      return out;
+    }
+    const file = fileRouting();
+    for (const c of COUNTRIES) {
+      for (const m of c.methods) {
+        const covered =
+          source === 'base'
+            ? activeRoutes().some((r) => r.method === m.code && (r.country == null || r.country === c.country))
+            : file.some((f) => !f.shadowed && f.method === m.code && (f.country == null || f.country === c.country));
+        if (!covered) w('moyen_non_couvert', c.country, m.code, null, `${c.country} · ${m.code} : aucune route utilisable.`);
+      }
+    }
+    if (source === 'fichier') for (const f of file.filter((x) => x.shadowed)) w('route_fichier_masquee', f.country, f.method, f.connector, `La route du fichier ${f.method} vers ${f.connector} est masquée.`);
+    for (const r of activeRoutes()) {
+      const rec = db[r.aggregator];
+      if (rec && (rec.agg.state !== 'actif' || !rec.agg.active_version || rec.agg.unavailable)) w('agregateur_inutilisable', r.country ?? null, r.method, r.aggregator, `${r.aggregator} est inutilisable.`);
+      if (PAYER_INPUT_METHODS.includes(r.method)) w('saisie_payeur_non_supportee', r.country ?? null, r.method, r.aggregator, `${r.method} demande une saisie que les clients ne gèrent pas encore.`);
+    }
+    return out;
   };
+  const routingView = (): RoutingView => {
+    const source = sourceOf();
+    return { source, generation: routing.generation, routes: routing.routes, file_routing: fileRouting(), countries: COUNTRIES, settings: routing.settings, halted: routing.halted, warnings: warningsOf(source) };
+  };
+  const logRouting = (u: MockUser, action: RoutingJournalEntry['action'], reason: string, diff: Record<string, unknown>) =>
+    routing.journal.unshift({ at: new Date().toISOString(), action, actor_id: u.id, actor_role: 'platform_admin', reason, diff: { reason, ...diff } });
   on('GET', '/admin/payment-routing', ({ user }) => {
     platformRole(user, 'ops');
     return routingView();
+  });
+  on('GET', '/admin/payment-routing/journal', ({ user, query }) => {
+    platformRole(user, 'ops');
+    const from = Number(query.get('cursor') ?? 0);
+    if (!Number.isInteger(from) || from < 0) throw err(422, 'VALIDATION_ERROR', 'Curseur illisible.', undefined, { cursor: 'illisible' });
+    const next = from + 20;
+    return { data: routing.journal.slice(from, next), next_cursor: next < routing.journal.length ? String(next) : null };
   });
   on('PUT', '/admin/payment-routing', ({ user, body }) => {
     const u = platformRole(user);
     const b = body as { expected_generation: number; routes: Route[]; settings?: RoutingSettings; accept_uncovered?: string[]; reason: string };
     const reason = reasonOf(body);
-    if (b.expected_generation !== routing.generation) throw err(409, 'CONFLICT', 'La table a changé entre-temps.', 'PAY-ROUTE-STALE');
-    if (!b.routes.length) throw err(422, 'BUSINESS_RULE', 'La table ne peut pas être vide.', 'PAY-ROUTE-EMPTY');
-    const known = new Set(Object.values(db).flatMap((r) => r.agg.methods));
+    if (b.expected_generation !== routing.generation) throw err(409, 'CONFLICT', 'La table a changé entre-temps.', 'PAY-ROUTE-STALE', undefined, { generation: routing.generation });
+    const live = b.routes.filter((x) => x.enabled !== false);
+    if (!live.length) throw err(422, 'BUSINESS_RULE', 'La table doit garder au moins une route active.', 'PAY-ROUTE-EMPTY');
     for (const x of b.routes) {
-      if (!db[x.aggregator]) throw err(422, 'BUSINESS_RULE', 'Agrégateur inconnu.', 'PAY-ROUTE-AGGREGATOR');
-      if (!known.has(x.method)) throw err(422, 'BUSINESS_RULE', 'Moyen inconnu.', 'PAY-ROUTE-METHOD');
+      // moyen du pack du pays ; pour « tout pays » : d'un pack quelconque
+      const packs = x.country == null ? COUNTRIES : COUNTRIES.filter((c) => c.country === x.country);
+      if (!packs.some((c) => c.methods.some((m) => m.code === x.method))) throw err(422, 'BUSINESS_RULE', 'Moyen absent du pack.', 'PAY-ROUTE-METHOD', undefined, { country: x.country ?? null, method: x.method });
+      const rec = db[x.aggregator];
+      if (!rec || rec.agg.state === 'archive') throw err(422, 'BUSINESS_RULE', 'Agrégateur inconnu ou archivé.', 'PAY-ROUTE-AGGREGATOR', undefined, { aggregator: x.aggregator });
     }
     const seen = new Set<string>();
     for (const x of b.routes) {
@@ -538,27 +666,35 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
       if (seen.has(k)) throw err(422, 'VALIDATION_ERROR', 'Route en double.', undefined, { routes: `route en double : ${x.country ?? '*'}:${x.method} -> ${x.aggregator}` });
       seen.add(k);
     }
-    // comme le serveur : la couverture ne se verifie qu'a la 1re table en base, par « PAYS:moyen » des packs
-    if (routing.source !== 'base') {
-      const fileMethods = [...new Set(routing.routes.filter((x) => x.enabled !== false).map((x) => x.method))];
-      const live = b.routes.filter((x) => x.enabled !== false);
-      const uncovered = PACK_COUNTRIES.flatMap((c) => fileMethods.filter((m) => !live.some((x) => x.method === m && (x.country == null || x.country === c)) && !(b.accept_uncovered ?? []).includes(`${c}:${m}`)).map((m) => `${c}:${m}`));
-      if (uncovered.length) throw new HttpError(422, 'BUSINESS_RULE', 'Des moyens ne seraient plus couverts.', undefined, { rule: 'PAY-ROUTE-COVERAGE', uncovered });
+    // regle du fragment : couverture controlee seulement si la base n'a AUCUNE route active ; routes du fichier masquees ignorees
+    if (activeRoutes().length === 0) {
+      const accepted = new Set(b.accept_uncovered ?? []);
+      const uncovered = new Set<string>();
+      for (const c of COUNTRIES) {
+        for (const f of fileRouting().filter((x) => !x.shadowed && (x.country == null || x.country === c.country) && c.methods.some((m) => m.code === x.method))) {
+          const key = `${c.country}:${f.method}`;
+          if (!live.some((x) => x.method === f.method && (x.country == null || x.country === c.country)) && !accepted.has(key)) uncovered.add(key);
+        }
+      }
+      if (uncovered.size) throw err(422, 'BUSINESS_RULE', 'Des moyens ne seraient plus couverts.', 'PAY-ROUTE-COVERAGE', undefined, { uncovered: [...uncovered].sort() });
     }
-    routing = { ...routing, source: 'base', generation: routing.generation + 1, routes: b.routes, settings: b.settings ?? routing.settings };
-    for (const r of Object.values(db)) note(r, u, 'route_modifiee', undefined, reason);
+    const avant = routing.routes;
+    routing = { ...routing, generation: routing.generation + 1, routes: b.routes, settings: b.settings ?? routing.settings };
+    logRouting(u, 'routage_remplace', reason, { avant, apres: b.routes, parametres: routing.settings });
     return routingView();
   });
   on('POST', '/admin/payment-routing/halt', ({ user, body }) => {
     const u = platformRole(user);
     const reason = reasonOf(body);
     routing.halted = { at: new Date().toISOString(), by: u.id, reason };
+    logRouting(u, 'arret_global', reason, {});
     return routingView();
   });
   on('POST', '/admin/payment-routing/resume', ({ user, body }) => {
-    platformRole(user);
-    reasonOf(body);
+    const u = platformRole(user);
+    const reason = reasonOf(body);
     routing.halted = null;
+    logRouting(u, 'reprise_globale', reason, {});
     return routingView();
   });
 }

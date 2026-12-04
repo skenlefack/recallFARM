@@ -2,13 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ApiError } from '../../api/client';
-import { aggApi, routingApi, type Route, type RoutingSettings, type RoutingView } from '../../api/aggregators';
+import { aggApi, routingApi, type AggregatorSummary, type CountryMethods, type Route, type RoutingSettings, type RoutingView, type RoutingWarning } from '../../api/aggregators';
 import { Card, EmptyState, ErrorState, Pill, SkeletonRows, useToast } from '../../components/ui';
 import { dateTime } from '../../lib/format';
-import { getLocale, t } from '../../lib/i18n';
+import { t } from '../../lib/i18n';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
-import { ReasonDialog, Row, aggregatorRights, tOr } from '../aggregators/common';
+import { ReasonDialog, Row, aggregatorRights, countryName, methodLabel, tOr } from '../aggregators/common';
+
+export { countryName, methodLabel };
+import RoutingJournalCard from '../aggregators/RoutingJournalCard';
 import { AGGREGATORS_KEY } from './Aggregators';
 
 export const ROUTING_KEY = ['admin-payment-routing'] as const;
@@ -46,19 +49,34 @@ export const fromDraft = (d: DraftRoute): Route => ({
 /** Cle « pays:moyen » d'une route (« * » = tout pays), comme `routed_for` et `accept_uncovered`. */
 export const coverageKey = (r: { country?: string | null; method: string }) => `${r.country ? r.country : '*'}:${r.method}`;
 
-/** Texte lisible d'une cle « pays:moyen » : « Tous les pays · mtn momo » ou « Cameroun · orange money » (nom du pays donne par le navigateur, jamais ecrit ici). */
-export function coverageLabel(key: string): string {
+/** Moyens proposes pour un pays (« » = tout pays : ceux de n'importe quel pack, sans doublon). */
+export function methodsFor(countries: CountryMethods[], country: string): { code: string; label: string }[] {
+  if (country) return countries.find((c) => c.country === country)?.methods ?? [];
+  const seen = new Map<string, { code: string; label: string }>();
+  for (const m of countries.flatMap((c) => c.methods)) if (!seen.has(m.code)) seen.set(m.code, m);
+  return [...seen.values()];
+}
+
+/** Texte lisible d'une cle « pays:moyen » : « Tous les pays · MTN Mobile Money » ou « Cameroun · Orange Money » (libelle du moyen tire du pack). */
+export function coverageLabel(key: string, countries: CountryMethods[] = []): string {
   const i = key.indexOf(':');
   const country = key.slice(0, i);
-  const method = key.slice(i + 1).replace(/_/g, ' ');
+  const code = key.slice(i + 1);
+  const method = methodLabel(countries, code, country === '*' ? null : country);
   if (country === '*') return t('route.cover.all', { method });
-  let name = country;
-  try {
-    name = new Intl.DisplayNames([getLocale()], { type: 'region' }).of(country) ?? country;
-  } catch {
-    name = country; // code de region que le navigateur ne connait pas : on garde le code
-  }
-  return t('route.cover.one', { country: name, method });
+  return t('route.cover.one', { country: countryName(country), method });
+}
+
+/** Routes par priorite croissante : 1 = la plus haute, passe en premier (tri stable, l'ordre du serveur departage). */
+export const sortRoutes = (rs: Route[]): Route[] => [...rs].sort((a, b) => a.priority - b.priority);
+
+/** Texte traduit d'un avertissement du routage ; `message` du serveur en repli pour un code que ce client ne connait pas. */
+export function warningText(w: RoutingWarning, countries: CountryMethods[], aggs: AggregatorSummary[]): string {
+  return tOr(`route.warning.${w.code}`, w.message, {
+    country: w.country ? countryName(w.country) : t('route.country.all'),
+    method: w.method ? methodLabel(countries, w.method, w.country) : '—',
+    aggregator: w.aggregator ? (aggs.find((a) => a.code === w.aggregator)?.label ?? w.aggregator) : '—',
+  });
 }
 
 /** Numeros (a partir de 1) des lignes en double dans le brouillon : meme pays, meme moyen, meme agregateur (refuse par le serveur). */
@@ -73,11 +91,24 @@ export function duplicateRoutes(rows: DraftRoute[]): number[] {
   return out;
 }
 
-/** Couvertures actives de la table enregistree qui disparaitraient avec le brouillon (regle PAY-ROUTE-COVERAGE du serveur). */
-export function lostCoverage(saved: Route[], draft: Route[]): string[] {
-  const live = (rs: Route[]) => new Set(rs.filter((r) => r.enabled !== false).map(coverageKey));
-  const after = live(draft);
-  return [...live(saved)].filter((k) => !after.has(k)).sort();
+/**
+ * Couvertures perdues, meme calcul que le serveur (PUT /admin/payment-routing, fragment 0.6.0) : seulement quand la base n'a
+ * aucune route active. Pour chaque pays C de `countries` et chaque route du fichier NON masquee dont le moyen est dans le pack
+ * de C, la cle « C:moyen » est perdue si le brouillon n'a aucune route active de ce moyen pour C ou pour tout pays.
+ * Cles toujours « PAYS:moyen », jamais « * » : la liste part telle quelle dans `accept_uncovered`.
+ */
+export function lostCoverage(view: Pick<RoutingView, 'routes' | 'file_routing' | 'countries'>, draft: Route[]): string[] {
+  if ((view.routes ?? []).some((r) => r.enabled !== false)) return [];
+  const live = draft.filter((r) => r.enabled !== false);
+  const lost = new Set<string>();
+  for (const c of view.countries ?? []) {
+    const offered = new Set(c.methods.map((m) => m.code));
+    for (const f of view.file_routing ?? []) {
+      if (f.shadowed || (f.country != null && f.country !== c.country) || !offered.has(f.method)) continue;
+      if (!live.some((r) => r.method === f.method && (r.country == null || r.country === c.country))) lost.add(`${c.country}:${f.method}`);
+    }
+  }
+  return [...lost].sort();
 }
 
 /** Erreurs de saisie d'une ligne (cles i18n), dans les memes bornes que le fragment. */
@@ -91,8 +122,8 @@ export function routeProblems(d: DraftRoute): string[] {
   return out;
 }
 
-const sigOf = (rs: Route[]) => JSON.stringify(rs.map((r) => fromDraft(toDraft(r))));
-const sameRoutes = (a: Route[], b: Route[]) => JSON.stringify(a) === JSON.stringify(b);
+/** Empreinte de la table du serveur telle que le brouillon la montre (triee par priorite, valeurs par defaut posees). */
+const sigOf = (rs: Route[]) => JSON.stringify(sortRoutes(rs).map((r) => fromDraft(toDraft(r))));
 const SETTING_KEYS: (keyof RoutingSettings)[] = ['breaker_window_s', 'breaker_min_calls', 'breaker_failure_ratio_pct', 'breaker_open_s', 'initiate_budget_s'];
 
 function HaltCard({ view, canWrite, onAsk }: { view: RoutingView; canWrite: boolean; onAsk: () => void }) {
@@ -151,7 +182,7 @@ export default function PaymentRouting() {
 
   /** Le brouillon repart de la table du serveur (generation comprise). */
   const loadDraft = (v: RoutingView) => {
-    setRows(v.routes.map(toDraft));
+    setRows(sortRoutes(v.routes).map(toDraft));
     setBaseGen(v.generation);
     setErrors([]);
     setServerLost([]);
@@ -174,15 +205,15 @@ export default function PaymentRouting() {
   }, [view]);
 
   const draftRoutes = useMemo(() => rows.map(fromDraft), [rows]);
-  const dirty = !!view && !sameRoutes(draftRoutes, view.routes.map((r) => fromDraft(toDraft(r))));
-  // le serveur ne controle la couverture qu'a la 1re table en base, avec des cles « pays:moyen » des packs : localement on ne
-  // l'annonce que si la table vient du fichier, et la liste du serveur (apres un 422) fait foi
-  const localLost = view && view.source !== 'base' ? lostCoverage(view.routes, draftRoutes) : [];
+  const dirty = !!view && JSON.stringify(draftRoutes) !== sigOf(view.routes);
+  // meme calcul que le serveur (seulement quand la base n'a aucune route active, cles « PAYS:moyen ») ; apres un 422, la liste
+  // du serveur (details.uncovered) fait foi
+  const localLost = view ? lostCoverage(view, draftRoutes) : [];
   const lost = serverLost.length > 0 ? [...serverLost].sort() : localLost;
   const lostSig = lost.join('|');
   // une confirmation ne vaut que pour la liste qui etait affichee
   useEffect(() => setAccept(false), [lostSig]);
-  const methodChoices = useMemo(() => [...new Set([...(aggs.data ?? []).flatMap((a) => a.methods), ...(view?.routes ?? []).map((r) => r.method)])].sort(), [aggs.data, view]);
+  const countries = view?.countries ?? [];
 
   const save = useMutation({
     mutationFn: (reason: string) =>
@@ -260,7 +291,7 @@ export default function PaymentRouting() {
       ) : (
         <>
           <HaltCard view={view} canWrite={w} onAsk={() => setHalting(true)} />
-          {(view.warnings?.length ?? 0) > 0 && (
+          {(view.warnings ?? []).length > 0 && (
             <div className="error-state compact" role="status" id="routing-warnings">
               <span className="error-icon" aria-hidden="true">
                 !
@@ -269,12 +300,51 @@ export default function PaymentRouting() {
                 <h3>{t('route.warnings.title')}</h3>
                 <p>{t('route.warnings.body')}</p>
                 <ul className="small">
-                  {view.warnings!.map((x) => (
-                    <li key={x}>{x}</li>
+                  {(view.warnings ?? []).map((x) => (
+                    <li key={`${x.code}|${x.country}|${x.method}|${x.aggregator}`} data-code={x.code}>
+                      {warningText(x, countries, aggs.data ?? [])}
+                    </li>
                   ))}
                 </ul>
               </div>
             </div>
+          )}
+          {view.source === 'fichier' && (view.file_routing ?? []).length > 0 && (
+            <Card id="routing-file" title={t('route.file.title')} padded>
+              <p className="muted small">{t('route.file.help')}</p>
+              <div className="table-wrap">
+                <table className="table table-stack">
+                  <caption className="sr-only">{t('route.file.caption')}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">{t('route.file.col.country')}</th>
+                      <th scope="col">{t('route.file.col.method')}</th>
+                      <th scope="col">{t('route.file.col.connector')}</th>
+                      <th scope="col">{t('route.file.col.state')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {view.file_routing.map((f) => (
+                      <tr key={`${f.country}|${f.method}|${f.connector}`} data-shadowed={f.shadowed}>
+                        <td>{f.country ? countryName(f.country) : t('route.country.all')}</td>
+                        <td>{methodLabel(countries, f.method, f.country)}</td>
+                        <td className="mono">{f.connector}</td>
+                        <td>
+                          {f.shadowed ? (
+                            <>
+                              <Pill tone="warn">{t('route.file.shadowed')}</Pill>
+                              <span className="cell-sub">{t('route.file.shadowed.help')}</span>
+                            </>
+                          ) : (
+                            <Pill tone="ok">{t('route.file.active')}</Pill>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
           )}
           <Card id="routing-table" title={t('route.table.title')} padded>
             <p className="muted small">{tOr(`route.source.${view.source}`, t('route.source.unknown'))}</p>
@@ -289,7 +359,7 @@ export default function PaymentRouting() {
               </p>
             )}
             {rows.length === 0 ? (
-              <EmptyState title={t('route.empty.title')}>{t('route.empty.body')}</EmptyState>
+              <EmptyState title={t('route.empty.title')}>{t(view.source === 'fichier' ? 'route.empty.file' : 'route.empty.body')}</EmptyState>
             ) : (
               <div className="table-wrap">
                 <table className="table table-stack">
@@ -313,10 +383,37 @@ export default function PaymentRouting() {
                       return (
                         <tr key={r.key}>
                           <td>
-                            <input className="input input-sm" style={{ width: 72 }} maxLength={2} value={r.country} placeholder={t('route.country.all')} disabled={!w} aria-label={t('route.country.label', { n })} onChange={(e) => edit(r.key, { country: e.target.value.toUpperCase() })} />
+                            <select
+                              className="input input-sm"
+                              value={r.country}
+                              disabled={!w}
+                              aria-label={t('route.country.label', { n })}
+                              onChange={(e) => {
+                                const country = e.target.value;
+                                // un moyen que le pack du nouveau pays ne propose pas est retire : il faut en choisir un autre
+                                const keep = methodsFor(countries, country).some((m) => m.code === r.method);
+                                edit(r.key, { country, method: keep ? r.method : '' });
+                              }}
+                            >
+                              <option value="">{t('route.country.all')}</option>
+                              {!countries.some((c) => c.country === r.country) && r.country !== '' && <option value={r.country}>{countryName(r.country)}</option>}
+                              {countries.map((c) => (
+                                <option key={c.country} value={c.country}>
+                                  {countryName(c.country)}
+                                </option>
+                              ))}
+                            </select>
                           </td>
                           <td>
-                            <input className="input input-sm" list="route-methods" maxLength={30} value={r.method} disabled={!w} aria-label={t('route.method.label', { n })} onChange={(e) => edit(r.key, { method: e.target.value })} />
+                            <select className="input input-sm" value={r.method} disabled={!w} aria-label={t('route.method.label', { n })} onChange={(e) => edit(r.key, { method: e.target.value })}>
+                              <option value="">{t('route.method.pick')}</option>
+                              {r.method !== '' && !methodsFor(countries, r.country).some((m) => m.code === r.method) && <option value={r.method}>{methodLabel(countries, r.method, r.country)}</option>}
+                              {methodsFor(countries, r.country).map((m) => (
+                                <option key={m.code} value={m.code}>
+                                  {m.label}
+                                </option>
+                              ))}
+                            </select>
                           </td>
                           <td>
                             <select className="input input-sm" value={r.aggregator} disabled={!w} aria-label={t('route.aggregator.label', { n })} onChange={(e) => edit(r.key, { aggregator: e.target.value })}>
@@ -332,7 +429,7 @@ export default function PaymentRouting() {
                             <select className="input input-sm" style={{ width: 64 }} value={String(r.priority)} disabled={!w} aria-label={t('route.priority.label', { n })} onChange={(e) => edit(r.key, { priority: Number(e.target.value) })}>
                               {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((p) => (
                                 <option key={p} value={p}>
-                                  {p}
+                                  {p === 1 ? t('route.priority.first', { n: '1' }) : p === 9 ? t('route.priority.last', { n: '9' }) : p}
                                 </option>
                               ))}
                             </select>
@@ -355,11 +452,6 @@ export default function PaymentRouting() {
                     })}
                   </tbody>
                 </table>
-                <datalist id="route-methods">
-                  {methodChoices.map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
               </div>
             )}
             {lost.length > 0 && (
@@ -373,7 +465,7 @@ export default function PaymentRouting() {
                   <ul className="small">
                     {lost.map((k) => (
                       <li key={k} title={k}>
-                        {coverageLabel(k)}
+                        {coverageLabel(k, countries)}
                       </li>
                     ))}
                   </ul>
@@ -415,6 +507,7 @@ export default function PaymentRouting() {
               ))}
             </dl>
           </Card>
+          <RoutingJournalCard countries={countries} />
         </>
       )}
       <ReasonDialog
@@ -439,7 +532,7 @@ export default function PaymentRouting() {
             <ul>
               {lost.map((k) => (
                 <li key={k} title={k}>
-                  {coverageLabel(k)}
+                  {coverageLabel(k, countries)}
                 </li>
               ))}
             </ul>
