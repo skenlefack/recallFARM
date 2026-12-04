@@ -4,6 +4,7 @@
  */
 import type { Transport } from '../api/client';
 import type { PackContent, PackObject, ProtocolSimulation, ReconciliationReport, Reminder } from '../api/types';
+import { registerAggregatorRoutes } from './aggregators';
 import { acceptedSpeculations, adoptionShare, defaultDisease, filiereOfAlias, mockFilieres } from './filieres';
 import {
   ORG_ID,
@@ -444,6 +445,10 @@ on('POST', '/admin/payments/:id/refund', ({ user, body }, p) => {
   pay.refund = { ...pay.refund, id: pay.refund?.id ?? uid(), status: 'rembourse', reason, requested_at: new Date().toISOString(), requested_by: u.id, done_at: new Date().toISOString() };
   return adminView(pay);
 });
+
+/* ------------------------------------------- agregateurs de paiement */
+
+registerAggregatorRoutes(on, HttpError, platformRole);
 
 /* ----------------------------------------------------- import / export */
 

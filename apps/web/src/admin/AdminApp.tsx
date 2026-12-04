@@ -4,6 +4,8 @@ import '../styles/studio.css';
 import { RequireAuth } from './auth';
 import { PaymentTrackerProvider } from './paymentTracker';
 import AdminShell from './Shell';
+import AggregatorDetail from './pages/AggregatorDetail';
+import Aggregators from './pages/Aggregators';
 import Alerts from './pages/Alerts';
 import Dashboard from './pages/Dashboard';
 import Exports from './pages/Exports';
@@ -65,6 +67,8 @@ export default function AdminApp() {
         <Route path="surveillance" element={<Surveillance />} />
         <Route path="abonnements" element={<Subscriptions />} />
         <Route path="paiements" element={<Payments />} />
+        <Route path="agregateurs" element={<Aggregators />} />
+        <Route path="agregateurs/:code" element={<AggregatorDetail />} />
         <Route path="exports" element={<Exports />} />
         <Route path="utilisateurs" element={<Users />} />
         <Route path="*" element={<AdminNotFound />} />
