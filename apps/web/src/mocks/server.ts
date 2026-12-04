@@ -446,6 +446,23 @@ on('POST', '/admin/payments/:id/refund', ({ user, body }, p) => {
   return adminView(pay);
 });
 
+on('POST', '/admin/payments/:id/manual-refund', ({ user, body }, p) => {
+  const u = platformRole(user);
+  const pay = payments.find((x) => x.id === p.id);
+  if (!pay) throw notFound();
+  const b = (body ?? {}) as { reason?: string; external_ref?: string; refunded_on?: string };
+  const fields: Record<string, string> = {};
+  if ((b.reason ?? '').trim().length < 3) fields.reason = 'entre 3 et 300 caractères';
+  if ((b.external_ref ?? '').trim().length < 3) fields.external_ref = 'entre 3 et 100 caractères';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.refunded_on ?? '')) fields.refunded_on = 'date AAAA-MM-JJ';
+  if (Object.keys(fields).length) throw new HttpError(422, 'VALIDATION_ERROR', 'Champs invalides.', fields);
+  if (pay.status === 'rembourse' && pay.refund?.ref === b.external_ref) return adminView(pay); // idempotent par external_ref
+  if (pay.status !== 'confirme') throw new HttpError(422, 'BUSINESS_RULE', 'Seul un paiement confirmé peut être remboursé.', undefined, { rule: 'PAY-REFUND-STATUS', status: pay.status });
+  pay.status = 'rembourse';
+  pay.refund = { ...pay.refund, id: pay.refund?.id ?? uid(), status: 'rembourse', reason: b.reason, requested_at: new Date().toISOString(), requested_by: u.id, done_at: new Date().toISOString(), ref: b.external_ref };
+  return adminView(pay);
+});
+
 /* ------------------------------------------- agregateurs de paiement */
 
 registerAggregatorRoutes(on, HttpError, platformRole);

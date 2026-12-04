@@ -7,7 +7,12 @@ import type {
   Aggregator,
   AggregatorTest,
   AggregatorVersion,
+  AggregatorCreate,
   JournalEntry,
+  PaymentTemplate,
+  Route,
+  RoutingSettings,
+  RoutingView,
   SecretStatus,
   TestKind,
 } from '../api/aggregators';
@@ -175,10 +180,46 @@ function seed(): Record<string, Rec> {
   };
 }
 
+const SETTINGS: RoutingSettings = { breaker_window_s: 300, breaker_min_calls: 5, breaker_failure_ratio_pct: 50, breaker_open_s: 120, initiate_budget_s: 25 };
+
+const seedRouting = (): { generation: number; routes: Route[]; settings: RoutingSettings; halted: RoutingView['halted'] } => ({
+  generation: 4,
+  routes: [
+    { country: null, method: 'mtn_momo', aggregator: 'nokash', priority: 5, weight: 100, enabled: true },
+    { country: 'CM', method: 'orange_money', aggregator: 'nokash', priority: 5, weight: 100, enabled: true },
+    { country: 'CM', method: 'orange_money', aggregator: 'orange_direct', priority: 3, weight: 100, enabled: true },
+  ],
+  settings: { ...SETTINGS },
+  halted: null,
+});
+
+/** Modele de demonstration : decrit un agregateur par ses champs, sans aucune valeur de secret. */
+const TEMPLATES: PaymentTemplate[] = [
+  {
+    code: 'nokash',
+    version: '1',
+    label: 'NOKASH',
+    description: 'Mobile money et carte via une seule intégration.',
+    docs_url: 'https://docs.nokash.example',
+    hosts: ['api.nokash.example'],
+    modes: ['integration', 'production'],
+    methods: ['mtn_momo', 'orange_money', 'carte'],
+    egress_ip_required: true,
+    notes: ['Déclarez l’adresse IP sortante du serveur chez l’agrégateur.'],
+    fields: [
+      { name: 'i_space_key', kind: 'secret', label: 'Clé de l’espace', help: 'Fournie par l’agrégateur.', required: true, env: 'NOKASH_I_SPACE_KEY', env_present: true },
+      { name: 'merchant', kind: 'param', label: 'Identifiant marchand', required: true },
+      { name: 'note', kind: 'param', label: 'Note libre', required: false },
+    ],
+  },
+];
+
 let db = seed();
+let routing = seedRouting();
 /** Remet les donnees de depart (tests). */
 export function resetAggregators(): void {
   db = seed();
+  routing = seedRouting();
 }
 
 export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platformRole: (u: MockUser | null, ...r: string[]) => MockUser): void {
@@ -415,5 +456,93 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
     const from = Number(query.get('cursor') ?? 0);
     const next = from + 20;
     return { data: all.slice(from, next), next_cursor: next < all.length ? String(next) : null };
+  });
+  /* ------------------------------------------------ modeles, creation */
+  on('GET', '/admin/payment-templates', ({ user }) => {
+    platformRole(user, 'ops');
+    return { data: TEMPLATES };
+  });
+  on('POST', '/admin/payment-aggregators', ({ user, body }) => {
+    const u = platformRole(user);
+    const b = body as AggregatorCreate;
+    const known = Object.values(db).find((r) => r.agg.id === b.id);
+    if (known) return known.agg; // idempotent par id
+    if (!/^[a-z0-9][a-z0-9_-]{1,40}$/.test(b.code ?? '')) throw err(422, 'VALIDATION_ERROR', 'Code invalide.', undefined, { code: 'minuscules, chiffres, - et _' });
+    if (db[b.code]) throw err(409, 'CONFLICT', 'Ce code est déjà utilisé.', 'PAY-AGG-CODE');
+    const tpl = b.source === 'modele' ? TEMPLATES.find((x) => x.code === b.template_code) : undefined;
+    if (b.source === 'modele' && !tpl) throw err(422, 'VALIDATION_ERROR', 'Modèle inconnu.', undefined, { template_code: 'modèle inconnu' });
+    const d = descriptor({ label: b.label });
+    const draft = ver(1, 'brouillon', u.id, { mode: undefined, descriptor: d, sha256: fakeSha(JSON.stringify(d)) });
+    const agg: Aggregator = {
+      id: b.id,
+      code: b.code,
+      label: b.label,
+      source: 'admin',
+      state: 'brouillon',
+      mode: null,
+      active_version: null,
+      pending_version: 1,
+      methods: tpl?.methods ?? [],
+      routed_for: [],
+      is_default: false,
+      health: { breaker: 'inconnu' },
+      template: tpl ? { code: tpl.code, version: tpl.version } : null,
+      callback_urls: { payment: `https://api.recallfarm.example/v1/connectors/${b.code}/payment` },
+      hosts: (tpl?.hosts ?? []).map((host) => ({ host, allowed: true })),
+      egress_ips: [],
+      secrets: (tpl?.fields ?? []).filter((f) => f.kind === 'secret').map((f) => secret(f.name, { required: f.required })),
+      params: b.params ?? {},
+      suspended: null,
+      balance: null,
+      unavailable: null,
+    };
+    db[b.code] = { agg, versions: [draft], tests: [], journal: [] };
+    note(db[b.code], u, 'creation', 1);
+    return agg;
+  });
+
+  /* --------------------------------------------------------- routage */
+  const routingView = (): RoutingView => {
+    const live = Object.values(db).filter((r) => r.agg.state !== 'archive');
+    const methods = new Set(live.flatMap((r) => r.agg.methods));
+    const covered = new Set(routing.routes.filter((x) => x.enabled !== false).map((x) => x.method));
+    const warnings = [...methods].filter((m) => !covered.has(m)).sort().map((m) => `Moyen ${m} : aucune route active.`);
+    return { source: 'base', generation: routing.generation, routes: routing.routes, settings: routing.settings, halted: routing.halted, warnings };
+  };
+  on('GET', '/admin/payment-routing', ({ user }) => {
+    platformRole(user, 'ops');
+    return routingView();
+  });
+  on('PUT', '/admin/payment-routing', ({ user, body }) => {
+    const u = platformRole(user);
+    const b = body as { expected_generation: number; routes: Route[]; settings?: RoutingSettings; accept_uncovered?: string[]; reason: string };
+    const reason = reasonOf(body);
+    if (b.expected_generation !== routing.generation) throw err(409, 'CONFLICT', 'La table a changé entre-temps.', 'PAY-ROUTE-STALE');
+    if (!b.routes.length) throw err(422, 'BUSINESS_RULE', 'La table ne peut pas être vide.', 'PAY-ROUTE-EMPTY');
+    const known = new Set(Object.values(db).flatMap((r) => r.agg.methods));
+    for (const x of b.routes) {
+      if (!db[x.aggregator]) throw err(422, 'BUSINESS_RULE', 'Agrégateur inconnu.', 'PAY-ROUTE-AGGREGATOR');
+      if (!known.has(x.method)) throw err(422, 'BUSINESS_RULE', 'Moyen inconnu.', 'PAY-ROUTE-METHOD');
+    }
+    const key = (x: Route) => `${x.country ?? '*'}:${x.method}`;
+    const before = new Set(routing.routes.filter((x) => x.enabled !== false).map(key));
+    const after = new Set(b.routes.filter((x) => x.enabled !== false).map(key));
+    const lost = [...before].filter((k) => !after.has(k) && !(b.accept_uncovered ?? []).includes(k));
+    if (lost.length) throw new HttpError(422, 'BUSINESS_RULE', 'Des moyens ne seraient plus couverts.', undefined, { rule: 'PAY-ROUTE-COVERAGE', uncovered: lost });
+    routing = { ...routing, generation: routing.generation + 1, routes: b.routes, settings: b.settings ?? routing.settings };
+    for (const r of Object.values(db)) note(r, u, 'route_modifiee', undefined, reason);
+    return routingView();
+  });
+  on('POST', '/admin/payment-routing/halt', ({ user, body }) => {
+    const u = platformRole(user);
+    const reason = reasonOf(body);
+    routing.halted = { at: new Date().toISOString(), by: u.id, reason };
+    return routingView();
+  });
+  on('POST', '/admin/payment-routing/resume', ({ user, body }) => {
+    platformRole(user);
+    reasonOf(body);
+    routing.halted = null;
+    return routingView();
   });
 }

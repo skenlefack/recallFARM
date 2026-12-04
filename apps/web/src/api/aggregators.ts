@@ -139,6 +139,83 @@ export interface AggregatorTestRequest {
   amount?: { amount_minor: number; currency: string };
 }
 
+/** Route du fragment : country null = tout pays. Priorite 1-9 (la plus haute passe d'abord), poids 0-100 a priorite egale. */
+export interface Route {
+  country?: string | null;
+  method: string;
+  aggregator: string;
+  priority: number;
+  weight?: number;
+  enabled?: boolean;
+}
+
+export interface RoutingSettings {
+  breaker_window_s?: number;
+  breaker_min_calls?: number;
+  breaker_failure_ratio_pct?: number;
+  breaker_open_s?: number;
+  initiate_budget_s?: number;
+}
+
+export interface RoutingView {
+  source: 'base' | 'fichier' | 'aucune';
+  generation: number;
+  routes: Route[];
+  settings: RoutingSettings;
+  halted: { at?: string; by?: string; reason?: string } | null;
+  warnings?: string[];
+}
+
+export interface RoutingUpdate {
+  expected_generation: number;
+  routes: Route[];
+  settings?: RoutingSettings;
+  accept_uncovered?: string[];
+  reason: string;
+}
+
+export interface TemplateField {
+  name: string;
+  kind: 'secret' | 'param';
+  label: string;
+  help?: string;
+  required: boolean;
+  required_in_modes?: AggregatorMode[];
+  env?: string;
+  env_present?: boolean;
+}
+
+export interface PaymentTemplate {
+  code: string;
+  version: string;
+  label: string;
+  description?: string;
+  docs_url?: string;
+  hosts: string[];
+  modes: AggregatorMode[];
+  methods: string[];
+  egress_ip_required?: boolean;
+  notes?: string[];
+  fields: TemplateField[];
+}
+
+export interface AggregatorCreate {
+  id: string;
+  code: string;
+  label: string;
+  source: 'modele' | 'fichier' | 'vide';
+  template_code?: string;
+  file_connector?: string;
+  params?: Record<string, string>;
+}
+
+export interface ManualRefund {
+  reason: string;
+  external_ref: string;
+  /** Date metier YYYY-MM-DD (fuseau du pays). */
+  refunded_on: string;
+}
+
 type List<T> = { data: T[]; next_cursor?: string | null };
 const base = (code: string) => `/admin/payment-aggregators/${encodeURIComponent(code)}`;
 const ver = (code: string, v: number) => `${base(code)}/versions/${v}`;
@@ -164,7 +241,16 @@ export const aggApi = {
   runTest: (code: string, body: AggregatorTestRequest) => http.post<AggregatorTest>(`${base(code)}/tests`, body),
   suspend: (code: string, reason: string) => http.post<Aggregator>(`${base(code)}/suspend`, { reason }),
   resume: (code: string, reason: string) => http.post<Aggregator>(`${base(code)}/resume`, { reason }),
+  templates: () => http.get<List<PaymentTemplate>>('/admin/payment-templates'),
+  create: (body: AggregatorCreate) => http.post<Aggregator>('/admin/payment-aggregators', body),
   journal: (code: string, cursor?: string) => http.get<List<JournalEntry>>(`${base(code)}/journal`, { cursor }),
 };
 
 export const VERSION_STATES: VersionState[] = ['brouillon', 'soumise', 'approuvee', 'active', 'retiree'];
+
+export const routingApi = {
+  get: () => http.get<RoutingView>('/admin/payment-routing'),
+  put: (body: RoutingUpdate) => request<RoutingView>('PUT', '/admin/payment-routing', { body }),
+  halt: (reason: string) => http.post<RoutingView>('/admin/payment-routing/halt', { reason }),
+  resume: (reason: string) => http.post<RoutingView>('/admin/payment-routing/resume', { reason }),
+};
