@@ -62,4 +62,34 @@ good > "$T/vol"; out=$(PATH="$T/bin:$PATH" bash "$H" "$T/vol" 2>&1); rc=$?
 echo "PGDATA_VOLUME=recallfarm_pgdata_deb12" >> "$T/vol"; out=$(PATH="$T/bin:$PATH" bash "$H" "$T/vol" 2>&1); rc=$?
 [ "$rc" = 0 ] || ko "avec PGDATA_VOLUME le .env doit etre accepte : $out"
 echo "[test] ok : volume recallfarm_pgdata_deb12 sans PGDATA_VOLUME refuse ; avec la variable accepte"
+# Agregateurs de paiement (ADR-017) : garde-fous sur PAYMENT_*
+add_ok() { # nom ligne : .env valide + ligne -> accepte
+  { good; echo "$2"; } > "$T/$1"; run "$T/$1"; [ "$rc" = 0 ] || ko "$1 : doit etre accepte : $out"; echo "[test] ok : $1 accepte"
+}
+expect_refuse_add() { # nom ligne motif
+  { good; echo "$2"; } > "$T/$1"; run "$T/$1"
+  [ "$rc" = 1 ] || ko "$1 : doit etre refuse (rc=$rc) : $out"; echo "$out" | grep -q -- "$3" || ko "$1 : motif '$3' absent : $out"; echo "[test] ok : $1 refuse"
+}
+add_ok grace_72 'PAYMENT_SECRET_GRACE_H=72'
+add_ok grace_0 'PAYMENT_SECRET_GRACE_H=0'
+expect_refuse_add grace_73 'PAYMENT_SECRET_GRACE_H=73' 'PAYMENT_SECRET_GRACE_H'
+expect_refuse_add grace_texte 'PAYMENT_SECRET_GRACE_H=24h' 'PAYMENT_SECRET_GRACE_H'
+add_ok hotes_ok 'PAYMENT_ALLOWED_HOSTS=api.nokash.app,autre.exemple.net'
+expect_refuse_add hotes_schema 'PAYMENT_ALLOWED_HOSTS=https://api.nokash.app' 'PAYMENT_ALLOWED_HOSTS'
+expect_refuse_add hotes_joker 'PAYMENT_ALLOWED_HOSTS=*.nokash.app' 'PAYMENT_ALLOWED_HOSTS'
+add_ok allow_nokash 'PAYMENT_ENV_ALLOWLIST=NOKASH_*'
+expect_refuse_add allow_joker_seul 'PAYMENT_ENV_ALLOWLIST=*' 'PAYMENT_ENV_ALLOWLIST'
+expect_refuse_add allow_jwt 'PAYMENT_ENV_ALLOWLIST=JWT_*' 'couvre JWT_'
+expect_refuse_add allow_court 'PAYMENT_ENV_ALLOWLIST=J*' 'trop court'
+expect_refuse_add allow_nom_exact 'PAYMENT_ENV_ALLOWLIST=NOKASH_X,METRICS_TOKEN' 'couvre METRICS_TOKEN'
+expect_refuse_add allow_minuscules 'PAYMENT_ENV_ALLOWLIST=nokash_*' 'PAYMENT_ENV_ALLOWLIST'
+add_ok ip_ok 'PAYMENT_EGRESS_IPS=203.0.113.10'
+expect_refuse_add ip_mauvaise 'PAYMENT_EGRESS_IPS=203.0.113.10/32' 'PAYMENT_EGRESS_IPS'
+expect_refuse_add trousseau_absent "PAYMENT_KEYRING_HOST_FILE=$T/inexistant.json" 'absent ou vide'
+: > "$T/vide.json"; expect_refuse_add trousseau_vide "PAYMENT_KEYRING_HOST_FILE=$T/vide.json" 'absent ou vide'
+echo '{}' > "$T/kr.json"; chmod 400 "$T/kr.json"
+if [ "$(stat -c %a "$T/kr.json")" = 400 ]; then
+  add_ok trousseau_ok "PAYMENT_KEYRING_HOST_FILE=$T/kr.json"
+  chmod 644 "$T/kr.json"; expect_refuse_add trousseau_droits "PAYMENT_KEYRING_HOST_FILE=$T/kr.json" 'droits 644'
+else echo "[test] note : droits POSIX indisponibles sur ce poste, cas trousseau_ok et trousseau_droits ignores (a rejouer sous Linux)"; fi
 echo "[test] OK"
