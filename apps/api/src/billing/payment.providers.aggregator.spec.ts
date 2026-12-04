@@ -19,6 +19,7 @@ function setup(replies: Reply[], over: Partial<Parameters<typeof nokashClient>[0
   const { client, calls } = nokashClient({ replies, ...over });
   const asked: Array<[string, number | null | undefined]> = [];
   const source: AggregatorSource = {
+    knows: (code) => code === 'nokash',
     client: (code, version) => {
       asked.push([code, version]);
       return code === 'nokash' && (version == null || version === client.version) ? client : null;
@@ -107,8 +108,8 @@ describe('initiation NOKASH (agregateur en base)', () => {
 
   it('N10 : version enregistree introuvable (retiree, indisponible) : refus definitif, jamais la version active', async () => {
     const { p, calls } = setup([]);
-    await expect(p.initiate(payment({ connector_version: 7 }))).rejects.toMatchObject({ code: 'not_configured', definitive: true, connector: 'nokash' });
-    await expect(p.initiate(payment(), { connector: 'nokash', version: 9 })).rejects.toMatchObject({ code: 'not_configured' });
+    await expect(p.initiate(payment({ connector_version: 7 }))).rejects.toMatchObject({ code: 'suspended', definitive: true, connector: 'nokash' });
+    await expect(p.initiate(payment(), { connector: 'nokash', version: 9 })).rejects.toMatchObject({ code: 'suspended' });
     expect(calls).toHaveLength(0);
   });
 });
@@ -191,5 +192,51 @@ describe('I-09 : sans fetch injecte, le client passe par la garde de sortie de S
       if (prev === undefined) delete process.env.PAYMENT_ALLOWED_HOSTS;
       else process.env.PAYMENT_ALLOWED_HOSTS = prev;
     }
+  });
+});
+
+describe("revue M2 (ADR-017 D1) : la base l'emporte, jamais de retour au connecteur fichier du meme nom", () => {
+  const fileHomonym = {
+    connectors: {
+      nokash: {
+        base_url: 'https://fichier.example',
+        inbound_auth: { type: 'header', name: 'x', value: 'v' },
+        payment: {
+          initiate: { url: '/pay', result: { ref: 'id' } },
+          webhook: { ref: 'id', status: 's', status_map: { OK: 'confirme' } },
+          status: { url: '/s/{{provider_ref}}', result: { status: 'st', status_map: { OK: 'confirme' } } },
+          refund: { url: '/r', body: { k: '{{refund_id}}' } },
+          refund_status: { url: '/rs/{{refund_id}}', result: { status: 'st', status_map: { OK: 'rembourse' } } },
+          list: { url: '/l', result: { items: 'items', ref: 'id', status: 'st', status_map: { OK: 'confirme' } } },
+        },
+      },
+    },
+    routing: { payment: { orange_money: 'nokash' } },
+  };
+
+  it('agregateur en base suspendu ou indisponible : initiation, statut, remboursement refuses sans appel ; ni suivi ni liste', async () => {
+    const fileCalls: string[] = [];
+    const registry = new ConnectorRegistry(fileHomonym as never, async (input) => {
+      fileCalls.push(String(input));
+      return new Response('{"id":"FICHIER","st":"OK","items":[]}');
+    });
+    const source: AggregatorSource = { knows: (c) => c === 'nokash', client: () => null, inboundCandidates: () => [], codes: () => ['nokash'] };
+    const p = new ConnectorPaymentProvider(registry, source);
+    await expect(p.initiate(payment())).rejects.toMatchObject({ code: 'suspended', definitive: true, connector: 'nokash' });
+    await expect(p.initiate(payment({ connector: null, connector_version: null }))).rejects.toMatchObject({ code: 'suspended' });
+    await expect(p.status(payment({ provider_ref: 'X' }))).rejects.toMatchObject({ code: 'suspended', definitive: true });
+    await expect(p.refund(payment({ provider_ref: 'X' }), 'r1', 'motif')).rejects.toMatchObject({ code: 'suspended' });
+    expect(p.refundStatusAvailable(payment())).toBe(false);
+    expect(await p.refundStatus(payment(), 'r1', 'R')).toBeNull();
+    expect(await p.list('nokash', '2026-12-04', 'a', 'b')).toBeNull();
+    expect(fileCalls).toEqual([]);
+  });
+
+  it('code inconnu en base : le connecteur fichier repond normalement', async () => {
+    const registry = new ConnectorRegistry(fileHomonym as never, async () => new Response('{"id":"FICHIER","items":[]}'));
+    const source: AggregatorSource = { knows: () => false, client: () => null, inboundCandidates: () => [], codes: () => [] };
+    const p = new ConnectorPaymentProvider(registry, source);
+    await expect(p.initiate(payment({ connector_version: null }))).resolves.toMatchObject({ provider_ref: 'FICHIER', connector: 'nokash' });
+    expect(await p.list('nokash', '2026-12-04', 'a', 'b')).toEqual([]);
   });
 });

@@ -87,11 +87,16 @@ export class ConnectorsController implements OnModuleInit {
 
   /**
    * Callback of a database aggregator (ADR-017 D8 X2): single analyzer, duplicate key -> 401, every read on its output,
-   * variants in constant time, method coverage, dedupe, keep_fields. Null when `name` is not a database aggregator.
+   * variants in constant time, method coverage, dedupe, keep_fields. Null when `name` is not known in the database.
    */
   private async aggregatorPayment(name: string, req: InboundReq): Promise<unknown> {
-    const candidates = this.aggregators?.inboundCandidates(name) ?? [];
-    if (!candidates.length) return null;
+    if (!this.aggregators?.knows(name)) return null;
+    const candidates = this.aggregators.inboundCandidates(name);
+    if (!candidates.length) {
+      // Known in the database but suspended or unavailable: refused, never verified by a file connector of the same name (D1).
+      this.logger.warn(`${name}: rappel refuse (agregateur indisponible)`);
+      throw Errors.unauthenticated('Authentification du connecteur invalide');
+    }
     const v = await readPaymentCallback(candidates, req.rawBody, req.headers, (q) => this.paymentFacts(name, q));
     if (v.kind === 'refused') {
       this.logger.warn(`${name}: rappel refuse (${v.reason})`);

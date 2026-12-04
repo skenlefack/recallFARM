@@ -12,6 +12,12 @@ import type { AggregatorDescriptor, AggregatorMode } from './descriptor.types';
 
 export interface AggregatorSource {
   /**
+   * True when `code` exists in the database, WHATEVER its state (draft, suspended, unavailable, retired). The database wins
+   * over a file connector of the same name (ADR-017 D1): when `knows` is true and `client` gives null, the call is refused
+   * (initiation, status, refund: definitive, no call; callback: 401), never sent to the file registry.
+   */
+  knows(code: string): boolean;
+  /**
    * Client of `code` at `version` (the version recorded on a payment), or the active version when `version` is absent.
    * Null when the aggregator is unknown, suspended for this use, or unavailable (key, integrity, decryption: D1).
    */

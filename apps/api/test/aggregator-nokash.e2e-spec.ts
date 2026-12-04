@@ -73,7 +73,7 @@ const payment = (extra: Partial<Payment> = {}) =>
   Object.assign(new Payment(), { id: randomUUID(), amount_minor: 200, currency: 'XAF', method: 'orange_money', phone: '+237690000001', purpose: 'test', country: 'CM', connector: 'nokash', connector_version: 1, ...extra });
 
 describe('I-08b moteur : NOKASH simule a travers la garde de sortie', () => {
-  const source = (): AggregatorSource => ({ client: (c, v) => (c !== 'nokash' ? null : v === 2 ? clients.v2 : v === 3 ? clients.prod : clients.v1), inboundCandidates: () => [clients.v2, clients.v1], codes: () => ['nokash'] });
+  const source = (): AggregatorSource => ({ knows: (c) => c === 'nokash', client: (c, v) => (c !== 'nokash' ? null : v === 2 ? clients.v2 : v === 3 ? clients.prod : clients.v1), inboundCandidates: () => [clients.v2, clients.v1], codes: () => ['nokash'] });
 
   it('tests admin : connexion (options payin) et solde (code d\'auth puis solde), rapports sans message', async () => {
     const recorded: unknown[] = [];
@@ -158,7 +158,7 @@ describe('I-08b application : rappel signe NOKASH sur /v1/connectors/nokash/paym
   let payerId: string;
 
   @Global()
-  @Module({ providers: [{ provide: AGGREGATOR_SOURCE, useFactory: (): AggregatorSource => ({ client: () => clients.v2, inboundCandidates: () => [clients.v2, clients.v1], codes: () => ['nokash'] }) }], exports: [AGGREGATOR_SOURCE] })
+  @Module({ providers: [{ provide: AGGREGATOR_SOURCE, useFactory: (): AggregatorSource => ({ knows: (c) => c === 'nokash', client: () => clients.v2, inboundCandidates: () => [clients.v2, clients.v1], codes: () => ['nokash'] }) }], exports: [AGGREGATOR_SOURCE] })
   class TestAggregatorSourceModule {}
 
   beforeAll(async () => {

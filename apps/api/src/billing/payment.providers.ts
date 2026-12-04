@@ -148,10 +148,22 @@ export class ConnectorPaymentProvider implements PaymentProvider {
     this.onAlert(code, connector);
   }
 
-  /** Database aggregator recorded for the payment (at its version), or null for a file connector. */
+  /** True when `name` exists in the database, whatever its state: the file registry never answers for it (ADR-017 D1). */
+  private knownInDb(name: string | undefined): name is string {
+    return !!name && !!this.aggregators?.knows(name);
+  }
+
+  /**
+   * Database aggregator recorded for the payment (at its version), or null for a file connector. A database aggregator that
+   * is suspended, unavailable or without this version is a definitive refusal WITHOUT any call: never the file connector of
+   * the same name (revue M2).
+   */
   private aggregatorOf(payment: Payment, recorded?: RecordedConnector): AggregatorHttp | null {
     const { name, version } = this.recordedOf(payment, recorded);
-    return name && this.aggregators ? this.aggregators.client(name, version) : null;
+    if (!this.knownInDb(name)) return null;
+    const client = this.aggregators!.client(name, version);
+    if (!client) throw new PaymentProviderError('suspended', `agregateur ${name} suspendu ou indisponible`, true, name);
+    return client;
   }
 
   /** Methods that have a configured connector. */
@@ -241,12 +253,12 @@ export class ConnectorPaymentProvider implements PaymentProvider {
   }
 
   refundStatusAvailable(payment: Payment): boolean {
-    if (this.aggregatorOf(payment)) return false;
+    if (this.knownInDb(this.recordedOf(payment).name)) return false;
     return !!this.connectorOf(payment).p.refund_status;
   }
 
   async refundStatus(payment: Payment, refundId: string, refundRef?: string): Promise<RefundResult | null> {
-    if (this.aggregatorOf(payment)) return null;
+    if (this.knownInDb(this.recordedOf(payment).name)) return null;
     const { client, spec, p } = this.connectorOf(payment);
     if (!p.refund_status) return null;
     if (!refundRef && usesVar([p.refund_status.url, p.refund_status.headers, p.refund_status.body], 'refund_ref')) return null;
@@ -258,6 +270,8 @@ export class ConnectorPaymentProvider implements PaymentProvider {
   }
 
   async list(connector: string, day: string, fromIso: string, toIso: string): Promise<ProviderTransaction[] | null> {
+    // A database aggregator offers no list at the pilot; its file homonym never answers for it (D1).
+    if (this.knownInDb(connector)) return null;
     const found = this.registry.get(connector);
     const l = found?.spec.payment?.list;
     if (!found || !l) return null;

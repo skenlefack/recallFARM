@@ -21,7 +21,7 @@ const req = (body = BODY, sig = SIG) => ({ method: 'POST', headers: { 'hmac-sign
 
 function setup(rows: Array<{ method: string; currency: string }> = [{ method: 'orange_money', currency: 'XAF' }]) {
   const { client } = nokashClient();
-  const source: AggregatorSource = { client: () => client, inboundCandidates: (c) => (c === 'nokash' ? [client] : []), codes: () => ['nokash'] };
+  const source: AggregatorSource = { knows: (c) => c === 'nokash', client: () => client, inboundCandidates: (c) => (c === 'nokash' ? [client] : []), codes: () => ['nokash'] };
   const billing = { applyResult: jest.fn().mockRejectedValueOnce(new Error('base indisponible')).mockResolvedValue({ status: 'confirme' }) };
   const ds = { query: jest.fn().mockResolvedValue(rows) };
   // A file connector with the same name: the database one wins (D1).
@@ -76,10 +76,23 @@ describe('POST /connectors/:name/payment (agregateur en base)', () => {
 
   it('sans base de donnees : aucun paiement retrouve', async () => {
     const { client } = nokashClient();
-    const source: AggregatorSource = { client: () => client, inboundCandidates: () => [client], codes: () => [] };
+    const source: AggregatorSource = { knows: () => true, client: () => client, inboundCandidates: () => [client], codes: () => [] };
     const billing = { applyResult: jest.fn() };
     const c = new ConnectorsController(ConnectorRegistry.empty(), {} as InboundService, {} as MessagingService, billing as unknown as BillingService, {} as UssdSessionService, new KvService(), source);
     expect(await c.payment('nokash', req(), {})).toEqual({ received: true });
+    expect(billing.applyResult).not.toHaveBeenCalled();
+  });
+
+  it('revue M2 : agregateur connu en base mais indisponible : 401, jamais le connecteur fichier du meme nom', async () => {
+    const source: AggregatorSource = { knows: (c) => c === 'nokash', client: () => null, inboundCandidates: () => [], codes: () => ['nokash'] };
+    const billing = { applyResult: jest.fn() };
+    // File connector "nokash" whose header secret the caller knows: it must never be consulted.
+    const registry = new ConnectorRegistry({
+      connectors: { nokash: { inbound_auth: { type: 'header', name: 'x-key', value: 'v' }, payment: { initiate: { url: 'https://h.example/c', result: { ref: 'id' } }, webhook: { ref: 'id', status: 's', status_map: { OK: 'confirme' } } } } },
+    });
+    const c = new ConnectorsController(registry, {} as InboundService, {} as MessagingService, billing as unknown as BillingService, {} as UssdSessionService, new KvService(), source);
+    const fileReq = { method: 'POST', headers: { 'x-key': 'v' }, query: {}, rawBody: Buffer.from('{"id":"X","s":"OK"}') } as never;
+    await expect(c.payment('nokash', fileReq, { id: 'X', s: 'OK' })).rejects.toMatchObject({ status: 401 });
     expect(billing.applyResult).not.toHaveBeenCalled();
   });
 
