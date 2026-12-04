@@ -18,8 +18,9 @@ const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfa
 const REPO_PACKS = resolve(__dirname, '../../../packages/params/packs');
 /**
  * Served versions BEFORE Q-PAR-WF-06 (pays.CM 1.2.0, global.core 1.0.0, filiere.* 1.1.0, kept as published fixtures,
- * ADR-007): the sources the scenarios below were written against. The repository sources (REPO_PACKS: pays.CM 1.3.0,
- * global.core 1.1.0, filiere.* 1.2.0, only `override` changes) are the subject of the last scenario. Built once, read-only.
+ * ADR-007): the sources the scenarios below were written against. The sources of Q-PAR-WF-06 (WF06_SOURCES: pays.CM 1.3.0,
+ * global.core 1.1.0, filiere.* 1.2.0, only `override` changes) are the subject of the Q-PAR-WF-06 scenario; the repository
+ * sources (REPO_PACKS: pays.CM 1.4.0 = 1.3.0 + payment method `carte`, M-01) of the last one. Built once, read-only.
  */
 const PRE_WF06: Record<string, string> = {
   'pays.CM.json': 'pays.CM@1.2.0.json',
@@ -32,6 +33,14 @@ const SOURCE_PACKS = (() => {
   for (const f of readdirSync(REPO_PACKS).filter((n) => n.endsWith('.json'))) {
     copyFileSync(f in PRE_WF06 ? resolve(__dirname, 'fixtures/packs-published', PRE_WF06[f]) : join(REPO_PACKS, f), join(dir, f));
   }
+  return dir;
+})();
+const PUBLISHED_1_3_0 = resolve(__dirname, 'fixtures/packs-published/pays.CM@1.3.0.json');
+/** Repository sources with pays.CM as published in 1.3.0 (Q-PAR-WF-06, before the `carte` method of 1.4.0). Built once, read-only. */
+const WF06_SOURCES = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-wf06-'));
+  for (const f of readdirSync(REPO_PACKS).filter((n) => n.endsWith('.json') && n !== 'pays.CM.json')) copyFileSync(join(REPO_PACKS, f), join(dir, f));
+  copyFileSync(PUBLISHED_1_3_0, join(dir, 'pays.CM.json'));
   return dir;
 })();
 const PUBLISHED_1_0_0 = resolve(__dirname, 'fixtures/packs-published/pays.CM@1.0.0.json');
@@ -1155,7 +1164,7 @@ describe('Q-PAR-WF-06 (1) — versions servies avant, demarrage sur les sources 
   it('fixtures: the served versions are kept; each source differs from them by its override (and version) only', () => {
     for (const [file, fixture] of Object.entries(PRE_WF06)) {
       const before = JSON.parse(readFileSync(resolve(__dirname, 'fixtures/packs-published', fixture), 'utf8'));
-      const after = JSON.parse(readFileSync(join(REPO_PACKS, file), 'utf8'));
+      const after = JSON.parse(readFileSync(join(WF06_SOURCES, file), 'utf8'));
       const strip = (d: any) => JSON.stringify({ ...d, version: '', objects: d.objects.map(({ override: _o, ...o }: any) => o) });
       expect([file, strip(after)]).toEqual([file, strip(before)]);
     }
@@ -1167,7 +1176,7 @@ describe('Q-PAR-WF-06 (1) — versions servies avant, demarrage sur les sources 
     const hashes = await sql(`SELECT p.code, v.version, v.content_hash FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE v.status = 'publie' ORDER BY p.code`);
     await app.close();
     app = undefined;
-    app = await start(REPO_PACKS);
+    app = await start(WF06_SOURCES);
     const rows = await sql(`SELECT p.code, v.version, v.status, v.content_hash FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id ORDER BY p.code, v.published_at`);
     const status = (code: string) => rows.filter((r) => r.code === code).map((r) => [r.version, r.status]);
     expect(status('pays.CM')).toEqual([['1.2.0', 'retire'], ['1.3.0', 'publie']]);
@@ -1178,6 +1187,28 @@ describe('Q-PAR-WF-06 (1) — versions servies avant, demarrage sur les sources 
       expect(rows.find((r) => r.code === h.code && r.version === h.version)!.content_hash).toBe(h.content_hash);
     }
     // Policies only, no farm setting targets them: nothing to recompute (ADR-007 scope, Q-PAR-WF-06).
+    expect(await sql(`SELECT 1 FROM param_publications WHERE action LIKE 'recompute%'`)).toEqual([]);
+  });
+});
+
+describe('M-01 (Q-PAY-15, ADR-007) — pays.CM 1.3.0 servie, demarrage sur les sources du depot (1.4.0, moyen carte)', () => {
+  it('1.4.0 published with the carte method, 1.3.0 retired untouched, other packs unchanged, no recomputation', async () => {
+    await resetDatabase();
+    app = await start(WF06_SOURCES);
+    const before = await sql(`SELECT p.code, v.version, v.content_hash FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE v.status = 'publie' ORDER BY p.code`);
+    expect(before.find((r) => r.code === 'pays.CM')!.version).toBe('1.3.0');
+    await app.close();
+    app = undefined;
+    app = await start(REPO_PACKS);
+    const rows = await sql(`SELECT p.code, v.version, v.status, v.content_hash, v.content FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id ORDER BY p.code, v.published_at`);
+    expect(rows.filter((r) => r.code === 'pays.CM').map((r) => [r.version, r.status])).toEqual([['1.3.0', 'retire'], ['1.4.0', 'publie']]);
+    for (const h of before) {
+      expect([h.code, h.version, rows.find((r) => r.code === h.code && r.version === h.version)!.content_hash]).toEqual([h.code, h.version, h.content_hash]);
+      if (h.code !== 'pays.CM') expect([h.code, rows.filter((r) => r.code === h.code).map((r) => [r.version, r.status])]).toEqual([h.code, [[h.version, 'publie']]]);
+    }
+    const served = rows.find((r) => r.code === 'pays.CM' && r.version === '1.4.0')!.content as { objects: Array<{ kind: string; code: string; label?: string }> };
+    expect(served.objects.filter((o) => o.kind === 'payment_method').map((o) => [o.code, o.label])).toEqual([['orange_money', 'Orange Money'], ['mtn_momo', 'MTN MoMo'], ['carte', 'Carte bancaire']]);
+    // A payment method is neither a protocol, a disease, a reminder plan nor a plan: nothing to recompute (ADR-007 scope).
     expect(await sql(`SELECT 1 FROM param_publications WHERE action LIKE 'recompute%'`)).toEqual([]);
   });
 });
