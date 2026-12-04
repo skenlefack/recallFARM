@@ -182,6 +182,16 @@
               "rembourse"
             ],
             "type": "string"
+          },
+          "subscription_effect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubscriptionEffectView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -196,6 +206,7 @@
           "paid_at",
           "created_at",
           "events",
+          "subscription_effect",
           "payer_type",
           "payer_id",
           "connector",
@@ -225,6 +236,11 @@
             "maxLength": 80,
             "minLength": 2,
             "type": "string"
+          },
+          "mask_file_connector": {
+            "default": false,
+            "description": "A mettre a true pour creer en base un code deja porte par un connecteur du fichier : des la creation (meme en brouillon) ce connecteur n’est plus servi et ses moyens ferment jusqu’a l’activation et l’ecriture de la table (D1). Sans lui : 409 PAY-AGG-CODE, details.reason = fichier.",
+            "type": "boolean"
           },
           "params": {
             "additionalProperties": {
@@ -2861,6 +2877,16 @@
             "minLength": 3,
             "type": "string"
           },
+          "keep_reason": {
+            "description": "Motif du geste commercial, obligatoire avec keep_subscription, interdit sans.",
+            "maxLength": 300,
+            "minLength": 3,
+            "type": "string"
+          },
+          "keep_subscription": {
+            "description": "Geste commercial : garder l’abonnement malgre le remboursement (Q-PAY-29). Fixe a la PREMIERE demande (absent alors = false) ; sur une relance ou un rejeu, absent = choix enregistre, fourni et different = 409 PAY-REFUND-KEEP-CHANGED. Exige keep_reason quand il vaut true.",
+            "type": "boolean"
+          },
           "reason": {
             "description": "Motif journalise dans audit_log.",
             "example": "Remboursement fait dans la console NOKASH",
@@ -2963,6 +2989,28 @@
           "amount_minor",
           "currency"
         ],
+        "type": "object"
+      },
+      "NotificationsReadDto": {
+        "properties": {
+          "all": {
+            "description": "Toutes les siennes (exclusif avec ids)",
+            "enum": [
+              true
+            ],
+            "type": "number"
+          },
+          "ids": {
+            "description": "Ids des siennes seulement (les autres sont ignores sans erreur)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
         "type": "object"
       },
       "OtpRequestDto": {
@@ -3436,6 +3484,16 @@
               "rembourse"
             ],
             "type": "string"
+          },
+          "subscription_effect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubscriptionEffectView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3450,18 +3508,22 @@
           "paid_at",
           "created_at",
           "events",
-          "refund"
+          "refund",
+          "subscription_effect"
         ],
         "type": "object"
       },
       "PaymentRoutingDto": {
         "properties": {
           "accept_uncovered": {
-            "description": "Moyens (pays:moyen) volontairement laisses sans route",
+            "description": "Cles PAYS:moyen (pays explicite, jamais *) volontairement laissees sans route ; meme forme que details.uncovered de PAY-ROUTE-COVERAGE.",
             "items": {
+              "pattern": "^[A-Z]{2}:[a-z0-9_]{2,30}$",
               "type": "string"
             },
-            "type": "array"
+            "maxItems": 200,
+            "type": "array",
+            "uniqueItems": true
           },
           "expected_generation": {
             "description": "payment_config_state.generation lue avec GET (concurrence optimiste)",
@@ -4077,6 +4139,16 @@
       },
       "RefundDto": {
         "properties": {
+          "keep_reason": {
+            "description": "Motif du geste commercial, obligatoire avec keep_subscription, interdit sans.",
+            "maxLength": 300,
+            "minLength": 3,
+            "type": "string"
+          },
+          "keep_subscription": {
+            "description": "Geste commercial : garder l’abonnement malgre le remboursement (Q-PAY-29). Fixe a la PREMIERE demande (absent alors = false) ; sur une relance ou un rejeu, absent = choix enregistre, fourni et different = 409 PAY-REFUND-KEEP-CHANGED. Exige keep_reason quand il vaut true.",
+            "type": "boolean"
+          },
           "reason": {
             "example": "Double paiement constate par le support",
             "maxLength": 300,
@@ -4105,6 +4177,14 @@
             "description": "Cle d’idempotence du remboursement (stable)",
             "format": "uuid",
             "type": "string"
+          },
+          "keep_reason": {
+            "description": "Motif du geste commercial (avec keep_subscription)",
+            "type": "string"
+          },
+          "keep_subscription": {
+            "description": "Geste commercial enregistre des la premiere demande (Q-PAY-29) : l’abonnement est garde malgre le remboursement",
+            "type": "boolean"
           },
           "poll": {
             "allOf": [
@@ -4636,6 +4716,73 @@
         ],
         "type": "object"
       },
+      "SubscriptionEffectView": {
+        "properties": {
+          "expires_after": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_before": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "droits_retires_jusqu_au",
+              "retour_gratuit",
+              "droits_gardes",
+              "a_verifier",
+              "sans_objet"
+            ],
+            "type": "string"
+          },
+          "plan_after": {
+            "description": "Formule effective apres le remboursement (code du pack)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "keep_reason pour droits_gardes",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rights_until": {
+            "description": "Fin des droits payes apres le remboursement (avant la grace) ; null a la formule gratuite ou sans abonnement",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subscription_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "subscription_id",
+          "expires_before",
+          "expires_after",
+          "rights_until",
+          "plan_after",
+          "reason"
+        ],
+        "type": "object"
+      },
       "SubscriptionRefView": {
         "properties": {
           "account_id": {
@@ -5040,6 +5187,86 @@
         ],
         "tags": [
           "notifications"
+        ]
+      }
+    },
+    "/v1/admin/notifications": {
+      "get": {
+        "operationId": "AdminNotifications_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "description": "Curseur opaque (next_cursor)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unread_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Notifications dont l’appelant est le destinataire, de la plus recente a la plus ancienne, et nombre de non lues (badge : limit=1)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/notifications/read": {
+      "post": {
+        "operationId": "AdminNotifications_read",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationsReadDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Marque comme lues des notifications de l’appelant (ids) ou toutes (all). Idempotent ; rend le nombre de non lues restantes.",
+        "tags": [
+          "billing"
         ]
       }
     },
@@ -5864,6 +6091,47 @@
           }
         ],
         "summary": "Arret global des nouveaux paiements (422 PAY-SUSPENDED) ; rappels, statuts et remboursements continuent",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/admin/payment-routing/journal": {
+      "get": {
+        "operationId": "PaymentRouting_journal",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "description": "Curseur opaque (next_cursor)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Journal du routage : remplacements de table, arret global et reprise, du plus recent au plus ancien (curseur opaque)",
         "tags": [
           "billing"
         ]
@@ -10044,6 +10312,15 @@
               "example": "CM",
               "type": "string"
             }
+          },
+          {
+            "description": "Capacites de paiement du client (payer_fields, redirect), separees par des virgules, sans casse, jetons inconnus ignores. Un moyen qui exige une capacite absente n’est pas propose. La reponse varie selon cet en-tete (Vary).",
+            "in": "header",
+            "name": "X-RF-Client-Capabilities",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10994,6 +11271,15 @@
             "description": "Alternative a `id` (1 a 100 caracteres) : meme cle, meme paiement",
             "in": "header",
             "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Capacites de paiement du client (payer_fields, redirect). Un moyen qui en exige une absente : 422 PAY-CLIENT-CAPABILITY (details.method, details.missing).",
+            "in": "header",
+            "name": "X-RF-Client-Capabilities",
             "required": false,
             "schema": {
               "type": "string"

@@ -289,6 +289,14 @@ groups:
         annotations:
           summary: "Le disjoncteur d'un agregateur de paiement refuse de nouveaux paiements"
           action: "Admin > Agregateurs (sante, disjoncteur) ; contacter l'agregateur ; basculer la route si la panne dure (PUT /v1/admin/payment-routing)"
+      - alert: PaymentAdminChange
+        # Q-PAY-28 : un administrateur a change le routage ou un agregateur (la meme information est dans la console, notifications). Texte sans motif ni nom.
+        expr: sum by (action) (increase(rf_payment_admin_changes_total[5m])) > 0
+        for: 0m
+        labels: { severity: info }
+        annotations:
+          summary: "Un administrateur a modifie le routage des paiements ou un agregateur"
+          action: "Console > Notifications et journal du routage ou de l'agregateur (le detail et le motif y sont)"
       - alert: RemindersRecomputeFailing
         # Le compteur doit etre initialise a 0 au demarrage de l'API (sinon increase() rate le premier echec).
         expr: increase(rf_reminders_recompute_failures_total[30m]) > 0

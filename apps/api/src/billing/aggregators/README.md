@@ -97,3 +97,20 @@ et lie a `PAYMENT_INTEGRITY`. Audit `secret_defini` / `secret_importe` `{nom, ge
   table ; le checkout repond 422. Seule une incoherence reelle refuse le demarrage (`routing.payment` vers un connecteur inconnu du fichier et de la base).
 - **Page de paiement** (`redirect_url`, jeton dans la query) : conservee scellee avec `PAYMENT_SECRET_BOX` (AAD = identifiant du paiement), servie au seul
   createur, au rejeu, tant que le paiement est ouvert, purgee a la sortie des statuts ouverts ; l'initiation n'est jamais relancee ; jamais journalisee.
+
+## Contrat 0.6.3 (A-02, round 2 de la correction R-01)
+- **Routage** : `GET|PUT /admin/payment-routing` rendent `file_routing[]`, `countries[]` (pack le plus recent, libelles du pack) et `warnings[]` structures
+  (`aucune_route` seul quand `source = aucune`, `moyen_non_couvert`, `route_fichier_masquee`, `agregateur_inutilisable`). La couverture du PREMIER tableau ignore les
+  routes du fichier masquees par un code de la base ; `accept_uncovered` = cles `PAYS:moyen`. Journal : `GET /admin/payment-routing/journal`.
+- **Liste** : lignes `source: fichier` (lecture seule, 404 sur la fiche et les actions) pour les connecteurs du fichier non masques ; `masks_file_connector` sur la ligne
+  admin qui en masque un. Creation : `PAY-AGG-CODE` `details.reason` = `base` | `fichier` ; `mask_file_connector: true` masque le connecteur du fichier des la creation.
+- **Essais** (`/tests`) : idempotents par `id` (colonne `request_id`, le role applicatif ne fournit pas `id`), 409 `PAY-AGG-ID`, 429 `PAY-AGG-TEST-RATE` + `Retry-After`,
+  `PAY-AGG-TEST-KIND` `reason: redirection` (carte), `PAY-SUSPENDED` pour le test paye, ligne de journal `test`.
+- **Notifications** (`admin_notifications`, migration 1761500000022) : une ligne par autre `platform_admin`/`ops` actif, dans la transaction du changement et de son audit
+  (`replace`, `halt`, `resume`, `suspend`, `resume`, `activate`), jamais pour un no-op ; `rf_payment_admin_changes_total{action}` apres la validation ; purge a 90 jours
+  (`PaymentsScheduler`, verrou ADR-013) ; `GET /admin/notifications`, `POST /admin/notifications/read`.
+- **Remboursement** : `PAY-REFUND-REF-USED` (index `payments_manual_refund_ref_uq`, migration 021) ; ordre des controles epingle (404, conflit/rejeu, statut, reference, date) ;
+  effet sur l'abonnement dans la transaction du passage a `rembourse` (manuel ET automatique) : `droits_retires_jusqu_au`, `retour_gratuit`, `droits_gardes`, `a_verifier`,
+  `sans_objet` ; `keep_subscription` enregistre a la premiere demande, `PAY-REFUND-KEEP-CHANGED` si un booleen different est fourni ensuite.
+- **Capacites client** : `X-RF-Client-Capabilities` (`payer_fields`, `redirect`) filtre `GET /plans` (`Vary`) et refuse le checkout (422 `PAY-CLIENT-CAPABILITY`).
+- Le rafraichissement periodique du registre (jauges) ne tourne qu'en mode connecteur : sinon une reconstruction de 5 requetes tombait au milieu d'une requete de synchro.
