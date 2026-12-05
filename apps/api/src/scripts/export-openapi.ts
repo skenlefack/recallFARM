@@ -2,8 +2,8 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { readFileSync, writeFileSync } from 'fs';
-import { resolve } from 'path';
-import { mergeFragment, OpenApiDoc } from './openapi-fragments';
+import { dirname, resolve } from 'path';
+import { fileRefsOf, mergeFragment, OpenApiDoc } from './openapi-fragments';
 
 /**
  * Writes apps/api/openapi.json without a database (OPENAPI_EXPORT=true → TypeORM manual initialisation).
@@ -48,7 +48,10 @@ async function main() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.register(), { logger: ['error'], abortOnError: false });
   configureApp(app);
   const generated = to31(buildOpenApi(app)) as OpenApiDoc;
-  const doc = mergeFragment(generated, JSON.parse(readFileSync(PAYMENT_FRAGMENT, 'utf8')) as OpenApiDoc) as Record<string, unknown>;
+  const fragment = JSON.parse(readFileSync(PAYMENT_FRAGMENT, 'utf8')) as OpenApiDoc;
+  // The schema files the fragment refers to (the descriptor), read beside it and inlined as components.
+  const files = Object.fromEntries(fileRefsOf(fragment).map((f) => [f, JSON.parse(readFileSync(resolve(dirname(PAYMENT_FRAGMENT), f), 'utf8')) as unknown]));
+  const doc = mergeFragment(generated, fragment, files) as Record<string, unknown>;
   doc.openapi = '3.1.0';
   const out = resolve(__dirname, '../../openapi.json');
   writeFileSync(out, `${JSON.stringify(sortDeep(to31(doc)), null, 2)}\n`);

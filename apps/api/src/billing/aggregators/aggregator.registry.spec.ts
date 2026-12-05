@@ -476,6 +476,22 @@ describe('m-6: the gauges are published on a closed snapshot too', () => {
     expect(t.metrics.paymentWithoutRoute.set).toHaveBeenCalled();
     expect(t.metrics.paymentAggregatorsUnavailable.set).toHaveBeenCalledWith(0);
   });
+
+  it('m-5: rf_payment_redirect_refused_total starts at 0 for every code the registry knows, at every rebuild, closed snapshot included', async () => {
+    const t = setup();
+    addAggregator(t);
+    t.state.aggregators.push({ id: AGG2, code: 'draft', state: 'brouillon', active_version: null }, { id: 'x', code: 'old', state: 'archive', active_version: null });
+    await t.registry.current();
+    for (const connector of ['agg', 'draft', 'old']) expect(t.metrics.paymentRedirectRefused.inc).toHaveBeenCalledWith({ connector }, 0);
+    expect(t.metrics.paymentRedirectRefused.inc).not.toHaveBeenCalledWith(expect.anything(), 1);
+    const closed = setup();
+    addAggregator(closed, { code: 'filecon' });
+    (closed.ds.getRepository(PaymentAggregator) as { find: () => Promise<unknown> }).find = async () => {
+      throw new Error('poison');
+    };
+    await closed.registry.current();
+    expect(closed.metrics.paymentRedirectRefused.inc).toHaveBeenCalledWith({ connector: 'filecon' }, 0);
+  });
 });
 
 describe('knows / codes for the aggregator source of the integrations branch', () => {

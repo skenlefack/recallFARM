@@ -635,6 +635,155 @@
         ],
         "type": "object"
       },
+      "AggregatorTestInProgressErrorView": {
+        "description": "409 de POST /v1/admin/payment-aggregators/{code}/tests (paiement_plafonne) : le rapport de cet id n'est pas encore enregistre (paiement initie, ou issue pas encore suivie de son rapport, moins de TEST_REPORT_GRACE_MS). Relancer avec le meme id pour lire le rapport ; ne jamais changer d'id (ce serait un second paiement reel).",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "details": {
+                "properties": {
+                  "payment_id": {
+                    "$ref": "#/components/schemas/Uuid4",
+                    "description": "Paiement de test en cours ; egal a l'id du test."
+                  },
+                  "rule": {
+                    "const": "PAY-AGG-TEST-IN-PROGRESS"
+                  }
+                },
+                "required": [
+                  "rule",
+                  "payment_id"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "examples": [
+                  "Ce paiement de test est en cours. Relancez dans quelques secondes pour lire son résultat."
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "AggregatorTestView": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "connexion",
+              "solde",
+              "paiement_plafonne"
+            ]
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "payment_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ran_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ran_by": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "replayed": {
+            "const": true,
+            "description": "Present (true) seulement sur un rapport paiement_plafonne RELU du paiement, jamais enregistre (aucun rapport enregistre, paiement sorti de initie, plus de TEST_REPORT_GRACE_MS) ; absent sur tout rapport enregistre. Le serveur a fix/P1.2v2-be16 ac14773 ne l'emet pas encore (marqueur interne TestCheckoutResult.replayed retire par le runner) : demande BE-A02-17 ; d'ici la, un tel rapport se reconnait a latency_ms 0 et a son absence de GET .../tests."
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "properties": {
+                "error": {
+                  "description": "Erreur de notre cote, sans texte libre",
+                  "enum": [
+                    null,
+                    "delai",
+                    "reseau",
+                    "garde_sortie",
+                    "reference_absente",
+                    "cle_maitresse_absente"
+                  ]
+                },
+                "http_status": {
+                  "type": "integer"
+                },
+                "latency_ms": {
+                  "type": "integer"
+                },
+                "name": {
+                  "examples": [
+                    "pre",
+                    "probe",
+                    "balance",
+                    "initiate"
+                  ],
+                  "type": "string"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "outcome": {
+                  "$ref": "#/components/schemas/OutcomeClass"
+                },
+                "rule_index": {
+                  "description": "Indice de la regle outcome qui a classe la reponse. Le rapport ne contient JAMAIS le message ni le corps de l'agregateur (une valeur secrete pourrait y revenir encodee ou tronquee).",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "ok"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "version",
+          "sha256",
+          "passed",
+          "ran_at",
+          "ran_by",
+          "steps"
+        ],
+        "type": "object"
+      },
       "AggregatorVersionCreateDto": {
         "properties": {
           "based_on": {
@@ -669,6 +818,70 @@
         ],
         "type": "object"
       },
+      "AggregatorVersionSummaryView": {
+        "properties": {
+          "activated_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approved_by": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "integrity_kid": {
+            "description": "Cle maitresse ayant servi au HMAC d'integrite",
+            "type": "string"
+          },
+          "integrity_ok": {
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "integration",
+              "production"
+            ]
+          },
+          "retired_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/VersionState"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "state",
+          "sha256",
+          "created_at",
+          "created_by"
+        ],
+        "type": "object"
+      },
       "AggregatorVersionUpdateDto": {
         "properties": {
           "descriptor": {
@@ -693,6 +906,119 @@
           "descriptor"
         ],
         "type": "object"
+      },
+      "AggregatorVersionView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AggregatorVersionSummaryView"
+          },
+          {
+            "properties": {
+              "descriptor": {
+                "$ref": "#/components/schemas/AgregateurDescripteur",
+                "description": "Sans aucune valeur secrete (references seulement)"
+              },
+              "diff_from_active": {
+                "items": {
+                  "properties": {
+                    "after": {},
+                    "before": {},
+                    "op": {
+                      "enum": [
+                        "ajout",
+                        "retrait",
+                        "modif"
+                      ]
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "op"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "editors": {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "params": {
+                "additionalProperties": {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "reviews": {
+                "items": {
+                  "properties": {
+                    "at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "comment": {
+                      "type": "string"
+                    },
+                    "decision": {
+                      "enum": [
+                        "approuve",
+                        "renvoye"
+                      ]
+                    },
+                    "reviewer_id": {
+                      "format": "uuid",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reviewer_id",
+                    "decision",
+                    "at"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "secret_generations": {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "description": "nom -> generation figee a la soumission (comprise dans l'empreinte)",
+                "type": "object"
+              },
+              "tests": {
+                "items": {
+                  "$ref": "#/components/schemas/AggregatorTestView"
+                },
+                "type": "array"
+              },
+              "validation_errors": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "descriptor",
+              "secret_generations",
+              "editors",
+              "reviews",
+              "tests"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "AggregatorView": {
         "allOf": [
@@ -819,6 +1145,1129 @@
             "type": "object"
           }
         ]
+      },
+      "AgregateurDescripteur": {
+        "$defs": {
+          "auth": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "type": {
+                    "const": "none"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/secretRef"
+                  },
+                  "type": {
+                    "const": "bearer"
+                  }
+                },
+                "required": [
+                  "type",
+                  "token"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "password": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/secretRef"
+                  },
+                  "type": {
+                    "const": "basic"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "username",
+                  "password"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "header",
+                      "query"
+                    ]
+                  },
+                  "value": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/secretRef"
+                  }
+                },
+                "required": [
+                  "type",
+                  "name",
+                  "value"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "client_auth": {
+                    "enum": [
+                      "basic",
+                      "body"
+                    ]
+                  },
+                  "client_id": {
+                    "type": "string"
+                  },
+                  "client_secret": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/secretRef"
+                  },
+                  "expires_path": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  },
+                  "extra": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "scope": {
+                    "type": "string"
+                  },
+                  "token_path": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  },
+                  "token_url": {
+                    "pattern": "^https://",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "oauth2_client_credentials"
+                  }
+                },
+                "required": [
+                  "type",
+                  "token_url",
+                  "client_id",
+                  "client_secret"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "headers": {
+            "additionalProperties": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "type": "object"
+          },
+          "inboundAuth": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "header"
+                  },
+                  "value": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/secretRef"
+                  }
+                },
+                "required": [
+                  "type",
+                  "name",
+                  "value"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "encoding": {
+                    "enum": [
+                      "hex",
+                      "base64"
+                    ]
+                  },
+                  "header": {
+                    "type": "string"
+                  },
+                  "prefix": {
+                    "type": "string"
+                  },
+                  "secret": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/secretRef"
+                  },
+                  "signed_payload": {
+                    "type": "string"
+                  },
+                  "timestamp_header": {
+                    "type": "string"
+                  },
+                  "tolerance_s": {
+                    "maximum": 3600,
+                    "minimum": 10,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "enum": [
+                      "hmac_sha256",
+                      "hmac_sha512"
+                    ]
+                  }
+                },
+                "required": [
+                  "type",
+                  "header",
+                  "secret"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "X2. HMAC sur une chaine de champs du corps recu. Un SEUL analyseur JSON produit la valeur ET son litteral pour chaque chemin ; un corps qui contient une cle en double a n'importe quelle profondeur, comparee APRES decodage des echappements (`\"st\\u0061tus\"` = `\"status\"`), est refuse (401) avant toute lecture ; toute la lecture du rappel (statut, reference, montant) se fait sur la sortie de cet analyseur, jamais sur un autre JSON.parse. Valeur telle que recue : texte tel quel, nombre = son litteral (5000 reste \"5000\"). En-tete a paires (`t=...,s=...`) ou valeur nue. `variants` essayees toutes, en temps constant ; la variante retenue doit couvrir le moyen du paiement vise, sinon l'evenement est ignore et journalise. R5 : tout chemin lu par le rappel doit etre signe dans chaque variante.",
+                "properties": {
+                  "algo": {
+                    "enum": [
+                      "sha256",
+                      "sha512"
+                    ]
+                  },
+                  "encoding": {
+                    "default": "hex",
+                    "enum": [
+                      "hex",
+                      "base64"
+                    ]
+                  },
+                  "header": {
+                    "pattern": "^[A-Za-z0-9-]{1,64}$",
+                    "type": "string"
+                  },
+                  "header_pairs": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kv_separator": {
+                        "default": "=",
+                        "type": "string"
+                      },
+                      "pair_separator": {
+                        "default": ",",
+                        "type": "string"
+                      },
+                      "signature_key": {
+                        "type": "string"
+                      },
+                      "timestamp_key": {
+                        "description": "Lu seulement si timestamp_signed (alors prefixe a la chaine signee).",
+                        "type": "string"
+                      },
+                      "timestamp_signed": {
+                        "default": false,
+                        "description": "Q-PAY-26 (architecte, 2026-12-04) : si true, l'horodatage lu a timestamp_key est PREFIXE a la chaine signee avec le meme separateur (`t:champ1:champ2...`, forme la plus repandue, cf. `t.body` de Stripe), et tolerance_s s'applique. Une autre position demandera un champ explicite (lot ulterieur). NOKASH : false (seul s compte).",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "signature_key"
+                    ],
+                    "type": "object"
+                  },
+                  "missing": {
+                    "default": "null",
+                    "type": "string"
+                  },
+                  "secret": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/secretRef"
+                  },
+                  "separator": {
+                    "default": ":",
+                    "maxLength": 3,
+                    "type": "string"
+                  },
+                  "tolerance_s": {
+                    "description": "Seulement si l'horodatage fait partie de la chaine signee.",
+                    "maximum": 3600,
+                    "minimum": 10,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "hmac_fields"
+                  },
+                  "variants": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "fields": {
+                          "items": {
+                            "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                          },
+                          "maxItems": 12,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "methods": {
+                          "description": "Codes de moyen (pack pays) couverts ; absent = tous.",
+                          "items": {
+                            "pattern": "^[a-z0-9_]{2,30}$",
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "name": {
+                          "pattern": "^[a-z0-9_]{2,30}$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "fields"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 4,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "type",
+                  "algo",
+                  "secret",
+                  "header",
+                  "variants"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "jsonPath": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_\\-]+(\\.[A-Za-z0-9_\\-]+)*$",
+            "type": "string"
+          },
+          "limits": {
+            "additionalProperties": false,
+            "description": "X12. Montants en unite mineure de `currency`, appliques avant tout appel. Plafond journalier compte par agregateur sur le jour civil de `day_tz`, sous pg_advisory_xact_lock(espace ADR-013, connecteur+jour), statuts initie, en_attente, a_verifier, confirme.",
+            "properties": {
+              "currency": {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              "daily_payin_minor": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "daily_payout_minor": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "day_tz": {
+                "description": "Fuseau IANA du jour de l'agregateur (ex. Africa/Lagos pour WAT).",
+                "type": "string"
+              },
+              "max_amount_minor": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "min_amount_minor": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "matcher": {
+            "additionalProperties": false,
+            "maxProperties": 1,
+            "minProperties": 1,
+            "properties": {
+              "contains": {
+                "type": "string"
+              },
+              "equals": {
+                "type": "string"
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "suffix": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "methodVariant": {
+            "additionalProperties": false,
+            "description": "X8. Reglages propres a un code de moyen du pack pays. `vars` devient {{method.<cle>}}. `initiate` remplace les cles de meme nom de payment.initiate (fusion superficielle ; `result` fusionne aussi).",
+            "properties": {
+              "initiate": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/request",
+                "description": "Surcharge superficielle de payment.initiate pour ce moyen. Validee comme une requete complete (garde d'URL R4 comprise). url peut etre omise : celle de payment.initiate s'applique.",
+                "properties": {
+                  "result": {
+                    "properties": {
+                      "redirect_url": {
+                        "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                      },
+                      "ref": {
+                        "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "unevaluatedProperties": false
+              },
+              "limits": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/limits"
+              },
+              "payer_fields": {
+                "description": "X7. Donnees du payeur demandees au checkout pour ce moyen (minimisation : seulement si listees). La valeur est normalisee AU CHECKOUT, controlee par un `format` FERME (jamais d'expression reguliere ecrite par un administrateur : vecteur de ReDoS, revue I-06), puis envoyee et signee telle quelle.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "format": {
+                      "description": "Controle lineaire apres normalisation (422 VALIDATION_ERROR au checkout). ascii_alnum_space : lettres et chiffres ASCII et espace ; digits : chiffres ; phone_e164 : « + » puis chiffres (min/max comptent les chiffres) ; email : une seule « @ », aucun espace, partie locale 1 a 64, domaine 1 a 190 caracteres.",
+                      "enum": [
+                        "ascii_alnum_space",
+                        "digits",
+                        "phone_e164",
+                        "email"
+                      ]
+                    },
+                    "max_length": {
+                      "default": 254,
+                      "description": "Longueur totale en points de code, apres normalisation ; min_length <= max_length.",
+                      "maximum": 254,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "min_length": {
+                      "default": 1,
+                      "maximum": 254,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "enum": [
+                        "payer_name",
+                        "payer_email"
+                      ]
+                    },
+                    "normalize": {
+                      "default": "none",
+                      "description": "ascii_alnum_space : NFD, accents retires, tout autre caractere que lettre/chiffre ASCII devient espace, espaces reduits (« Hélène N'Guessan » -> « Helene N Guessan ») ; lower_trim : espaces de bord retires, minuscules.",
+                      "enum": [
+                        "none",
+                        "ascii_alnum_space",
+                        "lower_trim"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "format"
+                  ],
+                  "type": "object"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "redirect": {
+                "description": "Le payeur doit ouvrir redirect_url (page de l'agregateur) : aucune donnee de carte ne transite chez nous.",
+                "type": "boolean"
+              },
+              "ussd_push": {
+                "type": "boolean"
+              },
+              "vars": {
+                "additionalProperties": {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "pattern": "^[a-z][a-z0-9_]{0,30}$"
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "outcome": {
+            "additionalProperties": false,
+            "description": "X3. Classe l'issue d'un appel sans regex. Regles evaluees dans l'ordre ; premiere qui correspond gagne ; sinon `default` (inconnu par defaut, jamais un succes ou un refus implicite). `http` classe par code avant le corps (\"5xx\", \"4xx\", \"403\"...). Delai depasse ou erreur reseau = toujours `inconnu`.",
+            "properties": {
+              "case_insensitive": {
+                "default": true,
+                "type": "boolean"
+              },
+              "default": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/outcomeClass",
+                "default": "inconnu"
+              },
+              "http": {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/AgregateurDescripteur/$defs/outcomeClass"
+                },
+                "propertyNames": {
+                  "pattern": "^([1-5]xx|[1-5][0-9]{2})$"
+                },
+                "type": "object"
+              },
+              "message_path": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+              },
+              "path": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+              },
+              "rules": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "class": {
+                      "$ref": "#/components/schemas/AgregateurDescripteur/$defs/outcomeClass"
+                    },
+                    "failover": {
+                      "const": false,
+                      "description": "DESACTIVE (PO 2026-12-04, Q-PAY-18) : seul false est admis. Reserve au lot qui implementera le repli automatique (attempted_connectors, double_confirmation) apres revue."
+                    },
+                    "match": {
+                      "$ref": "#/components/schemas/AgregateurDescripteur/$defs/matcher"
+                    },
+                    "message": {
+                      "$ref": "#/components/schemas/AgregateurDescripteur/$defs/matcher"
+                    }
+                  },
+                  "required": [
+                    "match",
+                    "class"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 30,
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "path",
+              "rules"
+            ],
+            "type": "object"
+          },
+          "outcomeClass": {
+            "description": "accepte : demande prise ; refus_sur : refus certain, rien debite ; indisponible : refus certain, compte dans le disjoncteur ; inconnu : on ne conclut pas (en_attente, statut interroge) et compte dans le disjoncteur. Aucune classe ne declenche de repli vers un autre agregateur (Q-PAY-18). Q-PAY-24 (architecte, 2026-12-04) : une erreur survenue AVANT qu'un octet de la requete HTTP soit ecrit (garde de sortie, resolution DNS, poignee de main TLS, jeton OAuth2, reference ou secret absent) est `indisponible` : la demande n'a pas pu atteindre l'agregateur. Des qu'un octet est ecrit (delai, coupure, reponse illisible ou trop grosse), `inconnu`.",
+            "enum": [
+              "accepte",
+              "refus_sur",
+              "indisponible",
+              "inconnu"
+            ]
+          },
+          "payment": {
+            "additionalProperties": false,
+            "properties": {
+              "balance": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/request",
+                "description": "X11. Solde du compte chez l'agregateur (test et fiche). result.amount_minor/currency seulement si l'agregateur rend un montant dans UNE devise ; sinon le test `solde` ne rapporte que l'issue. NOKASH : data.totalBalance additionne applications et pays (plusieurs devises) : jamais affiche comme un montant.",
+                "properties": {
+                  "result": {
+                    "properties": {
+                      "amount_minor": {
+                        "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                      },
+                      "currency": {
+                        "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "unevaluatedProperties": false
+              },
+              "initiate": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/request",
+                "properties": {
+                  "result": {
+                    "properties": {
+                      "redirect_url": {
+                        "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath",
+                        "description": "R7. Si l'URL lue est hors redirect_hosts (ou non https) apres une issue acceptee : paiement laisse en_attente (PAY-PENDING, il expirera), alerte."
+                      },
+                      "ref": {
+                        "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                      }
+                    },
+                    "required": [
+                      "ref"
+                    ],
+                    "type": "object"
+                  },
+                  "ussd_push": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "url",
+                  "result"
+                ],
+                "unevaluatedProperties": false
+              },
+              "list": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/request",
+                "required": [
+                  "url"
+                ],
+                "unevaluatedProperties": false
+              },
+              "methods": {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/AgregateurDescripteur/$defs/methodVariant"
+                },
+                "description": "Moyens que l'agregateur sait servir (codes du pack pays). Seuls ces moyens peuvent etre routes vers lui.",
+                "minProperties": 1,
+                "propertyNames": {
+                  "pattern": "^[a-z0-9_]{2,30}$"
+                },
+                "type": "object"
+              },
+              "probe": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/request",
+                "description": "X11. Requete sans mouvement d'argent pour « Tester la connexion » (ex. options de paiement).",
+                "required": [
+                  "url"
+                ],
+                "unevaluatedProperties": false
+              },
+              "refund": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/request",
+                "properties": {
+                  "result": {
+                    "type": "object"
+                  },
+                  "safe_retry": {
+                    "default": true,
+                    "description": "X6. false : apres une issue inconnue, aucune relance automatique ni manuelle (409 PAY-REFUND-UNKNOWN) ; statut ou decision operateur seulement.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "unevaluatedProperties": false
+              },
+              "refund_status": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/request",
+                "required": [
+                  "url"
+                ],
+                "unevaluatedProperties": false
+              },
+              "refund_webhook": {
+                "additionalProperties": false,
+                "description": "X13. Rappel asynchrone d'un remboursement (POST /v1/connectors/<code>/refund, variable {{refund_callback_url}}). Quand l'agregateur rappelle le resultat d'un versement, il ne doit jamais arriver sur /payment.",
+                "properties": {
+                  "ack": {},
+                  "amount_minor": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  },
+                  "amount_unit": {
+                    "default": "minor",
+                    "description": "X12. Unite du montant lu a amount_minor : 'major' = unite principale (converti par l'exposant ISO 4217 de la devise, sans flottant ; une valeur non entiere en unite mineure est refusee).",
+                    "enum": [
+                      "minor",
+                      "major"
+                    ]
+                  },
+                  "dedupe": {
+                    "items": {
+                      "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                    },
+                    "maxItems": 4,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "inbound_auth": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/inboundAuth"
+                  },
+                  "keep_fields": {
+                    "description": "Liste blanche des champs du rappel gardes dans payments.raw.events[].body ; tout le reste (nom, courriel, telephone...) est jete avant stockage et absent des journaux. Absent = rien n'est garde.",
+                    "items": {
+                      "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                    },
+                    "maxItems": 20,
+                    "type": "array"
+                  },
+                  "ref": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  },
+                  "refund_id": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  },
+                  "status": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  },
+                  "status_map": {
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/AgregateurDescripteur/$defs/statusRefund"
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "status",
+                  "status_map"
+                ],
+                "type": "object"
+              },
+              "status": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/request",
+                "properties": {
+                  "amount_unit": {
+                    "default": "minor",
+                    "description": "X12. Unite du montant lu a amount_minor : 'major' = unite principale (converti par l'exposant ISO 4217 de la devise, sans flottant ; une valeur non entiere en unite mineure est refusee).",
+                    "enum": [
+                      "minor",
+                      "major"
+                    ]
+                  },
+                  "min_interval_s": {
+                    "description": "X4. Intervalle minimal entre deux requetes de statut d'un meme paiement (planificateur ET bouton admin).",
+                    "maximum": 3600,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "result": {
+                    "description": "amount_minor exige : un statut confirme n'est applique que si le montant correspond.",
+                    "required": [
+                      "status",
+                      "status_map",
+                      "amount_minor"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "unevaluatedProperties": false
+              },
+              "webhook": {
+                "additionalProperties": false,
+                "properties": {
+                  "ack": {},
+                  "amount_minor": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath",
+                    "description": "Exige : une confirmation n'est appliquee que si le montant (et la devise s'il y en a une) correspond a la demande."
+                  },
+                  "amount_unit": {
+                    "default": "minor",
+                    "description": "X12. Unite du montant lu a amount_minor : 'major' = unite principale (converti par l'exposant ISO 4217 de la devise, sans flottant ; une valeur non entiere en unite mineure est refusee).",
+                    "enum": [
+                      "minor",
+                      "major"
+                    ]
+                  },
+                  "currency": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  },
+                  "dedupe": {
+                    "description": "X2. Champs formant la cle d'evenement : un (connecteur, cle) est traite une seule fois (memoire anti-rejeu, 7 jours).",
+                    "items": {
+                      "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                    },
+                    "maxItems": 4,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "fees_minor": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  },
+                  "inbound_auth": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/inboundAuth",
+                    "description": "X2. Remplace inbound_auth du connecteur pour ce seul rappel."
+                  },
+                  "keep_fields": {
+                    "description": "Liste blanche des champs du rappel gardes dans payments.raw.events[].body ; tout le reste (nom, courriel, telephone...) est jete avant stockage et absent des journaux. Absent = rien n'est garde.",
+                    "items": {
+                      "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                    },
+                    "maxItems": 20,
+                    "type": "array"
+                  },
+                  "payment_id": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  },
+                  "ref": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  },
+                  "status": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  },
+                  "status_map": {
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/AgregateurDescripteur/$defs/statusPay"
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "status",
+                  "status_map",
+                  "amount_minor"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "initiate",
+              "webhook",
+              "methods"
+            ],
+            "type": "object"
+          },
+          "pre": {
+            "additionalProperties": false,
+            "description": "X5. Appel prealable (ex. code d'auth a usage unique). La valeur lue a `value` devient la variable {{<as>}} de la requete principale ; jamais journalisee ni stockee. Un echec = issue `indisponible` (rien n'a bouge).",
+            "properties": {
+              "as": {
+                "pattern": "^[a-z][a-z0-9_]{1,30}$",
+                "type": "string"
+              },
+              "request": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/request",
+                "required": [
+                  "url"
+                ],
+                "unevaluatedProperties": false
+              },
+              "ttl_s": {
+                "default": 0,
+                "description": "0 = un appel prealable par requete (usage unique).",
+                "maximum": 3600,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "value": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+              }
+            },
+            "required": [
+              "as",
+              "request",
+              "value"
+            ],
+            "type": "object"
+          },
+          "request": {
+            "properties": {
+              "auth": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/auth"
+              },
+              "body": {},
+              "format": {
+                "enum": [
+                  "json",
+                  "form",
+                  "none"
+                ]
+              },
+              "headers": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/headers"
+              },
+              "method": {
+                "enum": [
+                  "GET",
+                  "POST",
+                  "PUT",
+                  "PATCH"
+                ]
+              },
+              "outcome": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/outcome"
+              },
+              "pre": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/pre"
+              },
+              "result": {
+                "description": "Chemins lus dans la reponse (voir connector.types.ts).",
+                "type": "object"
+              },
+              "sign": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/sign"
+              },
+              "success": {
+                "additionalProperties": false,
+                "properties": {
+                  "equals": {
+                    "items": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    },
+                    "type": "array"
+                  },
+                  "http": {
+                    "items": {
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "path": {
+                    "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                  }
+                },
+                "type": "object"
+              },
+              "timeout_ms": {
+                "maximum": 60000,
+                "minimum": 1000,
+                "type": "integer"
+              },
+              "url": {
+                "description": "Chemin relatif a base_url ou URL https absolue (hote dans PAYMENT_ALLOWED_HOSTS, R4).",
+                "maxLength": 500,
+                "minLength": 1,
+                "pattern": "^(/|https://)",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "secretRef": {
+            "description": "Reference de secret : ${secret:NOM} (base, chiffre) ou ${env:NOM} (connectors.env). Un litteral est refuse.",
+            "pattern": "^\\$\\{(secret:[a-z0-9_]{1,40}|env:[A-Z0-9_]{1,64})\\}$",
+            "type": "string"
+          },
+          "sign": {
+            "additionalProperties": false,
+            "description": "X1. Signature sortante calculee sur des champs du corps RENDU (ce qui part vraiment), joints par `separator`. Une valeur absente vaut `missing`. Le resultat est place dans `header` selon `header_format` ({{signature}}, {{timestamp}}).",
+            "properties": {
+              "algo": {
+                "enum": [
+                  "hmac_sha256",
+                  "hmac_sha512"
+                ]
+              },
+              "empty": {
+                "default": "as_is",
+                "description": "Valeur presente mais vide : signee telle quelle (\"\") ou remplacee par `missing`. A expliciter dans chaque modele (pas de choix implicite).",
+                "enum": [
+                  "as_is",
+                  "missing"
+                ]
+              },
+              "encoding": {
+                "default": "hex",
+                "enum": [
+                  "hex",
+                  "base64"
+                ]
+              },
+              "fields": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgregateurDescripteur/$defs/jsonPath"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "value": {
+                          "description": "Gabarit (ex. ${secret:app_space_key}) pour une valeur absente du corps.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "value"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "maxItems": 12,
+                "minItems": 1,
+                "type": "array"
+              },
+              "header": {
+                "pattern": "^[A-Za-z0-9-]{1,64}$",
+                "type": "string"
+              },
+              "header_format": {
+                "default": "{{signature}}",
+                "description": "Ex. \"t={{timestamp}},s={{signature}}\". Doit contenir {{signature}} une fois.",
+                "type": "string"
+              },
+              "missing": {
+                "default": "null",
+                "type": "string"
+              },
+              "secret": {
+                "$ref": "#/components/schemas/AgregateurDescripteur/$defs/secretRef"
+              },
+              "separator": {
+                "default": ":",
+                "maxLength": 3,
+                "type": "string"
+              },
+              "timestamp": {
+                "default": "unix_s",
+                "enum": [
+                  "unix_s",
+                  "unix_ms",
+                  "iso"
+                ]
+              }
+            },
+            "required": [
+              "algo",
+              "secret",
+              "fields",
+              "header"
+            ],
+            "type": "object"
+          },
+          "statusPay": {
+            "enum": [
+              "confirme",
+              "echoue",
+              "en_attente"
+            ]
+          },
+          "statusRefund": {
+            "enum": [
+              "rembourse",
+              "echoue",
+              "en_attente"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "description": "ConnectorSpec limite au paiement pour les agregateurs stockes en base. Cles X1..X13 : extensions generiques d'ADR-017 (D8). Le validateur (connector.validation.ts) refuse AU MOINS ce que refuse ce schema, et applique en plus R1-R9 (ADR-017 D2) : R1 ${env:X} seulement si X est declare par le modele (fields[].env) ou couvert par PAYMENT_ENV_ALLOWLIST (422 PAY-AGG-ENV-FORBIDDEN, aussi a l'execution) ; R2 chaque chemin de secret_paths porte une reference (chaine composee admise) ; R3 pour un secret d'au moins 16 caracteres, aucune valeur ni aucun jeton (decoupe sur les caracteres non alphanumeriques) du descripteur n'est egal a sa valeur (422 PAY-AGG-LITERAL-SECRET ; pas de sous-chaine, pas d'oracle sur les secrets courts) ; R4 toute URL en https vers un hote de PAYMENT_ALLOWED_HOSTS ; R5 tout chemin lu par un rappel est signe dans chaque variante ; R6 apres import d'un secret, seul ${secret:} est admis pour lui (aucun repli sur l'environnement, Q-PAY-19) ; R7 redirect_url dans redirect_hosts ; R8 failover: true refuse (Q-PAY-18) ; R9 une reference ${secret:}/${env:} n'est admise QU'aux chemins secret_paths du modele (422 PAY-AGG-SECRET-REF).",
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "sms"
+              ]
+            },
+            {
+              "required": [
+                "whatsapp"
+              ]
+            },
+            {
+              "required": [
+                "ussd"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/AgregateurDescripteur/$defs/auth"
+          },
+          "base_url": {
+            "description": "https obligatoire en base ; l'hote doit figurer dans PAYMENT_ALLOWED_HOSTS.",
+            "pattern": "^https://",
+            "type": "string"
+          },
+          "inbound_auth": {
+            "$ref": "#/components/schemas/AgregateurDescripteur/$defs/inboundAuth"
+          },
+          "label": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "modes": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "headers": {
+                  "$ref": "#/components/schemas/AgregateurDescripteur/$defs/headers"
+                },
+                "limits": {
+                  "$ref": "#/components/schemas/AgregateurDescripteur/$defs/limits"
+                }
+              },
+              "type": "object"
+            },
+            "description": "X10. Reglages par mode de l'instance (choisi dans la fiche de l'agregateur, pas dans le descripteur).",
+            "propertyNames": {
+              "enum": [
+                "integration",
+                "production"
+              ]
+            },
+            "type": "object"
+          },
+          "national_prefix": {
+            "pattern": "^[0-9]{1,4}$",
+            "type": "string"
+          },
+          "optional_headers": {
+            "description": "X9. Noms d'en-tetes (minuscules) omis quand leur valeur est vide OU quand la reference qu'ils contiennent n'est pas definie (resolution souple : pas d'erreur, contrairement a resolveEnv). Les en-tetes de modes ne sont rendus que dans leur mode.",
+            "items": {
+              "pattern": "^[a-z0-9-]{1,64}$",
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "payment": {
+            "$ref": "#/components/schemas/AgregateurDescripteur/$defs/payment"
+          },
+          "phone_format": {
+            "enum": [
+              "e164",
+              "e164_no_plus",
+              "national"
+            ]
+          },
+          "redirect_hosts": {
+            "description": "R7. Hotes admis pour redirect_url (page de paiement ouverte par le payeur) ; https obligatoire. Absent = pas de redirection acceptee.",
+            "items": {
+              "pattern": "^[a-z0-9.-]+$",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_url",
+          "inbound_auth",
+          "payment"
+        ],
+        "title": "Descripteur d'agregateur de paiement (ADR-002 etendu par ADR-017)",
+        "type": "object"
       },
       "AnalyticsDto": {
         "properties": {
@@ -3407,6 +4856,54 @@
         ],
         "type": "object"
       },
+      "KeyringView": {
+        "description": "Une cle maitresse ne se retire que si secrets + versions = 0 (secrets:rewrap re-enveloppe les DEK ET recalcule les HMAC d'integrite).",
+        "properties": {
+          "active_kid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keys": {
+            "items": {
+              "properties": {
+                "kid": {
+                  "type": "string"
+                },
+                "loaded": {
+                  "type": "boolean"
+                },
+                "removable": {
+                  "type": "boolean"
+                },
+                "secrets": {
+                  "description": "DEK enveloppees par cette cle",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "versions": {
+                  "description": "Versions dont integrity_kid = cette cle",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kid",
+                "secrets",
+                "versions"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "active_kid",
+          "keys"
+        ],
+        "type": "object"
+      },
       "LeadDto": {
         "properties": {
           "name": {
@@ -3604,6 +5101,15 @@
           "code"
         ],
         "type": "object"
+      },
+      "OutcomeClass": {
+        "description": "Q-PAY-24 : erreur avant tout octet HTTP (garde, DNS, TLS, jeton OAuth2) = indisponible ; apres = inconnu.",
+        "enum": [
+          "accepte",
+          "refus_sur",
+          "indisponible",
+          "inconnu"
+        ]
       },
       "PatchMeDto": {
         "properties": {
@@ -4186,6 +5692,115 @@
           "settings",
           "halted",
           "warnings"
+        ],
+        "type": "object"
+      },
+      "PaymentTemplateView": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "docs_url": {
+            "type": "string"
+          },
+          "egress_ip_required": {
+            "type": "boolean"
+          },
+          "fields": {
+            "items": {
+              "properties": {
+                "env": {
+                  "description": "Nom de la variable de repli (jamais sa valeur)",
+                  "type": "string"
+                },
+                "env_present": {
+                  "description": "La variable est definie sur le serveur",
+                  "type": "boolean"
+                },
+                "help": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "secret",
+                    "param"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "required_in_modes": {
+                  "items": {
+                    "enum": [
+                      "integration",
+                      "production"
+                    ]
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "kind",
+                "label",
+                "required"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "label": {
+            "type": "string"
+          },
+          "methods": {
+            "description": "Cles de payment.methods",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "modes": {
+            "items": {
+              "enum": [
+                "integration",
+                "production"
+              ]
+            },
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "version",
+          "label",
+          "hosts",
+          "fields",
+          "methods",
+          "modes"
         ],
         "type": "object"
       },
@@ -5619,6 +7234,46 @@
         ],
         "type": "object"
       },
+      "StatusTooSoonErrorView": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "RATE_LIMITED"
+              },
+              "details": {
+                "properties": {
+                  "retry_after_s": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "rule": {
+                    "const": "PAY-STATUS-TOO-SOON"
+                  }
+                },
+                "required": [
+                  "rule",
+                  "retry_after_s"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
       "StockMovementDto": {
         "properties": {
           "direction": {
@@ -5938,6 +7593,12 @@
         ],
         "type": "object"
       },
+      "Uuid4": {
+        "description": "UUID v4 cree par le client (POST idempotent)",
+        "format": "uuid",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "type": "string"
+      },
       "ValidationIssueDto": {
         "properties": {
           "message": {
@@ -5997,6 +7658,15 @@
           "errors"
         ],
         "type": "object"
+      },
+      "VersionState": {
+        "enum": [
+          "brouillon",
+          "soumise",
+          "approuvee",
+          "active",
+          "retiree"
+        ]
       },
       "WebhookDto": {
         "properties": {
@@ -6674,7 +8344,44 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorView"
+                }
+              }
+            },
+            "description": "Fiche"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Inconnu"
           }
         },
         "security": [
@@ -6685,6 +8392,9 @@
         "summary": "Change le libelle (sans effet sur l’execution)",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -6820,7 +8530,44 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorView"
+                }
+              }
+            },
+            "description": "Repris"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Aucune version active (details.rule : PAY-AGG-STATE)"
           }
         },
         "security": [
@@ -6831,6 +8578,9 @@
         "summary": "Reprise sur la version active deja approuvee",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -6849,7 +8599,64 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/SecretStatusView"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Etat",
+            "headers": {
+              "Cache-Control": {
+                "description": "Jamais mis en cache (etat des secrets)",
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Agregateur inconnu en base"
           }
         },
         "security": [
@@ -6860,6 +8667,10 @@
         "summary": "Etat des secrets : defini, source, generation, kid, date, auteur, indice. Jamais la valeur.",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       }
     },
@@ -6888,7 +8699,103 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/SecretStatusView"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Etat apres import (sans valeur)",
+            "headers": {
+              "Cache-Control": {
+                "description": "Jamais mis en cache (etat des secrets)",
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Agregateur ou version inconnus"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Version non brouillon, ou secret deja au magasin chiffre (details.rule : PAY-AGG-STATE, details.reason = deja_au_magasin)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "details.rule : PAY-AGG-ENV-MISSING (details.missing = noms de champ, details.variables = noms de variable, details.reason non_declaree|absente), PAY-AGG-ENV-FORBIDDEN (hors PAYMENT_ENV_ALLOWLIST ou liste noire), PAY-AGG-KEYRING, PAY-AGG-TEMPLATE"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Trop d’imports pour cet utilisateur (RATE_LIMITED)",
+            "headers": {
+              "Retry-After": {
+                "description": "Secondes avant le prochain essai",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -6899,6 +8806,9 @@
         "summary": "Import unique des variables declarees par le modele vers le magasin chiffre, rattache a un brouillon ; le brouillon passe a ${secret:nom} (R6).",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -6936,6 +8846,75 @@
         "responses": {
           "204": {
             "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Agregateur ou version inconnus"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Version non brouillon (details.rule : PAY-AGG-STATE)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "details.rule : PAY-AGG-SECRET-FORMAT (details.field = name pour un nom inconnu du modele ; sinon details.reason trop_court|trop_long|controle|espaces et details.min_length), PAY-AGG-LITERAL-SECRET (details.paths), PAY-AGG-ENV-FORBIDDEN (le brouillon lit encore ce secret par ${env:}), PAY-AGG-KEYRING, PAY-AGG-TEMPLATE (modele illisible)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Trop d’ecritures de secrets pour cet utilisateur (RATE_LIMITED)",
+            "headers": {
+              "Retry-After": {
+                "description": "Secondes avant le prochain essai",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -6946,6 +8925,9 @@
         "summary": "Nouvelle generation du secret, rattachee au brouillon indique (effective a son activation). Ecriture seule.",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -6974,7 +8956,44 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorView"
+                }
+              }
+            },
+            "description": "Suspendu"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Aucune version active (details.rule : PAY-AGG-STATE)"
           }
         },
         "security": [
@@ -6985,6 +9004,9 @@
         "summary": "Arret d’urgence : plus aucun nouveau paiement par cet agregateur. Rappels, statuts et remboursements continuent.",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -7003,7 +9025,55 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/AggregatorTestView"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Tests"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Agregateur inconnu en base"
           }
         },
         "security": [
@@ -7014,6 +9084,10 @@
         "summary": "Tests passes (rapports masques : jamais de message ni de corps de l’agregateur). platform_admin et ops.",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       },
       "post": {
@@ -7040,7 +9114,90 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorTestView"
+                }
+              }
+            },
+            "description": "Rapport (masque) ; meme id rejoue = meme rapport (enregistre). paiement_plafonne seulement : rapport RELU du paiement (jamais enregistre, absent de GET .../tests) quand aucun rapport n'est enregistre, que le paiement de cet id est sorti de initie et qu'il a ete cree il y a plus de TEST_REPORT_GRACE_MS (5 min) : une seule etape initiate construite depuis raw.outcome et raw.error_code du paiement (outcome inconnu et ok false si rien n'est enregistre), latency_ms 0, ran_at = creation du paiement, passed = ok de l'etape, replayed true (voir AggregatorTestView.replayed)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant, ou ops qui demande paiement_plafonne (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Agregateur ou version inconnus"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AggregatorTestInProgressErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "PAY-AGG-ID : meme id deja utilise pour un autre agregateur, une autre version ou un autre type (controle sur le rapport enregistre, juste apres les roles, avant le limiteur ; meme id, meme agregateur, version et type : 200 avec le rapport enregistre). paiement_plafonne seulement, apres tous les controles du runner (429, 404, 422 du mode et du montant) : PAY-IDEMPOTENCY si l'id est deja celui d'un paiement qui n'est pas un paiement de test de cet administrateur ; PAY-AGG-TEST-IN-PROGRESS (AggregatorTestInProgressErrorView, details.payment_id = id du test = id du paiement) tant que le RAPPORT de cet id n'est pas enregistre : paiement encore initie (appel en vol, ou processus tombe avant l'issue), ou paiement deja sorti de initie mais rapport pas encore ecrit (fenetre entre l'issue et l'enregistrement du rapport) et cree il y a moins de TEST_REPORT_GRACE_MS (5 min). Le paiement (id = id du test, statut initie) sert de reservation : il est engage AVANT tout appel a l'agregateur, dans la transaction du plafond journalier ; deux essais simultanes du meme id : un seul l'insere et appelle l'agregateur ; l'autre n'appelle jamais l'agregateur ni ne compte dans le plafond journalier, et recoit le rapport enregistre (200) si le gagnant l'a deja ecrit, 409 PAY-AGG-TEST-IN-PROGRESS sinon. Le client relance avec le MEME id apres quelques secondes : rapport enregistre, 200 ; sinon 409 de nouveau, ou passe TEST_REPORT_GRACE_MS avec un paiement sorti de initie, 200 avec le rapport relu du paiement. Chaque relance qui depasse le controle du rapport compte dans les 5 tests/min (429 PAY-AGG-TEST-RATE). Ordre : 422 PAY-AGG-TEST-KIND (type inconnu), 403, rapport enregistre (200) ou 409 PAY-AGG-ID, 429, 404, 422 (secrets, version non approuvee, champs, redirection, plafond du mode), sur un paiement existant 409 PAY-IDEMPOTENCY puis rapport relu (200) ou PAY-AGG-TEST-IN-PROGRESS, 422 PAY-SUSPENDED, 409 PAY-AGG-TEST-IN-PROGRESS sur insertion simultanee, 422 PAY-LIMIT (plafond journalier, details.daily_remaining) ; tout PAY-AGG-TEST-IN-PROGRESS est precede d'une relecture du rapport enregistre (200 s'il existe). Limite connue : un processus qui tombe pendant l'appel laisse le paiement initie ; 409 jusqu'a ce que le sondeur de statut le fasse sortir de initie (issue de l'agregateur, ou a_verifier apres le nombre maximal de tentatives), puis rapport relu. Schema : anyOf (un corps PAY-AGG-TEST-IN-PROGRESS est aussi un ErrorView)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Test impossible (details.rule : PAY-AGG-TEST-KIND (details.reason : type inconnu du descripteur, ex. solde sans balance, ou redirection), PAY-AGG-TEST-UNAPPROVED (paiement_plafonne sur version ni approuvee ni active), PAY-AGG-ENV-FORBIDDEN, PAY-AGG-KEYRING, PAY-SUSPENDED (arret global, agregateur suspendu ou indisponible, disjoncteur ouvert : paiement_plafonne seulement), PAY-LIMIT (montant hors plafond du mode)) ; champ manquant : VALIDATION_ERROR"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Plus de 5 tests par minute pour cet administrateur (RATE_LIMITED, details.rule : PAY-AGG-TEST-RATE, details.retry_after_s)",
+            "headers": {
+              "Retry-After": {
+                "description": "Secondes avant le prochain essai",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -7051,6 +9208,10 @@
         "summary": "Lance un test. connexion (sonde, sans argent) et solde : platform_admin ou ops, toute version. paiement_plafonne (vrai paiement, purpose test, exclu des droits, montant <= plafond du mode) : platform_admin seul, version approuvee ou active. 5 tests par minute et par administrateur (429). 422 : PAY-AGG-TEST-KIND, PAY-AGG-TEST-UNAPPROVED, PAY-AGG-ENV-FORBIDDEN, PAY-LIMIT.",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       }
     },
@@ -7069,7 +9230,45 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/AggregatorVersionSummaryView"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Versions"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
           }
         },
         "security": [
@@ -7080,6 +9279,10 @@
         "summary": "Historique des versions (plus recente d’abord)",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       },
       "post": {
@@ -7106,7 +9309,54 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorVersionView"
+                }
+              }
+            },
+            "description": "Brouillon"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Brouillon deja ouvert (details.rule : PAY-AGG-DRAFT-OPEN)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Descripteur invalide : fields = erreurs du validateur (details.rule : PAY-AGG-INVALID, PAY-AGG-HOST, PAY-AGG-LITERAL-SECRET, PAY-AGG-ENV-FORBIDDEN, PAY-AGG-SECRET-REF)"
           }
         },
         "security": [
@@ -7117,6 +9367,9 @@
         "summary": "Nouveau brouillon (copie de based_on, ou descripteur fourni). Un seul brouillon ouvert. Idempotent par id.",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -7143,7 +9396,44 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorVersionView"
+                }
+              }
+            },
+            "description": "Version"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Inconnue"
           }
         },
         "security": [
@@ -7154,6 +9444,10 @@
         "summary": "Version : descripteur, empreinte, generations de secrets, approbations, tests, diff avec la version active",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       },
       "put": {
@@ -7188,7 +9482,54 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorVersionView"
+                }
+              }
+            },
+            "description": "Brouillon"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Version non modifiable (details.rule : PAY-AGG-STATE)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Descripteur invalide (details.rule : PAY-AGG-INVALID, PAY-AGG-HOST, PAY-AGG-LITERAL-SECRET, PAY-AGG-ENV-FORBIDDEN, PAY-AGG-SECRET-REF)"
           }
         },
         "security": [
@@ -7199,6 +9540,9 @@
         "summary": "Modifie un brouillon (refus si soumise ou plus loin)",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -7235,7 +9579,54 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorVersionView"
+                }
+              }
+            },
+            "description": "Active"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Etat (details.rule : PAY-AGG-STATE)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Cle maitresse absente, secret indechiffrable, empreinte alteree ou validateur incomplet (details.rule : PAY-AGG-KEYRING, PAY-AGG-SECRET-MISSING, PAY-AGG-INTEGRITY, PAY-AGG-VALIDATOR-INCOMPLETE)"
           }
         },
         "security": [
@@ -7246,6 +9637,9 @@
         "summary": "approuvee -> active (l’ancienne active -> retiree) ; incremente la generation de configuration",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -7282,7 +9676,54 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorVersionView"
+                }
+              }
+            },
+            "description": "Approuvee"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Etat (details.rule : PAY-AGG-STATE)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Meme personne (details.rule : PAY-AGG-4YEUX)"
           }
         },
         "security": [
@@ -7293,6 +9734,9 @@
         "summary": "soumise -> approuvee, par un administrateur qui n’a ni ecrit la version ni defini ses secrets (quatre yeux, RG-PAR-04)",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -7329,7 +9773,44 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorVersionView"
+                }
+              }
+            },
+            "description": "Renvoyee"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Etat (details.rule : PAY-AGG-STATE)"
           }
         },
         "security": [
@@ -7340,6 +9821,9 @@
         "summary": "soumise -> brouillon, avec commentaire",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -7366,7 +9850,54 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorVersionView"
+                }
+              }
+            },
+            "description": "Soumise"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Etat (details.rule : PAY-AGG-STATE)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Conditions non remplies (details.rule : PAY-AGG-INVALID, PAY-AGG-SECRET-MISSING, PAY-AGG-TEST-REQUIRED, PAY-AGG-KEYRING, PAY-AGG-VALIDATOR-INCOMPLETE)"
           }
         },
         "security": [
@@ -7377,6 +9908,9 @@
         "summary": "brouillon -> soumise : validation, secrets definis, test « connexion » reussi sur cette empreinte",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -7742,7 +10276,43 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyringView"
+                }
+              }
+            },
+            "description": "Trousseau",
+            "headers": {
+              "Cache-Control": {
+                "description": "Jamais mis en cache (etat des secrets)",
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
           }
         },
         "security": [
@@ -7753,6 +10323,9 @@
         "summary": "Cles maitresses connues (kid seulement) et nombre de secrets et de versions par kid, pour la rotation",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -7762,7 +10335,45 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/PaymentTemplateView"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Modeles"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
           }
         },
         "security": [
@@ -7773,6 +10384,10 @@
         "summary": "Modeles disponibles (fichiers de PAYMENT_TEMPLATES_DIR) : champs a saisir, hotes, moyens, variables de repli (jamais leur valeur)",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       }
     },
@@ -7988,6 +10603,36 @@
               }
             },
             "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusTooSoonErrorView"
+                }
+              }
+            },
+            "description": "Trop tot"
           }
         },
         "security": [
@@ -7998,6 +10643,10 @@
         "summary": "Interroge tout de suite le fournisseur sur un paiement en attente ou a verifier",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       }
     },
@@ -8036,6 +10685,36 @@
             },
             "description": ""
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Paiement inconnu"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -8065,6 +10744,9 @@
         "summary": "Enregistre un remboursement fait hors RecallFarm (console de l’agregateur) : confirme -> rembourse, sans appel ; idempotent par external_ref (pilote, decision PO 2026-12-04)",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -12935,6 +15617,26 @@
               }
             },
             "description": "Paiement lance, ou rejeu (replayed: true) du meme id / de la meme Idempotency-Key"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
           },
           "404": {
             "content": {

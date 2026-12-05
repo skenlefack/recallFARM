@@ -1,9 +1,9 @@
 # ADR-017 — Agregateurs de paiement configurables dans l'administration (NOKASH par defaut)
 
 Statut : **ACCEPTÉ** (architecte, A-02-bis, 2026-12-05 ; confirme par l'orchestrateur a l'integration de la vague 2, int/P1.2-vague2) :
-aucune decision ne reste ouverte cote architecte ; fragment fusionne dans `apps/api/openapi.json` (A-02-bis) ; Q-PAY-34 confirmee
-sous la condition BE-A02-16, remplie (voir « A-02-bis »). Revise apres revue, contre-revue et revue R-01 du 2026-12-04 ; decisions PO
-du 2026-12-04 integrees (Q-PAY-01 a 06, 18 a 20 TRANCHEES).
+aucune decision ne reste ouverte cote architecte (voir « Décisions A-02 ») ; contrat fusionne dans `apps/api/openapi.json` (A-02-bis, etendu
+a toutes les operations exposees par BE-16, fragment 0.6.5) ; Q-PAY-34 confirmee sous la condition BE-A02-16, remplie (voir « A-02-bis »).
+Revise apres revue, contre-revue et revue R-01 du 2026-12-04 ; decisions PO du 2026-12-04 integrees (Q-PAY-01 a 06, 18 a 20 TRANCHEES).
 Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json` (0.6.5),
 `docs/contracts/schemas/agregateur-descripteur.schema.json`, `docs/contracts/schemas/agregateur-modele.schema.json`,
 modele `infra/providers/modeles/nokash.json`. Plan et vague de lancement : `docs/plan/requests.md` (section P1.2 agregateurs).
