@@ -61,7 +61,9 @@ Stockage et cycle de vie des agregateurs de paiement ecrits dans l'administratio
    dans `raw.outcome`) nourrit le disjoncteur ; ouvert, il fait echouer vite **sans envoyer ailleurs** (Q-PAY-18, aucun repli automatique).
 4. Statut, remboursement, rappel : toujours le connecteur et la version de `payments` ; une version retiree reste chargee tant qu'un paiement ouvert
    la cite, sinon elle est chargee a la demande.
-5. Rappel : `raw.events[].body` ne garde que `webhook.keep_fields` (rien sans liste). `purpose = test` : confirme, aucun droit.
+5. Rappel : `raw.events[].body` ne garde que `webhook.keep_fields` (rien sans liste). `purpose = test` : confirme, aucun droit. Une signature verifiee par
+   une version qui n'est PAS l'active (approuvee pour un test, retiree) ne vaut que pour le paiement lance avec cette version (`payments.connector_version`,
+   m-9) ; sinon 401.
 6. Remboursement manuel (`POST /v1/admin/payments/{id}/manual-refund`) : `confirme -> rembourse` par le moteur (`payment.workflows.ts`), idempotent par
    `external_ref`. X4 : `payment.status.min_interval_s` pris atomiquement (UPDATE conditionnel) -> 429 `PAY-STATUS-TOO-SOON`.
 
@@ -112,10 +114,11 @@ dans le meme cas : a verifier par l'exploitation (`SELECT 1 FROM information_sch
   routes du fichier masquees par un code de la base ; `accept_uncovered` = cles `PAYS:moyen`. Journal : `GET /admin/payment-routing/journal`.
 - **Liste** : lignes `source: fichier` (lecture seule, 404 sur la fiche et les actions) pour les connecteurs du fichier non masques ; `masks_file_connector` sur la ligne
   admin qui en masque un. Creation : `PAY-AGG-CODE` `details.reason` = `base` | `fichier` ; `mask_file_connector: true` masque le connecteur du fichier des la creation.
-- **Essais** (`/tests`) : idempotents par `id` (colonne `request_id`, le role applicatif ne fournit pas `id`), 409 `PAY-AGG-ID`, 429 `PAY-AGG-TEST-RATE` + `Retry-After`,
+- **Essais** (`/tests`) : idempotents par `id` (colonne `request_id`, le role applicatif ne fournit pas `id` ; deux requetes simultanees : le perdant recoit le rejeu, m-6), 409 `PAY-AGG-ID`, 429 `PAY-AGG-TEST-RATE` + `Retry-After`,
   `PAY-AGG-TEST-KIND` `reason: redirection` (carte), `PAY-SUSPENDED` pour le test paye, ligne de journal `test`.
 - **Notifications** (`admin_notifications`, migration 1761500000022) : une ligne par autre `platform_admin`/`ops` actif, dans la transaction du changement et de son audit
-  (`replace`, `halt`, `resume`, `suspend`, `resume`, `activate`), jamais pour un no-op ; `rf_payment_admin_changes_total{action}` apres la validation ; purge a 90 jours
+  (`replace`, `halt`, `resume`, `suspend`, `resume`, `activate`), jamais pour un no-op (table identique, suspension deja faite : ni ligne ni compteur, m-3), jamais pour un compte
+  `suspendu` ou `cloture` (m-2) ; `rf_payment_admin_changes_total{action}` apres la validation ; purge a 90 jours
   (`PaymentsScheduler`, verrou ADR-013) ; `GET /admin/notifications`, `POST /admin/notifications/read`.
 - **Remboursement** : `PAY-REFUND-REF-USED` (index `payments_manual_refund_ref_uq`, migration 021) ; ordre des controles epingle (404, conflit/rejeu, statut, reference, date) ;
   effet sur l'abonnement dans la transaction du passage a `rembourse` (manuel ET automatique) : `droits_retires_jusqu_au`, `retour_gratuit`, `droits_gardes`, `a_verifier`,
