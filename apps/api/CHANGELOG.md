@@ -1,5 +1,19 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 inscription et essai, DI-01 (branche feat/P1.4-donnees)
+
+### A verifier avant la mise a jour
+- Migration `1761500000023` : elle s'arrete (message avec identifiants seulement, rien modifie) si deux comptes actifs partagent la meme
+  adresse e-mail a la casse pres. Lancer avant le deploiement la requete `EMAIL_DUPLICATES_SQL` (`apps/api/src/database/email-duplicates.ts`) ;
+  resolution par le support avec l'accord du proprietaire du produit.
+
+### Ajouts
+- `1761500000023` : `users.email_verified_at`, index unique `users_email_lower_uq` (`lower(email)`, comptes actifs), `subscriptions.trial_code`
+  (+ CHECK pour `status = 'essai'`), index partiel `subscriptions_trial_expires_idx`.
+- `1761500000024` : tables serveur `trial_grants` (empreintes HMAC + `hash_key_id`), `signup_requests`, `outbound_emails`,
+  `account_purge_runs`, `account_purge_items` ; entites `entities/signup-trial.ts`.
+- Retour (down) sans perte : colonnes et tables sont copiees ou deplacees vers le schema `rf_backup_trial`, reprises par le up suivant.
+
 ## Non publie — P1.3 integrations MboaSMS (branche feat/P1.3-integrations-mboasms)
 
 ### A verifier avant la mise a jour

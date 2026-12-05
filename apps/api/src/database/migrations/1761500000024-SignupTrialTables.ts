@@ -1,0 +1,170 @@
+import { MigrationInterface, QueryRunner } from 'typeorm';
+import { dropTrialBackupSchemaIfEmpty, TRIAL_BACKUP_SCHEMA } from './1761500000023-TrialAccountColumns';
+
+/** Tables created by 024, in the order of creation (the down moves them in the reverse order). */
+export const SIGNUP_TRIAL_TABLES: readonly string[] = ['trial_grants', 'signup_requests', 'outbound_emails', 'account_purge_runs', 'account_purge_items'];
+
+/** Steps of a sign-up request (contract: e-mail code, then SMS code, then done; `expiree` set by the purge of the requests at 24 h). */
+export const SIGNUP_STEPS: readonly string[] = ['email', 'sms', 'termine', 'expiree'];
+/** Outcomes of a finished request (contract `SignupVerifiedView.outcome`). */
+export const SIGNUP_OUTCOMES: readonly string[] = ['compte_cree', 'compte_existant', 'essai_deja_utilise'];
+/** Statuses of a purge run and of a purge item (docs/contracts/purge-decouverte.criteria.json). */
+export const PURGE_RUN_STATUSES: readonly string[] = ['dry_run', 'preavis', 'attente', 'execution', 'termine', 'interrompu'];
+export const PURGE_ITEM_STATUSES: readonly string[] = ['a_traiter', 'efface', 'exclu', 'reporte'];
+
+const list = (v: readonly string[]) => v.map((s) => `'${s}'`).join(', ');
+
+/**
+ * DI-01 (D-11, ADR-018): the server-only tables of the free sign-up, the trial, the e-mail journal and the purge of the free accounts.
+ * None is synchronised to the mobile app (like `outbound_messages`, 03 section 8): no `sync_version`, `created_at` and `updated_at` only,
+ * and NO foreign key to `users` (a trace must survive the erasure of the account, EF-CON-04; and the tables can be moved to the backup
+ * schema by the down without depending on `users`).
+ *
+ *  - `trial_grants`: one row per trial given (`source` is free text: `web`, `app`, ... set by BB-01), keyed by HMAC-SHA256 fingerprints (`phone_hmac`, `email_hmac`) computed with a pepper kept
+ *    outside the repository; `hash_key_id` names the key (rotation: read with every active key, write with the current one). Unique per
+ *    (key, fingerprint): one trial per number AND per address, even after the account is deleted. No number, no address in clear.
+ *  - `signup_requests`: a request identified by the client UUID (idempotence, 409 SIGNUP-IDEMPOTENCY when the body differs: `body_hash`);
+ *    hashed codes, 10 minutes, counters of attempts and sends per step; purged at 24 h (`expires_at`). The phone and the address are kept in
+ *    clear only for the life of the request (they must receive the codes and create the account), hence the 24 h purge.
+ *  - `outbound_emails`: journal of the e-mails (IN-01), parallel to `outbound_messages` but with `recipient_email` and no `recipient_phone`.
+ *  - `account_purge_runs`, `account_purge_items`: audit of the purge of the free accounts (DI-02). Identifiers and reasons only, never a
+ *    phone number, an address or a name.
+ *
+ * Return (down): the tables are MOVED to the schema `rf_backup_trial` (nothing is lost; the trial fingerprints are an anti-abuse memory
+ * that must not disappear with a rollback) and the next `up` takes them back unchanged.
+ */
+export class SignupTrialTables1761500000024 implements MigrationInterface {
+  name = 'SignupTrialTables1761500000024';
+
+  async up(q: QueryRunner): Promise<void> {
+    for (const t of SIGNUP_TRIAL_TABLES) {
+      const kept = await q.query(`SELECT to_regclass('${TRIAL_BACKUP_SCHEMA}.${t}') AS t`);
+      if (kept[0]?.t) await q.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.${t} SET SCHEMA public`);
+    }
+    await dropTrialBackupSchemaIfEmpty(q);
+
+    await q.query(`CREATE TABLE IF NOT EXISTS trial_grants (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      phone_hmac text NOT NULL,
+      email_hmac text NOT NULL,
+      hash_key_id text NOT NULL,
+      user_id uuid,
+      trial_code text NOT NULL,
+      source text NOT NULL,
+      granted_at timestamptz NOT NULL DEFAULT now(),
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT trial_grants_phone_uq UNIQUE (hash_key_id, phone_hmac),
+      CONSTRAINT trial_grants_email_uq UNIQUE (hash_key_id, email_hmac)
+    )`);
+    await q.query(`CREATE INDEX IF NOT EXISTS trial_grants_user_idx ON trial_grants (user_id) WHERE user_id IS NOT NULL`);
+    await q.query(`CREATE INDEX IF NOT EXISTS trial_grants_granted_idx ON trial_grants (granted_at)`);
+
+    await q.query(`CREATE TABLE IF NOT EXISTS signup_requests (
+      id uuid PRIMARY KEY,
+      body_hash text NOT NULL,
+      phone text NOT NULL,
+      phone_range text NOT NULL,
+      email text NOT NULL,
+      email_norm text NOT NULL,
+      full_name text,
+      locale text NOT NULL DEFAULT 'fr' CHECK (locale IN ('fr', 'en')),
+      country text,
+      consents jsonb NOT NULL DEFAULT '{}'::jsonb,
+      ip_hash text,
+      ip_prefix_hash text,
+      step text NOT NULL DEFAULT 'email' CHECK (step IN (${list(SIGNUP_STEPS)})),
+      email_code_hash text,
+      email_code_expires_at timestamptz,
+      email_attempts int NOT NULL DEFAULT 0 CHECK (email_attempts >= 0),
+      email_sends int NOT NULL DEFAULT 0 CHECK (email_sends >= 0),
+      email_verified_at timestamptz,
+      sms_code_hash text,
+      sms_code_expires_at timestamptz,
+      sms_attempts int NOT NULL DEFAULT 0 CHECK (sms_attempts >= 0),
+      sms_sends int NOT NULL DEFAULT 0 CHECK (sms_sends >= 0),
+      sms_verified_at timestamptz,
+      last_sent_at timestamptz,
+      outcome text CHECK (outcome IS NULL OR outcome IN (${list(SIGNUP_OUTCOMES)})),
+      user_id uuid,
+      completed_at timestamptz,
+      expires_at timestamptz NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`);
+    await q.query(`CREATE INDEX IF NOT EXISTS signup_requests_phone_idx ON signup_requests (phone, created_at)`);
+    await q.query(`CREATE INDEX IF NOT EXISTS signup_requests_email_idx ON signup_requests (email_norm, created_at)`);
+    await q.query(`CREATE INDEX IF NOT EXISTS signup_requests_range_idx ON signup_requests (phone_range, created_at)`);
+    await q.query(`CREATE INDEX IF NOT EXISTS signup_requests_ip_idx ON signup_requests (ip_hash, created_at) WHERE ip_hash IS NOT NULL`);
+    await q.query(`CREATE INDEX IF NOT EXISTS signup_requests_ip_prefix_idx ON signup_requests (ip_prefix_hash, created_at) WHERE ip_prefix_hash IS NOT NULL`);
+    await q.query(`CREATE INDEX IF NOT EXISTS signup_requests_expires_idx ON signup_requests (expires_at)`);
+
+    await q.query(`CREATE TABLE IF NOT EXISTS outbound_emails (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      recipient_user_id uuid,
+      organisation_id uuid,
+      signup_request_id uuid,
+      recipient_email text NOT NULL,
+      template_code text NOT NULL,
+      lang text NOT NULL DEFAULT 'fr',
+      subject text,
+      body text,
+      status text NOT NULL DEFAULT 'en_file',
+      provider text,
+      provider_ref text,
+      attempts int NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+      error_code text,
+      queued_at timestamptz NOT NULL DEFAULT now(),
+      sent_at timestamptz,
+      delivered_at timestamptz,
+      bounced_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`);
+    await q.query(`CREATE INDEX IF NOT EXISTS outbound_emails_status_idx ON outbound_emails (status, queued_at)`);
+    await q.query(`CREATE INDEX IF NOT EXISTS outbound_emails_recipient_user_idx ON outbound_emails (recipient_user_id, queued_at) WHERE recipient_user_id IS NOT NULL`);
+    await q.query(`CREATE INDEX IF NOT EXISTS outbound_emails_signup_idx ON outbound_emails (signup_request_id) WHERE signup_request_id IS NOT NULL`);
+    await q.query(`CREATE INDEX IF NOT EXISTS outbound_emails_provider_ref_idx ON outbound_emails (provider_ref) WHERE provider_ref IS NOT NULL`);
+    await q.query(`CREATE INDEX IF NOT EXISTS outbound_emails_queued_idx ON outbound_emails (queued_at)`);
+
+    await q.query(`CREATE TABLE IF NOT EXISTS account_purge_runs (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      status text NOT NULL DEFAULT 'dry_run' CHECK (status IN (${list(PURGE_RUN_STATUSES)})),
+      criteria_version text NOT NULL,
+      po_approval_ref text,
+      backup_label text,
+      backup_at timestamptz,
+      report jsonb NOT NULL DEFAULT '{}'::jsonb,
+      notice_sent_at timestamptz,
+      executed_at timestamptz,
+      finished_at timestamptz,
+      created_by uuid,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`);
+    await q.query(`CREATE INDEX IF NOT EXISTS account_purge_runs_status_idx ON account_purge_runs (status, created_at)`);
+
+    await q.query(`CREATE TABLE IF NOT EXISTS account_purge_items (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      run_id uuid NOT NULL REFERENCES account_purge_runs(id),
+      user_id uuid NOT NULL,
+      status text NOT NULL DEFAULT 'a_traiter' CHECK (status IN (${list(PURGE_ITEM_STATUSES)})),
+      reason text,
+      notice_sent_at timestamptz,
+      processed_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT account_purge_items_run_user_uq UNIQUE (run_id, user_id)
+    )`);
+    await q.query(`CREATE INDEX IF NOT EXISTS account_purge_items_run_status_idx ON account_purge_items (run_id, status)`);
+    await q.query(`CREATE INDEX IF NOT EXISTS account_purge_items_user_idx ON account_purge_items (user_id)`);
+    await q.query(`CREATE INDEX IF NOT EXISTS account_purge_items_due_idx ON account_purge_items (notice_sent_at) WHERE status IN ('a_traiter', 'reporte') AND notice_sent_at IS NOT NULL`);
+  }
+
+  async down(q: QueryRunner): Promise<void> {
+    await q.query(`CREATE SCHEMA IF NOT EXISTS ${TRIAL_BACKUP_SCHEMA}`);
+    // A copy left by an earlier cycle is replaced: all old copies first (children before parents), then the moves.
+    for (const t of [...SIGNUP_TRIAL_TABLES].reverse()) await q.query(`DROP TABLE IF EXISTS ${TRIAL_BACKUP_SCHEMA}.${t}`);
+    for (const t of [...SIGNUP_TRIAL_TABLES].reverse()) await q.query(`ALTER TABLE ${t} SET SCHEMA ${TRIAL_BACKUP_SCHEMA}`);
+  }
+}
