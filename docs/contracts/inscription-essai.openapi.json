@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — inscription en libre service, essai et lecture seule (fragment ADR-018)",
-    "version": "0.2.0",
-    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache BE-08 (export OpenAPI, comme le fragment de paiement ; le fichier genere reste la source finale). Decision PO D-11 (2026-12-05). Les erreurs suivent ErrorView (apps/api/src/common/errors.ts) : AUCUN code nouveau, la regle stable est dans details.rule (SIGNUP-*, SUB-READ-ONLY), comme PAY-* pour le paiement. Instants en UTC (ISO 8601), dates metier YYYY-MM-DD au fuseau du pays du compte (pack pays, ENGINES.md §6). Les chemins existants modifies sont decrits dans x-changes-to-existing ; GET /v1/subscriptions/current est decrit en entier (x-existing). 0.2.0 (2026-12-05) : complements PO D-11 points 6 a 9 et revue independante : code e-mail d'abord puis SMS (M-5), droits par ferme dans le jeton (B-1), confirmation de rappel permise en lecture seule par tous les canaux (Q-ESSAI-07), rejeu hors ligne des actions en file (M-1, M-6), objet de pack entitlement_policy, retrait de membre permis (M-4), prefixes hors politique (m-14). INCOMPATIBLE avec 0.1.0 (verify ne prend plus que sms_code ; nouvelle etape verify-email) : aucun client n'est encore livre."
+    "version": "0.2.1",
+    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache BE-08 (export OpenAPI, comme le fragment de paiement ; le fichier genere reste la source finale). Decision PO D-11 (2026-12-05). Les erreurs suivent ErrorView (apps/api/src/common/errors.ts) : AUCUN code nouveau, la regle stable est dans details.rule (SIGNUP-*, SUB-READ-ONLY), comme PAY-* pour le paiement. Instants en UTC (ISO 8601), dates metier YYYY-MM-DD au fuseau du pays du compte (pack pays, ENGINES.md §6). Les chemins existants modifies sont decrits dans x-changes-to-existing ; GET /v1/subscriptions/current est decrit en entier (x-existing). 0.2.0 (2026-12-05) : complements PO D-11 points 6 a 9 et revue independante : code e-mail d'abord puis SMS (M-5), droits par ferme dans le jeton (B-1), confirmation de rappel permise en lecture seule par tous les canaux (Q-ESSAI-07), rejeu hors ligne des actions en file (M-1, M-6), objet de pack entitlement_policy, retrait de membre permis (M-4), prefixes hors politique (m-14). INCOMPATIBLE avec 0.1.0 (verify ne prend plus que sms_code ; nouvelle etape verify-email) : aucun client n'est encore livre. 0.2.1 (2026-12-05, contre-revue) : etapes numerotees 1 a 3, rappel ouvert defini par le moteur de rappels, quota_period essai, inscription assistee par un agent (option SEC-01), le web n'envoie jamais X-RF-Replay ; compatible avec 0.2.0."
   },
   "servers": [
     {
@@ -28,7 +28,7 @@
           "inscription"
         ],
         "summary": "Demander les codes d'inscription (SMS et e-mail)",
-        "description": "Cree ou rejoue une demande d'inscription identifiee par `id` (UUID v4 du client, cle d'idempotence). Etape 1 sur 2 : envoie un code a 6 chiffres par E-MAIL seulement ; aucun SMS n'est envoye a ce stade (revue M-5 : un SMS coute, on exige d'abord la preuve de l'adresse). Le SMS part apres /verify-email ; deux codes distincts restent exiges au total. Reponse 202 identique que le numero ou l'e-mail aient deja un compte ou non (aucun oracle d'existence). Rejouer le meme `id` avec le meme corps rend la meme reponse sans renvoyer de code (renvoi : /resend) ; meme `id` avec un autre corps : 409 SIGNUP-IDEMPOTENCY. Numero dont l'indicatif n'appartient a aucun pack pays publie : 422 fields.phone, details.rule SIGNUP-COUNTRY. Les consentements sont gardes avec la demande et enregistres (consents, channel web) a la creation du compte (EF-CON-01, loi 2024/017).",
+        "description": "Cree ou rejoue une demande d'inscription identifiee par `id` (UUID v4 du client, cle d'idempotence). Etape 1 sur 3 : envoie un code a 6 chiffres par E-MAIL seulement ; aucun SMS n'est envoye a ce stade (revue M-5 : un SMS coute, on exige d'abord la preuve de l'adresse). Le SMS part apres /verify-email ; deux codes distincts restent exiges au total. Reponse 202 identique que le numero ou l'e-mail aient deja un compte ou non (aucun oracle d'existence). Rejouer le meme `id` avec le meme corps rend la meme reponse sans renvoyer de code (renvoi : /resend) ; meme `id` avec un autre corps : 409 SIGNUP-IDEMPOTENCY. Numero dont l'indicatif n'appartient a aucun pack pays publie : 422 fields.phone, details.rule SIGNUP-COUNTRY. Les consentements sont gardes avec la demande et enregistres (consents, channel web) a la creation du compte (EF-CON-01, loi 2024/017).",
         "security": [],
         "x-rate-limits": {
           "per_phone": "3 demandes / 15 min et 6 / 24 h par numero (cles partagees avec /auth/otp/request, dossier 05 §22)",
@@ -37,7 +37,8 @@
           "per_ip": "10 demandes / heure et 30 / 24 h par adresse IP (adresse du proxy de confiance seulement)",
           "per_ip_prefix": "30 demandes / heure par prefixe /24 (IPv4) ou /64 (IPv6) : une machine qui change d'adresse dans son bloc",
           "sms_daily_budget": "plafond global de SMS d'inscription par jour (SIGNUP_SMS_DAILY_CAP, alerte a 80 %) ; au-dela, 429 SIGNUP-RATE a l'etape verify-email pour tous",
-          "note": "Valeurs par defaut de configuration (reglages de securite, pas un pack), validees par SEC-01. Limite atteinte : 429 RATE_LIMITED, details.rule SIGNUP-RATE, details.retry_after_s."
+          "note": "Valeurs par defaut de configuration (reglages de securite, pas un pack), validees par SEC-01. Limite atteinte : 429 RATE_LIMITED, details.rule SIGNUP-RATE, details.retry_after_s.",
+          "assisted_signup": "Inscription assistee par un agent (plusieurs eleveurs depuis le meme telephone ou la meme IP) : les limites par IP et prefixe la bloqueraient. Options a trancher par SEC-01 : (a) route d'inscription assistee authentifiee de l'agent (role agent, quotas propres par agent, consentement recueilli avec channel agent et confirmation par SMS, EF-CON-05) ; (b) liste de prefixes exemptes (rejetee par defaut : contournable). Hypothese : (a), en V1 ; au pilote, les limites s'appliquent."
         },
         "requestBody": {
           "required": true,
@@ -1710,7 +1711,7 @@
           },
           {
             "channel": "synchro",
-            "path": "POST /v1/sync/push : un health_events cree qui porte protocol_step et ferme un rappel ouvert du meme sujet et de la meme maladie est traite comme une confirmation (confirmed_via = sync) ; meme id deja cree par /confirm = sans effet ; tout autre changement : held"
+            "path": "POST /v1/sync/push : un health_events cree qui porte protocol_step et ferme un rappel ouvert (voir open_reminder) du meme sujet et de la meme maladie est traite comme une confirmation (confirmed_via = sync) ; meme id deja cree par /confirm = sans effet ; tout autre changement : held"
           },
           {
             "channel": "ussd",
@@ -1720,7 +1721,8 @@
             "channel": "sms_entrant",
             "path": "POST /v1/inbound/sms et POST /v1/connectors/{name}/sms : reponse de confirmation (code court)"
           }
-        ]
+        ],
+        "open_reminder": "Rappel ouvert, cote serveur : etape due ou en retard calculee par le moteur de rappels (ENGINES.md §2) pour ce sujet et cette maladie (et ce protocole), qu'une ligne reminders existe ou non ; pas seulement une ligne reminders en a_venir / envoye (revue n-1). Sans etape due : l'acte est un acte ordinaire, donc held."
       }
     ],
     "service_level": "USSD, SMS entrants et WhatsApp n'ont pas d'utilisateur HTTP : la meme regle est appliquee dans les services metier (ReadOnlyPolicy.assertWritable(ferme, action), appele par inbound.service, la session USSD et HealthEventsService) ; seule rappel_fait passe, les autres saisies (ex. mortalite par USSD) repondent un texte court « Lecture seule : payez pour continuer a saisir » (revue M-2).",
@@ -1760,7 +1762,8 @@
       "criterion": "Applique si l'heure du serveur a la reception est anterieure a read_only_since + sync_drain_hours (revue M-6). L'heure du telephone n'est jamais crue. Risque accepte : pendant la fenetre, un client modifie peut faire passer une saisie posterieure a la fin ; borne par la fenetre (72 h au plus par defaut) et par le blocage local du mobile honnete.",
       "window_source": "entitlement_policy.sync_drain_hours (pack), pas trial",
       "when_since_null": "read_only_since nul (fin inconnue, aucun droit) : fenetre nulle",
-      "mobile_queued_actions": "Une action en file qui recoit 403 SUB-READ-ONLY est retenue : ni rejetee ni abandonnee, aucune tentative comptee, renvoyee apres paiement (revue M-1, tache MS-06). Aujourd'hui sync_engine._replayActions la marque rejetee (branche finale) : a changer."
+      "mobile_queued_actions": "Une action en file qui recoit 403 SUB-READ-ONLY est retenue : ni rejetee ni abandonnee, aucune tentative comptee, renvoyee apres paiement (revue M-1, tache MS-06). Aujourd'hui sync_engine._replayActions la marque rejetee (branche finale) : a changer.",
+      "web_clients": "Le web (WEB-02, espace eleveur P1.5) n'envoie jamais X-RF-Replay : il n'a pas de file hors ligne ; un test de WEB-02 et de P1.5 le verifie (revue n-6)."
     }
   },
   "x-entitlement-token": {
@@ -1838,7 +1841,8 @@
       2,
       0
     ],
-    "label_key": "trial.label"
+    "label_key": "trial.label",
+    "quota_period": "essai"
   },
   "x-changes-to-existing": [
     {
@@ -1911,6 +1915,11 @@
       "version": "0.2.0",
       "date": "2026-12-05",
       "change": "Voir info.description : M-5, B-1, Q-ESSAI-07, M-1, M-2, M-4, M-6, m-1, m-4, m-7, m-9, m-10, m-12, m-14."
+    },
+    {
+      "version": "0.2.1",
+      "date": "2026-12-05",
+      "change": "Contre-revue : n-1, n-2, n-3, n-4, n-6 ; specification de purge docs/contracts/purge-decouverte.criteria.json (P-1 a P-4, n-5)."
     }
   ],
   "x-pack-policy-example": {

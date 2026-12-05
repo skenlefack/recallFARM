@@ -45,9 +45,9 @@ const entitlements = (over = {}) => ({
   ...over,
 });
 
-test('structure : OpenAPI 3.1, version 0.2.0, operationId uniques, 5 operations', () => {
+test('structure : OpenAPI 3.1, version 0.2.1, operationId uniques, 5 operations', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.2.0');
+  assert.equal(F.info.version, '0.2.1');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
@@ -134,6 +134,12 @@ test('inscription (M-5) : la demande n envoie que le code e-mail ; le SMS ne par
   assert.equal(S.SignupEmailVerifiedView.properties.status.const, 'sms_envoye');
   assert.match(F.paths['/v1/auth/signup'].post.description, /aucun SMS/i);
   assert.match(JSON.stringify(F.paths['/v1/auth/signup/{id}/resend'].post.responses['422']), /SIGNUP-STEP/);
+  // n-3 : numerotation alignee des etapes.
+  assert.match(F.paths['/v1/auth/signup'].post.description, /Etape 1 sur 3/);
+  assert.match(F.paths['/v1/auth/signup/{id}/verify-email'].post.description, /Etape 2 sur 3/);
+  assert.match(F.paths['/v1/auth/signup/{id}/verify'].post.description, /Etape 3 sur 3/);
+  // n-4 : inscription assistee par un agent (meme IP) : option ecrite, a trancher par SEC-01.
+  assert.match(F.paths['/v1/auth/signup'].post['x-rate-limits'].assisted_signup, /SEC-01/);
 });
 
 test('inscription : les reponses avant la verification finale ne revelent jamais si un compte existe', () => {
@@ -205,6 +211,9 @@ test('lecture seule (Q-ESSAI-07, M-2) : la confirmation de rappel passe par TOUS
   assert.match(pol.service_level, /service/i);
   assert.ok(VEC.per_farm.every((c) => Array.isArray(c.allowed_actions)), 'politique du pack passee au moteur');
   assert.deepEqual(F['x-pack-policy-example'].read_only_allowed_actions, ['rappel_fait']);
+  // n-1 : « rappel ouvert » defini par le moteur de rappels, pas par une ligne reminders.
+  assert.match(rf.open_reminder, /moteur de rappels/);
+  assert.match(rf.open_reminder, /sujet/);
 });
 
 test('lecture seule (m-14) : prefixes hors politique explicites (plateforme, systeme), sans y mettre de route eleveur', () => {
@@ -221,6 +230,7 @@ test('rejeu hors ligne (M-1, M-6) : file conservee pour la synchro ET les action
   assert.match(r.when_since_null, /nulle/);
   assert.match(r.mobile_queued_actions, /retenu/);
   assert.match(r.mobile_queued_actions, /tentative/);
+  assert.match(r.web_clients, /jamais/, 'n-6 : le web n envoie jamais X-RF-Replay');
   const H = schema('SyncHeldEntryView');
   assert.deepEqual(V.errors({ id: UUID, entity: 'batches', error: { code: 'PLAN_REQUIRED', message: 'Lecture seule', details: { rule: 'SUB-READ-ONLY', reason: 'abonnement_termine', read_only_since: null } } }, H), []);
   const change = F['x-changes-to-existing'].find((c) => c.path === 'POST /v1/sync/push');
@@ -281,6 +291,9 @@ test('pack : objet trial conforme (quotas PO 10 / 1 / 0), bornes, plan de refere
   const { quotas, ...sansQuotas } = ex;
   assert.equal(VP.valid(sansQuotas), false, 'quotas d essai obligatoires (sms bornes)');
   assert.match(PACK.properties.quotas.description, /duree de l'essai/);
+  assert.equal(ex.quota_period, 'essai', 'n-2 : periode des quotas explicite');
+  assert.ok(PACK.required.includes('quota_period'));
+  assert.equal(VP.valid({ ...ex, quota_period: 'mois' }), false);
 });
 
 test('pack : objet entitlement_policy (M-6) : fenetre de rejeu, actions permises en lecture seule, grace', () => {

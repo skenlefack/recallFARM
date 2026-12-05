@@ -1,0 +1,243 @@
+{
+  "version": "1.0.0",
+  "command": "accounts:purge-decouverte",
+  "decision": "D-11 points 9 et 10 (PO, 2026-12-05) ; ADR-018 ; contre-revue P-1 a P-4, n-5. Specification lisible par machine : DI-02 lit ce fichier (ou un test du code le compare a ce fichier) et QA-05 couvre chaque cas cite. Aucune execution reelle sans accord ecrit du PO au moment de lancer.",
+  "defaults": {
+    "mode": "dry-run"
+  },
+  "execute_requires": [
+    "--execute",
+    "--po-approval=<reference de l'accord ecrit du PO>",
+    "--backup-label=<etiquette pgBackRest verifiee>"
+  ],
+  "phases": [
+    "1. dry-run : decompte et rapport (aucune ecriture)",
+    "2. preavis : SMS une fois + message dans l'application, notice_sent_at enregistre par compte (account_purge_items)",
+    "3. attente de 30 jours",
+    "4. execution : relecture de tous les criteres compte par compte, effacement EF-CON-04 (BE-06)"
+  ],
+  "notice": {
+    "days_before": 30,
+    "channels": [
+      "sms",
+      "app"
+    ],
+    "content": [
+      "export",
+      "inscription_essai"
+    ],
+    "text_hint": "« Votre compte RecallFarm gratuit sera supprime le {date}. Exportez vos donnees : {lien}. Pour les garder, creez votre essai gratuit : {lien}. »",
+    "eligible_after": "notice_sent_at + 30 jours (heure du serveur) ; sans preavis envoye : jamais efface"
+  },
+  "scope_inclusion": [
+    {
+      "id": "I-CREATED",
+      "rule": "users.created_at < TRIAL_GO_LIVE_AT (mise en ligne de l'essai)"
+    },
+    {
+      "id": "I-ALIVE",
+      "rule": "users.deleted_at IS NULL et account_status <> 'cloture'"
+    },
+    {
+      "id": "I-FREE",
+      "rule": "statut effectif gratuit : aucune ligne subscriptions pour (user, id), ou une ligne dont le plan est retire du pack ET price_minor IS NULL"
+    }
+  ],
+  "exclusions": [
+    {
+      "id": "X-PAY-ANY",
+      "reason": "paiement_au_nom",
+      "rule": "existe payments ou (payer_type = 'user' et payer_id = users.id) ou phone = users.phone, quel que soit le statut, sauf echec definitif sans debit",
+      "excluding_statuses": [
+        "initie",
+        "en_attente",
+        "a_verifier",
+        "confirme",
+        "remboursement_en_cours",
+        "rembourse"
+      ],
+      "definitive_failure": "statut echoue depuis plus de 90 jours ET absent de toute divergence des rapprochements (payment_reconciliations) : echoue peut encore passer confirme (payment.workflows.ts), donc un echec recent exclut",
+      "source": "D-11 point 9 « jamais un compte qui a paye un jour », contre-revue P-1",
+      "qa_cases": [
+        "QA-05-PAIEMENT-EN-COURS",
+        "QA-05-PAIEMENT-A-VERIFIER",
+        "QA-05-REMBOURSE",
+        "QA-05-ECHEC-RECENT",
+        "QA-05-ECHEC-ANCIEN-SANS-DEBIT"
+      ]
+    },
+    {
+      "id": "X-PAY-ORG",
+      "reason": "payeur_organisation",
+      "rule": "existe payments d'une organisation (payer_type = 'organisation') dont le telephone du payeur = users.phone ou dont l'initiateur (audit_log actor_id du checkout) = users.id",
+      "source": "contre-revue P-1",
+      "qa_cases": [
+        "QA-05-PAYEUR-ORGANISATION"
+      ]
+    },
+    {
+      "id": "X-SUB-PRICE",
+      "reason": "abonnement_paye",
+      "rule": "existe subscriptions (user, users.id) avec price_minor IS NOT NULL",
+      "source": "contre-revue P-1",
+      "qa_cases": [
+        "QA-05-REMBOURSE-REECRIT-DECOUVERTE"
+      ]
+    },
+    {
+      "id": "X-SUB-PLAN",
+      "reason": "formule_non_retiree",
+      "rule": "existe subscriptions (user, users.id) dont le plan n'est pas retire du pack (pro, structure, essai...)",
+      "source": "D-11 point 9",
+      "qa_cases": [
+        "QA-05-ABONNEMENT-FINI"
+      ]
+    },
+    {
+      "id": "X-AUDIT-BILLING",
+      "reason": "trace_facturation",
+      "rule": "existe audit_log avec entity IN ('subscription', 'payment') et (actor_id = users.id ou diff mentionne un paiement ou un abonnement du compte) ; couvre la ligne reecrite en decouverte par billing.service.ts:1079 (retour_gratuit)",
+      "source": "contre-revue P-1",
+      "qa_cases": [
+        "QA-05-REMBOURSE-REECRIT-DECOUVERTE"
+      ]
+    },
+    {
+      "id": "X-TRIAL",
+      "reason": "essai_accorde",
+      "rule": "existe trial_grants pour users.id ou pour l'empreinte de son numero ou de son e-mail",
+      "source": "ADR-018",
+      "qa_cases": [
+        "QA-05-ESSAI"
+      ]
+    },
+    {
+      "id": "X-MEMBERSHIP",
+      "reason": "adhesion",
+      "rule": "existe memberships pour users.id, quel que soit le statut (actif, invite, retire) et le role (admin, proprietaire, agent, veterinaire)",
+      "source": "D-11 point 9, contre-revue n-5",
+      "qa_cases": [
+        "QA-05-MEMBRE-ACTIF",
+        "QA-05-MEMBRE-RETIRE",
+        "QA-05-VETERINAIRE",
+        "QA-05-AGENT"
+      ]
+    },
+    {
+      "id": "X-PLATFORM",
+      "reason": "compte_plateforme",
+      "rule": "users.platform_roles non vide",
+      "source": "D-11 point 9",
+      "qa_cases": [
+        "QA-05-PLATEFORME"
+      ]
+    },
+    {
+      "id": "X-FARM-ORG",
+      "reason": "ferme_organisation",
+      "rule": "existe farms (owner_id = users.id) avec organisation_id IS NOT NULL",
+      "source": "contre-revue n-5",
+      "qa_cases": [
+        "QA-05-FERME-ORGANISATION"
+      ]
+    },
+    {
+      "id": "X-FARM-SHARED",
+      "reason": "ferme_partagee",
+      "rule": "une ferme du compte est partagee (consentement partage_organisation, partage_veterinaire ou partage_prestataire non revoque), figure dans un farmer_scope d'agent, ou le compte ou sa ferme vient d'un import d'organisation (import_jobs)",
+      "source": "Q-ESSAI-18",
+      "qa_cases": [
+        "QA-05-PARTAGE-VETERINAIRE",
+        "QA-05-PERIMETRE-AGENT",
+        "QA-05-IMPORT"
+      ]
+    },
+    {
+      "id": "X-DELETION-PENDING",
+      "reason": "suppression_demandee",
+      "rule": "existe account_requests (type suppression, statut recue ou en_cours) : la suppression a la demande suit son propre cours",
+      "source": "EF-CON-04",
+      "qa_cases": [
+        "QA-05-SUPPRESSION-DEMANDEE"
+      ]
+    },
+    {
+      "id": "X-CREATED-AFTER-GO-LIVE",
+      "reason": "cree_apres_mise_en_ligne",
+      "rule": "users.created_at >= TRIAL_GO_LIVE_AT (redondant avec I-CREATED, garde explicite)",
+      "source": "ADR-018",
+      "qa_cases": [
+        "QA-05-INSCRIT-APRES"
+      ]
+    },
+    {
+      "id": "X-ACTIVE-DURING-NOTICE",
+      "reason": "actif_pendant_preavis",
+      "rule": "apres notice_sent_at : inscription verifiee (signup_requests verifiee pour ce numero ou issue compte_existant), essai demarre, paiement initie, ou export demande",
+      "source": "contre-revue P-3, hypothese Q-ESSAI-21 : il recoit l'essai normalement et sort du perimetre, ses donnees sont gardees",
+      "qa_cases": [
+        "QA-05-INSCRIT-PENDANT-PREAVIS",
+        "QA-05-PAYE-PENDANT-PREAVIS"
+      ]
+    }
+  ],
+  "dry_run_report": [
+    "total_candidats",
+    "par_motif_exclusion",
+    "perimetre_final",
+    "synchronises_30_jours",
+    "connectes_30_jours",
+    "avec_fermes",
+    "avec_rappels_ouverts"
+  ],
+  "per_account_transaction": {
+    "recheck_all_criteria": true,
+    "locks": [
+      "SELECT ... FROM users WHERE id = $1 FOR UPDATE",
+      "verrou consultatif checkout:<compte> de la facturation (ADR-013), pris avant l'effacement"
+    ],
+    "lock_busy": "verrou checkout occupe : item reporte, repris a la passe suivante",
+    "out_of_scope_status": "exclu",
+    "item_statuses": [
+      "a_traiter",
+      "efface",
+      "exclu",
+      "reporte"
+    ],
+    "idempotence": "un item efface ou exclu n'est jamais retraite ; une passe interrompue reprend aux items a_traiter et reporte",
+    "batch_size": 200
+  },
+  "backup": {
+    "max_age_hours": 24,
+    "on_resume": "reprise plus de 24 h apres la sauvegarde citee : arret, nouvelle sauvegarde complete exigee (nouvelle etiquette)",
+    "retention_days": 35,
+    "verify": "pgbackrest verify et info : l'etiquette existe, est complete et lisible"
+  },
+  "rollback": {
+    "steps": [
+      "1. Restaurer la sauvegarde citee par la passe sur une instance a part (pgBackRest, jamais sur la production)",
+      "2. Pour chaque compte a restaurer (liste des items efface de la passe, identifiants seulement) : extraire users, farms et leurs tables filles, consents, notification_preferences",
+      "3. En cas de conflit de numero : si le numero a ete repris par une nouvelle inscription, ne rien ecraser ; rapport au support, rattachement seulement avec l'accord ecrit de la personne",
+      "4. Reimport en production dans une transaction par compte : lignes remises (deleted_at = NULL, valeurs d'origine), nouvelles valeurs de sync_version pour que les mobiles les tirent au prochain pull, audit restore sans donnee personnelle",
+      "5. Fichiers d'export (exportsDir) : hors pgBackRest, non restaurables ; le noter dans le rapport (la personne peut redemander un export)",
+      "6. Item repasse a_traiter avec motif restaure, exclu des passes suivantes"
+    ],
+    "script": "accounts:purge-decouverte --restore --from-instance=<url> --run=<id> [--account=<id>] (DI-02)",
+    "rehearsal": [
+      "QA-05-ROLLBACK : repetition complete sur la pile de recette avant toute execution reelle (OPS-05)"
+    ]
+  },
+  "audit": {
+    "personal_data": false,
+    "fields": [
+      "run_id",
+      "user_id",
+      "item_status",
+      "reason",
+      "at",
+      "backup_label",
+      "po_approval_ref",
+      "criteria_version"
+    ]
+  }
+}

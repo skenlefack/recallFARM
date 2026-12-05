@@ -10,7 +10,8 @@
     "code",
     "plan",
     "duration_days",
-    "quotas"
+    "quotas",
+    "quota_period"
   ],
   "properties": {
     "kind": {
@@ -43,6 +44,10 @@
         "maximum": 100000
       },
       "description": "Quotas d'essai bornes, comptes sur toute la duree de l'essai et non par mois (revue m-12) : sms_per_month garde le nom du quota de la formule pour la comparaison, mais vaut ici le nombre de SMS pour tout l'essai, compte depuis started_at. D-11 point 7 : sms_per_month 10, farms 1, cameras 0."
+    },
+    "quota_period": {
+      "const": "essai",
+      "description": "Periode de comptage des quotas : toute la duree de l'essai, depuis started_at (revue n-2) ; jamais par mois."
     },
     "exclude_features": {
       "type": "array",
