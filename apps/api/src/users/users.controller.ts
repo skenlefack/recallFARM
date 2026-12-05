@@ -83,8 +83,8 @@ export class AuthController {
   @Throttle({ default: { limit: () => Math.max(10, Math.floor(config().throttleLimit / 30)), ttl: 60_000 } })
   @Post('otp/request')
   @HttpCode(200)
-  request(@Body() dto: OtpRequestDto) {
-    return this.auth.requestOtp(dto.phone);
+  request(@Body() dto: OtpRequestDto, @Req() req: Request) {
+    return this.auth.requestOtp(dto.phone, req.ip);
   }
 
   @Public()

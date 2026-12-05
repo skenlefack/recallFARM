@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { OPEN_PAYMENT_STATUSES } from '../billing/billing.constants';
+import { config } from '../config';
 import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from 'prom-client';
 
 /** Channels reported even when empty, so that the series exist (a missing series hides an alert). */
@@ -97,6 +98,20 @@ export class MetricsService {
     registers: [this.registry],
   });
 
+  /** SEC-01 C01 (BE-07): POST /auth/otp/request refused or turned into a decoy by an abuse guard. reason is a closed vocabulary (never a number or an IP). */
+  readonly otpRefusals = new Counter({
+    name: 'rf_otp_request_refusals_total',
+    help: 'Demandes de code OTP refusees ou transformees en code leurre, par motif (ip_1h, ip_24h, prefix_1h, prefix_24h, new_number_budget)',
+    labelNames: ['reason'] as const,
+    registers: [this.registry],
+  });
+  /** SIG-L20: budget consumed by the SMS sent to numbers WITHOUT an account (compare with rf_otp_new_number_budget_cap; alert at 80 %). */
+  readonly otpNewNumberSms = new Counter({
+    name: 'rf_otp_new_number_sms_total',
+    help: 'SMS d OTP comptes dans le budget journalier des numeros sans compte (SIG-L20)',
+    registers: [this.registry],
+  });
+
   /** Collections that failed (bounded SQL error or timeout), per gauge: a silent series must be visible (alert on it). */
   readonly collectFailures = new Counter({
     name: 'rf_metrics_collect_failures_total',
@@ -115,6 +130,16 @@ export class MetricsService {
     for (const action of ['routage_remplace', 'arret_global', 'reprise_globale', 'suspension', 'reprise', 'activation']) this.paymentAdminChanges.inc({ action }, 0);
     // The breaker alert (increase over refusals by cause) must see the very first refusal.
     this.paymentRefusals.inc({ rule: 'PAY-SUSPENDED', cause: 'disjoncteur' }, 0);
+    for (const reason of ['ip_1h', 'ip_24h', 'prefix_1h', 'prefix_24h', 'new_number_budget']) this.otpRefusals.inc({ reason }, 0);
+    this.otpNewNumberSms.inc(0);
+    new Gauge({
+      name: 'rf_otp_new_number_budget_cap',
+      help: 'Plafond journalier configure des SMS d OTP vers des numeros sans compte (OTP_NEW_NUMBER_SMS_DAILY_CAP)',
+      registers: [this.registry],
+      collect() {
+        this.set(config().otpNewNumberSmsDailyCap);
+      },
+    });
     // Gauges computed at collection time: read-only, bounded SQL, never fatal for the scrape.
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;

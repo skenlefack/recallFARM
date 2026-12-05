@@ -32,7 +32,7 @@ l'adresse publique.
 Le gateway nginx repond **404** a `/v1/metrics` (insensible a la casse, `/` final, doubles barres) : les metriques ne
 sont joignables que par le reseau interne.
 
-## Alertes (prometheus/alerts.yml : 39 regles, toutes testees par `promtool test rules`, bornes `for:` comprises)
+## Alertes (prometheus/alerts.yml : 41 regles, toutes testees par `promtool test rules`, bornes `for:` comprises)
 | Groupe | Alertes | Gravite |
 |---|---|---|
 | disponibilite | ApiDown (interne), PublicEndpointDown (publique), ProbeAbsent, TargetDown, ApiMetricsDown, PostgresDown, PostgresExporterAbsent, TlsCertificateExpiresSoon (< 14 j, sonde publique), DiskUsageHigh (> 75 %) | critical/warning |

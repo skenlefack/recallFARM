@@ -127,6 +127,13 @@ export function loadConfig() {
     otpIpMaxFails: bounded('OTP_IP_MAX_FAILS', env.OTP_IP_MAX_FAILS, 100, 1, 100_000),
     /** Nombre de PROXYS de la pile devant l'API (le gateway nginx = 1) dont on croit X-Forwarded-For : jamais `true`, jamais de confiance illimitee. 0 = API exposee directement. */
     trustProxyHops: bounded('TRUST_PROXY_HOPS', env.TRUST_PROXY_HOPS, 1, 0, 5),
+    /** SEC-01 C01 (BE-07) : POST /auth/otp/request par IP (/64 en IPv6) et par prefixe (/24, /48), SIG-L08 a L11. */
+    otpReqPerIpHour: bounded('OTP_REQ_PER_IP_1H', env.OTP_REQ_PER_IP_1H, 10, 1, 1_000_000),
+    otpReqPerIpDay: bounded('OTP_REQ_PER_IP_24H', env.OTP_REQ_PER_IP_24H, 30, 1, 1_000_000),
+    otpReqPerPrefixHour: bounded('OTP_REQ_PER_PREFIX_1H', env.OTP_REQ_PER_PREFIX_1H, 60, 1, 1_000_000),
+    otpReqPerPrefixDay: bounded('OTP_REQ_PER_PREFIX_24H', env.OTP_REQ_PER_PREFIX_24H, 300, 1, 10_000_000),
+    /** SIG-L20 : SMS d'OTP par jour vers des numeros SANS compte, tous confondus ; au-dela : code leurre, meme reponse. */
+    otpNewNumberSmsDailyCap: bounded('OTP_NEW_NUMBER_SMS_DAILY_CAP', env.OTP_NEW_NUMBER_SMS_DAILY_CAP, 600, 0, 10_000_000),
     otpIpWindowS: bounded('OTP_IP_WINDOW_S', env.OTP_IP_WINDOW_S, 3600, 60, 86_400),
     inboundSecret: env.INBOUND_SECRET || '',
     /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */

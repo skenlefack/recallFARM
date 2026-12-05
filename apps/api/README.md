@@ -264,4 +264,11 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - `provisional_user_id` (OTP verify) is accepted but ignored: no account is merged without proof of possession (security review v5, B1). Invited or imported accounts are claimed by the OTP of their own number.
 - Access matrix (PROVISIONAL, Q-SEC-02): `AccessService.canAccessFarm(user, farm, 'read' | 'write' | 'configure' | 'delete')` and `assertOrgManager(user, org, 'read' | 'write')`. `support` is read only; settings (`PUT /farms/:id/settings`) are for the owner and the org admin; the farm itself is deleted and moved (`organisation_id`) by its owner only; nobody grants, edits or removes a role above their own, and the last admin stays. `GET /organisations/:id/members` only returns user_id and phone to managers.
 
+**OTP request budget (SEC-01 C01, BE-07).** `POST /auth/otp/request` sends a real SMS to any number of a served country, so it has a global
+budget: `OTP_NEW_NUMBER_SMS_DAILY_CAP` (default 600/day, SIG-L20) counts the SMS sent to numbers WITHOUT an account; beyond it the answer stays
+`{ sent: true }` with a stored decoy code and NO SMS (no enumeration). Existing accounts never use it. Per IP (IPv6 /64) and per prefix (IPv4 /24, IPv6 /48):
+`OTP_REQ_PER_IP_1H/24H`, `OTP_REQ_PER_PREFIX_1H/24H` (10/30/60/300), 429 for everybody. Counters are atomic (Redis INCR; per-process memory without Redis).
+Metrics `rf_otp_request_refusals_total{reason}`, `rf_otp_new_number_sms_total`, `rf_otp_new_number_budget_cap`; alerts `OtpNewNumberBudget80` (80 %) and
+`OtpNewNumberBudgetExhausted`. Code: `src/users/otp-abuse.ts`. Table of limits: docs/security/modele-menace-inscription-purge.md (branch feat/P1.4-securite).
+
 **Accepted risk (OTP lock hijack).** The per-number OTP lock (5 wrong codes: 15 min, 1 h, 24 h) lets a third party who knows a number lock that account by sending wrong codes (targeted denial of service). Proposed mitigation, not coded: lock per number AND per device/IP, and a simple challenge (CAPTCHA/question) on USSD before the 24 h step. Locks are logged (`OTP verrouille`); administration can release an account. See ADR-012.

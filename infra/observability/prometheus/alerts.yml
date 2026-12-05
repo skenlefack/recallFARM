@@ -297,6 +297,23 @@ groups:
         annotations:
           summary: "Un administrateur a modifie le routage des paiements ou un agregateur"
           action: "Console > Notifications et journal du routage ou de l'agregateur (le detail et le motif y sont)"
+      - alert: OtpNewNumberBudget80
+        # SEC-01 C01 (BE-07, SIG-L20) : SMS d'OTP vers des numeros SANS compte, budget journalier OTP_NEW_NUMBER_SMS_DAILY_CAP (defaut 600).
+        # Compteur par instance (sum) ; plafond identique sur toutes (max). Fenetre glissante 24 h, proche de la fenetre fixe du budget.
+        expr: sum(increase(rf_otp_new_number_sms_total[24h])) >= 0.8 * max(rf_otp_new_number_budget_cap)
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Le budget journalier des SMS de connexion vers des numeros sans compte est consomme a 80 % ou plus : pompage de SMS possible"
+          action: "Regarder rf_otp_request_refusals_total par motif et les journaux (Loki, service Auth) : IP et prefixes ; au budget atteint, les inconnus recoivent un code leurre, les comptes existants non"
+      - alert: OtpNewNumberBudgetExhausted
+        # Au-dela du budget : plus aucun SMS vers un numero sans compte (inscription par OTP mobile comprise) jusqu'a la fin de la fenetre.
+        expr: sum(increase(rf_otp_request_refusals_total{reason="new_number_budget"}[10m])) > 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "Budget journalier des SMS vers des numeros sans compte epuise : les nouveaux numeros ne recoivent plus de code"
+          action: "Attaque ou campagne ? Si campagne legitime, relever OTP_NEW_NUMBER_SMS_DAILY_CAP (variable d'environnement, redemarrage) ; sinon bloquer l'IP/le prefixe a la passerelle"
       - alert: RemindersRecomputeFailing
         # Le compteur doit etre initialise a 0 au demarrage de l'API (sinon increase() rate le premier echec).
         expr: increase(rf_reminders_recompute_failures_total[30m]) > 0

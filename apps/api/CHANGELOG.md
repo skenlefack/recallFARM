@@ -1,5 +1,20 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 BE-07 budget des SMS d'OTP (SEC-01 C01, branche fix/P1.4-be07-budget-otp)
+
+### A verifier avant la mise a jour
+- Nouvelles variables (toutes optionnelles, defauts du tableau SIG-L08 a L11 et L20) : `OTP_NEW_NUMBER_SMS_DAILY_CAP` (600),
+  `OTP_REQ_PER_IP_1H` (10), `OTP_REQ_PER_IP_24H` (30), `OTP_REQ_PER_PREFIX_1H` (60), `OTP_REQ_PER_PREFIX_24H` (300).
+  A relever avant une campagne (session de groupe derriere une meme IP, CGNAT) ; redemarrage de l'API.
+- Les compteurs vivent dans Redis (`REDIS_URL`) : sans Redis (memoire du processus) le budget est par instance.
+
+### Corrections de securite
+- `POST /v1/auth/otp/request` : budget journalier des SMS vers les numeros SANS compte ; au-dela, code leurre stocke et MEME
+  reponse `{ sent: true, retry_after_s: 60 }`, aucun SMS (aucune enumeration). Un compte existant ne consomme jamais ce budget.
+- Limites par adresse IP (IPv4 entiere, IPv6 /64) et par prefixe (IPv4 /24, IPv6 /48), 429 `RATE_LIMITED` identique pour tous.
+- Metriques `rf_otp_request_refusals_total{reason}` (ip_1h, ip_24h, prefix_1h, prefix_24h, new_number_budget), `rf_otp_new_number_sms_total`,
+  `rf_otp_new_number_budget_cap` ; alertes `OtpNewNumberBudget80` et `OtpNewNumberBudgetExhausted`.
+
 ## Non publie — P1.3 integrations MboaSMS (branche feat/P1.3-integrations-mboasms)
 
 ### A verifier avant la mise a jour
