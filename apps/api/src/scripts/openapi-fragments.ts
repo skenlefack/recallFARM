@@ -94,7 +94,7 @@ export function mergeFragment(doc: OpenApiDoc, given: OpenApiDoc, files: Readonl
   const copied = new Set<string>();
   for (const { method, path } of fragmentOperations(fragment)) {
     const summary = SUMMARY_FROM_FRAGMENT.has(`${method} ${path}`);
-    const src = fragment.paths[path]?.[method] as Operation | undefined;
+    const src = fragment.paths[path][method] as Operation;
     const dst = out.paths[path]?.[method] as Operation | undefined;
     if (!dst) throw new Error(`openapi-fragments: ${method.toUpperCase()} ${path} absent du document genere`);
     if (src['x-roles']) dst['x-roles'] = [...src['x-roles']];
