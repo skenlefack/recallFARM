@@ -54,6 +54,8 @@ const MUST_RULES = [
   { key: 'POST /v1/admin/payments/{id}/manual-refund 409', rule: 'PAY-REFUND-KEEP-CHANGED', schema: '#/components/schemas/RefundKeepChangedErrorView' },
   { key: 'POST /v1/admin/payments/{id}/manual-refund 409', rule: 'PAY-REFUND-REF-USED', schema: '#/components/schemas/RefundRefUsedErrorView' },
   { key: 'PUT /v1/admin/payment-routing 409', rule: 'PAY-ROUTE-STALE' },
+  // m-6: its own view from the fragment 0.6.4 on (until the branch carries it, the anyOf with ErrorView of the 409 still applies above)
+  { key: 'POST /v1/admin/payment-aggregators/{code}/tests 409', rule: 'PAY-AGG-TEST-IN-PROGRESS', schema: '#/components/schemas/AggregatorTestInProgressErrorView', since: 'AggregatorTestInProgressErrorView' },
   // Q-PAY-33: details.method and details.missing (the capabilities the client did not declare)
   {
     key: 'POST /v1/subscriptions/checkout 422', rule: 'PAY-CLIENT-CAPABILITY',
@@ -86,10 +88,18 @@ test("les codes d'erreur du contrat sont vus, chacun conforme a son propre schem
     const seen = captured.filter((c) => keyOf(c) === r.key && c.body?.error?.details?.rule === r.rule);
     assert.ok(seen.length > 0, `code non vu : ${r.rule} sur ${r.key}`);
     for (const c of seen) {
-      if (r.schema) assert.deepEqual(V.errors(c.body, { $ref: r.schema }), [], `${r.rule} : ${r.schema}`);
+      if (r.schema && (!r.since || F.components.schemas[r.since])) assert.deepEqual(V.errors(c.body, { $ref: r.schema }), [], `${r.rule} : ${r.schema}`);
       if (r.check) assert.ok(r.check(c.body.error.details), `${r.rule} : details ${JSON.stringify(c.body.error.details)}`);
     }
   }
+});
+
+test('BE-A02-17 : un rapport relu du paiement porte replayed: true, un rapport enregistre jamais', { skip }, () => {
+  assert.ok(!missing, 'CI : aucune capture');
+  const reports = captured.filter((c) => keyOf(c) === 'POST /v1/admin/payment-aggregators/{code}/tests 200');
+  assert.ok(reports.some((c) => c.body.replayed === true && c.body.steps?.[0]?.latency_ms === 0), 'aucun rapport relu (replayed) capture');
+  // a recorded report has its timing (latency_ms of a real call); a read-back one is the only one flagged
+  for (const c of reports.filter((x) => x.body.replayed !== undefined)) assert.equal(c.body.replayed, true);
 });
 
 test("GET /v1/plans est capture avec l'en-tete des capacites du client (Q-PAY-33)", { skip }, () => {

@@ -1,7 +1,7 @@
 // M-1 (BE-A02-10) : e2e puis controle des reponses reelles contre le fragment de contrat du paiement.
 //
 //   npm run test:e2e [-- <arguments jest>]   tous les e2e, reponses capturees dans RF_CONTRACT_CAPTURE, puis le controle
-//   npm run test:contract                    seulement les e2e qui capturent (payment-a02, payment-refund-keep, payment-routing), puis le controle
+//   npm run test:contract                    seulement les e2e qui capturent (payment-a02, payment-refund-keep, payment-routing, payment-test-version), puis le controle
 //
 // RF_CONTRACT_CAPTURE (repertoire, defaut var/contract-capture) est vide au depart : une capture d'un autre jour ne valide jamais rien. Seul un
 // sous-repertoire de apps/api/var/ est accepte (sinon refus avant tout lancement, rien n'est supprime).
@@ -17,7 +17,7 @@ import { captureDir, isSubset } from './e2e-args.mjs';
 const API = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const JEST = require.resolve('jest/bin/jest');
-const CAPTURE_SPECS = ['test/payment-a02.e2e-spec.ts', 'test/payment-refund-keep.e2e-spec.ts', 'test/payment-routing.e2e-spec.ts'];
+const CAPTURE_SPECS = ['test/payment-a02.e2e-spec.ts', 'test/payment-refund-keep.e2e-spec.ts', 'test/payment-routing.e2e-spec.ts', 'test/payment-test-version.e2e-spec.ts'];
 const IN_CI = !!process.env.CI && process.env.CI !== 'false' && process.env.CI !== '0';
 
 const args = process.argv.slice(2);

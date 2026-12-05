@@ -121,6 +121,8 @@ export interface AdminTestReport {
   ran_by: string;
   payment_id: string | null;
   steps: ReportStep[];
+  /** BE-A02-17 (contract 0.6.5): only on a paid test report READ BACK from the payment (never recorded); absent on a recorded report. */
+  replayed?: true;
 }
 
 /** Copies only the contract keys of a step: whatever an AggStep may carry later, no text leaves. */
@@ -184,7 +186,7 @@ export class AdminTestRunner {
         if ('stored' in r) return r.stored;
         if (r.replayed) {
           const step = reportStep(r.step);
-          return { id: dto.id, kind: dto.kind, version: dto.version, sha256: v.sha256, passed: step.ok, ran_at: r.ran_at.toISOString(), ran_by: actor.id, payment_id: r.payment_id, steps: [step] };
+          return { id: dto.id, kind: dto.kind, version: dto.version, sha256: v.sha256, passed: step.ok, ran_at: r.ran_at.toISOString(), ran_by: actor.id, payment_id: r.payment_id, steps: [step], replayed: true };
         }
         paymentId = r.payment_id;
         steps = [reportStep(r.step)];

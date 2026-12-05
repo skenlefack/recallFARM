@@ -6,7 +6,11 @@
  * The aggregator is FAKE (replaced fetch of the registry): nothing leaves the process.
  */
 import { createHmac, randomUUID } from 'crypto';
+import { ContractCapture } from './contract-capture';
 import { API, as, bootSecStack, markValidatorComplete, randomSecret, s03Descriptor, SecStack, Who } from './sec-paiement-boot';
+
+/** M-1, BE-A02-17: the 409 PAY-AGG-TEST-IN-PROGRESS and the 200 read back from the payment are checked against the fragment (test:contract). */
+const capture = new ContractCapture('payment-test-version');
 
 const CODE = 'cycle';
 const R = '/v1/admin/payment-routing';
@@ -64,6 +68,7 @@ beforeAll(async () => {
 }, 240_000);
 
 afterAll(async () => {
+  capture.flush();
   restore?.();
   await s?.close();
 });
@@ -206,7 +211,7 @@ describe('BE-A02-16: a paid test on an approved version', () => {
       const first = post().then((r) => r);
       await atRecord;
       expect((await row(id)).status).not.toBe('initie'); // the outcome is settled, the report not written yet
-      retry = await post();
+      retry = capture.keep('post', `${API}/${CODE}/tests`, await post());
       go();
       winner = await first;
     } finally {
@@ -220,8 +225,30 @@ describe('BE-A02-16: a paid test on an approved version', () => {
     expect(winner.status).toBe(200);
     expect(winner.body).toMatchObject({ id, payment_id: id, passed: false, steps: [expect.objectContaining({ name: 'initiate', ok: false })] });
     // afterwards: the stored report, the real one
-    const again = await post();
+    const again = capture.keep('post', `${API}/${CODE}/tests`, await post());
     expect([again.status, again.body]).toEqual([200, winner.body]);
+    expect(again.body).not.toHaveProperty('replayed'); // a recorded report
     expect(hosts.length).toBe(calls + 1);
+  });
+
+  it('BE-A02-17: a paid test long gone (beyond the grace, out of initie) without a report: 200 read back from the payment with replayed: true, never recorded, no call', async () => {
+    const E = await s.login('+237690091005', ['platform_admin']);
+    const id = randomUUID();
+    // what a crash between the outcome and the report leaves, taken over by the status poll: a_verifier, outcome and error code recorded
+    await s.db.query(
+      `INSERT INTO payments (id, payer_type, payer_id, purpose, amount_minor, currency, method, phone, status, created_by, connector, connector_version, country, raw, created_at)
+       VALUES ($1, 'user', $2, 'test', 1, 'XAF', 'orange_money', '+237690000001', 'a_verifier', $2, $3, 2, 'CM', $4::jsonb, now() - interval '10 minutes')`,
+      [id, E.id, CODE, JSON.stringify({ outcome: 'inconnu', error_code: 'timeout' })],
+    );
+    const calls = hosts.length;
+    const body = { id, kind: 'paiement_plafonne', version: 2, method: 'orange_money', phone: '+237690000001', country: 'CM', amount: { amount_minor: 1, currency: 'XAF' } };
+    const r = capture.keep('post', `${API}/${CODE}/tests`, await s.http.post(`${API}/${CODE}/tests`).set(as(E)).send(body));
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ id, kind: 'paiement_plafonne', version: 2, passed: false, ran_by: E.id, payment_id: id, replayed: true, steps: [{ name: 'initiate', ok: false, outcome: 'inconnu', latency_ms: 0, error: 'delai' }] });
+    expect(hosts.length).toBe(calls);
+    expect((await s.db.query(`SELECT count(*)::int AS n FROM payment_aggregator_tests WHERE request_id = $1`, [id])).rows[0].n).toBe(0);
+    const list = (await s.http.get(`${API}/${CODE}/tests`).set(as(E)).expect(200)).body.data as Array<{ id: string; replayed?: boolean }>;
+    expect(list.find((t) => t.id === id)).toBeUndefined();
+    expect(list.every((t) => t.replayed === undefined)).toBe(true);
   });
 });

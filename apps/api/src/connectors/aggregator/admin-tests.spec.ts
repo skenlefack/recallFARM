@@ -57,7 +57,9 @@ describe('m-6 : un essai paye deja lance n est jamais enregistre depuis un rejeu
     const stored = { id: TEST_ID, kind: 'paiement_plafonne', version: 1, sha256: 'f'.repeat(64), passed: false, ran_at: '2026-12-04T09:59:59.000Z', ran_by: ADMIN.id, payment_id: TEST_ID, steps: [] } as AdminTestReport;
     (t.ports.testCheckout as jest.Mock).mockRejectedValue(busy());
     t.ports.replay = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(stored).mockResolvedValue(null);
-    await expect(t.runner.run('nokash', dto, ADMIN)).resolves.toBe(stored);
+    const fromStore = await t.runner.run('nokash', dto, ADMIN);
+    expect(fromStore).toBe(stored);
+    expect(fromStore).not.toHaveProperty('replayed'); // BE-A02-17: a recorded report never carries the flag
     await expect(t.runner.run('nokash', dto, ADMIN)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-AGG-TEST-IN-PROGRESS' } } });
     (t.ports.testCheckout as jest.Mock).mockRejectedValue(new AppError('CONFLICT', 'autre', { details: { rule: 'PAY-IDEMPOTENCY' } }));
     await expect(t.runner.run('nokash', dto, ADMIN)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-IDEMPOTENCY' } } });
@@ -69,7 +71,7 @@ describe('m-6 : un essai paye deja lance n est jamais enregistre depuis un rejeu
     const ranAt = new Date('2026-12-04T08:00:00Z');
     (t.ports.testCheckout as jest.Mock).mockResolvedValue({ payment_id: TEST_ID, status: 'confirme', replayed: true, ran_at: ranAt, step: storedInitiationStep({ outcome: 'accepte' }) });
     const r = await t.runner.run('nokash', dto, ADMIN);
-    expect(r).toEqual({ id: TEST_ID, kind: 'paiement_plafonne', version: 1, sha256: 'f'.repeat(64), passed: true, ran_at: ranAt.toISOString(), ran_by: ADMIN.id, payment_id: TEST_ID, steps: [{ name: 'initiate', ok: true, outcome: 'accepte', latency_ms: 0, rule_index: null, error: null }] });
+    expect(r).toEqual({ id: TEST_ID, kind: 'paiement_plafonne', version: 1, sha256: 'f'.repeat(64), passed: true, ran_at: ranAt.toISOString(), ran_by: ADMIN.id, payment_id: TEST_ID, steps: [{ name: 'initiate', ok: true, outcome: 'accepte', latency_ms: 0, rule_index: null, error: null }], replayed: true });
     expect(t.ports.record).not.toHaveBeenCalled();
   });
 

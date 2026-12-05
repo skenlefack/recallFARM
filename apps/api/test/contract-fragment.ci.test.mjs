@@ -30,5 +30,5 @@ test('CI=true sans RF_CONTRACT_CAPTURE : le controle ECHOUE', () => {
 test('en local sans capture : saute (rien a valider), sans echec', () => {
   const r = check({});
   assert.equal(r.status, 0, r.stdout);
-  assert.match(r.stdout, /# skipped 3/);
+  assert.match(r.stdout, /# skipped 4/);
 });
