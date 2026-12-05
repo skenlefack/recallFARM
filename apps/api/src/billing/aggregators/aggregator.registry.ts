@@ -241,8 +241,9 @@ export class PaymentRegistry implements OnModuleInit, OnModuleDestroy {
   private publishMetrics(s: RegistrySnapshot): void {
     this.metrics?.paymentAggregatorsUnavailable.set([...s.aggregators.values()].filter((a) => a.unavailable).length);
     this.metrics?.paymentWithoutRoute.set(this.noRoute(s) ? 1 : 0);
-    // Every loaded aggregator has its R7 series at 0: increase() must see the first refused payment page of a connector.
-    for (const code of s.aggregators.keys()) this.metrics?.paymentRedirectRefused.inc({ connector: code }, 0);
+    // Every code the registry knows (loaded, draft, suspended, archived; also on a closed snapshot) has its R7 series at 0 after each rebuild:
+    // a counter that first appears at 1 leaves increase(), hence the critical alert PaymentRedirectRefused, blind to the first refusal (m-5).
+    for (const code of new Set([...s.aggregators.keys(), ...s.knownCodes])) this.metrics?.paymentRedirectRefused.inc({ connector: code }, 0);
   }
 
   /** Connector mode and nothing routes payments: the file routes nothing and the table is empty. The checkout is closed (PAY-SUSPENDED). */
