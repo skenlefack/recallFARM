@@ -1,0 +1,244 @@
+{
+  "version": 1,
+  "note": "ADR-018 annexe A (D-11, EF-ABO-02, RG-ABO-01). Groupe state : statut des droits a un instant, lu a l'identique par l'API (TypeScript) et le mobile (Dart) ; entree = { now, grants[] } (grants = droits du compte et de ses organisations, tels que signes dans le jeton de droits), sortie comparee champ par champ. Groupe trial_window : serveur seulement (server_only, TypeScript) car Dart n'a pas de base de fuseaux IANA (Q-PAR-SPEC-04) ; le mobile recoit expires_at et last_day calcules. Instants d'entree en ISO 8601 avec decalage ; instants de sortie en UTC avec millisecondes (toISOString / toIso8601String). Codes de formule repris du pack global (pro, structure) ou fictifs : le code ne connait ni pays ni espece.",
+  "state": [
+    {
+      "name": "A5 aucun droit : lecture seule sans formule ni date",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [],
+      "expected": { "status": "lecture_seule", "plan": null, "read_only": true, "ends_at": null, "read_only_since": null, "grant": null }
+    },
+    {
+      "name": "A1 essai en cours",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [{ "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-20T23:00:00Z", "grace_until": null }],
+      "expected": { "status": "essai", "plan": "pro", "read_only": false, "ends_at": "2026-12-20T23:00:00.000Z", "read_only_since": null, "grant": 0 }
+    },
+    {
+      "name": "A1 essai : l'instant de fin est exclu (intervalle semi-ouvert)",
+      "now": "2026-12-20T23:00:00Z",
+      "grants": [{ "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-20T23:00:00Z", "grace_until": null }],
+      "expected": { "status": "lecture_seule", "plan": "pro", "read_only": true, "ends_at": null, "read_only_since": "2026-12-20T23:00:00.000Z", "grant": 0 }
+    },
+    {
+      "name": "A1 essai : une milliseconde avant la fin, encore en essai",
+      "now": "2026-12-20T22:59:59.999Z",
+      "grants": [{ "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-20T23:00:00Z", "grace_until": null }],
+      "expected": { "status": "essai", "plan": "pro", "read_only": false, "ends_at": "2026-12-20T23:00:00.000Z", "read_only_since": null, "grant": 0 }
+    },
+    {
+      "name": "A1 essai : jamais de grace, grace_until ignore",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [{ "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-19T23:00:00Z", "grace_until": "2026-12-26T23:00:00Z" }],
+      "expected": { "status": "lecture_seule", "plan": "pro", "read_only": true, "ends_at": null, "read_only_since": "2026-12-19T23:00:00.000Z", "grant": 0 }
+    },
+    {
+      "name": "A1 essai suspendu avant sa fin : lecture seule, debut inconnu (fin future)",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [{ "kind": "essai", "plan": "pro", "rank": 1, "state": "suspendu", "expires_at": "2026-12-22T23:00:00Z", "grace_until": null }],
+      "expected": { "status": "lecture_seule", "plan": "pro", "read_only": true, "ends_at": null, "read_only_since": null, "grant": 0 }
+    },
+    {
+      "name": "A1 essai sans fin (donnee invalide) : termine, fin inconnue",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [{ "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": null, "grace_until": null }],
+      "expected": { "status": "lecture_seule", "plan": "pro", "read_only": true, "ends_at": null, "read_only_since": null, "grant": 0 }
+    },
+    {
+      "name": "A1 instant avec decalage : compare comme un instant (+01:00)",
+      "now": "2026-12-20T23:30:00Z",
+      "grants": [{ "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-21T00:00:00+01:00", "grace_until": null }],
+      "expected": { "status": "lecture_seule", "plan": "pro", "read_only": true, "ends_at": null, "read_only_since": "2026-12-20T23:00:00.000Z", "grant": 0 }
+    },
+    {
+      "name": "A2 paye actif",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [{ "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2027-01-15T10:00:00Z", "grace_until": "2027-01-22T10:00:00Z" }],
+      "expected": { "status": "actif", "plan": "pro", "read_only": false, "ends_at": "2027-01-15T10:00:00.000Z", "read_only_since": null, "grant": 0 }
+    },
+    {
+      "name": "A2 paye en grace (RG-ABO-01)",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [{ "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-18T10:00:00Z", "grace_until": "2026-12-25T10:00:00Z" }],
+      "expected": { "status": "grace", "plan": "pro", "read_only": false, "ends_at": "2026-12-25T10:00:00.000Z", "read_only_since": null, "grant": 0 }
+    },
+    {
+      "name": "A2 paye apres la grace : lecture seule (D-11, plus de retour a une formule gratuite)",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [{ "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-01T10:00:00Z", "grace_until": "2026-12-08T10:00:00Z" }],
+      "expected": { "status": "lecture_seule", "plan": "pro", "read_only": true, "ends_at": null, "read_only_since": "2026-12-08T10:00:00.000Z", "grant": 0 }
+    },
+    {
+      "name": "A2 paye suspendu par la facturation apres la grace : lecture seule depuis la fin de grace",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [{ "kind": "paye", "plan": "pro", "rank": 1, "state": "suspendu", "expires_at": "2026-12-01T10:00:00Z", "grace_until": "2026-12-08T10:00:00Z" }],
+      "expected": { "status": "lecture_seule", "plan": "pro", "read_only": true, "ends_at": null, "read_only_since": "2026-12-08T10:00:00.000Z", "grant": 0 }
+    },
+    {
+      "name": "A2 paye sans echeance (licence) : actif sans fin",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [{ "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": null, "grace_until": null }],
+      "expected": { "status": "actif", "plan": "pro", "read_only": false, "ends_at": null, "read_only_since": null, "grant": 0 }
+    },
+    {
+      "name": "A2 paye echu sans grace : lecture seule depuis l'echeance",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [{ "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-19T00:00:00Z", "grace_until": null }],
+      "expected": { "status": "lecture_seule", "plan": "pro", "read_only": true, "ends_at": null, "read_only_since": "2026-12-19T00:00:00.000Z", "grant": 0 }
+    },
+    {
+      "name": "A2 paye cloture avec une echeance future : lecture seule, date inconnue",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [{ "kind": "paye", "plan": "pro", "rank": 1, "state": "cloture", "expires_at": "2027-01-15T10:00:00Z", "grace_until": "2027-01-22T10:00:00Z" }],
+      "expected": { "status": "lecture_seule", "plan": "pro", "read_only": true, "ends_at": null, "read_only_since": null, "grant": 0 }
+    },
+    {
+      "name": "A3 essai et paye du meme rang : le paye l'emporte",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [
+        { "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-22T23:00:00Z", "grace_until": null },
+        { "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-21T10:00:00Z", "grace_until": "2026-12-28T10:00:00Z" }
+      ],
+      "expected": { "status": "actif", "plan": "pro", "read_only": false, "ends_at": "2026-12-21T10:00:00.000Z", "read_only_since": null, "grant": 1 }
+    },
+    {
+      "name": "A3 le rang l'emporte : essai et organisation au rang superieur active",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [
+        { "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-22T23:00:00Z", "grace_until": null },
+        { "kind": "paye", "plan": "structure", "rank": 2, "state": "en_cours", "expires_at": "2027-06-01T00:00:00Z", "grace_until": "2027-06-08T00:00:00Z" }
+      ],
+      "expected": { "status": "actif", "plan": "structure", "read_only": false, "ends_at": "2027-06-01T00:00:00.000Z", "read_only_since": null, "grant": 1 }
+    },
+    {
+      "name": "A3 le rang passe avant la phase : rang superieur en grace contre essai au rang inferieur",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [
+        { "kind": "paye", "plan": "structure", "rank": 2, "state": "en_cours", "expires_at": "2026-12-18T00:00:00Z", "grace_until": "2026-12-25T00:00:00Z" },
+        { "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-22T23:00:00Z", "grace_until": null }
+      ],
+      "expected": { "status": "grace", "plan": "structure", "read_only": false, "ends_at": "2026-12-25T00:00:00.000Z", "read_only_since": null, "grant": 0 }
+    },
+    {
+      "name": "A3 meme rang, deux payes : actif avant grace",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [
+        { "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-18T00:00:00Z", "grace_until": "2026-12-30T00:00:00Z" },
+        { "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-21T00:00:00Z", "grace_until": "2026-12-28T00:00:00Z" }
+      ],
+      "expected": { "status": "actif", "plan": "pro", "read_only": false, "ends_at": "2026-12-21T00:00:00.000Z", "read_only_since": null, "grant": 1 }
+    },
+    {
+      "name": "A3 meme rang, payes actifs : la fin la plus tardive, sans fin en premier",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [
+        { "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2027-02-01T00:00:00Z", "grace_until": null },
+        { "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": null, "grace_until": null },
+        { "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2027-03-01T00:00:00Z", "grace_until": null }
+      ],
+      "expected": { "status": "actif", "plan": "pro", "read_only": false, "ends_at": null, "read_only_since": null, "grant": 1 }
+    },
+    {
+      "name": "A3 egalite parfaite : le premier indice",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [
+        { "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2027-02-01T00:00:00Z", "grace_until": null },
+        { "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2027-02-01T00:00:00Z", "grace_until": null }
+      ],
+      "expected": { "status": "actif", "plan": "pro", "read_only": false, "ends_at": "2027-02-01T00:00:00.000Z", "read_only_since": null, "grant": 0 }
+    },
+    {
+      "name": "A4 tout est termine : formule du droit termine le plus tard",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [
+        { "kind": "paye", "plan": "structure", "rank": 2, "state": "en_cours", "expires_at": "2026-11-28T00:00:00Z", "grace_until": "2026-12-05T00:00:00Z" },
+        { "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-10T23:00:00Z", "grace_until": null }
+      ],
+      "expected": { "status": "lecture_seule", "plan": "pro", "read_only": true, "ends_at": null, "read_only_since": "2026-12-10T23:00:00.000Z", "grant": 1 }
+    },
+    {
+      "name": "A4 fins egales : le rang le plus haut",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [
+        { "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-10T23:00:00Z", "grace_until": null },
+        { "kind": "paye", "plan": "structure", "rank": 2, "state": "en_cours", "expires_at": "2026-12-03T23:00:00Z", "grace_until": "2026-12-10T23:00:00Z" }
+      ],
+      "expected": { "status": "lecture_seule", "plan": "structure", "read_only": true, "ends_at": null, "read_only_since": "2026-12-10T23:00:00.000Z", "grant": 1 }
+    },
+    {
+      "name": "A4 une fin inconnue passe apres une fin connue",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [
+        { "kind": "essai", "plan": "structure", "rank": 2, "state": "en_cours", "expires_at": null, "grace_until": null },
+        { "kind": "paye", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-01T00:00:00Z", "grace_until": "2026-12-08T00:00:00Z" }
+      ],
+      "expected": { "status": "lecture_seule", "plan": "pro", "read_only": true, "ends_at": null, "read_only_since": "2026-12-08T00:00:00.000Z", "grant": 1 }
+    },
+    {
+      "name": "A4 la fin la plus tardive est future (cloture) : formule de ce droit, date inconnue",
+      "now": "2026-12-20T12:00:00Z",
+      "grants": [
+        { "kind": "essai", "plan": "pro", "rank": 1, "state": "en_cours", "expires_at": "2026-12-10T23:00:00Z", "grace_until": null },
+        { "kind": "paye", "plan": "structure", "rank": 2, "state": "cloture", "expires_at": "2027-01-10T00:00:00Z", "grace_until": null }
+      ],
+      "expected": { "status": "lecture_seule", "plan": "structure", "read_only": true, "ends_at": null, "read_only_since": null, "grant": 1 }
+    }
+  ],
+  "trial_window": [
+    {
+      "name": "B1 fuseau a +01:00 : dernier jour = date locale du debut + duree, fin a minuit local le lendemain",
+      "input": { "started_at": "2026-12-15T10:00:00Z", "duration_days": 5, "timezone": "Africa/Douala" },
+      "expected": { "last_day": "2026-12-20", "expires_at": "2026-12-20T23:00:00.000Z" }
+    },
+    {
+      "name": "B1 juste apres minuit local : la date locale change avant la date UTC",
+      "input": { "started_at": "2026-12-15T23:30:00Z", "duration_days": 5, "timezone": "Africa/Douala" },
+      "expected": { "last_day": "2026-12-21", "expires_at": "2026-12-21T23:00:00.000Z" }
+    },
+    {
+      "name": "B1 une seconde avant minuit local",
+      "input": { "started_at": "2026-12-15T22:59:59Z", "duration_days": 5, "timezone": "Africa/Douala" },
+      "expected": { "last_day": "2026-12-20", "expires_at": "2026-12-20T23:00:00.000Z" }
+    },
+    {
+      "name": "B1 UTC",
+      "input": { "started_at": "2026-12-15T00:00:00Z", "duration_days": 5, "timezone": "UTC" },
+      "expected": { "last_day": "2026-12-20", "expires_at": "2026-12-21T00:00:00.000Z" }
+    },
+    {
+      "name": "B2 changement d'heure pendant l'essai : minuit local apres le passage a l'heure d'ete",
+      "input": { "started_at": "2027-03-25T12:00:00Z", "duration_days": 5, "timezone": "Europe/Paris" },
+      "expected": { "last_day": "2027-03-30", "expires_at": "2027-03-30T22:00:00.000Z" }
+    },
+    {
+      "name": "B1 duree d'un jour a cheval sur l'annee",
+      "input": { "started_at": "2026-12-31T12:00:00Z", "duration_days": 1, "timezone": "Africa/Douala" },
+      "expected": { "last_day": "2027-01-01", "expires_at": "2027-01-01T23:00:00.000Z" }
+    },
+    {
+      "name": "B1 duree maximale (30 jours)",
+      "input": { "started_at": "2026-12-15T10:00:00Z", "duration_days": 30, "timezone": "UTC" },
+      "expected": { "last_day": "2027-01-14", "expires_at": "2027-01-15T00:00:00.000Z" }
+    },
+    {
+      "name": "B4 duree nulle refusee",
+      "input": { "started_at": "2026-12-15T10:00:00Z", "duration_days": 0, "timezone": "UTC" },
+      "expected": { "error": "invalid_duration" }
+    },
+    {
+      "name": "B4 duree au-dela de 30 jours refusee",
+      "input": { "started_at": "2026-12-15T10:00:00Z", "duration_days": 31, "timezone": "UTC" },
+      "expected": { "error": "invalid_duration" }
+    },
+    {
+      "name": "B4 duree non entiere refusee",
+      "input": { "started_at": "2026-12-15T10:00:00Z", "duration_days": 2.5, "timezone": "UTC" },
+      "expected": { "error": "invalid_duration" }
+    },
+    {
+      "name": "B4 fuseau inconnu refuse",
+      "input": { "started_at": "2026-12-15T10:00:00Z", "duration_days": 5, "timezone": "Mars/Olympus_Mons" },
+      "expected": { "error": "invalid_timezone" }
+    }
+  ]
+}
