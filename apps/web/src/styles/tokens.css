@@ -58,8 +58,8 @@
   /* States */
   --amber-500: #F4B04F;
   --amber-600: #E0951A;
-  --amber-700: #B86E00;
-  --amber-800: #9A5B00;
+  --amber-700: #A15E00;  /* AA : 5,0 sur blanc (etait #B86E00, 4,0) */
+  --amber-800: #7A4700;  /* texte sur amber-50 : 7,1 ; reste distinct de amber-700 */
   --amber-50:  #FFF4E0;
   --amber-ink-bg: #2A1D14;
   --amber-ink-track: #3D2C1D;
@@ -67,14 +67,16 @@
   --amber-ink-strong: #FBE3BE;
   --coral-500: #FF7D5C;
   --coral-600: #FF5A36;
-  --coral-700: #D4462A;
+  --coral-700: #B93A20;  /* AA : 5,7 sur blanc avec texte blanc, 5,1 sur coral-50 (etait #D4462A, 4,0) */
   --coral-50:  #FFF0EB;
 
   /* Admin light surface */
   --ink: #0B2540;
   --text-2: #3E5A74;
-  --text-3: #5B7690;
-  --text-4: #7D93A8;
+  --text-3: #4A6580;   /* AA : 6,1 sur blanc, 5,4 sur sable ; plus fonce que text-4 */
+  --text-4: #587086;   /* AA : 5,2 sur blanc, 4,6 sur sable (etait #7D93A8, 3,2) ; plus clair que text-3 */
+  --text-disabled: #7D93A8; /* etat inactif (exempt de contraste) : visiblement plus clair que text-4 */
+  --blue-primary: #0670C2; /* fond du bouton principal : AA avec texte blanc, 5,1 (var(--blue-500) : 4,1) */
   --line: #E6EDF5;
   --line-2: #E6EDF4;
   --line-strong: #C9D8E6;
@@ -110,7 +112,7 @@
   --sh-tile: 0 8px 18px rgba(2, 24, 48, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.20);
   --sh-tile-active: 0 10px 22px rgba(2, 24, 48, 0.45);
   --sh-org-card: 0 8px 18px rgba(2, 24, 48, 0.30);
-  --sh-primary: 0 6px 16px rgba(7, 128, 216, 0.30);
+  --sh-primary: 0 6px 16px rgba(6, 112, 194, 0.30);
   --sh-icon-btn: inset 0 1px 0 rgba(255, 255, 255, 0.25);
   --sh-badge: 0 2px 6px rgba(0, 0, 0, 0.25);
   --sh-seg: 0 1px 3px rgba(6, 43, 79, 0.12);

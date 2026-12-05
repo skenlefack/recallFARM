@@ -5,7 +5,7 @@ import { Card, Dialog, EmptyState, ErrorState, SkeletonRows, useToast } from '..
 import { dateTime } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { useAuth } from '../auth';
-import { ActionError, ReasonDialog, Row, VersionStatePill, aggregatorRights, newId, shortId, tOr } from './common';
+import { ActionError, ReasonDialog, Row, VersionStatePill, actorText, aggregatorRights, newId, tOr } from './common';
 
 const OPEN: string[] = ['brouillon', 'soumise', 'approuvee'];
 
@@ -169,16 +169,16 @@ function VersionDialog({ agg, number, onClose }: { agg: Aggregator; number: numb
                 </span>
               </Row>
               <Row label={t('agg.version.author')}>
-                <span className="mono">{shortId(v.created_by)}</span> · {dateTime(v.created_at)}
+                {actorText(v.created_by)} · {dateTime(v.created_at)}
               </Row>
-              <Row label={t('agg.version.approver')}>{v.approved_by ? <span className="mono">{shortId(v.approved_by)}</span> : '—'}</Row>
+              <Row label={t('agg.version.approver')}>{v.approved_by ? actorText(v.approved_by) : '—'}</Row>
               <Row label={t('agg.versions.col.integrity')}>{v.integrity_ok === false ? t('agg.versions.integrity.ko') : t('agg.versions.integrity.ok')}</Row>
               {v.reviews.length > 0 && (
                 <Row label={t('agg.version.reviews')}>
                   <ul style={{ margin: 0, paddingLeft: 16 }}>
                     {v.reviews.map((r, i) => (
                       <li key={i}>
-                        {t(`agg.review.${r.decision}`)} · <span className="mono">{shortId(r.reviewer_id)}</span> · {dateTime(r.at)}
+                        {t(`agg.review.${r.decision}`)} · {actorText(r.reviewer_id)} · {dateTime(r.at)}
                         {r.comment ? ` : ${r.comment}` : ''}
                       </li>
                     ))}

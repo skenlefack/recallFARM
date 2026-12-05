@@ -1,6 +1,6 @@
 /**
  * Agregateurs de paiement configurables : types et appels, d'apres le fragment
- * docs/contracts/paiement-agregateurs.openapi.json (0.5.0, ADR-017). Aucune valeur de secret n'est jamais lue ici :
+ * docs/contracts/paiement-agregateurs.openapi.json (0.6.0, ADR-017, A-02). Aucune valeur de secret n'est jamais lue ici :
  * l'API ne la renvoie pas, et `setSecret` ne la garde nulle part.
  */
 import { http, request } from './client';
@@ -11,7 +11,7 @@ export type AggregatorMode = 'integration' | 'production';
 export type BreakerState = 'ferme' | 'ouvert' | 'demi_ouvert' | 'inconnu';
 export type OutcomeClass = 'accepte' | 'refus_sur' | 'indisponible' | 'inconnu';
 export type TestKind = 'connexion' | 'solde' | 'paiement_plafonne';
-export type UnavailableReason = 'cle_maitresse_absente' | 'integrite_invalide' | 'secret_indechiffrable' | 'rechargement_echoue';
+export type UnavailableReason = 'cle_maitresse_absente' | 'integrite_invalide' | 'secret_indechiffrable' | 'descripteur_invalide' | 'rechargement_echoue';
 
 export interface Health {
   breaker: BreakerState;
@@ -31,11 +31,13 @@ export interface AggregatorSummary {
   active_version?: number | null;
   pending_version?: number | null;
   methods: string[];
+  /** Cles « PAYS:moyen » des routes actives (« * » = tout pays) ; ligne fichier : « *:moyen » tant que le fichier est en vigueur. */
   routed_for: string[];
   is_default: boolean;
   health: Health;
   foreign_payment_events?: number;
-  shadowed_by_admin?: boolean;
+  /** Ligne admin seulement : un connecteur du fichier porte le meme code et n'est plus servi (ADR-017 D1). */
+  masks_file_connector?: boolean;
   unavailable?: { reason: UnavailableReason; since?: string } | null;
 }
 
@@ -124,6 +126,8 @@ export interface JournalEntry {
   action: string;
   actor_id: string | null;
   actor_role?: string | null;
+  /** Nom affiche de l'auteur : absent du contrat 0.6.3 (demande W-A02-15) ; utilise s'il est donne. */
+  actor_name?: string | null;
   version?: number | null;
   reason?: string | null;
   diff?: Record<string, unknown> | null;
@@ -139,7 +143,7 @@ export interface AggregatorTestRequest {
   amount?: { amount_minor: number; currency: string };
 }
 
-/** Route du fragment : country null = tout pays. Priorite 1-9 (la plus haute passe d'abord), poids 0-100 a priorite egale. */
+/** Route du fragment : country null = tout pays. Priorite 1-9 : 1 = la plus haute, passe en premier (0.6.0) ; poids 0-100 a priorite egale. */
 export interface Route {
   country?: string | null;
   method: string;
@@ -157,13 +161,58 @@ export interface RoutingSettings {
   initiate_budget_s?: number;
 }
 
+/** Route du fichier des fournisseurs (routing.payment) : lecture seule, jamais modifiable par l'API. */
+export interface FileRoute {
+  /** null = tout pays (le fichier actuel ne connait pas les pays). */
+  country: string | null;
+  method: string;
+  /** Code du connecteur du fichier. */
+  connector: string;
+  /** Vrai quand un agregateur de meme code existe en base : la route ne sert rien. */
+  shadowed: boolean;
+}
+
+/** Pays d'un pack publie et ses moyens de paiement (libelles du pack, affiches tels quels). */
+export interface CountryMethods {
+  country: string;
+  pack_version: string;
+  methods: { code: string; label: string }[];
+}
+
+export type RoutingWarningCode = 'aucune_route' | 'moyen_non_couvert' | 'route_fichier_masquee' | 'agregateur_inutilisable';
+
+/** Avertissement du routage : texte traduit par `code`, `message` (francais) en repli pour un code inconnu. */
+export interface RoutingWarning {
+  code: RoutingWarningCode | (string & {});
+  country: string | null;
+  method: string | null;
+  aggregator: string | null;
+  message: string;
+}
+
 export interface RoutingView {
   source: 'base' | 'fichier' | 'aucune';
   generation: number;
+  /** Lignes de payment_routes (base) seulement : le routage du fichier est dans `file_routing`. */
   routes: Route[];
+  file_routing: FileRoute[];
+  countries: CountryMethods[];
   settings: RoutingSettings;
   halted: { at?: string; by?: string; reason?: string } | null;
-  warnings?: string[];
+  warnings: RoutingWarning[];
+}
+
+export type RoutingJournalAction = 'routage_remplace' | 'arret_global' | 'reprise_globale';
+
+/** Entree du journal du routage (audit_log, entity payment_routing). `diff` de routage_remplace : {reason, avant, apres, parametres}. */
+export interface RoutingJournalEntry {
+  at: string;
+  action: RoutingJournalAction | (string & {});
+  actor_id: string | null;
+  actor_role?: string | null;
+  actor_name?: string | null;
+  reason?: string | null;
+  diff?: Record<string, unknown> | null;
 }
 
 export interface RoutingUpdate {
@@ -207,6 +256,8 @@ export interface AggregatorCreate {
   template_code?: string;
   file_connector?: string;
   params?: Record<string, string>;
+  /** A mettre a true pour creer un code deja porte par un connecteur du fichier : ce connecteur n'est plus servi des la creation. */
+  mask_file_connector?: boolean;
 }
 
 export interface ManualRefund {
@@ -253,4 +304,32 @@ export const routingApi = {
   put: (body: RoutingUpdate) => request<RoutingView>('PUT', '/admin/payment-routing', { body }),
   halt: (reason: string) => http.post<RoutingView>('/admin/payment-routing/halt', { reason }),
   resume: (reason: string) => http.post<RoutingView>('/admin/payment-routing/resume', { reason }),
+  journal: (cursor?: string) => http.get<List<RoutingJournalEntry>>('/admin/payment-routing/journal', { cursor }),
+};
+
+/** Changement du paiement fait par un AUTRE administrateur (fragment 0.6.1, Q-PAY-28) ; le detail est au journal concerne. */
+export interface AdminNotification {
+  id: string;
+  action: 'routage_remplace' | 'arret_global' | 'reprise_globale' | 'suspension' | 'reprise' | 'activation' | (string & {});
+  entity: 'payment_routing' | 'payment_aggregator' | (string & {});
+  aggregator: string | null;
+  version: number | null;
+  actor_id: string | null;
+  actor_name: string | null;
+  reason: string | null;
+  created_at: string;
+  read_at: string | null;
+}
+
+export interface NotificationsPage {
+  data: AdminNotification[];
+  unread_count: number;
+  next_cursor: string | null;
+}
+
+export const notificationsApi = {
+  /** Les siennes seulement, de la plus recente a la plus ancienne ; `limit: 1` suffit pour le badge. */
+  list: (q: { unread_only?: boolean; cursor?: string; limit?: number } = {}) => http.get<NotificationsPage>('/admin/notifications', q),
+  /** Marque des notifications (ids) ou toutes (all) ; rend le nombre de non lues restantes. Idempotent. */
+  read: (body: { ids: string[] } | { all: true }) => http.post<{ unread_count: number }>('/admin/notifications/read', body),
 };

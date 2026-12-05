@@ -6,6 +6,7 @@ import type {
   CertificateCheck,
   AdminCheckResult,
   AdminPayment,
+  KeepSubscriptionFields,
   CheckoutRequest,
   CheckoutResponse,
   PaymentStatus,
@@ -109,9 +110,9 @@ export const api = {
   /* administration des paiements (roles plateforme : lecture ops/support, remboursement platform_admin) */
   adminPayments: (q: { status?: PaymentStatus; limit?: number }) => http.get<Page<AdminPayment>>('/admin/payments', q),
   adminCheckPayment: (id: string) => http.post<AdminCheckResult>(`/admin/payments/${id}/check`, {}),
-  adminRefundPayment: (id: string, reason: string) => http.post<AdminPayment>(`/admin/payments/${id}/refund`, { reason }),
+  adminRefundPayment: (id: string, reason: string, keep?: KeepSubscriptionFields) => http.post<AdminPayment>(`/admin/payments/${id}/refund`, { reason, ...keep }),
   /** Pilote : enregistre un remboursement fait hors RecallFarm (console de l'agregateur). Idempotent par external_ref. */
-  adminManualRefund: (id: string, body: { reason: string; external_ref: string; refunded_on: string }) => http.post<AdminPayment>(`/admin/payments/${id}/manual-refund`, body),
+  adminManualRefund: (id: string, body: { reason: string; external_ref: string; refunded_on: string } & KeepSubscriptionFields) => http.post<AdminPayment>(`/admin/payments/${id}/manual-refund`, body),
   adminReconciliations: (q: { day?: string; limit?: number } = {}) => http.get<Page<ReconciliationReport>>('/admin/payments/reconciliations', q),
   adminReconcile: (day: string) => http.post<ReconciliationReport>('/admin/payments/reconciliations', { day }),
 

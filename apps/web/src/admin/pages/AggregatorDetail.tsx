@@ -8,17 +8,19 @@ import { dateTime, money } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
-import { AggregatorStatePill, HealthCell, ReasonDialog, Row, aggregatorRights, tOr } from '../aggregators/common';
+import { AggregatorStatePill, HealthCell, ReasonDialog, Row, aggregatorRights, humanize, tOr, withTech } from '../aggregators/common';
 import CallbackCard from '../aggregators/CallbackCard';
 import JournalCard from '../aggregators/JournalCard';
 import SecretsCard from '../aggregators/SecretsCard';
 import TestsCard from '../aggregators/TestsCard';
+import { methodCell, usePacks } from '../aggregators/packs';
 import VersionsCard from '../aggregators/VersionsCard';
 
 export default function AggregatorDetail() {
   const { code = '' } = useParams();
   const { me, isLoading } = useAuth();
   const rights = aggregatorRights(me);
+  const packs = usePacks();
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: ['admin-aggregator', code], queryFn: () => aggApi.get(code), enabled: rights.read && !!code });
@@ -92,7 +94,7 @@ export default function AggregatorDetail() {
           <Row label={t('agg.col.health')}>
             <HealthCell health={agg.health} />
           </Row>
-          <Row label={t('agg.col.methods')}>{agg.methods.join(', ') || '—'}</Row>
+          <Row label={t('agg.col.methods')}>{agg.methods.map((m) => methodCell(packs, m)).join(', ') || '—'}</Row>
           <Row label={t('agg.col.version')}>
             {agg.active_version ? t('agg.version.active', { n: String(agg.active_version) }) : t('agg.version.none')} · {agg.mode ? tOr(`agg.mode.${agg.mode}`, t('agg.mode.unknown')) : t('agg.mode.none')}
           </Row>
@@ -108,7 +110,7 @@ export default function AggregatorDetail() {
         ) : (
           <dl className="dl">
             {params.map(([k, v]) => (
-              <Row key={k} label={k}>
+              <Row key={k} label={withTech(tOr(`agg.param.${k}`, humanize(k)), k)}>
                 <span className="mono">{v}</span>
               </Row>
             ))}

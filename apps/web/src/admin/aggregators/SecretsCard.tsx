@@ -4,7 +4,7 @@ import { aggApi, type Aggregator, type SecretStatus } from '../../api/aggregator
 import { Card, Dialog, EmptyState, Pill, useToast } from '../../components/ui';
 import { dateTime } from '../../lib/format';
 import { t } from '../../lib/i18n';
-import { ActionError, shortId } from './common';
+import { ActionError, TechName, actorText, humanize, tOr } from './common';
 
 function SecretDialog({ code, secret, draft, onClose }: { code: string; secret: SecretStatus | null; draft: number | null; onClose: () => void }) {
   const qc = useQueryClient();
@@ -151,7 +151,7 @@ export default function SecretsCard({ agg, draft, canWrite }: { agg: Aggregator;
           {agg.secrets.map((s) => (
             <li key={s.name}>
               <span>
-                <strong className="mono">{s.name}</strong>{' '}
+                <TechName label={tOr(`agg.secret.name.${s.name}`, humanize(s.name))} code={s.name} />{' '}
                 <Pill tone={s.defined ? 'ok' : s.required ? 'warn' : 'neutral'}>{t(s.defined ? 'agg.secret.defined' : 'agg.secret.missing')}</Pill>
                 {s.required && <span className="cell-sub">{t('agg.secret.required')}</span>}
                 <span className="cell-sub">
@@ -162,7 +162,7 @@ export default function SecretsCard({ agg, draft, canWrite }: { agg: Aggregator;
                 {s.pending_generation != null && <span className="cell-sub">{t('agg.secret.pending', { n: String(s.pending_generation) })}</span>}
                 {s.set_at && (
                   <span className="cell-sub">
-                    {dateTime(s.set_at)} · {t('agg.journal.by', { actor: shortId(s.set_by) })}
+                    {dateTime(s.set_at)} · {t('agg.journal.by', { actor: actorText(s.set_by) })}
                   </span>
                 )}
               </span>

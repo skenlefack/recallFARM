@@ -50,9 +50,10 @@ describe('droits et fonctions pures', () => {
     expect(['brouillon', 'soumise', 'approuvee', 'active', 'retiree', undefined].map(canPaidTest)).toEqual([false, false, true, true, false, false]);
   });
   it('textes d’etapes et de resultats, sans message de l’agregateur', () => {
-    expect(stepText({ name: 'probe', ok: true, http_status: 200, outcome: 'accepte', latency_ms: 12 })).toBe('probe : ok (acceptée, HTTP 200, 12 ms)');
-    expect(stepText({ name: 'pre', ok: false, error: 'delai' })).toBe('pre : échec (délai dépassé)');
-    expect(stepText({ name: 'x', ok: true })).toBe('x : ok');
+    expect(stepText({ name: 'probe', ok: true, http_status: 200, outcome: 'accepte', latency_ms: 12 })).toBe('Connexion réussie (12 ms)');
+    expect(stepText({ name: 'pre', ok: false, error: 'delai' })).toBe('Vérifications échouées (délai dépassé)');
+    expect(stepText({ name: 'x', ok: true })).toBe('Étape « x » réussie');
+    expect(stepText({ name: 'initiate', ok: false, http_status: 503, outcome: 'indisponible', latency_ms: 900 })).toBe('Paiement refusé (indisponible, HTTP 503, 900 ms)'); // la cause n'apparait qu'en cas d'echec
     const r = { kind: 'solde', version: 3, passed: false } as never;
     expect(resultText(r)).toBe('Test échoué : Solde (version 3).');
   });
@@ -74,15 +75,16 @@ describe('liste des agregateurs', () => {
     expect(within(nokash).getByText('Actif')).toBeInTheDocument();
     expect(within(nokash).getByText('Par défaut')).toBeInTheDocument();
     expect(within(nokash).getByText('En bonne santé')).toBeInTheDocument();
-    expect(within(nokash).getByText(/mtn_momo, orange_money, carte/)).toBeInTheDocument();
+    expect(within(nokash).getByText(/MTN Mobile Money, Orange Money, Carte bancaire/)).toBeInTheDocument();
     expect(within(nokash).getByText('v2 active')).toBeInTheDocument();
     expect(within(nokash).getByText('v3 en cours')).toBeInTheDocument();
+    expect(within(nokash).getByText('Remplace le connecteur du fichier')).toBeInTheDocument();
     const orange = within(table).getByRole('row', { name: /Orange direct/ });
     expect(within(orange).getByText('Suspendu')).toBeInTheDocument();
     expect(within(orange).getByText(/Coupé/)).toBeInTheDocument();
     expect(within(orange).getByText(/secret illisible/)).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(/1 agrégateur\(s\) inutilisable/);
-    expect(await screen.findByText('3 agrégateurs')).toBeInTheDocument();
+    expect(await screen.findByText('4 agrégateurs')).toBeInTheDocument(); // 3 en base + la ligne du fichier
     await expectNoSeriousViolations();
   });
 
@@ -131,13 +133,13 @@ describe('liste des agregateurs', () => {
 describe('fiche d’un agregateur', () => {
   it('montre parametres, etat des secrets (jamais la valeur), URL de rappel, IP et hotes', async () => {
     await openDetail('nokash');
-    expect(screen.getByText('merchant')).toBeInTheDocument();
+    expect(screen.getByText('Merchant')).toBeInTheDocument(); // libelle humain ; le nom technique n'est repete que s'il differe
     expect(screen.getByText('recallfarm')).toBeInTheDocument();
     const secrets = screen.getByRole('heading', { name: 'Secrets' }).closest('section')!;
-    expect(within(secrets).getByText('i_space_key')).toBeInTheDocument();
+    expect(within(secrets).getByText('I space key')).toBeInTheDocument(); // libelle humain ; nom technique seulement s'il differe
     expect(within(secrets).getByText(/se termine par a1b2/)).toBeInTheDocument();
     expect(within(secrets).getByText(/génération 3 en attente/)).toBeInTheDocument();
-    expect(within(secrets).getByText('x_nk_integration')).toBeInTheDocument();
+    expect(within(secrets).getByText('X nk integration')).toBeInTheDocument();
     expect(within(secrets).getByText(/Variable du serveur/)).toBeInTheDocument();
     expect(screen.getByTestId('agg-url-payment')).toHaveTextContent('https://api.recallfarm.example/v1/connectors/nokash/payment');
     expect(screen.getByText('196.200.10.20')).toBeInTheDocument();
@@ -379,7 +381,7 @@ describe('tests', () => {
     expect(live).toHaveAttribute('role', 'status');
     await user.click(screen.getByRole('button', { name: 'Lire le solde' }));
     await waitFor(() => expect(live).toHaveTextContent('Test réussi : Solde (version 3).'));
-    expect(screen.getByRole('table', { name: 'Tests passés' })).toHaveTextContent('balance : ok');
+    expect(screen.getByRole('table', { name: 'Tests passés' })).toHaveTextContent('Solde lu (210 ms)');
   });
 
   it('un test echoue est annonce comme echoue', async () => {

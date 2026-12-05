@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, errorMessage } from '../../api/client';
-import type { AggregatorState, BreakerState, Health, VersionState } from '../../api/aggregators';
+import type { AggregatorState, BreakerState, CountryMethods, Health, VersionState } from '../../api/aggregators';
 import type { Me } from '../../api/types';
 import { Dialog, Pill } from '../../components/ui';
-import { t } from '../../lib/i18n';
+import { getLocale, t } from '../../lib/i18n';
 import './i18n';
 
 type Tone = 'ok' | 'warn' | 'crit' | 'info' | 'neutral' | 'blue';
@@ -38,14 +38,90 @@ export const tOr = (key: string, fallback: string, vars?: Record<string, string>
   return v === key ? fallback : v;
 };
 
+/** Nom d'un pays donne par le navigateur (jamais ecrit ici) ; un code qu'il ne connait pas reste tel quel. */
+const regionNames = new Map<string, Intl.DisplayNames | null>();
+export function countryName(code: string): string {
+  const loc = getLocale();
+  if (!regionNames.has(loc)) {
+    try {
+      regionNames.set(loc, new Intl.DisplayNames([loc], { type: 'region' })); // un Intl.DisplayNames par langue, pas un par appel
+    } catch {
+      regionNames.set(loc, null);
+    }
+  }
+  try {
+    return regionNames.get(loc)?.of(code) ?? code;
+  } catch {
+    return code; // code de region que le navigateur ne connait pas
+  }
+}
+
+/** Libelle du moyen tire du pack (celui du pays s'il est donne, sinon le premier pack qui le connait) ; a defaut le code lisible. */
+export function methodLabel(countries: CountryMethods[], method: string, country?: string | null): string {
+  const inCountry = country ? countries.find((c) => c.country === country)?.methods.find((m) => m.code === method) : undefined;
+  const any = inCountry ?? countries.flatMap((c) => c.methods).find((m) => m.code === method);
+  return any?.label ?? methodText(method);
+}
+
+/** Code lisible : « agregateur_cm » -> « Agregateur cm ». Dernier repli, jamais un code brut. */
+export const humanize = (code: string): string => {
+  const w = code.replace(/[_-]+/g, ' ').trim();
+  return w ? w[0].toUpperCase() + w.slice(1) : '—';
+};
+
+/** Moyen dont aucun pack a portee ne donne le libelle : le code rendu lisible (« code_moyen » -> « Code moyen »), jamais un libelle invente. */
+export const methodText = (code: string): string => humanize(code);
+
+/** Libelle humain suivi du nom technique en texte secondaire, seulement s'il en differe (composant partage). */
+export function TechName({ label, code }: { label: string; code: string }) {
+  return (
+    <>
+      <strong>{label}</strong>
+      {norm(label) !== norm(code) && <span className="muted small mono"> ({code})</span>}
+    </>
+  );
+}
+
+export const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '');
+/** Libelle humain suivi du nom technique entre parentheses, seulement s'il en differe. */
+export const withTech = (label: string, code: string): string => (norm(label) === norm(code) ? label : `${label} (${code})`);
+
+/** Texte lisible d'une cle « pays:moyen » : « Tous les pays · <moyen> » ou « <pays> · <moyen> », libelle du moyen tire des packs. */
+export function coverageLabel(key: string, countries: CountryMethods[] = []): string {
+  const i = key.indexOf(':');
+  const country = key.slice(0, i);
+  const method = methodLabel(countries, key.slice(i + 1), country === '*' ? null : country);
+  return country === '*' ? t('route.cover.all', { method }) : t('route.cover.one', { country: countryName(country), method });
+}
+
+/** Auteur d'une ligne de journal : le nom si l'API le donne, sinon « un administrateur » et un identifiant court ; sans auteur, le systeme. */
+export const actorText = (id: string | null | undefined, name?: string | null): string => (name ? t('agg.actor.named', { name }) : id ? t('agg.actor.admin', { id: id.slice(0, 8) }) : t('agg.journal.system'));
+
 export const shortId = (id: string | null | undefined) => (id ? id.slice(0, 8) : '—');
 
-/** Message lisible d'une erreur : la regle PAY-* connue est expliquee, sinon le message du serveur. */
+/** Delai conseille avant un nouvel essai, en secondes : en-tete Retry-After, sinon details.retry_after_s, sinon null. */
+export function retrySeconds(e: unknown): number | null {
+  if (!(e instanceof ApiError)) return null;
+  if (e.retryAfterMs) return Math.ceil(e.retryAfterMs / 1000);
+  const d = e.details?.retry_after_s;
+  return typeof d === 'number' && d > 0 ? Math.ceil(d) : null;
+}
+
+/** Fenetre du fragment (5 tests par minute) : delai de repli quand le serveur n'en donne aucun. */
+export const TEST_RATE_WINDOW_S = 60;
+
+/**
+ * Message lisible d'une erreur : la regle PAY-* connue est expliquee (texte propre a `details.reason` si le serveur en donne
+ * un, ex. PAY-AGG-TEST-KIND / redirection), sinon le message du serveur.
+ */
 export function aggregatorError(e: unknown): string {
   if (e instanceof ApiError && e.rule) {
-    const key = `agg.rule.${e.rule}`;
-    const msg = t(key);
-    if (msg !== key) return msg;
+    const reason = typeof e.details?.reason === 'string' ? e.details.reason : '';
+    const vars = e.rule === 'PAY-AGG-TEST-RATE' ? { n: String(retrySeconds(e) ?? TEST_RATE_WINDOW_S) } : undefined;
+    for (const key of reason ? [`agg.rule.${e.rule}.${reason}`, `agg.rule.${e.rule}`] : [`agg.rule.${e.rule}`]) {
+      const msg = t(key, vars);
+      if (msg !== key) return msg;
+    }
   }
   return errorMessage(e);
 }
