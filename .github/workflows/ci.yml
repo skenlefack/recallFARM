@@ -28,6 +28,18 @@ jobs:
       JWT_REFRESH_SECRET: ci-refresh
       PAYMENT_WEBHOOK_SECRET: ci-webhook
       OTP_DEV_ECHO: "true"
+    # Redis jetable du job : seul l'e2e test/kv-lock-redis.e2e-spec.ts s'en sert (TEST_REDIS_URL, etape e2e),
+    # pour executer le script Lua de KvService.withLock (P1.3, au nom de devops-sre, decision de l'orchestrateur).
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       # Base de test = image de production (Debian 12, PostGIS 3.5.3, pgBackRest 2.59.3, ADR-012), construite depuis infra/postgres
@@ -79,6 +91,8 @@ jobs:
       # Unitaires avec couverture : 100 % des branches exigees sur src/params/engine et src/params/expr (jest.config.js).
       - run: npm run test:cov
       - run: npm run test:e2e:cov
+        env:
+          TEST_REDIS_URL: redis://localhost:6379
       - name: Couverture fusionnee unitaires + e2e (seuils bloquants)
         run: >
           node ../../tests/coverage/merge-api.js .

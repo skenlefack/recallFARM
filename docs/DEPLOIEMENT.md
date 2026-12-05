@@ -72,6 +72,15 @@ une migration destructive impose une sauvegarde préalable, §6).
 Avec la CI : les images sont publiées sur `ghcr.io/<organisation>/recallfarm-{api,web}:<sha>` ; définir
 `REGISTRY=ghcr.io/<organisation>` et `TAG=<sha>` puis `docker compose pull && docker compose up -d`.
 
+**À vérifier avant la mise à jour qui borne les envois SMS (P1.3, revue MboaSMS)** : dans `providers.json`,
+`sms.send` et `whatsapp.send` doivent tenir en 30 000 ms au pire, soit essais × `timeout_ms` + pauses
+(`timeout_ms` vaut 15 000 par défaut) ; avec une authentification OAuth2, chaque essai compte
+2 × (`auth.token_timeout_ms` + `timeout_ms`), `token_timeout_ms` valant 15 000 par défaut. Sinon l'API refuse de
+démarrer (« duree maximale d'un envoi … ») : réduire `timeout_ms`, `token_timeout_ms` ou `retry.max_attempts`
+avant de déployer. Vérification à sec : `PROVIDERS_CONFIG_FILE=… node -e "require('./dist/connectors/connector-registry').ConnectorRegistry.fromEnv()"`
+dans le conteneur API de la nouvelle image. Nouvelles séries à suivre : `rf_sms_sent_total{status="pending"|"unknown"}`,
+`rf_notifications_deferred_total{source,outcome}` (`outcome="lost"` : rappels reportés qui ne partiront pas le jour même).
+
 Migration `RecomputeIndexes1761500000010` (index des rappels ouverts par protocole et des marqueurs de
 `param_publications`) : `CREATE INDEX` simple, non `CONCURRENTLY`, dans la transaction des migrations,
 avant l'ouverture du port (l'API ne répond pas pendant ce temps). Elle bloque les écritures sur `reminders`

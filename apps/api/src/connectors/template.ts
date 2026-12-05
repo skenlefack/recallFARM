@@ -140,9 +140,13 @@ export function renderRestrictedUrl(template: string, vars: Vars, refs: RefResol
   return String(restrictedString(template, vars, refs, path, encodeURIComponent));
 }
 
-/** True when a templated value (string, object, array) uses {{name}}. */
+/**
+ * True when a templated value (string, object, array) uses {{name}}. Case-sensitive, like the variable
+ * lookup of `render`: `{{MESSAGE_ID}}` is not `{{message_id}}` (it would fail at send time). A dot in `name`
+ * is matched literally.
+ */
 export function usesVar(template: unknown, name: string): boolean {
-  if (typeof template === 'string') return new RegExp(`\\{\\{\\s*${name.replace(/\./g, '\\.')}\\s*\\}\\}`, 'i').test(template);
+  if (typeof template === 'string') return new RegExp(`\\{\\{\\s*${name.replace(/\./g, '\\.')}\\s*\\}\\}`).test(template);
   if (Array.isArray(template)) return template.some((t) => usesVar(t, name));
   if (template && typeof template === 'object') return Object.values(template).some((t) => usesVar(t, name));
   return false;

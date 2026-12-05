@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import Redis from 'ioredis';
 import { config } from '../config';
 
@@ -97,12 +98,13 @@ export class KvService implements OnModuleDestroy {
 
   /** Lock helper: runs fn only if the lock was acquired. */
   async withLock<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T | undefined> {
-    const token = `${process.pid}-${Math.random()}`;
+    const token = `${process.pid}-${randomUUID()}`;
     if (!(await this.setNx(`lock:${key}`, token, ttlMs))) return undefined;
     try {
       return await fn();
     } finally {
-      await this.del(`lock:${key}`);
+      // Only our own lock is released: a run that outlived ttlMs must not free the lock of the next run.
+      if (!(await this.delIfEquals(`lock:${key}`, token))) this.logger.warn(`verrou ${key} expire avant la fin du passage (plus de ${ttlMs} ms)`);
     }
   }
 

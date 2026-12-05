@@ -68,7 +68,13 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   `connector` uses any aggregator described in JSON (`PROVIDERS_CONFIG_FILE`, ADR-002, `infra/providers/README.md`).
 - **Connectors** `src/connectors/`: declarative SMS / WhatsApp / USSD / mobile-money aggregators; callbacks on
   `/v1/connectors/:name/{sms,dlr,ussd,payment}` (`sms` and `dlr` also as GET; `dlr?channel=whatsapp`);
-  `GET /v1/admin/connectors`, `POST /v1/admin/connectors/:name/test-sms`.
+  `GET /v1/admin/connectors`, `POST /v1/admin/connectors/:name/test-sms`. SMS sends can retry temporary failures
+  (`sms.send.retry`, same `{{message_id}}` idempotency key on every attempt) and read the provider error code and
+  billed parts (`result.error_code`, `result.segments`). One send lasts 30 s at most (checked at start-up); the
+  notifications pass starts no send that could end after its deadline (lock 55 s - 5 s margin) and stops immediate
+  retries for a connector after a 429/5xx in the same pass. 202 = sent but pending (`rf_sms_sent_total{status="pending"}`),
+  `unknown_http` = journaled `inconnu` (`status="unknown"`). `KvService.withLock` releases only its own lock
+  (compare-and-delete). Ready-made model: `infra/providers/modeles/mboasms.json`.
 - **USSD sessions** (`src/connectors/ussd.ts`, `notifications/ussd-session.service.ts`): cumulative or last-input mode,
   state in Redis (`REDIS_URL`) or the `ussd_sessions` table (180 s), screens paged at 160 characters ("0. Suite").
 - **Payment operations** (`billing/payment-ops.service.ts`, `payments.scheduler.ts`): status queries for pending payments

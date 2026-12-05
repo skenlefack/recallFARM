@@ -9,7 +9,7 @@ import { config } from '../config';
 import { notificationPlan } from '../params/engine/reminders';
 import { Resolved } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
-import { MessagingService } from './messaging.service';
+import { DEFERRED_STATUS, MessagingService } from './messaging.service';
 
 interface DueRow {
   id: string;
@@ -34,7 +34,13 @@ export interface SchedulerReport {
   sent: number;
   capped: number;
   push: number;
+  /** Reminders left for the next pass because the lock deadline was near. */
+  deferred?: number;
 }
+
+/** Lock of one pass, and the margin kept before its expiry (no SMS may still be in flight then). */
+const LOCK_TTL_MS = 55_000;
+const LOCK_MARGIN_MS = 5_000;
 
 /** True when HH:MM `t` is inside a quiet window that may wrap midnight. */
 export function inQuietHours(t: string, q?: { start: string; end: string }): boolean {
@@ -87,14 +93,20 @@ export class NotificationsScheduler {
   async tick(): Promise<void> {
     if (!config().schedulerEnabled) return;
     try {
-      const r = await this.kv.withLock('scheduler:notifications', 55_000, () => this.runOnce());
-      if (r && r.sent + r.capped + r.push > 0) this.logger.log(`notifications: ${JSON.stringify(r)}`);
+      const r = await this.kv.withLock('scheduler:notifications', LOCK_TTL_MS, () => this.runOnce(new Date(), Date.now() + LOCK_TTL_MS - LOCK_MARGIN_MS));
+      if (r && r.sent + r.capped + r.push + (r.deferred ?? 0) > 0) this.logger.log(`notifications: ${JSON.stringify(r)}`);
     } catch (e) {
       this.logger.error(`scheduler failed: ${(e as Error).message}`);
     }
   }
 
-  async runOnce(now = new Date()): Promise<SchedulerReport> {
+  /**
+   * One pass. `deadline` (epoch ms, default: start + lock TTL - margin): no SMS is started that could end
+   * after it; the remaining groups are not journaled and wait for the next pass (revue P1.3 B1).
+   */
+  async runOnce(now = new Date(), deadline: number = Date.now() + LOCK_TTL_MS - LOCK_MARGIN_MS): Promise<SchedulerReport> {
+    // Connectors that answered 429/5xx in this pass: no immediate retry for the following messages.
+    const throttled = new Set<string>();
     const tz = config().tz;
     const today = dateIn(now, tz);
     const localTime = timeIn(now, tz);
@@ -181,12 +193,19 @@ export class NotificationsScheduler {
       group.push(e);
     }
 
+    const deferred = new Set<Eligible>();
     for (const [, group] of smsGroups) {
       const first = group[0];
       const channel: 'sms' | 'whatsapp' = first.entry.channels.includes('whatsapp') ? 'whatsapp' : 'sms';
       // Skip items already sent on this channel
       const unsent = group.filter((e) => !e.doneCh.has(channel));
       if (!unsent.length) continue;
+      const lead = unsent[0];
+      // Too close to the end of the lock: nothing journaled, the next pass sends it (same reminder, one message).
+      if (deferred.size || !this.messaging.canStart(channel, deadline)) {
+        unsent.forEach((e) => deferred.add(e));
+        continue;
+      }
 
       // RG-NOT-02 daily cap
       const sentToday = await this.messaging.smsSentToday(first.row.phone, startOfDay);
@@ -210,23 +229,61 @@ export class NotificationsScheduler {
       const text = lines.length === 1 ? lines[0] : lines.join('\n');
 
       // Send one grouped SMS, journaled against the first reminder
-      const msg = await this.messaging.send({ phone: first.row.phone, text, channel, template_code: 'rappel_sms', user_id: first.row.owner_id, reminder_id: first.row.id, organisation_id: first.row.organisation_id, plan_offset: first.entry.offset, lang: first.lang });
-      if (msg.status === 'envoye') {
-        await this.messaging.incrementUsage(account.t, account.id, period);
-        report.sent++;
-        // Record additional reminders in the group (without re-sending)
-        for (const e of unsent.slice(1)) {
-          await this.messaging.record({ phone: e.row.phone, text, channel, template_code: 'rappel_sms', user_id: e.row.owner_id, reminder_id: e.row.id, organisation_id: e.row.organisation_id, plan_offset: e.entry.offset, lang: e.lang }, 'envoye', { sent_at: new Date(), provider_ref: msg.provider_ref ?? 'grouped' });
-        }
+      const msg = await this.messaging.send(
+        // Journaled against the first reminder NOT yet sent (group[0] may already have its row from an earlier pass).
+        { phone: lead.row.phone, text, channel, template_code: 'rappel_sms', user_id: lead.row.owner_id, reminder_id: lead.row.id, organisation_id: lead.row.organisation_id, plan_offset: lead.entry.offset, lang: lead.lang },
+        { deadline, throttled },
+      );
+      // The provider's guard sent nothing (deadline): no journal row is left, the whole group waits for the next pass.
+      if (msg.status === DEFERRED_STATUS) {
+        unsent.forEach((e) => deferred.add(e));
+        continue;
+      }
+      const sent = msg.status === 'envoye';
+      // An unknown outcome may have been billed: it counts in the monthly quota like a sent SMS (m-3).
+      if (sent || msg.status === 'inconnu') await this.messaging.incrementUsage(account.t, account.id, period);
+      if (sent) report.sent++;
+      // The group is ONE SMS: its other reminders share its outcome when the SMS may have left (sent, unknown, timeout)
+      // or when the failure is definitive, so that the next pass never sends them in a second SMS (m-2). After a
+      // temporary failure they stay without journal row and leave in the next pass (contre-revue MB-2).
+      const share = sent || msg.status === 'inconnu' || msg.error_code === 'timeout' || msg.retryable === false;
+      if (!share) continue;
+      for (const e of unsent.slice(1)) {
+        await this.messaging.record(
+          { phone: e.row.phone, text, channel, template_code: 'rappel_sms', user_id: e.row.owner_id, reminder_id: e.row.id, organisation_id: e.row.organisation_id, plan_offset: e.entry.offset, lang: e.lang },
+          msg.status,
+          { sent_at: sent ? new Date() : null, provider_ref: msg.provider_ref ?? 'grouped', error_code: msg.error_code ?? null, provider: msg.provider },
+        );
       }
     }
 
     // ---- Phase 4: mark reminders as sent ----
+    if (deferred.size) {
+      report.deferred = deferred.size;
+      this.reportDeferred([...deferred], now, today, tz);
+    }
     for (const e of eligible) {
+      if (deferred.has(e)) continue;
       if (e.row.status === 'a_venir') {
         await this.ds.query(`UPDATE reminders SET status = 'envoye', sent_at = now() WHERE id = $1 AND status = 'a_venir'`, [e.row.id]);
       }
     }
     return report;
+  }
+
+  /**
+   * Deferred reminders leave in the next pass (one minute later) only if it is still the same day and outside the
+   * quiet hours of their plan: the plan entry is picked by `send_date = today`. Otherwise they are lost for this
+   * plan step: counted `lost` and logged as an error (m-4). Carrying them over a day change would need a persistent
+   * "deferred" mark per reminder and plan step (not done: see docs/plan/requests.md).
+   */
+  private reportDeferred(items: Array<{ row: DueRow; plan: { quiet_hours?: { start: string; end: string } } | undefined }>, now: Date, today: string, tz: string): void {
+    const next = new Date(now.getTime() + 60_000);
+    const sameDay = dateIn(next, tz) === today;
+    const lost = items.filter((e) => !sameDay || inQuietHours(timeIn(next, tz), e.plan?.quiet_hours));
+    this.messaging.countDeferred('rappels', 'next_pass', items.length - lost.length);
+    this.messaging.countDeferred('rappels', 'lost', lost.length);
+    if (lost.length)
+      this.logger.error(`notifications: ${lost.length} rappel(s) reporte(s) faute de temps ne partiront pas aujourd'hui (${sameDay ? 'heures calmes' : 'changement de jour'}) : ${lost.map((e) => e.row.id).join(', ')}`);
   }
 }

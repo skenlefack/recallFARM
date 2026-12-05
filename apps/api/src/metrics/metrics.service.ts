@@ -36,6 +36,16 @@ export class MetricsService {
     labelNames: ['provider', 'status'] as const,
     registers: [this.registry],
   });
+  /**
+   * Notifications (SMS of reminders or alert escalations) not started because the pass deadline was near.
+   * outcome = next_pass (the next pass of the same day sends them) | lost (quiet hours or a new day start before it).
+   */
+  readonly notificationsDeferred = new Counter({
+    name: 'rf_notifications_deferred_total',
+    help: 'Notifications reportees faute de temps dans le passage planifie, par source et issue',
+    labelNames: ['source', 'outcome'] as const,
+    registers: [this.registry],
+  });
   readonly remindersRecomputed = new Counter({
     name: 'rf_reminders_recomputed_total',
     help: 'Sujets dont les rappels ont ete recalcules, par declencheur',
@@ -101,6 +111,7 @@ export class MetricsService {
     for (const gauge of ['outbound_queue', 'payments_pending', 'sync_cursor', 'sync_cursor_hold', 'reminder_recompute'] as const) this.collectFailures.inc({ gauge }, 0);
     for (const result of ['applied', 'conflict', 'rejected', 'replayed']) this.syncPushChanges.inc({ result }, 0);
     this.remindersRecomputed.inc({ trigger: 'pack_publish' }, 0);
+    for (const source of ['rappels', 'escalade']) for (const outcome of ['next_pass', 'lost']) this.notificationsDeferred.inc({ source, outcome }, 0);
     for (const action of ['routage_remplace', 'arret_global', 'reprise_globale', 'suspension', 'reprise', 'activation']) this.paymentAdminChanges.inc({ action }, 0);
     // The breaker alert (increase over refusals by cause) must see the very first refusal.
     this.paymentRefusals.inc({ rule: 'PAY-SUSPENDED', cause: 'disjoncteur' }, 0);

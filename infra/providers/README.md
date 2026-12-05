@@ -113,3 +113,103 @@ autre agregateur = un fichier, sans code. Le fichier **ne contient jamais de val
   hypotheses a verifier sur reponses reelles (tache I-08, Q-PAY-16).
 - **Verifier un modele** apres edition : `python -c "import json;json.load(open('infra/providers/modeles/<code>.json',encoding='utf-8'))"`
   pour la syntaxe, puis le test de contrat du schema (apps/api, I-06) pour la conformite.
+
+## Envoi SMS : reprise et lecture de la reponse (`sms.send`)
+- `retry` : `{"max_attempts": 3, "base_ms": 1000, "cap_ms": 2000}` = 3 essais au plus (2 reprises).
+  Un echec temporaire (HTTP 408, 425, 429, 5xx, erreur reseau) est repris aussitot, apres `base_ms`,
+  `2 x base_ms`... plafonnes a `cap_ms` (ou le `Retry-After` du fournisseur, borne par `cap_ms`),
+  **avec le meme `{{message_id}}`**. L'API refuse de demarrer si la requete ne l'envoie pas vraiment
+  (URL, en-tete, ou corps emis : un corps de GET ou de format `none` ne compte pas ; nom sensible a la
+  casse). Une reprise ne double pas l'envoi **a condition que le fournisseur dedoublonne sur ce champ :
+  a l'operateur de le verifier dans sa documentation**. Un delai depasse n'est pas repris aussitot (il
+  a deja dure `timeout_ms`). Un refus definitif (autres 4xx, controle `success.path` en echec) n'est
+  jamais repris ; le motif en texte libre d'un 200 refuse n'est pas journalise (seul `http_200`).
+  Apres le dernier essai, le message reste `echoue` ; pas encore de relance differee ni de file morte
+  (demande du 2026-12-04 dans docs/plan/requests.md).
+- **Duree d'un envoi** : `essais x duree d'un essai + pauses` doit rester sous **30 s** (refus au
+  demarrage sinon). Un essai dure `timeout_ms` (15 s par defaut, donc 1 essai seulement sans le
+  reduire) ; avec OAuth2, `2 x (auth.token_timeout_ms + timeout_ms)` (jeton, requete, puis sur un 401
+  nouveau jeton et seconde requete ; `token_timeout_ms` vaut 15 s par defaut). Le jeton et la requete
+  sont aussi coupes au temps restant avant l'echeance de l'appelant.
+- **Passages planifies** (rappels et escalade des alertes, verrou de 55 s) : un envoi ne commence que si
+  un essai + 2 s de marge finissent avant l'echeance (50 s apres le debut du passage) ; le reste attend
+  le passage suivant, sans ligne de journal. Si la garde du fournisseur arrete quand meme l'envoi, la
+  ligne `en_file` est supprimee et le rappel repart au passage suivant. Apres un 429 ou un 5xx d'un
+  connecteur, les messages suivants du meme passage n'ont plus de reprise immediate. Un rappel reporte
+  par le dernier passage avant les heures calmes ou avant minuit ne part pas (son etape du plan est
+  choisie par la date du jour) : compte `rf_notifications_deferred_total{outcome="lost"}` et journalise
+  en erreur ; un report au jour suivant demanderait une marque persistante par rappel et etape (non fait).
+  L'escalade n'a pas d'heures calmes : ses etapes reportees partent toujours au passage suivant.
+- **Reprise apres un arret pendant l'envoi** (escalade des alertes) : une ligne restee `en_file` plus de
+  35 s (budget d'envoi + 5 s, compte par l'horloge de la base) est reservee atomiquement puis renvoyee
+  avec le meme id, donc le meme `{{message_id}}`. Ce renvoi n'est idempotent qu'avec un fournisseur qui
+  dedoublonne sur `{{message_id}}`. Avec `SMS_PROVIDER=http` (HttpSmsProvider, sans cle) ou un connecteur
+  qui n'envoie pas `{{message_id}}`, une alerte critique peut partir **en double** : c'est voulu, un double
+  vaut mieux qu'une alerte critique perdue.
+  `POST /v1/admin/connectors/<nom>/test-sms` suit la meme politique d'envoi : jusqu'a 30 s de reponse.
+- **SMS groupe** (plusieurs rappels du meme jour pour un numero) : un seul SMS ; ses autres rappels sont
+  journalises avec la meme issue (`envoye`, `inconnu`, `echoue`, delai depasse), reference du SMS ou
+  `grouped`, pour qu'aucun second SMS ne parte au passage suivant.
+- `unknown_http` : codes dont l'issue est inconnue (ex. `[409]` « cle d'idempotence deja utilisee » :
+  le message a pu partir sous cette cle, donc peut-etre facture). Journalise `inconnu`, jamais repris,
+  compte dans le plafond journalier **et dans le quota mensuel**, ni succes ni refus (metrique
+  `rf_sms_sent_total{status="unknown"}`).
+- `result.error_code` : chemin du code d'erreur du fournisseur, garde apres le code HTTP
+  (`http_400:INVALID_PHONE_NUMBER`) s'il s'agit d'un identifiant court (64 caracteres au plus,
+  lettres, chiffres, `_.-`).
+- `result.segments` : nombre de parts facturees selon le fournisseur (son decompte peut differer du
+  notre : certains ramenent les accents a la lettre de base avant de compter). Ignore s'il depasse
+  `max(10, 2 x notre decompte)`.
+- Un `202` est un succes si `success.http` le liste ; il est journalise `envoye` avec la marque
+  « en attente » (metrique `rf_sms_sent_total{status="pending"}`, avertissement dans les journaux) :
+  son issue finale n'est pas suivie tant que `sms.status` n'existe pas. `success.path` + `equals`
+  separent les statuts metier acceptes (ex. `ACCEPTED`, `PENDING`) d'un refus rendu en 200.
+- Un gabarit invalide (variable inconnue, variable d'environnement absente) donne `echoue` /
+  `template`, sans appel ni reprise.
+
+## MboaSMS (Cameroun, SMS sortants seulement)
+Modele : `modeles/mboasms.json` (bloc `descriptor` a copier sous `connectors.mboasms` de
+`providers.json`, puis `"routing": {"sms": "mboasms"}`). Documentation officielle :
+https://mboasms.com/api-docs (lue le 2026-12-04).
+
+| Variable (`connectors.env`) | Role |
+|---|---|
+| `MBOASMS_API_KEY` | cle d'API de l'espace developpeur, envoyee en en-tete `X-API-Key` |
+
+Etapes :
+1. Creer le compte developpeur MboaSMS, acheter des credits, generer la cle d'API.
+2. **Faire valider le nom d'expediteur `RecallFarm`** chez MboaSMS (sinon chaque envoi recoit 403).
+   Un autre nom se met dans `sms.sender_id` du descripteur (Q-SMS-01).
+3. `MBOASMS_API_KEY=...` dans `infra/providers/connectors.env` (`chmod 600`) ; jamais dans `.env`
+   ni dans le depot.
+4. `SMS_PROVIDER=connector`, redemarrer l'API (elle refuse de demarrer si la cle manque).
+5. Premier essai **seulement avec l'accord ecrit du PO et sur son numero** : il n'y a pas de bac a
+   sable, chaque essai est facture et part sur un vrai telephone.
+   `POST /v1/admin/connectors/mboasms/test-sms`.
+
+Ce que fait le descripteur : un numero par requete au format `+237...` (`phone_format: e164`),
+en-tete `Idempotency-Key: {{message_id}}` (id de notre journal ; MboaSMS documente le dedoublonnage
+sur cet en-tete), `202 PENDING` traite comme accepte en attente (credit reserve, verification en
+cours), reference gardee = `requestId` (seule cle du statut
+`GET /api/v1/developer/sms/requests/{requestId}`), parts facturees = `results.0.smsCount`.
+400, 401, 402 (credits insuffisants) et 403 (expediteur non autorise) sont definitifs ; 409 (cle deja
+utilisee) est une issue inconnue, non reprise ; 429 et 5xx : 3 essais au plus (2 reprises, apres 1 s
+puis 2 s), 8 s par essai, soit 27 s au pire.
+
+**Avant le routage en production** : un `202 PENDING` qui finit `FAILED` chez MboaSMS n'est pas vu
+(le message reste `envoye`). Il faut soit le suivi `sms.status` (demande du 2026-12-04), soit
+l'acceptation ecrite de ce risque par le PO (Q-SMS-07). La metrique
+`rf_sms_sent_total{provider="mboasms",status="pending"}` en donne le volume.
+
+Limites a connaitre :
+- **Pas d'accuse de remise (DLR) ni de SMS entrants** documentes : pas de `sms.dlr` ni de
+  `sms.inbound`, aucune URL de rappel a declarer. Un SMS reste `envoye` (jamais `delivre`) et les
+  reponses « OK <code> » par SMS ne sont pas recues (passer par l'application ou l'USSD).
+  Voir Q-SMS-03 et Q-SMS-04.
+- `ACCEPTED` veut dire accepte par MboaSMS, pas remis au telephone (seul `DLVR`, visible dans
+  l'historique des campagnes MboaSMS, confirme la remise).
+- Cout en **credits**, sans devise : aucun cout n'est enregistre tant que le prix d'un credit n'est
+  pas fixe (Q-SMS-02 ; ensuite `sms.cost` `{"per_segment_minor": <prix>, "currency": "<ISO 4217>"}`).
+- Emojis, symbole euro et autres symboles sont supprimes par MboaSMS sans erreur ; les accents
+  autres que francais sont ramenes a la lettre de base.
+- Limites MboaSMS : 50 requetes/s (partagees avec l'OTP), 150 SMS/s.
