@@ -1,16 +1,23 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'crypto';
 import { config } from '../config';
+import { NamedSecret } from '../connectors/capture-redact';
 import { ConnectorHttp } from '../connectors/connector-http';
 import { SmsSpec } from '../connectors/connector.types';
 import { attemptMs, DEFAULT_RETRY_CAP_MS, retryDelay, SEND_BUDGET_MS } from '../connectors/send-policy';
-import { formatPhone, getPath, getString, smsSegments, TemplateError, Vars } from '../connectors/template';
+import { providerCode, providerReason } from '../connectors/provider-reason';
+import { envRefs, formatPhone, getPath, getString, smsSegments, TemplateError, Vars } from '../connectors/template';
 
 export interface SendResult {
   /** "inconnu": the provider answered a code declared in `unknown_http` (the message may have left). */
   status: 'envoye' | 'echoue' | 'inconnu';
   provider_ref?: string;
   error_code?: string;
+  /**
+   * Refusal or unknown outcome: the provider's reason read at `sms.send.result.error_message_paths`, masked (connector
+   * secrets, numbers, message text), one line, at most 200 characters. Logged with the message id, never stored.
+   */
+  error_message?: string;
   /** On failure: true when the cause is temporary (rate limit, 5xx, network) and a later send may succeed. */
   retryable?: boolean;
   /** Sent but accepted "pending" (HTTP 202): the provider is still verifying it; a final failure is not reported to us. */
@@ -172,7 +179,16 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
     }
     // Circuit breaker for the rest of the run: after a 429/5xx/network failure, no more immediate retries.
     if (throttled) opts.throttled?.add(this.name);
-    return outcome.result;
+    const r = outcome.result;
+    // Final answer of the provider that is not a success: one line with our message id, the code and the masked reason.
+    if (r.status !== 'envoye' && r.error_code?.startsWith('http_'))
+      this.logger.warn(`${this.name}: message ${vars.message_id} refuse (${r.error_code})${r.error_message ? ` motif=${JSON.stringify(r.error_message)}` : ''}`);
+    return r;
+  }
+
+  /** Values of the `${env:}` references of the connector (key, token...), masked in any reason read from an answer. */
+  private secrets(): NamedSecret[] {
+    return [...envRefs(this.client.spec)].map((name) => ({ name: 'secret', value: process.env[name] ?? '' })).filter((s) => s.value.length >= 4);
   }
 
   private async attempt(vars: Vars, localSegments: number, end: number): Promise<{ result: SendResult; retryAfterMs?: number }> {
@@ -181,13 +197,17 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
     try {
       const res = await this.client.call(send, vars, end);
       if (!res.ok) {
-        const code = getString(res.body, result?.error_code);
-        const error_code = `http_${res.http_status}${code && PROVIDER_CODE.test(code) ? `:${code}` : ''}`;
+        // The first declared path holding a short identifier completes the HTTP code (`http_200:FAILED` for a 2xx refusal).
+        const code = providerCode(res.body, result?.error_code);
+        const error_code = `http_${res.http_status}${code ? `:${code}` : ''}`;
+        // Free-text reason only through declared paths, masked; returned and logged, never stored in the journal.
+        const reason = providerReason(res.body, result?.error_message_paths, { text: String(vars.text ?? ''), secrets: this.secrets() });
+        const why = reason ? { error_message: reason } : {};
         // e.g. 409 "idempotency key already used": the message may have left; never retried, never a refusal.
-        if (send.unknown_http?.includes(res.http_status)) return { result: { status: 'inconnu', error_code, retryable: false } };
+        if (send.unknown_http?.includes(res.http_status)) return { result: { status: 'inconnu', error_code, ...why, retryable: false } };
         const temporary = TEMPORARY_HTTP.has(res.http_status) || res.http_status >= 500;
-        // A business refusal in a 2xx answer is definitive (its free-text reason is not journaled).
-        return { result: { status: 'echoue', error_code, retryable: temporary }, retryAfterMs: res.retry_after_ms };
+        // A business refusal in a 2xx answer is definitive.
+        return { result: { status: 'echoue', error_code, ...why, retryable: temporary }, retryAfterMs: res.retry_after_ms };
       }
       const billed = getPath(res.body, result?.segments);
       // A provider count far above ours is ignored (it would distort cost and metrics).
@@ -223,5 +243,3 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
 
 /** HTTP codes of a temporary refusal (besides 5xx): timeout, too early, rate limit. */
 const TEMPORARY_HTTP = new Set([408, 425, 429]);
-/** A provider error code is kept only when it is a short identifier (no free text from the network in the journal). */
-const PROVIDER_CODE = /^[A-Za-z0-9_.-]{1,64}$/;

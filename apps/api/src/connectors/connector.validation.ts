@@ -71,14 +71,22 @@ function checkRequest(r: RequestSpec | undefined, where: string, c: ConnectorSpe
   checkAuth(r.auth, `${where}.auth`, errs);
 }
 
+/** 1 to 10 non-empty text paths. */
+const isPathList = (v: unknown): boolean => Array.isArray(v) && v.length >= 1 && v.length <= 10 && v.every((p) => typeof p === 'string' && p.length > 0);
+
 const intIn = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
 
 /** Response paths and retry policy of a message send. */
 function checkSendExtras(send: SmsSendSpec, where: string, errs: string[], connectorAuth?: AuthSpec) {
   if (isObj(send.result))
-    for (const k of ['ref', 'cost_minor', 'currency', 'segments', 'error_code'] as const) {
-      const v = send.result[k];
-      if (v !== undefined && typeof v !== 'string') errs.push(`${where}.result.${k}: chemin texte attendu`);
+    for (const k of ['ref', 'cost_minor', 'currency', 'segments', 'error_code', 'error_message_paths'] as const) {
+      const v: unknown = send.result[k];
+      if (v === undefined) continue;
+      if (k === 'error_message_paths') {
+        if (!isPathList(v)) errs.push(`${where}.result.${k}: liste de 1 a 10 chemins texte attendue`);
+      } else if (k === 'error_code' && Array.isArray(v)) {
+        if (!isPathList(v)) errs.push(`${where}.result.${k}: chemin texte ou liste de 1 a 10 chemins texte attendu`);
+      } else if (typeof v !== 'string') errs.push(`${where}.result.${k}: chemin texte attendu`);
     }
   if (send.unknown_http !== undefined) {
     if (!Array.isArray(send.unknown_http) || send.unknown_http.some((c) => !intIn(c, 400, 599)))

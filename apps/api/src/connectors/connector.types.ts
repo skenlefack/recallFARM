@@ -78,10 +78,20 @@ export interface SmsRetrySpec {
 export interface SmsSendSpec extends RequestSpec {
   /**
    * Paths read in the response. A cost is kept only with a currency (`currency` path, or `cost.currency`).
-   * `segments`: number of SMS parts billed by the provider. `error_code`: provider error code of a refusal,
-   * kept after the HTTP code (`http_400:INVALID_PHONE_NUMBER`).
+   * `segments`: number of SMS parts billed by the provider. `error_code`: provider error code of a refusal (or of an
+   * unknown outcome), kept after the HTTP code (`http_400:INVALID_PHONE_NUMBER`, `http_200:FAILED` for a 2xx whose
+   * `success` check failed); a list of paths is read in order, the first short identifier wins.
+   * `error_message_paths`: paths of the provider's free-text reason, read in order on a refusal; the first text found
+   * is masked (secrets, number, text), cut to 200 characters, returned as `error_message` and logged, never stored.
    */
-  result?: { ref?: JsonPath; cost_minor?: JsonPath; currency?: JsonPath; segments?: JsonPath; error_code?: JsonPath };
+  result?: {
+    ref?: JsonPath;
+    cost_minor?: JsonPath;
+    currency?: JsonPath;
+    segments?: JsonPath;
+    error_code?: JsonPath | JsonPath[];
+    error_message_paths?: JsonPath[];
+  };
   retry?: SmsRetrySpec;
   /**
    * HTTP codes whose outcome is unknown: the message may have left (e.g. 409 "idempotency key already
