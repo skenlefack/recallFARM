@@ -10,11 +10,14 @@ import '../entitlements/entitlements.dart';
 import '../i18n/strings.dart';
 import '../params/params_repository.dart';
 import '../session/session.dart';
+import '../version/version_gate.dart';
 import 'connectivity_service.dart';
 
 /// `busy`: the server answered « retry later » (409 SYNC-BUSY / 503) for 10 min
 /// in a row. Not an error: entries are kept and sent as soon as it answers.
-enum SyncPhase { idle, syncing, error, offline, busy }
+/// `upgradeRequired`: the server refuses this app version (426, MS-05); nothing
+/// is sent but a probe until the app is updated, the queue is kept as is.
+enum SyncPhase { idle, syncing, error, offline, busy, upgradeRequired }
 
 /// The active farm was no longer shared with this user and was purged (EF-CON-02, D3): its name, and the farm
 /// the session switched to (null: no farm left on this phone).
@@ -42,8 +45,13 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     required this.entitlements,
     DateTime Function()? clock,
     Random? random,
+    VersionGate? versionGate,
   })  : _clock = clock ?? DateTime.now,
-        _random = random ?? Random();
+        _random = random ?? Random(),
+        versionGate = versionGate ?? VersionGate.shared;
+
+  /// « Update the app » state (MS-05), shared with the API client and the router.
+  final VersionGate versionGate;
 
   final DateTime Function() _clock;
   final Random _random;
@@ -89,6 +97,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   static const _kLastManifest = 'sync.last_manifest_at';
 
   Future<void> start() async {
+    await versionGate.load(db); // before the first sync and the first frame
     final last = await db.getKv(_kLastSync);
     if (last != null) lastSyncAt = DateTime.tryParse(last);
     pending = await db.pendingCount();
@@ -264,6 +273,12 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     phase = SyncPhase.syncing;
     _notify();
     try {
+      if (versionGate.required) {
+        // MS-05: one small request to learn whether the server accepts this version
+        // again (minimum lowered); a 426 ends the cycle below, the queue untouched.
+        await api.get('/me');
+        await versionGate.clear();
+      }
       // No manifest stored for the farm (update of an existing install): pulled before anything else (ENGINES.md §4.6).
       if (await params.lastManifest(session.farmId) == null) await _pullManifestFirst();
       await _push();
@@ -285,6 +300,18 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       onSynced?.call();
       return true;
     } on ApiException catch (e) {
+      if (e.isUpgradeRequired) {
+        // MS-05: not a failure of the data. No back-off retry: the periodic timer,
+        // the network coming back and the app resuming send the probe.
+        _endBusyStreak();
+        await versionGate.requireFromDetails(e.details);
+        lastError = null;
+        phase = SyncPhase.upgradeRequired;
+        _failures = 0;
+        _retry?.cancel();
+        scheduledRetry = null;
+        return false;
+      }
       if (e.isRetryLater) {
         // 409 SYNC-BUSY / 503 (push, actions, pull or /me): not a failure and not
         // a verdict on the changes. The whole cycle is run again later; the same
@@ -447,8 +474,9 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         await db.removeOutbox(a.seq);
         if (a.attempts > 0) await db.setKv(_firstFailureKey(a.seq), null);
       } on ApiException catch (e) {
-        // No network: not counted, the cycle stops (offline).
-        if (e.isNetwork || e.status == null) rethrow;
+        // No network: not counted, the cycle stops (offline). Version refused
+        // (426, MS-05): kept as is, the cycle stops until the app is updated.
+        if (e.isNetwork || e.status == null || e.isUpgradeRequired) rethrow;
         if (e.isRetryLater) {
           // 503 / 409 SYNC-BUSY: kept, never counted, never given up.
           blocked.add(resource);
