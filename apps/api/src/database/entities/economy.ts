@@ -126,7 +126,8 @@ export class AlertEvent extends SyncedEntity {
   @Column('timestamptz', { nullable: true }) resolved_at: Date | null;
   @Column('text', { nullable: true }) resolution_cause: string | null;
   @Column('text', { nullable: true }) resolution_action: string | null;
-  @Column('jsonb', { default: () => "'[]'::jsonb" }) escalation: Array<{ level: number; target: string; at: string; done: boolean; channel?: string }>;
+  /** `state: 'en_cours'` marks a step whose notification started and is not confirmed done yet (revue P1.3 M-B). */
+  @Column('jsonb', { default: () => "'[]'::jsonb" }) escalation: Array<{ level: number; target: string; at: string; done: boolean; channel?: string; state?: 'en_cours' }>;
   @Column('text', { default: 'serveur' }) origin: string;
   @Column('text', { nullable: true }) param_version: string | null;
 }

@@ -1,0 +1,57 @@
+{
+  "_source": "Exemples de la documentation officielle https://mboasms.com/api-docs (lue le 2026-12-04), numeros et identifiants fictifs. Aucun appel reel a api.mboasms.com : a remplacer par des reponses enregistrees (anonymisees) apres le premier envoi autorise par le PO. Seul INVALID_PHONE_NUMBER est un code d'erreur documente ; les codes des 402, 403, 409 et 429 sont supposes (non documentes) et ne servent qu'au journal.",
+  "accepted": {
+    "status": 200,
+    "body": {
+      "requestId": "5f0c2a8e-4b1d-4c7a-9e3f-2d6b8a1c0e47",
+      "status": "ACCEPTED",
+      "statusUrl": "/api/v1/developer/sms/requests/5f0c2a8e-4b1d-4c7a-9e3f-2d6b8a1c0e47",
+      "success": true,
+      "totalRecipients": 1,
+      "successCount": 1,
+      "failedCount": 0,
+      "creditUsed": 2,
+      "remainingCredit": 498,
+      "reservedCredit": 0,
+      "results": [{ "phoneNumber": "+237690000001", "status": "ACCEPTED", "messageId": "msg_00000001", "smsCount": 2, "errorMessage": null }],
+      "errorMessage": null
+    }
+  },
+  "pending": {
+    "status": 202,
+    "headers": { "location": "/api/v1/developer/sms/requests/9a7e1b52-0c3d-4f8e-8b2a-6d1c4e5f7a90" },
+    "body": {
+      "requestId": "9a7e1b52-0c3d-4f8e-8b2a-6d1c4e5f7a90",
+      "status": "PENDING",
+      "statusUrl": "/api/v1/developer/sms/requests/9a7e1b52-0c3d-4f8e-8b2a-6d1c4e5f7a90",
+      "success": false,
+      "totalRecipients": 1,
+      "successCount": 0,
+      "failedCount": 0,
+      "creditUsed": 0,
+      "reservedCredit": 1,
+      "results": [{ "phoneNumber": "+237690000001", "status": "PENDING", "messageId": null, "smsCount": 1, "errorMessage": null }],
+      "errorMessage": "Message status is being verified"
+    }
+  },
+  "invalid_phone": {
+    "status": 400,
+    "body": { "success": false, "message": "Invalid request", "error": { "code": "INVALID_PHONE_NUMBER", "details": "Phone number format is invalid" } }
+  },
+  "insufficient_credit": {
+    "status": 402,
+    "body": { "success": false, "message": "Insufficient credits", "error": { "code": "INSUFFICIENT_CREDITS", "details": "Not enough credits" } }
+  },
+  "sender_not_allowed": {
+    "status": 403,
+    "body": { "success": false, "message": "Sender ID not allowed", "error": { "code": "SENDER_ID_NOT_ALLOWED", "details": "Sender ID is not approved" } }
+  },
+  "idempotency_conflict": {
+    "status": 409,
+    "body": { "success": false, "message": "Idempotency key already used", "error": { "code": "IDEMPOTENCY_KEY_CONFLICT", "details": "Same key with a different request" } }
+  },
+  "rate_limited": {
+    "status": 429,
+    "body": { "success": false, "message": "Too many requests", "error": { "code": "RATE_LIMIT_EXCEEDED", "details": "Retry after 1 second" } }
+  }
+}

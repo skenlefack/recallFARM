@@ -27,6 +27,8 @@ export type AuthSpec =
       token_path?: JsonPath;
       /** Path of the lifetime in seconds (default "expires_in"). */
       expires_path?: JsonPath;
+      /** Timeout of the token request in ms (1000 to 30000, default 15000); counted in the send budget. */
+      token_timeout_ms?: number;
     };
 
 export interface SuccessSpec {
@@ -52,9 +54,39 @@ export interface RequestSpec {
   timeout_ms?: number;
 }
 
+/**
+ * Immediate retry of a send that failed for a temporary reason (HTTP 408, 425, 429, 5xx, network error).
+ * Every attempt carries the same `{{message_id}}`, which the request must really send (URL, header or
+ * emitted body, checked at start-up). A retry does not send the message twice **provided the provider
+ * de-duplicates on that field: the operator must check it in the provider documentation**. Definitive
+ * refusals (other 4xx, business check failed) and timeouts are not retried at once. Delay before attempt
+ * n+1: min(cap_ms, base_ms * 2^(n-1)), or the provider `Retry-After` bounded by cap_ms. Start-up refuses a
+ * send whose worst case (attempts x timeout_ms + pauses) exceeds 30 s; at run time, retries also stop
+ * at the caller's deadline and after a 429/5xx of the same connector earlier in the same run.
+ */
+export interface SmsRetrySpec {
+  /** Total attempts, first one included (1 to 5). */
+  max_attempts: number;
+  /** First delay in ms (100 to 10000, default 1000). */
+  base_ms?: number;
+  /** Longest delay in ms (base_ms to 30000, default 4000). */
+  cap_ms?: number;
+}
+
 export interface SmsSendSpec extends RequestSpec {
-  /** Paths read in the response. A cost is kept only with a currency (`currency` path, or `cost.currency`). */
-  result?: { ref?: JsonPath; cost_minor?: JsonPath; currency?: JsonPath };
+  /**
+   * Paths read in the response. A cost is kept only with a currency (`currency` path, or `cost.currency`).
+   * `segments`: number of SMS parts billed by the provider. `error_code`: provider error code of a refusal,
+   * kept after the HTTP code (`http_400:INVALID_PHONE_NUMBER`).
+   */
+  result?: { ref?: JsonPath; cost_minor?: JsonPath; currency?: JsonPath; segments?: JsonPath; error_code?: JsonPath };
+  retry?: SmsRetrySpec;
+  /**
+   * HTTP codes whose outcome is unknown: the message may have left (e.g. 409 "idempotency key already
+   * used"). Journaled "inconnu", never retried, never counted as a refusal. A 202 is journaled as sent and
+   * marked pending (accepted, outcome being verified by the provider).
+   */
+  unknown_http?: number[];
 }
 
 export interface CostSpec {

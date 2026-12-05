@@ -1,11 +1,30 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { dbOf, TxContext } from '../common/tx-context';
+import { SEND_BUDGET_MS } from '../connectors/send-policy';
 import { OutboundMessage } from '../database/entities';
 import { MetricsService } from '../metrics/metrics.service';
-import { SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
+import { SendOptions, SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
 
 export type DeliveryStatus = 'delivre' | 'echoue' | 'envoye';
+
+/** A journaled message, with whether its failure is temporary (from the provider; not a column). */
+export type SentMessage = OutboundMessage & { retryable?: boolean };
+
+/** Run-level send options (the journal id is set by the service). */
+export type RunOptions = Omit<SendOptions, 'message_id'>;
+
+/** `rf_sms_sent_total{status}`: sent, accepted pending (202), failed, unknown outcome (e.g. 409 on a replayed key). */
+const SMS_METRIC_STATUSES = ['sent', 'pending', 'failed', 'unknown'] as const;
+
+/** A row "en_file" older than this (send budget + 5 s) is a crashed send: it may be resent with its own id. */
+export const RESEND_AFTER_MS = SEND_BUDGET_MS + 5000;
+
+/** Time kept between canStart and the provider's guard for the journal writes. */
+const CAN_START_MARGIN_MS = 2000;
+
+/** Status returned (never stored) when nothing was sent because the caller's deadline was too close. */
+export const DEFERRED_STATUS = 'reporte';
 
 export interface OutboundInput {
   channel: 'sms' | 'whatsapp' | 'push';
@@ -25,6 +44,8 @@ export interface OutboundInput {
 /** Sends through the channel adapters and journals every message in outbound_messages (RG-NOT-02). */
 @Injectable()
 export class MessagingService {
+  private readonly logger = new Logger('Messaging');
+
   private get db() {
     return dbOf(this.ds);
   }
@@ -36,7 +57,21 @@ export class MessagingService {
     private readonly metrics: MetricsService,
   ) {
     // The series of the active SMS provider start at 0 (see MetricsService).
-    for (const status of ['sent', 'failed']) this.metrics.smsSent.inc({ provider: this.sms.name, status }, 0);
+    for (const status of SMS_METRIC_STATUSES) this.metrics.smsSent.inc({ provider: this.sms.name, status }, 0);
+  }
+
+  /**
+   * True when `deadline` leaves room for a first attempt of the channel provider (callers bound by a lock), plus a
+   * margin for the journal writes between this check and the provider's own guard (revue P1.3 m-1).
+   */
+  canStart(channel: 'sms' | 'whatsapp', deadline: number, now: number = Date.now()): boolean {
+    const provider = channel === 'whatsapp' ? this.whatsapp : this.sms;
+    return now + (provider.attemptMs ?? 0) + CAN_START_MARGIN_MS <= deadline;
+  }
+
+  /** Counts notifications not started for lack of time in a pass (`rf_notifications_deferred_total`). */
+  countDeferred(source: 'rappels' | 'escalade', outcome: 'next_pass' | 'lost', n: number): void {
+    if (n > 0) this.metrics.notificationsDeferred.inc({ source, outcome }, n);
   }
 
   get smsProviderName(): string {
@@ -63,24 +98,68 @@ export class MessagingService {
     );
   }
 
-  async send(input: OutboundInput): Promise<OutboundMessage> {
+  async send(input: OutboundInput, opts: RunOptions = {}): Promise<SentMessage> {
     if (input.channel === 'push') {
       // Push is delivered through the app inbox / sync in the MVP; journaled as sent.
       return this.record(input, 'envoye', { sent_at: new Date(), provider_ref: 'app' });
     }
-    return this.sendWith(input.channel === 'whatsapp' ? this.whatsapp : this.sms, input);
+    return this.sendWith(input.channel === 'whatsapp' ? this.whatsapp : this.sms, input, opts);
+  }
+
+  /**
+   * Sends again a message left "en_file" by a crash during its send, with THE SAME journal id as `message_id`, hence
+   * the same provider idempotency key. The row is first claimed atomically, on the database clock: only a row still
+   * "en_file" and queued more than RESEND_AFTER_MS ago is taken, and its queued_at is renewed, so two passes or two
+   * instances never resend it together. Returns null when the row was not claimed (recent, already handled, missing).
+   */
+  async resend(id: string, input: OutboundInput, opts: RunOptions = {}): Promise<SentMessage | null> {
+    const res: unknown = await this.db.query(
+      `UPDATE outbound_messages SET queued_at = now()
+        WHERE id = $1 AND status = 'en_file' AND queued_at < now() - make_interval(secs => $2)
+        RETURNING id`,
+      [id, RESEND_AFTER_MS / 1000],
+    );
+    // pg through TypeORM answers [rows, count] for an UPDATE ... RETURNING.
+    const claimed = Array.isArray(res) && Array.isArray(res[0]) ? res[0] : res;
+    if (!Array.isArray(claimed) || claimed.length === 0) return null;
+    const row = await this.db.getRepository(OutboundMessage).findOne({ where: { id } });
+    if (!row) return null;
+    if (input.channel === 'push') {
+      Object.assign(row, { status: 'envoye', sent_at: new Date(), provider_ref: row.provider_ref ?? 'app' });
+      return this.db.getRepository(OutboundMessage).save(row);
+    }
+    return this.sendWith(input.channel === 'whatsapp' ? this.whatsapp : this.sms, input, opts, row);
   }
 
   /**
    * Journals the message first ("en_file"), then sends it with the journal id as idempotency key
    * (`{{message_id}}`, m6), then stores the outcome. A delivery report can quote either reference.
+   * `opts` (deadline, throttled connectors) comes from a scheduler run bound by its lock. `existing`: a row already
+   * journaled ("en_file") sent again with its own id. The result carries `retryable` (not stored).
    */
-  async sendWith(provider: SmsProvider | WhatsAppProvider, input: OutboundInput): Promise<OutboundMessage> {
-    const row = await this.record(input, 'en_file', { provider: provider.name });
-    const deliver = async (): Promise<OutboundMessage> => {
-      const res = await provider.send(input.phone, input.text, { message_id: row.id });
+  async sendWith(provider: SmsProvider | WhatsAppProvider, input: OutboundInput, opts: RunOptions = {}, existing?: OutboundMessage): Promise<SentMessage> {
+    const row: SentMessage = existing ?? (await this.record(input, 'en_file', { provider: provider.name }));
+    const deliver = async (): Promise<SentMessage> => {
+      const res = await provider.send(input.phone, input.text, { ...opts, message_id: row.id });
+      // The provider's guard sent nothing (deadline too close): drop the journal row so that the reminder or alert
+      // is not seen as handled and leaves again in the next pass (revue P1.3 m-1).
+      if (res.error_code === 'deadline') {
+        try {
+          await this.db.getRepository(OutboundMessage).delete(row.id);
+          return Object.assign(row, { status: DEFERRED_STATUS, retryable: true });
+        } catch (e) {
+          // The row could not be dropped: it must not stay "en_file" (seen as in flight), it is closed as failed.
+          this.logger.error(`message ${row.id} non envoye (echeance) et ligne non supprimee : ${(e as Error).message}`);
+          Object.assign(row, { status: 'echoue', error_code: 'deadline' });
+          return Object.assign(await this.db.getRepository(OutboundMessage).save(row), { retryable: true });
+        }
+      }
       const sent = res.status === 'envoye';
-      if (input.channel === 'sms') this.metrics.smsSent.inc({ provider: provider.name, status: sent ? 'sent' : 'failed' });
+      const metric = res.status === 'inconnu' ? 'unknown' : !sent ? 'failed' : res.pending ? 'pending' : 'sent';
+      if (input.channel === 'sms') this.metrics.smsSent.inc({ provider: provider.name, status: metric });
+      // A pending send can still fail at the provider without telling us (no status query yet): leave a trace (M1).
+      if (res.pending) this.logger.warn(`${provider.name}: message ${row.id} accepte en attente (ref ${res.provider_ref ?? '-'}), issue finale non suivie`);
+      if (res.status === 'inconnu') this.logger.warn(`${provider.name}: message ${row.id} d'issue inconnue (${res.error_code ?? '-'}), non relance`);
       Object.assign(row, {
         status: res.status,
         provider_ref: res.provider_ref ?? null,
@@ -89,7 +168,8 @@ export class MessagingService {
         cost_minor: sent && res.cost_minor !== undefined && res.currency ? res.cost_minor : null,
         currency: sent && res.cost_minor !== undefined && res.currency ? res.currency : null,
       });
-      return this.db.getRepository(OutboundMessage).save(row);
+      const saved: SentMessage = await this.db.getRepository(OutboundMessage).save(row);
+      return res.retryable === undefined ? saved : Object.assign(saved, { retryable: res.retryable });
     };
     // Inside a sync change the row stays "en_file" in the transaction and the provider is called after the COMMIT (never on a
     // rollback, never while the change holds its locks): a resent change cannot send the same alert twice (M1).
@@ -124,7 +204,7 @@ export class MessagingService {
       `SELECT count(*)::int AS total,
               count(*) FILTER (WHERE r.priority IN ('haute','critique'))::int AS high
          FROM outbound_messages o LEFT JOIN reminders r ON r.id = o.reminder_id
-        WHERE o.recipient_phone = $1 AND o.channel IN ('sms','whatsapp') AND o.status IN ('envoye','delivre')
+        WHERE o.recipient_phone = $1 AND o.channel IN ('sms','whatsapp') AND o.status IN ('envoye','delivre','inconnu')
           AND o.template_code <> 'otp_sms' AND o.queued_at >= $2`,
       [phone, sinceIso],
     );

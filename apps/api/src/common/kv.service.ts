@@ -1,6 +1,10 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import Redis from 'ioredis';
 import { config } from '../config';
+
+/** Redis script: DEL KEYS[1] only when its value is ARGV[1] (atomic compare-and-delete). */
+const COMPARE_AND_DELETE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
 /**
  * Small key-value facade used for distributed locks and rate limits.
@@ -53,6 +57,17 @@ export class KvService implements OnModuleDestroy {
     else this.mem.set(key, { v: value, exp: Date.now() + ttlMs });
   }
 
+  /**
+   * Deletes `key` only if it still holds `value` (atomic). Returns true when deleted.
+   * A lock that expired and was taken by another run is never released by the first one.
+   */
+  async delIfEquals(key: string, value: string): Promise<boolean> {
+    if (this.redis) return Number(await this.redis.eval(COMPARE_AND_DELETE, 1, key, value)) === 1;
+    if (this.memGet(key) !== value) return false;
+    this.mem.delete(key);
+    return true;
+  }
+
   async del(key: string): Promise<void> {
     if (this.redis) await this.redis.del(key);
     else this.mem.delete(key);
@@ -83,12 +98,13 @@ export class KvService implements OnModuleDestroy {
 
   /** Lock helper: runs fn only if the lock was acquired. */
   async withLock<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T | undefined> {
-    const token = `${process.pid}-${Math.random()}`;
+    const token = `${process.pid}-${randomUUID()}`;
     if (!(await this.setNx(`lock:${key}`, token, ttlMs))) return undefined;
     try {
       return await fn();
     } finally {
-      await this.del(`lock:${key}`);
+      // Only our own lock is released: a run that outlived ttlMs must not free the lock of the next run.
+      if (!(await this.delIfEquals(`lock:${key}`, token))) this.logger.warn(`verrou ${key} expire avant la fin du passage (plus de ${ttlMs} ms)`);
     }
   }
 
