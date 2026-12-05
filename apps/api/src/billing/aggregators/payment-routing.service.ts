@@ -553,6 +553,7 @@ export function sameTable(current: readonly RouteKey[], next: readonly RouteKey[
 }
 
 /** No setting given, or every given setting equal to the current one. */
-export function sameSettings(current: Readonly<Record<string, number>>, next: Readonly<Record<string, number | undefined>> | undefined): boolean {
-  return !next || Object.entries(next).every(([k, v]) => v === undefined || current[k] === v);
+export function sameSettings(current: object, next: object | undefined): boolean {
+  const now = current as Readonly<Record<string, unknown>>;
+  return !next || Object.entries(next).every(([k, v]) => v === undefined || now[k] === v);
 }

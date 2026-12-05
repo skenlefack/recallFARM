@@ -127,4 +127,50 @@ describe('BE-A02-16: a paid test on an approved version', () => {
     expect(failed[0].raw).toMatchObject({ error_code: 'limit' });
     expect(hosts.every((h) => h === 'agg.example')).toBe(true);
   });
+
+  it('m-6: two SIMULTANEOUS paid tests with the same id: ONE call to the aggregator, the loser 409 PAY-AGG-TEST-IN-PROGRESS (or the replay), never a 500; the cap counts it once', async () => {
+    // Both requests are held right after the "already known?" check of the test checkout (its first registry reload), so that both insert.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const registry = s.app.get(require('../src/billing/aggregators/aggregator.registry').PaymentRegistry) as { reload: () => Promise<unknown> };
+    const reload = registry.reload;
+    let arrived = 0;
+    let release = (): void => undefined;
+    const both = new Promise<void>((ok) => {
+      release = ok;
+      setTimeout(ok, 10_000); // never hang the suite: the assertions then say what went wrong
+    });
+    registry.reload = async function (this: unknown) {
+      if (arrived < 2 && ++arrived === 2) release();
+      if (arrived <= 2) await both;
+      return reload.call(this);
+    };
+    const C = await s.login('+237690091003', ['platform_admin']); // 5 tests per minute and per administrator: a fresh one
+    const id = randomUUID();
+    const body = { id, kind: 'paiement_plafonne', version: 2, method: 'orange_money', phone: '+237690000001', country: 'CM', amount: { amount_minor: 50, currency: 'XAF' } };
+    const calls = hosts.length;
+    let r1: { status: number; body: Record<string, any> };
+    let r2: { status: number; body: Record<string, any> };
+    try {
+      [r1, r2] = await Promise.all([1, 2].map(() => s.http.post(`${API}/${CODE}/tests`).set(as(C)).send(body)));
+    } finally {
+      registry.reload = reload;
+    }
+    expect(arrived).toBeGreaterThanOrEqual(2); // both were past the check
+    expect(hosts.length).toBe(calls + 1); // exactly one call to the fake aggregator
+    const [won, lost] = r1.status === 200 && r1.body.payment_id === id && r2.status !== 200 ? [r1, r2] : [r2, r1];
+    expect(won.status).toBe(200);
+    expect(won.body).toMatchObject({ id, kind: 'paiement_plafonne', version: 2, payment_id: id });
+    if (lost.status === 409) expect(lost.body.error.details).toEqual({ rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: id });
+    else expect([lost.status, lost.body]).toEqual([200, won.body]);
+    // asked again once both are done: the replay of the winner's report, still no call
+    const again = await s.http.post(`${API}/${CODE}/tests`).set(as(C)).send(body);
+    expect([again.status, again.body]).toEqual([200, won.body]);
+    expect(hosts.length).toBe(calls + 1);
+    expect((await s.db.query(`SELECT count(*)::int AS n FROM payments WHERE id = $1`, [id])).rows[0].n).toBe(1);
+    expect((await s.db.query(`SELECT count(*)::int AS n FROM payment_aggregator_tests WHERE request_id = $1`, [id])).rows[0].n).toBe(1);
+    // the cap counted it ONCE: 2900 + 50 = 2950 of 3000, so 50 are left
+    const over = await testRun(C, 2, 60);
+    expect(over.status).toBe(422);
+    expect(over.body.error.details).toMatchObject({ rule: 'PAY-LIMIT', daily_remaining: { amount_minor: 50, currency: 'XAF' } });
+  });
 });

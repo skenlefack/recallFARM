@@ -4,7 +4,7 @@ import { OPEN_PAYMENT_STATUSES } from './billing.constants';
 import { DataSource, EntityManager } from 'typeorm';
 import { AccessService, ORG_MANAGER_ROLES } from '../common/access.service';
 import { AuthUser, hasPlatformRole } from '../common/auth';
-import { Errors } from '../common/errors';
+import { AppError, Errors } from '../common/errors';
 import { config } from '../config';
 import { Payment, Subscription } from '../database/entities';
 import { ParamsService } from '../params/params.service';
@@ -607,9 +607,15 @@ export class BillingService implements OnApplicationBootstrap {
   async testCheckout(i: TestCheckoutInput): Promise<{ payment_id: string; status: string; step: AggStep }> {
     if (!this.connectorMode()) throw Errors.business('PAY-AGG-TEST-KIND', 'Le paiement de test n’existe qu’en mode connecteur');
     const repo = this.ds.getRepository(Payment);
+    // m-6: the payment row (id = test id) IS the reservation, committed BEFORE any call to the aggregator. Whoever finds it still `initie` (the
+    // winner is calling, or has not written its outcome yet) gets 409 PAY-AGG-TEST-IN-PROGRESS, never a second call.
+    const inFlight = (): AppError =>
+      Errors.conflict('Ce paiement de test est en cours. Relancez dans quelques secondes pour lire son résultat.', { rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: i.id });
+    const sameTest = (p: Payment): boolean => p.purpose === 'test' && p.created_by === i.actor_id;
     const known = await repo.findOne({ where: { id: i.id } });
     if (known) {
-      if (known.purpose !== 'test' || known.created_by !== i.actor_id) throw Errors.conflict('Cet identifiant est déjà utilisé', { rule: 'PAY-IDEMPOTENCY' });
+      if (!sameTest(known)) throw Errors.conflict('Cet identifiant est déjà utilisé', { rule: 'PAY-IDEMPOTENCY' });
+      if (known.status === 'initie') throw inFlight();
       const ok = known.status !== 'echoue';
       return { payment_id: known.id, status: known.status, step: { name: 'initiate', ok, outcome: ok ? 'accepte' : 'refus_sur', latency_ms: 0, rule_index: null, error: null } };
     }
@@ -632,6 +638,14 @@ export class BillingService implements OnApplicationBootstrap {
       const r = this.routing ? await this.routing.reserveDaily(m, { connector: i.code, limits }, { id: i.id, amountMinor: i.amount_minor, currency: i.currency }) : ({ ok: true } as const);
       if (!r.ok) await this.endWithoutCall(m, i.id, 'limit');
       return r;
+    }).catch(async (e: unknown) => {
+      // m-6: a simultaneous request with the same id inserted first (primary key). Its transaction is committed (the insert waited for it):
+      // nothing of this one was written, so the daily cap counts the test once, and only the winner calls the aggregator.
+      const err = e as { code?: string; constraint?: string };
+      if (err.code !== '23505' || err.constraint !== 'payments_pkey') throw e;
+      const winner = await repo.findOne({ where: { id: i.id } });
+      if (!winner || !sameTest(winner)) throw Errors.conflict('Cet identifiant est déjà utilisé', { rule: 'PAY-IDEMPOTENCY' });
+      throw inFlight();
     });
     if (!cap.ok) throw this.routing!.dailyLimitError(i.method, cap.remaining, i.currency, limits);
     // This instance sees it at once (its registry now holds the open payment's version).

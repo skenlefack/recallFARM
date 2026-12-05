@@ -99,6 +99,31 @@ describe('BillingService.testCheckout', () => {
     }
   });
 
+  it('m-6: the payment row is the reservation: still initie (the winner is calling) or inserted first by a simultaneous request -> 409 PAY-AGG-TEST-IN-PROGRESS, never a second call', async () => {
+    const busy = setup({ existing: { id: input.id, purpose: 'test', created_by: 'a1', status: 'initie' } });
+    await expect(busy.svc.testCheckout(input)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: input.id } } });
+    expect(busy.provider.initiate).not.toHaveBeenCalled();
+    // the race: nothing found at first, then the insert loses on the primary key to the winner's committed row
+    const race = setup();
+    race.repo.findOne.mockResolvedValueOnce(null).mockResolvedValue({ id: input.id, purpose: 'test', created_by: 'a1', status: 'initie' } as Payment);
+    race.repo.insert.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'payments_pkey' }));
+    await expect(race.svc.testCheckout(input)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-AGG-TEST-IN-PROGRESS' } } });
+    expect(race.provider.initiate).not.toHaveBeenCalled();
+    expect(race.routing.reserveDaily).not.toHaveBeenCalled(); // the loser's transaction never reached the cap
+    // the same race won by ANOTHER payment (another administrator): PAY-IDEMPOTENCY; any other error is left as is
+    const other = setup();
+    other.repo.findOne.mockResolvedValueOnce(null).mockResolvedValue({ id: input.id, purpose: 'abonnement', created_by: 'x' } as Payment);
+    other.repo.insert.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'payments_pkey' }));
+    await expect(other.svc.testCheckout(input)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-IDEMPOTENCY' } } });
+    const gone = setup();
+    gone.repo.findOne.mockResolvedValue(null);
+    gone.repo.insert.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'payments_pkey' }));
+    await expect(gone.svc.testCheckout(input)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-IDEMPOTENCY' } } });
+    const broken = setup();
+    broken.repo.insert.mockRejectedValueOnce(Object.assign(new Error('panne'), { code: '57014' }));
+    await expect(broken.svc.testCheckout(input)).rejects.toThrow('panne');
+  });
+
   it('without the connector mode (simulator): refused, no payment', async () => {
     const t = setup({ connector: false });
     await expect(t.svc.testCheckout(input)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-AGG-TEST-KIND' } } });
