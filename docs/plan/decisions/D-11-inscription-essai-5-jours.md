@@ -25,3 +25,18 @@ seule l'application mobile cree un compte (connexion par code SMS). Il n'existe 
 ## A trancher plus tard (non bloquant pour le contrat)
 - Fournisseur d'envoi d'e-mails (SMTP Infomaniak ou autre) et adresse d'expedition : choix du PO, cle hors depot.
 - Ce que voit l'eleveur hors ligne quand l'essai expire sans reseau (bornage par le jeton de droits signe).
+
+## Complements du PO (2026-12-05, apres le contrat A-01)
+6. **Lecture seule : cocher « fait » sur un rappel reste permis** (seule exception metier, sante publique), par tous les canaux
+   (application, synchro, action en file, USSD, reponse SMS). Les rappels continuent de sonner. Tout le reste est bloque.
+7. **Quotas d'essai** : 10 SMS, 1 ferme, 0 camera (dans le pack).
+8. **E-mails** : Postmark par son API (connecteur ADR-002). Jeton serveur `POSTMARK_SERVER_TOKEN`, hors depot
+   (infra/providers/connectors.env), a regenerer avant la production (il a ete colle dans la conversation). Adresse
+   d'expedition a confirmer (hypothese : no-reply@recallfarm.com, domaine a verifier chez Postmark : SPF, DKIM, DMARC).
+   Aucun e-mail reel sans accord du PO.
+9. **Comptes Decouverte existants : SUPPRIMES avec leurs donnees** (remplace le point 5 : pas d'essai pour eux).
+   Ils repartiront de zero par l'inscription. Conditions de l'orchestrateur avant toute execution en production :
+   decompte reel montre au PO (le chiffre « 35 700 » de l'ADR est une estimation de volumetrie, pas un decompte),
+   perimetre exact confirme par ecrit (jamais un compte qui a paye un jour, jamais un membre d'organisation ni un
+   veterinaire, jamais un compte de plateforme), sauvegarde complete prealable (plan de retour) et nouvel accord
+   explicite du PO au moment de lancer.
