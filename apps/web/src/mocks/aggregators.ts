@@ -286,6 +286,18 @@ const seedNotifications = (): (AdminNotification & { to: string })[] => [
 let notifications = seedNotifications();
 let routing = seedRouting('base');
 let testRuns = new Map<string, number[]>();
+/** Essais payes dont le rapport n'est pas encore ecrit (appel en vol, 504) et rapports relus du paiement (contrat 0.6.5) : poses par les tests. */
+const testsInFlight = new Set<string>();
+const testsReplayed = new Set<string>();
+/** Simule un essai paye encore en cours cote serveur : le meme id repond 409 PAY-AGG-TEST-IN-PROGRESS. */
+export function simulateTestInFlight(id: string, on = true): void {
+  if (on) testsInFlight.add(id);
+  else testsInFlight.delete(id);
+}
+/** Simule un rapport jamais enregistre : le meme id rend le rapport RELU du paiement (`replayed: true`, duree 0). */
+export function simulateTestReplayed(id: string): void {
+  testsReplayed.add(id);
+}
 /** Simule la modification de la table par un autre administrateur (la generation change, une route disparait). */
 export function bumpRouting(): void {
   routing = { ...routing, generation: routing.generation + 1, routes: routing.routes.slice(0, -1) };
@@ -295,6 +307,8 @@ export function resetAggregators(routingMode: 'base' | 'fichier' = 'base'): void
   db = seed();
   routing = seedRouting(routingMode);
   testRuns = new Map();
+  testsInFlight.clear();
+  testsReplayed.clear();
   notifications = seedNotifications();
 }
 
@@ -548,6 +562,11 @@ export function registerAggregatorRoutes(on: On, HttpError: HttpErrorCtor, platf
         status: 429,
         headers: { 'Content-Type': 'application/json', 'Retry-After': String(wait) },
       });
+    }
+    // apres tous les controles du runner (limiteur compris) : essai paye encore en cours ou rapport relu du paiement (contrat 0.6.5)
+    if (b.kind === 'paiement_plafonne' && testsInFlight.has(b.id)) throw err(409, 'CONFLICT', 'Essai en cours.', 'PAY-AGG-TEST-IN-PROGRESS', undefined, { payment_id: b.id });
+    if (b.kind === 'paiement_plafonne' && testsReplayed.has(b.id)) {
+      return { id: b.id, kind: b.kind, version: b.version, sha256: v.sha256, passed: true, ran_at: new Date().toISOString(), ran_by: u.id, payment_id: b.id, replayed: true, steps: [{ name: 'pre', ok: true }, { name: 'initiate', ok: true, http_status: 200, outcome: 'accepte' as const, latency_ms: 0 }] } satisfies AggregatorTest;
     }
     testRuns.set(u.id, [...recent, now]);
     const steps = b.kind === 'connexion' ? [{ name: 'probe', ok: true, http_status: 200, outcome: 'accepte' as const, latency_ms: 180 }] : b.kind === 'solde' ? [{ name: 'balance', ok: true, http_status: 200, latency_ms: 210 }] : [{ name: 'pre', ok: true }, { name: 'initiate', ok: true, http_status: 200, outcome: 'accepte' as const, latency_ms: 900 }];

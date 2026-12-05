@@ -5,7 +5,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError, setTransport, type Transport } from '../api/client';
 import type { PlatformRole } from '../api/types';
-import { resetAggregators } from '../mocks/aggregators';
+import { resetAggregators, simulateTestInFlight, simulateTestReplayed } from '../mocks/aggregators';
 import { payments } from '../mocks/db';
 import { mockTransport } from '../mocks/server';
 import { expectNoSeriousViolations } from '../test/a11y';
@@ -14,7 +14,7 @@ import { login, logout, openAdmin } from './testkit';
 import { aggregatorError, retrySeconds } from './aggregators/common';
 import { effectText } from './aggregators/KeepSubscription';
 import { diffRoutes, routingActionLabel } from './aggregators/RoutingJournalCard';
-import { testRateDelay } from './aggregators/TestsCard';
+import { stepText, testRateDelay } from './aggregators/TestsCard';
 import { badgeInterval, notificationText, unreadLabel, unreadLive } from './pages/Notifications';
 import { TechName, actorText, countryName, methodText, withTech } from './aggregators/common';
 import { warningText } from './pages/PaymentRouting';
@@ -1552,5 +1552,124 @@ describe('contre-revue 2 : support, doublons, composants', () => {
     expect(pkg.scripts['dev:mock']).not.toMatch(/VITE_MOCK=/);
     expect(pkg.scripts['build:mock']).toMatch(/--mode mock/);
     expect(readFileSync('.env.mock', 'utf8')).toMatch(/^VITE_MOCK=1$/m);
+  });
+});
+
+/* ------------------------------------------------------------------ contrat 0.6.5 : un essai paye ne se rejoue jamais en double */
+describe('essai paye : identifiant d’essai reutilise (contrat 0.6.5)', () => {
+  async function openPaid() {
+    const user = userEvent.setup();
+    openAdmin('/admin/agregateurs/nokash');
+    await screen.findByRole('heading', { name: 'Secrets' });
+    await user.selectOptions(screen.getByLabelText('Version à tester'), '2');
+    return user;
+  }
+  async function fillPaid(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: 'Test payant' }));
+    const dlg = await screen.findByRole('dialog', { name: /Test payant de la version 2/ });
+    await user.clear(within(dlg).getByLabelText('Numéro à débiter'));
+    await user.type(within(dlg).getByLabelText('Numéro à débiter'), '+237600000000');
+    await user.clear(within(dlg).getByLabelText('Montant (unité mineure)'));
+    await user.type(within(dlg).getByLabelText('Montant (unité mineure)'), '200');
+    return dlg;
+  }
+  const idsOf = (calls: Record<string, unknown>[]) => calls.map((c) => c.id as string);
+
+  it('deux clics apres un 504 envoient le MEME id (un seul paiement cote serveur)', async () => {
+    const user = await openPaid();
+    const sent: Record<string, unknown>[] = [];
+    let n = 0;
+    setTransport((m, u, i) => {
+      if (m === 'POST' && u.endsWith('/tests')) {
+        sent.push(JSON.parse(String(i.body)));
+        if (++n === 1) return Promise.resolve(new Response('Bad gateway', { status: 504 })); // coupure : le serveur a peut-etre debite
+      }
+      return mockTransport(m, u, i);
+    });
+    const dlg = await fillPaid(user);
+    await user.click(within(dlg).getByRole('button', { name: 'Lancer le test' }));
+    await within(dlg).findByRole('alert');
+    await user.click(within(dlg).getByRole('button', { name: 'Lancer le test' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(new Set(idsOf(sent)).size).toBe(1);
+  });
+
+  it('409 PAY-AGG-TEST-IN-PROGRESS : message humain, meme id a la relance, puis nouvel id pour un nouvel essai apres le rapport', async () => {
+    const user = await openPaid();
+    const sent: Record<string, unknown>[] = [];
+    let n = 0;
+    setTransport((m, u, i) => {
+      if (m === 'POST' && u.endsWith('/tests')) {
+        const body = JSON.parse(String(i.body));
+        sent.push(body);
+        if (++n === 1) {
+          simulateTestInFlight(body.id); // le premier appel est reste en vol cote serveur
+          return Promise.resolve(new Response('Gateway Timeout', { status: 504 }));
+        }
+        if (n === 3) simulateTestInFlight(body.id, false); // le rapport est ecrit entre-temps
+      }
+      return mockTransport(m, u, i);
+    });
+    const dlg = await fillPaid(user);
+    await user.click(within(dlg).getByRole('button', { name: 'Lancer le test' }));
+    await within(dlg).findByRole('alert');
+    await user.click(within(dlg).getByRole('button', { name: 'Lancer le test' }));
+    expect(await within(dlg).findByText('Essai en cours. Relancez dans quelques secondes : le même essai sera repris, sans nouveau paiement.')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: /Test payant de la version 2/ })).toBeInTheDocument(); // reste ouverte
+    await expectNoSeriousViolations();
+    await user.click(within(dlg).getByRole('button', { name: 'Lancer le test' }));
+    await waitFor(() => expect(screen.getByTestId('agg-test-result')).toHaveTextContent('Test réussi : Paiement plafonné (version 2).'));
+    expect(sent).toHaveLength(3);
+    expect(new Set(idsOf(sent)).size).toBe(1); // les trois envois portent le meme id
+    // nouvel essai explicite apres le rapport final : nouvel id
+    const dlg2 = await fillPaid(user);
+    await user.click(within(dlg2).getByRole('button', { name: 'Lancer le test' }));
+    await waitFor(() => expect(sent).toHaveLength(4));
+    expect(sent[3].id).not.toBe(sent[0].id);
+  });
+
+  it('rapport relu du paiement : « Rapport relu du paiement (durée non mesurée) », jamais « 0 ms »', async () => {
+    const user = await openPaid();
+    setTransport((m, u, i) => {
+      if (m === 'POST' && u.endsWith('/tests')) simulateTestReplayed(JSON.parse(String(i.body)).id);
+      return mockTransport(m, u, i);
+    });
+    const dlg = await fillPaid(user);
+    await user.click(within(dlg).getByRole('button', { name: 'Lancer le test' }));
+    const live = screen.getByTestId('agg-test-result');
+    await waitFor(() => expect(live).toHaveTextContent('Rapport relu du paiement (durée non mesurée)'));
+    expect(live).toHaveTextContent('Test réussi : Paiement plafonné (version 2).');
+    expect(document.body.textContent).not.toMatch(/\b0 ms\b/);
+  });
+
+  it('textes : etape d’un rapport relu sans duree, cle en anglais, type replayed', () => {
+    expect(stepText({ name: 'initiate', ok: true, http_status: 200, latency_ms: 0 }, true)).toBe('Paiement lancé');
+    expect(stepText({ name: 'initiate', ok: true, http_status: 200, latency_ms: 0 })).toBe('Paiement lancé (0 ms)');
+    setLocale('en');
+    expect(t('agg.rule.PAY-AGG-TEST-IN-PROGRESS')).toMatch(/same test will be resumed/);
+    expect(t('agg.tests.replayed')).toMatch(/not measured/);
+  });
+
+  it('tests sans argent : le meme id est reutilise apres une coupure, un nouvel id apres un rapport', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/agregateurs/nokash');
+    await screen.findByRole('button', { name: 'Tester la connexion' });
+    const sent: Record<string, unknown>[] = [];
+    let n = 0;
+    setTransport((m, u, i) => {
+      if (m === 'POST' && u.endsWith('/tests')) {
+        sent.push(JSON.parse(String(i.body)));
+        if (++n === 1) return Promise.resolve(new Response('Bad gateway', { status: 504 }));
+      }
+      return mockTransport(m, u, i);
+    });
+    await user.click(screen.getByRole('button', { name: 'Tester la connexion' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: 'Tester la connexion' }));
+    await waitFor(() => expect(screen.getByTestId('agg-test-result')).toHaveTextContent('Test réussi'));
+    await user.click(screen.getByRole('button', { name: 'Tester la connexion' }));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[1].id).toBe(sent[0].id);
+    expect(sent[2].id).not.toBe(sent[0].id);
   });
 });

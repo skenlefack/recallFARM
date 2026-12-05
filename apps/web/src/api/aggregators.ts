@@ -85,6 +85,8 @@ export interface AggregatorTest {
   ran_at: string;
   ran_by: string;
   payment_id?: string | null;
+  /** true seulement sur un rapport `paiement_plafonne` RELU du paiement (aucun rapport enregistre ; duree non mesuree) : contrat 0.6.5. */
+  replayed?: true;
   steps: TestStep[];
 }
 
