@@ -15,6 +15,7 @@ import { loadPacksFromDir } from './engine/packs-loader';
 import { compareSemver, isPackVersion } from './engine/semver';
 import { protocolsToRecomputeFrom } from './engine/recompute-scope';
 import { DiseaseInfo, Protocol, ReminderPlan } from './engine/reminders';
+import { READ_ONLY_ACTIONS } from './engine/entitlements';
 import { getObject, objectsOfKind, resolvePacks, selectPacks } from './engine/resolution';
 import {
   aliasesOf,
@@ -95,6 +96,31 @@ export interface PlanInfo {
   rank: number;
   features: string[];
   quotas: Record<string, number>;
+  /** Plan kept for the history but never offered nor granted (ADR-018, ADR-007). */
+  retired?: boolean;
+}
+
+/** Trial of the packs with its effective rights (ParamsService.trial, ADR-018). */
+export interface TrialInfo {
+  code: string;
+  /** Reference plan (not retired). */
+  plan: string;
+  duration_days: number;
+  quota_period: 'essai';
+  /** Features of the plan minus exclude_features. */
+  features: string[];
+  /** Quotas of the plan replaced by those of the trial, counted over the whole trial. */
+  quotas: Record<string, number>;
+  notices_days_before_end: number[];
+  label_key: string | null;
+}
+
+/** Entitlement policy of the packs (ParamsService.entitlementPolicy, ADR-018). */
+export interface EntitlementPolicyInfo {
+  code: string;
+  sync_drain_hours: number;
+  read_only_allowed_actions: string[];
+  grace_days: number;
 }
 
 /** Parameter packs: storage, signature, applicable stack per farm and resolution with provenance. */
@@ -775,8 +801,63 @@ export class ParamsService {
     return out;
   }
 
+  /** Every resolved plan, retired ones included (ADR-007: a retired plan stays readable for the history). */
   plans(r: Resolved): PlanInfo[] {
     return objectsOfKind<PlanInfo>(r, 'plan').sort((a, b) => a.rank - b.rank);
+  }
+
+  /** Plans that can be offered or granted: those not marked `retired` in the packs (ADR-018, m-4). */
+  offeredPlans(r: Resolved): PlanInfo[] {
+    return this.plans(r).filter((p) => p.retired !== true);
+  }
+
+  /**
+   * The trial of the resolved stack (object `trial`, ADR-018, D-11) with its effective rights: features of the reference
+   * plan minus `exclude_features`, quotas of the plan replaced by those of the trial (counted over the whole trial,
+   * `quota_period: essai`). null when the packs declare no trial, when the reference plan is unknown or retired (never a
+   * right on a retired plan), when the duration is outside 1-30, or when the stack holds several trials (refused by the
+   * studio; logged, never guessed).
+   */
+  trial(r: Resolved): TrialInfo | null {
+    const all = objectsOfKind<ParamObject>(r, 'trial');
+    if (all.length > 1) {
+      this.logger.error(`plusieurs objets trial dans la pile ${r.param_version} (${all.map((t) => t.code).sort().join(', ')}) : aucun essai`);
+      return null;
+    }
+    const t = all[0];
+    const plan = typeof t?.plan === 'string' ? this.offeredPlans(r).find((p) => p.code === t.plan) : undefined;
+    if (!t || !plan || !Number.isInteger(t.duration_days) || (t.duration_days as number) < 1 || (t.duration_days as number) > 30) return null;
+    const exclude = Array.isArray(t.exclude_features) ? (t.exclude_features as string[]) : [];
+    const own = (t.quotas ?? {}) as Record<string, number>;
+    return {
+      code: t.code,
+      plan: plan.code,
+      duration_days: t.duration_days as number,
+      quota_period: 'essai',
+      features: plan.features.filter((f) => !exclude.includes(f)),
+      quotas: { ...plan.quotas, ...own },
+      notices_days_before_end: Array.isArray(t.notices_days_before_end) ? (t.notices_days_before_end as number[]) : [],
+      label_key: typeof t.label_key === 'string' ? t.label_key : null,
+    };
+  }
+
+  /**
+   * The entitlement policy of the resolved stack (object `entitlement_policy`, ADR-018): replay window, actions permitted
+   * in read-only mode (restricted to the closed list known to the engine) and grace of a paid subscription (RG-ABO-01).
+   * An absent or invalid value counts as 0 (no window, no grace) and an absent policy gives null: nothing is invented in
+   * the code; global.core carries every value.
+   */
+  entitlementPolicy(r: Resolved): EntitlementPolicyInfo | null {
+    const p = objectsOfKind<ParamObject>(r, 'entitlement_policy').sort((a, b) => compareCode(a.code, b.code))[0];
+    if (!p) return null;
+    const int = (v: unknown, max: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max ? (v as number) : 0);
+    const actions = Array.isArray(p.read_only_allowed_actions) ? p.read_only_allowed_actions : [];
+    return {
+      code: p.code,
+      sync_drain_hours: int(p.sync_drain_hours, 168),
+      read_only_allowed_actions: READ_ONLY_ACTIONS.filter((a) => actions.includes(a)),
+      grace_days: int(p.grace_days, 60),
+    };
   }
 
   form(r: Resolved, appliesTo: string, species?: string | null): FormDef | undefined {
@@ -804,6 +885,12 @@ export class ParamsService {
     const t =
       r.objects[`message_template:${code}:${channel}:${lang}`] ?? r.objects[`message_template:${code}:${channel}:fr`];
     return t?.text as string | undefined;
+  }
+
+  /** E-mail template of the packs (channel `email`): subject and text in [lang], else in French (ADR-018, signup and trial notices). */
+  emailTemplate(r: Resolved, code: string, lang: string): { subject: string; text: string } | undefined {
+    const t = r.objects[`message_template:${code}:email:${lang}`] ?? r.objects[`message_template:${code}:email:fr`];
+    return t && typeof t.subject === 'string' && typeof t.text === 'string' ? { subject: t.subject, text: t.text } : undefined;
   }
 
   label(r: Resolved, code: string | null | undefined, lang = 'fr'): string {

@@ -14,8 +14,10 @@ const fixture = (f: string): PackDoc => JSON.parse(readFileSync(join(fixtures, f
 const repo = loadPacksFromDir();
 const byCode = (code: string) => repo.find((p) => p.pack === code)!;
 const previous: Record<string, string> = { 'pays.CM': 'pays.CM@1.2.0.json', 'global.core': 'global.core@1.0.0.json', 'filiere.volaille': 'filiere.volaille@1.1.0.json', 'filiere.canin': 'filiere.canin@1.1.0.json' };
-// Q-PAR-WF-06 (1) produced pays.CM 1.3.0, now published and kept as a fixture (ADR-007); the repo carries 1.4.0 (M-01, below).
-const wf06Doc = (code: string): PackDoc => (code === 'pays.CM' ? fixture('pays.CM@1.3.0.json') : byCode(code));
+// Q-PAR-WF-06 (1) produced pays.CM 1.3.0 and global.core 1.1.0, now published and kept as fixtures (ADR-007); the repo
+// carries pays.CM 1.4.0 (M-01) and global.core 1.2.0 (P1.4 MP-03), below.
+const WF06_PUBLISHED: Record<string, string> = { 'pays.CM': 'pays.CM@1.3.0.json', 'global.core': 'global.core@1.1.0.json' };
+const wf06Doc = (code: string): PackDoc => (WF06_PUBLISHED[code] ? fixture(WF06_PUBLISHED[code]) : byCode(code));
 const policy = (o: ParamObject | undefined, k: string) => (o?.override as Record<string, { policy: string }> | undefined)?.[k]?.policy;
 
 describe('packs du depot, Q-PAR-WF-06 (1)', () => {
@@ -70,6 +72,61 @@ describe('pays.CM 1.4.0 (M-01) : seul le moyen carte est ajoute depuis 1.3.0', (
     const without = { ...doc, version: before.version, objects: doc.objects.filter((_o, i) => i !== lastMethod + 1) };
     expect(JSON.stringify(without)).toBe(JSON.stringify(before));
     expect(doc.objects.filter((o) => o.kind === 'payment_method').map((o) => o.code)).toEqual(['orange_money', 'mtn_momo', 'carte']);
+  });
+});
+
+/**
+ * P1.4 MP-03 (D-11, ADR-018, ADR-007) : global.core 1.2.0 = 1.1.0 publiee + `retired: true` sur plan:decouverte (gardee pour
+ * l'historique), objets `trial` et `entitlement_policy` et gabarits ajoutes apres le dernier `plan`, libelle i18n
+ * `trial.label` ; rien d'autre ne change.
+ */
+describe('global.core 1.2.0 (MP-03) : essai, politique des droits, Decouverte retiree, gabarits', () => {
+  const doc = byCode('global.core');
+  const before = fixture('global.core@1.1.0.json');
+  const added = (d: PackDoc) => d.objects.filter((o) => ['trial', 'entitlement_policy', 'message_template'].includes(o.kind));
+
+  it('validatePack : aucune nouvelle erreur depuis 1.1.0 (codes ISO 4217 deja signales), objets reconnus', () => {
+    const published = repo.map((p) => ({ pack: p.pack, version: p.version }));
+    const errors = (d: PackDoc) => validatePack(d, { code: 'global.core', level: 'global' }, () => repo.map((p) => (p.pack === 'global.core' ? d : p)), published, before).errors;
+    expect(errors(doc)).toEqual(errors(before));
+    expect(errors(doc).map((e) => e.path)).toEqual(['objects[26].code', 'objects[27].code', 'objects[28].code']);
+  });
+
+  it('version 1.1.0 -> 1.2.0 ; seuls changent retired de decouverte, les objets ajoutes apres le dernier plan et trial.label', () => {
+    expect([before.version, doc.version]).toEqual(['1.1.0', '1.2.0']);
+    const lastPlan = before.objects.map((o) => o.kind).lastIndexOf('plan');
+    expect(lastPlan).toBe(before.objects.length - 1);
+    expect(doc.objects.slice(lastPlan + 1)).toEqual(added(doc));
+    expect(added(doc).map((o) => `${o.kind}:${o.code}:${o.channel ?? ''}:${o.lang ?? ''}`)).toEqual([
+      'trial:essai_standard::', 'entitlement_policy:politique_droits::',
+      'message_template:signup_code_email:email:fr', 'message_template:signup_code_email:email:en',
+      'message_template:signup_code_sms:sms:fr', 'message_template:signup_code_sms:sms:en',
+      'message_template:signup_existing_sms:sms:fr', 'message_template:signup_existing_sms:sms:en',
+      'message_template:trial_notice:app:fr', 'message_template:trial_notice:app:en',
+      'message_template:trial_notice:email:fr', 'message_template:trial_notice:email:en',
+      'message_template:read_only_notice:app:fr', 'message_template:read_only_notice:app:en',
+      'message_template:read_only_notice:email:fr', 'message_template:read_only_notice:email:en',
+    ]);
+    const decouverte = doc.objects.findIndex((o) => o.kind === 'plan' && o.code === 'decouverte');
+    expect(doc.objects[decouverte]).toEqual({ ...before.objects[decouverte], retired: true });
+    const restored = {
+      ...doc,
+      version: before.version,
+      objects: doc.objects.slice(0, lastPlan + 1).map((o, i) => (i === decouverte ? before.objects[i] : o)),
+      i18n: { fr: { ...doc.i18n!.fr }, en: { ...doc.i18n!.en } },
+    };
+    expect([restored.i18n.fr['trial.label'], restored.i18n.en['trial.label']]).toEqual(['Essai gratuit {{duration_days}} jours', 'Free {{duration_days}}-day trial']);
+    delete restored.i18n.fr['trial.label'];
+    delete restored.i18n.en['trial.label'];
+    expect(JSON.stringify(restored)).toBe(JSON.stringify(before));
+  });
+
+  it('SMS sans accent (GSM-7 sur, comme les gabarits du pays) ; e-mails avec objet ; aucune devise ni montant', () => {
+    for (const t of added(doc).filter((o) => o.kind === 'message_template')) {
+      if (t.channel === 'sms') expect([t.code, /^[\x20-\x7E]*$/.test(t.text as string)]).toEqual([t.code, true]);
+      if (t.channel === 'email') expect([t.code, typeof t.subject]).toEqual([t.code, 'string']);
+      expect(`${t.subject ?? ''} ${t.text}`).not.toMatch(/FCFA|XAF|\d+\s*(F|francs)/);
+    }
   });
 });
 
