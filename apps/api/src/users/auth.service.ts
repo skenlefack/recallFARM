@@ -7,8 +7,10 @@ import { KvService } from '../common/kv.service';
 import { E164, maskPhone, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
 import { config } from '../config';
 import { OtpCode, RefreshToken, User } from '../database/entities';
+import { MetricsService } from '../metrics/metrics.service';
 import { MessagingService } from '../notifications/messaging.service';
 import { ParamsService } from '../params/params.service';
+import { checkOtpIp, OtpAbuseLimits, takeNewNumberBudget } from './otp-abuse';
 import { UsersService } from './users.service';
 
 const OTP_TTL_MS = 10 * 60_000; // RG-AUT-01
@@ -26,6 +28,7 @@ export class AuthService {
     private readonly messaging: MessagingService,
     private readonly params: ParamsService,
     private readonly users: UsersService,
+    private readonly metrics: MetricsService,
   ) {}
 
   private hash(phone: string, code: string): string {
@@ -60,10 +63,26 @@ export class AuthService {
    *   exactly as for an account;
    * - the SMS leaves outside the answer path (deliverOtp, errors journaled): the provider never changes the answer.
    * OTP_DEV_ECHO (never in production) adds dev_code only when a real code was issued.
+   * SEC-01 C01 (BE-07): per IP and prefix limits (429, same for everybody) ; daily budget of the SMS sent to numbers WITHOUT an
+   * account (SIG-L20): beyond it a decoy code and the same answer, no SMS. An existing account never touches that budget.
    */
-  async requestOtp(rawPhone: string) {
+  async requestOtp(rawPhone: string, ip?: string) {
     const phone = this.phone(rawPhone);
     const cfg = config();
+    // L'adresse AVANT les compteurs par numero : depuis une IP bloquee, un attaquant ne consomme pas le quota d'un eleveur (verrouillage 24 h).
+    const limits: OtpAbuseLimits = {
+      ipPerHour: cfg.otpReqPerIpHour,
+      ipPerDay: cfg.otpReqPerIpDay,
+      prefixPerHour: cfg.otpReqPerPrefixHour,
+      prefixPerDay: cfg.otpReqPerPrefixDay,
+      newNumberDailyCap: cfg.otpNewNumberSmsDailyCap,
+    };
+    const ipVerdict = await checkOtpIp(this.kv, ip, limits);
+    if (!ipVerdict.allowed) {
+      this.metrics.otpRefusals.inc({ reason: ipVerdict.reason as string });
+      if (ipVerdict.count === (ipVerdict.limit ?? 0) + 1) this.logger.warn(`OTP refuse (${ipVerdict.reason}) : premiere demande refusee depuis ${ip}`);
+      throw Errors.rateLimited(ipVerdict.retryAfterS ?? 60);
+    }
     const hit = await this.kv.hit(`otp:req:${phone}`, cfg.otpWindowS * 1000);
     if (hit.count > cfg.otpMaxPerWindow) throw Errors.rateLimited(Math.ceil(hit.ttlMs / 1000));
     // Plafond sur 24 h par numero (SMS bombing etale dans le temps) : meme reponse 429, que le compte existe ou non.
@@ -72,11 +91,22 @@ export class AuthService {
     const answer = { sent: true, retry_after_s: 60 };
     const user = await this.ds.getRepository(User).findOne({ where: { phone } });
     const country = user ? user.country : await this.params.countryOfPhone(phone);
-    const code = country ? String(randomInt(0, 1_000_000)).padStart(6, '0') : null;
+    let issue = !!country;
+    if (!user && country) {
+      // Numero sans compte : un SMS facture pour un inconnu consomme le budget global du jour.
+      const budget = await takeNewNumberBudget(this.kv, limits);
+      if (budget.allowed) this.metrics.otpNewNumberSms.inc();
+      else {
+        issue = false;
+        this.metrics.otpRefusals.inc({ reason: 'new_number_budget' });
+        if (budget.used === limits.newNumberDailyCap + 1) this.logger.error(`OTP : budget journalier des numeros sans compte epuise (${limits.newNumberDailyCap}) : codes leurres jusqu'a la fin de la fenetre`);
+      }
+    }
+    const code = issue ? String(randomInt(0, 1_000_000)).padStart(6, '0') : null;
     const secret = code ?? randomBytes(32).toString('hex'); // decoy: never a 6-digit code, never sent
     await this.ds.getRepository(OtpCode).save({ phone, code_hash: this.hash(phone, secret), expires_at: new Date(Date.now() + OTP_TTL_MS) });
     if (!code || !country) {
-      this.logger.log(`OTP non envoye : ni compte ni pack pays publie pour l'indicatif de ${maskPhone(phone)} (code leurre)`);
+      this.logger.log(`OTP non envoye : ni compte ni pack pays publie, ou budget des numeros sans compte epuise, pour ${maskPhone(phone)} (code leurre)`);
       return answer;
     }
     const lang = user?.locale === 'en' ? 'en' : 'fr';
