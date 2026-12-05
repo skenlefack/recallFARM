@@ -552,8 +552,8 @@ export function sameTable(current: readonly RouteKey[], next: readonly RouteKey[
   return a.every((k, i) => k === b[i]);
 }
 
-/** No setting given, or every given setting equal to the current one. */
+/** No setting given, or every given setting equal to the current one; null or absent keeps the current value (COALESCE of `replace`). */
 export function sameSettings(current: object, next: object | undefined): boolean {
   const now = current as Readonly<Record<string, unknown>>;
-  return !next || Object.entries(next).every(([k, v]) => v === undefined || now[k] === v);
+  return !next || Object.entries(next).every(([k, v]) => v === undefined || v === null || now[k] === v);
 }

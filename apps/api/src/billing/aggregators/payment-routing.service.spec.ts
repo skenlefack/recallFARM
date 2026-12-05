@@ -530,5 +530,8 @@ describe('m-3: an identical table is a no-op', () => {
     expect(sameSettings(SETTINGS, undefined)).toBe(true);
     expect(sameSettings(SETTINGS, { breaker_open_s: 120, initiate_budget_s: undefined })).toBe(true);
     expect(sameSettings(SETTINGS, { breaker_open_s: 121 })).toBe(false);
+    // the DTO lets null through (IsOptional) and replace() keeps the current value for it (COALESCE): not a change
+    expect(sameSettings(SETTINGS, { breaker_open_s: null, breaker_window_s: 300 })).toBe(true);
+    expect(sameSettings(SETTINGS, { breaker_open_s: null, breaker_window_s: 301 })).toBe(false);
   });
 });

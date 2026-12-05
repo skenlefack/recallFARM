@@ -159,6 +159,11 @@ describe('BE-A02-11: notifications of the administrators', () => {
     expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications`)).rows[0].n).toBe(rows.length);
     expect(await metric('rf_payment_admin_changes_total', 'action="routage_remplace"')).toBe(1);
     expect((await s.db.query(`SELECT count(*)::int AS n FROM audit_log WHERE entity = 'payment_routing' AND action = 'routage_remplace'`)).rows[0].n).toBe(1);
+    // a setting sent as null keeps its value (COALESCE): still the same table, still a no-op
+    const nulled = await put(A, [{ method: 'orange_money', aggregator: 'filecon', priority: 1 }], { reason: 'meme table', settings: { breaker_open_s: null } });
+    expect(nulled.status).toBe(200);
+    expect(nulled.body.generation).toBe(g);
+    expect(await metric('rf_payment_admin_changes_total', 'action="routage_remplace"')).toBe(1);
   });
 
   it('GET lists the caller\'s own, newest first, with the unread count, never cached; ops reads too; a farmer 403', async () => {
