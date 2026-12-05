@@ -1,0 +1,443 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "RecallFarm — inscription en libre service, essai et lecture seule (fragment ADR-018)",
+    "version": "0.1.0",
+    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache BE-08 (export OpenAPI, comme le fragment de paiement ; le fichier genere reste la source finale). Decision PO D-11 (2026-12-05). Les erreurs suivent ErrorView (apps/api/src/common/errors.ts) : AUCUN code nouveau, la regle stable est dans details.rule (SIGNUP-*, SUB-READ-ONLY), comme PAY-* pour le paiement. Instants en UTC (ISO 8601), dates metier YYYY-MM-DD au fuseau du pays du compte (pack pays, ENGINES.md §6). Les chemins existants modifies sont decrits dans x-changes-to-existing ; GET /v1/subscriptions/current est decrit en entier (x-existing)."
+  },
+  "servers": [{ "url": "/" }],
+  "tags": [
+    { "name": "inscription", "description": "Inscription en libre service (telephone + e-mail, deux codes), D-11" },
+    { "name": "billing", "description": "Droits, essai et lecture seule" }
+  ],
+  "paths": {
+    "/v1/auth/signup": {
+      "post": {
+        "operationId": "Signup_request",
+        "tags": ["inscription"],
+        "summary": "Demander les codes d'inscription (SMS et e-mail)",
+        "description": "Cree ou rejoue une demande d'inscription identifiee par `id` (UUID v4 du client, cle d'idempotence). Envoie un code a 6 chiffres par SMS au numero et un AUTRE code par e-mail (deux preuves de possession). Reponse 202 identique que le numero ou l'e-mail aient deja un compte ou non (aucun oracle d'existence) ; le contenu du SMS ou de l'e-mail peut, lui, dire au titulaire qu'il a deja un compte. Rejouer le meme `id` avec le meme corps rend la meme reponse sans renvoyer de code (renvoi : /resend) ; meme `id` avec un autre corps : 409 SIGNUP-IDEMPOTENCY. Un numero dont l'indicatif n'appartient a aucun pack pays publie : 422 fields.phone, details.rule SIGNUP-COUNTRY (aucun SMS envoye). Les consentements sont gardes avec la demande et enregistres (consents, channel web ou app) a la creation du compte (EF-CON-01, loi 2024/017).",
+        "security": [],
+        "x-rate-limits": {
+          "per_phone": "3 demandes / 15 min et 6 / 24 h par numero (cles partagees avec /auth/otp/request, dossier 05 §22)",
+          "per_email": "3 demandes / 15 min et 6 / 24 h par adresse normalisee (minuscules, espaces retires)",
+          "per_ip": "10 demandes / heure et 30 / 24 h par adresse IP (en-tete du proxy de confiance seulement)",
+          "sms_daily_budget": "plafond global de SMS d'inscription par jour (SIGNUP_SMS_DAILY_CAP, alerte a 80 %) : au-dela, 429 SIGNUP-RATE pour tous (protection contre le pompage de SMS)",
+          "note": "Valeurs par defaut de configuration (pas d'un pack : ce sont des reglages de securite). Toute limite atteinte : 429 RATE_LIMITED, details.rule SIGNUP-RATE, details.retry_after_s."
+        },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignupDto" } } } },
+        "responses": {
+          "202": { "description": "Codes envoyes (ou demande rejouee).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignupAcceptedView" } } } },
+          "409": { "description": "SIGNUP-IDEMPOTENCY : meme id, autre corps.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignupIdempotencyErrorView" } } } },
+          "422": { "description": "VALIDATION_ERROR (fields.phone, fields.email, fields.consents) ; numero d'un pays non servi : details.rule SIGNUP-COUNTRY.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorView" } } } },
+          "429": { "description": "SIGNUP-RATE.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RateLimitedErrorView" } } } }
+        }
+      }
+    },
+    "/v1/auth/signup/{id}/verify": {
+      "post": {
+        "operationId": "Signup_verify",
+        "tags": ["inscription"],
+        "summary": "Verifier les deux codes et ouvrir la session",
+        "description": "Les deux codes sont exiges. Codes valables 10 minutes (RG-AUT-01) ; 5 echecs par demande puis la demande est close (SIGNUP-EXPIRED, recommencer) ; echecs comptes aussi par numero et par IP comme /auth/otp/verify (verrouillage progressif). Issue : `compte_cree` (nouveau compte, essai demarre selon l'objet `trial` du pack, consentements enregistres) ; `compte_existant` (le numero a deja un compte : connexion a ce compte, preuve de possession du numero ; l'e-mail est rattache et marque verifie s'il etait vide et libre ; aucun nouvel essai) ; `essai_deja_utilise` (compte cree mais le numero OU l'e-mail a deja eu un essai, empreintes conservees apres suppression d'un compte : droits en lecture seule, paiement propose). L'e-mail appartient a un autre compte : 409 SIGNUP-EMAIL-TAKEN (revele seulement apres preuve de possession des deux codes). Demande deja verifiee : 409 SIGNUP-ALREADY-VERIFIED (se connecter).",
+        "security": [],
+        "x-rate-limits": {
+          "per_signup": "5 echecs par demande, puis demande close",
+          "per_phone": "verrouillage progressif par numero (OTP_LOCK_*), commun avec /auth/otp/verify",
+          "per_ip": "plafond d'echecs par IP (OTP_IP_MAX_FAILS), commun avec /auth/otp/verify"
+        },
+        "parameters": [{ "$ref": "#/components/parameters/SignupId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignupVerifyDto" } } } },
+        "responses": {
+          "201": { "description": "Session ouverte.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignupVerifiedView" } } } },
+          "401": { "description": "SIGNUP-CODE (un code au moins est faux ; details.invalid indique lesquels, details.attempts_left) ou SIGNUP-EXPIRED.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignupCodeErrorView" } } } },
+          "404": { "description": "Demande inconnue ou purgee (24 h).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorView" } } } },
+          "409": { "description": "SIGNUP-EMAIL-TAKEN ou SIGNUP-ALREADY-VERIFIED.", "content": { "application/json": { "schema": { "anyOf": [{ "$ref": "#/components/schemas/SignupEmailTakenErrorView" }, { "$ref": "#/components/schemas/SignupAlreadyVerifiedErrorView" }] } } } },
+          "422": { "description": "VALIDATION_ERROR (format des codes).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorView" } } } },
+          "429": { "description": "SIGNUP-RATE (verrou par numero ou IP).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RateLimitedErrorView" } } } }
+        }
+      }
+    },
+    "/v1/auth/signup/{id}/resend": {
+      "post": {
+        "operationId": "Signup_resend",
+        "tags": ["inscription"],
+        "summary": "Renvoyer un code (SMS ou e-mail)",
+        "description": "Nouveau code sur le canal demande ; l'ancien code de ce canal est invalide. 60 s entre deux renvois, 3 renvois par canal et par demande, et les limites par numero / adresse / IP de /v1/auth/signup s'appliquent.",
+        "security": [],
+        "x-rate-limits": {
+          "cooldown": "60 s entre deux renvois d'un meme canal",
+          "per_signup": "3 renvois par canal et par demande",
+          "per_phone_email_ip": "memes compteurs que /v1/auth/signup"
+        },
+        "parameters": [{ "$ref": "#/components/parameters/SignupId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignupResendDto" } } } },
+        "responses": {
+          "202": { "description": "Code renvoye.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignupResendView" } } } },
+          "404": { "description": "Demande inconnue ou purgee.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorView" } } } },
+          "409": { "description": "SIGNUP-ALREADY-VERIFIED.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignupAlreadyVerifiedErrorView" } } } },
+          "429": { "description": "SIGNUP-RATE.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RateLimitedErrorView" } } } }
+        }
+      }
+    },
+    "/v1/subscriptions/current": {
+      "get": {
+        "operationId": "Billing_current",
+        "x-existing": true,
+        "tags": ["billing"],
+        "summary": "Abonnement, essai et droits effectifs (vue etendue)",
+        "description": "Vue existante etendue (ADR-018) : statut `essai` et `lecture_seule`, `read_only`, etat de l'essai, droits signes (grants) pour le calcul hors ligne (vecteurs entitlements.json). Le meme objet EntitlementsView est renvoye dans GET /v1/me (entitlements). `gratuit` n'est plus emis une fois l'essai mis en service (TRIAL_ENFORCEMENT=on) ; il reste dans l'enumeration pour les clients anterieurs.",
+        "security": [{ "bearer": [] }],
+        "responses": {
+          "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CurrentSubscriptionV2View" } } } },
+          "401": { "description": "UNAUTHENTICATED", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorView" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" } },
+    "parameters": {
+      "SignupId": { "name": "id", "in": "path", "required": true, "description": "UUID v4 de la demande, cree par le client.", "schema": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" } }
+    },
+    "schemas": {
+      "ErrorView": {
+        "description": "Identique a apps/api/openapi.json (apps/api/src/common/errors.ts).",
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {
+              "code": { "enum": ["UNAUTHENTICATED", "FORBIDDEN", "PLAN_REQUIRED", "NOT_FOUND", "CONFLICT", "VALIDATION_ERROR", "BUSINESS_RULE", "QUOTA_EXCEEDED", "RATE_LIMITED", "SERVER_ERROR"] },
+              "message": { "type": "string" },
+              "fields": { "type": "object", "additionalProperties": { "type": "string" } },
+              "details": { "type": "object", "additionalProperties": true }
+            }
+          }
+        }
+      },
+      "ConsentChoiceDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["granted", "text_version"],
+        "properties": {
+          "granted": { "type": "boolean" },
+          "text_version": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Version du texte affiche (GET /v1/legal/texts)." }
+        }
+      },
+      "RequiredConsentDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["granted", "text_version"],
+        "properties": {
+          "granted": { "const": true, "description": "Les CGU et la politique de confidentialite doivent etre acceptees (EF-CON-01)." },
+          "text_version": { "type": "string", "minLength": 1, "maxLength": 40 }
+        }
+      },
+      "SignupConsentsDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cgu_confidentialite"],
+        "description": "Cases separees (E03, loi 2024/017) : seules les CGU sont obligatoires ; les autres portees sont facultatives et non cochees par defaut. Les partages (organisation, veterinaire, prestataire) se donnent plus tard, avec leur destinataire.",
+        "properties": {
+          "cgu_confidentialite": { "$ref": "#/components/schemas/RequiredConsentDto" },
+          "messages_sms": { "$ref": "#/components/schemas/ConsentChoiceDto" },
+          "messages_whatsapp": { "$ref": "#/components/schemas/ConsentChoiceDto" },
+          "surveillance_agregats": { "$ref": "#/components/schemas/ConsentChoiceDto" }
+        }
+      },
+      "SignupDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "phone", "email", "consents"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "description": "UUID v4 cree par le client a l'ouverture du formulaire, reutilise pour toute relance (idempotence)." },
+          "phone": { "type": "string", "pattern": "^\\+[1-9][0-9]{6,14}$", "description": "E.164 (le formulaire compose l'indicatif depuis le bloc phone du pack pays)." },
+          "email": { "type": "string", "format": "email", "maxLength": 254, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
+          "full_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "locale": { "enum": ["fr", "en"], "description": "Langue des messages (defaut fr)." },
+          "consents": { "$ref": "#/components/schemas/SignupConsentsDto" }
+        }
+      },
+      "SignupAcceptedView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "channels", "expires_in_s", "retry_after_s"],
+        "description": "Meme forme et memes valeurs quel que soit l'etat du numero et de l'adresse (aucun oracle).",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "status": { "const": "codes_envoyes" },
+          "channels": { "type": "array", "items": { "enum": ["sms", "email"] }, "minItems": 2, "maxItems": 2, "uniqueItems": true },
+          "expires_in_s": { "type": "integer", "minimum": 1, "description": "Validite des codes (600 s, RG-AUT-01)." },
+          "retry_after_s": { "type": "integer", "minimum": 0, "description": "Attente avant un renvoi." },
+          "dev_codes": { "type": "object", "additionalProperties": false, "properties": { "sms": { "type": "string" }, "email": { "type": "string" } }, "description": "Hors production seulement (OTP_DEV_ECHO), et seulement si un code a reellement ete emis ; jamais en production (arret au demarrage)." }
+        }
+      },
+      "SignupVerifyDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sms_code", "email_code"],
+        "properties": {
+          "sms_code": { "type": "string", "pattern": "^[0-9]{6}$" },
+          "email_code": { "type": "string", "pattern": "^[0-9]{6}$" }
+        }
+      },
+      "SignupResendDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["channel"],
+        "properties": { "channel": { "enum": ["sms", "email"] } }
+      },
+      "SignupResendView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["channel", "retry_after_s", "resends_left"],
+        "properties": {
+          "channel": { "enum": ["sms", "email"] },
+          "retry_after_s": { "type": "integer", "minimum": 0 },
+          "resends_left": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "SignupVerifiedView": {
+        "type": "object",
+        "required": ["outcome", "access_token", "refresh_token", "token_type", "expires_in", "user", "entitlements"],
+        "properties": {
+          "outcome": { "enum": ["compte_cree", "compte_existant", "essai_deja_utilise"] },
+          "access_token": { "type": "string" },
+          "refresh_token": { "type": "string" },
+          "token_type": { "const": "Bearer" },
+          "expires_in": { "type": "integer", "minimum": 1 },
+          "user": { "type": "object", "required": ["id"], "additionalProperties": true, "description": "Meme objet que GET /v1/me (profil, memberships, entitlements)." },
+          "entitlements": { "$ref": "#/components/schemas/EntitlementsView" }
+        }
+      },
+      "GrantClaimView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "plan", "rank", "state", "expires_at", "grace_until"],
+        "description": "Un droit (abonnement du compte ou d'une organisation dont il est membre actif), forme exacte de l'entree des vecteurs entitlements.json (groupe state). Signe dans le jeton (claim grants).",
+        "properties": {
+          "kind": { "enum": ["essai", "paye"] },
+          "plan": { "type": "string" },
+          "rank": { "type": "integer", "minimum": 0 },
+          "state": { "enum": ["en_cours", "suspendu", "cloture"], "description": "en_cours = subscriptions.status essai | actif | expire | grace ; suspendu et cloture tels quels." },
+          "expires_at": { "type": ["string", "null"], "format": "date-time" },
+          "grace_until": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "TrialStateView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "plan", "duration_days", "started_at", "expires_at", "last_day", "timezone"],
+        "properties": {
+          "code": { "type": "string", "description": "Code de l'objet trial du pack applique au demarrage." },
+          "plan": { "type": "string" },
+          "duration_days": { "type": "integer", "minimum": 1, "maximum": 30 },
+          "started_at": { "type": "string", "format": "date-time" },
+          "expires_at": { "type": "string", "format": "date-time", "description": "Minuit local apres last_day (vecteurs trial_window)." },
+          "last_day": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Dernier jour inclus, au fuseau du pays : a afficher (« jusqu'au … inclus »)." },
+          "timezone": { "type": "string", "description": "Fuseau IANA du pack pays du compte." }
+        }
+      },
+      "EntitlementsView": {
+        "type": "object",
+        "required": ["plan", "status", "read_only", "read_only_since", "read_only_reason", "ends_at", "expires_at", "grace_until", "features", "quotas", "trial", "grants", "source", "server_time"],
+        "properties": {
+          "plan": { "type": ["string", "null"], "description": "Formule effective ; en lecture seule, formule du dernier droit (ses ecrans restent consultables)." },
+          "status": { "enum": ["essai", "actif", "grace", "lecture_seule", "gratuit"], "description": "Sortie de la regle ADR-018 annexe A. gratuit : deprecie, jamais emis apres la mise en service de l'essai." },
+          "read_only": { "type": "boolean" },
+          "read_only_since": { "type": ["string", "null"], "format": "date-time" },
+          "read_only_reason": { "enum": ["essai_termine", "abonnement_termine", "aucun_droit", null] },
+          "ends_at": { "type": ["string", "null"], "format": "date-time", "description": "Fin de la phase en cours (essai, actif, grace) ; null en lecture seule ou sans echeance." },
+          "expires_at": { "type": ["string", "null"], "format": "date-time" },
+          "grace_until": { "type": ["string", "null"], "format": "date-time" },
+          "features": { "type": "array", "items": { "type": "string" } },
+          "quotas": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "En essai : quotas de l'objet trial (bornes) ; en lecture seule : quotas d'envoi a 0." },
+          "trial": { "oneOf": [{ "$ref": "#/components/schemas/TrialStateView" }, { "type": "null" }] },
+          "grants": { "type": "array", "maxItems": 20, "items": { "$ref": "#/components/schemas/GrantClaimView" } },
+          "source": {
+            "type": "object",
+            "required": ["account_type", "account_id"],
+            "properties": { "account_type": { "enum": ["user", "organisation", "none"] }, "account_id": { "type": ["string", "null"], "format": "uuid" } }
+          },
+          "server_time": { "type": "string", "format": "date-time", "description": "Heure du serveur a l'emission (borne basse de l'horloge du mobile)." },
+          "token": { "type": "string", "description": "JWS EdDSA signe (x-entitlement-token)." }
+        }
+      },
+      "CurrentSubscriptionV2View": {
+        "type": "object",
+        "required": ["account_type", "account_id", "plan", "status", "period", "started_at", "expires_at", "grace_until", "price", "subscription", "entitlements"],
+        "description": "CurrentSubscriptionView existante : status etendu et entitlements type.",
+        "properties": {
+          "account_type": { "enum": ["user", "organisation"] },
+          "account_id": { "type": "string", "format": "uuid" },
+          "plan": { "type": ["string", "null"] },
+          "status": { "enum": ["essai", "actif", "grace", "lecture_seule", "gratuit"] },
+          "period": { "type": ["string", "null"] },
+          "started_at": { "type": ["string", "null"], "format": "date-time" },
+          "expires_at": { "type": ["string", "null"], "format": "date-time" },
+          "grace_until": { "type": ["string", "null"], "format": "date-time" },
+          "price": { "description": "MoneyView de apps/api/openapi.json ; null pendant l'essai.", "oneOf": [{ "type": "object", "required": ["amount_minor", "currency"], "properties": { "amount_minor": { "type": "integer" }, "currency": { "type": "string", "pattern": "^[A-Z]{3}$" } } }, { "type": "null" }] },
+          "subscription": { "oneOf": [{ "type": "object", "required": ["id", "account_type", "account_id"], "properties": { "id": { "type": "string", "format": "uuid" }, "account_type": { "enum": ["user", "organisation"] }, "account_id": { "type": "string", "format": "uuid" } } }, { "type": "null" }] },
+          "entitlements": { "$ref": "#/components/schemas/EntitlementsView" }
+        }
+      },
+      "ReadOnlyErrorView": {
+        "type": "object",
+        "required": ["error"],
+        "description": "Erreur commune de lecture seule : HTTP 403, code PLAN_REQUIRED (deja traite par les clients comme un verrou de formule), details.rule SUB-READ-ONLY.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message", "details"],
+            "properties": {
+              "code": { "const": "PLAN_REQUIRED" },
+              "message": { "type": "string" },
+              "details": {
+                "type": "object",
+                "required": ["rule", "reason", "read_only_since"],
+                "properties": {
+                  "rule": { "const": "SUB-READ-ONLY" },
+                  "reason": { "enum": ["essai_termine", "abonnement_termine", "aucun_droit"] },
+                  "required_plan": { "type": "string" },
+                  "read_only_since": { "type": ["string", "null"], "format": "date-time" },
+                  "scope": { "enum": ["ferme", "organisation", "compte"], "description": "Droits evalues : ceux de la ferme visee (proprietaire ou organisation), de l'organisation, ou du compte. Jamais l'identite du payeur." }
+                }
+              }
+            }
+          }
+        }
+      },
+      "SyncHeldEntryView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "entity", "error"],
+        "description": "Changement de POST /v1/sync/push retenu (non applique, non rejete) parce que la ferme visee est en lecture seule.",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "entity": { "type": "string" },
+          "error": { "$ref": "#/components/schemas/ReadOnlyErrorView/properties/error" }
+        }
+      },
+      "TrialOfferView": {
+        "type": "object",
+        "required": ["code", "plan", "duration_days", "features", "quotas"],
+        "description": "Ajoute a PlansView (propriete trial, null si le pack ne declare pas d'essai) : offre d'essai du pays, lue du pack.",
+        "properties": {
+          "code": { "type": "string" },
+          "plan": { "type": "string" },
+          "duration_days": { "type": "integer", "minimum": 1, "maximum": 30 },
+          "features": { "type": "array", "items": { "type": "string" } },
+          "quotas": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+          "label": { "type": "string", "description": "Libelle resolu (cle label_key, Accept-Language)." }
+        }
+      },
+      "SignupIdempotencyErrorView": {
+        "type": "object", "required": ["error"],
+        "properties": { "error": { "type": "object", "required": ["code", "message", "details"], "properties": { "code": { "const": "CONFLICT" }, "message": { "type": "string" }, "details": { "type": "object", "required": ["rule"], "properties": { "rule": { "const": "SIGNUP-IDEMPOTENCY" } } } } } }
+      },
+      "SignupCodeErrorView": {
+        "type": "object", "required": ["error"],
+        "properties": { "error": { "type": "object", "required": ["code", "message", "details"], "properties": {
+          "code": { "const": "UNAUTHENTICATED" },
+          "message": { "type": "string" },
+          "details": { "type": "object", "required": ["rule"], "properties": {
+            "rule": { "enum": ["SIGNUP-CODE", "SIGNUP-EXPIRED"] },
+            "invalid": { "type": "array", "items": { "enum": ["sms", "email"] }, "uniqueItems": true },
+            "attempts_left": { "type": "integer", "minimum": 0 } } } } } }
+      },
+      "SignupEmailTakenErrorView": {
+        "type": "object", "required": ["error"],
+        "properties": { "error": { "type": "object", "required": ["code", "message", "details"], "properties": { "code": { "const": "CONFLICT" }, "message": { "type": "string" }, "details": { "type": "object", "required": ["rule"], "properties": { "rule": { "const": "SIGNUP-EMAIL-TAKEN" } } } } } }
+      },
+      "SignupAlreadyVerifiedErrorView": {
+        "type": "object", "required": ["error"],
+        "properties": { "error": { "type": "object", "required": ["code", "message", "details"], "properties": { "code": { "const": "CONFLICT" }, "message": { "type": "string" }, "details": { "type": "object", "required": ["rule"], "properties": { "rule": { "const": "SIGNUP-ALREADY-VERIFIED" } } } } } }
+      },
+      "RateLimitedErrorView": {
+        "type": "object", "required": ["error"],
+        "properties": { "error": { "type": "object", "required": ["code", "message", "details"], "properties": { "code": { "const": "RATE_LIMITED" }, "message": { "type": "string" }, "details": { "type": "object", "required": ["retry_after_s"], "properties": { "rule": { "const": "SIGNUP-RATE" }, "retry_after_s": { "type": "integer", "minimum": 0 } } } } } }
+      }
+    }
+  },
+  "x-read-only-policy": {
+    "http_status": 403,
+    "error_schema": "#/components/schemas/ReadOnlyErrorView",
+    "reads_always_allowed": true,
+    "rule": "Toute ecriture (POST, PUT, PATCH, DELETE) d'un utilisateur authentifie est refusee quand les droits qui la gouvernent sont en lecture seule, sauf les routes ci-dessous (decorateur @AllowWhenReadOnly, liste fermee testee). Droits evalues : ceux de la ferme visee (EntitlementsService.forFarm : proprietaire ou organisation), sinon de l'organisation visee, sinon du compte ; jamais ceux de l'acteur seul (un veterinaire ou un agent ecrit sur la ferme d'un eleveur selon les droits de cette ferme). Routes systeme (webhooks, /v1/connectors/*, /v1/admin/* des roles de plateforme) : hors politique. Lectures (GET) : toujours permises, y compris les ecrans des fonctions payantes.",
+    "allowed_writes": [
+      { "method": "POST", "path": "/v1/auth/signup", "why": "inscription" },
+      { "method": "POST", "path": "/v1/auth/signup/{id}/verify", "why": "inscription" },
+      { "method": "POST", "path": "/v1/auth/signup/{id}/resend", "why": "inscription" },
+      { "method": "POST", "path": "/v1/auth/otp/request", "why": "connexion" },
+      { "method": "POST", "path": "/v1/auth/otp/verify", "why": "connexion" },
+      { "method": "POST", "path": "/v1/auth/refresh", "why": "session" },
+      { "method": "POST", "path": "/v1/auth/logout", "why": "session" },
+      { "method": "PATCH", "path": "/v1/me", "why": "profil (langue, nom) : pas une donnee d'elevage" },
+      { "method": "POST", "path": "/v1/me/consents", "why": "retrait d'un consentement toujours possible (loi 2024/017, EF-CON-02)" },
+      { "method": "POST", "path": "/v1/me/export", "why": "export des donnees (D-11, EF-CON-03)" },
+      { "method": "POST", "path": "/v1/exports", "why": "export des donnees (D-11)" },
+      { "method": "DELETE", "path": "/v1/me", "why": "suppression du compte (EF-CON-04)" },
+      { "method": "POST", "path": "/v1/me/requests/{id}/cancel", "why": "annulation d'une demande d'export ou de suppression" },
+      { "method": "POST", "path": "/v1/me/delete/cancel", "why": "retractation de la suppression" },
+      { "method": "POST", "path": "/v1/subscriptions/checkout", "why": "payer pour sortir de la lecture seule" },
+      { "method": "POST", "path": "/v1/analytics/events", "why": "mesure d'usage (pas une donnee d'elevage ; EF-ANA, opt-out respecte)" }
+    ],
+    "future_allowed": ["PUT /v1/me/notification-preferences (desabonnement des messages toujours possible, route a creer)"]
+  },
+  "x-entitlement-token": {
+    "alg": "EdDSA",
+    "description": "JWS signe par KeysService (cle publique servie avec les packs). Version 2 des revendications ; un client v1 lit encore plan, features, expires_at, grace_until.",
+    "claims": {
+      "v": "2",
+      "sub": "id du compte",
+      "iat": "emission",
+      "exp": "max(fin de la phase en cours, maintenant) + 30 jours : le jeton reste verifiable hors ligne apres la fin de l'essai pour afficher la lecture seule",
+      "plan": "formule effective",
+      "features": "fonctions",
+      "quotas": "quotas",
+      "status": "statut a l'emission (indicatif : le client recalcule avec grants et son horloge bornee)",
+      "read_only": "booleen a l'emission",
+      "grants": "liste GrantClaimView : entree du moteur partage (vecteurs entitlements.json, groupe state)",
+      "trial": "{ expires_at, last_day, timezone } ou null",
+      "server_time": "heure du serveur : le mobile n'utilise jamais une heure plus ancienne (effectiveNow)"
+    }
+  },
+  "x-public-page": {
+    "source": "GET /v1/plans?country=<pays> : propriete trial (TrialOfferView) et plans[] (prix depuis plan_price du pack pays). Aucun prix, aucune duree, aucune devise en dur dans apps/web.",
+    "cards": [
+      { "replaces": "decouverte", "title": "« Essai gratuit {duration_days} jours »", "price_line": "« Gratuit pendant {duration_days} jours, puis {prix mensuel de trial.plan} par mois »", "bullets": "« Toutes les fonctions {libelle de trial.plan} » ; quotas d'essai (ex. « {sms_per_month} SMS de rappel ») ; « Sans carte, sans engagement »", "cta": { "label": "Creer mon compte", "href": "/inscription" } },
+      { "plan": "pro", "cta": { "label": "Choisir Pro", "href": "/inscription?formule=pro" }, "note": "inscription puis paiement depuis l'espace eleveur (P1.5) ou l'application" },
+      { "plan": "structure", "cta": { "label": "Etre rappele", "href": "#demarrer" }, "note": "LeadForm conserve pour la formule Structure (devis)" }
+    ],
+    "ctas_to_signup": ["Essayer gratuitement", "Commencer gratuitement", "Commencer"],
+    "after_signup": "Ecran de confirmation : « Votre essai se termine le {last_day} au soir » (date au fuseau du pays) ; liens vers l'application Android et, en P1.5, l'espace eleveur web.",
+    "if_trial_null": "Pas de carte d'essai ; les CTA menent a l'inscription quand meme (compte en lecture seule jusqu'au paiement)."
+  },
+  "x-pack-object-example": {
+    "kind": "trial",
+    "code": "essai_standard",
+    "plan": "pro",
+    "duration_days": 5,
+    "quotas": { "sms_per_month": 10, "farms": 1, "cameras": 0 },
+    "exclude_features": [],
+    "sync_drain_hours": 72,
+    "notices_days_before_end": [2, 0],
+    "label_key": "trial.label"
+  },
+  "x-changes-to-existing": [
+    { "path": "GET /v1/plans", "schemas": ["TrialOfferView"], "change": "PlansView recoit trial (TrialOfferView | null). plans[] et data[] n'incluent plus les formules marquees retired dans le pack (decouverte)." },
+    { "path": "GET /v1/me", "schemas": ["EntitlementsView"], "change": "entitlements devient EntitlementsView (statuts essai et lecture_seule, read_only, trial, grants, server_time)." },
+    { "path": "GET /v1/subscriptions/current", "schemas": ["CurrentSubscriptionV2View"], "change": "Decrit en entier dans paths." },
+    { "path": "POST /v1/sync/push", "schemas": ["SyncHeldEntryView"], "change": "PushResultDto recoit held[] : changements visant une ferme en lecture seule, ni appliques ni rejetes. Le mobile les garde dans sa file (pas de tentative comptee, pas d'abandon) et les renvoie apres paiement. Pendant sync_drain_hours (objet trial du pack) apres le debut de la lecture seule, les changements sont encore appliques (saisies hors ligne faites avant la fin, Q-ESSAI-04)." },
+    { "path": "POST, PUT, PATCH, DELETE (routes d'ecriture eleveur)", "schemas": ["ReadOnlyErrorView"], "change": "403 PLAN_REQUIRED / SUB-READ-ONLY selon x-read-only-policy." },
+    { "path": "POST /v1/auth/otp/verify", "change": "Schema inchange. Un compte cree par ce chemin (mobile, EF-AUT-01) recoit l'essai s'il est eligible (empreinte du numero jamais utilisee), comme un compte cree par /v1/auth/signup ; un compte cree par invitation ou import le recoit a sa premiere verification de code." },
+    { "path": "POST /v1/me/consents", "change": "channel accepte web (inscription sur le site) en plus de app, ussd, agent." },
+    { "path": "POST /v1/admin/payments/{id}/refund", "change": "subscription_effect retour_gratuit (Q-PAY-29) garde sa valeur mais signifie desormais : droits termines, compte en lecture seule." }
+  ],
+  "x-changelog": [
+    { "version": "0.1.0", "date": "2026-12-05", "change": "Premiere version (ADR-018, D-11)." }
+  ]
+}
