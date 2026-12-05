@@ -1,7 +1,5 @@
 /** Textes humains a la place des codes techniques (revue UX M3) : moyens, etapes de test, statuts, auteurs, noms de rappel. Fusionnes dans ROUTING_FR et ROUTING_EN. */
 export const HUMAN_FR: Record<string, string> = {
-  // moyen dont aucun pack a portee ne donne le libelle (les libelles viennent des packs, jamais du code)
-  'method.unknown': 'Moyen « {code} »',
   // etapes d'un test
   'agg.step.human.probe.ok': 'Connexion réussie',
   'agg.step.human.probe.ko': 'Connexion échouée',
@@ -27,11 +25,9 @@ export const HUMAN_FR: Record<string, string> = {
   // noms techniques, en texte secondaire a cote du libelle humain
   'agg.callback.name.payment': 'Paiement',
   'agg.callback.name.refund': 'Remboursement',
-  'padm.detail.techref': 'Référence technique',
 };
 
 export const HUMAN_EN: Record<string, string> = {
-  'method.unknown': 'Method “{code}”',
   'agg.step.human.probe.ok': 'Connection succeeded',
   'agg.step.human.probe.ko': 'Connection failed',
   'agg.step.human.balance.ok': 'Balance read',
@@ -53,5 +49,4 @@ export const HUMAN_EN: Record<string, string> = {
   'agg.actor.named': '{name}',
   'agg.callback.name.payment': 'Payment',
   'agg.callback.name.refund': 'Refund',
-  'padm.detail.techref': 'Technical reference',
 };

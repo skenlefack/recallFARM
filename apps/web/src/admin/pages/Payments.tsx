@@ -7,8 +7,8 @@ import { Card, Dialog, EmptyState, ErrorState, FieldErrors, Pill, Seg, SkeletonR
 import { dateShort, dateTime, money } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { aggApi } from '../../api/aggregators';
-import { AGGREGATORS_KEY, useCountries } from '../aggregators/packs';
-import { aggregatorRights, humanize, methodLabel, tOr } from '../aggregators/common';
+import { AGGREGATORS_KEY, methodCell, usePacks } from '../aggregators/packs';
+import { aggregatorRights, humanize, tOr } from '../aggregators/common';
 import { PAYMENT_STATUSES, PAYMENT_TONE, type PayStatus } from '../../lib/payment';
 import { useAuth } from '../auth';
 import ManualRefund from '../aggregators/ManualRefund';
@@ -197,7 +197,7 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
   const rights = paymentRights(me);
   const qc = useQueryClient();
   // nom affiche de l'agregateur (le code technique n'est qu'un repli) : seulement pour qui peut lire la liste des agregateurs
-  const countries = useCountries();
+  const packs = usePacks();
   const aggs = useQuery({ queryKey: AGGREGATORS_KEY, queryFn: aggApi.list, select: (x) => x.data ?? [], enabled: aggregatorRights(me).read });
   const toast = useToast();
   const [refunding, setRefunding] = useState<AdminPayment | null>(null);
@@ -271,7 +271,7 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
               </div>
               <div>
                 <dt>{t('padm.detail.method')}</dt>
-                <dd>{p.method ? methodLabel(countries, p.method) : t('padm.detail.none')}</dd>
+                <dd>{p.method ? methodCell(packs, p.method) : t('padm.detail.none')}</dd>
               </div>
               <div>
                 <dt>{t('padm.detail.connector')}</dt>
@@ -355,7 +355,7 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
 /* -------------------------------------------------------------------- liste */
 
 function PaymentsList() {
-  const countries = useCountries();
+  const packs = usePacks();
   const [status, setStatus] = useState<PaymentStatus | ''>('');
   const [openId, setOpenId] = useState<string | null>(null);
   /** Copie de la ligne ouverte : elle reste affichee si un rechargement la fait sortir du filtre. */
@@ -426,7 +426,7 @@ function PaymentsList() {
                     </td>
                     <td>{[p.plan, p.period].filter(Boolean).join(' · ') || '—'}</td>
                     <td className="num">{amountOf(p.amount)}</td>
-                    <td>{p.method ? methodLabel(countries, p.method) : '—'}</td>
+                    <td>{p.method ? methodCell(packs, p.method) : '—'}</td>
                     <td>
                       <StatusPill status={p.status} />
                     </td>

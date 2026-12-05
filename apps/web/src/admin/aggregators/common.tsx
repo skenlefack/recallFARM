@@ -69,8 +69,18 @@ export const humanize = (code: string): string => {
   return w ? w[0].toUpperCase() + w.slice(1) : '—';
 };
 
-/** Moyen dont aucun pack a portee ne donne le libelle : jamais un libelle invente, le code est cite entre guillemets. */
-export const methodText = (code: string): string => t('method.unknown', { code });
+/** Moyen dont aucun pack a portee ne donne le libelle : le code rendu lisible (« orange_money » -> « Orange money »), jamais un libelle invente. */
+export const methodText = (code: string): string => humanize(code);
+
+/** Libelle humain suivi du nom technique en texte secondaire, seulement s'il en differe (composant partage). */
+export function TechName({ label, code }: { label: string; code: string }) {
+  return (
+    <>
+      <strong>{label}</strong>
+      {norm(label) !== norm(code) && <span className="muted small mono"> ({code})</span>}
+    </>
+  );
+}
 
 export const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '');
 /** Libelle humain suivi du nom technique entre parentheses, seulement s'il en differe. */

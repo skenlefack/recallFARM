@@ -8,16 +8,16 @@ import { dateTime } from '../../lib/format';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
 import CreateAggregator from '../aggregators/CreateAggregator';
-import { AGGREGATORS_KEY, useCountries } from '../aggregators/packs';
-import { AggregatorStatePill, HealthCell, ReasonDialog, aggregatorRights, coverageLabel, methodLabel, tOr } from '../aggregators/common';
+import { AGGREGATORS_KEY, methodCell, usePacks } from '../aggregators/packs';
+import { AggregatorStatePill, HealthCell, ReasonDialog, aggregatorRights, coverageLabel, tOr } from '../aggregators/common';
 
 
 /** Moyens couverts, et routes qui visent cet agregateur (ex. « CM:orange_money »). */
-function MethodsCell({ a, countries }: { a: AggregatorSummary; countries: CountryMethods[] }) {
+function MethodsCell({ a, packs }: { a: AggregatorSummary; packs: { countries: CountryMethods[]; loading: boolean } }) {
   return (
     <>
-      {a.methods.length ? a.methods.map((m) => methodLabel(countries, m)).join(', ') : '—'}
-      {a.routed_for.length > 0 && <span className="cell-sub">{a.routed_for.map((k) => coverageLabel(k, countries)).join(' · ')}</span>}
+      {a.methods.length ? a.methods.map((m) => methodCell(packs, m)).join(', ') : '—'}
+      {a.routed_for.length > 0 && !packs.loading && <span className="cell-sub">{a.routed_for.map((k) => coverageLabel(k, packs.countries)).join(' · ')}</span>}
     </>
   );
 }
@@ -36,7 +36,7 @@ export default function Aggregators() {
   usePageMeta(t('agg.nav'), t('agg.subtitle'));
   const { me, isLoading } = useAuth();
   const rights = aggregatorRights(me);
-  const countries = useCountries();
+  const packs = usePacks();
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: AGGREGATORS_KEY, queryFn: aggApi.list, select: (x) => x.data ?? [], enabled: rights.read });
@@ -146,7 +146,7 @@ export default function Aggregators() {
                         <HealthCell health={a.health} />
                       </td>
                       <td>
-                        <MethodsCell a={a} countries={countries} />
+                        <MethodsCell a={a} packs={packs} />
                       </td>
                       <td>{fromFile ? '—' : <VersionCell a={a} />}</td>
                       <td className="right">
