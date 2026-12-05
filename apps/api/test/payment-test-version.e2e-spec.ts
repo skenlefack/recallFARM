@@ -68,6 +68,7 @@ afterAll(async () => {
 describe('BE-A02-16: a paid test on an approved version', () => {
   let testPayment = '';
   let testRef = '';
+  let v1Payment = '';
 
   it('the test runs on version 2 (approved, not active); its payment records connector and version 2', async () => {
     const r = await testRun(A, 2).expect(200);
@@ -83,6 +84,7 @@ describe('BE-A02-16: a paid test on an approved version', () => {
     const payer = await s.login('+237690092001');
     const r = await s.http.post('/v1/subscriptions/checkout').set(as(payer)).send({ account_type: 'user', account_id: payer.id, plan: 'pro', period: 'monthly', method: 'orange_money', phone: '+237690000001' }).expect(201);
     expect(await row(r.body.payment_id)).toMatchObject({ purpose: 'abonnement', connector: CODE, connector_version: 1 });
+    v1Payment = r.body.payment_id;
     // the registry knows version 2 (loaded for the test and its open payment) and still routes to version 1
     const second = await s.login('+237690092002');
     const r2 = await s.http.post('/v1/subscriptions/checkout').set(as(second)).send({ account_type: 'user', account_id: second.id, plan: 'pro', period: 'monthly', method: 'orange_money', phone: '+237690000002' });
@@ -99,6 +101,17 @@ describe('BE-A02-16: a paid test on an approved version', () => {
     const ok = await post(HOOK_V2);
     expect(ok.status).toBeLessThan(300);
     expect(await row(testPayment)).toMatchObject({ status: 'confirme', purpose: 'test', subscription_id: null });
+  });
+
+  it('m-9: the APPROVED version-2 key does not confirm a payment of version 1 (401, the payment stays en_attente); the active key does', async () => {
+    const p = await row(v1Payment);
+    expect(p).toMatchObject({ connector_version: 1, status: 'en_attente' });
+    const body = JSON.stringify({ id: p.provider_ref, amount: 2500, status: 'SUCCESS' });
+    const post = (key: string) => s.http.post(`/v1/connectors/${CODE}/payment`).set('content-type', 'application/json').set('x-sig', sign(key, [p.provider_ref, 2500, 'SUCCESS'])).send(body);
+    expect((await post(HOOK_V2)).status).toBe(401);
+    expect((await row(v1Payment)).status).toBe('en_attente');
+    expect((await post(HOOK_V1)).status).toBeLessThan(300);
+    expect((await row(v1Payment)).status).toBe('confirme');
   });
 
   it('the daily cap counts the test ITSELF: the one that would pass it is 422 PAY-LIMIT with what is left, ends echoue (limit), calls nothing', async () => {

@@ -73,15 +73,15 @@ export class ConnectorsController implements OnModuleInit {
     assertEgressStartupSafe();
   }
 
-  /** Method and currency of the payment a callback designates, among this connector's payments only. */
+  /** Method, currency and descriptor version of the payment a callback designates, among this connector's payments only. */
   private async paymentFacts(connector: string, q: { payment_id?: string; provider_ref?: string }): Promise<PaymentFacts | null> {
     if (!this.ds) return null;
     const rows = (await this.ds.query(
       q.payment_id
-        ? 'SELECT method, currency FROM payments WHERE id = $1 AND connector = $2 LIMIT 1'
-        : 'SELECT method, currency FROM payments WHERE provider_ref = $1 AND connector = $2 LIMIT 1',
+        ? 'SELECT method, currency, connector_version FROM payments WHERE id = $1 AND connector = $2 LIMIT 1'
+        : 'SELECT method, currency, connector_version FROM payments WHERE provider_ref = $1 AND connector = $2 LIMIT 1',
       [q.payment_id ?? q.provider_ref, connector],
-    )) as Array<{ method: string; currency: string }>;
+    )) as Array<{ method: string; currency: string; connector_version: number | null }>;
     return rows[0] ?? null;
   }
 
@@ -98,7 +98,8 @@ export class ConnectorsController implements OnModuleInit {
       this.logger.warn(`${name}: rappel refuse (agregateur indisponible)`);
       throw Errors.unauthenticated('Authentification du connecteur invalide');
     }
-    const v = await readPaymentCallback(candidates, req.rawBody, req.headers, (q) => this.paymentFacts(name, q));
+    const active = this.aggregators.activeVersion ? this.aggregators.activeVersion(name) : candidates[0].version;
+    const v = await readPaymentCallback(candidates, req.rawBody, req.headers, (q) => this.paymentFacts(name, q), active);
     if (v.kind === 'refused') {
       this.logger.warn(`${name}: rappel refuse (${v.reason})`);
       throw Errors.unauthenticated('Authentification du connecteur invalide');

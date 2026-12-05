@@ -35,6 +35,11 @@ export class RegistryAggregatorSource implements AggregatorSource {
     return this.registry.verifiersSync(code).flatMap((c) => (c.agg ? [c.agg] : []));
   }
 
+  /** The active version as the registry last read it: the only one that verifies callbacks for every payment of the code (m-9). */
+  activeVersion(code: string): number | null {
+    return this.registry.activeVersionSync(code);
+  }
+
   codes(): string[] {
     return this.registry.codes();
   }

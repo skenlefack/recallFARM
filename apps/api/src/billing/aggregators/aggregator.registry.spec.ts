@@ -138,6 +138,8 @@ describe('database aggregator: what a loaded version says', () => {
     expect(s.versions.has('agg@1')).toBe(true);
     expect(s.aggregators.get('agg')).toMatchObject({ state: 'actif', activeVersion: 1, suspended: false, unavailable: null });
     expect(t.metrics.paymentAggregatorsUnavailable.set).toHaveBeenLastCalledWith(0);
+    expect(t.registry.activeVersionSync('agg')).toBe(1); // m-9: the only version that verifies callbacks for every payment
+    expect(t.registry.activeVersionSync('ghost')).toBeNull();
   });
 
   it('a descriptor without payment extras gives neutral facts', async () => {
@@ -449,6 +451,7 @@ describe('M1: the FIRST build fails, with a file homonym of a database code', ()
     expect(s.current.has('other')).toBe(true); // not a database code: the file connector stays
     expect(t.registry.knows('filecon')).toBe(true);
     expect(t.registry.verifiersSync('filecon')).toEqual([]);
+    expect(t.registry.activeVersionSync('filecon')).toBeNull();
     expect(await t.registry.connectorFor('filecon', null)).toBeNull();
   });
 });

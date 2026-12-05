@@ -306,6 +306,11 @@ export class PaymentRegistry implements OnModuleInit, OnModuleDestroy {
     return cur ? [cur, ...older] : older;
   }
 
+  /** Version of the loaded current client of `code` (null: none loaded, suspended without client, unavailable). */
+  activeVersionSync(code: string): number | null {
+    return this.snap?.current.get(code)?.version ?? null;
+  }
+
   /** Reads one version on demand (a refund of an old payment). Same checks as a rebuild; an unusable version is not loaded. */
   private async loadVersion(s: RegistrySnapshot, code: string, version: number): Promise<LoadedConnector | null> {
     const a = await this.ds.getRepository(PaymentAggregator).findOne({ where: { code } });

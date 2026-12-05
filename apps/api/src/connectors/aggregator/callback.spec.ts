@@ -48,11 +48,26 @@ describe('readPaymentCallback (NOKASH)', () => {
     expect(await readPaymentCallback([client], Buffer.from(momo()), sig(momoChain()), facts())).toEqual({ kind: 'refused', reason: 'secret' });
   });
 
-  it('version active puis version retiree (paiement ouvert) : la retiree verifie quand la cle a change', async () => {
+  it('version active puis version retiree (paiement ouvert) : la retiree verifie quand la cle a change, pour SON paiement', async () => {
     const active = nokashClient({ version: 2, env: { ...FAKE_ENV, NOKASH_I_SPACE_KEY: 'nouvelle-cle-FICTIVE-0123456789' } }).client;
     const retired = nokashClient({ version: 1 }).client;
-    const v = await readPaymentCallback([active, retired], Buffer.from(momo()), sig(momoChain()), facts());
+    const own = jest.fn().mockResolvedValue({ method: 'orange_money', currency: 'XAF', connector_version: 1 });
+    const v = await readPaymentCallback([active, retired], Buffer.from(momo()), sig(momoChain()), own);
     expect(v).toMatchObject({ kind: 'apply', version: 1 });
+    expect(own).toHaveBeenCalledTimes(1); // one read serves the version check and the method check
+  });
+
+  it("m-9 : une version non active ne confirme pas le paiement d'une AUTRE version (ni d'un paiement inconnu ou sans version)", async () => {
+    const active = nokashClient({ version: 2, env: { ...FAKE_ENV, NOKASH_I_SPACE_KEY: 'nouvelle-cle-FICTIVE-0123456789' } }).client;
+    const other = nokashClient({ version: 3 }).client;
+    for (const found of [{ method: 'orange_money', currency: 'XAF', connector_version: 2 }, { method: 'orange_money', currency: 'XAF', connector_version: null }, null]) {
+      const v = await readPaymentCallback([active, other], Buffer.from(momo()), sig(momoChain()), jest.fn().mockResolvedValue(found));
+      expect(v).toEqual({ kind: 'refused', reason: 'signature' });
+    }
+    // no active version at all: every candidate must be the payment's own
+    const own = jest.fn().mockResolvedValue({ method: 'orange_money', currency: 'XAF', connector_version: 3 });
+    expect(await readPaymentCallback([other], Buffer.from(momo()), sig(momoChain()), own, null)).toMatchObject({ kind: 'apply', version: 3 });
+    expect(await readPaymentCallback([other], Buffer.from(momo()), sig(momoChain()), facts(), null)).toEqual({ kind: 'refused', reason: 'signature' });
   });
 
   it('variante carte sur un paiement mobile money : ignore (moyen)', async () => {
