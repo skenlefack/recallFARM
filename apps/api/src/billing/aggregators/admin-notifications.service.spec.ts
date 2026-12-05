@@ -20,7 +20,7 @@ describe('AdminNotificationsService', () => {
     const n = await t.svc.notify(m as never, user(['platform_admin'], 'author'), { action: 'activation', entity: 'payment_aggregator', entityId: 'a1', aggregatorCode: 'nok', version: 2, reason: 'mise en service' });
     expect(n).toBe(2);
     const [sql, params] = m.query.mock.calls[0] as unknown as [string, unknown[]];
-    expect(sql).toMatch(/INSERT INTO admin_notifications[\s\S]*FROM users u[\s\S]*u\.deleted_at IS NULL[\s\S]*platform_roles && ARRAY\['platform_admin', 'ops'\][\s\S]*u\.id <> \$6/);
+    expect(sql).toMatch(/INSERT INTO admin_notifications[\s\S]*FROM users u[\s\S]*u\.deleted_at IS NULL AND u\.account_status NOT IN \('suspendu', 'cloture'\)[\s\S]*platform_roles && ARRAY\['platform_admin', 'ops'\][\s\S]*u\.id <> \$6/);
     expect(params).toEqual(['activation', 'payment_aggregator', 'a1', 'nok', 2, 'author', 'mise en service']);
     expect(t.ds.query).not.toHaveBeenCalled();
   });

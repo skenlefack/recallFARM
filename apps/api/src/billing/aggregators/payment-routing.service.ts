@@ -477,6 +477,8 @@ export class PaymentRoutingService {
         if (uncovered.length) throw Errors.business('PAY-ROUTE-COVERAGE', `Moyens couverts par le fichier et plus par la table : ${uncovered.join(', ')}`, { uncovered });
       }
       const before = await this.view(m);
+      // m-3: the same table (and no setting changed) is a no-op: nothing written, the generation stays, nobody notified, nothing counted.
+      if (sameTable(before.routes, input.routes) && sameSettings(before.settings, input.settings)) return { view: before, changed: false };
       await m.query(`UPDATE payment_routes SET deleted_at = now(), updated_by = $1 WHERE deleted_at IS NULL`, [user.id]);
       for (const r of input.routes) {
         await m.query(
@@ -497,11 +499,13 @@ export class PaymentRoutingService {
       const after = await this.view(m);
       await this.audit(m, user, 'routage_remplace', { reason, avant: before.routes, apres: after.routes, parametres: input.settings ?? null });
       await this.notifications?.notify(m, user, { action: 'routage_remplace', entity: 'payment_routing', entityId: null, aggregatorCode: null, version: null, reason });
-      return after;
+      return { view: after, changed: true };
     });
-    this.notifications?.changed('routage_remplace');
-    this.registry.invalidate();
-    return out;
+    if (out.changed) {
+      this.notifications?.changed('routage_remplace');
+      this.registry.invalidate();
+    }
+    return out.view;
   }
 
   /** Countries of the published packs and the payment methods each declares. */
@@ -535,4 +539,20 @@ export class PaymentRoutingService {
       hasMore: rows.length > limit,
     };
   }
+}
+
+type RouteKey = { country?: string | null; method: string; aggregator: string; priority: number; weight?: number; enabled?: boolean };
+const routeKey = (r: RouteKey): string => [r.country ?? '*', r.method, r.aggregator, r.priority, r.weight ?? 100, r.enabled ?? true].join('|');
+
+/** Same routes, whatever their order (defaults as written by `replace`: weight 100, enabled). */
+export function sameTable(current: readonly RouteKey[], next: readonly RouteKey[]): boolean {
+  if (current.length !== next.length) return false;
+  const a = current.map(routeKey).sort();
+  const b = next.map(routeKey).sort();
+  return a.every((k, i) => k === b[i]);
+}
+
+/** No setting given, or every given setting equal to the current one. */
+export function sameSettings(current: Readonly<Record<string, number>>, next: Readonly<Record<string, number | undefined>> | undefined): boolean {
+  return !next || Object.entries(next).every(([k, v]) => v === undefined || current[k] === v);
 }

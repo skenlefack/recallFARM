@@ -37,9 +37,14 @@ const get = async (path: string, who: Who) => keep('get', path, await s.http.get
 const generation = async () => (await s.http.get(R).set(as(A)).expect(200)).body.generation as number;
 const put = async (who: Who, routes: object[], extra: Record<string, unknown> = {}) =>
   keep('put', R, await s.http.put(R).set(as(who)).send({ expected_generation: await generation(), routes, reason: 'test de routage', ...extra }));
-/** Every active user with a platform role except the author (the seed brings its own administrator): the recipients of a change. */
+/** Every active user (neither suspended nor closed) with a platform role except the author (the seed brings its own administrator): the recipients of a change. */
 const others = async (author: Who) =>
-  (await s.db.query(`SELECT id FROM users WHERE deleted_at IS NULL AND platform_roles && ARRAY['platform_admin', 'ops']::text[] AND id <> $1 ORDER BY id`, [author.id])).rows.map((r: { id: string }) => r.id);
+  (await s.db.query(
+    `SELECT id FROM users WHERE deleted_at IS NULL AND account_status NOT IN ('suspendu', 'cloture') AND platform_roles && ARRAY['platform_admin', 'ops']::text[] AND id <> $1 ORDER BY id`,
+    [author.id],
+  )).rows.map((r: { id: string }) => r.id);
+/** m-2: a suspended administrator and a closed ops account receive nothing. */
+const inactive: string[] = [];
 const metric = async (name: string, labels: string) => {
   const text = (await s.http.get('/v1/metrics')).text;
   const m = new RegExp(`^${name}\\{${labels}\\} (\\d+)`, 'm').exec(text);
@@ -52,6 +57,11 @@ beforeAll(async () => {
   B = await s.login('+237690081002', ['platform_admin']);
   OPS = await s.login('+237690081003', ['ops']);
   FARMER = await s.login('+237690081004');
+  for (const [phone, role, status] of [['+237690081005', 'platform_admin', 'suspendu'], ['+237690081006', 'ops', 'cloture']] as const) {
+    const w = await s.login(phone, [role]);
+    await s.db.query(`UPDATE users SET account_status = $2 WHERE id = $1`, [w.id, status]);
+    inactive.push(w.id);
+  }
 }, 180_000);
 
 afterAll(async () => {
@@ -144,8 +154,18 @@ describe('BE-A02-11: notifications of the administrators', () => {
     const rows = (await s.db.query(`SELECT recipient_id, action, entity, entity_id, actor_id, reason FROM admin_notifications ORDER BY recipient_id`)).rows;
     expect(rows.map((r: { recipient_id: string }) => r.recipient_id).sort()).toEqual(await others(A));
     expect(rows.map((r: { recipient_id: string }) => r.recipient_id)).toEqual(expect.arrayContaining([B.id, OPS.id]));
+    expect(rows.map((r: { recipient_id: string }) => r.recipient_id)).not.toEqual(expect.arrayContaining([inactive[0]]));
+    expect(rows.map((r: { recipient_id: string }) => r.recipient_id)).not.toEqual(expect.arrayContaining([inactive[1]]));
     expect(rows[0]).toMatchObject({ action: 'routage_remplace', entity: 'payment_routing', entity_id: null, actor_id: A.id, reason: 'test de routage' });
     expect(await metric('rf_payment_admin_changes_total', 'action="routage_remplace"')).toBe(1);
+    // m-3: the same table again is a no-op: 200, the generation stays, nobody notified, nothing counted, nothing journaled
+    const g = await generation();
+    const same = await put(A, [{ method: 'orange_money', aggregator: 'filecon', priority: 1 }], { reason: 'meme table' });
+    expect(same.status).toBe(200);
+    expect(same.body.generation).toBe(g);
+    expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications`)).rows[0].n).toBe(rows.length);
+    expect(await metric('rf_payment_admin_changes_total', 'action="routage_remplace"')).toBe(1);
+    expect((await s.db.query(`SELECT count(*)::int AS n FROM audit_log WHERE entity = 'payment_routing' AND action = 'routage_remplace'`)).rows[0].n).toBe(1);
   });
 
   it('GET lists the caller\'s own, newest first, with the unread count, never cached; ops reads too; a farmer 403', async () => {
@@ -205,6 +225,7 @@ describe('BE-A02-11: notifications of the administrators', () => {
       await s.http.post(`${API}/nok/suspend`).set(as(A)).send({ reason: 'arret d urgence' }).expect(200);
       await s.http.post(`${API}/nok/suspend`).set(as(A)).send({ reason: 'deja' }).expect(200);
       expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications WHERE action = 'suspension'`)).rows[0].n).toBe((await others(A)).length);
+      expect(await metric('rf_payment_admin_changes_total', 'action="suspension"')).toBe(1); // m-3: the second suspension (no-op) is not counted
       await s.http.post(`${API}/nok/resume`).set(as(A)).send({ reason: 'reprise' }).expect(200);
       expect((await s.db.query(`SELECT count(*)::int AS n FROM admin_notifications WHERE action = 'reprise'`)).rows[0].n).toBe((await others(A)).length);
       const journal = await get(`${API}/nok/journal`, OPS);

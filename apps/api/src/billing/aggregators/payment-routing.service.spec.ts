@@ -7,7 +7,7 @@ import { DataSource } from 'typeorm';
 import * as configModule from '../../config';
 import { LoadedConnector, RegistrySnapshot } from './aggregator.registry';
 import { BreakerSettings } from './payment-breaker';
-import { BreakerOpenRefusal, PaymentRoutingService } from './payment-routing.service';
+import { BreakerOpenRefusal, PaymentRoutingService, sameSettings, sameTable } from './payment-routing.service';
 import { RouteRow } from './payment-routing.logic';
 
 const SETTINGS: BreakerSettings & { initiate_budget_s: number } = { breaker_window_s: 300, breaker_min_calls: 5, breaker_failure_ratio_pct: 50, breaker_open_s: 120, initiate_budget_s: 25 };
@@ -510,5 +510,25 @@ describe('BE-A02-1, BE-A02-2: file routing, countries, structured warnings, cove
     const open = setup(snapshot({ ...live() }));
     (open.breaker as unknown as { health: jest.Mock }).health = jest.fn(async () => ({ breaker: 'ouvert' }));
     await expect(open.svc.assertTestAdmissible('agg')).rejects.toMatchObject({ extra: { details: { rule: 'PAY-SUSPENDED' } } });
+  });
+});
+
+describe('m-3: an identical table is a no-op', () => {
+  const cur = [
+    { country: null, method: 'orange_money', aggregator: 'nok', priority: 1, weight: 100, enabled: true },
+    { country: 'CM', method: 'mtn_momo', aggregator: 'nok', priority: 2, weight: 70, enabled: false },
+  ];
+  it('sameTable: the same routes in any order, defaults as written (weight 100, enabled); any difference is a change', () => {
+    expect(sameTable(cur, [{ country: 'CM', method: 'mtn_momo', aggregator: 'nok', priority: 2, weight: 70, enabled: false }, { method: 'orange_money', aggregator: 'nok', priority: 1 }])).toBe(true);
+    expect(sameTable(cur, [cur[0]])).toBe(false);
+    expect(sameTable(cur, [cur[0], { ...cur[1], weight: 71 }])).toBe(false);
+    expect(sameTable(cur, [cur[0], { ...cur[1], enabled: true }])).toBe(false);
+    expect(sameTable(cur, [cur[0], { ...cur[1], country: null }])).toBe(false);
+    expect(sameTable([], [])).toBe(true);
+  });
+  it('sameSettings: none given, or every given value equal to the current one', () => {
+    expect(sameSettings(SETTINGS, undefined)).toBe(true);
+    expect(sameSettings(SETTINGS, { breaker_open_s: 120, initiate_budget_s: undefined })).toBe(true);
+    expect(sameSettings(SETTINGS, { breaker_open_s: 121 })).toBe(false);
   });
 });
