@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'util';
 import { collectCalls, EXPR_MAX_SOURCE_LENGTH, isKnownFunction, parse } from '../params/expr';
 import { ExprError } from '../params/expr/errors';
-import { objectKey, resolvePacks } from '../params/engine/resolution';
+import { objectKey, objectsOfKind, resolvePacks } from '../params/engine/resolution';
+import { READ_ONLY_ACTIONS } from '../params/engine/entitlements';
 import { PackDoc, Resolved } from '../params/engine/types';
 import { workflowErrors, WorkflowErrorCode } from '../params/engine/workflows';
 import { isPackVersion } from '../params/engine/semver';
@@ -16,7 +17,7 @@ export interface ValidationIssue {
 export const KNOWN_KINDS = [
   'species_profile', 'production_type', 'form', 'kpi', 'vaccination_protocol', 'task_template', 'alert_rule', 'checklist', 'projection_model',
   'workflow', 'message_template', 'plan', 'plan_price', 'payment_method', 'export_mapping', 'sensor_profile', 'disease', 'unit', 'currency',
-  'stock_item', 'reminder_plan', 'ussd_menu', 'i18n',
+  'stock_item', 'reminder_plan', 'ussd_menu', 'i18n', 'trial', 'entitlement_policy',
 ];
 const POLICIES = ['libre', 'bornee', 'ajout_seulement', 'verrouillee'];
 const FIELD_TYPES = ['text', 'integer', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'boolean', 'photo', 'geo', 'rfid', 'qr', 'subject_ref', 'money', 'signature', 'computed'];
@@ -171,6 +172,7 @@ export function validatePack(
         }
     }
   });
+  out.push(...entitlementObjectIssues(doc, resolved));
   // Override policies of upper levels (RG-PAR-01): refused at publication.
   for (const rej of resolved?.rejected.filter((x) => x.by_pack === `${doc.pack}@${doc.version}`) ?? []) {
     out.push({ path: `${rej.kind}:${rej.code}.${rej.property}`, message: `surcharge refusée (${rej.reason})` });
@@ -178,6 +180,128 @@ export function validatePack(
   // Workflows (ENGINES.md §7.6): the engine's structural errors on the pack's own objects and on the resolved ones.
   const wf = workflowIssues(doc, resolved, upper, served);
   return { errors: [...out, ...wf.errors], warnings: wf.warnings };
+}
+
+const SNAKE_64 = /^[a-z][a-z0-9_]{1,63}$/;
+const LABEL_KEY = /^[a-z][a-z0-9_.]{1,127}$/;
+const SNAKE_MESSAGE = 'code attendu : minuscule, puis minuscules, chiffres ou _ (2 à 64 caractères)';
+const TRIAL_PROPS = ['kind', 'code', 'plan', 'duration_days', 'quotas', 'quota_period', 'exclude_features', 'notices_days_before_end', 'label_key', 'override'];
+const POLICY_PROPS = ['kind', 'code', 'sync_drain_hours', 'read_only_allowed_actions', 'grace_days', 'override'];
+/** Levels that may define or override `trial` and `entitlement_policy` (schemas: global, surchargeable by the country only). */
+const ENTITLEMENT_LEVELS = ['global', 'pays'];
+
+const intIn = (v: unknown, min: number, max: number): boolean => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+const plain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const distinct = (l: unknown[]): boolean => new Set(l.map((x) => JSON.stringify(x))).size === l.length;
+
+/** A list of at most [max] distinct items, each checked by [item] (path `<p>[j]`). */
+function listIssues(v: unknown, p: string, max: number, listMessage: string, item: (x: unknown) => string | null, out: ValidationIssue[]): void {
+  if (!Array.isArray(v) || v.length > max || !distinct(v)) {
+    out.push({ path: p, message: listMessage });
+    return;
+  }
+  v.forEach((x, j) => {
+    const m = item(x);
+    if (m) out.push({ path: `${p}[${j}]`, message: m });
+  });
+}
+
+/** Shape of a resolved `trial` object (schema docs/contracts/schemas/pack-objet-essai.schema.json). */
+function trialShapeIssues(o: Record<string, unknown>, p: string, out: ValidationIssue[]): void {
+  for (const k of Object.keys(o)) if (!TRIAL_PROPS.includes(k)) out.push({ path: `${p}.${k}`, message: 'propriété inconnue' });
+  if (typeof o.code !== 'string' || !SNAKE_64.test(o.code)) out.push({ path: `${p}.code`, message: SNAKE_MESSAGE });
+  if (typeof o.plan !== 'string' || !SNAKE_64.test(o.plan)) out.push({ path: `${p}.plan`, message: `formule : ${SNAKE_MESSAGE}` });
+  if (!intIn(o.duration_days, 1, 30)) out.push({ path: `${p}.duration_days`, message: 'entier de 1 à 30 attendu' });
+  if (!plain(o.quotas) || Object.keys(o.quotas).length === 0) out.push({ path: `${p}.quotas`, message: 'objet non vide attendu (quotas d’essai bornés)' });
+  else
+    for (const [k, q] of Object.entries(o.quotas)) {
+      if (!SNAKE_64.test(k)) out.push({ path: `${p}.quotas.${k}`, message: `nom de quota : ${SNAKE_MESSAGE}` });
+      else if (!intIn(q, 0, 100_000)) out.push({ path: `${p}.quotas.${k}`, message: 'entier de 0 à 100000 attendu' });
+    }
+  if (o.quota_period !== 'essai') out.push({ path: `${p}.quota_period`, message: 'doit valoir essai (quotas comptés sur toute la durée de l’essai)' });
+  if (o.exclude_features !== undefined) {
+    const item = (x: unknown) => (typeof x === 'string' && SNAKE_64.test(x) ? null : `fonction : ${SNAKE_MESSAGE}`);
+    listIssues(o.exclude_features, `${p}.exclude_features`, 50, 'liste de 50 fonctions distinctes au plus attendue', item, out);
+  }
+  if (o.notices_days_before_end !== undefined) {
+    const item = (x: unknown) => (intIn(x, 0, 30) ? null : 'entier de 0 à 30 attendu');
+    listIssues(o.notices_days_before_end, `${p}.notices_days_before_end`, 5, 'liste de 5 jours distincts au plus attendue', item, out);
+  }
+  if (o.label_key !== undefined && (typeof o.label_key !== 'string' || !LABEL_KEY.test(o.label_key))) {
+    out.push({ path: `${p}.label_key`, message: 'clé i18n attendue (ex. trial.label)' });
+  }
+}
+
+/** Shape of a resolved `entitlement_policy` object (schema docs/contracts/schemas/pack-objet-politique-droits.schema.json). */
+function policyShapeIssues(o: Record<string, unknown>, p: string, out: ValidationIssue[]): void {
+  for (const k of Object.keys(o)) if (!POLICY_PROPS.includes(k)) out.push({ path: `${p}.${k}`, message: 'propriété inconnue' });
+  if (typeof o.code !== 'string' || !SNAKE_64.test(o.code)) out.push({ path: `${p}.code`, message: SNAKE_MESSAGE });
+  if (!intIn(o.sync_drain_hours, 0, 168)) out.push({ path: `${p}.sync_drain_hours`, message: 'entier de 0 à 168 attendu (heures)' });
+  const action = (x: unknown) => (READ_ONLY_ACTIONS.includes(x as string) ? null : `action inconnue du moteur : ${String(x)} (permises : ${READ_ONLY_ACTIONS.join(', ')})`);
+  listIssues(o.read_only_allowed_actions, `${p}.read_only_allowed_actions`, 10, 'liste de 10 actions distinctes au plus attendue', action, out);
+  if (o.grace_days !== undefined && !intIn(o.grace_days, 0, 60)) out.push({ path: `${p}.grace_days`, message: 'entier de 0 à 60 attendu (jours)' });
+}
+
+/** Stack rules (schema rules 1, 2, 3 and 5): one trial and one policy per stack, plan present and not retired, quotas and features within the plan. */
+function trialStackIssues(resolved: Resolved, out: ValidationIssue[]): void {
+  for (const kind of ['trial', 'entitlement_policy']) {
+    const codes = objectsOfKind(resolved, kind).map((o) => o.code).sort();
+    if (codes.length > 1) out.push({ path: kind, message: `un seul objet ${kind} par pile résolue (${codes.join(', ')})` });
+  }
+  for (const t of objectsOfKind(resolved, 'trial')) {
+    if (typeof t.plan !== 'string') continue;
+    const tp = `trial:${t.code}`;
+    const ref = resolved.objects[`plan:${t.plan}`];
+    if (!ref) {
+      out.push({ path: `${tp}.plan`, message: `formule inconnue de la pile : ${t.plan}` });
+      continue;
+    }
+    if (ref.retired === true) out.push({ path: `${tp}.plan`, message: `formule retirée : ${t.plan}` });
+    const planQuotas = plain(ref.quotas) ? ref.quotas : {};
+    for (const [k, q] of Object.entries(plain(t.quotas) ? t.quotas : {})) {
+      const max = planQuotas[k];
+      if (typeof max !== 'number') out.push({ path: `${tp}.quotas.${k}`, message: `quota inconnu de la formule ${t.plan}` });
+      else if (typeof q === 'number' && q > max) out.push({ path: `${tp}.quotas.${k}`, message: `quota d’essai supérieur à celui de la formule (${q} > ${max})` });
+    }
+    const features = Array.isArray(ref.features) ? (ref.features as unknown[]) : [];
+    if (!features.includes('*') && Array.isArray(t.exclude_features)) {
+      for (const f of t.exclude_features) if (!features.includes(f)) out.push({ path: `${tp}.exclude_features.${String(f)}`, message: `fonction absente de la formule ${t.plan}` });
+    }
+  }
+}
+
+/**
+ * Rules of the objects `trial` and `entitlement_policy` and of the `retired` mark of a plan (MP-04, ADR-018), the parts
+ * the JSON schemas of docs/contracts/schemas cannot express included. Level: global or pays only (org and farm levels
+ * override nothing: an org or filiere pack is refused here, a farm setting is closed by default, ADR-015). Shape:
+ * checked on the RESOLVED object (a country override may be partial). Stack (when the pack declares a trial, a policy
+ * or a plan): one trial and one policy per stack, reference plan present and not retired, quotas and excluded
+ * features within the plan. Without a resolution (stack error, reported apart), only the level and `retired`.
+ */
+export function entitlementObjectIssues(doc: PackDoc, resolved: Resolved | null): ValidationIssue[] {
+  const out: ValidationIssue[] = [];
+  let concerned = false;
+  (Array.isArray(doc.objects) ? doc.objects : []).forEach((o, i) => {
+    if (!plain(o)) return;
+    const p = `objects[${i}]`;
+    if (o.kind === 'plan') {
+      concerned = true;
+      if (o.retired !== undefined && typeof o.retired !== 'boolean') out.push({ path: `${p}.retired`, message: 'booléen attendu' });
+      return;
+    }
+    if (o.kind !== 'trial' && o.kind !== 'entitlement_policy') return;
+    concerned = true;
+    if (!ENTITLEMENT_LEVELS.includes(doc.level)) {
+      out.push({ path: `${p}.kind`, message: `objet ${o.kind} réservé aux packs global et pays` });
+      return;
+    }
+    const r = resolved?.objects[objectKey(o)];
+    if (!r) return;
+    if (o.kind === 'trial') trialShapeIssues(r, p, out);
+    else policyShapeIssues(r, p, out);
+  });
+  if (concerned && resolved) trialStackIssues(resolved, out);
+  return out;
 }
 
 const WORKFLOW_MESSAGES: Record<WorkflowErrorCode, string> = {

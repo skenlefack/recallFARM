@@ -195,6 +195,13 @@ export function entitlementState(input: { now: string | Date; grants: readonly u
   return decide(ev, t);
 }
 
+/**
+ * Closed list of the business actions the engine knows as permitted in read-only mode when the pack lists them
+ * (`entitlement_policy.read_only_allowed_actions`, schema pack-objet-politique-droits; D-11 point 6). The studio
+ * refuses any other value.
+ */
+export const READ_ONLY_ACTIONS: readonly string[] = ['rappel_fait'];
+
 /** A write the caller wants to make: on a farm (or none), owned by the account or not, and its business action. */
 export interface WriteTarget {
   farm_id: string | null;
