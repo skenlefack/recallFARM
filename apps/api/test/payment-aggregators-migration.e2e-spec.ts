@@ -315,6 +315,34 @@ describe('EF-ABO-01 / RG-PAR-04 immutability by trigger', () => {
     await refused(`INSERT INTO payment_aggregator_secrets (id, aggregator_id, name, generation, envelope, kid, hint) VALUES ($1, $2, 'k', 5, 'rfsb1.k1.a.b.c.d', 'k1', 'toolong')`, [randomUUID(), agg], /hint/);
   });
 
+  it('m-1: a copy kept by the down of the OLD 021 (before d2ace22: no request_id) comes back with request_id and its unique index; up, down, up', async () => {
+    const agg = await newAggregator();
+    const ver = await newVersion(agg, 1);
+    const kept = randomUUID();
+    await db.query(`INSERT INTO payment_aggregator_tests (id, aggregator_id, version_id, kind, passed, sha256, ran_by) VALUES ($1, $2, $3, 'connexion', true, $4, $5)`, [kept, agg, ver, HASH, randomUUID()]);
+    const uniqueOnRequestId = async () =>
+      (await one(
+        `SELECT count(*)::int AS n FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace s ON s.oid = t.relnamespace
+          WHERE s.nspname = 'public' AND t.relname = 'payment_aggregator_tests' AND i.indisunique AND i.indnatts = 1
+            AND i.indkey[0] = (SELECT attnum FROM pg_attribute WHERE attrelid = t.oid AND attname = 'request_id')`,
+      )).n;
+    await undoThrough(ds, TARGET);
+    // The old migration had no request_id: the copy in the backup schema looks like it.
+    await db.query(`ALTER TABLE ${PAYMENT_BACKUP_SCHEMA}.payment_aggregator_tests DROP COLUMN request_id`);
+    await ds.runMigrations({ transaction: 'each' });
+    expect(await col('payment_aggregator_tests', 'request_id')).toBe(true);
+    expect(await uniqueOnRequestId()).toBe(1);
+    const row = await one(`SELECT request_id FROM payment_aggregator_tests WHERE id = $1`, [kept]);
+    expect(row.request_id).toMatch(/^[0-9a-f-]{36}$/);
+    await expect(db.query(`INSERT INTO payment_aggregator_tests (request_id, aggregator_id, version_id, kind, passed, sha256, ran_by) VALUES ($1, $2, $3, 'connexion', true, $4, $5)`, [row.request_id, agg, ver, HASH, randomUUID()]))
+      .rejects.toMatchObject({ code: '23505', constraint: 'payment_aggregator_tests_request_id_key' });
+    // down, up again: one unique index, never two
+    await undoThrough(ds, TARGET);
+    await ds.runMigrations({ transaction: 'each' });
+    expect(await uniqueOnRequestId()).toBe(1);
+    expect((await one(`SELECT request_id FROM payment_aggregator_tests WHERE id = $1`, [kept])).request_id).toBe(row.request_id);
+  });
+
   it('test reports are append only', async () => {
     const agg = await newAggregator();
     const ver = await newVersion(agg, 1);

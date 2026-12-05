@@ -77,6 +77,13 @@ et lie a `PAYMENT_INTEGRITY`. Audit `secret_defini` / `secret_importe` `{nom, ge
 `rf_backup_payment` (aucun secret perdu) ; le `up` suivant les reprend. Le harnais e2e (`test/db-harness.ts`) ne connait que `rf_backup` : voir
 `docs/plan/requests.md`.
 
+**Bases de dev anterieures a d2ace22 (m-1).** `payment_aggregator_tests.request_id` (cle d'idempotence des essais) a ete ajoute APRES coup dans la 021
+(4964c99, fusionne par d2ace22). Le `up` l'ajoute maintenant de facon idempotente (`ADD COLUMN IF NOT EXISTS` + `CREATE UNIQUE INDEX IF NOT EXISTS
+payment_aggregator_tests_request_id_key`, meme nom que la contrainte en ligne : jamais deux index), ce qui couvre une copie de `rf_backup_payment` laissee
+par l'ancien `down` (e2e `payment-aggregators-migration`, up/down/up). Mais une base de dev qui a joue l'ancienne 021 et ne l'a jamais annulee ne la rejoue
+pas : `GET|POST /tests` y echouent (colonne absente). **Recreer les bases de dev anterieures a d2ace22** (`make clean && make up && make seed`), ou
+`npm run migration:revert` jusqu'a la 020 puis `npm run migration:run`. Aucune base de recette ni de production n'a joue l'ancienne version.
+
 ## Notes
 - L'etat `abandonnee` du workflow de version n'existe que parce que le moteur exige un etat final : aucune transition n'y mene.
 - Decision de revue `renvoye` (contrat) ; l'action de journal est `renvoi` (enum du journal du contrat).
