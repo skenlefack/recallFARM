@@ -15,7 +15,7 @@
  * - Reports carry HTTP status, outcome class, rule index and our own error code only: NEVER a message or a body of the
  *   aggregator (a secret could come back in it, encoded or truncated). Steps are rebuilt key by key.
  */
-import { Errors } from '../../common/errors';
+import { AppError, Errors } from '../../common/errors';
 import { RefPolicyError } from '../ref-resolver';
 import { usesVar } from '../template';
 import type { AggregatorHttp, AggStep } from './aggregator-http';
@@ -65,6 +65,13 @@ export interface TestCheckoutInput {
   actor_id: string;
 }
 
+/**
+ * What the paid test checkout answers. `replayed`: the payment of this id ran long ago and its report was never written (a crash between the
+ * outcome and the report); `step` is read back from the payment (outcome and error code it recorded), `ran_at` is the payment's creation. Such a
+ * report is answered, NEVER recorded (m-6, review of f0b8c7f).
+ */
+export type TestCheckoutResult = { payment_id: string; status: string; step: AggStep; replayed?: false } | { payment_id: string; status: string; step: AggStep; replayed: true; ran_at: Date };
+
 export interface AdminTestPorts {
   /**
    * Idempotency by test id (contract: same id = same report): the stored report when this id already ran FOR THIS aggregator, version and kind;
@@ -86,7 +93,7 @@ export interface AdminTestPorts {
     ran_by: string;
   }): Promise<{ ran_at: Date }>;
   /** Checkout of a capped test payment by the very path of a real checkout (B-06). */
-  testCheckout(input: TestCheckoutInput): Promise<{ payment_id: string; status: string; step: AggStep }>;
+  testCheckout(input: TestCheckoutInput): Promise<TestCheckoutResult>;
 }
 
 export interface RateLimiter {
@@ -166,7 +173,19 @@ export class AdminTestRunner {
     let paymentId: string | null = null;
     try {
       if (dto.kind === 'paiement_plafonne') {
-        const r = await this.cappedPayment(code, dto, v, actor);
+        const r = await this.cappedPayment(code, dto, v, actor).catch(async (e: unknown) => {
+          // The paid test of this id is in flight or finished elsewhere: its stored report when the winner has written it, else 409. A report
+          // is never written from a replay (m-6, review of f0b8c7f).
+          if (!(e instanceof AppError) || e.extra.details?.rule !== 'PAY-AGG-TEST-IN-PROGRESS') throw e;
+          const stored = await this.ports.replay?.(dto.id, code, dto);
+          if (stored) return { stored };
+          throw e;
+        });
+        if ('stored' in r) return r.stored;
+        if (r.replayed) {
+          const step = reportStep(r.step);
+          return { id: dto.id, kind: dto.kind, version: dto.version, sha256: v.sha256, passed: step.ok, ran_at: r.ran_at.toISOString(), ran_by: actor.id, payment_id: r.payment_id, steps: [step] };
+        }
         paymentId = r.payment_id;
         steps = [reportStep(r.step)];
       } else steps = await this.noMoney(dto, v);

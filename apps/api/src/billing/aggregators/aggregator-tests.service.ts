@@ -6,15 +6,14 @@ import { KvService } from '../../common/kv.service';
 import { SecretBoxError } from '../../common/security/secret-box';
 import { PaymentAggregator, PaymentAggregatorSecret, PaymentAggregatorTest, PaymentAggregatorVersion } from '../../database/entities';
 import {
-  AdminActor, AdminTestKind, AdminTestPorts, AdminTestReport, AdminTestRequest, AdminTestRunner, ReportStep, TestCheckoutInput, TestIdTakenError,
+  AdminActor, AdminTestKind, AdminTestPorts, AdminTestReport, AdminTestRequest, AdminTestRunner, ReportStep, TestCheckoutInput, TestCheckoutResult, TestIdTakenError,
 } from '../../connectors/aggregator/admin-tests';
-import type { AggStep } from '../../connectors/aggregator/aggregator-http';
 import { PaymentRegistry } from './aggregator.registry';
 import { AggregatorService } from './aggregator.service';
 import { PaymentSecretVault } from './aggregator.vault';
 
 /** The billing's checkout of a capped test payment (B-06): bound by `BillingService`, which this module cannot import (it imports this one). */
-export type TestCheckoutPort = (input: TestCheckoutInput) => Promise<{ payment_id: string; status: string; step: AggStep }>;
+export type TestCheckoutPort = (input: TestCheckoutInput) => Promise<TestCheckoutResult>;
 
 /**
  * Admin tests of an aggregator version (contract `GET|POST /v1/admin/payment-aggregators/{code}/tests`, ADR-017 D2, D5; task I-07): the

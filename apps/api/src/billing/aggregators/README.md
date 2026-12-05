@@ -115,8 +115,11 @@ dans le meme cas : a verifier par l'exploitation (`SELECT 1 FROM information_sch
 - **Liste** : lignes `source: fichier` (lecture seule, 404 sur la fiche et les actions) pour les connecteurs du fichier non masques ; `masks_file_connector` sur la ligne
   admin qui en masque un. Creation : `PAY-AGG-CODE` `details.reason` = `base` | `fichier` ; `mask_file_connector: true` masque le connecteur du fichier des la creation.
 - **Essais** (`/tests`) : idempotents par `id` (colonne `request_id`, le role applicatif ne fournit pas `id` ; deux requetes simultanees : le perdant recoit le rejeu, m-6 ; essai paye : la ligne `payments` (id = id de l'essai) est la reservation, engagee AVANT l'appel,
-  le perdant ou une relance pendant l'appel recoit 409 `PAY-AGG-TEST-IN-PROGRESS`, jamais un second appel ; un paiement de test reste `initie` si le processus tombe pendant
-  l'appel : la relance repond alors 409 jusqu'a la reprise par l'exploitation), 409 `PAY-AGG-ID`, 429 `PAY-AGG-TEST-RATE` + `Retry-After`,
+  le perdant ou une relance avant l'ecriture du rapport recoit 409 `PAY-AGG-TEST-IN-PROGRESS`, jamais un second appel ni un rapport reconstruit et enregistre. Le 409 n'est
+  pas permanent : si le processus tombe pendant l'appel, le sondeur de statut (`PaymentOpsService.pollPending`, statuts `initie` et `en_attente`) reprend le paiement de
+  test et le fait sortir de `initie` (issue de l'agregateur, ou `a_verifier` apres le nombre maximal de tentatives) ; passe `TEST_REPORT_GRACE_MS` (5 min, bien au-dela du
+  budget d'initiation de 25 s), une relance sans rapport stocke recoit le rapport RELU du paiement (`raw.outcome`, `raw.error_code` ; latence 0), rendu et jamais enregistre),
+  409 `PAY-AGG-ID`, 429 `PAY-AGG-TEST-RATE` + `Retry-After`,
   `PAY-AGG-TEST-KIND` `reason: redirection` (carte), `PAY-SUSPENDED` pour le test paye, ligne de journal `test`.
 - **Notifications** (`admin_notifications`, migration 1761500000022) : une ligne par autre `platform_admin`/`ops` actif, dans la transaction du changement et de son audit
   (`replace`, `halt`, `resume`, `suspend`, `resume`, `activate`), jamais pour un no-op (table identique, suspension deja faite : ni ligne ni compteur, m-3), jamais pour un compte

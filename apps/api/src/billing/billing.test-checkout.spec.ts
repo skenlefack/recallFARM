@@ -6,7 +6,7 @@
 import { DataSource } from 'typeorm';
 import * as configModule from '../config';
 import { Payment } from '../database/entities';
-import { BillingService } from './billing.service';
+import { BillingService, TEST_REPORT_GRACE_MS } from './billing.service';
 import { PaymentProviderError } from './payment.providers';
 import type { PaymentRegistry } from './aggregators/aggregator.registry';
 import type { AggregatorTestService } from './aggregators/aggregator-tests.service';
@@ -81,14 +81,13 @@ describe('BillingService.testCheckout', () => {
     expect(JSON.parse(update[1][3] as string)).toMatchObject({ error_code: 'network' });
   });
 
-  it('idempotent by id: the same test again answers the same payment and the aggregator is not called again', async () => {
-    const t = setup({ existing: { id: input.id, purpose: 'test', created_by: 'a1', status: 'en_attente' } });
-    const r = await t.svc.testCheckout(input);
-    expect(r).toMatchObject({ payment_id: input.id, status: 'en_attente', step: { ok: true } });
-    expect(t.provider.initiate).not.toHaveBeenCalled();
-    expect(t.repo.insert).not.toHaveBeenCalled();
-    const failed = setup({ existing: { id: input.id, purpose: 'test', created_by: 'a1', status: 'echoue' } });
-    expect((await failed.svc.testCheckout(input)).step).toMatchObject({ ok: false, outcome: 'refus_sur' });
+  it('idempotent by id: the same test again never calls the aggregator and never rebuilds a step from the payment (409 PAY-AGG-TEST-IN-PROGRESS; the executor answers the stored report)', async () => {
+    for (const status of ['en_attente', 'echoue', 'confirme']) {
+      const t = setup({ existing: { id: input.id, purpose: 'test', created_by: 'a1', status, created_at: new Date(Date.now() - 60_000) } });
+      await expect(t.svc.testCheckout(input)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: input.id } } });
+      expect(t.provider.initiate).not.toHaveBeenCalled();
+      expect(t.repo.insert).not.toHaveBeenCalled();
+    }
   });
 
   it('an id that belongs to another payment (a subscription, another administrator) is a conflict, nothing is called', async () => {
@@ -122,6 +121,15 @@ describe('BillingService.testCheckout', () => {
     const broken = setup();
     broken.repo.insert.mockRejectedValueOnce(Object.assign(new Error('panne'), { code: '57014' }));
     await expect(broken.svc.testCheckout(input)).rejects.toThrow('panne');
+  });
+
+  it('a paid test long gone (beyond the grace) and out of initie, without a report: its step read back from the payment, flagged replayed (never recorded); still initie: 409', async () => {
+    const old = new Date(Date.now() - TEST_REPORT_GRACE_MS - 1000);
+    const t = setup({ existing: { id: input.id, purpose: 'test', created_by: 'a1', status: 'a_verifier', created_at: old, raw: { outcome: 'inconnu', error_code: 'timeout' } } });
+    expect(await t.svc.testCheckout(input)).toEqual({ payment_id: input.id, status: 'a_verifier', replayed: true, ran_at: old, step: { name: 'initiate', ok: false, outcome: 'inconnu', latency_ms: 0, rule_index: null, error: 'delai' } });
+    expect(t.provider.initiate).not.toHaveBeenCalled();
+    const stuck = setup({ existing: { id: input.id, purpose: 'test', created_by: 'a1', status: 'initie', created_at: old } });
+    await expect(stuck.svc.testCheckout(input)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-AGG-TEST-IN-PROGRESS' } } });
   });
 
   it('without the connector mode (simulator): refused, no payment', async () => {

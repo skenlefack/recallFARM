@@ -21,6 +21,7 @@ const fakeFetch = async (input: unknown): Promise<Response> => {
   const u = new URL(String(input));
   hosts.push(u.host);
   if (u.pathname.endsWith('/probe')) return new Response('{"status":"OK"}', { status: 200 });
+  if (u.pathname.endsWith('/pay') && payDown) return new Response('{"status":"KO"}', { status: 503 });
   if (u.pathname.endsWith('/pay')) return new Response(JSON.stringify({ status: 'OK', data: { id: `FAKE-${++n}` } }), { status: 200 });
   return new Response('{}', { status: 404 });
 };
@@ -30,6 +31,8 @@ const testRun = (who: Who, v: number, amount = 200) =>
   s.http.post(`${API}/${CODE}/tests`).set(as(who)).send({ id: randomUUID(), kind: 'paiement_plafonne', version: v, method: 'orange_money', phone: '+237690000001', country: 'CM', amount: { amount_minor: amount, currency: 'XAF' } });
 const row = async (id: string) => (await s.db.query(`SELECT * FROM payments WHERE id = $1`, [id])).rows[0];
 
+/** The fake aggregator is down for /pay (an initiation that does not succeed). */
+let payDown = false;
 const HOOK_V1 = randomSecret();
 const HOOK_V2 = randomSecret();
 
@@ -172,5 +175,53 @@ describe('BE-A02-16: a paid test on an approved version', () => {
     const over = await testRun(C, 2, 60);
     expect(over.status).toBe(422);
     expect(over.body.error.details).toMatchObject({ rule: 'PAY-LIMIT', daily_remaining: { amount_minor: 50, currency: 'XAF' } });
+  });
+
+  it('m-6 (review of f0b8c7f): a retry between the outcome of the payment and the report is 409, never a report rebuilt from the payment; the stored report says what the initiation really said', async () => {
+    // The winner's report is held right before it is written (after the payment outcome is settled), while the retry is sent.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const tests = s.app.get(require('../src/billing/aggregators/aggregator-tests.service').AggregatorTestService) as { record: (row: unknown) => Promise<unknown> };
+    const record = tests.record;
+    let reached = (): void => undefined;
+    const atRecord = new Promise<void>((ok) => (reached = ok));
+    let go = (): void => undefined;
+    const proceed = new Promise<void>((ok) => {
+      go = ok;
+      setTimeout(ok, 10_000); // never hang the suite
+    });
+    tests.record = async function (this: unknown, row: unknown) {
+      reached();
+      await proceed;
+      return record.call(this, row);
+    };
+    const D = await s.login('+237690091004', ['platform_admin']);
+    const id = randomUUID();
+    const body = { id, kind: 'paiement_plafonne', version: 2, method: 'orange_money', phone: '+237690000001', country: 'CM', amount: { amount_minor: 10, currency: 'XAF' } };
+    const post = () => s.http.post(`${API}/${CODE}/tests`).set(as(D)).send(body);
+    payDown = true;
+    const calls = hosts.length;
+    let winner: Awaited<ReturnType<typeof post>>;
+    let retry: Awaited<ReturnType<typeof post>>;
+    try {
+      const first = post().then((r) => r);
+      await atRecord;
+      expect((await row(id)).status).not.toBe('initie'); // the outcome is settled, the report not written yet
+      retry = await post();
+      go();
+      winner = await first;
+    } finally {
+      go();
+      tests.record = record;
+      payDown = false;
+    }
+    expect(hosts.length).toBe(calls + 1);
+    expect(retry.status).toBe(409);
+    expect(retry.body.error.details).toEqual({ rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: id });
+    expect(winner.status).toBe(200);
+    expect(winner.body).toMatchObject({ id, payment_id: id, passed: false, steps: [expect.objectContaining({ name: 'initiate', ok: false })] });
+    // afterwards: the stored report, the real one
+    const again = await post();
+    expect([again.status, again.body]).toEqual([200, winner.body]);
+    expect(hosts.length).toBe(calls + 1);
   });
 });

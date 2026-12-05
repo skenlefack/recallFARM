@@ -13,14 +13,13 @@ import { hasForbiddenSegment, isKept } from '../connectors/aggregator/kept';
 import { getPath } from '../connectors/template';
 import { PaymentRegistry } from './aggregators/aggregator.registry';
 import { AggregatorTestService } from './aggregators/aggregator-tests.service';
-import type { TestCheckoutInput } from '../connectors/aggregator/admin-tests';
-import type { AggStep } from '../connectors/aggregator/aggregator-http';
+import type { TestCheckoutInput, TestCheckoutResult } from '../connectors/aggregator/admin-tests';
 import { PAYMENT_SECRET_BOX } from './aggregators/secrets.box';
 import type { SecretBox } from '../common/security/secret-box';
 import { OutcomeClass } from './aggregators/payment-breaker';
 import { BreakerOpenRefusal, PaymentRoutingService, RouteDecision } from './aggregators/payment-routing.service';
 import { EntitlementsService, FREE_PLAN_CODE } from './entitlements.service';
-import { initiationStep, InitiateExtra, PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, SimulatorPaymentProvider } from './payment.providers';
+import { initiationStep, storedInitiationStep, InitiateExtra, PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, SimulatorPaymentProvider } from './payment.providers';
 
 /** Effect of a refund on the subscription (contract SubscriptionEffectView, Q-PAY-29). */
 export interface SubscriptionEffect {
@@ -33,6 +32,12 @@ export interface SubscriptionEffect {
   plan_after: string | null;
   reason: string | null;
 }
+
+/**
+ * A paid test older than this whose report is missing is no longer running (the initiation budget is 25 s at most): its report is read back from
+ * the payment (m-6, review of f0b8c7f).
+ */
+export const TEST_REPORT_GRACE_MS = 5 * 60_000;
 
 /** A calendar period of a subscription payment, UTC: one month or one year (the SAME calculation for the activation and for its refund). */
 export function addPeriod(from: Date, period: string | null, sign: 1 | -1): Date {
@@ -604,20 +609,24 @@ export class BillingService implements OnApplicationBootstrap {
    * counts these payments (Q-PAY-31). The outcome does not feed the breaker (a test is not traffic). Idempotent by id: a retried test is the same
    * payment, the aggregator is not called again.
    */
-  async testCheckout(i: TestCheckoutInput): Promise<{ payment_id: string; status: string; step: AggStep }> {
+  async testCheckout(i: TestCheckoutInput): Promise<TestCheckoutResult> {
     if (!this.connectorMode()) throw Errors.business('PAY-AGG-TEST-KIND', 'Le paiement de test n’existe qu’en mode connecteur');
     const repo = this.ds.getRepository(Payment);
-    // m-6: the payment row (id = test id) IS the reservation, committed BEFORE any call to the aggregator. Whoever finds it still `initie` (the
-    // winner is calling, or has not written its outcome yet) gets 409 PAY-AGG-TEST-IN-PROGRESS, never a second call.
+    // m-6: the payment row (id = test id) IS the reservation, committed BEFORE any call to the aggregator. Whoever finds it gets 409
+    // PAY-AGG-TEST-IN-PROGRESS, never a second call: the executor answers the stored report when there is one (it looks first), and a report is
+    // never rebuilt from the payment (a synthetic step would not say what the real initiation said: a timeout is not `accepte`).
     const inFlight = (): AppError =>
       Errors.conflict('Ce paiement de test est en cours. Relancez dans quelques secondes pour lire son résultat.', { rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: i.id });
     const sameTest = (p: Payment): boolean => p.purpose === 'test' && p.created_by === i.actor_id;
     const known = await repo.findOne({ where: { id: i.id } });
     if (known) {
       if (!sameTest(known)) throw Errors.conflict('Cet identifiant est déjà utilisé', { rule: 'PAY-IDEMPOTENCY' });
-      if (known.status === 'initie') throw inFlight();
-      const ok = known.status !== 'echoue';
-      return { payment_id: known.id, status: known.status, step: { name: 'initiate', ok, outcome: ok ? 'accepte' : 'refus_sur', latency_ms: 0, rule_index: null, error: null } };
+      // Long after it began (well beyond the initiation budget) and out of `initie` (settled, or taken over by the status poll after a crash):
+      // the report was never written. Its step is read back from the payment, answered and never recorded. Otherwise the run is live: 409.
+      if (known.status !== 'initie' && Date.now() - new Date(known.created_at).getTime() > TEST_REPORT_GRACE_MS) {
+        return { payment_id: known.id, status: known.status, step: storedInitiationStep(known.raw as { outcome?: unknown; error_code?: unknown } | null), replayed: true, ran_at: new Date(known.created_at) };
+      }
+      throw inFlight();
     }
     // The registry as of NOW, rebuilt: a draft, a submission or an approval does not change the generation, so a code created a second ago
     // would not be known to the provider yet.

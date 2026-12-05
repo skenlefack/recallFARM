@@ -3,9 +3,10 @@
  * Rapports sans message de l'agregateur, paiement_plafonne sur version approuvee par le chemin du checkout, 5/min/admin.
  * Reponses : fixtures I-08a ; cles FICTIVES ; serveur simule.
  */
+import { AppError } from '../../common/errors';
 import { KvService } from '../../common/kv.service';
 import { FAKE_ENV, fixture, loadModel, nokashClient, type Reply } from '../../testing/nokash-kit';
-import { initiationStep, PaymentProviderError } from '../../billing/payment.providers';
+import { initiationStep, PaymentProviderError, storedInitiationStep } from '../../billing/payment.providers';
 import { AdminActor, AdminTestPorts, AdminTestReport, AdminTestRunner, LoadedTestVersion, modeCap, reportStep, TestIdTakenError } from './admin-tests';
 import type { AggregatorDescriptor } from './descriptor.types';
 
@@ -45,6 +46,39 @@ describe('m-6 : meme identifiant enregistre entre-temps par une requete simultan
     other.ports.replay = jest.fn().mockResolvedValue(null);
     await expect(other.runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, OPS)).rejects.toThrow('panne');
     expect(other.ports.replay).toHaveBeenCalledTimes(1); // only the check before the run: a plain failure is not a replay
+  });
+});
+
+describe('m-6 : un essai paye deja lance n est jamais enregistre depuis un rejeu', () => {
+  const busy = () => new AppError('CONFLICT', 'en cours', { details: { rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: TEST_ID } });
+  const dto = { id: TEST_ID, kind: 'paiement_plafonne' as const, version: 1, method: 'orange_money', phone: '+237690000001', country: 'CM', amount: { amount_minor: 100, currency: 'XAF' } };
+  it('le rapport stocke du gagnant s il existe ; sinon 409 ; une autre erreur remonte ; rien n est enregistre', async () => {
+    const t = setup([], 'approuvee');
+    const stored = { id: TEST_ID, kind: 'paiement_plafonne', version: 1, sha256: 'f'.repeat(64), passed: false, ran_at: '2026-12-04T09:59:59.000Z', ran_by: ADMIN.id, payment_id: TEST_ID, steps: [] } as AdminTestReport;
+    (t.ports.testCheckout as jest.Mock).mockRejectedValue(busy());
+    t.ports.replay = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(stored).mockResolvedValue(null);
+    await expect(t.runner.run('nokash', dto, ADMIN)).resolves.toBe(stored);
+    await expect(t.runner.run('nokash', dto, ADMIN)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-AGG-TEST-IN-PROGRESS' } } });
+    (t.ports.testCheckout as jest.Mock).mockRejectedValue(new AppError('CONFLICT', 'autre', { details: { rule: 'PAY-IDEMPOTENCY' } }));
+    await expect(t.runner.run('nokash', dto, ADMIN)).rejects.toMatchObject({ extra: { details: { rule: 'PAY-IDEMPOTENCY' } } });
+    expect(t.ports.record).not.toHaveBeenCalled();
+  });
+
+  it('un essai ancien sans rapport (replayed) : rapport relu du paiement, rendu, jamais enregistre', async () => {
+    const t = setup([], 'approuvee');
+    const ranAt = new Date('2026-12-04T08:00:00Z');
+    (t.ports.testCheckout as jest.Mock).mockResolvedValue({ payment_id: TEST_ID, status: 'confirme', replayed: true, ran_at: ranAt, step: storedInitiationStep({ outcome: 'accepte' }) });
+    const r = await t.runner.run('nokash', dto, ADMIN);
+    expect(r).toEqual({ id: TEST_ID, kind: 'paiement_plafonne', version: 1, sha256: 'f'.repeat(64), passed: true, ran_at: ranAt.toISOString(), ran_by: ADMIN.id, payment_id: TEST_ID, steps: [{ name: 'initiate', ok: true, outcome: 'accepte', latency_ms: 0, rule_index: null, error: null }] });
+    expect(t.ports.record).not.toHaveBeenCalled();
+  });
+
+  it('storedInitiationStep : issue et code d erreur enregistres ; rien d enregistre ou inconnu : inconnu, non ok', () => {
+    expect(storedInitiationStep({ outcome: 'refus_sur', error_code: 'http_400' })).toMatchObject({ ok: false, outcome: 'refus_sur', error: null });
+    expect(storedInitiationStep({ outcome: 'inconnu', error_code: 'network' })).toMatchObject({ ok: false, outcome: 'inconnu', error: 'reseau' });
+    expect(storedInitiationStep({ error_code: 'garde_sortie' })).toMatchObject({ ok: false, outcome: 'inconnu', error: 'garde_sortie' });
+    expect(storedInitiationStep({ outcome: 'bizarre', error_code: 3 })).toMatchObject({ ok: false, outcome: 'inconnu', error: null });
+    expect(storedInitiationStep(null)).toMatchObject({ ok: false, outcome: 'inconnu', error: null, latency_ms: 0 });
   });
 });
 
