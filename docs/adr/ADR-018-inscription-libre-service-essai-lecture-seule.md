@@ -1,61 +1,71 @@
 # ADR-018 — Inscription en libre service, essai porte par un pack et lecture seule
 
 ## Statut
-PROPOSE — 2026-12-05 (architecte, lot P1.4). Traduit la decision PO D-11. Contrat : `docs/contracts/inscription-essai.openapi.json`
-0.1.0, `docs/contracts/schemas/pack-objet-essai.schema.json`, vecteurs `packages/params/vectors/entitlements.json`.
+PROPOSE — 2026-12-05 (architecte, lot P1.4). Revise le meme jour : complements PO de D-11 (points 6 a 9) et revue
+independante (B-1, M-1 a M-6, m-1 a m-15). Contrat : `docs/contracts/inscription-essai.openapi.json` 0.2.0, schemas
+`pack-objet-essai` et `pack-objet-politique-droits`, vecteurs `packages/params/vectors/entitlements.json` v2.
 
 ## Contexte
-Le site ne cree aucun compte (formulaire « un conseiller vous rappelle ») ; seul le mobile cree un compte par code SMS
-(EF-AUT-01). La formule Decouverte est gratuite sans limite ; apres la grace, le code rend Decouverte (Q-QA-03) au lieu de la
-lecture seule de RG-ABO-01. D-11 : inscription sur le site (telephone ET e-mail, codes par SMS ET e-mail), essai Pro de
-5 jours tire d'un pack, puis lecture seule ; comptes Decouverte existants inclus. Volumetrie (dossier 15) : 35 700 a 50 000
-comptes, ~150 inscriptions/jour, ecritures dominees par `/sync/push` (1 M de rappels/an) : la porte de lecture seule est sur
-le chemin chaud (p95 < 300 ms).
+Le site ne cree aucun compte ; seul le mobile cree un compte par code SMS (EF-AUT-01). Decouverte est gratuite sans limite ;
+apres la grace, le code rend Decouverte (Q-QA-03). D-11 : inscription sur le site (telephone ET e-mail, deux codes), essai Pro
+tire d'un pack, puis lecture seule (sauf « rappel fait ») ; e-mails par Postmark ; comptes Decouverte existants supprimes.
+Volumetrie (dossier 15, **estimation**, pas un decompte) : 35 700 a 50 000 comptes, ~150 inscriptions/jour ; ecritures dominees
+par `/sync/push` (1 M de rappels/an) : la porte de lecture seule est sur le chemin chaud (p95 < 300 ms).
 
 ## Options et decisions
 | Sujet | Options ecartees | Decision |
 |---|---|---|
-| Preuve a l'inscription | un seul code envoye sur les deux canaux (prouve un seul canal) ; e-mail seul | **Deux codes distincts** (SMS, e-mail), les deux exiges (Q-ESSAI-03). Demande `signup_requests` identifiee par un **UUID client** (idempotence, 409 SIGNUP-IDEMPOTENCY si autre corps), codes haches, 10 min, 5 echecs par demande + verrous par numero et IP d'AuthService. |
-| Anti-abus | captcha tiers (dependance, donnees envoyees hors du pays) | Limites par numero (cles OTP partagees), par adresse, par IP, **budget global de SMS d'inscription** par jour (pompage de SMS) ; numeros des seuls pays a pack publie. **Un essai par numero ET par e-mail** : table `trial_grants` d'empreintes HMAC (poivre hors depot), gardees apres suppression du compte (duree : Q-ESSAI-10). 202 identique que le compte existe ou non ; l'existence n'est revelee qu'apres preuve des deux codes (`compte_existant`, `essai_deja_utilise`, 409 SIGNUP-EMAIL-TAKEN). |
-| Consentements | case unique | Cases separees (E03, loi 2024/017) ; seules les CGU sont obligatoires ; enregistrees dans `consents` a la creation, `channel = web`. |
-| Ou vit l'essai | colonnes sur `users` ; table d'essais a part | **Ligne `subscriptions` du compte** (`status = essai`, `plan` = formule de reference, `trial_code`, `expires_at` = fin, sans grace) : l'index unique (account_type, account_id) garde une ligne par compte, le paiement la fait passer `actif`. Historique anti-abus dans `trial_grants`. |
-| Duree et contenu | constantes, variables d'environnement | **Objet de pack `kind: "trial"`** (global, surchargeable par le pays seulement) : `plan`, `duration_days` (1-30), `quotas` bornes (dont `sms_per_month`), `exclude_features`, `sync_drain_hours`, `notices_days_before_end`. Decouverte marquee `retired` (gardee pour l'immuabilite, ADR-007). Aucune duree en dur. |
-| Fin de l'essai | `debut + 120 h` (fin au milieu d'une journee) | **Minuit local** qui suit le jour `date locale du debut + duration_days`, fuseau du pack pays ; `last_day` affiche (« jusqu'au … inclus »). Calcule par le serveur seulement (Dart n'a pas de base IANA, Q-PAR-SPEC-04). |
-| Statut des droits | statut calcule par le serveur seul | **Regle de moteur partagee TS + Dart** (annexe A, vecteurs `state`) a partir des droits signes (`grants`) : `essai`, `actif`, `grace`, `lecture_seule` ; `gratuit` deprecie. Jeton de droits v2 (grants, read_only, trial, server_time), valable 30 j apres la fin pour afficher la lecture seule hors ligne. |
-| Apres la grace d'un abonnement paye | retour a Decouverte (code actuel) | **Lecture seule** (RG-ABO-01 a la lettre, D-11) : Q-QA-03 close. |
-| Erreur | 402 (non traite par les clients, « reserve » RFC 9110) ; nouveau code d'erreur (casse l'enumeration fermee des clients) | **403 `PLAN_REQUIRED`, `details.rule = SUB-READ-ONLY`** (reason, read_only_since, scope), comme PAY-* : les clients montrent deja un verrou de formule. |
-| Quelles ecritures refusent | liste de routes interdites (toute nouvelle route oublierait la porte) | **Refus par defaut** de toute ecriture utilisateur, liste fermee d'exceptions `@AllowWhenReadOnly` (auth, profil, consentements, export, suppression, paiement, mesure d'usage), testee contre `openapi.json`. Droits evalues sur **la ferme visee** (proprietaire ou organisation), sinon l'organisation, sinon le compte, jamais sur l'acteur seul. Lectures toujours permises. |
-| Synchro hors ligne | refuser tout le lot (bloque les autres fermes d'un veterinaire) ; rejeter (le mobile abandonne la saisie) | **`held[]`** dans la reponse de `/sync/push` : ni applique ni rejete ; le mobile garde la file, sans tentative comptee, et la renvoie apres paiement. Saisies hors ligne faites avant la fin : acceptees pendant `sync_drain_hours` (Q-ESSAI-04). Le mobile bloque lui-meme les saisies quand la regle dit `lecture_seule` (horloge bornee par `server_time`). |
-| Comptes Decouverte existants | migration qui ecrit l'essai a l'heure ou elle tourne | Migration **de schema seulement** (reversible) ; essai accorde par une **commande idempotente** `trial:legacy-start --at=<mise en ligne>` (`--dry-run`, `--rollback` limite a `source = migration_decouverte` sans paiement), puis bascule `TRIAL_ENFORCEMENT=on`. Avant la bascule, comportement inchange. Message app + e-mail (SMS : Q-ESSAI-06). |
-| E-mail | SMTP code en dur ; dependance nodemailer d'office | Interface `EmailSender` (to, subject, text, html, template_code, lang, message_id, sensitive) ; adaptateurs **`simulateur`** (dev/test, journal + echo hors production) et **`connector`** (canal `email` des connecteurs ADR-002, API HTTP, aucune dependance). SMTP seulement si le PO le choisit (Q-ESSAI-01) : ADR courte nodemailer a ce moment. Journal `outbound_emails` (serveur). Gabarits dans les packs. |
-| Application eleveur web | tout le mobile porte, hors ligne | **Lot P1.5**, en ligne seulement au MVP web, meme compte et memes routes REST, perimetre reduit (voir `docs/plan/lots/P1.4.md` §P1.5). |
+| Preuve a l'inscription | un code commun aux deux canaux (prouve un seul canal) ; SMS et e-mail envoyes ensemble (SMS payes avant toute preuve) | **Deux codes, e-mail d'abord** : `signup` envoie le code e-mail, `verify-email` le controle puis envoie le SMS, `verify` controle le SMS (M-5). Demande `signup_requests` a **UUID client** (idempotence, 409 SIGNUP-IDEMPOTENCY), codes haches, 10 min, 5 echecs par etape + verrous par numero et IP d'AuthService. |
+| Anti-abus | captcha tiers (dependance, donnees hors du pays) | Limites par numero, **tranche de numeros** (sans les 3 derniers chiffres), adresse, IP et **prefixe /24 ou /64**, **budget global de SMS** par jour (valeurs : SEC-01). Pays a pack publie seulement. **Un essai par numero ET par e-mail** : `trial_grants` d'empreintes HMAC-SHA256 avec poivre hors depot et **`hash_key_id`** (rotation : verifier toutes les cles actives, ecrire avec la courante) ; e-mail normalise (espaces retires, minuscules, NFC, sous-adresse `+etiquette` retiree pour l'empreinte) (m-8). Reponses identiques avant la derniere etape ; l'existence n'est revelee qu'apres les deux codes. |
+| Consentements | case unique | Cases separees (E03, loi 2024/017), CGU seules obligatoires, `channel = web`. Compte existant : CGU et cases cochees enregistrees ; une case non cochee n'est jamais lue comme un retrait (m-9). |
+| Ou vit l'essai | colonnes sur `users` ; table a part | **Ligne `subscriptions` du compte** (`status = essai`, `trial_code`, `expires_at` = fin, sans grace) ; le paiement la fait passer `actif` (la periode payee part de la fin d'essai : `activate()` le fait deja quand la formule est la meme). Historique anti-abus : `trial_grants`. |
+| Duree et contenu | constantes, environnement | **Objet de pack `trial`** (global, surchargeable par le pays) : `plan`, `duration_days`, `quotas` (D-11 : 10 SMS, 1 ferme, 0 camera), **comptes sur toute la duree de l'essai**, pas par mois (m-12). Decouverte `retired` (gardee pour ADR-007) ; un droit sur une formule retiree n'est jamais emis et la facturation n'ecrit plus `decouverte` (m-4). |
+| Fin de l'essai | `debut + 120 h` | Minuit (heure du pays) a la fin du jour « date d'inscription + 5 » : **l'essai dure entre 5 et 6 jours** selon l'heure d'inscription (m-11, Q-ESSAI-13). Calcul serveur seulement : **ecart assume a RG-PAR-02** (Dart n'a pas de base IANA, Q-PAR-SPEC-04) ; le jeton porte `expires_at` et `last_day` calcules (m-6). |
+| Statut des droits | statut calcule par le serveur seul ; un seul statut par compte (faux pour un veterinaire ou une ferme d'organisation) | **Regle partagee TS + Dart** (annexes A et C) appliquee **par ferme** : le jeton v2 porte une reserve de droits (avec fonctions et quotas, m-1), les indices du compte et `farms[]` (B-1). Jeton a signature valide mais expire : droits lus, lecture seule ; jeton absent : lecture seule sans fonctions affichees (m-7). |
+| Apres la grace d'un abonnement paye | retour a Decouverte | **Lecture seule** (RG-ABO-01, D-11) : Q-QA-03 close. |
+| Erreur | 402 ; nouveau code d'erreur | **403 `PLAN_REQUIRED`, `details.rule = SUB-READ-ONLY`** (reason, read_only_since, scope). |
+| Ecritures refusees | liste de routes interdites | **Refus par defaut**, exceptions fermees `@AllowWhenReadOnly` (auth, profil, consentements, export, suppression, paiement, mesure d'usage, **retrait de membre** M-4, **confirmation de rappel**), testees contre `openapi.json`. Droits de **la ferme visee**, sinon de l'organisation, sinon du compte. Prefixes hors politique ecrits (`/admin`, `/studio`, `/dev`, webhooks, `/ingest`) (m-14). |
+| « Rappel fait » (D-11 point 6) | REST seulement | Permis **par tous les canaux** : REST, action en file, synchro (acte qui ferme un rappel ouvert du meme sujet), USSD, reponse SMS. Liste des actions dans l'objet de pack **`entitlement_policy`** (`read_only_allowed_actions`). USSD et SMS n'ont pas d'utilisateur HTTP : regle appliquee dans les services metier (M-2). |
+| Synchro et actions en file | refuser tout le lot ; rejeter | **`held[]`** dans `/sync/push` et **403 SUB-READ-ONLY = action retenue** pour la file REST (M-1) : ni rejet ni tentative comptee, renvoi apres paiement. **Fenetre de rejeu** `entitlement_policy.sync_drain_hours` : applique si **l'heure du serveur** a la reception < `read_only_since` + fenetre (en-tete `X-RF-Replay`), fenetre nulle si `read_only_since` est nul ; risque accepte : un client modifie peut glisser une saisie pendant la fenetre (M-6). |
+| Comptes Decouverte existants (D-11 point 9) | essai pour eux (ancien point 5) ; suppression physique | **Suppression = effacement d'EF-CON-04** (meme fonction reutilisee : anonymisation, fermes fermees et videes de ce qui identifie, soft delete ; 03 §0.1 interdit la suppression physique et le mobile a besoin des tombes). Commande `accounts:purge-decouverte` : `--dry-run` **par defaut** (decompte par critere et par motif d'exclusion), execution seulement avec `--execute`, la reference de l'accord ecrit du PO et l'etiquette d'une **sauvegarde complete pgBackRest** verifiee de moins de 24 h ; par lots, idempotente et reprenable (`account_purge_runs`, `account_purge_items` : identifiants seulement) ; audit sans donnee personnelle. **Perimetre strict** : cree avant la mise en ligne de l'essai, statut effectif gratuit, aucun paiement reussi ni abonnement paye, aucun `trial_grants`, aucune adhesion (organisation, veterinaire, agent), aucun role de plateforme, aucune ferme partagee (consentement de partage actif, perimetre d'agent, import d'organisation : exclues par defaut, Q-ESSAI-18), aucune suppression deja demandee. **Anciens payeurs expires : jamais supprimes**, lecture seule (Q-ESSAI-14). Certificats QR deja emis : restent verifiables (verification par signature seule, sans base). Agregats de surveillance deja calcules : gardes (aucune donnee individuelle) ; les calculs suivants les excluent. Plan de retour : restauration de la sauvegarde sur une instance a part et reimport des comptes de la liste de la passe ; sauvegarde gardee 35 jours (ADR-012) puis detruite (Q-ESSAI-19). Prevenir les personnes avant : Q-ESSAI-17. |
+| E-mail | SMTP code en dur ; nodemailer | Interface `EmailSender` ; adaptateurs `simulateur` (dev, test) et **`connector` : Postmark par son API** (ADR-002, modele `infra/providers/modeles/postmark.json`, `POST /email`, en-tete `X-Postmark-Server-Token: ${env:POSTMARK_SERVER_TOKEN}`, flux `outbound`, notre `message_id` en `Metadata`). Postmark n'a pas de cle d'idempotence : jamais de renvoi aveugle apres un delai depasse. Jeton de test Postmark (`POSTMARK_API_TEST`) pour les essais sans envoi ; aucun e-mail reel sans accord du PO. Expediteur a confirmer (hypothese `no-reply@recallfarm.com`, SPF, DKIM, DMARC). |
+| Application eleveur web | tout le mobile, hors ligne | **Lot P1.5**, en ligne seulement au MVP web, meme compte et memes routes REST ; jetons jamais dans `localStorage` (m-10, ADR-019 a venir). |
 
 ## Donnees (revue de migration de l'architecte)
-`users` + `email_verified_at`, index unique `lower(email)` (hors supprimes ; arret si doublons) ; `subscriptions` + `trial_code`,
-index partiel `(expires_at) WHERE status = 'essai'` ; nouvelles tables **serveur uniquement** (non synchronisees, comme
-`outbound_messages`, dossier 03 §8 ; `created_at`/`updated_at`) : `trial_grants` (uniques sur les empreintes), `signup_requests`
-(purge 24 h, index `(phone, created_at)`, `(email_norm, created_at)`, `(expires_at)`), `outbound_emails` (`(status, queued_at)`).
-Chaque migration : up, down, up teste ; down sans perte de donnee anterieure au lot.
+`users` + `email_verified_at`, index unique `lower(email)` hors supprimes : un controle prealable liste les doublons
+(identifiants seulement) et la migration s'arrete s'il y en a ; resolution par le support avec accord du PO (m-13).
+`subscriptions` + `trial_code`, index partiel `(expires_at) WHERE status = 'essai'`. Tables **serveur uniquement**
+(non synchronisees, comme `outbound_messages`, 03 §8 ; `created_at`/`updated_at`) : `trial_grants` (+ `hash_key_id`, uniques sur
+les empreintes), `signup_requests` (purge 24 h ; index `(phone, created_at)`, `(email_norm, created_at)`, `(expires_at)`),
+`outbound_emails` (`(status, queued_at)`), `account_purge_runs` et `account_purge_items` (`(run_id, status)`). Chaque migration :
+up, down, up teste ; down sans perte de donnee anterieure au lot.
 
 ## Consequences
-- Parite RG-PAR-02 : nouveau moteur TS + Dart, 36 vecteurs ; `trial_window` serveur seulement.
-- Cout par ecriture : une lecture des droits par ferme distincte d'un lot, en cache (60 s, invalide au paiement et au debut
-  d'essai) ; index existant `subscriptions_account_uq`.
-- Anciennes versions du mobile : elles voient `expires_at` passe et retombent sur leurs fonctions gratuites codees ; le serveur
-  refuse leurs ecritures (403, `held` ignore = changements gardes en file). Version minimale a imposer (MS-05).
-- Le dossier v2.2 (01 EF-AUT-01, EF-ABO-01, RG-ABO-01 ; 02 E02, E50 ; 03 users, subscriptions ; 05 §1, §16, §20) est a mettre a jour.
-- Risques : pompage de SMS (budget), delivrabilite e-mail (SPF/DKIM/DMARC), horloge du telephone reculee (bornee par
-  `server_time`, pas supprimee).
+- Parite : moteur TS + Dart (groupes `state` et `per_farm`) ; `trial_window` serveur seulement (ecart ecrit ci-dessus).
+- Cout : une lecture des droits par ferme distincte d'un lot, en cache 60 s invalide au paiement et au debut d'essai.
+- Clients anterieurs : ils ignorent `held` (tentative comptee, `handled.isEmpty` arrete le cycle, sync_engine.dart:406),
+  marquent rejetees les actions refusees et appliquent les droits du compte aux fermes d'autrui : **version minimale (MS-05)
+  avant `TRIAL_ENFORCEMENT=on`**.
+- Compte provisoire jamais synchronise (EF-AUT-02, MS-04) : le mobile autorise la saisie jusqu'a minuit (fuseau de l'appareil)
+  a la fin du jour « date de creation locale + duration_days » du pack embarque ; le serveur decide a la premiere synchro.
+- Dossier v2.2 a mettre a jour (01 EF-AUT-01, EF-ABO-01, RG-ABO-01 ; 02 E02, E50 ; 03 ; 05 §1, §16, §20).
+- Risques : pompage de SMS, delivrabilite des e-mails, horloge reculee (bornee par `server_time`), purge irreversible hors
+  sauvegarde.
 
 ## Annexe A — statut des droits (`entitlementState`, TS et Dart, vecteurs `state`)
-Entree `{ now, grants[] }`, instants compares comme instants, intervalles semi-ouverts `[debut, fin)`.
-A1 essai : vivant si `state = en_cours`, `expires_at` valide et `now < expires_at` (phase `essai`, fin `expires_at`) ; jamais de grace.
-A2 paye : `state` ≠ `en_cours` → termine ; `expires_at` nul ou `now < expires_at` → `actif` ; sinon `grace_until` et `now < grace_until` → `grace` ; sinon termine. Fin des droits = `grace_until ?? expires_at`.
-A3 parmi les vivants : rang le plus haut, puis paye avant essai, puis actif avant grace, puis fin la plus tardive (nulle = sans fin), puis premier indice.
-A4 aucun vivant : `lecture_seule`, formule du droit dont la fin connue est la plus tardive (fin inconnue apres, puis rang, puis indice) ; `read_only_since` = cette fin si elle est passee, sinon nul.
-A5 aucun droit : `lecture_seule`, formule et date nulles. Sortie `{status, plan, read_only, ends_at, read_only_since, grant}`, instants en UTC avec millisecondes.
+Entree `{ now, grants[] }`, intervalles semi-ouverts `[debut, fin)`, instant illisible = invalide.
+A1 essai : vivant si `en_cours`, fin valide et `now < expires_at` ; jamais de grace ; fin illisible ou nulle : termine, fin inconnue.
+A2 paye : un instant illisible : termine, fin inconnue ; `state` ≠ `en_cours` : termine ; `expires_at` nul ou `now < expires_at` : `actif` ; sinon `now < grace_until` : `grace` ; sinon termine. Fin = `grace_until ?? expires_at`.
+A3 vivants : rang le plus haut, puis paye avant essai, puis actif avant grace, puis fin la plus tardive (nulle = sans fin), puis premier indice.
+A4 aucun vivant : `lecture_seule`, formule du droit a la fin connue la plus tardive (inconnue apres, puis rang, puis indice) ; `read_only_since` = cette fin si passee ; motif `essai_termine` ou `abonnement_termine` selon ce droit.
+A5 aucun droit : `lecture_seule`, motif `aucun_droit`. Sortie `{status, plan, read_only, read_only_reason, ends_at, read_only_since, grant}`.
 
 ## Annexe B — fenetre d'essai (`trialWindow`, serveur, vecteurs `trial_window`)
-B1 `d0` = date locale de `started_at` dans le fuseau ; `last_day = d0 + duration_days` ; `expires_at` = 00:00 locale de `last_day + 1`.
-B2 changement d'heure : decalage du jour vise. B3 minuit local inexistant : premier instant local suivant. B4 `duration_days`
-hors 1-30 ou non entier → `invalid_duration` ; fuseau inconnu → `invalid_timezone`.
+B1 `last_day` = date locale du debut + `duration_days` ; `expires_at` = 00:00 locale du lendemain. B2 changement d'heure : decalage
+du jour vise. B3 minuit inexistant : premier instant local suivant. B4 duree hors 1-30 ou non entiere : `invalid_duration` ;
+fuseau inconnu : `invalid_timezone`.
+
+## Annexe C — decision d'ecriture par cible (`writeDecisions`, TS et Dart, vecteurs `per_farm`)
+C1 ferme presente dans le jeton : regle A sur ses droits. C2 ferme absente : possedee par le compte (creee hors ligne) -> droits du
+compte ; sinon -> le serveur decide (permis localement, `held` ou 403 possible). C3 sans ferme : droits du compte. C4 permis si pas
+en lecture seule, ou si l'action est dans `allowed_actions` (`entitlement_policy`).
