@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — agregateurs de paiement configurables (fragment ADR-017)",
-    "version": "0.6.3",
-    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache A-02 apres B-07 (le fichier genere reste la source finale). Les chemins existants modifies (checkout, plans, check) sont decrits en entier ci-dessous avec leurs nouveaux schemas. x-roles : roles de plateforme autorises (platform_admin a toujours acces). Toute erreur suit ErrorView ; details.rule porte le code PAY-*. Les $ref vers schemas/ sont relatifs a docs/contracts. 0.6.0 (A-02, 2026-12-04) est INCOMPATIBLE avec 0.5.0 (PaymentRoutingView.warnings structure, file_routing et countries requis, shadowed_by_admin remplace par masks_file_connector, actions de routage sorties du journal par agregateur) : le seul client est l'administration web livree dans la meme vague. Voir x-changelog et ADR-017 « Decisions A-02 ». 0.6.1 (2026-12-05) : decisions PO Q-PAY-28, Q-PAY-29, Q-PAY-33. 0.6.2 (2026-12-05) : Q-WEB-PAY-07, 08, 09. 0.6.3 (2026-12-05) : une relance de remboursement garde le choix keep_subscription de la premiere demande."
+    "version": "0.6.5",
+    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache A-02 apres B-07 (le fichier genere reste la source finale). Les chemins existants modifies (checkout, plans, check) sont decrits en entier ci-dessous avec leurs nouveaux schemas. x-roles : roles de plateforme autorises (platform_admin a toujours acces). Toute erreur suit ErrorView ; details.rule porte le code PAY-*. Les $ref vers schemas/ sont relatifs a docs/contracts. 0.6.0 (A-02, 2026-12-04) est INCOMPATIBLE avec 0.5.0 (PaymentRoutingView.warnings structure, file_routing et countries requis, shadowed_by_admin remplace par masks_file_connector, actions de routage sorties du journal par agregateur) : le seul client est l'administration web livree dans la meme vague. Voir x-changelog et ADR-017 « Decisions A-02 ». 0.6.1 (2026-12-05) : decisions PO Q-PAY-28, Q-PAY-29, Q-PAY-33. 0.6.2 (2026-12-05) : Q-WEB-PAY-07, 08, 09. 0.6.3 (2026-12-05) : une relance de remboursement garde le choix keep_subscription de la premiere demande. 0.6.4 (2026-12-05) : 409 PAY-AGG-TEST-IN-PROGRESS sur un paiement_plafonne en cours (meme id). 0.6.5 (2026-12-05) : 409 PAY-AGG-TEST-IN-PROGRESS tant que le rapport n'est pas enregistre, rapport relu du paiement passe TEST_REPORT_GRACE_MS, schema du 409 en anyOf."
   },
   "servers": [
     {
@@ -1581,7 +1581,7 @@
         },
         "responses": {
           "200": {
-            "description": "Rapport (masque) ; meme id rejoue = meme rapport",
+            "description": "Rapport (masque) ; meme id rejoue = meme rapport (enregistre). paiement_plafonne seulement : rapport RELU du paiement (jamais enregistre, absent de GET .../tests) quand aucun rapport n'est enregistre, que le paiement de cet id est sorti de initie et qu'il a ete cree il y a plus de TEST_REPORT_GRACE_MS (5 min) : une seule etape initiate construite depuis raw.outcome et raw.error_code du paiement (outcome inconnu et ok false si rien n'est enregistre), latency_ms 0, ran_at = creation du paiement, passed = ok de l'etape, replayed true (voir AggregatorTestView.replayed).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1621,11 +1621,18 @@
             }
           },
           "409": {
-            "description": "Meme id deja utilise pour un autre agregateur, une autre version ou un autre type (details.rule : PAY-AGG-ID)",
+            "description": "PAY-AGG-ID : meme id deja utilise pour un autre agregateur, une autre version ou un autre type (controle sur le rapport enregistre, juste apres les roles, avant le limiteur ; meme id, meme agregateur, version et type : 200 avec le rapport enregistre). paiement_plafonne seulement, apres tous les controles du runner (429, 404, 422 du mode et du montant) : PAY-IDEMPOTENCY si l'id est deja celui d'un paiement qui n'est pas un paiement de test de cet administrateur ; PAY-AGG-TEST-IN-PROGRESS (AggregatorTestInProgressErrorView, details.payment_id = id du test = id du paiement) tant que le RAPPORT de cet id n'est pas enregistre : paiement encore initie (appel en vol, ou processus tombe avant l'issue), ou paiement deja sorti de initie mais rapport pas encore ecrit (fenetre entre l'issue et l'enregistrement du rapport) et cree il y a moins de TEST_REPORT_GRACE_MS (5 min). Le paiement (id = id du test, statut initie) sert de reservation : il est engage AVANT tout appel a l'agregateur, dans la transaction du plafond journalier ; deux essais simultanes du meme id : un seul l'insere et appelle l'agregateur ; l'autre n'appelle jamais l'agregateur ni ne compte dans le plafond journalier, et recoit le rapport enregistre (200) si le gagnant l'a deja ecrit, 409 PAY-AGG-TEST-IN-PROGRESS sinon. Le client relance avec le MEME id apres quelques secondes : rapport enregistre, 200 ; sinon 409 de nouveau, ou passe TEST_REPORT_GRACE_MS avec un paiement sorti de initie, 200 avec le rapport relu du paiement. Chaque relance qui depasse le controle du rapport compte dans les 5 tests/min (429 PAY-AGG-TEST-RATE). Ordre : 422 PAY-AGG-TEST-KIND (type inconnu), 403, rapport enregistre (200) ou 409 PAY-AGG-ID, 429, 404, 422 (secrets, version non approuvee, champs, redirection, plafond du mode), sur un paiement existant 409 PAY-IDEMPOTENCY puis rapport relu (200) ou PAY-AGG-TEST-IN-PROGRESS, 422 PAY-SUSPENDED, 409 PAY-AGG-TEST-IN-PROGRESS sur insertion simultanee, 422 PAY-LIMIT (plafond journalier, details.daily_remaining) ; tout PAY-AGG-TEST-IN-PROGRESS est precede d'une relecture du rapport enregistre (200 s'il existe). Limite connue : un processus qui tombe pendant l'appel laisse le paiement initie ; 409 jusqu'a ce que le sondeur de statut le fasse sortir de initie (issue de l'agregateur, ou a_verifier apres le nombre maximal de tentatives), puis rapport relu. Schema : anyOf (un corps PAY-AGG-TEST-IN-PROGRESS est aussi un ErrorView).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorView"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AggregatorTestInProgressErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
                 }
               }
             }
@@ -4110,6 +4117,10 @@
             ],
             "format": "uuid"
           },
+          "replayed": {
+            "const": true,
+            "description": "Present (true) seulement sur un rapport paiement_plafonne RELU du paiement, jamais enregistre (aucun rapport enregistre, paiement sorti de initie, plus de TEST_REPORT_GRACE_MS) ; absent sur tout rapport enregistre. Le serveur a fix/P1.2v2-be16 ac14773 ne l'emet pas encore (marqueur interne TestCheckoutResult.replayed retire par le runner) : demande BE-A02-17 ; d'ici la, un tel rapport se reconnait a latency_ms 0 et a son absence de GET .../tests."
+          },
           "steps": {
             "type": "array",
             "items": {
@@ -5511,6 +5522,50 @@
             }
           }
         }
+      },
+      "AggregatorTestInProgressErrorView": {
+        "description": "409 de POST /v1/admin/payment-aggregators/{code}/tests (paiement_plafonne) : le rapport de cet id n'est pas encore enregistre (paiement initie, ou issue pas encore suivie de son rapport, moins de TEST_REPORT_GRACE_MS). Relancer avec le meme id pour lire le rapport ; ne jamais changer d'id (ce serait un second paiement reel).",
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "message": {
+                "type": "string",
+                "examples": [
+                  "Ce paiement de test est en cours. Relancez dans quelques secondes pour lire son résultat."
+                ]
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule",
+                  "payment_id"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "PAY-AGG-TEST-IN-PROGRESS"
+                  },
+                  "payment_id": {
+                    "$ref": "#/components/schemas/Uuid4",
+                    "description": "Paiement de test en cours ; egal a l'id du test."
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -5573,6 +5628,32 @@
     }
   ],
   "x-changelog": [
+    {
+      "version": "0.6.5",
+      "date": "2026-12-05",
+      "task": "BE-16 (revue de f0b8c7f : a7cb52c, f7aa24f, ac14773 sur fix/P1.2v2-be16)",
+      "breaking": false,
+      "compatibility": "Precisions de comportement, un cas 200 (rapport relu) et une propriete optionnelle (AggregatorTestView.replayed) ; schema du 409 en anyOf, plus permissif que le oneOf de 0.6.4 qui rejetait a tort un corps PAY-AGG-TEST-IN-PROGRESS (conforme aux deux alternatives).",
+      "changes": [
+        "409 PAY-AGG-TEST-IN-PROGRESS tant que le rapport n'est pas enregistre, meme si le paiement a deja quitte initie (fenetre entre l'issue et l'enregistrement du rapport), dans la limite de TEST_REPORT_GRACE_MS.",
+        "Perdant d'une course simultanee (ou relance pendant le test) : rapport enregistre (200) si le gagnant l'a deja ecrit, 409 sinon.",
+        "Nouveau 200 : passe TEST_REPORT_GRACE_MS (5 min), paiement sorti de initie et aucun rapport enregistre : rapport relu du paiement (raw.outcome, raw.error_code ; latency_ms 0 ; ran_at = creation du paiement ; replayed true), jamais enregistre.",
+        "Limite connue revue : processus tombe pendant l'appel : 409 jusqu'a ce que le sondeur de statut fasse sortir le paiement de initie, puis rapport relu.",
+        "Schema du 409 : anyOf [AggregatorTestInProgressErrorView, ErrorView] (oneOf en 0.6.4), comme le 409 du remboursement."
+      ]
+    },
+    {
+      "version": "0.6.4",
+      "date": "2026-12-05",
+      "task": "BE-16 (m-6 essai paye ; demande du backend, fix/P1.2v2-be16 f0b8c7f)",
+      "breaking": false,
+      "compatibility": "Ajout d'un code 409 et de son schema (AggregatorTestInProgressErrorView, compatible ErrorView) ; aucun champ ni comportement retire.",
+      "changes": [
+        "POST /v1/admin/payment-aggregators/{code}/tests, paiement_plafonne : le paiement (id = id du test, initie) est la reservation, engagee avant tout appel a l'agregateur. Essai simultane du meme id, ou relance pendant que le paiement est initie : 409 PAY-AGG-TEST-IN-PROGRESS (details.payment_id), jamais un second appel.",
+        "Relance apres la fin du test : 200 avec le rapport enregistre (inchange). Ordre des controles de la route documente dans la description du 409 ; 409 PAY-IDEMPOTENCY (id deja pris par un paiement qui n'est pas un test de cet administrateur) documente.",
+        "Risque restant : un processus qui tombe pendant l'appel laisse le paiement de test initie ; toute relance rend 409 jusqu'a la reprise par l'exploitation."
+      ]
+    },
     {
       "version": "0.6.3",
       "date": "2026-12-05",
