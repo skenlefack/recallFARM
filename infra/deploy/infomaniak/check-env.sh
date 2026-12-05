@@ -35,6 +35,9 @@ fi
 if [ "$(low SEED_ON_START)" = true ] && [ "$(val ALLOW_DEMO_SEED)" = 1 ] && ! printf '%s' "$(val DEMO_ADMIN_PHONE)" | grep -Eq '^\+[1-9][0-9]{7,14}$'; then
   err "ALLOW_DEMO_SEED=1 exige DEMO_ADMIN_PHONE (numero E.164 qui vous appartient) : aucun numero reel n'est code en dur"
 fi
+# SEC-01 C01 (BE-07) : TRUST_PROXY_HOPS=0 fait lire l'adresse du gateway (172.x) comme celle du client : un seul prefixe /24 pour tout le monde,
+# les limites par IP et prefixe de /auth/otp/request bloqueraient tous les utilisateurs. Derriere nginx : 1 (defaut).
+[ "$(val TRUST_PROXY_HOPS)" != 0 ] || err "TRUST_PROXY_HOPS=0 : toutes les requetes auraient l'adresse du gateway et partageraient les limites par IP (connexion bloquee pour tous) ; derriere nginx, 1 (ou retirer la variable)"
 [ "$(val NODE_ENV)" != production ] || [ -n "$(val TZ)" ] || err "TZ absent (obligatoire en production)"
 [ "$(val NODE_ENV)" != production ] || printf '%s' "$(val PUBLIC_VERIFY_URL)" | grep -Eq '^https://[^/ ]+' || err "PUBLIC_VERIFY_URL absent ou pas en https (obligatoire en production : le QR des certificats est fige)"
 [ "$(val NODE_ENV)" != production ] || ! printf '%s' "$(val PUBLIC_VERIFY_URL)" | grep -Eiq '^https://([^/]*\.)?example\.' || err "PUBLIC_VERIFY_URL est une valeur d'exemple (example.*) : mettre le vrai domaine"

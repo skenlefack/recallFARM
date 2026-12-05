@@ -1,7 +1,8 @@
 /** SEC-01 C01 (BE-07) : limites par IP / prefixe et budget des numeros sans compte, avec le vrai service d'authentification (KV memoire). */
+import { Logger } from '@nestjs/common';
 import { KvService } from '../common/kv.service';
 import { OtpCode, User } from '../database/entities';
-import { reloadConfig } from '../config';
+import { config, reloadConfig } from '../config';
 import { MetricsService } from '../metrics/metrics.service';
 import { AuthService } from './auth.service';
 import { checkOtpIp, OtpAbuseLimits, takeNewNumberBudget } from './otp-abuse';
@@ -35,12 +36,13 @@ describe('checkOtpIp / takeNewNumberBudget (fonctions sur le KV)', () => {
 
   it('IPv6 : le /64 est l adresse, le /48 le prefixe ; IPv4 mappee comptee comme IPv4', async () => {
     const kv = new KvService();
-    await checkOtpIp(kv, '2001:db8:1:1::1', LIMITS);
-    await checkOtpIp(kv, '2001:db8:1:1::2', LIMITS); // meme /64
-    expect(await checkOtpIp(kv, '2001:db8:1:1::3', LIMITS)).toMatchObject({ allowed: false, reason: 'ip_1h' });
-    expect((await checkOtpIp(kv, '2001:db8:1:2::1', LIMITS)).allowed).toBe(true); // autre /64, meme /48
-    expect((await checkOtpIp(kv, '2001:db8:1:3::1', LIMITS)).allowed).toBe(true);
-    expect(await checkOtpIp(kv, '2001:db8:1:4::1', LIMITS)).toMatchObject({ allowed: false, reason: 'prefix_1h' });
+    const v6: OtpAbuseLimits = { ...LIMITS, prefixPerHour: 5 }; // le prefixe compte aussi les demandes refusees par l'adresse
+    await checkOtpIp(kv, '2001:db8:1:1::1', v6);
+    await checkOtpIp(kv, '2001:db8:1:1::2', v6); // meme /64
+    expect(await checkOtpIp(kv, '2001:db8:1:1::3', v6)).toMatchObject({ allowed: false, reason: 'ip_1h' });
+    expect((await checkOtpIp(kv, '2001:db8:1:2::1', v6)).allowed).toBe(true); // autre /64, meme /48
+    expect((await checkOtpIp(kv, '2001:db8:1:3::1', v6)).allowed).toBe(true);
+    expect(await checkOtpIp(kv, '2001:db8:1:4::1', v6)).toMatchObject({ allowed: false, reason: 'prefix_1h' });
     expect((await checkOtpIp(kv, '::ffff:41.202.9.1', LIMITS)).allowed).toBe(true);
     expect((await checkOtpIp(kv, '::ffff:41.202.9.1', LIMITS)).allowed).toBe(true);
     expect((await checkOtpIp(kv, '::ffff:41.202.9.1', LIMITS)).allowed).toBe(false); // meme cle que 41.202.9.1
@@ -48,7 +50,7 @@ describe('checkOtpIp / takeNewNumberBudget (fonctions sur le KV)', () => {
 
   it('plafond journalier par adresse (ip_24h) puis par prefixe (prefix_24h)', async () => {
     const kv = new KvService();
-    const wide: OtpAbuseLimits = { ...LIMITS, ipPerHour: 100, prefixPerHour: 100, ipPerDay: 1, prefixPerDay: 2 };
+    const wide: OtpAbuseLimits = { ...LIMITS, ipPerHour: 100, prefixPerHour: 100, ipPerDay: 1, prefixPerDay: 3 };
     expect((await checkOtpIp(kv, '41.1.1.1', wide)).allowed).toBe(true);
     expect(await checkOtpIp(kv, '41.1.1.1', wide)).toMatchObject({ allowed: false, reason: 'ip_24h' });
     expect(await checkOtpIp(kv, '41.1.1.2', wide)).toMatchObject({ allowed: true });
@@ -63,7 +65,7 @@ describe('checkOtpIp / takeNewNumberBudget (fonctions sur le KV)', () => {
   });
 });
 
-function build(opts: { existing?: Set<string> } = {}) {
+function build(opts: { existing?: Set<string>; kv?: KvService } = {}) {
   const saves: Array<{ phone?: string }> = [];
   const sent: string[] = [];
   const otpRepo = { save: async (o: { phone?: string }) => (saves.push(o), o) };
@@ -72,9 +74,13 @@ function build(opts: { existing?: Set<string> } = {}) {
   const params = { countryOfPhone: async () => 'CM', resolveBase: async () => ({}), template: () => null };
   const messaging = { send: async (m: { phone: string }) => void sent.push(m.phone) };
   const metrics = new MetricsService({} as never);
-  const svc = new AuthService(ds as never, new KvService(), {} as never, messaging as never, params as never, {} as never, metrics);
+  const svc = new AuthService(ds as never, opts.kv ?? new KvService(), {} as never, messaging as never, params as never, {} as never, metrics);
   const flush = () => new Promise((r) => setImmediate(r)).then(() => new Promise((r) => setImmediate(r)));
   return { svc, metrics, sent, saves, flush };
+}
+function buildWithKv() {
+  const kv = new KvService();
+  return { ...build({ kv }), kv };
 }
 const counter = async (m: MetricsService, name: string, reason?: string): Promise<number> => {
   const metric = await m.registry.getSingleMetric(name)?.get();
@@ -156,5 +162,49 @@ describe('AuthService.requestOtp : budget SIG-L20 et IP', () => {
     expect(await code('+237690000020')).toBe('RATE_LIMITED');
     expect(await code('+237690000022')).toBe('RATE_LIMITED');
     expect(await counter(metrics, 'rf_otp_request_refusals_total', 'ip_1h')).toBe(2);
+  });
+
+  it('depuis une IP bloquee, les compteurs par numero ne bougent pas (pas de verrouillage d un eleveur)', async () => {
+    process.env.OTP_REQ_PER_IP_1H = '1';
+    reloadConfig();
+    const { svc, kv } = buildWithKv();
+    await svc.requestOtp('+237690000030', '41.7.7.7');
+    for (let i = 0; i < 5; i++) await svc.requestOtp('+237690000031', '41.7.7.7').catch(() => undefined);
+    expect(await kv.get('otp:req:+237690000031')).toBeNull();
+    expect(await kv.get('otp:reqday:+237690000031')).toBeNull();
+    expect(await kv.get('otp:req:+237690000030')).toBe('1');
+  });
+
+  it('un refus par prefixe n incremente aucun compteur d adresse', async () => {
+    const kv = new KvService();
+    const lim: OtpAbuseLimits = { ...LIMITS, prefixPerHour: 1, ipPerHour: 100 };
+    await checkOtpIp(kv, '41.9.9.1', lim);
+    expect(await checkOtpIp(kv, '41.9.9.2', lim)).toMatchObject({ allowed: false, reason: 'prefix_1h', count: 2, limit: 1 });
+    expect(await kv.get('otp:ip:1h:41.9.9.2')).toBeNull();
+    expect(await kv.get('otp:ip:24h:41.9.9.2')).toBeNull();
+  });
+
+  it('le refus n est journalise qu au premier depassement', async () => {
+    process.env.OTP_REQ_PER_IP_1H = '1';
+    reloadConfig();
+    const { svc } = buildWithKv();
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      await svc.requestOtp('+237690000040', '41.8.8.8');
+      for (let i = 0; i < 4; i++) await svc.requestOtp('+237690000041', '41.8.8.8').catch(() => undefined);
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('OTP refuse'))).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('valeurs par defaut de loadConfig : 10 / 30 / 60 / 300 et 600 (tableau SIG-L08 a L11, L20)', () => {
+    const c = config();
+    expect([c.otpReqPerIpHour, c.otpReqPerIpDay, c.otpReqPerPrefixHour, c.otpReqPerPrefixDay, c.otpNewNumberSmsDailyCap]).toEqual([10, 30, 60, 300, 600]);
+  });
+
+  it('un plafond de budget a 0 est refuse au demarrage', () => {
+    process.env.OTP_NEW_NUMBER_SMS_DAILY_CAP = '0';
+    expect(() => reloadConfig()).toThrow(/OTP_NEW_NUMBER_SMS_DAILY_CAP/);
   });
 });

@@ -43,6 +43,8 @@ expect_refuse verify_absent '/^PUBLIC_VERIFY_URL=/d' 'PUBLIC_VERIFY_URL absent'
 expect_refuse verify_http 's#^PUBLIC_VERIFY_URL=.*#PUBLIC_VERIFY_URL=http://pilote.recallfarm.app/verifier#' 'PUBLIC_VERIFY_URL absent ou pas en https'
 expect_refuse verify_exemple 's#^PUBLIC_VERIFY_URL=.*#PUBLIC_VERIFY_URL=https://app.example.org/verifier#' 'valeur d.exemple'
 expect_refuse inbound 's/^INBOUND_SECRET=.*/INBOUND_SECRET=CHANGE_ME_inbound/' 'INBOUND_SECRET'
+expect_refuse proxy_zero '$a TRUST_PROXY_HOPS=0' 'TRUST_PROXY_HOPS=0'
+good | sed '$a TRUST_PROXY_HOPS=1' > "$T/proxy1"; run "$T/proxy1"; [ "$rc" = 0 ] || ko "TRUST_PROXY_HOPS=1 doit etre accepte : $out"; echo "[test] ok : TRUST_PROXY_HOPS=1 accepte"
 good | sed 's/^SEED_ON_START=.*/SEED_ON_START=true/' > "$T/recette"; echo "ALLOW_DEMO_SEED=1" >> "$T/recette"; run "$T/recette"
 [ "$rc" = 1 ] && echo "$out" | grep -q DEMO_ADMIN_PHONE || ko "seed de recette sans DEMO_ADMIN_PHONE doit etre refuse : $out"; echo "[test] ok : ALLOW_DEMO_SEED=1 sans DEMO_ADMIN_PHONE refuse"
 echo "DEMO_ADMIN_PHONE=+33600000000" >> "$T/recette"; run "$T/recette"

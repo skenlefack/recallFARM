@@ -69,11 +69,7 @@ export class AuthService {
   async requestOtp(rawPhone: string, ip?: string) {
     const phone = this.phone(rawPhone);
     const cfg = config();
-    const hit = await this.kv.hit(`otp:req:${phone}`, cfg.otpWindowS * 1000);
-    if (hit.count > cfg.otpMaxPerWindow) throw Errors.rateLimited(Math.ceil(hit.ttlMs / 1000));
-    // Plafond sur 24 h par numero (SMS bombing etale dans le temps) : meme reponse 429, que le compte existe ou non.
-    const day = await this.kv.hit(`otp:reqday:${phone}`, DAY_MS);
-    if (day.count > cfg.otpMaxRequestsPerDay) throw Errors.rateLimited(Math.ceil(day.ttlMs / 1000));
+    // L'adresse AVANT les compteurs par numero : depuis une IP bloquee, un attaquant ne consomme pas le quota d'un eleveur (verrouillage 24 h).
     const limits: OtpAbuseLimits = {
       ipPerHour: cfg.otpReqPerIpHour,
       ipPerDay: cfg.otpReqPerIpDay,
@@ -84,9 +80,14 @@ export class AuthService {
     const ipVerdict = await checkOtpIp(this.kv, ip, limits);
     if (!ipVerdict.allowed) {
       this.metrics.otpRefusals.inc({ reason: ipVerdict.reason as string });
-      this.logger.warn(`OTP refuse (${ipVerdict.reason}) pour une demande depuis ${ip}`);
+      if (ipVerdict.count === (ipVerdict.limit ?? 0) + 1) this.logger.warn(`OTP refuse (${ipVerdict.reason}) : premiere demande refusee depuis ${ip}`);
       throw Errors.rateLimited(ipVerdict.retryAfterS ?? 60);
     }
+    const hit = await this.kv.hit(`otp:req:${phone}`, cfg.otpWindowS * 1000);
+    if (hit.count > cfg.otpMaxPerWindow) throw Errors.rateLimited(Math.ceil(hit.ttlMs / 1000));
+    // Plafond sur 24 h par numero (SMS bombing etale dans le temps) : meme reponse 429, que le compte existe ou non.
+    const day = await this.kv.hit(`otp:reqday:${phone}`, DAY_MS);
+    if (day.count > cfg.otpMaxRequestsPerDay) throw Errors.rateLimited(Math.ceil(day.ttlMs / 1000));
     const answer = { sent: true, retry_after_s: 60 };
     const user = await this.ds.getRepository(User).findOne({ where: { phone } });
     const country = user ? user.country : await this.params.countryOfPhone(phone);

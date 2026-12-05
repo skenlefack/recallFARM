@@ -312,8 +312,17 @@ groups:
         for: 0m
         labels: { severity: critical }
         annotations:
-          summary: "Budget journalier des SMS vers des numeros sans compte epuise : les nouveaux numeros ne recoivent plus de code"
+          summary: "Budget journalier des SMS vers des numeros sans compte epuise : les nouveaux numeros ne recoivent plus de code (l'alerte s'eteint 10 min apres le dernier refus)"
           action: "Attaque ou campagne ? Si campagne legitime, relever OTP_NEW_NUMBER_SMS_DAILY_CAP (variable d'environnement, redemarrage) ; sinon bloquer l'IP/le prefixe a la passerelle"
+      - alert: OtpRequestsRefusedByAddress
+        # SEC-01 C01 : plafond par prefixe ou par IP sur 24 h atteint sur /auth/otp/request. Un CGNAT d'operateur (ou TRUST_PROXY_HOPS mal regle : tout le monde
+        # derriere l'adresse du gateway 172.x) peut bloquer des eleveurs legitimes : verifier avant de supposer une attaque (infra/observability/README.md).
+        expr: sum by (reason) (increase(rf_otp_request_refusals_total{reason=~"prefix_.*|ip_24h"}[15m])) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Des demandes de code de connexion sont refusees par prefixe d'adresse ou par IP sur 24 h : des eleveurs derriere un meme operateur peuvent etre bloques"
+          action: "Journaux de l'API (Loki, 'OTP refuse') : les adresses refusees sont-elles publiques (pas 172.x : TRUST_PROXY_HOPS) ? Attaque ou CGNAT ? Relever OTP_REQ_PER_PREFIX_1H/24H ou OTP_REQ_PER_IP_24H puis redemarrer (runbook : infra/observability/README.md)"
       - alert: RemindersRecomputeFailing
         # Le compteur doit etre initialise a 0 au demarrage de l'API (sinon increase() rate le premier echec).
         expr: increase(rf_reminders_recompute_failures_total[30m]) > 0

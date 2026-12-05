@@ -178,6 +178,20 @@ describe('POST /auth/otp/request : limites par IP et par prefixe (SIG-L08 a L11)
     await ask('+237690992005', '203.0.114.1').expect(200);
   });
 
+  it('une IP bloquee ne consomme pas le quota par numero d un eleveur : sa connexion reste possible depuis une autre IP', async () => {
+    process.env.OTP_REQ_PER_IP_1H = '1';
+    process.env.OTP_MAX_PER_WINDOW = '3';
+    process.env.OTP_NEW_NUMBER_SMS_DAILY_CAP = '1000';
+    reloadConfig();
+    const victim = '+237690994001';
+    const ip = '198.51.100.90';
+    await ask('+237690994002', ip).expect(200);
+    for (let i = 0; i < 6; i++) await ask(victim, ip).expect(429); // 6 demandes de l'attaquant (> 3 par 15 min)
+    const r = await ask(victim, '198.51.100.91').expect(200); // l'eleveur, depuis son IP : son quota est intact
+    expect(r.body.dev_code).toMatch(/^\d{6}$/);
+    process.env.OTP_MAX_PER_WINDOW = '100';
+  });
+
   it('IPv6 : deux adresses du meme /64 comptent ensemble', async () => {
     process.env.OTP_REQ_PER_IP_1H = '1';
     process.env.OTP_NEW_NUMBER_SMS_DAILY_CAP = '1000';

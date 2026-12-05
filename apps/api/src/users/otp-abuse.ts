@@ -22,6 +22,9 @@ export interface OtpIpVerdict {
   allowed: boolean;
   reason?: OtpRefusalReason;
   retryAfterS?: number;
+  /** Compteur et plafond de la limite depassee (le premier depassement est count === limit + 1). */
+  count?: number;
+  limit?: number;
 }
 
 const HOUR_MS = 3_600_000;
@@ -33,14 +36,15 @@ export async function checkOtpIp(kv: KvService, ip: string | undefined, limits: 
   const keys = ip ? ipRateKeys(ip) : null;
   if (!keys) return { allowed: true };
   const steps: Array<[string, number, number, OtpRefusalReason]> = [
-    [`otp:ip:1h:${keys.address}`, HOUR_MS, limits.ipPerHour, 'ip_1h'],
-    [`otp:ip:24h:${keys.address}`, DAY_MS, limits.ipPerDay, 'ip_24h'],
+    // Du plus large au plus etroit : une demande refusee par le prefixe n'incremente aucun compteur d'adresse.
     [`otp:pfx:1h:${keys.prefix}`, HOUR_MS, limits.prefixPerHour, 'prefix_1h'],
     [`otp:pfx:24h:${keys.prefix}`, DAY_MS, limits.prefixPerDay, 'prefix_24h'],
+    [`otp:ip:1h:${keys.address}`, HOUR_MS, limits.ipPerHour, 'ip_1h'],
+    [`otp:ip:24h:${keys.address}`, DAY_MS, limits.ipPerDay, 'ip_24h'],
   ];
   for (const [key, windowMs, limit, reason] of steps) {
     const hit = await kv.hit(key, windowMs);
-    if (hit.count > limit) return { allowed: false, reason, retryAfterS: Math.ceil(hit.ttlMs / 1000) };
+    if (hit.count > limit) return { allowed: false, reason, retryAfterS: Math.ceil(hit.ttlMs / 1000), count: hit.count, limit };
   }
   return { allowed: true };
 }

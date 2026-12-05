@@ -1,4 +1,4 @@
-# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (41), avec les bornes de `for:`
+# promtool test rules prometheus/tests/alerts.test.yml : UN test par regle (42), avec les bornes de `for:`
 # (jamais avant, toujours apres) et un cas negatif lorsque le seuil le permet.
 rule_files:
   - ../alerts.yml
@@ -892,8 +892,30 @@ tests:
         exp_alerts:
           - exp_labels: { severity: "critical" }
             exp_annotations:
-              summary: "Budget journalier des SMS vers des numeros sans compte epuise : les nouveaux numeros ne recoivent plus de code"
+              summary: "Budget journalier des SMS vers des numeros sans compte epuise : les nouveaux numeros ne recoivent plus de code (l'alerte s'eteint 10 min apres le dernier refus)"
               action: "Attaque ou campagne ? Si campagne legitime, relever OTP_NEW_NUMBER_SMS_DAILY_CAP (variable d'environnement, redemarrage) ; sinon bloquer l'IP/le prefixe a la passerelle"
       - eval_time: 30m
         alertname: OtpNewNumberBudgetExhausted
+        exp_alerts: []
+
+  - name: "OtpRequestsRefusedByAddress : refus par prefixe, pas par IP horaire"
+    interval: 1m
+    input_series:
+      - series: 'rf_otp_request_refusals_total{reason="prefix_1h"}'
+        values: "0x10 1+0x30"
+      - series: 'rf_otp_request_refusals_total{reason="ip_1h"}'
+        values: "0+5x40"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OtpRequestsRefusedByAddress
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OtpRequestsRefusedByAddress
+        exp_alerts:
+          - exp_labels: { severity: "warning", reason: "prefix_1h" }
+            exp_annotations:
+              summary: "Des demandes de code de connexion sont refusees par prefixe d'adresse ou par IP sur 24 h : des eleveurs derriere un meme operateur peuvent etre bloques"
+              action: "Journaux de l'API (Loki, 'OTP refuse') : les adresses refusees sont-elles publiques (pas 172.x : TRUST_PROXY_HOPS) ? Attaque ou CGNAT ? Relever OTP_REQ_PER_PREFIX_1H/24H ou OTP_REQ_PER_IP_24H puis redemarrer (runbook : infra/observability/README.md)"
+      - eval_time: 40m
+        alertname: OtpRequestsRefusedByAddress
         exp_alerts: []
