@@ -40,3 +40,8 @@ seule l'application mobile cree un compte (connexion par code SMS). Il n'existe 
    perimetre exact confirme par ecrit (jamais un compte qui a paye un jour, jamais un membre d'organisation ni un
    veterinaire, jamais un compte de plateforme), sauvegarde complete prealable (plan de retour) et nouvel accord
    explicite du PO au moment de lancer.
+10. **Preavis avant suppression** (Q-ESSAI-17) : les comptes Decouverte concernes sont prevenus 30 jours avant, par un SMS
+    et un message dans l'application, avec un lien pour exporter leurs donnees ; la suppression a lieu 30 jours plus tard.
+11. **Jamais supprimes, en lecture seule** (Q-ESSAI-14, Q-ESSAI-15) : les anciens clients dont l'abonnement est fini et
+    les organisations inscrites sans abonnement.
+12. **Expediteur des e-mails** (Q-ESSAI-01) : no-reply@recallfarm.com (SPF et DKIM chez Postmark : tache OPS-01).

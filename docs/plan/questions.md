@@ -260,7 +260,7 @@ D-11 fait foi. Chaque question a une hypothese retenue en attendant : le travail
 
 | ID | Question pour le PO (simple) | Hypothese retenue en attendant |
 |----|------------------------------|--------------------------------|
-| Q-ESSAI-01 | Quel service envoie les e-mails et depuis quelle adresse ? | **TRANCHEE en partie (PO, D-11 point 8)** : Postmark par son API (connecteur ADR-002, IN-02). Reste a confirmer : l'adresse d'expedition (hypothese no-reply@recallfarm.com, domaine a verifier chez Postmark). Aucun e-mail reel sans accord du PO. |
+| Q-ESSAI-01 | Quel service envoie les e-mails et depuis quelle adresse ? | **TRANCHEE (PO, D-11 points 8 et 12)** : Postmark par son API (IN-02), expediteur no-reply@recallfarm.com (SPF, DKIM, DMARC : OPS-01). Aucun e-mail reel sans accord du PO. |
 | Q-ESSAI-02 | Dans l'application mobile, l'e-mail devient-il obligatoire a l'inscription comme sur le site ? | Non : il reste facultatif sur le mobile ; l'essai est accorde sur le numero. |
 | Q-ESSAI-03 | Si le SMS n'arrive pas, la personne peut-elle finir avec le seul code e-mail ? | Non : les deux codes sont exiges (le code e-mail d'abord, puis le SMS ; renvoi possible). |
 | Q-ESSAI-04 | Un eleveur a saisi sans reseau avant la fin de son essai et se connecte apres : combien de temps ces saisies sont-elles acceptees ? | 72 h apres la fin (valeur du pack) ; au-dela, elles restent sur le telephone et partent des le paiement. Rien n'est perdu. |
@@ -273,11 +273,12 @@ D-11 fait foi. Chaque question a une hypothese retenue en attendant : le travail
 | Q-ESSAI-11 | (Remplacee) Date de mise en ligne et message aux comptes Decouverte : sans objet depuis D-11 point 9. Voir Q-ESSAI-16 a 19. | — |
 | Q-ESSAI-12 | Faut-il une case « j'ai au moins 18 ans » (ou l'accord d'un parent) a l'inscription ? | Non au pilote ; a verifier par securite-conformite (loi 2024/017). |
 | Q-ESSAI-13 | L'essai finit a minuit le 5e jour apres le jour d'inscription : selon l'heure d'inscription, il dure donc entre 5 et 6 jours. Cela vous va, ou faut-il exactement 5 jours (fin a la meme heure) ? | Entre 5 et 6 jours : une date de fin simple a afficher (« jusqu'au 20 decembre inclus »). |
-| Q-ESSAI-14 | Les anciens clients qui ont paye un jour mais dont l'abonnement est fini : que deviennent-ils ? | Ils ne sont pas supprimes ; ils passent en lecture seule (ils voient et exportent leurs donnees, ils peuvent payer pour reprendre). |
-| Q-ESSAI-15 | Les cooperatives et organisations deja inscrites sans abonnement Structure : que deviennent-elles ? | Lecture seule pour ce qui depend de l'organisation ; chaque membre garde ses propres droits ; aucune suppression. |
+| Q-ESSAI-14 | Les anciens clients dont l'abonnement payé est fini : que deviennent-ils ? | **TRANCHEE (PO, D-11 point 11)** : lecture seule, jamais supprimes. |
+| Q-ESSAI-15 | Les organisations inscrites sans abonnement Structure : que deviennent-elles ? | **TRANCHEE (PO, D-11 point 11)** : lecture seule, jamais supprimees. |
 | Q-ESSAI-16 | « Supprimer les comptes Decouverte avec leurs donnees » : est-ce bien la meme chose qu'une suppression de compte demandee par l'eleveur (plus aucun nom, numero ni lieu ; les fiches d'elevage anonymes restent marquees supprimees, jamais effacees physiquement) ? | Oui : meme traitement que la suppression a la demande (regle du dossier 03 : pas d'effacement physique en exploitation). |
-| Q-ESSAI-17 | Faut-il prevenir ces personnes avant la suppression ? Combien de temps avant et comment ? | Oui, 30 jours avant (comme le delai de retractation), par SMS une fois et dans l'application, avec un lien pour exporter leurs donnees ou s'inscrire a l'essai ; avis de securite-conformite (SEC-03, loi 2024/017). |
+| Q-ESSAI-17 | Faut-il prevenir les comptes Decouverte avant la suppression ? | **TRANCHEE (PO, D-11 point 10)** : 30 jours avant, un SMS et un message dans l'application, avec un lien d'export ; suppression 30 jours plus tard. Le message propose aussi l'essai (hypothese Q-ESSAI-21). |
 | Q-ESSAI-18 | Un compte Decouverte dont une ferme est partagee avec un veterinaire, une cooperative ou un agent : on le supprime ? | Non : il est exclu de la suppression et passe en lecture seule ; le decompte le montre a part. |
 | Q-ESSAI-19 | Avant de supprimer, on fait une sauvegarde complete pour pouvoir revenir en arriere. Combien de temps la garder ? | 35 jours (duree normale des sauvegardes, ADR-012), puis elle est detruite. |
 | Q-ESSAI-20 | Une personne dont le compte Decouverte a ete supprime et qui se reinscrit : a-t-elle droit a l'essai ? | Oui : elle n'en a jamais eu. |
+| Q-ESSAI-21 | Une personne prevenue de la suppression de son compte gratuit s'inscrit a l'essai (ou paie) pendant les 30 jours de preavis : que fait-on ? | Elle recoit l'essai normalement, garde ses donnees et sort de la liste de suppression ; le message de preavis propose l'export ET l'inscription a l'essai (contre-revue P-3). |
 
