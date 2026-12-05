@@ -128,6 +128,11 @@ export class PaymentAggregators1761500000021 implements MigrationInterface {
       }
       await q.query(`ALTER TABLE ${PAYMENT_BACKUP_SCHEMA}.${name} SET SCHEMA public`);
     }
+    // m-1: `request_id` came into this migration after the fact (4964c99, merged by d2ace22). A copy kept by the down of the OLD version has
+    // no such column: added here, idempotent. The index takes the name of the inline UNIQUE constraint, so a database created by the new
+    // version (which already has it) gets no second index.
+    await q.query(`ALTER TABLE payment_aggregator_tests ADD COLUMN IF NOT EXISTS request_id uuid NOT NULL DEFAULT gen_random_uuid()`);
+    await q.query(`CREATE UNIQUE INDEX IF NOT EXISTS payment_aggregator_tests_request_id_key ON payment_aggregator_tests (request_id)`);
     const left = await q.query(`SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = '${PAYMENT_BACKUP_SCHEMA}' LIMIT 1`);
     if (!left.length) await q.query(`DROP SCHEMA IF EXISTS ${PAYMENT_BACKUP_SCHEMA} RESTRICT`);
     // Singletons: one row each, created once.

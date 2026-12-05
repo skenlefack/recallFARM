@@ -22,11 +22,26 @@ interface Hit {
 }
 const hits: Hit[] = [];
 let probeAnswer: { status: number; body: unknown } = { status: 200, body: { status: 'OK' } };
+/** m-6: holds the probes until `want` of them have arrived, so that two requests are both past the replay check before either records. */
+let barrier: { want: number; seen: number; release: () => void; wait: Promise<void> } | null = null;
+function holdProbes(want: number): void {
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+    setTimeout(resolve, 10_000); // never hang the suite: the assertions below then say what went wrong
+  });
+  barrier = { want, seen: 0, release, wait };
+}
 
 /** The fake aggregator: answers the probe and the payment request, records every host it was asked. */
 const fakeFetch = async (input: unknown): Promise<Response> => {
   const u = new URL(String(input));
   hits.push({ host: u.host, path: u.pathname });
+  if (u.pathname.endsWith('/probe') && barrier) {
+    const b = barrier;
+    if (++b.seen >= b.want) b.release();
+    await b.wait;
+  }
   if (u.pathname.endsWith('/probe')) return new Response(JSON.stringify(probeAnswer.body), { status: probeAnswer.status });
   if (u.pathname.endsWith('/pay')) return new Response(JSON.stringify({ status: 'OK', data: { id: 'FAKE-TEST-1' } }), { status: 200 });
   return new Response('{}', { status: 404 });
@@ -108,6 +123,23 @@ describe('R-01 M1: the cycle of an aggregator without any direct INSERT', () => 
     expect(r.body.passed).toBe(false);
     expect(JSON.stringify(r.body)).not.toContain('KO');
     expect((await s.db.query(`SELECT count(*)::int AS n FROM payment_aggregator_tests WHERE passed = false`)).rows[0].n).toBe(1);
+  });
+
+  it('m-6: two simultaneous tests with the SAME id: both 200 with the same report (the loser gets the replay, not a 500), one row', async () => {
+    const admin = await newAdmin();
+    const id = randomUUID();
+    const body = { id, kind: 'connexion', version: 1 };
+    holdProbes(2);
+    try {
+      const [r1, r2] = await Promise.all([1, 2].map(() => s.http.post(`${API}/${CODE}/tests`).set(as(admin)).send(body)));
+      expect(barrier?.seen).toBe(2); // both were past the replay check
+      expect([r1.status, r2.status]).toEqual([200, 200]);
+      expect(r2.body).toEqual(r1.body);
+      expect(r1.body).toMatchObject({ id, kind: 'connexion', version: 1, passed: true });
+    } finally {
+      barrier = null;
+    }
+    expect((await s.db.query(`SELECT count(*)::int AS n FROM payment_aggregator_tests WHERE request_id = $1`, [id])).rows[0].n).toBe(1);
   });
 
   it('`paiement_plafonne`: ops gets 403 (real money), platform_admin on a draft gets 422 PAY-AGG-TEST-UNAPPROVED; no payment, no call', async () => {

@@ -335,8 +335,12 @@ export class PaymentOpsService {
       const repo = m.getRepository(Payment);
       const p = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
       if (!p) throw Errors.notFound('Paiement');
-      if (p.status === 'rembourse') return { p, done: true };
       const raw = (p.raw ?? {}) as { refund?: { id?: string; status?: string; requested_at?: string; keep_subscription?: boolean; keep_reason?: string } };
+      if (p.status === 'rembourse') {
+        // m-4: the replay of a refund already done follows the manual path: a different keep_subscription is 409 PAY-REFUND-KEEP-CHANGED.
+        if (raw.refund) this.keepChoice(raw.refund, keep);
+        return { p, done: true };
+      }
       if (p.status === 'remboursement_en_cours') {
         const st = raw.refund?.status;
         const age = Date.now() - Date.parse(raw.refund?.requested_at ?? '');

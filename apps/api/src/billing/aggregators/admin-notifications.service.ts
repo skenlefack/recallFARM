@@ -31,12 +31,15 @@ export class AdminNotificationsService {
     @Optional() private readonly metrics?: MetricsService,
   ) {}
 
-  /** One row per recipient (platform_admin or ops, not deleted, not the author). Call it only when something changed. */
+  /**
+   * One row per recipient (platform_admin or ops, not deleted, not suspended nor closed (m-2: such an account cannot sign in, the row would
+   * only pile up), not the author). Call it only when something changed.
+   */
   async notify(m: EntityManager, author: AuthUser, c: AdminChange): Promise<number> {
     const rows: Array<{ id: string }> = await m.query(
       `INSERT INTO admin_notifications (recipient_id, action, entity, entity_id, aggregator_code, version, actor_id, reason, created_by)
        SELECT u.id, $1, $2, $3, $4, $5, $6, $7, $6 FROM users u
-        WHERE u.deleted_at IS NULL AND cardinality(u.platform_roles) > 0 AND u.platform_roles && ARRAY['platform_admin', 'ops']::text[] AND u.id <> $6
+        WHERE u.deleted_at IS NULL AND u.account_status NOT IN ('suspendu', 'cloture') AND cardinality(u.platform_roles) > 0 AND u.platform_roles && ARRAY['platform_admin', 'ops']::text[] AND u.id <> $6
        RETURNING id`,
       [c.action, c.entity, c.entityId, c.aggregatorCode, c.version, author.id, c.reason],
     );

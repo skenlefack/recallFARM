@@ -34,6 +34,92 @@
         ],
         "type": "object"
       },
+      "AdminNotificationView": {
+        "additionalProperties": false,
+        "description": "Changement fait par un AUTRE administrateur (Q-PAY-28). Le detail (avant/apres) est dans le journal du routage ou de l’agregateur.",
+        "properties": {
+          "action": {
+            "enum": [
+              "routage_remplace",
+              "arret_global",
+              "reprise_globale",
+              "suspension",
+              "reprise",
+              "activation"
+            ]
+          },
+          "actor_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_name": {
+            "description": "Nom affiche de l'auteur (null si compte supprime)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "aggregator": {
+            "description": "Code de l'agregateur (suspension, reprise, activation)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "entity": {
+            "enum": [
+              "payment_routing",
+              "payment_aggregator"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "read_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Motif saisi par l’auteur",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "Version activee (activation)",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "entity",
+          "aggregator",
+          "version",
+          "actor_id",
+          "actor_name",
+          "reason",
+          "created_at",
+          "read_at"
+        ],
+        "type": "object"
+      },
       "AdminPaymentListView": {
         "properties": {
           "data": {
@@ -219,6 +305,49 @@
         ],
         "type": "object"
       },
+      "AggregatorCodeTakenErrorView": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "details": {
+                "properties": {
+                  "reason": {
+                    "description": "base : code deja en base (tout etat, archive compris) ; fichier : code d’un connecteur du fichier sans mask_file_connector",
+                    "enum": [
+                      "base",
+                      "fichier"
+                    ]
+                  },
+                  "rule": {
+                    "const": "PAY-AGG-CODE"
+                  }
+                },
+                "required": [
+                  "rule",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
       "AggregatorCreateDto": {
         "properties": {
           "code": {
@@ -269,6 +398,70 @@
         ],
         "type": "object"
       },
+      "AggregatorJournalEntryView": {
+        "description": "audit_log entity = payment_aggregator, entity_id = id de l'agregateur. Les ecritures du routage sont au journal du routage (entity_id NULL), jamais ici. Les transitions du disjoncteur et les echecs de rechargement ne sont pas journalises (par instance, sans acteur) : Health, unavailable, metriques et alertes PaymentAggregatorUnavailable, PaymentRegistryReloadFailing.",
+        "properties": {
+          "action": {
+            "description": "test : emis par POST .../tests (diff {test_id, kind, version, passed}), un par test lance. retrait : ancienne version remplacee a l’activation (diff {version, replaced_by}).",
+            "enum": [
+              "creation",
+              "brouillon_modifie",
+              "secret_defini",
+              "secret_importe",
+              "soumission",
+              "approbation",
+              "renvoi",
+              "activation",
+              "retrait",
+              "suspension",
+              "reprise",
+              "test"
+            ]
+          },
+          "actor_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "diff": {
+            "description": "Jamais de valeur secrete (secret : {nom, generation, kid})",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "action",
+          "actor_id"
+        ],
+        "type": "object"
+      },
       "AggregatorPatchDto": {
         "properties": {
           "label": {
@@ -279,6 +472,124 @@
         },
         "required": [
           "label"
+        ],
+        "type": "object"
+      },
+      "AggregatorState": {
+        "description": "brouillon : aucune version active ; actif ; suspendu (arret d'urgence) ; archive (masque, garde pour les paiements passes).",
+        "enum": [
+          "brouillon",
+          "actif",
+          "suspendu",
+          "archive"
+        ]
+      },
+      "AggregatorSummaryView": {
+        "description": "Une ligne par code. source admin : agregateur en base (tout etat sauf supprime). source fichier : connecteur de paiement du fichier des fournisseurs (section payment), en lecture seule, liste SEULEMENT si aucun agregateur de meme code n'existe en base ; state actif, mode, active_version et pending_version null, unavailable null, methods = moyens que routing.payment lui donne, routed_for = ces moyens en '*:moyen' quand source du routage = fichier (sinon vide), is_default selon la meme regle. Aucune action n'existe sur une ligne fichier (GET /{code} et les actions repondent 404) ; la reprendre en base = POST avec mask_file_connector.",
+        "properties": {
+          "active_version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "foreign_payment_events": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "health": {
+            "$ref": "#/components/schemas/Health"
+          },
+          "is_default": {
+            "description": "Cible d'une route tout pays (country null) de priorite 1 ; une ligne fichier l'est tant que le fichier est en vigueur.",
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "masks_file_connector": {
+            "description": "Ligne admin seulement : un connecteur du fichier porte le meme code et n'est plus servi (ADR-017 D1). Absent ou false sinon.",
+            "type": "boolean"
+          },
+          "methods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "integration",
+              "production",
+              null
+            ]
+          },
+          "pending_version": {
+            "description": "Brouillon, soumise ou approuvee en cours",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "routed_for": {
+            "description": "Cles pays:moyen des routes actives qui le visent ('*' = route tout pays) ; pour une ligne fichier, '*:moyen' tant que le fichier est en vigueur.",
+            "examples": [
+              [
+                "CM:orange_money",
+                "*:mtn_momo"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "admin : en base, administrable ; fichier : connecteur du fichier, lecture seule.",
+            "enum": [
+              "admin",
+              "fichier"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/AggregatorState"
+          },
+          "unavailable": {
+            "description": "Agregateur inutilisable (nouveaux paiements -> PAY-SUSPENDED, alerte, bandeau admin)",
+            "properties": {
+              "reason": {
+                "description": "descripteur_invalide : la version active est refusee par le validateur au chargement (regle journalisee, alerte) ; rechargement_echoue : reconstruction du registre en echec pour une autre cause.",
+                "enum": [
+                  "cle_maitresse_absente",
+                  "integrite_invalide",
+                  "secret_indechiffrable",
+                  "descripteur_invalide",
+                  "rechargement_echoue"
+                ]
+              },
+              "since": {
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "label",
+          "source",
+          "state",
+          "methods",
+          "routed_for",
+          "is_default",
+          "health"
         ],
         "type": "object"
       },
@@ -382,6 +693,132 @@
           "descriptor"
         ],
         "type": "object"
+      },
+      "AggregatorView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AggregatorSummaryView"
+          },
+          {
+            "properties": {
+              "balance": {
+                "description": "Dernier solde lu par le test `solde`, seulement si le descripteur rend un montant dans une seule devise (absent pour NOKASH : totalBalance multi-devise).",
+                "properties": {
+                  "amount_minor": {
+                    "type": "integer"
+                  },
+                  "at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "currency": {
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "callback_urls": {
+                "additionalProperties": {
+                  "format": "uri",
+                  "type": "string"
+                },
+                "examples": [
+                  {
+                    "payment": "https://api.example/v1/connectors/nokash/payment"
+                  }
+                ],
+                "type": "object"
+              },
+              "egress_ips": {
+                "description": "IPv4 sortantes du deploiement a declarer chez l'agregateur (PAYMENT_EGRESS_IPS)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "hosts": {
+                "items": {
+                  "properties": {
+                    "allowed": {
+                      "description": "Present dans PAYMENT_ALLOWED_HOSTS",
+                      "type": "boolean"
+                    },
+                    "host": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "host",
+                    "allowed"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "params": {
+                "additionalProperties": {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "secrets": {
+                "items": {
+                  "$ref": "#/components/schemas/SecretStatusView"
+                },
+                "type": "array"
+              },
+              "suspended": {
+                "properties": {
+                  "at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "by": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "template": {
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "callback_urls",
+              "hosts",
+              "secrets",
+              "params"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "AnalyticsDto": {
         "properties": {
@@ -1249,6 +1686,47 @@
         "required": [
           "item_id",
           "quantity"
+        ],
+        "type": "object"
+      },
+      "CountryMethodsView": {
+        "additionalProperties": false,
+        "description": "Moyens de paiement (objets payment_method) de la version publiee la plus recente du pack pays, celle que PUT /admin/payment-routing controle (PAY-ROUTE-METHOD). Le code n'en connait aucun : tout vient du pack.",
+        "properties": {
+          "country": {
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          },
+          "methods": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "pattern": "^[a-z0-9_]{2,30}$",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "Libelle du pack (affiche tel quel)",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "label"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "pack_version": {
+            "type": "string"
+          }
+        },
+        "readOnly": true,
+        "required": [
+          "country",
+          "pack_version",
+          "methods"
         ],
         "type": "object"
       },
@@ -2649,6 +3127,40 @@
         ],
         "type": "object"
       },
+      "FileRouteView": {
+        "additionalProperties": false,
+        "description": "Une entree de routing.payment du fichier des fournisseurs (lecture seule, jamais modifiable par l'API). En vigueur seulement quand source = fichier (aucune route active en base). Cle de couverture : '*:' + method quand country est null.",
+        "properties": {
+          "connector": {
+            "description": "Code du connecteur du fichier",
+            "type": "string"
+          },
+          "country": {
+            "description": "null = tout pays (le fichier actuel ne connait pas les pays : toujours null)",
+            "pattern": "^[A-Z]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method": {
+            "pattern": "^[a-z0-9_]{2,30}$",
+            "type": "string"
+          },
+          "shadowed": {
+            "description": "Vrai quand un agregateur de meme code existe en base (tout etat) : la route ne sert rien, le moyen n'est pas propose (ADR-017 D1).",
+            "type": "boolean"
+          }
+        },
+        "readOnly": true,
+        "required": [
+          "country",
+          "method",
+          "connector",
+          "shadowed"
+        ],
+        "type": "object"
+      },
       "ForceEntitiesDto": {
         "properties": {
           "reason": {
@@ -2696,6 +3208,53 @@
           "subjects",
           "requested_by",
           "at"
+        ],
+        "type": "object"
+      },
+      "Health": {
+        "properties": {
+          "breaker": {
+            "enum": [
+              "ferme",
+              "ouvert",
+              "demi_ouvert",
+              "inconnu"
+            ]
+          },
+          "calls_window": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "failures_window": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_failure_at": {
+            "description": "Toujours null au pilote (non suivi, B-07).",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_success_at": {
+            "description": "Toujours null au pilote (non suivi, B-07).",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "opened_until": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "breaker"
         ],
         "type": "object"
       },
@@ -3553,6 +4112,83 @@
         ],
         "type": "object"
       },
+      "PaymentRoutingView": {
+        "properties": {
+          "countries": {
+            "description": "Pays des packs publies et leurs moyens (saisie des routes, calcul des couvertures perdues).",
+            "items": {
+              "$ref": "#/components/schemas/CountryMethodsView"
+            },
+            "type": "array"
+          },
+          "file_routing": {
+            "description": "routing.payment du fichier, toujours rendu (vide sans fichier), lecture seule.",
+            "items": {
+              "$ref": "#/components/schemas/FileRouteView"
+            },
+            "type": "array"
+          },
+          "generation": {
+            "description": "payment_config_state.generation, a renvoyer dans PUT",
+            "type": "integer"
+          },
+          "halted": {
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "by": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "routes": {
+            "description": "Lignes de payment_routes (base) seulement ; les routes du fichier sont dans file_routing.",
+            "items": {
+              "$ref": "#/components/schemas/Route"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/RoutingSettings"
+          },
+          "source": {
+            "description": "base : au moins une route active en base ; fichier : aucune, routing.payment du fichier en vigueur ; aucune : ni l’un ni l’autre (checkout ferme).",
+            "enum": [
+              "base",
+              "fichier",
+              "aucune"
+            ]
+          },
+          "warnings": {
+            "description": "Toujours rendu (vide si rien). 0.6.0 : objets, plus de chaines libres.",
+            "items": {
+              "$ref": "#/components/schemas/RoutingWarningView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "generation",
+          "routes",
+          "file_routing",
+          "countries",
+          "settings",
+          "halted",
+          "warnings"
+        ],
+        "type": "object"
+      },
       "PaymentView": {
         "properties": {
           "amount": {
@@ -4161,6 +4797,64 @@
         ],
         "type": "object"
       },
+      "RefundKeepChangedErrorView": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "details": {
+                "properties": {
+                  "recorded": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "keep_reason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "keep_subscription": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "keep_subscription",
+                      "keep_reason"
+                    ],
+                    "type": "object"
+                  },
+                  "rule": {
+                    "const": "PAY-REFUND-KEEP-CHANGED"
+                  }
+                },
+                "required": [
+                  "rule",
+                  "recorded"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "examples": [
+                  "Le choix « garder l’abonnement » a été fixé à la première demande de ce remboursement. Relancez sans le modifier ; il ne pourra plus changer une fois le remboursement parti chez l’agrégateur."
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
       "RefundView": {
         "properties": {
           "done_at": {
@@ -4360,6 +5054,101 @@
         ],
         "type": "object"
       },
+      "Route": {
+        "additionalProperties": false,
+        "properties": {
+          "aggregator": {
+            "type": "string"
+          },
+          "country": {
+            "description": "null = tout pays (route par defaut)",
+            "pattern": "^[A-Z]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "default": true,
+            "type": "boolean"
+          },
+          "method": {
+            "description": "Code de moyen d'un pack pays publie",
+            "pattern": "^[a-z0-9_]{2,30}$",
+            "type": "string"
+          },
+          "priority": {
+            "description": "1 = priorite la plus haute : parmi les routes utilisables du (pays, moyen), celles de la plus petite valeur passent en premier ; 9 = la plus basse. A priorite egale, le poids partage.",
+            "maximum": 9,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "weight": {
+            "default": 100,
+            "description": "Partage a priorite egale (Q-PAY-07) : HMAC(sel serveur, payment_id), le client choisissant payment_id",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "aggregator",
+          "priority"
+        ],
+        "type": "object"
+      },
+      "RouteCoverageErrorView": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "PAY-ROUTE-COVERAGE"
+                  },
+                  "uncovered": {
+                    "examples": [
+                      [
+                        "CM:mtn_momo",
+                        "CM:orange_money"
+                      ]
+                    ],
+                    "items": {
+                      "pattern": "^[A-Z]{2}:[a-z0-9_]{2,30}$",
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "rule",
+                  "uncovered"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
       "RouteDto": {
         "properties": {
           "aggregator": {
@@ -4404,6 +5193,131 @@
         ],
         "type": "object"
       },
+      "RouteStaleErrorView": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "details": {
+                "properties": {
+                  "generation": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "rule": {
+                    "const": "PAY-ROUTE-STALE"
+                  }
+                },
+                "required": [
+                  "rule",
+                  "generation"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "RoutingJournalEntryView": {
+        "description": "audit_log entity = payment_routing, entity_id NULL. diff de routage_remplace : {reason, avant, apres, parametres} (routes completes) ; arret_global et reprise_globale : {reason}.",
+        "properties": {
+          "action": {
+            "enum": [
+              "routage_remplace",
+              "arret_global",
+              "reprise_globale"
+            ]
+          },
+          "actor_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "diff": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "action",
+          "actor_id"
+        ],
+        "type": "object"
+      },
+      "RoutingSettings": {
+        "additionalProperties": false,
+        "description": "Bornes fixes. La tolerance des anciens secrets (secret_grace_h) n'est pas ici : reglage de deploiement PAYMENT_SECRET_GRACE_H, plafonne a 72 h.",
+        "properties": {
+          "breaker_failure_ratio_pct": {
+            "default": 50,
+            "maximum": 100,
+            "minimum": 10,
+            "type": "integer"
+          },
+          "breaker_min_calls": {
+            "default": 5,
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "breaker_open_s": {
+            "default": 120,
+            "maximum": 3600,
+            "minimum": 10,
+            "type": "integer"
+          },
+          "breaker_window_s": {
+            "default": 300,
+            "maximum": 3600,
+            "minimum": 30,
+            "type": "integer"
+          },
+          "initiate_budget_s": {
+            "default": 25,
+            "description": "Delai maximal de l'initiation (une seule tentative ; client mobile : receiveTimeout 40 s) : min(timeout_ms, initiate_budget_s)",
+            "maximum": 25,
+            "minimum": 5,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "RoutingSettingsDto": {
         "properties": {
           "breaker_failure_ratio_pct": {
@@ -4438,6 +5352,56 @@
             "type": "number"
           }
         },
+        "type": "object"
+      },
+      "RoutingWarningView": {
+        "additionalProperties": false,
+        "description": "Avertissement du routage. Le client affiche un texte traduit par code (country, method, aggregator en variables, libelle du moyen tire de countries) ; message (francais) sert de repli pour un code inconnu. Un avertissement ne bloque jamais PUT.",
+        "properties": {
+          "aggregator": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "description": "aucune_route : ni route active en base ni route du fichier non masquee, le checkout est ferme (422 PAY-SUSPENDED). moyen_non_couvert (country, method) : moyen du pack pays sans route utilisable (base : aucune route active du pays ou tout pays ; fichier : aucune route non masquee). route_fichier_masquee (method, aggregator = connecteur) : route du fichier masquee par un agregateur de meme code en base, emis seulement si source = fichier. agregateur_inutilisable (country, method, aggregator) : route active vers un agregateur sans version active, suspendu ou indisponible. (0.6.1 : saisie_payeur_non_supportee retire, la carte n’est proposee qu’aux clients qui declarent la savoir payer, Q-PAY-33.) Quand source = aucune : aucune_route SEUL (les autres codes seraient redondants : rien n’est couvert) ; arret global : aucun avertissement de plus (halted le dit).",
+            "enum": [
+              "aucune_route",
+              "moyen_non_couvert",
+              "route_fichier_masquee",
+              "agregateur_inutilisable"
+            ]
+          },
+          "country": {
+            "description": "null = tout pays ou sans objet",
+            "pattern": "^[A-Z]{2}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "examples": [
+              "Aucune route : le checkout est fermé (422 PAY-SUSPENDED) tant que la table n’est pas écrite."
+            ],
+            "type": "string"
+          },
+          "method": {
+            "pattern": "^[a-z0-9_]{2,30}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "country",
+          "method",
+          "aggregator",
+          "message"
+        ],
         "type": "object"
       },
       "SaleDto": {
@@ -4551,6 +5515,73 @@
         "required": [
           "version",
           "value"
+        ],
+        "type": "object"
+      },
+      "SecretStatusView": {
+        "properties": {
+          "defined": {
+            "type": "boolean"
+          },
+          "generation": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "hint": {
+            "description": "4 derniers caracteres, seulement si la valeur fait au moins 16 caracteres (Q-PAY-08)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "pending_generation": {
+            "description": "Generation d'un brouillon, pas encore active",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "set_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "set_by": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "magasin : chiffre en base ; env : importe de l'environnement, ou encore lu par ${env:} dans un brouillon avant import (R6) ; absent : non defini.",
+            "enum": [
+              "magasin",
+              "env",
+              "absent"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "defined",
+          "source"
         ],
         "type": "object"
       },
@@ -5226,7 +6257,76 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/AdminNotificationView"
+                      },
+                      "type": "array"
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "unread_count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "unread_count",
+                    "next_cursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Notifications",
+            "headers": {
+              "Cache-Control": {
+                "description": "Jamais mis en cache",
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Curseur illisible (VALIDATION_ERROR, fields.cursor)"
           }
         },
         "security": [
@@ -5237,6 +6337,10 @@
         "summary": "Notifications dont l’appelant est le destinataire, de la plus recente a la plus ancienne, et nombre de non lues (badge : limit=1)",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       }
     },
@@ -5256,7 +6360,53 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "unread_count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "unread_count"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Non lues restantes"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Corps invalide (VALIDATION_ERROR)"
           }
         },
         "security": [
@@ -5267,6 +6417,10 @@
         "summary": "Marque comme lues des notifications de l’appelant (ids) ou toutes (all). Idempotent ; rend le nombre de non lues restantes.",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       }
     },
@@ -5276,7 +6430,45 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/AggregatorSummaryView"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Agregateurs"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
           }
         },
         "security": [
@@ -5287,6 +6479,10 @@
         "summary": "Liste : etat, sante, defaut, moyens couverts, source",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       },
       "post": {
@@ -5303,8 +6499,72 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorView"
+                }
+              }
+            },
+            "description": "Meme id deja cree : meme reponse"
+          },
           "201": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorView"
+                }
+              }
+            },
+            "description": "Cree"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AggregatorCodeTakenErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Code deja pris (details.rule : PAY-AGG-CODE, details.reason base|fichier, AggregatorCodeTakenErrorView) ou id deja utilise pour un autre code (details.rule : PAY-AGG-ID)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Champs invalides ou modele inconnu (details.rule : PAY-AGG-TEMPLATE, PAY-AGG-INVALID, PAY-AGG-HOST, PAY-AGG-LITERAL-SECRET, PAY-AGG-ENV-FORBIDDEN, PAY-AGG-SECRET-REF)"
           }
         },
         "security": [
@@ -5315,6 +6575,9 @@
         "summary": "Cree un agregateur (brouillon v1) depuis un modele ou vide. Idempotent par id.",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -5333,7 +6596,44 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregatorView"
+                }
+              }
+            },
+            "description": "Fiche"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Inconnu en base (un code present seulement dans le fichier repond 404)"
           }
         },
         "security": [
@@ -5344,6 +6644,10 @@
         "summary": "Fiche : parametres, etat des secrets (jamais leur valeur), URL de rappel, hotes, version active",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       },
       "patch": {
@@ -5419,7 +6723,61 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/AggregatorJournalEntryView"
+                      },
+                      "type": "array"
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Entrees"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Agregateur inconnu en base"
           }
         },
         "security": [
@@ -5430,6 +6788,10 @@
         "summary": "Journal (audit_log, entity = payment_aggregator), pagine",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       }
     },
@@ -6024,7 +7386,34 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRoutingView"
+                }
+              }
+            },
+            "description": "Routage"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
           }
         },
         "security": [
@@ -6035,6 +7424,10 @@
         "summary": "Table de routage, reglages du disjoncteur, source (base ou fichier), arret global",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       },
       "put": {
@@ -6052,7 +7445,61 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRoutingView"
+                }
+              }
+            },
+            "description": "Routage"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteStaleErrorView"
+                }
+              }
+            },
+            "description": "Table modifiee entre-temps (details.rule : PAY-ROUTE-STALE, details.generation = generation courante)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RouteCoverageErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Route invalide. details.rule : PAY-ROUTE-METHOD (details.country, details.method : moyen absent du pack pays publie, ou de tous les packs pour country null), PAY-ROUTE-AGGREGATOR (details.aggregator : inconnu ou archive ; un code present seulement dans le fichier est inconnu), PAY-ROUTE-EMPTY (aucune route active), PAY-ROUTE-COVERAGE (details.uncovered, RouteCoverageErrorView). Route en double (meme pays, moyen, agregateur) : VALIDATION_ERROR, fields.routes."
           }
         },
         "security": [
@@ -6063,6 +7510,9 @@
         "summary": "Remplace la table entiere (concurrence optimiste par generation, motif obligatoire, un administrateur)",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -6082,7 +7532,34 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRoutingView"
+                }
+              }
+            },
+            "description": "Routage"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
           }
         },
         "security": [
@@ -6093,6 +7570,9 @@
         "summary": "Arret global des nouveaux paiements (422 PAY-SUSPENDED) ; rappels, statuts et remboursements continuent",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -6123,7 +7603,62 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/RoutingJournalEntryView"
+                      },
+                      "type": "array"
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "next_cursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Entrees"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Curseur illisible (VALIDATION_ERROR, fields.cursor)"
           }
         },
         "security": [
@@ -6134,6 +7669,10 @@
         "summary": "Journal du routage : remplacements de table, arret global et reprise, du plus recent au plus ancien (curseur opaque)",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin",
+          "ops"
         ]
       }
     },
@@ -6153,7 +7692,34 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRoutingView"
+                }
+              }
+            },
+            "description": "Routage"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
           }
         },
         "security": [
@@ -6164,6 +7730,9 @@
         "summary": "Fin de l’arret global",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },
@@ -6533,6 +8102,63 @@
               }
             },
             "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Non authentifie"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Role insuffisant"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Paiement inconnu"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RefundKeepChangedErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "PAY-REFUND-IN-PROGRESS : remboursement deja en cours. PAY-REFUND-KEEP-CHANGED : keep_subscription fourni sur une relance et different du choix enregistre (details.recorded, RefundKeepChangedErrorView)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "details.rule : PAY-REFUND-UNSUPPORTED, PAY-REFUND-STATUS, PAY-REFUND-REFUSED, PAY-REFUND-PENDING ; keep_reason manquant ou sans keep_subscription (VALIDATION_ERROR)"
           }
         },
         "security": [
@@ -6540,9 +8166,12 @@
             "bearer": []
           }
         ],
-        "summary": "Rembourse un paiement confirme (journalise ; une relance ne rembourse jamais deux fois)",
+        "summary": "EXISTANT, MODIFIE en 0.6.1 (fusion dans apps/api/openapi.json en A-02-bis) : rembourse un paiement confirme par l'agregateur (journalise ; une relance ne rembourse jamais deux fois). A la confirmation du remboursement, la periode payee est retiree sauf keep_subscription (Q-PAY-29, remplace Q-INT-01) ; le choix est garde dans le paiement des la demande. Journal (audit_log, entity subscription, entity_id = abonnement) dans la meme transaction : droits_retires (diff {payment_id, period, expires_before, expires_after, grace_before, grace_after, plan_after}) ou droits_gardes (diff {payment_id, reason = keep_reason}). Relance (remboursement deja demande, inconnu, a verifier ou en cours depuis plus de 10 min) : meme cle de remboursement ET meme choix keep_subscription que la premiere demande (0.6.3).",
         "tags": [
           "billing"
+        ],
+        "x-roles": [
+          "platform_admin"
         ]
       }
     },

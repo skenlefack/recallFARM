@@ -265,17 +265,20 @@ export class AggregatorService {
   /** Emergency stop: no NEW payment through this aggregator; callbacks, statuses and refunds go on (ADR-017 D4). Idempotent. */
   async suspend(user: AuthUser, code: string, reason: string) {
     this.admin(user);
-    return this.tx(async (m) => {
+    const out = await this.tx(async (m) => {
       const a = await this.lock(m, code);
-      if (a.state === 'suspendu') return this.fullView(m, a);
+      // Already suspended: a no-op, nobody notified and nothing counted (m-3).
+      if (a.state === 'suspendu') return { view: await this.fullView(m, a), changed: false };
       const t = runTransition(AGGREGATOR_WORKFLOW, a.state, 'suspend', {});
       if (!t.ok) throw this.stateConflict('Seul un agregateur actif se suspend', { state: a.state });
       await m.update(PaymentAggregator, { id: a.id }, { state: 'suspendu', suspended_at: new Date(), suspended_by: user.id, suspended_reason: reason.trim(), updated_by: user.id });
       await this.bump(m);
       await this.audit(m, a, user, 'suspension', { version: a.active_version, reason: reason.trim() });
       await this.notifications?.notify(m, user, { action: 'suspension', entity: 'payment_aggregator', entityId: a.id, aggregatorCode: a.code, version: a.active_version, reason: reason.trim() });
-      return this.fullView(m, await this.byCode(m, code));
-    }).then((v) => (this.notifications?.changed('suspension'), v));
+      return { view: await this.fullView(m, await this.byCode(m, code)), changed: true };
+    });
+    if (out.changed) this.notifications?.changed('suspension');
+    return out.view;
   }
 
   /** Back on the active version, already approved: no new approval (contract). */

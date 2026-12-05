@@ -13,6 +13,7 @@ function setup() {
     peek: jest.fn((c: string, v: number | null) => (c !== 'nokash' ? null : v === 1 ? { agg: clients.v1 } : v === 2 ? { agg: clients.v2 } : v === 3 ? { agg: null } : null)),
     verifiersSync: jest.fn((c: string) => (c === 'nokash' ? [{ agg: clients.v2 }, { agg: null }, { agg: clients.v1 }] : [])),
     codes: jest.fn(() => ['nokash']),
+    activeVersionSync: jest.fn((c: string) => (c === 'nokash' ? 2 : null)),
   };
   return { registry, source: new RegistryAggregatorSource(registry as unknown as PaymentRegistry), clients };
 }
@@ -43,5 +44,11 @@ describe('RegistryAggregatorSource', () => {
     const t = setup();
     expect(t.source.inboundCandidates('nokash')).toEqual([t.clients.v2, t.clients.v1]);
     expect(t.source.inboundCandidates('ghost')).toEqual([]);
+  });
+
+  it('activeVersion (m-9): the version of the current client, null when none', () => {
+    const t = setup();
+    expect(t.source.activeVersion('nokash')).toBe(2);
+    expect(t.source.activeVersion('ghost')).toBeNull();
   });
 });

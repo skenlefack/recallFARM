@@ -16,6 +16,7 @@ import { join } from 'path';
 import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { ContractCapture } from './contract-capture';
 import { RESET_SQL, appUrl } from './db-harness';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
@@ -241,7 +242,11 @@ beforeAll(async () => {
   PRICE = plans.body.plans.find((p: { code: string }) => p.code === 'pro').prices.monthly.amount_minor;
 }, 180_000);
 
+/** M-1: GET /plans with the capabilities header and the 422 PAY-CLIENT-CAPABILITY are checked against the fragment (test:contract). */
+const capture = new ContractCapture('payment-routing');
+
 afterAll(async () => {
+  capture.flush();
   providerSpy?.mockRestore();
   await app?.close();
   await db?.end();
@@ -693,10 +698,11 @@ describe('card flow: payer fields are normalised, sent, never kept (X7, X8)', ()
     expect(String(old.headers.vary).toLowerCase()).toContain('x-rf-client-capabilities');
     const half = await http.get('/v1/plans?country=CM').set('x-rf-client-capabilities', 'REDIRECT').expect(200);
     expect(half.body.payment_methods.find((m: { code: string }) => m.code === 'mtn_momo')).toBeUndefined();
-    const plans = await http.get('/v1/plans?country=CM').set('x-rf-client-capabilities', 'Payer_Fields, redirect, inconnue').expect(200);
+    const caps = 'Payer_Fields, redirect, inconnue';
+    const plans = capture.keep('get', '/v1/plans?country=CM', await http.get('/v1/plans?country=CM').set('x-rf-client-capabilities', caps).expect(200), { 'x-rf-client-capabilities': caps });
     expect(plans.body.payment_methods.find((m: { code: string }) => m.code === 'mtn_momo')).toMatchObject({ payer_fields: ['payer_name', 'payer_email'], redirect: true });
     const stranger = await payer();
-    const refused = await http.post('/v1/subscriptions/checkout').set(as(stranger)).send({ account_type: 'user', account_id: stranger.id, plan: 'pro', period: 'monthly', method: 'mtn_momo', phone: '+237690000001', payer_name: 'Serge K', payer_email: 'serge@exemple.com' }).expect(422);
+    const refused = capture.keep('post', '/v1/subscriptions/checkout', await http.post('/v1/subscriptions/checkout').set(as(stranger)).send({ account_type: 'user', account_id: stranger.id, plan: 'pro', period: 'monthly', method: 'mtn_momo', phone: '+237690000001', payer_name: 'Serge K', payer_email: 'serge@exemple.com' }).expect(422));
     expect(refused.body.error).toMatchObject({ code: 'BUSINESS_RULE', details: { rule: 'PAY-CLIENT-CAPABILITY', method: 'mtn_momo', missing: ['payer_fields', 'redirect'] } });
     expect((await db.query(`SELECT count(*)::int AS n FROM payments WHERE payer_id = $1`, [stranger.id])).rows[0].n).toBe(0);
     const p = await payer();

@@ -505,3 +505,14 @@ export function initiationStep(err: unknown, latencyMs: number): AggStep {
   const http = /^http_(\d{3})$/.exec(code);
   return { name: 'initiate', ok: false, ...(http ? { http_status: Number(http[1]) } : {}), outcome: STEP_ERRORS.has(code) ? (definitive ? 'indisponible' : 'inconnu') : outcome, latency_ms: latencyMs, rule_index: null, error };
 }
+
+/**
+ * The initiation step as the payment recorded it (`raw.outcome`, `raw.error_code` written by the billing's `settle`), for a paid test whose report
+ * was never written. The latency is unknown (0); nothing recorded: outcome `inconnu`, not ok.
+ */
+export function storedInitiationStep(raw: { outcome?: unknown; error_code?: unknown } | null | undefined): AggStep {
+  const outcome = (typeof raw?.outcome === 'string' && CLASSES.has(raw.outcome) ? raw.outcome : 'inconnu') as AggStep['outcome'];
+  const recorded = typeof raw?.error_code === 'string' ? raw.error_code : '';
+  const code = ({ timeout: 'delai', network: 'reseau' } as Record<string, string>)[recorded] ?? recorded;
+  return { name: 'initiate', ok: outcome === 'accepte', outcome, latency_ms: 0, rule_index: null, error: (STEP_ERRORS.has(code) ? code : null) as AggStep['error'] };
+}

@@ -4,7 +4,9 @@
  * 1. The raw body is read ONCE by the strict analyzer: a duplicate key (after decoding escapes), a syntax error or an
  *    invalid UTF-8 body is refused (401) before anything is read.
  * 2. The signature is checked by the active version, then by the retired versions still referenced by open payments
- *    (in the order given). `hmac_fields`: every variant, constant time; `header`: shared secret, constant time.
+ *    (in the order given). `hmac_fields`: every variant, constant time; `header`: shared secret, constant time. A version that
+ *    is NOT the active one is accepted only for the payment it launched (`payments.connector_version`, m-9): the key of an
+ *    approved or retired version never confirms a payment of another version.
  * 3. Status, payment id, reference, amount and dedupe key are read on the analyzer's output only.
  * 4. The matched variant must cover the method of the payment (read by the caller): otherwise ignored and logged.
  * 5. Only `keep_fields` are kept for storage and logs (name, email, phone dropped).
@@ -23,6 +25,8 @@ export type CallbackRefusal = 'json' | 'header' | 'signature' | 'timestamp' | 'a
 export interface PaymentFacts {
   method: string;
   currency: string;
+  /** Version of the descriptor the payment was launched with (null: file connector or a row older than the registry). */
+  connector_version?: number | null;
 }
 
 export type CallbackVerdict =
@@ -79,16 +83,28 @@ function authorise(client: AggregatorHttp, headers: Headers, root: JNode): { ok:
   return { ok: false, reason: 'auth_type' };
 }
 
+type FactsQuery = { payment_id?: string; provider_ref?: string };
+
+/** Our payment id (a UUID) when the callback carries one, else the aggregator reference; null when it names no payment. */
+function queryOf(client: AggregatorHttp, root: JNode): FactsQuery | null {
+  const w = client.descriptor.payment.webhook;
+  const paymentId = nodeText(nodeAt(root, w.payment_id));
+  const ref = nodeText(nodeAt(root, w.ref));
+  return paymentId && UUID.test(paymentId) ? { payment_id: paymentId } : ref || paymentId ? { provider_ref: ref ?? paymentId } : null;
+}
+
 /**
- * Reads and checks a payment callback against the candidate versions (active first). `facts` reads the method and currency
- * of the payment designated by the callback (by our id, else by the aggregator reference among this connector's payments);
- * null when unknown.
+ * Reads and checks a payment callback against the candidate versions (active first). `facts` reads the method, currency and
+ * version of the payment designated by the callback (by our id, else by the aggregator reference among this connector's
+ * payments); null when unknown. `activeVersion` is the active version of the aggregator (default: the first candidate's;
+ * null: none is active, so every candidate must be the payment's own version).
  */
 export async function readPaymentCallback(
   candidates: readonly AggregatorHttp[],
   rawBody: Buffer | undefined,
   headers: Headers,
-  facts: (q: { payment_id?: string; provider_ref?: string }) => Promise<PaymentFacts | null>,
+  facts: (q: FactsQuery) => Promise<PaymentFacts | null>,
+  activeVersion: number | null = candidates[0]?.version ?? null,
 ): Promise<CallbackVerdict> {
   if (!rawBody || !candidates.length) return { kind: 'refused', reason: 'json' };
   let root: JNode;
@@ -98,15 +114,33 @@ export async function readPaymentCallback(
     if (e instanceof StrictJsonError) return { kind: 'refused', reason: 'json' };
     throw e;
   }
+  // One read per payment: the version check and the method check below share it.
+  const seen = new Map<string, Promise<PaymentFacts | null>>();
+  const lookup = (q: FactsQuery): Promise<PaymentFacts | null> => {
+    const key = q.payment_id ? `id:${q.payment_id}` : `ref:${q.provider_ref}`;
+    let f = seen.get(key);
+    if (!f) {
+      f = facts(q);
+      seen.set(key, f);
+    }
+    return f;
+  };
   let chosen: { client: AggregatorHttp; variants: HmacFieldsVariant[] | null } | null = null;
   let firstRefusal: CallbackRefusal = 'signature';
   for (const client of candidates) {
     const r = authorise(client, headers, root);
-    if (r.ok) {
-      chosen = { client, variants: r.variants };
-      break;
+    if (!r.ok) {
+      if (client === candidates[0]) firstRefusal = r.reason;
+      continue;
     }
-    if (client === candidates[0]) firstRefusal = r.reason;
+    if (client.version !== activeVersion) {
+      // m-9: a version that is not the active one answers only for the payment it launched, never for another version's payment.
+      const q = queryOf(client, root);
+      const own = q ? await lookup(q) : null;
+      if (!own || own.connector_version !== client.version) continue;
+    }
+    chosen = { client, variants: r.variants };
+    break;
   }
   if (!chosen) return { kind: 'refused', reason: firstRefusal };
 
@@ -118,11 +152,9 @@ export async function readPaymentCallback(
   const status = Object.hasOwn(w.status_map, rawStatus) ? w.status_map[rawStatus] : undefined;
   if (!status) return { kind: 'ignored', reason: 'statut', ack, version, raw_status: rawStatus.slice(0, 40) };
   if (status === 'en_attente') return { kind: 'ignored', reason: 'en_attente', ack, version };
-  const paymentId = nodeText(nodeAt(root, w.payment_id));
-  const ref = nodeText(nodeAt(root, w.ref));
-  const q = paymentId && UUID.test(paymentId) ? { payment_id: paymentId } : ref || paymentId ? { provider_ref: ref ?? paymentId } : null;
+  const q = queryOf(client, root);
   if (!q) return { kind: 'ignored', reason: 'reference', ack, version };
-  const found = await facts(q);
+  const found = await lookup(q);
   if (!found) return { kind: 'ignored', reason: 'reference', ack, version };
   // The matched variant must cover the method of the payment (a card signature cannot confirm a mobile-money payment).
   if (variants && !coversMethod(variants, found.method)) return { kind: 'ignored', reason: 'moyen', ack, version };

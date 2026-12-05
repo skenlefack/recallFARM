@@ -28,6 +28,11 @@ export interface AggregatorSource {
   client(code: string, version?: number | null): AggregatorHttp | null;
   /** Callback check: the active version first, then the retired versions still referenced by open payments (D5). */
   inboundCandidates(code: string): AggregatorHttp[];
+  /**
+   * Active version of `code` (null: none). A callback verified by any OTHER candidate is accepted only for the payment that version launched
+   * (m-9). Absent (a test source): the first candidate counts as the active one.
+   */
+  activeVersion?(code: string): number | null;
   /** Codes of the loaded aggregators (daily reconciliation). */
   codes(): string[];
 }

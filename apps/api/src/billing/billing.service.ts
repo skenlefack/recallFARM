@@ -4,7 +4,7 @@ import { OPEN_PAYMENT_STATUSES } from './billing.constants';
 import { DataSource, EntityManager } from 'typeorm';
 import { AccessService, ORG_MANAGER_ROLES } from '../common/access.service';
 import { AuthUser, hasPlatformRole } from '../common/auth';
-import { Errors } from '../common/errors';
+import { AppError, Errors } from '../common/errors';
 import { config } from '../config';
 import { Payment, Subscription } from '../database/entities';
 import { ParamsService } from '../params/params.service';
@@ -13,14 +13,13 @@ import { hasForbiddenSegment, isKept } from '../connectors/aggregator/kept';
 import { getPath } from '../connectors/template';
 import { PaymentRegistry } from './aggregators/aggregator.registry';
 import { AggregatorTestService } from './aggregators/aggregator-tests.service';
-import type { TestCheckoutInput } from '../connectors/aggregator/admin-tests';
-import type { AggStep } from '../connectors/aggregator/aggregator-http';
+import type { TestCheckoutInput, TestCheckoutResult } from '../connectors/aggregator/admin-tests';
 import { PAYMENT_SECRET_BOX } from './aggregators/secrets.box';
 import type { SecretBox } from '../common/security/secret-box';
 import { OutcomeClass } from './aggregators/payment-breaker';
 import { BreakerOpenRefusal, PaymentRoutingService, RouteDecision } from './aggregators/payment-routing.service';
 import { EntitlementsService, FREE_PLAN_CODE } from './entitlements.service';
-import { initiationStep, InitiateExtra, PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, SimulatorPaymentProvider } from './payment.providers';
+import { initiationStep, storedInitiationStep, InitiateExtra, PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, SimulatorPaymentProvider } from './payment.providers';
 
 /** Effect of a refund on the subscription (contract SubscriptionEffectView, Q-PAY-29). */
 export interface SubscriptionEffect {
@@ -33,6 +32,12 @@ export interface SubscriptionEffect {
   plan_after: string | null;
   reason: string | null;
 }
+
+/**
+ * A paid test older than this whose report is missing is no longer running (the initiation budget is 25 s at most): its report is read back from
+ * the payment (m-6, review of f0b8c7f).
+ */
+export const TEST_REPORT_GRACE_MS = 5 * 60_000;
 
 /** A calendar period of a subscription payment, UTC: one month or one year (the SAME calculation for the activation and for its refund). */
 export function addPeriod(from: Date, period: string | null, sign: 1 | -1): Date {
@@ -604,24 +609,56 @@ export class BillingService implements OnApplicationBootstrap {
    * counts these payments (Q-PAY-31). The outcome does not feed the breaker (a test is not traffic). Idempotent by id: a retried test is the same
    * payment, the aggregator is not called again.
    */
-  async testCheckout(i: TestCheckoutInput): Promise<{ payment_id: string; status: string; step: AggStep }> {
+  async testCheckout(i: TestCheckoutInput): Promise<TestCheckoutResult> {
     if (!this.connectorMode()) throw Errors.business('PAY-AGG-TEST-KIND', 'Le paiement de test n’existe qu’en mode connecteur');
     const repo = this.ds.getRepository(Payment);
+    // m-6: the payment row (id = test id) IS the reservation, committed BEFORE any call to the aggregator. Whoever finds it gets 409
+    // PAY-AGG-TEST-IN-PROGRESS, never a second call: the executor answers the stored report when there is one (it looks first), and a report is
+    // never rebuilt from the payment (a synthetic step would not say what the real initiation said: a timeout is not `accepte`).
+    const inFlight = (): AppError =>
+      Errors.conflict('Ce paiement de test est en cours. Relancez dans quelques secondes pour lire son résultat.', { rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: i.id });
+    const sameTest = (p: Payment): boolean => p.purpose === 'test' && p.created_by === i.actor_id;
     const known = await repo.findOne({ where: { id: i.id } });
     if (known) {
-      if (known.purpose !== 'test' || known.created_by !== i.actor_id) throw Errors.conflict('Cet identifiant est déjà utilisé', { rule: 'PAY-IDEMPOTENCY' });
-      const ok = known.status !== 'echoue';
-      return { payment_id: known.id, status: known.status, step: { name: 'initiate', ok, outcome: ok ? 'accepte' : 'refus_sur', latency_ms: 0, rule_index: null, error: null } };
+      if (!sameTest(known)) throw Errors.conflict('Cet identifiant est déjà utilisé', { rule: 'PAY-IDEMPOTENCY' });
+      // Long after it began (well beyond the initiation budget) and out of `initie` (settled, or taken over by the status poll after a crash):
+      // the report was never written. Its step is read back from the payment, answered and never recorded. Otherwise the run is live: 409.
+      if (known.status !== 'initie' && Date.now() - new Date(known.created_at).getTime() > TEST_REPORT_GRACE_MS) {
+        return { payment_id: known.id, status: known.status, step: storedInitiationStep(known.raw as { outcome?: unknown; error_code?: unknown } | null), replayed: true, ran_at: new Date(known.created_at) };
+      }
+      throw inFlight();
     }
     // The registry as of NOW, rebuilt: a draft, a submission or an approval does not change the generation, so a code created a second ago
     // would not be known to the provider yet.
     await this.registry?.reload();
     // Same gates as a real payment naming its aggregator: global halt, suspended or unavailable aggregator, open breaker (422 PAY-SUSPENDED).
     await this.routing?.assertTestAdmissible(i.code);
-    await repo.insert({
-      id: i.id, payer_type: 'user', payer_id: i.actor_id, purpose: 'test', plan: null, period: null, amount_minor: i.amount_minor, currency: i.currency,
-      method: i.method, phone: i.phone, status: 'initie', created_by: i.actor_id, connector: i.code, connector_version: i.version, country: i.country,
+    const limits = (await this.routing?.limitsOfVersion(i.code, i.version, i.method)) ?? {};
+    // The daily cap (X12) counts THIS test too, under the advisory lock of the connector and day, in the insert transaction, as the checkout does:
+    // over it the test payment ends `echoue` (limit) and the answer is 422 PAY-LIMIT with what is left (BE-A02-16, Q-PAY-34).
+    const cap = await this.ds.transaction(async (m) => {
+      await m.getRepository(Payment).insert({
+        id: i.id, payer_type: 'user', payer_id: i.actor_id, purpose: 'test', plan: null, period: null, amount_minor: i.amount_minor, currency: i.currency,
+        method: i.method, phone: i.phone, status: 'initie', created_by: i.actor_id, connector: i.code, connector_version: i.version, country: i.country,
+      });
+      // An open payment on a version that is not in service: every instance must keep that version loaded to verify its callback (D5), and it
+      // only does so when it REBUILDS, which the generation triggers within 2 s.
+      await m.query(`UPDATE payment_config_state SET generation = generation + 1`);
+      const r = this.routing ? await this.routing.reserveDaily(m, { connector: i.code, limits }, { id: i.id, amountMinor: i.amount_minor, currency: i.currency }) : ({ ok: true } as const);
+      if (!r.ok) await this.endWithoutCall(m, i.id, 'limit');
+      return r;
+    }).catch(async (e: unknown) => {
+      // m-6: a simultaneous request with the same id inserted first (primary key). Its transaction is committed (the insert waited for it):
+      // nothing of this one was written, so the daily cap counts the test once, and only the winner calls the aggregator.
+      const err = e as { code?: string; constraint?: string };
+      if (err.code !== '23505' || err.constraint !== 'payments_pkey') throw e;
+      const winner = await repo.findOne({ where: { id: i.id } });
+      if (!winner || !sameTest(winner)) throw Errors.conflict('Cet identifiant est déjà utilisé', { rule: 'PAY-IDEMPOTENCY' });
+      throw inFlight();
     });
+    if (!cap.ok) throw this.routing!.dailyLimitError(i.method, cap.remaining, i.currency, limits);
+    // This instance sees it at once (its registry now holds the open payment's version).
+    await this.registry?.reload();
     const payment = (await repo.findOne({ where: { id: i.id } }))!;
     const started = Date.now();
     let init: Awaited<ReturnType<PaymentProvider['initiate']>> | null = null;
