@@ -25,7 +25,8 @@ Demo accounts (OTP; with `OTP_DEV_ECHO=true` the code is returned as `dev_code`,
 |---|---|
 | `build` / `start` / `start:dev` | compile to `dist/` (incl. `dist/scripts/{migrate,seed,simulate-iot}.js`) / run / watch |
 | `test` | unit tests: expression, resolution and reminder engines against `packages/params/vectors/*` (all cases), forms, Wright |
-| `test:e2e` | Supertest pilot journey on `TEST_DATABASE_URL` (schema reset + migrations + seed — **destructive**) |
+| `test:e2e` | Supertest pilot journey on `TEST_DATABASE_URL` (schema reset + migrations + seed — **destructive**), then the payment contract check (`scripts/e2e.mjs`: real responses captured in `RF_CONTRACT_CAPTURE`, default `var/contract-capture/`, validated against `docs/contracts/paiement-agregateurs.openapi.json`; with `CI=true` a missing capture FAILS) |
+| `test:contract` | only the e2e specs that capture (`payment-a02`, `payment-refund-keep`, `payment-routing`), then the same check (`test/contract-fragment.check.mjs`) |
 | `migration:run` / `migration:revert` | TypeORM migrations (hand-written, `synchronize` is off) |
 | `seed` | demo seed (packs signed, accounts, Marthe's farm, coop with 12 weeks of history) |
 | `simulate:iot` | posts telemetry for the demo farm (`API_URL`, `INTERVAL_S`) |

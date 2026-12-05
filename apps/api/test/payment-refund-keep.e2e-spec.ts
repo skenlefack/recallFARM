@@ -4,6 +4,7 @@
  * Simulator provider: its refund is confirmed at once, so a refund "in flight" is a payment left `remboursement_en_cours` by a previous call.
  */
 import { randomUUID } from 'crypto';
+import { ContractCapture } from './contract-capture';
 import { as, bootSecStack, SecStack, Who } from './sec-paiement-boot';
 
 let s: SecStack;
@@ -14,7 +15,11 @@ beforeAll(async () => {
   s = await bootSecStack();
   A = await s.login('+237690083001', ['platform_admin']);
 }, 180_000);
-afterAll(() => s?.close());
+const capture = new ContractCapture('payment-refund-keep');
+afterAll(async () => {
+  capture.flush();
+  await s?.close();
+});
 
 /** A subscription payment whose refund is in flight with the choice recorded at the first request. */
 async function inFlight(refund: Record<string, unknown>) {
@@ -31,12 +36,18 @@ async function inFlight(refund: Record<string, unknown>) {
   );
   return { id, payer };
 }
-const refund = (id: string, body: Record<string, unknown>) => s.http.post(`/v1/admin/payments/${id}/refund`).set(as(A)).send(body);
+/** The response, asserted 200 (with its body in the message when it is not). */
+const ok = async <T extends { status: number; body: unknown }>(p: Promise<T>): Promise<T> => {
+  const r = await p;
+  expect([r.status, r.status === 200 ? null : r.body]).toEqual([200, null]);
+  return r;
+};
+const refund = async (id: string, body: Record<string, unknown>) => capture.keep('post', `/v1/admin/payments/${id}/refund`, await s.http.post(`/v1/admin/payments/${id}/refund`).set(as(A)).send(body));
 
 describe('BE-A02-15: the recorded keep choice', () => {
   it('a retry with only the reason after keep_subscription: true: the rights are KEPT at the confirmation, the choice is shown on the refund', async () => {
     const { id, payer } = await inFlight({ keep_subscription: true, keep_reason: 'Geste commercial' });
-    const r = await refund(id, { reason: 'Relance du remboursement' }).expect(200);
+    const r = await ok(refund(id, { reason: 'Relance du remboursement' }));
     expect(r.body.status).toBe('rembourse');
     expect(r.body.refund).toMatchObject({ keep_subscription: true, keep_reason: 'Geste commercial' });
     expect(r.body.subscription_effect).toMatchObject({ kind: 'droits_gardes', reason: 'Geste commercial' });
@@ -49,7 +60,7 @@ describe('BE-A02-15: the recorded keep choice', () => {
     const changed = await refund(id, { reason: 'Encore une fois', keep_subscription: false });
     expect(changed.status).toBe(409);
     expect(changed.body.error.details).toEqual({ rule: 'PAY-REFUND-KEEP-CHANGED', recorded: { keep_subscription: true, keep_reason: 'Geste commercial' } });
-    const replay = await refund(id, { reason: 'Encore une fois' }).expect(200);
+    const replay = await ok(refund(id, { reason: 'Encore une fois' }));
     expect(replay.body.subscription_effect).toEqual(r.body.subscription_effect);
   });
 
@@ -67,7 +78,7 @@ describe('BE-A02-15: the recorded keep choice', () => {
 
   it('the same choice with another reason: the original reason is kept; a manual replay with the same reference follows the same rule', async () => {
     const { id } = await inFlight({ keep_subscription: true, keep_reason: 'Motif origine' });
-    const r = await refund(id, { reason: 'Relance du remboursement', keep_subscription: true, keep_reason: 'Un autre motif' }).expect(200);
+    const r = await ok(refund(id, { reason: 'Relance du remboursement', keep_subscription: true, keep_reason: 'Un autre motif' }));
     expect(r.body.refund.keep_reason).toBe('Motif origine');
     expect(r.body.subscription_effect.reason).toBe('Motif origine');
     // manual refund: the first request records the choice; the replay (same reference) without the field answers 200, with a different boolean 409
@@ -83,7 +94,7 @@ describe('BE-A02-15: the recorded keep choice', () => {
     expect(first.body.subscription_effect.kind).toBe('droits_gardes');
     const replay = await s.http.post(`/v1/admin/payments/${mid}/manual-refund`).set(as(A)).send(body).expect(200);
     expect(replay.body.subscription_effect).toEqual(first.body.subscription_effect);
-    const changed = await s.http.post(`/v1/admin/payments/${mid}/manual-refund`).set(as(A)).send({ ...body, keep_subscription: false });
+    const changed = capture.keep('post', `/v1/admin/payments/${mid}/manual-refund`, await s.http.post(`/v1/admin/payments/${mid}/manual-refund`).set(as(A)).send({ ...body, keep_subscription: false }));
     expect(changed.status).toBe(409);
     expect(changed.body.error.details).toEqual({ rule: 'PAY-REFUND-KEEP-CHANGED', recorded: { keep_subscription: true, keep_reason: 'Geste' } });
     const sameChoice = await s.http.post(`/v1/admin/payments/${mid}/manual-refund`).set(as(A)).send({ ...body, keep_subscription: true, keep_reason: 'Autre' }).expect(200);
