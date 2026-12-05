@@ -3,7 +3,7 @@
 Statut : **ACCEPTÉ propose par l'architecte (A-02, 2026-12-04)**, a confirmer par l'orchestrateur a la fusion de
 `docs/P1.2v2-A02-architecte` ; rien ne reste ouvert cote architecte (voir « Décisions A-02 »). Revise apres revue, contre-revue et
 revue R-01 du 2026-12-04 ; decisions PO du 2026-12-04 integrees (Q-PAY-01 a 06, 18 a 20 TRANCHEES).
-Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json` (0.6.4),
+Etend ADR-002 (connecteurs JSON) sans le remplacer. Contrats : `docs/contracts/paiement-agregateurs.openapi.json` (0.6.5),
 `docs/contracts/schemas/agregateur-descripteur.schema.json`, `docs/contracts/schemas/agregateur-modele.schema.json`,
 modele `infra/providers/modeles/nokash.json`. Plan et vague de lancement : `docs/plan/requests.md` (section P1.2 agregateurs).
 
@@ -220,9 +220,14 @@ tous les points : garder 0.5.0 et documenter les ecarts (le web resterait faux s
    **Essai paye en cours (0.6.4, BE-16 m-6)** : le paiement de test (id = id du test, `initie`) est la reservation, engagee avant tout
    appel a l'agregateur dans la transaction du plafond journalier. Essai simultane du meme id, ou relance pendant que ce paiement est
    `initie` : 409 `PAY-AGG-TEST-IN-PROGRESS` (`details.payment_id`), jamais un second appel ; relance apres la fin : rapport enregistre.
-   Id deja pris par un paiement qui n'est pas un test de cet administrateur : 409 `PAY-IDEMPOTENCY`. **Risque restant** : un processus
-   qui tombe pendant l'appel laisse le paiement `initie` ; toute relance rend 409 jusqu'a la reprise par l'exploitation (verifier le
-   statut chez l'agregateur, puis clore le paiement) ; aucune reprise automatique au pilote.
+   Id deja pris par un paiement qui n'est pas un test de cet administrateur : 409 `PAY-IDEMPOTENCY`.
+   **Precisions 0.6.5 (revue de f0b8c7f)** : le 409 vaut tant que le RAPPORT n'est pas enregistre, meme si le paiement a deja quitte
+   `initie` (fenetre entre l'issue et le rapport) ; le perdant d'une course recoit le rapport enregistre si le gagnant l'a ecrit, 409
+   sinon. Passe `TEST_REPORT_GRACE_MS` (5 min), paiement sorti de `initie` et aucun rapport : 200 avec un rapport RELU du paiement
+   (`raw.outcome`, `raw.error_code`, `latency_ms` 0, `replayed`), jamais enregistre (un rapport synthetique ne doit pas remplacer le
+   vrai). Schema du 409 en `anyOf` (le corps est aussi un `ErrorView`). **Limite connue** : un processus qui tombe pendant l'appel
+   laisse le paiement `initie` ; toute relance rend 409 jusqu'a ce que le sondeur de statut (`pollPending`) le fasse sortir de
+   `initie` (issue de l'agregateur, ou `a_verifier` apres le nombre maximal de tentatives), puis le rapport relu.
 10. **Numerotation des migrations** : une migration fusionnee prend un horodatage superieur a toutes celles de main et de la
    branche d'integration ; on renumerote AVANT la fusion, jamais apres. 021 (paiement) garde son numero ; la table des notifications
    (Q-PAY-28) prend `1761500000022`, les canaux (BE-1) le suivant libre (`1761500000023` ou plus) ; 020 reste un trou. L'index de l'etape 4 va dans 021 (jamais appliquee hors dev et CI).

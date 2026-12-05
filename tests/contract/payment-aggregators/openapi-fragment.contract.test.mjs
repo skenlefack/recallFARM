@@ -1,4 +1,4 @@
-// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.6.4) : structure, securite par role,
+// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.6.5) : structure, securite par role,
 // DTO stricts, secrets en ecriture seule, argent en entier, codes PAY-* de l'ADR documentes, charges utiles
 // valides/invalides contre les schemas du fragment.
 import { test } from 'node:test';
@@ -14,9 +14,9 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) =>
   Object.entries(item).filter(([m]) => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map(([method, op]) => ({ path, method, op })));
 const label = ({ method, path }) => `${method.toUpperCase()} ${path}`;
 
-test('structure : OpenAPI 3.1, version 0.6.4, operationId uniques, 34 operations', () => {
+test('structure : OpenAPI 3.1, version 0.6.5, operationId uniques, 34 operations', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.6.4');
+  assert.equal(F.info.version, '0.6.5');
   const ids = OPS.map((o) => o.op.operationId);
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.every(Boolean));
@@ -389,13 +389,13 @@ test('0.6.4 : paiement_plafonne en cours avec le meme id : 409 PAY-AGG-TEST-IN-P
   assert.match(d, /PAY-AGG-TEST-IN-PROGRESS/);
   assert.match(d, /PAY-IDEMPOTENCY/);
   assert.match(d, /AVANT tout appel/, 'le paiement est la reservation, engagee avant l appel');
-  assert.match(d, /reprise par l'exploitation/, 'risque restant documente');
+  assert.match(d, /Limite connue :/, 'risque restant documente (0.6.5 : sondeur de statut)');
   // Ordre : rapport enregistre / PAY-AGG-ID < 429 < 404 < 422 du mode < 409 sur paiement existant < PAY-SUSPENDED < insertion simultanee < plafond journalier.
   const ordre = d.slice(d.indexOf('Ordre :'));
   const at = (s) => { const i = ordre.indexOf(s); assert.ok(i >= 0, s); return i; };
-  const seq = ['409 PAY-AGG-ID', '429', '404', 'plafond du mode', 'PAY-AGG-TEST-IN-PROGRESS sur un paiement existant', 'PAY-SUSPENDED', 'insertion simultanee', 'plafond journalier'].map(at);
+  const seq = ['409 PAY-AGG-ID', '429', '404', 'plafond du mode', 'sur un paiement existant', 'PAY-SUSPENDED', 'insertion simultanee', 'plafond journalier'].map(at);
   assert.deepEqual([...seq].sort((a, b) => a - b), seq, 'ordre des controles');
-  assert.deepEqual(r409.content['application/json'].schema.oneOf.map((s) => s.$ref),
+  assert.deepEqual(r409.content['application/json'].schema.anyOf.map((s) => s.$ref),
     ['#/components/schemas/AggregatorTestInProgressErrorView', '#/components/schemas/ErrorView']);
   const pid = '3f2c8a1e-5b7d-4c9e-8a10-2b3c4d5e6f70';
   const e = { error: { code: 'CONFLICT', message: 'Ce paiement de test est en cours. Relancez dans quelques secondes pour lire son résultat.', details: { rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: pid } } };
@@ -405,8 +405,44 @@ test('0.6.4 : paiement_plafonne en cours avec le meme id : 409 PAY-AGG-TEST-IN-P
   assert.ok(V.errors({ error: { ...e.error, details: { rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: 'abc' } } }, schema('AggregatorTestInProgressErrorView')).length > 0, 'payment_id UUID v4');
   assert.ok(V.errors({ error: { ...e.error, details: { rule: 'PAY-AGG-ID', payment_id: pid } } }, schema('AggregatorTestInProgressErrorView')).length > 0, 'regle fixe');
   assert.ok(V.errors({ error: { ...e.error, code: 'BUSINESS_RULE' } }, schema('AggregatorTestInProgressErrorView')).length > 0, 'code CONFLICT');
-  const c = F['x-changelog'][0];
-  assert.equal(c.version, '0.6.4');
+  const c = F['x-changelog'].find((x) => x.version === '0.6.4');
+  assert.ok(c);
   assert.equal(c.breaking, false);
   assert.match(c.changes.join(' '), /initie/);
+});
+
+// ---- 0.6.5 (revue de f0b8c7f : a7cb52c, f7aa24f, ac14773) ----
+test('0.6.5 : 409 PAY-AGG-TEST-IN-PROGRESS tant que le rapport n est pas enregistre ; perdant de la course : rapport stocke ou 409 ; rapport relu passe TEST_REPORT_GRACE_MS', () => {
+  const run = op('PaymentAggregatorTests_run');
+  const d = run.responses['409'].description;
+  assert.match(d, /tant que le RAPPORT de cet id n'est pas enregistre/);
+  assert.match(d, /deja sorti de initie mais rapport pas encore ecrit/, 'fenetre entre l issue et le rapport');
+  assert.match(d, /recoit le rapport enregistre \(200\) si le gagnant l'a deja ecrit, 409 PAY-AGG-TEST-IN-PROGRESS sinon/);
+  assert.match(d, /sondeur de statut/, 'limite connue : sortie de initie par le sondeur, puis rapport relu');
+  const ordre = d.slice(d.indexOf('Ordre :'));
+  assert.ok(ordre.indexOf('PAY-IDEMPOTENCY') < ordre.indexOf('rapport relu (200)'), 'PAY-IDEMPOTENCY avant le rapport relu');
+  const ok = run.responses['200'].description;
+  for (const s of [/TEST_REPORT_GRACE_MS \(5 min\)/, /sorti de initie/, /raw\.outcome et raw\.error_code/, /latency_ms 0/, /jamais enregistre/, /replayed true/]) assert.match(ok, s);
+  const view = F.components.schemas.AggregatorTestView;
+  assert.equal(view.properties.replayed.const, true);
+  assert.ok(!view.required.includes('replayed'), 'replayed optionnel : absent sur un rapport enregistre');
+  const relu = { id: '3f2c8a1e-5b7d-4c9e-8a10-2b3c4d5e6f70', kind: 'paiement_plafonne', version: 1, sha256: 'f'.repeat(64), passed: false, ran_at: '2026-12-04T08:00:00Z', ran_by: '9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d', payment_id: '3f2c8a1e-5b7d-4c9e-8a10-2b3c4d5e6f70', replayed: true, steps: [{ name: 'initiate', ok: false, outcome: 'inconnu', latency_ms: 0, rule_index: null, error: 'delai' }] };
+  assert.deepEqual(V.errors(relu, schema('AggregatorTestView')), [], 'rapport relu valide');
+  const { replayed, ...enregistre } = relu;
+  assert.deepEqual(V.errors(enregistre, schema('AggregatorTestView')), [], 'rapport enregistre sans replayed');
+  assert.ok(V.errors({ ...relu, replayed: false }, schema('AggregatorTestView')).length > 0, 'replayed vaut true ou est absent');
+  assert.equal(replayed, true);
+});
+
+test('0.6.5 : le schema du 409 de la route des tests est un anyOf et valide un exemple PAY-AGG-TEST-IN-PROGRESS (conforme aux deux alternatives)', () => {
+  const s = op('PaymentAggregatorTests_run').responses['409'].content['application/json'].schema;
+  assert.equal(s.oneOf, undefined, 'oneOf rejetterait un corps conforme aux deux alternatives');
+  const exemple = { error: { code: 'CONFLICT', message: 'Ce paiement de test est en cours. Relancez dans quelques secondes pour lire son résultat.', details: { rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: '3f2c8a1e-5b7d-4c9e-8a10-2b3c4d5e6f70' } } };
+  assert.deepEqual(V.errors(exemple, s), [], '409 PAY-AGG-TEST-IN-PROGRESS');
+  assert.deepEqual(V.errors({ error: { code: 'CONFLICT', message: 'x', details: { rule: 'PAY-AGG-ID' } } }, s), [], '409 PAY-AGG-ID (ErrorView)');
+  assert.ok(V.errors({ error: { code: 'CONFLICT' } }, s).length > 0, 'message requis');
+  const c = F['x-changelog'][0];
+  assert.equal(c.version, '0.6.5');
+  assert.equal(c.breaking, false);
+  assert.match(c.changes.join(' '), /anyOf/);
 });
