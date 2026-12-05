@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { aggApi, type Aggregator, type AggregatorTest, type TestKind, type TestStep } from '../../api/aggregators';
 import { Card, Dialog, EmptyState, ErrorState, Pill, SkeletonRows } from '../../components/ui';
@@ -31,7 +31,25 @@ export function suggestedCurrency(params: Record<string, string>): string {
 const PHONE_RE = /^\+[1-9]\d{7,14}$/;
 
 /** Phrase humaine d'une etape de test : « Connexion reussie (240 ms) » ; en cas d'echec, la cause (erreur, reponse de l'agregateur, HTTP) suit. */
-export function stepText(s: TestStep): string {
+/**
+ * Identifiant d'un essai : cree une fois et REUTILISE a chaque relance tant qu'aucun rapport final n'est revenu, pour que le serveur
+ * reconnaisse le meme essai (409 PAY-AGG-TEST-IN-PROGRESS, puis rapport relu) au lieu de lancer un deuxieme vrai paiement apres une
+ * coupure reseau ou un 504. Un nouvel identifiant seulement pour un nouvel essai explicite (apres un rapport) ou une autre cible.
+ */
+export function useAttemptId() {
+  const ref = useRef<{ sig: string; id: string } | null>(null);
+  return {
+    get: (sig: string): string => {
+      if (!ref.current || ref.current.sig !== sig) ref.current = { sig, id: newId() };
+      return ref.current.id;
+    },
+    done: () => {
+      ref.current = null;
+    },
+  };
+}
+
+export function stepText(s: TestStep, replayed = false): string {
   const side = s.ok ? 'ok' : 'ko';
   const head = tOr(`agg.step.human.${s.name}.${side}`, t(`agg.step.human.other.${side}`, { name: humanize(s.name).toLowerCase() }));
   const extra: string[] = [];
@@ -40,7 +58,8 @@ export function stepText(s: TestStep): string {
     if (s.outcome) extra.push(t(`agg.outcome.${s.outcome}`));
     if (s.http_status) extra.push(`HTTP ${s.http_status}`);
   }
-  if (s.latency_ms != null) extra.push(t('agg.step.human.ms', { n: String(s.latency_ms) }));
+  // rapport relu : la duree n'a pas ete mesuree, « 0 ms » serait faux
+  if (s.latency_ms != null && !replayed) extra.push(t('agg.step.human.ms', { n: String(s.latency_ms) }));
   return extra.length ? `${head} (${extra.join(', ')})` : head;
 }
 
@@ -51,6 +70,7 @@ export function resultText(r: AggregatorTest): string {
 
 function PaidDialog({ agg, version, open, blocked, onClose, onResult, onRate }: { agg: Aggregator; version: number; open: boolean; blocked: boolean; onClose: () => void; onResult: (r: AggregatorTest) => void; onRate: (seconds: number) => void }) {
   const packs = usePacks();
+  const attempt = useAttemptId();
   const [phone, setPhone] = useState('');
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('');
@@ -66,8 +86,9 @@ function PaidDialog({ agg, version, open, blocked, onClose, onResult, onRate }: 
     }
   }, [open, agg.methods, agg.routed_for, agg.params]);
   const run = useMutation({
-    mutationFn: () => aggApi.runTest(agg.code, { id: newId(), kind: 'paiement_plafonne', version, country, method, phone: phone.trim(), amount: { amount_minor: Number(amount), currency } }),
+    mutationFn: () => aggApi.runTest(agg.code, { id: attempt.get(`${agg.code}|${version}|paiement_plafonne`), kind: 'paiement_plafonne', version, country, method, phone: phone.trim(), amount: { amount_minor: Number(amount), currency } }),
     onSuccess: (r) => {
+      attempt.done(); // rapport final : le prochain essai sera un nouvel essai
       onResult(r);
       close();
     },
@@ -171,9 +192,13 @@ export default function TestsCard({ agg, canTest, canPay }: { agg: Aggregator; c
   const selected = list.find((v) => v.version === version);
   const [result, setResult] = useState<AggregatorTest | null>(null);
   const [paying, setPaying] = useState(false);
+  const attempt = useAttemptId();
   const run = useMutation({
-    mutationFn: (kind: Exclude<TestKind, 'paiement_plafonne'>) => aggApi.runTest(agg.code, { id: newId(), kind, version: version! }),
-    onSuccess: (r) => finish(r),
+    mutationFn: (kind: Exclude<TestKind, 'paiement_plafonne'>) => aggApi.runTest(agg.code, { id: attempt.get(`${agg.code}|${version}|${kind}`), kind, version: version! }),
+    onSuccess: (r) => {
+      attempt.done();
+      finish(r);
+    },
     onError: (e) => {
       const wait = testRateDelay(e);
       if (wait != null) block(wait);
@@ -242,6 +267,7 @@ export default function TestsCard({ agg, canTest, canPay }: { agg: Aggregator; c
           {!run.isPending && result && (
             <p>
               <Pill tone={result.passed ? 'ok' : 'crit'}>{resultText(result)}</Pill>
+              {result.replayed && <span className="cell-sub">{t('agg.tests.replayed')}</span>}
             </p>
           )}
         </div>
@@ -279,9 +305,10 @@ export default function TestsCard({ agg, canTest, canPay }: { agg: Aggregator; c
                       </td>
                       <td className="num">{dateTime(r.ran_at)}</td>
                       <td>
+                        {r.replayed && <span className="cell-sub">{t('agg.tests.replayed')}</span>}
                         {r.steps.map((s) => (
                           <span key={s.name} className="cell-sub">
-                            {stepText(s)}
+                            {stepText(s, r.replayed === true)}
                           </span>
                         ))}
                       </td>
