@@ -216,8 +216,6 @@ export const AGG_FR: Record<string, string> = {
   'agg.kind.connexion': 'Connexion',
   'agg.kind.solde': 'Solde',
   'agg.kind.paiement_plafonne': 'Paiement plafonné',
-  'agg.step.ok': '{name} : ok',
-  'agg.step.ko': '{name} : échec',
   'agg.step.error.delai': 'délai dépassé',
   'agg.step.error.reseau': 'réseau',
   'agg.step.error.garde_sortie': 'appel bloqué par la garde de sortie',

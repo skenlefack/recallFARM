@@ -158,9 +158,8 @@ describe('fonctions pures du routage', () => {
     expect(localToday(new Date(2026, 0, 5))).toBe('2026-01-05');
   });
   it('libelles de couverture lisibles, doublons et messages de regles du contrat 0.6.0', () => {
-    expect(coverageLabel('*:mtn_momo')).toBe('Tous les pays · MTN Mobile Money'); // sans pack : repli statique, jamais le code
-    expect(coverageLabel('CM:orange_money')).toMatch(/ · Orange Money$/);
-    expect(coverageLabel('CM:moyen_inedit')).toMatch(/ · Moyen inedit$/); // moyen inconnu : le code rendu lisible
+    expect(coverageLabel('*:mtn_momo')).toBe('Tous les pays · Moyen « mtn_momo »'); // sans pack : le code est cite, jamais un libelle invente
+    expect(coverageLabel('CM:orange_money')).toMatch(/ · Moyen « orange_money »$/);
     expect(coverageLabel('CM:orange_money')).not.toContain('CM');
     const packs = [{ country: 'CM', pack_version: '1', methods: [{ code: 'orange_money', label: 'Orange Money' }] }];
     expect(coverageLabel('CM:orange_money', packs)).toMatch(/ · Orange Money$/); // libelle du pack

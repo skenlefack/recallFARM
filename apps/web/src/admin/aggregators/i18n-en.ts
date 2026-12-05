@@ -213,8 +213,6 @@ export const AGG_EN: Record<string, string> = {
   'agg.kind.connexion': 'Connection',
   'agg.kind.solde': 'Balance',
   'agg.kind.paiement_plafonne': 'Capped payment',
-  'agg.step.ok': '{name}: ok',
-  'agg.step.ko': '{name}: failed',
   'agg.step.error.delai': 'timed out',
   'agg.step.error.reseau': 'network',
   'agg.step.error.garde_sortie': 'call blocked by the egress guard',

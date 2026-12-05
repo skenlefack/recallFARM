@@ -16,7 +16,7 @@ import { effectText } from './aggregators/KeepSubscription';
 import { diffRoutes, routingActionLabel } from './aggregators/RoutingJournalCard';
 import { testRateDelay } from './aggregators/TestsCard';
 import { badgeInterval, notificationText, unreadLabel, unreadLive } from './pages/Notifications';
-import { actorText, countryName, methodText } from './aggregators/common';
+import { actorText, countryName, methodText, withTech } from './aggregators/common';
 import { warningText } from './pages/PaymentRouting';
 import { actionLabel } from './aggregators/JournalCard';
 import { AGG_EN, AGG_FR } from './aggregators/i18n';
@@ -1157,11 +1157,11 @@ describe('W-A02-14 : relance d’un remboursement, le choix « garder l’abonne
 /* ------------------------------------------------------------------ revue UX (fidelite et accessibilite) */
 describe('revue UX : textes humains (M3)', () => {
   it('moyens : repli statique puis code lisible, jamais le code brut', () => {
-    expect(methodText('mtn_momo')).toBe('MTN Mobile Money');
-    expect(methodText('orange_money')).toBe('Orange Money');
-    expect(methodText('moyen_inedit')).toBe('Moyen inedit');
+    // aucun libelle en dur : sans pack a portee, le code est cite, jamais un libelle invente
+    expect(methodText('mtn_momo')).toBe('Moyen « mtn_momo »');
     setLocale('en');
-    expect(methodText('carte')).toBe('Bank card');
+    expect(methodText('carte')).toBe('Method “carte”');
+    expect(Object.keys(AGG_FR).filter((k) => /^method\.(?!unknown)/.test(k))).toEqual([]);
   });
 
   it('liste des paiements et fiche : moyen en clair, nom de l’agregateur, statut du remboursement, reference technique en fin de fiche', async () => {
@@ -1216,11 +1216,11 @@ describe('revue UX : champs en erreur et focus (M5)', () => {
     const method = screen.getByLabelText('Moyen de la route 4');
     const agg = screen.getByLabelText('Agrégateur de la route 4');
     expect(method).toHaveAttribute('aria-invalid', 'true');
-    expect(method).toHaveAttribute('aria-describedby', 'routing-errors');
+    expect(method).toHaveAttribute('aria-describedby', 'routing-err-' + method.id.split('-')[1] + '-method'); // message propre au champ
+    expect(document.getElementById(method.getAttribute('aria-describedby')!)).toHaveTextContent(/Route 4 : le moyen est requis/);
     expect(agg).toHaveAttribute('aria-invalid', 'true');
     expect(method).toHaveFocus(); // premier champ en erreur
     expect(screen.getByLabelText('Pays de la route 4')).not.toHaveAttribute('aria-invalid');
-    expect(document.getElementById('routing-errors')).not.toBeNull();
     await user.selectOptions(method, 'carte'); // corrige : plus en erreur
     expect(method).not.toHaveAttribute('aria-invalid');
     expect(agg).toHaveAttribute('aria-invalid', 'true');
@@ -1287,12 +1287,14 @@ describe('revue UX : feuilles de style (B1, M1, M2, m4)', () => {
     expect(c).toMatch(/\.list-rows > li > \.btn \{[^}]*flex-basis: 100%/);
   });
 
-  it('M1 : sur mobile le titre passe a la ligne sur sa propre ligne et le sous-titre est masque', () => {
+  it('M1 : sur mobile le titre long passe a la ligne sur sa propre ligne, le sous-titre tient sur une ligne', () => {
     const c = css('admin.css');
     const mobile = c.slice(c.indexOf('@media (max-width: 640px)'));
     expect(mobile).toMatch(/\.header-title \{[^}]*flex-basis: 100%/);
     expect(mobile).toMatch(/\.header-title h1 \{[^}]*white-space: normal/);
-    expect(mobile).toMatch(/\.header-sub \{[^}]*display: none/);
+    expect(mobile).toMatch(/\.header-sub \{[^}]*-webkit-line-clamp: 1/);
+    expect(mobile).not.toMatch(/\.header-sub \{[^}]*display: none/); // le sous-titre n'est plus masque
+    expect(t('route.title')).toBe('Routage des paiements'); // titres longs gardes (WCAG 2.4.2), CSS les replie
   });
 
   it('M2 : contrastes AA des jetons corriges (texte 4,5 minimum)', () => {
@@ -1302,7 +1304,19 @@ describe('revue UX : feuilles de style (B1, M1, M2, m4)', () => {
     expect(ratio(token('coral-700'), token('coral-50'))).toBeGreaterThanOrEqual(4.5); // pastille critique
     expect(ratio(token('amber-700'), '#FFFFFF')).toBeGreaterThanOrEqual(4.5);
     expect(ratio('#0670C2', '#FFFFFF')).toBeGreaterThanOrEqual(4.5); // bouton principal
-    expect(css('admin.css')).toMatch(/\.btn-primary \{\s*background: #0670c2/);
+    expect(ratio(token('blue-primary'), '#FFFFFF')).toBeGreaterThanOrEqual(4.5); // bouton principal : jeton, plus de couleur en dur
+    expect(css('admin.css')).toMatch(/\.btn-primary \{\s*background: var\(--blue-primary\)/);
+    expect(css('tokens.css')).toMatch(/--sh-primary: 0 6px 16px rgba\(6, 112, 194/); // l'ombre suit le fond
+    // echelle conservee : text-2 < text-3 < text-4 en luminance, ambre 700 et 800 distincts, inactif plus clair que text-4
+    expect(lum(token('text-2'))).toBeLessThan(lum(token('text-3')));
+    expect(lum(token('text-3'))).toBeLessThan(lum(token('text-4')));
+    expect(ratio(token('text-3'), '#FFFFFF')).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(token('text-3'), '#F3F1EA')).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(token('amber-700'), token('amber-800'))).toBeGreaterThanOrEqual(1.5);
+    expect(lum(token('text-disabled'))).toBeGreaterThan(lum(token('text-4')));
+    expect(css('admin.css')).toMatch(/\.btn-ghost:disabled \{\s*color: var\(--text-disabled\)/);
+    expect(css('admin.css')).toMatch(/\.link-btn:disabled \{\s*color: var\(--text-disabled\)/);
+    expect(css('admin.css')).not.toMatch(/word-break: break-all/);
     expect(ratio('#2A1D14', token('amber-600'))).toBeGreaterThanOrEqual(4.5); // pastille ambre
     expect(ratio('#2A0F08', token('coral-600'))).toBeGreaterThanOrEqual(4.5);
   });
@@ -1319,5 +1333,93 @@ describe('revue UX : feuilles de style (B1, M1, M2, m4)', () => {
     expect(t('route.save.title')).toBe('Enregistrer le routage ?');
     expect(t('padm.refund.title')).toBe('Rembourser ce paiement ?');
     expect(t('agg.create.mask.title')).toBe('Remplacer le connecteur du fichier ?');
+  });
+});
+
+describe('contre-revue : libelles des packs, jetons, champs (M1, M2, minors)', () => {
+  const packsView = (label: string) =>
+    routingView({
+      countries: [{ country: 'CM', pack_version: '9', methods: [{ code: 'mtn_momo', label }, { code: 'orange_money', label: 'Orange (pack)' }] }],
+    });
+  const withPackRouting = (label: string): Transport => {
+    const base = mockTransport;
+    return async (m, u, i) => {
+      if (m === 'GET' && u.endsWith('/admin/payment-routing')) {
+        const real = (await (await base(m, u, i)).json()) as object;
+        return json(200, { ...real, ...packsView(label), source: 'base', routes: [], file_routing: [], warnings: [] });
+      }
+      return base(m, u, i);
+    };
+  };
+
+  it('les moyens portent le libelle du pack, le meme partout (paiements, agregateurs, fiche, test, creation, routage)', async () => {
+    setTransport(withPackRouting('MoMo du pack'));
+    const user = userEvent.setup();
+    openAdmin('/admin/paiements');
+    await waitFor(() => expect(screen.getByRole('table', { name: 'Liste des paiements' }).textContent).toMatch(/MoMo du pack/));
+    expect(screen.getByRole('table', { name: 'Liste des paiements' }).textContent).not.toMatch(/MTN Mobile Money/);
+    logout();
+    login('u-super');
+    setTransport(withPackRouting('MoMo du pack'));
+    openAdmin('/admin/agregateurs');
+    const nokash = within(await screen.findByRole('table', { name: /agrégateurs de paiement/i })).getByRole('row', { name: /NOKASH/ });
+    await waitFor(() => expect(nokash.textContent).toMatch(/MoMo du pack/));
+    await user.click(screen.getByRole('button', { name: 'Nouvel agrégateur' }));
+    const dlg = await screen.findByRole('dialog');
+    await user.selectOptions(await within(dlg).findByLabelText('Modèle'), 'nokash');
+    await waitFor(() => expect(dlg.textContent).toMatch(/Moyens : MoMo du pack/));
+  });
+
+  it('aucun libelle de moyen n’est ecrit dans le code : sources sans « Mobile Money » ni cles method.*', () => {
+    const files = import.meta.glob(['./**/*.ts', './**/*.tsx', '!./**/*.test.ts', '!./**/*.test.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const hits = Object.entries(files).filter(([, src]) => /Mobile Money|'method\.(mtn|orange|carte|wave)/.test(src)).map(([f]) => f);
+    expect(hits).toEqual([]);
+  });
+
+  it('les graphiques n’ecrivent plus #7D93A8 : la legende et les axes suivent le jeton', () => {
+    const src = readFileSync('src/components/charts.tsx', 'utf8');
+    expect(src).not.toMatch(/7D93A8/i);
+    expect(src).toMatch(/var\(--text-4\)/);
+  });
+
+  it('les cles des requetes de paiement sont dans un module partage, pas exportees par une page', () => {
+    expect(readFileSync('src/admin/pages/Aggregators.tsx', 'utf8')).not.toMatch(/export const AGGREGATORS_KEY/);
+    expect(readFileSync('src/admin/pages/Payments.tsx', 'utf8')).not.toMatch(/from '\.\/Aggregators'/);
+    for (const dead of ['agg.step.ok', 'agg.step.ko', 'padm.detail.id', 'agg.detail.ref']) expect(AGG_FR[dead], dead).toBeUndefined();
+  });
+
+  it('routage : chaque champ en erreur a son message ; corriger le champ retire sa marque et son message, y compris « doublon »', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/routage');
+    await screen.findByRole('table', { name: /routes de paiement par pays/i });
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+    await user.selectOptions(screen.getByLabelText('Pays de la route 4'), 'CM');
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 4'), 'orange_money');
+    await user.selectOptions(screen.getByLabelText('Agrégateur de la route 4'), 'nokash'); // meme route que la 3
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
+    const agg = screen.getByLabelText('Agrégateur de la route 4');
+    expect(agg).toHaveAttribute('aria-invalid', 'true');
+    const msg = document.getElementById(agg.getAttribute('aria-describedby')!)!;
+    expect(msg).toHaveTextContent(/Route 4 : la même route .* existe déjà/);
+    expect(screen.getByLabelText('Pays de la route 4')).not.toHaveAttribute('aria-describedby');
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 4'), 'carte'); // la route n'est plus un doublon
+    expect(agg).not.toHaveAttribute('aria-invalid');
+    expect(agg).not.toHaveAttribute('aria-describedby');
+    expect(screen.queryByText(/existe déjà/)).not.toBeInTheDocument();
+  });
+
+  it('fiche agregateur : le nom technique n’est repete que s’il differe du libelle', async () => {
+    openAdmin('/admin/agregateurs/nokash');
+    await screen.findByRole('heading', { name: 'Secrets' });
+    expect(screen.queryByText('Currency (currency)')).not.toBeInTheDocument();
+    expect(screen.getByText('Currency')).toBeInTheDocument();
+    expect(withTech('Currency', 'currency')).toBe('Currency');
+    expect(withTech('Identifiant marchand', 'merchant')).toBe('Identifiant marchand (merchant)');
+  });
+
+  it('lecture seule d’une ligne fichier : la raison est restituee, en texte secondaire', async () => {
+    openAdmin('/admin/agregateurs');
+    const file = within(await screen.findByRole('table', { name: /agrégateurs de paiement/i })).getByRole('row', { name: /campay/ });
+    expect(within(file).getByText(/Lecture seule : défini dans la configuration du serveur/)).toHaveClass('muted');
   });
 });

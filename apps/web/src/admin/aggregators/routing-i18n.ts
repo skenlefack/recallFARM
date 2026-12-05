@@ -5,7 +5,7 @@ import { REFUND_EN, REFUND_FR } from './refund-i18n';
 /** Textes du routage, de l'arret global, de la creation depuis un modele et du remboursement manuel (ADR-017, W-03). Fusionnes dans AGG_FR et AGG_EN. */
 export const ROUTING_FR: Record<string, string> = {
   'route.nav': 'Routage',
-  'route.title': 'Routage',
+  'route.title': 'Routage des paiements',
   'route.subtitle': 'Qui encaisse, par pays et moyen',
   'route.denied.title': 'Accès réservé',
   'route.denied.body': 'Le routage des paiements est réservé à l’administration de la plateforme.',
@@ -178,7 +178,7 @@ export const ROUTING_FR: Record<string, string> = {
   'route.journal.line': '{country} · {method} → {aggregator} (priorité {priority}, poids {weight}{off})',
   'route.journal.off': ', désactivée',
   'agg.masks': 'Remplace le connecteur du fichier',
-  'agg.file.readonly': 'Lecture seule.',
+  'agg.file.readonly': 'Lecture seule : défini dans la configuration du serveur.',
   'agg.unavailable.descripteur_invalide': 'Descripteur actif refusé au chargement',
   'agg.create.code.taken': 'Ce code est déjà pris par un agrégateur de la base (même archivé) : choisissez-en un autre.',
   'agg.create.mask.title': 'Remplacer le connecteur du fichier ?',
@@ -197,7 +197,7 @@ export const ROUTING_FR: Record<string, string> = {
 
 export const ROUTING_EN: Record<string, string> = {
   'route.nav': 'Routing',
-  'route.title': 'Routing',
+  'route.title': 'Payment routing',
   'route.subtitle': 'Who collects, by country and method',
   'route.denied.title': 'Restricted access',
   'route.denied.body': 'Payment routing is restricted to platform administration.',
@@ -370,7 +370,7 @@ export const ROUTING_EN: Record<string, string> = {
   'route.journal.line': '{country} · {method} → {aggregator} (priority {priority}, weight {weight}{off})',
   'route.journal.off': ', disabled',
   'agg.masks': 'Replaces the file connector',
-  'agg.file.readonly': 'Read only.',
+  'agg.file.readonly': 'Read only: defined in the server configuration.',
   'agg.unavailable.descripteur_invalide': 'Active descriptor refused at load',
   'agg.create.code.taken': 'This code is already taken by an aggregator in the database (even archived): choose another.',
   'agg.create.mask.title': 'Replace the file connector?',

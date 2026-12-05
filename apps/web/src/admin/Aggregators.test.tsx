@@ -133,13 +133,13 @@ describe('liste des agregateurs', () => {
 describe('fiche d’un agregateur', () => {
   it('montre parametres, etat des secrets (jamais la valeur), URL de rappel, IP et hotes', async () => {
     await openDetail('nokash');
-    expect(screen.getByText('Merchant (merchant)')).toBeInTheDocument(); // libelle humain, nom technique en second
+    expect(screen.getByText('Merchant')).toBeInTheDocument(); // libelle humain ; le nom technique n'est repete que s'il differe
     expect(screen.getByText('recallfarm')).toBeInTheDocument();
     const secrets = screen.getByRole('heading', { name: 'Secrets' }).closest('section')!;
-    expect(within(secrets).getByText('(i_space_key)')).toBeInTheDocument();
+    expect(within(secrets).getByText('I space key')).toBeInTheDocument(); // libelle humain ; nom technique seulement s'il differe
     expect(within(secrets).getByText(/se termine par a1b2/)).toBeInTheDocument();
     expect(within(secrets).getByText(/génération 3 en attente/)).toBeInTheDocument();
-    expect(within(secrets).getByText('(x_nk_integration)')).toBeInTheDocument();
+    expect(within(secrets).getByText('X nk integration')).toBeInTheDocument();
     expect(within(secrets).getByText(/Variable du serveur/)).toBeInTheDocument();
     expect(screen.getByTestId('agg-url-payment')).toHaveTextContent('https://api.recallfarm.example/v1/connectors/nokash/payment');
     expect(screen.getByText('196.200.10.20')).toBeInTheDocument();
