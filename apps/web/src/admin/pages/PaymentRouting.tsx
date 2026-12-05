@@ -209,6 +209,31 @@ export default function PaymentRouting() {
   const lostSig = lost.join('|');
   // une confirmation ne vaut que pour la liste qui etait affichee
   useEffect(() => setAccept(false), [lostSig]);
+  // apres toute modification des lignes (edition, suppression) : les marques « doublon » qui ne valent plus et les erreurs d'une ligne retiree disparaissent
+  useEffect(() => {
+    if (invalid.size === 0 && errors.length === 0) return;
+    const keys = new Set(rows.map((r) => r.key));
+    const dupKeys = new Set(duplicateRoutes(rows).map((n) => rows[n - 1].key));
+    const gone = new Set<string>();
+    for (const [k, ids] of invalid) {
+      const rk = Number(k.split(':')[0]);
+      for (const id of ids) if (!keys.has(rk) || (id.endsWith('-dup') && !dupKeys.has(rk))) gone.add(id);
+    }
+    for (const e of errors) {
+      const m = /^routing-err-(\d+)-/.exec(e.id);
+      if (m && !keys.has(Number(m[1]))) gone.add(e.id);
+    }
+    if (gone.size === 0) return;
+    setInvalid((prev) => {
+      const next = new Map<string, string[]>();
+      for (const [k, ids] of prev) {
+        const left = ids.filter((id) => !gone.has(id));
+        if (left.length > 0) next.set(k, left);
+      }
+      return next;
+    });
+    setErrors((prev) => prev.filter((e) => !gone.has(e.id)));
+  }, [rows, invalid, errors]);
   const countries = view?.countries ?? [];
 
   const save = useMutation({
