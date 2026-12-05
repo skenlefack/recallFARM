@@ -567,7 +567,7 @@
     transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s, color 0.15s;
   }
   .btn-primary {
-    background: #0670c2; /* AA avec texte blanc : 5,1 (var(--blue-500) : 4,1) */
+    background: var(--blue-primary); /* AA avec texte blanc : 5,1 */
     color: #fff;
     font-weight: 600;
     box-shadow: var(--sh-primary);
@@ -591,7 +591,7 @@
     color: var(--blue-550);
   }
   .btn-ghost:disabled {
-    color: var(--text-4);
+    color: var(--text-disabled);
   }
   .btn-danger {
     background: var(--coral-700);
@@ -634,7 +634,7 @@
     font-size: inherit;
   }
   .link-btn:disabled {
-    color: var(--text-4);
+    color: var(--text-disabled);
     text-decoration: none;
   }
   .quiet-link {
@@ -1411,13 +1411,18 @@
     flex-wrap: wrap;
     align-items: flex-start;
   }
+  .notif-actions {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
   .list-rows > li > span {
     min-width: 0;
     overflow-wrap: anywhere;
   }
   .list-rows .mono {
     overflow-wrap: anywhere;
-    word-break: break-all;
   }
   .list-rows > div:last-child,
   .list-rows > li:last-child {
@@ -2041,7 +2046,10 @@
       overflow-wrap: anywhere;
     }
     .header-sub {
-      display: none;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 1;
+      overflow: hidden;
     }
     /* listes a deux colonnes : tout passe a la ligne, les URL longues se coupent, le bouton prend sa propre ligne */
     .list-rows > li > .btn {
