@@ -1,4 +1,4 @@
-// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.6.3) : structure, securite par role,
+// Q-02 : contrat du fragment docs/contracts/paiement-agregateurs.openapi.json (0.6.4) : structure, securite par role,
 // DTO stricts, secrets en ecriture seule, argent en entier, codes PAY-* de l'ADR documentes, charges utiles
 // valides/invalides contre les schemas du fragment.
 import { test } from 'node:test';
@@ -14,9 +14,9 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) =>
   Object.entries(item).filter(([m]) => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map(([method, op]) => ({ path, method, op })));
 const label = ({ method, path }) => `${method.toUpperCase()} ${path}`;
 
-test('structure : OpenAPI 3.1, version 0.6.3, operationId uniques, 34 operations', () => {
+test('structure : OpenAPI 3.1, version 0.6.4, operationId uniques, 34 operations', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.6.3');
+  assert.equal(F.info.version, '0.6.4');
   const ids = OPS.map((o) => o.op.operationId);
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.every(Boolean));
@@ -378,5 +378,35 @@ test('0.6.3 : une relance garde le choix keep_subscription de la premiere demand
   assert.deepEqual(V.errors(choice, schema('AdminPaymentView')), []);
   assert.deepEqual(V.errors(choice, schema('PaymentRefundView')), []);
   assert.ok(V.errors({ refund: { keep_subscription: 'oui', keep_reason: null } }, schema('AdminPaymentView')).length > 0);
-  assert.equal(F['x-changelog'][0].version, '0.6.3');
+  assert.ok(F['x-changelog'].find((x) => x.version === '0.6.3'));
+});
+
+// ---- 0.6.4 (BE-16, m-6 : essai paye du meme id en vol) ----
+test('0.6.4 : paiement_plafonne en cours avec le meme id : 409 PAY-AGG-TEST-IN-PROGRESS (details.payment_id), place dans l ordre des controles', () => {
+  const r409 = op('PaymentAggregatorTests_run').responses['409'];
+  const d = r409.description;
+  assert.match(d, /PAY-AGG-ID/);
+  assert.match(d, /PAY-AGG-TEST-IN-PROGRESS/);
+  assert.match(d, /PAY-IDEMPOTENCY/);
+  assert.match(d, /AVANT tout appel/, 'le paiement est la reservation, engagee avant l appel');
+  assert.match(d, /reprise par l'exploitation/, 'risque restant documente');
+  // Ordre : rapport enregistre / PAY-AGG-ID < 429 < 404 < 422 du mode < 409 sur paiement existant < PAY-SUSPENDED < insertion simultanee < plafond journalier.
+  const ordre = d.slice(d.indexOf('Ordre :'));
+  const at = (s) => { const i = ordre.indexOf(s); assert.ok(i >= 0, s); return i; };
+  const seq = ['409 PAY-AGG-ID', '429', '404', 'plafond du mode', 'PAY-AGG-TEST-IN-PROGRESS sur un paiement existant', 'PAY-SUSPENDED', 'insertion simultanee', 'plafond journalier'].map(at);
+  assert.deepEqual([...seq].sort((a, b) => a - b), seq, 'ordre des controles');
+  assert.deepEqual(r409.content['application/json'].schema.oneOf.map((s) => s.$ref),
+    ['#/components/schemas/AggregatorTestInProgressErrorView', '#/components/schemas/ErrorView']);
+  const pid = '3f2c8a1e-5b7d-4c9e-8a10-2b3c4d5e6f70';
+  const e = { error: { code: 'CONFLICT', message: 'Ce paiement de test est en cours. Relancez dans quelques secondes pour lire son résultat.', details: { rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: pid } } };
+  assert.deepEqual(V.errors(e, schema('AggregatorTestInProgressErrorView')), []);
+  assert.deepEqual(V.errors(e, schema('ErrorView')), [], 'compatible ErrorView');
+  assert.ok(V.errors({ error: { ...e.error, details: { rule: 'PAY-AGG-TEST-IN-PROGRESS' } } }, schema('AggregatorTestInProgressErrorView')).length > 0, 'payment_id requis');
+  assert.ok(V.errors({ error: { ...e.error, details: { rule: 'PAY-AGG-TEST-IN-PROGRESS', payment_id: 'abc' } } }, schema('AggregatorTestInProgressErrorView')).length > 0, 'payment_id UUID v4');
+  assert.ok(V.errors({ error: { ...e.error, details: { rule: 'PAY-AGG-ID', payment_id: pid } } }, schema('AggregatorTestInProgressErrorView')).length > 0, 'regle fixe');
+  assert.ok(V.errors({ error: { ...e.error, code: 'BUSINESS_RULE' } }, schema('AggregatorTestInProgressErrorView')).length > 0, 'code CONFLICT');
+  const c = F['x-changelog'][0];
+  assert.equal(c.version, '0.6.4');
+  assert.equal(c.breaking, false);
+  assert.match(c.changes.join(' '), /initie/);
 });
