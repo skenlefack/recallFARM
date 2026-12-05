@@ -84,6 +84,8 @@ s'affiche sous le champ.
 | Clé | Défaut | Rôle |
 |---|---|---|
 | `API_BASE_URL` | `http://10.0.2.2:8080/v1` | base de l'API (gateway) |
+| `APP_VERSION` | `0.2.0` (= `version:` de pubspec sans build, test `app_version_test`) | version envoyée dans `X-RF-App-Version` (MS-05) |
+| `UPDATE_URL` | fiche Play Store `app.recallfarm.recallfarm` | lien « Mettre à jour » si le 426 ne donne pas `update_url` |
 
 ### Polices (embarquées, ADR-008)
 Bricolage Grotesque (titres 600/700/800), IBM Plex Sans (texte 400–700) et IBM Plex Mono (chiffres
@@ -192,6 +194,18 @@ calculé » sous les œufs, comme la maquette), puce RFID, `subject_ref`, et les
   (repli Découverte) ; « maintenant » ne peut pas être antérieur à la dernière heure serveur vue (en-tête `Date`).
 - **Compte provisoire** : « Continuer hors ligne » crée un utilisateur local (UUID) ; tout fonctionne en local ;
   la vérification OTP ultérieure envoie `provisional_user_id`, puis la file est poussée.
+- **Version minimale (MS-05, lot P1.4, avant `TRIAL_ENFORCEMENT=on`)** : chaque requête porte
+  `X-RF-App-Version` (version de pubspec sans build) et `X-RF-App-Platform` (`android`/`ios`). Une réponse
+  **426** ou `details.rule = APP-VERSION-UNSUPPORTED` ferme `VersionGate` (`lib/core/version/`), état gardé en
+  kv `app.version_gate` (survit au redémarrage hors ligne, oublié quand la version installée change). La synchro
+  passe en phase `upgradeRequired` : rien n'est envoyé sauf une sonde `GET /me` par cycle (minuteur, retour
+  réseau, reprise) ; **la file n'est jamais touchée** (ni rejet, ni tentative, ni abandon, y compris pour une
+  action en file qui reçoit 426) ; la sonde acceptée rouvre la porte et le cycle continue. L'écran « Mettez à jour
+  RecallFarm » est **poussé par-dessus** l'écran courant (jamais de `go` : une saisie en cours reste intacte),
+  affiché d'abord au démarrage d'une version refusée ; « Plus tard » (ou retour système) le masque jusqu'au
+  prochain lancement, la saisie hors ligne continue. Pastille « Mise à jour requise », bandeau « N saisies seront
+  envoyées après la mise à jour. » (ouvre l'écran). `VersionGate.shared` est l'instance par défaut du client, de
+  la synchro et du routeur : `main.dart` n'a rien à câbler.
 
 ## 5. Écrans
 
@@ -259,6 +273,10 @@ plafonnée à 1,3 et mises en page testées à 360×640 (test `form_renderer_tes
 - `health_events` n'ont pas de `farm_id` (rattachement par le sujet).
 - `GET /plans` : lignes `{code|plan, monthly|price_monthly (Money ou nombre), yearly…, features[]}` ; repli sur
   les packs (`plan`, `plan_price`) hors ligne.
+- Version minimale (MS-05, Q-MS05-01, demande à l'architecte dans `docs/plan/requests.md`) : en-têtes
+  `X-RF-App-Version: x.y.z`, `X-RF-App-Platform: android|ios` ; refus = HTTP 426, ErrorView `BUSINESS_RULE`,
+  `details {rule: APP-VERSION-UNSUPPORTED, min_version, platform, update_url?}`, sur toutes les routes `/v1`
+  dont `GET /v1/me` (sonde).
 
 ## 8. Vérifications au premier `flutter analyze` / `flutter test`
 

@@ -90,6 +90,22 @@ void main() {
     expect(api.count('GET', '/sync/pull'), 0);
   });
 
+  test('426 to the manifest pulled before the push (gate closed by the client): no push body is sent', () async {
+    await setUpEngine((m, p, b) async {
+      if (p == '/params/public-key') {
+        await gate.require(minVersion: '0.3.0'); // what ApiClient's interceptor does on the 426
+        throw _upgrade();
+      }
+      return ok(m, p, b);
+    });
+    await addBatch();
+    expect(await engine.sync(manual: true), isFalse);
+    expect(engine.phase, SyncPhase.upgradeRequired);
+    expect(api.count('POST', '/sync/push'), 0);
+    expect(gate.minVersion, '0.3.0', reason: 'the minimum already known is kept');
+    expect((await db.pendingChanges()).single.attempts, 0);
+  });
+
   test('pull answered 426 (empty queue): phase upgradeRequired', () async {
     await setUpEngine((m, p, b) => p == '/sync/pull' ? throw _upgrade() : ok(m, p, b));
     expect(await engine.sync(), isFalse);

@@ -281,6 +281,8 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       }
       // No manifest stored for the farm (update of an existing install): pulled before anything else (ENGINES.md §4.6).
       if (await params.lastManifest(session.farmId) == null) await _pullManifestFirst();
+      // MS-05: a 426 answered to the manifest (swallowed there) already closed the gate: no push body in 2G.
+      if (versionGate.required) throw _versionRefused();
       await _push();
       final deferred = await _replayActions();
       await _pull();
@@ -350,6 +352,9 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
   }
+
+  static ApiException _versionRefused() => ApiException(
+      code: 'BUSINESS_RULE', message: 'app version refused', status: 426, details: const {'rule': VersionGate.rule});
 
   // ------------------------------------------------------------------ push
 
