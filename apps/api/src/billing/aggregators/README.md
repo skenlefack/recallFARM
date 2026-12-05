@@ -82,7 +82,8 @@ et lie a `PAYMENT_INTEGRITY`. Audit `secret_defini` / `secret_importe` `{nom, ge
 payment_aggregator_tests_request_id_key`, meme nom que la contrainte en ligne : jamais deux index), ce qui couvre une copie de `rf_backup_payment` laissee
 par l'ancien `down` (e2e `payment-aggregators-migration`, up/down/up). Mais une base de dev qui a joue l'ancienne 021 et ne l'a jamais annulee ne la rejoue
 pas : `GET|POST /tests` y echouent (colonne absente). **Recreer les bases de dev anterieures a d2ace22** (`make clean && make up && make seed`), ou
-`npm run migration:revert` jusqu'a la 020 puis `npm run migration:run`. Aucune base de recette ni de production n'a joue l'ancienne version.
+`npm run migration:revert` jusqu'a la 020 puis `npm run migration:run`. Toute base partagee (recette) qui aurait joue la 021 avant d2ace22 est
+dans le meme cas : a verifier par l'exploitation (`SELECT 1 FROM information_schema.columns WHERE table_name = 'payment_aggregator_tests' AND column_name = 'request_id'`).
 
 ## Notes
 - L'etat `abandonnee` du workflow de version n'existe que parce que le moteur exige un etat final : aucune transition n'y mene.
