@@ -91,6 +91,22 @@ describe('refund: the keep choice is recorded at the first request', () => {
     expect(u.updates.find(([sql]) => /subscription_effect/.test(sql))![1][2]).toBe(true);
   });
 
+  it('m-4: a refund already rembourse, asked again: the same answer without any call; a different keep_subscription is 409 PAY-REFUND-KEEP-CHANGED', async () => {
+    const p = confirmed({ refund: { id: 'r1', status: 'rembourse', keep_subscription: true, keep_reason: 'Geste' } });
+    p.status = 'rembourse';
+    const t = setup(p);
+    await expect(t.svc.refund(user, 'p1', 'Relance', { keep_subscription: false })).rejects.toMatchObject({
+      extra: { details: { rule: 'PAY-REFUND-KEEP-CHANGED', recorded: { keep_subscription: true, keep_reason: 'Geste' } } },
+    });
+    await expect(t.svc.refund(user, 'p1', 'Relance', {})).resolves.toBeDefined();
+    await expect(t.svc.refund(user, 'p1', 'Relance', { keep_subscription: true, keep_reason: 'Autre' })).resolves.toBeDefined();
+    expect(t.provider.refund).not.toHaveBeenCalled();
+    // an old refunded row without any refund record: nothing to compare, the plain replay
+    const old = confirmed();
+    old.status = 'rembourse';
+    await expect(setup(old).svc.refund(user, 'p1', 'Relance', { keep_subscription: true, keep_reason: 'x' })).resolves.toBeDefined();
+  });
+
   it('a refund that is not confirmed yet touches no subscription; one already finished by someone else is not applied twice', async () => {
     const pending = setup(confirmed(), { status: 'inconnu' });
     await pending.svc.refund(user, 'p1', 'Double paiement constate', {}).catch(() => undefined);

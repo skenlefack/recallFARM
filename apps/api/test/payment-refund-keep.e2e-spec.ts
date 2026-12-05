@@ -45,6 +45,12 @@ describe('BE-A02-15: the recorded keep choice', () => {
     const view = (await s.http.get(`/v1/admin/payments/${id}`).set(as(A)).expect(200)).body;
     expect(view.refund).toMatchObject({ keep_subscription: true, keep_reason: 'Geste commercial' });
     expect(view.subscription_effect.kind).toBe('droits_gardes');
+    // m-4: refunded, asked again with the other choice: 409 PAY-REFUND-KEEP-CHANGED like the manual path; without the field, the same answer
+    const changed = await refund(id, { reason: 'Encore une fois', keep_subscription: false });
+    expect(changed.status).toBe(409);
+    expect(changed.body.error.details).toEqual({ rule: 'PAY-REFUND-KEEP-CHANGED', recorded: { keep_subscription: true, keep_reason: 'Geste commercial' } });
+    const replay = await refund(id, { reason: 'Encore une fois' }).expect(200);
+    expect(replay.body.subscription_effect).toEqual(r.body.subscription_effect);
   });
 
   it('a retry with false after true (and true after false): 409 PAY-REFUND-KEEP-CHANGED with details.recorded; nothing is refunded', async () => {
