@@ -162,7 +162,7 @@ export default function PaymentRouting() {
   const [baseGen, setBaseGen] = useState<number | null>(null);
   const [kept, setKept] = useState(false);
   /** Messages d'erreur de saisie : chacun a son identifiant, repris par aria-describedby du champ concerne. */
-  const [errors, setErrors] = useState<{ id: string; text: string }[]>([]);
+  const [errors, setErrors] = useState<{ id: string; key: number; msgKey: string }[]>([]);
   /** Champs en erreur apres un essai d'enregistrement : « <cle de ligne>:<champ> ». */
   const [invalid, setInvalid] = useState<Map<string, string[]>>(new Map());
   const [saving, setSaving] = useState(false);
@@ -308,13 +308,14 @@ export default function PaymentRouting() {
   };
   const ask = () => {
     // chaque probleme a son identifiant ; le champ concerne le reference par aria-describedby (pas une liste globale)
-    const items: { id: string; text: string; field: string; key: number }[] = [];
-    rows.forEach((r, i) => routeProblems(r).forEach((k) => {
+    // le numero « Route N » est calcule a l'affichage (la ligne peut changer de rang quand une autre est retiree)
+    const items: { id: string; msgKey: string; field: string; key: number }[] = [];
+    rows.forEach((r) => routeProblems(r).forEach((k) => {
       const field = k.replace('route.error.', '');
-      items.push({ id: `routing-err-${r.key}-${field}`, text: t('route.error.line', { n: String(i + 1), msg: t(k) }), field, key: r.key });
+      items.push({ id: `routing-err-${r.key}-${field}`, msgKey: k, field, key: r.key });
     }));
-    duplicateRoutes(rows).forEach((n) => items.push({ id: `routing-err-${rows[n - 1].key}-dup`, text: t('route.error.line', { n: String(n), msg: t('route.error.duplicate') }), field: 'aggregator', key: rows[n - 1].key }));
-    setErrors(items.map(({ id, text }) => ({ id, text })));
+    duplicateRoutes(rows).forEach((n) => items.push({ id: `routing-err-${rows[n - 1].key}-dup`, msgKey: 'route.error.duplicate', field: 'aggregator', key: rows[n - 1].key }));
+    setErrors(items.map(({ id, key, msgKey }) => ({ id, key, msgKey })));
     const bad = new Map<string, string[]>();
     for (const it of items) bad.set(`${it.key}:${it.field}`, [...(bad.get(`${it.key}:${it.field}`) ?? []), it.id]);
     setInvalid(bad);
@@ -538,7 +539,7 @@ export default function PaymentRouting() {
                 <ul>
                   {errors.map((e) => (
                     <li key={e.id} id={e.id}>
-                      {e.text}
+                      {t('route.error.line', { n: String(rows.findIndex((r) => r.key === e.key) + 1), msg: t(e.msgKey) })}
                     </li>
                   ))}
                 </ul>

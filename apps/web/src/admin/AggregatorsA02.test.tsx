@@ -1389,8 +1389,8 @@ describe('contre-revue : libelles des packs, jetons, champs (M1, M2, minors)', (
   it('aucun libelle de moyen n’est ecrit dans le code : sources de src/** sans « Mobile Money » ni cles method.* (mocks et texte marketing exclus)', () => {
     const files = import.meta.glob(['../**/*.ts', '../**/*.tsx', '!../**/*.test.ts', '!../**/*.test.tsx', '!../mocks/**', '!../pages/public/Home.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
     expect(Object.keys(files).length).toBeGreaterThan(50);
-    const hits = Object.entries(files).filter(([, src]) => /Mobile Money|'method\.(mtn|orange|carte|wave)/.test(src)).map(([f]) => f);
-    expect(hits).toEqual([]);
+    const hits = Object.entries(files).filter(([, src]) => /Mobile Money/.test(src) || /Orange Money|MoMo|\bWave\b|Moov|Airtel|'method\.(mtn|orange|carte|wave)/i.test(src)).map(([f]) => f);
+    expect(hits, hits.join(' ')).toEqual([]);
   });
 
   it('les graphiques n’ecrivent plus #7D93A8 : la legende et les axes suivent le jeton', () => {
@@ -1452,6 +1452,7 @@ describe('contre-revue 2 : support, doublons, composants', () => {
     await user.click(within(table).getAllByRole('button', { name: /Détails du paiement/ })[0]);
     const fiche = await screen.findByRole('dialog');
     expect(fiche.textContent).not.toMatch(/«|mtn_momo|orange_money/);
+    expect(fiche.textContent).toMatch(/Mtn momo|Orange money/); // repli lisible aussi dans la fiche
   });
 
   it('admin : pendant le chargement des packs la cellule montre « — », jamais le code', async () => {
@@ -1464,6 +1465,12 @@ describe('contre-revue 2 : support, doublons, composants', () => {
     openAdmin('/admin/paiements');
     const table = await screen.findByRole('table', { name: 'Liste des paiements' });
     expect(table.textContent).not.toMatch(/mtn_momo|orange_money|Mtn momo|Orange money/);
+    // la colonne « Moyen » vaut exactement « — » avant la fin du chargement
+    const col = within(table).getAllByRole('columnheader').findIndex((h) => h.textContent === 'Moyen');
+    expect(col).toBeGreaterThanOrEqual(0);
+    const cells = within(table).getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[col].textContent);
+    expect(cells.length).toBeGreaterThan(0);
+    expect(new Set(cells)).toEqual(new Set(['—']));
     release?.();
     await waitFor(() => expect(table.textContent).toMatch(/MTN Mobile Money/));
   });
@@ -1499,6 +1506,21 @@ describe('contre-revue 2 : support, doublons, composants', () => {
     await user.click(screen.getByRole('button', { name: 'Retirer la route 4' })); // la ligne en erreur disparait : ses erreurs aussi
     expect(screen.queryByText(/Route 4 :/)).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('erreurs de routage : le numero « Route N » suit la ligne quand une autre est retiree', async () => {
+    const user = userEvent.setup();
+    openAdmin('/admin/routage');
+    await screen.findByRole('table', { name: /routes de paiement par pays/i });
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' })); // 5 lignes, la 4e et la 5e sont vides
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 4'), 'carte');
+    await user.selectOptions(screen.getByLabelText('Agrégateur de la route 4'), 'nokash'); // seule la 5e reste en erreur
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
+    expect(await screen.findByText(/Route 5 : le moyen est requis/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retirer la route 3' })); // la 5e devient la 4e
+    expect(screen.getByText(/Route 4 : le moyen est requis/)).toBeInTheDocument();
+    expect(screen.queryByText(/Route 5 :/)).not.toBeInTheDocument();
   });
 
   it('TechName : le nom technique n’est repete que s’il differe', () => {

@@ -69,7 +69,7 @@ export const humanize = (code: string): string => {
   return w ? w[0].toUpperCase() + w.slice(1) : '—';
 };
 
-/** Moyen dont aucun pack a portee ne donne le libelle : le code rendu lisible (« orange_money » -> « Orange money »), jamais un libelle invente. */
+/** Moyen dont aucun pack a portee ne donne le libelle : le code rendu lisible (« code_moyen » -> « Code moyen »), jamais un libelle invente. */
 export const methodText = (code: string): string => humanize(code);
 
 /** Libelle humain suivi du nom technique en texte secondaire, seulement s'il en differe (composant partage). */

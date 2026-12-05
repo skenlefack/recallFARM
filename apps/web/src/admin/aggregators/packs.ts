@@ -19,7 +19,6 @@ export function usePacks(): { countries: CountryMethods[]; loading: boolean } {
   return { countries: q.data ?? [], loading: readable && q.isLoading };
 }
 
-export const useCountries = (): CountryMethods[] => usePacks().countries;
 
 /** Libelle d'un moyen pour une cellule : « — » pendant le chargement des packs, puis le libelle du pack, a defaut le code rendu lisible. */
 export const methodCell = (packs: { countries: CountryMethods[]; loading: boolean }, code: string): string => (packs.loading ? '—' : methodLabel(packs.countries, code));
