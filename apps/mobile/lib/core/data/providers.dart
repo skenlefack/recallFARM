@@ -12,6 +12,7 @@ import '../session/session.dart';
 import '../sync/connectivity_service.dart';
 import '../sync/sync_engine.dart';
 import '../util/dates.dart';
+import '../version/version_gate.dart';
 import 'models.dart';
 import 'reminder_service.dart';
 import 'repository.dart';
@@ -34,6 +35,12 @@ final connectivityProvider =
 final entitlementsProvider =
     ChangeNotifierProvider<EntitlementsService>((ref) => throw UnimplementedError('override in main'));
 final syncEngineProvider = ChangeNotifierProvider<SyncEngine>((ref) => throw UnimplementedError('override in main'));
+
+/// « Update the app » state (MS-05). The shared instance is the one the API client, the sync engine and the
+/// router use by default, so main() needs no override; tests override it. A plain Provider, not a
+/// ChangeNotifierProvider: the gate outlives the scope and must never be disposed by it (listen with
+/// ListenableBuilder).
+final versionGateProvider = Provider<VersionGate>((ref) => VersionGate.shared);
 
 final repositoryProvider = Provider<FarmRepository>((ref) => FarmRepository(ref.watch(localDbProvider)));
 

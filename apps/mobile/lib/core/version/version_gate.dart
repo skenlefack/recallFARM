@@ -3,6 +3,9 @@ import 'package:flutter/foundation.dart';
 import '../db/local_db.dart';
 import 'app_version.dart';
 
+/// Route of the « update the app » screen.
+const String updateRequiredPath = '/update-required';
+
 /// « Update the app » state (MS-05): set when the API answers 426
 /// `APP-VERSION-UNSUPPORTED`, kept in the local database so that it survives a
 /// cold start without network, dropped when the installed version changes.
@@ -95,6 +98,16 @@ class VersionGate extends ChangeNotifier {
     _updateUrl = null;
     await _db?.setKv(kvKey, null, notify: false);
     notifyListeners();
+  }
+
+  /// Back to a fresh, unattached state (tests that use [shared]).
+  @visibleForTesting
+  void resetForTesting() {
+    _db = null;
+    _required = false;
+    _dismissed = false;
+    _minVersion = null;
+    _updateUrl = null;
   }
 
   Future<void> _persist() async {

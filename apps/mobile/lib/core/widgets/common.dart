@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../data/providers.dart';
 import '../i18n/strings.dart';
 import '../sync/sync_engine.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
+import '../version/version_gate.dart' show updateRequiredPath;
 import 'glyphs.dart';
 
 /// Pill button variants of the mock-ups.
@@ -264,6 +266,10 @@ class ConnectionBadge extends ConsumerWidget {
       // neutral: nothing is lost, the farmer has nothing to do
       return _pill(context, context.tr('sync_busy_short'), RfColors.textSoft, RfColors.border);
     }
+    if (phase == SyncPhase.upgradeRequired) {
+      // MS-05: the server refuses this version; entries are kept until the update
+      return _pill(context, context.tr('sync_upgrade_short'), RfColors.amber, RfColors.amberBorder);
+    }
     return const SizedBox.shrink();
   }
 
@@ -297,17 +303,23 @@ class PendingSyncBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final pending = ref.watch(pendingSyncProvider);
-    final busy = ref.watch(syncEngineProvider.select((s) => s.phase == SyncPhase.busy));
+    final phase = ref.watch(syncEngineProvider.select((s) => s.phase));
     if (pending == 0) return const SizedBox.shrink();
-    final key = busy
-        ? (pending == 1 ? 'pending_sync_busy_one' : 'pending_sync_busy_many')
-        : (pending == 1 ? 'pending_sync_one' : 'pending_sync_many');
+    final upgrade = phase == SyncPhase.upgradeRequired;
+    final key = upgrade
+        ? (pending == 1 ? 'pending_sync_upgrade_one' : 'pending_sync_upgrade_many')
+        : phase == SyncPhase.busy
+            ? (pending == 1 ? 'pending_sync_busy_one' : 'pending_sync_busy_many')
+            : (pending == 1 ? 'pending_sync_one' : 'pending_sync_many');
     return Panel(
       dashed: true,
       color: Colors.transparent,
       borderColor: RfColors.border,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      onTap: () => ref.read(syncEngineProvider).sync(manual: true),
+      // MS-05: while the version is refused the banner leads to the update screen.
+      onTap: upgrade
+          ? () => GoRouter.maybeOf(context)?.push(updateRequiredPath)
+          : () => ref.read(syncEngineProvider).sync(manual: true),
       child: Row(
         children: [
           const RfGlyph(Glyph.clock, color: RfColors.cyan, strokeWidth: 1.3),
