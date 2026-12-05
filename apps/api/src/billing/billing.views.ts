@@ -30,6 +30,8 @@ export class PaymentEventView {
   source: 'webhook' | 'statut' | 'operateur' | 'client';
   @ApiPropertyOptional({ type: Boolean, description: 'Administration seulement, toujours true quand present : evenement recu mais non applique (jamais montre au payeur)' }) ignored?: true;
   @ApiPropertyOptional({ enum: ['montant', 'devise'], description: 'Raison du refus (avec ignored)' }) reason?: string;
+  @ApiPropertyOptional({ type: 'object', properties: { amount_minor: { type: 'integer', nullable: true }, currency: { type: 'string', nullable: true } }, description: 'Administration seulement : montant (unite mineure, null si illisible) et devise portes par l’evenement refuse (audit d’un refus pour montant)' })
+  received?: { amount_minor: number | null; currency: string | null };
   @ApiPropertyOptional({
     enum: ['repeat_confirmed', 'late_confirm_after_resolve'],
     description: 'repeat_confirmed : nouveau paiement confirme explicitement malgre un paiement confirme recent (PAY-RECENT) ; late_confirm_after_resolve : confirmation du fournisseur apres une decision « echoue » de l’operateur',
@@ -74,12 +76,28 @@ export class RefundView {
   @ApiPropertyOptional() http_status?: number;
   @ApiPropertyOptional() error?: string;
   @ApiPropertyOptional({ type: PaymentPollView, description: 'Suivi par la requete de statut du remboursement' }) poll?: PaymentPollView;
+  @ApiPropertyOptional({ description: 'Geste commercial enregistre des la premiere demande (Q-PAY-29) : l’abonnement est garde malgre le remboursement' }) keep_subscription?: boolean;
+  @ApiPropertyOptional({ description: 'Motif du geste commercial (avec keep_subscription)' }) keep_reason?: string;
+}
+
+export class SubscriptionEffectView {
+  @ApiProperty({ enum: ['droits_retires_jusqu_au', 'retour_gratuit', 'droits_gardes', 'a_verifier', 'sans_objet'] }) kind: string;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true }) subscription_id: string | null;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) expires_before: string | null;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) expires_after: string | null;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Fin des droits payes apres le remboursement (avant la grace) ; null a la formule gratuite ou sans abonnement' }) rights_until: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Formule effective apres le remboursement (code du pack)' }) plan_after: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'keep_reason pour droits_gardes' }) reason: string | null;
 }
 
 export class AdminPaymentView extends PaymentView {
+  @NullableRef(SubscriptionEffectView) subscription_effect: SubscriptionEffectView | null;
   @ApiProperty({ enum: ['user', 'organisation'] }) payer_type: string;
   @ApiProperty({ format: 'uuid' }) payer_id: string;
   @ApiProperty({ type: String, nullable: true, description: 'Connecteur qui a lance le paiement' }) connector: string | null;
+  @ApiProperty({ type: Number, nullable: true, description: 'Version du descripteur avec laquelle le paiement a ete lance (null : connecteur du fichier)' }) connector_version: number | null;
+  @ApiProperty({ enum: ['accepte', 'refus_sur', 'indisponible', 'inconnu'], nullable: true, description: 'Classe de la reponse de l’agregateur a l’initiation (une seule tentative, pas de repli : Q-PAY-18)' })
+  outcome: 'accepte' | 'refus_sur' | 'indisponible' | 'inconnu' | null;
   @ApiProperty({ type: String, nullable: true }) error_code: string | null;
   @NullableRef(PaymentPollView) poll: PaymentPollView | null;
   @NullableRef(RefundView) refund: RefundView | null;
@@ -101,6 +119,7 @@ export class PaymentCheckView extends PaymentView {
 
 export class PaymentRefundView extends PaymentView {
   @NullableRef(RefundView) refund: RefundView | null;
+  @NullableRef(SubscriptionEffectView) subscription_effect: SubscriptionEffectView | null;
 }
 
 export class CheckoutResultView {
@@ -183,6 +202,11 @@ export class PlanCardView {
 export class PaymentMethodView {
   @ApiProperty({ example: 'orange_money' }) code: string;
   @ApiProperty({ example: 'Orange Money' }) label: string;
+  @ApiProperty({ enum: ['payer_name', 'payer_email'], isArray: true, description: 'Ce que le payeur doit fournir au checkout pour ce moyen (vide : rien de plus que le telephone)' })
+  payer_fields: Array<'payer_name' | 'payer_email'>;
+  @ApiProperty({ description: 'Le payeur ouvre une page de l’agregateur (carte) : aucune donnee de carte ne transite chez nous' }) redirect: boolean;
+  @NullableRef(MoneyView, 'Montant minimal par transaction pour ce moyen, null : aucun') min: MoneyView | null;
+  @NullableRef(MoneyView, 'Montant maximal par transaction pour ce moyen, null : aucun') max: MoneyView | null;
 }
 
 export class PlansView {
@@ -280,4 +304,4 @@ export class CurrentSubscriptionView {
 }
 
 /** Models referenced only through NullableRef (registered with @ApiExtraModels). */
-export const BILLING_EXTRA_MODELS = [PaymentPollView, RefundView, MoneyView, PlanPricesView, SubscriptionRefView];
+export const BILLING_EXTRA_MODELS = [PaymentPollView, RefundView, MoneyView, PlanPricesView, SubscriptionRefView, SubscriptionEffectView];

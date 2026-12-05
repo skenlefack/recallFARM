@@ -1,0 +1,1125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://recallfarm.app/contracts/agregateur-descripteur.schema.json",
+  "title": "Descripteur d'agregateur de paiement (ADR-002 etendu par ADR-017)",
+  "description": "ConnectorSpec limite au paiement pour les agregateurs stockes en base. Cles X1..X13 : extensions generiques d'ADR-017 (D8). Le validateur (connector.validation.ts) refuse AU MOINS ce que refuse ce schema, et applique en plus R1-R9 (ADR-017 D2) : R1 ${env:X} seulement si X est declare par le modele (fields[].env) ou couvert par PAYMENT_ENV_ALLOWLIST (422 PAY-AGG-ENV-FORBIDDEN, aussi a l'execution) ; R2 chaque chemin de secret_paths porte une reference (chaine composee admise) ; R3 pour un secret d'au moins 16 caracteres, aucune valeur ni aucun jeton (decoupe sur les caracteres non alphanumeriques) du descripteur n'est egal a sa valeur (422 PAY-AGG-LITERAL-SECRET ; pas de sous-chaine, pas d'oracle sur les secrets courts) ; R4 toute URL en https vers un hote de PAYMENT_ALLOWED_HOSTS ; R5 tout chemin lu par un rappel est signe dans chaque variante ; R6 apres import d'un secret, seul ${secret:} est admis pour lui (aucun repli sur l'environnement, Q-PAY-19) ; R7 redirect_url dans redirect_hosts ; R8 failover: true refuse (Q-PAY-18) ; R9 une reference ${secret:}/${env:} n'est admise QU'aux chemins secret_paths du modele (422 PAY-AGG-SECRET-REF).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "base_url",
+    "inbound_auth",
+    "payment"
+  ],
+  "properties": {
+    "label": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "base_url": {
+      "type": "string",
+      "pattern": "^https://",
+      "description": "https obligatoire en base ; l'hote doit figurer dans PAYMENT_ALLOWED_HOSTS."
+    },
+    "auth": {
+      "$ref": "#/$defs/auth"
+    },
+    "phone_format": {
+      "enum": [
+        "e164",
+        "e164_no_plus",
+        "national"
+      ]
+    },
+    "national_prefix": {
+      "type": "string",
+      "pattern": "^[0-9]{1,4}$"
+    },
+    "inbound_auth": {
+      "$ref": "#/$defs/inboundAuth"
+    },
+    "optional_headers": {
+      "description": "X9. Noms d'en-tetes (minuscules) omis quand leur valeur est vide OU quand la reference qu'ils contiennent n'est pas definie (resolution souple : pas d'erreur, contrairement a resolveEnv). Les en-tetes de modes ne sont rendus que dans leur mode.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9-]{1,64}$"
+      },
+      "uniqueItems": true
+    },
+    "modes": {
+      "description": "X10. Reglages par mode de l'instance (choisi dans la fiche de l'agregateur, pas dans le descripteur).",
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "integration",
+          "production"
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "headers": {
+            "$ref": "#/$defs/headers"
+          },
+          "limits": {
+            "$ref": "#/$defs/limits"
+          }
+        }
+      }
+    },
+    "payment": {
+      "$ref": "#/$defs/payment"
+    },
+    "redirect_hosts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9.-]+$"
+      },
+      "description": "R7. Hotes admis pour redirect_url (page de paiement ouverte par le payeur) ; https obligatoire. Absent = pas de redirection acceptee."
+    }
+  },
+  "not": {
+    "anyOf": [
+      {
+        "required": [
+          "sms"
+        ]
+      },
+      {
+        "required": [
+          "whatsapp"
+        ]
+      },
+      {
+        "required": [
+          "ussd"
+        ]
+      }
+    ]
+  },
+  "$defs": {
+    "jsonPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9_\\-]+(\\.[A-Za-z0-9_\\-]+)*$"
+    },
+    "secretRef": {
+      "description": "Reference de secret : ${secret:NOM} (base, chiffre) ou ${env:NOM} (connectors.env). Un litteral est refuse.",
+      "type": "string",
+      "pattern": "^\\$\\{(secret:[a-z0-9_]{1,40}|env:[A-Z0-9_]{1,64})\\}$"
+    },
+    "headers": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9-]{1,64}$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 500
+      }
+    },
+    "statusPay": {
+      "enum": [
+        "confirme",
+        "echoue",
+        "en_attente"
+      ]
+    },
+    "statusRefund": {
+      "enum": [
+        "rembourse",
+        "echoue",
+        "en_attente"
+      ]
+    },
+    "auth": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "none"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "token"
+          ],
+          "properties": {
+            "type": {
+              "const": "bearer"
+            },
+            "token": {
+              "$ref": "#/$defs/secretRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "username",
+            "password"
+          ],
+          "properties": {
+            "type": {
+              "const": "basic"
+            },
+            "username": {
+              "type": "string"
+            },
+            "password": {
+              "$ref": "#/$defs/secretRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "header",
+                "query"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/secretRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "token_url",
+            "client_id",
+            "client_secret"
+          ],
+          "properties": {
+            "type": {
+              "const": "oauth2_client_credentials"
+            },
+            "token_url": {
+              "type": "string",
+              "pattern": "^https://"
+            },
+            "client_id": {
+              "type": "string"
+            },
+            "client_secret": {
+              "$ref": "#/$defs/secretRef"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "client_auth": {
+              "enum": [
+                "basic",
+                "body"
+              ]
+            },
+            "extra": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "token_path": {
+              "$ref": "#/$defs/jsonPath"
+            },
+            "expires_path": {
+              "$ref": "#/$defs/jsonPath"
+            }
+          }
+        }
+      ]
+    },
+    "sign": {
+      "description": "X1. Signature sortante calculee sur des champs du corps RENDU (ce qui part vraiment), joints par `separator`. Une valeur absente vaut `missing`. Le resultat est place dans `header` selon `header_format` ({{signature}}, {{timestamp}}).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algo",
+        "secret",
+        "fields",
+        "header"
+      ],
+      "properties": {
+        "algo": {
+          "enum": [
+            "hmac_sha256",
+            "hmac_sha512"
+          ]
+        },
+        "secret": {
+          "$ref": "#/$defs/secretRef"
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/jsonPath"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value"
+                ],
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "description": "Gabarit (ex. ${secret:app_space_key}) pour une valeur absente du corps."
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "separator": {
+          "type": "string",
+          "maxLength": 3,
+          "default": ":"
+        },
+        "missing": {
+          "type": "string",
+          "default": "null"
+        },
+        "encoding": {
+          "enum": [
+            "hex",
+            "base64"
+          ],
+          "default": "hex"
+        },
+        "header": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{1,64}$"
+        },
+        "header_format": {
+          "type": "string",
+          "default": "{{signature}}",
+          "description": "Ex. \"t={{timestamp}},s={{signature}}\". Doit contenir {{signature}} une fois."
+        },
+        "timestamp": {
+          "enum": [
+            "unix_s",
+            "unix_ms",
+            "iso"
+          ],
+          "default": "unix_s"
+        },
+        "empty": {
+          "enum": [
+            "as_is",
+            "missing"
+          ],
+          "default": "as_is",
+          "description": "Valeur presente mais vide : signee telle quelle (\"\") ou remplacee par `missing`. A expliciter dans chaque modele (pas de choix implicite)."
+        }
+      }
+    },
+    "pre": {
+      "description": "X5. Appel prealable (ex. code d'auth a usage unique). La valeur lue a `value` devient la variable {{<as>}} de la requete principale ; jamais journalisee ni stockee. Un echec = issue `indisponible` (rien n'a bouge).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "as",
+        "request",
+        "value"
+      ],
+      "properties": {
+        "as": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{1,30}$"
+        },
+        "request": {
+          "$ref": "#/$defs/request",
+          "unevaluatedProperties": false,
+          "required": [
+            "url"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/jsonPath"
+        },
+        "ttl_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 0,
+          "description": "0 = un appel prealable par requete (usage unique)."
+        }
+      }
+    },
+    "matcher": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "equals": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "suffix": {
+          "type": "string"
+        },
+        "contains": {
+          "type": "string"
+        }
+      }
+    },
+    "outcome": {
+      "description": "X3. Classe l'issue d'un appel sans regex. Regles evaluees dans l'ordre ; premiere qui correspond gagne ; sinon `default` (inconnu par defaut, jamais un succes ou un refus implicite). `http` classe par code avant le corps (\"5xx\", \"4xx\", \"403\"...). Delai depasse ou erreur reseau = toujours `inconnu`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "rules"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/jsonPath"
+        },
+        "message_path": {
+          "$ref": "#/$defs/jsonPath"
+        },
+        "case_insensitive": {
+          "type": "boolean",
+          "default": true
+        },
+        "http": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^([1-5]xx|[1-5][0-9]{2})$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/outcomeClass"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "match",
+              "class"
+            ],
+            "properties": {
+              "match": {
+                "$ref": "#/$defs/matcher"
+              },
+              "message": {
+                "$ref": "#/$defs/matcher"
+              },
+              "class": {
+                "$ref": "#/$defs/outcomeClass"
+              },
+              "failover": {
+                "const": false,
+                "description": "DESACTIVE (PO 2026-12-04, Q-PAY-18) : seul false est admis. Reserve au lot qui implementera le repli automatique (attempted_connectors, double_confirmation) apres revue."
+              }
+            }
+          }
+        },
+        "default": {
+          "$ref": "#/$defs/outcomeClass",
+          "default": "inconnu"
+        }
+      }
+    },
+    "outcomeClass": {
+      "description": "accepte : demande prise ; refus_sur : refus certain, rien debite ; indisponible : refus certain, compte dans le disjoncteur ; inconnu : on ne conclut pas (en_attente, statut interroge) et compte dans le disjoncteur. Aucune classe ne declenche de repli vers un autre agregateur (Q-PAY-18). Q-PAY-24 (architecte, 2026-12-04) : une erreur survenue AVANT qu'un octet de la requete HTTP soit ecrit (garde de sortie, resolution DNS, poignee de main TLS, jeton OAuth2, reference ou secret absent) est `indisponible` : la demande n'a pas pu atteindre l'agregateur. Des qu'un octet est ecrit (delai, coupure, reponse illisible ou trop grosse), `inconnu`.",
+      "enum": [
+        "accepte",
+        "refus_sur",
+        "indisponible",
+        "inconnu"
+      ]
+    },
+    "limits": {
+      "description": "X12. Montants en unite mineure de `currency`, appliques avant tout appel. Plafond journalier compte par agregateur sur le jour civil de `day_tz`, sous pg_advisory_xact_lock(espace ADR-013, connecteur+jour), statuts initie, en_attente, a_verifier, confirme.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "min_amount_minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_amount_minor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "daily_payin_minor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "daily_payout_minor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "day_tz": {
+          "type": "string",
+          "description": "Fuseau IANA du jour de l'agregateur (ex. Africa/Lagos pour WAT)."
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "^(/|https://)",
+          "description": "Chemin relatif a base_url ou URL https absolue (hote dans PAYMENT_ALLOWED_HOSTS, R4)."
+        },
+        "format": {
+          "enum": [
+            "json",
+            "form",
+            "none"
+          ]
+        },
+        "headers": {
+          "$ref": "#/$defs/headers"
+        },
+        "body": {},
+        "auth": {
+          "$ref": "#/$defs/auth"
+        },
+        "success": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "http": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "path": {
+              "$ref": "#/$defs/jsonPath"
+            },
+            "equals": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            }
+          }
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 60000
+        },
+        "sign": {
+          "$ref": "#/$defs/sign"
+        },
+        "pre": {
+          "$ref": "#/$defs/pre"
+        },
+        "outcome": {
+          "$ref": "#/$defs/outcome"
+        },
+        "result": {
+          "type": "object",
+          "description": "Chemins lus dans la reponse (voir connector.types.ts)."
+        }
+      }
+    },
+    "inboundAuth": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name",
+            "value"
+          ],
+          "properties": {
+            "type": {
+              "const": "header"
+            },
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/secretRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "header",
+            "secret"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "hmac_sha256",
+                "hmac_sha512"
+              ]
+            },
+            "header": {
+              "type": "string"
+            },
+            "secret": {
+              "$ref": "#/$defs/secretRef"
+            },
+            "encoding": {
+              "enum": [
+                "hex",
+                "base64"
+              ]
+            },
+            "prefix": {
+              "type": "string"
+            },
+            "timestamp_header": {
+              "type": "string"
+            },
+            "tolerance_s": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 3600
+            },
+            "signed_payload": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "description": "X2. HMAC sur une chaine de champs du corps recu. Un SEUL analyseur JSON produit la valeur ET son litteral pour chaque chemin ; un corps qui contient une cle en double a n'importe quelle profondeur, comparee APRES decodage des echappements (`\"st\\u0061tus\"` = `\"status\"`), est refuse (401) avant toute lecture ; toute la lecture du rappel (statut, reference, montant) se fait sur la sortie de cet analyseur, jamais sur un autre JSON.parse. Valeur telle que recue : texte tel quel, nombre = son litteral (5000 reste \"5000\"). En-tete a paires (`t=...,s=...`) ou valeur nue. `variants` essayees toutes, en temps constant ; la variante retenue doit couvrir le moyen du paiement vise, sinon l'evenement est ignore et journalise. R5 : tout chemin lu par le rappel doit etre signe dans chaque variante.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "algo",
+            "secret",
+            "header",
+            "variants"
+          ],
+          "properties": {
+            "type": {
+              "const": "hmac_fields"
+            },
+            "algo": {
+              "enum": [
+                "sha256",
+                "sha512"
+              ]
+            },
+            "secret": {
+              "$ref": "#/$defs/secretRef"
+            },
+            "encoding": {
+              "enum": [
+                "hex",
+                "base64"
+              ],
+              "default": "hex"
+            },
+            "header": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "header_pairs": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "signature_key"
+              ],
+              "properties": {
+                "pair_separator": {
+                  "type": "string",
+                  "default": ","
+                },
+                "kv_separator": {
+                  "type": "string",
+                  "default": "="
+                },
+                "signature_key": {
+                  "type": "string"
+                },
+                "timestamp_key": {
+                  "type": "string",
+                  "description": "Lu seulement si timestamp_signed (alors prefixe a la chaine signee)."
+                },
+                "timestamp_signed": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Q-PAY-26 (architecte, 2026-12-04) : si true, l'horodatage lu a timestamp_key est PREFIXE a la chaine signee avec le meme separateur (`t:champ1:champ2...`, forme la plus repandue, cf. `t.body` de Stripe), et tolerance_s s'applique. Une autre position demandera un champ explicite (lot ulterieur). NOKASH : false (seul s compte)."
+                }
+              }
+            },
+            "tolerance_s": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 3600,
+              "description": "Seulement si l'horodatage fait partie de la chaine signee."
+            },
+            "separator": {
+              "type": "string",
+              "maxLength": 3,
+              "default": ":"
+            },
+            "missing": {
+              "type": "string",
+              "default": "null"
+            },
+            "variants": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "fields"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_]{2,30}$"
+                  },
+                  "fields": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "items": {
+                      "$ref": "#/$defs/jsonPath"
+                    }
+                  },
+                  "methods": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9_]{2,30}$"
+                    },
+                    "description": "Codes de moyen (pack pays) couverts ; absent = tous."
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "methodVariant": {
+      "description": "X8. Reglages propres a un code de moyen du pack pays. `vars` devient {{method.<cle>}}. `initiate` remplace les cles de meme nom de payment.initiate (fusion superficielle ; `result` fusionne aussi).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "vars": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,30}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "initiate": {
+          "$ref": "#/$defs/request",
+          "properties": {
+            "result": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "$ref": "#/$defs/jsonPath"
+                },
+                "redirect_url": {
+                  "$ref": "#/$defs/jsonPath"
+                }
+              }
+            }
+          },
+          "unevaluatedProperties": false,
+          "description": "Surcharge superficielle de payment.initiate pour ce moyen. Validee comme une requete complete (garde d'URL R4 comprise). url peut etre omise : celle de payment.initiate s'applique."
+        },
+        "ussd_push": {
+          "type": "boolean"
+        },
+        "redirect": {
+          "type": "boolean",
+          "description": "Le payeur doit ouvrir redirect_url (page de l'agregateur) : aucune donnee de carte ne transite chez nous."
+        },
+        "payer_fields": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "X7. Donnees du payeur demandees au checkout pour ce moyen (minimisation : seulement si listees). La valeur est normalisee AU CHECKOUT, controlee par un `format` FERME (jamais d'expression reguliere ecrite par un administrateur : vecteur de ReDoS, revue I-06), puis envoyee et signee telle quelle.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "format"
+            ],
+            "properties": {
+              "name": {
+                "enum": [
+                  "payer_name",
+                  "payer_email"
+                ]
+              },
+              "normalize": {
+                "enum": [
+                  "none",
+                  "ascii_alnum_space",
+                  "lower_trim"
+                ],
+                "default": "none",
+                "description": "ascii_alnum_space : NFD, accents retires, tout autre caractere que lettre/chiffre ASCII devient espace, espaces reduits (« Hélène N'Guessan » -> « Helene N Guessan ») ; lower_trim : espaces de bord retires, minuscules."
+              },
+              "format": {
+                "enum": [
+                  "ascii_alnum_space",
+                  "digits",
+                  "phone_e164",
+                  "email"
+                ],
+                "description": "Controle lineaire apres normalisation (422 VALIDATION_ERROR au checkout). ascii_alnum_space : lettres et chiffres ASCII et espace ; digits : chiffres ; phone_e164 : « + » puis chiffres (min/max comptent les chiffres) ; email : une seule « @ », aucun espace, partie locale 1 a 64, domaine 1 a 190 caracteres."
+              },
+              "min_length": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 254,
+                "default": 1
+              },
+              "max_length": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 254,
+                "default": 254,
+                "description": "Longueur totale en points de code, apres normalisation ; min_length <= max_length."
+              }
+            }
+          }
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        }
+      }
+    },
+    "payment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "initiate",
+        "webhook",
+        "methods"
+      ],
+      "properties": {
+        "methods": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z0-9_]{2,30}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/methodVariant"
+          },
+          "description": "Moyens que l'agregateur sait servir (codes du pack pays). Seuls ces moyens peuvent etre routes vers lui."
+        },
+        "initiate": {
+          "$ref": "#/$defs/request",
+          "required": [
+            "url",
+            "result"
+          ],
+          "properties": {
+            "result": {
+              "type": "object",
+              "required": [
+                "ref"
+              ],
+              "properties": {
+                "ref": {
+                  "$ref": "#/$defs/jsonPath"
+                },
+                "redirect_url": {
+                  "$ref": "#/$defs/jsonPath",
+                  "description": "R7. Si l'URL lue est hors redirect_hosts (ou non https) apres une issue acceptee : paiement laisse en_attente (PAY-PENDING, il expirera), alerte."
+                }
+              }
+            },
+            "ussd_push": {
+              "type": "boolean"
+            }
+          },
+          "unevaluatedProperties": false
+        },
+        "webhook": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "status_map",
+            "amount_minor"
+          ],
+          "properties": {
+            "payment_id": {
+              "$ref": "#/$defs/jsonPath"
+            },
+            "ref": {
+              "$ref": "#/$defs/jsonPath"
+            },
+            "status": {
+              "$ref": "#/$defs/jsonPath"
+            },
+            "status_map": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/statusPay"
+              }
+            },
+            "fees_minor": {
+              "$ref": "#/$defs/jsonPath"
+            },
+            "amount_minor": {
+              "$ref": "#/$defs/jsonPath",
+              "description": "Exige : une confirmation n'est appliquee que si le montant (et la devise s'il y en a une) correspond a la demande."
+            },
+            "currency": {
+              "$ref": "#/$defs/jsonPath"
+            },
+            "ack": {},
+            "inbound_auth": {
+              "$ref": "#/$defs/inboundAuth",
+              "description": "X2. Remplace inbound_auth du connecteur pour ce seul rappel."
+            },
+            "dedupe": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": {
+                "$ref": "#/$defs/jsonPath"
+              },
+              "description": "X2. Champs formant la cle d'evenement : un (connecteur, cle) est traite une seule fois (memoire anti-rejeu, 7 jours)."
+            },
+            "amount_unit": {
+              "enum": [
+                "minor",
+                "major"
+              ],
+              "default": "minor",
+              "description": "X12. Unite du montant lu a amount_minor : 'major' = unite principale (converti par l'exposant ISO 4217 de la devise, sans flottant ; une valeur non entiere en unite mineure est refusee)."
+            },
+            "keep_fields": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "$ref": "#/$defs/jsonPath"
+              },
+              "description": "Liste blanche des champs du rappel gardes dans payments.raw.events[].body ; tout le reste (nom, courriel, telephone...) est jete avant stockage et absent des journaux. Absent = rien n'est garde."
+            }
+          }
+        },
+        "status": {
+          "$ref": "#/$defs/request",
+          "properties": {
+            "min_interval_s": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3600,
+              "description": "X4. Intervalle minimal entre deux requetes de statut d'un meme paiement (planificateur ET bouton admin)."
+            },
+            "result": {
+              "type": "object",
+              "required": [
+                "status",
+                "status_map",
+                "amount_minor"
+              ],
+              "description": "amount_minor exige : un statut confirme n'est applique que si le montant correspond."
+            },
+            "amount_unit": {
+              "enum": [
+                "minor",
+                "major"
+              ],
+              "default": "minor",
+              "description": "X12. Unite du montant lu a amount_minor : 'major' = unite principale (converti par l'exposant ISO 4217 de la devise, sans flottant ; une valeur non entiere en unite mineure est refusee)."
+            }
+          },
+          "unevaluatedProperties": false,
+          "required": [
+            "url"
+          ]
+        },
+        "refund": {
+          "$ref": "#/$defs/request",
+          "properties": {
+            "safe_retry": {
+              "type": "boolean",
+              "default": true,
+              "description": "X6. false : apres une issue inconnue, aucune relance automatique ni manuelle (409 PAY-REFUND-UNKNOWN) ; statut ou decision operateur seulement."
+            },
+            "result": {
+              "type": "object"
+            }
+          },
+          "unevaluatedProperties": false,
+          "required": [
+            "url"
+          ]
+        },
+        "refund_status": {
+          "$ref": "#/$defs/request",
+          "unevaluatedProperties": false,
+          "required": [
+            "url"
+          ]
+        },
+        "list": {
+          "$ref": "#/$defs/request",
+          "unevaluatedProperties": false,
+          "required": [
+            "url"
+          ]
+        },
+        "probe": {
+          "$ref": "#/$defs/request",
+          "description": "X11. Requete sans mouvement d'argent pour « Tester la connexion » (ex. options de paiement).",
+          "unevaluatedProperties": false,
+          "required": [
+            "url"
+          ]
+        },
+        "balance": {
+          "$ref": "#/$defs/request",
+          "properties": {
+            "result": {
+              "type": "object",
+              "properties": {
+                "amount_minor": {
+                  "$ref": "#/$defs/jsonPath"
+                },
+                "currency": {
+                  "$ref": "#/$defs/jsonPath"
+                }
+              }
+            }
+          },
+          "description": "X11. Solde du compte chez l'agregateur (test et fiche). result.amount_minor/currency seulement si l'agregateur rend un montant dans UNE devise ; sinon le test `solde` ne rapporte que l'issue. NOKASH : data.totalBalance additionne applications et pays (plusieurs devises) : jamais affiche comme un montant.",
+          "unevaluatedProperties": false,
+          "required": [
+            "url"
+          ]
+        },
+        "refund_webhook": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "status_map"
+          ],
+          "description": "X13. Rappel asynchrone d'un remboursement (POST /v1/connectors/<code>/refund, variable {{refund_callback_url}}). Quand l'agregateur rappelle le resultat d'un versement, il ne doit jamais arriver sur /payment.",
+          "properties": {
+            "refund_id": {
+              "$ref": "#/$defs/jsonPath"
+            },
+            "ref": {
+              "$ref": "#/$defs/jsonPath"
+            },
+            "status": {
+              "$ref": "#/$defs/jsonPath"
+            },
+            "status_map": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/statusRefund"
+              }
+            },
+            "amount_minor": {
+              "$ref": "#/$defs/jsonPath"
+            },
+            "ack": {},
+            "inbound_auth": {
+              "$ref": "#/$defs/inboundAuth"
+            },
+            "dedupe": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": {
+                "$ref": "#/$defs/jsonPath"
+              }
+            },
+            "keep_fields": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "$ref": "#/$defs/jsonPath"
+              },
+              "description": "Liste blanche des champs du rappel gardes dans payments.raw.events[].body ; tout le reste (nom, courriel, telephone...) est jete avant stockage et absent des journaux. Absent = rien n'est garde."
+            },
+            "amount_unit": {
+              "enum": [
+                "minor",
+                "major"
+              ],
+              "default": "minor",
+              "description": "X12. Unite du montant lu a amount_minor : 'major' = unite principale (converti par l'exposant ISO 4217 de la devise, sans flottant ; une valeur non entiere en unite mineure est refusee)."
+            }
+          }
+        }
+      }
+    }
+  }
+}

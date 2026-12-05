@@ -23,13 +23,15 @@ import { DefinerFunctionsHardening1761500000017 } from './migrations/17615000000
 import { ConsentsSharedIndex1761500000016 } from './migrations/1761500000016-ConsentsSharedIndex';
 import { MembershipScopeHistory1761500000018 } from './migrations/1761500000018-MembershipScopeHistory';
 import { ReminderRecomputePending1761500000019 } from './migrations/1761500000019-ReminderRecomputePending';
+import { PaymentAggregators1761500000021 } from './migrations/1761500000021-PaymentAggregators';
+import { AdminNotifications1761500000022 } from './migrations/1761500000022-AdminNotifications';
 
 // Keep business dates as 'YYYY-MM-DD' strings and return numerics/bigints as JS numbers.
 types.setTypeParser(1082, (v: string) => v); // date
 types.setTypeParser(20, (v: string) => Number(v)); // int8
 types.setTypeParser(1700, (v: string) => Number(v)); // numeric
 
-export const MIGRATIONS = [InitSchema1761500000000, OptionalPostgis1761500000001, PostgisLocation1761500000002, AnalyticsDaily1761500000003, Integrations1761500000004, PaymentOpenGuard1761500000005, SyncPushLocks1761500000006, MoneyCurrencyCheck1761500000007, RecomputeIndexes1761500000010, MetricsPartialIndexes1761500000011, SyncCursorSafe1761500000013, ConsentsKeysetIndex1761500000014, AuditLogAppendOnly1761500000015, ConsentsSharedIndex1761500000016, DefinerFunctionsHardening1761500000017, MembershipScopeHistory1761500000018, ReminderRecomputePending1761500000019];
+export const MIGRATIONS = [InitSchema1761500000000, OptionalPostgis1761500000001, PostgisLocation1761500000002, AnalyticsDaily1761500000003, Integrations1761500000004, PaymentOpenGuard1761500000005, SyncPushLocks1761500000006, MoneyCurrencyCheck1761500000007, RecomputeIndexes1761500000010, MetricsPartialIndexes1761500000011, SyncCursorSafe1761500000013, ConsentsKeysetIndex1761500000014, AuditLogAppendOnly1761500000015, ConsentsSharedIndex1761500000016, DefinerFunctionsHardening1761500000017, MembershipScopeHistory1761500000018, ReminderRecomputePending1761500000019, PaymentAggregators1761500000021, AdminNotifications1761500000022];
 
 export function dataSourceOptions(url: string, extra: Partial<DataSourceOptions> = {}): DataSourceOptions {
   return {

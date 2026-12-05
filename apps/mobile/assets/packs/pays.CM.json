@@ -1,6 +1,6 @@
 {
   "pack": "pays.CM",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "level": "pays",
   "requires": { "global.core": "^1.0.0" },
   "country": "CM",
@@ -58,6 +58,7 @@
     { "kind": "plan_price", "code": "structure", "currency": "XAF", "monthly_minor": 15000, "yearly_minor": 150000, "note": "à partir de, par tranche d'éleveurs suivis (D-10)" },
     { "kind": "payment_method", "code": "orange_money", "label": "Orange Money" },
     { "kind": "payment_method", "code": "mtn_momo", "label": "MTN MoMo" },
+    { "kind": "payment_method", "code": "carte", "label": "Carte bancaire" },
 
     { "kind": "ussd_menu", "code": "menu_pilote", "short_code": "*123*7#", "items": ["rappels_du_jour", "confirmer_rappel", "declarer_mortalite"] }
   ],

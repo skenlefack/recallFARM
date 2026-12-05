@@ -6,8 +6,13 @@ import type { AdminCheckResult, AdminPayment, Me, Money, PaymentStatus, Reconcil
 import { Card, Dialog, EmptyState, ErrorState, FieldErrors, Pill, Seg, SkeletonRows, useToast } from '../../components/ui';
 import { dateShort, dateTime, money } from '../../lib/format';
 import { t } from '../../lib/i18n';
+import { aggApi } from '../../api/aggregators';
+import { AGGREGATORS_KEY, methodCell, usePacks } from '../aggregators/packs';
+import { aggregatorRights, humanize, tOr } from '../aggregators/common';
 import { PAYMENT_STATUSES, PAYMENT_TONE, type PayStatus } from '../../lib/payment';
 import { useAuth } from '../auth';
+import ManualRefund from '../aggregators/ManualRefund';
+import KeepSubscription, { NO_KEEP, choiceText, effectText, keepFields, keepProblem, recordedKeep, type KeepState } from '../aggregators/KeepSubscription';
 import { usePageMeta } from '../hooks';
 
 type View = 'payments' | 'reconciliation';
@@ -73,7 +78,7 @@ export function eventsOf(p: AdminPayment): PayEvent[] {
   if (p.refund) {
     if (p.refund.requested_at) ev.push({ at: p.refund.requested_at, text: t('padm.event.refund_requested', { reason: p.refund.reason ?? '—' }) });
     if (p.refund.done_at) ev.push({ at: p.refund.done_at, text: t('padm.event.refund_done') });
-    else if (p.refund.status) ev.push({ at: null, text: t('padm.event.refund_status', { status: p.refund.status }) });
+    else if (p.refund.status) ev.push({ at: null, text: t('padm.event.refund_status', { status: tOr(`padm.refund.status.${p.refund.status}`, humanize(p.refund.status)) }) });
   }
   if (p.poll?.next_at && ['en_attente', 'a_verifier', 'initie'].includes(p.status)) ev.push({ at: p.poll.next_at, text: t('padm.event.poll_next') });
   // les evenements sans date restent en fin de liste, les autres par date
@@ -86,19 +91,30 @@ function RefundDialog({ payment, retry, onClose, onDone }: { payment: AdminPayme
   const toast = useToast();
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
+  const [keep, setKeep] = useState<KeepState>(NO_KEEP);
+  /** Choix enregistre que le serveur a rappele (409 PAY-REFUND-KEEP-CHANGED) : il remplace l'affichage et n'est plus renvoye. */
+  const [recorded, setRecorded] = useState<KeepState | null>(null);
   useEffect(() => {
     if (payment) {
+      setRecorded(null);
+      setKeep(NO_KEEP);
       setReason(retry ? (payment.refund?.reason ?? '') : '');
       setTouched(false);
     }
   }, [payment, retry]);
   const m = useMutation({
-    mutationFn: () => api.adminRefundPayment(payment!.id, reason.trim()),
+    // une relance (ou un choix deja enregistre) n'envoie JAMAIS keep_* : le serveur applique le choix de la premiere demande (0.6.3)
+    mutationFn: () => api.adminRefundPayment(payment!.id, reason.trim(), locked ? undefined : keepFields(keep)),
     onSuccess: () => {
       toast(t('padm.refund.done'));
       onDone();
     },
     onError: (e) => {
+      if (e instanceof ApiError && e.rule === 'PAY-REFUND-KEEP-CHANGED') {
+        const r = e.details?.recorded as { keep_subscription?: boolean; keep_reason?: string | null } | undefined;
+        setRecorded(recordedKeep(r));
+        return;
+      }
       // Issue inconnue ou deja en cours : le statut a change cote serveur, on le recharge ; jamais de second appel automatique.
       if (e instanceof ApiError && (e.rule === 'PAY-REFUND-PENDING' || e.rule === 'PAY-REFUND-IN-PROGRESS')) {
         toast(e.rule === 'PAY-REFUND-PENDING' ? t('padm.refund.pending') : t('padm.refund.in_progress'), 'err');
@@ -110,13 +126,20 @@ function RefundDialog({ payment, retry, onClose, onDone }: { payment: AdminPayme
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (tooShort || m.isPending) return;
+    if (tooShort || (!locked && keepProblem(keep))) {
+      document.getElementById(tooShort ? 'refund-reason' : 'refund-keep-reason')?.focus(); // le focus va au champ en erreur
+      return;
+    }
+    if (m.isPending) return;
     m.mutate();
   };
   const close = () => {
     m.reset();
     onClose();
   };
+  const changed = recorded !== null && m.error instanceof ApiError && m.error.rule === 'PAY-REFUND-KEEP-CHANGED';
+  const locked = retry || recorded !== null;
+  const shown = recorded ?? (retry ? recordedKeep(payment?.refund) : keep);
   const reasonErr = m.error instanceof ApiError ? m.error.fields?.reason : undefined;
   const err = touched && tooShort ? t('padm.refund.too_short') : reasonErr;
   return (
@@ -155,7 +178,13 @@ function RefundDialog({ payment, retry, onClose, onDone }: { payment: AdminPayme
             {err ?? t('padm.refund.help')}
           </span>
         </div>
-        {m.error && !reasonErr && <FieldErrors error={m.error} />}
+        <KeepSubscription idPrefix="refund" value={shown} onChange={setKeep} showError={touched} readOnly={locked} serverError={m.error instanceof ApiError ? m.error.fields?.keep_reason : undefined} />
+        {changed && (
+          <p className="form-error" role="alert">
+            {t('padm.keep.changed', { choice: choiceText(recorded!) })}
+          </p>
+        )}
+        {m.error && !reasonErr && !changed && <FieldErrors error={m.error} />}
       </form>
     </Dialog>
   );
@@ -167,8 +196,12 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
   const { me } = useAuth();
   const rights = paymentRights(me);
   const qc = useQueryClient();
+  // nom affiche de l'agregateur (le code technique n'est qu'un repli) : seulement pour qui peut lire la liste des agregateurs
+  const packs = usePacks();
+  const aggs = useQuery({ queryKey: AGGREGATORS_KEY, queryFn: aggApi.list, select: (x) => x.data ?? [], enabled: aggregatorRights(me).read });
   const toast = useToast();
   const [refunding, setRefunding] = useState<AdminPayment | null>(null);
+  const [manual, setManual] = useState<AdminPayment | null>(null);
   const check = useMutation({
     mutationFn: () => api.adminCheckPayment(payment!.id),
     onSuccess: (r) => {
@@ -188,10 +221,11 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
     onClose();
   };
   const events = p ? eventsOf(p) : [];
+  const effect = p ? (p.subscription_effect ?? p.refund?.subscription_effect ?? null) : null;
   return (
     <>
       <Dialog
-        open={!!p && !refunding}
+        open={!!p && !refunding && !manual}
         onClose={close}
         size="md"
         title={p ? t('padm.detail.title', { id: shortId(p.id) }) : ''}
@@ -205,6 +239,11 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
                 {check.isPending ? t('padm.check.busy') : t('padm.check')}
               </button>
             )}
+            {rights.refund && p?.status === 'confirme' && (
+              <button type="button" className="btn btn-ghost" onClick={() => setManual(p)}>
+                {t('padm.manual')}
+              </button>
+            )}
             {canRefund && (
               <button type="button" className="btn btn-danger" onClick={() => setRefunding(p)}>
                 {t(action === 'retry' ? 'padm.refund.retry' : 'padm.refund')}
@@ -216,10 +255,6 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
         {p && (
           <div className="stack">
             <dl className="dl">
-              <div>
-                <dt>{t('padm.detail.id')}</dt>
-                <dd className="mono">{p.id}</dd>
-              </div>
               <div>
                 <dt>{t('padm.detail.status')}</dt>
                 <dd>
@@ -236,11 +271,11 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
               </div>
               <div>
                 <dt>{t('padm.detail.method')}</dt>
-                <dd>{p.method ?? t('padm.detail.none')}</dd>
+                <dd>{p.method ? methodCell(packs, p.method) : t('padm.detail.none')}</dd>
               </div>
               <div>
                 <dt>{t('padm.detail.connector')}</dt>
-                <dd>{p.connector ?? t('padm.detail.none')}</dd>
+                <dd>{p.connector ? (aggs.data?.find((a) => a.code === p.connector)?.label ?? humanize(p.connector)) : t('padm.detail.none')}</dd>
               </div>
               <div>
                 <dt>{t('padm.detail.ref')}</dt>
@@ -252,7 +287,26 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
                   {t(`padm.payer.${p.payer_type}`)} <span className="mono">{shortId(p.payer_id)}</span>
                 </dd>
               </div>
+              <div>
+                <dt>{t('padm.detail.techref')}</dt>
+                <dd className="mono" style={{ overflowWrap: 'anywhere' }}>
+                  {p.id}
+                </dd>
+              </div>
             </dl>
+            {p?.refund && p.refund.keep_subscription !== undefined && (
+              <p data-keep={String(p.refund.keep_subscription)}>
+                {t('padm.keep.detail', { choice: choiceText(recordedKeep(p.refund)) })}
+              </p>
+            )}
+            {effect && (
+              <section aria-labelledby="pay-effect-title">
+                <h3 id="pay-effect-title" className="card-title" style={{ fontSize: 15, marginBottom: 8 }}>
+                  {t('padm.effect.title')}
+                </h3>
+                <p data-effect={effect.kind}>{effectText(effect)}</p>
+              </section>
+            )}
             <section aria-labelledby="pay-history-title">
               <h3 id="pay-history-title" className="card-title" style={{ fontSize: 15, marginBottom: 8 }}>
                 {t('padm.history')}
@@ -275,6 +329,15 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
           </div>
         )}
       </Dialog>
+      <ManualRefund
+        payment={manual}
+        onClose={() => setManual(null)}
+        onDone={() => {
+          setManual(null);
+          qc.invalidateQueries({ queryKey: ['admin-payments'] });
+          onClose();
+        }}
+      />
       <RefundDialog
         payment={refunding}
         retry={!!refunding && refundAction(refunding) === 'retry'}
@@ -292,6 +355,7 @@ function DetailDialog({ payment, onClose, onChecked }: { payment: AdminPayment |
 /* -------------------------------------------------------------------- liste */
 
 function PaymentsList() {
+  const packs = usePacks();
   const [status, setStatus] = useState<PaymentStatus | ''>('');
   const [openId, setOpenId] = useState<string | null>(null);
   /** Copie de la ligne ouverte : elle reste affichee si un rechargement la fait sortir du filtre. */
@@ -362,7 +426,7 @@ function PaymentsList() {
                     </td>
                     <td>{[p.plan, p.period].filter(Boolean).join(' · ') || '—'}</td>
                     <td className="num">{amountOf(p.amount)}</td>
-                    <td>{p.method ?? '—'}</td>
+                    <td>{p.method ? methodCell(packs, p.method) : '—'}</td>
                     <td>
                       <StatusPill status={p.status} />
                     </td>

@@ -1,0 +1,518 @@
+{
+  "_note": "Reponse reelle NOKASH (mode integration), capturee par scripts/nokash-capture.ts (I-08a). Cles remplacees par <nom>, jetons opaques par <jeton:longueur>, montants du solde remplaces par la valeur FICTIVE 4200 et textes libres par <anonymise>.",
+  "captured_at": "2026-12-04T08:38:36.937Z",
+  "doc": "Guide v6 §9 p. 18 ; Postman 6",
+  "request": {
+    "method": "POST",
+    "url": "https://api.nokash.app/lapas-on-trans/trans/301/get-balance?i_space_key=<i_space_key>",
+    "headers": {
+      "auth-code": "<code_auth>",
+      "X-NK-Integration": "<nk_integration>"
+    }
+  },
+  "response": {
+    "http_status": 200,
+    "content_type": "application/json",
+    "body": {
+      "status": "GET_SUCCESS",
+      "data": {
+        "totalBalance": 4200,
+        "balancePerApps": [
+          {
+            "application": "<anonymise>",
+            "balancePerCountries": [
+              {
+                "country": "CM",
+                "balance": 4200,
+                "reserveBalance": 4200
+              }
+            ],
+            "walletOperation": [
+              {
+                "paymentMethod": "I_CARD",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "NEXTELL",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "EUM",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              }
+            ],
+            "walletRefund": [
+              {
+                "paymentMethod": "I_CARD",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "NEXTELL",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "EUM",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              }
+            ]
+          },
+          {
+            "application": "<anonymise>",
+            "balancePerCountries": [],
+            "walletOperation": [],
+            "walletRefund": []
+          },
+          {
+            "application": "<anonymise>",
+            "balancePerCountries": [],
+            "walletOperation": [],
+            "walletRefund": []
+          },
+          {
+            "application": "<anonymise>",
+            "balancePerCountries": [
+              {
+                "country": "CM",
+                "balance": 4200,
+                "reserveBalance": 4200
+              },
+              {
+                "country": "GA",
+                "balance": 4200,
+                "reserveBalance": 4200
+              },
+              {
+                "country": "CI",
+                "balance": 4200,
+                "reserveBalance": 4200
+              },
+              {
+                "country": "TD",
+                "balance": 4200,
+                "reserveBalance": 4200
+              },
+              {
+                "country": "BF",
+                "balance": 4200,
+                "reserveBalance": 4200
+              },
+              {
+                "country": "ZM",
+                "balance": 4200,
+                "reserveBalance": 4200
+              },
+              {
+                "country": "RW",
+                "balance": 4200,
+                "reserveBalance": 4200
+              },
+              {
+                "country": "UG",
+                "balance": 4200,
+                "reserveBalance": 4200
+              },
+              {
+                "country": "SN",
+                "balance": 4200,
+                "reserveBalance": 4200
+              },
+              {
+                "country": "BJ",
+                "balance": 4200,
+                "reserveBalance": 4200
+              },
+              {
+                "country": "KE",
+                "balance": 4200,
+                "reserveBalance": 4200
+              },
+              {
+                "country": "SL",
+                "balance": 4200,
+                "reserveBalance": 4200
+              }
+            ],
+            "walletOperation": [
+              {
+                "paymentMethod": "I_CARD",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "NEXTELL",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "AIRTEL_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "GA"
+              },
+              {
+                "paymentMethod": "WAVE",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CI"
+              },
+              {
+                "paymentMethod": "AIRTEL_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "TD"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "BF"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "ZM"
+              },
+              {
+                "paymentMethod": "AIRTEL_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "RW"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CI"
+              },
+              {
+                "paymentMethod": "AIRTEL_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "UG"
+              },
+              {
+                "paymentMethod": "WAVE",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "SN"
+              },
+              {
+                "paymentMethod": "MOOV",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "BJ"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "RW"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "BJ"
+              },
+              {
+                "paymentMethod": "EUM",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "MOOV",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CI"
+              },
+              {
+                "paymentMethod": "MPESA",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "KE"
+              },
+              {
+                "paymentMethod": "MOOV",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "GA"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "SL"
+              },
+              {
+                "paymentMethod": "MOOV",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "TD"
+              },
+              {
+                "paymentMethod": "MOOV",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "BF"
+              },
+              {
+                "paymentMethod": "ZAMTEL",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "ZM"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "SN"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "UG"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CI"
+              },
+              {
+                "paymentMethod": "FREE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "SN"
+              }
+            ],
+            "walletRefund": [
+              {
+                "paymentMethod": "I_CARD",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "NEXTELL",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "AIRTEL_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "GA"
+              },
+              {
+                "paymentMethod": "WAVE",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CI"
+              },
+              {
+                "paymentMethod": "AIRTEL_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "TD"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "BF"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "ZM"
+              },
+              {
+                "paymentMethod": "AIRTEL_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "RW"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CI"
+              },
+              {
+                "paymentMethod": "AIRTEL_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "UG"
+              },
+              {
+                "paymentMethod": "WAVE",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "SN"
+              },
+              {
+                "paymentMethod": "MOOV",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "BJ"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "RW"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "BJ"
+              },
+              {
+                "paymentMethod": "EUM",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CM"
+              },
+              {
+                "paymentMethod": "MOOV",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CI"
+              },
+              {
+                "paymentMethod": "MPESA",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "KE"
+              },
+              {
+                "paymentMethod": "MOOV",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "GA"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "SL"
+              },
+              {
+                "paymentMethod": "MOOV",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "TD"
+              },
+              {
+                "paymentMethod": "MOOV",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "BF"
+              },
+              {
+                "paymentMethod": "ZAMTEL",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "ZM"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "SN"
+              },
+              {
+                "paymentMethod": "MTN_MOMO",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "UG"
+              },
+              {
+                "paymentMethod": "ORANGE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "CI"
+              },
+              {
+                "paymentMethod": "FREE_MONEY",
+                "balance": 4200,
+                "reserveBalance": 4200,
+                "country": "SN"
+              }
+            ]
+          }
+        ]
+      },
+      "message": "solde totale retouné",
+      "code": null
+    }
+  }
+}

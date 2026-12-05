@@ -5,8 +5,16 @@ import { AuthUser } from '../common/auth';
 import { AppError, Errors } from '../common/errors';
 import { config } from '../config';
 import { Payment } from '../database/entities';
+import { PaymentRegistry } from './aggregators/aggregator.registry';
 import { BillingService } from './billing.service';
+import { paymentTransition } from './payment.workflows';
 import { isNetworkError, PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, ProviderPaymentStatus, ProviderTransaction, RefundResult } from './payment.providers';
+
+/** Connector of a payment: the column, else the legacy `raw.connector` of a row written before migration 021. */
+function connectorOf(p: Payment): string | undefined {
+  const legacy = (p.raw as { connector?: unknown } | null)?.connector;
+  return p.connector ?? (typeof legacy === 'string' ? legacy : undefined);
+}
 
 /** Lease written on claimed rows: another run (or instance) does not take them meanwhile (m1). */
 const LEASE_MS = 5 * 60_000;
@@ -86,6 +94,8 @@ export class PaymentOpsService {
     private readonly ds: DataSource,
     private readonly billing: BillingService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
+    // No @Optional: a missing registry is a wiring error that must stop the start-up, not a silent loss of the version rule (unit tests pass undefined).
+    private readonly registry?: PaymentRegistry,
   ) {}
 
   /* ---------------- pending payments ---------------- */
@@ -125,41 +135,49 @@ export class PaymentOpsService {
   }
 
   /** One status query; returns how the payment ended up. */
-  async checkOne(p: Payment, now = new Date()): Promise<'confirmed' | 'failed' | 'still_pending' | 'flagged' | 'errors'> {
+  async checkOne(p: Payment, now = new Date(), claimed = false): Promise<'confirmed' | 'failed' | 'still_pending' | 'flagged' | 'errors'> {
     const cfg = config();
-    const raw = (p.raw ?? {}) as { poll?: { count?: number }; connector?: string };
+    const raw = (p.raw ?? {}) as { poll?: { count?: number } };
     const attempt = (raw.poll?.count ?? 0) + 1;
     let st: ProviderPaymentStatus | null = null;
     let error: string | null = null;
+    let forceFlag = false;
+    // X4: not before `min_interval_s` since the last status request of this payment (the scheduler waits, the button gets 429).
+    if (!claimed && (await this.statusWaitS(p)) > 0) return 'still_pending';
     try {
       st = this.provider.status ? await this.provider.status(p) : null;
     } catch (e) {
       // "non_interrogeable_sans_reference": no query sent, nothing concluded (M1).
       error = errorCode(e);
       this.logger.warn(`payment ${p.id}: statut illisible (${error})`);
+      // A payment without a recorded version for a code the database holds can never be served by a client: no point asking again, an
+      // operator decides (a_verifier).
+      if (e instanceof PaymentProviderError && e.code === 'suspended' && p.connector_version === null && p.connector && this.registry?.knows(p.connector)) forceFlag = true;
     }
     if (st && (st.status === 'confirme' || st.status === 'echoue')) {
       const res = await this.billing.applyResult(
         { payment_id: p.id, status: st.status, ...(st.fees_minor !== undefined ? { fees_minor: st.fees_minor } : {}) },
-        raw.connector
-          ? {
-              source: 'statut' as const,
-              connector: raw.connector,
-              body: { status: st.raw_status },
-              ...(st.amount_minor !== undefined ? { amount_minor: st.amount_minor } : {}),
-              ...(st.currency ? { currency: st.currency } : {}),
-            }
-          : undefined,
+        // Always a provider event: the amount and currency check never depends on where the connector is recorded
+        // (column, legacy raw.connector, or neither). An unreadable amount arrives as NaN and refuses the confirmation.
+        {
+          source: 'statut' as const,
+          ...(connectorOf(p) ? { connector: connectorOf(p) } : {}),
+          body: { status: st.raw_status },
+          ...(st.amount_minor !== undefined ? { amount_minor: st.amount_minor } : {}),
+          ...(st.currency ? { currency: st.currency } : {}),
+        },
       );
       if (res.status === 'confirme') return 'confirmed';
       if (res.status === 'echoue') return 'failed';
     }
-    const exhausted = attempt >= cfg.paymentStatusMaxAttempts;
+    const exhausted = forceFlag || attempt >= cfg.paymentStatusMaxAttempts;
     const next = new Date(now.getTime() + nextPollDelayMin(attempt - 1, cfg.paymentStatusAfterMin, cfg.paymentStatusBackoffCapMin) * 60_000);
     const poll = { count: attempt, last_at: now.toISOString(), next_at: next.toISOString(), last: st ? st.raw_status || st.status : (error ?? 'pas_de_requete_de_statut') };
     // Conditional update: a confirmation applied meanwhile is kept.
     await this.ds.query(
-      `UPDATE payments SET raw = raw || $2::jsonb, status = CASE WHEN $3 THEN 'a_verifier' ELSE status END, updated_at = now()
+      // Leaving the open statuses (a_verifier) the sealed payment page goes too: it is only served while the payment is initie or en_attente.
+      `UPDATE payments SET raw = CASE WHEN $3 THEN (raw || $2::jsonb) - 'redirect_enc' ELSE raw || $2::jsonb END,
+              status = CASE WHEN $3 THEN 'a_verifier' ELSE status END, updated_at = now()
         WHERE id = $1 AND status = ANY($4)`,
       [p.id, JSON.stringify({ poll }), exhausted, OPEN],
     );
@@ -175,10 +193,34 @@ export class PaymentOpsService {
     const p = await this.ds.getRepository(Payment).findOne({ where: { id } });
     if (!p) throw Errors.notFound('Paiement');
     if (![...OPEN, 'a_verifier'].includes(p.status)) return { ...this.billing.serialize(p, 'admin'), checked: false };
-    // An "a_verifier" payment is queried again without changing its status if nothing is known.
-    const outcome = p.status === 'a_verifier' ? await this.checkFlagged(p) : await this.checkOne(p);
+    const wait = await this.statusWaitS(p);
+    if (wait > 0) throw Errors.rateLimited(wait, 'PAY-STATUS-TOO-SOON');
+    // An "a_verifier" payment is queried again without changing its status if nothing is known. The interval was claimed just above, once.
+    const outcome = p.status === 'a_verifier' ? await this.checkFlagged(p) : await this.checkOne(p, new Date(), true);
     const fresh = (await this.ds.getRepository(Payment).findOne({ where: { id } }))!;
     return { ...this.billing.serialize(fresh, 'admin'), checked: true, outcome };
+  }
+
+  /**
+   * X4 (`payment.status.min_interval_s`): seconds to wait before this payment may be queried again, 0 when it may be now. Taken ATOMICALLY:
+   * the request time is written by the claim itself, so two simultaneous requests (button and scheduler, two instances) send one query.
+   */
+  private async statusWaitS(p: Payment): Promise<number> {
+    const c = p.connector && this.registry ? await this.registry.connectorFor(p.connector, p.connector_version) : null;
+    const min = c?.minIntervalS ?? 0;
+    if (min <= 0) return 0;
+    // TypeORM answers an UPDATE ... RETURNING with [rows, count].
+    const [claimed]: [Array<{ id: string }>, number] = await this.ds.query(
+      `UPDATE payments SET raw = raw || jsonb_build_object('poll', COALESCE(raw->'poll', '{}'::jsonb) || jsonb_build_object('last_at', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))
+        WHERE id = $1 AND (raw->'poll'->>'last_at' IS NULL OR (raw->'poll'->>'last_at')::timestamptz <= now() - make_interval(secs => $2)) RETURNING id`,
+      [p.id, min],
+    );
+    if (claimed.length) return 0;
+    const [row]: Array<{ left: string }> = await this.ds.query(
+      `SELECT ceil(GREATEST($2 - extract(epoch FROM now() - (raw->'poll'->>'last_at')::timestamptz), 1))::text AS left FROM payments WHERE id = $1`,
+      [p.id, min],
+    );
+    return Math.max(Number(row?.left ?? min), 1);
   }
 
   private async checkFlagged(p: Payment): Promise<string> {
@@ -189,8 +231,13 @@ export class PaymentOpsService {
       return errorCode(e);
     }
     if (!st || (st.status !== 'confirme' && st.status !== 'echoue')) return st?.status ?? 'pas_de_requete_de_statut';
-    const raw = (p.raw ?? {}) as { connector?: string };
-    const res = await this.billing.applyResult({ payment_id: p.id, status: st.status }, raw.connector ? { source: 'statut', connector: raw.connector, body: { status: st.raw_status } } : undefined);
+    const res = await this.billing.applyResult({ payment_id: p.id, status: st.status }, {
+      source: 'statut',
+      ...(connectorOf(p) ? { connector: connectorOf(p) } : {}),
+      body: { status: st.raw_status },
+      ...(st.amount_minor !== undefined ? { amount_minor: st.amount_minor } : {}),
+      ...(st.currency ? { currency: st.currency } : {}),
+    });
     return res.status;
   }
 
@@ -245,15 +292,17 @@ export class PaymentOpsService {
   }
 
   private adminView(p: Payment) {
-    const raw = (p.raw ?? {}) as { connector?: string; poll?: unknown; refund?: unknown; error_code?: string; needs_review?: unknown };
+    const raw = (p.raw ?? {}) as { poll?: unknown; refund?: unknown; error_code?: string; outcome?: string; needs_review?: unknown };
     return {
       ...this.billing.serialize(p, 'admin'),
       payer_type: p.payer_type,
       payer_id: p.payer_id,
-      connector: raw.connector ?? null,
+      connector: p.connector,
+      connector_version: p.connector_version,
+      outcome: raw.outcome ?? null,
       error_code: raw.error_code ?? null,
       poll: raw.poll ?? null,
-      refund: raw.refund ?? null,
+      ...this.refundParts(p),
       needs_review: raw.needs_review === true,
     };
   }
@@ -277,16 +326,21 @@ export class PaymentOpsService {
    * "remboursement_en_cours" with refund.status "en_cours" is taken under a row lock, and a second
    * request meanwhile gets 409. The outcome is read only as the descriptor says; a refund still
    * pending is followed by the refund status query (poller), or shown "a_verifier" without one.
-   * The subscription is not changed here (docs/plan/questions.md Q-INT-01).
+   * The subscription is NOT touched at the request: when the refund is CONFIRMED (here, or later by the status poller) the paid period is subtracted
+   * unless the administrator chose `keep_subscription` (with a reason), a choice kept in `raw.refund` from the request (Q-PAY-29, BE-A02-12).
    */
-  async refund(user: AuthUser, id: string, reason: string) {
+  async refund(user: AuthUser, id: string, reason: string, keep: { keep_subscription?: boolean; keep_reason?: string } = {}) {
     if (!this.provider.refund) throw Errors.business('PAY-REFUND-UNSUPPORTED', 'Le remboursement n’est pas disponible avec ce fournisseur.');
     const prepared = await this.ds.transaction(async (m) => {
       const repo = m.getRepository(Payment);
       const p = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
       if (!p) throw Errors.notFound('Paiement');
-      if (p.status === 'rembourse') return { p, done: true };
-      const raw = (p.raw ?? {}) as { refund?: { id?: string; status?: string; requested_at?: string } };
+      const raw = (p.raw ?? {}) as { refund?: { id?: string; status?: string; requested_at?: string; keep_subscription?: boolean; keep_reason?: string } };
+      if (p.status === 'rembourse') {
+        // m-4: the replay of a refund already done follows the manual path: a different keep_subscription is 409 PAY-REFUND-KEEP-CHANGED.
+        if (raw.refund) this.keepChoice(raw.refund, keep);
+        return { p, done: true };
+      }
       if (p.status === 'remboursement_en_cours') {
         const st = raw.refund?.status;
         const age = Date.now() - Date.parse(raw.refund?.requested_at ?? '');
@@ -297,13 +351,16 @@ export class PaymentOpsService {
       } else if (p.status !== 'confirme') {
         throw Errors.business('PAY-REFUND-STATUS', 'Seul un paiement confirmé peut être remboursé.', { status: p.status });
       }
-      const refund = { ...(raw.refund ?? {}), id: raw.refund?.id ?? randomUUID(), requested_at: new Date().toISOString(), requested_by: user.id, reason, status: 'en_cours' };
+      // A retry of a refund in flight (unknown, to check, interrupted) keeps its recorded choice; a refund back to `confirme` starts a new one.
+      const choice = this.keepChoice(p.status === 'remboursement_en_cours' ? raw.refund : undefined, keep);
+      const refund = { ...(raw.refund ?? {}), id: raw.refund?.id ?? randomUUID(), requested_at: new Date().toISOString(), requested_by: user.id, reason, status: 'en_cours', ...choice };
+      if (!choice.keep_subscription) delete (refund as { keep_reason?: string }).keep_reason;
       p.raw = { ...p.raw, refund };
       p.status = 'remboursement_en_cours';
       await repo.save(p);
       return { p, done: false };
     });
-    if (prepared.done) return { ...this.billing.serialize(prepared.p, 'admin'), refund: (prepared.p.raw as { refund?: unknown }).refund ?? null };
+    if (prepared.done) return this.refundView(prepared.p);
     const p = prepared.p;
     const refundId = (p.raw as { refund: { id: string } }).refund.id;
     await this.audit(p.id, 'refund_requested', user, { reason, refund_id: refundId, amount_minor: Number(p.amount_minor), currency: p.currency });
@@ -321,6 +378,114 @@ export class PaymentOpsService {
       (r as RefundResult & { error?: string }).error = code;
     }
     return this.applyRefund(p, r, user);
+  }
+
+  /**
+   * Pilot refund (decision PO 2026-12-04): the money went back through the console of the aggregator; it is RECORDED here, no call.
+   * `confirme -> rembourse` by the workflow engine, journaled in audit_log with the reason, the external reference and the business date.
+   * Idempotent by `external_ref` (same reference again: the same answer, nothing written twice); another reference on an already
+   * refunded payment: 409 PAY-REFUND-MANUAL-CONFLICT; a payment that is not `confirme`: 422 PAY-REFUND-STATUS. As for the automatic refund,
+   * the subscription is not touched here (Q-INT-01, questions.md).
+   */
+  async manualRefund(user: AuthUser, id: string, input: { reason: string; external_ref: string; refunded_on: string; keep_subscription?: boolean; keep_reason?: string }) {
+    const reason = input.reason.trim();
+    const ref = input.external_ref.trim();
+    const day = await this.checkBusinessDay(id, input.refunded_on);
+    const result = await this.ds.transaction(async (m) => {
+      const repo = m.getRepository(Payment);
+      // One external reference designates ONE refund: two requests with the same reference on two payments are serialised here, so that the
+      // second one sees the first one's commit in the check below (no unique index on a jsonb path; R-01 minor 3). Released at the commit.
+      await m.query(`SELECT pg_advisory_xact_lock(hashtext('refund-ref:' || $1))`, [ref]);
+      const p = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!p) throw Errors.notFound('Paiement');
+      const refund = (p.raw as { refund?: { manual?: boolean; external_ref?: string; keep_subscription?: boolean; keep_reason?: string } } | null)?.refund;
+      if (p.status === 'rembourse') {
+        if (refund?.manual === true && refund.external_ref === ref) {
+          this.keepChoice(refund, input); // the recorded choice stands: a different boolean is a 409
+          return { p, replay: true };
+        }
+        throw Errors.conflict('Ce paiement est déjà remboursé avec une autre référence.', { rule: 'PAY-REFUND-MANUAL-CONFLICT' });
+      }
+      const t = paymentTransition(p.status, 'manual_refund');
+      if (!t.ok) throw Errors.business('PAY-REFUND-STATUS', 'Seul un paiement confirmé peut être remboursé.', { status: p.status });
+      // One external reference designates ONE refund of the aggregator: the same one on another payment is a mistake (or a double count).
+      const used: Array<{ id: string }> = await m.query(`SELECT id FROM payments WHERE id <> $1 AND raw->'refund'->>'external_ref' = $2 AND raw->'refund'->>'manual' = 'true' LIMIT 1`, [id, ref]);
+      if (used.length) throw this.refUsed();
+      // A refund cannot be dated before the payment it refunds (business dates, in the country's time zone).
+      if (p.paid_at && day < (await this.localDay(p.country, p.paid_at))) throw Errors.validation({ refunded_on: 'antérieure au paiement' });
+      const now = new Date().toISOString();
+      p.status = t.to;
+      // An earlier refund attempt (refused, interrupted) stays in the history: nothing of the trail is overwritten.
+      const previous = (p.raw as { refund?: unknown; refund_history?: unknown[] } | null)?.refund;
+      const history = Array.isArray((p.raw as { refund_history?: unknown[] } | null)?.refund_history) ? (p.raw as { refund_history: unknown[] }).refund_history : [];
+      const keep = input.keep_subscription === true;
+      // The paid period leaves the subscription in the same transaction (Q-PAY-29): the effect is part of the refund's record.
+      const effect = await this.billing.refundEffectOnSubscription(m, p, { keep, reason: input.keep_reason }, user);
+      const needsReview = effect.kind === 'a_verifier' ? true : false;
+      p.raw = { ...p.raw, ...(previous ? { refund_history: [...history, previous] } : {}), refund: { id: randomUUID(), status: 'rembourse', manual: true, external_ref: ref, refunded_on: day, reason, requested_by: user.id, requested_at: now, done_at: now, keep_subscription: keep, ...(keep ? { keep_reason: input.keep_reason } : {}), subscription_effect: effect }, ...(needsReview ? { needs_review: true } : (p.raw as { needs_review?: unknown }).needs_review === true ? { needs_review: false } : {}) };
+      await repo.save(p);
+      await this.audit(id, 'manual_refund', user, { reason, external_ref: ref, refunded_on: day, amount_minor: Number(p.amount_minor), currency: p.currency, subscription_effect: effect.kind }, m);
+      return { p, replay: false };
+    }).catch((e: unknown) => {
+      // Two administrators at once with the same reference on two payments: the unique index is the last word (BE-A02-7).
+      if ((e as { code?: string; constraint?: string }).code === '23505' && (e as { constraint?: string }).constraint === 'payments_manual_refund_ref_uq') throw this.refUsed();
+      throw e;
+    });
+    if (!result.replay) this.logger.warn(`payment ${id}: remboursement manuel enregistre par ${user.id}`);
+    return this.adminView(result.p);
+  }
+
+  /**
+   * BE-A02-15: the keep choice is recorded at the FIRST request. On a retry or a manual replay an absent `keep_subscription` means the recorded
+   * choice; a boolean that differs from it is 409 PAY-REFUND-KEEP-CHANGED (details.recorded); the same choice with another reason keeps the
+   * recorded reason. Returns the choice to record.
+   */
+  private keepChoice(recorded: { keep_subscription?: boolean; keep_reason?: string } | undefined, given: { keep_subscription?: boolean; keep_reason?: string }): { keep_subscription: boolean; keep_reason?: string } {
+    if (!recorded) return { keep_subscription: given.keep_subscription === true, ...(given.keep_subscription === true ? { keep_reason: given.keep_reason } : {}) };
+    const was = recorded.keep_subscription === true;
+    if (given.keep_subscription !== undefined && given.keep_subscription !== was) {
+      throw Errors.conflict('Le choix « garder l’abonnement » est déjà enregistré pour ce remboursement.', {
+        rule: 'PAY-REFUND-KEEP-CHANGED', recorded: { keep_subscription: was, keep_reason: was ? (recorded.keep_reason ?? null) : null },
+      });
+    }
+    return { keep_subscription: was, ...(was ? { keep_reason: recorded.keep_reason } : {}) };
+  }
+
+  /** `refund` as documented (RefundView: the effect is NOT inside it) and `subscription_effect` beside it (AdminPaymentView, PaymentRefundView). */
+  private refundParts(p: Payment) {
+    const { subscription_effect: effect, ...refund } = (((p.raw ?? {}) as { refund?: Record<string, unknown> }).refund ?? {}) as Record<string, unknown>;
+    const has = ((p.raw ?? {}) as { refund?: unknown }).refund !== undefined;
+    return { refund: has ? refund : null, subscription_effect: effect ?? null };
+  }
+
+  private refundView(p: Payment) {
+    return { ...this.billing.serialize(p, 'admin'), ...this.refundParts(p) };
+  }
+
+  private refUsed(): AppError {
+    return Errors.conflict('Cette référence de remboursement est déjà utilisée pour un autre paiement.', { rule: 'PAY-REFUND-REF-USED', field: 'external_ref' });
+  }
+
+  /** The business day (YYYY-MM-DD) of an instant in the time zone of a country; the UTC day, with a trace, for a zone the runtime does not know. */
+  private async localDay(country: string | null, at: Date): Promise<string> {
+    const tz = country ? await this.billing.countryTimezone(country) : null;
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: tz ?? 'UTC' }).format(at);
+    } catch (e) {
+      this.logger.warn(`fuseau "${String(tz).slice(0, 40)}" inconnu (${(e as Error).name}) : jour UTC`);
+      return at.toISOString().slice(0, 10);
+    }
+  }
+
+  /** A calendar date YYYY-MM-DD, not in the future in the time zone of the payment's country (business dates are dated where the payer is). */
+  private async checkBusinessDay(id: string, day: string): Promise<string> {
+    const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(`${day}T00:00:00Z`)) && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day;
+    if (!valid) throw Errors.validation({ refunded_on: 'date AAAA-MM-JJ valide attendue' });
+    const [row]: Array<{ country: string | null }> = await this.ds.query(`SELECT country FROM payments WHERE id = $1`, [id]);
+    if (!row) throw Errors.notFound('Paiement');
+    const today = await this.localDay(row.country, new Date());
+    if (day > today) throw Errors.validation({ refunded_on: 'ne peut pas être dans le futur' });
+    return day;
   }
 
   /** Applies a refund outcome (call or status query). */
@@ -350,18 +515,31 @@ export class PaymentOpsService {
   }
 
   private async finishRefund(id: string, status: string, refundPatch: Record<string, unknown>, user: AuthUser | null) {
-    // A completed refund settles a payment flagged for review (m2).
-    await this.ds.query(
-      `UPDATE payments SET status = $2,
-              raw = jsonb_set(raw, '{refund}', COALESCE(raw->'refund', '{}'::jsonb) || $3::jsonb)
-                    || CASE WHEN $2 = 'rembourse' AND raw ? 'needs_review' THEN '{"needs_review": false}'::jsonb ELSE '{}'::jsonb END,
-              updated_at = now()
-        WHERE id = $1 AND status = 'remboursement_en_cours'`,
-      [id, status, JSON.stringify(refundPatch)],
-    );
+    // A completed refund settles a payment flagged for review (m2), and takes the paid period off the subscription, in ONE transaction
+    // (Q-PAY-29): the payment is `rembourse` only together with its effect on the rights.
+    await this.ds.transaction(async (m) => {
+      const done = status === 'rembourse';
+      const [rows]: [Array<{ id: string }>, number] = await m.query(
+        `UPDATE payments SET status = $2,
+                raw = jsonb_set(raw, '{refund}', COALESCE(raw->'refund', '{}'::jsonb) || $3::jsonb)
+                      || CASE WHEN $2 = 'rembourse' AND raw ? 'needs_review' THEN '{"needs_review": false}'::jsonb ELSE '{}'::jsonb END,
+                updated_at = now()
+          WHERE id = $1 AND status = 'remboursement_en_cours' RETURNING id`,
+        [id, status, JSON.stringify(refundPatch)],
+      );
+      if (done && rows.length) {
+        const p = (await m.getRepository(Payment).findOne({ where: { id } }))!;
+        const refund = ((p.raw ?? {}) as { refund?: { keep_subscription?: boolean; keep_reason?: string } }).refund ?? {};
+        const effect = await this.billing.refundEffectOnSubscription(m, p, { keep: refund.keep_subscription === true, reason: refund.keep_reason }, user);
+        await m.query(
+          `UPDATE payments SET raw = jsonb_set(raw, '{refund,subscription_effect}', $2::jsonb) || CASE WHEN $3::boolean THEN '{"needs_review": true}'::jsonb ELSE '{}'::jsonb END WHERE id = $1`,
+          [id, JSON.stringify(effect), effect.kind === 'a_verifier'],
+        );
+      }
+    });
     await this.audit(id, `refund_${refundPatch.status as string}`, user, refundPatch);
     const fresh = (await this.ds.getRepository(Payment).findOne({ where: { id } }))!;
-    return { ...this.billing.serialize(fresh, 'admin'), refund: (fresh.raw as { refund?: unknown }).refund ?? null };
+    return this.refundView(fresh);
   }
 
   /**
@@ -456,8 +634,28 @@ export class PaymentOpsService {
       complet: true,
       sources: [],
     };
-    for (const connector of this.provider.connectors?.() ?? []) {
-      const ours = payments.filter((p) => (p.raw as { connector?: string } | null)?.connector === connector);
+    // The registry is read first (cache of 2 s), so that the aggregators of the database are the ones loaded NOW. A code that exists in the
+    // database but cannot be used (key, integrity, secret, descriptor) is never checked and never replaced by a file connector: it is
+    // reported, and the report is incomplete (it will be produced again).
+    const snapshot = await this.registry?.current();
+    const reported = new Set<string>();
+    const skip = (connector: string, raison: string) => {
+      if (reported.has(connector)) return;
+      reported.add(connector);
+      report.non_verifies.push({ connector, raison });
+      report.complet = false;
+    };
+    for (const a of snapshot?.aggregators.values() ?? []) {
+      if (a.unavailable) skip(a.code, `agregateur indisponible (${a.unavailable.reason})`);
+    }
+    // Every connector of the day's payments is looked at, not only the loaded ones: a payment whose code has no loaded connector (archived,
+    // withdrawn, unavailable) is never verified, never replaced by a file homonym, and the report says so.
+    const loaded = new Set(this.provider.connectors?.() ?? []);
+    for (const code of new Set(payments.map((p) => p.connector).filter((c): c is string => !!c))) {
+      if (!loaded.has(code)) skip(code, snapshot?.knownCodes.has(code) ? 'agregateur archive ou sans version chargee : paiements du jour non verifies' : 'aucun connecteur charge pour ce code : paiements du jour non verifies');
+    }
+    for (const connector of loaded) {
+      const ours = payments.filter((p) => p.connector === connector);
       try {
         const list = this.provider.list ? await this.provider.list(connector, day, from, to) : null;
         if (list) {
@@ -516,7 +714,7 @@ export class PaymentOpsService {
       if (!p && (tx.payment_id || tx.provider_ref)) {
         // The transaction may belong to a payment created another day (late validation).
         const rows: Payment[] = await this.ds.getRepository(Payment).query(
-          `SELECT * FROM payments WHERE raw->>'connector' = $1 AND (($2::text IS NOT NULL AND id::text = $2) OR ($3::text IS NOT NULL AND provider_ref = $3)) LIMIT 1`,
+          `SELECT * FROM payments WHERE connector = $1 AND (($2::text IS NOT NULL AND id::text = $2) OR ($3::text IS NOT NULL AND provider_ref = $3)) LIMIT 1`,
           [connector, tx.payment_id ?? null, tx.provider_ref ?? null],
         );
         p = rows[0];

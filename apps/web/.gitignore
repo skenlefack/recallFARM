@@ -4,3 +4,4 @@ dist-mock
 dev-dist
 *.tsbuildinfo
 .env.local
+captures-p12/

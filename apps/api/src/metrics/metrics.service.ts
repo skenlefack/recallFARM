@@ -58,6 +58,45 @@ export class MetricsService {
     registers: [this.registry],
   });
 
+  /** Payment registry (ADR-017 D5): a rebuild that failed keeps the previous registry; an unavailable aggregator refuses new payments. */
+  readonly paymentRegistryReloadFailures = new Counter({
+    name: 'rf_payment_registry_reload_failures_total',
+    help: 'Rechargements du registre des paiements en echec (registre precedent conserve)',
+    registers: [this.registry],
+  });
+  readonly paymentAggregatorsUnavailable = new Gauge({
+    name: 'rf_payment_aggregators_unavailable',
+    help: 'Agregateurs de la base indisponibles (cle maitresse absente, integrite invalide, secret indechiffrable)',
+    registers: [this.registry],
+  });
+  readonly paymentWithoutRoute = new Gauge({
+    name: 'rf_payment_without_route',
+    help: '1 : mode connecteur sans aucune route (ni routing.payment du fichier, ni table de routage) : le checkout repond 422 PAY-SUSPENDED',
+    registers: [this.registry],
+  });
+  readonly paymentRefusals = new Counter({
+    name: 'rf_payment_refusals_total',
+    help: 'Nouveaux paiements refuses avant tout appel a un agregateur, par regle (PAY-SUSPENDED, PAY-LIMIT) et cause (arret, suspendu, disjoncteur, plafond, montant)',
+    labelNames: ['rule', 'cause'] as const,
+    registers: [this.registry],
+  });
+
+  /** R7 (ADR-017 D8): a payment page outside `redirect_hosts` after an accepted outcome. The payment stays pending; someone must look (alert PaymentRedirectRefused). */
+  readonly paymentRedirectRefused = new Counter({
+    name: 'rf_payment_redirect_refused_total',
+    help: 'Pages de paiement refusees (hors https ou redirect_hosts, regle R7, alerte PAY-REDIRECT-HOST), par connecteur',
+    labelNames: ['connector'] as const,
+    registers: [this.registry],
+  });
+
+  /** Q-PAY-28: a change of the routing or of an aggregator by an administrator (after the commit). Neither author nor code as a label. */
+  readonly paymentAdminChanges = new Counter({
+    name: 'rf_payment_admin_changes_total',
+    help: 'Changements du routage ou d un agregateur par un administrateur, par action (alerte PaymentAdminChange)',
+    labelNames: ['action'] as const,
+    registers: [this.registry],
+  });
+
   /** Collections that failed (bounded SQL error or timeout), per gauge: a silent series must be visible (alert on it). */
   readonly collectFailures = new Counter({
     name: 'rf_metrics_collect_failures_total',
@@ -73,6 +112,9 @@ export class MetricsService {
     for (const result of ['applied', 'conflict', 'rejected', 'replayed']) this.syncPushChanges.inc({ result }, 0);
     this.remindersRecomputed.inc({ trigger: 'pack_publish' }, 0);
     for (const source of ['rappels', 'escalade']) for (const outcome of ['next_pass', 'lost']) this.notificationsDeferred.inc({ source, outcome }, 0);
+    for (const action of ['routage_remplace', 'arret_global', 'reprise_globale', 'suspension', 'reprise', 'activation']) this.paymentAdminChanges.inc({ action }, 0);
+    // The breaker alert (increase over refusals by cause) must see the very first refusal.
+    this.paymentRefusals.inc({ rule: 'PAY-SUSPENDED', cause: 'disjoncteur' }, 0);
     // Gauges computed at collection time: read-only, bounded SQL, never fatal for the scrape.
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;

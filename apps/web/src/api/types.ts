@@ -339,6 +339,25 @@ export interface Payment {
   updated_at?: ISODateTime;
 }
 
+/** Effet d'un remboursement sur l'abonnement (fragment 0.6.1, Q-PAY-29) ; null avant la fin du remboursement. */
+export interface SubscriptionEffect {
+  kind: 'droits_retires_jusqu_au' | 'retour_gratuit' | 'droits_gardes' | 'sans_objet' | 'a_verifier';
+  subscription_id: UUID | null;
+  expires_before: ISODateTime | null;
+  expires_after: ISODateTime | null;
+  /** Fin des droits payes apres le remboursement ; le client l'affiche telle quelle (jamais de comparaison de dates). */
+  rights_until: ISODateTime | null;
+  plan_after: string | null;
+  /** keep_reason pour droits_gardes. */
+  reason: string | null;
+}
+
+/** Corps de remboursement : `keep_subscription` (geste commercial) exige `keep_reason` (3 a 300) et l'interdit sinon. */
+export interface KeepSubscriptionFields {
+  keep_subscription?: boolean;
+  keep_reason?: string;
+}
+
 /** GET /admin/payments : un paiement vu par l'administration. */
 export interface AdminPayment extends Payment {
   payer_type: 'user' | 'organisation';
@@ -356,7 +375,12 @@ export interface AdminPayment extends Payment {
     done_at?: ISODateTime;
     ref?: string;
     error?: string;
+    subscription_effect?: SubscriptionEffect | null;
+    /** Choix « garder l'abonnement » enregistre a la premiere demande (0.6.3) : celui qui sera applique a la confirmation. */
+    keep_subscription?: boolean;
+    keep_reason?: string | null;
   } | null;
+  subscription_effect?: SubscriptionEffect | null;
 }
 
 /** POST /admin/payments/:id/check : paiement + resultat de l'interrogation. */

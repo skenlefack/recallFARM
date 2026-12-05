@@ -4,6 +4,8 @@
  * See docs/adr/ADR-002-connecteurs-parametrables.md and infra/providers/README.md.
  */
 
+import type { OutcomeSpec } from './aggregator/descriptor.types';
+
 /** Dot path into a JSON document, e.g. "data.messages.0.id". */
 export type JsonPath = string;
 
@@ -172,6 +174,12 @@ export interface PaymentSpec {
     result: { ref: JsonPath; redirect_url?: JsonPath };
     /** True when the operator pushes a USSD prompt to the payer's phone (default true). */
     ussd_push?: boolean;
+    /**
+     * X3 (ADR-017, N3): classes of the answer (accepte, refus_sur, indisponible, inconnu). Recommended whenever the
+     * aggregator answers HTTP 200 with a business status: without it, a 2xx that fails `success` is never read as a
+     * refusal (unknown outcome, the payment stays pending), and only a 4xx is a refusal.
+     */
+    outcome?: OutcomeSpec;
   };
   /** Mapping of the asynchronous result (POST to /v1/connectors/:name/payment). */
   webhook: {

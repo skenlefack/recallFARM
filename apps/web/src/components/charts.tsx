@@ -40,7 +40,7 @@ export function WeeklyChart({ data, height = 230 }: { data: { week: string; due:
             <line key={t} x1={x0} x2={x1} y1={Y(t)} y2={Y(t)} stroke={t === 0 ? '#C9D8E6' : undefined} />
           ))}
         </g>
-        <g fontFamily="IBM Plex Mono, monospace" fontSize="10" fill="#7D93A8" textAnchor="end">
+        <g fontFamily="IBM Plex Mono, monospace" fontSize="10" style={{ fill: 'var(--text-4)' }} textAnchor="end">
           {ticks.map((t) => (
             <text key={t} x={32} y={Y(t) + 3}>
               {num(t)}
@@ -49,11 +49,11 @@ export function WeeklyChart({ data, height = 230 }: { data: { week: string; due:
         </g>
         {n > 0 && (
           <>
-            <polyline fill="none" stroke="#7D93A8" strokeWidth="1.5" strokeDasharray="4 4" points={pts('due')} />
+            <polyline fill="none" style={{ stroke: 'var(--text-4)' }} strokeWidth="1.5" strokeDasharray="4 4" points={pts('due')} />
             <polygon fill="#0780D8" fillOpacity="0.10" points={`${pts('confirmed')} ${X(n - 1)},${yBase} ${x0},${yBase}`} />
             <polyline fill="none" stroke="#0780D8" strokeWidth="2" points={pts('confirmed')} />
             <circle cx={X(n - 1)} cy={Y(last.confirmed)} r="4.5" fill="#0780D8" stroke="#FFFFFF" strokeWidth="2" />
-            <g fontFamily="IBM Plex Mono, monospace" fontSize="10" fill="#7D93A8" textAnchor="middle">
+            <g fontFamily="IBM Plex Mono, monospace" fontSize="10" style={{ fill: 'var(--text-4)' }} textAnchor="middle">
               {data.map((d, i) =>
                 (i % 2 === 0 && n - 1 - i >= 2) || i === n - 1 ? (
                   <text key={d.week} x={i === n - 1 ? X(i) - 14 : X(i)} y={218}>
@@ -196,17 +196,17 @@ export function HexMap({ cells, height = 200, disease }: { cells: HexCell[]; hei
         ))}
       </g>
       {lowest && (
-        <g fontFamily="IBM Plex Mono, monospace" fontSize="10" fill="#5B7690">
+        <g fontFamily="IBM Plex Mono, monospace" fontSize="10" style={{ fill: 'var(--text-3)' }}>
           {right ? (
             <>
-              <line x1={lowest.cx + 10} y1={lowest.cy + 4} x2={lowest.cx + 24} y2={lowest.cy + 12} stroke="#5B7690" />
+              <line x1={lowest.cx + 10} y1={lowest.cy + 4} x2={lowest.cx + 24} y2={lowest.cy + 12} style={{ stroke: 'var(--text-3)' }} />
               <text x={lowest.cx + 26} y={lowest.cy + 16}>
                 {lowest.zone}
               </text>
             </>
           ) : (
             <>
-              <line x1={lowest.cx - 10} y1={lowest.cy + 4} x2={lowest.cx - 24} y2={lowest.cy + 12} stroke="#5B7690" />
+              <line x1={lowest.cx - 10} y1={lowest.cy + 4} x2={lowest.cx - 24} y2={lowest.cy + 12} style={{ stroke: 'var(--text-3)' }} />
               <text x={lowest.cx - 26} y={lowest.cy + 16} textAnchor="end">
                 {lowest.zone}
               </text>
@@ -235,7 +235,7 @@ export function Frise({ events, height = 120, highlight }: { events: FriseEvent[
   return (
     <svg viewBox="0 0 760 120" width="100%" height={height} role="img" aria-label={label}>
       <line x1={x0} y1="60" x2={x1} y2="60" stroke="#C9D8E6" strokeWidth="1.5" />
-      <g fontFamily="IBM Plex Mono, monospace" fontSize="10" fill="#7D93A8" textAnchor="middle">
+      <g fontFamily="IBM Plex Mono, monospace" fontSize="10" style={{ fill: 'var(--text-4)' }} textAnchor="middle">
         {ticks.map((t) => (
           <text key={t} x={X(t)} y="104">
             J{t}
@@ -266,7 +266,7 @@ export function Frise({ events, height = 120, highlight }: { events: FriseEvent[
             {e.kind === 'jalon' ? (
               <rect x={x - 10} y="50" width="20" height="20" rx="4" fill="#FFFFFF" stroke="#E0951A" strokeWidth="1.5" />
             ) : e.conditional ? (
-              <circle cx={x} cy="60" r="7" fill="#FFFFFF" stroke="#5B7690" strokeWidth="1.5" />
+              <circle cx={x} cy="60" r="7" fill="#FFFFFF" style={{ stroke: 'var(--text-3)' }} strokeWidth="1.5" />
             ) : (
               <circle cx={x} cy="60" r="7" fill={e.kind === 'soin' ? '#7FA346' : '#0780D8'} />
             )}
@@ -276,7 +276,7 @@ export function Frise({ events, height = 120, highlight }: { events: FriseEvent[
               y={ty}
               fontFamily="IBM Plex Sans, sans-serif"
               fontSize="12"
-              fill={e.kind === 'jalon' ? '#B86E00' : e.conditional ? '#3E5A74' : '#0B2540'}
+              style={{ fill: e.kind === 'jalon' ? 'var(--amber-700)' : e.conditional ? 'var(--text-2)' : 'var(--ink)' }}
               textAnchor={anchor}
             >
               {text}

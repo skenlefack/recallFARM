@@ -25,7 +25,8 @@ Demo accounts (OTP; with `OTP_DEV_ECHO=true` the code is returned as `dev_code`,
 |---|---|
 | `build` / `start` / `start:dev` | compile to `dist/` (incl. `dist/scripts/{migrate,seed,simulate-iot}.js`) / run / watch |
 | `test` | unit tests: expression, resolution and reminder engines against `packages/params/vectors/*` (all cases), forms, Wright |
-| `test:e2e` | Supertest pilot journey on `TEST_DATABASE_URL` (schema reset + migrations + seed — **destructive**) |
+| `test:e2e` | Supertest pilot journey on `TEST_DATABASE_URL` (schema reset + migrations + seed — **destructive**), then the payment contract check (`scripts/e2e.mjs`: real responses captured in `RF_CONTRACT_CAPTURE`, default `var/contract-capture/`, validated against `docs/contracts/paiement-agregateurs.openapi.json`; with `CI=true` a missing capture FAILS) |
+| `test:contract` | only the e2e specs that capture (`payment-a02`, `payment-refund-keep`, `payment-routing`), then the same check (`test/contract-fragment.check.mjs`) |
 | `migration:run` / `migration:revert` | TypeORM migrations (hand-written, `synchronize` is off) |
 | `seed` | demo seed (packs signed, accounts, Marthe's farm, coop with 12 weeks of history) |
 | `simulate:iot` | posts telemetry for the demo farm (`API_URL`, `INTERVAL_S`) |
@@ -85,6 +86,14 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   connector than the payment's is never written on the payment (warning log + per-connector counter
   `BillingService.foreignEventCounts()`, reset at restart), and an aggregator reference is only looked up among the payments of
   the connector that sends it.
+- **Payment aggregators (ADR-017, `src/billing/aggregators/README.md`)**: in connector mode (`PAYMENT_PROVIDER=connector`) the connectors are the
+  providers file UNION the aggregators written in the administration (`/v1/admin/payment-aggregators`, `/v1/admin/payment-routing`,
+  `/v1/admin/payment-templates`). A NEW payment is routed before its row exists (country then any country, priority, weighted sharing,
+  limits, circuit breaker): `422 PAY-SUSPENDED` / `PAY-LIMIT` without a row and without a call, so PAY-OPEN never holds the payer. There is
+  **no automatic fallback** to another aggregator: the administrator suspends or changes the priority. A payment stays with the connector
+  and descriptor version that initiated it (`payments.connector`, `connector_version`). `POST /v1/admin/payments/:id/manual-refund` records a
+  refund made in the aggregator's console (pilot). Settings: `PAYMENT_SECRETS_KEYRING_FILE` (keyring, 0400), `PAYMENT_ALLOWED_HOSTS`,
+  `PAYMENT_ENV_ALLOWLIST`, `PAYMENT_TEMPLATES_DIR`, `PAYMENT_ROUTING_SALT` (>= 16 characters, optional: derived from the access-token secret).
 - **PAY-RECENT** (PO decision 2026-11-13): a subscription checkout less than `PAYMENT_RECENT_GUARD_MIN` minutes (default 30,
   0 = off, 0..1440 checked at start-up) after a confirmed subscription payment of the same payer answers `409 CONFLICT`
   `details: {rule: 'PAY-RECENT', payment_id, plan, paid_at}`. The client asks the payer and sends the same checkout (same id) with

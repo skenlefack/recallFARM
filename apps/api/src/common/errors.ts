@@ -51,6 +51,6 @@ export const Errors = {
   planRequired: (requiredPlan: string, feature: string) =>
     new AppError('PLAN_REQUIRED', `Fonction réservée à la formule ${requiredPlan}`, { details: { required_plan: requiredPlan, feature } }),
   quota: (m: string, details?: Record<string, unknown>) => new AppError('QUOTA_EXCEEDED', m, { details }),
-  rateLimited: (retryAfterS: number) =>
-    new AppError('RATE_LIMITED', 'Trop de requêtes, réessayez plus tard', { details: { retry_after_s: retryAfterS } }),
+  rateLimited: (retryAfterS: number, rule?: string) =>
+    new AppError('RATE_LIMITED', 'Trop de requêtes, réessayez plus tard', { details: { ...(rule ? { rule } : {}), retry_after_s: retryAfterS } }),
 };

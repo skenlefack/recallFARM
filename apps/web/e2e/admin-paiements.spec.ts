@@ -22,7 +22,7 @@ async function login(page: Page, phone: string) {
 test.describe('Administration des paiements', () => {
   test('liste, filtre « a verifier », detail, interrogation, remboursement', async ({ page }) => {
     await login(page, '690000009');
-    await page.getByRole('link', { name: 'Paiements' }).click();
+    await page.getByRole('link', { name: 'Paiements', exact: true }).click();
     await expect(page.getByRole('table', { name: 'Liste des paiements' })).toBeVisible();
     await shot(page, 'paiements-liste');
 
@@ -71,6 +71,7 @@ test.describe('Administration des paiements', () => {
   test('un compte sans role plateforme ne voit pas l\'entree de menu', async ({ page }) => {
     await login(page, '690000002');
     await expect(page.getByRole('link', { name: 'Abonnements' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Paiements' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Paiements' })).toHaveCount(0); // non exact : aucun lien dont le nom contient « Paiements »
+    for (const name of ['Agrégateurs', 'Routage', 'Changements des paiements']) await expect(page.getByRole('link', { name })).toHaveCount(0);
   });
 });

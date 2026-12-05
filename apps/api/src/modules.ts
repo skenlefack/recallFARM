@@ -5,9 +5,14 @@ import { AdminPaymentsController } from './billing/admin-payments.controller';
 import { BillingController } from './billing/billing.controller';
 import { BillingService } from './billing/billing.service';
 import { EntitlementsService } from './billing/entitlements.service';
+import { PaymentAggregatorsModule } from './billing/aggregators/aggregators.module';
 import { PaymentOpsService } from './billing/payment-ops.service';
 import { PaymentsScheduler } from './billing/payments.scheduler';
 import { ConnectorPaymentProvider, PAYMENT_PROVIDER, SimulatorPaymentProvider } from './billing/payment.providers';
+import { PaymentRegistry } from './billing/aggregators/aggregator.registry';
+import { paymentAlertSink, PrimedPaymentProvider } from './billing/aggregators/aggregator.payment-provider';
+import { MetricsService } from './metrics/metrics.service';
+import { RegistryAggregatorSource } from './billing/aggregators/aggregator.source';
 import { assertUssdLockBackend, CONNECTOR_REGISTRY, ConnectorRegistry } from './connectors/connector-registry';
 import { ConnectorsController } from './connectors/connectors.controller';
 import { AuditService } from './audit/audit.service';
@@ -120,20 +125,19 @@ export class MessagingModule {}
 /** Plans, checkout, payments (simulator | declarative connectors), subscriptions, signed entitlements. */
 @Global()
 @Module({
+  imports: [PaymentAggregatorsModule],
   providers: [
     EntitlementsService,
     BillingService,
     PaymentOpsService,
     PaymentsScheduler,
     {
+      // Connector mode: the registry (providers file UNION database, ADR-017) routes and executes; the simulator stays the default.
       provide: PAYMENT_PROVIDER,
-      inject: [CONNECTOR_REGISTRY],
-      useFactory: (registry: ConnectorRegistry) => {
-        if (config().paymentProvider !== 'connector') return new SimulatorPaymentProvider();
-        const p = new ConnectorPaymentProvider(registry);
-        if (!p.methods().length) throw new Error('PAYMENT_PROVIDER=connector mais routing.payment absent de PROVIDERS_CONFIG(_FILE)');
-        return p;
-      },
+      inject: [PaymentRegistry, CONNECTOR_REGISTRY, RegistryAggregatorSource, MetricsService],
+      useFactory: (registry: PaymentRegistry, files: ConnectorRegistry, source: RegistryAggregatorSource, metrics: MetricsService) =>
+        // R7 (PAY-REDIRECT-HOST): the provider's alert sink counts on rf_payment_redirect_refused_total{connector}.
+        config().paymentProvider !== 'connector' ? new SimulatorPaymentProvider() : new PrimedPaymentProvider(registry, new ConnectorPaymentProvider(files, source, paymentAlertSink(metrics))),
     },
   ],
   controllers: [BillingController, AdminPaymentsController],
@@ -176,7 +180,8 @@ export class InboxModule {}
 
 /** Scheduler (J-7/J-1/J/J+3, quiet hours, caps) and inbound SMS / USSD. */
 @Module({
-  imports: [HealthModule, JournalModule],
+  // The aggregators of the database answer the callback route of ConnectorsController (AGGREGATOR_SOURCE): imported where it is used.
+  imports: [HealthModule, JournalModule, PaymentAggregatorsModule],
   providers: [NotificationsScheduler, InboundService, UssdSessionService],
   controllers: [InboundController, ConnectorsController],
   exports: [NotificationsScheduler],

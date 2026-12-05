@@ -51,7 +51,7 @@ Registre des espaces (forme a deux int4, premier argument) :
 | Espace | Proprietaire | Usage |
 |---|---|---|
 | 0 | — | interdit (lisibilite) |
-| 1 | billing | reserve (migration future du checkout) |
+| 1 | billing | plafonds journaliers des agregateurs de paiement (ADR-017 D4) : `pg_advisory_xact_lock(1, hashtext('limit:<connecteur>:<jour>'))` ; le checkout garde sa forme actuelle (migration future) |
 | 2 | notifications | reserve (migration future USSD) |
 | 3 | params | reserve (migration future du recalcul) |
 | 4+ | demande a l'architecte | ajouter une ligne ici dans le meme commit que le code |

@@ -92,6 +92,28 @@ typographique est remplacee par l'apostrophe droite (GSM-7).
   pas `text/plain`. Accuses WhatsApp : `/dlr?channel=whatsapp` (format `whatsapp.dlr`).
 - Eviter `inbound_auth.type = "query"` : le secret finit dans les journaux du proxy.
 
+## Modeles d'agregateurs (`modeles/`, ADR-017)
+Pour les agregateurs de paiement configures dans l'administration (et non dans `providers.json`), un **modele** est un fichier JSON
+de `infra/providers/modeles/`, valide par `docs/contracts/schemas/agregateur-modele.schema.json`. Il decrit : l'identite et la
+version, les **hotes** autorises, les **champs** a saisir (`fields`, avec `kind: secret`, `min_length` et la variable `env`
+admise), les chemins ou une reference de secret est permise (`secret_paths`) et le **descripteur** de depart. Ajouter CamPay ou un
+autre agregateur = un fichier, sans code. Le fichier **ne contient jamais de valeur secrete**.
+
+- **Propriete** : ce dossier est tenu par devops-sre (D-01) ; l'architecte ecrit le contrat, le contenu du modele NOKASH vient de lui.
+  Un changement de descripteur passe par une demande ecrite (requests.md) puis une nouvelle `template.version`.
+- **Chargement** : l'API lit `PAYMENT_TEMPLATES_DIR` (defaut `/run/providers/modeles`, monte en lecture seule par `docker-compose.yml`) ;
+  `GET /v1/admin/payment-templates` les liste. Un modele invalide est refuse avec ses erreurs ; les autres restent disponibles.
+- **Hotes** : les hotes d'un modele ne suffisent pas, l'hote doit aussi figurer dans `PAYMENT_ALLOWED_HOSTS` (`.env`) : deux verrous.
+- **Secrets** : jusqu'a l'import, un modele peut referencer `${env:NOKASH_*}` (variables declarees dans `fields[].env`, lues dans
+  `connectors.env`). Apres import dans le coffre chiffre : `${secret:}` seul, puis **purge** de `connectors.env`
+  (`infra/scripts/purge-connectors-env.sh`, `docs/DEPLOIEMENT.md` 10.6, Q-PAY-19). La cle maitresse qui chiffre le coffre est un
+  fichier hors depot (`PAYMENT_KEYRING_HOST_FILE`, `infra/scripts/payment-keyring.sh`, `docs/DEPLOIEMENT.md` 10.2).
+- **`nokash.json`** : NOKASH (mobile money MTN/Orange et carte), un connecteur, une variante par moyen ; modes `integration` et
+  `production` ; IPv4 sortante fixe declaree chez NOKASH en production (`docs/DEPLOIEMENT.md` 10.7). Ses `notes` listent les
+  hypotheses a verifier sur reponses reelles (tache I-08, Q-PAY-16).
+- **Verifier un modele** apres edition : `python -c "import json;json.load(open('infra/providers/modeles/<code>.json',encoding='utf-8'))"`
+  pour la syntaxe, puis le test de contrat du schema (apps/api, I-06) pour la conformite.
+
 ## Envoi SMS : reprise et lecture de la reponse (`sms.send`)
 - `retry` : `{"max_attempts": 3, "base_ms": 1000, "cap_ms": 2000}` = 3 essais au plus (2 reprises).
   Un echec temporaire (HTTP 408, 425, 429, 5xx, erreur reseau) est repris aussitot, apres `base_ms`,

@@ -27,6 +27,8 @@ import { initials, num, PLAN_LABEL, ROLE_LABEL, shortName, since } from '../lib/
 import { t } from '../lib/i18n';
 import { useAuth } from './auth';
 import { paymentRights } from './pages/Payments';
+import { unreadLabel, unreadLive, useUnreadCount } from './pages/Notifications';
+import { aggregatorRights } from './aggregators/common';
 import { PageMetaCtx, useOpenAlerts, useOrganisation, useOverdueCount, type PageMeta } from './hooks';
 
 /* ------------------------------------------------------------ header bits */
@@ -111,6 +113,27 @@ export function UserMenu({ roleLabel, onSettings }: { roleLabel: string; onSetti
         </div>
       )}
     </div>
+  );
+}
+
+/** Changements du paiement faits par les autres administrateurs : pastille des non lues, annonce polie, lien vers la liste (W-A02-10). */
+function PaymentChangesButton() {
+  const unread = useUnreadCount(true);
+  const n = unread.data ?? 0;
+  return (
+    <>
+      <Link to="/admin/notifications" className="icon-btn" aria-label={unreadLabel(n)} title={t('notif.nav')}>
+        <IconReceipt />
+        {n > 0 && (
+          <span className="icon-badge" aria-hidden="true">
+            {n > 99 ? '99+' : n}
+          </span>
+        )}
+      </Link>
+      <span className="sr-only" role="status" aria-live="polite">
+        {n > 0 ? unreadLive(n) : ''}
+      </span>
+    </>
   );
 }
 
@@ -388,6 +411,7 @@ export default function AdminShell() {
     { to: '/admin/studio', label: 'Studio', icon: <IconSliders /> },
     { to: '/admin/abonnements', label: 'Abonnements', icon: <IconCard /> },
     ...(paymentRights(me).read ? [{ to: '/admin/paiements', label: t('padm.title'), icon: <IconReceipt /> }] : []),
+    ...(aggregatorRights(me).read ? [{ to: '/admin/agregateurs', label: t('agg.nav'), icon: <IconReceipt /> }, { to: '/admin/routage', label: t('route.nav'), icon: <IconReceipt /> }] : []),
     { to: '/admin/exports', label: 'Exports', icon: <IconDownload /> },
     { to: '/admin/utilisateurs', label: 'Utilisateurs', icon: <IconUsers /> },
   ];
@@ -414,6 +438,7 @@ export default function AdminShell() {
             <HeaderSearch />
             <div className="header-actions">
               <SyncButton />
+              {aggregatorRights(me).read && <PaymentChangesButton />}
               <NotificationsButton />
               <IconButton label="Aide" onClick={() => setHelp(true)}>
                 <HHelp />

@@ -4,6 +4,8 @@ import '../styles/studio.css';
 import { RequireAuth } from './auth';
 import { PaymentTrackerProvider } from './paymentTracker';
 import AdminShell from './Shell';
+import AggregatorDetail from './pages/AggregatorDetail';
+import Aggregators from './pages/Aggregators';
 import Alerts from './pages/Alerts';
 import Dashboard from './pages/Dashboard';
 import Exports from './pages/Exports';
@@ -11,6 +13,8 @@ import FarmDetail from './pages/FarmDetail';
 import Farms from './pages/Farms';
 import Login from './pages/Login';
 import Reminders from './pages/Reminders';
+import Notifications from './pages/Notifications';
+import PaymentRouting from './pages/PaymentRouting';
 import Payments from './pages/Payments';
 import Subscriptions from './pages/Subscriptions';
 import Users from './pages/Users';
@@ -65,6 +69,10 @@ export default function AdminApp() {
         <Route path="surveillance" element={<Surveillance />} />
         <Route path="abonnements" element={<Subscriptions />} />
         <Route path="paiements" element={<Payments />} />
+        <Route path="agregateurs" element={<Aggregators />} />
+        <Route path="agregateurs/:code" element={<AggregatorDetail />} />
+        <Route path="routage" element={<PaymentRouting />} />
+        <Route path="notifications" element={<Notifications />} />
         <Route path="exports" element={<Exports />} />
         <Route path="utilisateurs" element={<Users />} />
         <Route path="*" element={<AdminNotFound />} />

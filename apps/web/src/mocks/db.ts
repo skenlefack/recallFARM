@@ -113,6 +113,26 @@ export const users: MockUser[] = [
     farms: [],
     plan: 'institution',
   },
+  {
+    id: 'u-admin2',
+    phone: '+237690000010',
+    name: 'Second admin',
+    language: 'fr',
+    platform_roles: ['platform_admin'],
+    memberships: [],
+    farms: [],
+    plan: 'institution',
+  },
+  {
+    id: 'u-ops',
+    phone: '+237690000011',
+    name: 'Équipe exploitation',
+    language: 'fr',
+    platform_roles: ['ops'],
+    memberships: [],
+    farms: [],
+    plan: 'decouverte',
+  },
 ];
 
 export const meOf = (u: MockUser): Me => {
@@ -422,6 +442,7 @@ export interface MockPayment extends Payment {
   error_code: string | null;
   poll: AdminPayment['poll'];
   refund: AdminPayment['refund'];
+  subscription_effect?: AdminPayment['subscription_effect'];
 }
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -457,7 +478,7 @@ export const payments: MockPayment[] = [
     refund: { id: '00000000-0000-4000-8000-0000000000b5', status: 'en_attente', reason: 'Double paiement constate par le support', requested_at: ago(30) },
   }),
   seedPay('00000000-0000-4000-8000-0000000000a7', 'remboursement_en_cours', 'pro', 'mensuel', 2500, 'mtn_momo', 2800, {
-    refund: { id: '00000000-0000-4000-8000-0000000000b7', status: 'a_verifier', reason: 'Erreur de formule', requested_at: ago(1200) },
+    refund: { id: '00000000-0000-4000-8000-0000000000b7', status: 'a_verifier', reason: 'Erreur de formule', requested_at: ago(1200), keep_subscription: true, keep_reason: 'Client fidele' },
   }),
   seedPay('00000000-0000-4000-8000-0000000000a6', 'rembourse', 'pro', 'mensuel', 2500, 'mtn_momo', 4400, {
     refund: { id: '00000000-0000-4000-8000-0000000000b6', status: 'rembourse', reason: 'Erreur de formule', requested_at: ago(4300), done_at: ago(4290), ref: 'RF-8841' },

@@ -362,12 +362,13 @@ describe('declarative connectors', () => {
       .expect(404);
     expect(billing.foreignEventCounts().otheragg).toBe(foreignBefore + 1);
     expect(await status(m.token, co.body.payment_id)).toBe('en_attente');
-    const raw = await db.query(`SELECT raw FROM payments WHERE id = $1`, [co.body.payment_id]);
-    expect(raw.rows[0].raw.connector).toBe('fakeagg');
-    // Only the refused amount is journaled: another connector cannot write on the payment (no flooding).
-    expect(raw.rows[0].raw.events).toEqual([
-      expect.objectContaining({ status: 'confirme', source: 'webhook', ignored: true, reason: 'montant', body: expect.objectContaining({ amount: 100 }) }),
-    ]);
+    const raw = await db.query(`SELECT raw, connector, connector_version FROM payments WHERE id = $1`, [co.body.payment_id]);
+    // ADR-017 D6: the connector is the COLUMN (written with the row, before the call); a file connector has no version; raw no longer carries it.
+    expect(raw.rows[0]).toMatchObject({ connector: 'fakeagg', connector_version: null });
+    expect(raw.rows[0].raw).not.toHaveProperty('connector');
+    // Only the refused amount is journaled: another connector cannot write on the payment (no flooding). The callback body is NOT kept
+    // (N13): a file connector has no `webhook.keep_fields`, so nothing of it reaches `raw`.
+    expect(raw.rows[0].raw.events).toEqual([expect.objectContaining({ status: 'confirme', source: 'webhook', ignored: true, reason: 'montant', body: null })]);
     // Exposed to the administration with the connectors (m7).
     const admin = await login('+237690000009');
     const connectors = await http.get('/v1/admin/connectors').set({ authorization: `Bearer ${admin.token}` }).expect(200);
@@ -738,7 +739,7 @@ describe('declarative connectors', () => {
     const adm = await http.get(`/v1/admin/payments/${id}`).set({ authorization: `Bearer ${admin.token}` }).expect(200);
     expect(adm.body).toMatchObject({ id, payer_id: m.id, connector: 'fakeagg' });
     expect(adm.body.events).toEqual([
-      { at: expect.any(String), status: 'confirme', source: 'webhook', ignored: true, reason: 'montant' },
+      { at: expect.any(String), status: 'confirme', source: 'webhook', ignored: true, reason: 'montant', received: { amount_minor: 100, currency: null } },
       { at: expect.any(String), status: 'confirme', source: 'statut' },
     ]);
     expect(JSON.stringify(adm.body)).not.toMatch(/Marthe|msisdn/);
@@ -1197,7 +1198,7 @@ describe('declarative connectors', () => {
     const list = spec.list;
     delete spec.list;
     try {
-      const target = (await db.query(`SELECT id, provider_ref FROM payments WHERE status = 'confirme' AND raw->>'connector' = 'fakeagg' ORDER BY created_at DESC LIMIT 1`)).rows[0];
+      const target = (await db.query(`SELECT id, provider_ref FROM payments WHERE status = 'confirme' AND connector = 'fakeagg' ORDER BY created_at DESC LIMIT 1`)).rows[0];
       queued[`/v1/payments/by-reference/${target.id}`] = [{ status: 200, body: { state: 'SUCCESS', amount: 999 } }];
       const r = await http.post('/v1/admin/payments/reconciliations').set(aauth).send({ day: today }).expect(200);
       expect(r.body.sources).toEqual([{ connector: 'fakeagg', source: 'statut' }]);

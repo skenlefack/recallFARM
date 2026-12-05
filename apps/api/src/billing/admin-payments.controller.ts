@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiConflictResponse, ApiExtraModels, ApiForbiddenResponse, ApiOkResponse, ApiOperation, ApiParam, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiConflictResponse, ApiExtraModels, ApiForbiddenResponse, ApiOkResponse, ApiOperation, ApiParam, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, hasPlatformRole } from '../common/auth';
 import { Errors } from '../common/errors';
 import { AdminPaymentListView, AdminPaymentView, BILLING_EXTRA_MODELS, ErrorView, PAYMENT_STATUSES, PaymentCheckView, PaymentRefundView, ReconciliationListView, ReconciliationReportView } from './billing.views';
@@ -21,8 +21,27 @@ export class AdminPaymentsQuery {
   @ApiPropertyOptional({ minimum: 1, maximum: 200 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }
 
-export class RefundDto {
+/** Commercial gesture: keep the subscription despite the refund (Q-PAY-29). `keep_reason` is required WITH it and refused WITHOUT it. */
+export class KeepSubscriptionDto {
+  // NO default value: the validation pipe would put `false` back and a retry could not tell "absent" (= the recorded choice) from a choice.
+  @ApiPropertyOptional({ description: 'Geste commercial : garder l’abonnement malgre le remboursement (Q-PAY-29). Fixe a la PREMIERE demande (absent alors = false) ; sur une relance ou un rejeu, absent = choix enregistre, fourni et different = 409 PAY-REFUND-KEEP-CHANGED. Exige keep_reason quand il vaut true.' }) @IsOptional() @IsBoolean() keep_subscription?: boolean;
+  @ApiPropertyOptional({ minLength: 3, maxLength: 300, description: 'Motif du geste commercial, obligatoire avec keep_subscription, interdit sans.' }) @IsOptional() @IsString() @MinLength(3) @MaxLength(300) keep_reason?: string;
+}
+
+/** 422 VALIDATION_ERROR when the reason of the gesture is missing, or given without the gesture. */
+export function assertKeepChoice(dto: KeepSubscriptionDto): void {
+  if (dto.keep_subscription === true && !dto.keep_reason) throw Errors.validation({ keep_reason: 'obligatoire avec keep_subscription' });
+  if (dto.keep_subscription !== true && dto.keep_reason !== undefined) throw Errors.validation({ keep_reason: 'interdit sans keep_subscription' });
+}
+
+export class RefundDto extends KeepSubscriptionDto {
   @ApiProperty({ example: 'Double paiement constate par le support', minLength: 5, maxLength: 300 }) @IsString() @MinLength(5) @MaxLength(300) reason: string;
+}
+
+export class ManualRefundDto extends KeepSubscriptionDto {
+  @ApiProperty({ example: 'Remboursement fait dans la console NOKASH', minLength: 3, maxLength: 300, description: 'Motif journalise dans audit_log.' }) @IsString() @MinLength(3) @MaxLength(300) reason: string;
+  @ApiProperty({ example: 'NK-REF-2026-0001', minLength: 3, maxLength: 100, description: 'Reference du versement chez l’agregateur ; rend l’enregistrement idempotent' }) @IsString() @MinLength(3) @MaxLength(100) external_ref: string;
+  @ApiProperty({ example: '2026-12-04', description: 'Date metier AAAA-MM-JJ (fuseau du pays du paiement), pas dans le futur' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) refunded_on: string;
 }
 
 export class ReviewedDto {
@@ -128,6 +147,19 @@ export class AdminPaymentsController {
     return this.ops.reviewed(user, id, reason);
   }
 
+  @Post(':id/manual-refund')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Enregistre un remboursement fait hors RecallFarm (console de l’agregateur) : confirme -> rembourse, sans appel ; idempotent par external_ref (pilote, decision PO 2026-12-04)' })
+  @ApiOkResponse({ type: AdminPaymentView })
+  @ApiConflictResponse({ type: ErrorView, description: 'PAY-REFUND-MANUAL-CONFLICT : deja rembourse avec une autre reference' })
+  @ApiUnprocessableEntityResponse({ type: ErrorView, description: 'PAY-REFUND-STATUS : seul un paiement confirme est remboursable' })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  manualRefund(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ManualRefundDto) {
+    if (!user.platform_roles.includes('platform_admin')) throw Errors.forbidden();
+    assertKeepChoice(dto);
+    return this.ops.manualRefund(user, id, dto);
+  }
+
   @Post(':id/refund')
   @HttpCode(200)
   @ApiOperation({ summary: 'Rembourse un paiement confirme (journalise ; une relance ne rembourse jamais deux fois)' })
@@ -135,6 +167,7 @@ export class AdminPaymentsController {
   @ApiParam({ name: 'id', format: 'uuid' })
   refund(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RefundDto) {
     if (!hasPlatformRole(user)) throw Errors.forbidden();
-    return this.ops.refund(user, id, dto.reason);
+    assertKeepChoice(dto);
+    return this.ops.refund(user, id, dto.reason, dto);
   }
 }

@@ -226,7 +226,7 @@ describe('Paiements : detail, historique, interrogation', () => {
     const ev = eventsOf(P_REFUNDED).map((e) => e.text);
     expect(ev).toContain('Remboursement demandé : Erreur de formule');
     expect(ev).toContain('Remboursement effectué');
-    expect(eventsOf(P_REFUNDING).map((e) => e.text)).toContain('Remboursement : en_attente');
+    expect(eventsOf(P_REFUNDING).map((e) => e.text)).toContain('Remboursement : en attente');
     expect(eventsOf(pay('x', 'initie', { created_at: undefined }))).toEqual([]);
   });
 
@@ -317,7 +317,7 @@ describe('Paiements : remboursement (platform_admin)', () => {
     renderApp(<Payments />);
     const dlg = await openDetail(P_OK.id);
     await userEvent.click(within(dlg).getByRole('button', { name: 'Rembourser' }));
-    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
+    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
     expect(within(rd).getByText(/150.000.FCFA sera rendu/)).toBeInTheDocument();
     await expectNoSeriousViolations();
     await userEvent.type(within(rd).getByLabelText('Motif du remboursement'), 'abc');
@@ -338,7 +338,7 @@ describe('Paiements : remboursement (platform_admin)', () => {
     renderApp(<Payments />);
     const dlg = await openDetail(P_OK.id);
     await userEvent.click(within(dlg).getByRole('button', { name: 'Rembourser' }));
-    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
+    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
     await userEvent.click(within(rd).getByRole('button', { name: 'Annuler' }));
     expect(await screen.findByRole('dialog', { name: /Paiement 22222222/ })).toBeInTheDocument();
     expect(b.calls.some((c) => c.includes('/refund'))).toBe(false);
@@ -354,7 +354,7 @@ describe('Paiements : remboursement (platform_admin)', () => {
     renderApp(<Payments />);
     const dlg = await openDetail(P_OK.id);
     await userEvent.click(within(dlg).getByRole('button', { name: 'Rembourser' }));
-    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
+    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
     await userEvent.type(within(rd).getByLabelText('Motif du remboursement'), 'double paiement');
     await userEvent.click(within(rd).getByRole('button', { name: 'Confirmer le remboursement' }));
     expect(await screen.findByText('Remboursement en cours de vérification. Il ne sera pas fait deux fois.')).toBeInTheDocument();
@@ -369,7 +369,7 @@ describe('Paiements : remboursement (platform_admin)', () => {
     renderApp(<Payments />);
     const dlg = await openDetail(P_OK.id);
     await userEvent.click(within(dlg).getByRole('button', { name: 'Rembourser' }));
-    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
+    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
     await userEvent.type(within(rd).getByLabelText('Motif du remboursement'), 'double paiement');
     await userEvent.click(within(rd).getByRole('button', { name: 'Confirmer le remboursement' }));
     expect(await screen.findByText('Un remboursement est déjà en cours pour ce paiement.')).toBeInTheDocument();
@@ -382,7 +382,7 @@ describe('Paiements : remboursement (platform_admin)', () => {
     renderApp(<Payments />);
     const dlg = await openDetail(P_OK.id);
     await userEvent.click(within(dlg).getByRole('button', { name: 'Rembourser' }));
-    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
+    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
     await userEvent.type(within(rd).getByLabelText('Motif du remboursement'), 'double paiement');
     await userEvent.click(within(rd).getByRole('button', { name: 'Confirmer le remboursement' }));
     expect(await within(rd).findByText(/Le fournisseur a refusé le remboursement/)).toBeInTheDocument();
@@ -396,7 +396,7 @@ describe('Paiements : remboursement (platform_admin)', () => {
     renderApp(<Payments />);
     const dlg = await openDetail(P_OK.id);
     await userEvent.click(within(dlg).getByRole('button', { name: 'Rembourser' }));
-    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
+    const rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
     await userEvent.type(within(rd).getByLabelText('Motif du remboursement'), 'double paiement');
     await userEvent.click(within(rd).getByRole('button', { name: 'Confirmer le remboursement' }));
     expect(await within(rd).findByText('trop court cote serveur')).toBeInTheDocument();
@@ -522,7 +522,7 @@ describe('Paiements : relance d\'un remboursement sans issue (regle du serveur)'
     const { b, dlg } = await openRow(rp({ id: 'r1', status: 'a_verifier', reason: 'Erreur de formule', requested_at: iso(60) }));
     expect(within(dlg).queryByRole('button', { name: 'Rembourser' })).toBeNull();
     await userEvent.click(within(dlg).getByRole('button', { name: 'Relancer le remboursement' }));
-    const rd = await screen.findByRole('dialog', { name: 'Relancer ce remboursement ?' });
+    const rd = await screen.findByRole('dialog', { name: 'Relancer ce remboursement ?' });
     expect(within(rd).getByLabelText('Motif du remboursement')).toHaveValue('Erreur de formule');
     await userEvent.click(within(rd).getByRole('button', { name: 'Relancer le remboursement' }));
     expect(await screen.findByText('Remboursement effectué.')).toBeInTheDocument();
@@ -587,14 +587,14 @@ describe('Paiements : fermeture, ligne ouverte, focus', () => {
     renderApp(<Payments />);
     let dlg = await openDetail(P_OK.id);
     await userEvent.click(within(dlg).getByRole('button', { name: 'Rembourser' }));
-    let rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
+    let rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
     await userEvent.type(within(rd).getByLabelText('Motif du remboursement'), 'double paiement');
     await userEvent.click(within(rd).getByRole('button', { name: 'Confirmer le remboursement' }));
     await within(rd).findByText(/Le fournisseur a refusé/);
     await userEvent.click(within(rd).getByRole('button', { name: 'Annuler' }));
     dlg = await screen.findByRole('dialog', { name: /Paiement 22222222/ });
     await userEvent.click(within(dlg).getByRole('button', { name: 'Rembourser' }));
-    rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
+    rd = await screen.findByRole('dialog', { name: 'Rembourser ce paiement ?' });
     expect(within(rd).queryByText(/Le fournisseur a refusé/)).toBeNull();
   });
 

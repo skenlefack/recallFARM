@@ -1,0 +1,37 @@
+{
+  "_note": "Reponse reelle NOKASH (mode integration), capturee par scripts/nokash-capture.ts (I-08a). Cles remplacees par <nom>, jetons opaques par <jeton:longueur>.",
+  "captured_at": "2026-12-04T08:38:34.264Z",
+  "doc": "Guide v6 §4 p. 8 ; Postman 7",
+  "request": {
+    "method": "GET",
+    "url": "https://api.nokash.app/lapas-on-trans/transaction-options/payin?country=CM",
+    "headers": {
+      "X-NK-Integration": "<nk_integration>"
+    }
+  },
+  "response": {
+    "http_status": 200,
+    "content_type": "application/json",
+    "body": {
+      "status": "REQUEST_OK",
+      "data": {
+        "country": "CM",
+        "currencies": [
+          "XAF"
+        ],
+        "paymentMethods": [
+          "MTN_MOMO",
+          "ORANGE_MONEY",
+          "EUM",
+          "I_CARD"
+        ],
+        "paymentTypeEnums": [
+          "CM_MOBILEMONEY",
+          "CM_I_CARD"
+        ]
+      },
+      "message": "success",
+      "code": null
+    }
+  }
+}
