@@ -49,3 +49,6 @@ seule l'application mobile cree un compte (connexion par code SMS). Il n'existe 
     le 5e jour, donc 5 a 6 jours selon l'heure d'inscription), Q-ESSAI-21 (un compte Decouverte qui s'inscrit a l'essai
     pendant le preavis recoit l'essai et garde ses donnees), Q-ESSAI-19 (sauvegarde d'avant suppression gardee 35 jours
     puis detruite), Q-ESSAI-18 (un compte dont une ferme est partagee n'est pas supprime : lecture seule).
+14. **Postmark et transfert hors du Cameroun (SEC-01 C02, Q-ESSAI-24), PO 2026-12-05** : on garde Postmark ; le PO
+    demande lui-meme l'autorisation de transfert (loi 2024/017). Developpement et tests avec Postmark ; AUCUN e-mail
+    reel ne part avant le feu vert ecrit du PO.
