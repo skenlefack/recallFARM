@@ -45,13 +45,13 @@ const entitlements = (over = {}) => ({
   ...over,
 });
 
-test('structure : OpenAPI 3.1, version 0.2.1, operationId uniques, 5 operations', () => {
+test('structure : OpenAPI 3.1, version 0.3.0, operationId uniques, 8 operations', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.2.1');
+  assert.equal(F.info.version, '0.3.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
-  assert.deepEqual(ids.sort(), ['Billing_current', 'Signup_request', 'Signup_resend', 'Signup_verify', 'Signup_verifyEmail']);
+  assert.deepEqual(ids.sort(), ['Billing_current', 'Countries_list', 'Legal_text', 'Signup_request', 'Signup_resend', 'Signup_verify', 'Signup_verifyEmail', 'Trial_start']);
 });
 
 test('structure : tous les $ref se resolvent, y compris les schemas d objets de pack', () => {
@@ -90,8 +90,13 @@ test('coherence avec apps/api/openapi.json : codes d erreur identiques (aucun co
   assert.deepEqual(S.ErrorView.properties.error.properties.code.enum, API.components.schemas.ErrorDetailView.properties.code.enum);
 });
 
-test('securite : seules les routes d inscription sont publiques ; 429 documente sur chacune avec ses limites', () => {
+test('securite : routes d inscription publiques et bornees ; pays et textes legaux publics en lecture ; le reste exige un jeton', () => {
   for (const o of OPS) {
+    if (['/v1/countries', '/v1/legal/texts'].includes(o.path)) {
+      assert.equal(o.method, 'get', label(o));
+      assert.deepEqual(o.op.security, [], `${label(o)} publique`);
+      continue;
+    }
     if (o.path.startsWith('/v1/auth/signup')) {
       assert.deepEqual(o.op.security, [], `${label(o)} publique`);
       assert.ok(o.op.responses['429'], `${label(o)} 429`);
@@ -101,10 +106,36 @@ test('securite : seules les routes d inscription sont publiques ; 429 documente 
       assert.ok(o.op.responses['401'], `${label(o)} 401`);
     }
   }
+});
+
+test('limites (SEC-01, SIG-L01 a L31) : cles propres a l etape 1 (C03), IP /64 et prefixes /24 et /48 (C05), budgets', () => {
   const lim = F.paths['/v1/auth/signup'].post['x-rate-limits'];
-  for (const k of ['per_phone', 'per_phone_range', 'per_email', 'per_ip', 'per_ip_prefix', 'sms_daily_budget']) assert.ok(lim[k], k);
+  for (const k of ['per_phone', 'per_phone_range', 'per_email', 'per_email_domain', 'per_ip', 'per_ip_prefix', 'email_daily_budget']) assert.ok(lim[k], k);
+  assert.match(lim.per_phone, /SIG-L01/);
+  assert.match(lim.per_phone, /propre/, 'C03 : cle propre a l etape 1, pas partagee avec otp/request');
+  assert.match(lim.per_ip, /\/64/);
   assert.match(lim.per_ip_prefix, /\/24/);
-  assert.match(lim.per_ip_prefix, /\/64/);
+  assert.match(lim.per_ip_prefix, /\/48/);
+  assert.match(lim.per_ip_prefix, /60/);
+  assert.match(lim.source, /modele-menace-inscription-purge\.md/);
+  const sms = F.paths['/v1/auth/signup/{id}/verify-email'].post['x-rate-limits'];
+  for (const k of ['sms_per_phone', 'sms_per_phone_range', 'sms_per_ip', 'sms_per_ip_prefix', 'sms_hourly_budget', 'sms_daily_budget', 'verify_per_email']) assert.ok(sms[k], k);
+  assert.match(sms.sms_per_phone, /partage/, 'SIG-L13 : seul un SMS envoye compte dans le compteur partage');
+  const v = F.paths['/v1/auth/signup/{id}/verify'].post['x-rate-limits'];
+  for (const k of ['per_step', 'verify_per_phone', 'verify_fails_per_ip']) assert.ok(v[k], k);
+  const otp = F['x-changes-to-existing'].find((c) => c.path === 'POST /v1/auth/otp/request');
+  assert.ok(otp && /SIG-L20/.test(otp.change) && /leurre/.test(otp.change) && /BE-07/.test(otp.change), 'C01');
+});
+
+test('identite (SEC-01 §6) : normalisation de l adresse pour l empreinte (NFKC, Gmail, IDNA) et motif phone aligne sur le code', () => {
+  const n = F['x-identity-normalisation'];
+  assert.match(n.email_fingerprint, /NFKC/);
+  assert.match(n.email_fingerprint, /googlemail/);
+  assert.match(n.email_fingerprint, /IDNA/);
+  assert.match(n.reference, /signup-identity\.ts/);
+  assert.equal(S.SignupDto.properties.phone.pattern, '^\\+[1-9][0-9]{7,14}$');
+  assert.equal(V.valid(signup({ phone: '+1234567' }), schema('SignupDto')), false, '7 chiffres refuses (C14)');
+  assert.equal(V.valid(signup({ phone: '+12345678' }), schema('SignupDto')), true);
 });
 
 test('validation stricte : tout DTO d entree interdit les proprietes inconnues', () => {
@@ -138,8 +169,11 @@ test('inscription (M-5) : la demande n envoie que le code e-mail ; le SMS ne par
   assert.match(F.paths['/v1/auth/signup'].post.description, /Etape 1 sur 3/);
   assert.match(F.paths['/v1/auth/signup/{id}/verify-email'].post.description, /Etape 2 sur 3/);
   assert.match(F.paths['/v1/auth/signup/{id}/verify'].post.description, /Etape 3 sur 3/);
-  // n-4 : inscription assistee par un agent (meme IP) : option ecrite, a trancher par SEC-01.
-  assert.match(F.paths['/v1/auth/signup'].post['x-rate-limits'].assisted_signup, /SEC-01/);
+  // n-4 : inscription assistee par un agent tranchee par SEC-01 : option (a) en V1, rien au pilote.
+  const a = F.paths['/v1/auth/signup'].post['x-rate-limits'].assisted_signup;
+  assert.match(a, /TRANCHEE/);
+  assert.match(a, /V1/);
+  assert.match(a, /pilote/);
 });
 
 test('inscription : les reponses avant la verification finale ne revelent jamais si un compte existe', () => {
@@ -190,7 +224,7 @@ test('lecture seule : exceptions reelles (export, suppression, consentements, pa
     'POST /v1/me/export', 'POST /v1/exports', 'DELETE /v1/me', 'POST /v1/me/delete/cancel', 'POST /v1/me/requests/{id}/cancel',
     'POST /v1/me/consents', 'POST /v1/subscriptions/checkout', 'POST /v1/auth/refresh', 'POST /v1/auth/logout',
     'POST /v1/auth/otp/request', 'POST /v1/auth/otp/verify', 'POST /v1/auth/signup', 'POST /v1/auth/signup/{id}/verify-email',
-    'DELETE /v1/members/{id}', 'POST /v1/reminders/{id}/confirm',
+    'DELETE /v1/members/{id}', 'POST /v1/reminders/{id}/confirm', 'POST /v1/me/trial',
   ]) assert.ok(allowed.includes(must), must);
   assert.ok(!allowed.includes('POST /v1/sync/push'), 'la synchro n est pas exemptee en bloc : changements retenus (held)');
   assert.ok(!allowed.includes('POST /v1/reminders/{id}/snooze'), 'seul « fait » est permis (D-11 point 6)');
@@ -302,4 +336,28 @@ test('pack : objet entitlement_policy (M-6) : fenetre de rejeu, actions permises
   for (const bad of [{ ...ex, sync_drain_hours: 200 }, { ...ex, read_only_allowed_actions: ['ecriture'] }, { ...ex, grace_days: -1 }, { ...ex, kind: 'trial' }]) {
     assert.equal(VPol.valid(bad), false, JSON.stringify(bad));
   }
+});
+
+test('web (Q-WEB-INS-01 a 03) : pays servis et indicatif, textes legaux versionnes, lien Android hors API', () => {
+  const c = schema('CountryView');
+  assert.deepEqual(V.errors({ country: 'CM', name: 'Cameroun', calling_code: '237', national_numbers: [{ prefixes: ['6'], length: 9 }], national_example: '6 90 00 00 01', languages: ['fr', 'en'] }, c), []);
+  assert.equal(V.valid({ country: 'CM', name: 'Cameroun', calling_code: '+237', national_numbers: [], languages: [] }, c), false, 'indicatif sans +');
+  const t = schema('LegalTextView');
+  assert.deepEqual(V.errors({ type: 'cgu', version: '2026-11', lang: 'fr', title: 'Conditions', body: 'Texte', published_at: '2026-11-01T00:00:00.000Z' }, t), []);
+  assert.match(S.RequiredConsentDto.properties.text_version.description, /GET \/v1\/legal\/texts/);
+  assert.match(F['x-public-page'].android_download_url, /VITE_APP_DOWNLOAD_URL/);
+});
+
+test('essai en un geste (Q-ESSAI-22, hypothese) : POST /v1/me/trial pour un compte existant eligible, permis en lecture seule', () => {
+  const op = F.paths['/v1/me/trial'].post;
+  assert.deepEqual(op.security, [{ bearer: [] }]);
+  assert.match(op.description, /Q-ESSAI-22/);
+  assert.ok(op.responses['201'] && op.responses['409']);
+  assert.match(JSON.stringify(op.responses['409']), /TRIAL-USED/);
+});
+
+test('e-mail deja saisi sans preuve (Q-ESSAI-23, hypothese) : la preuve l emporte, 409 seulement si verifie ailleurs', () => {
+  const d = F.paths['/v1/auth/signup/{id}/verify'].post.description;
+  assert.match(d, /Q-ESSAI-23/);
+  assert.match(d, /verifiee sur un autre compte/);
 });

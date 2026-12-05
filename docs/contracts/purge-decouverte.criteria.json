@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "command": "accounts:purge-decouverte",
   "decision": "D-11 points 9 et 10 (PO, 2026-12-05) ; ADR-018 ; contre-revue P-1 a P-4, n-5. Specification lisible par machine : DI-02 lit ce fichier (ou un test du code le compare a ce fichier) et QA-05 couvre chaque cas cite. Aucune execution reelle sans accord ecrit du PO au moment de lancer.",
   "defaults": {
@@ -24,10 +24,19 @@
     ],
     "content": [
       "export",
-      "inscription_essai"
+      "inscription_essai",
+      "essai_en_un_geste"
     ],
-    "text_hint": "« Votre compte RecallFarm gratuit sera supprime le {date}. Exportez vos donnees : {lien}. Pour les garder, creez votre essai gratuit : {lien}. »",
-    "eligible_after": "notice_sent_at + 30 jours (heure du serveur) ; sans preavis envoye : jamais efface"
+    "text_hint": "« Votre compte RecallFarm gratuit sera supprime le {date}. Pour exporter vos donnees ou demarrer votre essai gratuit, ouvrez l'application ou {lien}. » (aucune donnee du compte dans le texte)",
+    "eligible_after": "notice_sent_at + 30 jours (heure du serveur) ; sans preavis envoye : jamais efface",
+    "link": "URL fixe de l'espace de connexion (connexion par code SMS), sans jeton ni identifiant : un numero recycle ne livre aucune donnee (C08)",
+    "link_carries_token": false,
+    "waves": {
+      "max_accounts_per_day": 3000,
+      "sms_budget": "PURGE_NOTICE_SMS_DAILY_CAP, separe du budget d'inscription (C11) ; le budget d'inscription peut etre releve pendant la fenetre (OPS-03)",
+      "order": "comptes les moins actifs d'abord ; chaque compte a ses propres 30 jours a partir de son notice_sent_at"
+    },
+    "app_message": "Affiche a chaque ouverture de l'application pendant les 30 jours, avec le bouton « Garder mes donnees : essai gratuit » (POST /v1/me/trial, hypothese Q-ESSAI-22)"
   },
   "scope_inclusion": [
     {
@@ -225,7 +234,8 @@
     "script": "accounts:purge-decouverte --restore --from-instance=<url> --run=<id> [--account=<id>] (DI-02)",
     "rehearsal": [
       "QA-05-ROLLBACK : repetition complete sur la pile de recette avant toute execution reelle (OPS-05)"
-    ]
+    ],
+    "after_production_restore": "Apres TOUTE restauration de la production (incident, PITR) dans les 35 jours : rejouer les effacements avant reouverture : items efface des passes (account_purge_items) et demandes EF-CON-04 executees depuis la date restauree (C09) ; runbook OPS-05"
   },
   "audit": {
     "personal_data": false,
@@ -237,7 +247,10 @@
       "at",
       "backup_label",
       "po_approval_ref",
-      "criteria_version"
-    ]
-  }
+      "criteria_version",
+      "operator_ref"
+    ],
+    "operator_ref": "Identifiant de la personne qui lance la passe (compte de plateforme), jamais son nom ni son numero (C17)"
+  },
+  "writes_trial_fingerprints": false
 }

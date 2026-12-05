@@ -91,3 +91,16 @@ test('audit : aucune donnee personnelle dans le journal de purge', () => {
   assert.equal(P.audit.personal_data, false);
   for (const f of P.audit.fields) assert.ok(!/phone|email|name|nom|telephone/i.test(f), f);
 });
+
+test('SEC-01-R2 : operator_ref dans l audit, lien de preavis sans jeton, vagues et budget SMS separe, rejeu des effacements', () => {
+  assert.ok(P.audit.fields.includes('operator_ref'), 'C17');
+  assert.equal(P.notice.link_carries_token, false, 'C08');
+  assert.match(P.notice.link, /code/);
+  assert.equal(P.notice.waves.max_accounts_per_day, 3000, 'C11');
+  assert.match(P.notice.waves.sms_budget, /PURGE_NOTICE_SMS_DAILY_CAP/);
+  assert.match(P.notice.app_message, /chaque ouverture/);
+  assert.ok(P.rollback.after_production_restore && /rejouer/.test(P.rollback.after_production_restore), 'C09');
+  assert.match(P.rollback.after_production_restore, /EF-CON-04/);
+  assert.equal(P.writes_trial_fingerprints, false, 'Q-ESSAI-20');
+  assert.ok(P.notice.content.includes('essai_en_un_geste'), 'Q-ESSAI-22 (hypothese)');
+});

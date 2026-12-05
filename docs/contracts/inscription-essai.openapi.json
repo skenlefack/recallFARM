@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — inscription en libre service, essai et lecture seule (fragment ADR-018)",
-    "version": "0.2.1",
-    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache BE-08 (export OpenAPI, comme le fragment de paiement ; le fichier genere reste la source finale). Decision PO D-11 (2026-12-05). Les erreurs suivent ErrorView (apps/api/src/common/errors.ts) : AUCUN code nouveau, la regle stable est dans details.rule (SIGNUP-*, SUB-READ-ONLY), comme PAY-* pour le paiement. Instants en UTC (ISO 8601), dates metier YYYY-MM-DD au fuseau du pays du compte (pack pays, ENGINES.md §6). Les chemins existants modifies sont decrits dans x-changes-to-existing ; GET /v1/subscriptions/current est decrit en entier (x-existing). 0.2.0 (2026-12-05) : complements PO D-11 points 6 a 9 et revue independante : code e-mail d'abord puis SMS (M-5), droits par ferme dans le jeton (B-1), confirmation de rappel permise en lecture seule par tous les canaux (Q-ESSAI-07), rejeu hors ligne des actions en file (M-1, M-6), objet de pack entitlement_policy, retrait de membre permis (M-4), prefixes hors politique (m-14). INCOMPATIBLE avec 0.1.0 (verify ne prend plus que sms_code ; nouvelle etape verify-email) : aucun client n'est encore livre. 0.2.1 (2026-12-05, contre-revue) : etapes numerotees 1 a 3, rappel ouvert defini par le moteur de rappels, quota_period essai, inscription assistee par un agent (option SEC-01), le web n'envoie jamais X-RF-Replay ; compatible avec 0.2.0."
+    "version": "0.3.0",
+    "description": "Fragment a fusionner dans apps/api/openapi.json par la tache BE-08 (export OpenAPI, comme le fragment de paiement ; le fichier genere reste la source finale). Decision PO D-11 (2026-12-05). Les erreurs suivent ErrorView (apps/api/src/common/errors.ts) : AUCUN code nouveau, la regle stable est dans details.rule (SIGNUP-*, SUB-READ-ONLY), comme PAY-* pour le paiement. Instants en UTC (ISO 8601), dates metier YYYY-MM-DD au fuseau du pays du compte (pack pays, ENGINES.md §6). Les chemins existants modifies sont decrits dans x-changes-to-existing ; GET /v1/subscriptions/current est decrit en entier (x-existing). 0.2.0 (2026-12-05) : complements PO D-11 points 6 a 9 et revue independante : code e-mail d'abord puis SMS (M-5), droits par ferme dans le jeton (B-1), confirmation de rappel permise en lecture seule par tous les canaux (Q-ESSAI-07), rejeu hors ligne des actions en file (M-1, M-6), objet de pack entitlement_policy, retrait de membre permis (M-4), prefixes hors politique (m-14). INCOMPATIBLE avec 0.1.0 (verify ne prend plus que sms_code ; nouvelle etape verify-email) : aucun client n'est encore livre. 0.2.1 (2026-12-05, contre-revue) : etapes numerotees 1 a 3, rappel ouvert defini par le moteur de rappels, quota_period essai, inscription assistee par un agent (option SEC-01), le web n'envoie jamais X-RF-Replay ; compatible avec 0.2.0. 0.3.0 (2026-12-05, SEC-01 et questions web) : limites SIG-L01 a L31 (cles propres a l'etape 1, IP = IPv4 ou /64, prefixe = /24 ou /48), motif phone aligne sur le code (8 a 15 chiffres), normalisation d'identite, inscription assistee tranchee (option a en V1), regle C01 sur /auth/otp/request (BE-07), GET /v1/countries et GET /v1/legal/texts (Q-WEB-INS-01, 02), POST /v1/me/trial (hypothese Q-ESSAI-22), preuve d'adresse prioritaire (hypothese Q-ESSAI-23). Un numero a 7 chiffres apres l'indicatif, accepte en 0.2.x, est refuse (le code le refusait deja)."
   },
   "servers": [
     {
@@ -31,14 +31,16 @@
         "description": "Cree ou rejoue une demande d'inscription identifiee par `id` (UUID v4 du client, cle d'idempotence). Etape 1 sur 3 : envoie un code a 6 chiffres par E-MAIL seulement ; aucun SMS n'est envoye a ce stade (revue M-5 : un SMS coute, on exige d'abord la preuve de l'adresse). Le SMS part apres /verify-email ; deux codes distincts restent exiges au total. Reponse 202 identique que le numero ou l'e-mail aient deja un compte ou non (aucun oracle d'existence). Rejouer le meme `id` avec le meme corps rend la meme reponse sans renvoyer de code (renvoi : /resend) ; meme `id` avec un autre corps : 409 SIGNUP-IDEMPOTENCY. Numero dont l'indicatif n'appartient a aucun pack pays publie : 422 fields.phone, details.rule SIGNUP-COUNTRY. Les consentements sont gardes avec la demande et enregistres (consents, channel web) a la creation du compte (EF-CON-01, loi 2024/017).",
         "security": [],
         "x-rate-limits": {
-          "per_phone": "3 demandes / 15 min et 6 / 24 h par numero (cles partagees avec /auth/otp/request, dossier 05 §22)",
-          "per_phone_range": "10 demandes / heure par tranche de numeros (numero E.164 sans ses 3 derniers chiffres) : series de numeros voisins (pompage de SMS)",
-          "per_email": "3 demandes / 15 min et 6 / 24 h par adresse normalisee (minuscules, espaces retires, sous-adresse +etiquette retiree pour le compteur)",
-          "per_ip": "10 demandes / heure et 30 / 24 h par adresse IP (adresse du proxy de confiance seulement)",
-          "per_ip_prefix": "30 demandes / heure par prefixe /24 (IPv4) ou /64 (IPv6) : une machine qui change d'adresse dans son bloc",
-          "sms_daily_budget": "plafond global de SMS d'inscription par jour (SIGNUP_SMS_DAILY_CAP, alerte a 80 %) ; au-dela, 429 SIGNUP-RATE a l'etape verify-email pour tous",
-          "note": "Valeurs par defaut de configuration (reglages de securite, pas un pack), validees par SEC-01. Limite atteinte : 429 RATE_LIMITED, details.rule SIGNUP-RATE, details.retry_after_s.",
-          "assisted_signup": "Inscription assistee par un agent (plusieurs eleveurs depuis le meme telephone ou la meme IP) : les limites par IP et prefixe la bloqueraient. Options a trancher par SEC-01 : (a) route d'inscription assistee authentifiee de l'agent (role agent, quotas propres par agent, consentement recueilli avec channel agent et confirmation par SMS, EF-CON-05) ; (b) liste de prefixes exemptes (rejetee par defaut : contournable). Hypothese : (a), en V1 ; au pilote, les limites s'appliquent."
+          "source": "docs/security/modele-menace-inscription-purge.md §4 (branche feat/P1.4-securite, SEC-01) : valeurs SIG-L01 a SIG-L31 ; cles construites par apps/api/src/common/security/signup-identity.ts (ipRateKeys, phoneRangeKey, trialEmailKey), cles Redis hachees (C19)",
+          "per_phone": "SIG-L01, L02 : 3 / 15 min et 6 / 24 h par numero, cle propre a l'etape 1 (jamais partagee avec /auth/otp/request : C03) ; aucun SMS a cette etape",
+          "per_phone_range": "SIG-L03, L04 : 10 / h et 30 / 24 h par tranche (E.164 sans les 3 derniers chiffres)",
+          "per_email": "SIG-L05, L06 : 3 / 15 min et 6 / 24 h par adresse (cle trialEmailKey), renvois e-mail compris",
+          "per_email_domain": "SIG-L07 : 20 / h par domaine, sauf grands fournisseurs (SIGNUP_EMAIL_DOMAIN_EXEMPT)",
+          "per_ip": "SIG-L08, L09 : 10 / h et 30 / 24 h par adresse : IPv4, ou /64 IPv6 (un /64 = une adresse ; IPv4 mappee traitee en IPv4, C04)",
+          "per_ip_prefix": "SIG-L10, L11 : 60 / h et 300 / 24 h par prefixe : /24 IPv4 ou /48 IPv6 (CGNAT des operateurs, C05)",
+          "email_daily_budget": "SIG-L12 : 2 000 e-mails d'inscription par jour, tous comptes (SIGNUP_EMAIL_DAILY_CAP) ; au-dela 429 pour tous",
+          "assisted_signup": "TRANCHEE (SEC-01 §10) : option (a) en V1, route authentifiee de l'agent POST /v1/agent/signups (limites SIG-L29 a L31 par agent et par organisation, jamais par IP ; numero prouve par le code recu sur le telephone de l'eleveur ; consentements channel agent + SMS de confirmation ; aucun jeton de l'eleveur rendu a l'agent) ; option (b) rejetee ; au pilote : aucune exemption, aucune route assistee (invitation et import). Contrat de la route : en V1 (e-mail facultatif : Q-ESSAI-26).",
+          "note": "Limite atteinte : 429 RATE_LIMITED, details.rule SIGNUP-RATE, details.retry_after_s. Passerelle : zone otp_per_ip sur /v1/auth/signup (C16, OPS-01)."
         },
         "requestBody": {
           "required": true,
@@ -104,9 +106,16 @@
         "description": "Etape 2 sur 3. Code e-mail valable 10 minutes ; 5 echecs par demande puis demande close (SIGNUP-EXPIRED). En cas de succes, l'adresse est prouvee et le code SMS part au numero (budget journalier, limites par numero et tranche). Reponse identique que le numero ait deja un compte ou non ; le SMS lui-meme peut dire au titulaire qu'il a deja un compte.",
         "security": [],
         "x-rate-limits": {
-          "per_signup": "5 echecs par demande, puis demande close",
-          "per_ip": "plafond d'echecs par IP (OTP_IP_MAX_FAILS)",
-          "sms_daily_budget": "voir /v1/auth/signup"
+          "source": "docs/security/modele-menace-inscription-purge.md §4 (branche feat/P1.4-securite, SEC-01) : valeurs SIG-L01 a SIG-L31 ; cles construites par apps/api/src/common/security/signup-identity.ts (ipRateKeys, phoneRangeKey, trialEmailKey), cles Redis hachees (C19)",
+          "per_step": "SIG-L22 : 5 echecs par etape et par demande, puis demande close (SIGNUP-EXPIRED) ; compteurs et consommation atomiques (C07)",
+          "verify_per_email": "SIG-L24 : 30 verifications / 24 h par adresse",
+          "verify_fails_per_ip": "SIG-L25 : 30 echecs / h par adresse IP (cle propre a l'inscription)",
+          "sms_per_phone": "SIG-L13, L14 : 3 / 15 min et 10 / 24 h de SMS reellement envoyes par numero, compteur partage avec /auth/otp/request (seul un SMS envoye y compte)",
+          "sms_per_phone_range": "SIG-L15 : 10 SMS / h par tranche",
+          "sms_per_ip": "SIG-L16 : 10 SMS / h par adresse",
+          "sms_per_ip_prefix": "SIG-L17 : 60 SMS / h par prefixe",
+          "sms_hourly_budget": "SIG-L18 : 150 SMS d'inscription / h, tous comptes (SIGNUP_SMS_HOURLY_CAP)",
+          "sms_daily_budget": "SIG-L19 : 600 SMS d'inscription / jour (SIGNUP_SMS_DAILY_CAP), alerte a 480 ; au-dela 429 pour tous a cette etape"
         },
         "parameters": [
           {
@@ -194,12 +203,13 @@
           "inscription"
         ],
         "summary": "Verifier le code SMS et ouvrir la session",
-        "description": "Etape 3 sur 3, apres /verify-email (sinon 422 SIGNUP-STEP). Code SMS valable 10 minutes (RG-AUT-01) ; 5 echecs par demande puis demande close (SIGNUP-EXPIRED) ; echecs comptes aussi par numero et par IP comme /auth/otp/verify. Issue : `compte_cree` (nouveau compte, essai demarre selon l'objet `trial` du pack, consentements de la demande enregistres, e-mail marque verifie) ; `compte_existant` (le numero a deja un compte : connexion a ce compte ; l'e-mail est rattache et marque verifie s'il etait vide et libre ; aucun nouvel essai ; consentements : l'acceptation des CGU et les cases cochees sont enregistrees comme nouveaux consentements, une case non cochee n'est jamais lue comme un retrait d'un consentement existant (revue m-9)) ; `essai_deja_utilise` (compte cree mais le numero OU l'e-mail a deja eu un essai : lecture seule, paiement propose). L'e-mail appartient a un autre compte : 409 SIGNUP-EMAIL-TAKEN (revele seulement apres preuve des deux codes). Demande deja verifiee : 409 SIGNUP-ALREADY-VERIFIED.",
+        "description": "Etape 3 sur 3, apres /verify-email (sinon 422 SIGNUP-STEP). Code SMS valable 10 minutes (RG-AUT-01) ; 5 echecs par demande puis demande close (SIGNUP-EXPIRED) ; echecs comptes aussi par numero et par IP comme /auth/otp/verify. Issue : `compte_cree` (nouveau compte, essai demarre selon l'objet `trial` du pack, consentements de la demande enregistres, e-mail marque verifie) ; `compte_existant` (le numero a deja un compte : connexion a ce compte ; l'e-mail est rattache et marque verifie s'il etait vide et libre ; aucun nouvel essai ; consentements : l'acceptation des CGU et les cases cochees sont enregistrees comme nouveaux consentements, une case non cochee n'est jamais lue comme un retrait d'un consentement existant (revue m-9)) ; `essai_deja_utilise` (compte cree mais le numero OU l'e-mail a deja eu un essai : lecture seule, paiement propose). Adresse deja presente sur un autre compte (hypothese Q-ESSAI-23, SEC-01 C06) : la preuve l'emporte ; si l'adresse n'est pas verifiee sur l'autre compte, elle en est retiree (journal, message a ce compte) et rattachee ici ; 409 SIGNUP-EMAIL-TAKEN seulement si elle est verifiee sur un autre compte (revele apres preuve des deux codes). Demande deja verifiee : 409 SIGNUP-ALREADY-VERIFIED.",
         "security": [],
         "x-rate-limits": {
-          "per_signup": "5 echecs par demande, puis demande close",
-          "per_phone": "verrouillage progressif par numero (OTP_LOCK_*), commun avec /auth/otp/verify",
-          "per_ip": "plafond d'echecs par IP (OTP_IP_MAX_FAILS), commun avec /auth/otp/verify"
+          "source": "docs/security/modele-menace-inscription-purge.md §4 (branche feat/P1.4-securite, SEC-01) : valeurs SIG-L01 a SIG-L31 ; cles construites par apps/api/src/common/security/signup-identity.ts (ipRateKeys, phoneRangeKey, trialEmailKey), cles Redis hachees (C19)",
+          "per_step": "SIG-L22 : 5 echecs par etape et par demande ; consommation du code et emission des jetons une seule fois (C07)",
+          "verify_per_phone": "SIG-L23 : 30 / 24 h par numero, partage avec /auth/otp/verify, + verrou progressif OTP_LOCK_*",
+          "verify_fails_per_ip": "SIG-L25 : 30 echecs / h par adresse IP"
         },
         "parameters": [
           {
@@ -297,9 +307,10 @@
         "description": "Nouveau code sur le canal demande ; l'ancien code de ce canal est invalide. `email` avant /verify-email, `sms` apres seulement (sinon 422 SIGNUP-STEP). 60 s entre deux renvois, 3 renvois par canal et par demande ; les limites de /v1/auth/signup s'appliquent.",
         "security": [],
         "x-rate-limits": {
-          "cooldown": "60 s entre deux renvois d'un meme canal",
-          "per_signup": "3 renvois par canal et par demande",
-          "per_phone_email_ip": "memes compteurs que /v1/auth/signup"
+          "source": "docs/security/modele-menace-inscription-purge.md §4 (branche feat/P1.4-securite, SEC-01) : valeurs SIG-L01 a SIG-L31 ; cles construites par apps/api/src/common/security/signup-identity.ts (ipRateKeys, phoneRangeKey, trialEmailKey), cles Redis hachees (C19)",
+          "cooldown": "SIG-L26 : 60 s entre deux renvois d'un canal",
+          "per_signup": "SIG-L27 : 3 renvois par canal et par demande",
+          "counted_in": "e-mail : SIG-L05, L06, L12 ; SMS : SIG-L13 a L19"
         },
         "parameters": [
           {
@@ -363,6 +374,133 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RateLimitedErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/countries": {
+      "get": {
+        "operationId": "Countries_list",
+        "tags": [
+          "inscription"
+        ],
+        "summary": "Pays servis et leur indicatif (packs pays publies)",
+        "description": "Public, sans jeton (Q-WEB-INS-01). Un element par pack pays publie (version servie) : code, nom resolu (Accept-Language), bloc phone du pack, langues. Aucun pays dans le code ; le formulaire d'inscription propose ces pays et compose le numero E.164. Cache HTTP (ETag) : change seulement a la publication d'un pack.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountriesView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/legal/texts": {
+      "get": {
+        "operationId": "Legal_text",
+        "tags": [
+          "inscription"
+        ],
+        "summary": "Texte legal en vigueur (CGU, confidentialite)",
+        "description": "Public, sans jeton (dossier 05 §2, Q-WEB-INS-02). Rend la version en vigueur d'un type de texte dans une langue ; `version` est la valeur a envoyer en text_version des consentements. Une version inconnue a l'inscription : 422 fields.consents. Textes versionnes servis par le backend (BE-08) ; une nouvelle version (ex. mention de majorite, Q-ESSAI-25) se publie sans changer le code.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "cgu",
+                "confidentialite"
+              ]
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "fr",
+                "en"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalTextView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Aucun texte publie pour ce type et cette langue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/trial": {
+      "post": {
+        "operationId": "Trial_start",
+        "tags": [
+          "billing"
+        ],
+        "summary": "Demarrer l'essai depuis un compte existant (en un geste)",
+        "description": "Hypothese Q-ESSAI-22 (SEC-01 C10), a confirmer par le PO : un compte existant sans essai ni abonnement paye (ex. compte Decouverte au preavis, sans e-mail, ou compte invite) demarre son essai depuis l'application, le numero etant deja prouve. Eligibilite : aucune empreinte d'essai pour son numero ni son e-mail. Effet : essai selon l'objet trial du pack et, s'il etait au preavis de purge, sortie du perimetre (X-ACTIVE-DURING-NOTICE). Permis en lecture seule. Idempotent : un deuxieme appel rend le meme etat.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Essai demarre (ou deja demarre par cet appel).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntitlementsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "BUSINESS_RULE details.rule SIGNUP-TRIAL-USED : un essai a deja ete accorde a ce numero ou a cet e-mail, ou un abonnement paye existe.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
                 }
               }
             }
@@ -491,7 +629,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 40,
-            "description": "Version du texte affiche (GET /v1/legal/texts)."
+            "description": "Valeur `version` rendue par GET /v1/legal/texts."
           }
         }
       },
@@ -510,7 +648,8 @@
           "text_version": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 40
+            "maxLength": 40,
+            "description": "Valeur `version` rendue par GET /v1/legal/texts?type=cgu (et confidentialite) pour la langue affichee."
           }
         }
       },
@@ -554,8 +693,8 @@
           },
           "phone": {
             "type": "string",
-            "pattern": "^\\+[1-9][0-9]{6,14}$",
-            "description": "E.164 (le formulaire compose l'indicatif depuis le bloc phone du pack pays)."
+            "pattern": "^\\+[1-9][0-9]{7,14}$",
+            "description": "E.164, meme motif que le code (E164, apps/api/src/common/text.ts) ; le formulaire compose l'indicatif depuis GET /v1/countries."
           },
           "email": {
             "type": "string",
@@ -1587,6 +1726,122 @@
             }
           }
         }
+      },
+      "CountryView": {
+        "type": "object",
+        "required": [
+          "country",
+          "name",
+          "calling_code",
+          "national_numbers",
+          "languages"
+        ],
+        "properties": {
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "calling_code": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,3}$",
+            "description": "Sans le +."
+          },
+          "national_numbers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "length"
+              ],
+              "properties": {
+                "prefixes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  }
+                },
+                "length": {
+                  "type": "integer",
+                  "minimum": 4,
+                  "maximum": 14
+                }
+              }
+            }
+          },
+          "national_example": {
+            "type": "string"
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]{2,3}$"
+            }
+          }
+        }
+      },
+      "CountriesView": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CountryView"
+            }
+          }
+        }
+      },
+      "LegalTextView": {
+        "type": "object",
+        "required": [
+          "type",
+          "version",
+          "lang",
+          "title",
+          "body",
+          "published_at"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "cgu",
+              "confidentialite"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "lang": {
+            "enum": [
+              "fr",
+              "en"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "description": "Texte complet (Markdown simple)."
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Resume lisible affiche a cote de la case (E03)."
+          }
+        }
       }
     }
   },
@@ -1690,6 +1945,11 @@
         "method": "POST",
         "path": "/v1/reminders/{id}/confirm",
         "why": "rappel fait (D-11 point 6, sante publique) : confirme le rappel et enregistre l'acte qui le ferme (sujet impose par le rappel), planifie le suivant"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/me/trial",
+        "why": "demarrer l'essai pour sortir de la lecture seule ou garder ses donnees au preavis (hypothese Q-ESSAI-22)"
       }
     ],
     "future_allowed": [
@@ -1824,7 +2084,9 @@
       "Commencer"
     ],
     "after_signup": "Ecran de confirmation : « Votre essai se termine le {last_day} a minuit » (date au fuseau du pays) ; liens vers l'application Android et, en P1.5, l'espace eleveur web. Jetons gardes en memoire seulement, jamais dans localStorage (revue m-10).",
-    "if_trial_null": "Pas de carte d'essai ; les CTA menent a l'inscription quand meme (compte en lecture seule jusqu'au paiement)."
+    "if_trial_null": "Pas de carte d'essai ; les CTA menent a l'inscription quand meme (compte en lecture seule jusqu'au paiement).",
+    "android_download_url": "Hors API (Q-WEB-INS-03) : variable de construction VITE_APP_DOWNLOAD_URL fournie par l'exploitation (OPS-01) ; absente, l'ecran de fin n'affiche pas de lien (« le lien arrive bientot »). Jamais d'URL en dur.",
+    "country_and_phone": "Selecteur de pays et indicatif depuis GET /v1/countries (Q-WEB-INS-01) ; consentements depuis GET /v1/legal/texts (Q-WEB-INS-02)."
   },
   "x-pack-object-example": {
     "kind": "trial",
@@ -1903,6 +2165,10 @@
     {
       "path": "DELETE /v1/members/{id}",
       "change": "Permis en lecture seule (revue M-4)."
+    },
+    {
+      "path": "POST /v1/auth/otp/request",
+      "change": "SEC-01 C01 (eleve, tache BE-07, bloque BE-01) : budget OTP_NEW_NUMBER_SMS_DAILY_CAP (SIG-L20, 600 / jour) pour les SMS vers un numero sans compte ; au-dela, code leurre et reponse identique { sent: true } ; limites par adresse IP et prefixe (SIG-L08 a L11 sur des cles otp:) ; schema inchange."
     }
   ],
   "x-changelog": [
@@ -1920,6 +2186,11 @@
       "version": "0.2.1",
       "date": "2026-12-05",
       "change": "Contre-revue : n-1, n-2, n-3, n-4, n-6 ; specification de purge docs/contracts/purge-decouverte.criteria.json (P-1 a P-4, n-5)."
+    },
+    {
+      "version": "0.3.0",
+      "date": "2026-12-05",
+      "change": "SEC-01-R1 et C01 ; Q-WEB-INS-01 a 03 ; hypotheses Q-ESSAI-22 et 23."
     }
   ],
   "x-pack-policy-example": {
@@ -1930,5 +2201,12 @@
       "rappel_fait"
     ],
     "grace_days": 7
+  },
+  "x-identity-normalisation": {
+    "reference": "apps/api/src/common/security/signup-identity.ts et docs/security/modele-menace-inscription-purge.md §6 (branche feat/P1.4-securite)",
+    "phone": "E.164 apres normalisePhone et controle de longueur par le bloc phone du pack pays",
+    "email_stored": "normaliseEmail : espaces retires, domaine en minuscules ; points et sous-adresse gardes (index lower(email))",
+    "email_fingerprint": "trialEmailKey (empreinte d'essai et compteurs) : NFKC, minuscules, sous-adresse +etiquette retiree, points retires et googlemail.com ramene a gmail.com pour Gmail, domaine en IDNA (ASCII)",
+    "fingerprint": "trialFingerprint : HMAC-SHA256, prefixe rf-trial-v1, poivre TRIAL_HASH_PEPPER (>= 32 octets, jamais en base ni dans les sauvegardes), hash_key_id ; la purge n'ecrit aucune empreinte (Q-ESSAI-20)"
   }
 }
