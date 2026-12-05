@@ -6,7 +6,7 @@
 import { KvService } from '../../common/kv.service';
 import { FAKE_ENV, fixture, loadModel, nokashClient, type Reply } from '../../testing/nokash-kit';
 import { initiationStep, PaymentProviderError } from '../../billing/payment.providers';
-import { AdminActor, AdminTestPorts, AdminTestRunner, LoadedTestVersion, modeCap, reportStep } from './admin-tests';
+import { AdminActor, AdminTestPorts, AdminTestReport, AdminTestRunner, LoadedTestVersion, modeCap, reportStep, TestIdTakenError } from './admin-tests';
 import type { AggregatorDescriptor } from './descriptor.types';
 
 const ADMIN: AdminActor = { id: '7d1c2b3a-4e5f-4a6b-8c9d-0e1f2a3b4c5d', platformAdmin: true, ops: false };
@@ -28,6 +28,25 @@ function setup(replies: Reply[], state: LoadedTestVersion['state'] = 'brouillon'
   };
   return { runner: new AdminTestRunner(ports, new KvService()), ports, calls, recorded };
 }
+
+describe('m-6 : meme identifiant enregistre entre-temps par une requete simultanee', () => {
+  it('le perdant rend le rapport du gagnant (rejeu), jamais une erreur ; sans rejeu ou pour une autre erreur, l erreur remonte', async () => {
+    const { runner, ports } = setup([reply('01-options-payin')]);
+    const stored = { id: TEST_ID, kind: 'connexion', version: 1, sha256: 'f'.repeat(64), passed: true, ran_at: '2026-12-04T09:59:59.000Z', ran_by: ADMIN.id, payment_id: null, steps: [] } as AdminTestReport;
+    ports.replay = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(stored);
+    (ports.record as jest.Mock).mockRejectedValueOnce(new TestIdTakenError());
+    await expect(runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, OPS)).resolves.toBe(stored);
+    expect(ports.replay).toHaveBeenCalledTimes(2);
+
+    const other = setup([reply('01-options-payin'), reply('01-options-payin')]);
+    (other.ports.record as jest.Mock).mockRejectedValueOnce(new TestIdTakenError());
+    await expect(other.runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, OPS)).rejects.toBeInstanceOf(TestIdTakenError); // no replay port
+    (other.ports.record as jest.Mock).mockRejectedValueOnce(new Error('panne'));
+    other.ports.replay = jest.fn().mockResolvedValue(null);
+    await expect(other.runner.run('nokash', { id: TEST_ID, kind: 'connexion', version: 1, country: 'CM' }, OPS)).rejects.toThrow('panne');
+    expect(other.ports.replay).toHaveBeenCalledTimes(1); // only the check before the run: a plain failure is not a replay
+  });
+});
 
 describe('connexion et solde (sans argent)', () => {
   it('connexion : sonde des options payin, rapport sans message, enregistre avec l\'empreinte', async () => {

@@ -6,7 +6,7 @@ import { KvService } from '../../common/kv.service';
 import { SecretBoxError } from '../../common/security/secret-box';
 import { PaymentAggregator, PaymentAggregatorSecret, PaymentAggregatorTest, PaymentAggregatorVersion } from '../../database/entities';
 import {
-  AdminActor, AdminTestKind, AdminTestPorts, AdminTestReport, AdminTestRequest, AdminTestRunner, ReportStep, TestCheckoutInput,
+  AdminActor, AdminTestKind, AdminTestPorts, AdminTestReport, AdminTestRequest, AdminTestRunner, ReportStep, TestCheckoutInput, TestIdTakenError,
 } from '../../connectors/aggregator/admin-tests';
 import type { AggStep } from '../../connectors/aggregator/aggregator-http';
 import { PaymentRegistry } from './aggregator.registry';
@@ -126,6 +126,11 @@ export class AggregatorTestService {
         [row.id, row.ran_by, row.kind, row.passed, row.version_id, row.aggregator_id],
       );
       return { ran_at: r[0].ran_at };
+    }).catch((e: unknown) => {
+      // m-6: a simultaneous request with the same id recorded first (unique request_id): the runner answers with its report.
+      const err = e as { code?: string; constraint?: string };
+      if (err.code === '23505' && err.constraint === 'payment_aggregator_tests_request_id_key') throw new TestIdTakenError();
+      throw e;
     });
   }
 

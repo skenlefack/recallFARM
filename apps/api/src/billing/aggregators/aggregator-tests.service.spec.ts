@@ -93,6 +93,20 @@ describe('AggregatorTestService.run: connexion and solde', () => {
   });
 });
 
+describe('m-6: a simultaneous request recorded the same id first', () => {
+  it('the unique violation of request_id becomes TestIdTakenError, then the stored report is the answer; any other error is left as is', async () => {
+    const t = setup();
+    const stored = { id: ID, kind: 'connexion', version: 1, code: 'nokash', sha256: 'e'.repeat(64), passed: true, ran_at: new Date('2026-12-04T09:00:00Z'), ran_by: 'winner', payment_id: null, steps: [] };
+    t.ds.query.mockResolvedValueOnce([]).mockResolvedValueOnce([stored]);
+    t.ds.transaction.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'payment_aggregator_tests_request_id_key' }));
+    const r = await t.svc.run(user(['ops']), 'nokash', { id: ID, kind: 'connexion', version: 1, country: 'CM' });
+    expect(r).toMatchObject({ id: ID, ran_by: 'winner', ran_at: '2026-12-04T09:00:00.000Z' });
+    const u = setup();
+    u.ds.transaction.mockRejectedValueOnce(Object.assign(new Error('other unique'), { code: '23505', constraint: 'autre' }));
+    await expect(u.svc.run(user(['ops']), 'nokash', { id: ID, kind: 'connexion', version: 1, country: 'CM' })).rejects.toThrow('other unique');
+  });
+});
+
 describe('AggregatorTestService.list', () => {
   it('platform_admin and ops read; others 403; unknown aggregator 404; the view maps the version number', async () => {
     const t = setup();

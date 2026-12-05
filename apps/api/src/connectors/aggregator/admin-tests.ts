@@ -135,6 +135,17 @@ export function modeCap(client: AggregatorHttp): Limits | null {
   return limits?.max_amount_minor !== undefined && limits.currency ? limits : null;
 }
 
+/**
+ * `record` found the test id already written (two simultaneous requests with the same id, m-6): the caller answers with the stored report
+ * (the replay), never with a 500.
+ */
+export class TestIdTakenError extends Error {
+  constructor() {
+    super('identifiant de test deja enregistre');
+    this.name = 'TestIdTakenError';
+  }
+}
+
 export class AdminTestRunner {
   constructor(
     private readonly ports: AdminTestPorts,
@@ -165,7 +176,15 @@ export class AdminTestRunner {
       throw e;
     }
     const passed = steps.length > 0 && steps.every((s) => s.ok);
-    const { ran_at } = await this.ports.record({ id: dto.id, aggregator_id: v.aggregator_id, version_id: v.version_id, kind: dto.kind, passed, sha256: v.sha256, payment_id: paymentId, steps, ran_by: actor.id });
+    let ran_at: Date;
+    try {
+      ({ ran_at } = await this.ports.record({ id: dto.id, aggregator_id: v.aggregator_id, version_id: v.version_id, kind: dto.kind, passed, sha256: v.sha256, payment_id: paymentId, steps, ran_by: actor.id }));
+    } catch (e) {
+      // m-6: the same id recorded meanwhile by a simultaneous request: its report is THE report (same id = same report), or 409 PAY-AGG-ID.
+      const won = e instanceof TestIdTakenError ? await this.ports.replay?.(dto.id, code, dto) : null;
+      if (won) return won;
+      throw e;
+    }
     return { id: dto.id, kind: dto.kind, version: dto.version, sha256: v.sha256, passed, ran_at: ran_at.toISOString(), ran_by: actor.id, payment_id: paymentId, steps };
   }
 
