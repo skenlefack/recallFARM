@@ -282,3 +282,18 @@ D-11 fait foi. Chaque question a une hypothese retenue en attendant : le travail
 | Q-ESSAI-20 | Une personne dont le compte Decouverte a ete supprime et qui se reinscrit : a-t-elle droit a l'essai ? | Oui : elle n'en a jamais eu. |
 | Q-ESSAI-21 | Une personne prevenue de la suppression de son compte gratuit s'inscrit a l'essai (ou paie) pendant les 30 jours de preavis : que fait-on ? | Elle recoit l'essai normalement, garde ses donnees et sort de la liste de suppression ; le message de preavis propose l'export ET l'inscription a l'essai (contre-revue P-3). **TRANCHEE PO 2026-12-05 : hypothese confirmee (D-11 point 13).** |
 
+## Suites de SEC-01 et des questions web (architecte, P1.4, contrat 0.3.0, 2026-12-05)
+
+Les lignes Q-ESSAI-22 a 26 sont dans `docs/plan/questions.md` de la branche feat/P1.4-securite, Q-WEB-INS-01 a 06 dans celle de
+feat/P1.4-web (fusion a l'integration). Sort donne au contrat :
+
+| ID | Sort |
+|----|------|
+| Q-ESSAI-22 | **Question PO ouverte.** Un eleveur Decouverte sans e-mail, prevenu de la suppression, peut-il demarrer son essai d'un geste dans l'application ? Hypothese retenue (SEC-01 C10) : oui, bouton « Garder mes donnees : essai gratuit » dans le message de preavis ; contractee comme `POST /v1/me/trial` (eligibilite par empreinte, sortie du perimetre de purge), livree seulement si le PO confirme (BE-02). |
+| Q-ESSAI-23 | **Question PO ouverte**, hypothese contractee : la preuve d'une adresse l'emporte sur une adresse saisie sans preuve sur un autre compte (retiree de cet autre compte, journal, message) ; 409 SIGNUP-EMAIL-TAKEN seulement si l'adresse y est verifiee. |
+| Q-ESSAI-24 | **TRANCHEE (PO, D-11 point 14)** : on garde Postmark ; le PO demande lui-meme l'autorisation de transfert ; developpement et tests avec Postmark, aucun e-mail reel avant son feu vert ecrit. |
+| Q-ESSAI-25, Q-ESSAI-26 | Ouvertes (PO) ; sans effet sur le contrat 0.3.0 : la mention de majorite est une nouvelle version des CGU servie par `GET /v1/legal/texts` ; l'inscription assistee (e-mail facultatif) est une route V1, hors contrat P1.4. |
+| Q-WEB-INS-01 | **Decidee au contrat** : `GET /v1/countries` (public) rend les pays servis, leur indicatif et le bloc `phone` du pack ; le formulaire en tire le selecteur et compose le numero E.164 (BE-08). |
+| Q-WEB-INS-02 | **Decidee au contrat** : `GET /v1/legal/texts?type=cgu|confidentialite&lang=` (public) rend le texte en vigueur et sa `version`, a envoyer en `text_version` ; version inconnue : 422 (BE-08). La constante du web disparait a l'integration. |
+| Q-WEB-INS-03 | **Decidee** : hors API ; variable de construction `VITE_APP_DOWNLOAD_URL` fournie par l'exploitation (OPS-01) ; absente, pas de lien. |
+
