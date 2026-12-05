@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://recallfarm.org/schemas/contracts/pack-objet-politique-droits.schema.json",
+  "title": "Objet de pack `entitlement_policy` : politique des droits (ADR-018, revue M-6, D-11 point 6)",
+  "description": "Objet de objects[] du pack global (surchargeable par le pays seulement, verrouille aux niveaux org et ferme). Un seul par pile resolue. Separe de `trial` : il vaut pour l'essai ET pour les abonnements payes. Regles du studio (MP-04) : un seul objet actif ; read_only_allowed_actions limite a la liste fermee des actions connues du moteur (annexe C d'ADR-018).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "code", "sync_drain_hours", "read_only_allowed_actions"],
+  "properties": {
+    "kind": { "const": "entitlement_policy" },
+    "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" },
+    "sync_drain_hours": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 168,
+      "description": "Fenetre de rejeu apres le debut de la lecture seule : un changement de /sync/push ou une action en file (en-tete X-RF-Replay) recu par le serveur avant read_only_since + sync_drain_hours (heure du serveur) est applique. read_only_since nul : fenetre nulle."
+    },
+    "read_only_allowed_actions": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 10,
+      "items": { "enum": ["rappel_fait"] },
+      "description": "Actions metier permises en lecture seule, par tous les canaux. D-11 point 6 : rappel_fait."
+    },
+    "grace_days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 60,
+      "description": "Grace apres l'echeance d'un abonnement paye (RG-ABO-01 : 7 jours, parametrable). Remplace la constante GRACE_DAYS du code (ecart E4)."
+    },
+    "override": { "type": "object", "description": "Politiques de surcharge (dossier 12) : verrouillee aux niveaux org et ferme." }
+  }
+}
