@@ -1,7 +1,7 @@
 import type { Aggregator } from '../../api/aggregators';
 import { Card, Pill, useToast } from '../../components/ui';
 import { t } from '../../lib/i18n';
-import { humanize, norm, tOr } from './common';
+import { TechName, humanize, tOr } from './common';
 
 /** Ce que l'administrateur declare chez l'agregateur : adresses de rappel, IP sortantes, et hotes que nous appelons. */
 export default function CallbackCard({ agg }: { agg: Aggregator }) {
@@ -30,8 +30,7 @@ export default function CallbackCard({ agg }: { agg: Aggregator }) {
               {urls.map(([name, url]) => (
                 <li key={name}>
                   <span>
-                    <strong>{tOr(`agg.callback.name.${name}`, humanize(name))}</strong>
-                    {norm(tOr(`agg.callback.name.${name}`, humanize(name))) !== norm(name) && <span className="muted small mono"> ({name})</span>}
+                    <TechName label={tOr(`agg.callback.name.${name}`, humanize(name))} code={name} />
                     <span className="cell-sub mono" data-testid={`agg-url-${name}`}>
                       {url}
                     </span>

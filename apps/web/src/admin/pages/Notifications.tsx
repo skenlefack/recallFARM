@@ -95,7 +95,7 @@ export default function Notifications() {
       <div className="toolbar">
         {/* pas de role=status ici : l'annonce polie est celle de l'en-tete (une seule, pas deux) */}
         <span className="muted">{q.data ? unreadLive(unread) : ''}</span>
-        <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <label className="inline-check">
           <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} /> {t('notif.unread_only')}
         </label>
         <button type="button" className="btn btn-ghost btn-sm" disabled={unread === 0 || read.isPending} onClick={() => read.mutate({ all: true })}>
@@ -111,7 +111,7 @@ export default function Notifications() {
           <EmptyState title={t(unreadOnly ? 'notif.empty.unread' : 'notif.empty.title')}>{unreadOnly ? '' : t('notif.empty.body')}</EmptyState>
         ) : (
           <>
-            <ol className="list-rows" aria-label={t('notif.list.caption')} style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+            <ol className="list-rows list-plain" aria-label={t('notif.list.caption')}>
               {rows.map((n) => (
                 <NotificationRow key={n.id} n={n} pending={read.isPending} onRead={(id) => read.mutate({ ids: [id] })} />
               ))}

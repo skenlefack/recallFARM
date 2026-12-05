@@ -196,17 +196,17 @@ export function HexMap({ cells, height = 200, disease }: { cells: HexCell[]; hei
         ))}
       </g>
       {lowest && (
-        <g fontFamily="IBM Plex Mono, monospace" fontSize="10" fill="#5B7690">
+        <g fontFamily="IBM Plex Mono, monospace" fontSize="10" style={{ fill: 'var(--text-3)' }}>
           {right ? (
             <>
-              <line x1={lowest.cx + 10} y1={lowest.cy + 4} x2={lowest.cx + 24} y2={lowest.cy + 12} stroke="#5B7690" />
+              <line x1={lowest.cx + 10} y1={lowest.cy + 4} x2={lowest.cx + 24} y2={lowest.cy + 12} style={{ stroke: 'var(--text-3)' }} />
               <text x={lowest.cx + 26} y={lowest.cy + 16}>
                 {lowest.zone}
               </text>
             </>
           ) : (
             <>
-              <line x1={lowest.cx - 10} y1={lowest.cy + 4} x2={lowest.cx - 24} y2={lowest.cy + 12} stroke="#5B7690" />
+              <line x1={lowest.cx - 10} y1={lowest.cy + 4} x2={lowest.cx - 24} y2={lowest.cy + 12} style={{ stroke: 'var(--text-3)' }} />
               <text x={lowest.cx - 26} y={lowest.cy + 16} textAnchor="end">
                 {lowest.zone}
               </text>
@@ -266,7 +266,7 @@ export function Frise({ events, height = 120, highlight }: { events: FriseEvent[
             {e.kind === 'jalon' ? (
               <rect x={x - 10} y="50" width="20" height="20" rx="4" fill="#FFFFFF" stroke="#E0951A" strokeWidth="1.5" />
             ) : e.conditional ? (
-              <circle cx={x} cy="60" r="7" fill="#FFFFFF" stroke="#5B7690" strokeWidth="1.5" />
+              <circle cx={x} cy="60" r="7" fill="#FFFFFF" style={{ stroke: 'var(--text-3)' }} strokeWidth="1.5" />
             ) : (
               <circle cx={x} cy="60" r="7" fill={e.kind === 'soin' ? '#7FA346' : '#0780D8'} />
             )}
@@ -276,7 +276,7 @@ export function Frise({ events, height = 120, highlight }: { events: FriseEvent[
               y={ty}
               fontFamily="IBM Plex Sans, sans-serif"
               fontSize="12"
-              fill={e.kind === 'jalon' ? '#B86E00' : e.conditional ? '#3E5A74' : '#0B2540'}
+              style={{ fill: e.kind === 'jalon' ? 'var(--amber-700)' : e.conditional ? 'var(--text-2)' : 'var(--ink)' }}
               textAnchor={anchor}
             >
               {text}
