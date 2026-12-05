@@ -1,7 +1,7 @@
 /** Tests du lot A-02 (contrat paiement 0.6.1, ADR-017) : W-A02-1 a W-A02-11. */
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError, setTransport, type Transport } from '../api/client';
 import type { PlatformRole } from '../api/types';
@@ -16,7 +16,7 @@ import { effectText } from './aggregators/KeepSubscription';
 import { diffRoutes, routingActionLabel } from './aggregators/RoutingJournalCard';
 import { testRateDelay } from './aggregators/TestsCard';
 import { badgeInterval, notificationText, unreadLabel, unreadLive } from './pages/Notifications';
-import { actorText, countryName, methodText, withTech } from './aggregators/common';
+import { TechName, actorText, countryName, methodText, withTech } from './aggregators/common';
 import { warningText } from './pages/PaymentRouting';
 import { actionLabel } from './aggregators/JournalCard';
 import { AGG_EN, AGG_FR } from './aggregators/i18n';
@@ -1157,10 +1157,9 @@ describe('W-A02-14 : relance d’un remboursement, le choix « garder l’abonne
 /* ------------------------------------------------------------------ revue UX (fidelite et accessibilite) */
 describe('revue UX : textes humains (M3)', () => {
   it('moyens : repli statique puis code lisible, jamais le code brut', () => {
-    // aucun libelle en dur : sans pack a portee, le code est cite, jamais un libelle invente
-    expect(methodText('mtn_momo')).toBe('Moyen « mtn_momo »');
-    setLocale('en');
-    expect(methodText('carte')).toBe('Method “carte”');
+    // aucun libelle en dur : sans pack a portee, le code rendu lisible, jamais un libelle invente
+    expect(methodText('mtn_momo')).toBe('Mtn momo');
+    expect(methodText('orange_money')).toBe('Orange money');
     expect(Object.keys(AGG_FR).filter((k) => /^method\.(?!unknown)/.test(k))).toEqual([]);
   });
 
@@ -1346,32 +1345,50 @@ describe('contre-revue : libelles des packs, jetons, champs (M1, M2, minors)', (
     return async (m, u, i) => {
       if (m === 'GET' && u.endsWith('/admin/payment-routing')) {
         const real = (await (await base(m, u, i)).json()) as object;
-        return json(200, { ...real, ...packsView(label), source: 'base', routes: [], file_routing: [], warnings: [] });
+        return json(200, { ...real, countries: packsView(label).countries, source: 'base', file_routing: [], warnings: [] });
       }
       return base(m, u, i);
     };
   };
 
-  it('les moyens portent le libelle du pack, le meme partout (paiements, agregateurs, fiche, test, creation, routage)', async () => {
-    setTransport(withPackRouting('MoMo du pack'));
+  it('les moyens portent le libelle du pack, le meme partout (paiements, fiche paiement, agregateurs, fiche, test payant, creation, routage)', async () => {
     const user = userEvent.setup();
-    openAdmin('/admin/paiements');
-    await waitFor(() => expect(screen.getByRole('table', { name: 'Liste des paiements' }).textContent).toMatch(/MoMo du pack/));
-    expect(screen.getByRole('table', { name: 'Liste des paiements' }).textContent).not.toMatch(/MTN Mobile Money/);
-    logout();
-    login('u-super');
-    setTransport(withPackRouting('MoMo du pack'));
-    openAdmin('/admin/agregateurs');
+    const fresh = (path: string) => {
+      logout();
+      login('u-super');
+      setTransport(withPackRouting('MoMo du pack'));
+      return openAdmin(path);
+    };
+    fresh('/admin/paiements');
+    const list = await screen.findByRole('table', { name: 'Liste des paiements' });
+    await waitFor(() => expect(list.textContent).toMatch(/MoMo du pack/));
+    expect(list.textContent).not.toMatch(/MTN Mobile Money/);
+    const fiche = await openPaymentById(user, 'remboursement_en_cours', '00000000-0000-4000-8000-0000000000a7');
+    expect(fiche.textContent).toMatch(/MoMo du pack/);
+    await user.keyboard('{Escape}');
+    fresh('/admin/agregateurs');
     const nokash = within(await screen.findByRole('table', { name: /agrégateurs de paiement/i })).getByRole('row', { name: /NOKASH/ });
     await waitFor(() => expect(nokash.textContent).toMatch(/MoMo du pack/));
     await user.click(screen.getByRole('button', { name: 'Nouvel agrégateur' }));
     const dlg = await screen.findByRole('dialog');
     await user.selectOptions(await within(dlg).findByLabelText('Modèle'), 'nokash');
     await waitFor(() => expect(dlg.textContent).toMatch(/Moyens : MoMo du pack/));
+    fresh('/admin/agregateurs/nokash');
+    await screen.findByRole('heading', { name: 'Secrets' });
+    await waitFor(() => expect(document.body.textContent).toMatch(/MoMo du pack/));
+    await user.selectOptions(screen.getByLabelText('Version à tester'), '2');
+    await user.click(screen.getByRole('button', { name: 'Test payant' }));
+    const paid = await screen.findByRole('dialog', { name: /Test payant de la version 2/ });
+    expect(within(paid).getByRole('option', { name: 'MoMo du pack' })).toBeInTheDocument();
+    fresh('/admin/routage');
+    await screen.findByRole('table', { name: /routes de paiement par pays/i });
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+    expect(within(screen.getByLabelText('Moyen de la route 1')).getByRole('option', { name: 'MoMo du pack' })).toBeInTheDocument();
   });
 
-  it('aucun libelle de moyen n’est ecrit dans le code : sources sans « Mobile Money » ni cles method.*', () => {
-    const files = import.meta.glob(['./**/*.ts', './**/*.tsx', '!./**/*.test.ts', '!./**/*.test.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+  it('aucun libelle de moyen n’est ecrit dans le code : sources de src/** sans « Mobile Money » ni cles method.* (mocks et texte marketing exclus)', () => {
+    const files = import.meta.glob(['../**/*.ts', '../**/*.tsx', '!../**/*.test.ts', '!../**/*.test.tsx', '!../mocks/**', '!../pages/public/Home.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    expect(Object.keys(files).length).toBeGreaterThan(50);
     const hits = Object.entries(files).filter(([, src]) => /Mobile Money|'method\.(mtn|orange|carte|wave)/.test(src)).map(([f]) => f);
     expect(hits).toEqual([]);
   });
@@ -1421,5 +1438,97 @@ describe('contre-revue : libelles des packs, jetons, champs (M1, M2, minors)', (
     openAdmin('/admin/agregateurs');
     const file = within(await screen.findByRole('table', { name: /agrégateurs de paiement/i })).getByRole('row', { name: /campay/ });
     expect(within(file).getByText(/Lecture seule : défini dans la configuration du serveur/)).toHaveClass('muted');
+  });
+});
+
+describe('contre-revue 2 : support, doublons, composants', () => {
+  it('support : la liste et la fiche des paiements n’affichent jamais un code entre guillemets ni un code brut', async () => {
+    setTransport(asRoles(['support']));
+    const user = userEvent.setup();
+    openAdmin('/admin/paiements');
+    const table = await screen.findByRole('table', { name: 'Liste des paiements' });
+    expect(table.textContent).not.toMatch(/«|mtn_momo|orange_money/);
+    expect(table.textContent).toMatch(/Mtn momo|Orange money/); // repli lisible, sans pack (le support ne lit pas le routage)
+    await user.click(within(table).getAllByRole('button', { name: /Détails du paiement/ })[0]);
+    const fiche = await screen.findByRole('dialog');
+    expect(fiche.textContent).not.toMatch(/«|mtn_momo|orange_money/);
+  });
+
+  it('admin : pendant le chargement des packs la cellule montre « — », jamais le code', async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    setTransport(async (m, u, i) => {
+      if (m === 'GET' && u.endsWith('/admin/payment-routing')) await gate;
+      return mockTransport(m, u, i);
+    });
+    openAdmin('/admin/paiements');
+    const table = await screen.findByRole('table', { name: 'Liste des paiements' });
+    expect(table.textContent).not.toMatch(/mtn_momo|orange_money|Mtn momo|Orange money/);
+    release?.();
+    await waitFor(() => expect(table.textContent).toMatch(/MTN Mobile Money/));
+  });
+
+  async function twoSameRows() {
+    const user = userEvent.setup();
+    openAdmin('/admin/routage');
+    await screen.findByRole('table', { name: /routes de paiement par pays/i });
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+    await user.selectOptions(screen.getByLabelText('Pays de la route 4'), 'CM');
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 4'), 'orange_money');
+    await user.selectOptions(screen.getByLabelText('Agrégateur de la route 4'), 'nokash'); // meme route que la 3
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
+    expect(screen.getByLabelText('Agrégateur de la route 4')).toHaveAttribute('aria-invalid', 'true');
+    return user;
+  }
+
+  it('doublon : corriger la route d’origine retire la marque de la copie', async () => {
+    const user = await twoSameRows();
+    await user.selectOptions(screen.getByLabelText('Moyen de la route 3'), 'mtn_momo'); // la 3 n'est plus la meme route
+    expect(screen.getByLabelText('Agrégateur de la route 4')).not.toHaveAttribute('aria-invalid');
+    expect(screen.queryByText(/existe déjà/)).not.toBeInTheDocument();
+  });
+
+  it('doublon : supprimer une ligne retire sa marque et ses erreurs, et celle de la copie devenue unique', async () => {
+    const user = await twoSameRows();
+    await user.click(screen.getByRole('button', { name: 'Retirer la route 3' })); // l'original part, la copie (devenue la 3) est seule
+    expect(screen.queryByText(/existe déjà/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Agrégateur de la route 3')).not.toHaveAttribute('aria-invalid');
+    await user.click(screen.getByRole('button', { name: 'Ajouter une route' }));
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le routage' }));
+    expect(screen.getByLabelText('Moyen de la route 4')).toHaveAttribute('aria-invalid', 'true');
+    await user.click(screen.getByRole('button', { name: 'Retirer la route 4' })); // la ligne en erreur disparait : ses erreurs aussi
+    expect(screen.queryByText(/Route 4 :/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('TechName : le nom technique n’est repete que s’il differe', () => {
+    const { container } = render(
+      <>
+        <TechName label="Paiement" code="payment" />
+        <TechName label="Currency" code="currency" />
+      </>,
+    );
+    expect(container.textContent).toBe('Paiement (payment)Currency');
+  });
+
+  it('notifications : plus de style inline (classes)', () => {
+    const src = readFileSync('src/admin/pages/Notifications.tsx', 'utf8');
+    expect(src).not.toMatch(/style=\{\{/);
+    expect(readFileSync('src/admin/aggregators/CallbackCard.tsx', 'utf8')).toMatch(/TechName/);
+    expect(readFileSync('src/admin/aggregators/SecretsCard.tsx', 'utf8')).toMatch(/TechName/);
+    expect(t('padm.detail.techref')).toBe('Référence technique');
+  });
+
+  it('graphiques : plus aucune couleur de texte en dur sous le seuil AA (#5B7690, #B86E00)', () => {
+    const src = readFileSync('src/components/charts.tsx', 'utf8');
+    expect(src).not.toMatch(/#5B7690|#B86E00|#7D93A8/i);
+  });
+
+  it('build:mock et dev:mock sans variable d’environnement (portable Windows), fichier .env.mock', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
+    expect(pkg.scripts['build:mock']).not.toMatch(/VITE_MOCK=/);
+    expect(pkg.scripts['dev:mock']).not.toMatch(/VITE_MOCK=/);
+    expect(pkg.scripts['build:mock']).toMatch(/--mode mock/);
+    expect(readFileSync('.env.mock', 'utf8')).toMatch(/^VITE_MOCK=1$/m);
   });
 });
