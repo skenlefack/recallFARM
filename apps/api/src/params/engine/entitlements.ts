@@ -150,19 +150,8 @@ function nowMs(now: string | Date): number {
   return t;
 }
 
-/**
- * Annexe A: state of the rights at [now] from [grants] (half-open intervals [start, end)).
- * A3 among the live rights: highest rank, then paid before trial, then active before grace, then latest end (null = no
- * end), then first index. A4 none alive: read-only, plan of the right with the latest known end (unknown after, then
- * rank, then index), read_only_since = that end when past. A5 no right: read-only, reason `aucun_droit`.
- * Throws RangeError when [now] is not a readable instant (a caller error, never a data error).
- */
-export function entitlementState(input: { now: string | Date; grants: readonly unknown[] }): EntitlementState {
-  const t = nowMs(input.now);
-  const ev: Evaluated[] = [];
-  input.grants.forEach((g, i) => {
-    if (wellFormed(g)) ev.push(evaluate(g, i, t));
-  });
+/** Annexe A on evaluated grants ([Evaluated.i] = position in the list given by the caller). */
+function decide(ev: Evaluated[], t: number): EntitlementState {
   const alive = ev.filter((e) => e.alive);
   if (alive.length) {
     alive.sort(
@@ -177,8 +166,7 @@ export function entitlementState(input: { now: string | Date; grants: readonly u
     return { status: best.phase as EntitlementStatus, plan: best.g.plan, read_only: false, read_only_reason: null, ends_at: iso(best.end), read_only_since: null, grant: best.i };
   }
   if (!ev.length) return { status: 'lecture_seule', plan: null, read_only: true, read_only_reason: 'aucun_droit', ends_at: null, read_only_since: null, grant: null };
-  ev.sort((a, b) => knownLatestFirst(a.boundary, b.boundary) || b.g.rank - a.g.rank || a.i - b.i);
-  const last = ev[0];
+  const last = [...ev].sort((a, b) => knownLatestFirst(a.boundary, b.boundary) || b.g.rank - a.g.rank || a.i - b.i)[0];
   const since = last.boundary !== null && last.boundary <= t ? last.boundary : null;
   return {
     status: 'lecture_seule',
@@ -189,6 +177,22 @@ export function entitlementState(input: { now: string | Date; grants: readonly u
     read_only_since: iso(since),
     grant: last.i,
   };
+}
+
+/**
+ * Annexe A: state of the rights at [now] from [grants] (half-open intervals [start, end)).
+ * A3 among the live rights: highest rank, then paid before trial, then active before grace, then latest end (null = no
+ * end), then first index. A4 none alive: read-only, plan of the right with the latest known end (unknown after, then
+ * rank, then index), read_only_since = that end when past. A5 no right: read-only, reason `aucun_droit`.
+ * Throws RangeError when [now] is not a readable instant (a caller error, never a data error).
+ */
+export function entitlementState(input: { now: string | Date; grants: readonly unknown[] }): EntitlementState {
+  const t = nowMs(input.now);
+  const ev: Evaluated[] = [];
+  input.grants.forEach((g, i) => {
+    if (wellFormed(g)) ev.push(evaluate(g, i, t));
+  });
+  return decide(ev, t);
 }
 
 /** A write the caller wants to make: on a farm (or none), owned by the account or not, and its business action. */
@@ -231,9 +235,17 @@ export interface WriteDecisionsInput {
  * An index outside the reserve is ignored (it never gives a right). Each farm and the account are evaluated once.
  */
 export function writeDecisions(input: WriteDecisionsInput): WriteDecision[] {
+  // Each grant of the reserve is read and evaluated once (it depends on the grant and [now] only); a farm only sorts.
+  const t = nowMs(input.now);
+  const evaluated = input.grants.map((g, i) => (wellFormed(g) ? evaluate(g, i, t) : null));
   const evalOf = (idx: readonly number[]): EntitlementState => {
     const valid = idx.filter((i) => Number.isInteger(i) && i >= 0 && i < input.grants.length);
-    const st = entitlementState({ now: input.now, grants: valid.map((i) => input.grants[i]) });
+    const subset: Evaluated[] = [];
+    valid.forEach((ri, pos) => {
+      const e = evaluated[ri];
+      if (e) subset.push({ ...e, i: pos });
+    });
+    const st = decide(subset, t);
     return { ...st, grant: st.grant === null ? null : valid[st.grant] };
   };
   const farmGrants = new Map<string, readonly number[]>();

@@ -148,6 +148,11 @@ describe('writeDecisions: inputs outside the vectors', () => {
     expect(out[2].state).toBe(out[3].state);
   });
 
+  it('a farm pointing at a malformed grant ignores it and keeps the reserve index of the others', () => {
+    const out = writeDecisions({ ...base, grants: [trial(), { kind: 'cadeau' }], account: [], farms: [{ farm_id: 'f', grants: [1, 0] }], targets: [{ farm_id: 'f', owned: true, action: 'ecriture' }] });
+    expect([out[0].status, out[0].state?.grant]).toEqual(['essai', 0]);
+  });
+
   it('a server-decided target carries no state', () => {
     expect(writeDecisions({ ...base, account: [], farms: [], targets: [{ farm_id: 'x', owned: false, action: 'ecriture' }] })[0].state).toBeNull();
   });
