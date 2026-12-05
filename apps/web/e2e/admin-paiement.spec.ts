@@ -3,7 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 /**
  * Parcours paiement de la console (ecran Abonnements).
  * Tourne en local contre le build "mock" (donnees fictives, aucune API requise) :
- *   VITE_MOCK=1 npx vite build --outDir dist-mock && npx vite preview --outDir dist-mock --port 9080
+ *   npm run build:mock && npx vite preview --outDir dist-mock --port 9080
  *   BASE_URL=http://localhost:9080 npx playwright test admin-paiement
  * Simulateur : numero finissant par 97 -> PAY-INIT ; par 96 -> PAY-PENDING ; par 99 -> echec ; sinon confirme.
  */

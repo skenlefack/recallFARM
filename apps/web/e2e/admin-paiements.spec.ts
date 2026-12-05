@@ -71,6 +71,7 @@ test.describe('Administration des paiements', () => {
   test('un compte sans role plateforme ne voit pas l\'entree de menu', async ({ page }) => {
     await login(page, '690000002');
     await expect(page.getByRole('link', { name: 'Abonnements' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Paiements', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Paiements' })).toHaveCount(0); // non exact : aucun lien dont le nom contient « Paiements »
+    for (const name of ['Agrégateurs', 'Routage', 'Changements des paiements']) await expect(page.getByRole('link', { name })).toHaveCount(0);
   });
 });
