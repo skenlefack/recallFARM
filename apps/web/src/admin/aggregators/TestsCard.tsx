@@ -5,7 +5,8 @@ import { Card, Dialog, EmptyState, ErrorState, Pill, SkeletonRows } from '../../
 import { dateTime } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { ApiError } from '../../api/client';
-import { ActionError, TEST_RATE_WINDOW_S, humanize, methodText, newId, retrySeconds, tOr } from './common';
+import { ActionError, TEST_RATE_WINDOW_S, humanize, methodLabel, newId, retrySeconds, tOr } from './common';
+import { useCountries } from './packs';
 
 /** 429 PAY-AGG-TEST-RATE (5 tests par minute et par administrateur) : delai avant le prochain essai, en secondes (Retry-After, sinon la fenetre). Null pour toute autre erreur. */
 export function testRateDelay(e: unknown): number | null {
@@ -49,6 +50,7 @@ export function resultText(r: AggregatorTest): string {
 }
 
 function PaidDialog({ agg, version, open, blocked, onClose, onResult, onRate }: { agg: Aggregator; version: number; open: boolean; blocked: boolean; onClose: () => void; onResult: (r: AggregatorTest) => void; onRate: (seconds: number) => void }) {
+  const countries = useCountries();
   const [phone, setPhone] = useState('');
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('');
@@ -138,7 +140,7 @@ function PaidDialog({ agg, version, open, blocked, onClose, onResult, onRate }: 
           <select id="agg-paid-method" className="input" value={method} onChange={(e) => setMethod(e.target.value)} aria-invalid={!!err('method')}>
             {agg.methods.map((m) => (
               <option key={m} value={m}>
-                {methodText(m)}
+                {methodLabel(countries, m)}
               </option>
             ))}
           </select>

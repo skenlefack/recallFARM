@@ -69,10 +69,14 @@ export const humanize = (code: string): string => {
   return w ? w[0].toUpperCase() + w.slice(1) : '—';
 };
 
-/** Libelle d'un moyen de paiement quand les packs ne sont pas a portee : petit repli statique (`method.*`), sinon le code rendu lisible. */
-export const methodText = (code: string): string => tOr(`method.${code}`, humanize(code));
+/** Moyen dont aucun pack a portee ne donne le libelle : jamais un libelle invente, le code est cite entre guillemets. */
+export const methodText = (code: string): string => t('method.unknown', { code });
 
-/** Texte lisible d'une cle « pays:moyen » : « Tous les pays · MTN Mobile Money » ou « Cameroun · Orange Money ». */
+export const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '');
+/** Libelle humain suivi du nom technique entre parentheses, seulement s'il en differe. */
+export const withTech = (label: string, code: string): string => (norm(label) === norm(code) ? label : `${label} (${code})`);
+
+/** Texte lisible d'une cle « pays:moyen » : « Tous les pays · <moyen> » ou « <pays> · <moyen> », libelle du moyen tire des packs. */
 export function coverageLabel(key: string, countries: CountryMethods[] = []): string {
   const i = key.indexOf(':');
   const country = key.slice(0, i);

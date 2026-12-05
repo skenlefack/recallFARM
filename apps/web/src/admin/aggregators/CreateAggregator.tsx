@@ -5,7 +5,8 @@ import { aggApi, type PaymentTemplate } from '../../api/aggregators';
 import { ApiError } from '../../api/client';
 import { Dialog, EmptyState, ErrorState, SkeletonRows, useToast } from '../../components/ui';
 import { t } from '../../lib/i18n';
-import { ActionError, methodText, newId, tOr } from './common';
+import { ActionError, methodLabel, newId, tOr } from './common';
+import { useCountries } from './packs';
 
 const CODE_RE = /^[a-z0-9][a-z0-9_-]{1,40}$/;
 
@@ -23,6 +24,7 @@ export const suggestCode = (templateCode: string, taken: string[]): string => {
 /** Creation d'un agregateur depuis un modele (GET /admin/payment-templates). Seuls les parametres sont saisis ; les secrets s'ecrivent ensuite sur la fiche. */
 export default function CreateAggregator({ open, takenCodes, onClose }: { open: boolean; takenCodes: string[]; onClose: () => void }) {
   const qc = useQueryClient();
+  const countries = useCountries();
   const toast = useToast();
   const nav = useNavigate();
   const q = useQuery({ queryKey: ['admin-payment-templates'], queryFn: aggApi.templates, select: (x) => x.data ?? [], enabled: open });
@@ -159,7 +161,7 @@ export default function CreateAggregator({ open, takenCodes, onClose }: { open: 
           {tpl && (
             <div className="note" id="agg-create-info">
               {tpl.description && <p>{tpl.description}</p>}
-              <p>{t('agg.create.methods', { list: tpl.methods.map(methodText).join(', ') || '—' })}</p>
+              <p>{t('agg.create.methods', { list: tpl.methods.map((m) => methodLabel(countries, m)).join(', ') || '—' })}</p>
               <p>{t('agg.create.hosts', { list: tpl.hosts.join(', ') || '—' })}</p>
               <p>{t('agg.create.modes', { list: tpl.modes.map((m) => tOr(`agg.mode.${m}`, t('agg.mode.unknown'))).join(', ') })}</p>
               {tpl.egress_ip_required && <p>{t('agg.create.ip')}</p>}

@@ -1,23 +1,23 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { aggApi, type AggregatorSummary } from '../../api/aggregators';
+import { aggApi, type AggregatorSummary, type CountryMethods } from '../../api/aggregators';
 import { Card, EmptyState, ErrorState, Pill, SkeletonRows, useToast } from '../../components/ui';
 import { t } from '../../lib/i18n';
 import { dateTime } from '../../lib/format';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
 import CreateAggregator from '../aggregators/CreateAggregator';
-import { AggregatorStatePill, HealthCell, ReasonDialog, aggregatorRights, coverageLabel, methodText, tOr } from '../aggregators/common';
+import { AGGREGATORS_KEY, useCountries } from '../aggregators/packs';
+import { AggregatorStatePill, HealthCell, ReasonDialog, aggregatorRights, coverageLabel, methodLabel, tOr } from '../aggregators/common';
 
-export const AGGREGATORS_KEY = ['admin-aggregators'] as const;
 
 /** Moyens couverts, et routes qui visent cet agregateur (ex. « CM:orange_money »). */
-function MethodsCell({ a }: { a: AggregatorSummary }) {
+function MethodsCell({ a, countries }: { a: AggregatorSummary; countries: CountryMethods[] }) {
   return (
     <>
-      {a.methods.length ? a.methods.map(methodText).join(', ') : '—'}
-      {a.routed_for.length > 0 && <span className="cell-sub">{a.routed_for.map((k) => coverageLabel(k)).join(' · ')}</span>}
+      {a.methods.length ? a.methods.map((m) => methodLabel(countries, m)).join(', ') : '—'}
+      {a.routed_for.length > 0 && <span className="cell-sub">{a.routed_for.map((k) => coverageLabel(k, countries)).join(' · ')}</span>}
     </>
   );
 }
@@ -36,6 +36,7 @@ export default function Aggregators() {
   usePageMeta(t('agg.nav'), t('agg.subtitle'));
   const { me, isLoading } = useAuth();
   const rights = aggregatorRights(me);
+  const countries = useCountries();
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: AGGREGATORS_KEY, queryFn: aggApi.list, select: (x) => x.data ?? [], enabled: rights.read });
@@ -122,7 +123,7 @@ export default function Aggregators() {
                         <span className="cell-sub mono">{a.code}</span>
                         {fromFile && (
                           <span className="cell-sub">
-                            <Pill tone="neutral">{t('agg.source.fichier')}</Pill> {t('agg.file.readonly')}
+                            <Pill tone="neutral">{t('agg.source.fichier')}</Pill> <span className="muted">{t('agg.file.readonly')}</span>
                           </span>
                         )}
                         {a.is_default && (
@@ -145,7 +146,7 @@ export default function Aggregators() {
                         <HealthCell health={a.health} />
                       </td>
                       <td>
-                        <MethodsCell a={a} />
+                        <MethodsCell a={a} countries={countries} />
                       </td>
                       <td>{fromFile ? '—' : <VersionCell a={a} />}</td>
                       <td className="right">

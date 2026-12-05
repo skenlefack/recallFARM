@@ -13,9 +13,8 @@ import { ReasonDialog, Row, aggregatorRights, countryName, coverageLabel, method
 export { coverageLabel };
 
 import RoutingJournalCard from '../aggregators/RoutingJournalCard';
-import { AGGREGATORS_KEY } from './Aggregators';
+import { AGGREGATORS_KEY, ROUTING_KEY } from '../aggregators/packs';
 
-export const ROUTING_KEY = ['admin-payment-routing'] as const;
 
 /** Ordre des champs d'une ligne, pour trouver le premier en erreur. */
 const FIELD_ORDER = ['country', 'method', 'aggregator', 'priority', 'weight'] as const;
@@ -162,9 +161,10 @@ export default function PaymentRouting() {
   const [rows, setRows] = useState<DraftRoute[]>([]);
   const [baseGen, setBaseGen] = useState<number | null>(null);
   const [kept, setKept] = useState(false);
-  const [errors, setErrors] = useState<string[]>([]);
+  /** Messages d'erreur de saisie : chacun a son identifiant, repris par aria-describedby du champ concerne. */
+  const [errors, setErrors] = useState<{ id: string; text: string }[]>([]);
   /** Champs en erreur apres un essai d'enregistrement : « <cle de ligne>:<champ> ». */
-  const [invalid, setInvalid] = useState<Set<string>>(new Set());
+  const [invalid, setInvalid] = useState<Map<string, string[]>>(new Map());
   const [saving, setSaving] = useState(false);
   const [accept, setAccept] = useState(false);
   const [serverLost, setServerLost] = useState<string[]>([]);
@@ -261,35 +261,49 @@ export default function PaymentRouting() {
     setRows(f);
   };
   const edit = (key: number, patch: Partial<DraftRoute>) => {
-    // un champ corrige n'est plus en erreur
-    setInvalid((prev) => {
-      const next = new Set(prev);
-      for (const f of Object.keys(patch)) next.delete(`${key}:${f}`);
-      return next.size === prev.size ? prev : next;
-    });
+    // un champ corrige n'est plus en erreur ; changer le pays, le moyen ou l'agregateur efface aussi la marque « doublon » de la ligne
+    const touched = new Set(Object.keys(patch).map((f) => `${key}:${f}`));
+    const dupKey = `${key}:aggregator`;
+    const dupGone = ['country', 'method', 'aggregator'].some((f) => f in patch); // la marque « doublon » (portee par le champ agregateur) ne vaut plus
+    const gone = new Set<string>();
+    for (const k of touched) for (const id of invalid.get(k) ?? []) gone.add(id);
+    if (dupGone) for (const id of invalid.get(dupKey) ?? []) if (id.endsWith('-dup')) gone.add(id);
+    if (gone.size > 0) {
+      setInvalid((prev) => {
+        const next = new Map(prev);
+        for (const k of touched) next.delete(k);
+        const left = (next.get(dupKey) ?? []).filter((id) => !gone.has(id));
+        if (left.length > 0) next.set(dupKey, left);
+        else next.delete(dupKey);
+        return next;
+      });
+      setErrors((prev) => prev.filter((e) => !gone.has(e.id)));
+    }
     changeRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   };
   const ask = () => {
-    const found = [
-      ...rows.flatMap((r, i) => routeProblems(r).map((k) => t('route.error.line', { n: String(i + 1), msg: t(k) }))),
-      ...duplicateRoutes(rows).map((n) => t('route.error.line', { n: String(n), msg: t('route.error.duplicate') })),
-    ];
-    setErrors(found);
-    // champs en erreur : aria-invalid et aria-describedby sur chacun, le focus va au premier
-    const bad = new Set<string>();
-    rows.forEach((r) => routeProblems(r).forEach((k) => bad.add(`${r.key}:${k.replace('route.error.', '')}`)));
-    duplicateRoutes(rows).forEach((n) => bad.add(`${rows[n - 1].key}:aggregator`));
+    // chaque probleme a son identifiant ; le champ concerne le reference par aria-describedby (pas une liste globale)
+    const items: { id: string; text: string; field: string; key: number }[] = [];
+    rows.forEach((r, i) => routeProblems(r).forEach((k) => {
+      const field = k.replace('route.error.', '');
+      items.push({ id: `routing-err-${r.key}-${field}`, text: t('route.error.line', { n: String(i + 1), msg: t(k) }), field, key: r.key });
+    }));
+    duplicateRoutes(rows).forEach((n) => items.push({ id: `routing-err-${rows[n - 1].key}-dup`, text: t('route.error.line', { n: String(n), msg: t('route.error.duplicate') }), field: 'aggregator', key: rows[n - 1].key }));
+    setErrors(items.map(({ id, text }) => ({ id, text })));
+    const bad = new Map<string, string[]>();
+    for (const it of items) bad.set(`${it.key}:${it.field}`, [...(bad.get(`${it.key}:${it.field}`) ?? []), it.id]);
     setInvalid(bad);
-    if (found.length === 0) setSaving(true);
+    if (items.length === 0) setSaving(true);
     else {
+      // le focus va au premier champ en erreur
       const first = rows.flatMap((r) => FIELD_ORDER.map((f) => `${r.key}:${f}`)).find((k) => bad.has(k));
       if (first) document.getElementById(`route-${first.replace(':', '-')}`)?.focus();
     }
   };
-  /** Attributs d'un champ de route : identifiant (pour le focus), erreur et description. */
+  /** Attributs d'un champ de route : identifiant (pour le focus), erreur et description propre au champ. */
   const fieldProps = (key: number, field: string) => {
-    const bad = invalid.has(`${key}:${field}`);
-    return { id: `route-${key}-${field}`, 'aria-invalid': bad || undefined, 'aria-describedby': bad ? 'routing-errors' : undefined } as const;
+    const ids = invalid.get(`${key}:${field}`);
+    return { id: `route-${key}-${field}`, 'aria-invalid': ids ? true : undefined, 'aria-describedby': ids?.join(' ') } as const;
   };
   const add = () => changeRows((rs) => [...rs, { key: nextKey++, country: '', method: '', aggregator: '', priority: 5, weight: 100, enabled: true }]);
   const w = rights.write;
@@ -494,11 +508,13 @@ export default function PaymentRouting() {
               </div>
             )}
             {errors.length > 0 && (
-              <div className="form-error" role="alert" id="routing-errors">
+              <div className="form-error" role="alert">
                 <p>{t('route.error.title')}</p>
                 <ul>
                   {errors.map((e) => (
-                    <li key={e}>{e}</li>
+                    <li key={e.id} id={e.id}>
+                      {e.text}
+                    </li>
                   ))}
                 </ul>
               </div>
