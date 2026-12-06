@@ -29,6 +29,7 @@ export class RetentionService {
     await this.purgeExports();
     await this.anonymizeOldLogs();
     await this.purgeOtpCodes();
+    await this.purgeLinkTokens();
     await this.purgeLeads();
     await this.purgeAnalyticsEvents();
     await this.purgeAuditLog();
@@ -43,6 +44,16 @@ export class RetentionService {
   async purgeOtpCodes(): Promise<number> {
     const count = affected(await this.ds.query(`DELETE FROM otp_codes WHERE expires_at < now() - interval '1 day'`));
     this.logger.log(`purgeOtpCodes: ${count} code(s) supprime(s)`);
+    return count;
+  }
+
+  /**
+   * Single-use link tokens (ADR-020 J, `auth_link_tokens`): a row expired for more than 7 days is read by nothing (a consumed, revoked or
+   * expired token is refused the same way). Only the SHA-256 of the token is stored; the purge bounds the table and the operator names.
+   */
+  async purgeLinkTokens(): Promise<number> {
+    const count = affected(await this.ds.query(`DELETE FROM auth_link_tokens WHERE expires_at < now() - interval '7 days'`));
+    this.logger.log(`purgeLinkTokens: ${count} jeton(s) de lien supprime(s)`);
     return count;
   }
 

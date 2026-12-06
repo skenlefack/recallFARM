@@ -48,6 +48,7 @@ const { runSeed } = require('../src/seed/seed');
 const { setAccountEmail } = require('../src/users/set-email');
 const { TokenService } = require('../src/common/auth');
 const { PasswordHasher } = require('../src/users/password-hasher.service');
+const { RetentionService } = require('../src/users/retention.service');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 let app: NestExpressApplication;
@@ -623,5 +624,21 @@ describe('course login / reinitialisation (relecteur M1)', () => {
     await http.post('/v1/auth/refresh').send({ refresh_token: stale.token }).expect(401);
     const fresh = (await login(RACE, 'encore-un-autre-2026').expect(200)).body;
     await http.post('/v1/auth/refresh').send({ refresh_token: fresh.refresh_token }).expect(200);
+  });
+});
+
+describe('purge des jetons de lien echus (relecteur M3)', () => {
+  it('RetentionService.purgeLinkTokens supprime les jetons echus depuis plus de 7 jours (consommes ou non), garde les autres', async () => {
+    const [{ id }] = await sql('SELECT id FROM users WHERE phone = $1', [ADMIN]);
+    const add = (hash: string, expires: string, consumed = false) =>
+      sql(`INSERT INTO auth_link_tokens (purpose, user_id, token_hash, expires_at, consumed_at) VALUES ('password_reset', $1, $2, now() + $3::interval, ${consumed ? 'now()' : 'NULL'})`, [id, hash, expires]);
+    await add('purge-vieux-1', '-8 days');
+    await add('purge-vieux-2', '-30 days', true);
+    await add('purge-recent', '-6 days');
+    await add('purge-futur', '1 hour');
+    const purged = await app.get(RetentionService).purgeLinkTokens();
+    expect(purged).toBeGreaterThanOrEqual(2);
+    const left = (await sql(`SELECT token_hash FROM auth_link_tokens WHERE token_hash LIKE 'purge-%' ORDER BY 1`)).map((r) => r.token_hash);
+    expect(left).toEqual(['purge-futur', 'purge-recent']);
   });
 });
