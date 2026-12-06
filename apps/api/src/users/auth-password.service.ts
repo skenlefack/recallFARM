@@ -111,20 +111,22 @@ export class AuthPasswordService {
     // the password was checked against is STILL the account's (conditional write, same transaction as the refresh token: a reset that follows
     // revokes it). Otherwise the same 401 as a wrong password (no oracle, and no session for a password that was just replaced).
     const current = user.password_hash as string;
-    const session = await this.ds.transaction(async (em) => {
+    // Inside the transaction ONLY the conditional UPDATE and the refresh token INSERT (one connection): the profile of the response is read after
+    // the COMMIT, on another connection (no request on the pool while this transaction holds its connection: 10 concurrent logins would freeze it).
+    const opened = await this.ds.transaction(async (em) => {
       const [rows]: [Array<{ id: string }>, number] = await em.query(`UPDATE users SET last_active_at = now() WHERE id = $1 AND password_hash = $2 RETURNING id`, [user.id, current]);
       if (!rows.length) return null;
       const full = await em.getRepository(User).findOneOrFail({ where: { id: user.id } });
-      return this.auth.issue(full, em);
+      return { full, tokens: await this.auth.persistSession(full, em) };
     });
-    if (!session) {
+    if (!opened) {
       await this.limits.registerLoginFailure(key, ip);
       throw invalidCredentials();
     }
     await this.limits.clearLoginPair(key, ip);
     if (verdict.rehash) await this.rehash(user.id, password, current);
     await this.audit.record({ entity: 'users', entity_id: user.id, action: 'access', actor: { id: user.id, platform_roles: [] }, actor_role: 'utilisateur', diff: { field: 'password', event: 'login' } });
-    return session;
+    return this.auth.issue(opened.full, opened.tokens);
   }
 
   /** Parametres de hachage changes : le haché est refait avec les parametres courants, sans toucher password_changed_at (aucune session fermee). */
@@ -158,7 +160,7 @@ export class AuthPasswordService {
       await em.query(
         `INSERT INTO auth_link_tokens (purpose, user_id, email, token_hash, delivery, expires_at)
          SELECT 'password_reset', $1, $2, $3, 'email', now() + make_interval(secs => $4) WHERE $5::boolean`,
-        [owner, to ? (normaliseEmail(to) ?? to.toLowerCase()) : null, hash, LINK_TTL_S.password_reset_email, send],
+        [owner, to, hash, LINK_TTL_S.password_reset_email, send],
       );
     });
     const answer: { sent: true; retry_after_s: number; dev_link?: string } = { sent: true, retry_after_s: 60 };
@@ -202,7 +204,7 @@ export class AuthPasswordService {
          FROM auth_link_tokens t JOIN users u ON u.id = t.user_id
         WHERE t.token_hash = $1 AND t.purpose = 'password_reset' AND t.consumed_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
           AND u.deleted_at IS NULL AND u.account_status <> ALL($2)
-          AND (t.delivery = 'operator' OR lower(t.email) = lower(u.email))`,
+          AND (t.delivery = 'operator' OR t.email = u.email)`,
       [tokenHash, INACTIVE],
     );
     const row = rows[0];

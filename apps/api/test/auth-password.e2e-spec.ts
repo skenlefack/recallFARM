@@ -677,6 +677,13 @@ describe('lien envoye a une ancienne adresse (relecteur m5)', () => {
       await owner.end();
     }
   });
+
+  it('le jeton garde l adresse telle qu en base : une adresse qui ne differe que par la casse n est plus la meme (lien refuse)', async () => {
+    const token = tokenOf((await forgot(PHONE).expect(202)).body.dev_link);
+    expect((await sql(`SELECT t.email = u.email AS same FROM auth_link_tokens t JOIN users u ON u.id = t.user_id WHERE u.phone = $1 AND t.consumed_at IS NULL AND t.revoked_at IS NULL`, [PHONE]))[0].same).toBe(true);
+    await sql(`UPDATE users SET email = upper(email) WHERE phone = $1`, [PHONE]);
+    await reset(token, 'adresse-changee-2026').expect(422);
+  });
 });
 
 describe('garde brute des mots de passe et adresse normalisee (relecteur m3, m4)', () => {
@@ -684,8 +691,16 @@ describe('garde brute des mots de passe et adresse normalisee (relecteur m3, m4)
     await login(ADMIN, 'x'.repeat(4096)).expect(401);
     await login(ADMIN, 'x'.repeat(4097)).expect(422);
     await http.post('/v1/auth/password/reset').send({ token: 'A'.repeat(43), password: 'x'.repeat(4097) }).expect(422);
-    const policy = await reset('A'.repeat(43), 'x'.repeat(200)); // lien inconnu : 422 AUTH-LINK-INVALID avant la politique
-    expect(policy.status).toBe(422);
+  });
+
+  it('la politique juge 128 apres NFKC, sur un vrai lien : 129 pleine chasse refuse (too_long), plus de 128 bruts mais 70 apres NFKC admis', async () => {
+    const token = tokenOf((await forgot(ADMIN).expect(202)).body.dev_link);
+    const long = await reset(token, '\uFF41'.repeat(129)).expect(422); // 129 a pleine chasse = 129 apres NFKC
+    expect(long.body.error.details).toMatchObject({ rule: 'AUTH-PASSWORD-POLICY', reason: 'too_long' });
+    const composed = 'e\u0301'.repeat(70); // 140 points de code bruts, 70 apres NFKC
+    expect([...composed].length).toBeGreaterThan(128);
+    await reset(token, composed).expect(200); // le lien est reste utilisable apres le refus
+    await login(ADMIN, composed.normalize('NFKC')).expect(200);
   });
 
   it('une adresse stockee avec des majuscules : la reinitialisation efface bien le verrou pose sur l identifiant en minuscules', async () => {

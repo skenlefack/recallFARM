@@ -38,6 +38,12 @@ export const OTP_EMAIL_FALLBACK: Record<'fr' | 'en', { subject: string; text: st
   },
 };
 
+/** A signed pair whose refresh token is already stored. */
+export interface SessionTokens {
+  access: string;
+  refresh: string;
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger('Auth');
@@ -336,12 +342,22 @@ export class AuthService {
   }
 
   /** `em`: the transaction of the caller (login by password: the refresh token is written in the same transaction as the check of the password). */
-  async issue(user: User, em?: EntityManager) {
+  async issue(user: User, persisted?: SessionTokens) {
+    const session = persisted ?? (await this.persistSession(user));
+    return { access_token: session.access, refresh_token: session.refresh, token_type: 'Bearer', expires_in: this.tokens.accessTtlS(), user: await this.users.me(user.id) };
+  }
+
+  /**
+   * Signs the pair and writes the refresh token. `em`: the transaction of the caller (login by password writes it in the same transaction as the
+   * check of the password). NOTHING else runs on the pool here: the response (`issue`, which reads the profile on ANOTHER connection) is built
+   * AFTER the commit, otherwise concurrent logins each hold a connection while waiting for a second one (pool deadlock).
+   */
+  async persistSession(user: User, em?: EntityManager): Promise<SessionTokens> {
     // `auth_time`: this issue is an authentication (code or password), unlike /auth/refresh (ADR-020 S, claim read by POST /me/password).
     const access = await this.tokens.signAccess({ id: user.id, phone: user.phone, platform_roles: user.platform_roles ?? [] }, Math.floor(Date.now() / 1000));
     const refresh = await this.tokens.signRefresh(user.id);
     await (em ?? this.ds).getRepository(RefreshToken).save({ id: refresh.jti, user_id: user.id, expires_at: refresh.expiresAt });
-    return { access_token: access, refresh_token: refresh.token, token_type: 'Bearer', expires_in: this.tokens.accessTtlS(), user: await this.users.me(user.id) };
+    return { access, refresh: refresh.token };
   }
 
   async refresh(token: string) {
@@ -350,7 +366,8 @@ export class AuthService {
     if (!rt || rt.revoked_at || rt.expires_at < new Date() || rt.user_id !== claims.sub) throw Errors.unauthenticated('Session expirée');
     const user = await this.ds.getRepository(User).findOne({ where: { id: claims.sub } });
     if (!user) throw Errors.unauthenticated();
-    // ADR-020 S: a refresh token issued before the last password change is refused, even if its row was not revoked (race with a reset).
+    // ADR-020 S: a refresh token issued before the last password change is refused, even if its row was not revoked. A window of under one second
+    // remains for iat (whole seconds); it is covered by the revocation of the refresh_tokens rows, written in the transaction of the change.
     if (user.password_changed_at && claims.iat < Math.floor(user.password_changed_at.getTime() / 1000)) throw Errors.unauthenticated('Session expirée');
     return {
       access_token: await this.tokens.signAccess({ id: user.id, phone: user.phone, platform_roles: user.platform_roles ?? [] }),
