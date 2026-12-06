@@ -1,4 +1,4 @@
-import { extendDict, t } from '../lib/i18n';
+import { extendDict, t } from './i18n';
 
 /** Textes de la connexion par mot de passe, de « Mot de passe oublie » et de la page de reinitialisation (D-13), par cles. */
 const FR = {
@@ -11,7 +11,7 @@ const FR = {
   'login.reset.done': 'Votre mot de passe est enregistré. Connectez-vous avec.',
   'login.identifier.label': 'Téléphone ou e-mail',
   'login.identifier.hint': 'Numéro avec l’indicatif du pays (+…) ou adresse e-mail.',
-  'login.identifier.invalid': 'Saisissez une adresse e-mail, ou un numéro avec l’indicatif du pays, par exemple +237 6 90 00 00 02.',
+  'login.identifier.invalid': 'Saisissez une adresse e-mail, ou un numéro précédé de l’indicatif du pays (+ puis les chiffres).',
   'login.password.label': 'Mot de passe',
   'login.password.required': 'Saisissez votre mot de passe.',
   'login.password.show': 'Afficher le mot de passe',
@@ -25,6 +25,14 @@ const FR = {
   'login.error.rate': 'Trop d’essais. Réessayez dans {d}.',
   'login.error.busy': 'Le service est très sollicité. Réessayez dans {d}.',
   'login.error.generic': 'Connexion impossible pour le moment. Réessayez.',
+  'login.identifier.placeholder': 'nom@exemple.org ou +…',
+  'login.demo': 'Comptes de démonstration (mot de passe : {pw})',
+  'login.error.form': 'Vérifiez l’identifiant et le mot de passe saisis.',
+  'forgot.error.form': 'Vérifiez l’identifiant saisi.',
+  'reset.submit.in': 'Enregistrer le mot de passe ({d})',
+  'reset.err.form': 'Vérifiez le mot de passe saisi.',
+  'reset.reopen.title': 'Ouvrez le lien reçu',
+  'reset.reopen.body': 'Cette page a besoin du lien complet reçu par e-mail. Rouvrez-le depuis votre messagerie. S’il ne marche plus, demandez-en un nouveau.',
   'login.wait.s': '{n} s',
   'login.wait.min': '{n} min',
 
@@ -73,7 +81,7 @@ const EN: Record<keyof typeof FR, string> = {
   'login.reset.done': 'Your password is saved. Sign in with it.',
   'login.identifier.label': 'Phone or e-mail',
   'login.identifier.hint': 'Number with the country code (+…) or e-mail address.',
-  'login.identifier.invalid': 'Enter an e-mail address, or a number with the country code, for example +237 6 90 00 00 02.',
+  'login.identifier.invalid': 'Enter an e-mail address, or a number preceded by the country code (+ then the digits).',
   'login.password.label': 'Password',
   'login.password.required': 'Enter your password.',
   'login.password.show': 'Show password',
@@ -87,6 +95,14 @@ const EN: Record<keyof typeof FR, string> = {
   'login.error.rate': 'Too many attempts. Try again in {d}.',
   'login.error.busy': 'The service is very busy. Try again in {d}.',
   'login.error.generic': 'Could not sign in right now. Try again.',
+  'login.identifier.placeholder': 'name@example.org or +…',
+  'login.demo': 'Demo accounts (password: {pw})',
+  'login.error.form': 'Check the identifier and the password.',
+  'forgot.error.form': 'Check the identifier.',
+  'reset.submit.in': 'Save the password ({d})',
+  'reset.err.form': 'Check the password.',
+  'reset.reopen.title': 'Open the link you received',
+  'reset.reopen.body': 'This page needs the full link received by e-mail. Open it again from your mailbox. If it no longer works, ask for a new one.',
   'login.wait.s': '{n} s',
   'login.wait.min': '{n} min',
 

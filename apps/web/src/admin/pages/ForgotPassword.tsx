@@ -1,13 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Link } from 'react-router';
+import { ApiError } from '../../api/client';
 import { api } from '../../api/endpoints';
+import { devLinkHref } from '../../lib/devLink';
 import { parseIdentifier } from '../../lib/identifier';
 import { rateLimit } from '../../lib/rateLimit';
 import { useCountdown } from '../../lib/useCountdown';
 import { useDocumentTitle } from '../../pages/public/SiteChrome';
-import { tl, waitText } from '../loginI18n';
-import { AuthShell } from './AuthShell';
+import { tl, waitText } from '../../lib/authI18n';
+import { AuthShell } from '../../components/AuthShell';
 
 /** « Mot de passe oublie » : meme message dans tous les cas (aucune indication sur l'existence du compte ou de l'adresse). */
 export default function ForgotPassword() {
@@ -22,7 +24,7 @@ export default function ForgotPassword() {
     mutationFn: (id: string) => api.forgotPassword(id),
     onSuccess: (r) => {
       setSent(true);
-      setDevLink(r.dev_link ?? null);
+      setDevLink(devLinkHref(r.dev_link));
       startWait(r.retry_after_s);
     },
     onError: (e) => {
@@ -44,7 +46,7 @@ export default function ForgotPassword() {
   }
 
   const rl = rateLimit(forgot.error);
-  const err = invalid ? tl('login.identifier.invalid') : rl ? tl('forgot.error.rate', { d: waitText(wait > 0 ? wait : rl.seconds) }) : forgot.error ? tl('forgot.error.generic') : null;
+  const err = invalid ? tl('login.identifier.invalid') : rl ? (wait > 0 ? tl('forgot.error.rate', { d: waitText(wait) }) : null) : forgot.error instanceof ApiError && forgot.error.status === 422 ? tl('forgot.error.form') : forgot.error ? tl('forgot.error.generic') : null;
 
   return (
     <AuthShell heading={tl('forgot.heading')}>
@@ -62,7 +64,7 @@ export default function ForgotPassword() {
             autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder="+237 6 90 00 00 02"
+            placeholder={tl('login.identifier.placeholder')}
             value={identifier}
             onChange={(e) => setIdentifier(e.target.value)}
             aria-invalid={invalid}

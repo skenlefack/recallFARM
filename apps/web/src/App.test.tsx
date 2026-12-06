@@ -27,7 +27,7 @@ describe('Routage de l’application', () => {
   it('/compte/nouveau-mot-de-passe est une page publique (hors console) ; /admin/mot-de-passe-oublie aussi, sans session', async () => {
     setTransport(mockTransport);
     const a = renderApp(<App />, '/compte/nouveau-mot-de-passe');
-    expect(await screen.findByRole('heading', { name: 'Ce lien n’est plus valable' }, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Ouvrez le lien reçu' }, { timeout: 5000 })).toBeInTheDocument();
     a.unmount();
     renderApp(<App />, '/admin/mot-de-passe-oublie');
     expect(await screen.findByRole('heading', { name: 'Mot de passe oublié' }, { timeout: 5000 })).toBeInTheDocument();

@@ -194,14 +194,14 @@ describe('page de reinitialisation', () => {
   it('jeton en query (pas en fragment) : refuse sans appeler l API, propose « Mot de passe oublie »', async () => {
     const calls = spy('/v1/auth/password/reset', () => json(200, { status: 'mot_de_passe_change' }));
     renderReset(null, `?t=${TOKEN}`);
-    expect(screen.getByRole('heading', { name: 'Ce lien n’est plus valable' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Ouvrez le lien reçu' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Mot de passe oublié' })).toHaveAttribute('href', '/admin/mot-de-passe-oublie');
     expect(calls).toHaveLength(0);
   });
 
   it('sans jeton ou jeton mal forme : meme ecran', () => {
     renderReset('#t=court');
-    expect(screen.getByRole('alert')).toHaveTextContent('Il a expiré ou a déjà servi.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Rouvrez-le depuis votre messagerie');
   });
 
   it('trop court : refuse sur place, rien n est envoye', async () => {
@@ -213,14 +213,10 @@ describe('page de reinitialisation', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('trop long : refuse sur place', async () => {
-    const calls = spy('/v1/auth/password/reset', () => json(200, { status: 'mot_de_passe_change' }));
-    const user = renderReset();
-    await user.click(screen.getByLabelText('Nouveau mot de passe'));
-    await user.paste('a'.repeat(129));
-    await user.click(screen.getByRole('button', { name: 'Enregistrer le mot de passe' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Trop long');
-    expect(calls).toHaveLength(0);
+  it('champs limites a 128 caracteres (rien n est tronque en silence au-dela : le serveur garde le dernier mot)', () => {
+    renderReset();
+    expect(screen.getByLabelText('Nouveau mot de passe')).toHaveAttribute('maxlength', '128');
+    expect(screen.getByLabelText('Confirmer le mot de passe')).toHaveAttribute('maxlength', '128');
   });
 
   it('confirmation differente : refuse sur place', async () => {

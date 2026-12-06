@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { LogoMark } from '../../components/Logo';
-import { tl } from '../loginI18n';
+import { LogoMark } from './Logo';
+import { tl } from '../lib/authI18n';
 
 /** Cadre commun de la connexion, de « Mot de passe oublie » et de la reinitialisation (maquette de connexion). */
 export function AuthShell({ heading, children }: { heading: string; children: ReactNode }) {

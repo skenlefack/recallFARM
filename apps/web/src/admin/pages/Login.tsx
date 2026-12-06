@@ -5,21 +5,21 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { api } from '../../api/endpoints';
 import { parseIdentifier } from '../../lib/identifier';
+import { PASSWORD_MAX } from '../../lib/passwordPolicy';
 import { rateLimit } from '../../lib/rateLimit';
 import { useCountdown } from '../../lib/useCountdown';
+import { DEMO_PASSWORD } from '../../mocks/demo';
 import { useDocumentTitle } from '../../pages/public/SiteChrome';
 import { useAuth } from '../auth';
-import { tl, waitText, type LoginKey } from '../loginI18n';
+import { tl, waitText, type LoginKey } from '../../lib/authI18n';
 import { useSessionState } from '../useSession';
-import { AuthShell, PasswordToggle } from './AuthShell';
+import { AuthShell, PasswordToggle } from '../../components/AuthShell';
 
 const DEMO = [
   ['+237690000002', 'Aïcha Nana', 'Administratrice, Coop. avicole du Centre'],
   ['+237690000003', 'Jean-Marc', 'Référent paramétrage (studio)'],
   ['+237690000004', 'Dr Mbarga', 'Réviseur et publieur (studio)'],
 ];
-/** Mot de passe des comptes de demonstration : n'existe qu'en mode mock (bloc garde par VITE_MOCK, absent du build de production). */
-const DEMO_PASSWORD = 'demo-motdepasse';
 
 /**
  * Ancienne normalisation, gardee pour l'invitation de membres et l'abonnement (Users, Subscriptions).
@@ -88,11 +88,13 @@ export default function Login() {
     const e = login.error;
     if (!e) return null;
     const r = rateLimit(e);
-    if (r) return tl(busy ? 'login.error.busy' : 'login.error.rate', { d: waitText(wait > 0 ? wait : r.seconds) });
+    // Fin de l'attente : le message disparait avec le blocage.
+    if (r) return wait > 0 ? tl(busy ? 'login.error.busy' : 'login.error.rate', { d: waitText(wait) }) : null;
     if (e instanceof ApiError) {
       if (e.status === 401) return tl('login.error.credentials');
       if (e.status === 403 && e.rule === 'AUTH-EMAIL-UNVERIFIED') return tl('login.error.unverified');
       if (e.status === 403 && e.rule === 'AUTH-ACCOUNT-INACTIVE') return tl('login.error.inactive');
+      if (e.status === 422) return tl('login.error.form');
     }
     return tl('login.error.generic');
   }
@@ -124,9 +126,13 @@ export default function Login() {
             autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder="+237 6 90 00 00 02"
+            placeholder={tl('login.identifier.placeholder')}
             value={identifier}
-            onChange={(e) => setIdentifier(e.target.value)}
+            onChange={(e) => {
+              setIdentifier(e.target.value);
+              // Limite par identifiant : un autre identifiant repart a zero ; la file pleine (AUTH-BUSY) concerne tout le service.
+              if (!busy) startWait(0);
+            }}
             aria-invalid={!!idErr}
             aria-describedby={idErr ? 'login-id-hint login-id-err' : 'login-id-hint'}
             autoFocus
@@ -147,6 +153,7 @@ export default function Login() {
             className="input input-lg"
             type={shown ? 'text' : 'password'}
             autoComplete="current-password"
+            maxLength={PASSWORD_MAX}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             aria-invalid={!!pwErr}
@@ -173,7 +180,7 @@ export default function Login() {
         </Link>
         {import.meta.env.VITE_MOCK === '1' && (
           <div className="demo-accounts">
-            <p className="muted small">Comptes de démonstration (mot de passe : {DEMO_PASSWORD})</p>
+            <p className="muted small">{tl('login.demo', { pw: DEMO_PASSWORD })}</p>
             {DEMO.map(([p, n, r]) => (
               <button
                 key={p}

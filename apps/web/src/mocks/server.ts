@@ -4,6 +4,7 @@
  */
 import type { Transport } from '../api/client';
 import type { PackContent, PackObject, ProtocolSimulation, ReconciliationReport, Reminder } from '../api/types';
+import { DEMO_PASSWORD } from './demo';
 import { registerAggregatorRoutes } from './aggregators';
 import { acceptedSpeculations, adoptionShare, defaultDisease, filiereOfAlias, mockFilieres } from './filieres';
 import {
@@ -109,7 +110,7 @@ on('POST', '/auth/otp/verify', ({ body }) => {
 }, false);
 
 /* Connexion par mot de passe (D-13) : memes formes et memes erreurs que le contrat docs/contracts/auth-mot-de-passe.openapi.json. */
-export const MOCK_PASSWORD = 'demo-motdepasse';
+const MOCK_PASSWORD = DEMO_PASSWORD;
 const MOCK_COMMON = ['motdepasse', 'password', '12345678', 'azertyuiop'];
 const mockFails = new Map<string, number>();
 /** Jetons emis : gardes en sessionStorage pour survivre au rechargement de la page (le lien s'ouvre dans une nouvelle page). */
