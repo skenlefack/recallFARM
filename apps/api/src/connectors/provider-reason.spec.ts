@@ -60,6 +60,11 @@ describe('providerReason: short and safe reason', () => {
     expect(providerReason({ m: 'ok is not allowed' }, ['m'], { ...ctx, text: 'ok' })).toBe('ok is not allowed');
   });
 
+  it('masks e-mail addresses (with or without a dot in the domain), keeping only first letters and the last label', () => {
+    expect(providerReason({ m: 'Found inactive addresses: serge.k@mail.exemple.cm, a@b.org.' }, ['m'], ctx)).toBe('Found inactive addresses: s***@m***.cm, a***@b***.org.');
+    expect(providerReason({ m: "Invalid 'To' address: 'eleveur@exemple'." }, ['m'], ctx)).toBe("Invalid 'To' address: 'e***@e***'.");
+  });
+
   it('keeps one line without control characters, at most REASON_MAX characters', () => {
     expect(providerReason({ m: 'line one\r\nline\ttwo\u0000\u001b[31m' }, ['m'], ctx)).toBe('line one line two [31m');
     const long = providerReason({ m: 'é'.repeat(500) }, ['m'], ctx) as string;

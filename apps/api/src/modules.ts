@@ -45,8 +45,12 @@ import { NotificationsScheduler } from './notifications/notifications.scheduler'
 import { InboundService } from './notifications/inbound.service';
 import { UssdSessionService } from './notifications/ussd-session.service';
 import {
+  ConnectorEmailProvider,
   ConnectorMessageProvider,
+  EMAIL_PROVIDER,
+  EmailProvider,
   HttpSmsProvider,
+  SimulatorEmailProvider,
   SimulatorSmsProvider,
   SimulatorWhatsAppProvider,
   SMS_PROVIDER,
@@ -89,6 +93,21 @@ function routedMessaging(registry: ConnectorRegistry, channel: 'sms' | 'whatsapp
   return new ConnectorMessageProvider(found.client, spec);
 }
 
+/**
+ * E-mail adapter: the simulator, or the connector routed for "email". Fails fast at start-up when the route, the channel or the
+ * sender (connector `email.from`, else EMAIL_FROM) is missing: no e-mail could leave otherwise.
+ */
+export function emailProviderFor(registry: ConnectorRegistry, cfg: { emailProvider: string; emailFrom: string }): EmailProvider {
+  if (cfg.emailProvider !== 'connector') return new SimulatorEmailProvider();
+  const name = registry.route('email');
+  const found = name ? registry.get(name) : null;
+  const spec = found?.spec.email;
+  if (!found || !spec) throw new Error('EMAIL_PROVIDER=connector mais routing.email absent de PROVIDERS_CONFIG(_FILE)');
+  const from = spec.from ?? cfg.emailFrom;
+  if (!from) throw new Error(`EMAIL_PROVIDER=connector : expediteur absent (connectors.${name}.email.from ou EMAIL_FROM)`);
+  return new ConnectorEmailProvider(found.client, spec, from);
+}
+
 /** Channel adapters (simulator | HTTP | declarative connector, ADR-002) + outbound journal. */
 @Global()
 @Module({
@@ -116,9 +135,14 @@ function routedMessaging(registry: ConnectorRegistry, channel: 'sms' | 'whatsapp
       useFactory: (registry: ConnectorRegistry) =>
         config().whatsappProvider === 'connector' ? routedMessaging(registry, 'whatsapp') : new SimulatorWhatsAppProvider(),
     },
+    {
+      provide: EMAIL_PROVIDER,
+      inject: [CONNECTOR_REGISTRY],
+      useFactory: (registry: ConnectorRegistry) => emailProviderFor(registry, config()),
+    },
     MessagingService,
   ],
-  exports: [MessagingService, SMS_PROVIDER, WHATSAPP_PROVIDER, CONNECTOR_REGISTRY],
+  exports: [MessagingService, SMS_PROVIDER, WHATSAPP_PROVIDER, EMAIL_PROVIDER, CONNECTOR_REGISTRY],
 })
 export class MessagingModule {}
 

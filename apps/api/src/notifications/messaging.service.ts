@@ -1,10 +1,11 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { dbOf, TxContext } from '../common/tx-context';
 import { SEND_BUDGET_MS } from '../connectors/send-policy';
 import { OutboundMessage } from '../database/entities';
 import { MetricsService } from '../metrics/metrics.service';
-import { SendOptions, SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
+import { maskEmail } from '../common/text';
+import { EMAIL_PROVIDER, EmailProvider, SendOptions, SendResult, SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
 
 export type DeliveryStatus = 'delivre' | 'echoue' | 'envoye';
 
@@ -14,8 +15,14 @@ export type SentMessage = OutboundMessage & { retryable?: boolean };
 /** Run-level send options (the journal id is set by the service). */
 export type RunOptions = Omit<SendOptions, 'message_id'>;
 
-/** `rf_sms_sent_total{status}`: sent, accepted pending (202), failed, unknown outcome (e.g. 409 on a replayed key). */
+/** `rf_sms_sent_total{status}` and `rf_email_sent_total{status}`: sent, accepted pending (202), failed, unknown outcome (e.g. 409 on a replayed key). */
 const SMS_METRIC_STATUSES = ['sent', 'pending', 'failed', 'unknown'] as const;
+
+/** Adapter of one send: SMS and WhatsApp take (number, text), the e-mail takes the message built from the input. */
+interface ChannelSender {
+  readonly name: string;
+  send(input: OutboundInput, opts: SendOptions): Promise<SendResult>;
+}
 
 /** A row "en_file" older than this (send budget + 5 s) is a crashed send: it may be resent with its own id. */
 export const RESEND_AFTER_MS = SEND_BUDGET_MS + 5000;
@@ -27,8 +34,12 @@ const CAN_START_MARGIN_MS = 2000;
 export const DEFERRED_STATUS = 'reporte';
 
 export interface OutboundInput {
-  channel: 'sms' | 'whatsapp' | 'push';
+  channel: 'sms' | 'whatsapp' | 'push' | 'email';
+  /** Phone of the recipient account (journal column recipient_phone, also for an e-mail: the address itself is never stored). */
   phone: string;
+  /** channel "email": destination address (never stored nor logged in clear) and subject. */
+  email?: string;
+  subject?: string;
   text: string;
   template_code: string;
   lang?: string;
@@ -55,9 +66,24 @@ export class MessagingService {
     @Inject(SMS_PROVIDER) private readonly sms: SmsProvider,
     @Inject(WHATSAPP_PROVIDER) private readonly whatsapp: WhatsAppProvider,
     private readonly metrics: MetricsService,
+    /** Optional so that a context without the e-mail channel still builds; an e-mail is then journaled failed (not_configured). */
+    @Optional() @Inject(EMAIL_PROVIDER) private readonly email?: EmailProvider,
   ) {
-    // The series of the active SMS provider start at 0 (see MetricsService).
+    // The series of the active SMS and e-mail providers start at 0 (see MetricsService).
     for (const status of SMS_METRIC_STATUSES) this.metrics.smsSent.inc({ provider: this.sms.name, status }, 0);
+    if (this.email) for (const status of SMS_METRIC_STATUSES) this.metrics.emailSent.inc({ provider: this.email.name, status }, 0);
+  }
+
+  /** The e-mail adapter behind the common shape (destination and subject read from the input), or null when none is configured. */
+  private emailSender(): ChannelSender | null {
+    const email = this.email;
+    if (!email) return null;
+    return { name: email.name, send: (input, opts) => email.send({ to: input.email ?? '', subject: input.subject ?? '', text: input.text }, opts) };
+  }
+
+  /** An SMS or WhatsApp adapter behind the common shape. */
+  private phoneSender(p: SmsProvider | WhatsAppProvider): ChannelSender {
+    return { name: p.name, send: (input, opts) => p.send(input.phone, input.text, opts) };
   }
 
   /**
@@ -90,7 +116,7 @@ export class MessagingService {
         channel: input.channel,
         template_code: input.template_code,
         lang: input.lang ?? 'fr',
-        body: input.sensitive && !this.sms.storesBody ? null : input.text,
+        body: input.sensitive && !this.storesBody(input.channel) ? null : input.text,
         plan_offset: input.plan_offset ?? null,
         status,
         ...extra,
@@ -98,12 +124,34 @@ export class MessagingService {
     );
   }
 
+  /** Whether the adapter of `channel` may keep message bodies (simulators only); a sensitive body is otherwise never stored. */
+  private storesBody(channel: OutboundInput['channel']): boolean {
+    if (channel === 'email') return !!this.email?.storesBody;
+    return this.sms.storesBody;
+  }
+
   async send(input: OutboundInput, opts: RunOptions = {}): Promise<SentMessage> {
     if (input.channel === 'push') {
       // Push is delivered through the app inbox / sync in the MVP; journaled as sent.
       return this.record(input, 'envoye', { sent_at: new Date(), provider_ref: 'app' });
     }
+    if (input.channel === 'email') return this.sendEmail(input, opts);
     return this.sendWith(input.channel === 'whatsapp' ? this.whatsapp : this.sms, input, opts);
+  }
+
+  /**
+   * One e-mail, journaled like an SMS (row "en_file" first, our id as idempotency key, outcome stored). Without an e-mail adapter,
+   * or without a valid destination, nothing leaves: the row is closed "echoue" (not_configured, invalid_recipient). The address
+   * appears in the logs only masked (s***@g***.com).
+   */
+  private async sendEmail(input: OutboundInput, opts: RunOptions): Promise<SentMessage> {
+    const sender = this.emailSender();
+    if (!sender) {
+      this.logger.error(`e-mail vers ${maskEmail(input.email ?? '')} non envoye : aucun canal e-mail configure`);
+      return this.record(input, 'echoue', { provider: null, error_code: 'not_configured' });
+    }
+    if (!input.email || !input.email.includes('@')) return this.record(input, 'echoue', { provider: sender.name, error_code: 'invalid_recipient' });
+    return this.deliverThrough(sender, input, opts);
   }
 
   /**
@@ -128,6 +176,10 @@ export class MessagingService {
       Object.assign(row, { status: 'envoye', sent_at: new Date(), provider_ref: row.provider_ref ?? 'app' });
       return this.db.getRepository(OutboundMessage).save(row);
     }
+    if (input.channel === 'email') {
+      const sender = this.emailSender();
+      return sender ? this.deliverThrough(sender, input, opts, row) : null;
+    }
     return this.sendWith(input.channel === 'whatsapp' ? this.whatsapp : this.sms, input, opts, row);
   }
 
@@ -138,9 +190,13 @@ export class MessagingService {
    * journaled ("en_file") sent again with its own id. The result carries `retryable` (not stored).
    */
   async sendWith(provider: SmsProvider | WhatsAppProvider, input: OutboundInput, opts: RunOptions = {}, existing?: OutboundMessage): Promise<SentMessage> {
+    return this.deliverThrough(this.phoneSender(provider), input, opts, existing);
+  }
+
+  private async deliverThrough(provider: ChannelSender, input: OutboundInput, opts: RunOptions = {}, existing?: OutboundMessage): Promise<SentMessage> {
     const row: SentMessage = existing ?? (await this.record(input, 'en_file', { provider: provider.name }));
     const deliver = async (): Promise<SentMessage> => {
-      const res = await provider.send(input.phone, input.text, { ...opts, message_id: row.id });
+      const res = await provider.send(input, { ...opts, message_id: row.id });
       // The provider's guard sent nothing (deadline too close): drop the journal row so that the reminder or alert
       // is not seen as handled and leaves again in the next pass (revue P1.3 m-1).
       if (res.error_code === 'deadline') {
@@ -157,6 +213,7 @@ export class MessagingService {
       const sent = res.status === 'envoye';
       const metric = res.status === 'inconnu' ? 'unknown' : !sent ? 'failed' : res.pending ? 'pending' : 'sent';
       if (input.channel === 'sms') this.metrics.smsSent.inc({ provider: provider.name, status: metric });
+      if (input.channel === 'email') this.metrics.emailSent.inc({ provider: provider.name, status: metric });
       // A pending send can still fail at the provider without telling us (no status query yet): leave a trace (M1).
       if (res.pending) this.logger.warn(`${provider.name}: message ${row.id} accepte en attente (ref ${res.provider_ref ?? '-'}), issue finale non suivie`);
       if (res.status === 'inconnu') this.logger.warn(`${provider.name}: message ${row.id} d'issue inconnue (${res.error_code ?? '-'}), non relance`);

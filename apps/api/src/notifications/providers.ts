@@ -1,9 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'crypto';
+import { maskEmail } from '../common/text';
 import { config } from '../config';
 import { NamedSecret } from '../connectors/capture-redact';
 import { ConnectorHttp } from '../connectors/connector-http';
-import { SmsSpec } from '../connectors/connector.types';
+import { EmailSpec, SmsSpec } from '../connectors/connector.types';
 import { attemptMs, DEFAULT_RETRY_CAP_MS, retryDelay, SEND_BUDGET_MS } from '../connectors/send-policy';
 import { providerCode, providerReason } from '../connectors/provider-reason';
 import { envRefs, formatPhone, getPath, getString, smsSegments, TemplateError, Vars } from '../connectors/template';
@@ -56,6 +57,22 @@ export interface WhatsAppProvider {
   send(to: string, text: string, opts?: SendOptions): Promise<SendResult>;
 }
 
+/** One e-mail to send: plain text only (codes, notices), never HTML built from user data. */
+export interface EmailMessage {
+  to: string;
+  subject: string;
+  text: string;
+}
+
+/** E-mail adapter (simulator | declarative connector, ADR-002). The code knows "email", never a provider. */
+export interface EmailProvider {
+  readonly name: string;
+  /** Whether message bodies may be stored in outbound_messages (simulator only). */
+  readonly storesBody: boolean;
+  readonly attemptMs?: number;
+  send(message: EmailMessage, opts?: SendOptions): Promise<SendResult>;
+}
+
 /** Integer cost in minor units read from a response: a JSON integer or a string of digits, nothing else (m3). */
 export function parseMinor(v: unknown): number | undefined {
   if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) return v;
@@ -65,6 +82,7 @@ export function parseMinor(v: unknown): number | undefined {
 
 export const SMS_PROVIDER = 'SMS_PROVIDER';
 export const WHATSAPP_PROVIDER = 'WHATSAPP_PROVIDER';
+export const EMAIL_PROVIDER = 'EMAIL_PROVIDER';
 
 /** Stores messages instead of sending them; readable through GET /v1/dev/outbox. */
 @Injectable()
@@ -119,6 +137,19 @@ export class SimulatorWhatsAppProvider implements WhatsAppProvider {
   }
 }
 
+/** Logs e-mails instead of sending them (address masked; the body only at debug level, as the SMS simulator). */
+@Injectable()
+export class SimulatorEmailProvider implements EmailProvider {
+  readonly name = 'simulator';
+  readonly storesBody = true;
+  private readonly logger = new Logger('EmailSimulator');
+
+  async send(message: EmailMessage): Promise<SendResult> {
+    this.logger.debug(`e-mail -> ${maskEmail(message.to)} : ${message.subject}`);
+    return { status: 'envoye', provider_ref: `SIMMAIL-${randomBytes(4).toString('hex')}` };
+  }
+}
+
 /**
  * Any SMS or WhatsApp aggregator described in the providers configuration (ADR-002).
  * The request, authentication and response mapping come from the connector file, not from code.
@@ -160,12 +191,20 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
       encoding: seg.encoding,
       message_id: opts.message_id ?? randomUUID(),
     };
+    return this.sendVars(vars, seg.segments, opts);
+  }
+
+  /**
+   * The send loop on already built template variables (`vars.message_id` and `vars.text` required): used by the SMS and
+   * WhatsApp send above and by the e-mail channel (ConnectorEmailProvider), with the same retries, guards and reason reading.
+   */
+  async sendVars(vars: Vars & { message_id: string; text: string }, localSegments: number, opts: SendOptions = {}): Promise<SendResult> {
     const send = this.spec.send;
     const end = Math.min(this.now() + SEND_BUDGET_MS, opts.deadline ?? Infinity);
     // Guard: the caller should not start a send it cannot finish; nothing is sent then.
     if (this.now() + this.attemptMs > end) return { status: 'echoue', error_code: 'deadline', retryable: true };
     const attempts = opts.throttled?.has(this.name) ? 1 : (send.retry?.max_attempts ?? 1);
-    let outcome = await this.attempt(vars, seg.segments, end);
+    let outcome = await this.attempt(vars, localSegments, end);
     let throttled = !!outcome.result.retryable;
     for (let n = 2; n <= attempts && outcome.result.retryable; n++) {
       // A timeout already took timeout_ms: no immediate retry.
@@ -174,7 +213,7 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
       const pause = Math.max(retryDelay(send, n), asked);
       if (this.now() + pause + this.attemptMs > end) break;
       await this.sleep(pause);
-      outcome = await this.attempt(vars, seg.segments, end);
+      outcome = await this.attempt(vars, localSegments, end);
       throttled ||= !!outcome.result.retryable;
     }
     // Circuit breaker for the rest of the run: after a 429/5xx/network failure, no more immediate retries.
@@ -238,6 +277,38 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
       this.logger.warn(`${this.name}: envoi impossible (${(e as Error).message})`);
       return { result: { status: 'echoue', error_code: (e as Error).name === 'TimeoutError' ? 'timeout' : 'network', retryable: true } };
     }
+  }
+}
+
+/**
+ * E-mail through the connector routed for "email" (ADR-002): {{to}} is the address, {{subject}}, {{text}}, {{from}}
+ * (connector `email.from`, else EMAIL_FROM) and {{message_id}} (our journal id). Same send loop as the SMS.
+ */
+export class ConnectorEmailProvider implements EmailProvider {
+  readonly storesBody = false;
+  private readonly core: ConnectorMessageProvider;
+
+  constructor(
+    client: ConnectorHttp,
+    private readonly spec: EmailSpec,
+    private readonly from: string,
+    sleep?: (ms: number) => Promise<void>,
+    now?: () => number,
+  ) {
+    this.core = new ConnectorMessageProvider(client, { send: spec.send }, sleep, now);
+  }
+
+  get name(): string {
+    return this.core.name;
+  }
+
+  get attemptMs(): number {
+    return this.core.attemptMs;
+  }
+
+  async send(message: EmailMessage, opts: SendOptions = {}): Promise<SendResult> {
+    const vars = { to: message.to, subject: message.subject, text: message.text, from: this.from, message_id: opts.message_id ?? randomUUID() };
+    return this.core.sendVars(vars, 1, opts);
   }
 }
 

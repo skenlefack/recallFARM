@@ -1,6 +1,7 @@
 import { resolve } from 'path';
 import { isProductionEnv } from './common/env';
 import { configuredTz, deploymentZone, isTimeZone } from './common/dates';
+import { isEmailAddress } from './common/text';
 import { defaultPacksDir, defaultVectorsDir } from './params/engine/packs-loader';
 
 function bool(v: string | undefined, def: boolean): boolean {
@@ -71,6 +72,10 @@ export function loadConfig() {
     /** ISO 4217 code of the simulated cost; empty = no cost recorded (no currency in code). */
     smsSimCurrency: env.SMS_SIM_CURRENCY || '',
     whatsappProvider: (env.WHATSAPP_PROVIDER || 'simulator') as 'simulator' | 'connector',
+    /** E-mail adapter (codes de connexion par e-mail, decision PO 2026-12-06) : simulator (journal seulement) ou connector (routing.email). */
+    emailProvider: (env.EMAIL_PROVIDER || 'simulator') as 'simulator' | 'connector',
+    /** Expediteur des e-mails quand le connecteur ne donne pas `email.from` (ex. no-reply@recallfarm.com). */
+    emailFrom: (env.EMAIL_FROM ?? '').trim(),
     paymentProvider: (env.PAYMENT_PROVIDER || 'simulator') as 'simulator' | 'connector',
     /** Public base URL of the API, used for aggregator callbacks (…/v1/connectors/:name/payment). */
     publicApiUrl: env.PUBLIC_API_URL || 'http://localhost:8080',
@@ -134,6 +139,9 @@ export function loadConfig() {
     otpReqPerPrefixDay: bounded('OTP_REQ_PER_PREFIX_24H', env.OTP_REQ_PER_PREFIX_24H, 300, 1, 10_000_000),
     /** SIG-L20 : SMS d'OTP par jour vers des numeros SANS compte, tous confondus ; au-dela : code leurre, meme reponse. */
     otpNewNumberSmsDailyCap: bounded('OTP_NEW_NUMBER_SMS_DAILY_CAP', env.OTP_NEW_NUMBER_SMS_DAILY_CAP, 600, 1, 10_000_000),
+    /** Codes de connexion envoyes par e-mail vers une MEME adresse, par heure et par 24 h ; au-dela : code leurre, meme reponse. */
+    otpEmailPerHour: bounded('OTP_EMAIL_PER_1H', env.OTP_EMAIL_PER_1H, 5, 1, 1000),
+    otpEmailPerDay: bounded('OTP_EMAIL_PER_24H', env.OTP_EMAIL_PER_24H, 10, 1, 10_000),
     otpIpWindowS: bounded('OTP_IP_WINDOW_S', env.OTP_IP_WINDOW_S, 3600, 60, 86_400),
     inboundSecret: env.INBOUND_SECRET || '',
     /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
@@ -144,11 +152,15 @@ export function loadConfig() {
   };
   if (cfg.dbLockTimeoutMs > cfg.dbStatementTimeoutMs) throw new Error('DB_LOCK_TIMEOUT_MS ne peut pas dépasser DB_STATEMENT_TIMEOUT_MS');
   if (cfg.dbStatementTimeoutMs * 2 > cfg.syncLeaseMs) throw new Error('DB_STATEMENT_TIMEOUT_MS doit rester au plus la moitié de SYNC_LEASE_MS (un changement ne doit pas caler plus longtemps que le bail)');
-  const allowed = { smsProvider: ['simulator', 'http', 'connector'], whatsappProvider: ['simulator', 'connector'], paymentProvider: ['simulator', 'connector'] };
+  const allowed = { smsProvider: ['simulator', 'http', 'connector'], whatsappProvider: ['simulator', 'connector'], emailProvider: ['simulator', 'connector'], paymentProvider: ['simulator', 'connector'] };
   for (const [k, values] of Object.entries(allowed)) {
     const v = (cfg as Record<string, unknown>)[k] as string;
     if (!values.includes(v)) throw new Error(`${k} invalide : "${v}" (valeurs : ${values.join(', ')})`);
   }
+  if (cfg.emailFrom && !isEmailAddress(cfg.emailFrom)) {
+    throw new Error(`EMAIL_FROM invalide : "${cfg.emailFrom}" (adresse e-mail simple, ex. no-reply@recallfarm.com)`);
+  }
+  if (cfg.otpEmailPerHour > cfg.otpEmailPerDay) throw new Error('OTP_EMAIL_PER_1H ne peut pas depasser OTP_EMAIL_PER_24H');
   if (!Number.isInteger(cfg.checkoutThrottleLimit) || cfg.checkoutThrottleLimit < 1) {
     throw new Error(`CHECKOUT_THROTTLE_LIMIT invalide : "${env.CHECKOUT_THROTTLE_LIMIT}" (entier >= 1, demandes de paiement par minute)`);
   }

@@ -26,7 +26,7 @@ export class InboundUssdDto {
 
 export class MessagesQuery extends PageQuery {
   @ApiPropertyOptional() @IsOptional() @IsString() status?: string;
-  @ApiPropertyOptional({ enum: ['sms', 'whatsapp', 'push'] }) @IsOptional() @IsIn(['sms', 'whatsapp', 'push']) channel?: string;
+  @ApiPropertyOptional({ enum: ['sms', 'whatsapp', 'push', 'email'] }) @IsOptional() @IsIn(['sms', 'whatsapp', 'push', 'email']) channel?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() from?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() organisation_id?: string;
 }
@@ -119,7 +119,7 @@ export class InboundController {
     params.push(offset, limit + 1);
     const rows = await this.ds.query(
       `SELECT o.id, o.reminder_id, o.alert_event_id, o.recipient_user_id, o.recipient_phone, o.channel, o.template_code, o.lang,
-              CASE WHEN o.template_code = 'otp_sms' THEN NULL ELSE o.body END AS body, o.status, o.plan_offset, o.provider_ref, o.cost_minor, o.currency,
+              CASE WHEN o.template_code IN ('otp_sms', 'otp_email') THEN NULL ELSE o.body END AS body, o.status, o.plan_offset, o.provider_ref, o.cost_minor, o.currency,
               o.queued_at, o.sent_at, o.delivered_at, o.error_code
          FROM outbound_messages o ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY o.queued_at DESC OFFSET $${params.length - 1} LIMIT $${params.length}`,

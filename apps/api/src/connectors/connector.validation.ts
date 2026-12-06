@@ -1,5 +1,6 @@
 import { AuthSpec, ConnectorSpec, InboundAuthSpec, ProvidersConfig, RequestSpec, SmsSendSpec } from './connector.types';
 import { DEFAULT_RETRY_BASE_MS, DEFAULT_TIMEOUT_MS, DEFAULT_TOKEN_TIMEOUT_MS, emitsVar, SEND_BUDGET_MS, sendBudgetMs } from './send-policy';
+import { isEmailAddress } from '../common/text';
 import { envRefs, usesVar } from './template';
 
 const NAME = /^[a-z0-9][a-z0-9_-]{1,40}$/;
@@ -134,6 +135,18 @@ function checkMessaging(s: ConnectorSpec['sms'], where: string, c: ConnectorSpec
   }
 }
 
+function checkEmail(e: ConnectorSpec['email'], where: string, c: ConnectorSpec, errs: string[]) {
+  if (e === undefined) return;
+  if (!isObj(e)) return void errs.push(`${where}: objet attendu`);
+  checkRequest(e.send, `${where}.send`, c, errs);
+  if (isObj(e.send)) {
+    checkSendExtras(e.send, `${where}.send`, errs, c.auth);
+    if (isObj(e.send.result))
+      for (const k of ['segments', 'cost_minor', 'currency'] as const) if (e.send.result[k] !== undefined) errs.push(`${where}.send.result.${k}: sans objet pour un e-mail`);
+  }
+  if (e.from !== undefined && !isEmailAddress(e.from)) errs.push(`${where}.from: adresse e-mail simple attendue (ex. no-reply@domaine.tld)`);
+}
+
 function isFlag(v: unknown): boolean {
   return ['string', 'number', 'boolean'].includes(typeof v);
 }
@@ -245,6 +258,7 @@ export function validateProvidersConfig(cfg: unknown): string[] {
     checkInboundAuth(c.inbound_auth, `${w}.inbound_auth`, errs);
     checkMessaging(c.sms, `${w}.sms`, c, errs);
     checkMessaging(c.whatsapp, `${w}.whatsapp`, c, errs);
+    checkEmail(c.email, `${w}.email`, c, errs);
     if (c.ussd !== undefined) checkUssd(c.ussd, w, errs);
     if (c.payment !== undefined) checkPayment(c.payment, w, c, errs);
     const receives = !!(c.payment || c.ussd || c.sms?.inbound || c.sms?.dlr || c.whatsapp?.inbound || c.whatsapp?.dlr);
@@ -252,7 +266,7 @@ export function validateProvidersConfig(cfg: unknown): string[] {
       errs.push(`${w}.inbound_auth: obligatoire des que le connecteur recoit des appels (sms, dlr, ussd, paiement)`);
   }
   const r = conf.routing ?? {};
-  const route = (channel: 'sms' | 'whatsapp' | 'ussd', name: string | undefined) => {
+  const route = (channel: 'sms' | 'whatsapp' | 'email' | 'ussd', name: string | undefined) => {
     if (name === undefined) return;
     const c = conf.connectors[name];
     if (!c) errs.push(`routing.${channel}: connecteur "${name}" inconnu`);
@@ -260,6 +274,7 @@ export function validateProvidersConfig(cfg: unknown): string[] {
   };
   route('sms', r.sms);
   route('whatsapp', r.whatsapp);
+  route('email', r.email);
   route('ussd', r.ussd);
   if (r.payment !== undefined) {
     if (!isObj(r.payment)) errs.push('routing.payment: objet { moyen: connecteur } attendu');
