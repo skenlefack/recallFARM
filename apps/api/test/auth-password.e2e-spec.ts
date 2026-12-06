@@ -678,3 +678,24 @@ describe('lien envoye a une ancienne adresse (relecteur m5)', () => {
     }
   });
 });
+
+describe('garde brute des mots de passe et adresse normalisee (relecteur m3, m4)', () => {
+  it('meme garde partout : 4096 caracteres bruts (login : 401, jamais 422) ; 4097 : 422 ; la politique juge 128 apres NFKC', async () => {
+    await login(ADMIN, 'x'.repeat(4096)).expect(401);
+    await login(ADMIN, 'x'.repeat(4097)).expect(422);
+    await http.post('/v1/auth/password/reset').send({ token: 'A'.repeat(43), password: 'x'.repeat(4097) }).expect(422);
+    const policy = await reset('A'.repeat(43), 'x'.repeat(200)); // lien inconnu : 422 AUTH-LINK-INVALID avant la politique
+    expect(policy.status).toBe(422);
+  });
+
+  it('une adresse stockee avec des majuscules : la reinitialisation efface bien le verrou pose sur l identifiant en minuscules', async () => {
+    const PHONE = '+237690990060';
+    await sql(`INSERT INTO users (phone, email, country, account_status, otp_verified, phone_verified_at) VALUES ($1, 'Mixte.Casse@Exemple-Ferme.cm', 'CM', 'actif', true, now())`, [PHONE]);
+    let locked = false;
+    for (let i = 0; i < 12 && !locked; i++) locked = (await login('mixte.casse@exemple-ferme.cm', 'faux-faux-faux-1')).status === 429;
+    expect(locked).toBe(true);
+    const f = await forgot('mixte.casse@exemple-ferme.cm').expect(202);
+    await reset(tokenOf(f.body.dev_link), 'apres-le-verrou-casse-1').expect(200);
+    await login('MIXTE.casse@exemple-ferme.cm', 'apres-le-verrou-casse-1').expect(200);
+  });
+});

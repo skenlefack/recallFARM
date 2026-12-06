@@ -241,7 +241,7 @@ export class AuthPasswordService {
 
   /** Apres le COMMIT : compteurs L01 et L02 des identifiants du compte effaces ; e-mail « mot de passe change » si le compte a une adresse. */
   private async afterChange(user: { id: string; phone: string; email: string | null; locale: string }): Promise<void> {
-    await this.limits.clearIdentifiers([subjectKey(user.phone), ...(user.email ? [subjectKey(user.email.toLowerCase())] : [])]);
+    await this.limits.clearIdentifiers([subjectKey(user.phone), ...(user.email ? [subjectKey(normaliseEmail(user.email) ?? user.email.toLowerCase())] : [])]);
     const base = publicAppBase();
     const email = user.email;
     if (!email || !isEmailAddress(email) || !base) return;

@@ -3,6 +3,12 @@ import { IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-valid
 import { LINK_TOKEN_PATTERN } from './link-tokens';
 import { PASSWORD_MAX, PASSWORD_MIN } from './password-policy';
 
+/**
+ * Raw size guard of every password field, the same everywhere (login, reset, change): 4096 characters. The length rule of the policy
+ * (128 code points AFTER NFKC) is judged by the policy alone, so that a verbose Unicode form is not refused before it is normalised.
+ */
+export const RAW_PASSWORD_GUARD = 4096;
+
 /** Numero E.164 OU adresse e-mail (contrat `IdentifierString`). La forme exacte est jugee par parseIdentifier. */
 export const IDENTIFIER_PATTERN = /^(\+[1-9][0-9]{7,14}|[^\s@]+@[^\s@]+\.[^\s@]+)$/;
 
@@ -22,7 +28,7 @@ export class LoginDto {
   @ApiProperty({ format: 'password', writeOnly: true, minLength: 1, maxLength: PASSWORD_MAX, description: "Mot de passe a verifier : la politique ne s'applique pas a la connexion (un mot de passe faux rend 401, jamais 422)." })
   @IsString()
   @MinLength(1)
-  @MaxLength(PASSWORD_MAX)
+  @MaxLength(RAW_PASSWORD_GUARD)
   password: string;
 }
 
@@ -52,7 +58,7 @@ export class PasswordResetDto {
   // La longueur est jugee par la politique (422 AUTH-PASSWORD-POLICY, raison too_short / too_long) : seul le garde-fou de taille est ici.
   @ApiProperty(NEW_PASSWORD_DOC)
   @IsString()
-  @MaxLength(4096)
+  @MaxLength(RAW_PASSWORD_GUARD)
   password: string;
 }
 
@@ -61,12 +67,12 @@ export class ChangePasswordDto {
   @IsOptional()
   @IsString()
   @MinLength(1)
-  @MaxLength(PASSWORD_MAX)
+  @MaxLength(RAW_PASSWORD_GUARD)
   current_password?: string;
 
   @ApiProperty(NEW_PASSWORD_DOC)
   @IsString()
-  @MaxLength(4096)
+  @MaxLength(RAW_PASSWORD_GUARD)
   new_password: string;
 }
 
