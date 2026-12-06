@@ -12,6 +12,7 @@ DECLARE r record;
 BEGIN
   -- History kept by the down of migration 018 (MembershipScopeHistory): a stale copy must not be taken back by the next up.
   DROP SCHEMA IF EXISTS rf_backup CASCADE;
+  DROP SCHEMA IF EXISTS rf_backup_password CASCADE;
   FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user LOOP
     EXECUTE format('DROP TABLE IF EXISTS public.%I CASCADE', r.tablename);
   END LOOP;
@@ -26,7 +27,7 @@ BEGIN
 END
 $rf$;`;
 
-export const RESET_SQL: string = process.env.TEST_APP_DATABASE_URL ? OWNER_RESET_SQL : 'DROP SCHEMA IF EXISTS rf_backup CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;';
+export const RESET_SQL: string = process.env.TEST_APP_DATABASE_URL ? OWNER_RESET_SQL : 'DROP SCHEMA IF EXISTS rf_backup CASCADE; DROP SCHEMA IF EXISTS rf_backup_password CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;';
 
 /** URL du role applicatif si fournie, sinon l'URL de test habituelle. */
 export function appUrl(testDb: string): string {

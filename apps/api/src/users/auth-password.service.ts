@@ -1,0 +1,273 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { DataSource, EntityManager } from 'typeorm';
+import { AuthUser } from '../common/auth';
+import { AppError, Errors } from '../common/errors';
+import { normaliseEmail, SIGNUP_LIMITS } from '../common/security/signup-identity';
+import { E164, isEmailAddress, maskEmail, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
+import { config } from '../config';
+import { User } from '../database/entities';
+import { MessagingService } from '../notifications/messaging.service';
+import { AuditService } from '../audit/audit.service';
+import { AUTH_EMAILS, AuthEmailCode, FORGOT_PATH, MailLang } from './auth-emails';
+import { AuthLimits, subjectKey } from './auth-limits';
+import { AuthService } from './auth.service';
+import { hashLinkToken, LINK_TTL_S, linkUrl, newLinkToken, publicAppBase } from './link-tokens';
+import { PasswordHasher } from './password-hasher.service';
+import { assertPasswordPolicy } from './password-policy';
+
+export type Identifier = { kind: 'phone' | 'email'; value: string };
+
+/** First password for an account without one (old mobile accounts): the session must come from a login of less than 15 min (ADR-020 E). */
+export const REAUTH_WINDOW_S = 15 * 60;
+
+/**
+ * Numero E.164 (normalise, aucun pays suppose) ou adresse e-mail (espaces retires, minuscules). 422 `fields.identifier` sinon : la forme
+ * seule, jamais l'existence d'un compte.
+ */
+export function parseIdentifier(raw: string): Identifier {
+  const text = raw.trim();
+  if (text.includes('@')) {
+    const email = normaliseEmail(text);
+    if (!email || !isEmailAddress(email)) throw Errors.validation({ identifier: 'adresse e-mail invalide' });
+    return { kind: 'email', value: email };
+  }
+  const phone = normalisePhone(text);
+  if (!E164.test(phone)) throw Errors.validation({ identifier: phoneFormatError() });
+  return { kind: 'phone', value: phone };
+}
+
+interface AccountRow {
+  id: string;
+  phone: string;
+  email: string | null;
+  locale: string;
+  country: string;
+  account_status: string;
+  password_hash: string | null;
+  phone_verified_at: Date | null;
+}
+
+const COLUMNS = `id, phone, email, locale, country, account_status, password_hash, phone_verified_at`;
+const INACTIVE = ['cloture', 'suspendu'];
+
+const invalidCredentials = () =>
+  new AppError('UNAUTHENTICATED', "Identifiant ou mot de passe incorrect. Pas encore de mot de passe ? Utilisez « Mot de passe oublié ».", {
+    details: { rule: 'AUTH-INVALID-CREDENTIALS' },
+  });
+const linkInvalid = () => Errors.business('AUTH-LINK-INVALID', "Ce lien n'est plus valable. Demandez-en un nouveau.");
+
+/**
+ * D-13, ADR-020 : connexion par mot de passe, oubli et reinitialisation par lien e-mail, changement connecte.
+ * Aucun oracle d'existence : meme 401, meme 202, memes 429 (cles de limite independantes du compte), un seul calcul scrypt par verification.
+ */
+@Injectable()
+export class AuthPasswordService {
+  private readonly logger = new Logger('AuthPassword');
+
+  constructor(
+    private readonly ds: DataSource,
+    private readonly hasher: PasswordHasher,
+    private readonly limits: AuthLimits,
+    private readonly auth: AuthService,
+    private readonly messaging: MessagingService,
+    private readonly audit: AuditService,
+  ) {}
+
+  async onModuleInit(): Promise<void> {
+    // Le hache factice des identifiants inconnus est cree au demarrage (jamais pendant la premiere requete).
+    await this.hasher.warm();
+  }
+
+  private async find(id: Identifier): Promise<AccountRow | null> {
+    const rows: AccountRow[] =
+      id.kind === 'phone'
+        ? await this.ds.query(`SELECT ${COLUMNS} FROM users WHERE phone = $1 AND deleted_at IS NULL`, [id.value])
+        : await this.ds.query(`SELECT ${COLUMNS} FROM users WHERE lower(email) = $1 AND deleted_at IS NULL LIMIT 2`, [id.value]);
+    // Deux comptes pour une meme adresse (casse differente, hors index unique de la phase 2) : aucun n'est choisi.
+    return rows.length === 1 ? rows[0] : null;
+  }
+
+  /**
+   * POST /auth/login. Les limites sont lues AVANT le hachage. Echec (identifiant inconnu, mot de passe faux, compte sans mot de passe) :
+   * meme 401. Seul un mot de passe juste revele un etat : 403 AUTH-ACCOUNT-INACTIVE ou AUTH-EMAIL-UNVERIFIED (numero non prouve).
+   */
+  async login(identifier: string, password: string, ip?: string) {
+    const id = parseIdentifier(identifier);
+    const key = subjectKey(id.value);
+    await this.limits.assertLoginAllowed(key, ip);
+    const user = await this.find(id);
+    const verdict = await this.hasher.verify(password, user?.password_hash ?? null);
+    if (!user || !verdict.ok) {
+      await this.limits.registerLoginFailure(key, ip);
+      throw invalidCredentials();
+    }
+    if (INACTIVE.includes(user.account_status)) throw new AppError('FORBIDDEN', 'Compte inactif', { details: { rule: 'AUTH-ACCOUNT-INACTIVE' } });
+    // La preuve du numero (code, D-13) ou de l'adresse (phase 2) : sans elle un mot de passe ne suffit pas.
+    if (!user.phone_verified_at) {
+      throw new AppError('FORBIDDEN', "Confirmez d'abord votre adresse e-mail avec le lien reçu.", { details: { rule: 'AUTH-EMAIL-UNVERIFIED' } });
+    }
+    await this.limits.clearLoginPair(key, ip);
+    if (verdict.rehash) await this.rehash(user.id, password);
+    await this.ds.query(`UPDATE users SET last_active_at = now() WHERE id = $1`, [user.id]);
+    await this.audit.record({ entity: 'users', entity_id: user.id, action: 'access', actor: { id: user.id, platform_roles: [] }, actor_role: 'utilisateur', diff: { field: 'password', event: 'login' } });
+    const full = await this.ds.getRepository(User).findOneOrFail({ where: { id: user.id } });
+    return this.auth.issue(full);
+  }
+
+  /** Parametres de hachage changes : le haché est refait avec les parametres courants, sans toucher password_changed_at (aucune session fermee). */
+  private async rehash(userId: string, password: string): Promise<void> {
+    const fresh = await this.hasher.hash(password);
+    await this.ds.query(`UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`, [userId, fresh]);
+  }
+
+  /**
+   * POST /auth/password/forgot : 202 { sent: true, retry_after_s: 60 } dans tous les cas. Le lien ne part qu'a l'adresse d'un compte actif,
+   * jamais au-dela des limites (AUTH-L07, budget e-mail SIG-L12), jamais sans connecteur e-mail en production. Le meme travail est fait
+   * dans tous les cas : trois compteurs, une lecture, un jeton tire, une transaction avec la meme revocation et le meme INSERT (qui n'ecrit
+   * rien quand rien ne doit partir). Le jeton n'est jamais journalise.
+   */
+  async forgot(identifier: string, ip?: string) {
+    const cfg = config();
+    const id = parseIdentifier(identifier);
+    const { send: underLimits } = await this.limits.takeLinkRequest(subjectKey(id.value), ip);
+    const budget = await this.limits.takeEmailBudget(SIGNUP_LIMITS.email_daily_budget.limit);
+    const user = await this.find(id);
+    const deliverable = !(cfg.production && cfg.emailProvider !== 'connector') && publicAppBase() !== null;
+    const to = user && !INACTIVE.includes(user.account_status) && isEmailAddress(user.email) && deliverable ? user.email : null;
+    const send = underLimits && budget && to !== null;
+    const { token, hash } = newLinkToken();
+    const owner = user && to ? user.id : randomUUID();
+    await this.ds.transaction(async (em) => {
+      await em.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE user_id = $1 AND purpose = 'password_reset' AND consumed_at IS NULL AND revoked_at IS NULL`, [owner]);
+      await em.query(
+        `INSERT INTO auth_link_tokens (purpose, user_id, email, token_hash, delivery, expires_at)
+         SELECT 'password_reset', $1, $2, $3, 'email', now() + make_interval(secs => $4) WHERE $5::boolean`,
+        [owner, to, hash, LINK_TTL_S.password_reset_email, send],
+      );
+    });
+    const answer: { sent: true; retry_after_s: number; dev_link?: string } = { sent: true, retry_after_s: 60 };
+    if (!send || !user || !to) {
+      this.logger.log('lien de reinitialisation non envoye (pas de compte actif avec adresse, limite atteinte, ou canal e-mail non branche)');
+      return answer;
+    }
+    const link = linkUrl('password_reset', token) as string; // non nul : `deliverable` l'exige
+    const lang: MailLang = user.locale === 'en' ? 'en' : 'fr';
+    setImmediate(() => {
+      this.deliver('auth_password_reset', user, to, lang, { link }).catch((e: Error) => this.logger.error(`envoi du lien a ${maskEmail(to)} en echec : ${e.message}`));
+    });
+    return cfg.authDevEchoLinks ? { ...answer, dev_link: link } : answer;
+  }
+
+  private async deliver(code: AuthEmailCode, user: Pick<AccountRow, 'id' | 'phone'>, email: string, lang: MailLang, vars: Record<string, string>): Promise<void> {
+    const mail = AUTH_EMAILS[code][lang];
+    await this.messaging.send({
+      channel: 'email',
+      phone: user.phone,
+      email,
+      subject: mail.subject,
+      text: renderTemplate(mail.text, vars),
+      template_code: code,
+      lang,
+      user_id: user.id,
+      sensitive: true,
+    });
+  }
+
+  /**
+   * POST /auth/password/reset. La politique est controlee AVANT la consommation du jeton (un refus garde le lien utilisable), le haché est
+   * calcule avant la transaction. Une transaction : jeton consomme (UPDATE ... RETURNING atomique, usage unique), mot de passe pose,
+   * autres liens et tous les refresh tokens revoques, audit. Aucune session ouverte.
+   */
+  async reset(token: string, password: string, ip?: string) {
+    await this.limits.assertLinkAllowed(ip);
+    const tokenHash = hashLinkToken(token);
+    const rows: Array<{ id: string; user_id: string; delivery: string; phone: string; email: string | null; token_email: string | null; locale: string }> = await this.ds.query(
+      `SELECT t.id, t.user_id, t.delivery, t.email AS token_email, u.phone, u.email, u.locale
+         FROM auth_link_tokens t JOIN users u ON u.id = t.user_id
+        WHERE t.token_hash = $1 AND t.purpose = 'password_reset' AND t.consumed_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
+          AND u.deleted_at IS NULL AND u.account_status <> ALL($2)`,
+      [tokenHash, INACTIVE],
+    );
+    const row = rows[0];
+    if (!row) {
+      await this.limits.registerInvalidLink(ip);
+      throw linkInvalid();
+    }
+    assertPasswordPolicy('password', password, { phone: row.phone, email: row.email });
+    const fresh = await this.hasher.hash(password);
+    const changed = await this.ds.transaction(async (em) => {
+      const used = await em.query(
+        `UPDATE auth_link_tokens SET consumed_at = now(), updated_at = now()
+          WHERE id = $1 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now() RETURNING id`,
+        [row.id],
+      );
+      // TypeORM rend `[lignes, nombre]` pour un UPDATE ... RETURNING (driver pg) : le nombre de lignes touchees decide.
+      if (!(Array.isArray(used) && Array.isArray(used[0]) ? used[0].length : 0)) return false;
+      await this.applyNewPassword(em, row.user_id, fresh, { event: 'reset', delivery: row.delivery });
+      return true;
+    });
+    if (!changed) {
+      await this.limits.registerInvalidLink(ip);
+      throw linkInvalid();
+    }
+    await this.afterChange({ id: row.user_id, phone: row.phone, email: row.email, locale: row.locale });
+    return { status: 'mot_de_passe_change' as const };
+  }
+
+  /** Effets communs du reset et du changement (x-sessions) : mot de passe, fermeture des sessions, autres liens revoques, audit. */
+  private async applyNewPassword(em: EntityManager, userId: string, fresh: string, diff: Record<string, unknown>): Promise<void> {
+    await em.query(`UPDATE users SET password_hash = $2, password_changed_at = $3, updated_at = now() WHERE id = $1`, [userId, fresh, new Date()]);
+    await em.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE user_id = $1 AND purpose = 'password_reset' AND consumed_at IS NULL AND revoked_at IS NULL`, [userId]);
+    await em.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [userId]);
+    await this.audit.record({ entity: 'users', entity_id: userId, action: 'update', actor: diff.event === 'change' ? { id: userId, platform_roles: [] } : null, actor_role: diff.event === 'change' ? 'utilisateur' : 'lien', diff: { field: 'password', ...diff } }, em);
+  }
+
+  /** Apres le COMMIT : compteurs L01 et L02 des identifiants du compte effaces ; e-mail « mot de passe change » si le compte a une adresse. */
+  private async afterChange(user: { id: string; phone: string; email: string | null; locale: string }): Promise<void> {
+    await this.limits.clearIdentifiers([subjectKey(user.phone), ...(user.email ? [subjectKey(user.email.toLowerCase())] : [])]);
+    const base = publicAppBase();
+    const email = user.email;
+    if (!email || !isEmailAddress(email) || !base) return;
+    if (config().production && config().emailProvider !== 'connector') return;
+    const lang: MailLang = user.locale === 'en' ? 'en' : 'fr';
+    setImmediate(() => {
+      this.deliver('auth_password_changed', user, email, lang, { forgot_url: `${base}${FORGOT_PATH}` }).catch((e: Error) =>
+        this.logger.error(`envoi de l'avis de changement a ${maskEmail(email)} en echec : ${e.message}`),
+      );
+    });
+  }
+
+  /**
+   * POST /me/password : changement (ancien mot de passe obligatoire) ou creation du premier mot de passe d'un ancien compte par code
+   * (session de moins de 15 min). Echecs de l'ancien mot de passe : AUTH-L06. Rend une nouvelle paire pour l'appareil courant.
+   */
+  async changePassword(user: AuthUser, dto: { current_password?: string; new_password: string }) {
+    await this.limits.assertAccountAllowed(user.id);
+    const rows: Array<AccountRow> = await this.ds.query(`SELECT ${COLUMNS} FROM users WHERE id = $1 AND deleted_at IS NULL`, [user.id]);
+    const account = rows[0];
+    if (!account) throw Errors.unauthenticated();
+    if (account.password_hash) {
+      if (dto.current_password === undefined) throw Errors.validation({ current_password: 'obligatoire : le compte a déjà un mot de passe' });
+      const verdict = await this.hasher.verify(dto.current_password, account.password_hash);
+      if (!verdict.ok) {
+        await this.limits.registerAccountFailure(user.id);
+        throw new AppError('FORBIDDEN', 'Mot de passe actuel incorrect.', { details: { rule: 'AUTH-CURRENT-PASSWORD' } });
+      }
+    } else {
+      if (dto.current_password !== undefined) throw Errors.business('AUTH-NO-PASSWORD', "Ce compte n'a pas encore de mot de passe : ne donnez pas de mot de passe actuel.");
+      const age = user.auth_time ? Math.floor(Date.now() / 1000) - user.auth_time : Number.POSITIVE_INFINITY;
+      if (!(age >= 0 && age <= REAUTH_WINDOW_S)) {
+        throw new AppError('FORBIDDEN', 'Reconnectez-vous pour créer votre mot de passe.', { details: { rule: 'AUTH-REAUTH-REQUIRED' } });
+      }
+    }
+    assertPasswordPolicy('new_password', dto.new_password, { phone: account.phone, email: account.email });
+    const fresh = await this.hasher.hash(dto.new_password);
+    await this.ds.transaction((em) => this.applyNewPassword(em, user.id, fresh, { event: 'change', first: !account.password_hash }));
+    await this.limits.clearAccountFailures(user.id);
+    await this.afterChange(account);
+    const full = await this.ds.getRepository(User).findOneOrFail({ where: { id: user.id } });
+    // Every refresh token of the account was revoked in the transaction: this pair is the only open session.
+    return this.auth.issue(full);
+  }
+}

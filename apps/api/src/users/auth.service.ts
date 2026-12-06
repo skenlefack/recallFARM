@@ -154,7 +154,8 @@ export class AuthService {
    */
   private async requestEmailOtp(phone: string, user: User | null, answer: { sent: boolean; retry_after_s: number }) {
     const cfg = config();
-    const deliverable = !(cfg.production && cfg.emailProvider !== 'connector');
+    // OTP_EMAIL_ENABLED=false (D-13): the channel is cut once the administrators have a password; the answer stays the same (decoy).
+    const deliverable = cfg.otpEmailEnabled && !(cfg.production && cfg.emailProvider !== 'connector');
     const candidate = user && user.account_status === 'actif' && isEmailAddress(user.email) && deliverable ? user.email : null;
     // A number without a usable address counts on a fictive key derived from the number: same two hits, never a refusal metric.
     const under = await this.underEmailLimits(candidate ? `email:${candidate.toLowerCase()}` : `phone:${phone}`, candidate);
@@ -253,6 +254,8 @@ export class AuthService {
     let user = existing ?? users.create({ phone, country, account_status: 'actif' });
     if (user.account_status === 'cloture' || user.account_status === 'suspendu') throw Errors.forbidden('Compte inactif');
     user.otp_verified = true;
+    // The code proves the number (D-13): same meaning as the back-fill of migration 025, kept for the accounts created after it.
+    user.phone_verified_at = user.phone_verified_at ?? new Date();
     if (user.account_status === 'provisoire' || user.account_status === 'verifie') user.account_status = 'actif';
     user.last_active_at = new Date();
     user = await users.save(user);
@@ -333,7 +336,8 @@ export class AuthService {
   }
 
   async issue(user: User) {
-    const access = await this.tokens.signAccess({ id: user.id, phone: user.phone, platform_roles: user.platform_roles ?? [] });
+    // `auth_time`: this issue is an authentication (code or password), unlike /auth/refresh (ADR-020 S, claim read by POST /me/password).
+    const access = await this.tokens.signAccess({ id: user.id, phone: user.phone, platform_roles: user.platform_roles ?? [] }, Math.floor(Date.now() / 1000));
     const refresh = await this.tokens.signRefresh(user.id);
     await this.ds.getRepository(RefreshToken).save({ id: refresh.jti, user_id: user.id, expires_at: refresh.expiresAt });
     return { access_token: access, refresh_token: refresh.token, token_type: 'Bearer', expires_in: this.tokens.accessTtlS(), user: await this.users.me(user.id) };

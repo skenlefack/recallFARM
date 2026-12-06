@@ -111,6 +111,7 @@ export class RetentionService {
 
     // Personal traces: tokens, one-time codes, analytics events, leads of the same number; messages anonymised at once.
     await em.query(`DELETE FROM refresh_tokens WHERE user_id = $1`, [u.id]);
+    await em.query(`DELETE FROM auth_link_tokens WHERE user_id = $1`, [u.id]);
     await em.query(`DELETE FROM otp_codes WHERE phone = $1`, [phone]);
     await em.query(`DELETE FROM analytics_events WHERE user_id = $1`, [u.id]);
     await em.query(`DELETE FROM leads WHERE phone = $1`, [phone]);
@@ -139,7 +140,7 @@ export class RetentionService {
 
     // The account itself: nothing that identifies the person remains (the phone is unique, so it is replaced by a token).
     await em.query(
-      `UPDATE users SET phone = 'supprime:' || id::text, full_name = NULL, email = NULL, otp_verified = false, platform_roles = '{}',
+      `UPDATE users SET phone = 'supprime:' || id::text, full_name = NULL, email = NULL, otp_verified = false, password_hash = NULL, password_changed_at = NULL, phone_verified_at = NULL, platform_roles = '{}',
               has_smartphone = false, account_status = 'cloture', deleted_at = now(), last_active_at = NULL WHERE id = $1`,
       [u.id],
     );
