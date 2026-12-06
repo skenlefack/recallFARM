@@ -7,6 +7,7 @@ good() { cat <<G
 NODE_ENV=production
 TZ=Africa/Douala
 PUBLIC_VERIFY_URL=https://pilote.recallfarm.app/verifier
+PUBLIC_APP_URL=https://pilote.recallfarm.app
 POSTGRES_PASSWORD=$(printf 'p%.0s' {1..24})
 REDIS_PASSWORD=$(printf 'r%.0s' {1..24})
 RF_OWNER_PASSWORD=$(printf 'o%.0s' {1..24})
@@ -85,6 +86,21 @@ expect_refuse_add email_1h_sup_defaut 'OTP_EMAIL_PER_1H=7' 'ne peut pas depasser
 { good; echo 'EMAIL_PROVIDER=connector'; } > "$T/email_conn_prod"; run "$T/email_conn_prod"
 [ "$rc" = 0 ] && ! echo "$out" | grep -q "EMAIL_PROVIDER n'est pas connector" || ko "email_conn_prod : aucun avertissement attendu (rc=$rc) : $out"; echo "[test] ok : EMAIL_PROVIDER=connector en production sans avertissement"
 expect_refuse_add email_24h_texte 'OTP_EMAIL_PER_24H=dix' 'OTP_EMAIL_PER_24H'
+# Connexion par mot de passe (D-13) : PUBLIC_APP_URL des liens, drapeaux et bornes.
+expect_refuse app_url_absente '/^PUBLIC_APP_URL=/d' 'PUBLIC_APP_URL absent ou pas en https'
+expect_refuse app_url_http 's#^PUBLIC_APP_URL=.*#PUBLIC_APP_URL=http://pilote.recallfarm.app#' 'PUBLIC_APP_URL absent ou pas en https'
+expect_refuse app_url_exemple 's#^PUBLIC_APP_URL=.*#PUBLIC_APP_URL=https://app.example.org#' 'valeur d.exemple'
+expect_refuse_add dev_echo_liens 'AUTH_DEV_ECHO_LINKS=true' 'AUTH_DEV_ECHO_LINKS=true'
+add_ok dev_echo_liens_faux 'AUTH_DEV_ECHO_LINKS=false'
+add_ok otp_email_coupe 'OTP_EMAIL_ENABLED=false'
+expect_refuse_add otp_email_texte 'OTP_EMAIL_ENABLED=peut-etre' 'OTP_EMAIL_ENABLED'
+add_ok scrypt_ln_15 'AUTH_SCRYPT_LN=15'
+expect_refuse_add scrypt_ln_13 'AUTH_SCRYPT_LN=13' 'AUTH_SCRYPT_LN'
+expect_refuse_add scrypt_ln_18 'AUTH_SCRYPT_LN=18' 'AUTH_SCRYPT_LN'
+expect_refuse_add scrypt_p_0 'AUTH_SCRYPT_P=0' 'AUTH_SCRYPT_P'
+expect_refuse_add hash_file_texte 'AUTH_HASH_QUEUE=beaucoup' 'AUTH_HASH_QUEUE'
+add_ok hash_file_zero 'AUTH_HASH_QUEUE=0'
+expect_refuse_add hash_concurrence_0 'AUTH_HASH_CONCURRENCY=0' 'AUTH_HASH_CONCURRENCY'
 expect_refuse_add postmark_dans_env 'POSTMARK_SERVER_TOKEN=pm-0123456789abcdef' 'connectors.env'
 add_ok grace_72 'PAYMENT_SECRET_GRACE_H=72'
 add_ok grace_0 'PAYMENT_SECRET_GRACE_H=0'

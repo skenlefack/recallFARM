@@ -45,9 +45,9 @@ const ruleOf = (view) => {
 };
 const responseSchema = (path, method, status) => op(path, method).responses[String(status)]?.content?.['application/json']?.schema;
 
-test('structure : OpenAPI 3.1, version 0.1.0, operationId uniques, 10 operations dont 2 existantes', () => {
+test('structure : OpenAPI 3.1, version 0.1.1, operationId uniques, 10 operations dont 2 existantes', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.1.0');
+  assert.equal(F.info.version, '0.1.1');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
@@ -99,7 +99,7 @@ test('coherence avec apps/api/openapi.json : codes d erreur identiques (aucun co
 
 test('coherence avec le code : AuthTokensView a exactement les champs rendus par AuthService.issue (meme reponse que /otp/verify)', () => {
   const src = readFileSync(resolve(ROOT, 'apps/api/src/users/auth.service.ts'), 'utf8');
-  const m = /async issue\(user: User\) \{[\s\S]*?return \{([^}]*)\};/.exec(src);
+  const m = /async issue\(user: User(?:, em\?: EntityManager)?\) \{[\s\S]*?return \{([^}]*)\};/.exec(src);
   assert.ok(m, 'AuthService.issue introuvable : mettre a jour ce test et le contrat ensemble');
   const keys = m[1].split(',').map((p) => p.split(':')[0].trim()).filter(Boolean).sort();
   assert.deepEqual(keys, [...S.AuthTokensView.required].sort());

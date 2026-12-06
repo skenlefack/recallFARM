@@ -280,4 +280,20 @@ Delivery through `EMAIL_PROVIDER` (`simulator` | `connector`: `routing.email` of
 phone, never the address), addresses masked in logs (`s***@g***.com`). Addresses are given by `npm run accounts:set-email -- --phone ... --email ...
 [--execute]` (`src/users/set-email.ts`, runbook docs/DEPLOIEMENT.md 8.1). Metrics `rf_email_sent_total{provider,status}`, `rf_otp_codes_total{channel,outcome}`.
 
+**Password sign-in (D-13, ADR-020, phase 1: console).** `POST /auth/login {identifier, password}` (identifier = E.164 number OR e-mail address;
+same answer as `/auth/otp/verify`), `POST /auth/password/forgot {identifier}` (202 identical in every case; the link goes by e-mail to the address of
+an active account), `POST /auth/password/reset {token, password}`, `POST /me/password {current_password?, new_password}`; `GET /me` also returns
+`has_password` and `phone_verified`. Code: `src/users/auth-password.service.ts` (flows), `password-hash.ts` (scrypt `$scrypt$v=1$ln=15,r=8,p=3$salt$hash`,
+parameters read from the string, re-hash on login when `AUTH_SCRYPT_LN/P` change, `HashGate`: 2 concurrent computations + queue of 20, then 429 `AUTH-BUSY`),
+`password-policy.ts` (8..128 code points after NFKC, no composition rule, `common-passwords.ts` = copy of `docs/contracts/mots-de-passe-courants.json`
+checked for equality by `password-policy.spec.ts`, refused: the number, the address), `auth-limits.ts` (AUTH-L01..L09, Redis keys = HMAC of the normalised
+identifier, never depending on the existence of the account; lock 15/30/60 min at most; a reset starts a new "epoch" that clears L01/L02),
+`link-tokens.ts` (32 random bytes base64url, stored SHA-256, single use by `UPDATE ... RETURNING`, 60 min by e-mail, link `PUBLIC_APP_URL` + page + `#t=`).
+A password change or reset sets `users.password_changed_at`, revokes every refresh token and the other reset links; the guard (`common/auth.ts`)
+refuses (401) an access token whose `iat` precedes it. The token of a login carries `auth_time` (used by `/me/password` for the first password of an old
+code account: login of less than 15 min). `OTP_EMAIL_ENABLED=false` turns the e-mail channel of the codes into decoys. Operations command
+`npm run accounts:password-link -- (--phone ... | --email ...) [--ttl-min 30] [--execute --operator <name>]` (`src/users/password-link.ts`, runbook
+docs/DEPLOIEMENT.md 8.2). Migration `1761500000025-PasswordAuth` (depends on the schema of `main` only, reversible without loss through `rf_backup_password`).
+Not in this phase: `register`, `email/verify`, `email/resend` (phase 2), `me/email`, `DELETE /me {password}` (phase 3).
+
 **Accepted risk (OTP lock hijack).** The per-number OTP lock (5 wrong codes: 15 min, 1 h, 24 h) lets a third party who knows a number lock that account by sending wrong codes (targeted denial of service). Proposed mitigation, not coded: lock per number AND per device/IP, and a simple challenge (CAPTCHA/question) on USSD before the 24 h step. Locks are logged (`OTP verrouille`); administration can release an account. See ADR-012.

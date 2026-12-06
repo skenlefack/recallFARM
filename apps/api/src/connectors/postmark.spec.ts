@@ -220,7 +220,7 @@ describe('Postmark model against a local fake server', () => {
     expect(r.headers.accept).toBe('application/json');
     expect(r.headers['content-type']).toBe('application/json');
     // email.from of the connector wins over EMAIL_FROM.
-    expect(r.body).toEqual({ From: 'no-reply@recallfarm.com', To: TO, Subject: MSG.subject, TextBody: MSG.text, MessageStream: 'outbound', Metadata: { message_id: MESSAGE_ID } });
+    expect(r.body).toEqual({ From: 'no-reply@recallfarm.com', To: TO, Subject: MSG.subject, TextBody: MSG.text, MessageStream: 'outbound', TrackLinks: 'None', Metadata: { message_id: MESSAGE_ID } });
   });
 
   it.each([

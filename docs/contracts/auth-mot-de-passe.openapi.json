@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm : connexion par mot de passe (D-13)",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "description": "Fragment de contrat (contrat d abord) : connexion par numero ou e-mail + mot de passe, inscription confirmee par lien e-mail, mot de passe oublie, changement connecte, adresse ajoutee depuis l application. Decision D-13 (docs/plan/decisions/D-13-connexion-mot-de-passe.md), ADR-020. Erreurs : { error: { code, message, fields?, details? } }, regles dans details.rule. Fusion dans apps/api/openapi.json : par export-openapi.ts (mergeFragment) une fois les routes implementees (BE-MDP-03) ; jusque-la apps/api/openapi.json ne les porte pas (le controle CI « Contrat OpenAPI a jour » regenere ce fichier depuis le code)."
   },
   "servers": [
@@ -1834,7 +1834,7 @@
   },
   "x-operations": {
     "accounts:password-link": {
-      "usage": "accounts:password-link (--phone <+E.164> | --email <adresse>) [--ttl-min <5-60>] [--execute --operator <nom>]",
+      "usage": "accounts:password-link (--phone <+E.164> | --email <adresse>) [--ttl-min <5-60>] [--execute --operator <nom> [--attest-phone]]",
       "image": "node dist/scripts/password-link.js ... par docker compose exec (la sortie va au seul terminal de l exploitant, jamais aux journaux du conteneur)",
       "identifier_options": [
         "--phone",
@@ -1854,6 +1854,7 @@
       "link_output": "stdout_once",
       "token_in_audit": false,
       "proves_email": false,
+      "attest_phone": "--attest-phone (seulement avec --execute et --operator, compte de plateforme seulement) pose users.phone_verified_at = now() si nul dans la meme transaction ; audit diff.attested_phone et operator. Necessaire pour les comptes dont le numero n a jamais ete prouve par un code (otp_verified = false) : sans elle, login repond 403 AUTH-EMAIL-UNVERIFIED apres le mot de passe. La simulation dit si elle est necessaire. L attestation est definitive (meme si le lien n est pas utilise) : relire le numero avant. Decision de l orchestrateur (Q-MDP-17), a confirmer par l architecte.",
       "exit_codes": {
         "0": "fait, ou simulation",
         "1": "erreur inattendue (message sans parametres de requete)",
@@ -1968,6 +1969,11 @@
       "version": "0.1.0",
       "date": "2026-12-06",
       "change": "Premier fragment (D-13, ADR-020, EF-AUT-01)."
+    },
+    {
+      "version": "0.1.1",
+      "date": "2026-12-06",
+      "change": "x-operations accounts:password-link : option --attest-phone (attestation du numero d un compte de plateforme dont otp_verified est faux ; audit attested_phone). Aucune route ni schema modifie (Q-MDP-17)."
     }
   ]
 }

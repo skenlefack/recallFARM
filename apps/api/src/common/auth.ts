@@ -11,6 +11,8 @@ export interface AuthUser {
   id: string;
   phone: string;
   platform_roles: string[];
+  /** Moment (seconds) of the login that opened this session; null for a token obtained by /auth/refresh (ADR-020 S). */
+  auth_time?: number | null;
 }
 
 export const IS_PUBLIC = 'rf:public';
@@ -46,8 +48,12 @@ export class TokenService {
     return ttlToSeconds(config().jwtRefreshTtl);
   }
 
-  async signAccess(u: AuthUser): Promise<string> {
-    return new SignJWT({ phone: u.phone, roles: u.platform_roles, typ: 'access' })
+  /**
+   * `authTime` (seconds): moment of the login that opened the session (claim `auth_time`, ADR-020 S). Given by the login routes
+   * (password, code); absent from the tokens of /auth/refresh, which prove no new authentication.
+   */
+  async signAccess(u: AuthUser, authTime?: number): Promise<string> {
+    return new SignJWT({ phone: u.phone, roles: u.platform_roles, typ: 'access', ...(authTime === undefined ? {} : { auth_time: authTime }) })
       .setProtectedHeader({ alg: 'HS256' })
       .setSubject(u.id)
       .setIssuedAt()
@@ -70,21 +76,27 @@ export class TokenService {
     return { token, jti, expiresAt: new Date(Date.now() + ttl * 1000) };
   }
 
-  async verifyAccess(token: string): Promise<{ sub: string; phone: string; roles: string[] }> {
+  async verifyAccess(token: string): Promise<{ sub: string; phone: string; roles: string[]; iat: number; authTime: number | null }> {
     try {
       const { payload } = await jwtVerify(token, this.enc(config().jwtAccessSecret), { issuer: 'recallfarm' });
       if (payload.typ !== 'access' || !payload.sub) throw new Error('bad type');
-      return { sub: payload.sub, phone: String(payload.phone), roles: (payload.roles as string[]) ?? [] };
+      return {
+        sub: payload.sub,
+        phone: String(payload.phone),
+        roles: (payload.roles as string[]) ?? [],
+        iat: payload.iat ?? 0,
+        authTime: typeof payload.auth_time === 'number' ? payload.auth_time : null,
+      };
     } catch {
       throw Errors.unauthenticated('Jeton invalide ou expiré');
     }
   }
 
-  async verifyRefresh(token: string): Promise<{ sub: string; jti: string }> {
+  async verifyRefresh(token: string): Promise<{ sub: string; jti: string; iat: number }> {
     try {
       const { payload } = await jwtVerify(token, this.enc(config().jwtRefreshSecret), { issuer: 'recallfarm' });
       if (payload.typ !== 'refresh' || !payload.sub || !payload.jti) throw new Error('bad type');
-      return { sub: payload.sub, jti: payload.jti };
+      return { sub: payload.sub, jti: payload.jti, iat: payload.iat ?? 0 };
     } catch {
       throw Errors.unauthenticated('Jeton de rafraîchissement invalide');
     }
@@ -132,12 +144,14 @@ export class AuthGuard implements CanActivate {
     const claims = await this.tokens.verifyAccess(token);
     const user = await this.ds.getRepository(User).findOne({ where: { id: claims.sub } });
     if (!user || user.account_status === 'cloture' || user.account_status === 'suspendu') throw Errors.unauthenticated('Compte inactif');
+    // ADR-020 S: a password change or reset closes every session opened before it (whole seconds: the new pair issued in the same second stays valid).
+    if (user.password_changed_at && claims.iat < Math.floor(user.password_changed_at.getTime() / 1000)) throw Errors.unauthenticated('Session expirée, reconnectez-vous');
     const last = this.lastSeen.get(user.id) ?? 0;
     if (Date.now() - last > 5 * 60_000) {
       this.lastSeen.set(user.id, Date.now());
       void this.ds.query(`UPDATE users SET last_active_at = now() WHERE id = $1`, [user.id]).catch(() => undefined);
     }
-    return { id: user.id, phone: user.phone, platform_roles: user.platform_roles ?? [] };
+    return { id: user.id, phone: user.phone, platform_roles: user.platform_roles ?? [], auth_time: claims.authTime };
   }
 }
 

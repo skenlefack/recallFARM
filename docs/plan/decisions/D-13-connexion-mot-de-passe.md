@@ -52,6 +52,8 @@ prouvés (`otp_verified = true`).
 | Compte sans adresse (la plupart) | L'application mobile actuelle continue par code SMS. La nouvelle version propose, après une connexion par code, « Créer mon mot de passe » (`POST /v1/me/password` sans ancien mot de passe, permis seulement si le compte n'en a pas et si la session vient d'une connexion de moins de 15 min) et « Ajouter mon adresse e-mail » (`POST /v1/me/email`, lien de confirmation). |
 | Compte suspendu ou clôturé | Inchangé : refusé (403 après un mot de passe juste seulement). |
 
+**Attestation du numéro d'un compte de plateforme** : les 2 `platform_admin` ont `otp_verified = false` (`phone_verified_at` reste nul après la migration). `accounts:password-link --execute --operator <nom> --attest-phone` pose `phone_verified_at = now()` dans la transaction du lien : l'exploitant atteste le numéro d'un compte de plateforme identifié par le PO ; l'audit porte `attested_phone` et l'opérateur.
+
 ## Impact sur ADR-018 / fragment inscription-essai
 Fragment lu : `docs/contracts/inscription-essai.openapi.json` 0.3.0, branche `feat/P1.4-essai-architecte` (916f28f, non fusionnée, non
 modifiée ici). ADR-018 doit être révisée par l'architecte lors de sa fusion ; liste exacte des changements :

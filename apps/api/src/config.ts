@@ -143,6 +143,15 @@ export function loadConfig() {
     otpEmailPerHour: bounded('OTP_EMAIL_PER_1H', env.OTP_EMAIL_PER_1H, 5, 1, 1000),
     otpEmailPerDay: bounded('OTP_EMAIL_PER_24H', env.OTP_EMAIL_PER_24H, 6, 1, 10_000),
     otpIpWindowS: bounded('OTP_IP_WINDOW_S', env.OTP_IP_WINDOW_S, 3600, 60, 86_400),
+    /** D-12 : canal e-mail des codes de connexion. Coupe (false) des que les administrateurs ont un mot de passe (D-13) : codes leurres. */
+    otpEmailEnabled: bool(env.OTP_EMAIL_ENABLED, true),
+    /** D-13, ADR-020 H : parametres scrypt courants (changer ln ou p fait re-hacher a la connexion reussie suivante) et charge (AUTH-L05). */
+    authScryptLn: bounded('AUTH_SCRYPT_LN', env.AUTH_SCRYPT_LN, 15, 14, 17),
+    authScryptP: bounded('AUTH_SCRYPT_P', env.AUTH_SCRYPT_P, 3, 1, 16),
+    authHashConcurrency: bounded('AUTH_HASH_CONCURRENCY', env.AUTH_HASH_CONCURRENCY, 2, 1, 16),
+    authHashQueue: bounded('AUTH_HASH_QUEUE', env.AUTH_HASH_QUEUE, 20, 0, 1000),
+    /** Hors production seulement : le lien emis (oubli du mot de passe) est rendu dans la reponse `dev_link` (refuse au demarrage en production). */
+    authDevEchoLinks: bool(env.AUTH_DEV_ECHO_LINKS, !production),
     inboundSecret: env.INBOUND_SECRET || '',
     /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
     metricsToken: (env.METRICS_TOKEN || '').trim(),
@@ -188,6 +197,9 @@ export function loadConfig() {
   }
   if (production) {
     // Sans contournement (pas d'OPENAPI_EXPORT) : un demarrage reel ne doit jamais passer ces controles par une variable.
+    if (cfg.authDevEchoLinks) {
+      throw new Error('AUTH_DEV_ECHO_LINKS=true interdit en production : le lien de reinitialisation serait renvoye dans la reponse et donnerait le compte a qui connait un identifiant');
+    }
     if (cfg.otpDevEcho) {
       throw new Error('OTP_DEV_ECHO=true interdit en production : le code OTP serait renvoye dans la reponse et tout le monde se connecterait avec un numero connu');
     }

@@ -32,6 +32,22 @@ export function fragmentOperations(fragment: OpenApiDoc): Array<{ method: string
   return Object.entries(fragment.paths).flatMap(([path, item]) => METHODS.filter((m) => item[m]).map((method) => ({ method, path })));
 }
 
+/**
+ * The fragment reduced to the operations named in `keep` (`post /v1/auth/login`), for a contract delivered in phases (D-13: the console
+ * phase implements 4 of the 10 operations of auth-mot-de-passe.openapi.json). A name the fragment does not describe is an error (a
+ * typo must not silently drop an operation); the operations left out are merged by the phase that implements them, by extending `keep`.
+ */
+export function pickOperations(fragment: OpenApiDoc, keep: ReadonlySet<string>): OpenApiDoc {
+  const known = new Set(fragmentOperations(fragment).map((o) => `${o.method} ${o.path}`));
+  for (const k of keep) if (!known.has(k)) throw new Error(`openapi-fragments: operation ${k} absente du fragment`);
+  const paths: OpenApiDoc['paths'] = {};
+  for (const [path, item] of Object.entries(fragment.paths)) {
+    const kept = Object.fromEntries(Object.entries(item).filter(([m]) => keep.has(`${m} ${path}`)));
+    if (Object.keys(kept).length) paths[path] = kept;
+  }
+  return { ...fragment, paths };
+}
+
 const SCHEMA_PREFIX = '#/components/schemas/';
 
 /** `schemas/agregateur-descripteur.schema.json` -> `AgregateurDescripteur`. */

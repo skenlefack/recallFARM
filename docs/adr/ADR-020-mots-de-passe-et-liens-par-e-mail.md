@@ -78,7 +78,7 @@ posé ou non, rien écrit). Avec `--execute` : transaction (`users FOR UPDATE`, 
 standard**, avec son heure d'expiration ; rien d'autre ne l'écrit (pas de journal applicatif). Lancer par `docker compose exec`. Réservé
 aux comptes ayant un rôle de plateforme dans ce lot (Q-MDP-03). Codes de sortie : 0 fait ou simulation, 64 usage, 2 refus
 (`invalid_phone`, `invalid_email`, `no_account`, `account_inactive`, `not_platform_account`), 1 erreur inattendue. Le mot de passe
-n'est jamais vu par l'exploitant.
+n'est jamais vu par l'exploitant. `--attest-phone` (avec `--execute --operator`, compte de plateforme seulement) pose `phone_verified_at = now()` si nul dans la même transaction : l'exploitant atteste le numéro d'un compte de plateforme identifié par le PO (les 2 `platform_admin` ont `otp_verified = false`) ; audit `attested_phone: true`.
 
 ## Données (revue de migration de l'architecte)
 `1761500000025-PasswordAuth` (après 023, qui pose `email_verified_at` et l'index unique `lower(email)`) :
