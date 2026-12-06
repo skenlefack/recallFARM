@@ -642,3 +642,39 @@ describe('purge des jetons de lien echus (relecteur M3)', () => {
     expect(left).toEqual(['purge-futur', 'purge-recent']);
   });
 });
+
+describe('lien envoye a une ancienne adresse (relecteur m5)', () => {
+  const PHONE = '+237690990051';
+  const run = (args: string[]) =>
+    spawnSync(process.execPath, ['-r', 'ts-node/register/transpile-only', 'src/scripts/password-link.ts', ...args], {
+      cwd: join(__dirname, '..'),
+      encoding: 'utf8',
+      env: { ...process.env, NODE_ENV: 'test', DATABASE_URL: appUrl(TEST_DB), PUBLIC_APP_URL: 'https://app.exemple.test' },
+      timeout: 60_000,
+    });
+  beforeAll(async () => {
+    await sql(`INSERT INTO users (phone, email, country, account_status, otp_verified, phone_verified_at, platform_roles) VALUES ($1, 'ancienne@exemple-ferme.cm', 'CM', 'actif', true, now(), '{ops}')`, [PHONE]);
+  });
+
+  it('accounts:set-email revoque les liens e-mail ouverts ; un changement d adresse hors commande rend le lien inutilisable ; un lien d exploitation reste valable', async () => {
+    const owner = new Client({ connectionString: appUrl(TEST_DB) });
+    await owner.connect();
+    try {
+      const old = tokenOf((await forgot(PHONE).expect(202)).body.dev_link);
+      await setAccountEmail(owner, { phone: PHONE, email: 'nouvelle@exemple-ferme.cm', execute: true, operator: 'e2e-ops' });
+      expect(await sql(`SELECT 1 FROM auth_link_tokens t JOIN users u ON u.id = t.user_id WHERE u.phone = $1 AND t.revoked_at IS NULL AND t.consumed_at IS NULL`, [PHONE])).toHaveLength(0);
+      await reset(old, 'ancienne-adresse-2026').expect(422);
+      // Changement d'adresse par SQL (la commande n'a pas servi) : le jeton garde l'ancienne adresse, il est refuse quand meme.
+      const second = tokenOf((await forgot(PHONE).expect(202)).body.dev_link);
+      await sql(`UPDATE users SET email = 'encore-une-autre@exemple-ferme.cm' WHERE phone = $1`, [PHONE]);
+      await reset(second, 'ancienne-adresse-2026').expect(422);
+      // Un lien d'exploitation n'est lie a aucune adresse.
+      const op = run(['--phone', PHONE, '--execute', '--operator', 'Ops E2E']);
+      expect(op.status).toBe(0);
+      await sql(`UPDATE users SET email = 'derniere@exemple-ferme.cm' WHERE phone = $1`, [PHONE]);
+      await reset(tokenOf(op.stdout.split('\n').find((l) => l.startsWith('https://')) as string), 'lien-exploitation-2026').expect(200);
+    } finally {
+      await owner.end();
+    }
+  });
+});

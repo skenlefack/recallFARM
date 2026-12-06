@@ -79,6 +79,9 @@ export async function setAccountEmail(db: SqlClient, input: SetEmailInput): Prom
       return { status: 'dry_run', ...base, email_to_check: email };
     }
     await db.query(`UPDATE users SET email = $1, updated_at = now() WHERE id = $2`, [email, user.id]);
+    // A reset link e-mailed to the previous address must not work for the new owner of the account (ADR-020 J): open e-mailed links are revoked.
+    // A link of the operations command (delivery = operator) is not tied to an address and stays.
+    await db.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE user_id = $1 AND purpose = 'password_reset' AND delivery = 'email' AND consumed_at IS NULL AND revoked_at IS NULL`, [user.id]);
     // Never the address nor the number in the trail (AuditEntry rule): which field, whether one was replaced, and the command.
     await db.query(
       `INSERT INTO audit_log (entity, entity_id, action, actor_id, actor_role, on_behalf_of_farm_id, diff) VALUES ('users', $1, 'update', NULL, 'exploitation', NULL, $2)`,

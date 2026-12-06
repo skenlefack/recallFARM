@@ -158,7 +158,7 @@ export class AuthPasswordService {
       await em.query(
         `INSERT INTO auth_link_tokens (purpose, user_id, email, token_hash, delivery, expires_at)
          SELECT 'password_reset', $1, $2, $3, 'email', now() + make_interval(secs => $4) WHERE $5::boolean`,
-        [owner, to, hash, LINK_TTL_S.password_reset_email, send],
+        [owner, to ? (normaliseEmail(to) ?? to.toLowerCase()) : null, hash, LINK_TTL_S.password_reset_email, send],
       );
     });
     const answer: { sent: true; retry_after_s: number; dev_link?: string } = { sent: true, retry_after_s: 60 };
@@ -201,7 +201,8 @@ export class AuthPasswordService {
       `SELECT t.id, t.user_id, t.delivery, t.email AS token_email, u.phone, u.email, u.locale
          FROM auth_link_tokens t JOIN users u ON u.id = t.user_id
         WHERE t.token_hash = $1 AND t.purpose = 'password_reset' AND t.consumed_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
-          AND u.deleted_at IS NULL AND u.account_status <> ALL($2)`,
+          AND u.deleted_at IS NULL AND u.account_status <> ALL($2)
+          AND (t.delivery = 'operator' OR lower(t.email) = lower(u.email))`,
       [tokenHash, INACTIVE],
     );
     const row = rows[0];
