@@ -4,6 +4,7 @@
  * les limites AUTH-L01 a L06, GET /me enrichi. Adaptateur e-mail : simulateur (aucun envoi reel). Parametres scrypt abaisses (ln 14, p 1)
  * pour la duree des tests : les parametres du contrat (ln 15, p 3) sont prouves par password-hash.spec.ts et migration/format ci-dessous.
  */
+import { spawnSync } from 'child_process';
 import { mkdtempSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -460,5 +461,84 @@ describe('canal e-mail des codes (OTP_EMAIL_ENABLED)', () => {
     expect((await sql(`SELECT count(*)::int AS n FROM outbound_messages WHERE channel = 'email' AND template_code = 'otp_email'`))[0].n).toBe(before);
     const on = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone: ADMIN, channel: 'email' }).expect(200);
     expect(on.body.dev_code).toBeDefined();
+  });
+});
+
+describe('accounts:password-link (la vraie commande, sur la base jetable)', () => {
+  const run = (args: string[], env: Record<string, string | undefined> = {}) =>
+    spawnSync(process.execPath, ['-r', 'ts-node/register/transpile-only', 'src/scripts/password-link.ts', ...args], {
+      cwd: join(__dirname, '..'),
+      encoding: 'utf8',
+      env: { ...process.env, NODE_ENV: 'test', DATABASE_URL: appUrl(TEST_DB), PUBLIC_APP_URL: 'https://app.exemple.test', ...env },
+      timeout: 60_000,
+    });
+  const COMMAND_ADMIN = '+237690990020';
+
+  beforeAll(async () => {
+    await codeSession(COMMAND_ADMIN);
+    await sql(`UPDATE users SET platform_roles = '{platform_admin}' WHERE phone = $1`, [COMMAND_ADMIN]);
+  });
+
+  it('simulation par defaut : exit 0, aucun jeton cree, aucun lien', async () => {
+    const r = run(['--phone', COMMAND_ADMIN]);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('SIMULATION');
+    expect(r.stdout).toContain('platform_admin');
+    expect(r.stdout).toContain('sans adresse');
+    expect(r.stdout).not.toContain('#t=');
+    expect(await sql(`SELECT 1 FROM auth_link_tokens t JOIN users u ON u.id = t.user_id WHERE u.phone = $1`, [COMMAND_ADMIN])).toHaveLength(0);
+  });
+
+  it('--execute : lien affiche une seule fois ; jeton hache a 30 min (operator) ; audit sans jeton ; le lien sert une fois pour choisir le mot de passe', async () => {
+    const r = run(['--phone', COMMAND_ADMIN, '--execute', '--operator', 'Ops E2E']);
+    expect(r.status).toBe(0);
+    const link = r.stdout.split('\n').find((l) => l.startsWith('https://app.exemple.test/compte/nouveau-mot-de-passe#t=')) as string;
+    expect(link).toBeDefined();
+    const token = tokenOf(link);
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(r.stdout.split(token).length - 1).toBe(1); // une seule fois sur la sortie
+    expect(r.stderr).not.toContain(token);
+    const rows = await sql(
+      `SELECT t.delivery, t.operator, t.token_hash, t.expires_at - t.created_at AS ttl FROM auth_link_tokens t JOIN users u ON u.id = t.user_id WHERE u.phone = $1 AND t.consumed_at IS NULL AND t.revoked_at IS NULL`,
+      [COMMAND_ADMIN],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ delivery: 'operator', operator: 'Ops E2E', ttl: { minutes: 30 } });
+    expect(rows[0].token_hash).toMatch(/^[0-9a-f]{64}$/);
+    const audit = await sql(`SELECT actor_id, actor_role, diff FROM audit_log WHERE diff->>'source' = 'accounts:password-link'`);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ actor_id: null, actor_role: 'exploitation', diff: { field: 'password', action: 'reset_link_issued', operator: 'Ops E2E', ttl_min: 30 } });
+    expect(JSON.stringify(await sql('SELECT * FROM audit_log'))).not.toContain(token);
+    // Un second lien revoque le premier (un seul lien ouvert).
+    const second = run(['--phone', COMMAND_ADMIN, '--execute', '--operator', 'Ops E2E', '--ttl-min', '5']);
+    expect(second.status).toBe(0);
+    const newer = tokenOf(second.stdout.split('\n').find((l) => l.startsWith('https://')) as string);
+    await reset(token, 'mot-de-passe-via-la-commande').expect(422); // revoque
+    await reset(newer, 'mot-de-passe-via-la-commande').expect(200);
+    await reset(newer, 'mot-de-passe-via-la-commande').expect(422); // usage unique
+    await login(COMMAND_ADMIN, 'mot-de-passe-via-la-commande').expect(200);
+  });
+
+  it('refus (exit 2) : compte sans role de plateforme, inconnu, suspendu ; usage (exit 64) : options, duree, PUBLIC_APP_URL ; erreur inattendue (exit 1)', async () => {
+    const farmer = run(['--phone', OLD, '--execute', '--operator', 'Ops E2E']);
+    expect(farmer.status).toBe(2);
+    expect(farmer.stderr).toContain('not_platform_account');
+    expect(run(['--phone', STRANGER]).status).toBe(2);
+    expect(run(['--phone', '0690']).status).toBe(2);
+    expect(run(['--email', 'inconnu@exemple-ferme.cm']).status).toBe(2);
+    await sql(`UPDATE users SET account_status = 'suspendu' WHERE phone = $1`, [COMMAND_ADMIN]);
+    expect(run(['--phone', COMMAND_ADMIN]).status).toBe(2);
+    await sql(`UPDATE users SET account_status = 'actif' WHERE phone = $1`, [COMMAND_ADMIN]);
+    expect(run([]).status).toBe(64);
+    expect(run(['--phone', COMMAND_ADMIN, '--execute']).status).toBe(64);
+    expect(run(['--phone', COMMAND_ADMIN, '--ttl-min', '4']).status).toBe(64);
+    expect(run(['--phone', COMMAND_ADMIN, '--ttl-min', '61']).status).toBe(64);
+    expect(run(['--phone', COMMAND_ADMIN, '--bogus']).status).toBe(64);
+    expect(run(['--phone', COMMAND_ADMIN], { PUBLIC_APP_URL: '' }).status).toBe(64);
+    expect(run(['--phone', COMMAND_ADMIN], { DATABASE_URL: '' }).status).toBe(64);
+    const down = run(['--phone', COMMAND_ADMIN], { DATABASE_URL: 'postgres://recallfarm:secret-db-password@127.0.0.1:1/none' });
+    expect(down.status).toBe(1);
+    expect(down.stderr).toContain('erreur inattendue');
+    expect(down.stderr).not.toContain('secret-db-password');
   });
 });

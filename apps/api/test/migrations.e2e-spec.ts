@@ -5,6 +5,7 @@ import { mkdtempSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { tmpdir } from 'os';
 import { Client } from 'pg';
+import { DataSource, MigrationInterface, QueryRunner } from 'typeorm';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { OPEN_PAYMENT_STATUSES } from '../src/billing/billing.service';
 import { undoThrough } from './migration-steps';
@@ -26,7 +27,7 @@ delete process.env.REDIS_URL;
 
 /* eslint-disable @typescript-eslint/no-var-requires */
 const { reloadConfig } = require('../src/config');
-const { runMigrations, createDataSource } = require('../src/database/data-source');
+const { runMigrations, createDataSource, dataSourceOptions, MIGRATIONS } = require('../src/database/data-source');
 const { createApp } = require('../src/bootstrap');
 const { runSeed } = require('../src/seed/seed');
 /* eslint-enable @typescript-eslint/no-var-requires */
@@ -154,7 +155,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'MetricsPartialIndexes1761500000011');
-      expect(undone).toEqual(['MetricsPartialIndexes1761500000011', 'SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022']); // undoThrough also undoes the later migrations, replayed below
+      expect(undone).toEqual(['MetricsPartialIndexes1761500000011', 'SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025']); // undoThrough also undoes the later migrations, replayed below
       expect(await defs()).toEqual({});
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -190,7 +191,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'SyncCursorSafe1761500000013');
-      expect(undone).toEqual(['SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022']); // the later migration too, replayed below
+      expect(undone).toEqual(['SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025']); // the later migration too, replayed below
       expect(await hasFn('rf_sync_safe_cursor')).toBe(0);
       expect(await trigger()).not.toContain('advisory');
       expect(await trigger()).toContain("nextval('sync_version_seq')");
@@ -210,7 +211,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'ConsentsKeysetIndex1761500000014');
-      expect(undone).toEqual(['ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022']);
+      expect(undone).toEqual(['ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025']);
       expect(await def()).toBeNull();
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -258,7 +259,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'AuditLogAppendOnly1761500000015');
-      expect(undone).toEqual(['AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022']);
+      expect(undone).toEqual(['AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025']);
       expect(await guard()).toBe(0);
       expect(await marker()).toBeNull();
       expect(await idx()).toEqual([]);
@@ -290,7 +291,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'ConsentsSharedIndex1761500000016');
-      expect(undone).toEqual(['ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022']);
+      expect(undone).toEqual(['ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025']);
       expect(await def()).toBeNull();
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -310,7 +311,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'DefinerFunctionsHardening1761500000017');
-      expect(undone).toEqual(['DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022']);
+      expect(undone).toEqual(['DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025']);
       expect(await cfg()).toContain('search_path=public');
       expect(await cfg()).not.toContain('pg_catalog');
       expect(await hasAge()).toBe(0);
@@ -364,7 +365,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'MembershipScopeHistory1761500000018');
-      expect(undone).toEqual(['MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022']);
+      expect(undone).toEqual(['MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025']);
       expect(await where()).toBe('rf_backup');
       expect(await fns()).toEqual([]);
       expect((await q<{ t: string | null }>(`SELECT to_regclass('scope_history_retention_proofs')::text AS t`))[0].t).toBeNull();
@@ -417,7 +418,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'ReminderRecomputePending1761500000019');
-      expect(undone).toEqual(['ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022']);
+      expect(undone).toEqual(['ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025']);
       expect(await exists()).toBeNull();
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -431,5 +432,88 @@ describe('migration SyncPushLocks (up / down / up)', () => {
         expect((await q<{ ok: boolean }>(`SELECT has_table_privilege($1, 'reminder_recompute_pending', $2) AS ok`, [role, p]))[0].ok).toBe(true);
       }
     }
+  });
+
+  it('PasswordAuth (D-13, ADR-020) : up remplit phone_verified_at des comptes prouves ; CHECKs du hache et des jetons ; down garde tout dans rf_backup_password, up le rend ; up, down, up', async () => {
+    const BACKUP = 'rf_backup_password';
+    const hash = `$scrypt$v=1$ln=15,r=8,p=3$${'A'.repeat(22)}$${'B'.repeat(43)}`;
+    const cols = async () => (await q<{ column_name: string }>(`SELECT column_name FROM information_schema.columns WHERE table_name = 'users' AND column_name IN ('password_hash', 'password_changed_at', 'phone_verified_at') ORDER BY 1`)).map((r) => r.column_name);
+    const tableIn = async (schema: string) => (await q<{ t: string | null }>(`SELECT to_regclass('${schema}.auth_link_tokens')::text AS t`))[0].t;
+    expect(await cols()).toEqual(['password_changed_at', 'password_hash', 'phone_verified_at']);
+
+    // Back-fill : un compte prouve par un code recoit phone_verified_at ; aucun mot de passe n'est touche.
+    const [verified] = await q<{ id: string }>(`INSERT INTO users (phone, country, otp_verified, account_status) VALUES ('+237690770001', 'CM', true, 'actif') RETURNING id`);
+    const [unproven] = await q<{ id: string }>(`INSERT INTO users (phone, country, otp_verified, account_status) VALUES ('+237690770002', 'CM', false, 'actif') RETURNING id`);
+    expect((await q<{ n: number }>(`SELECT count(*)::int AS n FROM users WHERE password_hash IS NOT NULL`))[0].n).toBe(0);
+
+    // CHECKs : forme du hache, jetons.
+    await expect(q(`UPDATE users SET password_hash = 'motdepasse-en-clair' WHERE id = $1`, [verified.id])).rejects.toThrow(/users_password_hash_format_ck/);
+    await q(`UPDATE users SET password_hash = $2, password_changed_at = now(), phone_verified_at = '2026-01-02T03:04:05Z' WHERE id = $1`, [verified.id, hash]);
+    await expect(q(`INSERT INTO auth_link_tokens (purpose, token_hash, expires_at) VALUES ('password_reset', 'h1', now())`)).rejects.toThrow(/auth_link_tokens_reset_user_ck/);
+    await expect(q(`INSERT INTO auth_link_tokens (purpose, token_hash, expires_at) VALUES ('email_verify', 'h2', now())`)).rejects.toThrow(/auth_link_tokens_verify_owner_ck/);
+    await expect(q(`INSERT INTO auth_link_tokens (purpose, user_id, token_hash, delivery, expires_at) VALUES ('password_reset', $1, 'h3', 'operator', now())`, [verified.id])).rejects.toThrow(/auth_link_tokens_operator_ck/);
+    await expect(q(`INSERT INTO auth_link_tokens (purpose, user_id, token_hash, delivery, expires_at) VALUES ('mauvais', $1, 'h4', 'email', now())`, [verified.id])).rejects.toThrow(/check/);
+    await q(`INSERT INTO auth_link_tokens (purpose, user_id, token_hash, delivery, operator, expires_at) VALUES ('password_reset', $1, 'hash-garde', 'operator', 'Ops', now() + interval '1 hour')`, [verified.id]);
+    await expect(q(`INSERT INTO auth_link_tokens (purpose, user_id, token_hash, expires_at) VALUES ('password_reset', $1, 'hash-garde', now())`, [verified.id])).rejects.toThrow(/auth_link_tokens_hash_uq/);
+    // Supprimer le compte supprime ses jetons.
+    const [gone] = await q<{ id: string }>(`INSERT INTO users (phone, country, account_status) VALUES ('+237690770003', 'CM', 'actif') RETURNING id`);
+    await q(`INSERT INTO auth_link_tokens (purpose, user_id, token_hash, expires_at) VALUES ('password_reset', $1, 'hash-cascade', now())`, [gone.id]);
+    await q(`DELETE FROM users WHERE id = $1`, [gone.id]);
+    expect((await q<{ n: number }>(`SELECT count(*)::int AS n FROM auth_link_tokens WHERE token_hash = 'hash-cascade'`))[0].n).toBe(0);
+
+    const ds = createDataSource(TEST_DB);
+    await ds.initialize();
+    try {
+      for (let cycle = 0; cycle < 2; cycle++) {
+        const undone = await undoThrough(ds, 'PasswordAuth1761500000025');
+        expect(undone).toEqual(['PasswordAuth1761500000025']);
+        expect(await cols()).toEqual([]);
+        expect(await tableIn('public')).toBeNull();
+        expect(await tableIn(BACKUP)).toBe(`${BACKUP}.auth_link_tokens`);
+        const kept = await q<{ id: string; password_hash: string | null }>(`SELECT id, password_hash FROM ${BACKUP}.users_password`);
+        expect(kept.find((k) => k.id === verified.id)).toMatchObject({ password_hash: hash });
+        expect(kept.find((k) => k.id === unproven.id)).toBeUndefined(); // rien a garder pour un compte sans valeur
+        expect((await q<{ n: number }>(`SELECT count(*)::int AS n FROM ${BACKUP}.auth_link_tokens WHERE token_hash = 'hash-garde'`))[0].n).toBe(1);
+        expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
+        expect(await cols()).toEqual(['password_changed_at', 'password_hash', 'phone_verified_at']);
+        expect(await tableIn('public')).toBe('auth_link_tokens');
+        expect(await q(`SELECT 1 FROM pg_namespace WHERE nspname = '${BACKUP}'`)).toHaveLength(0); // le schema de retour est vide : supprime
+      }
+    } finally {
+      await ds.destroy();
+    }
+    const [back] = await q<{ password_hash: string; phone_verified_at: Date; password_changed_at: Date | null }>(`SELECT password_hash, phone_verified_at, password_changed_at FROM users WHERE id = $1`, [verified.id]);
+    expect(back.password_hash).toBe(hash);
+    expect(back.phone_verified_at.toISOString()).toBe('2026-01-02T03:04:05.000Z'); // la valeur d'avant (pas created_at) est rendue
+    expect(back.password_changed_at).not.toBeNull();
+    expect((await q<{ phone_verified_at: Date | null }>(`SELECT phone_verified_at FROM users WHERE id = $1`, [unproven.id]))[0].phone_verified_at).toBeNull();
+    expect((await q<{ n: number }>(`SELECT count(*)::int AS n FROM auth_link_tokens WHERE token_hash = 'hash-garde'`))[0].n).toBe(1);
+  });
+
+  it('PasswordAuth ne depend que du schema de main : une migration plus ancienne (023, 024) arrivant apres elle est executee par TypeORM', async () => {
+    class OlderMigration1761500000023 implements MigrationInterface {
+      name = 'OlderMigration1761500000023';
+      async up(qr: QueryRunner): Promise<void> {
+        await qr.query('CREATE TABLE zz_older_migration (id int)');
+      }
+      async down(qr: QueryRunner): Promise<void> {
+        await qr.query('DROP TABLE zz_older_migration');
+      }
+    }
+    const names = async () => (await q<{ name: string }>(`SELECT name FROM typeorm_migrations ORDER BY id`)).map((r) => r.name);
+    expect(await names()).toContain('PasswordAuth1761500000025');
+    const ds = new DataSource({ ...dataSourceOptions(TEST_DB, { extra: { max: 2 } }), migrations: [...MIGRATIONS, OlderMigration1761500000023] });
+    await ds.initialize();
+    try {
+      expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(['OlderMigration1761500000023']);
+      expect((await q<{ t: string | null }>(`SELECT to_regclass('zz_older_migration')::text AS t`))[0].t).toBe('zz_older_migration');
+      const done = await names();
+      expect(done.indexOf('OlderMigration1761500000023')).toBeGreaterThan(done.indexOf('PasswordAuth1761500000025')); // executee APRES, malgre son horodatage plus ancien
+      expect(await ds.runMigrations({ transaction: 'each' })).toEqual([]);
+    } finally {
+      await ds.destroy();
+    }
+    await q('DROP TABLE zz_older_migration');
+    await q(`DELETE FROM typeorm_migrations WHERE name = 'OlderMigration1761500000023'`);
   });
 });

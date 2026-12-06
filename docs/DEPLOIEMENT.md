@@ -649,6 +649,50 @@ considérer son adresse comme fiable.
 **Retour arrière** : `EMAIL_PROVIDER=simulator` (ou retirer la variable) puis `docker compose up -d api` ; les adresses données restent en
 base sans effet tant que personne ne demande `channel: email`.
 
+### 8.2 Mot de passe des administrateurs (D-13, ADR-020) : lien d'exploitation puis coupure du code par e-mail
+La console se connecte par **numéro ou adresse + mot de passe** (`POST /v1/auth/login`). Les deux comptes `platform_admin` n'ont pas encore de
+mot de passe : l'exploitant leur remet **un lien à usage unique** avec `accounts:password-link` (aucun e-mail ni SMS nécessaire, donc utilisable
+avant l'approbation de Postmark). La commande est **réservée aux comptes ayant un rôle de plateforme** (Q-MDP-03).
+
+**Avant** : la migration `1761500000025-PasswordAuth` est appliquée (déploiement normal, réversible, aucun mot de passe touché) ; `.env` a
+`PUBLIC_APP_URL=https://<domaine du site>` (`check-env.sh` le refuse sinon : le lien ouvre `{PUBLIC_APP_URL}/compte/nouveau-mot-de-passe#t=<jeton>`) ;
+la page `/compte/nouveau-mot-de-passe` du site est publiée (WEB-MDP-01) ; `UV_THREADPOOL_SIZE` vaut 8 dans le conteneur (compose le pose).
+L'image contient la commande : `docker compose exec api ls dist/scripts/password-link.js`.
+
+1. **Simulation** (n'écrit rien, ne crée aucun jeton) : compte trouvé (masques du numéro et de l'adresse), rôles, mot de passe déjà posé ou non.
+   ```bash
+   docker compose exec api node dist/scripts/password-link.js --phone +2376XXXXXXXX
+   # ou --email prenom@domaine.tld ; poste de développement : cd apps/api && npm run accounts:password-link -- --phone ... [--execute --operator ...]
+   ```
+2. **Créer le lien** (avec la personne au bout du fil, avant de lancer) :
+   ```bash
+   docker compose exec api node dist/scripts/password-link.js --phone +2376XXXXXXXX --execute --operator "<vos initiales>" [--ttl-min 30]
+   ```
+   `--ttl-min` : 5 à 60 (30 par défaut). **Toujours `exec`**, jamais `run` : la sortie va au seul terminal de l'exploitant, pas aux journaux du
+   conteneur. Le **lien est affiché une seule fois**, avec son heure d'expiration ; rien d'autre ne l'écrit (la base ne garde que son haché SHA-256, l'audit
+   n'a ni le jeton ni le numéro). Ne pas le rediriger vers un fichier, ne pas le copier dans un ticket ni une messagerie : le transmettre à
+   l'administrateur de vive voix ou par un canal privé. Un nouveau lien annule les précédents du compte.
+3. **L'administrateur** ouvre le lien, choisit son mot de passe (8 à 128 caractères, sans règle de composition, hors liste de mots de passe courants),
+   puis se connecte à `/admin/login` par son numéro ou son adresse. L'exploitant ne voit jamais le mot de passe. Le lien de cette commande **ne prouve pas**
+   l'adresse e-mail (seul un lien reçu par e-mail le fait).
+4. **Vérifier** : l'administrateur se connecte ; en lecture seule :
+   ```sql
+   SELECT phone, (password_hash IS NOT NULL) AS a_un_mot_de_passe, password_changed_at FROM users WHERE platform_roles <> '{}';
+   SELECT at, diff->>'operator' AS operateur FROM audit_log WHERE entity = 'users' AND diff->>'source' = 'accounts:password-link' ORDER BY id DESC LIMIT 5;
+   ```
+5. **Couper le code par e-mail** quand **les deux** administrateurs ont un mot de passe : `.env` `OTP_EMAIL_ENABLED=false` puis
+   `docker compose up -d api`. Un lien de réinitialisation donne déjà le même pouvoir à la boîte mail : le code par e-mail n'apporte plus rien.
+   La réponse de `POST /v1/auth/otp/request {channel: "email"}` reste la même (code leurre, rien n'est envoyé).
+
+Codes de sortie de la commande : 0 fait (ou simulation), 64 usage (option inconnue, répétée ou manquante, `--operator` absent avec `--execute`,
+`--ttl-min` hors 5 à 60, `DATABASE_URL` ou `PUBLIC_APP_URL` absent, `PUBLIC_APP_URL` pas en https en production), 2 refus (`invalid_phone`,
+`invalid_email`, `no_account`, `account_inactive`, `not_platform_account`), 1 erreur inattendue (message sans paramètres de requête).
+Limites de connexion (par identifiant, IP et préfixe, verrou de 15, 30 puis 60 minutes au plus) : ADR-020 L ; un administrateur bloqué par des
+essais d'un tiers repart avec « Mot de passe oublié » ou avec un nouveau lien de cette commande.
+**Retour arrière** : `OTP_EMAIL_ENABLED=true` rend le canal e-mail ; les mots de passe posés restent sans effet sur les routes de code. La migration
+025 se défait (`down`) sans perte : `password_hash`, `password_changed_at`, `phone_verified_at` et `auth_link_tokens` vont dans le schéma `rf_backup_password`
+et reviennent au `up` suivant.
+
 ## 9. Application mobile
 L'APK est produit par la CI (job `mobile`, artefact `recallfarm-apk`) avec `API_BASE_URL` = URL publique `/v1`.
 Distribution du pilote : lien direct ou Firebase App Distribution ; Google Play en V1.
