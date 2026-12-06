@@ -107,18 +107,31 @@ export class AuthPasswordService {
     if (!user.phone_verified_at) {
       throw new AppError('FORBIDDEN', "Confirmez d'abord votre adresse e-mail avec le lien reçu.", { details: { rule: 'AUTH-EMAIL-UNVERIFIED' } });
     }
+    // The hash computation is long: a reset or a change may have committed since the row was read. The session is opened only if the hash
+    // the password was checked against is STILL the account's (conditional write, same transaction as the refresh token: a reset that follows
+    // revokes it). Otherwise the same 401 as a wrong password (no oracle, and no session for a password that was just replaced).
+    const current = user.password_hash as string;
+    const session = await this.ds.transaction(async (em) => {
+      const [rows]: [Array<{ id: string }>, number] = await em.query(`UPDATE users SET last_active_at = now() WHERE id = $1 AND password_hash = $2 RETURNING id`, [user.id, current]);
+      if (!rows.length) return null;
+      const full = await em.getRepository(User).findOneOrFail({ where: { id: user.id } });
+      return this.auth.issue(full, em);
+    });
+    if (!session) {
+      await this.limits.registerLoginFailure(key, ip);
+      throw invalidCredentials();
+    }
     await this.limits.clearLoginPair(key, ip);
-    if (verdict.rehash) await this.rehash(user.id, password);
-    await this.ds.query(`UPDATE users SET last_active_at = now() WHERE id = $1`, [user.id]);
+    if (verdict.rehash) await this.rehash(user.id, password, current);
     await this.audit.record({ entity: 'users', entity_id: user.id, action: 'access', actor: { id: user.id, platform_roles: [] }, actor_role: 'utilisateur', diff: { field: 'password', event: 'login' } });
-    const full = await this.ds.getRepository(User).findOneOrFail({ where: { id: user.id } });
-    return this.auth.issue(full);
+    return session;
   }
 
   /** Parametres de hachage changes : le haché est refait avec les parametres courants, sans toucher password_changed_at (aucune session fermee). */
-  private async rehash(userId: string, password: string): Promise<void> {
+  private async rehash(userId: string, password: string, previous: string): Promise<void> {
     const fresh = await this.hasher.hash(password);
-    await this.ds.query(`UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`, [userId, fresh]);
+    // Conditional: never over a hash a reset replaced in the meantime.
+    await this.ds.query(`UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1 AND password_hash = $3`, [userId, fresh, previous]);
   }
 
   /**

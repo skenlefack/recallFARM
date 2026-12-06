@@ -47,6 +47,7 @@ const { createApp } = require('../src/bootstrap');
 const { runSeed } = require('../src/seed/seed');
 const { setAccountEmail } = require('../src/users/set-email');
 const { TokenService } = require('../src/common/auth');
+const { PasswordHasher } = require('../src/users/password-hasher.service');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 let app: NestExpressApplication;
@@ -565,5 +566,62 @@ describe('accounts:password-link (la vraie commande, sur la base jetable)', () =
     expect(down.status).toBe(1);
     expect(down.stderr).toContain('erreur inattendue');
     expect(down.stderr).not.toContain('secret-db-password');
+  });
+});
+
+describe('course login / reinitialisation (relecteur M1)', () => {
+  const RACE = '+237690990040';
+  const RACE_MAIL = 'course@exemple-ferme.cm';
+
+  beforeAll(async () => {
+    await sql(`INSERT INTO users (phone, email, country, account_status, otp_verified, phone_verified_at) VALUES ($1, $2, 'CM', 'actif', true, now())`, [RACE, RACE_MAIL]);
+    await givePassword(RACE, 'avant-la-course-2026');
+  });
+
+  it('un mot de passe remplace pendant le hachage du login n ouvre aucune session : 401, aucun refresh token vivant', async () => {
+    const hasher = app.get(PasswordHasher);
+    const real = hasher.scrypt;
+    let entered!: () => void;
+    const inside = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let first = true;
+    hasher.scrypt = async (pw, salt, len, o) => {
+      if (first) {
+        first = false;
+        entered();
+        await gate; // le login est « au milieu » de la verification scrypt
+      }
+      return real(pw, salt, len, o);
+    };
+    try {
+      const pending = login(RACE, 'avant-la-course-2026');
+      const settled = pending.then((r) => r);
+      await inside;
+      const f = await forgot(RACE).expect(202);
+      await reset(tokenOf(f.body.dev_link), 'apres-la-course-2026').expect(200);
+      release();
+      const r = await settled;
+      expect(r.status).toBe(401);
+      expect(r.body.error.details.rule).toBe('AUTH-INVALID-CREDENTIALS');
+    } finally {
+      hasher.scrypt = real;
+    }
+    expect(await sql(`SELECT 1 FROM refresh_tokens WHERE user_id = (SELECT id FROM users WHERE phone = $1) AND revoked_at IS NULL`, [RACE])).toHaveLength(0);
+    await login(RACE, 'apres-la-course-2026').expect(200);
+  });
+
+  it('/auth/refresh refuse un refresh token emis avant password_changed_at, meme non revoque', async () => {
+    const [{ id }] = await sql('SELECT id FROM users WHERE phone = $1', [RACE]);
+    const tokens = app.get(TokenService);
+    const stale = await tokens.signRefresh(id);
+    await sql(`INSERT INTO refresh_tokens (id, user_id, expires_at) VALUES ($1, $2, $3)`, [stale.jti, id, stale.expiresAt]);
+    await sleep(1100);
+    const f = await forgot(RACE).expect(202);
+    await reset(tokenOf(f.body.dev_link), 'encore-un-autre-2026').expect(200);
+    await sql('UPDATE refresh_tokens SET revoked_at = NULL WHERE id = $1', [stale.jti]); // la ligne n'est PAS revoquee : seule la date compte
+    await http.post('/v1/auth/refresh').send({ refresh_token: stale.token }).expect(401);
+    const fresh = (await login(RACE, 'encore-un-autre-2026').expect(200)).body;
+    await http.post('/v1/auth/refresh').send({ refresh_token: fresh.refresh_token }).expect(200);
   });
 });

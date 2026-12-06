@@ -92,11 +92,11 @@ export class TokenService {
     }
   }
 
-  async verifyRefresh(token: string): Promise<{ sub: string; jti: string }> {
+  async verifyRefresh(token: string): Promise<{ sub: string; jti: string; iat: number }> {
     try {
       const { payload } = await jwtVerify(token, this.enc(config().jwtRefreshSecret), { issuer: 'recallfarm' });
       if (payload.typ !== 'refresh' || !payload.sub || !payload.jti) throw new Error('bad type');
-      return { sub: payload.sub, jti: payload.jti };
+      return { sub: payload.sub, jti: payload.jti, iat: payload.iat ?? 0 };
     } catch {
       throw Errors.unauthenticated('Jeton de rafraîchissement invalide');
     }
