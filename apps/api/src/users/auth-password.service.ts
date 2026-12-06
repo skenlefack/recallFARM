@@ -144,10 +144,10 @@ export class AuthPasswordService {
     const cfg = config();
     const id = parseIdentifier(identifier);
     const { send: underLimits } = await this.limits.takeLinkRequest(subjectKey(id.value), ip);
-    const budget = await this.limits.takeEmailBudget(SIGNUP_LIMITS.email_daily_budget.limit);
     const user = await this.find(id);
     const deliverable = !(cfg.production && cfg.emailProvider !== 'connector') && publicAppBase() !== null;
     const to = user && !INACTIVE.includes(user.account_status) && isEmailAddress(user.email) && deliverable ? user.email : null;
+    const budget = await this.limits.takeEmailBudget(SIGNUP_LIMITS.email_daily_budget.limit, underLimits && to !== null);
     const send = underLimits && budget && to !== null;
     const { token, hash } = newLinkToken();
     // Over a limit, the open link of the real account is NOT revoked (a third party would otherwise cancel the e-mailed link by spamming): same

@@ -207,8 +207,24 @@ describe('AUTH-L09 liens invalides', () => {
 
 describe('budget d e-mails du jour (SIG-L12)', () => {
   it('au dela du plafond, rien ne part', async () => {
-    expect(await limits.takeEmailBudget(2)).toBe(true);
-    expect(await limits.takeEmailBudget(2)).toBe(true);
-    expect(await limits.takeEmailBudget(2)).toBe(false);
+    expect(await limits.takeEmailBudget(2, true)).toBe(true);
+    expect(await limits.takeEmailBudget(2, true)).toBe(true);
+    expect(await limits.takeEmailBudget(2, true)).toBe(false);
+  });
+
+  it('seul un e-mail reel consomme le budget : les demandes sans envoi touchent une cle leurre et ne l entament pas', async () => {
+    for (let i = 0; i < 10; i++) expect(await limits.takeEmailBudget(2, false)).toBe(false);
+    expect(await limits.takeEmailBudget(2, true)).toBe(true);
+    expect(await limits.takeEmailBudget(2, true)).toBe(true);
+    expect(await limits.takeEmailBudget(2, true)).toBe(false);
+  });
+
+  it('demande deja refusee par la limite IP : les compteurs de l identifiant ne bougent pas', async () => {
+    for (let i = 0; i < 10; i++) await limits.takeLinkRequest(subjectKey(`autre${i}`), '41.202.1.9');
+    for (let i = 0; i < 5; i++) expect(await refusal(async () => void (await limits.takeLinkRequest(ID, '41.202.1.9')))).not.toBeNull();
+    // Depuis une autre IP, l identifiant a encore tout son quota : 3 envois puis plus rien.
+    const sends: boolean[] = [];
+    for (let i = 0; i < 4; i++) sends.push((await limits.takeLinkRequest(ID, `41.203.${i}.9`)).send);
+    expect(sends).toEqual([true, true, true, false]);
   });
 });

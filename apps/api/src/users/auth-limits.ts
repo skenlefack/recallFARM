@@ -147,9 +147,10 @@ export class AuthLimits {
   async takeLinkRequest(idKey: string, ip: string | undefined): Promise<{ send: boolean }> {
     const keys = ip ? ipRateKeys(ip) : null;
     const byIp = keys ? await this.kv.hit(`auth:fg:ip:${keys.address}`, AUTH_LIMITS.forgotIp.windowMs) : null;
+    // A request the IP limit already refuses does not consume the counters of the identifier (a third party must not use up the quota of a victim from a blocked IP).
+    if (byIp && byIp.count > AUTH_LIMITS.forgotIp.limit) throw Errors.rateLimited(Math.ceil(byIp.ttlMs / 1000), 'AUTH-RATE');
     const hour = await this.kv.hit(`auth:fg:1h:${idKey}`, AUTH_LIMITS.forgotIdentifier1h.windowMs);
     const day = await this.kv.hit(`auth:fg:24h:${idKey}`, AUTH_LIMITS.forgotIdentifier24h.windowMs);
-    if (byIp && byIp.count > AUTH_LIMITS.forgotIp.limit) throw Errors.rateLimited(Math.ceil(byIp.ttlMs / 1000), 'AUTH-RATE');
     return { send: hour.count <= AUTH_LIMITS.forgotIdentifier1h.limit && day.count <= AUTH_LIMITS.forgotIdentifier24h.limit };
   }
 
@@ -166,8 +167,11 @@ export class AuthLimits {
     if (keys) await this.fail(`auth:f9:${keys.address}`, `auth:b9:${keys.address}`, AUTH_LIMITS.invalidLinks.limit, AUTH_LIMITS.invalidLinks.windowMs);
   }
 
-  /** SIG-L12 : budget d'e-mails du jour, commun a tous les e-mails d'authentification (`email_daily_budget`). true : l'e-mail peut partir. */
-  async takeEmailBudget(cap: number): Promise<boolean> {
-    return (await this.kv.hit('mail:budget:24h', DAY_MS)).count <= cap;
+  /** SIG-L12 : budget d'e-mails du jour, commun a tous les e-mails d'authentification (`email_daily_budget`). `real` : un e-mail partirait vraiment. true : il peut partir. */
+  async takeEmailBudget(cap: number, real: boolean): Promise<boolean> {
+    // Only an e-mail that really leaves consumes the budget (else anyone could exhaust it with unknown identifiers and block every reset):
+    // the other requests hit a decoy key of the same form (same Redis work).
+    const hit = await this.kv.hit(real ? 'mail:budget:24h' : 'mail:budget:decoy:24h', DAY_MS);
+    return real && hit.count <= cap;
   }
 }

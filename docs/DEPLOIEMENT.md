@@ -689,8 +689,9 @@ L'image contient la commande : `docker compose exec api ls dist/scripts/password
 Codes de sortie de la commande : 0 fait (ou simulation), 64 usage (option inconnue, répétée ou manquante, `--operator` absent avec `--execute`,
 `--ttl-min` hors 5 à 60, `DATABASE_URL` ou `PUBLIC_APP_URL` absent, `PUBLIC_APP_URL` pas en https en production), 2 refus (`invalid_phone`,
 `invalid_email`, `no_account`, `account_inactive`, `not_platform_account`), 1 erreur inattendue (message sans paramètres de requête).
-Limites de connexion (par identifiant, IP et préfixe, verrou de 15, 30 puis 60 minutes au plus) : ADR-020 L ; un administrateur bloqué par des
-essais d'un tiers repart avec « Mot de passe oublié » ou avec un nouveau lien de cette commande.
+Limites de connexion (par identifiant, IP et préfixe, verrou de 15, 30 puis 60 minutes au plus) : ADR-020 L.
+
+**Incident « administrateur bloqué »** (réponse 429 `AUTH-RATE` à la connexion, souvent par les essais d'un tiers) : 1. attendre au plus 60 minutes (le verrou ne dépasse jamais cette durée) ou, tout de suite, 2. lancer la commande pour cet administrateur (étape 2, **sans** `--attest-phone` si son numéro est déjà prouvé) : il ouvre le lien, choisit un mot de passe, et la réinitialisation **efface les compteurs et le verrou** de ses identifiants ; 3. vérifier qu'il se connecte, puis chercher l'origine des essais (journaux du gateway, IP et préfixes). « Mot de passe oublié » fait la même chose si l'adresse du compte reçoit les e-mails (Postmark approuvé). Une IP qui forcerait plusieurs comptes est bloquée par les limites par IP et par préfixe (20 échecs / 15 min, 100 / 24 h, 200 / h) sans toucher aux compteurs des comptes visés.
 **Retour arrière** : `OTP_EMAIL_ENABLED=true` rend le canal e-mail ; les mots de passe posés restent sans effet sur les routes de code. La migration
 025 se défait (`down`) sans perte : `password_hash`, `password_changed_at`, `phone_verified_at` et `auth_link_tokens` vont dans le schéma `rf_backup_password`
 et reviennent au `up` suivant.
