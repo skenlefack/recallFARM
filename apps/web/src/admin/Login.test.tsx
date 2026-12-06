@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { setTransport, type Transport } from '../api/client';
@@ -7,6 +7,7 @@ import { setLocale } from '../lib/i18n';
 import { session } from '../api/session';
 import { mockTransport } from '../mocks/server';
 import { renderApp } from '../test/utils';
+import { advance, apiError, json } from './authTestkit';
 import Login from './pages/Login';
 
 afterEach(() => {
@@ -16,29 +17,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('OTP login', () => {
-  it('requests a code, shows the dev code hint, verifies and stores the session', async () => {
-    setTransport(mockTransport);
-    renderApp(
-      <Routes>
-        <Route path="/admin/login" element={<Login />} />
-        <Route path="/admin" element={<p>Tableau atteint</p>} />
-      </Routes>,
-      '/admin/login',
-    );
-    await userEvent.type(screen.getByLabelText('Numéro de téléphone'), '690000002');
-    await userEvent.click(screen.getByRole('button', { name: 'Recevoir le code' }));
-    expect(await screen.findByText(/le code est/)).toHaveTextContent('123456');
-    await userEvent.type(screen.getByLabelText('Code reçu par SMS'), '000000');
-    await userEvent.click(screen.getByRole('button', { name: 'Se connecter' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/code incorrect/i);
-    await userEvent.clear(screen.getByLabelText('Code reçu par SMS'));
-    await userEvent.type(screen.getByLabelText('Code reçu par SMS'), '123456');
-    await userEvent.click(screen.getByRole('button', { name: 'Se connecter' }));
-    expect(await screen.findByText('Tableau atteint')).toBeInTheDocument();
-    expect(session.isAuthenticated).toBe(true);
-  });
-
+describe('connexion : redirection apres succes', () => {
   it.each([
     ['//evil.com', 'Tableau atteint'],
     ['https://x', 'Tableau atteint'],
@@ -59,19 +38,13 @@ describe('OTP login', () => {
   });
 });
 
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-
-/** Transport espion : note les corps de otp/request, repond comme le serveur (reponse identique quel que soit le canal). */
-function spyTransport(opts: { retryAfter?: number; failFrom?: number; failAfterS?: number } = {}) {
+/** Transport espion : note les corps de /auth/login et repond avec `answer` (ou avec le mock). */
+function loginTransport(answer?: (n: number) => Response) {
   const sent: Array<Record<string, unknown>> = [];
   const tr: Transport = (m, u, i) => {
-    if (m === 'POST' && u.endsWith('/auth/otp/request')) {
+    if (m === 'POST' && u === '/v1/auth/login') {
       sent.push(JSON.parse(String(i.body)) as Record<string, unknown>);
-      if (opts.failFrom !== undefined && sent.length >= opts.failFrom) {
-        const details = opts.failAfterS === undefined ? {} : { retry_after_s: opts.failAfterS };
-        return Promise.resolve(json(429, { error: { code: 'RATE_LIMITED', message: 'brut', details } }));
-      }
-      return Promise.resolve(json(200, { sent: true, retry_after_s: opts.retryAfter ?? 30 }));
+      if (answer) return Promise.resolve(answer(sent.length));
     }
     return mockTransport(m, u, i);
   };
@@ -79,162 +52,176 @@ function spyTransport(opts: { retryAfter?: number; failFrom?: number; failAfterS
   return sent;
 }
 
-function renderLogin() {
+function renderLogin(route = '/admin/login') {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   renderApp(
     <Routes>
       <Route path="/admin/login" element={<Login />} />
+      <Route path="/admin" element={<p>Tableau atteint</p>} />
+      <Route path="/admin/mot-de-passe-oublie" element={<p>Ecran oubli</p>} />
     </Routes>,
-    '/admin/login',
+    route,
   );
   return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 }
 
-const advance = (ms: number) =>
-  act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
-
-async function start(user: ReturnType<typeof userEvent.setup>, channel: 'sms' | 'email') {
-  await user.type(screen.getByLabelText('Numéro de téléphone'), '690000002');
-  if (channel === 'email') await user.click(screen.getByRole('radio', { name: 'Recevoir le code par e-mail' }));
-  await user.click(screen.getByRole('button', { name: 'Recevoir le code' }));
+async function fill(user: ReturnType<typeof userEvent.setup>, id: string, pw: string) {
+  await user.type(screen.getByLabelText('Téléphone ou e-mail'), id);
+  await user.type(screen.getByLabelText('Mot de passe'), pw);
+  await user.click(screen.getByRole('button', { name: 'Se connecter' }));
 }
 
-describe('OTP login : canal du code', () => {
-  it('propose SMS par defaut et e-mail, en groupe nomme', () => {
-    spyTransport();
+const BAD = () => apiError(401, 'UNAUTHENTICATED', 'AUTH-INVALID-CREDENTIALS');
+
+describe('connexion par mot de passe', () => {
+  it('formulaire : champs etiquetes, autocomplete username / current-password, lien oubli, aucun parcours par code', () => {
+    loginTransport();
     renderLogin();
-    expect(screen.getByRole('group', { name: 'Comment recevoir le code ?' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Recevoir le code par SMS' })).toBeChecked();
-    expect(screen.getByRole('radio', { name: 'Recevoir le code par e-mail' })).not.toBeChecked();
+    expect(screen.getByLabelText('Téléphone ou e-mail')).toHaveAttribute('autocomplete', 'username');
+    const pw = screen.getByLabelText('Mot de passe');
+    expect(pw).toHaveAttribute('autocomplete', 'current-password');
+    expect(pw).toHaveAttribute('type', 'password');
+    expect(screen.getByRole('link', { name: 'Mot de passe oublié ?' })).toHaveAttribute('href', '/admin/mot-de-passe-oublie');
+    expect(screen.queryByText(/code/i)).toBeNull();
   });
 
-  it('SMS par defaut : le corps reste { phone } seul (compatible avec l API actuelle)', async () => {
-    const sent = spyTransport();
+  it('afficher / masquer : etat annonce par aria-pressed', async () => {
+    loginTransport();
     const user = renderLogin();
-    await start(user, 'sms');
-    expect(await screen.findByText(/Code envoyé par SMS/)).toBeInTheDocument();
-    expect(sent).toEqual([{ phone: '+237690000002' }]);
+    const toggle = screen.getByRole('button', { name: 'Afficher le mot de passe' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Mot de passe')).toHaveAttribute('type', 'text');
   });
 
-  it('e-mail : corps avec channel email, message neutre relie au champ du code, sans le numero', async () => {
-    const sent = spyTransport();
+  it('succes par numero : E.164 envoye, session ouverte, redirection', async () => {
+    const sent = loginTransport();
     const user = renderLogin();
-    await start(user, 'email');
-    const msg = await screen.findByText(/Si une adresse e-mail est enregistrée sur ce compte/);
-    expect(msg).toHaveTextContent('Pensez à regarder dans les courriers indésirables.');
-    expect(msg).not.toHaveTextContent('690');
-    expect(sent).toEqual([{ phone: '+237690000002', channel: 'email' }]);
-    const input = screen.getByLabelText('Code reçu par e-mail');
-    await waitFor(() => expect(input).toHaveFocus());
-    expect(input).toHaveAccessibleDescription(/Si une adresse e-mail est enregistrée/);
-    expect(screen.getByRole('button', { name: 'Modifier' }).closest('#login-sent')).toBeNull();
+    await fill(user, '+237 6 90 00 00 02', 'demo-motdepasse');
+    expect(await screen.findByText('Tableau atteint')).toBeInTheDocument();
+    expect(sent).toEqual([{ identifier: '+237690000002', password: 'demo-motdepasse' }]);
+    expect(session.isAuthenticated).toBe(true);
   });
 
-  it('renvoi : garde le canal e-mail, desactive pendant le delai, annonce « Nouveau code envoye »', async () => {
-    const sent = spyTransport({ retryAfter: 5 });
+  it('prefixe 00 converti en +, adresse e-mail nettoyee et mise en minuscules', async () => {
+    const sent = loginTransport(BAD);
     const user = renderLogin();
-    await start(user, 'email');
-    expect(await screen.findByRole('button', { name: 'Renvoyer le code dans 5 s' })).toBeDisabled();
-    await advance(5200);
-    await user.click(await screen.findByRole('button', { name: 'Renvoyer le code' }));
+    await fill(user, '00237690000002', 'x');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.clear(screen.getByLabelText('Téléphone ou e-mail'));
+    await user.type(screen.getByLabelText('Téléphone ou e-mail'), ' Aicha@Exemple.ORG ');
+    await user.click(screen.getByRole('button', { name: 'Se connecter' }));
     await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toEqual({ phone: '+237690000002', channel: 'email' });
-    await waitFor(() => expect(screen.getAllByRole('status').some((n) => n.textContent === 'Nouveau code envoyé.')).toBe(true));
+    expect(sent[0]).toMatchObject({ identifier: '+237690000002' });
+    expect(sent[1]).toMatchObject({ identifier: 'aicha@exemple.org' });
   });
 
-  it('bascule de canal : SMS vers e-mail puis retour, attente dans le libelle', async () => {
-    const sent = spyTransport({ retryAfter: 5 });
+  it('numero sans indicatif : refuse a l ecran, aucun pays suppose, rien n est envoye', async () => {
+    const sent = loginTransport();
     const user = renderLogin();
-    await start(user, 'sms');
-    expect(await screen.findByRole('button', { name: 'Recevoir plutôt par e-mail (dans 5 s)' })).toBeDisabled();
-    await advance(5200);
-    await user.click(await screen.findByRole('button', { name: 'Recevoir plutôt par e-mail' }));
-    expect(await screen.findByText(/Si une adresse e-mail est enregistrée/)).toBeInTheDocument();
-    await advance(5200);
-    await user.click(await screen.findByRole('button', { name: 'Recevoir plutôt par SMS' }));
-    expect(await screen.findByText(/Code envoyé par SMS/)).toBeInTheDocument();
-    expect(sent).toEqual([{ phone: '+237690000002' }, { phone: '+237690000002', channel: 'email' }, { phone: '+237690000002' }]);
+    await fill(user, '690000002', 'demo-motdepasse');
+    expect(await screen.findByRole('alert')).toHaveTextContent('indicatif du pays');
+    const id = screen.getByLabelText('Téléphone ou e-mail');
+    expect(id).toHaveAttribute('aria-invalid', 'true');
+    expect(id).toHaveAccessibleDescription(/indicatif du pays/);
+    expect(sent).toHaveLength(0);
   });
 
-  it('429 au renvoi : alerte unique, renvoi ET bascule bloques le temps indique, canal inchange', async () => {
-    const sent = spyTransport({ retryAfter: 1, failFrom: 2, failAfterS: 600 });
+  it('mot de passe vide : message sur le champ, rien n est envoye', async () => {
+    const sent = loginTransport();
     const user = renderLogin();
-    await start(user, 'email');
-    await advance(1200);
-    await user.click(await screen.findByRole('button', { name: 'Renvoyer le code' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Trop de demandes de code pour ce numéro. Réessayez dans 10 min.');
-    expect(screen.getAllByRole('alert')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Renvoyer le code dans 10 min' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Recevoir plutôt par SMS (dans 10 min)' })).toBeDisabled();
-    expect(sent).toHaveLength(2);
-    expect(sent[1]).toEqual({ phone: '+237690000002', channel: 'email' });
-    expect(screen.getByText(/Si une adresse e-mail est enregistrée/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Téléphone ou e-mail'), '+237690000002');
+    await user.click(screen.getByRole('button', { name: 'Se connecter' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Saisissez votre mot de passe.');
+    expect(sent).toHaveLength(0);
   });
 
-  it('429 sans retry_after_s : attente de 60 s par defaut', async () => {
-    spyTransport({ retryAfter: 1, failFrom: 2 });
+  it('401 : un seul message neutre, le texte du serveur n est pas affiche', async () => {
+    loginTransport(BAD);
     const user = renderLogin();
-    await start(user, 'sms');
-    await advance(1200);
-    await user.click(await screen.findByRole('button', { name: 'Renvoyer le code' }));
-    expect(await screen.findByRole('button', { name: 'Renvoyer le code dans 60 s' })).toBeDisabled();
+    await fill(user, '+237690000002', 'faux');
+    const a = await screen.findByRole('alert');
+    expect(a).toHaveTextContent('Identifiant ou mot de passe incorrect. Pas encore de mot de passe ? Utilisez « Mot de passe oublié ».');
+    expect(a).not.toHaveTextContent('brut du serveur');
+    expect(session.isAuthenticated).toBe(false);
   });
 
-  it('« Modifier » efface l erreur de demande', async () => {
-    spyTransport({ retryAfter: 1, failFrom: 2, failAfterS: 600 });
+  it('403 e-mail non confirme', async () => {
+    loginTransport(() => apiError(403, 'FORBIDDEN', 'AUTH-EMAIL-UNVERIFIED'));
     const user = renderLogin();
-    await start(user, 'sms');
-    await advance(1200);
-    await user.click(await screen.findByRole('button', { name: 'Renvoyer le code' }));
-    await screen.findByRole('alert');
-    await user.click(screen.getByRole('button', { name: 'Modifier' }));
-    expect(screen.queryByRole('alert')).toBeNull();
+    await fill(user, '+237690000002', 'bon');
+    expect(await screen.findByRole('alert')).toHaveTextContent('adresse e-mail n’est pas encore confirmée');
   });
 
-  it('429 puis « Modifier » : « Recevoir le code » reste bloque ; changer le numero le debloque', async () => {
-    spyTransport({ retryAfter: 1, failFrom: 2, failAfterS: 600 });
+  it('403 compte inactif', async () => {
+    loginTransport(() => apiError(403, 'FORBIDDEN', 'AUTH-ACCOUNT-INACTIVE'));
     const user = renderLogin();
-    await start(user, 'sms');
-    await advance(1200);
-    await user.click(await screen.findByRole('button', { name: 'Renvoyer le code' }));
-    await screen.findByRole('alert');
-    await user.click(screen.getByRole('button', { name: 'Modifier' }));
-    expect(screen.getByRole('button', { name: 'Recevoir le code (dans 10 min)' })).toBeDisabled();
-    await user.type(screen.getByLabelText('Numéro de téléphone'), '1');
-    expect(screen.getByRole('button', { name: 'Recevoir le code' })).toBeEnabled();
+    await fill(user, '+237690000002', 'bon');
+    expect(await screen.findByRole('alert')).toHaveTextContent('suspendu ou fermé');
   });
 
-  it('429 des la premiere demande : bouton bloque avec l attente', async () => {
-    const sent = spyTransport({ failFrom: 1, failAfterS: 90 });
+  it('429 : bouton desactive avec le delai, lien « oublie » reste actif, reprise apres le delai', async () => {
+    loginTransport((n) => (n === 1 ? apiError(429, 'RATE_LIMITED', 'AUTH-RATE', { retry_after_s: 90 }) : BAD()));
     const user = renderLogin();
-    await start(user, 'sms');
-    expect(await screen.findByRole('button', { name: 'Recevoir le code (dans 2 min)' })).toBeDisabled();
-    expect(sent).toHaveLength(1);
+    await fill(user, '+237690000002', 'x');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Trop d’essais. Réessayez dans 2 min.');
+    expect(screen.getByRole('button', { name: 'Se connecter (dans 2 min)' })).toBeDisabled();
+    expect(screen.getByRole('link', { name: 'Mot de passe oublié ?' })).toBeVisible();
+    await advance(31_000);
+    expect(screen.getByRole('button', { name: 'Se connecter (dans 59 s)' })).toBeDisabled();
+    await advance(60_000);
+    expect(await screen.findByRole('button', { name: 'Se connecter' })).toBeEnabled();
   });
 
-  it('en anglais : tous les textes de l ecran passent par les cles', async () => {
+  it('429 sans retry_after_s : 60 s par defaut', async () => {
+    loginTransport(() => json(429, { error: { code: 'RATE_LIMITED', message: 'x' } }));
+    const user = renderLogin();
+    await fill(user, '+237690000002', 'x');
+    expect(await screen.findByRole('button', { name: 'Se connecter (dans 60 s)' })).toBeDisabled();
+  });
+
+  it('AUTH-BUSY : service sollicite, attente de 5 s', async () => {
+    loginTransport(() => apiError(429, 'RATE_LIMITED', 'AUTH-BUSY', { retry_after_s: 5 }));
+    const user = renderLogin();
+    await fill(user, '+237690000002', 'x');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Le service est très sollicité. Réessayez dans 5 s.');
+    expect(screen.getByRole('button', { name: 'Se connecter (dans 5 s)' })).toBeDisabled();
+  });
+
+  it('erreur serveur : message generique', async () => {
+    loginTransport(() => json(500, { error: { code: 'SERVER_ERROR', message: 'boom' } }));
+    const user = renderLogin();
+    await fill(user, '+237690000002', 'x');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Connexion impossible pour le moment.');
+  });
+
+  it('?reset=1 annonce le succes ; ?expired=1 annonce la session expiree', () => {
+    loginTransport();
+    renderLogin('/admin/login?reset=1&expired=1');
+    const statuses = screen.getAllByRole('status').map((n) => n.textContent);
+    expect(statuses).toEqual(expect.arrayContaining(['Votre mot de passe est enregistré. Connectez-vous avec.', 'Votre session a expiré. Reconnectez-vous pour continuer.']));
+  });
+
+  it('en anglais : tous les textes passent par les cles', () => {
     setLocale('en');
-    const sent = spyTransport();
-    const user = renderLogin();
+    loginTransport();
+    renderLogin();
     expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Phone number'), '690000002');
-    await user.click(screen.getByRole('radio', { name: 'Receive the code by e-mail' }));
-    await user.click(screen.getByRole('button', { name: 'Receive the code' }));
-    expect(await screen.findByText(/If an e-mail address is registered on this account/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Code received by e-mail')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Receive by SMS instead/ })).toBeInTheDocument();
-    expect(sent).toEqual([{ phone: '+237690000002', channel: 'email' }]);
+    expect(screen.getByLabelText('Phone or e-mail')).toBeInTheDocument();
+    expect(screen.getByLabelText('Password')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Forgot your password?' })).toBeInTheDocument();
   });
 });
 
-describe('mock otp/request', () => {
-  const call = (body: unknown) => mockTransport('POST', '/v1/auth/otp/request', { headers: {}, body: JSON.stringify(body) });
-  it('meme reponse pour sms et e-mail, 422 pour un canal inconnu', async () => {
-    const a: unknown = await (await call({ phone: '+237690000002' })).json();
-    const b: unknown = await (await call({ phone: '+237690000002', channel: 'email' })).json();
-    expect(b).toEqual(a);
-    expect((await call({ phone: '+237690000002', channel: 'pigeon' })).status).toBe(422);
+describe('mock /auth/login', () => {
+  const call = (body: unknown) => mockTransport('POST', '/v1/auth/login', { headers: {}, body: JSON.stringify(body) });
+  it('422 sans champ, 401 mot de passe faux, 429 apres 5 echecs, 200 forme du contrat', async () => {
+    expect((await call({})).status).toBe(422);
+    for (let i = 0; i < 5; i++) expect((await call({ identifier: '+237690000011', password: 'faux' })).status).toBe(401);
+    expect((await call({ identifier: '+237690000011', password: 'faux' })).status).toBe(429);
+    const ok = await call({ identifier: '+237690000002', password: 'demo-motdepasse' });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ token_type: 'Bearer', expires_in: 900 });
   });
 });
