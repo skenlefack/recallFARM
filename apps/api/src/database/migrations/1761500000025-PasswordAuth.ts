@@ -23,12 +23,20 @@ export class PasswordAuth1761500000025 implements MigrationInterface {
   name = 'PasswordAuth1761500000025';
 
   async up(q: QueryRunner): Promise<void> {
+    // Both presence checks first, before any change: a refusal leaves the schema untouched.
+    const kept = await q.query(`SELECT to_regclass('${PASSWORD_BACKUP_SCHEMA}.users_password') AS t`);
+    const tokensKept = await q.query(`SELECT to_regclass('${PASSWORD_BACKUP_SCHEMA}.auth_link_tokens') AS t`);
+    if (tokensKept[0]?.t) {
+      const live = await q.query(`SELECT to_regclass('public.auth_link_tokens') AS t`);
+      if (live[0]?.t) {
+        throw new Error(`PasswordAuth : ${PASSWORD_BACKUP_SCHEMA}.auth_link_tokens (sauvegarde d'un down precedent) ET public.auth_link_tokens existent : rien n'est change. Comparer les deux tables, garder celle qui convient (DROP de l'autre ou RENAME), puis relancer.`);
+      }
+    }
     await q.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash text`);
     await q.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at timestamptz`);
     await q.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified_at timestamptz`);
 
     // Values kept by a previous down come back first; the back-fill only fills what is still empty.
-    const kept = await q.query(`SELECT to_regclass('${PASSWORD_BACKUP_SCHEMA}.users_password') AS t`);
     if (kept[0]?.t) {
       await q.query(
         `UPDATE users u SET password_hash = b.password_hash, password_changed_at = b.password_changed_at, phone_verified_at = b.phone_verified_at
@@ -40,12 +48,7 @@ export class PasswordAuth1761500000025 implements MigrationInterface {
     await q.query(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_password_hash_format_ck`);
     await q.query(`ALTER TABLE users ADD CONSTRAINT users_password_hash_format_ck CHECK (password_hash IS NULL OR password_hash ~ '^\\$[a-z0-9-]+\\$')`);
 
-    const tokensKept = await q.query(`SELECT to_regclass('${PASSWORD_BACKUP_SCHEMA}.auth_link_tokens') AS t`);
     if (tokensKept[0]?.t) {
-      const live = await q.query(`SELECT to_regclass('public.auth_link_tokens') AS t`);
-      if (live[0]?.t) {
-        throw new Error(`PasswordAuth : ${PASSWORD_BACKUP_SCHEMA}.auth_link_tokens (sauvegarde d'un down precedent) ET public.auth_link_tokens existent : rien n'est change. Comparer les deux tables, garder celle qui convient (DROP de l'autre ou RENAME), puis relancer.`);
-      }
       await q.query(`ALTER TABLE ${PASSWORD_BACKUP_SCHEMA}.auth_link_tokens SET SCHEMA public`);
     } else {
       await q.query(`CREATE TABLE auth_link_tokens (
