@@ -531,8 +531,7 @@ describe('accounts:password-link (la vraie commande, sur la base jetable)', () =
     expect(run(['--phone', PROD_LIKE, '--attest-phone']).status).toBe(64); // sans --execute
     const without = run(['--phone', PROD_LIKE, '--execute', '--operator', 'Ops E2E']);
     expect(without.stdout).toContain('403');
-    await reset(tokenOf(without.stdout.split('
-').find((l) => l.startsWith('https://')) as string), 'admin-sans-attestation-1').expect(200);
+    await reset(tokenOf(without.stdout.split('\n').find((l) => l.startsWith('https://')) as string), 'admin-sans-attestation-1').expect(200);
     const refused = await login(PROD_LIKE, 'admin-sans-attestation-1').expect(403);
     expect(refused.body.error.details.rule).toBe('AUTH-EMAIL-UNVERIFIED');
     const attested = run(['--phone', PROD_LIKE, '--execute', '--operator', 'Ops E2E', '--attest-phone']);
