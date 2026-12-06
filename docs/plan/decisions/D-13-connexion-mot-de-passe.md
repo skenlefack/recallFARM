@@ -3,6 +3,7 @@
 - **Date** : 2026-12-06
 - **Décideur** : propriétaire du produit (PO), décision écrite transmise par l'orchestrateur.
 - **Statut** : **TRANCHÉE**. Contrat : `docs/contracts/auth-mot-de-passe.openapi.json` 0.1.0 ; ADR : `docs/adr/ADR-020-mots-de-passe-et-liens-par-e-mail.md`.
+- **`apps/api/openapi.json`** : non modifié à dessein. Le contrôle CI « Contrat OpenAPI à jour » le régénère depuis le code (`npm run openapi && git diff --exit-code`) : des routes écrites à la main avant leur code rendraient la CI rouge. Le fragment y est fusionné par `export-openapi.ts` dans le commit qui livre les routes (BE-MDP-03 ; `mergeFragment` refuse une opération absente, vérifié).
 - **Exigences** : EF-AUT-01 (connexion ; le dossier v2.2 dit « par code » : à mettre à jour), EF-CON-01 (consentements à l'inscription), EF-ABO-01 / RG-ABO-01 (essai, inchangés).
 
 ## Contexte

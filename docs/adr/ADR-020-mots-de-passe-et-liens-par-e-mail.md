@@ -29,7 +29,7 @@ suivante ; un autre algorithme s'ajoute par son préfixe (`$argon2id$`…) sans 
 revoir avec un coffre). Identifiant inconnu : calcul sur un haché factice créé au démarrage (même durée). **Charge** : sémaphore de
 2 calculs simultanés par processus, file de 20 au plus, au-delà 429 `AUTH-BUSY` (`retry_after_s` 5) ; `UV_THREADPOOL_SIZE=8`. Objectif
 p95 des routes qui hachent (`login`, `register`, `reset`, `me/password`) : **< 800 ms**, écart écrit à l'objectif général de 300 ms ;
-paramètres confirmés par une mesure sur le serveur de production (BE-MDP-02 ; viser 100 à 250 ms par calcul).
+paramètres confirmés par une mesure sur le serveur de production (BE-MDP-02 ; viser 100 à 250 ms par calcul ; Q-MDP-09).
 
 **P — Politique.** Longueur **8 à 128 caractères** (points de code après NFKC ; 512 octets UTF-8 au plus). Aucune règle de composition,
 aucune expiration, espaces et tout caractère imprimable admis, rien n'est tronqué ni nettoyé. Refus : les mots de passe de
@@ -97,6 +97,6 @@ up, down, up dans `migrations.e2e-spec.ts`.
 ## Conséquences
 - `/v1/auth/otp/*` reste (déprécié) pour les anciennes applications et la récupération des comptes sans e-mail (D-13).
 - Postmark limité à `@recallfarm.com` : seule la commande d'exploitation fonctionne pour de vrais comptes jusqu'à l'approbation.
-- La boîte mail donne la main sur le compte (D-12, risque déjà accepté) : second facteur des rôles de plateforme à prévoir (Q-MDP-09).
+- La boîte mail donne la main sur le compte (D-12, risque déjà accepté) : second facteur des rôles de plateforme à prévoir (Q-MDP-07).
 - Le numéro d'un compte créé sur le site n'est pas prouvé (Q-MDP-01).
 - Dossier v2.2 à mettre à jour : 01 EF-AUT-01, RG-AUT-01 ; 02 E01, E02 ; 03 `users`, `auth_link_tokens` ; 05 §1.
