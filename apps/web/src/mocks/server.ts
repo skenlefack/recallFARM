@@ -89,6 +89,9 @@ function userFromToken(t: string | null): MockUser | null {
 on('POST', '/auth/otp/request', ({ body }) => {
   const phone = String((body as { phone?: string })?.phone ?? '').replace(/\s/g, '');
   if (!/^\+?\d{9,15}$/.test(phone)) throw new HttpError(422, 'VALIDATION_ERROR', 'Numéro invalide.', { phone: 'format invalide' });
+  const channel = (body as { channel?: string })?.channel;
+  if (channel !== undefined && channel !== 'sms' && channel !== 'email') throw new HttpError(422, 'VALIDATION_ERROR', 'Canal invalide.', { channel: 'sms ou email' });
+  // Meme reponse dans tous les cas : rien ne revele si le compte ou l'e-mail existe.
   return { sent: true, retry_after_s: 30, dev_code: DEV_CODE };
 }, false);
 
