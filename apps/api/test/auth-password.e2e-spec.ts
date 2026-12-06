@@ -299,6 +299,10 @@ describe('POST /v1/auth/password/forgot', () => {
     const links: Array<string | undefined> = [];
     for (let i = 0; i < 5; i++) links.push((await forgot(id).expect(202)).body.dev_link);
     expect(links.map((l) => !!l)).toEqual([true, true, true, false, false]);
+    // Au dela de la limite, le lien deja envoye (le 3e) n'est PAS revoque : un tiers ne peut pas l'annuler en insistant.
+    const open = await sql(`SELECT 1 FROM auth_link_tokens t JOIN users u ON u.id = t.user_id WHERE u.email = $1 AND t.consumed_at IS NULL AND t.revoked_at IS NULL`, [id]);
+    expect(open).toHaveLength(1);
+    await reset(tokenOf(links[2] as string), 'lien-apres-la-limite-1').expect(200);
     const ip = nextIp();
     for (let i = 0; i < 10; i++) await forgot(`x${i}@exemple-ferme.cm`, ip).expect(202);
     await forgot('x11@exemple-ferme.cm', ip).expect(429);

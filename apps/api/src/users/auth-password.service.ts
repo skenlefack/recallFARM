@@ -137,7 +137,9 @@ export class AuthPasswordService {
     const to = user && !INACTIVE.includes(user.account_status) && isEmailAddress(user.email) && deliverable ? user.email : null;
     const send = underLimits && budget && to !== null;
     const { token, hash } = newLinkToken();
-    const owner = user && to ? user.id : randomUUID();
+    // Over a limit, the open link of the real account is NOT revoked (a third party would otherwise cancel the e-mailed link by spamming): same
+    // statements on a random owner, which matches no row.
+    const owner = send && user ? user.id : randomUUID();
     await this.ds.transaction(async (em) => {
       await em.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE user_id = $1 AND purpose = 'password_reset' AND consumed_at IS NULL AND revoked_at IS NULL`, [owner]);
       await em.query(
