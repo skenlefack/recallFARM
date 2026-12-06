@@ -2916,6 +2916,7 @@
               "enum": [
                 "sms",
                 "whatsapp",
+                "email",
                 "ussd",
                 "payment"
               ],
@@ -5071,6 +5072,15 @@
       },
       "OtpRequestDto": {
         "properties": {
+          "channel": {
+            "default": "sms",
+            "description": "Canal du code : sms (defaut) ou email (adresse du compte de ce numero). La reponse est la meme dans tous les cas : elle ne dit ni si le compte existe ni s'il a une adresse. Sans compte ou sans adresse, rien n'est envoye.",
+            "enum": [
+              "sms",
+              "email"
+            ],
+            "type": "string"
+          },
           "phone": {
             "example": "+237690000001",
             "type": "string"
@@ -5078,6 +5088,30 @@
         },
         "required": [
           "phone"
+        ],
+        "type": "object"
+      },
+      "OtpRequestView": {
+        "properties": {
+          "dev_code": {
+            "description": "Developpement seulement (OTP_DEV_ECHO, interdit en production) : le code, quand un vrai code a ete emis",
+            "example": "123456",
+            "type": "string"
+          },
+          "retry_after_s": {
+            "description": "Secondes avant de proposer un nouvel envoi",
+            "example": 60,
+            "type": "integer"
+          },
+          "sent": {
+            "description": "Toujours true (meme sans compte, sans adresse, ou code leurre)",
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent",
+          "retry_after_s"
         ],
         "type": "object"
       },
@@ -7854,7 +7888,8 @@
               "enum": [
                 "sms",
                 "whatsapp",
-                "push"
+                "push",
+                "email"
               ],
               "type": "string"
             }
@@ -11294,6 +11329,13 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtpRequestView"
+                }
+              }
+            },
             "description": ""
           }
         },

@@ -40,6 +40,7 @@ const ENV = {
   OPERATEUR_CLIENT_ID: 'cid',
   OPERATEUR_CLIENT_SECRET: 'csecret',
   OPERATEUR_WEBHOOK_SECRET: 'whsecret',
+  POSTMARK_SERVER_TOKEN: 'pm-token-factice',
 };
 
 describe('template helpers', () => {
@@ -325,7 +326,9 @@ describe('providers configuration validation', () => {
     expect(file.summary()).toEqual([
       { name: 'agregateur_exemple', label: expect.any(String), channels: ['sms', 'ussd', 'payment'], routed_for: ['sms', 'ussd', 'payment:orange_money'] },
       { name: 'operateur_oauth_exemple', label: expect.any(String), channels: ['payment'], routed_for: ['payment:mtn_momo'] },
+      { name: 'postmark', label: expect.any(String), channels: ['email'], routed_for: ['email'] },
     ]);
+    expect(file.route('email')).toBe('postmark');
     expect(() => ConnectorRegistry.fromEnv({ PROVIDERS_CONFIG_FILE: '/nope/providers.json' })).toThrow(/illisible/);
   });
 });

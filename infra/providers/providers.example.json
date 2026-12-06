@@ -125,10 +125,35 @@
           "status_map": { "SUCCESSFUL": "confirme", "FAILED": "echoue", "PENDING": "en_attente" }
         }
       }
+    },
+    "postmark": {
+      "label": "Postmark (e-mail : codes de connexion)",
+      "base_url": "https://api.postmarkapp.com",
+      "email": {
+        "from": "no-reply@recallfarm.com",
+        "send": {
+          "method": "POST",
+          "url": "/email",
+          "format": "json",
+          "timeout_ms": 10000,
+          "headers": { "Accept": "application/json", "X-Postmark-Server-Token": "${env:POSTMARK_SERVER_TOKEN}" },
+          "body": {
+            "From": "{{from}}",
+            "To": "{{to}}",
+            "Subject": "{{subject}}",
+            "TextBody": "{{text}}",
+            "MessageStream": "outbound",
+            "Metadata": { "message_id": "{{message_id}}" }
+          },
+          "success": { "http": [200], "path": "ErrorCode", "equals": [0] },
+          "result": { "ref": "MessageID", "error_code": ["ErrorCode"], "error_message_paths": ["Message"] }
+        }
+      }
     }
   },
   "routing": {
     "sms": "agregateur_exemple",
+    "email": "postmark",
     "ussd": "agregateur_exemple",
     "payment": { "orange_money": "agregateur_exemple", "mtn_momo": "operateur_oauth_exemple" }
   }

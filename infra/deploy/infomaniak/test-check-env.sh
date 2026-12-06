@@ -72,6 +72,20 @@ expect_refuse_add() { # nom ligne motif
   { good; echo "$2"; } > "$T/$1"; run "$T/$1"
   [ "$rc" = 1 ] || ko "$1 : doit etre refuse (rc=$rc) : $out"; echo "$out" | grep -q -- "$3" || ko "$1 : motif '$3' absent : $out"; echo "[test] ok : $1 refuse"
 }
+add_ok email_connector 'EMAIL_PROVIDER=connector'
+add_ok email_from 'EMAIL_FROM=no-reply@recallfarm.com'
+add_ok email_limites 'OTP_EMAIL_PER_24H=20'
+expect_refuse_add email_provider_smtp 'EMAIL_PROVIDER=smtp' 'EMAIL_PROVIDER'
+expect_refuse_add email_from_nom 'EMAIL_FROM=RecallFarm <no-reply@recallfarm.com>' 'EMAIL_FROM'
+expect_refuse_add email_1h_zero 'OTP_EMAIL_PER_1H=0' 'OTP_EMAIL_PER_1H : entier'
+expect_refuse_add email_1h_sup_24h 'OTP_EMAIL_PER_1H=11' 'ne peut pas depasser'
+expect_refuse_add email_1h_sup_defaut 'OTP_EMAIL_PER_1H=7' 'ne peut pas depasser'
+{ good; echo 'EMAIL_PROVIDER=simulator'; } > "$T/email_sim_prod"; run "$T/email_sim_prod"
+[ "$rc" = 0 ] && echo "$out" | grep -q "EMAIL_PROVIDER n'est pas connector en production" || ko "email_sim_prod : accepte avec avertissement attendu (rc=$rc) : $out"; echo "[test] ok : EMAIL_PROVIDER=simulator en production accepte avec avertissement"
+{ good; echo 'EMAIL_PROVIDER=connector'; } > "$T/email_conn_prod"; run "$T/email_conn_prod"
+[ "$rc" = 0 ] && ! echo "$out" | grep -q "EMAIL_PROVIDER n'est pas connector" || ko "email_conn_prod : aucun avertissement attendu (rc=$rc) : $out"; echo "[test] ok : EMAIL_PROVIDER=connector en production sans avertissement"
+expect_refuse_add email_24h_texte 'OTP_EMAIL_PER_24H=dix' 'OTP_EMAIL_PER_24H'
+expect_refuse_add postmark_dans_env 'POSTMARK_SERVER_TOKEN=pm-0123456789abcdef' 'connectors.env'
 add_ok grace_72 'PAYMENT_SECRET_GRACE_H=72'
 add_ok grace_0 'PAYMENT_SECRET_GRACE_H=0'
 expect_refuse_add grace_73 'PAYMENT_SECRET_GRACE_H=73' 'PAYMENT_SECRET_GRACE_H'
