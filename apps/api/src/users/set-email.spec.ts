@@ -70,7 +70,7 @@ describe('accounts:set-email', () => {
     const o = await setAccountEmail(db, { phone: ADMIN.phone, email: 'Serge.K@Mail-Exemple.CM', execute: true, operator: 'ops-1' });
     expect(o.status).toBe('updated');
     expect(rows[0].email).toBe('serge.k@mail-exemple.cm');
-    expect(sqls()).toEqual(['BEGIN', 'SELECT', 'SELECT', 'UPDATE', 'INSERT', 'COMMIT']);
+    expect(sqls()).toEqual(['BEGIN', 'SELECT', 'SELECT', 'UPDATE', 'UPDATE', 'INSERT', 'COMMIT']);
     const audit = calls.find((c) => c.sql.startsWith('INSERT INTO audit_log'));
     expect(audit?.sql).toContain("'users', $1, 'update', NULL, 'exploitation'");
     expect(audit?.params).toEqual([ADMIN.id, JSON.stringify({ field: 'email', replaced: false, source: 'accounts:set-email', operator: 'ops-1' })]);

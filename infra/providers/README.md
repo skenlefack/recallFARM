@@ -266,7 +266,7 @@ https://postmarkapp.com/developer/api/email-api et https://postmarkapp.com/devel
 
 - `POST https://api.postmarkapp.com/email`, en-tetes `Accept: application/json` et
   `X-Postmark-Server-Token: ${env:POSTMARK_SERVER_TOKEN}` (jeton dans `connectors.env`, jamais ici).
-- Corps : `From`, `To`, `Subject`, `TextBody`, `MessageStream: "outbound"`, `Metadata.message_id`
+- Corps : `From`, `To`, `Subject`, `TextBody`, `MessageStream: "outbound"`, `TrackLinks: "None"` (liens non reecrits : les liens de mot de passe portent leur jeton dans le fragment), `Metadata.message_id`
   (notre identifiant de message, pour retrouver un envoi dans l'activite Postmark).
 - Succes : HTTP 200 **et** `ErrorCode` = 0 ; reference `MessageID`. Refus : `http_<code>:<ErrorCode>`
   (`http_422:300` adresse ou contenu invalide, `http_422:406` destinataire desactive, `http_422:412`

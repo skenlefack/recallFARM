@@ -60,6 +60,22 @@ if printf '%s' "${e1:-5}" | grep -Eq '^[0-9]+$' && printf '%s' "${e24:-6}" | gre
 if [ "$(val NODE_ENV)" = production ] && [ "$ep" != connector ]; then
   echo "ATTENTION : EMAIL_PROVIDER n'est pas connector en production : aucun code de connexion ne part par e-mail (leurres). Voir DEPLOIEMENT 8.1" >&2
 fi
+# Connexion par mot de passe (D-13, ADR-020) : memes regles que l'API au demarrage (config.ts), vues avant le deploiement.
+# PUBLIC_APP_URL : adresse des pages de lien (/compte/nouveau-mot-de-passe#t=...) ; absente, l'API retomberait sur http://localhost:8080 dans les e-mails.
+if [ "$(val NODE_ENV)" = production ]; then
+  printf '%s' "$(val PUBLIC_APP_URL)" | grep -Eq '^https://[^/ ]+' || err "PUBLIC_APP_URL absent ou pas en https (obligatoire en production : les liens de mot de passe y renvoient et le jeton ne doit jamais passer en clair)"
+  ! printf '%s' "$(val PUBLIC_APP_URL)" | grep -Eiq '^https://([^/]*\.)?(example|exemple)\.' || err "PUBLIC_APP_URL est une valeur d'exemple (example.*) : mettre le vrai domaine du site"
+fi
+[ "$(low AUTH_DEV_ECHO_LINKS)" != true ] || err "AUTH_DEV_ECHO_LINKS=true : le lien de reinitialisation serait renvoye par l'API (n'importe qui prendrait le compte d'un identifiant connu)"
+case "$(low OTP_EMAIL_ENABLED)" in ''|true|false|1|0|yes|no|on|off) ;; *) err "OTP_EMAIL_ENABLED : true ou false (canal e-mail des codes ; false des que les administrateurs ont un mot de passe, DEPLOIEMENT 8.2)" ;; esac
+bounded_int() { # nom min max
+  local v; v=$(val "$1"); [ -z "$v" ] && return
+  printf '%s' "$v" | grep -Eq '^[0-9]+$' && [ "$v" -ge "$2" ] && [ "$v" -le "$3" ] || err "$1 : entier de $2 a $3"
+}
+bounded_int AUTH_SCRYPT_LN 14 17
+bounded_int AUTH_SCRYPT_P 1 16
+bounded_int AUTH_HASH_CONCURRENCY 1 16
+bounded_int AUTH_HASH_QUEUE 0 1000
 # Le jeton du fournisseur d'e-mail est un secret de connecteur : dans infra/providers/connectors.env, jamais dans .env (non transmis a l'API).
 [ -z "$(val POSTMARK_SERVER_TOKEN)" ] || err "POSTMARK_SERVER_TOKEN dans .env : le mettre dans infra/providers/connectors.env (seul fichier de secrets des connecteurs lu par l'API)"
 # Agregateurs de paiement (ADR-017 D2, D3) : aucune valeur secrete dans .env, mais des garde-fous sur ce qui elargit la surface.

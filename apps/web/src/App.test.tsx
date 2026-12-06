@@ -24,10 +24,19 @@ describe('Routage de l’application', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Vérifier un certificat de vaccination' })).toBeInTheDocument();
   });
 
+  it('/compte/nouveau-mot-de-passe est une page publique (hors console) ; /admin/mot-de-passe-oublie aussi, sans session', async () => {
+    setTransport(mockTransport);
+    const a = renderApp(<App />, '/compte/nouveau-mot-de-passe');
+    expect(await screen.findByRole('heading', { name: 'Ouvrez le lien reçu' }, { timeout: 5000 })).toBeInTheDocument();
+    a.unmount();
+    renderApp(<App />, '/admin/mot-de-passe-oublie');
+    expect(await screen.findByRole('heading', { name: 'Mot de passe oublié' }, { timeout: 5000 })).toBeInTheDocument();
+  });
+
   it('/admin sans session renvoie vers la connexion', async () => {
     setTransport(mockTransport);
     renderApp(<App />, '/admin/rappels');
-    expect(await screen.findByLabelText('Numéro de téléphone', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByLabelText('Téléphone ou e-mail', {}, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it('l’accueil public s’affiche sans charger l’administration', () => {

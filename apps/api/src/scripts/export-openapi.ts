@@ -3,14 +3,22 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { readFileSync, writeFileSync } from 'fs';
 import { dirname, resolve } from 'path';
-import { fileRefsOf, mergeFragment, OpenApiDoc } from './openapi-fragments';
+import { fileRefsOf, mergeFragment, OpenApiDoc, pickOperations } from './openapi-fragments';
 
 /**
  * Writes apps/api/openapi.json without a database (OPENAPI_EXPORT=true → TypeORM manual initialisation).
  * Output is deterministic: sorted keys, no timestamps, OpenAPI 3.1 nullable conversion.
  * The payment aggregators' views the decorators do not describe come from the contract fragment (A-02-bis, openapi-fragments.ts).
  */
-const PAYMENT_FRAGMENT = resolve(__dirname, '../../../../docs/contracts/paiement-agregateurs.openapi.json');
+const CONTRACTS = resolve(__dirname, '../../../../docs/contracts');
+const PAYMENT_FRAGMENT = resolve(CONTRACTS, 'paiement-agregateurs.openapi.json');
+/**
+ * D-13 (ADR-020): fragment of the password sign-in. Phase 1 (console) implements these operations; register, email/verify, email/resend
+ * (phase 2) and me/email (phase 3) join this list in the commit that delivers their routes (mergeFragment refuses an operation the code lacks).
+ */
+const AUTH_FRAGMENT = resolve(CONTRACTS, 'auth-mot-de-passe.openapi.json');
+const AUTH_OPERATIONS: ReadonlySet<string> = new Set(['post /v1/auth/login', 'post /v1/auth/password/forgot', 'post /v1/auth/password/reset', 'post /v1/me/password']);
+
 function sortDeep(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortDeep);
   if (v && typeof v === 'object') {
@@ -48,10 +56,14 @@ async function main() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.register(), { logger: ['error'], abortOnError: false });
   configureApp(app);
   const generated = to31(buildOpenApi(app)) as OpenApiDoc;
-  const fragment = JSON.parse(readFileSync(PAYMENT_FRAGMENT, 'utf8')) as OpenApiDoc;
-  // The schema files the fragment refers to (the descriptor), read beside it and inlined as components.
-  const files = Object.fromEntries(fileRefsOf(fragment).map((f) => [f, JSON.parse(readFileSync(resolve(dirname(PAYMENT_FRAGMENT), f), 'utf8')) as unknown]));
-  const doc = mergeFragment(generated, fragment, files) as Record<string, unknown>;
+  // The schema files a fragment refers to (the payment descriptor), read beside it and inlined as components.
+  const merge = (current: OpenApiDoc, path: string, only?: ReadonlySet<string>): OpenApiDoc => {
+    const whole = JSON.parse(readFileSync(path, 'utf8')) as OpenApiDoc;
+    const fragment = only ? pickOperations(whole, only) : whole;
+    const files = Object.fromEntries(fileRefsOf(fragment).map((f) => [f, JSON.parse(readFileSync(resolve(dirname(path), f), 'utf8')) as unknown]));
+    return mergeFragment(current, fragment, files);
+  };
+  const doc = merge(merge(generated, PAYMENT_FRAGMENT), AUTH_FRAGMENT, AUTH_OPERATIONS) as Record<string, unknown>;
   doc.openapi = '3.1.0';
   const out = resolve(__dirname, '../../openapi.json');
   writeFileSync(out, `${JSON.stringify(sortDeep(to31(doc)), null, 2)}\n`);

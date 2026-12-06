@@ -58,7 +58,7 @@ describe('migration AdminNotifications (022)', () => {
     const u = await user(['ops']);
     await db.query(`INSERT INTO admin_notifications (recipient_id, action, entity, reason) VALUES ($1, 'arret_global', 'payment_routing', 'garde')`, [u]);
     const undone = await undoThrough(ds, 'AdminNotifications1761500000022');
-    expect(undone).toEqual(['AdminNotifications1761500000022']);
+    expect(undone).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025']);
     expect(await exists('public', 'admin_notifications')).toBe(false);
     expect(await exists(PAYMENT_BACKUP_SCHEMA, 'admin_notifications')).toBe(true);
     expect(await index('users_platform_staff_idx')).toBe(false);
@@ -67,7 +67,7 @@ describe('migration AdminNotifications (022)', () => {
     expect(await index('users_platform_staff_idx')).toBe(true);
     expect((await one(`SELECT reason FROM admin_notifications WHERE recipient_id = $1`, [u])).reason).toBe('garde');
     // a second cycle: the copy left by the first is replaced, nothing breaks
-    expect(await undoThrough(ds, 'AdminNotifications1761500000022')).toEqual(['AdminNotifications1761500000022']);
+    expect(await undoThrough(ds, 'AdminNotifications1761500000022')).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025']);
     await ds.runMigrations({ transaction: 'each' });
     expect((await one(`SELECT count(*)::int AS n FROM admin_notifications WHERE recipient_id = $1`, [u])).n).toBe(1);
   });
@@ -93,7 +93,7 @@ describe('index payments_manual_refund_ref_uq (021, BE-A02-7)', () => {
     // an AUTOMATIC refund carrying the same string is not a manual reference
     await pay({ refund: { id: 'x', status: 'rembourse', external_ref: 'REF-X' } });
     const undone = await undoThrough(ds, 'PaymentAggregators1761500000021');
-    expect(undone).toEqual(['PaymentAggregators1761500000021', 'AdminNotifications1761500000022']);
+    expect(undone).toEqual(['PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025']);
     expect(await index('payments_manual_refund_ref_uq')).toBe(false);
     expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     expect(await index('payments_manual_refund_ref_uq')).toBe(true);
@@ -101,12 +101,12 @@ describe('index payments_manual_refund_ref_uq (021, BE-A02-7)', () => {
 });
 
 describe('guard of the numbering of the migrations', () => {
-  it('the timestamps are unique and increase in the order of the list; 022 follows 021', () => {
+  it('the timestamps are unique and increase in the order of the list; 022 follows 021, 025 follows 022 (023 and 024 are in feat/P1.4-donnees, not merged: Q-MDP-08)', () => {
     /* eslint-disable-next-line @typescript-eslint/no-var-requires */
     const { MIGRATIONS } = require('../src/database/data-source');
     const stamps = (MIGRATIONS as Array<{ name: string }>).map((m) => Number(/(\d{13})$/.exec(m.name)![1]));
     expect(new Set(stamps).size).toBe(stamps.length);
     expect([...stamps].sort((a, b) => a - b)).toEqual(stamps);
-    expect(stamps.slice(-2)).toEqual([1761500000021, 1761500000022]);
+    expect(stamps.slice(-3)).toEqual([1761500000021, 1761500000022, 1761500000025]);
   });
 });

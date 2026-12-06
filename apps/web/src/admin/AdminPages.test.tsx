@@ -14,7 +14,7 @@ describe('Console : redirection et navigation', () => {
   it('sans session, renvoie vers la connexion en gardant la page demandee', async () => {
     setTransport(mockTransport);
     open('/admin/rappels');
-    expect(await screen.findByLabelText('Numéro de téléphone')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Téléphone ou e-mail')).toBeInTheDocument();
   });
 
   it('adresse inconnue : ecran « introuvable » avec retour au tableau de bord', async () => {

@@ -143,6 +143,7 @@
             "Subject": "{{subject}}",
             "TextBody": "{{text}}",
             "MessageStream": "outbound",
+            "TrackLinks": "None",
             "Metadata": { "message_id": "{{message_id}}" }
           },
           "success": { "http": [200], "path": "ErrorCode", "equals": [0] },

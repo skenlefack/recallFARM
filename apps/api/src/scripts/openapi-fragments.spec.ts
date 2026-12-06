@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { componentNameOf, fileRefsOf, fragmentOperations, mergeFragment as merge, OpenApiDoc } from './openapi-fragments';
+import { componentNameOf, fileRefsOf, fragmentOperations, mergeFragment as merge, OpenApiDoc, pickOperations } from './openapi-fragments';
 
 const CONTRACTS = resolve(__dirname, '../../../../docs/contracts');
 const fragment = JSON.parse(readFileSync(resolve(CONTRACTS, 'paiement-agregateurs.openapi.json'), 'utf8')) as OpenApiDoc;
@@ -84,5 +84,30 @@ describe('mergeFragment (A-02-bis, ADR-017)', () => {
     const bad = JSON.parse(JSON.stringify(fragment)) as OpenApiDoc;
     (bad.paths['/v1/admin/notifications'].get as { responses: Record<string, unknown> }).responses['200'] = { description: 'x', content: { 'application/json': { schema: { $ref: 'schemas/x.json' } } } };
     expect(() => mergeFragment(bare(), bad)).toThrow(/non fusionnable/);
+  });
+});
+
+describe('pickOperations (D-13: a contract delivered in phases)', () => {
+  const auth = JSON.parse(readFileSync(resolve(CONTRACTS, 'auth-mot-de-passe.openapi.json'), 'utf8')) as OpenApiDoc;
+  const PHASE_1 = new Set(['post /v1/auth/login', 'post /v1/auth/password/forgot', 'post /v1/auth/password/reset', 'post /v1/me/password']);
+
+  it('keeps only the named operations; the merge of the others is no longer required, and only the schemas they reach are copied', () => {
+    const picked = pickOperations(auth, PHASE_1);
+    expect(fragmentOperations(picked).map((o) => `${o.method} ${o.path}`).sort()).toEqual([...PHASE_1].sort());
+    const doc: OpenApiDoc = { openapi: '3.1.0', paths: {}, components: { schemas: {} } };
+    for (const key of PHASE_1) {
+      const [method, path] = key.split(' ');
+      doc.paths[path] = { [method]: { responses: { 200: { description: '' } } } };
+    }
+    const out = merge(doc, picked);
+    expect(out.components.schemas.AuthRateLimitedErrorView).toBeDefined();
+    expect(out.components.schemas.PasswordPolicyErrorView).toBeDefined();
+    expect(out.components.schemas.EmailVerifiedView).toBeUndefined(); // reached only by email/verify (phase 2)
+    // the whole fragment still refuses an operation the code does not expose
+    expect(() => merge(doc, auth)).toThrow(/absent du document genere/);
+  });
+
+  it('refuses a name the fragment does not describe (a typo must not drop an operation silently)', () => {
+    expect(() => pickOperations(auth, new Set(['post /v1/auth/logn']))).toThrow(/absente du fragment/);
   });
 });

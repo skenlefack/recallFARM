@@ -70,7 +70,10 @@ import { SyncService } from './sync/sync.service';
 import { AdminAnalyticsController } from './analytics/analytics.controller';
 import { AnalyticsService } from './analytics/analytics.service';
 import { AggregationService } from './analytics/aggregation.service';
+import { AuthLimits } from './users/auth-limits';
+import { AuthPasswordService } from './users/auth-password.service';
 import { AuthService } from './users/auth.service';
+import { PasswordHasher } from './users/password-hasher.service';
 import { RetentionService } from './users/retention.service';
 import { AuthController, DataRegistryController, MeController } from './users/users.controller';
 import { UsersService } from './users/users.service';
@@ -174,7 +177,7 @@ export class MessagingModule {}
 })
 export class BillingModule {}
 
-@Module({ providers: [UsersService, AuthService, RetentionService], controllers: [AuthController, MeController, DataRegistryController], exports: [UsersService] })
+@Module({ providers: [UsersService, AuthService, AuthPasswordService, AuthLimits, PasswordHasher, RetentionService], controllers: [AuthController, MeController, DataRegistryController], exports: [UsersService] })
 export class UsersModule {}
 
 @Module({ providers: [AnalyticsService, AggregationService], controllers: [AdminAnalyticsController], exports: [AnalyticsService] })

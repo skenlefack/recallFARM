@@ -83,6 +83,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // Les envois de SMS partent apres la reponse (setImmediate) : attendre qu'ils soient journalises avant de fermer la base, sinon
+  // TypeORM logue apres la fin des tests ("Cannot log after tests are done") et jest sort en code 1.
+  for (let i = 0; i < 50; i++) {
+    if (!(await sql("SELECT 1 FROM outbound_messages WHERE status = 'en_file' LIMIT 1")).length) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  await flushSms();
   await app?.close();
 });
 

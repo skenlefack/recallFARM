@@ -633,6 +633,10 @@
     text-decoration: underline;
     font-size: inherit;
   }
+  .pw-toggle {
+    align-self: flex-start;
+    font-size: 13px;
+  }
   .link-btn:disabled {
     color: var(--text-disabled);
     text-decoration: none;

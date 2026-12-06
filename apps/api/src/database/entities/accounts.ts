@@ -15,6 +15,12 @@ export class User {
   @Column('boolean', { default: true }) has_smartphone: boolean;
   @Column('boolean', { default: false }) analytics_opt_out: boolean;
   @Column('timestamptz', { nullable: true }) last_active_at: Date | null;
+  /** Versioned scrypt string (D-13, ADR-020). Never selected by default: read it with an explicit query, never serialise it. */
+  @Column('text', { nullable: true, select: false }) password_hash: string | null;
+  /** A session (access token) issued before this date is refused by the guard. */
+  @Column('timestamptz', { nullable: true }) password_changed_at: Date | null;
+  /** Proof of the phone number (a login code, D-13). */
+  @Column('timestamptz', { nullable: true }) phone_verified_at: Date | null;
   @CreateDateColumn({ type: 'timestamptz' }) created_at: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at: Date;
   @DeleteDateColumn({ type: 'timestamptz', nullable: true }) deleted_at: Date | null;
