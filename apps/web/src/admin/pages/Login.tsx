@@ -3,11 +3,13 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
-import { api } from '../../api/endpoints';
+import { api, type OtpChannel } from '../../api/endpoints';
 import { LogoMark } from '../../components/Logo';
 import { phone as fmtPhone } from '../../lib/format';
 import { useDocumentTitle } from '../../pages/public/SiteChrome';
+import { t } from '../../lib/i18n';
 import { useAuth } from '../auth';
+import '../loginI18n';
 import { useSessionState } from '../useSession';
 
 const DEMO = [
@@ -35,6 +37,7 @@ export default function Login() {
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [devCode, setDevCode] = useState<string | null>(null);
+  const [channel, setChannel] = useState<OtpChannel>('sms');
   const [wait, setWait] = useState(0);
   const [phoneErr, setPhoneErr] = useState<string | null>(null);
   const codeRef = useRef<HTMLInputElement>(null);
@@ -46,8 +49,9 @@ export default function Login() {
   }, [wait]);
 
   const req = useMutation({
-    mutationFn: (p: string) => api.requestOtp(p),
-    onSuccess: (r) => {
+    mutationFn: (v: { phone: string; channel: OtpChannel }) => api.requestOtp(v.phone, v.channel),
+    onSuccess: (r, v) => {
+      setChannel(v.channel);
       setDevCode(r.dev_code ?? null);
       setWait(r.retry_after_s ?? 30);
       setStep('code');
@@ -75,7 +79,7 @@ export default function Login() {
       return;
     }
     setPhoneErr(null);
-    req.mutate(p);
+    req.mutate({ phone: p, channel });
   }
   function submitCode(e: FormEvent) {
     e.preventDefault();
@@ -122,7 +126,7 @@ export default function Login() {
           )}
           {step === 'phone' ? (
             <form onSubmit={submitPhone} noValidate className="stack">
-              <p className="muted">Nous envoyons un code à usage unique par SMS. Pas de mot de passe à retenir.</p>
+              <p className="muted">{t('login.intro')}</p>
               <div className="field">
                 <label htmlFor="login-phone">Numéro de téléphone</label>
                 <input
@@ -144,8 +148,17 @@ export default function Login() {
                   </span>
                 )}
               </div>
+              <fieldset className="login-channel">
+                <legend>{t('login.channel.legend')}</legend>
+                {(['sms', 'email'] as const).map((c) => (
+                  <label key={c} className="login-channel-opt">
+                    <input type="radio" name="login-channel" value={c} checked={channel === c} onChange={() => setChannel(c)} />
+                    <span>{t(`login.channel.${c}`)}</span>
+                  </label>
+                ))}
+              </fieldset>
               <button type="submit" className="btn btn-primary btn-lg" disabled={req.isPending}>
-                {req.isPending ? 'Envoi du code…' : 'Recevoir le code'}
+                {req.isPending ? t('login.sending') : 'Recevoir le code'}
               </button>
               {import.meta.env.VITE_MOCK === '1' && (
                 <div className="demo-accounts">
@@ -162,8 +175,8 @@ export default function Login() {
             </form>
           ) : (
             <form onSubmit={submitCode} noValidate className="stack">
-              <p className="muted">
-                Code envoyé au <b>{fmtPhone(normalizePhone(phone))}</b>.{' '}
+              <p className="muted" role="status" aria-live="polite">
+                {channel === 'email' ? t('login.sent.email') : t('login.sent.sms', { phone: fmtPhone(normalizePhone(phone)) })}{' '}
                 <button type="button" className="link-btn" onClick={() => (setStep('phone'), setCode(''), verify.reset())}>
                   Modifier
                 </button>
@@ -174,7 +187,7 @@ export default function Login() {
                 </p>
               )}
               <div className="field">
-                <label htmlFor="login-code">Code reçu par SMS</label>
+                <label htmlFor="login-code">{t(`login.code.${channel}`)}</label>
                 <input
                   ref={codeRef}
                   id="login-code"
@@ -198,9 +211,22 @@ export default function Login() {
               <button type="submit" className="btn btn-primary btn-lg" disabled={verify.isPending || code.length < 4}>
                 {verify.isPending ? 'Vérification…' : 'Se connecter'}
               </button>
-              <button type="button" className="link-btn" disabled={wait > 0 || req.isPending} onClick={() => req.mutate(normalizePhone(phone))}>
+              <button type="button" className="link-btn" disabled={wait > 0 || req.isPending} onClick={() => req.mutate({ phone: normalizePhone(phone), channel })}>
                 {wait > 0 ? `Renvoyer le code dans ${wait} s` : 'Renvoyer le code'}
               </button>
+              <button
+                type="button"
+                className="link-btn"
+                disabled={wait > 0 || req.isPending}
+                onClick={() => req.mutate({ phone: normalizePhone(phone), channel: channel === 'sms' ? 'email' : 'sms' })}
+              >
+                {channel === 'sms' ? t('login.switch.toEmail') : t('login.switch.toSms')}
+              </button>
+              {reqErr && (
+                <span className="field-err" role="alert">
+                  {reqErr}
+                </span>
+              )}
             </form>
           )}
         </div>
