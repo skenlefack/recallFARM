@@ -4,6 +4,8 @@
  * envoye, MEME reponse ; jamais le budget SMS des numeros sans compte ; memes limites IP / numero que le SMS ; limite par adresse.
  * Contrat : OtpRequestDto.channel et la reponse OtpRequestView de apps/api/openapi.json.
  */
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { Logger } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
@@ -11,7 +13,6 @@ import { KvService } from '../common/kv.service';
 import { config, reloadConfig } from '../config';
 import { OtpCode, User } from '../database/entities';
 import { MetricsService } from '../metrics/metrics.service';
-import { check, OPENAPI, response } from '../../test/openapi-contract';
 import { AuthService, OTP_EMAIL_FALLBACK } from './auth.service';
 import { OtpRequestDto } from './users.controller';
 
@@ -81,13 +82,31 @@ const errorCode = (p: Promise<unknown>) =>
     (e: { response?: { error?: { code?: string } } }) => e.response?.error?.code,
   );
 
+type Schema = { $ref?: string; type?: string; enum?: string[]; default?: string; required?: string[]; properties?: Record<string, Schema> };
+const OPENAPI = JSON.parse(readFileSync(join(__dirname, '..', '..', 'openapi.json'), 'utf8')) as {
+  paths: Record<string, Record<string, { responses: Record<string, { content?: Record<string, { schema: Schema }> }> }>>;
+  components: { schemas: Record<string, Schema> };
+};
+const deref = (s: Schema): Schema => (s.$ref ? OPENAPI.components.schemas[s.$ref.replace('#/components/schemas/', '')] : s);
+/** Differences between an answer and the documented schema of an object (required, no undocumented key, scalar types). */
+function conform(value: Record<string, unknown>, schema: Schema): string[] {
+  const s = deref(schema);
+  const errs = (s.required ?? []).filter((k) => !(k in value)).map((k) => `${k}: requis`);
+  for (const [k, v] of Object.entries(value)) {
+    const p = s.properties?.[k];
+    if (!p) errs.push(`${k}: non documente`);
+    else if (p.type === 'integer' ? !Number.isInteger(v) : typeof v !== p.type) errs.push(`${k}: type ${typeof v}, attendu ${p.type}`);
+  }
+  return errs;
+}
+
 const WITH_EMAIL = { phone: '+237690000101', email: 'serge.k@mail-exemple.cm' };
 const NO_EMAIL = { phone: '+237690000102', email: null };
 const STRANGER = '+237690000199';
 
 describe('POST /auth/otp/request : contrat (openapi.json)', () => {
   it('OtpRequestDto.channel : "sms" | "email", facultatif, defaut "sms" ; phone seul requis', () => {
-    const dto = OPENAPI.components.schemas.OtpRequestDto as { properties: Record<string, { enum?: string[]; default?: string }>; required: string[] };
+    const dto = OPENAPI.components.schemas.OtpRequestDto as Required<Pick<Schema, 'properties' | 'required'>>;
     expect(dto.properties.channel.enum).toEqual(['sms', 'email']);
     expect(dto.properties.channel.default).toBe('sms');
     expect(dto.required).toEqual(['phone']);
@@ -105,8 +124,13 @@ describe('POST /auth/otp/request : contrat (openapi.json)', () => {
     process.env.OTP_DEV_ECHO = 'true';
     reloadConfig();
     const { svc } = build({ accounts: [WITH_EMAIL] });
-    const schema = response('/v1/auth/otp/request', 'post', '200');
-    for (const a of [await svc.requestOtp(WITH_EMAIL.phone, '41.0.0.1', 'email'), await svc.requestOtp(STRANGER, '41.0.0.1', 'email')]) expect(check(a, schema)).toEqual([]);
+    const schema = OPENAPI.paths['/v1/auth/otp/request'].post.responses['200'].content?.['application/json'].schema as Schema;
+    expect(schema.$ref).toBe('#/components/schemas/OtpRequestView');
+    expect(deref(schema).required).toEqual(['sent', 'retry_after_s']);
+    const answers = [await svc.requestOtp(WITH_EMAIL.phone, '41.0.0.1', 'email'), await svc.requestOtp(STRANGER, '41.0.0.1', 'email')];
+    expect(answers[0]).toHaveProperty('dev_code');
+    for (const a of answers) expect(conform(a as Record<string, unknown>, schema)).toEqual([]);
+    expect(conform({ sent: true, retry_after_s: 60, email: 'x' }, schema)).toEqual(['email: non documente']);
   });
 });
 
