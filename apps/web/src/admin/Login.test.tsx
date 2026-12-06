@@ -193,6 +193,27 @@ describe('OTP login : canal du code', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('429 puis « Modifier » : « Recevoir le code » reste bloque ; changer le numero le debloque', async () => {
+    spyTransport({ retryAfter: 1, failFrom: 2, failAfterS: 600 });
+    const user = renderLogin();
+    await start(user, 'sms');
+    await advance(1200);
+    await user.click(await screen.findByRole('button', { name: 'Renvoyer le code' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: 'Modifier' }));
+    expect(screen.getByRole('button', { name: 'Recevoir le code (dans 10 min)' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Numéro de téléphone'), '1');
+    expect(screen.getByRole('button', { name: 'Recevoir le code' })).toBeEnabled();
+  });
+
+  it('429 des la premiere demande : bouton bloque avec l attente', async () => {
+    const sent = spyTransport({ failFrom: 1, failAfterS: 90 });
+    const user = renderLogin();
+    await start(user, 'sms');
+    expect(await screen.findByRole('button', { name: 'Recevoir le code (dans 2 min)' })).toBeDisabled();
+    expect(sent).toHaveLength(1);
+  });
+
   it('en anglais : tous les textes de l ecran passent par les cles', async () => {
     setLocale('en');
     const sent = spyTransport();

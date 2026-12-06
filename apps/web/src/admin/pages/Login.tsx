@@ -151,7 +151,7 @@ export default function Login() {
                   autoComplete="tel"
                   placeholder="+237 6 90 00 00 02"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => (setPhone(e.target.value), setWait(0))}
                   aria-invalid={!!reqErr}
                   aria-describedby={reqErr ? 'login-phone-err' : undefined}
                   autoFocus
@@ -171,8 +171,8 @@ export default function Login() {
                   </label>
                 ))}
               </fieldset>
-              <button type="submit" className="btn btn-primary btn-lg" disabled={req.isPending}>
-                {req.isPending ? tl('login.sending') : tl('login.submit')}
+              <button type="submit" className="btn btn-primary btn-lg" disabled={req.isPending || wait > 0}>
+                {req.isPending ? tl('login.sending') : wait > 0 ? tl('login.submit.in', { d: waitText(wait) }) : tl('login.submit')}
               </button>
               {import.meta.env.VITE_MOCK === '1' && (
                 <div className="demo-accounts">
