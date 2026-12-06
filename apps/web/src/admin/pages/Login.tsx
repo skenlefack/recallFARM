@@ -7,9 +7,8 @@ import { api, type OtpChannel } from '../../api/endpoints';
 import { LogoMark } from '../../components/Logo';
 import { phone as fmtPhone } from '../../lib/format';
 import { useDocumentTitle } from '../../pages/public/SiteChrome';
-import { t } from '../../lib/i18n';
 import { useAuth } from '../auth';
-import '../loginI18n';
+import { tl } from '../loginI18n';
 import { useSessionState } from '../useSession';
 
 const DEMO = [
@@ -27,7 +26,7 @@ export function normalizePhone(raw: string): string {
 }
 
 export default function Login() {
-  useDocumentTitle('Connexion · RecallFarm');
+  useDocumentTitle(tl('login.title'));
   const [params] = useSearchParams();
   const next = safeNext(params.get('next'));
   const navigate = useNavigate();
@@ -40,6 +39,7 @@ export default function Login() {
   const [channel, setChannel] = useState<OtpChannel>('sms');
   const [wait, setWait] = useState(0);
   const [phoneErr, setPhoneErr] = useState<string | null>(null);
+  const [resent, setResent] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -49,9 +49,15 @@ export default function Login() {
   }, [wait]);
 
   const req = useMutation({
-    mutationFn: (v: { phone: string; channel: OtpChannel }) => api.requestOtp(v.phone, v.channel),
+    mutationFn: (v: { phone: string; channel: OtpChannel; again?: boolean }) => api.requestOtp(v.phone, v.channel),
+    onMutate: () => setResent(false),
+    onError: (e) => {
+      // 429 : on bloque renvoi et bascule le temps indique par le serveur (60 s a defaut).
+      if (e instanceof ApiError && e.code === 'RATE_LIMITED') setWait(Number(e.details?.retry_after_s) || 60);
+    },
     onSuccess: (r, v) => {
       setChannel(v.channel);
+      setResent(!!v.again);
       setDevCode(r.dev_code ?? null);
       setWait(r.retry_after_s ?? 30);
       setStep('code');
@@ -75,7 +81,7 @@ export default function Login() {
     const p = normalizePhone(phone);
     if (!/^\+\d{9,15}$/.test(p)) {
       req.reset();
-      setPhoneErr('Numéro au format international, par exemple +237 6 90 00 00 02.');
+      setPhoneErr(tl('login.phone.invalid'));
       return;
     }
     setPhoneErr(null);
@@ -87,13 +93,18 @@ export default function Login() {
     verify.mutate();
   }
 
+  const waitText = (s: number) => (s > 60 ? tl('login.wait.min', { n: String(Math.ceil(s / 60)) }) : tl('login.wait.s', { n: String(s) }));
   const rateMsg = (e: unknown) => {
     if (!(e instanceof ApiError) || e.code !== 'RATE_LIMITED') return null;
     const s = Number(e.details?.retry_after_s);
-    return `Trop de demandes de code pour ce numéro. Réessayez ${s > 0 ? `dans ${Math.ceil(s / 60)} min` : 'dans quelques minutes'}.`;
+    return tl('login.rate', { d: s > 0 ? waitText(s) : waitText(60) });
   };
-  const reqErr = phoneErr ?? rateMsg(req.error) ?? (req.error instanceof ApiError ? (req.error.fields?.phone ?? req.error.message) : req.error ? 'Envoi impossible. Réessayez.' : null);
-  const codeErr = verify.error instanceof ApiError ? (verify.error.fields?.code ?? verify.error.message) : verify.error ? 'Vérification impossible. Réessayez.' : null;
+  const reqErr = phoneErr ?? rateMsg(req.error) ?? (req.error instanceof ApiError ? (req.error.fields?.phone ?? req.error.message) : req.error ? tl('login.send.failed') : null);
+  const codeErr = verify.error instanceof ApiError ? (verify.error.fields?.code ?? verify.error.message) : verify.error ? tl('login.verify.failed') : null;
+  // Une seule alerte a la fois : l'erreur du code prime sur celle de la demande.
+  const reqAlert = codeErr ? null : reqErr;
+  const otherChannel: OtpChannel = channel === 'sms' ? 'email' : 'sms';
+  const switchLabel = tl(channel === 'sms' ? 'login.switch.toEmail' : 'login.switch.toSms');
 
   return (
     <div className="login">
@@ -103,8 +114,8 @@ export default function Login() {
           <span>RecallFarm</span>
         </div>
         <div className="login-pitch">
-          <p className="login-kicker">Espace d'administration</p>
-          <p className="login-big">Rappels, alertes et paramétrage de vos exploitations, au même endroit.</p>
+          <p className="login-kicker">{tl('login.kicker')}</p>
+          <p className="login-big">{tl('login.pitch')}</p>
         </div>
         <svg className="login-rings" viewBox="0 0 400 400">
           <circle cx="200" cy="200" r="190" fill="none" stroke="rgba(255,255,255,0.18)" />
@@ -116,19 +127,22 @@ export default function Login() {
       <main className="login-main">
         <div className="login-card">
           <Link to="/" className="login-back">
-            ← Retour au site
+            {tl('login.back')}
           </Link>
-          <h1>Se connecter</h1>
+          <h1>{tl('login.heading')}</h1>
+          <p className="sr-only" role="status" aria-live="polite">
+            {step === 'code' && resent ? tl('login.resent') : ''}
+          </p>
           {params.get('expired') && step === 'phone' && (
             <p className="notice notice-warn" role="status">
-              Votre session a expiré. Reconnectez-vous pour continuer.
+              {tl('login.expired')}
             </p>
           )}
           {step === 'phone' ? (
             <form onSubmit={submitPhone} noValidate className="stack">
-              <p className="muted">{t('login.intro')}</p>
+              <p className="muted">{tl('login.intro')}</p>
               <div className="field">
-                <label htmlFor="login-phone">Numéro de téléphone</label>
+                <label htmlFor="login-phone">{tl('login.phone.label')}</label>
                 <input
                   id="login-phone"
                   className="input input-lg"
@@ -149,16 +163,16 @@ export default function Login() {
                 )}
               </div>
               <fieldset className="login-channel">
-                <legend>{t('login.channel.legend')}</legend>
+                <legend>{tl('login.channel.legend')}</legend>
                 {(['sms', 'email'] as const).map((c) => (
                   <label key={c} className="login-channel-opt">
                     <input type="radio" name="login-channel" value={c} checked={channel === c} onChange={() => setChannel(c)} />
-                    <span>{t(`login.channel.${c}`)}</span>
+                    <span>{tl(c === 'sms' ? 'login.channel.sms' : 'login.channel.email')}</span>
                   </label>
                 ))}
               </fieldset>
               <button type="submit" className="btn btn-primary btn-lg" disabled={req.isPending}>
-                {req.isPending ? t('login.sending') : 'Recevoir le code'}
+                {req.isPending ? tl('login.sending') : tl('login.submit')}
               </button>
               {import.meta.env.VITE_MOCK === '1' && (
                 <div className="demo-accounts">
@@ -175,19 +189,19 @@ export default function Login() {
             </form>
           ) : (
             <form onSubmit={submitCode} noValidate className="stack">
-              <p className="muted" role="status" aria-live="polite">
-                {channel === 'email' ? t('login.sent.email') : t('login.sent.sms', { phone: fmtPhone(normalizePhone(phone)) })}{' '}
-                <button type="button" className="link-btn" onClick={() => (setStep('phone'), setCode(''), verify.reset())}>
-                  Modifier
+              <p className="muted">
+                <span id="login-sent">{channel === 'email' ? tl('login.sent.email') : tl('login.sent.sms', { phone: fmtPhone(normalizePhone(phone)) })}</span>{' '}
+                <button type="button" className="link-btn" onClick={() => (setStep('phone'), setCode(''), verify.reset(), req.reset())}>
+                  {tl('login.edit')}
                 </button>
               </p>
               {devCode && (
                 <p className="notice notice-info" role="status">
-                  Mode développement : le code est <b className="mono">{devCode}</b>.
+                  {tl('login.dev')} <b className="mono">{devCode}</b>.
                 </p>
               )}
               <div className="field">
-                <label htmlFor="login-code">{t(`login.code.${channel}`)}</label>
+                <label htmlFor="login-code">{tl(channel === 'sms' ? 'login.code.sms' : 'login.code.email')}</label>
                 <input
                   ref={codeRef}
                   id="login-code"
@@ -200,7 +214,7 @@ export default function Login() {
                   value={code}
                   onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
                   aria-invalid={!!codeErr}
-                  aria-describedby={codeErr ? 'login-code-err' : undefined}
+                  aria-describedby={codeErr ? 'login-sent login-code-err' : 'login-sent'}
                 />
                 {codeErr && (
                   <span id="login-code-err" className="field-err" role="alert">
@@ -209,22 +223,22 @@ export default function Login() {
                 )}
               </div>
               <button type="submit" className="btn btn-primary btn-lg" disabled={verify.isPending || code.length < 4}>
-                {verify.isPending ? 'Vérification…' : 'Se connecter'}
+                {verify.isPending ? tl('login.verifying') : tl('login.verify')}
               </button>
-              <button type="button" className="link-btn" disabled={wait > 0 || req.isPending} onClick={() => req.mutate({ phone: normalizePhone(phone), channel })}>
-                {wait > 0 ? `Renvoyer le code dans ${wait} s` : 'Renvoyer le code'}
+              <button type="button" className="link-btn" disabled={wait > 0 || req.isPending} onClick={() => req.mutate({ phone: normalizePhone(phone), channel, again: true })}>
+                {wait > 0 ? tl('login.resend.in', { d: waitText(wait) }) : tl('login.resend')}
               </button>
               <button
                 type="button"
                 className="link-btn"
                 disabled={wait > 0 || req.isPending}
-                onClick={() => req.mutate({ phone: normalizePhone(phone), channel: channel === 'sms' ? 'email' : 'sms' })}
+                onClick={() => req.mutate({ phone: normalizePhone(phone), channel: otherChannel, again: true })}
               >
-                {channel === 'sms' ? t('login.switch.toEmail') : t('login.switch.toSms')}
+                {wait > 0 ? tl('login.switch.in', { label: switchLabel, d: waitText(wait) }) : switchLabel}
               </button>
-              {reqErr && (
+              {reqAlert && (
                 <span className="field-err" role="alert">
-                  {reqErr}
+                  {reqAlert}
                 </span>
               )}
             </form>
