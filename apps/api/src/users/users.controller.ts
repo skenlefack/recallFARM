@@ -7,12 +7,28 @@ import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLeng
 import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { config } from '../config';
-import { AuthService } from './auth.service';
+import { AuthService, OTP_CHANNELS, OtpChannel } from './auth.service';
 import { DATA_REGISTRY } from './data-registry';
 import { CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
 
 export class OtpRequestDto {
   @ApiProperty({ example: '+237690000001' }) @IsString() @MaxLength(20) phone: string;
+  @ApiPropertyOptional({
+    enum: OTP_CHANNELS,
+    default: 'sms',
+    description:
+      "Canal du code : sms (defaut) ou email (adresse du compte de ce numero). La reponse est la meme dans tous les cas : elle ne dit ni si le compte existe ni s'il a une adresse. Sans compte ou sans adresse, rien n'est envoye.",
+  })
+  @IsOptional()
+  @IsIn(OTP_CHANNELS)
+  channel?: OtpChannel;
+}
+
+/** Answer of POST /auth/otp/request: identical whatever the account, its address or the channel (no enumeration). */
+export class OtpRequestView {
+  @ApiProperty({ example: true, description: 'Toujours true (meme sans compte, sans adresse, ou code leurre)' }) sent: boolean;
+  @ApiProperty({ type: 'integer', example: 60, description: 'Secondes avant de proposer un nouvel envoi' }) retry_after_s: number;
+  @ApiPropertyOptional({ example: '123456', description: 'Developpement seulement (OTP_DEV_ECHO, interdit en production) : le code, quand un vrai code a ete emis' }) dev_code?: string;
 }
 
 export class OtpVerifyDto {
@@ -83,8 +99,9 @@ export class AuthController {
   @Throttle({ default: { limit: () => Math.max(10, Math.floor(config().throttleLimit / 30)), ttl: 60_000 } })
   @Post('otp/request')
   @HttpCode(200)
-  request(@Body() dto: OtpRequestDto, @Req() req: Request) {
-    return this.auth.requestOtp(dto.phone, req.ip);
+  @ApiOkResponse({ type: OtpRequestView })
+  request(@Body() dto: OtpRequestDto, @Req() req: Request): Promise<OtpRequestView> {
+    return this.auth.requestOtp(dto.phone, req.ip, dto.channel ?? 'sms');
   }
 
   @Public()
