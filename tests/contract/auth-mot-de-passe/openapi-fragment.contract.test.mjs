@@ -99,7 +99,7 @@ test('coherence avec apps/api/openapi.json : codes d erreur identiques (aucun co
 
 test('coherence avec le code : AuthTokensView a exactement les champs rendus par AuthService.issue (meme reponse que /otp/verify)', () => {
   const src = readFileSync(resolve(ROOT, 'apps/api/src/users/auth.service.ts'), 'utf8');
-  const m = /async issue\(user: User\) \{[\s\S]*?return \{([^}]*)\};/.exec(src);
+  const m = /async issue\(user: User(?:, em\?: EntityManager)?\) \{[\s\S]*?return \{([^}]*)\};/.exec(src);
   assert.ok(m, 'AuthService.issue introuvable : mettre a jour ce test et le contrat ensemble');
   const keys = m[1].split(',').map((p) => p.split(':')[0].trim()).filter(Boolean).sort();
   assert.deepEqual(keys, [...S.AuthTokensView.required].sort());
