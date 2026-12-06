@@ -220,7 +220,9 @@ describe('ports bound to S-01 (sealed box) and I-06 (validator)', () => {
         descriptor: { payment: { methods: { orange_money: {}, mtn_momo: {} } } },
       }),
     );
-    writeFileSync(join(dir, 'minimal.json'), JSON.stringify({ template: { code: 'minimal', version: '1.0.0' }, descriptor: {} }));
+    writeFileSync(join(dir, 'minimal.json'), JSON.stringify({ template: { code: 'minimal', version: '1.0.0' }, descriptor: { payment: {} } }));
+    // Messaging models (SMS, e-mail) share the directory but are not payment templates: never listed (revue P1.4 mineur 8).
+    writeFileSync(join(dir, 'courriel.json'), JSON.stringify({ template: { code: 'courriel', version: '1.0.0' }, descriptor: { email: { send: { url: '/email' } } } }));
     writeFileSync(join(dir, 'broken.json'), '{nope');
     writeFileSync(join(dir, 'readme.txt'), 'x');
     process.env.RF_TEST_TPL_KEY = 'super-secret-value-0123456789';

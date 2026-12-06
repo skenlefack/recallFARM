@@ -146,12 +146,18 @@ export interface SmsSpec {
  * E-mail channel of a connector (ADR-002): same request model, retry policy and refusal reading as `sms.send`
  * (`result.ref`, `result.error_code`, `result.error_message_paths`, `retry`, `unknown_http`); `segments`, `cost_minor`
  * and `currency` are refused (no per-part billing for an e-mail). Template variables: {{to}} (address), {{subject}},
- * {{text}}, {{from}} and {{message_id}}. The code knows only "email", never a provider.
+ * {{text}} (all three required in what is sent), {{from}} and {{message_id}}; `retry` needs `idempotent: true`. The code
+ * knows only "email", never a provider.
  */
 export interface EmailSpec {
   send: SmsSendSpec;
   /** Sender address sent as {{from}}; default: EMAIL_FROM. */
   from?: string;
+  /**
+   * true only when the provider documents de-duplication on the field carrying {{message_id}}: required for `send.retry`
+   * (an e-mail retried without it can arrive twice). Postmark documents none: no retry.
+   */
+  idempotent?: boolean;
 }
 
 /** Scalar value written for {{continue}} in a USSD response (e.g. true/false, "CON"/"END", "FC"/"FB"). */

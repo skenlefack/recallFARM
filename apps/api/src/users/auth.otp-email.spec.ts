@@ -34,6 +34,7 @@ interface Account {
   phone: string;
   email: string | null;
   locale?: string;
+  account_status?: string;
 }
 interface Sent {
   channel: string;
@@ -47,21 +48,22 @@ interface Sent {
   sensitive?: boolean;
 }
 
-function build(opts: { accounts?: Account[]; kv?: KvService; packTemplate?: string } = {}) {
+function build(opts: { accounts?: Account[]; kv?: KvService; packTemplates?: Record<string, string> } = {}) {
   const saves: Array<{ phone?: string; code_hash?: string }> = [];
   const sent: Sent[] = [];
   const templates: Array<[string, string, string]> = [];
-  const accounts = new Map((opts.accounts ?? []).map((a, i) => [a.phone, { id: `00000000-0000-4000-8000-00000000000${i}`, country: 'CM', locale: a.locale ?? 'fr', ...a }]));
+  const accounts = new Map((opts.accounts ?? []).map((a, i) => [a.phone, { id: `00000000-0000-4000-8000-00000000000${i}`, country: 'CM', locale: a.locale ?? 'fr', account_status: 'actif', ...a }]));
   const otpRepo = { save: async (o: { phone?: string }) => (saves.push(o), o) };
   const userRepo = { findOne: async ({ where }: { where: { phone: string } }) => accounts.get(where.phone) ?? null };
   const ds = { getRepository: (e: unknown) => (e === OtpCode ? otpRepo : e === User ? userRepo : {}) };
   const countryOfPhone = jest.fn(async () => 'CM');
   const params = {
     countryOfPhone,
-    resolveBase: async () => ({}),
+    resolveBase: async () => ({ objects: Object.fromEntries(Object.keys(opts.packTemplates ?? {}).map((l) => [`message_template:otp_email:email:${l}`, {}])) }),
     template: (_r: unknown, code: string, channel: string, lang: string) => {
       templates.push([code, channel, lang]);
-      return code === 'otp_email' ? opts.packTemplate : undefined;
+      // Like ParamsService.template: the requested language, else French.
+      return code === 'otp_email' ? (opts.packTemplates?.[lang] ?? opts.packTemplates?.fr) : undefined;
     },
   };
   const messaging = { send: async (m: Sent) => void sent.push(m) };
@@ -160,7 +162,7 @@ describe('AuthService.requestOtp : canal e-mail', () => {
     const m = sent[0];
     expect(m).toMatchObject({ channel: 'email', phone: WITH_EMAIL.phone, email: WITH_EMAIL.email, subject: 'Votre code RecallFarm', template_code: 'otp_email', lang: 'fr', sensitive: true });
     expect(m.user_id).toBe('00000000-0000-4000-8000-000000000000');
-    expect(m.text).toMatch(/^RecallFarm : votre code de connexion est \d{6}\. Il expire dans 10 minutes\. Si vous n'avez rien demandé, ignorez ce message\.$/);
+    expect(m.text).toMatch(/^RecallFarm : votre code de connexion est \d{6}\. Il expire dans 10 minutes\. Ne le donnez à personne, même à un agent RecallFarm\. Si vous n'avez rien demandé, ignorez ce message\.$/);
     expect(saves).toHaveLength(1);
     expect(await value(metrics, 'rf_otp_codes_total', { channel: 'email', outcome: 'sent' })).toBe(1);
     expect(lines().join('\n')).not.toContain(WITH_EMAIL.email);
@@ -183,11 +185,55 @@ describe('AuthService.requestOtp : canal e-mail', () => {
     await en.flush();
     expect(en.sent[0]).toMatchObject({ subject: OTP_EMAIL_FALLBACK.en.subject, lang: 'en' });
     expect(en.sent[0].text).toMatch(/^RecallFarm: your login code is \d{6}\./);
-    expect(en.templates).toContainEqual(['otp_email', 'email', 'en']);
-    const pack = build({ accounts: [WITH_EMAIL], packTemplate: 'Code {{code}} (pack)' });
+    expect(en.sent[0].text).toContain('Do not give it to anyone, not even a RecallFarm agent.');
+    const pack = build({ accounts: [WITH_EMAIL], packTemplates: { fr: 'Code {{code}} (pack)' } });
     await pack.svc.requestOtp(WITH_EMAIL.phone, '41.0.0.1', 'email');
     await pack.flush();
     expect(pack.sent[0].text).toMatch(/^Code \d{6} \(pack\)$/);
+    expect(pack.templates).toContainEqual(['otp_email', 'email', 'fr']);
+  });
+
+  it('modele de pack seulement en francais, compte anglophone : repli anglais complet (jamais un texte francais sous un objet anglais)', async () => {
+    const { svc, sent, flush, templates } = build({ accounts: [{ ...WITH_EMAIL, locale: 'en' }], packTemplates: { fr: 'Code {{code}} (pack fr)' } });
+    await svc.requestOtp(WITH_EMAIL.phone, '41.0.0.1', 'email');
+    await flush();
+    expect(sent[0]).toMatchObject({ subject: OTP_EMAIL_FALLBACK.en.subject, lang: 'en' });
+    expect(sent[0].text).toMatch(/^RecallFarm: your login code is \d{6}\./);
+    expect(templates).toEqual([]);
+    const en = build({ accounts: [{ ...WITH_EMAIL, locale: 'en' }], packTemplates: { fr: 'x', en: 'Code {{code}} (pack en)' } });
+    await en.svc.requestOtp(WITH_EMAIL.phone, '41.0.0.1', 'email');
+    await en.flush();
+    expect(en.sent[0].text).toMatch(/^Code \d{6} \(pack en\)$/);
+  });
+
+  it('compte non actif (provisoire, suspendu, cloture) : leurre, rien envoye, meme reponse', async () => {
+    const accounts = ['provisoire', 'suspendu', 'cloture'].map((st, i) => ({ phone: `+23769000030${i}`, email: `a${i}@exemple.cm`, account_status: st }));
+    const { svc, sent, flush, metrics } = build({ accounts });
+    for (const a of accounts) expect(await svc.requestOtp(a.phone, '41.0.0.1', 'email')).toEqual({ sent: true, retry_after_s: 60 });
+    await flush();
+    expect(sent).toEqual([]);
+    expect(await value(metrics, 'rf_otp_codes_total', { channel: 'email', outcome: 'decoy' })).toBe(3);
+  });
+
+  it('production avec EMAIL_PROVIDER=simulator : leurre (rien ne partirait), meme reponse ; avec connector : envoye', async () => {
+    // Une vraie configuration de production exige tous ses secrets : on fixe seulement les deux champs lus par le service sur la
+    // configuration en cache, rechargee ensuite (reloadConfig).
+    const cfg = config() as { production: boolean; emailProvider: string };
+    try {
+      cfg.production = true;
+      cfg.emailProvider = 'simulator';
+      const { svc, sent, flush, metrics } = build({ accounts: [WITH_EMAIL] });
+      expect(await svc.requestOtp(WITH_EMAIL.phone, '41.0.0.1', 'email')).toEqual({ sent: true, retry_after_s: 60 });
+      await flush();
+      expect(sent).toEqual([]);
+      expect(await value(metrics, 'rf_otp_codes_total', { channel: 'email', outcome: 'decoy' })).toBe(1);
+      cfg.emailProvider = 'connector';
+      await svc.requestOtp(WITH_EMAIL.phone, '41.0.0.1', 'email');
+      await flush();
+      expect(sent).toHaveLength(1);
+    } finally {
+      reloadConfig();
+    }
   });
 
   it('meme reponse (statut, corps) : compte avec adresse, compte sans adresse, numero sans compte, et en SMS', async () => {
@@ -299,6 +345,29 @@ describe('AuthService.requestOtp : canal e-mail', () => {
     expect(lines().join('\n')).not.toContain(WITH_EMAIL.email);
   });
 
+  it('meme travail dans tous les cas : autant d acces au compteur, un tirage de code ; cles poivrees, jamais l adresse ni son simple hachage', async () => {
+    const kv = new KvService();
+    const hits = jest.spyOn(kv, 'hit');
+    const { svc } = build({ accounts: [WITH_EMAIL, NO_EMAIL, { phone: '+237690000105', email: 'x@exemple.cm', account_status: 'suspendu' }], kv });
+    const crypto = await import('crypto');
+    const counts: number[] = [];
+    for (const phone of [WITH_EMAIL.phone, NO_EMAIL.phone, '+237690000105', STRANGER]) {
+      hits.mockClear();
+      await svc.requestOtp(phone, '41.0.0.1', 'email');
+      counts.push(hits.mock.calls.length);
+    }
+    expect(new Set(counts).size).toBe(1);
+    const keys = hits.mock.calls.map((c) => String(c[0]));
+    expect(keys.filter((k) => k.startsWith('otp:mail'))).toHaveLength(2);
+    const plain = crypto.createHash('sha256').update(WITH_EMAIL.email).digest('hex').slice(0, 32);
+    hits.mockClear();
+    await svc.requestOtp(WITH_EMAIL.phone, '41.0.0.1', 'email');
+    for (const k of hits.mock.calls.map((c) => String(c[0]))) {
+      expect(k).not.toContain('@');
+      expect(k).not.toContain(plain);
+    }
+  });
+
   it('series initialisees a 0 : codes par canal et motifs e-mail', async () => {
     const { metrics } = build();
     const text = await metrics.registry.metrics();
@@ -308,7 +377,7 @@ describe('AuthService.requestOtp : canal e-mail', () => {
 
   it('configuration : OTP_EMAIL_PER_1H/24H bornes, l heure ne depasse pas le jour, EMAIL_FROM et EMAIL_PROVIDER verifies', () => {
     expect(config().otpEmailPerHour).toBe(5);
-    expect(config().otpEmailPerDay).toBe(10);
+    expect(config().otpEmailPerDay).toBe(6);
     const bad = (k: string, v: string, msg: RegExp) => {
       const before = process.env[k];
       process.env[k] = v;
@@ -322,7 +391,7 @@ describe('AuthService.requestOtp : canal e-mail', () => {
     };
     bad('OTP_EMAIL_PER_1H', '0', /OTP_EMAIL_PER_1H invalide/);
     bad('OTP_EMAIL_PER_24H', 'dix', /OTP_EMAIL_PER_24H invalide/);
-    bad('OTP_EMAIL_PER_1H', '11', /OTP_EMAIL_PER_1H ne peut pas depasser OTP_EMAIL_PER_24H/);
+    bad('OTP_EMAIL_PER_1H', '7', /OTP_EMAIL_PER_1H ne peut pas depasser OTP_EMAIL_PER_24H/);
     bad('EMAIL_FROM', 'RecallFarm <no-reply@recallfarm.com>', /EMAIL_FROM invalide/);
     bad('EMAIL_PROVIDER', 'smtp', /emailProvider invalide/);
   });

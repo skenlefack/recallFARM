@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'crypto';
+import { isProductionEnv } from '../common/env';
 import { maskEmail } from '../common/text';
 import { config } from '../config';
 import { NamedSecret } from '../connectors/capture-redact';
@@ -88,7 +89,8 @@ export const EMAIL_PROVIDER = 'EMAIL_PROVIDER';
 @Injectable()
 export class SimulatorSmsProvider implements SmsProvider {
   readonly name = 'simulator';
-  readonly storesBody = true;
+  /** Bodies kept for the dev outbox only: never in production (a code would sit in the database). */
+  readonly storesBody = !isProductionEnv();
   private readonly logger = new Logger('SmsSimulator');
 
   async send(to: string, text: string): Promise<SendResult> {
@@ -141,7 +143,8 @@ export class SimulatorWhatsAppProvider implements WhatsAppProvider {
 @Injectable()
 export class SimulatorEmailProvider implements EmailProvider {
   readonly name = 'simulator';
-  readonly storesBody = true;
+  /** Bodies kept for the dev outbox only: never in production (a code would sit in the database). */
+  readonly storesBody = !isProductionEnv();
   private readonly logger = new Logger('EmailSimulator');
 
   async send(message: EmailMessage): Promise<SendResult> {
@@ -156,14 +159,17 @@ export class SimulatorEmailProvider implements EmailProvider {
  */
 export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
   readonly storesBody = false;
-  private readonly logger = new Logger('SmsConnector');
+  private readonly logger: Logger;
 
   constructor(
     private readonly client: ConnectorHttp,
     private readonly spec: SmsSpec,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
     private readonly now: () => number = Date.now,
-  ) {}
+    logContext = 'SmsConnector',
+  ) {
+    this.logger = new Logger(logContext);
+  }
 
   get name(): string {
     return this.client.name;
@@ -295,7 +301,7 @@ export class ConnectorEmailProvider implements EmailProvider {
     sleep?: (ms: number) => Promise<void>,
     now?: () => number,
   ) {
-    this.core = new ConnectorMessageProvider(client, { send: spec.send }, sleep, now);
+    this.core = new ConnectorMessageProvider(client, { send: spec.send }, sleep, now, 'EmailConnector');
   }
 
   get name(): string {

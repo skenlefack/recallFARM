@@ -10,7 +10,7 @@ import { AddressInfo } from 'net';
 import { resolve } from 'path';
 import { Logger } from '@nestjs/common';
 import { emailProviderFor } from '../modules';
-import { ConnectorEmailProvider, SimulatorEmailProvider } from '../notifications/providers';
+import { ConnectorEmailProvider, SimulatorEmailProvider, SimulatorSmsProvider } from '../notifications/providers';
 import { ConnectorConfigError, ConnectorRegistry, parseProvidersConfig } from './connector-registry';
 import { ConnectorSpec, ProvidersConfig } from './connector.types';
 import { sendBudgetMs } from './send-policy';
@@ -88,8 +88,46 @@ describe('E-mail channel: validation and adapter selection', () => {
   });
 
   it('a retry on the e-mail channel needs {{message_id}} in what is sent, as for SMS', () => {
-    const send = { ...model.descriptor.email!.send, body: { To: '{{to}}' }, retry: { max_attempts: 2 } };
-    expect(() => parseProvidersConfig(withEmail({ send }), env)).toThrow(/email\.send\.retry: \{\{message_id\}\} requis/);
+    const send = { ...model.descriptor.email!.send, body: { To: '{{to}}', Subject: '{{subject}}', TextBody: '{{text}}' }, retry: { max_attempts: 2 } };
+    expect(() => parseProvidersConfig(withEmail({ send, idempotent: true }), env)).toThrow(/email\.send\.retry: \{\{message_id\}\} requis/);
+  });
+
+  it('a retry on the e-mail channel is refused without an explicit "idempotent": true (an e-mail retried can arrive twice)', () => {
+    const send = { ...model.descriptor.email!.send, retry: { max_attempts: 2 } };
+    expect(() => parseProvidersConfig(withEmail({ send }), env)).toThrow(/email\.send\.retry: refuse sans "idempotent": true/);
+    expect(() => parseProvidersConfig(withEmail({ send, idempotent: false }), env)).toThrow(/refuse sans "idempotent": true/);
+    expect(() => parseProvidersConfig(withEmail({ send, idempotent: 'oui' }), env)).toThrow(/email\.idempotent: booleen attendu/);
+    expect(() => parseProvidersConfig(withEmail({ send, idempotent: true }), env)).not.toThrow();
+  });
+
+  it('the e-mail template must send {{to}}, {{subject}} and {{text}} (url, headers or emitted body)', () => {
+    const send = { ...model.descriptor.email!.send, body: { From: '{{from}}', TextBody: '{{text}}' } };
+    expect(() => parseProvidersConfig(withEmail({ send }), env)).toThrow(/email\.send: \{\{to\}\} requis/);
+    expect(() => parseProvidersConfig(withEmail({ send }), env)).toThrow(/email\.send: \{\{subject\}\} requis/);
+    // A GET body is never sent: the variables there do not count.
+    const get = { ...model.descriptor.email!.send, method: 'GET' };
+    expect(() => parseProvidersConfig(withEmail({ send: get }), env)).toThrow(/email\.send: \{\{text\}\} requis/);
+  });
+
+  it('EMAIL_PROVIDER not connector in production: the simulator, with one error at start-up; it never keeps bodies there', () => {
+    const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const nodeEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      const p = emailProviderFor(ConnectorRegistry.empty(), { emailProvider: 'simulator', emailFrom: '' });
+      expect(p).toBeInstanceOf(SimulatorEmailProvider);
+      expect(p.storesBody).toBe(false);
+      expect(new SimulatorSmsProvider().storesBody).toBe(false);
+      expect(errors.mock.calls.map((c: unknown[]) => String(c[0]))).toEqual([
+        "EMAIL_PROVIDER n'est pas connector en production : aucun e-mail ne part, les codes demandes par e-mail sont des leurres",
+      ]);
+      process.env.NODE_ENV = 'test';
+      expect(new SimulatorEmailProvider().storesBody).toBe(true);
+      expect(new SimulatorSmsProvider().storesBody).toBe(true);
+    } finally {
+      process.env.NODE_ENV = nodeEnv;
+      errors.mockRestore();
+    }
   });
 
   it('routing.email must name a connector that declares "email"', () => {
@@ -225,6 +263,8 @@ describe('Postmark model against a local fake server', () => {
       await p.send(MSG, { message_id: MESSAGE_ID });
       const lines = warn.mock.calls.map((c: unknown[]) => String(c[0]));
       expect(lines).toHaveLength(1);
+      // Logged under the e-mail connector context, not the SMS one.
+      expect(warn.mock.contexts[0]).toMatchObject({ context: 'EmailConnector' });
       expect(lines[0]).toMatch(new RegExp(`^postmark: message ${MESSAGE_ID} refuse \\(http_422:406\\) motif=`));
       for (const leak of [FAKE_TOKEN, TO, '482913']) expect(lines.join(' | ')).not.toContain(leak);
     } finally {

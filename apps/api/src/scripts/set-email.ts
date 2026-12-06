@@ -2,9 +2,9 @@ import { Client } from 'pg';
 import { describeOutcome, parseSetEmailArgs, setAccountEmail, SetEmailError, SetEmailInput } from '../users/set-email';
 
 /**
- * `npm run accounts:set-email -- --phone +2376XXXXXXXX --email prenom@domaine.tld [--execute]`
+ * `npm run accounts:set-email -- --phone +2376XXXXXXXX --email prenom@domaine.tld [--execute --operator <nom>]`
  * (`node dist/scripts/set-email.js ...` in the image, docs/DEPLOIEMENT.md "Donner une adresse e-mail a un compte").
- * Dry run without --execute. Output: account id and masks only (never the address in clear). Exit codes: 0 done (or dry run,
+ * Dry run without --execute: the address is shown in clear to check its spelling. With --execute: masks only. Exit codes: 0 done (or dry run,
  * or nothing to do), 64 usage, 2 refused (invalid number or address, no account, address taken), 1 unexpected error.
  * Runs with the application account (DATABASE_URL): users.email and audit_log only.
  */
@@ -14,7 +14,7 @@ async function main(): Promise<number> {
     input = parseSetEmailArgs(process.argv.slice(2));
   } catch (e) {
     // eslint-disable-next-line no-console
-    console.error(`${(e as Error).message}\nusage : accounts:set-email --phone <+E.164> --email <adresse> [--execute]`);
+    console.error(`${(e as Error).message}\nusage : accounts:set-email --phone <+E.164> --email <adresse> [--execute --operator <nom>]`);
     return 64;
   }
   const url = process.env.DATABASE_URL;

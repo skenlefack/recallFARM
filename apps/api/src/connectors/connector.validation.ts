@@ -143,7 +143,13 @@ function checkEmail(e: ConnectorSpec['email'], where: string, c: ConnectorSpec, 
     checkSendExtras(e.send, `${where}.send`, errs, c.auth);
     if (isObj(e.send.result))
       for (const k of ['segments', 'cost_minor', 'currency'] as const) if (e.send.result[k] !== undefined) errs.push(`${where}.send.result.${k}: sans objet pour un e-mail`);
+    // Without these three variables in what is really sent, the e-mail would leave without recipient, subject or code.
+    for (const v of ['to', 'subject', 'text']) if (!emitsVar(e.send, v)) errs.push(`${where}.send: {{${v}}} requis (url, en-tetes ou corps envoye)`);
+    // A retried e-mail is sent twice unless the provider de-duplicates on {{message_id}}: only when declared explicitly.
+    if (e.send.retry !== undefined && e.idempotent !== true)
+      errs.push(`${where}.send.retry: refuse sans "idempotent": true (le fournisseur doit dedoublonner sur {{message_id}}, a verifier dans sa documentation)`);
   }
+  if (e.idempotent !== undefined && typeof e.idempotent !== 'boolean') errs.push(`${where}.idempotent: booleen attendu`);
   if (e.from !== undefined && !isEmailAddress(e.from)) errs.push(`${where}.from: adresse e-mail simple attendue (ex. no-reply@domaine.tld)`);
 }
 

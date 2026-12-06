@@ -64,7 +64,7 @@ const setEmail = async (phone: string, email: string, execute: boolean) => {
   const c = new Client({ connectionString: appUrl(TEST_DB) });
   await c.connect();
   try {
-    return await setAccountEmail(c, { phone, email, execute });
+    return await setAccountEmail(c, { phone, email, execute, operator: 'e2e-ops' });
   } finally {
     await c.end();
   }
@@ -114,7 +114,7 @@ describe('accounts:set-email', () => {
     expect(o).toMatchObject({ status: 'updated', email_masked: 'a***@e***.cm', previous_masked: null });
     expect((await sql('SELECT email FROM users WHERE phone = $1', [ADMIN]))[0].email).toBe('admin.rf@exemple-ferme.cm');
     const audit = await sql("SELECT action, actor_id, actor_role, diff FROM audit_log WHERE entity = 'users' AND entity_id = $1 AND diff->>'source' = 'accounts:set-email'", [o.user_id]);
-    expect(audit).toEqual([{ action: 'update', actor_id: null, actor_role: 'exploitation', diff: { field: 'email', replaced: false, source: 'accounts:set-email' } }]);
+    expect(audit).toEqual([{ action: 'update', actor_id: null, actor_role: 'exploitation', diff: { field: 'email', replaced: false, source: 'accounts:set-email', operator: 'e2e-ops' } }]);
   });
 
   it('adresse deja prise (autre casse) : refus email_taken, rien ecrit', async () => {

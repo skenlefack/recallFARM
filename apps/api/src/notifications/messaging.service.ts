@@ -4,7 +4,7 @@ import { dbOf, TxContext } from '../common/tx-context';
 import { SEND_BUDGET_MS } from '../connectors/send-policy';
 import { OutboundMessage } from '../database/entities';
 import { MetricsService } from '../metrics/metrics.service';
-import { maskEmail } from '../common/text';
+import { isEmailAddress, maskEmail } from '../common/text';
 import { EMAIL_PROVIDER, EmailProvider, SendOptions, SendResult, SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
 
 export type DeliveryStatus = 'delivre' | 'echoue' | 'envoye';
@@ -150,7 +150,7 @@ export class MessagingService {
       this.logger.error(`e-mail vers ${maskEmail(input.email ?? '')} non envoye : aucun canal e-mail configure`);
       return this.record(input, 'echoue', { provider: null, error_code: 'not_configured' });
     }
-    if (!input.email || !input.email.includes('@')) return this.record(input, 'echoue', { provider: sender.name, error_code: 'invalid_recipient' });
+    if (!isEmailAddress(input.email)) return this.record(input, 'echoue', { provider: sender.name, error_code: 'invalid_recipient' });
     return this.deliverThrough(sender, input, opts);
   }
 

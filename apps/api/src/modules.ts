@@ -1,4 +1,4 @@
-import { Global, Module } from '@nestjs/common';
+import { Global, Logger, Module } from '@nestjs/common';
 import { AlertsController } from './alerts/alerts.controller';
 import { AlertsService } from './alerts/alerts.service';
 import { AdminPaymentsController } from './billing/admin-payments.controller';
@@ -13,6 +13,7 @@ import { PaymentRegistry } from './billing/aggregators/aggregator.registry';
 import { paymentAlertSink, PrimedPaymentProvider } from './billing/aggregators/aggregator.payment-provider';
 import { MetricsService } from './metrics/metrics.service';
 import { RegistryAggregatorSource } from './billing/aggregators/aggregator.source';
+import { isProductionEnv } from './common/env';
 import { assertUssdLockBackend, CONNECTOR_REGISTRY, ConnectorRegistry } from './connectors/connector-registry';
 import { ConnectorsController } from './connectors/connectors.controller';
 import { AuditService } from './audit/audit.service';
@@ -98,7 +99,11 @@ function routedMessaging(registry: ConnectorRegistry, channel: 'sms' | 'whatsapp
  * sender (connector `email.from`, else EMAIL_FROM) is missing: no e-mail could leave otherwise.
  */
 export function emailProviderFor(registry: ConnectorRegistry, cfg: { emailProvider: string; emailFrom: string }): EmailProvider {
-  if (cfg.emailProvider !== 'connector') return new SimulatorEmailProvider();
+  if (cfg.emailProvider !== 'connector') {
+    // In production the simulator sends nothing: login codes asked by e-mail become decoys (AuthService), said once at start-up.
+    if (isProductionEnv()) new Logger('Email').error("EMAIL_PROVIDER n'est pas connector en production : aucun e-mail ne part, les codes demandes par e-mail sont des leurres");
+    return new SimulatorEmailProvider();
+  }
   const name = registry.route('email');
   const found = name ? registry.get(name) : null;
   const spec = found?.spec.email;

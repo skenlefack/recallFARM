@@ -141,7 +141,7 @@ export function loadConfig() {
     otpNewNumberSmsDailyCap: bounded('OTP_NEW_NUMBER_SMS_DAILY_CAP', env.OTP_NEW_NUMBER_SMS_DAILY_CAP, 600, 1, 10_000_000),
     /** Codes de connexion envoyes par e-mail vers une MEME adresse, par heure et par 24 h ; au-dela : code leurre, meme reponse. */
     otpEmailPerHour: bounded('OTP_EMAIL_PER_1H', env.OTP_EMAIL_PER_1H, 5, 1, 1000),
-    otpEmailPerDay: bounded('OTP_EMAIL_PER_24H', env.OTP_EMAIL_PER_24H, 10, 1, 10_000),
+    otpEmailPerDay: bounded('OTP_EMAIL_PER_24H', env.OTP_EMAIL_PER_24H, 6, 1, 10_000),
     otpIpWindowS: bounded('OTP_IP_WINDOW_S', env.OTP_IP_WINDOW_S, 3600, 60, 86_400),
     inboundSecret: env.INBOUND_SECRET || '',
     /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
