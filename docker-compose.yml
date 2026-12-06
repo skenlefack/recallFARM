@@ -54,6 +54,12 @@ x-api-env: &api-env
   SMS_SIM_COST_MINOR:
   SMS_SIM_CURRENCY:
   WHATSAPP_PROVIDER:
+  # Codes de connexion par e-mail (decision PO 2026-12-06) : EMAIL_PROVIDER simulator | connector (routing.email de providers.json),
+  # EMAIL_FROM = expediteur si le connecteur n'a pas email.from. Le jeton du fournisseur (${env:...} du connecteur) vient de connectors.env.
+  EMAIL_PROVIDER:
+  EMAIL_FROM:
+  OTP_EMAIL_PER_1H:
+  OTP_EMAIL_PER_24H:
   PAYMENT_PROVIDER:
   PAYMENT_SIM_AUTOCONFIRM_MS:
   PAYMENT_STATUS_AFTER_MIN:

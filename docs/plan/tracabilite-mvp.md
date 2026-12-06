@@ -33,6 +33,7 @@ par d'autres agents ce lot) : ils sont cites par nom dans les tableaux.
 | EF-ONB-02 | COUVERT | pilot : `EF-ONB-02: creates a farm (idempotent upsert)` (devise XAF deduite du pays) | ecran mobile `farm_setup_screen` |
 | EF-ONB-04 | PARTIEL | recette-mvp : `EF-ONB-01 EF-ONB-04 ...` (le pack expose `task_template` par filiere, aucun pour une autre filiere) | proposition a la creation cote mobile non testee |
 | EF-AUT-01 | COUVERT | pilot : `EF-AUT-01 RG-AUT-01: OTP request/verify ...` ; recette-mvp : `RG-AUT-01 EF-AUT-01: 5 wrong codes lock the OTP` | e-mail optionnel |
+| EF-AUT-01 (code par e-mail, D-12) | PARTIEL | unitaires : `auth.otp-email.spec.ts` (meme reponse, leurres, compte actif seul, limites IP/numero/adresse, production sans connecteur, contrat `OtpRequestView`), `messaging.email.spec.ts`, `postmark.spec.ts`, `set-email.spec.ts` ; e2e ecrit : `test/otp-email.e2e-spec.ts` | e2e non execute (Docker arrete) ; ecran mobile (M-OTP-EMAIL) ; adresse verifiee par code a l'inscription (`email_verified_at`, P1.4) |
 | EF-AUT-02 | COUVERT | recette-mvp : `EF-AUT-02: an offline provisional account is attached ...` (D-QA-01 corrige, 16d9abf) | — |
 | EF-AUT-04 | COUVERT | recette-mvp : `EF-AUT-04: a user cannot read, write or list the farm of someone else` ; pilot : `T-36 ... organisation dashboard` (403 hors portee) | roles agent/veterinaire (V1) |
 | EF-CON-01 | COUVERT | recette-mvp : `EF-CON-01 EF-CON-02 RG-CON-01: consents are versioned, timestamped ...` | blocage a l'inscription sans acceptation des CGU (non teste) |

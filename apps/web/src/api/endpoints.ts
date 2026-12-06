@@ -58,9 +58,11 @@ export function listOf<T>(x: Page<T> | T[] | undefined | null): T[] {
   return Array.isArray(x) ? x : (x.data ?? []);
 }
 
+export type OtpChannel = 'sms' | 'email';
+
 export const api = {
   /* auth */
-  requestOtp: (phone: string) => http.post<OtpRequestResponse>('/auth/otp/request', { phone }, { auth: false }),
+  requestOtp: (phone: string, channel?: OtpChannel) => http.post<OtpRequestResponse>('/auth/otp/request', channel === 'email' ? { phone, channel } : { phone }, { auth: false }),
   verifyOtp: (phone: string, code: string) => http.post<VerifyResponse>('/auth/otp/verify', { phone, code }, { auth: false }),
   me: () => http.get<Me>('/me'),
   patchMe: (body: { name?: string; language?: string }) => http.patch<Me>('/me', body),

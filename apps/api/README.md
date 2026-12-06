@@ -70,7 +70,8 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   `/v1/connectors/:name/{sms,dlr,ussd,payment}` (`sms` and `dlr` also as GET; `dlr?channel=whatsapp`);
   `GET /v1/admin/connectors`, `POST /v1/admin/connectors/:name/test-sms`. SMS sends can retry temporary failures
   (`sms.send.retry`, same `{{message_id}}` idempotency key on every attempt) and read the provider error code and
-  billed parts (`result.error_code`, `result.segments`). One send lasts 30 s at most (checked at start-up); the
+  billed parts (`result.error_code`, one path or a list, `result.segments`); `result.error_message_paths` gives the
+  provider's free-text reason of a refusal, masked, cut to 200 characters and logged with the message id (never stored). One send lasts 30 s at most (checked at start-up); the
   notifications pass starts no send that could end after its deadline (lock 55 s - 5 s margin) and stops immediate
   retries for a connector after a 429/5xx in the same pass. 202 = sent but pending (`rf_sms_sent_total{status="pending"}`),
   `unknown_http` = journaled `inconnu` (`status="unknown"`). `KvService.withLock` releases only its own lock
@@ -270,5 +271,13 @@ budget: `OTP_NEW_NUMBER_SMS_DAILY_CAP` (default 600/day, SIG-L20) counts the SMS
 `OTP_REQ_PER_IP_1H/24H`, `OTP_REQ_PER_PREFIX_1H/24H` (10/30/60/300), 429 for everybody. Counters are atomic (Redis INCR; per-process memory without Redis).
 Metrics `rf_otp_request_refusals_total{reason}`, `rf_otp_new_number_sms_total`, `rf_otp_new_number_budget_cap`; alerts `OtpNewNumberBudget80` (80 %) and
 `OtpNewNumberBudgetExhausted`. Code: `src/users/otp-abuse.ts`. Table of limits: docs/security/modele-menace-inscription-purge.md (branch feat/P1.4-securite).
+
+**Login codes by e-mail (decision PO 2026-12-06).** `POST /auth/otp/request {phone, channel: "email"}` sends the code to `users.email` of the
+account of that number (`channel` defaults to `sms`). No active account, no valid address, no real e-mail adapter in production, or over `OTP_EMAIL_PER_1H/24H` (5/6 per address) = decoy code,
+nothing sent, the same answer; never the SMS budget of numbers without an account; IP, prefix and per-number limits are shared by both channels.
+Delivery through `EMAIL_PROVIDER` (`simulator` | `connector`: `routing.email` of the providers configuration, `connectors.<id>.email.send`, sender
+`email.from` or `EMAIL_FROM`); reference model `infra/providers/modeles/postmark.json`. Journal `outbound_messages` (channel `email`, the account's
+phone, never the address), addresses masked in logs (`s***@g***.com`). Addresses are given by `npm run accounts:set-email -- --phone ... --email ...
+[--execute]` (`src/users/set-email.ts`, runbook docs/DEPLOIEMENT.md 8.1). Metrics `rf_email_sent_total{provider,status}`, `rf_otp_codes_total{channel,outcome}`.
 
 **Accepted risk (OTP lock hijack).** The per-number OTP lock (5 wrong codes: 15 min, 1 h, 24 h) lets a third party who knows a number lock that account by sending wrong codes (targeted denial of service). Proposed mitigation, not coded: lock per number AND per device/IP, and a simple challenge (CAPTCHA/question) on USSD before the 24 h step. Locks are logged (`OTP verrouille`); administration can release an account. See ADR-012.

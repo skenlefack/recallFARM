@@ -26,6 +26,8 @@
     "params:audit-farm-settings:prod": "node dist/scripts/audit-farm-settings.js",
     "reminders:recompute-farm": "node -r ./scripts/dev-env.cjs -r ts-node/register/transpile-only src/scripts/recompute-farm.ts",
     "reminders:recompute-farm:prod": "node dist/scripts/recompute-farm.js",
+    "accounts:set-email": "node -r ./scripts/dev-env.cjs -r ts-node/register/transpile-only src/scripts/set-email.ts",
+    "accounts:set-email:prod": "node dist/scripts/set-email.js",
     "secrets:rewrap": "node -r ./scripts/dev-env.cjs -r ts-node/register/transpile-only src/scripts/secrets-rewrap.ts",
     "secrets:rewrap:prod": "node dist/scripts/secrets-rewrap.js",
     "openapi": "node -r ./scripts/dev-env.cjs -r ts-node/register/transpile-only src/scripts/export-openapi.ts",

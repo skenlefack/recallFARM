@@ -5,7 +5,7 @@ import { config } from '../config';
 import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from 'prom-client';
 
 /** Channels reported even when empty, so that the series exist (a missing series hides an alert). */
-const CHANNELS = ['sms', 'whatsapp', 'push', 'voice', 'ussd'];
+const CHANNELS = ['sms', 'whatsapp', 'push', 'email', 'voice', 'ussd'];
 /** Upper bound of the SQL run at each scrape (a heavy query must never slow the API down). */
 const COLLECT_TIMEOUT_MS = 2000;
 
@@ -34,6 +34,13 @@ export class MetricsService {
   readonly smsSent = new Counter({
     name: 'rf_sms_sent_total',
     help: 'SMS remis a un fournisseur, par fournisseur et statut',
+    labelNames: ['provider', 'status'] as const,
+    registers: [this.registry],
+  });
+  /** E-mails handed to the e-mail adapter (codes de connexion), per adapter and status (sent, pending, failed, unknown). */
+  readonly emailSent = new Counter({
+    name: 'rf_email_sent_total',
+    help: 'E-mails remis a un fournisseur, par fournisseur et statut',
     labelNames: ['provider', 'status'] as const,
     registers: [this.registry],
   });
@@ -101,8 +108,15 @@ export class MetricsService {
   /** SEC-01 C01 (BE-07): POST /auth/otp/request refused or turned into a decoy by an abuse guard. reason is a closed vocabulary (never a number or an IP). */
   readonly otpRefusals = new Counter({
     name: 'rf_otp_request_refusals_total',
-    help: 'Demandes de code OTP refusees ou transformees en code leurre, par motif (ip_1h, ip_24h, prefix_1h, prefix_24h, new_number_budget)',
+    help: 'Demandes de code OTP refusees ou transformees en code leurre, par motif (ip_1h, ip_24h, prefix_1h, prefix_24h, new_number_budget, email_1h, email_24h)',
     labelNames: ['reason'] as const,
+    registers: [this.registry],
+  });
+  /** Login codes per channel: `sent` (a real code left for delivery) or `decoy` (same answer, nothing sent). Never a number nor an address. */
+  readonly otpCodes = new Counter({
+    name: 'rf_otp_codes_total',
+    help: 'Demandes de code de connexion par canal (sms, email) et issue (sent = code envoye, decoy = code leurre, rien envoye)',
+    labelNames: ['channel', 'outcome'] as const,
     registers: [this.registry],
   });
   /** SIG-L20: budget consumed by the SMS sent to numbers WITHOUT an account (compare with rf_otp_new_number_budget_cap; alert at 80 %). */
@@ -130,7 +144,8 @@ export class MetricsService {
     for (const action of ['routage_remplace', 'arret_global', 'reprise_globale', 'suspension', 'reprise', 'activation']) this.paymentAdminChanges.inc({ action }, 0);
     // The breaker alert (increase over refusals by cause) must see the very first refusal.
     this.paymentRefusals.inc({ rule: 'PAY-SUSPENDED', cause: 'disjoncteur' }, 0);
-    for (const reason of ['ip_1h', 'ip_24h', 'prefix_1h', 'prefix_24h', 'new_number_budget']) this.otpRefusals.inc({ reason }, 0);
+    for (const reason of ['ip_1h', 'ip_24h', 'prefix_1h', 'prefix_24h', 'new_number_budget', 'email_1h', 'email_24h']) this.otpRefusals.inc({ reason }, 0);
+    for (const channel of ['sms', 'email']) for (const outcome of ['sent', 'decoy']) this.otpCodes.inc({ channel, outcome }, 0);
     this.otpNewNumberSms.inc(0);
     new Gauge({
       name: 'rf_otp_new_number_budget_cap',

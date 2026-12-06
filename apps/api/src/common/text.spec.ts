@@ -1,4 +1,4 @@
-import { CountryPhone, csvEscape, E164, normalisePhone, phoneFormatError, toCsv } from './text';
+import { CountryPhone, csvEscape, E164, isEmailAddress, maskEmail, normalisePhone, phoneFormatError, toCsv } from './text';
 
 describe('csvEscape (exports CSV, injection de formules)', () => {
   it('neutralises cells a spreadsheet would run as formulas', () => {
@@ -40,5 +40,37 @@ describe('normalisePhone (indicatif tire du pack pays, jamais code en dur)', () 
     expect(phoneFormatError(cm)).toBe('format E.164 attendu (+237…) ou numéro national du pays');
     expect(phoneFormatError(null)).toBe('format E.164 attendu (+ indicatif du pays) : aucun format national connu pour ce pays');
     expect(phoneFormatError()).toBe('format E.164 attendu (+ indicatif du pays) : aucun format national connu pour ce pays');
+  });
+});
+
+describe('maskEmail / isEmailAddress (codes de connexion par e-mail)', () => {
+  it('masks an address: first letters and the last label only', () => {
+    expect(maskEmail('serge@gmail.com')).toBe('s***@g***.com');
+    expect(maskEmail('a.b@mail.exemple.cm')).toBe('a***@m***.cm');
+    expect(maskEmail('x@localhost')).toBe('x***@l***');
+    for (const bad of ['', '@', 'pas-une-adresse', '@domaine.cm', 'nom@']) expect(maskEmail(bad)).toBe('***');
+  });
+
+  it('accepts plain addresses only', () => {
+    for (const ok of ['no-reply@recallfarm.com', 'Serge.K+rf@mail-exemple.cm', 'a@b.co']) expect(isEmailAddress(ok)).toBe(true);
+    for (const bad of [
+      undefined,
+      42,
+      '',
+      'RecallFarm <no-reply@recallfarm.com>',
+      'a b@c.cm',
+      'a@b',
+      'a..b@c.cm',
+      '.a@c.cm',
+      'a.@c.cm',
+      'a@-c.cm',
+      'a@c-.cm',
+      'a@c..cm',
+      'a@c.c',
+      `${'a'.repeat(65)}@c.cm`,
+      `a@${'b'.repeat(250)}.cm`,
+      'a@b.cm\n',
+    ])
+      expect(isEmailAddress(bad)).toBe(false);
   });
 });

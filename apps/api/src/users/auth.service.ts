@@ -1,14 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { createHash, randomBytes, randomInt } from 'crypto';
+import { createHash, createHmac, randomBytes, randomInt } from 'crypto';
 import { DataSource, IsNull } from 'typeorm';
 import { TokenService } from '../common/auth';
 import { Errors } from '../common/errors';
 import { KvService } from '../common/kv.service';
-import { E164, maskPhone, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
+import { E164, isEmailAddress, maskEmail, maskPhone, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
 import { config } from '../config';
 import { OtpCode, RefreshToken, User } from '../database/entities';
 import { MetricsService } from '../metrics/metrics.service';
 import { MessagingService } from '../notifications/messaging.service';
+import type { Resolved } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
 import { checkOtpIp, OtpAbuseLimits, takeNewNumberBudget } from './otp-abuse';
 import { UsersService } from './users.service';
@@ -16,6 +17,26 @@ import { UsersService } from './users.service';
 const OTP_TTL_MS = 10 * 60_000; // RG-AUT-01
 const OTP_MAX_ATTEMPTS = 5;
 const DAY_MS = 24 * 60 * 60_000;
+const HOUR_MS = 60 * 60_000;
+
+/** Channel of a login code (POST /auth/otp/request `channel`). */
+export type OtpChannel = 'sms' | 'email';
+export const OTP_CHANNELS: readonly OtpChannel[] = ['sms', 'email'];
+
+/**
+ * Login code by e-mail when the country pack has no `otp_email` template (decision PO 2026-12-06: codes by e-mail while the SMS
+ * sender is not validated). Subject and text per interface language; French by default.
+ */
+export const OTP_EMAIL_FALLBACK: Record<'fr' | 'en', { subject: string; text: string }> = {
+  fr: {
+    subject: 'Votre code RecallFarm',
+    text: "RecallFarm : votre code de connexion est {{code}}. Il expire dans 10 minutes. Ne le donnez à personne, même à un agent RecallFarm. Si vous n'avez rien demandé, ignorez ce message.",
+  },
+  en: {
+    subject: 'Your RecallFarm code',
+    text: 'RecallFarm: your login code is {{code}}. It expires in 10 minutes. Do not give it to anyone, not even a RecallFarm agent. If you did not ask for it, ignore this message.',
+  },
+};
 
 @Injectable()
 export class AuthService {
@@ -65,8 +86,11 @@ export class AuthService {
    * OTP_DEV_ECHO (never in production) adds dev_code only when a real code was issued.
    * SEC-01 C01 (BE-07): per IP and prefix limits (429, same for everybody) ; daily budget of the SMS sent to numbers WITHOUT an
    * account (SIG-L20): beyond it a decoy code and the same answer, no SMS. An existing account never touches that budget.
+   * `channel` "email" (decision PO 2026-12-06): the code goes to users.email of the account of this number; no account, no
+   * address, or the limit of that address reached (OTP_EMAIL_PER_1H / 24H) = decoy code, nothing sent, same answer. A number
+   * without an account never consumes the SMS budget through this channel. The limits above apply the same to both channels.
    */
-  async requestOtp(rawPhone: string, ip?: string) {
+  async requestOtp(rawPhone: string, ip?: string, channel: OtpChannel = 'sms') {
     const phone = this.phone(rawPhone);
     const cfg = config();
     // L'adresse AVANT les compteurs par numero : depuis une IP bloquee, un attaquant ne consomme pas le quota d'un eleveur (verrouillage 24 h).
@@ -90,6 +114,7 @@ export class AuthService {
     if (day.count > cfg.otpMaxRequestsPerDay) throw Errors.rateLimited(Math.ceil(day.ttlMs / 1000));
     const answer = { sent: true, retry_after_s: 60 };
     const user = await this.ds.getRepository(User).findOne({ where: { phone } });
+    if (channel === 'email') return this.requestEmailOtp(phone, user, answer);
     const country = user ? user.country : await this.params.countryOfPhone(phone);
     let issue = !!country;
     if (!user && country) {
@@ -106,9 +131,11 @@ export class AuthService {
     const secret = code ?? randomBytes(32).toString('hex'); // decoy: never a 6-digit code, never sent
     await this.ds.getRepository(OtpCode).save({ phone, code_hash: this.hash(phone, secret), expires_at: new Date(Date.now() + OTP_TTL_MS) });
     if (!code || !country) {
+      this.metrics.otpCodes.inc({ channel: 'sms', outcome: 'decoy' });
       this.logger.log(`OTP non envoye : ni compte ni pack pays publie, ou budget des numeros sans compte epuise, pour ${maskPhone(phone)} (code leurre)`);
       return answer;
     }
+    this.metrics.otpCodes.inc({ channel: 'sms', outcome: 'sent' });
     const lang = user?.locale === 'en' ? 'en' : 'fr';
     setImmediate(() => {
       this.deliverOtp(phone, code, country, lang, user?.id ?? null).catch((e: Error) =>
@@ -116,6 +143,78 @@ export class AuthService {
       );
     });
     return { ...answer, ...(cfg.otpDevEcho ? { dev_code: code } : {}) };
+  }
+
+  /**
+   * The e-mail branch of requestOtp, after the common limits: a real code only for an ACTIVE account of this number with a valid
+   * address still under its own limits, and only when a real e-mail adapter is configured (in production the simulator would
+   * "send" nowhere: decoy). Otherwise a decoy row (same TTL, same attempts) and the same answer. The same work is done in every
+   * case (two counter hits, one random code) so that the time does not tell whether the account has an address. The address is
+   * never in the answer and appears in the logs only masked.
+   */
+  private async requestEmailOtp(phone: string, user: User | null, answer: { sent: boolean; retry_after_s: number }) {
+    const cfg = config();
+    const deliverable = !(cfg.production && cfg.emailProvider !== 'connector');
+    const candidate = user && user.account_status === 'actif' && isEmailAddress(user.email) && deliverable ? user.email : null;
+    // A number without a usable address counts on a fictive key derived from the number: same two hits, never a refusal metric.
+    const under = await this.underEmailLimits(candidate ? `email:${candidate.toLowerCase()}` : `phone:${phone}`, candidate);
+    const email = candidate && under ? candidate : null;
+    const drawn = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const code = user && email ? drawn : null;
+    const secret = code ?? randomBytes(32).toString('hex'); // decoy: never a 6-digit code, never sent
+    await this.ds.getRepository(OtpCode).save({ phone, code_hash: this.hash(phone, secret), expires_at: new Date(Date.now() + OTP_TTL_MS) });
+    if (!code || !user || !email) {
+      this.metrics.otpCodes.inc({ channel: 'email', outcome: 'decoy' });
+      this.logger.log(
+        `OTP par e-mail non envoye pour ${maskPhone(phone)} : pas de compte actif, pas d'adresse, limite de l'adresse atteinte ou canal e-mail non branche (code leurre)`,
+      );
+      return answer;
+    }
+    this.metrics.otpCodes.inc({ channel: 'email', outcome: 'sent' });
+    const lang: 'fr' | 'en' = user.locale === 'en' ? 'en' : 'fr';
+    const to = email;
+    setImmediate(() => {
+      this.deliverOtpEmail(phone, to, code, user.country, lang, user.id).catch((e: Error) =>
+        this.logger.error(`envoi de l'OTP par e-mail a ${maskEmail(to)} en echec : ${e.message}`),
+      );
+    });
+    return { ...answer, ...(cfg.otpDevEcho ? { dev_code: code } : {}) };
+  }
+
+  /**
+   * Per destination address: OTP_EMAIL_PER_1H then OTP_EMAIL_PER_24H codes; both counters are ALWAYS hit (same work whatever the
+   * outcome). Keys carry an HMAC of `subject` peppered with the server's OTP secret (JWT_ACCESS_SECRET, which already peppers the
+   * code hashes; no dedicated pepper in the configuration), never the address. `email` null = fictive key of a number without a
+   * usable address: counted, never reported. Beyond: false (the caller answers the same with a decoy code: a 429 here would tell
+   * that the account has an address).
+   */
+  private async underEmailLimits(subject: string, email: string | null): Promise<boolean> {
+    const cfg = config();
+    const key = createHmac('sha256', cfg.jwtAccessSecret).update(`rf-otp-mail-v1\u001f${subject}`).digest('hex').slice(0, 32);
+    const hour = await this.kv.hit(`otp:mail1h:${key}`, HOUR_MS);
+    const day = await this.kv.hit(`otp:mail24h:${key}`, DAY_MS);
+    if (hour.count > cfg.otpEmailPerHour) {
+      if (email) this.metrics.otpRefusals.inc({ reason: 'email_1h' });
+      return false;
+    }
+    if (day.count > cfg.otpEmailPerDay) {
+      if (email) this.metrics.otpRefusals.inc({ reason: 'email_24h' });
+      if (email && day.count === cfg.otpEmailPerDay + 1) this.logger.warn(`OTP par e-mail : plafond de 24 h atteint pour ${maskEmail(email)} (codes leurres jusqu'a la fin de la fenetre)`);
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Renders and sends the login code by e-mail: pack template `otp_email` (channel email) IN THE REQUESTED LANGUAGE if any, else
+   * OTP_EMAIL_FALLBACK of that language (subject and text together: never a French text under an English subject).
+   */
+  private async deliverOtpEmail(phone: string, email: string, code: string, country: string, lang: 'fr' | 'en', userId: string): Promise<void> {
+    const resolved: Resolved = await this.params.resolveBase(country);
+    const fallback = OTP_EMAIL_FALLBACK[lang];
+    const exact = resolved.objects?.[`message_template:otp_email:email:${lang}`] ? this.params.template(resolved, 'otp_email', 'email', lang) : undefined;
+    const text = renderTemplate(exact ?? fallback.text, { code });
+    await this.messaging.send({ channel: 'email', phone, email, subject: fallback.subject, text, template_code: 'otp_email', lang, user_id: userId, sensitive: true });
   }
 
   /** Renders and sends the OTP SMS (after the answer: journaled by MessagingService, failures logged by the caller). */
