@@ -669,7 +669,7 @@ L'image contient la commande : `docker compose exec api ls dist/scripts/password
    docker compose exec api node dist/scripts/password-link.js --phone +2376XXXXXXXX --execute --operator "<vos initiales>" --attest-phone   # chacun des 2 administrateurs
    docker compose exec api node dist/scripts/password-link.js --phone +2376XXXXXXXX --execute --operator "<vos initiales>" [--ttl-min 30]  # compte dont le numero est deja prouve : sans --attest-phone
    ```
-   `--attest-phone` n'est accepté qu'avec `--execute --operator` et qu'avec un compte ayant un rôle de plateforme ; sans l'option, rien ne change sur `users`.
+   `--attest-phone` n'est accepté qu'avec `--execute --operator` et qu'avec un compte ayant un rôle de plateforme ; sans l'option, rien ne change sur `users`. **L'attestation est définitive** : `phone_verified_at` reste posé même si le lien n'est jamais utilisé ou expire. **Relire le numéro** (simulation, masque affiché) avec le PO avant de lancer : un mauvais numéro attesté ne se rattrape que par une écriture SQL de l'exploitant.
    `--ttl-min` : 5 à 60 (30 par défaut). **Toujours `exec`**, jamais `run` : la sortie va au seul terminal de l'exploitant, pas aux journaux du
    conteneur. Le **lien est affiché une seule fois**, avec son heure d'expiration ; rien d'autre ne l'écrit (la base ne garde que son haché SHA-256, l'audit
    n'a ni le jeton ni le numéro). Ne pas le rediriger vers un fichier, ne pas le copier dans un ticket ni une messagerie : le transmettre à
