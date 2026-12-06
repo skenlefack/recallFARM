@@ -70,7 +70,8 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   `/v1/connectors/:name/{sms,dlr,ussd,payment}` (`sms` and `dlr` also as GET; `dlr?channel=whatsapp`);
   `GET /v1/admin/connectors`, `POST /v1/admin/connectors/:name/test-sms`. SMS sends can retry temporary failures
   (`sms.send.retry`, same `{{message_id}}` idempotency key on every attempt) and read the provider error code and
-  billed parts (`result.error_code`, `result.segments`). One send lasts 30 s at most (checked at start-up); the
+  billed parts (`result.error_code`, one path or a list, `result.segments`); `result.error_message_paths` gives the
+  provider's free-text reason of a refusal, masked, cut to 200 characters and logged with the message id (never stored). One send lasts 30 s at most (checked at start-up); the
   notifications pass starts no send that could end after its deadline (lock 55 s - 5 s margin) and stops immediate
   retries for a connector after a 429/5xx in the same pass. 202 = sent but pending (`rf_sms_sent_total{status="pending"}`),
   `unknown_http` = journaled `inconnu` (`status="unknown"`). `KvService.withLock` releases only its own lock

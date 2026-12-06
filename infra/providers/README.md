@@ -154,9 +154,16 @@ autre agregateur = un fichier, sans code. Le fichier **ne contient jamais de val
   le message a pu partir sous cette cle, donc peut-etre facture). Journalise `inconnu`, jamais repris,
   compte dans le plafond journalier **et dans le quota mensuel**, ni succes ni refus (metrique
   `rf_sms_sent_total{status="unknown"}`).
-- `result.error_code` : chemin du code d'erreur du fournisseur, garde apres le code HTTP
-  (`http_400:INVALID_PHONE_NUMBER`) s'il s'agit d'un identifiant court (64 caracteres au plus,
-  lettres, chiffres, `_.-`).
+- `result.error_code` : chemin (ou liste de 1 a 10 chemins, lus dans l'ordre) du code d'erreur du
+  fournisseur, garde apres le code HTTP (`http_400:INVALID_PHONE_NUMBER`) s'il s'agit d'un identifiant
+  court (64 caracteres au plus, lettres, chiffres, `_.-`) ; le premier chemin qui en donne un gagne.
+  Un 2xx refuse par `success` donne ainsi `http_200:FAILED` (statut metier) au lieu de `http_200`.
+- `result.error_message_paths` (optionnel) : liste de 1 a 10 chemins du motif en texte libre d'un
+  refus (ou d'une issue inconnue), lus dans l'ordre. Le premier texte trouve est masque (valeurs des
+  `${env:}` du connecteur, texte du message, toute suite de 6 chiffres ou plus dont le numero), mis
+  sur une ligne, coupe a 200 caracteres, puis journalise en avertissement
+  `<connecteur>: message <id outbound_messages> refuse (<error_code>) motif="..."`. Il n'est **jamais
+  stocke en base** (pas de colonne) ; sans ce champ, aucun motif libre n'est lu.
 - `result.segments` : nombre de parts facturees selon le fournisseur (son decompte peut differer du
   notre : certains ramenent les accents a la lettre de base avant de compter). Ignore s'il depasse
   `max(10, 2 x notre decompte)`.
@@ -195,6 +202,22 @@ cours), reference gardee = `requestId` (seule cle du statut
 400, 401, 402 (credits insuffisants) et 403 (expediteur non autorise) sont definitifs ; 409 (cle deja
 utilisee) est une issue inconnue, non reprise ; 429 et 5xx : 3 essais au plus (2 reprises, apres 1 s
 puis 2 s), 8 s par essai, soit 27 s au pire.
+Motif d'un refus : `error_code` lit `error.code`, sinon `results.0.status`, sinon `status`
+(`http_200:FAILED` pour un 200 refuse) ; le texte (`results.0.errorMessage`, `errorMessage`,
+`error.details`, `message`) part dans les journaux de l'API, masque. Refus reel observe en production
+(expediteur non valide) : HTTP 200, `status` null, `results` vide, motif dans `errorMessage`
+(`The Sender ID "RecallFarm" is not recognized as belonging to your company...`) : journalise
+`http_200` + ce motif. Diagnostic d'un echec :
+
+```sql
+-- lecture seule
+SELECT id, queued_at, status, error_code, provider_ref
+  FROM outbound_messages
+ WHERE provider = 'mboasms' AND status IN ('echoue', 'inconnu')
+ ORDER BY queued_at DESC LIMIT 50;
+```
+
+puis `docker compose logs api | grep "message <id> refuse"` pour le motif de cette ligne.
 
 **Avant le routage en production** : un `202 PENDING` qui finit `FAILED` chez MboaSMS n'est pas vu
 (le message reste `envoye`). Il faut soit le suivi `sms.status` (demande du 2026-12-04), soit

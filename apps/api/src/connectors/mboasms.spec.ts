@@ -1,12 +1,13 @@
 /**
  * MboaSMS model (infra/providers/modeles/mboasms.json): it passes the start-up validation, and it sends
  * SMS correctly against a LOCAL fake HTTP server reproducing the documented answers (200, 202, 400, 402,
- * 403, 429). No call ever reaches api.mboasms.com: the base URL is replaced by 127.0.0.1 and the key is fake.
+ * 403, 429, 200 FAILED, 200 without status, and the REAL 200 refusal of an unrecognised Sender ID), with the masked reason of a refusal. No call ever reaches api.mboasms.com: the base URL is replaced by 127.0.0.1 and the key is fake.
  */
 import { readFileSync } from 'fs';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 import { AddressInfo } from 'net';
 import { resolve } from 'path';
+import { Logger } from '@nestjs/common';
 import { ConnectorMessageProvider } from '../notifications/providers';
 import { ConnectorRegistry, ConnectorConfigError, parseProvidersConfig } from './connector-registry';
 import { ConnectorSpec, ProvidersConfig } from './connector.types';
@@ -68,6 +69,11 @@ describe('MboaSMS model: start-up validation', () => {
   it('fits the 30 s send budget (3 attempts of 8 s, pauses 1 s then 2 s) and treats 409 as an unknown outcome', () => {
     expect(sendBudgetMs(model.descriptor.sms!.send)).toBe(27_000);
     expect(model.descriptor.sms?.send.unknown_http).toEqual([409]);
+  });
+
+  it('declares where the code and the reason of a refusal are read (top-level status for a 200 FAILED)', () => {
+    expect(model.descriptor.sms?.send.result?.error_code).toEqual(['error.code', 'results.0.status', 'status']);
+    expect(model.descriptor.sms?.send.result?.error_message_paths).toEqual(['results.0.errorMessage', 'errorMessage', 'error.details', 'message']);
   });
 
   it('records no cost: MboaSMS bills credits, not a currency', () => {
@@ -165,19 +171,27 @@ describe('MboaSMS model against a local fake server', () => {
   it('409 on our idempotency key: unknown outcome (the SMS may have left), never retried nor counted as a refusal', async () => {
     queue.push('idempotency_conflict');
     const { p, sleeps } = provider();
-    expect(await p.send('+237690000001', 'x', { message_id: MESSAGE_ID })).toEqual({ status: 'inconnu', error_code: 'http_409:IDEMPOTENCY_KEY_CONFLICT', retryable: false });
+    expect(await p.send('+237690000001', 'x', { message_id: MESSAGE_ID })).toEqual({
+      status: 'inconnu',
+      error_code: 'http_409:IDEMPOTENCY_KEY_CONFLICT',
+      error_message: 'Same key with a different request',
+      retryable: false,
+    });
     expect(received).toHaveLength(1);
     expect(sleeps).toEqual([]);
   });
 
   it.each([
-    ['invalid_phone', 'http_400:INVALID_PHONE_NUMBER'],
-    ['insufficient_credit', 'http_402:INSUFFICIENT_CREDITS'],
-    ['sender_not_allowed', 'http_403:SENDER_ID_NOT_ALLOWED'],
-  ])('%s: definitive failure, sent once, never retried', async (fixture, code) => {
+    ['invalid_phone', 'http_400:INVALID_PHONE_NUMBER', 'Phone number format is invalid'],
+    ['insufficient_credit', 'http_402:INSUFFICIENT_CREDITS', 'Not enough credits'],
+    ['sender_not_allowed', 'http_403:SENDER_ID_NOT_ALLOWED', 'Sender ID is not approved'],
+    ['failed_200', 'http_200:FAILED', 'Sender ID not authorized'],
+    ['no_status_200', 'http_200', 'Request could not be processed'],
+    ['sender_unrecognized_200', 'http_200', 'The Sender ID "RecallFarm" is not recognized as belonging to your company. ...'],
+  ])('%s: definitive failure with its reason, sent once, never retried', async (fixture, code, reason) => {
     queue.push(fixture);
     const { p, sleeps } = provider();
-    expect(await p.send('+237690000001', 'x', { message_id: MESSAGE_ID })).toEqual({ status: 'echoue', error_code: code, retryable: false });
+    expect(await p.send('+237690000001', 'x', { message_id: MESSAGE_ID })).toEqual({ status: 'echoue', error_code: code, error_message: reason, retryable: false });
     expect(received).toHaveLength(1);
     expect(sleeps).toEqual([]);
   });
@@ -193,8 +207,27 @@ describe('MboaSMS model against a local fake server', () => {
   it('429 on every attempt: reported retryable, no deferred resend yet (3 attempts, pauses 1 s then 2 s)', async () => {
     queue.push('rate_limited', 'rate_limited', 'rate_limited');
     const { p, sleeps } = provider();
-    expect(await p.send('+237690000001', 'x', { message_id: MESSAGE_ID })).toEqual({ status: 'echoue', error_code: 'http_429:RATE_LIMIT_EXCEEDED', retryable: true });
+    expect(await p.send('+237690000001', 'x', { message_id: MESSAGE_ID })).toEqual({
+      status: 'echoue',
+      error_code: 'http_429:RATE_LIMIT_EXCEEDED',
+      error_message: 'Retry after 1 second',
+      retryable: true,
+    });
     expect(received).toHaveLength(3);
     expect(sleeps).toEqual([1000, 2000]);
+  });
+
+  it('200 FAILED "Sender ID not authorized": one log line with the message id, code and reason; no key, header, number nor text', async () => {
+    queue.push('failed_200');
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const { p } = provider();
+      await p.send('+237690000001', TEXT, { message_id: MESSAGE_ID });
+      const lines = warn.mock.calls.map((c: unknown[]) => String(c[0]));
+      expect(lines).toEqual([`mboasms: message ${MESSAGE_ID} refuse (http_200:FAILED) motif="Sender ID not authorized"`]);
+      for (const leak of [FAKE_KEY, 'X-API-Key', 'x-api-key', '690000001', TEXT.slice(0, 30)]) expect(lines.join(' | ')).not.toContain(leak);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

@@ -15,6 +15,7 @@
       "409 : issue inconnue (le message a pu partir sous la meme cle), journalise inconnu, jamais repris ni compte comme refus (unknown_http).",
       "202 PENDING n'est pas un echec : credit reserve, statut en cours de verification ; journalise envoye avec la marque pending (metrique status=pending, trace dans les journaux). Un FAILED final n'est pas suivi tant que sms.status n'existe pas : avant le routage en production, sms.status ou acceptation ecrite du risque par le PO (Q-SMS-07). La reference gardee est requestId, seule cle du statut GET /api/v1/developer/sms/requests/{requestId}.",
       "ACCEPTED signifie accepte par MboaSMS, pas remis au telephone (seul DLVR, visible dans l'historique des campagnes, confirme la remise).",
+      "Motif d'un refus : outbound_messages.error_code = http_<code>:<code fournisseur>, le code fournisseur etant error.code, sinon results.0.status, sinon status (ex. http_200:FAILED pour un 200 dont le status n'est ni ACCEPTED ni PENDING ; http_200 seul si la reponse n'a aucun status). Le texte du motif (results.0.errorMessage, errorMessage, error.details ou message) est masque, coupe a 200 caracteres et journalise (avertissement \"mboasms: message <id> refuse (<code>) motif=...\"), jamais stocke en base.",
       "Refus definitifs : 400 (parametres, INVALID_PHONE_NUMBER), 401 (cle), 402 (credits insuffisants), 403 (nom d'expediteur non autorise). Temporaires : 429 (attendre au moins 1 s, Retry-After respecte jusqu'a 2 s) et 5xx : 3 essais au plus (2 reprises, apres 1 s puis 2 s), delai de 8 s par essai, soit 27 s au pire (budget 30 s).",
       "Cout en credits MboaSMS, pas en devise : aucun cout n'est enregistre (regle montant + devise) tant que le prix d'un credit n'est pas connu (Q-SMS-02).",
       "Nom d'expediteur RecallFarm a faire valider chez MboaSMS (Q-SMS-01), sinon 403.",
@@ -50,7 +51,12 @@
         "headers": { "Idempotency-Key": "{{message_id}}" },
         "body": { "phoneNumbers": ["{{to}}"], "message": "{{text}}", "senderId": "{{sender}}" },
         "success": { "http": [200, 202], "path": "status", "equals": ["ACCEPTED", "PENDING"] },
-        "result": { "ref": "requestId", "segments": "results.0.smsCount", "error_code": "error.code" },
+        "result": {
+          "ref": "requestId",
+          "segments": "results.0.smsCount",
+          "error_code": ["error.code", "results.0.status", "status"],
+          "error_message_paths": ["results.0.errorMessage", "errorMessage", "error.details", "message"]
+        },
         "retry": { "max_attempts": 3, "base_ms": 1000, "cap_ms": 2000 },
         "unknown_http": [409]
       }

@@ -1,5 +1,20 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.2 motif des refus SMS (branche fix/P1.2-sms-motif-refus)
+
+### A verifier avant la mise a jour
+- Copier le nouveau bloc `sms.send.result` du modele `infra/providers/modeles/mboasms.json` dans le `providers.json`
+  de production (`error_code` en liste, `error_message_paths`), puis redemarrer l'API. Sans cette copie, rien ne change.
+- Aucune migration.
+
+### Corrections
+- Connecteur SMS/WhatsApp : `sms.send.result.error_code` accepte une liste de chemins (premier identifiant court) ; un 2xx
+  refuse par `success` est journalise `http_200:<statut metier>` (ex. `http_200:FAILED`) au lieu de `http_200`. Les
+  consommateurs existants (`deadline`, `timeout`, prefixe `http_<code>`) sont inchanges.
+- Nouveau champ optionnel `sms.send.result.error_message_paths` : motif du fournisseur masque (secrets du connecteur,
+  numeros, texte du message), une ligne, 200 caracteres au plus, journalise
+  `<connecteur>: message <id> refuse (<error_code>) motif="..."` ; jamais stocke en base.
+
 ## Non publie — P1.4 BE-07 budget des SMS d'OTP (SEC-01 C01, branche fix/P1.4-be07-budget-otp)
 
 ### A verifier avant la mise a jour
