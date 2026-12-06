@@ -609,8 +609,11 @@ transaction d'ecriture ouverte : une ecriture validee plus tard ne peut plus etr
 ### 8.1 Codes de connexion par e-mail (décision du PO du 2026-12-06)
 Tant que les SMS sont bloqués (nom d'expéditeur « RecallFarm » non validé chez MboaSMS), un code de connexion peut partir par e-mail :
 `POST /v1/auth/otp/request {"phone": "+237...", "channel": "email"}` l'envoie à l'adresse `users.email` du compte de ce numéro. Sans compte
-ou sans adresse : même réponse, rien n'est envoyé. Limites : celles du SMS (IP, préfixe, numéro) plus `OTP_EMAIL_PER_1H` (5) et
-`OTP_EMAIL_PER_24H` (10) par adresse. Aucun compte n'a d'adresse au départ : il faut la donner (ci-dessous).
+ou sans adresse, compte non actif, ou `EMAIL_PROVIDER` autre que `connector` en production : même réponse, rien n'est envoyé (code leurre).
+Limites : celles du SMS (IP, préfixe, numéro) plus `OTP_EMAIL_PER_1H` (5) et `OTP_EMAIL_PER_24H` (6) par adresse. Décision : D-12
+(docs/plan/decisions/D-12-code-connexion-email.md). **Deux comptes `platform_admin` ont déjà une adresse**, posée par l'orchestrateur sur
+demande écrite du PO ; les autres comptes n'en ont pas. Faire recevoir un code par e-mail à **chaque** administrateur (étape 6) avant de
+considérer son adresse comme fiable.
 
 1. **Jeton** : ajouter `POSTMARK_SERVER_TOKEN=<jeton de serveur Postmark>` dans `infra/providers/connectors.env` (`chmod 600`, hors dépôt,
    jamais dans `.env` : `check-env.sh` le refuse).
@@ -620,16 +623,19 @@ ou sans adresse : même réponse, rien n'est envoyé. Limites : celles du SMS (I
 3. **`.env`** : `EMAIL_PROVIDER=connector` (et, si le connecteur n'a pas `email.from`, `EMAIL_FROM=no-reply@recallfarm.com`).
 4. Redémarrer : `docker compose up -d api`. L'API refuse de démarrer si `routing.email`, le canal `email`, l'expéditeur ou
    `POSTMARK_SERVER_TOKEN` manque (message en français, nom de la variable seulement).
-5. **Donner une adresse à un compte** (simulation d'abord, puis écriture) :
+5. **Donner une adresse à un compte** (simulation d'abord, puis écriture, puis test de réception) :
    ```bash
    docker compose run --rm --no-deps api node dist/scripts/set-email.js --phone +2376XXXXXXXX --email prenom@domaine.tld            # simulation, n'écrit rien
-   docker compose run --rm --no-deps api node dist/scripts/set-email.js --phone +2376XXXXXXXX --email prenom@domaine.tld --execute  # écrit
-   # poste de développement : cd apps/api && npm run accounts:set-email -- --phone ... --email ... [--execute]
+   docker compose run --rm --no-deps api node dist/scripts/set-email.js --phone +2376XXXXXXXX --email prenom@domaine.tld --execute --operator "<vos initiales>"  # écrit
+   # poste de développement : cd apps/api && npm run accounts:set-email -- --phone ... --email ... [--execute --operator ...]
    ```
-   Sortie : identifiant du compte et masques seulement (`s***@g***.com`). Codes de sortie : 0 fait (ou simulation, ou adresse déjà en place),
+   La simulation affiche l'adresse **en clair** (normalisée en minuscules) : vérifiez l'orthographe avec la personne avant d'écrire. L'écriture
+   n'affiche que des masques (`s***@g***.com`) et consigne `--operator` (obligatoire, 2 à 64 caractères, sans adresse) dans l'audit.
+   **Juste après l'écriture**, faire demander un code par e-mail par la personne (étape 6) : une adresse n'est fiable qu'après une réception.
+   Codes de sortie : 0 fait (ou simulation, ou adresse déjà en place),
    64 usage, 2 refusé (`invalid_phone`, `invalid_email`, `no_account`, `email_taken` : adresse déjà prise par un autre compte, sans égard à
    la casse), 1 erreur inattendue. L'adresse est stockée en minuscules, une ligne `audit_log` (`entity = 'users'`, `diff.source =
-   'accounts:set-email'`, sans l'adresse) est écrite. L'adresse reste dans l'historique du shell : `history -d` après coup si besoin.
+   'accounts:set-email'`, `diff.operator`, sans l'adresse) est écrite. L'adresse reste dans l'historique du shell : `history -d` après coup si besoin.
 6. **Vérifier** : demander un code avec `"channel": "email"` depuis l'écran de connexion, puis
    ```sql
    -- lecture seule : le dernier e-mail de code (l'adresse n'est jamais stockee)

@@ -247,10 +247,14 @@ docs/DEPLOIEMENT.md). Le code ne connait que le canal « email », jamais un fou
 - `connectors.<nom>.email.send` : meme modele que `sms.send` (`method`, `url`, `format`, `headers`,
   `body`, `success`, `result.ref`, `result.error_code`, `result.error_message_paths`, `retry`,
   `unknown_http`, `timeout_ms`, budget de 30 s). `result.segments`, `cost_minor` et `currency` sont
-  refuses (sans objet). Une reprise (`retry`) exige `{{message_id}}` dans ce qui est envoye.
+  refuses (sans objet). `{{to}}`, `{{subject}}` et `{{text}}` doivent figurer dans ce qui est envoye. Une reprise
+  (`retry`) exige `"idempotent": true` sur `email` (le fournisseur dedoublonne sur `{{message_id}}`, a verifier dans sa
+  documentation) et `{{message_id}}` dans ce qui est envoye.
 - `connectors.<nom>.email.from` : adresse simple de l'expediteur (sinon `EMAIL_FROM`) ; l'API refuse
   de demarrer avec `EMAIL_PROVIDER=connector` sans `routing.email`, sans canal `email` ou sans expediteur.
 - `routing.email` : nom du connecteur. Puis `EMAIL_PROVIDER=connector` dans `.env`.
+- Production : avec `EMAIL_PROVIDER` autre que `connector`, aucun e-mail ne part et les codes demandes par e-mail sont des
+  leurres (erreur au demarrage) ; le simulateur ne stocke jamais de corps en production.
 - Journal : `outbound_messages` (canal `email`, `recipient_phone` = numero du compte ; l'adresse n'est
   jamais stockee ; corps d'un code jamais stocke hors simulateur). Journaux : adresse masquee
   (`s***@g***.com`), y compris dans le motif d'un refus. Metrique `rf_email_sent_total{provider,status}`.

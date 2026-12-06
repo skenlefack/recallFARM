@@ -55,7 +55,11 @@ if [ -n "$ef" ]; then printf '%s' "$ef" | grep -Eq '^[A-Za-z0-9._%+-]{1,64}@[A-Z
 e1=$(val OTP_EMAIL_PER_1H); e24=$(val OTP_EMAIL_PER_24H)
 if [ -n "$e1" ]; then printf '%s' "$e1" | grep -Eq '^[0-9]+$' && [ "$e1" -ge 1 ] && [ "$e1" -le 1000 ] || err "OTP_EMAIL_PER_1H : entier de 1 a 1000"; fi
 if [ -n "$e24" ]; then printf '%s' "$e24" | grep -Eq '^[0-9]+$' && [ "$e24" -ge 1 ] && [ "$e24" -le 10000 ] || err "OTP_EMAIL_PER_24H : entier de 1 a 10000"; fi
-if printf '%s' "${e1:-5}" | grep -Eq '^[0-9]+$' && printf '%s' "${e24:-10}" | grep -Eq '^[0-9]+$' && [ "${e1:-5}" -gt "${e24:-10}" ]; then err "OTP_EMAIL_PER_1H ne peut pas depasser OTP_EMAIL_PER_24H"; fi
+if printf '%s' "${e1:-5}" | grep -Eq '^[0-9]+$' && printf '%s' "${e24:-6}" | grep -Eq '^[0-9]+$' && [ "${e1:-5}" -gt "${e24:-6}" ]; then err "OTP_EMAIL_PER_1H ne peut pas depasser OTP_EMAIL_PER_24H (defaut 6)"; fi
+# En production sans connecteur, aucun e-mail ne part : les codes demandes par e-mail sont des leurres (avertissement, pas un refus).
+if [ "$(val NODE_ENV)" = production ] && [ "$ep" != connector ]; then
+  echo "ATTENTION : EMAIL_PROVIDER n'est pas connector en production : aucun code de connexion ne part par e-mail (leurres). Voir DEPLOIEMENT 8.1" >&2
+fi
 # Le jeton du fournisseur d'e-mail est un secret de connecteur : dans infra/providers/connectors.env, jamais dans .env (non transmis a l'API).
 [ -z "$(val POSTMARK_SERVER_TOKEN)" ] || err "POSTMARK_SERVER_TOKEN dans .env : le mettre dans infra/providers/connectors.env (seul fichier de secrets des connecteurs lu par l'API)"
 # Agregateurs de paiement (ADR-017 D2, D3) : aucune valeur secrete dans .env, mais des garde-fous sur ce qui elargit la surface.

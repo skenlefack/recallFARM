@@ -273,7 +273,7 @@ Metrics `rf_otp_request_refusals_total{reason}`, `rf_otp_new_number_sms_total`, 
 `OtpNewNumberBudgetExhausted`. Code: `src/users/otp-abuse.ts`. Table of limits: docs/security/modele-menace-inscription-purge.md (branch feat/P1.4-securite).
 
 **Login codes by e-mail (decision PO 2026-12-06).** `POST /auth/otp/request {phone, channel: "email"}` sends the code to `users.email` of the
-account of that number (`channel` defaults to `sms`). No account, no valid address, or over `OTP_EMAIL_PER_1H/24H` (5/10 per address) = decoy code,
+account of that number (`channel` defaults to `sms`). No active account, no valid address, no real e-mail adapter in production, or over `OTP_EMAIL_PER_1H/24H` (5/6 per address) = decoy code,
 nothing sent, the same answer; never the SMS budget of numbers without an account; IP, prefix and per-number limits are shared by both channels.
 Delivery through `EMAIL_PROVIDER` (`simulator` | `connector`: `routing.email` of the providers configuration, `connectors.<id>.email.send`, sender
 `email.from` or `EMAIL_FROM`); reference model `infra/providers/modeles/postmark.json`. Journal `outbound_messages` (channel `email`, the account's

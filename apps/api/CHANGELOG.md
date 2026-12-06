@@ -1,6 +1,17 @@
 # CHANGELOG de l'API RecallFarm
 
-## Non publie — P1.4 codes de connexion par e-mail (branche feat/P1.4-otp-email, decision PO du 2026-12-06)
+## Non publie — P1.4 codes de connexion par e-mail (branche feat/P1.4-otp-email, decision PO du 2026-12-06, D-12)
+
+### Revue (relecture et securite)
+- Production : simulateurs SMS et e-mail sans corps stocke ; `EMAIL_PROVIDER` autre que `connector` = codes par e-mail en leurre
+  (erreur au demarrage, avertissement de `check-env.sh`).
+- Code par e-mail seulement pour un compte `actif` ; meme travail dans tous les cas (deux compteurs, un tirage) ; cles des compteurs
+  par adresse en HMAC poivre (JWT_ACCESS_SECRET, pas de poivre dedie dans la configuration).
+- Repli `otp_email` complet dans la langue demandee ; « Ne le donnez a personne, meme a un agent RecallFarm. » ; defaut
+  `OTP_EMAIL_PER_24H` = 6.
+- `accounts:set-email` : adresse en clair en simulation (orthographe), `--operator` obligatoire avec `--execute` (consigne dans l'audit).
+- `email.send` : `{{to}}`, `{{subject}}`, `{{text}}` exiges ; `retry` refuse sans `email.idempotent: true` ; journaux `EmailConnector`.
+- `GET` des modeles de paiement : seuls les descripteurs avec `payment` sont listes (les modeles SMS et e-mail du repertoire non).
 
 ### A verifier avant la mise a jour
 - Aucune migration (aucune contrainte sur `outbound_messages.channel` ; l'e-mail est journalise avec le numero du compte).
@@ -10,7 +21,7 @@
 
 ### Nouveautes
 - `POST /v1/auth/otp/request {phone, channel?: "sms" | "email"}` (defaut `sms`). `email` : code envoye a `users.email` du compte de ce
-  numero ; sans compte, sans adresse valide ou au-dela de `OTP_EMAIL_PER_1H` (5) / `OTP_EMAIL_PER_24H` (10) par adresse : code leurre,
+  numero ; sans compte, sans adresse valide ou au-dela de `OTP_EMAIL_PER_1H` (5) / `OTP_EMAIL_PER_24H` (6) par adresse : code leurre,
   rien envoye, reponse identique (jamais de 429 propre a l'adresse). Jamais le budget SMS des numeros sans compte. Limites IP / prefixe /
   numero communes aux deux canaux. Texte : modele de pack `otp_email` (canal `email`) s'il existe, sinon repli FR/EN dans le code.
 - Canal `email` du connecteur generique (ADR-002) : `connectors.<id>.email.send` (meme moteur que `sms.send`), `email.from`,
