@@ -516,4 +516,26 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await q('DROP TABLE zz_older_migration');
     await q(`DELETE FROM typeorm_migrations WHERE name = 'OlderMigration1761500000023'`);
   });
+
+  it('PasswordAuth : une sauvegarde ancienne dans rf_backup_password, ou une table vivante en double, fait REFUSER la migration avec un message (rien n est change)', async () => {
+    const ds = createDataSource(TEST_DB);
+    await ds.initialize();
+    try {
+      // down : sauvegarde d'un down precedent jamais reprise.
+      await q(`CREATE SCHEMA rf_backup_password`);
+      await q(`CREATE TABLE rf_backup_password.auth_link_tokens (id int)`);
+      await expect(undoThrough(ds, 'PasswordAuth1761500000025')).rejects.toThrow(/contient deja une sauvegarde.*rien n'est change/);
+      expect((await q<{ t: string | null }>(`SELECT to_regclass('public.auth_link_tokens')::text AS t`))[0].t).toBe('auth_link_tokens'); // intact
+      expect((await q<{ n: number }>(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'password_hash'`))[0].n).toBe(1);
+      await q(`DROP SCHEMA rf_backup_password CASCADE`);
+      // up : sauvegarde ET table vivante.
+      await undoThrough(ds, 'PasswordAuth1761500000025');
+      await q(`CREATE TABLE public.auth_link_tokens (id int)`);
+      await expect(ds.runMigrations({ transaction: 'each' })).rejects.toThrow(/existent : rien n'est change/);
+      await q(`DROP TABLE public.auth_link_tokens`);
+      expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(['PasswordAuth1761500000025']);
+    } finally {
+      await ds.destroy();
+    }
+  });
 });

@@ -42,6 +42,10 @@ export class PasswordAuth1761500000025 implements MigrationInterface {
 
     const tokensKept = await q.query(`SELECT to_regclass('${PASSWORD_BACKUP_SCHEMA}.auth_link_tokens') AS t`);
     if (tokensKept[0]?.t) {
+      const live = await q.query(`SELECT to_regclass('public.auth_link_tokens') AS t`);
+      if (live[0]?.t) {
+        throw new Error(`PasswordAuth : ${PASSWORD_BACKUP_SCHEMA}.auth_link_tokens (sauvegarde d'un down precedent) ET public.auth_link_tokens existent : rien n'est change. Comparer les deux tables, garder celle qui convient (DROP de l'autre ou RENAME), puis relancer.`);
+      }
       await q.query(`ALTER TABLE ${PASSWORD_BACKUP_SCHEMA}.auth_link_tokens SET SCHEMA public`);
     } else {
       await q.query(`CREATE TABLE auth_link_tokens (
@@ -72,16 +76,21 @@ export class PasswordAuth1761500000025 implements MigrationInterface {
   }
 
   async down(q: QueryRunner): Promise<void> {
+    // A copy left by an earlier down that no `up` took back is never overwritten, renamed or dropped: the migration refuses, with a message.
+    const stale = await q.query(
+      `SELECT to_regclass('${PASSWORD_BACKUP_SCHEMA}.users_password') AS u, to_regclass('${PASSWORD_BACKUP_SCHEMA}.auth_link_tokens') AS t`,
+    );
+    if (stale[0]?.u || stale[0]?.t) {
+      throw new Error(
+        `PasswordAuth down : ${PASSWORD_BACKUP_SCHEMA} contient deja une sauvegarde (users_password ou auth_link_tokens) qu'aucun up n'a reprise : rien n'est change. La verifier, puis la deplacer ou la supprimer a la main avant de relancer.`,
+      );
+    }
     await q.query(`CREATE SCHEMA IF NOT EXISTS ${PASSWORD_BACKUP_SCHEMA}`);
-    await q.query(`DROP TABLE IF EXISTS ${PASSWORD_BACKUP_SCHEMA}.users_password`);
     await q.query(
       `CREATE TABLE ${PASSWORD_BACKUP_SCHEMA}.users_password AS
          SELECT id, password_hash, password_changed_at, phone_verified_at FROM users
           WHERE password_hash IS NOT NULL OR password_changed_at IS NOT NULL OR phone_verified_at IS NOT NULL`,
     );
-    // A table left in the backup schema by an earlier down is never overwritten: it is renamed (its rows stay recoverable by hand).
-    const stale = await q.query(`SELECT to_regclass('${PASSWORD_BACKUP_SCHEMA}.auth_link_tokens') AS t`);
-    if (stale[0]?.t) await q.query(`ALTER TABLE ${PASSWORD_BACKUP_SCHEMA}.auth_link_tokens RENAME TO auth_link_tokens_${Date.now()}`);
     await q.query(`ALTER TABLE auth_link_tokens SET SCHEMA ${PASSWORD_BACKUP_SCHEMA}`);
     await q.query(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_password_hash_format_ck`);
     await q.query(`ALTER TABLE users DROP COLUMN IF EXISTS password_hash`);
