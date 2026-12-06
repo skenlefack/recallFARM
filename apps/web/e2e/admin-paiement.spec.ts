@@ -10,9 +10,8 @@ import { test, expect, type Page } from '@playwright/test';
 
 async function login(page: Page) {
   await page.goto('/admin/login');
-  await page.getByLabel('Numéro de téléphone').fill('690000002');
-  await page.getByRole('button', { name: 'Recevoir le code' }).click();
-  await page.getByLabel('Code reçu par SMS').fill('123456');
+  await page.getByLabel('Téléphone ou e-mail').fill('+237690000002');
+  await page.getByLabel('Mot de passe').fill('demo-motdepasse');
   await page.getByRole('button', { name: 'Se connecter' }).click();
   await page.waitForURL(/\/admin(?!\/login)/);
 }

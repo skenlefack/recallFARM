@@ -12,6 +12,7 @@ import Exports from './pages/Exports';
 import FarmDetail from './pages/FarmDetail';
 import Farms from './pages/Farms';
 import Login from './pages/Login';
+import ForgotPassword from './pages/ForgotPassword';
 import Reminders from './pages/Reminders';
 import Notifications from './pages/Notifications';
 import PaymentRouting from './pages/PaymentRouting';
@@ -38,6 +39,7 @@ export default function AdminApp() {
     <PaymentTrackerProvider>
     <Routes>
       <Route path="login" element={<Login />} />
+      <Route path="mot-de-passe-oublie" element={<ForgotPassword />} />
       <Route
         path="studio/*"
         element={
