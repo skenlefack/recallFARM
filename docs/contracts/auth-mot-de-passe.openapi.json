@@ -1834,7 +1834,7 @@
   },
   "x-operations": {
     "accounts:password-link": {
-      "usage": "accounts:password-link (--phone <+E.164> | --email <adresse>) [--ttl-min <5-60>] [--execute --operator <nom>]",
+      "usage": "accounts:password-link (--phone <+E.164> | --email <adresse>) [--ttl-min <5-60>] [--execute --operator <nom> [--attest-phone]]",
       "image": "node dist/scripts/password-link.js ... par docker compose exec (la sortie va au seul terminal de l exploitant, jamais aux journaux du conteneur)",
       "identifier_options": [
         "--phone",
@@ -1854,6 +1854,7 @@
       "link_output": "stdout_once",
       "token_in_audit": false,
       "proves_email": false,
+   "attest_phone": "--attest-phone (seulement avec --execute et --operator, compte de plateforme seulement) pose users.phone_verified_at = now() si nul dans la meme transaction ; audit diff.attested_phone et operator. Necessaire pour les comptes dont le numero n a jamais ete prouve par un code (otp_verified = false) : sans elle, login repond 403 AUTH-EMAIL-UNVERIFIED apres le mot de passe. La simulation dit si elle est necessaire.",
       "exit_codes": {
         "0": "fait, ou simulation",
         "1": "erreur inattendue (message sans parametres de requete)",

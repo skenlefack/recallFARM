@@ -18,7 +18,7 @@ async function main(): Promise<number> {
     base = linkBaseOf(process.env.PUBLIC_APP_URL, isProductionEnv());
   } catch (e) {
     // eslint-disable-next-line no-console
-    console.error(`${(e as Error).message}\nusage : accounts:password-link (--phone <+E.164> | --email <adresse>) [--ttl-min <5-60>] [--execute --operator <nom>]`);
+    console.error(`${(e as Error).message}\nusage : accounts:password-link (--phone <+E.164> | --email <adresse>) [--ttl-min <5-60>] [--execute --operator <nom> [--attest-phone]]`);
     return 64;
   }
   const url = process.env.DATABASE_URL;

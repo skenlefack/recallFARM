@@ -15,10 +15,12 @@ interface Row {
   account_status: string;
   platform_roles: string[];
   has_password: boolean;
+  phone_verified?: boolean;
   deleted_at?: Date | null;
 }
 
-const ADMIN: Row = { id: 'a0000000-0000-4000-8000-000000000001', phone: '+237690000001', email: 'Admin@Exemple.cm', account_status: 'actif', platform_roles: ['platform_admin'], has_password: false };
+const ADMIN: Row = { id: 'a0000000-0000-4000-8000-000000000001', phone: '+237690000001', email: 'Admin@Exemple.cm', account_status: 'actif', platform_roles: ['platform_admin'], has_password: false, phone_verified: true };
+const UNPROVEN: Row = { id: 'f1000000-0000-4000-8000-000000000006', phone: '+237690000006', email: null, account_status: 'actif', platform_roles: ['platform_admin'], has_password: false, phone_verified: false };
 const FARMER: Row = { id: 'b0000000-0000-4000-8000-000000000002', phone: '+237690000002', email: null, account_status: 'actif', platform_roles: [], has_password: false };
 const SUSPENDED: Row = { id: 'c0000000-0000-4000-8000-000000000003', phone: '+237690000003', email: null, account_status: 'suspendu', platform_roles: ['ops'], has_password: true };
 const TWIN_A: Row = { id: 'd0000000-0000-4000-8000-000000000004', phone: '+237690000004', email: 'Jumeau@Exemple.cm', account_status: 'actif', platform_roles: ['ops'], has_password: false };
@@ -52,7 +54,7 @@ describe('simulation (par defaut)', () => {
   it('compte de plateforme trouve : masques, roles, mot de passe pose ou non ; rien ecrit, aucun jeton, ROLLBACK', async () => {
     const { db, calls, verbs } = fakeDb([ADMIN], { open: 2 });
     const o = await issuePasswordLink(db, input(), BASE);
-    expect(o).toEqual({ status: 'dry_run', user_id: ADMIN.id, phone_masked: '+23769••••01', email_masked: 'A***@E***.cm', roles: ['platform_admin'], has_password: false, ttl_min: 30, open_links: 2 });
+    expect(o).toEqual({ status: 'dry_run', user_id: ADMIN.id, phone_masked: '+23769••••01', email_masked: 'A***@E***.cm', roles: ['platform_admin'], has_password: false, phone_verified: true, ttl_min: 30, open_links: 2 });
     expect(verbs()).toEqual(['BEGIN', 'SELECT', 'SELECT', 'ROLLBACK']);
     expect(calls.some((c) => /^(INSERT|UPDATE)/.test(c.sql))).toBe(false);
     const text = describePasswordLink(o);
@@ -98,6 +100,53 @@ describe('--execute', () => {
     const { db } = fakeDb([ADMIN]);
     expect(describePasswordLink(await issuePasswordLink(db, input({ execute: true, operator: 'Ops Un' }), BASE))).not.toContain('revoque');
     expect(describePasswordLink(await issuePasswordLink(db, input(), BASE))).not.toContain('revoque');
+  });
+});
+
+describe('--attest-phone (compte de plateforme dont le numero n a jamais ete prouve par un code)', () => {
+  it('simulation : dit que la connexion repondra 403 et qu --attest-phone est necessaire ; compte prouve : dit que la connexion sera possible', async () => {
+    const { db } = fakeDb([UNPROVEN, ADMIN]);
+    const text = describePasswordLink(await issuePasswordLink(db, input({ phone: UNPROVEN.phone }), BASE));
+    expect(text).toContain('numero jamais prouve');
+    expect(text).toContain('--attest-phone');
+    expect(describePasswordLink(await issuePasswordLink(db, input(), BASE))).toContain('numero deja prouve');
+  });
+
+  it('--execute --attest-phone : phone_verified_at pose dans la meme transaction, audit attested_phone + operateur, sortie qui le dit', async () => {
+    const { db, calls, verbs } = fakeDb([UNPROVEN]);
+    const o = await issuePasswordLink(db, input({ phone: UNPROVEN.phone, execute: true, operator: 'Ops Un', attestPhone: true }), BASE);
+    expect(verbs()).toEqual(['BEGIN', 'SELECT', 'SELECT', 'UPDATE', 'UPDATE', 'INSERT', 'INSERT', 'COMMIT']);
+    const att = calls.find((c) => c.sql.startsWith('UPDATE users SET phone_verified_at = now()'));
+    expect(att?.sql).toContain('phone_verified_at IS NULL');
+    expect(att?.params).toEqual([UNPROVEN.id]);
+    const audit = JSON.parse(calls.find((c) => c.sql.startsWith('INSERT INTO audit_log'))?.params?.[1] as string);
+    expect(audit).toMatchObject({ operator: 'Ops Un', attested_phone: true, action: 'reset_link_issued' });
+    expect(o).toMatchObject({ phone_verified: true, phone_attested: true });
+    expect(describePasswordLink(o)).toContain('ATTESTE');
+  });
+
+  it('sans l option : aucune ecriture sur users, sortie qui avertit du 403 ; compte deja prouve : rien a attester (attested_phone false)', async () => {
+    const plain = fakeDb([UNPROVEN]);
+    const o = await issuePasswordLink(plain.db, input({ phone: UNPROVEN.phone, execute: true, operator: 'Ops Un' }), BASE);
+    expect(plain.calls.some((c) => c.sql.startsWith('UPDATE users'))).toBe(false);
+    expect(JSON.parse(plain.calls.find((c) => c.sql.startsWith('INSERT INTO audit_log'))?.params?.[1] as string)).not.toHaveProperty('attested_phone');
+    expect(o.phone_verified).toBe(false);
+    expect(describePasswordLink(o)).toContain('403');
+    const proven = fakeDb([ADMIN]);
+    const p = await issuePasswordLink(proven.db, input({ execute: true, operator: 'Ops Un', attestPhone: true }), BASE);
+    expect(proven.calls.some((c) => c.sql.startsWith('UPDATE users'))).toBe(false);
+    expect(JSON.parse(proven.calls.find((c) => c.sql.startsWith('INSERT INTO audit_log'))?.params?.[1] as string)).toMatchObject({ attested_phone: false });
+    expect(p).toMatchObject({ phone_verified: true, phone_attested: false });
+  });
+
+  it('refuse (usage, code 64) sans --execute, et reste reservee aux comptes de plateforme', async () => {
+    expect(() => parsePasswordLinkArgs(['--phone', '+237690000006', '--attest-phone'])).toThrow(/--attest-phone exige/);
+    expect(parsePasswordLinkArgs(['--phone', '+237690000006', '--execute', '--operator', 'Ops Un', '--attest-phone'])).toMatchObject({ attestPhone: true, execute: true });
+    expect(() => parsePasswordLinkInput({ phone: ADMIN.phone, ttlMin: 30, execute: false, attestPhone: true })).toThrow(/--attest-phone exige/);
+    const { db, calls } = fakeDb([FARMER]);
+    const e = await refusal(issuePasswordLink(db, input({ phone: FARMER.phone, execute: true, operator: 'Ops Un', attestPhone: true }), BASE));
+    expect(e.code).toBe('not_platform_account');
+    expect(calls.some((c) => /^(INSERT|UPDATE)/.test(c.sql))).toBe(false);
   });
 });
 

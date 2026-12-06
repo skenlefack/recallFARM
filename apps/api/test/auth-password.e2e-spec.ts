@@ -523,6 +523,28 @@ describe('accounts:password-link (la vraie commande, sur la base jetable)', () =
     await login(COMMAND_ADMIN, 'mot-de-passe-via-la-commande').expect(200);
   });
 
+  it('--attest-phone : un administrateur jamais prouve par un code (otp_verified faux) ne se connecte qu apres attestation, tracee dans l audit', async () => {
+    const PROD_LIKE = '+237690990030';
+    await sql(`INSERT INTO users (phone, country, account_status, otp_verified, platform_roles) VALUES ($1, 'CM', 'actif', false, '{platform_admin}')`, [PROD_LIKE]);
+    const sim = run(['--phone', PROD_LIKE]);
+    expect(sim.stdout).toContain('numero jamais prouve');
+    expect(run(['--phone', PROD_LIKE, '--attest-phone']).status).toBe(64); // sans --execute
+    const without = run(['--phone', PROD_LIKE, '--execute', '--operator', 'Ops E2E']);
+    expect(without.stdout).toContain('403');
+    await reset(tokenOf(without.stdout.split('
+').find((l) => l.startsWith('https://')) as string), 'admin-sans-attestation-1').expect(200);
+    const refused = await login(PROD_LIKE, 'admin-sans-attestation-1').expect(403);
+    expect(refused.body.error.details.rule).toBe('AUTH-EMAIL-UNVERIFIED');
+    const attested = run(['--phone', PROD_LIKE, '--execute', '--operator', 'Ops E2E', '--attest-phone']);
+    expect(attested.status).toBe(0);
+    expect(attested.stdout).toContain('ATTESTE');
+    expect((await sql('SELECT phone_verified_at IS NOT NULL AS pv FROM users WHERE phone = $1', [PROD_LIKE]))[0].pv).toBe(true);
+    const audit = await sql(`SELECT diff FROM audit_log WHERE diff->>'source' = 'accounts:password-link' AND diff->>'attested_phone' = 'true'`);
+    expect(audit).toHaveLength(1);
+    expect(audit[0].diff).toMatchObject({ operator: 'Ops E2E', attested_phone: true });
+    await login(PROD_LIKE, 'admin-sans-attestation-1').expect(200);
+  });
+
   it('refus (exit 2) : compte sans role de plateforme, inconnu, suspendu ; usage (exit 64) : options, duree, PUBLIC_APP_URL ; erreur inattendue (exit 1)', async () => {
     const farmer = run(['--phone', OLD, '--execute', '--operator', 'Ops E2E']);
     expect(farmer.status).toBe(2);

@@ -664,10 +664,12 @@ L'image contient la commande : `docker compose exec api ls dist/scripts/password
    docker compose exec api node dist/scripts/password-link.js --phone +2376XXXXXXXX
    # ou --email prenom@domaine.tld ; poste de développement : cd apps/api && npm run accounts:password-link -- --phone ... [--execute --operator ...]
    ```
-2. **Créer le lien** (avec la personne au bout du fil, avant de lancer) :
+2. **Créer le lien** (avec la personne au bout du fil, avant de lancer). **Les 2 comptes `platform_admin` ont `otp_verified = false`** : leur numéro n'a jamais été prouvé par un code, donc `phone_verified_at` est nul après la migration et `login` répondrait 403 `AUTH-EMAIL-UNVERIFIED` même avec un mot de passe juste. La simulation (étape 1) le dit (« numero jamais prouve »). Pour ces deux comptes, ajouter **`--attest-phone`** : l'exploitant atteste le numéro d'un compte de plateforme **identifié par le PO**, `phone_verified_at` est posé dans la même transaction que le lien et l'audit porte `attested_phone: true` et l'opérateur.
    ```bash
-   docker compose exec api node dist/scripts/password-link.js --phone +2376XXXXXXXX --execute --operator "<vos initiales>" [--ttl-min 30]
+   docker compose exec api node dist/scripts/password-link.js --phone +2376XXXXXXXX --execute --operator "<vos initiales>" --attest-phone   # chacun des 2 administrateurs
+   docker compose exec api node dist/scripts/password-link.js --phone +2376XXXXXXXX --execute --operator "<vos initiales>" [--ttl-min 30]  # compte dont le numero est deja prouve : sans --attest-phone
    ```
+   `--attest-phone` n'est accepté qu'avec `--execute --operator` et qu'avec un compte ayant un rôle de plateforme ; sans l'option, rien ne change sur `users`.
    `--ttl-min` : 5 à 60 (30 par défaut). **Toujours `exec`**, jamais `run` : la sortie va au seul terminal de l'exploitant, pas aux journaux du
    conteneur. Le **lien est affiché une seule fois**, avec son heure d'expiration ; rien d'autre ne l'écrit (la base ne garde que son haché SHA-256, l'audit
    n'a ni le jeton ni le numéro). Ne pas le rediriger vers un fichier, ne pas le copier dans un ticket ni une messagerie : le transmettre à
