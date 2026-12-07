@@ -41,4 +41,8 @@ describe('listOfColumn (complete comparison of the closed lists of a taken-back 
     expect(listOfColumn(defs, 'lang')).toEqual(['fr', 'en']);
     expect(listOfColumn(defs, 'reason')).toBeNull();
   });
+  it('refuses when several CHECKs bear on the same column (which one is authoritative would be a guess)', () => {
+    const defs = ["CHECK ((status = ANY (ARRAY['a'::text])))", "CHECK ((status = ANY (ARRAY['a'::text, 'b'::text])))"];
+    expect(() => listOfColumn(defs, 'status')).toThrow(/plusieurs CHECK sur status/);
+  });
 });

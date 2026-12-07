@@ -32,6 +32,9 @@
   (2) `DROP TABLE rf_backup_trial.trial_grants, rf_backup_trial.signup_requests, rf_backup_trial.outbound_emails, rf_backup_trial.account_purge_runs, rf_backup_trial.account_purge_items;`
   (donnees d'essai jetables hors production : ces copies portent les CHECK de l'ancienne 024, sans `inconnu` ni `restaure`, et le up 027 les refuse) en GARDANT
   `rf_backup_trial.users_email_verified` et `rf_backup_trial.subscriptions_trial_code` ; (3) `npm run migration:run` avec le nouveau code. Ou recreer la base.
+  Si le revert a ete fait avec la premiere version de 023 (8793fa9), `rf_backup_trial.users_email_verified` n'a pas de colonne `email` : 026 refuse avant tout
+  changement (« sans colonne email (code du 5/12) : la supprimer ... ») ; `DROP TABLE rf_backup_trial.users_email_verified;` (preuve d'adresse de dev jetable), puis relancer.
+  026 refuse aussi, avec les identifiants, un abonnement `essai` sans `trial_code` (copie perdue).
   Test : « recovery of a base that ran the OLD 024 ».
   Les textes ci-dessous ecrits « 023 » et « 024 » avant ce changement designent maintenant 026 et 027.
 
@@ -39,6 +42,11 @@
 - `account_purge_items.reason` accepte `restaure` (motifs de `purge-decouverte.criteria.json` 1.1.0) : un compte restaure par le plan de retour passe
   `exclu` / `restaure`, jamais `a_traiter` avec motif ; le CHECK `account_purge_items_exclu_reason_chk` est inchange. Le up 027 refuse une copie reprise dont le
   CHECK des motifs ne contient pas `restaure`.
+
+### Dernier passage (DI-01), suite
+- 026 : refus propre d'une copie `users_email_verified` sans colonne `email` et d'un `essai` sans `trial_code` (plus d'erreur brute 42703 ou 23514).
+- `listOfColumn` refuse plusieurs CHECK sur la meme colonne ; limites documentees (valeurs avec apostrophe, colonnes varchar).
+- `email-proof-writers.spec.ts` : proprietes d'objet et forme abregee comptees comme ecritures ; BB-01 (`signup_requests.email_verified_at`) devra figurer dans ALLOWED_WRITERS.
 
 ### Dernier passage (DI-01)
 - Le up 027 compare maintenant les listes fermees des CHECK d'une copie reprise EN ENTIER (valeurs manquantes ou en trop : `EXPECTED_LISTS`), pas seulement une valeur temoin.

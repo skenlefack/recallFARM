@@ -37,6 +37,16 @@ export class TrialAccountColumns1761500000026 implements MigrationInterface {
     // 1. Control BEFORE any change (a failure leaves the schema untouched). The lock keeps a concurrent writer from creating a duplicate
     //    between the control and the index (the index build would then fail halfway).
     await q.query(`LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`);
+    // A copy made by the FIRST version of this migration (code of 5 December) has no `email` column: the restore below would fail halfway (42703).
+    const kept = await q.query(`SELECT to_regclass('${TRIAL_BACKUP_SCHEMA}.users_email_verified') AS t`);
+    if (kept[0]?.t) {
+      const hasEmail = await q.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = '${TRIAL_BACKUP_SCHEMA}' AND table_name = 'users_email_verified' AND column_name = 'email'`);
+      if (!hasEmail.length) {
+        throw new Error(
+          `TrialAccountColumns : ${TRIAL_BACKUP_SCHEMA}.users_email_verified sans colonne email (code du 5/12) : la supprimer (preuve d'adresse de dev jetable), puis relancer. Rien n'est change.`,
+        );
+      }
+    }
     const groups = await findEmailDuplicates(q);
     if (groups.length) throw new Error(emailDuplicatesMessage(groups));
 
@@ -65,6 +75,15 @@ export class TrialAccountColumns1761500000026 implements MigrationInterface {
       throw new Error(
         `TrialAccountColumns : ${orphan.length} compte(s) avec une preuve d'adresse (email_verified_at) mais sans adresse : ${orphan.map((r: { id: string }) => r.id).join(', ')} (20 premiers). ` +
           `Rien n'est change. Remettre email_verified_at a NULL pour ces comptes, puis relancer.`,
+      );
+    }
+
+    // 3c. A trial without its code (the copy of `subscriptions_trial_code` was lost) would make the CHECK fail with a raw 23514: refuse, identifiers only.
+    const noCode = await q.query(`SELECT id FROM subscriptions WHERE status = 'essai' AND trial_code IS NULL ORDER BY id LIMIT 20`);
+    if (noCode.length) {
+      throw new Error(
+        `TrialAccountColumns : ${noCode.length} abonnement(s) en essai sans trial_code : ${noCode.map((r: { id: string }) => r.id).join(', ')} (20 premiers). Rien n'est change. ` +
+          `Renseigner trial_code (code de l'objet trial du pack) ou repasser ces lignes hors essai, puis relancer.`,
       );
     }
 

@@ -50,10 +50,16 @@ export const EXPECTED_LISTS: Readonly<Record<string, Readonly<Record<string, rea
   account_purge_runs: { status: PURGE_RUN_STATUSES },
   account_purge_items: { status: PURGE_ITEM_STATUSES, reason: PURGE_ITEM_REASONS },
 };
-/** Values of the closed list a CHECK of `table` puts on `column` (`col = ANY (ARRAY['a'::text, ...])`), or null when there is no such CHECK. */
+/**
+ * Values of the closed list a CHECK of the table puts on `column` (`col = ANY (ARRAY['a'::text, ...])`), or null when there is no such CHECK.
+ * Refuses (throws) when several CHECKs bear on the same column: which one is authoritative would be a guess.
+ * Limits of this reading (the columns of these tables are `text` and the values are plain words): a value that contains an apostrophe
+ * (`'it''s'`) would be cut, and a `varchar` column would be rendered `(col)::text = ANY (ARRAY[... ::character varying])` and not be found.
+ */
 export function listOfColumn(defs: readonly string[], column: string): string[] | null {
-  const def = defs.find((d) => new RegExp(`\\b${column} = ANY`).test(d));
-  return def ? [...def.matchAll(/'([^']*)'::text/g)].map((m) => m[1]) : null;
+  const found = defs.filter((d) => new RegExp(`\\b${column} = ANY`).test(d));
+  if (found.length > 1) throw new Error(`plusieurs CHECK sur ${column}`);
+  return found.length ? [...found[0].matchAll(/'([^']*)'::text/g)].map((m) => m[1]) : null;
 }
 /** Columns that must stay NULLABLE on a table taken back from the backup (a secret is never stored: `body` must accept NULL). */
 export const EXPECTED_NULLABLE: Readonly<Record<string, readonly string[]>> = { outbound_emails: ['body'] };
@@ -118,7 +124,7 @@ export class SignupTrialTables1761500000027 implements MigrationInterface {
     // older than this migration (the transaction of the migration rolls the moves back; dev/recette only, 027 is not in production).
     for (const t of SIGNUP_TRIAL_TABLES) {
       const present = (await q.query(`SELECT to_regclass('public.${t}') AS t`))[0]?.t;
-      const defs = await q.query(`SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = to_regclass('public.${t}') AND contype = 'c'`);
+      const defs = await q.query(`SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = to_regclass('public.${t}') AND contype = 'c' ORDER BY oid`);
       const text = defs.map((r: { d: string }) => r.d).join(' ');
       const defTexts: string[] = defs.map((r: { d: string }) => r.d);
       const lacking = (EXPECTED_CHECKS[t] ?? []).filter((frag) => !text.includes(frag));
