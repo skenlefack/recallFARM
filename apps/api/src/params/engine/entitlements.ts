@@ -308,8 +308,9 @@ function localDay(ms: number, tz: string): number {
  * Annexe B (server only): B1 last_day = local date of the start + duration_days; expires_at = 00:00 local of the next
  * day. B2 a change of offset moves the target day. B3 a missing local midnight: first local instant after it (the
  * first second whose local date is the next day, found by bisection; every offset lies within ±16 h). B4 duration
- * outside 1-30 or not an integer: invalid_duration; unknown zone: invalid_timezone. An unreadable start: invalid_start
- * (outside the vectors, see docs/plan/questions.md Q-ESSAI-MP-01).
+ * outside 1-30 or not an integer: invalid_duration; unknown zone: invalid_timezone. An unreadable start, or a start
+ * whose end (expires_at) would fall after 9999-12-31 UTC: invalid_start (outside the vectors, see docs/plan/questions.md
+ * Q-ESSAI-MP-01).
  */
 export function trialWindow(input: { started_at: string; duration_days: number; timezone: string }): TrialWindow {
   const { duration_days: n, timezone: tz } = input;
@@ -326,5 +327,7 @@ export function trialWindow(input: { started_at: string; duration_days: number; 
     if (localDay(mid * 1000, tz) >= target) hi = mid;
     else lo = mid;
   }
+  // The end must stay a readable instant for both engines (years 0001-9999, parseInstant): beyond, the start is refused.
+  if (hi * 1000 > MAX_MS) return { error: 'invalid_start' };
   return { last_day: civilFromDays(last), expires_at: new Date(hi * 1000).toISOString() };
 }

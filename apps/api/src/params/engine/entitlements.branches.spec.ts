@@ -213,6 +213,14 @@ describe('trialWindow: inputs outside the vectors', () => {
     expect(trialWindow({ started_at: '2026-12-15', duration_days: 5, timezone: 'UTC' })).toEqual({ error: 'invalid_start' });
   });
 
+  it('an end after 9999-12-31 (unreadable as an instant by the engines) is invalid_start (revue m-1)', () => {
+    expect(trialWindow({ started_at: '9999-12-25T10:00:00Z', duration_days: 5, timezone: 'UTC' })).toEqual({ last_day: '9999-12-30', expires_at: '9999-12-31T00:00:00.000Z' });
+    expect(trialWindow({ started_at: '9999-12-25T10:00:00Z', duration_days: 6, timezone: 'UTC' })).toEqual({ error: 'invalid_start' });
+    expect(trialWindow({ started_at: '9999-12-20T10:00:00Z', duration_days: 30, timezone: 'Africa/Douala' })).toEqual({ error: 'invalid_start' });
+    // Local midnight of 10000-01-01 at +14:00 is still 9999-12-31 in UTC: readable, accepted.
+    expect(trialWindow({ started_at: '9999-12-24T10:00:00Z', duration_days: 6, timezone: 'Pacific/Kiritimati' })).toEqual({ last_day: '9999-12-31', expires_at: '9999-12-31T10:00:00.000Z' });
+  });
+
   it('a zone written as an offset or in lower case is invalid_timezone (ENGINES.md §6)', () => {
     expect(trialWindow({ started_at: '2026-12-15T10:00:00Z', duration_days: 5, timezone: '+01:00' })).toEqual({ error: 'invalid_timezone' });
     expect(trialWindow({ started_at: '2026-12-15T10:00:00Z', duration_days: 5, timezone: 'africa/douala' })).toEqual({ error: 'invalid_timezone' });

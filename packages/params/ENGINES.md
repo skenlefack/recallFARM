@@ -755,6 +755,10 @@ reçoit `expires_at` et `last_day` calculés par le serveur dans le jeton.
 - **Droit malformé** : `kind` autre que `essai` ou `paye`, `rank` non entier (1 et 1.0 se valent), `plan` qui n'est pas
   une chaîne : **ignoré** (jamais un droit) ; les indices des autres droits sont gardés. Sans aucun droit lisible : A5.
 - **Indice hors réserve** (négatif, trop grand, non entier) dans `account` ou `farms[].grants` : ignoré.
+- **Cibles et fermes** (lues du jeton ou de la file, même règle TS et Dart) : `farm_id` qui n'est pas une chaîne = nul
+  (sans ferme) ; `owned` vrai seulement s'il vaut exactement `true` ; `action` qui n'est pas une chaîne = `''` (jamais
+  convertie) ; une entrée de `farms` dont le `farm_id` n'est pas une chaîne est **ignorée** ; `farms[].grants` qui n'est
+  pas un tableau = aucun droit. Hors vecteurs, proposé à l'architecte (Q-ESSAI-MP-01).
 
 ### 8.2 Statut (annexe A) et décision par cible (annexe C)
 Intervalles semi-ouverts `[début, fin)`. A1 essai : vivant si `state = en_cours`, fin lisible et `now < expires_at`,
@@ -776,7 +780,8 @@ B1 `last_day` = date locale du début + `duration_days` ; `expires_at` = premier
 lendemain (00:00 local). B2 un changement d'heure déplace le jour visé. B3 minuit inexistant : premier instant local
 suivant (dichotomie à la seconde, tout décalage étant dans ±16 h). B4 durée hors 1-30 ou non entière :
 `invalid_duration` ; fuseau refusé par `isTimeZone` (forme IANA ET connu d'Intl, §6) : `invalid_timezone`. Début
-illisible : `invalid_start` (hors vecteurs, proposé à l'architecte : Q-ESSAI-MP-01).
+illisible, ou fin (`expires_at`) après 9999-12-31 UTC (illisible par `parseInstant`) : `invalid_start` (hors vecteurs,
+proposé à l'architecte : Q-ESSAI-MP-01).
 
 ### 8.4 Budget mesuré
 Jeton aux limites du contrat `inscription-essai` 0.2.1 (50 droits, 20 indices de compte, 500 fermes de 3 indices) et
