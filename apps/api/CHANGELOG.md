@@ -14,6 +14,15 @@
   `account_purge_runs`, `account_purge_items` ; entites `entities/signup-trial.ts`.
 - Retour (down) sans perte : colonnes et tables sont copiees ou deplacees vers le schema `rf_backup_trial`, reprises par le up suivant.
 
+### Corrige apres la revue independante (DI-01)
+- Alignement sur `main` : ordre 022, 023, 024, 025 (`PasswordAuth`, deja en production, Q-MDP-08) ; test de l'ordre de PRODUCTION (025 puis 023 et 024).
+- Preuve d'adresse : `rf_backup_trial.users_email_verified` garde aussi l'adresse ; le up ne rend `email_verified_at` que si `lower(email)` est inchange ;
+  declencheur `users_email_proof_reset` (BEFORE UPDATE OF email) qui remet la preuve a NULL, retire par le down.
+- `outbound_emails.body` nullable, jamais de secret (README, ADR-018) ; CHECK sur `outbound_emails.status` et `lang`, `account_purge_items.reason`
+  (motifs de `purge-decouverte.criteria.json`) et empreintes `trial_grants` (hex 64).
+- `LOCK TABLE users` avant le controle des doublons ; down 023 et 024 refusent de remplacer une copie non reprise ; up 024 refuse si `public.<table>` existe ;
+  down 024 supprime les demandes d'inscription expirees avant la mise de cote ; le harnais de test efface `rf_backup_trial`.
+
 ## Non publie — P1.4 connexion par mot de passe, phase 1 console (branche feat/P1.4-mdp-api, D-13, ADR-020, EF-AUT-01)
 
 ### Ajoute

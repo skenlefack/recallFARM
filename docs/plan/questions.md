@@ -281,6 +281,7 @@ D-11 fait foi. Chaque question a une hypothese retenue en attendant : le travail
 | Q-ESSAI-19 | Avant de supprimer, on fait une sauvegarde complete pour pouvoir revenir en arriere. Combien de temps la garder ? | 35 jours (duree normale des sauvegardes, ADR-012), puis elle est detruite. |
 | Q-ESSAI-20 | Une personne dont le compte Decouverte a ete supprime et qui se reinscrit : a-t-elle droit a l'essai ? | Oui : elle n'en a jamais eu. |
 | Q-ESSAI-21 | Une personne prevenue de la suppression de son compte gratuit s'inscrit a l'essai (ou paie) pendant les 30 jours de preavis : que fait-on ? | Elle recoit l'essai normalement, garde ses donnees et sort de la liste de suppression ; le message de preavis propose l'export ET l'inscription a l'essai (contre-revue P-3). |
+| Q-ESSAI-22 | Combien de temps garde-t-on les lignes de `outbound_emails` (journal sans secret) avant la purge sur `queued_at` ? | Proposition : 90 jours (traces de livraison pour le support), les avis de preavis de purge 12 mois ; a confirmer par le PO (donnees personnelles : adresse du destinataire). |
 
 ## Questions de la connexion par mot de passe (architecte, D-13, 2026-12-06)
 

@@ -243,6 +243,19 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - **Sauvegardes** : une donnee supprimee ou anonymisee reste dans les sauvegardes pgBackRest jusqu'a leur expiration (35 jours, dossier 15) ; apres
   une restauration, rejouer `RetentionService.purgeExpiredDeletions`.
 
+## Migrations DI-01 : inscription et essai (023, 024; D-11, ADR-018)
+- Ordre de la liste `MIGRATIONS` : ...022, 023, 024, 025. La 025 (`PasswordAuth`) est deja en production : 023 et 024 y arrivent apres elle
+  (TypeORM les execute, test `order of PRODUCTION` dans `test/signup-trial-migration.e2e-spec.ts`).
+- 023 : verrou `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`, controle des doublons `lower(email)` (identifiants seulement), colonnes, index,
+  declencheur `users_email_proof_reset` (la preuve d'adresse suit l'adresse : tout changement de `lower(email)` remet `email_verified_at` a NULL).
+- 024 : tables serveur `trial_grants`, `signup_requests`, `outbound_emails`, `account_purge_runs`, `account_purge_items` (CHECK : empreintes hex 64,
+  statuts et langue des e-mails, motifs de purge).
+- Retour (down) : copie ou deplacement vers `rf_backup_trial`, jamais de DROP avec donnees ; les demandes d'inscription expirees sont supprimees
+  avant la mise de cote. Un down refuse (rien modifie) si `rf_backup_trial` contient deja une copie qu'aucun up n'a reprise ; un up refuse si
+  `public.<table>` existe deja. Aucune des deux ne remplace une copie en silence.
+- **`outbound_emails.body` : jamais de secret** (code, lien). La colonne est NULLABLE ; les modeles porteurs de secret ne stockent pas leur corps.
+  Duree de conservation et purge sur `queued_at` : a fixer (requests.md IN-01, Q-ESSAI-22).
+
 ## Changements de contrat
 
 - 2026-11-30 (fix/P1-v7-audit-retention) — aucun changement d'API. Comportement : `DELETE /me` anonymise le compte a l'execution (apres 30 jours)
