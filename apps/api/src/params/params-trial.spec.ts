@@ -14,6 +14,9 @@ const svc = new ParamsService({} as DataSource, {} as KeysService);
 const plan = (code: string, over: Record<string, unknown> = {}): ParamObject => ({ kind: 'plan', code, rank: 1, features: ['a', 'b', 'c'], quotas: { q1: 5, q2: 9 }, ...over });
 const trial = (over: Record<string, unknown> = {}): ParamObject => ({ kind: 'trial', code: 't1', plan: 'p', duration_days: 5, quotas: { q1: 2 }, quota_period: 'essai', ...over });
 const resolved = (objects: ParamObject[]) => resolvePacks([{ pack: 'global.x', version: '1.0.0', level: 'global', objects } as PackDoc]);
+/** Spies on the service logger (errors of the packs are logged, never guessed: revue m-2). */
+const spyError = () => jest.spyOn((svc as unknown as { logger: { error: (m: string) => void } }).logger, 'error').mockImplementation(() => undefined);
+afterEach(() => jest.restoreAllMocks());
 
 describe('ParamsService.trial (synthetic packs)', () => {
   it('effective rights: features of the plan minus the excluded ones, quotas of the plan replaced by the trial ones', () => {
@@ -35,14 +38,34 @@ describe('ParamsService.trial (synthetic packs)', () => {
     ['duration 31', [plan('p'), trial({ duration_days: 31 })]],
     ['duration not an integer', [plan('p'), trial({ duration_days: 2.5 })]],
   ])('null: %s', (_label, objects) => {
+    spyError();
     expect(svc.trial(resolved(objects as ParamObject[]))).toBeNull();
   });
 
   it('null and an error in the log when the stack holds two trials', () => {
-    const error = jest.spyOn((svc as unknown as { logger: { error: (m: string) => void } }).logger, 'error').mockImplementation(() => undefined);
+    const error = spyError();
     expect(svc.trial(resolved([plan('p'), trial(), trial({ code: 't2' })]))).toBeNull();
     expect(error).toHaveBeenCalledWith('plusieurs objets trial dans la pile global.x@1.0.0 (t1, t2) : aucun essai');
-    error.mockRestore();
+  });
+
+  it.each([
+    ['unknown plan', [plan('autre'), trial()], 'essai t1 de la pile global.x@1.0.0 : formule de référence p inconnue : aucun essai'],
+    ['retired plan', [plan('p', { retired: true }), trial()], 'essai t1 de la pile global.x@1.0.0 : formule de référence p retirée : aucun essai'],
+    ['plan not a code', [plan('p'), trial({ plan: 3 })], 'essai t1 de la pile global.x@1.0.0 : formule de référence 3 inconnue : aucun essai'],
+    ['duration 0', [plan('p'), trial({ duration_days: 0 })], 'essai t1 de la pile global.x@1.0.0 : durée 0 hors 1-30 jours : aucun essai'],
+    ['duration 31', [plan('p'), trial({ duration_days: 31 })], 'essai t1 de la pile global.x@1.0.0 : durée 31 hors 1-30 jours : aucun essai'],
+    ['duration absent', [plan('p'), trial({ duration_days: undefined })], 'essai t1 de la pile global.x@1.0.0 : durée undefined hors 1-30 jours : aucun essai'],
+  ])('null and an error in the log: %s', (_label, objects, message) => {
+    const error = spyError();
+    expect(svc.trial(resolved(objects as ParamObject[]))).toBeNull();
+    expect(error.mock.calls).toEqual([[message]]);
+  });
+
+  it('no error in the log for a valid trial or when the packs declare none', () => {
+    const error = spyError();
+    svc.trial(resolved([plan('p'), trial()]));
+    svc.trial(resolved([plan('p')]));
+    expect(error).not.toHaveBeenCalled();
   });
 });
 
@@ -54,6 +77,7 @@ describe('ParamsService.entitlementPolicy and offeredPlans (synthetic packs)', (
   });
 
   it('absent or invalid values count as 0, unknown actions are dropped, no policy gives null', () => {
+    spyError();
     expect(svc.entitlementPolicy(resolved([pol({ sync_drain_hours: 200, grace_days: undefined, read_only_allowed_actions: ['ecriture'] })]))).toEqual({
       code: 'pol', sync_drain_hours: 0, read_only_allowed_actions: [], grace_days: 0,
     });
@@ -61,8 +85,22 @@ describe('ParamsService.entitlementPolicy and offeredPlans (synthetic packs)', (
     expect(svc.entitlementPolicy(resolved([plan('p')]))).toBeNull();
   });
 
-  it('two policies (refused by the studio): the first code, deterministic', () => {
+  it('two policies (refused by the studio): the first code, deterministic, and an error in the log', () => {
+    const error = spyError();
     expect(svc.entitlementPolicy(resolved([pol({ code: 'zz', grace_days: 1 }), pol({ code: 'aa', grace_days: 2 })]))?.code).toBe('aa');
+    expect(error.mock.calls).toEqual([['plusieurs objets entitlement_policy dans la pile global.x@1.0.0 (aa, zz) : aa retenue']]);
+  });
+
+  it('an absent or invalid grace_days or sync_drain_hours brought to 0 is logged as an error; a valid policy is not', () => {
+    const error = spyError();
+    svc.entitlementPolicy(resolved([pol()]));
+    svc.entitlementPolicy(resolved([pol({ sync_drain_hours: 0, grace_days: 0 })]));
+    expect(error).not.toHaveBeenCalled();
+    svc.entitlementPolicy(resolved([pol({ sync_drain_hours: 200, grace_days: undefined })]));
+    expect(error.mock.calls).toEqual([
+      ['politique pol de la pile global.x@1.0.0 : sync_drain_hours 200 hors 0-168, compté 0'],
+      ['politique pol de la pile global.x@1.0.0 : grace_days undefined hors 0-60, compté 0'],
+    ]);
   });
 
   it('offeredPlans leaves out the retired plans, plans keeps them', () => {
@@ -91,6 +129,13 @@ describe('repository packs (D-11)', () => {
 
   it('entitlement_policy: replay 72 h, rappel_fait permitted, grace 7 days (RG-ABO-01)', () => {
     expect(svc.entitlementPolicy(r)).toEqual({ code: 'politique_droits', sync_drain_hours: 72, read_only_allowed_actions: ['rappel_fait'], grace_days: 7 });
+  });
+
+  it('the repository packs log no error for the trial nor the policy', () => {
+    const error = spyError();
+    svc.trial(r);
+    svc.entitlementPolicy(r);
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('Decouverte is retired (kept for ADR-007), never offered', () => {

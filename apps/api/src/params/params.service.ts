@@ -816,7 +816,7 @@ export class ParamsService {
    * plan minus `exclude_features`, quotas of the plan replaced by those of the trial (counted over the whole trial,
    * `quota_period: essai`). null when the packs declare no trial, when the reference plan is unknown or retired (never a
    * right on a retired plan), when the duration is outside 1-30, or when the stack holds several trials (refused by the
-   * studio; logged, never guessed).
+   * studio). Every null of a declared trial is logged as an error, never guessed.
    */
   trial(r: Resolved): TrialInfo | null {
     const all = objectsOfKind<ParamObject>(r, 'trial');
@@ -825,8 +825,19 @@ export class ParamsService {
       return null;
     }
     const t = all[0];
-    const plan = typeof t?.plan === 'string' ? this.offeredPlans(r).find((p) => p.code === t.plan) : undefined;
-    if (!t || !plan || !Number.isInteger(t.duration_days) || (t.duration_days as number) < 1 || (t.duration_days as number) > 30) return null;
+    if (!t) return null;
+    // A trial declared but unusable is a pack error: logged (revue m-2), never guessed.
+    const refuse = (why: string): null => {
+      this.logger.error(`essai ${t.code} de la pile ${r.param_version} : ${why} : aucun essai`);
+      return null;
+    };
+    const known = typeof t.plan === 'string' ? this.plans(r).find((p) => p.code === t.plan) : undefined;
+    if (!known) return refuse(`formule de référence ${String(t.plan)} inconnue`);
+    if (known.retired === true) return refuse(`formule de référence ${known.code} retirée`);
+    const plan = known;
+    if (!Number.isInteger(t.duration_days) || (t.duration_days as number) < 1 || (t.duration_days as number) > 30) {
+      return refuse(`durée ${String(t.duration_days)} hors 1-30 jours`);
+    }
     const exclude = Array.isArray(t.exclude_features) ? (t.exclude_features as string[]) : [];
     const own = (t.quotas ?? {}) as Record<string, number>;
     return {
@@ -845,18 +856,28 @@ export class ParamsService {
    * The entitlement policy of the resolved stack (object `entitlement_policy`, ADR-018): replay window, actions permitted
    * in read-only mode (restricted to the closed list known to the engine) and grace of a paid subscription (RG-ABO-01).
    * An absent or invalid value counts as 0 (no window, no grace) and an absent policy gives null: nothing is invented in
-   * the code; global.core carries every value.
+   * the code; global.core carries every value. Several policies (first code kept) and a value brought to 0 are logged.
    */
   entitlementPolicy(r: Resolved): EntitlementPolicyInfo | null {
-    const p = objectsOfKind<ParamObject>(r, 'entitlement_policy').sort((a, b) => compareCode(a.code, b.code))[0];
+    const all = objectsOfKind<ParamObject>(r, 'entitlement_policy').sort((a, b) => compareCode(a.code, b.code));
+    const p = all[0];
     if (!p) return null;
-    const int = (v: unknown, max: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max ? (v as number) : 0);
+    // Pack errors (refused by the studio) are logged (revue m-2): several policies, a value brought to 0.
+    if (all.length > 1) {
+      this.logger.error(`plusieurs objets entitlement_policy dans la pile ${r.param_version} (${all.map((x) => x.code).join(', ')}) : ${p.code} retenue`);
+    }
+    const int = (field: 'sync_drain_hours' | 'grace_days', max: number): number => {
+      const v = p[field];
+      if (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max) return v as number;
+      this.logger.error(`politique ${p.code} de la pile ${r.param_version} : ${field} ${String(v)} hors 0-${max}, compté 0`);
+      return 0;
+    };
     const actions = Array.isArray(p.read_only_allowed_actions) ? p.read_only_allowed_actions : [];
     return {
       code: p.code,
-      sync_drain_hours: int(p.sync_drain_hours, 168),
+      sync_drain_hours: int('sync_drain_hours', 168),
       read_only_allowed_actions: READ_ONLY_ACTIONS.filter((a) => actions.includes(a)),
-      grace_days: int(p.grace_days, 60),
+      grace_days: int('grace_days', 60),
     };
   }
 
