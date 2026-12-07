@@ -575,6 +575,17 @@ docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.i
 
 Aucune ligne : continuer. Si une ligne sort : **ne pas déployer**. Avec l'image précédente, qui contient encore ces migrations, faire `migration:revert` jusqu'à
 défaire `...023` inclus (les données vont dans `rf_backup_trial`, le up de 026/027 les reprend), ou recréer la base si elle est jetable. Ensuite seulement, déployer.
+**Après ce `migration:revert` (ancienne image) et avant de déployer**, faire `DROP TABLE` des cinq tables d'essai laissées dans `rf_backup_trial` : sinon la copie de
+`account_purge_items`, dont le CHECK des motifs n'a pas `restaure`, est refusée par le up de 027 (« n'a pas les CHECK attendus ») et `migrate` échoue. Ce sont des données d'essai
+jetables, hors production. Avec le compte propriétaire (`rf_owner`), après sauvegarde si l'on veut garder une trace :
+
+```sql
+DROP TABLE rf_backup_trial.account_purge_items, rf_backup_trial.account_purge_runs, rf_backup_trial.outbound_emails,
+           rf_backup_trial.signup_requests, rf_backup_trial.trial_grants;
+```
+
+**Garder** `rf_backup_trial.users_email_verified` et `rf_backup_trial.subscriptions_trial_code` : 026 les reprend. La production n'est pas concernée (0 ancien nom, vérifié) ;
+cette procédure ne vaut que pour une base de recette ou de développement déjà migrée par l'ancien code (même consigne dans le README et le CHANGELOG de l'API).
 Selon l'ordre d'exécution, **025 (PasswordAuth) peut être défaite au passage** : le up suivant la rejoue, par copie dans le schéma de sauvegarde de PasswordAuth puis reprise, et la connexion de la console est coupée entre les deux. Ce schéma doit être vidé avant un futur down de 025.
 
 **1. Contrôle préalable (lecture seule, sur le serveur)**, depuis `/home/ubuntu/recallfarm`. La requête est celle d'`EMAIL_DUPLICATES_SQL`
