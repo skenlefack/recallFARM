@@ -3,14 +3,14 @@
 ## Non publie — P1.4 inscription et essai, DI-01 (branche feat/P1.4-donnees)
 
 ### A verifier avant la mise a jour
-- Migration `1761500000023` : elle s'arrete (message avec identifiants seulement, rien modifie) si deux comptes actifs partagent la meme
+- Migration `1761500000026` : elle s'arrete (message avec identifiants seulement, rien modifie) si deux comptes actifs partagent la meme
   adresse e-mail a la casse pres. Lancer avant le deploiement la requete `EMAIL_DUPLICATES_SQL` (`apps/api/src/database/email-duplicates.ts`) ;
   resolution par le support avec l'accord du proprietaire du produit.
 
 ### Ajouts
-- `1761500000023` : `users.email_verified_at`, index unique `users_email_lower_uq` (`lower(email)`, comptes actifs), `subscriptions.trial_code`
+- `1761500000026` : `users.email_verified_at`, index unique `users_email_lower_uq` (`lower(email)`, comptes actifs), `subscriptions.trial_code`
   (+ CHECK pour `status = 'essai'`), index partiel `subscriptions_trial_expires_idx`.
-- `1761500000024` : tables serveur `trial_grants` (empreintes HMAC + `hash_key_id`), `signup_requests`, `outbound_emails`,
+- `1761500000027` : tables serveur `trial_grants` (empreintes HMAC + `hash_key_id`), `signup_requests`, `outbound_emails`,
   `account_purge_runs`, `account_purge_items` ; entites `entities/signup-trial.ts`.
 - Retour (down) sans perte : colonnes et tables sont copiees ou deplacees vers le schema `rf_backup_trial`, reprises par le up suivant.
 
@@ -22,6 +22,12 @@
   (motifs de `purge-decouverte.criteria.json`) et empreintes `trial_grants` (hex 64).
 - `LOCK TABLE users` avant le controle des doublons ; down 023 et 024 refusent de remplacer une copie non reprise ; up 024 refuse si `public.<table>` existe ;
   down 024 supprime les demandes d'inscription expirees avant la mise de cote ; le harnais de test efface `rf_backup_trial`.
+
+### Renumerotation (DA-P14-01, A-02 point 10)
+- `TrialAccountColumns` passe de 023 a **026** et `SignupTrialTables` de 024 a **027** : ordre `...022, 025, 026, 027`. Motif : 025 est deja en production et TypeORM
+  n'est pas cense executer une migration dont l'horodatage est plus ancien que la derniere executee (A-02 point 10) ; ainsi l'ordre d'execution est identique en
+  production et sur une base neuve. Aucune ligne SQL modifiee ; les migrations 023 et 024 n'ayant jamais ete deployees, aucune base n'a a etre rattrapee.
+  Les textes ci-dessous ecrits « 023 » et « 024 » avant ce changement designent maintenant 026 et 027.
 
 ### Corrige apres la contre-relecture (DI-01)
 - `outbound_emails.status` accepte `inconnu` (reponse du fournisseur declaree `unknown_http` ; Postmark n'a pas de cle d'idempotence, ADR-018) : sans lui un UPDATE

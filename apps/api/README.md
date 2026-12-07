@@ -243,13 +243,16 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - **Sauvegardes** : une donnee supprimee ou anonymisee reste dans les sauvegardes pgBackRest jusqu'a leur expiration (35 jours, dossier 15) ; apres
   une restauration, rejouer `RetentionService.purgeExpiredDeletions`.
 
-## Migrations DI-01 : inscription et essai (023, 024; D-11, ADR-018)
-- Ordre de la liste `MIGRATIONS` : ...022, 023, 024, 025. La 025 (`PasswordAuth`) est deja en production : 023 et 024 y arrivent apres elle
-  (TypeORM les execute, test `order of PRODUCTION` dans `test/signup-trial-migration.e2e-spec.ts`).
-- 023 : verrou `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`, controle des doublons `lower(email)` (identifiants seulement), colonnes, index,
-  declencheur `users_email_proof_reset` (la preuve d'adresse suit l'adresse : tout changement de `lower(email)` remet `email_verified_at` a NULL).
-- 024 : tables serveur `trial_grants`, `signup_requests`, `outbound_emails`, `account_purge_runs`, `account_purge_items` (CHECK : empreintes hex 64,
-  statuts et langue des e-mails, motifs de purge).
+## Migrations DI-01 : inscription et essai (026, 027; D-11, ADR-018)
+- Ordre de la liste `MIGRATIONS` : ...022, 025, 026, 027. La 025 (`PasswordAuth`) est deja en production : 026 et 027 s'executent apres elle, dans le meme
+  ordre en production et sur une base neuve (A-02 point 10 : pas d'horodatage plus ancien que la derniere migration executee ; test « base de production
+  (...022 et 025) puis 026 et 027 » dans `test/signup-trial-migration.e2e-spec.ts`).
+- 026 : verrou `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`, controle des doublons `lower(email)` (identifiants seulement), colonnes, index,
+  declencheur `users_email_proof_reset` (la preuve d'adresse suit l'adresse : un changement de `lower(email)` remet `email_verified_at` a NULL sauf si la meme
+  instruction pose une nouvelle preuve) et CHECK `users_email_proof_chk` (pas de preuve sans adresse).
+- 027 : tables serveur `trial_grants`, `signup_requests`, `outbound_emails`, `account_purge_runs`, `account_purge_items` (CHECK : empreintes hex 64,
+  statuts (dont `inconnu`) et langue des e-mails, motifs de purge, `exclu` <=> motif). Une copie reprise de `rf_backup_trial` dont les CHECK sont plus anciens
+  fait refuser le up.
 - Retour (down) : copie ou deplacement vers `rf_backup_trial`, jamais de DROP avec donnees ; les demandes d'inscription expirees sont supprimees
   avant la mise de cote. Un down refuse (rien modifie) si `rf_backup_trial` contient deja une copie qu'aucun up n'a reprise ; un up refuse si
   `public.<table>` existe deja. Aucune des deux ne remplace une copie en silence.

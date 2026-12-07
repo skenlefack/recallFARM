@@ -2,7 +2,7 @@ import type { QueryRunner } from 'typeorm';
 
 /**
  * Control of the duplicates of `lower(email)` among the live accounts (D-11, ADR-018, E6, review m-13). The unique index
- * `users_email_lower_uq` of migration 023 cannot be built while two live accounts differ only by the case of their address
+ * `users_email_lower_uq` of migration 026 cannot be built while two live accounts differ only by the case of their address
  * ("A@x.cm", "a@x.cm"): the migration runs this control first and stops with a message listing the IDENTIFIERS only (never an
  * address, never a phone number: the message ends up in logs).
  *
@@ -33,7 +33,7 @@ export async function findEmailDuplicates(q: QueryRunner): Promise<EmailDuplicat
 export function emailDuplicatesMessage(groups: readonly EmailDuplicateGroup[]): string {
   const shown = groups.slice(0, 20).map((g) => `[${g.user_ids.join(', ')}]`).join(' ');
   return (
-    `Migration 1761500000023 arretee : ${groups.length} groupe(s) de comptes actifs partagent la meme adresse e-mail a la casse pres ` +
+    `Migration 1761500000026 arretee : ${groups.length} groupe(s) de comptes actifs partagent la meme adresse e-mail a la casse pres ` +
     `(index unique lower(email)). Identifiants par groupe : ${shown}${groups.length > 20 ? ' ...' : ''}. ` +
     `Aucune donnee n'a ete modifiee. Resolution par le support avec l'accord du proprietaire du produit (une adresse par compte), puis relancer. ` +
     `Requete de controle : EMAIL_DUPLICATES_SQL dans src/database/email-duplicates.ts.`

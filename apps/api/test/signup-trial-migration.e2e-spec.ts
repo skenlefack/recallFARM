@@ -1,19 +1,19 @@
 /**
- * DI-01 (D-11, ADR-018, E6, E8, E9): migrations 1761500000023 (TrialAccountColumns) and 1761500000024 (SignupTrialTables).
+ * DI-01 (D-11, ADR-018, E6, E8, E9): migrations 1761500000026 (TrialAccountColumns) and 1761500000027 (SignupTrialTables).
  * Up, down, up without loss (values kept in rf_backup_trial and put back), the control of the duplicates of lower(email) BEFORE the index
  * (clean failure, nothing changed), the CHECKs, the unique fingerprints, the indexes of every filter key, the rights of the application role.
  */
 import { createHash, randomUUID } from 'crypto';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
-import { EMAIL_PROOF_FUNCTION, EMAIL_PROOF_TRIGGER, TRIAL_BACKUP_SCHEMA } from '../src/database/migrations/1761500000023-TrialAccountColumns';
-import { PURGE_ITEM_REASON_CHECK, PURGE_ITEM_REASONS, SIGNUP_TRIAL_TABLES } from '../src/database/migrations/1761500000024-SignupTrialTables';
+import { EMAIL_PROOF_FUNCTION, EMAIL_PROOF_TRIGGER, TRIAL_BACKUP_SCHEMA } from '../src/database/migrations/1761500000026-TrialAccountColumns';
+import { PURGE_ITEM_REASON_CHECK, PURGE_ITEM_REASONS, SIGNUP_TRIAL_TABLES } from '../src/database/migrations/1761500000027-SignupTrialTables';
 import { EMAIL_DUPLICATES_SQL } from '../src/database/email-duplicates';
 import { itTwoRoles, RESET_SQL } from './db-harness';
 import { executedMigrations, undoThrough } from './migration-steps';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
-const NAMES = ['TrialAccountColumns1761500000023', 'SignupTrialTables1761500000024'];
+const NAMES = ['TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027'];
 let db: Client;
 let ds: DataSource;
 const one = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).rows[0];
@@ -61,7 +61,7 @@ afterAll(async () => {
   await db?.end();
 });
 
-describe('migration 023 TrialAccountColumns', () => {
+describe('migration 026 TrialAccountColumns', () => {
   it('EF-AUT-01 : adds email_verified_at and trial_code, the case-insensitive unique index of lower(email) among live accounts, the partial index of trials', async () => {
     expect(await column('users', 'email_verified_at')).toBe(true);
     expect(await column('subscriptions', 'trial_code')).toBe(true);
@@ -105,7 +105,7 @@ describe('migration 023 TrialAccountColumns', () => {
     const expected = await executedFrom(NAMES[0]);
     const undone = await undoThrough(ds, NAMES[0]);
     expect(undone).toEqual(expected);
-    expect(undone.slice(0, 2)).toEqual(NAMES); // 023, 024, then the migrations executed after them (025)
+    expect(undone.slice(0, 2)).toEqual(NAMES); // 026 and 027 are the last migrations
     expect(await column('users', 'email_verified_at')).toBe(false);
     expect(await column('subscriptions', 'trial_code')).toBe(false);
     for (const i of ['users_email_lower_uq', 'subscriptions_trial_expires_idx']) expect(await index(i)).toBe(false);
@@ -140,13 +140,13 @@ describe('migration 023 TrialAccountColumns', () => {
     } catch (e) {
       message = (e as Error).message;
     }
-    expect(message).toMatch(/Migration 1761500000023 arretee/);
+    expect(message).toMatch(/Migration 1761500000026 arretee/);
     expect(message).toContain(a);
     expect(message).toContain(b);
     expect(message).not.toMatch(/doublon@/i); // identifiers only: no address in the message
     expect(await column('users', 'email_verified_at')).toBe(false);
     expect(await index('users_email_lower_uq')).toBe(false);
-    expect(await exists('public', 'trial_grants')).toBe(false); // 024 never ran after the failure
+    expect(await exists('public', 'trial_grants')).toBe(false); // 027 never ran after the failure
     expect((await one(`SELECT count(*)::int AS n FROM typeorm_migrations WHERE name = $1`, [NAMES[0]])).n).toBe(0);
 
     // resolution by the support (one address per account), then the migrations run
@@ -163,7 +163,7 @@ describe('migration 023 TrialAccountColumns', () => {
   });
 });
 
-describe('migration 024 SignupTrialTables', () => {
+describe('migration 027 SignupTrialTables', () => {
   it('creates the five server-only tables with their indexes, and none carries sync fields', async () => {
     for (const t of SIGNUP_TRIAL_TABLES) {
       expect(await exists('public', t)).toBe(true);
@@ -258,13 +258,13 @@ describe('migration 024 SignupTrialTables', () => {
 
     const expected = await executedFrom(NAMES[1]);
     const undone = await undoThrough(ds, NAMES[1]);
-    expect(undone).toEqual(expected); // 024 and what ran after it (025)
+    expect(undone).toEqual(expected); // 027 is the last migration
     expect(undone[0]).toBe(NAMES[1]);
     for (const t of SIGNUP_TRIAL_TABLES) {
       expect(await exists('public', t)).toBe(false);
       expect(await exists(TRIAL_BACKUP_SCHEMA, t)).toBe(true);
     }
-    expect(await column('users', 'email_verified_at')).toBe(true); // 023 stays
+    expect(await column('users', 'email_verified_at')).toBe(true); // 026 stays
 
     expect(await rerun()).toEqual(undone);
     const after = (await one(`SELECT (SELECT count(*) FROM trial_grants)::int AS g, (SELECT count(*) FROM signup_requests)::int AS s, (SELECT count(*) FROM outbound_emails)::int AS e, (SELECT count(*) FROM account_purge_runs)::int AS r, (SELECT count(*) FROM account_purge_items)::int AS i`));
@@ -281,7 +281,7 @@ describe('migration 024 SignupTrialTables', () => {
     await expect(fail(db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [randomUUID(), randomUUID()]))).resolves.toMatchObject({ code: '23503' });
   });
 
-  it('full return: down of both then up of both keeps the data of 023 and 024', async () => {
+  it('full return: down of both then up of both keeps the data of 026 and 027', async () => {
     const full = await undoThrough(ds, NAMES[0]);
     expect(full.slice(0, 2)).toEqual(NAMES);
     expect(await rerun()).toEqual(full);
@@ -297,7 +297,7 @@ describe('migration 024 SignupTrialTables', () => {
   });
 });
 
-describe('the proof of the address follows the address (023, review point 2)', () => {
+describe('the proof of the address follows the address (026, review point 2)', () => {
   const proven = async (email: string) => {
     const id = await user(email);
     await db.query(`UPDATE users SET email_verified_at = '2026-12-01T10:00:00Z' WHERE id = $1`, [id]);
@@ -334,7 +334,7 @@ describe('the proof of the address follows the address (023, review point 2)', (
     expect(await proof(id)).toBeNull();
   });
 
-  it('023 up refuses cleanly (identifiers only, nothing changed) when a kept column holds a proof without an address', async () => {
+  it('026 up refuses cleanly (identifiers only, nothing changed) when a kept column holds a proof without an address', async () => {
     const undone = await undoThrough(ds, NAMES[0]);
     expect(await column('users', 'email_verified_at')).toBe(false);
     await db.query(`ALTER TABLE users ADD COLUMN email_verified_at timestamptz`); // a column left by an older copy of a dev database
@@ -402,7 +402,7 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     return '';
   };
 
-  it('023 up locks users before the control of the duplicates: a concurrent writer holds the migration back (no duplicate between the control and the index)', async () => {
+  it('026 up locks users before the control of the duplicates: a concurrent writer holds the migration back (no duplicate between the control and the index)', async () => {
     const undone = await undoThrough(ds, NAMES[0]);
     const writer = new Client({ connectionString: TEST_DB });
     await writer.connect();
@@ -423,7 +423,7 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     }
   });
 
-  it('024 up refuses, before any change and with a clear message, when public.<table> already exists (with or without a copy in the backup schema)', async () => {
+  it('027 up refuses, before any change and with a clear message, when public.<table> already exists (with or without a copy in the backup schema)', async () => {
     const undone = await undoThrough(ds, NAMES[1]);
     await db.query(`CREATE TABLE public.trial_grants (id int)`);
     let message = await runError();
@@ -442,26 +442,25 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     expect(await rerun()).toEqual(undone);
   });
 
-  it('024 down refuses, and changes nothing, when the backup schema already holds a copy that no up took back', async () => {
+  it('027 down refuses, and changes nothing, when the backup schema already holds a copy that no up took back', async () => {
     await db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ($1, $2, 'kz', 'essai_standard', 'web')`, [H('stale-p'), H('stale-e')]);
     await db.query(`CREATE SCHEMA ${TRIAL_BACKUP_SCHEMA}`);
     await db.query(`CREATE TABLE ${TRIAL_BACKUP_SCHEMA}.trial_grants (marque text)`);
-    const message = await undoUntilError(2); // 025 goes, then 024 refuses
+    const message = await undoUntilError(1); // 027 refuses (it is the last migration)
     expect(message).toMatch(/SignupTrialTables down : rf_backup_trial\.trial_grants existe deja/);
     expect(await exists('public', 'trial_grants')).toBe(true);
     expect((await one(`SELECT count(*)::int AS n FROM trial_grants WHERE hash_key_id = 'kz'`)).n).toBe(1);
     expect((await one(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'trial_grants' AND column_name = 'marque'`, [TRIAL_BACKUP_SCHEMA])).n).toBe(1); // the copy is not overwritten
     await db.query(`DROP SCHEMA ${TRIAL_BACKUP_SCHEMA} CASCADE`);
-    expect((await rerun()).length).toBeGreaterThan(0); // 025 comes back
-    await db.query(`DELETE FROM trial_grants WHERE hash_key_id = 'kz'`);
+        await db.query(`DELETE FROM trial_grants WHERE hash_key_id = 'kz'`);
   });
 
-  it('023 down refuses, and changes nothing, when the backup schema already holds a copy of its columns', async () => {
+  it('026 down refuses, and changes nothing, when the backup schema already holds a copy of its columns', async () => {
     const before = await executedMigrations(ds);
     const keep = await one(`SELECT count(*)::int AS n FROM users WHERE email_verified_at IS NOT NULL`);
     await db.query(`CREATE SCHEMA ${TRIAL_BACKUP_SCHEMA}`);
     await db.query(`CREATE TABLE ${TRIAL_BACKUP_SCHEMA}.users_email_verified (id uuid, email text, email_verified_at timestamptz)`);
-    const message = await undoUntilError(3); // 025 and 024 go, 023 refuses
+    const message = await undoUntilError(2); // 027 goes, 026 refuses
     expect(message).toMatch(/TrialAccountColumns down : rf_backup_trial contient deja une sauvegarde/);
     expect(await column('users', 'email_verified_at')).toBe(true);
     expect(await index('users_email_lower_uq')).toBe(true);
@@ -472,7 +471,7 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     expect(await executedMigrations(ds)).toEqual(before);
   });
 
-  it('024 down deletes the expired sign-up requests (phone and address in clear) before moving the tables; the live ones are kept', async () => {
+  it('027 down deletes the expired sign-up requests (phone and address in clear) before moving the tables; the live ones are kept', async () => {
     const req = async (expires: string): Promise<string> => {
       const id = randomUUID();
       await db.query(
@@ -535,9 +534,9 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     await item('efface', null);
   });
 
-  it('024 up refuses a copy taken back from the backup schema that lacks the expected CHECKs (a copy of an older 024), changing nothing', async () => {
+  it('027 up refuses a copy taken back from the backup schema that lacks the expected CHECKs (a copy of an older 027), changing nothing', async () => {
     const undone = await undoThrough(ds, NAMES[1]);
-    // weaken the copy: the status CHECK of the journal loses 'inconnu' (what a copy made by the first version of 024 looked like)
+    // weaken the copy: the status CHECK of the journal loses 'inconnu' (what a copy made by the first version of 027 looked like)
     const c = (await one(`SELECT conname FROM pg_constraint WHERE conrelid = '${TRIAL_BACKUP_SCHEMA}.outbound_emails'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%rebondi%'`)).conname;
     await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails DROP CONSTRAINT ${c}`);
     await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails ADD CONSTRAINT old_status CHECK (status IN ('en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte')) NOT VALID`); // NOT VALID: the journal of earlier tests holds an 'inconnu' row
@@ -564,7 +563,7 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
   });
 });
 
-describe('order of PRODUCTION: 025 (PasswordAuth) already executed, then 023 and 024 arrive (Q-MDP-08)', () => {
+describe('base de production (...022 et 025) puis 026 et 027 (Q-MDP-08, A-02 point 10)', () => {
   /** Everything a migration can change, as text: columns, indexes, constraints, triggers, functions of the public schema. */
   const signature = async (): Promise<string[]> => {
     const rows = [
@@ -577,17 +576,17 @@ describe('order of PRODUCTION: 025 (PasswordAuth) already executed, then 023 and
     return rows.map((r) => r.s as string).sort();
   };
 
-  it('025 alone, then 023 and 024 on the same base: the final schema is the one of a base migrated in order, and the full return then forward gives it again', async () => {
+  it('025 alone, then 026 and 027 on the same base: the final schema is the one of a base migrated in order, and the full return then forward gives it again', async () => {
     /* eslint-disable-next-line @typescript-eslint/no-var-requires */
     const { MIGRATIONS, dataSourceOptions } = require('../src/database/data-source');
-    const base = await signature(); // base migrated in the order of the list (023, 024, 025)
+    const base = await signature(); // base migrated in the order of the list (022, 025, 026, 027)
     expect(base.some((s) => s.includes('users_email_proof_reset'))).toBe(true);
     const names = async () => executedMigrations(ds);
-    const full = await executedFrom(NAMES[0]);
-    expect(full.slice(0, 2)).toEqual(NAMES);
-    await undoThrough(ds, NAMES[0]);
+    const full = await executedFrom('PasswordAuth1761500000025');
+    expect(full).toEqual(['PasswordAuth1761500000025', ...NAMES]); // the same execution order as production will see
+    await undoThrough(ds, 'PasswordAuth1761500000025');
 
-    // the state of production: everything up to 022 and 025, without 023 and 024
+    // the state of production: everything up to 022 and 025, without 026 and 027
     const production = new DataSource({
       ...dataSourceOptions(TEST_DB, { extra: { max: 2 } }),
       migrations: (MIGRATIONS as Array<{ name: string }>).filter((m) => !NAMES.includes(m.name)),
@@ -602,9 +601,9 @@ describe('order of PRODUCTION: 025 (PasswordAuth) already executed, then 023 and
     expect(executed.slice(-2)).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025']);
     expect(await column('users', 'email_verified_at')).toBe(false);
 
-    // the release arrives: 023 and 024 run AFTER 025
+    // the release arrives: 026 and 027 run AFTER 025
     expect(await rerun()).toEqual(NAMES);
-    expect((await names()).slice(-3)).toEqual(['PasswordAuth1761500000025', ...NAMES]);
+    expect((await names()).slice(-4)).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', ...NAMES]);
     expect(await signature()).toEqual(base);
 
     // full return (the down of the four, in the reverse order of execution), then forward in the order of the list
@@ -612,7 +611,7 @@ describe('order of PRODUCTION: 025 (PasswordAuth) already executed, then 023 and
     expect(undone).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', ...NAMES]);
     expect(await column('users', 'email_verified_at')).toBe(false);
     expect(await column('users', 'password_hash')).toBe(false);
-    expect(await rerun()).toEqual(['AdminNotifications1761500000022', ...NAMES, 'PasswordAuth1761500000025']);
+    expect(await rerun()).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', ...NAMES]); // same order forward as in production
     expect(await signature()).toEqual(base);
   });
 });

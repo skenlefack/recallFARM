@@ -1,7 +1,7 @@
 import { Column, CreateDateColumn, Entity, PrimaryColumn, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
 /*
- * Server-only tables of the free sign-up, the trial, the e-mail journal and the purge (migration 1761500000024, DI-01, ADR-018).
+ * Server-only tables of the free sign-up, the trial, the e-mail journal and the purge (migration 1761500000027, DI-01, ADR-018).
  * Not synchronised: no sync fields. No foreign key to `users` (traces survive the erasure of the account).
  */
 

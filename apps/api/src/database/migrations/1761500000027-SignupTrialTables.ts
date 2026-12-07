@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
-import { dropTrialBackupSchemaIfEmpty, TRIAL_BACKUP_SCHEMA } from './1761500000023-TrialAccountColumns';
+import { dropTrialBackupSchemaIfEmpty, TRIAL_BACKUP_SCHEMA } from './1761500000026-TrialAccountColumns';
 
-/** Tables created by 024, in the order of creation (the down moves them in the reverse order). */
+/** Tables created by 027, in the order of creation (the down moves them in the reverse order). */
 export const SIGNUP_TRIAL_TABLES: readonly string[] = ['trial_grants', 'signup_requests', 'outbound_emails', 'account_purge_runs', 'account_purge_items'];
 
 /** Steps of a sign-up request (contract: e-mail code, then SMS code, then done; `expiree` set by the purge of the requests at 24 h). */
@@ -31,7 +31,7 @@ export const EMAIL_LANGS: readonly string[] = ['fr', 'en'];
 export const PURGE_ITEM_REASON_CHECK = 'account_purge_items_exclu_reason_chk';
 /**
  * What the CHECKs of a table taken back from `rf_backup_trial` must contain (substrings of `pg_get_constraintdef`): a copy made by an
- * earlier version of 024 (dev/recette databases only: 024 was never in production) lacks the newer CHECKs and `CREATE TABLE IF NOT EXISTS`
+ * earlier version of 027 (dev/recette databases only: 027 was never in production) lacks the newer CHECKs and `CREATE TABLE IF NOT EXISTS`
  * would not add them, so the up refuses such a copy instead of silently keeping a weaker table.
  */
 export const EXPECTED_CHECKS: Readonly<Record<string, readonly string[]>> = {
@@ -78,8 +78,8 @@ const list = (v: readonly string[]) => v.map((s) => `'${s}'`).join(', ');
  * anti-abuse memory that must not disappear with a rollback) and the next `up` takes them back unchanged. As for 025, a copy left by an
  * earlier down that no `up` took back is never overwritten: the down refuses, and the up refuses when a live table exists too.
  */
-export class SignupTrialTables1761500000024 implements MigrationInterface {
-  name = 'SignupTrialTables1761500000024';
+export class SignupTrialTables1761500000027 implements MigrationInterface {
+  name = 'SignupTrialTables1761500000027';
 
   async up(q: QueryRunner): Promise<void> {
     // Presence checks first, before any change: a refusal leaves the schema untouched.
@@ -99,7 +99,7 @@ export class SignupTrialTables1761500000024 implements MigrationInterface {
     }
     await dropTrialBackupSchemaIfEmpty(q);
     // A table taken back from the backup keeps ITS constraints (the `CREATE TABLE IF NOT EXISTS` below skips it): refuse when they are
-    // older than this migration (the transaction of the migration rolls the moves back; dev/recette only, 024 is not in production).
+    // older than this migration (the transaction of the migration rolls the moves back; dev/recette only, 027 is not in production).
     for (const t of SIGNUP_TRIAL_TABLES) {
       const present = (await q.query(`SELECT to_regclass('public.${t}') AS t`))[0]?.t;
       const defs = await q.query(`SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = to_regclass('public.${t}') AND contype = 'c'`);

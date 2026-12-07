@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 import { emailDuplicatesMessage, findEmailDuplicates } from '../email-duplicates';
 
-/** Schema that keeps what the down of 023 and 024 would otherwise lose (nothing is dropped with its data, as for 021 and 022). */
+/** Schema that keeps what the down of 026 and 027 would otherwise lose (nothing is dropped with its data, as for 021 and 022). */
 export const TRIAL_BACKUP_SCHEMA = 'rf_backup_trial';
 /** Trigger that puts the proof of the address back to NULL when the address changes (and its function). */
 export const EMAIL_PROOF_TRIGGER = 'users_email_proof_reset';
@@ -30,8 +30,8 @@ export const EMAIL_PROOF_FUNCTION = 'rf_users_email_proof_reset';
  * only where `lower(email)` is unchanged since. A copy left by an earlier down that no `up` took back is never overwritten: the down refuses.
  * Rows with `status = 'essai'` keep that status.
  */
-export class TrialAccountColumns1761500000023 implements MigrationInterface {
-  name = 'TrialAccountColumns1761500000023';
+export class TrialAccountColumns1761500000026 implements MigrationInterface {
+  name = 'TrialAccountColumns1761500000026';
 
   async up(q: QueryRunner): Promise<void> {
     // 1. Control BEFORE any change (a failure leaves the schema untouched). The lock keeps a concurrent writer from creating a duplicate

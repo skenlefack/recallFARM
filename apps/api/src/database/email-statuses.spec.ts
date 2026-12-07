@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { EMAIL_STATUSES } from './migrations/1761500000024-SignupTrialTables';
+import { EMAIL_STATUSES } from './migrations/1761500000027-SignupTrialTables';
 
 const read = (rel: string) => readFileSync(join(__dirname, '..', rel), 'utf8');
 const words = (union: string) => [...union.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
