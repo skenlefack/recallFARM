@@ -303,4 +303,23 @@ void main() {
     expect(find.text('Mise à jour requise'), findsNothing);
     expect(find.text('Hors ligne'), findsOneWidget);
   });
+
+  test('one gate: versionGateProvider is the gate of the API client (closing one closes the other)', () async {
+    final api = FakeApi((m, p, b) => throw offlineError());
+    final container = ProviderContainer(overrides: [apiClientProvider.overrideWithValue(api)]);
+    addTearDown(container.dispose);
+    final gate = container.read(versionGateProvider);
+    expect(identical(gate, api.versionGate), isTrue);
+    await gate.require(minVersion: '0.3.0');
+    expect(api.versionGate.required, isTrue, reason: 'what AlertActions reads');
+  });
+
+  testWidgets('a screen whose client sees a 426 shows « Mise à jour requise » (rig, no gate override)', (t) async {
+    final rig = Rig();
+    await pumpScreen(t, const Column(children: [ConnectionBadge()]), rig);
+    expect(find.text('Mise à jour requise'), findsNothing);
+    await rig.api.versionGate.require(minVersion: '0.3.0'); // what ApiClient's interceptor does on a 426
+    await t.pump();
+    expect(find.text('Mise à jour requise'), findsOneWidget);
+  });
 }
