@@ -182,6 +182,24 @@ void main() {
     expect((await db.pendingChanges()).single.attempts, 0);
   });
 
+  test('probe accepted (gate reopened), then a concurrent call closes it again and the push gets 500: upgradeRequired',
+      () async {
+    await setUpEngine((m, p, b) async {
+      if (p == '/sync/push') {
+        await gate.require(minVersion: '0.4.0'); // a 426 seen by the client on a concurrent call
+        throw ApiException(code: 'SERVER_ERROR', message: 'boom', status: 500);
+      }
+      return ok(m, p, b);
+    });
+    await gate.require(minVersion: '0.3.0'); // closed when the cycle begins
+    await addBatch();
+    expect(await engine.sync(), isFalse);
+    expect(api.calls.first.$2, '/me', reason: 'probe accepted first');
+    expect(engine.phase, SyncPhase.upgradeRequired);
+    expect(engine.scheduledRetry, isNull);
+    expect((await db.pendingChanges()).single.attempts, 0);
+  });
+
   test('gate closed before the cycle, probe answered 500 (minimum maybe lowered): a real error, retried soon',
       () async {
     await setUpEngine((m, p, b) =>
