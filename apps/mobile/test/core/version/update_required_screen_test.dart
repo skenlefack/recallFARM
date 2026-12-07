@@ -262,4 +262,45 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Mettez à jour RecallFarm'), findsOneWidget);
   });
+
+  testWidgets('pill and banner follow the gate itself, whatever the sync phase (probe in flight, offline)',
+      (t) async {
+    final connectivity = FakeConnectivity(isOnline: true);
+    sync
+      ..phase = SyncPhase.syncing // the probe is in flight
+      ..pending = 1;
+    await t.pumpWidget(ProviderScope(
+      overrides: [
+        versionGateProvider.overrideWithValue(gate),
+        syncEngineProvider.overrideWith((ref) => sync),
+        connectivityProvider.overrideWith((ref) => connectivity),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.dark(),
+        locale: const Locale('fr'),
+        supportedLocales: const [Locale('fr'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: const Scaffold(body: Column(children: [ConnectionBadge(), PendingSyncBanner()])),
+      ),
+    ));
+    expect(find.text('Mise à jour requise'), findsNothing);
+    expect(find.text('1 saisie sera envoyée au retour du réseau.'), findsOneWidget);
+
+    await gate.require(minVersion: '9.0.0'); // closed by the client, the phase not yet updated
+    await t.pump();
+    expect(find.text('Mise à jour requise'), findsOneWidget);
+    expect(find.text('1 saisie sera envoyée après la mise à jour.'), findsOneWidget);
+
+    connectivity.set(false);
+    sync.phase = SyncPhase.offline;
+    sync.notifyListeners();
+    await t.pump();
+    expect(find.text('Mise à jour requise'), findsOneWidget, reason: 'offline does not make the app forget it');
+    expect(find.text('1 saisie sera envoyée après la mise à jour.'), findsOneWidget);
+
+    await gate.clear(); // the server accepts this version again
+    await t.pump();
+    expect(find.text('Mise à jour requise'), findsNothing);
+    expect(find.text('Hors ligne'), findsOneWidget);
+  });
 }

@@ -246,13 +246,24 @@ class ScreenHeader extends StatelessWidget {
 }
 
 /// "Hors ligne" amber pill of MobileAccueil; shows sync state when online.
+/// « Update needed » (MS-05) wins: it follows the version gate itself, so it
+/// shows while the probe runs and offline too.
 class ConnectionBadge extends ConsumerWidget {
   const ConnectionBadge({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final gate = ref.watch(versionGateProvider);
+    return ListenableBuilder(listenable: gate, builder: (context, _) => _badge(context, ref, gate.required));
+  }
+
+  Widget _badge(BuildContext context, WidgetRef ref, bool upgradeRequired) {
     final online = ref.watch(connectivityProvider.select((c) => c.online));
     final phase = ref.watch(syncEngineProvider.select((s) => s.phase));
+    if (upgradeRequired || phase == SyncPhase.upgradeRequired) {
+      // MS-05: the server refuses this version; entries are kept until the update
+      return _pill(context, context.tr('sync_upgrade_short'), RfColors.amber, RfColors.amberBorder);
+    }
     if (!online || phase == SyncPhase.offline) {
       return _pill(context, context.tr('offline'), RfColors.amber, RfColors.amberBorder);
     }
@@ -265,10 +276,6 @@ class ConnectionBadge extends ConsumerWidget {
     if (phase == SyncPhase.busy) {
       // neutral: nothing is lost, the farmer has nothing to do
       return _pill(context, context.tr('sync_busy_short'), RfColors.textSoft, RfColors.border);
-    }
-    if (phase == SyncPhase.upgradeRequired) {
-      // MS-05: the server refuses this version; entries are kept until the update
-      return _pill(context, context.tr('sync_upgrade_short'), RfColors.amber, RfColors.amberBorder);
     }
     return const SizedBox.shrink();
   }
@@ -302,10 +309,16 @@ class PendingSyncBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final gate = ref.watch(versionGateProvider);
+    return ListenableBuilder(listenable: gate, builder: (context, _) => _banner(context, ref, gate.required));
+  }
+
+  Widget _banner(BuildContext context, WidgetRef ref, bool upgradeRequired) {
     final pending = ref.watch(pendingSyncProvider);
     final phase = ref.watch(syncEngineProvider.select((s) => s.phase));
     if (pending == 0) return const SizedBox.shrink();
-    final upgrade = phase == SyncPhase.upgradeRequired;
+    // MS-05: follows the gate itself (probe in flight, offline), not only the phase.
+    final upgrade = upgradeRequired || phase == SyncPhase.upgradeRequired;
     final key = upgrade
         ? (pending == 1 ? 'pending_sync_upgrade_one' : 'pending_sync_upgrade_many')
         : phase == SyncPhase.busy
