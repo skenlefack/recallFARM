@@ -58,10 +58,25 @@ export function listOf<T>(x: Page<T> | T[] | undefined | null): T[] {
   return Array.isArray(x) ? x : (x.data ?? []);
 }
 
+export interface PasswordSent {
+  sent: true;
+  retry_after_s: number;
+  /** Hors production seulement. */
+  dev_link?: string;
+}
+
+export type OtpChannel = 'sms' | 'email';
+
 export const api = {
   /* auth */
-  requestOtp: (phone: string) => http.post<OtpRequestResponse>('/auth/otp/request', { phone }, { auth: false }),
+  requestOtp: (phone: string, channel?: OtpChannel) => http.post<OtpRequestResponse>('/auth/otp/request', channel === 'email' ? { phone, channel } : { phone }, { auth: false }),
   verifyOtp: (phone: string, code: string) => http.post<VerifyResponse>('/auth/otp/verify', { phone, code }, { auth: false }),
+  /** Connexion (D-13, ADR-020) : identifiant = numero E.164 ou adresse e-mail. Meme reponse que verifyOtp. */
+  login: (identifier: string, password: string) => http.post<VerifyResponse>('/auth/login', { identifier, password }, { auth: false }),
+  /** Mot de passe oublie : 202 identique dans tous les cas. */
+  forgotPassword: (identifier: string) => http.post<PasswordSent>('/auth/password/forgot', { identifier }, { auth: false }),
+  /** Reinitialisation : le jeton vient du fragment `#t=` du lien, il est poste dans le corps (jamais en query). */
+  resetPassword: (token: string, password: string) => http.post<{ status: 'mot_de_passe_change' }>('/auth/password/reset', { token, password }, { auth: false }),
   me: () => http.get<Me>('/me'),
   patchMe: (body: { name?: string; language?: string }) => http.patch<Me>('/me', body),
 

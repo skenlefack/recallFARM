@@ -6,6 +6,7 @@ import Home from './pages/public/Home';
 
 const Verify = lazy(() => import('./pages/public/Verify'));
 const NotFound = lazy(() => import('./pages/public/NotFound'));
+const ResetPassword = lazy(() => import('./pages/public/ResetPassword'));
 const AdminApp = lazy(() => import('./admin/AdminApp'));
 
 function PageLoader() {
@@ -24,6 +25,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/verifier" element={<Verify />} />
+            <Route path="/compte/nouveau-mot-de-passe" element={<ResetPassword />} />
             <Route path="/admin/*" element={<AdminApp />} />
             <Route path="*" element={<NotFound />} />
           </Routes>

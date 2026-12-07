@@ -1,4 +1,4 @@
-import { Global, Module } from '@nestjs/common';
+import { Global, Logger, Module } from '@nestjs/common';
 import { AlertsController } from './alerts/alerts.controller';
 import { AlertsService } from './alerts/alerts.service';
 import { AdminPaymentsController } from './billing/admin-payments.controller';
@@ -13,6 +13,7 @@ import { PaymentRegistry } from './billing/aggregators/aggregator.registry';
 import { paymentAlertSink, PrimedPaymentProvider } from './billing/aggregators/aggregator.payment-provider';
 import { MetricsService } from './metrics/metrics.service';
 import { RegistryAggregatorSource } from './billing/aggregators/aggregator.source';
+import { isProductionEnv } from './common/env';
 import { assertUssdLockBackend, CONNECTOR_REGISTRY, ConnectorRegistry } from './connectors/connector-registry';
 import { ConnectorsController } from './connectors/connectors.controller';
 import { AuditService } from './audit/audit.service';
@@ -45,8 +46,12 @@ import { NotificationsScheduler } from './notifications/notifications.scheduler'
 import { InboundService } from './notifications/inbound.service';
 import { UssdSessionService } from './notifications/ussd-session.service';
 import {
+  ConnectorEmailProvider,
   ConnectorMessageProvider,
+  EMAIL_PROVIDER,
+  EmailProvider,
   HttpSmsProvider,
+  SimulatorEmailProvider,
   SimulatorSmsProvider,
   SimulatorWhatsAppProvider,
   SMS_PROVIDER,
@@ -65,7 +70,10 @@ import { SyncService } from './sync/sync.service';
 import { AdminAnalyticsController } from './analytics/analytics.controller';
 import { AnalyticsService } from './analytics/analytics.service';
 import { AggregationService } from './analytics/aggregation.service';
+import { AuthLimits } from './users/auth-limits';
+import { AuthPasswordService } from './users/auth-password.service';
 import { AuthService } from './users/auth.service';
+import { PasswordHasher } from './users/password-hasher.service';
 import { RetentionService } from './users/retention.service';
 import { AuthController, DataRegistryController, MeController } from './users/users.controller';
 import { UsersService } from './users/users.service';
@@ -87,6 +95,25 @@ function routedMessaging(registry: ConnectorRegistry, channel: 'sms' | 'whatsapp
   const spec = found?.spec[channel];
   if (!found || !spec) throw new Error(`${channel.toUpperCase()}_PROVIDER=connector mais routing.${channel} absent de PROVIDERS_CONFIG(_FILE)`);
   return new ConnectorMessageProvider(found.client, spec);
+}
+
+/**
+ * E-mail adapter: the simulator, or the connector routed for "email". Fails fast at start-up when the route, the channel or the
+ * sender (connector `email.from`, else EMAIL_FROM) is missing: no e-mail could leave otherwise.
+ */
+export function emailProviderFor(registry: ConnectorRegistry, cfg: { emailProvider: string; emailFrom: string }): EmailProvider {
+  if (cfg.emailProvider !== 'connector') {
+    // In production the simulator sends nothing: login codes asked by e-mail become decoys (AuthService), said once at start-up.
+    if (isProductionEnv()) new Logger('Email').error("EMAIL_PROVIDER n'est pas connector en production : aucun e-mail ne part, les codes demandes par e-mail sont des leurres");
+    return new SimulatorEmailProvider();
+  }
+  const name = registry.route('email');
+  const found = name ? registry.get(name) : null;
+  const spec = found?.spec.email;
+  if (!found || !spec) throw new Error('EMAIL_PROVIDER=connector mais routing.email absent de PROVIDERS_CONFIG(_FILE)');
+  const from = spec.from ?? cfg.emailFrom;
+  if (!from) throw new Error(`EMAIL_PROVIDER=connector : expediteur absent (connectors.${name}.email.from ou EMAIL_FROM)`);
+  return new ConnectorEmailProvider(found.client, spec, from);
 }
 
 /** Channel adapters (simulator | HTTP | declarative connector, ADR-002) + outbound journal. */
@@ -116,9 +143,14 @@ function routedMessaging(registry: ConnectorRegistry, channel: 'sms' | 'whatsapp
       useFactory: (registry: ConnectorRegistry) =>
         config().whatsappProvider === 'connector' ? routedMessaging(registry, 'whatsapp') : new SimulatorWhatsAppProvider(),
     },
+    {
+      provide: EMAIL_PROVIDER,
+      inject: [CONNECTOR_REGISTRY],
+      useFactory: (registry: ConnectorRegistry) => emailProviderFor(registry, config()),
+    },
     MessagingService,
   ],
-  exports: [MessagingService, SMS_PROVIDER, WHATSAPP_PROVIDER, CONNECTOR_REGISTRY],
+  exports: [MessagingService, SMS_PROVIDER, WHATSAPP_PROVIDER, EMAIL_PROVIDER, CONNECTOR_REGISTRY],
 })
 export class MessagingModule {}
 
@@ -145,7 +177,7 @@ export class MessagingModule {}
 })
 export class BillingModule {}
 
-@Module({ providers: [UsersService, AuthService, RetentionService], controllers: [AuthController, MeController, DataRegistryController], exports: [UsersService] })
+@Module({ providers: [UsersService, AuthService, AuthPasswordService, AuthLimits, PasswordHasher, RetentionService], controllers: [AuthController, MeController, DataRegistryController], exports: [UsersService] })
 export class UsersModule {}
 
 @Module({ providers: [AnalyticsService, AggregationService], controllers: [AdminAnalyticsController], exports: [AnalyticsService] })

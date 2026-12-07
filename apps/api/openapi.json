@@ -1,6 +1,42 @@
 {
   "components": {
     "schemas": {
+      "AccountInactiveErrorView": {
+        "description": "Mot de passe juste, compte suspendu ou cloture.",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "FORBIDDEN"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-ACCOUNT-INACTIVE"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
       "AddMemberDto": {
         "properties": {
           "farmer_scope": {
@@ -2434,6 +2470,86 @@
         },
         "type": "object"
       },
+      "AuthRateLimitedErrorView": {
+        "description": "AUTH-RATE : limites AUTH-L01 a L09 ; AUTH-BUSY : file de hachage pleine (AUTH-L05).",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "RATE_LIMITED"
+              },
+              "details": {
+                "properties": {
+                  "retry_after_s": {
+                    "description": "Secondes avant de reessayer.",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "rule": {
+                    "enum": [
+                      "AUTH-RATE",
+                      "AUTH-BUSY"
+                    ]
+                  }
+                },
+                "required": [
+                  "rule",
+                  "retry_after_s"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "AuthTokensView": {
+        "additionalProperties": false,
+        "description": "Meme reponse que POST /v1/auth/otp/verify (AuthService.issue) : jeton d acces JWT (JWT_ACCESS_TTL), jeton de rafraichissement (JWT_REFRESH_TTL, table refresh_tokens), profil.",
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "expires_in": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "refresh_token": {
+            "type": "string"
+          },
+          "token_type": {
+            "const": "Bearer"
+          },
+          "user": {
+            "additionalProperties": true,
+            "description": "Meme objet que GET /v1/me (profil, memberships, entitlements), avec has_password, email_verified, phone_verified (x-changes-to-existing).",
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "access_token",
+          "refresh_token",
+          "token_type",
+          "expires_in",
+          "user"
+        ],
+        "type": "object"
+      },
       "BatchDto": {
         "properties": {
           "attributes": {
@@ -2678,6 +2794,30 @@
         ],
         "type": "object"
       },
+      "ChangePasswordDto": {
+        "properties": {
+          "current_password": {
+            "description": "Obligatoire si le compte a deja un mot de passe.",
+            "format": "password",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          },
+          "new_password": {
+            "description": "Nouveau mot de passe : 8 a 128 caracteres (points de code apres NFKC), aucune regle de composition, espaces admis. Refuse (422 AUTH-PASSWORD-POLICY) s il est courant ou egal au numero ou a l adresse.",
+            "format": "password",
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "new_password"
+        ],
+        "type": "object"
+      },
       "CheckoutConflictDetailView": {
         "properties": {
           "code": {
@@ -2916,6 +3056,7 @@
               "enum": [
                 "sms",
                 "whatsapp",
+                "email",
                 "ussd",
                 "payment"
               ],
@@ -3369,6 +3510,42 @@
           "subject_id",
           "event_type",
           "event_date"
+        ],
+        "type": "object"
+      },
+      "CurrentPasswordErrorView": {
+        "description": "Mot de passe actuel incorrect (403 et non 401 : la session reste valide).",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "FORBIDDEN"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-CURRENT-PASSWORD"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
         ],
         "type": "object"
       },
@@ -4133,6 +4310,42 @@
         },
         "type": "object"
       },
+      "EmailUnverifiedErrorView": {
+        "description": "Mot de passe juste mais inscription pas encore confirmee : proposer POST /v1/auth/email/resend.",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "FORBIDDEN"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-EMAIL-UNVERIFIED"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
       "ErrorDetailView": {
         "properties": {
           "code": {
@@ -4793,6 +5006,21 @@
         },
         "type": "object"
       },
+      "IdentifierDto": {
+        "properties": {
+          "identifier": {
+            "description": "Numero au format E.164 (le formulaire compose l'indicatif depuis GET /v1/countries ; aucun pays n'est suppose) OU adresse e-mail. Normalisation serveur : numero sans espaces, adresse en minuscules.",
+            "example": "+237690000001",
+            "maxLength": 254,
+            "pattern": "^(\\+[1-9][0-9]{7,14}|[^\\s@]+@[^\\s@]+\\.[^\\s@]+)$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identifier"
+        ],
+        "type": "object"
+      },
       "ImportDto": {
         "properties": {
           "csv": {
@@ -4853,6 +5081,42 @@
           "session_id",
           "phone",
           "text"
+        ],
+        "type": "object"
+      },
+      "InvalidCredentialsErrorView": {
+        "description": "Une seule erreur pour compte inconnu, mot de passe faux et compte sans mot de passe. Message : « Identifiant ou mot de passe incorrect. Pas encore de mot de passe ? Utilisez « Mot de passe oublie ». »",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "UNAUTHENTICATED"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-INVALID-CREDENTIALS"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
         ],
         "type": "object"
       },
@@ -4921,6 +5185,66 @@
         "required": [
           "phone",
           "source"
+        ],
+        "type": "object"
+      },
+      "LinkInvalidErrorView": {
+        "description": "Une seule regle pour un lien inconnu, expire, deja utilise ou revoque. Message : « Ce lien n est plus valable. Demandez-en un nouveau. »",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-LINK-INVALID"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "LoginDto": {
+        "properties": {
+          "identifier": {
+            "description": "Numero au format E.164 (le formulaire compose l'indicatif depuis GET /v1/countries ; aucun pays n'est suppose) OU adresse e-mail. Normalisation serveur : numero sans espaces, adresse en minuscules.",
+            "example": "+237690000001",
+            "maxLength": 254,
+            "pattern": "^(\\+[1-9][0-9]{7,14}|[^\\s@]+@[^\\s@]+\\.[^\\s@]+)$",
+            "type": "string"
+          },
+          "password": {
+            "description": "Mot de passe a verifier : la politique ne s'applique pas a la connexion (un mot de passe faux rend 401, jamais 422).",
+            "format": "password",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "identifier",
+          "password"
         ],
         "type": "object"
       },
@@ -5047,6 +5371,42 @@
         ],
         "type": "object"
       },
+      "NoPasswordErrorView": {
+        "description": "current_password fourni alors que le compte n a pas de mot de passe.",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-NO-PASSWORD"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
       "NotificationsReadDto": {
         "properties": {
           "all": {
@@ -5071,6 +5431,15 @@
       },
       "OtpRequestDto": {
         "properties": {
+          "channel": {
+            "default": "sms",
+            "description": "Canal du code : sms (defaut) ou email (adresse du compte de ce numero). La reponse est la meme dans tous les cas : elle ne dit ni si le compte existe ni s'il a une adresse. Sans compte ou sans adresse, rien n'est envoye.",
+            "enum": [
+              "sms",
+              "email"
+            ],
+            "type": "string"
+          },
           "phone": {
             "example": "+237690000001",
             "type": "string"
@@ -5078,6 +5447,30 @@
         },
         "required": [
           "phone"
+        ],
+        "type": "object"
+      },
+      "OtpRequestView": {
+        "properties": {
+          "dev_code": {
+            "description": "Developpement seulement (OTP_DEV_ECHO, interdit en production) : le code, quand un vrai code a ete emis",
+            "example": "123456",
+            "type": "string"
+          },
+          "retry_after_s": {
+            "description": "Secondes avant de proposer un nouvel envoi",
+            "example": 60,
+            "type": "integer"
+          },
+          "sent": {
+            "description": "Toujours true (meme sans compte, sans adresse, ou code leurre)",
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent",
+          "retry_after_s"
         ],
         "type": "object"
       },
@@ -5110,6 +5503,91 @@
           "indisponible",
           "inconnu"
         ]
+      },
+      "PasswordPolicyErrorView": {
+        "description": "Mot de passe refuse par la politique (x-password-policy). fields porte le champ (password ou new_password).",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "VALIDATION_ERROR"
+              },
+              "details": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "too_short",
+                      "too_long",
+                      "too_common",
+                      "contains_identifier"
+                    ]
+                  },
+                  "rule": {
+                    "const": "AUTH-PASSWORD-POLICY"
+                  }
+                },
+                "required": [
+                  "rule",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "fields": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "PasswordResetDto": {
+        "properties": {
+          "password": {
+            "description": "Nouveau mot de passe : 8 a 128 caracteres (points de code apres NFKC), aucune regle de composition, espaces admis. Refuse (422 AUTH-PASSWORD-POLICY) s il est courant ou egal au numero ou a l adresse.",
+            "format": "password",
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string",
+            "writeOnly": true
+          },
+          "token": {
+            "description": "Jeton du lien (43 caracteres base64url), lu par la page dans le fragment #t=",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "password"
+        ],
+        "type": "object"
+      },
+      "PasswordResetView": {
+        "properties": {
+          "status": {
+            "example": "mot_de_passe_change",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
       },
       "PatchMeDto": {
         "properties": {
@@ -6189,6 +6667,42 @@
         ],
         "type": "object"
       },
+      "ReauthRequiredErrorView": {
+        "description": "Premier mot de passe sans ancien : la session doit venir d une connexion de moins de 15 min (claim auth_time) ; se reconnecter.",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "FORBIDDEN"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-REAUTH-REQUIRED"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
       "ReconcileDto": {
         "properties": {
           "day": {
@@ -7200,6 +7714,29 @@
         ],
         "type": "object"
       },
+      "SentView": {
+        "properties": {
+          "dev_link": {
+            "description": "Hors production seulement (AUTH_DEV_ECHO_LINKS), si un lien a reellement ete emis.",
+            "type": "string"
+          },
+          "retry_after_s": {
+            "description": "Secondes avant de proposer un nouvel envoi.",
+            "example": 60,
+            "type": "integer"
+          },
+          "sent": {
+            "description": "Toujours true.",
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent",
+          "retry_after_s"
+        ],
+        "type": "object"
+      },
       "SimulateProtocolDto": {
         "properties": {
           "birth_or_start_date": {
@@ -7854,7 +8391,8 @@
               "enum": [
                 "sms",
                 "whatsapp",
-                "push"
+                "push",
+                "email"
               ],
               "type": "string"
             }
@@ -11254,6 +11792,85 @@
         ]
       }
     },
+    "/v1/auth/login": {
+      "post": {
+        "operationId": "Auth_login",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokensView"
+                }
+              }
+            },
+            "description": "Connecte."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidCredentialsErrorView"
+                }
+              }
+            },
+            "description": "AUTH-INVALID-CREDENTIALS."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailUnverifiedErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AccountInactiveErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Seulement apres un mot de passe juste : inscription non confirmee ou compte inactif."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR (fields.identifier, fields.password) : forme seulement, jamais la politique."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            },
+            "description": "Limite atteinte (meme reponse que le compte existe ou non)."
+          }
+        },
+        "summary": "Se connecter avec un numero ou une adresse e-mail et un mot de passe",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/logout": {
       "post": {
         "operationId": "Auth_logout",
@@ -11280,6 +11897,7 @@
     },
     "/v1/auth/otp/request": {
       "post": {
+        "deprecated": true,
         "operationId": "Auth_request",
         "parameters": [],
         "requestBody": {
@@ -11294,9 +11912,17 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtpRequestView"
+                }
+              }
+            },
             "description": ""
           }
         },
+        "summary": "Demander un code de connexion (deprecie : D-13, anciennes applications et recuperation des comptes sans e-mail)",
         "tags": [
           "auth"
         ]
@@ -11304,6 +11930,7 @@
     },
     "/v1/auth/otp/verify": {
       "post": {
+        "deprecated": true,
         "operationId": "Auth_verify",
         "parameters": [],
         "requestBody": {
@@ -11321,6 +11948,121 @@
             "description": ""
           }
         },
+        "summary": "Verifier un code de connexion (deprecie : D-13, anciennes applications et recuperation des comptes sans e-mail)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/password/forgot": {
+      "post": {
+        "operationId": "Auth_forgotPassword",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentifierDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentView"
+                }
+              }
+            },
+            "description": ""
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR (forme)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            },
+            "description": "Limite atteinte (meme reponse que le compte existe ou non)."
+          }
+        },
+        "summary": "Recevoir un lien de reinitialisation par e-mail",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/password/reset": {
+      "post": {
+        "operationId": "Auth_resetPassword",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordResetView"
+                }
+              }
+            },
+            "description": ""
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LinkInvalidErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PasswordPolicyErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "AUTH-LINK-INVALID, AUTH-PASSWORD-POLICY, ou VALIDATION_ERROR (forme)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            },
+            "description": "Limite atteinte (meme reponse que le compte existe ou non)."
+          }
+        },
+        "summary": "Choisir un nouveau mot de passe avec le jeton du lien",
         "tags": [
           "auth"
         ]
@@ -13859,6 +14601,100 @@
             "bearer": []
           }
         ],
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/password": {
+      "post": {
+        "operationId": "Me_changePassword",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokensView"
+                }
+              }
+            },
+            "description": "Mot de passe change ; les autres sessions sont fermees."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "Jeton absent, invalide, ou emis avant le dernier changement de mot de passe."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CurrentPasswordErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ReauthRequiredErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "AUTH-CURRENT-PASSWORD ou AUTH-REAUTH-REQUIRED."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PasswordPolicyErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NoPasswordErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "AUTH-PASSWORD-POLICY, AUTH-NO-PASSWORD, ou VALIDATION_ERROR."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            },
+            "description": "Limite atteinte (meme reponse que le compte existe ou non)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Changer (ou creer) son mot de passe",
         "tags": [
           "me"
         ]

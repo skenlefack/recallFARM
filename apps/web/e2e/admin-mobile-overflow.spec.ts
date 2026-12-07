@@ -16,9 +16,8 @@ const PAGES = [
 
 test('aucune page de l’administration des paiements ne depasse la largeur de l’ecran a 390 px', async ({ page }) => {
   await page.goto('/admin/login');
-  await page.getByLabel('Numéro de téléphone').fill('690000009');
-  await page.getByRole('button', { name: 'Recevoir le code' }).click();
-  await page.getByLabel('Code reçu par SMS').fill('123456');
+  await page.getByLabel('Téléphone ou e-mail').fill('+237690000009');
+  await page.getByLabel('Mot de passe').fill('demo-motdepasse');
   await page.getByRole('button', { name: 'Se connecter' }).click();
   await page.waitForURL(/\/admin(?!\/login)/);
   for (const [name, path] of PAGES) {

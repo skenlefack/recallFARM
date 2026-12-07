@@ -1,6 +1,7 @@
 import { resolve } from 'path';
 import { isProductionEnv } from './common/env';
 import { configuredTz, deploymentZone, isTimeZone } from './common/dates';
+import { isEmailAddress } from './common/text';
 import { defaultPacksDir, defaultVectorsDir } from './params/engine/packs-loader';
 
 function bool(v: string | undefined, def: boolean): boolean {
@@ -71,6 +72,10 @@ export function loadConfig() {
     /** ISO 4217 code of the simulated cost; empty = no cost recorded (no currency in code). */
     smsSimCurrency: env.SMS_SIM_CURRENCY || '',
     whatsappProvider: (env.WHATSAPP_PROVIDER || 'simulator') as 'simulator' | 'connector',
+    /** E-mail adapter (codes de connexion par e-mail, decision PO 2026-12-06) : simulator (journal seulement) ou connector (routing.email). */
+    emailProvider: (env.EMAIL_PROVIDER || 'simulator') as 'simulator' | 'connector',
+    /** Expediteur des e-mails quand le connecteur ne donne pas `email.from` (ex. no-reply@recallfarm.com). */
+    emailFrom: (env.EMAIL_FROM ?? '').trim(),
     paymentProvider: (env.PAYMENT_PROVIDER || 'simulator') as 'simulator' | 'connector',
     /** Public base URL of the API, used for aggregator callbacks (…/v1/connectors/:name/payment). */
     publicApiUrl: env.PUBLIC_API_URL || 'http://localhost:8080',
@@ -127,7 +132,26 @@ export function loadConfig() {
     otpIpMaxFails: bounded('OTP_IP_MAX_FAILS', env.OTP_IP_MAX_FAILS, 100, 1, 100_000),
     /** Nombre de PROXYS de la pile devant l'API (le gateway nginx = 1) dont on croit X-Forwarded-For : jamais `true`, jamais de confiance illimitee. 0 = API exposee directement. */
     trustProxyHops: bounded('TRUST_PROXY_HOPS', env.TRUST_PROXY_HOPS, 1, 0, 5),
+    /** SEC-01 C01 (BE-07) : POST /auth/otp/request par IP (/64 en IPv6) et par prefixe (/24, /48), SIG-L08 a L11. */
+    otpReqPerIpHour: bounded('OTP_REQ_PER_IP_1H', env.OTP_REQ_PER_IP_1H, 10, 1, 1_000_000),
+    otpReqPerIpDay: bounded('OTP_REQ_PER_IP_24H', env.OTP_REQ_PER_IP_24H, 30, 1, 1_000_000),
+    otpReqPerPrefixHour: bounded('OTP_REQ_PER_PREFIX_1H', env.OTP_REQ_PER_PREFIX_1H, 60, 1, 1_000_000),
+    otpReqPerPrefixDay: bounded('OTP_REQ_PER_PREFIX_24H', env.OTP_REQ_PER_PREFIX_24H, 300, 1, 10_000_000),
+    /** SIG-L20 : SMS d'OTP par jour vers des numeros SANS compte, tous confondus ; au-dela : code leurre, meme reponse. */
+    otpNewNumberSmsDailyCap: bounded('OTP_NEW_NUMBER_SMS_DAILY_CAP', env.OTP_NEW_NUMBER_SMS_DAILY_CAP, 600, 1, 10_000_000),
+    /** Codes de connexion envoyes par e-mail vers une MEME adresse, par heure et par 24 h ; au-dela : code leurre, meme reponse. */
+    otpEmailPerHour: bounded('OTP_EMAIL_PER_1H', env.OTP_EMAIL_PER_1H, 5, 1, 1000),
+    otpEmailPerDay: bounded('OTP_EMAIL_PER_24H', env.OTP_EMAIL_PER_24H, 6, 1, 10_000),
     otpIpWindowS: bounded('OTP_IP_WINDOW_S', env.OTP_IP_WINDOW_S, 3600, 60, 86_400),
+    /** D-12 : canal e-mail des codes de connexion. Coupe (false) des que les administrateurs ont un mot de passe (D-13) : codes leurres. */
+    otpEmailEnabled: bool(env.OTP_EMAIL_ENABLED, true),
+    /** D-13, ADR-020 H : parametres scrypt courants (changer ln ou p fait re-hacher a la connexion reussie suivante) et charge (AUTH-L05). */
+    authScryptLn: bounded('AUTH_SCRYPT_LN', env.AUTH_SCRYPT_LN, 15, 14, 17),
+    authScryptP: bounded('AUTH_SCRYPT_P', env.AUTH_SCRYPT_P, 3, 1, 16),
+    authHashConcurrency: bounded('AUTH_HASH_CONCURRENCY', env.AUTH_HASH_CONCURRENCY, 2, 1, 16),
+    authHashQueue: bounded('AUTH_HASH_QUEUE', env.AUTH_HASH_QUEUE, 20, 0, 1000),
+    /** Hors production seulement : le lien emis (oubli du mot de passe) est rendu dans la reponse `dev_link` (refuse au demarrage en production). */
+    authDevEchoLinks: bool(env.AUTH_DEV_ECHO_LINKS, !production),
     inboundSecret: env.INBOUND_SECRET || '',
     /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
     metricsToken: (env.METRICS_TOKEN || '').trim(),
@@ -137,11 +161,15 @@ export function loadConfig() {
   };
   if (cfg.dbLockTimeoutMs > cfg.dbStatementTimeoutMs) throw new Error('DB_LOCK_TIMEOUT_MS ne peut pas dépasser DB_STATEMENT_TIMEOUT_MS');
   if (cfg.dbStatementTimeoutMs * 2 > cfg.syncLeaseMs) throw new Error('DB_STATEMENT_TIMEOUT_MS doit rester au plus la moitié de SYNC_LEASE_MS (un changement ne doit pas caler plus longtemps que le bail)');
-  const allowed = { smsProvider: ['simulator', 'http', 'connector'], whatsappProvider: ['simulator', 'connector'], paymentProvider: ['simulator', 'connector'] };
+  const allowed = { smsProvider: ['simulator', 'http', 'connector'], whatsappProvider: ['simulator', 'connector'], emailProvider: ['simulator', 'connector'], paymentProvider: ['simulator', 'connector'] };
   for (const [k, values] of Object.entries(allowed)) {
     const v = (cfg as Record<string, unknown>)[k] as string;
     if (!values.includes(v)) throw new Error(`${k} invalide : "${v}" (valeurs : ${values.join(', ')})`);
   }
+  if (cfg.emailFrom && !isEmailAddress(cfg.emailFrom)) {
+    throw new Error(`EMAIL_FROM invalide : "${cfg.emailFrom}" (adresse e-mail simple, ex. no-reply@recallfarm.com)`);
+  }
+  if (cfg.otpEmailPerHour > cfg.otpEmailPerDay) throw new Error('OTP_EMAIL_PER_1H ne peut pas depasser OTP_EMAIL_PER_24H');
   if (!Number.isInteger(cfg.checkoutThrottleLimit) || cfg.checkoutThrottleLimit < 1) {
     throw new Error(`CHECKOUT_THROTTLE_LIMIT invalide : "${env.CHECKOUT_THROTTLE_LIMIT}" (entier >= 1, demandes de paiement par minute)`);
   }
@@ -169,6 +197,9 @@ export function loadConfig() {
   }
   if (production) {
     // Sans contournement (pas d'OPENAPI_EXPORT) : un demarrage reel ne doit jamais passer ces controles par une variable.
+    if (cfg.authDevEchoLinks) {
+      throw new Error('AUTH_DEV_ECHO_LINKS=true interdit en production : le lien de reinitialisation serait renvoye dans la reponse et donnerait le compte a qui connait un identifiant');
+    }
     if (cfg.otpDevEcho) {
       throw new Error('OTP_DEV_ECHO=true interdit en production : le code OTP serait renvoye dans la reponse et tout le monde se connecterait avec un numero connu');
     }

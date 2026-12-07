@@ -1,5 +1,6 @@
 import { AuthSpec, ConnectorSpec, InboundAuthSpec, ProvidersConfig, RequestSpec, SmsSendSpec } from './connector.types';
 import { DEFAULT_RETRY_BASE_MS, DEFAULT_TIMEOUT_MS, DEFAULT_TOKEN_TIMEOUT_MS, emitsVar, SEND_BUDGET_MS, sendBudgetMs } from './send-policy';
+import { isEmailAddress } from '../common/text';
 import { envRefs, usesVar } from './template';
 
 const NAME = /^[a-z0-9][a-z0-9_-]{1,40}$/;
@@ -71,14 +72,22 @@ function checkRequest(r: RequestSpec | undefined, where: string, c: ConnectorSpe
   checkAuth(r.auth, `${where}.auth`, errs);
 }
 
+/** 1 to 10 non-empty text paths. */
+const isPathList = (v: unknown): boolean => Array.isArray(v) && v.length >= 1 && v.length <= 10 && v.every((p) => typeof p === 'string' && p.length > 0);
+
 const intIn = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
 
 /** Response paths and retry policy of a message send. */
 function checkSendExtras(send: SmsSendSpec, where: string, errs: string[], connectorAuth?: AuthSpec) {
   if (isObj(send.result))
-    for (const k of ['ref', 'cost_minor', 'currency', 'segments', 'error_code'] as const) {
-      const v = send.result[k];
-      if (v !== undefined && typeof v !== 'string') errs.push(`${where}.result.${k}: chemin texte attendu`);
+    for (const k of ['ref', 'cost_minor', 'currency', 'segments', 'error_code', 'error_message_paths'] as const) {
+      const v: unknown = send.result[k];
+      if (v === undefined) continue;
+      if (k === 'error_message_paths') {
+        if (!isPathList(v)) errs.push(`${where}.result.${k}: liste de 1 a 10 chemins texte attendue`);
+      } else if (k === 'error_code' && Array.isArray(v)) {
+        if (!isPathList(v)) errs.push(`${where}.result.${k}: chemin texte ou liste de 1 a 10 chemins texte attendu`);
+      } else if (typeof v !== 'string') errs.push(`${where}.result.${k}: chemin texte attendu`);
     }
   if (send.unknown_http !== undefined) {
     if (!Array.isArray(send.unknown_http) || send.unknown_http.some((c) => !intIn(c, 400, 599)))
@@ -124,6 +133,24 @@ function checkMessaging(s: ConnectorSpec['sms'], where: string, c: ConnectorSpec
     if (typeof s.dlr.ref !== 'string' || typeof s.dlr.status !== 'string') errs.push(`${where}.dlr: ref et status requis`);
     checkStatusMap(s.dlr.status_map, ['delivre', 'echoue', 'envoye'], `${where}.dlr.status_map`, errs);
   }
+}
+
+function checkEmail(e: ConnectorSpec['email'], where: string, c: ConnectorSpec, errs: string[]) {
+  if (e === undefined) return;
+  if (!isObj(e)) return void errs.push(`${where}: objet attendu`);
+  checkRequest(e.send, `${where}.send`, c, errs);
+  if (isObj(e.send)) {
+    checkSendExtras(e.send, `${where}.send`, errs, c.auth);
+    if (isObj(e.send.result))
+      for (const k of ['segments', 'cost_minor', 'currency'] as const) if (e.send.result[k] !== undefined) errs.push(`${where}.send.result.${k}: sans objet pour un e-mail`);
+    // Without these three variables in what is really sent, the e-mail would leave without recipient, subject or code.
+    for (const v of ['to', 'subject', 'text']) if (!emitsVar(e.send, v)) errs.push(`${where}.send: {{${v}}} requis (url, en-tetes ou corps envoye)`);
+    // A retried e-mail is sent twice unless the provider de-duplicates on {{message_id}}: only when declared explicitly.
+    if (e.send.retry !== undefined && e.idempotent !== true)
+      errs.push(`${where}.send.retry: refuse sans "idempotent": true (le fournisseur doit dedoublonner sur {{message_id}}, a verifier dans sa documentation)`);
+  }
+  if (e.idempotent !== undefined && typeof e.idempotent !== 'boolean') errs.push(`${where}.idempotent: booleen attendu`);
+  if (e.from !== undefined && !isEmailAddress(e.from)) errs.push(`${where}.from: adresse e-mail simple attendue (ex. no-reply@domaine.tld)`);
 }
 
 function isFlag(v: unknown): boolean {
@@ -237,6 +264,7 @@ export function validateProvidersConfig(cfg: unknown): string[] {
     checkInboundAuth(c.inbound_auth, `${w}.inbound_auth`, errs);
     checkMessaging(c.sms, `${w}.sms`, c, errs);
     checkMessaging(c.whatsapp, `${w}.whatsapp`, c, errs);
+    checkEmail(c.email, `${w}.email`, c, errs);
     if (c.ussd !== undefined) checkUssd(c.ussd, w, errs);
     if (c.payment !== undefined) checkPayment(c.payment, w, c, errs);
     const receives = !!(c.payment || c.ussd || c.sms?.inbound || c.sms?.dlr || c.whatsapp?.inbound || c.whatsapp?.dlr);
@@ -244,7 +272,7 @@ export function validateProvidersConfig(cfg: unknown): string[] {
       errs.push(`${w}.inbound_auth: obligatoire des que le connecteur recoit des appels (sms, dlr, ussd, paiement)`);
   }
   const r = conf.routing ?? {};
-  const route = (channel: 'sms' | 'whatsapp' | 'ussd', name: string | undefined) => {
+  const route = (channel: 'sms' | 'whatsapp' | 'email' | 'ussd', name: string | undefined) => {
     if (name === undefined) return;
     const c = conf.connectors[name];
     if (!c) errs.push(`routing.${channel}: connecteur "${name}" inconnu`);
@@ -252,6 +280,7 @@ export function validateProvidersConfig(cfg: unknown): string[] {
   };
   route('sms', r.sms);
   route('whatsapp', r.whatsapp);
+  route('email', r.email);
   route('ussd', r.ussd);
   if (r.payment !== undefined) {
     if (!isObj(r.payment)) errs.push('routing.payment: objet { moyen: connecteur } attendu');
