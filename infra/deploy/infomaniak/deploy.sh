@@ -58,6 +58,19 @@ rf_check_old_migration_names() {
   fi
   echo "    aucun ancien nom de migration (...023/...024)."
 }
+# Controles prealables de P1.4 (4b), en lecture seule, avec les fichiers DEJA en place sur le serveur : un refus ne laisse rien de nouveau.
+# Etats : installation absente (pas de dossier, .env ou compose : premier deploiement) = sautes ; conteneur postgres ABSENT = sautes ;
+# conteneur present mais ARRETE = REFUS (le plus sur : on ne demarre rien avant d'avoir controle) ; echec SSH ou compose = REFUS.
+rf_preflight_checks() {
+  local st
+  st="$(rf_ssh "cd '$REMOTE_DIR' 2>/dev/null && [ -f .env ] && [ -f docker-compose.yml ] && [ -f infra/deploy/infomaniak/docker-compose.infomaniak.yml ] || { echo NOINSTALL; exit 0; }; a=\$($COMPOSE ps -a -q postgres) || exit 1; r=\$($COMPOSE ps --status running -q postgres) || exit 1; if [ -z \"\$a\" ]; then echo NOCONTAINER; elif [ -z \"\$r\" ]; then echo STOPPED; else echo RUNNING; fi")"     || { echo "Echec SSH ou compose pendant le controle prealable : deploiement refuse." >&2; return 1; }
+  case "$st" in
+    NOINSTALL|NOCONTAINER) echo "    pas d'installation ou pas de conteneur postgres (premier deploiement) : controles sautes." ;;
+    STOPPED) echo "Le conteneur postgres existe mais est ARRETE : controles impossibles, deploiement refuse. Le demarrer a la main (compose up -d postgres), puis relancer." >&2; return 1 ;;
+    RUNNING) rf_check_email_duplicates || return 1; rf_check_old_migration_names || return 1 ;;
+    *) echo "Reponse inattendue du controle prealable ($st) : deploiement refuse." >&2; return 1 ;;
+  esac
+}
 rf_check_clean() {
   if [ -n "$(git status --porcelain)" ]; then echo "Le depot contient des modifications non enregistrees : commit avant de deployer." >&2; exit 1; fi
 }
@@ -75,6 +88,7 @@ REMOTE_DIR="${REMOTE_DIR:-/home/ubuntu/recallfarm}"
 DOMAIN="${DOMAIN:-recallfarm.com}"
 TAG="${TAG:-$(git rev-parse --short HEAD)}"
 ROOT="$(git rev-parse --show-toplevel)"
+case "${CHECK_EMAIL_DUPLICATES:-1}" in 0|1) ;; *) echo "CHECK_EMAIL_DUPLICATES : 0 ou 1 seulement (valeur recue : ${CHECK_EMAIL_DUPLICATES})." >&2; return 2 ;; esac
 COMPOSE="docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml"
 
 cd "$ROOT"
@@ -98,6 +112,14 @@ docker save "recallfarm/api:$TAG" "recallfarm/web:$TAG" "recallfarm/postgres:$PG
 if [ "$FILES_ONLY" = 0 ]; then
   rf_ssh "V=\"\$(sed -n 's/^PGDATA_VOLUME=//p' '$REMOTE_DIR/.env' 2>/dev/null | tail -1 | tr -d \"'\\\"\")\"; PGDATA_VOLUME=\"\$V\" PGDATA_VOLUME_EXPLICIT=\"\$([ -n \"\$V\" ] && echo 1 || echo 0)\" RF_MIGRATION_IN_PROGRESS=\"\$(sed -n 's/^RF_MIGRATION_IN_PROGRESS=//p' '$REMOTE_DIR/.env' 2>/dev/null | tail -1 | tr -d \"'\\\"\")\" PG_DEB12_MIGRATED='${PG_DEB12_MIGRATED:-0}' bash -s -- 'recallfarm/postgres:$PGTAG'" < infra/deploy/infomaniak/check-pg-image.sh
 fi
+
+case "${CHECK_EMAIL_DUPLICATES:-1}" in
+  1) if [ "$FILES_ONLY" = 0 ]; then
+       echo "==> 2b/6 Controles prealables en lecture seule (doublons d'e-mail, anciens noms de migration ; P1.4)"
+       rf_preflight_checks || exit 1
+     fi ;;
+  *) ;;
+esac
 
 echo "==> 3/6 Envoi des fichiers de deploiement"
 tar czf - --exclude='infra/providers/providers.json' --exclude='infra/providers/connectors.env' docker-compose.yml docker-compose.pitr.yml Makefile .env.example infra apps/api/src/database/migrations \
@@ -134,18 +156,6 @@ chmod 700 /home/ubuntu/backups/recallfarm
 # Phrase de passe des sauvegardes : jamais changee en silence ; arret tant que la copie au coffre n'est pas confirmee.
 bash infra/deploy/infomaniak/ensure-backup-passphrase.sh .env /home/ubuntu/recallfarm-backup.pass
 REMOTE
-
-if [ "${CHECK_EMAIL_DUPLICATES:-1}" = 1 ]; then
-  echo "==> 4b/6 Controles prealables en lecture seule (doublons d'e-mail, anciens noms de migration ; P1.4)"
-  # Un echec SSH (reseau, cle) REFUSE ; seule une reponse vide de `ps` (aucun conteneur postgres) vaut « premier deploiement ».
-  PG_RUNNING="$(rf_ssh "cd '$REMOTE_DIR' && $COMPOSE ps --status running -q postgres")" || { echo "Echec SSH ou compose pendant le controle prealable : deploiement refuse." >&2; exit 1; }
-  if [ -n "$PG_RUNNING" ]; then
-    rf_check_email_duplicates || exit 1
-    rf_check_old_migration_names || exit 1
-  else
-    echo "    postgres ne tourne pas sur le serveur (premier deploiement) : controles sautes."
-  fi
-fi
 
 echo "==> 5/6 Demarrage (postgres, roles, puis migrate a execution unique, puis api : l'API ne recoit jamais les identifiants du proprietaire)"
 # Roles de la base AVANT l'API (idempotent ; base existante : transfert de propriete a rf_owner, ADR-012) : postgres d'abord.
