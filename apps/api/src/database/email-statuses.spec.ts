@@ -31,3 +31,14 @@ describe('outbound_emails.status CHECK against the statuses the code produces (A
     expect(all).toEqual(expect.arrayContaining(['envoye', 'echoue', 'inconnu', 'delivre', 'reporte']));
   });
 });
+
+describe('listOfColumn (complete comparison of the closed lists of a taken-back table)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { listOfColumn } = require('./migrations/1761500000027-SignupTrialTables');
+  it('reads the values of the CHECK of a column as rendered by PostgreSQL, and nothing for another column', () => {
+    const defs = ["CHECK ((status = ANY (ARRAY['en_file'::text, 'inconnu'::text])))", "CHECK ((lang = ANY (ARRAY['fr'::text, 'en'::text])))", "CHECK (((status = 'exclu'::text) = (reason IS NOT NULL)))"];
+    expect(listOfColumn(defs, 'status')).toEqual(['en_file', 'inconnu']);
+    expect(listOfColumn(defs, 'lang')).toEqual(['fr', 'en']);
+    expect(listOfColumn(defs, 'reason')).toBeNull();
+  });
+});

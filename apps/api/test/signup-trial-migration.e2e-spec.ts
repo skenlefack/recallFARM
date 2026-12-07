@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'crypto';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { EMAIL_PROOF_FUNCTION, EMAIL_PROOF_TRIGGER, TRIAL_BACKUP_SCHEMA } from '../src/database/migrations/1761500000026-TrialAccountColumns';
-import { PURGE_ITEM_REASON_CHECK, PURGE_ITEM_REASONS, SIGNUP_TRIAL_TABLES } from '../src/database/migrations/1761500000027-SignupTrialTables';
+import { EMAIL_STATUSES, PURGE_ITEM_REASON_CHECK, PURGE_ITEM_REASONS, SIGNUP_TRIAL_TABLES } from '../src/database/migrations/1761500000027-SignupTrialTables';
 import { EMAIL_DUPLICATES_SQL } from '../src/database/email-duplicates';
 import { itTwoRoles, RESET_SQL } from './db-harness';
 import { executedMigrations, undoThrough } from './migration-steps';
@@ -37,6 +37,8 @@ const executedFrom = async (name: string) => {
   const all = await executedMigrations(ds);
   return all.slice(all.indexOf(name));
 };
+/** SQL list of literals. */
+const list = (v: readonly string[]) => v.map((x) => `'${x}'`).join(', ');
 const rerun = async () => (await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name);
 
 async function user(email: string | null = null, extra = ''): Promise<string> {
@@ -560,7 +562,7 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     expect(await runError()).toMatch(/copie reprise de rf_backup_trial\.account_purge_items n'a pas les CHECK attendus/);
     for (const x of SIGNUP_TRIAL_TABLES) expect(await exists(TRIAL_BACKUP_SCHEMA, x)).toBe(true);
     await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.account_purge_items DROP CONSTRAINT old_reason`);
-    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.account_purge_items ADD CONSTRAINT ${c} CHECK (reason IS NULL OR reason IN ('adhesion', 'actif_pendant_preavis', 'restaure')) NOT VALID`);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.account_purge_items ADD CONSTRAINT ${c} CHECK (reason IS NULL OR reason IN (${list(PURGE_ITEM_REASONS)}))`);
     expect(await rerun()).toEqual(undone);
   });
 
@@ -580,8 +582,36 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     for (const t of SIGNUP_TRIAL_TABLES) expect(await exists(TRIAL_BACKUP_SCHEMA, t)).toBe(true); // the moves were rolled back
     expect(await exists('public', 'outbound_emails')).toBe(false);
     await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails DROP CONSTRAINT old_status`);
-    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails ADD CONSTRAINT ${c} CHECK (status IN ('en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte', 'inconnu'))`);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails ADD CONSTRAINT ${c} CHECK (status IN (${list(EMAIL_STATUSES)}))`);
     expect(await rerun()).toEqual(undone);
+  });
+
+  it('027 up refuses a copy that lacks an OLD value of a closed list (complete comparison, not only the newest value)', async () => {
+    const undone = await undoThrough(ds, NAMES[1]);
+    const c = (await one(`SELECT conname FROM pg_constraint WHERE conrelid = '${TRIAL_BACKUP_SCHEMA}.account_purge_items'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%actif_pendant_preavis%'`)).conname;
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.account_purge_items DROP CONSTRAINT ${c}`);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.account_purge_items ADD CONSTRAINT old_reason CHECK (reason IS NULL OR reason IN (${list(PURGE_ITEM_REASONS.filter((x) => x !== 'adhesion'))})) NOT VALID`);
+    expect(await runError()).toMatch(/account_purge_items n'a pas les CHECK attendus \(reason : manque adhesion\)/);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.account_purge_items DROP CONSTRAINT old_reason`);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.account_purge_items ADD CONSTRAINT ${c} CHECK (reason IS NULL OR reason IN (${list(PURGE_ITEM_REASONS)}))`);
+    expect(await rerun()).toEqual(undone);
+  });
+
+  it('recovery of a base that ran the OLD 024: copy with the old CHECKs refused, then the documented DROP of the five copies, then the up is green', async () => {
+    const undone = await undoThrough(ds, NAMES[1]);
+    // what the down of the old 024 left: no 'restaure' in the reasons, no 'inconnu' in the statuses
+    const weaken = async (t: string, like: string, add: string) => {
+      const c = (await one(`SELECT conname FROM pg_constraint WHERE conrelid = '${TRIAL_BACKUP_SCHEMA}.${t}'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE $1`, [like])).conname;
+      await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.${t} DROP CONSTRAINT ${c}`);
+      await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.${t} ADD CONSTRAINT ${c} ${add} NOT VALID`);
+    };
+    await weaken('account_purge_items', '%actif_pendant_preavis%', `CHECK (reason IS NULL OR reason IN (${list(PURGE_ITEM_REASONS.filter((x) => x !== 'restaure'))}))`);
+    await weaken('outbound_emails', '%rebondi%', `CHECK (status IN (${list(EMAIL_STATUSES.filter((x) => x !== 'inconnu'))}))`);
+    expect(await runError()).toMatch(/n'a pas les CHECK attendus/);
+    // the procedure of the README and of the CHANGELOG (trial data of a dev/recette base is disposable; users_email_verified and subscriptions_trial_code are kept)
+    await db.query(`DROP TABLE ${SIGNUP_TRIAL_TABLES.map((t) => `${TRIAL_BACKUP_SCHEMA}.${t}`).join(', ')}`);
+    expect(await rerun()).toEqual(undone);
+    for (const t of SIGNUP_TRIAL_TABLES) expect(await exists('public', t)).toBe(true);
   });
 
   it('the new CHECKs come back with the tables after down and up (the tables are moved with their constraints)', async () => {
@@ -614,7 +644,9 @@ describe('base de production (...022 et 025) puis 026 et 027 (Q-MDP-08, A-02 poi
     const names = async () => executedMigrations(ds);
     const full = await executedFrom('PasswordAuth1761500000025');
     expect(full).toEqual(['PasswordAuth1761500000025', ...NAMES]); // the same execution order as production will see
+    await db.query(`DELETE FROM subscriptions WHERE status = 'essai'`); // production holds no trial yet; the backup dropped below would not give their trial_code back
     await undoThrough(ds, 'PasswordAuth1761500000025');
+    await db.query(`DROP SCHEMA IF EXISTS ${TRIAL_BACKUP_SCHEMA} CASCADE`); // production has no backup schema: 026 and 027 are really CREATED after 025
 
     // the state of production: everything up to 022 and 025, without 026 and 027
     const production = new DataSource({

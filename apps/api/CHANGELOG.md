@@ -27,13 +27,22 @@
 - `TrialAccountColumns` passe de 023 a **026** et `SignupTrialTables` de 024 a **027** : ordre `...022, 025, 026, 027`. Motif : 025 est deja en production et TypeORM
   n'est pas cense executer une migration dont l'horodatage est plus ancien que la derniere executee (A-02 point 10) ; ainsi l'ordre d'execution est identique en
   production et sur une base neuve. Aucune ligne SQL modifiee.
-- **Bases ayant deja execute 023 ou 024** (dev, recette, conteneurs de test) : controle `SELECT name FROM typeorm_migrations WHERE name ~ '176150000002[34]$'` ; si une ligne sort, `npm run migration:revert` AVEC L'ANCIEN CODE jusqu'a defaire 023 (le nouveau code ne sait plus defaire 023 et 024 : 027 refuserait avec « trial_grants existe deja »), ou recreer la base.
+- **Bases ayant deja execute 023 ou 024** (dev, recette, conteneurs de test) : controle `SELECT name FROM typeorm_migrations WHERE name ~ '176150000002[34]$'` ; si une ligne sort :
+  (1) `npm run migration:revert` AVEC L'ANCIEN CODE jusqu'a defaire 023 (le nouveau code ne sait pas defaire 023 et 024) ;
+  (2) `DROP TABLE rf_backup_trial.trial_grants, rf_backup_trial.signup_requests, rf_backup_trial.outbound_emails, rf_backup_trial.account_purge_runs, rf_backup_trial.account_purge_items;`
+  (donnees d'essai jetables hors production : ces copies portent les CHECK de l'ancienne 024, sans `inconnu` ni `restaure`, et le up 027 les refuse) en GARDANT
+  `rf_backup_trial.users_email_verified` et `rf_backup_trial.subscriptions_trial_code` ; (3) `npm run migration:run` avec le nouveau code. Ou recreer la base.
+  Test : « recovery of a base that ran the OLD 024 ».
   Les textes ci-dessous ecrits « 023 » et « 024 » avant ce changement designent maintenant 026 et 027.
 
 ### Q-ESSAI-23 (DA-P14-02)
 - `account_purge_items.reason` accepte `restaure` (motifs de `purge-decouverte.criteria.json` 1.1.0) : un compte restaure par le plan de retour passe
   `exclu` / `restaure`, jamais `a_traiter` avec motif ; le CHECK `account_purge_items_exclu_reason_chk` est inchange. Le up 027 refuse une copie reprise dont le
   CHECK des motifs ne contient pas `restaure`.
+
+### Dernier passage (DI-01)
+- Le up 027 compare maintenant les listes fermees des CHECK d'une copie reprise EN ENTIER (valeurs manquantes ou en trop : `EXPECTED_LISTS`), pas seulement une valeur temoin.
+- `email-proof-writers.spec.ts` cible les ECRITURES de `email_verified_at` (pas les lectures) et ne peut plus passer a vide.
 
 ### Corrige apres la contre-relecture (DI-01)
 - `outbound_emails.status` accepte `inconnu` (reponse du fournisseur declaree `unknown_http` ; Postmark n'a pas de cle d'idempotence, ADR-018) : sans lui un UPDATE
