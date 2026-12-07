@@ -11,6 +11,19 @@ export const SIGNUP_OUTCOMES: readonly string[] = ['compte_cree', 'compte_exista
 /** Statuses of a purge run and of a purge item (docs/contracts/purge-decouverte.criteria.json). */
 export const PURGE_RUN_STATUSES: readonly string[] = ['dry_run', 'preavis', 'attente', 'execution', 'termine', 'interrompu'];
 export const PURGE_ITEM_STATUSES: readonly string[] = ['a_traiter', 'efface', 'exclu', 'reporte'];
+/**
+ * Reasons of an exclusion, as in docs/contracts/purge-decouverte.criteria.json (`exclusions[].reason`; a test compares the two lists).
+ * A deferred item (`reporte`, checkout lock busy) carries no reason: NULL.
+ */
+export const PURGE_ITEM_REASONS: readonly string[] = [
+  'paiement_au_nom', 'payeur_organisation', 'abonnement_paye', 'formule_non_retiree', 'trace_facturation', 'essai_accorde', 'adhesion',
+  'compte_plateforme', 'ferme_organisation', 'ferme_partagee', 'suppression_demandee', 'cree_apres_mise_en_ligne', 'actif_pendant_preavis',
+];
+/** Statuses of an e-mail of the journal (the words of `outbound_messages`) and its languages (the app is French, English through i18n keys). */
+export const EMAIL_STATUSES: readonly string[] = ['en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte'];
+export const EMAIL_LANGS: readonly string[] = ['fr', 'en'];
+/** A fingerprint is a lower-case hex HMAC-SHA256 (64 characters): never a number or an address in clear. */
+export const HMAC_HEX_RE = '^[0-9a-f]{64}$';
 
 const list = (v: readonly string[]) => v.map((s) => `'${s}'`).join(', ');
 
@@ -27,16 +40,32 @@ const list = (v: readonly string[]) => v.map((s) => `'${s}'`).join(', ');
  *    hashed codes, 10 minutes, counters of attempts and sends per step; purged at 24 h (`expires_at`). The phone and the address are kept in
  *    clear only for the life of the request (they must receive the codes and create the account), hence the 24 h purge.
  *  - `outbound_emails`: journal of the e-mails (IN-01), parallel to `outbound_messages` but with `recipient_email` and no `recipient_phone`.
+ *    `body` is NULLABLE and MUST stay NULL for every template that carries a secret (sign-up code, reset or sign-in link): a secret is never
+ *    stored, even hashed. Only templates without secret (notices, receipts) may keep their body. Retention: to be fixed by the product
+ *    owner (docs/plan/requests.md, IN-01); the purge reads `queued_at` (index `outbound_emails_queued_idx`).
  *  - `account_purge_runs`, `account_purge_items`: audit of the purge of the free accounts (DI-02). Identifiers and reasons only, never a
  *    phone number, an address or a name.
  *
- * Return (down): the tables are MOVED to the schema `rf_backup_trial` (nothing is lost; the trial fingerprints are an anti-abuse memory
- * that must not disappear with a rollback) and the next `up` takes them back unchanged.
+ * Return (down): the EXPIRED sign-up requests are deleted first (they hold a phone number and an address in clear and have no reason to
+ * outlive their 24 h), then the tables are MOVED to the schema `rf_backup_trial` (nothing else is lost; the trial fingerprints are an
+ * anti-abuse memory that must not disappear with a rollback) and the next `up` takes them back unchanged. As for 025, a copy left by an
+ * earlier down that no `up` took back is never overwritten: the down refuses, and the up refuses when a live table exists too.
  */
 export class SignupTrialTables1761500000024 implements MigrationInterface {
   name = 'SignupTrialTables1761500000024';
 
   async up(q: QueryRunner): Promise<void> {
+    // Presence checks first, before any change: a refusal leaves the schema untouched.
+    for (const t of SIGNUP_TRIAL_TABLES) {
+      const live = await q.query(`SELECT to_regclass('public.${t}') AS t`);
+      if (live[0]?.t) {
+        const kept = await q.query(`SELECT to_regclass('${TRIAL_BACKUP_SCHEMA}.${t}') AS t`);
+        throw new Error(
+          `SignupTrialTables : public.${t} existe deja${kept[0]?.t ? ` ET ${TRIAL_BACKUP_SCHEMA}.${t} (sauvegarde d'un down precedent) existe` : ''} : rien n'est change. ` +
+            `Comparer, garder la table qui convient (DROP de l'autre ou RENAME), puis relancer.`,
+        );
+      }
+    }
     for (const t of SIGNUP_TRIAL_TABLES) {
       const kept = await q.query(`SELECT to_regclass('${TRIAL_BACKUP_SCHEMA}.${t}') AS t`);
       if (kept[0]?.t) await q.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.${t} SET SCHEMA public`);
@@ -45,8 +74,8 @@ export class SignupTrialTables1761500000024 implements MigrationInterface {
 
     await q.query(`CREATE TABLE IF NOT EXISTS trial_grants (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      phone_hmac text NOT NULL,
-      email_hmac text NOT NULL,
+      phone_hmac text NOT NULL CHECK (phone_hmac ~ '${HMAC_HEX_RE}'),
+      email_hmac text NOT NULL CHECK (email_hmac ~ '${HMAC_HEX_RE}'),
       hash_key_id text NOT NULL,
       user_id uuid,
       trial_code text NOT NULL,
@@ -106,10 +135,10 @@ export class SignupTrialTables1761500000024 implements MigrationInterface {
       signup_request_id uuid,
       recipient_email text NOT NULL,
       template_code text NOT NULL,
-      lang text NOT NULL DEFAULT 'fr',
+      lang text NOT NULL DEFAULT 'fr' CHECK (lang IN (${list(EMAIL_LANGS)})),
       subject text,
       body text,
-      status text NOT NULL DEFAULT 'en_file',
+      status text NOT NULL DEFAULT 'en_file' CHECK (status IN (${list(EMAIL_STATUSES)})),
       provider text,
       provider_ref text,
       attempts int NOT NULL DEFAULT 0 CHECK (attempts >= 0),
@@ -149,7 +178,7 @@ export class SignupTrialTables1761500000024 implements MigrationInterface {
       run_id uuid NOT NULL REFERENCES account_purge_runs(id),
       user_id uuid NOT NULL,
       status text NOT NULL DEFAULT 'a_traiter' CHECK (status IN (${list(PURGE_ITEM_STATUSES)})),
-      reason text,
+      reason text CHECK (reason IS NULL OR reason IN (${list(PURGE_ITEM_REASONS)})),
       notice_sent_at timestamptz,
       processed_at timestamptz,
       created_at timestamptz NOT NULL DEFAULT now(),
@@ -162,9 +191,18 @@ export class SignupTrialTables1761500000024 implements MigrationInterface {
   }
 
   async down(q: QueryRunner): Promise<void> {
+    // A copy left by an earlier down that no `up` took back is never overwritten or dropped: refuse, nothing is changed.
+    for (const t of SIGNUP_TRIAL_TABLES) {
+      const stale = await q.query(`SELECT to_regclass('${TRIAL_BACKUP_SCHEMA}.${t}') AS t`);
+      if (stale[0]?.t) {
+        throw new Error(
+          `SignupTrialTables down : ${TRIAL_BACKUP_SCHEMA}.${t} existe deja (sauvegarde qu'aucun up n'a reprise) : rien n'est change. La verifier, puis la deplacer ou la supprimer a la main avant de relancer.`,
+        );
+      }
+    }
+    // Requests past their 24 h hold a phone number and an address in clear: they are deleted, not kept in the backup.
+    await q.query(`DELETE FROM signup_requests WHERE expires_at < now()`);
     await q.query(`CREATE SCHEMA IF NOT EXISTS ${TRIAL_BACKUP_SCHEMA}`);
-    // A copy left by an earlier cycle is replaced: all old copies first (children before parents), then the moves.
-    for (const t of [...SIGNUP_TRIAL_TABLES].reverse()) await q.query(`DROP TABLE IF EXISTS ${TRIAL_BACKUP_SCHEMA}.${t}`);
     for (const t of [...SIGNUP_TRIAL_TABLES].reverse()) await q.query(`ALTER TABLE ${t} SET SCHEMA ${TRIAL_BACKUP_SCHEMA}`);
   }
 }
