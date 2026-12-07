@@ -1,6 +1,6 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-/** Schema that keeps what the down of 025 would otherwise lose (nothing is dropped with its data, as for 021, 022 and 023). */
+/** Schema that keeps what the down of 025 would otherwise lose (nothing is dropped with its data, as for 021, 022 and 026). */
 export const PASSWORD_BACKUP_SCHEMA = 'rf_backup_password';
 
 /**
@@ -12,9 +12,8 @@ export const PASSWORD_BACKUP_SCHEMA = 'rf_backup_password';
  *    (`otp_verified = true`): the real date is unknown, only "not null" matters.
  *  - `auth_link_tokens`: single-use link tokens (hashed SHA-256), server-only table (no sync fields, like `outbound_messages`, 03 section 8).
  *
- * Depends on the schema of `main` only (Q-MDP-08): it needs neither `users.email_verified_at` nor the e-mail index of 023, so that it can
- * be merged before 023 and 024. TypeORM runs a migration whose timestamp is older than the last executed one (its check is commented out
- * in MigrationExecutor; proved by migrations.e2e-spec.ts « un ancien horodatage »).
+ * Depends on the schema of `main` only (Q-MDP-08): it needs neither `users.email_verified_at` nor the e-mail index of 026, which run after
+ * it (026 and 027 execute after 025: same order in production and on a new base; an older timestamp executed late is forbidden by A-02 point 10).
  *
  * Return (down): the three columns are copied to `rf_backup_password.users_password` and `auth_link_tokens` is MOVED to the same schema
  * (data and indexes kept), then columns and CHECK are dropped. The next `up` puts everything back: nothing is lost.

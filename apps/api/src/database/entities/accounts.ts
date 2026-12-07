@@ -5,6 +5,8 @@ export class User {
   @PrimaryGeneratedColumn('uuid') id: string;
   @Column('text', { unique: true }) phone: string;
   @Column('text', { nullable: true }) email: string | null;
+  /** Proof of the address (code sent by e-mail at sign-up, D-11). Null: never proven. */
+  @Column('timestamptz', { nullable: true }) email_verified_at: Date | null;
   @Column('text', { nullable: true }) full_name: string | null;
   @Column('text', { default: 'fr' }) locale: string;
   @Column('text', { default: 'CM' }) country: string;

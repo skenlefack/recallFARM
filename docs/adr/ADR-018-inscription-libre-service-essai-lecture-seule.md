@@ -43,8 +43,9 @@ up, down, up teste ; down sans perte de donnee anterieure au lot.
 
 Regles de donnees ajoutees a la revue DI-01 :
 - **Preuve d'adresse** : `email_verified_at` appartient a l'ADRESSE. Un declencheur `users_email_proof_reset` (BEFORE UPDATE OF email) la
-  remet a NULL quand `lower(email)` change, quel que soit le code qui ecrit (profil, `accounts:set-email`). Un chemin qui change l'adresse ET
-  la prouve le fait en deux instructions. Le retour (down) sauve l'adresse avec la preuve ; le up ne rend la preuve que si l'adresse est inchangee.
+  remet a NULL quand `lower(email)` change, quel que soit le code qui ecrit (profil, `accounts:set-email`), SAUF si la meme instruction pose
+  elle-meme une nouvelle valeur de `email_verified_at` (un chemin qui change l'adresse ET la prouve le fait en une instruction ; un chemin qui oublie la
+  preuve reste protege). CHECK `users_email_proof_chk` : pas de preuve sans adresse. Le retour (down) sauve l'adresse avec la preuve ; le up ne rend la preuve que si l'adresse est inchangee.
 - **`outbound_emails.body` ne contient jamais de secret** (code d'inscription, lien de connexion ou de reinitialisation, meme hache) : la
   colonne est NULLABLE et les modeles porteurs de secret ne stockent pas leur corps (journal : modele, destinataire, statut, fournisseur).
   Seuls les modeles sans secret (avis, recus) peuvent garder leur corps. Conservation et purge : `queued_at` est indexe pour la purge ; la
