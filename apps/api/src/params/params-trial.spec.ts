@@ -166,6 +166,15 @@ describe('repository packs (D-11)', () => {
     }
   });
 
+  it('trial_notice says the last day is included, never « a minuit » (revue m-5, ADR-018 annexe B: last_day is the last day of use)', () => {
+    for (const channel of ['app', 'email']) {
+      expect(svc.template(r, 'trial_notice', channel, 'fr')).toContain("Votre essai gratuit est valable jusqu'au {{last_day}} inclus.");
+      expect(svc.template(r, 'trial_notice', channel, 'en')).toContain('Your free trial is valid until {{last_day}} inclusive.');
+      expect(svc.template(r, 'trial_notice', channel, 'fr')).not.toMatch(/minuit/);
+      expect(svc.template(r, 'trial_notice', channel, 'en')).not.toMatch(/midnight/);
+    }
+  });
+
   it('emailTemplate: French fallback for another language, undefined without subject or template', () => {
     expect(svc.emailTemplate(r, 'trial_notice', 'ewo')).toEqual(svc.emailTemplate(r, 'trial_notice', 'fr'));
     expect(svc.emailTemplate(r, 'inconnu', 'fr')).toBeUndefined();
