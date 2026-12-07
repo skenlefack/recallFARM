@@ -90,10 +90,12 @@ class VersionGate extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The server accepted this version again (probe answered): sync resumes.
+  /// The server accepted this version again (probe answered): sync resumes. A
+  /// « Later » given to this refusal does not hide a later one.
   Future<void> clear() async {
     if (!_required) return;
     _required = false;
+    _dismissed = false;
     _minVersion = null;
     _updateUrl = null;
     await _db?.setKv(kvKey, null, notify: false);

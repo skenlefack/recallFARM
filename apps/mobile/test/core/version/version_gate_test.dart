@@ -69,6 +69,17 @@ void main() {
     expect(again.required, isFalse);
   });
 
+  test('« Later » then accepted then refused again in the same run: the screen is shown again', () async {
+    final gate = VersionGate(currentVersion: '0.2.0');
+    await gate.load(db);
+    await gate.require(minVersion: '0.3.0');
+    gate.dismiss();
+    expect(gate.mustShow, isFalse);
+    await gate.clear(); // minimum lowered: accepted again
+    await gate.require(minVersion: '0.4.0'); // minimum raised again later
+    expect(gate.mustShow, isTrue, reason: 'a « Later » given to the previous refusal does not hide a new one');
+  });
+
   test('a stored value that cannot be read opens the gate', () async {
     await db.setKv(VersionGate.kvKey, 'not json');
     final gate = VersionGate(currentVersion: '0.2.0');
