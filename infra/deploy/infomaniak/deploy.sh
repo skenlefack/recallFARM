@@ -59,7 +59,7 @@ rf_check_old_migration_names() {
   echo "    aucun ancien nom de migration (...023/...024)."
 }
 # Controles prealables de P1.4 (2b), en lecture seule, avec les fichiers DEJA en place sur le serveur : un refus ne laisse rien de nouveau
-# hormis les images chargees. Etat lu SUR LE SERVEUR (projet compose "recallfarm", volume pgdata par ses labels compose ET par PGDATA_VOLUME du .env) :
+# hormis les images chargees. Etat lu SUR LE SERVEUR (projet compose "recallfarm", volume pgdata par ses labels compose, par PGDATA_VOLUME du .env ET par le nom par defaut recallfarm_pgdata) :
 #   NOINSTALL : ni fichiers, ni conteneur du projet, ni volume pgdata = premier deploiement : sautes ;
 #   NOCONTAINER : fichiers en place, aucun conteneur postgres ET aucun volume pgdata : sautes ;
 #   RUNNING : controles lances ;
@@ -73,10 +73,11 @@ ctn="$(docker ps -a -q --filter "label=com.docker.compose.project=$P")" || exit 
 vols="$(docker volume ls -q --filter "label=com.docker.compose.project=$P" --filter "label=com.docker.compose.volume=pgdata")" || exit 1
 have=0
 if cd "$REMOTE_DIR" 2>/dev/null && [ -f .env ] && [ -f docker-compose.yml ] && [ -f infra/deploy/infomaniak/docker-compose.infomaniak.yml ]; then have=1; fi
-if [ "$have" = 1 ]; then
-  V="$(sed -n 's/^PGDATA_VOLUME=//p' .env | tail -1 | tr -d "'\"")"
-  if [ -n "$V" ] && docker volume inspect "$V" >/dev/null 2>&1; then vols="$vols $V"; fi
-fi
+# Volume nomme par PGDATA_VOLUME du .env (CR, guillemets et commentaire de fin de ligne retires) ; a defaut le volume par defaut du compose. Inspecte meme sans
+# fichiers et sans labels : un volume recree a la main (restauration) doit etre vu.
+V="$(sed -n 's/^PGDATA_VOLUME=//p' "$REMOTE_DIR/.env" 2>/dev/null | tail -1 | tr -d "'\"" | sed 's/[[:space:]]*#.*$//')"
+V="${V:-${P}_pgdata}"
+if docker volume inspect "$V" >/dev/null 2>&1; then vols="$vols $V"; fi
 vols="$(echo $vols)"
 if [ "$have" = 0 ]; then
   if [ -n "$ctn" ] || [ -n "$vols" ]; then echo MISSINGFILES; else echo NOINSTALL; fi

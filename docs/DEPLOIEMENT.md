@@ -590,7 +590,16 @@ docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.i
 ```
 
 Aucune ligne = pas de doublon : on peut déployer. Le même contrôle est intégré à `deploy.sh` : `SSH_KEY=... infra/deploy/infomaniak/deploy.sh`
-(étape 2b, juste après la garde de collation et avant l'envoi des fichiers : un refus ne laisse rien de nouveau sur le serveur hormis les images chargées ; avant tout arrêt ou redémarrage ; il refuse le déploiement s'il y a des lignes ou si la base ne répond pas ; sauté sur un premier déploiement sans postgres). Il est **actif par défaut** pour ce déploiement (`CHECK_EMAIL_DUPLICATES=0` pour le désactiver explicitement) et contrôle aussi les anciens noms de migration du point 0 ; il distingue un échec SSH ou base (refus), un conteneur postgres **arrêté** (refus : le démarrer à la main, puis relancer) et un postgres absent (premier déploiement, sauté). `CHECK_EMAIL_DUPLICATES` n'accepte que `0` ou `1`. Test : `bash infra/deploy/infomaniak/test-preflight.sh`.
+(étape 2b, juste après la garde de collation et avant l'envoi des fichiers : un refus ne laisse rien de nouveau sur le serveur hormis les images chargées ; avant tout arrêt ou redémarrage . Il est **actif par défaut** pour ce déploiement (`CHECK_EMAIL_DUPLICATES=0` pour le désactiver explicitement) et contrôle aussi les anciens noms de migration du point 0. Il lit l'état sur le serveur (projet `recallfarm` ; volume `pgdata` par ses labels compose, par `PGDATA_VOLUME` du `.env` et par le nom par défaut `recallfarm_pgdata`) et distingue cinq états :
+
+- **Premier déploiement** (ni fichiers, ni conteneur, ni volume) : contrôles sautés. Rien à faire.
+- **Fichiers en place, ni conteneur postgres ni volume** : contrôles sautés. Rien à faire.
+- **Postgres en marche** : contrôles lancés ; un refus (doublons, anciens noms) se traite selon les points 0 et 2.
+- **Conteneur postgres arrêté** : refus. Le démarrer à la main (`docker compose ... up -d postgres`), puis relancer.
+- **Volume `pgdata` sans conteneur postgres** (après un `down` ou un `rm`) : refus (`VOLUMENOCONTAINER`) ; sinon l'étape 5 recréerait postgres, 026/027 refuseraient et l'API resterait arrêtée. Démarrer postgres à la main, puis relancer.
+- **Fichiers manquants alors que des conteneurs ou un volume existent** : refus (`MISSINGFILES`). Vérifier `/home/ubuntu/recallfarm` (livrer les fichiers avec `--files-only`), puis relancer.
+
+Un échec SSH, docker ou compose est aussi un refus. `CHECK_EMAIL_DUPLICATES` n'accepte que `0` ou `1`. Test : `bash infra/deploy/infomaniak/test-preflight.sh`.
 
 **2. Si des doublons existent : ne pas déployer.** Ne rien fusionner ni supprimer automatiquement. La résolution (garder une adresse par groupe, corriger ou
 vider les autres par la route normale du profil) se décide avec le propriétaire du produit, par écrit, puis on relance le contrôle jusqu'à zéro ligne.

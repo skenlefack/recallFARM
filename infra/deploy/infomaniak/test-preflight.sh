@@ -16,9 +16,9 @@ cat > "$WORK/bin/docker" <<'FAKE'
 args=" $* "
 case "$args" in
   *" save "*) exit 0 ;;
-  *" ps -a -q --filter "*"label=com.docker.compose.project="*) printf '%s' "${FAKE_PROJ_CTN:-}"; exit 0 ;;
-  *" volume ls "*) printf '%s' "${FAKE_VOLS:-}"; exit 0 ;;
-  *" volume inspect "*) [ "${FAKE_VOL_INSPECT_OK:-0}" = 1 ]; exit $? ;;
+  *" ps -a -q --filter "*"label=com.docker.compose.project="*) [ "${FAKE_DOCKER_FAIL:-0}" = 1 ] && exit 1; printf '%s' "${FAKE_PROJ_CTN:-}"; exit 0 ;;
+  *" volume ls "*) [ "${FAKE_DOCKER_FAIL:-0}" = 1 ] && exit 1; printf '%s' "${FAKE_VOLS:-}"; exit 0 ;;
+  *" volume inspect "*) [ "${FAKE_VOL_INSPECT_OK:-0}" = 1 ] && [ "$3" = "${FAKE_VOL_NAME:-vol_deb12}" ]; exit $? ;;
   *" ps --status running "*) [ "${FAKE_COMPOSE_FAIL:-0}" = 1 ] && exit 1; printf '%s' "${FAKE_PS_RUN:-}"; exit 0 ;;
   *" ps -a "*) [ "${FAKE_COMPOSE_FAIL:-0}" = 1 ] && exit 1; printf '%s' "${FAKE_PS_ALL:-}"; exit 0 ;;
   *" exec "*)
@@ -62,6 +62,13 @@ mv "$WORK/srv/.env" "$WORK/srv/.env.off"
 run "installation absente (pas de .env) : saute"      0 "sautes" FAKE_PS_ALL=abc FAKE_PS_RUN=abc "FAKE_DUP_ROWS=2 comptes : a b"
 mv "$WORK/srv/.env.off" "$WORK/srv/.env"
 
+run "docker en erreur (ps --filter / volume ls) : refus" 1 "Echec SSH, docker" FAKE_DOCKER_FAIL=1
+run "PRODUCTION : conteneurs + recallfarm_pgdata + postgres en marche : OK" 0 "peut s.appliquer" FAKE_PROJ_CTN=abc FAKE_VOLS=recallfarm_pgdata FAKE_PS_ALL=abc FAKE_PS_RUN=abc
+run "volume recree a la main (sans labels, nom par defaut), sans conteneur : refus" 1 "Volume pgdata present" FAKE_PS_ALL= FAKE_PS_RUN= FAKE_VOL_INSPECT_OK=1 FAKE_VOL_NAME=recallfarm_pgdata
+printf "PGDATA_VOLUME='vol_deb12' # migration
+" > "$WORK/srv/.env"
+run ".env avec CR et commentaire de fin de ligne : volume vu" 1 "Volume pgdata present" FAKE_PS_ALL= FAKE_PS_RUN= FAKE_VOL_INSPECT_OK=1
+: > "$WORK/srv/.env"
 # Cas du volume : pgdata present SANS conteneur postgres (apres un down ou un rm) = refus ; detecte par les labels compose OU par PGDATA_VOLUME du .env.
 run "volume pgdata (labels) sans conteneur : refus"   1 "Volume pgdata present" FAKE_PS_ALL= FAKE_PS_RUN= FAKE_VOLS=recallfarm_pgdata
 echo "PGDATA_VOLUME='vol_deb12'" > "$WORK/srv/.env"
