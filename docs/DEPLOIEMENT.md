@@ -575,6 +575,7 @@ docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.i
 
 Aucune ligne : continuer. Si une ligne sort : **ne pas déployer**. Avec l'image précédente, qui contient encore ces migrations, faire `migration:revert` jusqu'à
 défaire `...023` inclus (les données vont dans `rf_backup_trial`, le up de 026/027 les reprend), ou recréer la base si elle est jetable. Ensuite seulement, déployer.
+Selon l'ordre d'exécution, **025 (PasswordAuth) peut être défaite au passage** : le up suivant la rejoue, par copie dans le schéma de sauvegarde de PasswordAuth puis reprise, et la connexion de la console est coupée entre les deux. Ce schéma doit être vidé avant un futur down de 025.
 
 **1. Contrôle préalable (lecture seule, sur le serveur)**, depuis `/home/ubuntu/recallfarm`. La requête est celle d'`EMAIL_DUPLICATES_SQL`
 (`apps/api/src/database/email-duplicates.ts`) sans la colonne d'adresse : seuls les identifiants sortent.
@@ -589,7 +590,7 @@ docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.i
 ```
 
 Aucune ligne = pas de doublon : on peut déployer. Le même contrôle est intégré à `deploy.sh` : `SSH_KEY=... infra/deploy/infomaniak/deploy.sh`
-(étape 4b, avant tout arrêt ou redémarrage ; il refuse le déploiement s'il y a des lignes ou si la base ne répond pas ; sauté sur un premier déploiement sans postgres). Il est **actif par défaut** pour ce déploiement (`CHECK_EMAIL_DUPLICATES=0` pour le désactiver explicitement) et contrôle aussi les anciens noms de migration du point 0 ; il distingue un échec SSH ou base (refus) d'un postgres absent (premier déploiement, sauté).
+(étape 2b, juste après la garde de collation et avant l'envoi des fichiers : un refus ne laisse rien de nouveau sur le serveur hormis les images chargées ; avant tout arrêt ou redémarrage ; il refuse le déploiement s'il y a des lignes ou si la base ne répond pas ; sauté sur un premier déploiement sans postgres). Il est **actif par défaut** pour ce déploiement (`CHECK_EMAIL_DUPLICATES=0` pour le désactiver explicitement) et contrôle aussi les anciens noms de migration du point 0 ; il distingue un échec SSH ou base (refus), un conteneur postgres **arrêté** (refus : le démarrer à la main, puis relancer) et un postgres absent (premier déploiement, sauté). `CHECK_EMAIL_DUPLICATES` n'accepte que `0` ou `1`. Test : `bash infra/deploy/infomaniak/test-preflight.sh`.
 
 **2. Si des doublons existent : ne pas déployer.** Ne rien fusionner ni supprimer automatiquement. La résolution (garder une adresse par groupe, corriger ou
 vider les autres par la route normale du profil) se décide avec le propriétaire du produit, par écrit, puis on relance le contrôle jusqu'à zéro ligne.
@@ -602,7 +603,7 @@ puis retour à l'image précédente : `TAG=<sha précédent> docker compose -f d
 État partiel possible : 026 appliquée, 027 refusée. Il est sans danger pour l'image précédente, sauf une erreur 23505 si un e-mail ne diffère d'un autre que par la casse
 (l'index unique `lower(email)` de 026 est déjà posé).
 
-**4. Retour (down) de 026 et 027 : `rf_backup_trial`.** Le retour se fait par **deux `migration:revert`** (027 puis 026) et ne touche **jamais 025** (PasswordAuth, connexion de la console). Le down ne perd rien : colonnes et tables sont copiées ou déplacées vers le schéma `rf_backup_trial`,
+**4. Retour (down) de 026 et 027 : `rf_backup_trial`.** Le retour se fait par **deux `migration:revert`** (027 puis 026) et ne doit pas toucher 025 (PasswordAuth, connexion de la console) : avant de lancer les deux `migration:revert`, vérifier avec `SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 2` que ce sont bien `...027` puis `...026` (sinon, voir le point 0 : 025 peut être défaite au passage). Le down ne perd rien : colonnes et tables sont copiées ou déplacées vers le schéma `rf_backup_trial`,
 que le up suivant reprend. Pendant ce retour, ce schéma garde des **adresses e-mail en clair, hors de la purge EF-CON-04** : c'est transitoire et
 inaccessible au rôle applicatif (`rf_app`), mais il doit être **vidé après la reprise** (une fois le up rejoué et vérifié) et ne doit pas rester dans une
 sauvegarde longue durée sans que le propriétaire du produit le sache. Vérifier après reprise : `\dt rf_backup_trial.*` puis supprimer le schéma avec le compte propriétaire
