@@ -584,7 +584,15 @@ DROP TABLE rf_backup_trial.account_purge_items, rf_backup_trial.account_purge_ru
            rf_backup_trial.signup_requests, rf_backup_trial.trial_grants;
 ```
 
-**Garder** `rf_backup_trial.users_email_verified` et `rf_backup_trial.subscriptions_trial_code` : 026 les reprend. La production n'est pas concernée (0 ancien nom, vérifié) ;
+**Garder** (sauf l'exception ci-dessous) `rf_backup_trial.users_email_verified` et `rf_backup_trial.subscriptions_trial_code` : 026 les reprend.
+**Exception pour `users_email_verified`** : une base revenue en arrière avec la première version de 023 (code du 5/12, commit 8793fa9) a une copie sans colonne `email`, et 026 la refusera (« rf_backup_trial.users_email_verified sans colonne email (code du 5/12) : la supprimer (preuve d'adresse de dev jetable), puis relancer »). Vérifier, avec `rf_owner` :
+
+```sql
+SELECT 1 FROM information_schema.columns
+ WHERE table_schema='rf_backup_trial' AND table_name='users_email_verified' AND column_name='email';
+```
+
+Une ligne : la copie est bonne, la garder. Aucune ligne (et la table existe) : `DROP TABLE rf_backup_trial.users_email_verified;` avec le compte propriétaire `rf_owner`, comme pour les cinq autres tables, puis déployer. La production n'est pas concernée (0 ancien nom, vérifié) ;
 cette procédure ne vaut que pour une base de recette ou de développement déjà migrée par l'ancien code (même consigne dans le README et le CHANGELOG de l'API).
 Selon l'ordre d'exécution, **025 (PasswordAuth) peut être défaite au passage** : le up suivant la rejoue, par copie dans le schéma de sauvegarde de PasswordAuth puis reprise, et la connexion de la console est coupée entre les deux. Ce schéma doit être vidé avant un futur down de 025.
 
