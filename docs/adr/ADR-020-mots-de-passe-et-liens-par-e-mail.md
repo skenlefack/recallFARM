@@ -91,7 +91,7 @@ synchro) : `id uuid`, `purpose` (`email_verify`, `password_reset`), `user_id uui
 AND revoked_at IS NULL`, `(signup_request_id) WHERE …`, `(expires_at)` (purge des jetons échus depuis 7 jours). Volume : quelques
 centaines de lignes par jour. `1761500000028-SignupPassword` (après 027 `SignupTrialTables` ; numéro définitif à la fusion, ADR-017 point 10 ; porte aussi les nouveaux CHECK `step`/`outcome` de `signup_requests`) : `signup_requests.password_hash text NULL`.
 **Retour** : le `down` copie `password_hash`, `password_changed_at`, `phone_verified_at` non nuls et `auth_link_tokens` dans le schéma
-`rf_backup_password` puis supprime colonnes et table ; le `up` suivant les remet (même schéma de retour que 023) : **aucune perte**. Testé
+`rf_backup_password` puis supprime colonnes et table ; le `up` suivant les remet (même schéma de retour que 026) : **aucune perte**. Testé
 up, down, up dans `migrations.e2e-spec.ts`.
 
 ## Conséquences

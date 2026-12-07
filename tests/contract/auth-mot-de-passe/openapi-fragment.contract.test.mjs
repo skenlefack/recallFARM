@@ -332,6 +332,7 @@ test('donnees (ADR-020) : migration reversible sans perte, table serveur indexee
   assert.match(d.migrations.join(' '), /1761500000028-SignupPassword/);
   assert.match(d.depends_on.join(' '), /1761500000026-TrialAccountColumns/);
   assert.match(d.depends_on.join(' '), /1761500000027-SignupTrialTables/);
+  for (const m of d.depends_on) assert.match(m, /pour 028 \(phase site\)/, m); // 025 ne depend que du schema de main (Q-MDP-08)
   // A-02 point 10 : aucune migration citee sous un numero anterieur a 025 (deja en production)
   for (const m of [...d.migrations, ...d.depends_on]) assert.ok(Number(m.slice(0, 13)) >= 1761500000025, m);
   const t = d.tables.auth_link_tokens;

@@ -1915,8 +1915,8 @@
       "1761500000028-SignupPassword (phase site ; numero definitif a la fusion, ADR-017 point 10)"
     ],
     "depends_on": [
-      "1761500000026-TrialAccountColumns (users.email_verified_at, index unique users_email_lower_uq ; ex-023 de feat/P1.4-donnees, renumerotee avant fusion, Q-MDP-08)",
-      "1761500000027-SignupTrialTables (signup_requests, pour 028 seulement ; ex-024)"
+      "1761500000026-TrialAccountColumns : pour 028 (phase site) seulement, 025 n en depend pas (users.email_verified_at, index unique users_email_lower_uq ; ex-023 de feat/P1.4-donnees, renumerotee avant fusion, Q-MDP-08)",
+      "1761500000027-SignupTrialTables : pour 028 (phase site) seulement, 025 n en depend pas (signup_requests ; ex-024)"
     ],
     "users_columns": [
       "password_hash",
@@ -1978,7 +1978,7 @@
     {
       "version": "0.1.2",
       "date": "2026-12-07",
-      "change": "x-data : migrations d essai renumerotees 026 et 027 (ex-023, ex-024), SignupPassword 028 ; 025 inchangee. Aucune route ni schema modifie (Q-MDP-08, ADR-017 point 10)."
+      "change": "x-data : migrations d essai renumerotees 026 et 027 (ex-023, ex-024), SignupPassword 028 ; 025 inchangee ; depends_on = dependances de 028 (phase site), 025 ne depend que du schema de main. Aucune route ni schema modifie (Q-MDP-08, ADR-017 point 10)."
     }
   ]
 }
