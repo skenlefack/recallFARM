@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm : connexion par mot de passe (D-13)",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "description": "Fragment de contrat (contrat d abord) : connexion par numero ou e-mail + mot de passe, inscription confirmee par lien e-mail, mot de passe oublie, changement connecte, adresse ajoutee depuis l application. Decision D-13 (docs/plan/decisions/D-13-connexion-mot-de-passe.md), ADR-020. Erreurs : { error: { code, message, fields?, details? } }, regles dans details.rule. Fusion dans apps/api/openapi.json : par export-openapi.ts (mergeFragment) une fois les routes implementees (BE-MDP-03) ; jusque-la apps/api/openapi.json ne les porte pas (le controle CI « Contrat OpenAPI a jour » regenere ce fichier depuis le code)."
   },
   "servers": [
@@ -1912,11 +1912,11 @@
   "x-data": {
     "migrations": [
       "1761500000025-PasswordAuth (phase console)",
-      "1761500000026-SignupPassword (phase site)"
+      "1761500000028-SignupPassword (phase site ; numero definitif a la fusion, ADR-017 point 10)"
     ],
     "depends_on": [
-      "1761500000023-TrialAccountColumns (users.email_verified_at, index unique users_email_lower_uq)",
-      "1761500000024-SignupTrialTables (signup_requests, pour 026 seulement)"
+      "1761500000026-TrialAccountColumns : pour 028 (phase site) seulement, 025 n en depend pas (users.email_verified_at, index unique users_email_lower_uq ; ex-023 de feat/P1.4-donnees, renumerotee avant fusion, Q-MDP-08)",
+      "1761500000027-SignupTrialTables : pour 028 (phase site) seulement, 025 n en depend pas (signup_requests ; ex-024)"
     ],
     "users_columns": [
       "password_hash",
@@ -1925,7 +1925,7 @@
     ],
     "users_backfill": "phone_verified_at = created_at pour otp_verified = true (date reelle inconnue ; seule la non-nullite sert)",
     "signup_requests_columns": [
-      "password_hash (026)"
+      "password_hash (028)"
     ],
     "tables": {
       "auth_link_tokens": {
@@ -1974,6 +1974,11 @@
       "version": "0.1.1",
       "date": "2026-12-06",
       "change": "x-operations accounts:password-link : option --attest-phone (attestation du numero d un compte de plateforme dont otp_verified est faux ; audit attested_phone). Aucune route ni schema modifie (Q-MDP-17)."
+    },
+    {
+      "version": "0.1.2",
+      "date": "2026-12-07",
+      "change": "x-data : migrations d essai renumerotees 026 et 027 (ex-023, ex-024), SignupPassword 028 ; 025 inchangee ; depends_on = dependances de 028 (phase site), 025 ne depend que du schema de main. Aucune route ni schema modifie (Q-MDP-08, ADR-017 point 10)."
     }
   ]
 }

@@ -108,9 +108,12 @@ void main() {
       final n = await svc.scheduleReminders([_r('b1:marek', '2099-03-10'), _r('b1:old', '2020-01-01'), _r('closed', '2099-03-10', status: 'confirme')],
           title: (r, o) => 'Rappel ${r.key} $o', body: (r, o) => 'corps');
       expect(n, 4);
-      final days = plugin.scheduled.map((s) => Dates.ymd(s.at.toLocal())).toList()..sort();
+      // Phone clock time of the instant: TZDateTime.toLocal() would use the timezone package's `local`
+      // location (UTC until set), not the phone zone; 08:00 is phone time (failed on a UTC+3 machine).
+      DateTime phone(tz.TZDateTime t) => DateTime.fromMillisecondsSinceEpoch(t.millisecondsSinceEpoch);
+      final days = plugin.scheduled.map((s) => Dates.ymd(phone(s.at))).toList()..sort();
       expect(days, ['2099-03-03', '2099-03-09', '2099-03-10', '2099-03-13']);
-      expect(plugin.scheduled.every((s) => s.at.toLocal().hour == 8 && s.at.toLocal().minute == 0), isTrue, reason: 'at 08:00');
+      expect(plugin.scheduled.every((s) => phone(s.at).hour == 8 && phone(s.at).minute == 0), isTrue, reason: 'at 08:00');
       final order = [for (final s in plugin.scheduled) s.at];
       expect([...order]..sort(), order, reason: 'soonest first');
       expect(plugin.scheduled.first.payload, '/health/reminder/${Uri.encodeComponent('b1:marek')}');

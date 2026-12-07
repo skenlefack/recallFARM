@@ -12,6 +12,7 @@ import '../session/session.dart';
 import '../sync/connectivity_service.dart';
 import '../sync/sync_engine.dart';
 import '../util/dates.dart';
+import '../version/version_gate.dart';
 import 'models.dart';
 import 'reminder_service.dart';
 import 'repository.dart';
@@ -34,6 +35,13 @@ final connectivityProvider =
 final entitlementsProvider =
     ChangeNotifierProvider<EntitlementsService>((ref) => throw UnimplementedError('override in main'));
 final syncEngineProvider = ChangeNotifierProvider<SyncEngine>((ref) => throw UnimplementedError('override in main'));
+
+/// « Update the app » state (MS-05): the gate of the API client (the one its 426 interceptor closes), so that the
+/// pill, the banner, the update screen and AlertActions read ONE instance, in the app ([VersionGate.shared], the
+/// client default, also used by the sync engine and the router) and in tests (the gate of the fake client). A plain
+/// Provider, not a ChangeNotifierProvider: the gate outlives the scope and must never be disposed by it (listen
+/// with ListenableBuilder).
+final versionGateProvider = Provider<VersionGate>((ref) => ref.watch(apiClientProvider).versionGate);
 
 final repositoryProvider = Provider<FarmRepository>((ref) => FarmRepository(ref.watch(localDbProvider)));
 

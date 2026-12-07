@@ -726,3 +726,97 @@ le studio la contrôle en plus (§7.6).
 - **Suite (hors de ce contrat)** : écrans S01-S07 du studio (édition des workflows), endpoints métier qui consomment le
   moteur (pension EF-DRE-04, campagnes, demandes de service), conversion de `boarding_admission` dans une future
   version de `filiere.canin` ou son déplacement au niveau global (Q-PAR-WF-01).
+
+## 8. Statut des droits, décision par ferme et fenêtre d'essai (ADR-018, D-11)
+
+Source de la règle : `docs/adr/ADR-018-inscription-libre-service-essai-lecture-seule.md`, annexes A, B et C (font foi).
+Vecteurs : `vectors/entitlements.json` version 2. Code : `apps/api/src/params/engine/entitlements.ts` (TS) et
+`apps/mobile/lib/core/params/entitlement_engine.dart` (Dart). Aucun code de formule, de pays ni d'espèce dans le moteur :
+la formule de référence, la durée, les quotas, la fenêtre de rejeu, la grâce et les actions permises en lecture seule
+viennent des objets de pack `plan`, `trial` et `entitlement_policy`.
+
+| Fonction | Annexe | TS | Dart | Groupe de vecteurs |
+|---|---|---|---|---|
+| `entitlementState({ now, grants })` | A | oui | oui | `state` (29 cas) |
+| `writeDecisions({ now, grants, account, farms, targets, allowed_actions })` | C | oui | oui | `per_farm` (10 cas) |
+| `trialWindow({ started_at, duration_days, timezone })` | B | oui | **non** | `trial_window` (12 cas, serveur seulement) |
+
+`trial_window` est un écart assumé à RG-PAR-02 (le Dart n'a pas de base de fuseaux IANA, Q-PAR-SPEC-04) : le téléphone
+reçoit `expires_at` et `last_day` calculés par le serveur dans le jeton.
+
+### 8.1 Lecture des entrées (TS et Dart, même grammaire)
+- **Instant** : ISO 8601 strict **avec décalage** (`Z` ou `±HH:MM`), secondes et fraction facultatives, fraction tronquée à
+  la milliseconde, années 0001 à 9999 après décalage. Illisible (pas une chaîne, sans décalage, date ou heure impossible,
+  `T` minuscule, espace) = **invalide**. Jamais `Date.parse` ni `DateTime.parse` (tolérants, et différents entre eux).
+  Exporté : `parseInstant` (TS et Dart).
+- **Sortie** : instants UTC à la milliseconde (`2026-12-20T23:00:00.000Z`).
+- **`now`** : instant lisible (chaîne, `Date` ou `DateTime`) ; illisible = erreur de l'appelant (`RangeError` en TS,
+  `ArgumentError` en Dart), jamais un statut.
+- **Droit malformé** : `kind` autre que `essai` ou `paye`, `rank` non entier (1 et 1.0 se valent), `plan` qui n'est pas
+  une chaîne : **ignoré** (jamais un droit) ; les indices des autres droits sont gardés. Sans aucun droit lisible : A5.
+- **Indice hors réserve** (négatif, trop grand, non entier) dans `account` ou `farms[].grants` : ignoré.
+- **Cibles et fermes** (lues du jeton ou de la file, même règle TS et Dart) : `farm_id` qui n'est pas une chaîne = nul
+  (sans ferme) ; `owned` vrai seulement s'il vaut exactement `true` ; `action` qui n'est pas une chaîne = `''` (jamais
+  convertie) ; une entrée de `farms` dont le `farm_id` n'est pas une chaîne est **ignorée** ; `farms[].grants` qui n'est
+  pas un tableau = aucun droit. Hors vecteurs, proposé à l'architecte (Q-ESSAI-MP-01).
+
+### 8.2 Statut (annexe A) et décision par cible (annexe C)
+Intervalles semi-ouverts `[début, fin)`. A1 essai : vivant si `state = en_cours`, fin lisible et `now < expires_at`,
+jamais de grâce. A2 payé : un instant illisible donne terminé, fin inconnue ; `state ≠ en_cours` : terminé ;
+`expires_at` nul ou futur : `actif` ; sinon `now < grace_until` : `grace` ; fin des droits = `grace_until ?? expires_at`.
+A3 parmi les vivants : rang le plus haut, puis payé avant essai, puis actif avant grâce, puis fin la plus tardive (nulle =
+sans fin), puis premier indice. A4 aucun vivant : `lecture_seule`, droit de fin connue la plus tardive (inconnue après,
+puis rang, puis indice), `read_only_since` = cette fin si elle est passée ou égale à `now`, motif `essai_termine` ou
+`abonnement_termine`. A5 aucun droit : motif `aucun_droit`.
+
+C1 ferme présente dans le jeton : A sur ses droits (scope `ferme`). C2 ferme absente : possédée par le compte, droits du
+compte (scope `compte`) ; sinon scope `serveur` (statut inconnu, permis localement, le serveur peut retenir : `held` ou
+403). C3 sans ferme : droits du compte. C4 permis si pas en lecture seule ou si l'action est dans `allowed_actions`.
+La sortie porte aussi `state` (statut complet du scope, `grant` = indice dans la réserve ; nul pour `serveur`). Chaque
+droit de la réserve est évalué une fois par appel, chaque ferme et le compte une fois.
+
+### 8.3 Fenêtre d'essai (annexe B, serveur)
+B1 `last_day` = date locale du début + `duration_days` ; `expires_at` = premier instant dont la date locale est le
+lendemain (00:00 local). B2 un changement d'heure déplace le jour visé. B3 minuit inexistant : premier instant local
+suivant (dichotomie à la seconde, tout décalage étant dans ±16 h). B4 durée hors 1-30 ou non entière :
+`invalid_duration` ; fuseau refusé par `isTimeZone` (forme IANA ET connu d'Intl, §6) : `invalid_timezone`. Début
+illisible, ou fin (`expires_at`) après 9999-12-31 UTC (illisible par `parseInstant`) : `invalid_start` (hors vecteurs,
+proposé à l'architecte : Q-ESSAI-MP-01).
+
+### 8.4 Budget mesuré
+Jeton aux limites du contrat `inscription-essai` 0.2.1 (50 droits, 20 indices de compte, 500 fermes de 3 indices) et
+10 000 cibles en un appel (10 000 décisions). Mesures du 2026-12-05 sur poste de développement x64 : Dart JIT
+(`flutter test`) 2,2 ms à chaud, 12,5 ms au premier appel ; Dart AOT (`dart compile exe`) 2,2 à 2,9 ms à chaud, 5,9 à
+6,4 ms au premier appel ; une décision sur ce jeton complet : 0,17 ms. **Non mesuré sur un Android d'entrée de gamme**
+(aucun appareil branché) : avec un facteur prudent de 4 à 8 entre un poste x64 et un Cortex-A53, 10 000 décisions
+resteraient vers 10 ms à chaud, au-delà au premier appel. L'usage réel est une décision par écriture ou par ferme
+affichée. À mesurer sur l'appareil de référence du pilote (MS-01 ou QA).
+
+### 8.5 Objets de pack `trial` et `entitlement_policy`, marque `retired`
+- Schémas : `docs/contracts/schemas/pack-objet-essai.schema.json` et `pack-objet-politique-droits.schema.json`
+  (draft 2020-12 ; packs du dépôt validés par `packages/params/tests/packs-schema.test.mjs`).
+- Règles du studio et de l'import des sources (`pack-validation.ts`, `entitlementObjectIssues`) : **niveaux global et pays
+  seulement** (un pack `filiere` ou `org` qui en déclare un est refusé ; un réglage de ferme est fermé par défaut,
+  ADR-015). Le pack global ne pose **aucune politique `override`** sur ces objets : une politique `verrouillee`
+  bloquerait aussi le pays. Forme contrôlée sur l'objet **résolu** (une surcharge pays peut être partielle). Un seul
+  `trial` et un seul `entitlement_policy` par pile résolue ; formule de référence présente et **non retirée** ; chaque
+  quota d'essai existe dans la formule et ne la dépasse pas ; `exclude_features` inclus dans les fonctions de la formule
+  (`*` les admet toutes) ; `read_only_allowed_actions` dans la liste fermée du moteur (`READ_ONLY_ACTIONS` :
+  `rappel_fait`) ; `retired` booléen.
+- `plan.retired: true` : formule gardée pour l'historique (ADR-007), jamais proposée ni accordée
+  (`ParamsService.offeredPlans`, `trial()` refuse une formule retirée). Publier ce changement compte comme un changement
+  de `plan` pour le périmètre de recalcul (§2, ADR-007) : tous les protocoles servis sont recalculés une fois, en tâche
+  de fond (Q-ESSAI-MP-02).
+- `ParamsService.trial(r)` : `{ code, plan, duration_days, quota_period, features, quotas, notices_days_before_end,
+  label_key }` où `features` = fonctions de la formule moins `exclude_features` et `quotas` = quotas de la formule
+  remplacés par ceux de l'essai (comptés sur toute la durée de l'essai) ; `null` sans essai, formule inconnue ou retirée,
+  durée hors 1-30, ou plusieurs essais (journal `error`). `ParamsService.entitlementPolicy(r)` : `{ code,
+  sync_drain_hours, read_only_allowed_actions, grace_days }`, valeur absente ou invalide = 0, action inconnue retirée,
+  `null` sans politique.
+- Gabarits de `global.core` 1.2.0 (`message_template`, fr et en ; les e-mails portent `subject`, lu par
+  `ParamsService.emailTemplate`) : `signup_code_email` (e-mail, `{{code}}`, `{{minutes}}`), `signup_code_sms` (SMS,
+  `{{code}}`, `{{minutes}}`), `signup_existing_sms` (SMS, sans variable), `trial_notice` (app et e-mail,
+  `{{last_day}}`), `read_only_notice` (app et e-mail, sans variable). SMS sans accent (GSM-7). Libellé `trial.label`
+  (i18n, `{{duration_days}}`). Un pack pays peut les surcharger (même code, canal et langue).
+
+Contre-signature de l'architecte : à demander (requests.md, MP-04).
