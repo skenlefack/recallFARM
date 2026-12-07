@@ -8,12 +8,56 @@
 #
 # Variables : SERVER (ubuntu@179.237.97.57), SSH_KEY (obligatoire), REMOTE_DIR (/home/ubuntu/recallfarm),
 #             DOMAIN (recallfarm.com), TAG (sha git court), CONFIRM_PASSPHRASE_SAVED=1 (apres copie de la
-#             phrase des sauvegardes au coffre : le premier deploiement s'arrete tant que ce n'est pas fait).
+#             phrase des sauvegardes au coffre : le premier deploiement s'arrete tant que ce n'est pas fait),
+#             CHECK_EMAIL_DUPLICATES (defaut 1 pour P1.4 ; 0 = desactiver) : controle prealable en LECTURE SEULE des doublons lower(email) et
+#             des anciens noms de migration ...023/...024 ; refuse le deploiement s'il y en a (DEPLOIEMENT 6.7).
 set -euo pipefail
 
 # Trois points d'extension, que test-collation-guard.sh redefinit apres avoir SOURCE ce fichier (aucune variable de test en production) :
 rf_ssh() { ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=20 "$SERVER" "$@"; }
 rf_build() { POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}" REDIS_PASSWORD="${REDIS_PASSWORD:-build-only}" TAG="$TAG" docker compose build api web postgres; }
+# Requete psql en lecture seule dans le conteneur postgres du serveur (SQL sur l'entree standard, super-utilisateur d'exploitation du conteneur).
+rf_psql_ro() {
+  rf_ssh "cd '$REMOTE_DIR' && $COMPOSE exec -T postgres sh -c 'PGOPTIONS=\"-c default_transaction_read_only=on\" psql -X -v ON_ERROR_STOP=1 -At -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\"'"
+}
+# Doublons d'e-mail a la casse pres (migration 026, EMAIL_DUPLICATES_SQL d'apps/api/src/database/email-duplicates.ts) : meme regroupement, mais
+# on n'affiche JAMAIS d'adresse (identifiants seulement : la sortie finit dans le terminal et les journaux). Ne modifie rien.
+rf_check_email_duplicates() {
+  local has_users dup
+  has_users="$(echo "SELECT to_regclass('public.users') IS NOT NULL" | rf_psql_ro)" || { echo "Controle des doublons impossible (base injoignable) : deploiement refuse." >&2; return 1; }
+  if [ "$has_users" != "t" ]; then echo "    table users absente (base neuve) : rien a controler."; return 0; fi
+  dup="$(rf_psql_ro <<'SQL'
+SELECT count(*)::int || ' comptes : ' || array_to_string(array_agg(id ORDER BY created_at, id), ' ')
+  FROM users
+ WHERE email IS NOT NULL AND deleted_at IS NULL
+ GROUP BY lower(email)
+HAVING count(*) > 1
+ ORDER BY count(*) DESC, min(created_at), min(id::text)
+SQL
+)" || { echo "Controle des doublons en echec : deploiement refuse (rien n'a ete modifie)." >&2; return 1; }
+  if [ -n "$dup" ]; then
+    echo "DOUBLONS d'e-mail (a la casse pres) : la migration 026 refuserait de s'appliquer. Groupes (identifiants) :" >&2
+    echo "$dup" >&2
+    echo "Ne pas deployer : resolution a decider avec le proprietaire du produit (DEPLOIEMENT 6.7)." >&2
+    return 1
+  fi
+  echo "    aucun doublon d'e-mail : la migration 026 peut s'appliquer."
+}
+# Anciens noms de migration (DA-P14-01 point 9) : 023/024 sont devenues 1761500000026/27. Une base migree par l'ancien code porte ...023/...024 :
+# 027 refuserait et le nouveau code ne saurait pas defaire ...024. Lecture seule ; refus si une ligne sort.
+rf_check_old_migration_names() {
+  local has_tbl old
+  has_tbl="$(echo "SELECT to_regclass('public.typeorm_migrations') IS NOT NULL" | rf_psql_ro)" || { echo "Controle des anciens noms de migration impossible : deploiement refuse." >&2; return 1; }
+  if [ "$has_tbl" != "t" ]; then return 0; fi
+  old="$(echo "SELECT name FROM typeorm_migrations WHERE name ~ '176150000002[34]\$'" | rf_psql_ro)" || { echo "Controle des anciens noms de migration en echec : deploiement refuse." >&2; return 1; }
+  if [ -n "$old" ]; then
+    echo "ANCIENS NOMS de migration presents dans typeorm_migrations :" >&2
+    echo "$old" >&2
+    echo "Ne pas deployer : avec l'image precedente, migration:revert jusqu'a defaire ...023 inclus, ou recreer la base jetable (DEPLOIEMENT 6.7 point 0)." >&2
+    return 1
+  fi
+  echo "    aucun ancien nom de migration (...023/...024)."
+}
 rf_check_clean() {
   if [ -n "$(git status --porcelain)" ]; then echo "Le depot contient des modifications non enregistrees : commit avant de deployer." >&2; exit 1; fi
 }
@@ -90,6 +134,18 @@ chmod 700 /home/ubuntu/backups/recallfarm
 # Phrase de passe des sauvegardes : jamais changee en silence ; arret tant que la copie au coffre n'est pas confirmee.
 bash infra/deploy/infomaniak/ensure-backup-passphrase.sh .env /home/ubuntu/recallfarm-backup.pass
 REMOTE
+
+if [ "${CHECK_EMAIL_DUPLICATES:-1}" = 1 ]; then
+  echo "==> 4b/6 Controles prealables en lecture seule (doublons d'e-mail, anciens noms de migration ; P1.4)"
+  # Un echec SSH (reseau, cle) REFUSE ; seule une reponse vide de `ps` (aucun conteneur postgres) vaut « premier deploiement ».
+  PG_RUNNING="$(rf_ssh "cd '$REMOTE_DIR' && $COMPOSE ps --status running -q postgres")" || { echo "Echec SSH ou compose pendant le controle prealable : deploiement refuse." >&2; exit 1; }
+  if [ -n "$PG_RUNNING" ]; then
+    rf_check_email_duplicates || exit 1
+    rf_check_old_migration_names || exit 1
+  else
+    echo "    postgres ne tourne pas sur le serveur (premier deploiement) : controles sautes."
+  fi
+fi
 
 echo "==> 5/6 Demarrage (postgres, roles, puis migrate a execution unique, puis api : l'API ne recoit jamais les identifiants du proprietaire)"
 # Roles de la base AVANT l'API (idempotent ; base existante : transfert de propriete a rf_owner, ADR-012) : postgres d'abord.

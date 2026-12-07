@@ -559,6 +559,55 @@ BYPASSRLS, CREATEROLE, proprietaire de tables, vues, sequences ou fonctions, ou 
 les roles `rf_*` peuvent rester. **Preuve rejouable** : `bash infra/scripts/test-app-role.sh` (postgis jetable initialise comme la production, migrations par `rf_owner`, essais
 d'attaque avec `rf_app`, base existante, retour). Les e2e tournent avec les deux roles : `TEST_DATABASE_URL` (proprietaire), `TEST_APP_DATABASE_URL` (`rf_app`), `DB_APP_ROLE=rf_app`.
 
+### 6.7 Déploiement de P1.4 : migrations 026 et 027 (D-11, DI-01)
+
+La migration 026 (`users_email_lower_uq`, index unique sur `lower(email)` des comptes actifs) **refuse de s'appliquer** (rien n'est modifié) si deux comptes
+actifs ont la même adresse à la casse près. En production, `api` attend `migrate` en `service_completed_successfully` (`docker-compose.yml`) : si 026 refuse,
+l'API ne redémarre pas tant qu'on n'est pas revenu à l'image précédente. D'où ce contrôle **avant** de déployer.
+
+**0. Anciens numéros (DA-P14-01 point 9).** L'architecte a renuméroté : 023 devient `1761500000026` (TrialAccountColumns), 024 devient `1761500000027`
+(SignupTrialTables) ; 025 (PasswordAuth, déjà en production, connexion de la console) garde son numéro. Une base déjà migrée par l'ancien code porte les anciens
+noms `...023`/`...024` : 027 refuserait (« public.trial_grants existe deja »), l'API resterait arrêtée et le nouveau code ne pourrait plus défaire `...024`. Contrôle :
+
+```bash
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml exec -T postgres sh -c   'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"    -c "SELECT name FROM typeorm_migrations WHERE name ~ '"'"'176150000002[34]$'"'"'"'
+```
+
+Aucune ligne : continuer. Si une ligne sort : **ne pas déployer**. Avec l'image précédente, qui contient encore ces migrations, faire `migration:revert` jusqu'à
+défaire `...023` inclus (les données vont dans `rf_backup_trial`, le up de 026/027 les reprend), ou recréer la base si elle est jetable. Ensuite seulement, déployer.
+
+**1. Contrôle préalable (lecture seule, sur le serveur)**, depuis `/home/ubuntu/recallfarm`. La requête est celle d'`EMAIL_DUPLICATES_SQL`
+(`apps/api/src/database/email-duplicates.ts`) sans la colonne d'adresse : seuls les identifiants sortent.
+
+```bash
+cd /home/ubuntu/recallfarm
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml exec -T postgres sh -c \
+  'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+   SELECT count(*)::int || '"'"' comptes : '"'"' || array_to_string(array_agg(id ORDER BY created_at, id), '"'"' '"'"')
+     FROM users WHERE email IS NOT NULL AND deleted_at IS NULL
+    GROUP BY lower(email) HAVING count(*) > 1 ORDER BY count(*) DESC, min(created_at), min(id::text)"'
+```
+
+Aucune ligne = pas de doublon : on peut déployer. Le même contrôle est intégré à `deploy.sh` : `SSH_KEY=... infra/deploy/infomaniak/deploy.sh`
+(étape 4b, avant tout arrêt ou redémarrage ; il refuse le déploiement s'il y a des lignes ou si la base ne répond pas ; sauté sur un premier déploiement sans postgres). Il est **actif par défaut** pour ce déploiement (`CHECK_EMAIL_DUPLICATES=0` pour le désactiver explicitement) et contrôle aussi les anciens noms de migration du point 0 ; il distingue un échec SSH ou base (refus) d'un postgres absent (premier déploiement, sauté).
+
+**2. Si des doublons existent : ne pas déployer.** Ne rien fusionner ni supprimer automatiquement. La résolution (garder une adresse par groupe, corriger ou
+vider les autres par la route normale du profil) se décide avec le propriétaire du produit, par écrit, puis on relance le contrôle jusqu'à zéro ligne.
+Les adresses sont des données personnelles : ne pas les copier dans un ticket ou un journal, travailler par identifiant.
+
+**3. Si `migrate` échoue malgré tout** (l'API reste à l'arrêt, les données ne sont pas touchées) :
+`ssh ... 'cd /home/ubuntu/recallfarm && docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml logs --tail=80 migrate'`,
+puis retour à l'image précédente : `TAG=<sha précédent> docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml up -d --no-build`
+(l'image précédente est restée sur le serveur ; ne jamais la supprimer avant validation, voir 6.5). Le message de refus de 026 ne liste que des identifiants.
+État partiel possible : 026 appliquée, 027 refusée. Il est sans danger pour l'image précédente, sauf une erreur 23505 si un e-mail ne diffère d'un autre que par la casse
+(l'index unique `lower(email)` de 026 est déjà posé).
+
+**4. Retour (down) de 026 et 027 : `rf_backup_trial`.** Le retour se fait par **deux `migration:revert`** (027 puis 026) et ne touche **jamais 025** (PasswordAuth, connexion de la console). Le down ne perd rien : colonnes et tables sont copiées ou déplacées vers le schéma `rf_backup_trial`,
+que le up suivant reprend. Pendant ce retour, ce schéma garde des **adresses e-mail en clair, hors de la purge EF-CON-04** : c'est transitoire et
+inaccessible au rôle applicatif (`rf_app`), mais il doit être **vidé après la reprise** (une fois le up rejoué et vérifié) et ne doit pas rester dans une
+sauvegarde longue durée sans que le propriétaire du produit le sache. Vérifier après reprise : `\dt rf_backup_trial.*` puis supprimer le schéma avec le compte propriétaire
+(`rf_owner`) selon la décision du propriétaire du produit.
+
 ## 7. Supervision et alertes
 - Pile Prometheus + Alertmanager + Grafana + Loki : `make obs-min` (VM de 2 Go) ou `make obs`
   (`infra/observability/README.md`) ; 32 regles d'alerte testees (dossier 15 §2 et §8) ; ADR-009.
