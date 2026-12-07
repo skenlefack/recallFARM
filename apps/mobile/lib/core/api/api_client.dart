@@ -197,7 +197,7 @@ class ApiClient {
           return;
         }
         if (status == 401 && opts.extra['retried'] != true && opts.extra['noAuth'] != true) {
-          final ok = await _refresh();
+          final (ok, versionRefusal) = await _refresh();
           if (ok) {
             try {
               opts.extra['retried'] = true;
@@ -207,6 +207,17 @@ class ApiClient {
             } on DioException catch (e) {
               handler.next(e);
             }
+            return;
+          }
+          if (versionRefusal != null) {
+            // MS-05: the refresh was refused for the app version, not the session.
+            // The caller gets the 426 (gate already closed), the session is kept.
+            handler.next(DioException(
+              requestOptions: opts,
+              response: versionRefusal.response,
+              type: DioExceptionType.badResponse,
+              error: versionRefusal.error,
+            ));
             return;
           }
           onSessionExpired?.call();
@@ -222,6 +233,9 @@ class ApiClient {
   /// Closed by a 426 answer (MS-05); read by the sync engine and the router.
   final VersionGate versionGate;
 
+  static bool _isVersionRefusal(Response<dynamic>? res) =>
+      res != null && (res.statusCode == 426 || _ruleOf(res.data) == VersionGate.rule);
+
   static Object? _ruleOf(Object? body) {
     if (body is! Map || body['error'] is! Map) return null;
     final details = (body['error'] as Map)['details'];
@@ -233,7 +247,7 @@ class ApiClient {
   final void Function(DateTime serverTime)? onServerTime;
   String language = 'fr';
 
-  Completer<bool>? _refreshing;
+  Completer<(bool, DioException?)>? _refreshing;
 
   void _captureServerTime(Headers headers) {
     final date = headers.value('date');
@@ -243,15 +257,18 @@ class ApiClient {
     } catch (_) {}
   }
 
-  Future<bool> _refresh() async {
+  /// Single-flight token refresh: (true, null) when new tokens were saved;
+  /// (false, the 426) when the server refused this app version (MS-05), which
+  /// is not an expired session; (false, null) otherwise.
+  Future<(bool, DioException?)> _refresh() async {
     final existing = _refreshing;
     if (existing != null) return existing.future;
-    final completer = Completer<bool>();
+    final completer = Completer<(bool, DioException?)>();
     _refreshing = completer;
     try {
       final rt = tokens.refreshToken;
       if (rt == null) {
-        completer.complete(false);
+        completer.complete((false, null));
       } else {
         final r = await dio.post<dynamic>('/auth/refresh',
             data: {'refresh_token': rt}, options: Options(extra: {'noAuth': true}));
@@ -261,13 +278,15 @@ class ApiClient {
             access: body['access_token'] as String,
             refresh: body['refresh_token'] as String?,
           );
-          completer.complete(true);
+          completer.complete((true, null));
         } else {
-          completer.complete(false);
+          completer.complete((false, null));
         }
       }
+    } on DioException catch (e) {
+      if (!completer.isCompleted) completer.complete((false, _isVersionRefusal(e.response) ? e : null));
     } catch (_) {
-      if (!completer.isCompleted) completer.complete(false);
+      if (!completer.isCompleted) completer.complete((false, null));
     } finally {
       _refreshing = null;
     }

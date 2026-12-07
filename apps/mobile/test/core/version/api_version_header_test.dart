@@ -87,6 +87,43 @@ void main() {
         isTrue);
   });
 
+  test('401 then /auth/refresh answered 426: the 426 is raised (not the 401), the session is not expired', () async {
+    var expired = 0;
+    final gate = VersionGate(currentVersion: AppVersion.current);
+    final api = ApiClient(
+        tokens: tokens, baseUrl: 'https://api.test/v1', versionGate: gate, onSessionExpired: () => expired++);
+    final s = _Server((o) => o.path.endsWith('/auth/refresh')
+        ? (426, _upgrade(min: '0.4.0'))
+        : (401, {
+            'error': {'code': 'UNAUTHENTICATED', 'message': 'expired'}
+          }));
+    api.dio.httpClientAdapter = s;
+    final e = await api.get('/me').then<ApiException?>((_) => null, onError: (Object e) => e as ApiException);
+    expect(e!.isUpgradeRequired, isTrue, reason: 'the version refusal must not be hidden by the 401');
+    expect(e.status, 426);
+    expect(e.details['min_version'], '0.4.0');
+    expect(e.isUnauthenticated, isFalse);
+    expect(gate.required, isTrue);
+    expect(expired, 0, reason: 'the session is still valid: only the version is refused');
+    expect(tokens.refreshToken, 'r', reason: 'tokens kept for after the update');
+    expect(s.seen.map((o) => o.path), ['/me', '/auth/refresh']);
+  });
+
+  test('401 then refresh refused for another reason: still a 401 and the session expires', () async {
+    var expired = 0;
+    final gate = VersionGate(currentVersion: AppVersion.current);
+    final api = ApiClient(
+        tokens: tokens, baseUrl: 'https://api.test/v1', versionGate: gate, onSessionExpired: () => expired++);
+    api.dio.httpClientAdapter = _Server((o) => (401, {
+          'error': {'code': 'UNAUTHENTICATED', 'message': 'expired'}
+        }));
+    final e = await api.get('/me').then<ApiException?>((_) => null, onError: (Object e) => e as ApiException);
+    expect(e!.isUnauthenticated, isTrue);
+    expect(e.isUpgradeRequired, isFalse);
+    expect(gate.required, isFalse);
+    expect(expired, 1);
+  });
+
   test('other errors do not touch the gate', () async {
     final (api, _, gate) = client((o) => (403, {
           'error': {'code': 'PLAN_REQUIRED', 'message': 'x', 'details': {'rule': 'SUB-READ-ONLY'}}
