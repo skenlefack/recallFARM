@@ -258,6 +258,9 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   2. puis `DROP TABLE rf_backup_trial.trial_grants, rf_backup_trial.signup_requests, rf_backup_trial.outbound_emails, rf_backup_trial.account_purge_runs, rf_backup_trial.account_purge_items;`
      (donnees d'essai jetables hors production ; ces copies ont les CHECK de l'ancienne 024 et le up 027 les refuserait). Garder `rf_backup_trial.users_email_verified`
      et `rf_backup_trial.subscriptions_trial_code` : 026 les reprend. Puis `npm run migration:run` avec le nouveau code. Ou recreer la base.
+  Si le revert a ete fait avec la PREMIERE version de 023 (8793fa9, code du 5/12), `rf_backup_trial.users_email_verified` n'a pas de colonne `email` : 026 refuse
+  (« users_email_verified sans colonne email (code du 5/12) : la supprimer ... »). La supprimer (`DROP TABLE rf_backup_trial.users_email_verified;`, preuve d'adresse
+  de dev jetable), puis relancer. 026 refuse aussi, avec les identifiants, un abonnement `essai` sans `trial_code`.
   (Test : « recovery of a base that ran the OLD 024 » dans `test/signup-trial-migration.e2e-spec.ts`.)
 - Regle de revue : seule la route qui consomme un jeton `email_verify` ou `password_reset` ecrit `users.email_verified_at` ; aucun autre code de `src` ne
   l'ecrit (test `src/database/email-proof-writers.spec.ts` : cible les ecritures, pas les lectures).

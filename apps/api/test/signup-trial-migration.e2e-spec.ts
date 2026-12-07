@@ -614,6 +614,28 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     for (const t of SIGNUP_TRIAL_TABLES) expect(await exists('public', t)).toBe(true);
   });
 
+  it('026 up refuses, before any change, a users_email_verified copy of the first version (no email column); the documented instruction (drop it) then gives a green up', async () => {
+    const undone = await undoThrough(ds, NAMES[0]);
+    await db.query(`DROP TABLE ${TRIAL_BACKUP_SCHEMA}.users_email_verified`); // the copy of the current code
+    await db.query(`CREATE TABLE ${TRIAL_BACKUP_SCHEMA}.users_email_verified AS SELECT id, now() AS email_verified_at FROM users WHERE false`); // format of 8793fa9 (code of 5 December)
+    expect(await runError()).toMatch(/users_email_verified sans colonne email \(code du 5\/12\) : la supprimer.*puis relancer/);
+    expect(await column('users', 'email_verified_at')).toBe(false); // nothing changed
+    await db.query(`DROP TABLE ${TRIAL_BACKUP_SCHEMA}.users_email_verified`);
+    expect(await rerun()).toEqual(undone);
+  });
+
+  it('026 up refuses, with identifiers only, a trial without trial_code (its copy was lost) instead of a raw 23514', async () => {
+    const undone = await undoThrough(ds, NAMES[0]);
+    const id = randomUUID();
+    await db.query(`INSERT INTO subscriptions (id, account_type, account_id, plan, status) VALUES ($1, 'user', $2, 'pro', 'essai')`, [id, randomUUID()]);
+    const refusal = await runError();
+    expect(refusal).toContain('en essai sans trial_code');
+    expect(refusal).toContain(id);
+    expect(await column('subscriptions', 'trial_code')).toBe(false); // nothing changed
+    await db.query(`DELETE FROM subscriptions WHERE id = $1`, [id]);
+    expect(await rerun()).toEqual(undone);
+  });
+
   it('the new CHECKs come back with the tables after down and up (the tables are moved with their constraints)', async () => {
     const undone = await undoThrough(ds, NAMES[1]);
     await rerun();
