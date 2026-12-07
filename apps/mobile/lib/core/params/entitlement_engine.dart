@@ -253,7 +253,10 @@ class WriteTarget {
   const WriteTarget(this.farmId, {required this.owned, required this.action});
   factory WriteTarget.fromJson(Map<dynamic, dynamic> j) {
     final farm = j['farm_id'];
-    return WriteTarget(farm is String ? farm : null, owned: j['owned'] == true, action: (j['action'] ?? '').toString());
+    // Same reading as the TypeScript twin (RG-PAR-02): farm_id not a string -> null, owned only when exactly true,
+    // action not a string -> '' (never converted).
+    final action = j['action'];
+    return WriteTarget(farm is String ? farm : null, owned: j['owned'] == true, action: action is String ? action : '');
   }
 
   final String? farmId;
@@ -267,15 +270,16 @@ class WriteTarget {
 }
 
 /// A farm of the token with the indices (in the reserve) of its rights: owner and organisation of the farm.
+/// A farm whose farm_id is not a string is read with [farmId] null and ignored by [writeDecisions].
 class FarmGrants {
   const FarmGrants(this.farmId, this.grants);
   factory FarmGrants.fromJson(Map<dynamic, dynamic> j) {
     final id = j['farm_id'];
     final g = j['grants'];
-    return FarmGrants(id is String ? id : '', g is List ? List<Object?>.from(g) : const []);
+    return FarmGrants(id is String ? id : null, g is List ? List<Object?>.from(g) : const []);
   }
 
-  final String farmId;
+  final String? farmId;
   final List<Object?> grants;
 }
 
@@ -332,7 +336,8 @@ List<WriteDecision> writeDecisions({
 
   final farmGrants = <String, List<Object?>>{};
   for (final f in farms) {
-    farmGrants.putIfAbsent(f.farmId, () => f.grants);
+    final id = f.farmId;
+    if (id != null) farmGrants.putIfAbsent(id, () => f.grants);
   }
   final cache = <String, EntitlementState>{};
   EntitlementState? accountState;

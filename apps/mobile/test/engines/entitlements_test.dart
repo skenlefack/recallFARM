@@ -254,7 +254,70 @@ void main() {
       expect(WriteTarget.fromJson(const {'farm_id': 3, 'owned': 'yes', 'action': 'rappel_fait'}).toString(),
           'WriteTarget(null, owned: false, action: rappel_fait)');
       expect(FarmGrants.fromJson(const {'farm_id': 'f'}).grants, isEmpty);
-      expect(FarmGrants.fromJson(const {'farm_id': 7, 'grants': 'x'}).farmId, '');
+      // A farm_id that is not a string is absent (null), never '' (revue M-1): the farm is then ignored.
+      expect(FarmGrants.fromJson(const {'farm_id': 7, 'grants': 'x'}).farmId, isNull);
+      expect(WriteTarget.fromJson(const {'farm_id': 'f', 'owned': true, 'action': 5}).action, '');
+    });
+
+    // Inputs read from JSON (token, queue) are normalised the same way as the TypeScript twin (RG-PAR-02, revue M-1):
+    // farm_id not a string -> null, owned only when exactly true, action not a string -> '' (never converted), a farm
+    // whose farm_id is not a string is ignored, farm grants not an array -> []. Proposed as per_farm vectors
+    // (docs/plan/requests.md, Q-ESSAI-MP-01). The TypeScript case also has a null farm entry, impossible here (typed list).
+    test('normalises targets: no farm_id or a non-string one is the account; owned must be exactly true; a non-string action is none', () {
+      final out = writeDecisions(
+        now: now,
+        grants: grants,
+        account: const [1],
+        farms: const [],
+        targets: [
+          for (final t in const <Map<String, Object?>>[
+            {'owned': false, 'action': 'ecriture'},
+            {'farm_id': 7, 'owned': false, 'action': 'ecriture'},
+            {'farm_id': 'x', 'owned': 'yes', 'action': 'ecriture'},
+            {'farm_id': 'x', 'owned': 1, 'action': 'ecriture'},
+            {'farm_id': null, 'owned': true, 'action': 5},
+            {'farm_id': null, 'owned': true, 'action': 'rappel_fait'},
+          ])
+            WriteTarget.fromJson(t),
+        ],
+        allowedActions: const ['rappel_fait', '5'],
+      );
+      expect([for (final d in out) [d.scope, d.readOnly, d.allowed]], [
+        ['compte', true, false],
+        ['compte', true, false],
+        ['serveur', false, true],
+        ['serveur', false, true],
+        ['compte', true, false],
+        ['compte', true, true],
+      ]);
+    });
+
+    test('normalises farms: a farm whose farm_id is not a string is ignored; grants not an array are none', () {
+      final out = writeDecisions(
+        now: now,
+        grants: grants,
+        account: const [0],
+        farms: [
+          for (final f in const <Map<String, Object?>>[
+            {'farm_id': 7, 'grants': [0]},
+            {'grants': [0]},
+            {'farm_id': 'f', 'grants': 'x'},
+            {'farm_id': 'g'},
+          ])
+            FarmGrants.fromJson(f),
+        ],
+        targets: const [
+          WriteTarget('', owned: false, action: 'ecriture'),
+          WriteTarget('f', owned: false, action: 'ecriture'),
+          WriteTarget('g', owned: false, action: 'ecriture'),
+        ],
+        allowedActions: const ['rappel_fait'],
+      );
+      expect([for (final d in out) [d.scope, d.status, d.state?.readOnlyReason, d.allowed]], [
+        ['serveur', null, null, true],
+        ['ferme', 'lecture_seule', 'aucun_droit', false],
+        ['ferme', 'lecture_seule', 'aucun_droit', false],
+      ]);
     });
   });
 
