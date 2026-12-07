@@ -38,11 +38,23 @@ export const PURGE_ITEM_REASON_CHECK = 'account_purge_items_exclu_reason_chk';
  */
 export const EXPECTED_CHECKS: Readonly<Record<string, readonly string[]>> = {
   trial_grants: ['phone_hmac ~', 'email_hmac ~'],
-  signup_requests: ["'expiree'", "'essai_deja_utilise'", "'en'"],
-  outbound_emails: ["'inconnu'", "'rebondi'", "'en'"],
-  account_purge_runs: ["'interrompu'"],
-  account_purge_items: ["'actif_pendant_preavis'", "'restaure'", "'reporte'", "status = 'exclu'"],
+  account_purge_items: ["status = 'exclu'"],
 };
+/**
+ * The closed lists of the CHECKs, compared as COMPLETE sets with the values read from the constraint of a taken-back table (a copy that
+ * lacks an old value or holds an extra one is refused, not only one that lacks the newest): table -> column -> allowed values.
+ */
+export const EXPECTED_LISTS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  signup_requests: { locale: EMAIL_LANGS, step: SIGNUP_STEPS, outcome: SIGNUP_OUTCOMES },
+  outbound_emails: { lang: EMAIL_LANGS, status: EMAIL_STATUSES },
+  account_purge_runs: { status: PURGE_RUN_STATUSES },
+  account_purge_items: { status: PURGE_ITEM_STATUSES, reason: PURGE_ITEM_REASONS },
+};
+/** Values of the closed list a CHECK of `table` puts on `column` (`col = ANY (ARRAY['a'::text, ...])`), or null when there is no such CHECK. */
+export function listOfColumn(defs: readonly string[], column: string): string[] | null {
+  const def = defs.find((d) => new RegExp(`\\b${column} = ANY`).test(d));
+  return def ? [...def.matchAll(/'([^']*)'::text/g)].map((m) => m[1]) : null;
+}
 /** Columns that must stay NULLABLE on a table taken back from the backup (a secret is never stored: `body` must accept NULL). */
 export const EXPECTED_NULLABLE: Readonly<Record<string, readonly string[]>> = { outbound_emails: ['body'] };
 /** A fingerprint is a lower-case hex HMAC-SHA256 (64 characters): never a number or an address in clear. */
@@ -108,7 +120,15 @@ export class SignupTrialTables1761500000027 implements MigrationInterface {
       const present = (await q.query(`SELECT to_regclass('public.${t}') AS t`))[0]?.t;
       const defs = await q.query(`SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = to_regclass('public.${t}') AND contype = 'c'`);
       const text = defs.map((r: { d: string }) => r.d).join(' ');
+      const defTexts: string[] = defs.map((r: { d: string }) => r.d);
       const lacking = (EXPECTED_CHECKS[t] ?? []).filter((frag) => !text.includes(frag));
+      for (const [col, expected] of Object.entries(EXPECTED_LISTS[t] ?? {})) {
+        const found = listOfColumn(defTexts, col);
+        const missing = found === null ? expected : expected.filter((v) => !found.includes(v));
+        const extra = found === null ? [] : found.filter((v) => !expected.includes(v));
+        if (missing.length) lacking.push(`${col} : manque ${missing.join(', ')}`);
+        if (extra.length) lacking.push(`${col} : en trop ${extra.join(', ')}`);
+      }
       const notNull: string[] = [];
       for (const c of EXPECTED_NULLABLE[t] ?? []) {
         const col = await q.query(`SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${t}' AND column_name = '${c}'`);
