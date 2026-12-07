@@ -206,6 +206,18 @@ calculé » sous les œufs, comme la maquette), puce RFID, `subject_ref`, et les
   prochain lancement, la saisie hors ligne continue. Pastille « Mise à jour requise », bandeau « N saisies seront
   envoyées après la mise à jour. » (ouvre l'écran). `VersionGate.shared` est l'instance par défaut du client, de
   la synchro et du routeur : `main.dart` n'a rien à câbler.
+  Refus vus ailleurs que sur la synchro : un 401 dont le renouvellement `/auth/refresh` répond 426 remonte le
+  426 (la session est gardée, `onSessionExpired` n'est pas appelé) ; un `rejected[]` du push portant la règle
+  ne marque pas le changement ; dès que la porte est fermée, toute erreur API du cycle (hors réseau et « réessayer
+  plus tard ») termine en `upgradeRequired` sans recul ; l'acquittement et la résolution d'alerte (seuls appels
+  « en ligne d'abord » avec repli en file) vont en file sur 426, sans appel quand la porte est déjà fermée.
+  La pastille et le bandeau suivent la porte elle-même (sonde en cours, hors ligne). La réponse de la sonde
+  acceptée est appliquée comme profil (`GET /me` non relu dans le même cycle).
+  **Version et numéro de build** : `pubspec.yaml` porte `version: x.y.z+n`. Seul `x.y.z` (constante
+  `AppVersion.current`, ou `--dart-define=APP_VERSION`) est envoyé et comparé par le serveur au minimum ; le
+  numéro de build `+n` (`versionCode` Android, `CFBundleVersion` iOS) ne sert qu'aux magasins et n'est jamais
+  envoyé. Pour exiger une mise à jour, monter `x.y.z` (pas seulement `+n`) et changer `AppVersion.current`
+  avec pubspec (le test `app_version_test` échoue sinon).
 
 ## 5. Écrans
 

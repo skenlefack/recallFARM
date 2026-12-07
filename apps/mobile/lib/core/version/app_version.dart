@@ -17,25 +17,4 @@ class AppVersion {
 
   /// `android` or `ios` (the server may ask a different minimum per store).
   static String get platform => defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
-
-  static final RegExp _semver = RegExp(r'^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$');
-
-  /// `[major, minor, patch]` of `x.y.z` (a `+build` or `-pre` suffix is ignored), null otherwise.
-  static List<int>? parse(String? value) {
-    final m = _semver.firstMatch((value ?? '').trim());
-    if (m == null) return null;
-    return [for (var i = 1; i <= 3; i++) int.parse(m.group(i)!)];
-  }
-
-  /// True when [version] is strictly older than [minimum]; false when either cannot be read
-  /// (the server decides with its 426, the phone never invents a refusal).
-  static bool isOlder(String version, String minimum) {
-    final a = parse(version);
-    final b = parse(minimum);
-    if (a == null || b == null) return false;
-    for (var i = 0; i < 3; i++) {
-      if (a[i] != b[i]) return a[i] < b[i];
-    }
-    return false;
-  }
 }
