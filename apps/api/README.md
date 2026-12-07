@@ -251,7 +251,7 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   declencheur `users_email_proof_reset` (la preuve d'adresse suit l'adresse : un changement de `lower(email)` remet `email_verified_at` a NULL sauf si la meme
   instruction pose une nouvelle preuve) et CHECK `users_email_proof_chk` (pas de preuve sans adresse).
 - 027 : tables serveur `trial_grants`, `signup_requests`, `outbound_emails`, `account_purge_runs`, `account_purge_items` (CHECK : empreintes hex 64,
-  statuts (dont `inconnu`) et langue des e-mails, motifs de purge, `exclu` <=> motif). Une copie reprise de `rf_backup_trial` dont les CHECK sont plus anciens
+  statuts (dont `inconnu`) et langue des e-mails, motifs de purge dont `restaure` (compte restaure par le plan de retour : `exclu` / `restaure`, Q-ESSAI-23), `exclu` <=> motif). Une copie reprise de `rf_backup_trial` dont les CHECK sont plus anciens
   fait refuser le up.
 - **Bases ayant deja execute l'ancien code (023, 024)** : `SELECT name FROM typeorm_migrations WHERE name ~ '176150000002[34]$'` ; si une ligne sort,
   `npm run migration:revert` avec l'ANCIEN code jusqu'a defaire 023, ou recreer la base (le nouveau code ne sait pas defaire 023 et 024 et 027 refuserait).

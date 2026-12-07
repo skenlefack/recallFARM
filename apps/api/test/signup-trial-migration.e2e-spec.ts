@@ -547,6 +547,23 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     expect(await rerun()).toEqual(undone);
   });
 
+  it('account_purge_items : a restored account is exclu / restaure, never a_traiter with a reason (23514 on the reason CHECK); a copy without restaure in its CHECK is refused by the up (Q-ESSAI-23)', async () => {
+    const run = (await one(`INSERT INTO account_purge_runs (criteria_version) VALUES ('restaure') RETURNING id`)).id;
+    const item = (status: string, reason: string | null) => db.query(`INSERT INTO account_purge_items (run_id, user_id, status, reason) VALUES ($1, $2, $3, $4)`, [run, randomUUID(), status, reason]);
+    await item('exclu', 'restaure');
+    await expect(fail(item('a_traiter', 'restaure'))).resolves.toMatchObject({ code: '23514', constraint: PURGE_ITEM_REASON_CHECK });
+    // a copy made by a version of 027 that did not know `restaure`
+    const undone = await undoThrough(ds, NAMES[1]);
+    const c = (await one(`SELECT conname FROM pg_constraint WHERE conrelid = '${TRIAL_BACKUP_SCHEMA}.account_purge_items'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%actif_pendant_preavis%'`)).conname;
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.account_purge_items DROP CONSTRAINT ${c}`);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.account_purge_items ADD CONSTRAINT old_reason CHECK (reason IS NULL OR reason IN ('adhesion', 'actif_pendant_preavis')) NOT VALID`);
+    expect(await runError()).toMatch(/copie reprise de rf_backup_trial\.account_purge_items n'a pas les CHECK attendus/);
+    for (const x of SIGNUP_TRIAL_TABLES) expect(await exists(TRIAL_BACKUP_SCHEMA, x)).toBe(true);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.account_purge_items DROP CONSTRAINT old_reason`);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.account_purge_items ADD CONSTRAINT ${c} CHECK (reason IS NULL OR reason IN ('adhesion', 'actif_pendant_preavis', 'restaure')) NOT VALID`);
+    expect(await rerun()).toEqual(undone);
+  });
+
   it('027 up refuses a copy taken back from the backup schema that lacks the expected CHECKs (a copy of an older 027), changing nothing', async () => {
     const undone = await undoThrough(ds, NAMES[1]);
     // weaken the copy: the status CHECK of the journal loses 'inconnu' (what a copy made by the first version of 027 looked like)

@@ -30,6 +30,11 @@
 - **Bases ayant deja execute 023 ou 024** (dev, recette, conteneurs de test) : controle `SELECT name FROM typeorm_migrations WHERE name ~ '176150000002[34]$'` ; si une ligne sort, `npm run migration:revert` AVEC L'ANCIEN CODE jusqu'a defaire 023 (le nouveau code ne sait plus defaire 023 et 024 : 027 refuserait avec « trial_grants existe deja »), ou recreer la base.
   Les textes ci-dessous ecrits « 023 » et « 024 » avant ce changement designent maintenant 026 et 027.
 
+### Q-ESSAI-23 (DA-P14-02)
+- `account_purge_items.reason` accepte `restaure` (motifs de `purge-decouverte.criteria.json` 1.1.0) : un compte restaure par le plan de retour passe
+  `exclu` / `restaure`, jamais `a_traiter` avec motif ; le CHECK `account_purge_items_exclu_reason_chk` est inchange. Le up 027 refuse une copie reprise dont le
+  CHECK des motifs ne contient pas `restaure`.
+
 ### Corrige apres la contre-relecture (DI-01)
 - `outbound_emails.status` accepte `inconnu` (reponse du fournisseur declaree `unknown_http` ; Postmark n'a pas de cle d'idempotence, ADR-018) : sans lui un UPDATE
   violait le CHECK (23514) et pouvait provoquer un renvoi en double. Test unitaire `src/database/email-statuses.spec.ts` : echoue si un statut produit par le code

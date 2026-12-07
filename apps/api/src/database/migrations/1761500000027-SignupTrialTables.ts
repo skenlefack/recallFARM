@@ -18,6 +18,8 @@ export const PURGE_ITEM_STATUSES: readonly string[] = ['a_traiter', 'efface', 'e
 export const PURGE_ITEM_REASONS: readonly string[] = [
   'paiement_au_nom', 'payeur_organisation', 'abonnement_paye', 'formule_non_retiree', 'trace_facturation', 'essai_accorde', 'adhesion',
   'compte_plateforme', 'ferme_organisation', 'ferme_partagee', 'suppression_demandee', 'cree_apres_mise_en_ligne', 'actif_pendant_preavis',
+  // account restored by the return plan (EF-CON-04 erasure undone): excluded from every later pass (X-RESTORED, Q-ESSAI-23), never `a_traiter`
+  'restaure',
 ];
 /**
  * Statuses of an e-mail of the journal (the words of `outbound_messages`) and its languages (the app is French, English through i18n keys).
@@ -39,7 +41,7 @@ export const EXPECTED_CHECKS: Readonly<Record<string, readonly string[]>> = {
   signup_requests: ["'expiree'", "'essai_deja_utilise'", "'en'"],
   outbound_emails: ["'inconnu'", "'rebondi'", "'en'"],
   account_purge_runs: ["'interrompu'"],
-  account_purge_items: ["'actif_pendant_preavis'", "'reporte'", "status = 'exclu'"],
+  account_purge_items: ["'actif_pendant_preavis'", "'restaure'", "'reporte'", "status = 'exclu'"],
 };
 /** Columns that must stay NULLABLE on a table taken back from the backup (a secret is never stored: `body` must accept NULL). */
 export const EXPECTED_NULLABLE: Readonly<Record<string, readonly string[]>> = { outbound_emails: ['body'] };
