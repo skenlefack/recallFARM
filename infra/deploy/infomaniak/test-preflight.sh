@@ -15,6 +15,10 @@ cat > "$WORK/bin/docker" <<'FAKE'
 # Faux docker : `ps -a -q postgres` -> $FAKE_PS_ALL ; `ps --status running -q postgres` -> $FAKE_PS_RUN ; `exec ... psql` : SQL lu sur l'entree.
 args=" $* "
 case "$args" in
+  *" save "*) exit 0 ;;
+  *" ps -a -q --filter "*"label=com.docker.compose.project="*) printf '%s' "${FAKE_PROJ_CTN:-}"; exit 0 ;;
+  *" volume ls "*) printf '%s' "${FAKE_VOLS:-}"; exit 0 ;;
+  *" volume inspect "*) [ "${FAKE_VOL_INSPECT_OK:-0}" = 1 ]; exit $? ;;
   *" ps --status running "*) [ "${FAKE_COMPOSE_FAIL:-0}" = 1 ] && exit 1; printf '%s' "${FAKE_PS_RUN:-}"; exit 0 ;;
   *" ps -a "*) [ "${FAKE_COMPOSE_FAIL:-0}" = 1 ] && exit 1; printf '%s' "${FAKE_PS_ALL:-}"; exit 0 ;;
   *" exec "*)
@@ -58,9 +62,53 @@ mv "$WORK/srv/.env" "$WORK/srv/.env.off"
 run "installation absente (pas de .env) : saute"      0 "sautes" FAKE_PS_ALL=abc FAKE_PS_RUN=abc "FAKE_DUP_ROWS=2 comptes : a b"
 mv "$WORK/srv/.env.off" "$WORK/srv/.env"
 
-# Valeur de CHECK_EMAIL_DUPLICATES : 0 ou 1 seulement (refus avant toute action).
-out="$(SSH_KEY=x CHECK_EMAIL_DUPLICATES=oui main 2>&1)"; rc=$?
-if [ "$rc" = 2 ] && grep -q "0 ou 1" <<<"$out"; then echo "ok   CHECK_EMAIL_DUPLICATES=oui : refuse (code 2)"; else echo "FAIL CHECK_EMAIL_DUPLICATES=oui : code $rc"; FAIL=1; fi
+# Cas du volume : pgdata present SANS conteneur postgres (apres un down ou un rm) = refus ; detecte par les labels compose OU par PGDATA_VOLUME du .env.
+run "volume pgdata (labels) sans conteneur : refus"   1 "Volume pgdata present" FAKE_PS_ALL= FAKE_PS_RUN= FAKE_VOLS=recallfarm_pgdata
+echo "PGDATA_VOLUME='vol_deb12'" > "$WORK/srv/.env"
+run "PGDATA_VOLUME du .env sans conteneur : refus"    1 "Volume pgdata present" FAKE_PS_ALL= FAKE_PS_RUN= FAKE_VOL_INSPECT_OK=1
+run "PGDATA_VOLUME du .env, volume absent : saute"    0 "sautes" FAKE_PS_ALL= FAKE_PS_RUN= FAKE_VOL_INSPECT_OK=0
+: > "$WORK/srv/.env"
+mv "$WORK/srv/.env" "$WORK/srv/.env.off"
+run "fichiers absents mais conteneurs du projet : refus" 1 "fichiers de deploiement manquent" FAKE_PROJ_CTN=abc
+run "fichiers absents mais volume du projet : refus"  1 "fichiers de deploiement manquent" FAKE_VOLS=recallfarm_pgdata
+mv "$WORK/srv/.env.off" "$WORK/srv/.env"
+
+# Niveau main : rf_build, rf_check_clean neutralises ; rf_ssh enregistre ses appels et ne livre rien. Un refus en 2b ne doit livrer AUCUN fichier.
+LOG="$WORK/ssh.log"
+rf_build() { :; }; rf_check_clean() { :; }
+rf_ssh() {
+  [ "${FAKE_SSH_FAIL:-0}" = 1 ] && return 255
+  echo "$1" >> "$LOG"
+  case "$1" in
+    *"COMPOSE="*"bash -s"*|*PGOPTIONS*) bash -c "$1" ;;
+    *"tar xzf"*|*"docker load"*|*"bash -s"*) cat >/dev/null ;;
+    *) return 0 ;;
+  esac
+}
+runmain() {
+  local name="$1" want="$2" pat="$3" delivered="$4" preflight="$5"; shift 5
+  : > "$LOG"
+  ( for kv in "$@"; do export "${kv?}"; done; export SSH_KEY=x REMOTE_DIR="$WORK/srv" DOMAIN=test.invalid; main ${MAIN_ARGS:-} ) >"$WORK/out" 2>&1
+  local rc=$? d=0 pf=0
+  grep -q "tar xzf" "$LOG" && d=1
+  grep -q "COMPOSE=.*bash -s" "$LOG" && pf=1
+  if [ "$rc" = "$want" ] && grep -q -- "$pat" "$WORK/out" && [ "$d" = "$delivered" ] && [ "$pf" = "$preflight" ]; then
+    echo "ok   main : $name (code $rc, fichiers livres=$d, controles lances=$pf)"
+  else
+    echo "FAIL main : $name : code $rc (attendu $want), livres=$d (attendu $delivered), controles=$pf (attendu $preflight)"; sed 's/^/     | /' "$WORK/out"; FAIL=1
+  fi
+}
+runmain "refus en 2b : aucun fichier livre"       1 "DOUBLONS" 0 1 FAKE_PS_ALL=abc FAKE_PS_RUN=abc "FAKE_DUP_ROWS=2 comptes : a b"
+runmain "controles OK : fichiers livres"           0 "deploye" 1 1 FAKE_PS_ALL=abc FAKE_PS_RUN=abc
+runmain "CHECK_EMAIL_DUPLICATES=0 : controles sautes" 0 "deploye" 1 0 CHECK_EMAIL_DUPLICATES=0 FAKE_PS_ALL=abc FAKE_PS_RUN=abc "FAKE_DUP_ROWS=2 comptes : a b"
+MAIN_ARGS=--files-only runmain "--files-only : controles sautes, fichiers livres" 0 "files-only" 1 0 FAKE_PS_ALL=abc FAKE_PS_RUN=abc "FAKE_DUP_ROWS=2 comptes : a b"
+
+# Valeur de CHECK_EMAIL_DUPLICATES : 0 ou 1 seulement, refus AVANT toute action. Tout est neutralise : une regression n'ecrit rien en local.
+( rf_ssh() { echo "EFFET DE BORD : rf_ssh appele" >&2; return 99; }
+  rf_build() { echo "EFFET DE BORD : rf_build appele" >&2; return 99; }
+  rf_check_clean() { echo "EFFET DE BORD : rf_check_clean appele" >&2; return 99; }
+  SSH_KEY=x CHECK_EMAIL_DUPLICATES=oui main ) >"$WORK/out" 2>&1; rc=$?
+if [ "$rc" = 2 ] && grep -q "0 ou 1" "$WORK/out" && ! grep -q "EFFET DE BORD" "$WORK/out"; then echo "ok   CHECK_EMAIL_DUPLICATES=oui : refuse (code 2), aucun effet de bord"; else echo "FAIL CHECK_EMAIL_DUPLICATES=oui : code $rc"; sed 's/^/     | /' "$WORK/out"; FAIL=1; fi
 
 [ "$FAIL" = 0 ] && echo "Tous les cas passent." || echo "ECHEC."
 exit "$FAIL"

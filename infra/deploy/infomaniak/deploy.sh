@@ -58,15 +58,43 @@ rf_check_old_migration_names() {
   fi
   echo "    aucun ancien nom de migration (...023/...024)."
 }
-# Controles prealables de P1.4 (4b), en lecture seule, avec les fichiers DEJA en place sur le serveur : un refus ne laisse rien de nouveau.
-# Etats : installation absente (pas de dossier, .env ou compose : premier deploiement) = sautes ; conteneur postgres ABSENT = sautes ;
-# conteneur present mais ARRETE = REFUS (le plus sur : on ne demarre rien avant d'avoir controle) ; echec SSH ou compose = REFUS.
+# Controles prealables de P1.4 (2b), en lecture seule, avec les fichiers DEJA en place sur le serveur : un refus ne laisse rien de nouveau
+# hormis les images chargees. Etat lu SUR LE SERVEUR (projet compose "recallfarm", volume pgdata par ses labels compose ET par PGDATA_VOLUME du .env) :
+#   NOINSTALL : ni fichiers, ni conteneur du projet, ni volume pgdata = premier deploiement : sautes ;
+#   NOCONTAINER : fichiers en place, aucun conteneur postgres ET aucun volume pgdata : sautes ;
+#   RUNNING : controles lances ;
+#   REFUS : conteneur postgres ARRETE, volume pgdata SANS conteneur (apres un down ou un rm : l'etape 5 recreerait postgres, 026/027 refuseraient et l'API
+#           resterait arretee), fichiers manquants alors que des conteneurs ou un volume existent, echec SSH, docker ou compose.
 rf_preflight_checks() {
   local st
-  st="$(rf_ssh "cd '$REMOTE_DIR' 2>/dev/null && [ -f .env ] && [ -f docker-compose.yml ] && [ -f infra/deploy/infomaniak/docker-compose.infomaniak.yml ] || { echo NOINSTALL; exit 0; }; a=\$($COMPOSE ps -a -q postgres) || exit 1; r=\$($COMPOSE ps --status running -q postgres) || exit 1; if [ -z \"\$a\" ]; then echo NOCONTAINER; elif [ -z \"\$r\" ]; then echo STOPPED; else echo RUNNING; fi")"     || { echo "Echec SSH ou compose pendant le controle prealable : deploiement refuse." >&2; return 1; }
+  st="$(rf_ssh "REMOTE_DIR='$REMOTE_DIR' COMPOSE='$COMPOSE' bash -s" <<'REMOTE'
+P=recallfarm
+ctn="$(docker ps -a -q --filter "label=com.docker.compose.project=$P")" || exit 1
+vols="$(docker volume ls -q --filter "label=com.docker.compose.project=$P" --filter "label=com.docker.compose.volume=pgdata")" || exit 1
+have=0
+if cd "$REMOTE_DIR" 2>/dev/null && [ -f .env ] && [ -f docker-compose.yml ] && [ -f infra/deploy/infomaniak/docker-compose.infomaniak.yml ]; then have=1; fi
+if [ "$have" = 1 ]; then
+  V="$(sed -n 's/^PGDATA_VOLUME=//p' .env | tail -1 | tr -d "'\"")"
+  if [ -n "$V" ] && docker volume inspect "$V" >/dev/null 2>&1; then vols="$vols $V"; fi
+fi
+vols="$(echo $vols)"
+if [ "$have" = 0 ]; then
+  if [ -n "$ctn" ] || [ -n "$vols" ]; then echo MISSINGFILES; else echo NOINSTALL; fi
+  exit 0
+fi
+a="$($COMPOSE ps -a -q postgres)" || exit 1
+r="$($COMPOSE ps --status running -q postgres)" || exit 1
+if [ -z "$a" ]; then
+  if [ -n "$vols" ]; then echo VOLUMENOCONTAINER; else echo NOCONTAINER; fi
+elif [ -z "$r" ]; then echo STOPPED
+else echo RUNNING; fi
+REMOTE
+)" || { echo "Echec SSH, docker ou compose pendant le controle prealable : deploiement refuse." >&2; return 1; }
   case "$st" in
-    NOINSTALL|NOCONTAINER) echo "    pas d'installation ou pas de conteneur postgres (premier deploiement) : controles sautes." ;;
+    NOINSTALL|NOCONTAINER) echo "    pas d'installation ou pas de conteneur postgres ni de volume pgdata (premier deploiement) : controles sautes." ;;
     STOPPED) echo "Le conteneur postgres existe mais est ARRETE : controles impossibles, deploiement refuse. Le demarrer a la main (compose up -d postgres), puis relancer." >&2; return 1 ;;
+    VOLUMENOCONTAINER) echo "Volume pgdata present sans conteneur postgres : controles impossibles, deploiement refuse. Demarrer postgres a la main (compose up -d postgres), puis relancer." >&2; return 1 ;;
+    MISSINGFILES) echo "Des conteneurs ou un volume du projet existent mais les fichiers de deploiement manquent sur le serveur : deploiement refuse (verifier $REMOTE_DIR)." >&2; return 1 ;;
     RUNNING) rf_check_email_duplicates || return 1; rf_check_old_migration_names || return 1 ;;
     *) echo "Reponse inattendue du controle prealable ($st) : deploiement refuse." >&2; return 1 ;;
   esac
