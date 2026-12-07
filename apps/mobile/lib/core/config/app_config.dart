@@ -18,6 +18,10 @@ class AppConfig {
   /// Local notification time for reminders (local time).
   static const int reminderHour = 8;
 
+  /// Where « Mettre à jour » leads when the 426 answer gives no `update_url` (MS-05, Q-MS05-03).
+  static const String updateUrl = String.fromEnvironment('UPDATE_URL',
+      defaultValue: 'https://play.google.com/store/apps/details?id=app.recallfarm.recallfarm');
+
   static const Duration connectTimeout = Duration(seconds: 20);
   static const Duration receiveTimeout = Duration(seconds: 40);
 }
