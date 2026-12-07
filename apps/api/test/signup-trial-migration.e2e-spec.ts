@@ -3,14 +3,14 @@
  * Up, down, up without loss (values kept in rf_backup_trial and put back), the control of the duplicates of lower(email) BEFORE the index
  * (clean failure, nothing changed), the CHECKs, the unique fingerprints, the indexes of every filter key, the rights of the application role.
  */
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { Client } from 'pg';
-import type { DataSource } from 'typeorm';
-import { TRIAL_BACKUP_SCHEMA } from '../src/database/migrations/1761500000023-TrialAccountColumns';
-import { SIGNUP_TRIAL_TABLES } from '../src/database/migrations/1761500000024-SignupTrialTables';
+import { DataSource } from 'typeorm';
+import { EMAIL_PROOF_FUNCTION, EMAIL_PROOF_TRIGGER, TRIAL_BACKUP_SCHEMA } from '../src/database/migrations/1761500000023-TrialAccountColumns';
+import { PURGE_ITEM_REASONS, SIGNUP_TRIAL_TABLES } from '../src/database/migrations/1761500000024-SignupTrialTables';
 import { EMAIL_DUPLICATES_SQL } from '../src/database/email-duplicates';
 import { itTwoRoles, RESET_SQL } from './db-harness';
-import { undoThrough } from './migration-steps';
+import { executedMigrations, undoThrough } from './migration-steps';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const NAMES = ['TrialAccountColumns1761500000023', 'SignupTrialTables1761500000024'];
@@ -20,6 +20,23 @@ const one = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).r
 const exists = async (schema: string, t: string) => !!(await one(`SELECT to_regclass($1) AS t`, [`${schema}.${t}`])).t;
 const index = async (name: string) => !!(await one(`SELECT 1 AS x FROM pg_indexes WHERE indexname = $1`, [name]));
 const column = async (t: string, c: string) => !!(await one(`SELECT 1 AS x FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`, [t, c]));
+/** SQLSTATE (and constraint) of a failing statement: the server speaks French, a message is never asserted (23502 not null, 23503 foreign key, 23505 unique, 23514 check). */
+const fail = async (p: Promise<unknown>): Promise<{ code?: string; constraint?: string } | null> => {
+  try {
+    await p;
+    return null;
+  } catch (e) {
+    const err = e as { code?: string; constraint?: string };
+    return { code: err.code, constraint: err.constraint };
+  }
+};
+/** Fingerprint-shaped value (lower-case hex, 64 characters). */
+const H = (s: string) => createHash('sha256').update(s).digest('hex');
+/** The migrations executed from `name` on (it and every later one): what `undoThrough` undoes and `runMigrations` replays. */
+const executedFrom = async (name: string) => {
+  const all = await executedMigrations(ds);
+  return all.slice(all.indexOf(name));
+};
 const rerun = async () => (await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name);
 
 async function user(email: string | null = null, extra = ''): Promise<string> {
@@ -51,7 +68,7 @@ describe('migration 023 TrialAccountColumns', () => {
     expect((await one(`SELECT indexdef FROM pg_indexes WHERE indexname = 'users_email_lower_uq'`)).indexdef).toMatch(/UNIQUE.*lower\(email\).*deleted_at IS NULL/);
     expect((await one(`SELECT indexdef FROM pg_indexes WHERE indexname = 'subscriptions_trial_expires_idx'`)).indexdef).toMatch(/\(expires_at\) WHERE \(status = 'essai'/);
     await user('Eleveur.Casse@Exemple.cm');
-    await expect(user('eleveur.casse@exemple.cm')).rejects.toThrow(/users_email_lower_uq/);
+    await expect(fail(user('eleveur.casse@exemple.cm'))).resolves.toMatchObject({ code: '23505', constraint: 'users_email_lower_uq' });
     // a deleted account does not hold the address; accounts without an address never clash
     const gone = await user('Supprime@exemple.cm', 'deleted_at=now()');
     expect(gone).toBeTruthy();
@@ -64,7 +81,7 @@ describe('migration 023 TrialAccountColumns', () => {
     const u = await user();
     const sub = (status: string, code: string | null) =>
       db.query(`INSERT INTO subscriptions (account_type, account_id, plan, status, trial_code) VALUES ('user', $1, 'pro', $2, $3)`, [randomUUID(), status, code]).then(() => u);
-    await expect(sub('essai', null)).rejects.toThrow(/subscriptions_trial_code_chk/);
+    await expect(fail(sub('essai', null))).resolves.toMatchObject({ code: '23514', constraint: 'subscriptions_trial_code_chk' });
     await sub('essai', 'essai_standard');
     await sub('actif', null);
   });
@@ -85,8 +102,10 @@ describe('migration 023 TrialAccountColumns', () => {
     const accountId = randomUUID();
     await db.query(`INSERT INTO subscriptions (account_type, account_id, plan, status, trial_code) VALUES ('user', $1, 'pro', 'essai', 'essai_standard')`, [accountId]);
 
+    const expected = await executedFrom(NAMES[0]);
     const undone = await undoThrough(ds, NAMES[0]);
-    expect(undone).toEqual(NAMES);
+    expect(undone).toEqual(expected);
+    expect(undone.slice(0, 2)).toEqual(NAMES); // 023, 024, then the migrations executed after them (025)
     expect(await column('users', 'email_verified_at')).toBe(false);
     expect(await column('subscriptions', 'trial_code')).toBe(false);
     for (const i of ['users_email_lower_uq', 'subscriptions_trial_expires_idx']) expect(await index(i)).toBe(false);
@@ -101,13 +120,13 @@ describe('migration 023 TrialAccountColumns', () => {
     expect((await one(`SELECT to_regnamespace($1) AS s`, [TRIAL_BACKUP_SCHEMA])).s).toBeNull(); // empty backup schema removed
     expect(await index('users_email_lower_uq')).toBe(true);
     // a second cycle replaces the copy left by the first
-    expect(await undoThrough(ds, NAMES[0])).toEqual(NAMES);
-    expect(await rerun()).toEqual(NAMES);
+    expect(await undoThrough(ds, NAMES[0])).toEqual(expected);
+    expect(await rerun()).toEqual(expected);
     expect((await one(`SELECT email_verified_at IS NOT NULL AS ok FROM users WHERE id = $1`, [proven])).ok).toBe(true);
   });
 
   it('D-11 / E6 : with duplicates of lower(email) the migration stops BEFORE any change, with a message listing identifiers only; the control query finds them', async () => {
-    await undoThrough(ds, NAMES[0]);
+    const undoneAll = await undoThrough(ds, NAMES[0]);
     const a = await user('Doublon@exemple.cm');
     const b = await user('doublon@EXEMPLE.cm');
     const dups = (await db.query(EMAIL_DUPLICATES_SQL)).rows;
@@ -132,15 +151,15 @@ describe('migration 023 TrialAccountColumns', () => {
 
     // resolution by the support (one address per account), then the migrations run
     await db.query(`UPDATE users SET email = NULL WHERE id = $1`, [b]);
-    expect(await rerun()).toEqual(NAMES);
+    expect(await rerun()).toEqual(undoneAll);
     expect(await index('users_email_lower_uq')).toBe(true);
   });
 
   it('a soft-deleted duplicate does not block the migration (control limited to live accounts)', async () => {
-    await undoThrough(ds, NAMES[0]);
+    const undoneAll = await undoThrough(ds, NAMES[0]);
     await user('vivant@exemple.cm');
     await user('VIVANT@exemple.cm', 'deleted_at=now()');
-    expect(await rerun()).toEqual(NAMES);
+    expect(await rerun()).toEqual(undoneAll);
   });
 });
 
@@ -163,19 +182,19 @@ describe('migration 024 SignupTrialTables', () => {
 
   it('D-11 point 3 : one trial per number AND per address, per key; a new key (rotation) does not clash', async () => {
     const grant = (phone: string, email: string, key: string) =>
-      db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ($1, $2, $3, 'essai_standard', 'web')`, [phone, email, key]);
+      db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ($1, $2, $3, 'essai_standard', 'web')`, [H(phone), H(email), key]);
     await grant('p1', 'e1', 'k1');
-    await expect(grant('p1', 'e2', 'k1')).rejects.toThrow(/trial_grants_phone_uq/);
-    await expect(grant('p2', 'e1', 'k1')).rejects.toThrow(/trial_grants_email_uq/);
+    await expect(fail(grant('p1', 'e2', 'k1'))).resolves.toMatchObject({ code: '23505', constraint: 'trial_grants_phone_uq' });
+    await expect(fail(grant('p2', 'e1', 'k1'))).resolves.toMatchObject({ code: '23505', constraint: 'trial_grants_email_uq' });
     await grant('p1', 'e1', 'k2'); // other key, other fingerprint value
-    await expect(db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code) VALUES ('p9', 'e9', 'k1', 'essai_standard')`)).rejects.toThrow(/null value/);
+    await expect(fail(db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code) VALUES ($1, $2, 'k1', 'essai_standard')`, [H('p9'), H('e9')]))).resolves.toMatchObject({ code: '23502' });
   });
 
   it('a grant survives the deletion of the account (no foreign key to users)', async () => {
     const u = await user();
-    await db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, user_id, trial_code, source) VALUES ('pu', 'eu', 'k1', $1, 'essai_standard', 'web')`, [u]);
+    await db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, user_id, trial_code, source) VALUES ($2, $3, 'k1', $1, 'essai_standard', 'web')`, [u, H('pu'), H('eu')]);
     await db.query(`DELETE FROM users WHERE id = $1`, [u]);
-    expect((await one(`SELECT count(*)::int AS n FROM trial_grants WHERE phone_hmac = 'pu'`)).n).toBe(1);
+    expect((await one(`SELECT count(*)::int AS n FROM trial_grants WHERE phone_hmac = $1`, [H('pu')])).n).toBe(1);
   });
 
   it('signup_requests : client UUID key, step and outcome CHECKs, counters never negative, no oracle through a unique on phone or address', async () => {
@@ -187,11 +206,11 @@ describe('migration 024 SignupTrialTables', () => {
       );
     const id = randomUUID();
     await req(id);
-    await expect(req(id)).rejects.toThrow(/signup_requests_pkey/);
+    await expect(fail(req(id))).resolves.toMatchObject({ code: '23505', constraint: 'signup_requests_pkey' });
     await req(randomUUID()); // same phone and address, another request: allowed
-    await expect(req(randomUUID(), { step: 'autre' })).rejects.toThrow(/check/i);
-    await expect(req(randomUUID(), { outcome: 'inconnu' })).rejects.toThrow(/check/i);
-    await expect(req(randomUUID(), { attempts: -1 })).rejects.toThrow(/check/i);
+    await expect(fail(req(randomUUID(), { step: 'autre' }))).resolves.toMatchObject({ code: '23514' });
+    await expect(fail(req(randomUUID(), { outcome: 'inconnu' }))).resolves.toMatchObject({ code: '23514' });
+    await expect(fail(req(randomUUID(), { attempts: -1 }))).resolves.toMatchObject({ code: '23514' });
     await req(randomUUID(), { step: 'termine', outcome: 'essai_deja_utilise' });
   });
 
@@ -220,25 +239,27 @@ describe('migration 024 SignupTrialTables', () => {
   it('purge runs and items : statuses per the specification, one item per account and run, no cascade on the audit', async () => {
     const run = (await one(`INSERT INTO account_purge_runs (criteria_version) VALUES ('1.0.0') RETURNING id, status`));
     expect(run.status).toBe('dry_run');
-    await expect(db.query(`INSERT INTO account_purge_runs (criteria_version, status) VALUES ('1.0.0', 'autre')`)).rejects.toThrow(/check/i);
+    await expect(fail(db.query(`INSERT INTO account_purge_runs (criteria_version, status) VALUES ('1.0.0', 'autre')`))).resolves.toMatchObject({ code: '23514' });
     const u = randomUUID();
     await db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [run.id, u]);
-    await expect(db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [run.id, u])).rejects.toThrow(/account_purge_items_run_user_uq/);
-    await expect(db.query(`INSERT INTO account_purge_items (run_id, user_id, status) VALUES ($1, $2, 'supprime')`, [run.id, randomUUID()])).rejects.toThrow(/check/i);
-    await expect(db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [randomUUID(), randomUUID()])).rejects.toThrow(/foreign key/i);
-    await expect(db.query(`DELETE FROM account_purge_runs WHERE id = $1`, [run.id])).rejects.toThrow(/foreign key/i);
+    await expect(fail(db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [run.id, u]))).resolves.toMatchObject({ code: '23505', constraint: 'account_purge_items_run_user_uq' });
+    await expect(fail(db.query(`INSERT INTO account_purge_items (run_id, user_id, status) VALUES ($1, $2, 'supprime')`, [run.id, randomUUID()]))).resolves.toMatchObject({ code: '23514' });
+    await expect(fail(db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [randomUUID(), randomUUID()]))).resolves.toMatchObject({ code: '23503' });
+    await expect(fail(db.query(`DELETE FROM account_purge_runs WHERE id = $1`, [run.id]))).resolves.toMatchObject({ code: '23503' });
     for (const s of ['a_traiter', 'efface', 'exclu', 'reporte']) await db.query(`INSERT INTO account_purge_items (run_id, user_id, status) VALUES ($1, $2, $3)`, [run.id, randomUUID(), s]);
   });
 
   it('down then up without loss: the five tables are MOVED to rf_backup_trial with their rows and come back unchanged', async () => {
-    await db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ('keep-p', 'keep-e', 'k1', 'essai_standard', 'web')`);
+    await db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ($1, $2, 'k1', 'essai_standard', 'web')`, [H('keep-p'), H('keep-e')]);
     const runId = (await one(`INSERT INTO account_purge_runs (criteria_version) VALUES ('keep') RETURNING id`)).id;
     await db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [runId, randomUUID()]);
     await db.query(`INSERT INTO outbound_emails (recipient_email, template_code) VALUES ('keep@x.cm', 'trial_notice')`);
     const before = (await one(`SELECT (SELECT count(*) FROM trial_grants)::int AS g, (SELECT count(*) FROM signup_requests)::int AS s, (SELECT count(*) FROM outbound_emails)::int AS e, (SELECT count(*) FROM account_purge_runs)::int AS r, (SELECT count(*) FROM account_purge_items)::int AS i`));
 
+    const expected = await executedFrom(NAMES[1]);
     const undone = await undoThrough(ds, NAMES[1]);
-    expect(undone).toEqual([NAMES[1]]);
+    expect(undone).toEqual(expected); // 024 and what ran after it (025)
+    expect(undone[0]).toBe(NAMES[1]);
     for (const t of SIGNUP_TRIAL_TABLES) {
       expect(await exists('public', t)).toBe(false);
       expect(await exists(TRIAL_BACKUP_SCHEMA, t)).toBe(true);
@@ -250,21 +271,21 @@ describe('migration 024 SignupTrialTables', () => {
     expect(after).toEqual(before);
     expect(before.g).toBeGreaterThan(0);
     // constraints and indexes came back with the tables: the foreign key of the items still holds, the unique fingerprints too
-    await expect(db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [randomUUID(), randomUUID()])).rejects.toThrow(/foreign key/i);
-    await expect(db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ('keep-p', 'x', 'k1', 'essai_standard', 'web')`)).rejects.toThrow(/trial_grants_phone_uq/);
+    await expect(fail(db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [randomUUID(), randomUUID()]))).resolves.toMatchObject({ code: '23503' });
+    await expect(fail(db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ($1, $2, 'k1', 'essai_standard', 'web')`, [H('keep-p'), H('x')]))).resolves.toMatchObject({ code: '23505', constraint: 'trial_grants_phone_uq' });
     expect((await one(`SELECT to_regnamespace($1) AS s`, [TRIAL_BACKUP_SCHEMA])).s).toBeNull();
     // a second cycle (copy replaced, FK intact)
-    expect(await undoThrough(ds, NAMES[1])).toEqual([NAMES[1]]);
-    expect(await rerun()).toEqual([NAMES[1]]);
+    expect(await undoThrough(ds, NAMES[1])).toEqual(expected);
+    expect(await rerun()).toEqual(expected);
     expect((await one(`SELECT count(*)::int AS n FROM account_purge_items`)).n).toBe(before.i);
-    await expect(db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [randomUUID(), randomUUID()])).rejects.toThrow(/foreign key/i);
+    await expect(fail(db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [randomUUID(), randomUUID()]))).resolves.toMatchObject({ code: '23503' });
   });
 
   it('full return: down of both then up of both keeps the data of 023 and 024', async () => {
     const full = await undoThrough(ds, NAMES[0]);
-    expect(full).toEqual(NAMES);
-    expect(await rerun()).toEqual(NAMES);
-    expect((await one(`SELECT count(*)::int AS n FROM trial_grants WHERE phone_hmac = 'keep-p'`)).n).toBe(1);
+    expect(full.slice(0, 2)).toEqual(NAMES);
+    expect(await rerun()).toEqual(full);
+    expect((await one(`SELECT count(*)::int AS n FROM trial_grants WHERE phone_hmac = $1`, [H('keep-p')])).n).toBe(1);
   });
 
   itTwoRoles('the application role reads and writes the new tables and the new columns (not owner, no DDL, no TRUNCATE)', async () => {
@@ -273,5 +294,259 @@ describe('migration 024 SignupTrialTables', () => {
       for (const p of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) expect((await one(`SELECT has_table_privilege($1, $2, $3) AS ok`, [role, t, p])).ok).toBe(true);
       expect((await one(`SELECT has_table_privilege($1, $2, 'TRUNCATE') AS ok`, [role, t])).ok).toBe(false);
     }
+  });
+});
+
+describe('the proof of the address follows the address (023, review point 2)', () => {
+  const proven = async (email: string) => {
+    const id = await user(email);
+    await db.query(`UPDATE users SET email_verified_at = '2026-12-01T10:00:00Z' WHERE id = $1`, [id]);
+    return id;
+  };
+  const proof = async (id: string) => (await one(`SELECT email_verified_at FROM users WHERE id = $1`, [id])).email_verified_at as Date | null;
+
+  it('a change of lower(email) puts the proof back to NULL (whatever wrote it: profile, accounts:set-email); a change of case, of another column or the same address keeps it', async () => {
+    const id = await proven('preuve.un@exemple.cm');
+    await db.query(`UPDATE users SET email = 'PREUVE.UN@exemple.cm' WHERE id = $1`, [id]);
+    expect(await proof(id)).not.toBeNull(); // case only
+    await db.query(`UPDATE users SET email = email, full_name = 'Nouveau nom' WHERE id = $1`, [id]);
+    expect(await proof(id)).not.toBeNull(); // same address, other column
+    await db.query(`UPDATE users SET full_name = 'Autre' WHERE id = $1`, [id]);
+    expect(await proof(id)).not.toBeNull();
+    await db.query(`UPDATE users SET email = 'preuve.deux@exemple.cm' WHERE id = $1`, [id]);
+    expect(await proof(id)).toBeNull(); // another address
+    const other = await proven('preuve.trois@exemple.cm');
+    await db.query(`UPDATE users SET email = NULL WHERE id = $1`, [other]);
+    expect(await proof(other)).toBeNull(); // address removed
+  });
+
+  it('down removes the trigger and its function; up puts them back', async () => {
+    const trigger = async () => (await one(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgname = $1 AND NOT tgisinternal`, [EMAIL_PROOF_TRIGGER])).n;
+    const fn = async () => (await one(`SELECT count(*)::int AS n FROM pg_proc WHERE proname = $1`, [EMAIL_PROOF_FUNCTION])).n;
+    expect([await trigger(), await fn()]).toEqual([1, 1]);
+    const undone = await undoThrough(ds, NAMES[0]);
+    expect([await trigger(), await fn()]).toEqual([0, 0]);
+    await rerun();
+    expect([await trigger(), await fn()]).toEqual([1, 1]);
+    expect(undone.slice(0, 2)).toEqual(NAMES);
+  });
+
+  it('down then up: the proof comes back only where lower(email) is unchanged since (an address changed while the migration was down loses it)', async () => {
+    const same = await proven('inchangee@exemple.cm');
+    const caseOnly = await proven('Casse.Seule@exemple.cm');
+    const changed = await proven('avant@exemple.cm');
+    const undone = await undoThrough(ds, NAMES[0]);
+    expect((await one(`SELECT count(*)::int AS n FROM ${TRIAL_BACKUP_SCHEMA}.users_email_verified WHERE id = $1 AND email = 'avant@exemple.cm'`, [changed])).n).toBe(1); // the copy keeps the address
+    // no trigger while the migration is down: the application of the older version writes the address freely
+    await db.query(`UPDATE users SET email = 'casse.seule@EXEMPLE.cm' WHERE id = $1`, [caseOnly]);
+    await db.query(`UPDATE users SET email = 'apres@exemple.cm' WHERE id = $1`, [changed]);
+    expect(await rerun()).toEqual(undone);
+    expect(await proof(same)).not.toBeNull();
+    expect(await proof(caseOnly)).not.toBeNull();
+    expect(await proof(changed)).toBeNull(); // the proof of the old address is not given to the new one
+  });
+});
+
+describe('guards and details of the migrations (review points 4 to 9)', () => {
+  const undoUntilError = async (n: number): Promise<string> => {
+    for (let i = 0; i < n; i++) {
+      try {
+        await ds.undoLastMigration({ transaction: 'each' });
+      } catch (e) {
+        return (e as Error).message;
+      }
+    }
+    return '';
+  };
+  const runError = async (): Promise<string> => {
+    try {
+      await ds.runMigrations({ transaction: 'each' });
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return '';
+  };
+
+  it('023 up locks users before the control of the duplicates: a concurrent writer holds the migration back (no duplicate between the control and the index)', async () => {
+    const undone = await undoThrough(ds, NAMES[0]);
+    const writer = new Client({ connectionString: TEST_DB });
+    await writer.connect();
+    try {
+      await writer.query('BEGIN');
+      await writer.query(`INSERT INTO users (id, phone, email) VALUES ($1, '+237680099999', 'verrou@exemple.cm')`, [randomUUID()]);
+      const running = rerun();
+      let waiting = false;
+      for (let i = 0; i < 50 && !waiting; i++) {
+        waiting = !!(await one(`SELECT 1 AS x FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE 'LOCK TABLE users%'`));
+        if (!waiting) await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(waiting).toBe(true); // the migration asked for the lock and waits for the open writer
+      await writer.query('COMMIT');
+      expect(await running).toEqual(undone);
+    } finally {
+      await writer.end();
+    }
+  });
+
+  it('024 up refuses, before any change and with a clear message, when public.<table> already exists (with or without a copy in the backup schema)', async () => {
+    const undone = await undoThrough(ds, NAMES[1]);
+    await db.query(`CREATE TABLE public.trial_grants (id int)`);
+    let message = await runError();
+    expect(message).toMatch(/public\.trial_grants existe deja/);
+    expect(message).toContain(`${TRIAL_BACKUP_SCHEMA}.trial_grants`); // the copy of the previous down is named too
+    for (const t of SIGNUP_TRIAL_TABLES) expect(await exists(TRIAL_BACKUP_SCHEMA, t)).toBe(true); // nothing moved
+    expect(await exists('public', 'signup_requests')).toBe(false);
+    await db.query(`DROP TABLE public.trial_grants`);
+    // without any copy: same refusal, the message does not claim a backup
+    await db.query(`DROP SCHEMA ${TRIAL_BACKUP_SCHEMA} CASCADE`);
+    await db.query(`CREATE TABLE public.outbound_emails (id int)`);
+    message = await runError();
+    expect(message).toMatch(/public\.outbound_emails existe deja/);
+    expect(message).not.toContain('sauvegarde');
+    await db.query(`DROP TABLE public.outbound_emails`);
+    expect(await rerun()).toEqual(undone);
+  });
+
+  it('024 down refuses, and changes nothing, when the backup schema already holds a copy that no up took back', async () => {
+    await db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ($1, $2, 'kz', 'essai_standard', 'web')`, [H('stale-p'), H('stale-e')]);
+    await db.query(`CREATE SCHEMA ${TRIAL_BACKUP_SCHEMA}`);
+    await db.query(`CREATE TABLE ${TRIAL_BACKUP_SCHEMA}.trial_grants (marque text)`);
+    const message = await undoUntilError(2); // 025 goes, then 024 refuses
+    expect(message).toMatch(/SignupTrialTables down : rf_backup_trial\.trial_grants existe deja/);
+    expect(await exists('public', 'trial_grants')).toBe(true);
+    expect((await one(`SELECT count(*)::int AS n FROM trial_grants WHERE hash_key_id = 'kz'`)).n).toBe(1);
+    expect((await one(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'trial_grants' AND column_name = 'marque'`, [TRIAL_BACKUP_SCHEMA])).n).toBe(1); // the copy is not overwritten
+    await db.query(`DROP SCHEMA ${TRIAL_BACKUP_SCHEMA} CASCADE`);
+    expect((await rerun()).length).toBeGreaterThan(0); // 025 comes back
+    await db.query(`DELETE FROM trial_grants WHERE hash_key_id = 'kz'`);
+  });
+
+  it('023 down refuses, and changes nothing, when the backup schema already holds a copy of its columns', async () => {
+    const before = await executedMigrations(ds);
+    const keep = await one(`SELECT count(*)::int AS n FROM users WHERE email_verified_at IS NOT NULL`);
+    await db.query(`CREATE SCHEMA ${TRIAL_BACKUP_SCHEMA}`);
+    await db.query(`CREATE TABLE ${TRIAL_BACKUP_SCHEMA}.users_email_verified (id uuid, email text, email_verified_at timestamptz)`);
+    const message = await undoUntilError(3); // 025 and 024 go, 023 refuses
+    expect(message).toMatch(/TrialAccountColumns down : rf_backup_trial contient deja une sauvegarde/);
+    expect(await column('users', 'email_verified_at')).toBe(true);
+    expect(await index('users_email_lower_uq')).toBe(true);
+    expect((await one(`SELECT count(*)::int AS n FROM users WHERE email_verified_at IS NOT NULL`)).n).toBe(keep.n);
+    expect((await one(`SELECT count(*)::int AS n FROM ${TRIAL_BACKUP_SCHEMA}.users_email_verified`)).n).toBe(0);
+    await db.query(`DROP TABLE ${TRIAL_BACKUP_SCHEMA}.users_email_verified`);
+    await rerun();
+    expect(await executedMigrations(ds)).toEqual(before);
+  });
+
+  it('024 down deletes the expired sign-up requests (phone and address in clear) before moving the tables; the live ones are kept', async () => {
+    const req = async (expires: string): Promise<string> => {
+      const id = randomUUID();
+      await db.query(
+        `INSERT INTO signup_requests (id, body_hash, phone, phone_range, email, email_norm, expires_at) VALUES ($1, 'h', '+237690000777', '+237690000', 'exp@x.cm', 'exp@x.cm', now() + $2::interval)`,
+        [id, expires],
+      );
+      return id;
+    };
+    const expired = await req('-1 hour');
+    const live = await req('2 hours');
+    const undone = await undoThrough(ds, NAMES[1]);
+    const inBackup = (await db.query(`SELECT id FROM ${TRIAL_BACKUP_SCHEMA}.signup_requests`)).rows.map((r) => r.id);
+    expect(inBackup).not.toContain(expired);
+    expect(inBackup).toContain(live);
+    await rerun();
+    expect(undone[0]).toBe(NAMES[1]);
+    expect((await one(`SELECT count(*)::int AS n FROM signup_requests WHERE id = $1`, [live])).n).toBe(1);
+  });
+
+  it('fingerprints are 64 lower-case hex characters (CHECK 23514): no number, no address, no upper case', async () => {
+    const grant = (phone: string, email: string) =>
+      db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ($1, $2, 'kh', 'essai_standard', 'web')`, [phone, email]);
+    await expect(fail(grant('+237690000001', H('e')))).resolves.toMatchObject({ code: '23514' });
+    await expect(fail(grant(H('p'), 'a@x.cm'))).resolves.toMatchObject({ code: '23514' });
+    await expect(fail(grant(H('p').toUpperCase(), H('e')))).resolves.toMatchObject({ code: '23514' });
+    await expect(fail(grant(H('p').slice(1), H('e')))).resolves.toMatchObject({ code: '23514' });
+    await grant(H('ph-ok'), H('eh-ok'));
+  });
+
+  it('outbound_emails : status and lang are closed lists (23514); body may be NULL (a secret is never stored)', async () => {
+    const mail = (status: string, lang: string, body: string | null = null) =>
+      db.query(`INSERT INTO outbound_emails (recipient_email, template_code, status, lang, body) VALUES ('a@x.cm', 'signup_code_email', $1, $2, $3)`, [status, lang, body]);
+    for (const s of ['en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte']) await mail(s, 'fr');
+    await mail('en_file', 'en');
+    await expect(fail(mail('envoi', 'fr'))).resolves.toMatchObject({ code: '23514' });
+    await expect(fail(mail('en_file', 'de'))).resolves.toMatchObject({ code: '23514' });
+    const r = await one(`INSERT INTO outbound_emails (recipient_email, template_code) VALUES ('b@x.cm', 'signup_code_email') RETURNING body`);
+    expect(r.body).toBeNull();
+  });
+
+  it('account_purge_items.reason : NULL or one of the reasons of docs/contracts/purge-decouverte.criteria.json (the two lists are identical)', async () => {
+    /* eslint-disable-next-line @typescript-eslint/no-var-requires */
+    const criteria = require('../../../docs/contracts/purge-decouverte.criteria.json') as { exclusions: Array<{ reason: string }> };
+    expect([...PURGE_ITEM_REASONS].sort()).toEqual(criteria.exclusions.map((e) => e.reason).sort());
+    const run = (await one(`INSERT INTO account_purge_runs (criteria_version) VALUES ('reasons') RETURNING id`)).id;
+    const item = (reason: string | null) => db.query(`INSERT INTO account_purge_items (run_id, user_id, status, reason) VALUES ($1, $2, 'exclu', $3)`, [run, randomUUID(), reason]);
+    for (const r of PURGE_ITEM_REASONS) await item(r);
+    await item(null);
+    await expect(fail(item('motif_libre'))).resolves.toMatchObject({ code: '23514' });
+  });
+
+  it('the new CHECKs come back with the tables after down and up (the tables are moved with their constraints)', async () => {
+    const undone = await undoThrough(ds, NAMES[1]);
+    await rerun();
+    expect(undone[0]).toBe(NAMES[1]);
+    await expect(fail(db.query(`INSERT INTO outbound_emails (recipient_email, template_code, status) VALUES ('c@x.cm', 't', 'inconnu')`))).resolves.toMatchObject({ code: '23514' });
+    await expect(fail(db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ('x', 'y', 'k', 't', 's')`))).resolves.toMatchObject({ code: '23514' });
+  });
+});
+
+describe('order of PRODUCTION: 025 (PasswordAuth) already executed, then 023 and 024 arrive (Q-MDP-08)', () => {
+  /** Everything a migration can change, as text: columns, indexes, constraints, triggers, functions of the public schema. */
+  const signature = async (): Promise<string[]> => {
+    const rows = [
+      ...(await db.query(`SELECT 'col ' || table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable || ' ' || coalesce(column_default, '') AS s FROM information_schema.columns WHERE table_schema = 'public'`)).rows,
+      ...(await db.query(`SELECT 'idx ' || indexdef AS s FROM pg_indexes WHERE schemaname = 'public'`)).rows,
+      ...(await db.query(`SELECT 'con ' || conrelid::regclass::text || ' ' || conname || ' ' || pg_get_constraintdef(oid) AS s FROM pg_constraint WHERE connamespace = 'public'::regnamespace`)).rows,
+      ...(await db.query(`SELECT 'trg ' || pg_get_triggerdef(oid) AS s FROM pg_trigger WHERE NOT tgisinternal`)).rows,
+      ...(await db.query(`SELECT 'fn ' || pg_get_functiondef(oid) AS s FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prokind = 'f' AND oid NOT IN (SELECT objid FROM pg_depend WHERE classid = 'pg_proc'::regclass AND deptype = 'e')`)).rows,
+    ];
+    return rows.map((r) => r.s as string).sort();
+  };
+
+  it('025 alone, then 023 and 024 on the same base: the final schema is the one of a base migrated in order, and the full return then forward gives it again', async () => {
+    /* eslint-disable-next-line @typescript-eslint/no-var-requires */
+    const { MIGRATIONS, dataSourceOptions } = require('../src/database/data-source');
+    const base = await signature(); // base migrated in the order of the list (023, 024, 025)
+    expect(base.some((s) => s.includes('users_email_proof_reset'))).toBe(true);
+    const names = async () => executedMigrations(ds);
+    const full = await executedFrom(NAMES[0]);
+    expect(full.slice(0, 2)).toEqual(NAMES);
+    await undoThrough(ds, NAMES[0]);
+
+    // the state of production: everything up to 022 and 025, without 023 and 024
+    const production = new DataSource({
+      ...dataSourceOptions(TEST_DB, { extra: { max: 2 } }),
+      migrations: (MIGRATIONS as Array<{ name: string }>).filter((m) => !NAMES.includes(m.name)),
+    });
+    await production.initialize();
+    try {
+      expect((await production.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(['PasswordAuth1761500000025']);
+    } finally {
+      await production.destroy();
+    }
+    const executed = await names();
+    expect(executed.slice(-2)).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025']);
+    expect(await column('users', 'email_verified_at')).toBe(false);
+
+    // the release arrives: 023 and 024 run AFTER 025
+    expect(await rerun()).toEqual(NAMES);
+    expect((await names()).slice(-3)).toEqual(['PasswordAuth1761500000025', ...NAMES]);
+    expect(await signature()).toEqual(base);
+
+    // full return (the down of the four, in the reverse order of execution), then forward in the order of the list
+    const undone = await undoThrough(ds, 'AdminNotifications1761500000022');
+    expect(undone).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', ...NAMES]);
+    expect(await column('users', 'email_verified_at')).toBe(false);
+    expect(await column('users', 'password_hash')).toBe(false);
+    expect(await rerun()).toEqual(['AdminNotifications1761500000022', ...NAMES, 'PasswordAuth1761500000025']);
+    expect(await signature()).toEqual(base);
   });
 });
