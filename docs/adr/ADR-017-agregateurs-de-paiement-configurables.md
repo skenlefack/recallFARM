@@ -232,6 +232,10 @@ tous les points : garder 0.5.0 et documenter les ecarts (le web resterait faux s
 10. **Numerotation des migrations** : une migration fusionnee prend un horodatage superieur a toutes celles de main et de la
    branche d'integration ; on renumerote AVANT la fusion, jamais apres. 021 (paiement) garde son numero ; la table des notifications
    (Q-PAY-28) prend `1761500000022`, les canaux (BE-1) le suivant libre (`1761500000023` ou plus) ; 020 reste un trou. L'index de l'etape 4 va dans 021 (jamais appliquee hors dev et CI).
+   **Regle generale (2026-12-07, Q-MDP-08)** : jamais d'inversion, meme prouvee inoffensive par un test (l'API migre a son demarrage ; une
+   inversion rend l'ordre d'execution et de retour different entre production et base neuve, et dependrait d'un controle que typeorm 0.3.26
+   a desactive). Un numero n'est acquis qu'a la fusion sur `main` ou `int/...` ; celui d'une branche ou d'un plan n'est qu'indicatif.
+   P1.4 : 025 (PasswordAuth, en production) reste ; les migrations d'essai deviennent 026 et 027, SignupPassword 028 ou le suivant libre.
 11. Commentaire de `AggregatorSource.client()` corrige (null sans version). Q-PAY-30 (agregateur vide avec secrets) : R9 reste
    strict au pilote, un `secret_paths` porte par la fiche viendra avec un lot ulterieur.
 
