@@ -164,4 +164,97 @@ void main() {
     expect(fresh.required, isTrue);
     expect(api.calls.map((c) => c.$2), ['/me']);
   });
+
+  test('gate closed during the cycle, then any API error (401 kept by the client): upgradeRequired, no back-off',
+      () async {
+    await setUpEngine((m, p, b) async {
+      if (p == '/sync/push') {
+        await gate.require(minVersion: '0.3.0'); // a 426 seen by the client on another call
+        throw ApiException(code: 'UNAUTHENTICATED', message: 'expired', status: 401);
+      }
+      return ok(m, p, b);
+    });
+    await addBatch();
+    expect(await engine.sync(manual: true), isFalse);
+    expect(engine.phase, SyncPhase.upgradeRequired);
+    expect(engine.lastError, isNull);
+    expect(engine.scheduledRetry, isNull);
+    expect((await db.pendingChanges()).single.attempts, 0);
+  });
+
+  test('push answering the version rule in rejected[]: change neither rejected nor counted, gate closed', () async {
+    await setUpEngine((m, p, b) {
+      if (p == '/sync/push') {
+        return {
+          'applied': [],
+          'rejected': [
+            {
+              'id': _b1,
+              'error': {
+                'code': 'BUSINESS_RULE',
+                'message': 'Version trop ancienne',
+                'details': {'rule': VersionGate.rule, 'min_version': '0.4.0'},
+              }
+            }
+          ],
+        };
+      }
+      return ok(m, p, b);
+    });
+    await addBatch();
+    expect(await engine.sync(manual: true), isFalse);
+    expect(engine.phase, SyncPhase.upgradeRequired);
+    expect(gate.required, isTrue);
+    expect(gate.minVersion, '0.4.0');
+    final pending = await db.pendingChanges();
+    expect(pending, hasLength(1));
+    expect(pending.single.attempts, 0);
+    expect(await db.rejectedEntries(), isEmpty);
+    expect(api.count('GET', '/sync/pull'), 0);
+  });
+
+  test('network lost while the version is refused: the phase stays upgradeRequired', () async {
+    db = await memoryLocalDb();
+    api = FakeApi((m, p, b) => throw _upgrade());
+    gate = VersionGate(currentVersion: '0.2.0');
+    await gate.load(db);
+    final connectivity = FakeConnectivity(isOnline: true);
+    engine = SyncEngine(
+      db: db,
+      api: api,
+      session: FakeSession(),
+      connectivity: connectivity,
+      params: ParamsRepository(db, api),
+      entitlements: FakeEntitlements(),
+      versionGate: gate,
+    );
+    await engine.start();
+    await engine.idle();
+    expect(engine.phase, SyncPhase.upgradeRequired);
+    connectivity.set(false);
+    expect(engine.phase, SyncPhase.upgradeRequired, reason: 'the update is still needed offline');
+    expect(await engine.sync(), isFalse);
+    expect(engine.phase, SyncPhase.upgradeRequired);
+  });
+
+  test('probe accepted: its GET /me answer is applied, not fetched a second time in the cycle', () async {
+    final session = FakeSession();
+    await setUpEngine(ok);
+    engine.dispose();
+    engine = SyncEngine(
+      db: db,
+      api: api,
+      session: session,
+      connectivity: FakeConnectivity(isOnline: true),
+      params: ParamsRepository(db, api),
+      entitlements: FakeEntitlements(),
+      versionGate: gate,
+    );
+    await gate.require(minVersion: '0.3.0');
+    expect(await engine.sync(), isTrue);
+    expect(session.appliedMe, [
+      {'user': 'u'}
+    ]);
+    expect(api.count('GET', '/me'), 1);
+  });
 }

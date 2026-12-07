@@ -139,7 +139,8 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     final now = connectivity.osOnline;
     if (now && !_wasOnline) unawaited(sync());
     if (!now) {
-      phase = SyncPhase.offline;
+      // MS-05: the update is still needed offline (shown by the pill and the banner).
+      phase = versionGate.required ? SyncPhase.upgradeRequired : SyncPhase.offline;
       _notify();
     }
     _wasOnline = now;
@@ -265,7 +266,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       return false;
     }
     if (!connectivity.osOnline) {
-      phase = SyncPhase.offline;
+      phase = versionGate.required ? SyncPhase.upgradeRequired : SyncPhase.offline;
       _notify();
       return false;
     }
@@ -276,8 +277,9 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       if (versionGate.required) {
         // MS-05: one small request to learn whether the server accepts this version
         // again (minimum lowered); a 426 ends the cycle below, the queue untouched.
-        await api.get('/me');
+        final me = await api.get('/me');
         await versionGate.clear();
+        await _applyMe(me, DateTime.now()); // the probe answer is the profile: not fetched again this cycle
       }
       // No manifest stored for the farm (update of an existing install): pulled before anything else (ENGINES.md §4.6).
       if (await params.lastManifest(session.farmId) == null) await _pullManifestFirst();
@@ -302,11 +304,14 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       onSynced?.call();
       return true;
     } on ApiException catch (e) {
-      if (e.isUpgradeRequired) {
+      // MS-05: a 426 seen by the client on another call of this cycle (e.g. the
+      // token refresh after a 401) closed the gate: whatever error reached the
+      // engine, the cycle ends as « update the app », never as a failure.
+      if (e.isUpgradeRequired || (versionGate.required && !e.isNetwork && !e.isRetryLater)) {
         // MS-05: not a failure of the data. No back-off retry: the periodic timer,
         // the network coming back and the app resuming send the probe.
         _endBusyStreak();
-        await versionGate.requireFromDetails(e.details);
+        if (e.isUpgradeRequired) await versionGate.requireFromDetails(e.details);
         lastError = null;
         phase = SyncPhase.upgradeRequired;
         _failures = 0;
@@ -420,6 +425,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
           await db.markPushed(entry.entity, id, entry.clientRev, version, serverData: merged);
         }
       }
+      Map<String, dynamic>? versionRefused;
       for (final r in ApiClient.asList(res['rejected'])) {
         final id = r['id']?.toString();
         final entry = byId[id];
@@ -427,12 +433,21 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         handled.add(id);
         final error = r['error'];
         final details = error is Map ? error['details'] : null;
+        if (details is Map && details['rule'] == VersionGate.rule) {
+          // MS-05: this version is refused, not the change: kept as is, never counted.
+          versionRefused = Map<String, dynamic>.from(details);
+          continue;
+        }
         if (details is Map && details['rule'] == 'DELETED') {
           // Deleted by the owner (409 DELETED): the local copy goes, the change is shown as refused for good.
           await db.markDeletedOnServer(entry.seq, entry.entity, id, S(session.language).t('rejected_deleted'));
           continue;
         }
         await db.markRejected(entry.seq, rejectionText(error));
+      }
+      if (versionRefused != null) {
+        await versionGate.requireFromDetails(versionRefused);
+        throw _versionRefused();
       }
       // Anything the server did not mention: count an attempt; stop if no progress.
       final unhandled = chunk.where((e) => !handled.contains(e.entityId)).toList();
@@ -706,13 +721,17 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     if (due(await db.getKv(_kLastMe), const Duration(hours: 6))) {
-      final me = await api.get('/me');
-      await session.applyMe(me);
-      if (me['entitlements'] is Map) {
-        await entitlements.update(Map<String, dynamic>.from(me['entitlements'] as Map));
-      }
-      await db.setKv(_kLastMe, now.toUtc().toIso8601String());
+      await _applyMe(await api.get('/me'), now);
     }
+  }
+
+  /// Applies a `GET /me` answer (profile, entitlements) and records when it was read.
+  Future<void> _applyMe(Map<String, dynamic> me, DateTime at) async {
+    await session.applyMe(me);
+    if (me['entitlements'] is Map) {
+      await entitlements.update(Map<String, dynamic>.from(me['entitlements'] as Map));
+    }
+    await db.setKv(_kLastMe, at.toUtc().toIso8601String());
   }
 }
 
