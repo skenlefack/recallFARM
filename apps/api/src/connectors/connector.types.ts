@@ -78,10 +78,20 @@ export interface SmsRetrySpec {
 export interface SmsSendSpec extends RequestSpec {
   /**
    * Paths read in the response. A cost is kept only with a currency (`currency` path, or `cost.currency`).
-   * `segments`: number of SMS parts billed by the provider. `error_code`: provider error code of a refusal,
-   * kept after the HTTP code (`http_400:INVALID_PHONE_NUMBER`).
+   * `segments`: number of SMS parts billed by the provider. `error_code`: provider error code of a refusal (or of an
+   * unknown outcome), kept after the HTTP code (`http_400:INVALID_PHONE_NUMBER`, `http_200:FAILED` for a 2xx whose
+   * `success` check failed); a list of paths is read in order, the first short identifier wins.
+   * `error_message_paths`: paths of the provider's free-text reason, read in order on a refusal; the first text found
+   * is masked (secrets, number, text), cut to 200 characters, returned as `error_message` and logged, never stored.
    */
-  result?: { ref?: JsonPath; cost_minor?: JsonPath; currency?: JsonPath; segments?: JsonPath; error_code?: JsonPath };
+  result?: {
+    ref?: JsonPath;
+    cost_minor?: JsonPath;
+    currency?: JsonPath;
+    segments?: JsonPath;
+    error_code?: JsonPath | JsonPath[];
+    error_message_paths?: JsonPath[];
+  };
   retry?: SmsRetrySpec;
   /**
    * HTTP codes whose outcome is unknown: the message may have left (e.g. 409 "idempotency key already
@@ -130,6 +140,24 @@ export interface SmsSpec {
   inbound?: { from: JsonPath; text: JsonPath };
   /** Mapping of a delivery report (POST or GET /v1/connectors/:name/dlr; WhatsApp: ?channel=whatsapp). */
   dlr?: { ref: JsonPath; status: JsonPath; status_map: Record<string, 'delivre' | 'echoue' | 'envoye'>; error?: JsonPath };
+}
+
+/**
+ * E-mail channel of a connector (ADR-002): same request model, retry policy and refusal reading as `sms.send`
+ * (`result.ref`, `result.error_code`, `result.error_message_paths`, `retry`, `unknown_http`); `segments`, `cost_minor`
+ * and `currency` are refused (no per-part billing for an e-mail). Template variables: {{to}} (address), {{subject}},
+ * {{text}} (all three required in what is sent), {{from}} and {{message_id}}; `retry` needs `idempotent: true`. The code
+ * knows only "email", never a provider.
+ */
+export interface EmailSpec {
+  send: SmsSendSpec;
+  /** Sender address sent as {{from}}; default: EMAIL_FROM. */
+  from?: string;
+  /**
+   * true only when the provider documents de-duplication on the field carrying {{message_id}}: required for `send.retry`
+   * (an e-mail retried without it can arrive twice). Postmark documents none: no retry.
+   */
+  idempotent?: boolean;
 }
 
 /** Scalar value written for {{continue}} in a USSD response (e.g. true/false, "CON"/"END", "FC"/"FB"). */
@@ -251,6 +279,7 @@ export interface ConnectorSpec {
   inbound_auth?: InboundAuthSpec;
   sms?: SmsSpec;
   whatsapp?: SmsSpec;
+  email?: EmailSpec;
   ussd?: UssdSpec;
   payment?: PaymentSpec;
 }
@@ -261,6 +290,7 @@ export interface ProvidersConfig {
   routing?: {
     sms?: string;
     whatsapp?: string;
+    email?: string;
     ussd?: string;
     payment?: Record<string, string>;
   };

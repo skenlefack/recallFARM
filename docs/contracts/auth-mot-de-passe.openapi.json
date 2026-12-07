@@ -1,0 +1,1979 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "RecallFarm : connexion par mot de passe (D-13)",
+    "version": "0.1.1",
+    "description": "Fragment de contrat (contrat d abord) : connexion par numero ou e-mail + mot de passe, inscription confirmee par lien e-mail, mot de passe oublie, changement connecte, adresse ajoutee depuis l application. Decision D-13 (docs/plan/decisions/D-13-connexion-mot-de-passe.md), ADR-020. Erreurs : { error: { code, message, fields?, details? } }, regles dans details.rule. Fusion dans apps/api/openapi.json : par export-openapi.ts (mergeFragment) une fois les routes implementees (BE-MDP-03) ; jusque-la apps/api/openapi.json ne les porte pas (le controle CI « Contrat OpenAPI a jour » regenere ce fichier depuis le code)."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "tags": [
+    {
+      "name": "auth"
+    },
+    {
+      "name": "me"
+    }
+  ],
+  "paths": {
+    "/v1/auth/login": {
+      "post": {
+        "operationId": "Auth_login",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "summary": "Se connecter avec un numero ou une adresse e-mail et un mot de passe",
+        "description": "Identifiant = numero E.164 ou adresse e-mail. Limites verifiees AVANT le hachage. Un seul calcul scrypt par requete dans tous les cas (hache du compte, de l inscription en attente, ou hache factice) : meme duree. 401 AUTH-INVALID-CREDENTIALS identique pour un compte inconnu, un mot de passe faux et un compte sans mot de passe. Seul un mot de passe juste revele un etat (403). Connexion permise si le compte est actif et que email_verified_at OU phone_verified_at est pose. Succes : compteurs AUTH-L01 de ce couple effaces, last_active_at mis a jour, re-hachage si les parametres ont change, ligne d audit. Reponse = celle de /v1/auth/otp/verify.",
+        "x-rate-limits": {
+          "source": "docs/adr/ADR-020-mots-de-passe-et-liens-par-e-mail.md (L) : cles Redis = HMAC de l identifiant normalise, independantes de l existence du compte, controlees avant le hachage",
+          "per_identifier_ip": "AUTH-L01 : 5 echecs / 15 min par identifiant + IP (IPv4 ou /64)",
+          "per_identifier": "AUTH-L02 : 10 echecs / 15 min par identifiant toutes IP, puis verrou 15, 30, 60 min (jamais plus)",
+          "per_ip": "AUTH-L03 : 20 echecs / 15 min et 100 / 24 h par IP",
+          "per_ip_prefix": "AUTH-L04 : 200 echecs / h par prefixe /24 ou /48",
+          "hashing": "AUTH-L05 : 2 calculs simultanes par processus, file de 20, sinon AUTH-BUSY"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Connecte.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokensView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "AUTH-INVALID-CREDENTIALS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidCredentialsErrorView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Seulement apres un mot de passe juste : inscription non confirmee ou compte inactif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EmailUnverifiedErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AccountInactiveErrorView"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (fields.identifier, fields.password) : forme seulement, jamais la politique.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite atteinte (meme reponse que le compte existe ou non).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/register": {
+      "post": {
+        "operationId": "Auth_register",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "summary": "S inscrire (telephone, e-mail, mot de passe) : lien de confirmation par e-mail",
+        "description": "Remplace POST /v1/auth/signup et ses etapes (inscription-essai 0.3.0, D-13 I-2). Cree ou rejoue une demande signup_requests identifiee par id (idempotence ; meme id et meme corps hors mot de passe : meme reponse, aucun renvoi ; autre corps : 409 SIGNUP-IDEMPOTENCY). Le mot de passe est controle (politique) puis hache ; aucune ligne users avant la confirmation, la demande n occupe ni le numero ni l adresse. Reponse 202 identique dans tous les cas : adresse deja inscrite (e-mail auth_account_exists au lieu du lien), numero deja inscrit (lien envoye ; revele au clic, 409 SIGNUP-PHONE-TAKEN), limites par identifiant. Consentements gardes avec la demande et enregistres a la creation du compte (EF-CON-01).",
+        "x-rate-limits": {
+          "source": "ADR-018 et SEC-01 : SIG-L01 a SIG-L12 (numero, tranche, adresse, domaine, IP, prefixe, budget e-mail) ; AUTH-L05 pour le hachage",
+          "note": "Aucun SMS a l inscription : SIG-L13 a L20 sans objet ici."
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Lien envoye (ou demande rejouee).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterAcceptedView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SIGNUP-IDEMPOTENCY.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupIdempotencyErrorView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (fields.phone, fields.email, fields.consents ; SIGNUP-COUNTRY) ou AUTH-PASSWORD-POLICY.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PasswordPolicyErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "SIGNUP-RATE ou AUTH-BUSY.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SignupRateLimitedErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/email/verify": {
+      "post": {
+        "operationId": "Auth_verifyEmail",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "summary": "Confirmer une adresse par le jeton du lien",
+        "description": "Consomme le jeton (usage unique, atomique). Inscription : cree le compte (phone_verified_at nul, email_verified_at pose, consentements enregistres), demarre l essai si l empreinte du numero et de l adresse n a jamais eu d essai (ADR-018), sinon trial = essai_deja_utilise ; adresse posee sans preuve sur un autre compte : retiree de cet autre compte (journal) et gardee ici (Q-ESSAI-23). Changement d adresse (POST /v1/me/email) : users.email remplacee et email_verified_at pose. Aucune session ouverte.",
+        "x-rate-limits": {
+          "source": "docs/adr/ADR-020-mots-de-passe-et-liens-par-e-mail.md (L) : cles Redis = HMAC de l identifiant normalise, independantes de l existence du compte, controlees avant le hachage",
+          "invalid_per_ip": "AUTH-L09 : 20 liens invalides / h par IP"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkTokenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Adresse confirmee.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailVerifiedView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SIGNUP-PHONE-TAKEN ou SIGNUP-EMAIL-TAKEN (le jeton est consomme).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupConflictErrorView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "AUTH-LINK-INVALID, ou VALIDATION_ERROR sur la forme du jeton.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LinkInvalidErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite atteinte (meme reponse que le compte existe ou non).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/email/resend": {
+      "post": {
+        "operationId": "Auth_resendEmail",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "summary": "Renvoyer le lien de confirmation d une inscription en attente",
+        "description": "Reponse identique dans tous les cas (pas d inscription en attente, deja confirmee, limite atteinte). Si une inscription en attente correspond a l identifiant : nouveau lien a son adresse, anciens liens revoques.",
+        "x-rate-limits": {
+          "source": "docs/adr/ADR-020-mots-de-passe-et-liens-par-e-mail.md (L) : cles Redis = HMAC de l identifiant normalise, independantes de l existence du compte, controlees avant le hachage",
+          "per_identifier": "AUTH-L07 : 3 / h et 5 / 24 h par identifiant (au-dela : 202 identique, rien n est envoye)",
+          "per_ip": "AUTH-L07 : 10 / h par IP (429)",
+          "email_budget": "SIG-L12"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentifierDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Toujours la meme reponse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (forme).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite atteinte (meme reponse que le compte existe ou non).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/password/forgot": {
+      "post": {
+        "operationId": "Auth_forgotPassword",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "summary": "Recevoir un lien de reinitialisation par e-mail",
+        "description": "Reponse identique dans tous les cas : compte inconnu, sans adresse, inactif, limite par identifiant atteinte, connecteur e-mail absent. Un lien part seulement a l adresse d un compte actif (verifiee, ou posee par l exploitation : accounts:set-email) ; un numero donne aussi l adresse de son compte. Nouveau lien : les liens de reinitialisation precedents sont revoques. Texte de l ecran : « Si un compte correspond et qu il a une adresse e-mail, un lien vient d y etre envoye. »",
+        "x-rate-limits": {
+          "source": "docs/adr/ADR-020-mots-de-passe-et-liens-par-e-mail.md (L) : cles Redis = HMAC de l identifiant normalise, independantes de l existence du compte, controlees avant le hachage",
+          "per_identifier": "AUTH-L07 : 3 / h et 5 / 24 h par identifiant (au-dela : 202 identique, rien n est envoye)",
+          "per_ip": "AUTH-L07 : 10 / h par IP (429)",
+          "email_budget": "SIG-L12"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentifierDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Toujours la meme reponse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR (forme).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite atteinte (meme reponse que le compte existe ou non).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/password/reset": {
+      "post": {
+        "operationId": "Auth_resetPassword",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "summary": "Choisir un nouveau mot de passe avec le jeton du lien",
+        "description": "Politique controlee AVANT la consommation du jeton (un refus garde le lien utilisable). Puis, en une transaction : jeton consomme, password_hash et password_changed_at poses, autres jetons de reinitialisation revoques, tous les refresh_tokens revoques, email_verified_at pose si le lien est parti par e-mail a l adresse actuelle du compte (pas pour un lien de la commande d exploitation), audit. Ensuite : compteurs AUTH-L01 et L02 des identifiants du compte effaces, e-mail auth_password_changed. Aucune session ouverte.",
+        "x-rate-limits": {
+          "source": "docs/adr/ADR-020-mots-de-passe-et-liens-par-e-mail.md (L) : cles Redis = HMAC de l identifiant normalise, independantes de l existence du compte, controlees avant le hachage",
+          "invalid_per_ip": "AUTH-L09 : 20 liens invalides / h par IP",
+          "hashing": "AUTH-L05"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mot de passe change ; se connecter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordResetView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "AUTH-LINK-INVALID, AUTH-PASSWORD-POLICY, ou VALIDATION_ERROR (forme).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LinkInvalidErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PasswordPolicyErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite atteinte (meme reponse que le compte existe ou non).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/password": {
+      "post": {
+        "operationId": "Me_changePassword",
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Changer (ou creer) son mot de passe",
+        "description": "Compte avec mot de passe : current_password obligatoire. Compte sans mot de passe (ancien compte mobile cree par code SMS) : current_password absent, permis seulement si le jeton d acces vient d une connexion de moins de 15 min (claim auth_time ; sinon 403 AUTH-REAUTH-REQUIRED). Effets : ceux de /v1/auth/password/reset (x-sessions), puis une nouvelle paire de jetons pour l appareil courant. Permis en lecture seule (@AllowWhenReadOnly).",
+        "x-rate-limits": {
+          "source": "docs/adr/ADR-020-mots-de-passe-et-liens-par-e-mail.md (L) : cles Redis = HMAC de l identifiant normalise, independantes de l existence du compte, controlees avant le hachage",
+          "per_account": "AUTH-L06 : 5 echecs / 15 min par compte",
+          "hashing": "AUTH-L05"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mot de passe change ; les autres sessions sont fermees.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokensView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide, ou emis avant le dernier changement de mot de passe.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AUTH-CURRENT-PASSWORD ou AUTH-REAUTH-REQUIRED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CurrentPasswordErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ReauthRequiredErrorView"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "AUTH-PASSWORD-POLICY, AUTH-NO-PASSWORD, ou VALIDATION_ERROR.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PasswordPolicyErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NoPasswordErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite atteinte (meme reponse que le compte existe ou non).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/email": {
+      "post": {
+        "operationId": "Me_changeEmail",
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ajouter ou changer son adresse e-mail (lien de confirmation)",
+        "description": "Envoie un lien a la nouvelle adresse ; l adresse actuelle reste en place jusqu au clic (POST /v1/auth/email/verify, status adresse_confirmee). Reponse identique que l adresse soit libre ou deja prise (adresse verifiee d un autre compte : e-mail auth_account_exists a cette adresse, rien ne change). current_password obligatoire si le compte a un mot de passe (403 AUTH-CURRENT-PASSWORD). Permis en lecture seule. Phase mobile (D-13).",
+        "x-rate-limits": {
+          "source": "docs/adr/ADR-020-mots-de-passe-et-liens-par-e-mail.md (L) : cles Redis = HMAC de l identifiant normalise, independantes de l existence du compte, controlees avant le hachage",
+          "per_account": "AUTH-L07 : 3 / h et 5 / 24 h par compte",
+          "email_budget": "SIG-L12"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeEmailDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Toujours la meme reponse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide, ou emis avant le dernier changement de mot de passe.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AUTH-CURRENT-PASSWORD.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentPasswordErrorView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR, AUTH-NO-PASSWORD.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/NoPasswordErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite atteinte (meme reponse que le compte existe ou non).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/otp/request": {
+      "post": {
+        "operationId": "Auth_request",
+        "tags": [
+          "auth"
+        ],
+        "x-existing": true,
+        "deprecated": true,
+        "summary": "Demander un code (deprecie, D-13)",
+        "description": "Inchange pour les applications deja installees. Deprecie : les interfaces n affichent plus de connexion par code. Canal email coupe (OTP_EMAIL_ENABLED=false) des que les administrateurs ont un mot de passe. Rien n est envoye pour un numero dont le compte a phone_verified_at nul (reponse identique). Retrait : x-otp-deprecation.",
+        "responses": {
+          "200": {
+            "description": "Toujours { sent: true }."
+          }
+        }
+      }
+    },
+    "/v1/auth/otp/verify": {
+      "post": {
+        "operationId": "Auth_verify",
+        "tags": [
+          "auth"
+        ],
+        "x-existing": true,
+        "deprecated": true,
+        "summary": "Verifier un code (deprecie, D-13)",
+        "description": "Inchange pour les applications deja installees ; la reponse 200 est decrite ici (AuthTokensView). Un code ne connecte jamais un compte dont phone_verified_at est nul (401 identique a un code faux). Le jeton d acces emis porte auth_time (permet « Creer mon mot de passe » dans les 15 min). Apres le retrait : 422 AUTH-OTP-RETIRED.",
+        "responses": {
+          "200": {
+            "description": "Connecte.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokensView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "AUTH-OTP-RETIRED (apres le retrait seulement).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtpRetiredErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ErrorDetailView": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "description": "Identique a apps/api/openapi.json (apps/api/src/common/errors.ts).",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "UNAUTHENTICATED",
+              "FORBIDDEN",
+              "PLAN_REQUIRED",
+              "NOT_FOUND",
+              "CONFLICT",
+              "VALIDATION_ERROR",
+              "BUSINESS_RULE",
+              "QUOTA_EXCEEDED",
+              "RATE_LIMITED",
+              "SERVER_ERROR"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Regle (rule) et donnees utiles au client"
+          }
+        }
+      },
+      "ErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetailView"
+          }
+        }
+      },
+      "IdentifierString": {
+        "type": "string",
+        "maxLength": 254,
+        "pattern": "^(\\+[1-9][0-9]{7,14}|[^\\s@]+@[^\\s@]+\\.[^\\s@]+)$",
+        "description": "Numero au format E.164 (le formulaire compose l indicatif depuis GET /v1/countries ; aucun pays n est suppose) OU adresse e-mail. Normalisation serveur : normalisePhone pour un numero ; espaces retires et minuscules pour une adresse (recherche par lower(email), index users_email_lower_uq)."
+      },
+      "PasswordString": {
+        "type": "string",
+        "format": "password",
+        "writeOnly": true,
+        "minLength": 8,
+        "maxLength": 128,
+        "description": "Nouveau mot de passe (ADR-020 P) : 8 a 128 caracteres (points de code apres NFKC, 512 octets au plus), aucune regle de composition, espaces admis, rien n est tronque. Refuse s il figure dans mots-de-passe-courants.json ou s il est egal au numero ou a l adresse : 422 AUTH-PASSWORD-POLICY."
+      },
+      "LoginPasswordString": {
+        "type": "string",
+        "format": "password",
+        "writeOnly": true,
+        "minLength": 1,
+        "maxLength": 128,
+        "description": "Mot de passe a verifier : la politique ne s applique pas a la connexion (un mot de passe faux ou ancien rend 401, jamais 422)."
+      },
+      "LoginDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "identifier",
+          "password"
+        ],
+        "properties": {
+          "identifier": {
+            "$ref": "#/components/schemas/IdentifierString"
+          },
+          "password": {
+            "$ref": "#/components/schemas/LoginPasswordString"
+          }
+        }
+      },
+      "AuthTokensView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "access_token",
+          "refresh_token",
+          "token_type",
+          "expires_in",
+          "user"
+        ],
+        "description": "Meme reponse que POST /v1/auth/otp/verify (AuthService.issue) : jeton d acces JWT (JWT_ACCESS_TTL), jeton de rafraichissement (JWT_REFRESH_TTL, table refresh_tokens), profil.",
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "refresh_token": {
+            "type": "string"
+          },
+          "token_type": {
+            "const": "Bearer"
+          },
+          "expires_in": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "user": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "additionalProperties": true,
+            "description": "Meme objet que GET /v1/me (profil, memberships, entitlements), avec has_password, email_verified, phone_verified (x-changes-to-existing)."
+          }
+        }
+      },
+      "RequiredConsentDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "granted",
+          "text_version"
+        ],
+        "properties": {
+          "granted": {
+            "const": true,
+            "description": "Les CGU et la politique de confidentialite doivent etre acceptees (EF-CON-01)."
+          },
+          "text_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "Valeur version rendue par GET /v1/legal/texts."
+          }
+        }
+      },
+      "ConsentChoiceDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "granted",
+          "text_version"
+        ],
+        "properties": {
+          "granted": {
+            "type": "boolean"
+          },
+          "text_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        }
+      },
+      "RegisterConsentsDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cgu_confidentialite"
+        ],
+        "description": "Inchange depuis inscription-essai 0.3.0 (SignupConsentsDto) : cases separees (E03, loi 2024/017), seules les CGU sont obligatoires, enregistrees (channel web) a la creation du compte.",
+        "properties": {
+          "cgu_confidentialite": {
+            "$ref": "#/components/schemas/RequiredConsentDto"
+          },
+          "messages_sms": {
+            "$ref": "#/components/schemas/ConsentChoiceDto"
+          },
+          "messages_whatsapp": {
+            "$ref": "#/components/schemas/ConsentChoiceDto"
+          },
+          "surveillance_agregats": {
+            "$ref": "#/components/schemas/ConsentChoiceDto"
+          }
+        }
+      },
+      "RegisterDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "phone",
+          "email",
+          "password",
+          "consents"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "UUID v4 cree par le client a l envoi du formulaire, reutilise pour toute relance reseau (idempotence). Le client en cree un nouveau des qu un champ change."
+          },
+          "phone": {
+            "type": "string",
+            "pattern": "^\\+[1-9][0-9]{7,14}$",
+            "example": "+237690000001",
+            "description": "E.164 (motif E164 de apps/api/src/common/text.ts) ; le pays du compte est celui de l indicatif dans les packs pays publies (sinon 422 SIGNUP-COUNTRY). Numero NON prouve (aucun SMS) : phone_verified_at reste nul."
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254,
+            "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+          },
+          "password": {
+            "$ref": "#/components/schemas/PasswordString"
+          },
+          "full_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "locale": {
+            "enum": [
+              "fr",
+              "en"
+            ],
+            "description": "Langue des messages (defaut fr)."
+          },
+          "consents": {
+            "$ref": "#/components/schemas/RegisterConsentsDto"
+          }
+        }
+      },
+      "RegisterAcceptedView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "expires_in_s",
+          "retry_after_s"
+        ],
+        "description": "Meme forme et memes valeurs quel que soit l etat du numero et de l adresse (aucun oracle).",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "const": "lien_envoye"
+          },
+          "expires_in_s": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Validite du lien de confirmation (86 400 s)."
+          },
+          "retry_after_s": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Attente avant un renvoi (POST /v1/auth/email/resend)."
+          },
+          "dev_link": {
+            "type": "string",
+            "description": "Hors production seulement (AUTH_DEV_ECHO_LINKS, arret au demarrage en production), et seulement si un lien a reellement ete emis."
+          }
+        }
+      },
+      "LinkTokenDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "32 octets aleatoires en base64url sans remplissage, lus par la page dans le fragment #t= du lien."
+          }
+        }
+      },
+      "EmailVerifiedView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "trial"
+        ],
+        "description": "Aucun jeton de session : l utilisateur se connecte ensuite avec son mot de passe (un scanner de liens ne recoit jamais de session).",
+        "properties": {
+          "status": {
+            "enum": [
+              "compte_cree",
+              "adresse_confirmee"
+            ],
+            "description": "compte_cree : inscription confirmee, compte cree ; adresse_confirmee : changement d adresse d un compte existant (POST /v1/me/email)."
+          },
+          "trial": {
+            "enum": [
+              "essai_demarre",
+              "essai_deja_utilise",
+              null
+            ],
+            "description": "compte_cree seulement (sinon null) : essai demarre selon l objet de pack trial (ADR-018), ou deja utilise par ce numero ou cette adresse (trial_grants) : compte en lecture seule, paiement propose."
+          }
+        }
+      },
+      "IdentifierDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "identifier"
+        ],
+        "properties": {
+          "identifier": {
+            "$ref": "#/components/schemas/IdentifierString"
+          }
+        }
+      },
+      "SentView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sent",
+          "retry_after_s"
+        ],
+        "description": "Meme forme et memes valeurs dans tous les cas : compte inconnu, sans adresse, limite par identifiant atteinte, connecteur e-mail absent.",
+        "properties": {
+          "sent": {
+            "const": true,
+            "description": "Toujours true."
+          },
+          "retry_after_s": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Secondes avant de proposer un nouvel envoi."
+          },
+          "dev_link": {
+            "type": "string",
+            "description": "Hors production seulement (AUTH_DEV_ECHO_LINKS), si un lien a reellement ete emis."
+          }
+        }
+      },
+      "PasswordResetDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "password"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "password": {
+            "$ref": "#/components/schemas/PasswordString"
+          }
+        }
+      },
+      "PasswordResetView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "mot_de_passe_change"
+          }
+        }
+      },
+      "ChangePasswordDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "new_password"
+        ],
+        "properties": {
+          "current_password": {
+            "$ref": "#/components/schemas/LoginPasswordString",
+            "description": "Obligatoire si le compte a deja un mot de passe."
+          },
+          "new_password": {
+            "$ref": "#/components/schemas/PasswordString"
+          }
+        }
+      },
+      "ChangeEmailDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254,
+            "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+          },
+          "current_password": {
+            "$ref": "#/components/schemas/LoginPasswordString",
+            "description": "Obligatoire si le compte a un mot de passe (une session volee ne detourne pas l adresse de recuperation)."
+          }
+        }
+      },
+      "InvalidCredentialsErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Une seule erreur pour compte inconnu, mot de passe faux et compte sans mot de passe. Message : « Identifiant ou mot de passe incorrect. Pas encore de mot de passe ? Utilisez « Mot de passe oublie ». »",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "UNAUTHENTICATED"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-INVALID-CREDENTIALS"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "EmailUnverifiedErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Mot de passe juste mais inscription pas encore confirmee : proposer POST /v1/auth/email/resend.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "FORBIDDEN"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-EMAIL-UNVERIFIED"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "AccountInactiveErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Mot de passe juste, compte suspendu ou cloture.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "FORBIDDEN"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-ACCOUNT-INACTIVE"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "CurrentPasswordErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Mot de passe actuel incorrect (403 et non 401 : la session reste valide).",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "FORBIDDEN"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-CURRENT-PASSWORD"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ReauthRequiredErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Premier mot de passe sans ancien : la session doit venir d une connexion de moins de 15 min (claim auth_time) ; se reconnecter.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "FORBIDDEN"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-REAUTH-REQUIRED"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "NoPasswordErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "current_password fourni alors que le compte n a pas de mot de passe.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-NO-PASSWORD"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "LinkInvalidErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Une seule regle pour un lien inconnu, expire, deja utilise ou revoque. Message : « Ce lien n est plus valable. Demandez-en un nouveau. »",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-LINK-INVALID"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "OtpRetiredErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Apres le retrait des codes (AUTH_OTP_LOGIN=off, x-otp-deprecation). Message : « Mettez a jour l application pour vous connecter avec votre mot de passe. »",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-OTP-RETIRED"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "PasswordPolicyErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Mot de passe refuse par la politique (x-password-policy). fields porte le champ (password ou new_password).",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "VALIDATION_ERROR"
+              },
+              "message": {
+                "type": "string"
+              },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule",
+                  "reason"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "AUTH-PASSWORD-POLICY"
+                  },
+                  "reason": {
+                    "enum": [
+                      "too_short",
+                      "too_long",
+                      "too_common",
+                      "contains_identifier"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "SignupConflictErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Revele seulement au clic du lien (preuve de l adresse) : numero deja inscrit, ou adresse verifiee entre-temps sur un autre compte.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "enum": [
+                      "SIGNUP-PHONE-TAKEN",
+                      "SIGNUP-EMAIL-TAKEN"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "SignupIdempotencyErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Meme id, autre corps (empreinte hors mot de passe).",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "SIGNUP-IDEMPOTENCY"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "AuthRateLimitedErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "AUTH-RATE : limites AUTH-L01 a L09 ; AUTH-BUSY : file de hachage pleine (AUTH-L05).",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "RATE_LIMITED"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule",
+                  "retry_after_s"
+                ],
+                "properties": {
+                  "rule": {
+                    "enum": [
+                      "AUTH-RATE",
+                      "AUTH-BUSY"
+                    ]
+                  },
+                  "retry_after_s": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Secondes avant de reessayer."
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "SignupRateLimitedErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Limites SIG-L01 a L12 d ADR-018 (SEC-01).",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "RATE_LIMITED"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule",
+                  "retry_after_s"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "SIGNUP-RATE"
+                  },
+                  "retry_after_s": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Secondes avant de reessayer."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  },
+  "x-password-policy": {
+    "min_length": 8,
+    "max_length": 128,
+    "max_bytes": 512,
+    "length_unit": "points de code apres NFKC",
+    "normalisation": "NFKC",
+    "composition_rules": false,
+    "expiry": false,
+    "truncation": false,
+    "denylist": "mots-de-passe-courants.json",
+    "denylist_compare": "NFKC puis minuscules, egalite stricte",
+    "refuse_identifiers": [
+      "numero E.164",
+      "numero sans +",
+      "adresse e-mail",
+      "partie locale de l adresse si 4 caracteres ou plus"
+    ],
+    "reasons": [
+      "too_short",
+      "too_long",
+      "too_common",
+      "contains_identifier"
+    ],
+    "applies_to": [
+      "POST /v1/auth/register",
+      "POST /v1/auth/password/reset",
+      "POST /v1/me/password"
+    ],
+    "not_applied_at_login": true,
+    "client_hint": "Le web et le mobile repetent la regle et peuvent embarquer la liste pour aider ; le serveur decide.",
+    "future": "Complement par pays possible par un objet de pack (jamais en dur), hors de ce lot."
+  },
+  "x-password-hashing": {
+    "algorithm": "scrypt",
+    "dependency": "node:crypto",
+    "ln": 15,
+    "r": 8,
+    "p": 3,
+    "salt_bytes": 16,
+    "key_bytes": 32,
+    "maxmem_bytes": 67108864,
+    "input": "NFKC",
+    "format": "$scrypt$v=1$ln=<log2 N>,r=<r>,p=<p>$<sel base64 sans remplissage>$<hache base64 sans remplissage>",
+    "format_pattern": "^\\$scrypt\\$v=1\\$ln=\\d{1,2},r=\\d{1,2},p=\\d{1,2}\\$[A-Za-z0-9+/]{22}\\$[A-Za-z0-9+/]{43}$",
+    "compare": "timingSafeEqual",
+    "rehash_on_login": true,
+    "configurable_bounds": {
+      "ln": [
+        14,
+        17
+      ]
+    },
+    "pepper": false,
+    "dummy_hash_for_unknown": true,
+    "concurrency": {
+      "per_process": 2,
+      "queue": 20,
+      "overflow_rule": "AUTH-BUSY",
+      "uv_threadpool_size": 8
+    },
+    "latency_objective": "p95 < 800 ms pour login, register, password/reset, me/password (ecart ecrit a l objectif general de 300 ms) ; parametres confirmes par mesure sur le serveur de production (BE-MDP-02). Mesure de l architecte sur un poste de developpement : ~280 ms par calcul."
+  },
+  "x-link-tokens": {
+    "entropy_bytes": 32,
+    "encoding": "base64url",
+    "storage": "sha256",
+    "single_use": true,
+    "consume": "UPDATE ... WHERE consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now() RETURNING",
+    "ttl_s": {
+      "email_verify": 86400,
+      "password_reset_email": 3600,
+      "password_reset_operator_default": 1800,
+      "password_reset_operator_min": 300,
+      "password_reset_operator_max": 3600
+    },
+    "revoke_previous_same_purpose": true,
+    "session_on_verify": false,
+    "never_logged": true,
+    "purge_after_days": 7,
+    "pages": {
+      "email_verify": "{PUBLIC_APP_URL}/compte/confirmer#t={token}",
+      "password_reset": "{PUBLIC_APP_URL}/compte/nouveau-mot-de-passe#t={token}"
+    },
+    "page_behaviour": "La page lit le jeton dans le fragment, l efface de la barre d adresse (history.replaceState), puis le poste a l API ; confirmer : envoi automatique au chargement ; reinitialiser : envoi avec le nouveau mot de passe."
+  },
+  "x-sessions": {
+    "on_password_change": {
+      "set_password_changed_at": true,
+      "revoke_all_refresh_tokens": true,
+      "reject_access_tokens_issued_before": true,
+      "revoke_other_reset_tokens": true,
+      "clear_login_limits": true,
+      "notify_email": true,
+      "audit": true
+    },
+    "guard": "JwtAuthGuard (common/auth.ts) relit deja users : refuse 401 si iat < floor(password_changed_at en secondes).",
+    "me_password_returns_new_pair": true,
+    "auth_time": "Claim auth_time (secondes) dans les jetons d acces emis par login et otp/verify ; absent des jetons emis par /auth/refresh."
+  },
+  "x-rate-limits-auth": {
+    "keys": "hmac_of_normalised_identifier",
+    "depends_on_account_existence": false,
+    "checked_before_hashing": true,
+    "cleared_by_password_reset": true,
+    "max_lock_minutes": 60,
+    "AUTH-L01": {
+      "scope": "identifiant + IP (IPv4 ou /64)",
+      "failures": 5,
+      "window_min": 15
+    },
+    "AUTH-L02": {
+      "scope": "identifiant, toutes IP",
+      "failures": 10,
+      "window_min": 15,
+      "lock_minutes": [
+        15,
+        30,
+        60
+      ],
+      "levels_reset_after_h": 24
+    },
+    "AUTH-L03": {
+      "scope": "IP (IPv4 ou /64)",
+      "failures": [
+        20,
+        100
+      ],
+      "windows": [
+        "15 min",
+        "24 h"
+      ]
+    },
+    "AUTH-L04": {
+      "scope": "prefixe /24 ou /48",
+      "failures": 200,
+      "window_min": 60
+    },
+    "AUTH-L05": {
+      "scope": "processus",
+      "concurrent_hashes": 2,
+      "queue": 20,
+      "rule": "AUTH-BUSY",
+      "retry_after_s": 5
+    },
+    "AUTH-L06": {
+      "scope": "compte (POST /v1/me/password, DELETE /v1/me)",
+      "failures": 5,
+      "window_min": 15
+    },
+    "AUTH-L07": {
+      "scope": "identifiant ou compte (forgot, resend, me/email) ; IP",
+      "per_identifier": [
+        3,
+        5
+      ],
+      "windows": [
+        "1 h",
+        "24 h"
+      ],
+      "per_ip_per_hour": 10,
+      "over_identifier_limit": "202 identique, rien n est envoye"
+    },
+    "AUTH-L08": {
+      "scope": "register",
+      "reference": "SIG-L01 a SIG-L12 (ADR-018, SEC-01)"
+    },
+    "AUTH-L09": {
+      "scope": "IP (email/verify, password/reset)",
+      "invalid_links": 20,
+      "window_min": 60
+    },
+    "accepted_risk": "Un tiers qui connait l identifiant peut gener la connexion d un compte au plus 60 min par serie (AUTH-L02) ; le titulaire en sort toujours par Mot de passe oublie."
+  },
+  "x-emails": {
+    "sender": "no-reply@recallfarm.com (D-11 point 12), connecteur e-mail ADR-002 (Postmark) ; aucune donnee autre que l adresse et le texte ; aucun e-mail reel avant le feu vert ecrit du PO (D-11 point 14). Modeles de pack possibles plus tard ; ces textes sont les replis du code.",
+    "auth_email_verify": {
+      "fr": {
+        "subject": "Confirmez votre adresse RecallFarm",
+        "text": "Bonjour, pour activer votre compte RecallFarm, ouvrez ce lien dans les 24 heures : {{link}}\nSi vous n'avez rien demandé, ignorez ce message."
+      },
+      "en": {
+        "subject": "Confirm your RecallFarm address",
+        "text": "Hello, to activate your RecallFarm account, open this link within 24 hours: {{link}}\nIf you did not ask for it, ignore this message."
+      }
+    },
+    "auth_email_change": {
+      "fr": {
+        "subject": "Confirmez votre nouvelle adresse RecallFarm",
+        "text": "Bonjour, pour utiliser cette adresse avec votre compte RecallFarm, ouvrez ce lien dans les 24 heures : {{link}}\nSi vous n'avez rien demandé, ignorez ce message."
+      },
+      "en": {
+        "subject": "Confirm your new RecallFarm address",
+        "text": "Hello, to use this address with your RecallFarm account, open this link within 24 hours: {{link}}\nIf you did not ask for it, ignore this message."
+      }
+    },
+    "auth_password_reset": {
+      "fr": {
+        "subject": "Choisissez un nouveau mot de passe RecallFarm",
+        "text": "Bonjour, pour choisir un nouveau mot de passe, ouvrez ce lien dans l'heure : {{link}}\nSi vous n'avez rien demandé, ignorez ce message : votre mot de passe ne change pas."
+      },
+      "en": {
+        "subject": "Choose a new RecallFarm password",
+        "text": "Hello, to choose a new password, open this link within the hour: {{link}}\nIf you did not ask for it, ignore this message: your password does not change."
+      }
+    },
+    "auth_account_exists": {
+      "fr": {
+        "subject": "Vous avez déjà un compte RecallFarm",
+        "text": "Bonjour, quelqu'un a voulu utiliser cette adresse pour un compte RecallFarm. Elle a déjà un compte. Si c'est vous, connectez-vous ou utilisez « Mot de passe oublié » : {{login_url}}\nSinon, ignorez ce message."
+      },
+      "en": {
+        "subject": "You already have a RecallFarm account",
+        "text": "Hello, someone tried to use this address for a RecallFarm account. It already has one. If it was you, log in or use \"Forgot password\": {{login_url}}\nOtherwise, ignore this message."
+      }
+    },
+    "auth_password_changed": {
+      "fr": {
+        "subject": "Votre mot de passe RecallFarm a changé",
+        "text": "Bonjour, le mot de passe de votre compte RecallFarm vient de changer. Si ce n'est pas vous, utilisez tout de suite « Mot de passe oublié » : {{forgot_url}}"
+      },
+      "en": {
+        "subject": "Your RecallFarm password has changed",
+        "text": "Hello, the password of your RecallFarm account has just changed. If it was not you, use \"Forgot password\" right away: {{forgot_url}}"
+      }
+    }
+  },
+  "x-operations": {
+    "accounts:password-link": {
+      "usage": "accounts:password-link (--phone <+E.164> | --email <adresse>) [--ttl-min <5-60>] [--execute --operator <nom> [--attest-phone]]",
+      "image": "node dist/scripts/password-link.js ... par docker compose exec (la sortie va au seul terminal de l exploitant, jamais aux journaux du conteneur)",
+      "identifier_options": [
+        "--phone",
+        "--email"
+      ],
+      "dry_run_default": true,
+      "operator_required_with_execute": true,
+      "ttl_minutes": {
+        "min": 5,
+        "default": 30,
+        "max": 60
+      },
+      "scope": "platform_roles",
+      "scope_note": "Ce lot : comptes ayant au moins un role de plateforme (Q-MDP-03).",
+      "dry_run_output": "compte (identifiant, masques du numero et de l adresse), roles, mot de passe deja pose ou non ; rien ecrit, aucun jeton cree",
+      "execute": "une transaction : users FOR UPDATE, jetons password_reset ouverts revoques, jeton delivery=operator (operator, expires_at), ligne audit_log { field: password, action: reset_link_issued, source: accounts:password-link, operator, ttl_min, token_id }",
+      "link_output": "stdout_once",
+      "token_in_audit": false,
+      "proves_email": false,
+      "attest_phone": "--attest-phone (seulement avec --execute et --operator, compte de plateforme seulement) pose users.phone_verified_at = now() si nul dans la meme transaction ; audit diff.attested_phone et operator. Necessaire pour les comptes dont le numero n a jamais ete prouve par un code (otp_verified = false) : sans elle, login repond 403 AUTH-EMAIL-UNVERIFIED apres le mot de passe. La simulation dit si elle est necessaire. L attestation est definitive (meme si le lien n est pas utilise) : relire le numero avant. Decision de l orchestrateur (Q-MDP-17), a confirmer par l architecte.",
+      "exit_codes": {
+        "0": "fait, ou simulation",
+        "1": "erreur inattendue (message sans parametres de requete)",
+        "2": "refus metier",
+        "64": "usage (option inconnue, repetee, manquante, --operator absent avec --execute, --ttl-min hors bornes, DATABASE_URL ou PUBLIC_APP_URL absent)"
+      },
+      "refusals": [
+        "invalid_phone",
+        "invalid_email",
+        "no_account",
+        "account_inactive",
+        "not_platform_account"
+      ],
+      "after": "L administrateur ouvre le lien, choisit son mot de passe (POST /v1/auth/password/reset) ; l exploitant ne voit jamais le mot de passe."
+    }
+  },
+  "x-otp-deprecation": {
+    "now": "POST /v1/auth/otp/request et /verify conserves et deprecies : anciennes applications mobiles, recuperation des comptes sans e-mail, preuve de DELETE /v1/me {otp_code}.",
+    "email_channel": "Canal email de D-12 coupe (OTP_EMAIL_ENABLED=false) des que les 2 administrateurs ont un mot de passe.",
+    "unverified_phone": "Un code ne connecte jamais un compte dont phone_verified_at est nul ; reponse identique a un code faux.",
+    "retire_when": [
+      "version mobile avec mot de passe publiee et imposee comme version minimale (mecanisme MS-05)",
+      "au moins 90 % des comptes actifs sur 30 jours ont un mot de passe",
+      "chemin de recuperation pour les comptes sans e-mail (code SMS de recuperation une fois l expediteur valide, ou support)"
+    ],
+    "retired_flag": "AUTH_OTP_LOGIN=off",
+    "retired_rule": "AUTH-OTP-RETIRED"
+  },
+  "x-changes-to-existing": [
+    {
+      "path": "GET /v1/me",
+      "change": "Profil : has_password (booleen), email_verified (email_verified_at non nul), phone_verified (phone_verified_at non nul) ; jamais le hache."
+    },
+    {
+      "path": "DELETE /v1/me",
+      "change": "Corps : otp_code OU password (compte avec mot de passe : password obligatoire, 403 AUTH-CURRENT-PASSWORD si faux, limite AUTH-L06)."
+    },
+    {
+      "path": "Toutes les routes authentifiees",
+      "change": "JwtAuthGuard refuse (401) un jeton d acces dont iat precede password_changed_at."
+    },
+    {
+      "path": "POST /v1/auth/refresh",
+      "change": "Schema inchange ; les refresh_tokens sont revoques a chaque changement ou reinitialisation de mot de passe."
+    },
+    {
+      "path": "POST /v1/auth/otp/request, POST /v1/auth/otp/verify",
+      "change": "deprecated: true (decorateurs) ; voir x-otp-deprecation."
+    },
+    {
+      "path": "POST /v1/auth/signup, /v1/auth/signup/{id}/verify-email, /verify, /resend (inscription-essai 0.3.0, non fusionne)",
+      "change": "Abandonnes avant fusion, remplaces par /v1/auth/register, /v1/auth/email/verify, /v1/auth/email/resend (D-13, impact sur ADR-018)."
+    }
+  ],
+  "x-data": {
+    "migrations": [
+      "1761500000025-PasswordAuth (phase console)",
+      "1761500000026-SignupPassword (phase site)"
+    ],
+    "depends_on": [
+      "1761500000023-TrialAccountColumns (users.email_verified_at, index unique users_email_lower_uq)",
+      "1761500000024-SignupTrialTables (signup_requests, pour 026 seulement)"
+    ],
+    "users_columns": [
+      "password_hash",
+      "password_changed_at",
+      "phone_verified_at"
+    ],
+    "users_backfill": "phone_verified_at = created_at pour otp_verified = true (date reelle inconnue ; seule la non-nullite sert)",
+    "signup_requests_columns": [
+      "password_hash (026)"
+    ],
+    "tables": {
+      "auth_link_tokens": {
+        "synchronised": false,
+        "sync_fields_note": "Table serveur uniquement (comme outbound_messages, 03 §8) : created_at, updated_at ; jamais tiree par le mobile.",
+        "columns": [
+          "id uuid",
+          "purpose text (email_verify | password_reset)",
+          "user_id uuid NULL",
+          "signup_request_id uuid NULL",
+          "email text NULL",
+          "token_hash text",
+          "delivery text (email | operator)",
+          "operator text NULL",
+          "expires_at timestamptz",
+          "consumed_at timestamptz NULL",
+          "revoked_at timestamptz NULL",
+          "created_at",
+          "updated_at"
+        ],
+        "checks": [
+          "purpose = password_reset => user_id IS NOT NULL",
+          "purpose = email_verify => user_id IS NOT NULL OR signup_request_id IS NOT NULL",
+          "delivery = operator => purpose = password_reset AND operator IS NOT NULL"
+        ],
+        "indexes": [
+          "token_hash UNIQUE",
+          "(user_id, purpose) WHERE consumed_at IS NULL AND revoked_at IS NULL",
+          "(signup_request_id) WHERE consumed_at IS NULL AND revoked_at IS NULL",
+          "(expires_at)"
+        ],
+        "volume": "quelques centaines de lignes par jour, purge des jetons echus depuis 7 jours"
+      }
+    },
+    "reversible": true,
+    "down_keeps_data_in": "rf_backup_password",
+    "test": "up, down, up dans apps/api/test/migrations.e2e-spec.ts"
+  },
+  "x-changelog": [
+    {
+      "version": "0.1.0",
+      "date": "2026-12-06",
+      "change": "Premier fragment (D-13, ADR-020, EF-AUT-01)."
+    },
+    {
+      "version": "0.1.1",
+      "date": "2026-12-06",
+      "change": "x-operations accounts:password-link : option --attest-phone (attestation du numero d un compte de plateforme dont otp_verified est faux ; audit attested_phone). Aucune route ni schema modifie (Q-MDP-17)."
+    }
+  ]
+}

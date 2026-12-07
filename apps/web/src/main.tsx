@@ -15,6 +15,7 @@ import './styles/base.css';
 import './styles/site.css';
 import { ApiError } from './api/client';
 import App from './App';
+import { captureLinkTokenAtBoot } from './lib/fragmentToken';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -29,6 +30,9 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// Avant tout rendu : le jeton du lien (fragment #t=) quitte la barre d'adresse et n'est jamais vu par le routeur.
+captureLinkTokenAtBoot();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
