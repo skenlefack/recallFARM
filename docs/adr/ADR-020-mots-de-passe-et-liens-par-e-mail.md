@@ -81,7 +81,7 @@ aux comptes ayant un rôle de plateforme dans ce lot (Q-MDP-03). Codes de sortie
 n'est jamais vu par l'exploitant. `--attest-phone` (avec `--execute --operator`, compte de plateforme seulement) pose `phone_verified_at = now()` si nul dans la même transaction : l'exploitant atteste le numéro d'un compte de plateforme identifié par le PO (les 2 `platform_admin` ont `otp_verified = false`) ; audit `attested_phone: true`.
 
 ## Données (revue de migration de l'architecte)
-`1761500000025-PasswordAuth` (après 023, qui pose `email_verified_at` et l'index unique `lower(email)`) :
+`1761500000025-PasswordAuth` (ne dépend que du schéma de `main` ; fusionnée avant les migrations d'essai, qui deviennent 026 et 027 et posent `email_verified_at` et l'index unique `lower(email)` : Q-MDP-08, ADR-017 point 10) :
 `users` + `password_hash text` (CHECK `IS NULL OR ~ '^\$[a-z0-9-]+\$'`), `password_changed_at timestamptz`, `phone_verified_at
 timestamptz` (rempli par `created_at` pour `otp_verified = true` : date réelle inconnue, valeur non nulle seule utile). Table **serveur
 uniquement** `auth_link_tokens` (non synchronisée, comme `outbound_messages`, 03 §8 : `created_at`, `updated_at`, pas de champ de
@@ -89,7 +89,7 @@ synchro) : `id uuid`, `purpose` (`email_verify`, `password_reset`), `user_id uui
 `token_hash text UNIQUE`, `delivery` (`email`, `operator`), `operator text NULL`, `expires_at`, `consumed_at`, `revoked_at` ; CHECK
 (réinitialisation ⇒ `user_id` ; confirmation ⇒ `user_id` ou `signup_request_id`) ; index `(user_id, purpose) WHERE consumed_at IS NULL
 AND revoked_at IS NULL`, `(signup_request_id) WHERE …`, `(expires_at)` (purge des jetons échus depuis 7 jours). Volume : quelques
-centaines de lignes par jour. `1761500000026-SignupPassword` (après 024) : `signup_requests.password_hash text NULL`.
+centaines de lignes par jour. `1761500000028-SignupPassword` (après 027 `SignupTrialTables` ; numéro définitif à la fusion, ADR-017 point 10 ; porte aussi les nouveaux CHECK `step`/`outcome` de `signup_requests`) : `signup_requests.password_hash text NULL`.
 **Retour** : le `down` copie `password_hash`, `password_changed_at`, `phone_verified_at` non nuls et `auth_link_tokens` dans le schéma
 `rf_backup_password` puis supprime colonnes et table ; le `up` suivant les remet (même schéma de retour que 023) : **aucune perte**. Testé
 up, down, up dans `migrations.e2e-spec.ts`.
