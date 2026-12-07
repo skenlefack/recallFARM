@@ -255,27 +255,36 @@ export function writeDecisions(input: WriteDecisionsInput): WriteDecision[] {
     const st = decide(subset, t);
     return { ...st, grant: st.grant === null ? null : valid[st.grant] };
   };
+  // Inputs come from JSON (token, queue): read them as the Dart twin does (WriteTarget.fromJson, FarmGrants.fromJson).
+  // A farm whose farm_id is not a string is ignored; grants not an array are none.
   const farmGrants = new Map<string, readonly number[]>();
-  for (const f of input.farms) if (!farmGrants.has(f.farm_id)) farmGrants.set(f.farm_id, f.grants);
+  for (const f of input.farms as ReadonlyArray<Record<string, unknown> | null>) {
+    const id = f?.farm_id;
+    if (typeof id !== 'string' || farmGrants.has(id)) continue;
+    farmGrants.set(id, Array.isArray(f?.grants) ? (f?.grants as readonly number[]) : []);
+  }
   const cache = new Map<string, EntitlementState>();
   let accountState: EntitlementState | null = null;
   const account = (): EntitlementState => (accountState ??= evalOf(input.account));
-  return input.targets.map((target): WriteDecision => {
+  return input.targets.map((raw): WriteDecision => {
+    // farm_id not a string -> null; owned only when exactly true; action not a string -> '' (never converted).
+    const id = typeof raw.farm_id === 'string' ? raw.farm_id : null;
+    const owned = raw.owned === true;
+    const action = typeof raw.action === 'string' ? raw.action : '';
     let scope: 'ferme' | 'compte';
     let st: EntitlementState;
-    const fg = target.farm_id === null ? undefined : farmGrants.get(target.farm_id);
-    if (fg !== undefined) {
+    const fg = id === null ? undefined : farmGrants.get(id);
+    if (id !== null && fg !== undefined) {
       scope = 'ferme';
-      const id = target.farm_id as string;
       st = cache.get(id) ?? evalOf(fg);
       cache.set(id, st);
-    } else if (target.farm_id === null || target.owned) {
+    } else if (id === null || owned) {
       scope = 'compte';
       st = account();
     } else {
       return { scope: 'serveur', status: null, plan: null, read_only: false, allowed: true, state: null };
     }
-    const allowed = !st.read_only || input.allowed_actions.includes(target.action);
+    const allowed = !st.read_only || input.allowed_actions.includes(action);
     return { scope, status: st.status, plan: st.plan, read_only: st.read_only, allowed, state: st };
   });
 }

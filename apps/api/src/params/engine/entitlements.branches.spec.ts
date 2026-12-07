@@ -4,7 +4,7 @@
  * the vectors too; they are proposed as vectors to the architect (docs/plan/questions.md Q-ESSAI-MP-01).
  * Plan codes are synthetic: the engine knows no plan.
  */
-import { entitlementState, parseInstant, trialWindow, writeDecisions } from './entitlements';
+import { entitlementState, parseInstant, trialWindow, writeDecisions, WriteDecisionsInput, WriteTarget } from './entitlements';
 
 const NOW = '2026-12-20T12:00:00Z';
 const paid = (over: Record<string, unknown> = {}) => ({ kind: 'paye', plan: 'p1', rank: 1, state: 'en_cours', expires_at: '2027-01-01T00:00:00Z', grace_until: null, ...over });
@@ -155,6 +155,56 @@ describe('writeDecisions: inputs outside the vectors', () => {
 
   it('a server-decided target carries no state', () => {
     expect(writeDecisions({ ...base, account: [], farms: [], targets: [{ farm_id: 'x', owned: false, action: 'ecriture' }] })[0].state).toBeNull();
+  });
+
+  // Inputs read from JSON (token, queue) are normalised the same way as the Dart twin (RG-PAR-02, revue M-1):
+  // farm_id not a string -> null, owned only when exactly true, action not a string -> '' (never converted), a farm
+  // whose farm_id is not a string is ignored, farm grants not an array -> []. Proposed as per_farm vectors
+  // (docs/plan/requests.md, Q-ESSAI-MP-01).
+  const raw = (t: Record<string, unknown>): WriteTarget => t as unknown as WriteTarget;
+
+  it('normalises targets: no farm_id or a non-string one is the account; owned must be exactly true; a non-string action is none', () => {
+    const out = writeDecisions({
+      ...base,
+      account: [1],
+      farms: [],
+      targets: [
+        raw({ owned: false, action: 'ecriture' }),
+        raw({ farm_id: 7, owned: false, action: 'ecriture' }),
+        raw({ farm_id: 'x', owned: 'yes', action: 'ecriture' }),
+        raw({ farm_id: 'x', owned: 1, action: 'ecriture' }),
+        raw({ farm_id: null, owned: true, action: 5 }),
+        raw({ farm_id: null, owned: true, action: 'rappel_fait' }),
+      ],
+      allowed_actions: ['rappel_fait', '5'],
+    });
+    expect(out.map((d) => [d.scope, d.read_only, d.allowed])).toEqual([
+      ['compte', true, false],
+      ['compte', true, false],
+      ['serveur', false, true],
+      ['serveur', false, true],
+      ['compte', true, false],
+      ['compte', true, true],
+    ]);
+  });
+
+  it('normalises farms: a farm whose farm_id is not a string is ignored; grants not an array are none', () => {
+    const farms = [null, { farm_id: 7, grants: [0] }, { grants: [0] }, { farm_id: 'f', grants: 'x' }, { farm_id: 'g' }] as unknown as WriteDecisionsInput['farms'];
+    const out = writeDecisions({
+      ...base,
+      account: [0],
+      farms,
+      targets: [
+        { farm_id: '', owned: false, action: 'ecriture' },
+        { farm_id: 'f', owned: false, action: 'ecriture' },
+        { farm_id: 'g', owned: false, action: 'ecriture' },
+      ],
+    });
+    expect(out.map((d) => [d.scope, d.status, d.state?.read_only_reason ?? null, d.allowed])).toEqual([
+      ['serveur', null, null, true],
+      ['ferme', 'lecture_seule', 'aucun_droit', false],
+      ['ferme', 'lecture_seule', 'aucun_droit', false],
+    ]);
   });
 });
 
