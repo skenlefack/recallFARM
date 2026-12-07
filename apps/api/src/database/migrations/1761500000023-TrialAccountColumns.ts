@@ -3,6 +3,9 @@ import { emailDuplicatesMessage, findEmailDuplicates } from '../email-duplicates
 
 /** Schema that keeps what the down of 023 and 024 would otherwise lose (nothing is dropped with its data, as for 021 and 022). */
 export const TRIAL_BACKUP_SCHEMA = 'rf_backup_trial';
+/** Trigger that puts the proof of the address back to NULL when the address changes (and its function). */
+export const EMAIL_PROOF_TRIGGER = 'users_email_proof_reset';
+export const EMAIL_PROOF_FUNCTION = 'rf_users_email_proof_reset';
 
 /**
  * DI-01 (D-11, ADR-018, E6, E9): columns of the free sign-up and of the trial.
@@ -13,14 +16,22 @@ export const TRIAL_BACKUP_SCHEMA = 'rf_backup_trial';
  *  - `subscriptions.trial_code`: code of the pack object `trial` that gave the trial (`essai_standard`); required when `status = 'essai'`.
  *    Partial index `(expires_at) WHERE status = 'essai'`: the scheduler of the end-of-trial notices (BB-04) reads only the trials.
  *
- * Return (down): the two indexes, the CHECK and the two columns are dropped; the values of the columns are first copied to
- * `rf_backup_trial` and the next `up` puts them back (nothing is lost). Rows with `status = 'essai'` keep that status.
+ *  - trigger `users_email_proof_reset` (BEFORE UPDATE OF email): the proof belongs to the ADDRESS, so any change of `lower(email)` puts
+ *    `email_verified_at` back to NULL, whichever code path wrote the address (profile, `accounts:set-email`, ...). A path that changes the
+ *    address AND proves the new one must do it in two statements (change, then prove).
+ *
+ * Return (down): the trigger, the two indexes, the CHECK and the two columns are dropped; the values of the columns are first copied to
+ * `rf_backup_trial` (`users_email_verified` keeps the ADDRESS with the proof) and the next `up` puts them back (nothing is lost), the proof
+ * only where `lower(email)` is unchanged since. A copy left by an earlier down that no `up` took back is never overwritten: the down refuses.
+ * Rows with `status = 'essai'` keep that status.
  */
 export class TrialAccountColumns1761500000023 implements MigrationInterface {
   name = 'TrialAccountColumns1761500000023';
 
   async up(q: QueryRunner): Promise<void> {
-    // 1. Control BEFORE any change (a failure leaves the schema untouched).
+    // 1. Control BEFORE any change (a failure leaves the schema untouched). The lock keeps a concurrent writer from creating a duplicate
+    //    between the control and the index (the index build would then fail halfway).
+    await q.query(`LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`);
     const groups = await findEmailDuplicates(q);
     if (groups.length) throw new Error(emailDuplicatesMessage(groups));
 
@@ -31,7 +42,8 @@ export class TrialAccountColumns1761500000023 implements MigrationInterface {
     // 3. Values kept by a previous down.
     const usersKept = await q.query(`SELECT to_regclass('${TRIAL_BACKUP_SCHEMA}.users_email_verified') AS t`);
     if (usersKept[0]?.t) {
-      await q.query(`UPDATE users u SET email_verified_at = b.email_verified_at FROM ${TRIAL_BACKUP_SCHEMA}.users_email_verified b WHERE b.id = u.id`);
+      await q.query(`UPDATE users u SET email_verified_at = b.email_verified_at FROM ${TRIAL_BACKUP_SCHEMA}.users_email_verified b
+          WHERE b.id = u.id AND lower(u.email) = lower(b.email)`); // the proof of an address is not given to another address
       await q.query(`DROP TABLE ${TRIAL_BACKUP_SCHEMA}.users_email_verified`);
     }
     const subsKept = await q.query(`SELECT to_regclass('${TRIAL_BACKUP_SCHEMA}.subscriptions_trial_code') AS t`);
@@ -46,16 +58,35 @@ export class TrialAccountColumns1761500000023 implements MigrationInterface {
     await q.query(`ALTER TABLE subscriptions DROP CONSTRAINT IF EXISTS subscriptions_trial_code_chk`);
     await q.query(`ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_trial_code_chk CHECK (status <> 'essai' OR trial_code IS NOT NULL)`);
     await q.query(`CREATE INDEX IF NOT EXISTS subscriptions_trial_expires_idx ON subscriptions (expires_at) WHERE status = 'essai'`);
+
+    // 5. The proof follows the address.
+    await q.query(`CREATE OR REPLACE FUNCTION ${EMAIL_PROOF_FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $fn$
+      BEGIN
+        IF lower(NEW.email) IS DISTINCT FROM lower(OLD.email) THEN NEW.email_verified_at := NULL; END IF;
+        RETURN NEW;
+      END
+    $fn$`);
+    await q.query(`DROP TRIGGER IF EXISTS ${EMAIL_PROOF_TRIGGER} ON users`);
+    await q.query(`CREATE TRIGGER ${EMAIL_PROOF_TRIGGER} BEFORE UPDATE OF email ON users FOR EACH ROW EXECUTE FUNCTION ${EMAIL_PROOF_FUNCTION}()`);
   }
 
   async down(q: QueryRunner): Promise<void> {
+    // A copy left by an earlier down that no `up` took back is never overwritten or dropped: refuse, nothing is changed.
+    const stale = await q.query(
+      `SELECT to_regclass('${TRIAL_BACKUP_SCHEMA}.users_email_verified') AS u, to_regclass('${TRIAL_BACKUP_SCHEMA}.subscriptions_trial_code') AS s`,
+    );
+    if (stale[0]?.u || stale[0]?.s) {
+      throw new Error(
+        `TrialAccountColumns down : ${TRIAL_BACKUP_SCHEMA} contient deja une sauvegarde (users_email_verified ou subscriptions_trial_code) qu'aucun up n'a reprise : rien n'est change. La verifier, puis la deplacer ou la supprimer a la main avant de relancer.`,
+      );
+    }
+    await q.query(`DROP TRIGGER IF EXISTS ${EMAIL_PROOF_TRIGGER} ON users`);
+    await q.query(`DROP FUNCTION IF EXISTS ${EMAIL_PROOF_FUNCTION}()`);
     await q.query(`DROP INDEX IF EXISTS subscriptions_trial_expires_idx`);
     await q.query(`ALTER TABLE subscriptions DROP CONSTRAINT IF EXISTS subscriptions_trial_code_chk`);
     await q.query(`DROP INDEX IF EXISTS users_email_lower_uq`);
     await q.query(`CREATE SCHEMA IF NOT EXISTS ${TRIAL_BACKUP_SCHEMA}`);
-    await q.query(`DROP TABLE IF EXISTS ${TRIAL_BACKUP_SCHEMA}.users_email_verified`);
-    await q.query(`CREATE TABLE ${TRIAL_BACKUP_SCHEMA}.users_email_verified AS SELECT id, email_verified_at FROM users WHERE email_verified_at IS NOT NULL`);
-    await q.query(`DROP TABLE IF EXISTS ${TRIAL_BACKUP_SCHEMA}.subscriptions_trial_code`);
+    await q.query(`CREATE TABLE ${TRIAL_BACKUP_SCHEMA}.users_email_verified AS SELECT id, email, email_verified_at FROM users WHERE email_verified_at IS NOT NULL`);
     await q.query(`CREATE TABLE ${TRIAL_BACKUP_SCHEMA}.subscriptions_trial_code AS SELECT id, trial_code FROM subscriptions WHERE trial_code IS NOT NULL`);
     await q.query(`ALTER TABLE users DROP COLUMN IF EXISTS email_verified_at`);
     await q.query(`ALTER TABLE subscriptions DROP COLUMN IF EXISTS trial_code`);
