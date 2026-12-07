@@ -18,7 +18,12 @@ export const EMAIL_PROOF_FUNCTION = 'rf_users_email_proof_reset';
  *
  *  - trigger `users_email_proof_reset` (BEFORE UPDATE OF email): the proof belongs to the ADDRESS, so any change of `lower(email)` puts
  *    `email_verified_at` back to NULL, whichever code path wrote the address (profile, `accounts:set-email`, ...). A path that changes the
- *    address AND proves the new one must do it in two statements (change, then prove).
+ *    address AND proves the new one may do it in the SAME statement (the trigger leaves `email_verified_at` alone when the statement
+ *    itself changed it); a path that changes the address and forgets the proof stays protected (NULL). Removing the address with a proof
+ *    set in the same statement is refused by `users_email_proof_chk`.
+ *  - CHECK `users_email_proof_chk`: `email_verified_at IS NULL OR email IS NOT NULL` (a proof needs an address). No production row can violate
+ *    it (the column is new and NULL everywhere; the values put back from a down are put back only where the address exists); a column
+ *    left by an older copy of a dev/recette database is checked BEFORE the constraint, and the up refuses with identifiers only.
  *
  * Return (down): the trigger, the two indexes, the CHECK and the two columns are dropped; the values of the columns are first copied to
  * `rf_backup_trial` (`users_email_verified` keeps the ADDRESS with the proof) and the next `up` puts them back (nothing is lost), the proof
@@ -53,16 +58,30 @@ export class TrialAccountColumns1761500000023 implements MigrationInterface {
     }
     await dropTrialBackupSchemaIfEmpty(q);
 
+    // 3b. A proof without an address (a column kept by an older copy of a dev/recette database) would make the CHECK fail halfway:
+    //     refuse cleanly, identifiers only (the transaction of the migration leaves the schema untouched).
+    const orphan = await q.query(`SELECT id FROM users WHERE email_verified_at IS NOT NULL AND email IS NULL ORDER BY id LIMIT 20`);
+    if (orphan.length) {
+      throw new Error(
+        `TrialAccountColumns : ${orphan.length} compte(s) avec une preuve d'adresse (email_verified_at) mais sans adresse : ${orphan.map((r: { id: string }) => r.id).join(', ')} (20 premiers). ` +
+          `Rien n'est change. Remettre email_verified_at a NULL pour ces comptes, puis relancer.`,
+      );
+    }
+
     // 4. Constraint and indexes (after the control; pre-existing rows cannot violate the CHECK: no 'essai' status exists yet).
     await q.query(`CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uq ON users (lower(email)) WHERE email IS NOT NULL AND deleted_at IS NULL`);
     await q.query(`ALTER TABLE subscriptions DROP CONSTRAINT IF EXISTS subscriptions_trial_code_chk`);
     await q.query(`ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_trial_code_chk CHECK (status <> 'essai' OR trial_code IS NOT NULL)`);
+    await q.query(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_proof_chk`);
+    await q.query(`ALTER TABLE users ADD CONSTRAINT users_email_proof_chk CHECK (email_verified_at IS NULL OR email IS NOT NULL)`);
     await q.query(`CREATE INDEX IF NOT EXISTS subscriptions_trial_expires_idx ON subscriptions (expires_at) WHERE status = 'essai'`);
 
     // 5. The proof follows the address.
     await q.query(`CREATE OR REPLACE FUNCTION ${EMAIL_PROOF_FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $fn$
       BEGIN
-        IF lower(NEW.email) IS DISTINCT FROM lower(OLD.email) THEN NEW.email_verified_at := NULL; END IF;
+        IF lower(NEW.email) IS DISTINCT FROM lower(OLD.email) AND NEW.email_verified_at IS NOT DISTINCT FROM OLD.email_verified_at THEN
+          NEW.email_verified_at := NULL;
+        END IF;
         RETURN NEW;
       END
     $fn$`);
@@ -83,6 +102,7 @@ export class TrialAccountColumns1761500000023 implements MigrationInterface {
     await q.query(`DROP TRIGGER IF EXISTS ${EMAIL_PROOF_TRIGGER} ON users`);
     await q.query(`DROP FUNCTION IF EXISTS ${EMAIL_PROOF_FUNCTION}()`);
     await q.query(`DROP INDEX IF EXISTS subscriptions_trial_expires_idx`);
+    await q.query(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_proof_chk`);
     await q.query(`ALTER TABLE subscriptions DROP CONSTRAINT IF EXISTS subscriptions_trial_code_chk`);
     await q.query(`DROP INDEX IF EXISTS users_email_lower_uq`);
     await q.query(`CREATE SCHEMA IF NOT EXISTS ${TRIAL_BACKUP_SCHEMA}`);

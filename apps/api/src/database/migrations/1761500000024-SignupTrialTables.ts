@@ -19,9 +19,28 @@ export const PURGE_ITEM_REASONS: readonly string[] = [
   'paiement_au_nom', 'payeur_organisation', 'abonnement_paye', 'formule_non_retiree', 'trace_facturation', 'essai_accorde', 'adhesion',
   'compte_plateforme', 'ferme_organisation', 'ferme_partagee', 'suppression_demandee', 'cree_apres_mise_en_ligne', 'actif_pendant_preavis',
 ];
-/** Statuses of an e-mail of the journal (the words of `outbound_messages`) and its languages (the app is French, English through i18n keys). */
-export const EMAIL_STATUSES: readonly string[] = ['en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte'];
+/**
+ * Statuses of an e-mail of the journal (the words of `outbound_messages`) and its languages (the app is French, English through i18n keys).
+ * `inconnu`: the provider answered a code declared in `unknown_http` (the mail may have left; Postmark has no idempotency key, ADR-018): it
+ * must be storable so that the retry logic can tell it from a failure and never resend blindly. A unit test (email-statuses.spec.ts) fails
+ * when a status produced by the code (SendResult.status, DeliveryStatus, DEFERRED_STATUS) is missing here.
+ */
+export const EMAIL_STATUSES: readonly string[] = ['en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte', 'inconnu'];
 export const EMAIL_LANGS: readonly string[] = ['fr', 'en'];
+/** Name of the CHECK tying an exclusion to its reason (ADR-018: `exclu` with a reason; `reporte`, `a_traiter`, `efface` without). */
+export const PURGE_ITEM_REASON_CHECK = 'account_purge_items_exclu_reason_chk';
+/**
+ * What the CHECKs of a table taken back from `rf_backup_trial` must contain (substrings of `pg_get_constraintdef`): a copy made by an
+ * earlier version of 024 (dev/recette databases only: 024 was never in production) lacks the newer CHECKs and `CREATE TABLE IF NOT EXISTS`
+ * would not add them, so the up refuses such a copy instead of silently keeping a weaker table.
+ */
+export const EXPECTED_CHECKS: Readonly<Record<string, readonly string[]>> = {
+  trial_grants: ['phone_hmac ~', 'email_hmac ~'],
+  signup_requests: ["'expiree'", "'essai_deja_utilise'", "'en'"],
+  outbound_emails: ["'inconnu'", "'rebondi'", "'en'"],
+  account_purge_runs: ["'interrompu'"],
+  account_purge_items: ["'actif_pendant_preavis'", "'reporte'", "status = 'exclu'"],
+};
 /** A fingerprint is a lower-case hex HMAC-SHA256 (64 characters): never a number or an address in clear. */
 export const HMAC_HEX_RE = '^[0-9a-f]{64}$';
 
@@ -45,6 +64,14 @@ const list = (v: readonly string[]) => v.map((s) => `'${s}'`).join(', ');
  *    owner (docs/plan/requests.md, IN-01); the purge reads `queued_at` (index `outbound_emails_queued_idx`).
  *  - `account_purge_runs`, `account_purge_items`: audit of the purge of the free accounts (DI-02). Identifiers and reasons only, never a
  *    phone number, an address or a name.
+ *
+ *  - `account_purge_items`: an `exclu` item always carries its reason and only an `exclu` item does (`reporte`, lock busy, stays NULL and is
+ *    passed on to DI-02; ADR-018).
+ *
+ * `CREATE TABLE IF NOT EXISTS` skips a table taken back from the backup schema: that table keeps the constraints of the copy. The up
+ * therefore checks them (EXPECTED_CHECKS) and refuses a copy made by an older version of this migration (dev/recette databases only).
+ * Known and transient: while the down is in effect, `rf_backup_trial.signup_requests` (non-expired rows) and `outbound_emails` keep
+ * addresses in clear outside the purge of EF-CON-04; the next up takes them back, and an erasure run during that time must also empty them.
  *
  * Return (down): the EXPIRED sign-up requests are deleted first (they hold a phone number and an address in clear and have no reason to
  * outlive their 24 h), then the tables are MOVED to the schema `rf_backup_trial` (nothing else is lost; the trial fingerprints are an
@@ -71,6 +98,21 @@ export class SignupTrialTables1761500000024 implements MigrationInterface {
       if (kept[0]?.t) await q.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.${t} SET SCHEMA public`);
     }
     await dropTrialBackupSchemaIfEmpty(q);
+    // A table taken back from the backup keeps ITS constraints (the `CREATE TABLE IF NOT EXISTS` below skips it): refuse when they are
+    // older than this migration (the transaction of the migration rolls the moves back; dev/recette only, 024 is not in production).
+    for (const t of SIGNUP_TRIAL_TABLES) {
+      const present = (await q.query(`SELECT to_regclass('public.${t}') AS t`))[0]?.t;
+      const defs = await q.query(`SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = to_regclass('public.${t}') AND contype = 'c'`);
+      const text = defs.map((r: { d: string }) => r.d).join(' ');
+      const lacking = (EXPECTED_CHECKS[t] ?? []).filter((frag) => !text.includes(frag));
+      // A table that is absent is created below with every CHECK: only a taken-back table is compared.
+      if (present && lacking.length) {
+        throw new Error(
+          `SignupTrialTables : la copie reprise de ${TRIAL_BACKUP_SCHEMA}.${t} n'a pas les CHECK attendus (${lacking.join(', ')}) : rien n'est change. ` +
+            `Recreer la table (DROP, puis relancer) ou ajouter les CHECK a la main.`,
+        );
+      }
+    }
 
     await q.query(`CREATE TABLE IF NOT EXISTS trial_grants (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -183,7 +225,8 @@ export class SignupTrialTables1761500000024 implements MigrationInterface {
       processed_at timestamptz,
       created_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now(),
-      CONSTRAINT account_purge_items_run_user_uq UNIQUE (run_id, user_id)
+      CONSTRAINT account_purge_items_run_user_uq UNIQUE (run_id, user_id),
+      CONSTRAINT ${PURGE_ITEM_REASON_CHECK} CHECK ((status = 'exclu') = (reason IS NOT NULL))
     )`);
     await q.query(`CREATE INDEX IF NOT EXISTS account_purge_items_run_status_idx ON account_purge_items (run_id, status)`);
     await q.query(`CREATE INDEX IF NOT EXISTS account_purge_items_user_idx ON account_purge_items (user_id)`);

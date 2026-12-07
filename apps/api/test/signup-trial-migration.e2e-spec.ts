@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'crypto';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { EMAIL_PROOF_FUNCTION, EMAIL_PROOF_TRIGGER, TRIAL_BACKUP_SCHEMA } from '../src/database/migrations/1761500000023-TrialAccountColumns';
-import { PURGE_ITEM_REASONS, SIGNUP_TRIAL_TABLES } from '../src/database/migrations/1761500000024-SignupTrialTables';
+import { PURGE_ITEM_REASON_CHECK, PURGE_ITEM_REASONS, SIGNUP_TRIAL_TABLES } from '../src/database/migrations/1761500000024-SignupTrialTables';
 import { EMAIL_DUPLICATES_SQL } from '../src/database/email-duplicates';
 import { itTwoRoles, RESET_SQL } from './db-harness';
 import { executedMigrations, undoThrough } from './migration-steps';
@@ -246,7 +246,7 @@ describe('migration 024 SignupTrialTables', () => {
     await expect(fail(db.query(`INSERT INTO account_purge_items (run_id, user_id, status) VALUES ($1, $2, 'supprime')`, [run.id, randomUUID()]))).resolves.toMatchObject({ code: '23514' });
     await expect(fail(db.query(`INSERT INTO account_purge_items (run_id, user_id) VALUES ($1, $2)`, [randomUUID(), randomUUID()]))).resolves.toMatchObject({ code: '23503' });
     await expect(fail(db.query(`DELETE FROM account_purge_runs WHERE id = $1`, [run.id]))).resolves.toMatchObject({ code: '23503' });
-    for (const s of ['a_traiter', 'efface', 'exclu', 'reporte']) await db.query(`INSERT INTO account_purge_items (run_id, user_id, status) VALUES ($1, $2, $3)`, [run.id, randomUUID(), s]);
+    for (const s of ['a_traiter', 'efface', 'exclu', 'reporte']) await db.query(`INSERT INTO account_purge_items (run_id, user_id, status, reason) VALUES ($1, $2, $3, $4)`, [run.id, randomUUID(), s, s === 'exclu' ? 'adhesion' : null]); // exclu carries its reason (ADR-018)
   });
 
   it('down then up without loss: the five tables are MOVED to rf_backup_trial with their rows and come back unchanged', async () => {
@@ -318,6 +318,41 @@ describe('the proof of the address follows the address (023, review point 2)', (
     const other = await proven('preuve.trois@exemple.cm');
     await db.query(`UPDATE users SET email = NULL WHERE id = $1`, [other]);
     expect(await proof(other)).toBeNull(); // address removed
+  });
+
+  it('a statement that changes the address AND sets a new proof keeps that proof; one that forgets it is protected (NULL); a proof cannot outlive the address (CHECK 23514)', async () => {
+    const id = await proven('un.chemin@exemple.cm');
+    await db.query(`UPDATE users SET email = 'nouvelle.preuve@exemple.cm', email_verified_at = '2026-12-05T08:00:00Z' WHERE id = $1`, [id]);
+    expect((await proof(id))?.toISOString()).toBe('2026-12-05T08:00:00.000Z'); // explicit proof of the new address
+    await db.query(`UPDATE users SET email = 'oubli@exemple.cm' WHERE id = $1`, [id]);
+    expect(await proof(id)).toBeNull(); // the path forgot: protected
+    await db.query(`UPDATE users SET email = 'prouvee.ensuite@exemple.cm', email_verified_at = now() WHERE id = $1`, [id]);
+    expect(await proof(id)).not.toBeNull();
+    await expect(fail(db.query(`UPDATE users SET email = NULL, email_verified_at = '2026-12-06T08:00:00Z' WHERE id = $1`, [id]))).resolves.toMatchObject({ code: '23514', constraint: 'users_email_proof_chk' });
+    await expect(fail(db.query(`UPDATE users SET email_verified_at = now() WHERE id = $1`, [await user(null)]))).resolves.toMatchObject({ code: '23514', constraint: 'users_email_proof_chk' });
+    await db.query(`UPDATE users SET email = NULL WHERE id = $1`, [id]); // removing the address alone clears the proof (trigger): the CHECK holds
+    expect(await proof(id)).toBeNull();
+  });
+
+  it('023 up refuses cleanly (identifiers only, nothing changed) when a kept column holds a proof without an address', async () => {
+    const undone = await undoThrough(ds, NAMES[0]);
+    expect(await column('users', 'email_verified_at')).toBe(false);
+    await db.query(`ALTER TABLE users ADD COLUMN email_verified_at timestamptz`); // a column left by an older copy of a dev database
+    const id = await user(null);
+    await db.query(`UPDATE users SET email_verified_at = now() WHERE id = $1`, [id]);
+    let message = '';
+    try {
+      await ds.runMigrations({ transaction: 'each' });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain(id);
+    expect(message).toMatch(/preuve d'adresse/);
+    expect(await index('users_email_lower_uq')).toBe(false); // nothing created
+    await db.query(`UPDATE users SET email_verified_at = NULL WHERE id = $1`, [id]);
+    await db.query(`ALTER TABLE users DROP COLUMN email_verified_at`);
+    expect(await rerun()).toEqual(undone);
+    expect((await one(`SELECT count(*)::int AS n FROM pg_constraint WHERE conname = 'users_email_proof_chk'`)).n).toBe(1);
   });
 
   it('down removes the trigger and its function; up puts them back', async () => {
@@ -470,7 +505,7 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
   it('outbound_emails : status and lang are closed lists (23514); body may be NULL (a secret is never stored)', async () => {
     const mail = (status: string, lang: string, body: string | null = null) =>
       db.query(`INSERT INTO outbound_emails (recipient_email, template_code, status, lang, body) VALUES ('a@x.cm', 'signup_code_email', $1, $2, $3)`, [status, lang, body]);
-    for (const s of ['en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte']) await mail(s, 'fr');
+    for (const s of ['en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte', 'inconnu']) await mail(s, 'fr'); // inconnu: Postmark has no idempotency key (ADR-018)
     await mail('en_file', 'en');
     await expect(fail(mail('envoi', 'fr'))).resolves.toMatchObject({ code: '23514' });
     await expect(fail(mail('en_file', 'de'))).resolves.toMatchObject({ code: '23514' });
@@ -485,15 +520,46 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     const run = (await one(`INSERT INTO account_purge_runs (criteria_version) VALUES ('reasons') RETURNING id`)).id;
     const item = (reason: string | null) => db.query(`INSERT INTO account_purge_items (run_id, user_id, status, reason) VALUES ($1, $2, 'exclu', $3)`, [run, randomUUID(), reason]);
     for (const r of PURGE_ITEM_REASONS) await item(r);
-    await item(null);
     await expect(fail(item('motif_libre'))).resolves.toMatchObject({ code: '23514' });
+  });
+
+  it('account_purge_items : an exclu item carries its reason and only an exclu item does; reporte (lock busy) stays without reason (ADR-018)', async () => {
+    const run = (await one(`INSERT INTO account_purge_runs (criteria_version) VALUES ('exclu-motif') RETURNING id`)).id;
+    const item = (status: string, reason: string | null) => db.query(`INSERT INTO account_purge_items (run_id, user_id, status, reason) VALUES ($1, $2, $3, $4)`, [run, randomUUID(), status, reason]);
+    await expect(fail(item('exclu', null))).resolves.toMatchObject({ code: '23514', constraint: PURGE_ITEM_REASON_CHECK });
+    await expect(fail(item('reporte', 'adhesion'))).resolves.toMatchObject({ code: '23514', constraint: PURGE_ITEM_REASON_CHECK });
+    await expect(fail(item('efface', 'adhesion'))).resolves.toMatchObject({ code: '23514', constraint: PURGE_ITEM_REASON_CHECK });
+    await item('exclu', 'adhesion');
+    await item('reporte', null);
+    await item('a_traiter', null);
+    await item('efface', null);
+  });
+
+  it('024 up refuses a copy taken back from the backup schema that lacks the expected CHECKs (a copy of an older 024), changing nothing', async () => {
+    const undone = await undoThrough(ds, NAMES[1]);
+    // weaken the copy: the status CHECK of the journal loses 'inconnu' (what a copy made by the first version of 024 looked like)
+    const c = (await one(`SELECT conname FROM pg_constraint WHERE conrelid = '${TRIAL_BACKUP_SCHEMA}.outbound_emails'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%rebondi%'`)).conname;
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails DROP CONSTRAINT ${c}`);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails ADD CONSTRAINT old_status CHECK (status IN ('en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte')) NOT VALID`); // NOT VALID: the journal of earlier tests holds an 'inconnu' row
+    let message = '';
+    try {
+      await ds.runMigrations({ transaction: 'each' });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/copie reprise de rf_backup_trial\.outbound_emails n'a pas les CHECK attendus/);
+    for (const t of SIGNUP_TRIAL_TABLES) expect(await exists(TRIAL_BACKUP_SCHEMA, t)).toBe(true); // the moves were rolled back
+    expect(await exists('public', 'outbound_emails')).toBe(false);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails DROP CONSTRAINT old_status`);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails ADD CONSTRAINT ${c} CHECK (status IN ('en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte', 'inconnu'))`);
+    expect(await rerun()).toEqual(undone);
   });
 
   it('the new CHECKs come back with the tables after down and up (the tables are moved with their constraints)', async () => {
     const undone = await undoThrough(ds, NAMES[1]);
     await rerun();
     expect(undone[0]).toBe(NAMES[1]);
-    await expect(fail(db.query(`INSERT INTO outbound_emails (recipient_email, template_code, status) VALUES ('c@x.cm', 't', 'inconnu')`))).resolves.toMatchObject({ code: '23514' });
+    await expect(fail(db.query(`INSERT INTO outbound_emails (recipient_email, template_code, status) VALUES ('c@x.cm', 't', 'envoi')`))).resolves.toMatchObject({ code: '23514' });
     await expect(fail(db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ('x', 'y', 'k', 't', 's')`))).resolves.toMatchObject({ code: '23514' });
   });
 });

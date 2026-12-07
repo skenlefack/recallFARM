@@ -23,6 +23,19 @@
 - `LOCK TABLE users` avant le controle des doublons ; down 023 et 024 refusent de remplacer une copie non reprise ; up 024 refuse si `public.<table>` existe ;
   down 024 supprime les demandes d'inscription expirees avant la mise de cote ; le harnais de test efface `rf_backup_trial`.
 
+### Corrige apres la contre-relecture (DI-01)
+- `outbound_emails.status` accepte `inconnu` (reponse du fournisseur declaree `unknown_http` ; Postmark n'a pas de cle d'idempotence, ADR-018) : sans lui un UPDATE
+  violait le CHECK (23514) et pouvait provoquer un renvoi en double. Test unitaire `src/database/email-statuses.spec.ts` : echoue si un statut produit par le code
+  (`SendResult.status`, `DeliveryStatus`, `DEFERRED_STATUS`) manque a `EMAIL_STATUSES`.
+- Declencheur `users_email_proof_reset` : la preuve n'est remise a NULL que si l'instruction ne la change pas elle-meme (un chemin qui change l'adresse ET pose la
+  preuve la garde ; un chemin qui l'oublie reste protege). CHECK `users_email_proof_chk` (`email_verified_at IS NULL OR email IS NOT NULL`) ; le up refuse,
+  avec les identifiants seulement et sans rien changer, une colonne reprise d'une copie qui contient une preuve sans adresse (impossible en production : colonne nouvelle).
+- `account_purge_items` : CHECK `account_purge_items_exclu_reason_chk` : `exclu` a toujours un motif, et seul `exclu` en a un (`reporte` reste sans motif, transmis a DI-02).
+- `CREATE TABLE IF NOT EXISTS` saute une table reprise de `rf_backup_trial` : le up 024 verifie maintenant ses CHECK (`EXPECTED_CHECKS`) et refuse, sans rien changer,
+  une copie faite par une version anterieure de 024 (bases de dev et de recette seulement : 024 n'est pas en production).
+- Connu et transitoire : pendant qu'un down 024 est en vigueur, `rf_backup_trial.signup_requests` (lignes non expirees) et `outbound_emails` gardent des adresses
+  en clair hors de la purge EF-CON-04 ; le up suivant les reprend. Un effacement execute pendant ce temps doit aussi vider ces copies.
+
 ## Non publie — P1.4 connexion par mot de passe, phase 1 console (branche feat/P1.4-mdp-api, D-13, ADR-020, EF-AUT-01)
 
 ### Ajoute
