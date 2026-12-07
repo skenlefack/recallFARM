@@ -443,16 +443,19 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
   });
 
   it('027 down refuses, and changes nothing, when the backup schema already holds a copy that no up took back', async () => {
+    const before = await executedMigrations(ds);
     await db.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, trial_code, source) VALUES ($1, $2, 'kz', 'essai_standard', 'web')`, [H('stale-p'), H('stale-e')]);
     await db.query(`CREATE SCHEMA ${TRIAL_BACKUP_SCHEMA}`);
     await db.query(`CREATE TABLE ${TRIAL_BACKUP_SCHEMA}.trial_grants (marque text)`);
-    const message = await undoUntilError(1); // 027 refuses (it is the last migration)
+    const message = await undoUntilError((await executedFrom(NAMES[1])).length); // the migrations after 027 (if any) go, then 027 refuses
     expect(message).toMatch(/SignupTrialTables down : rf_backup_trial\.trial_grants existe deja/);
     expect(await exists('public', 'trial_grants')).toBe(true);
     expect((await one(`SELECT count(*)::int AS n FROM trial_grants WHERE hash_key_id = 'kz'`)).n).toBe(1);
     expect((await one(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'trial_grants' AND column_name = 'marque'`, [TRIAL_BACKUP_SCHEMA])).n).toBe(1); // the copy is not overwritten
     await db.query(`DROP SCHEMA ${TRIAL_BACKUP_SCHEMA} CASCADE`);
-        await db.query(`DELETE FROM trial_grants WHERE hash_key_id = 'kz'`);
+    await rerun();
+    expect(await executedMigrations(ds)).toEqual(before);
+    await db.query(`DELETE FROM trial_grants WHERE hash_key_id = 'kz'`);
   });
 
   it('026 down refuses, and changes nothing, when the backup schema already holds a copy of its columns', async () => {
@@ -460,7 +463,7 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     const keep = await one(`SELECT count(*)::int AS n FROM users WHERE email_verified_at IS NOT NULL`);
     await db.query(`CREATE SCHEMA ${TRIAL_BACKUP_SCHEMA}`);
     await db.query(`CREATE TABLE ${TRIAL_BACKUP_SCHEMA}.users_email_verified (id uuid, email text, email_verified_at timestamptz)`);
-    const message = await undoUntilError(2); // 027 goes, 026 refuses
+    const message = await undoUntilError((await executedFrom(NAMES[0])).length); // the migrations from 027 on go, then 026 refuses
     expect(message).toMatch(/TrialAccountColumns down : rf_backup_trial contient deja une sauvegarde/);
     expect(await column('users', 'email_verified_at')).toBe(true);
     expect(await index('users_email_lower_uq')).toBe(true);
@@ -534,12 +537,22 @@ describe('guards and details of the migrations (review points 4 to 9)', () => {
     await item('efface', null);
   });
 
+  it('027 up refuses a copy taken back whose outbound_emails.body is NOT NULL (a secret must never be forced into the column)', async () => {
+    const undone = await undoThrough(ds, NAMES[1]);
+    await db.query(`UPDATE ${TRIAL_BACKUP_SCHEMA}.outbound_emails SET body = '' WHERE body IS NULL`);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails ALTER COLUMN body SET NOT NULL`);
+    expect(await runError()).toMatch(/copie reprise de rf_backup_trial\.outbound_emails n'a pas les colonnes attendues \(body doit accepter NULL\)/);
+    for (const t of SIGNUP_TRIAL_TABLES) expect(await exists(TRIAL_BACKUP_SCHEMA, t)).toBe(true);
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails ALTER COLUMN body DROP NOT NULL`);
+    expect(await rerun()).toEqual(undone);
+  });
+
   it('027 up refuses a copy taken back from the backup schema that lacks the expected CHECKs (a copy of an older 027), changing nothing', async () => {
     const undone = await undoThrough(ds, NAMES[1]);
     // weaken the copy: the status CHECK of the journal loses 'inconnu' (what a copy made by the first version of 027 looked like)
     const c = (await one(`SELECT conname FROM pg_constraint WHERE conrelid = '${TRIAL_BACKUP_SCHEMA}.outbound_emails'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%rebondi%'`)).conname;
     await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails DROP CONSTRAINT ${c}`);
-    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails ADD CONSTRAINT old_status CHECK (status IN ('en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte')) NOT VALID`); // NOT VALID: the journal of earlier tests holds an 'inconnu' row
+    await db.query(`ALTER TABLE ${TRIAL_BACKUP_SCHEMA}.outbound_emails ADD CONSTRAINT old_status CHECK (status IN ('en_file', 'envoye', 'delivre', 'echoue', 'rebondi', 'reporte')) NOT VALID`); // NOT VALID: the check does not depend on the content of the copy
     let message = '';
     try {
       await ds.runMigrations({ transaction: 'each' });

@@ -253,6 +253,10 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - 027 : tables serveur `trial_grants`, `signup_requests`, `outbound_emails`, `account_purge_runs`, `account_purge_items` (CHECK : empreintes hex 64,
   statuts (dont `inconnu`) et langue des e-mails, motifs de purge, `exclu` <=> motif). Une copie reprise de `rf_backup_trial` dont les CHECK sont plus anciens
   fait refuser le up.
+- **Bases ayant deja execute l'ancien code (023, 024)** : `SELECT name FROM typeorm_migrations WHERE name ~ '176150000002[34]$'` ; si une ligne sort,
+  `npm run migration:revert` avec l'ANCIEN code jusqu'a defaire 023, ou recreer la base (le nouveau code ne sait pas defaire 023 et 024 et 027 refuserait).
+- Regle de revue : seule la route qui consomme un jeton `email_verify` ou `password_reset` ecrit `users.email_verified_at` ; aucun autre code de `src` ne
+  l'ecrit (test `src/database/email-proof-writers.spec.ts`).
 - Retour (down) : copie ou deplacement vers `rf_backup_trial`, jamais de DROP avec donnees ; les demandes d'inscription expirees sont supprimees
   avant la mise de cote. Un down refuse (rien modifie) si `rf_backup_trial` contient deja une copie qu'aucun up n'a reprise ; un up refuse si
   `public.<table>` existe deja. Aucune des deux ne remplace une copie en silence.

@@ -20,13 +20,14 @@
   declencheur `users_email_proof_reset` (BEFORE UPDATE OF email) qui remet la preuve a NULL, retire par le down.
 - `outbound_emails.body` nullable, jamais de secret (README, ADR-018) ; CHECK sur `outbound_emails.status` et `lang`, `account_purge_items.reason`
   (motifs de `purge-decouverte.criteria.json`) et empreintes `trial_grants` (hex 64).
-- `LOCK TABLE users` avant le controle des doublons ; down 023 et 024 refusent de remplacer une copie non reprise ; up 024 refuse si `public.<table>` existe ;
-  down 024 supprime les demandes d'inscription expirees avant la mise de cote ; le harnais de test efface `rf_backup_trial`.
+- `LOCK TABLE users` avant le controle des doublons ; down 026 et 027 refusent de remplacer une copie non reprise ; up 027 refuse si `public.<table>` existe ;
+  down 027 supprime les demandes d'inscription expirees avant la mise de cote ; le harnais de test efface `rf_backup_trial`.
 
 ### Renumerotation (DA-P14-01, A-02 point 10)
 - `TrialAccountColumns` passe de 023 a **026** et `SignupTrialTables` de 024 a **027** : ordre `...022, 025, 026, 027`. Motif : 025 est deja en production et TypeORM
   n'est pas cense executer une migration dont l'horodatage est plus ancien que la derniere executee (A-02 point 10) ; ainsi l'ordre d'execution est identique en
-  production et sur une base neuve. Aucune ligne SQL modifiee ; les migrations 023 et 024 n'ayant jamais ete deployees, aucune base n'a a etre rattrapee.
+  production et sur une base neuve. Aucune ligne SQL modifiee.
+- **Bases ayant deja execute 023 ou 024** (dev, recette, conteneurs de test) : controle `SELECT name FROM typeorm_migrations WHERE name ~ '176150000002[34]$'` ; si une ligne sort, `npm run migration:revert` AVEC L'ANCIEN CODE jusqu'a defaire 023 (le nouveau code ne sait plus defaire 023 et 024 : 027 refuserait avec « trial_grants existe deja »), ou recreer la base.
   Les textes ci-dessous ecrits « 023 » et « 024 » avant ce changement designent maintenant 026 et 027.
 
 ### Corrige apres la contre-relecture (DI-01)
@@ -37,9 +38,9 @@
   preuve la garde ; un chemin qui l'oublie reste protege). CHECK `users_email_proof_chk` (`email_verified_at IS NULL OR email IS NOT NULL`) ; le up refuse,
   avec les identifiants seulement et sans rien changer, une colonne reprise d'une copie qui contient une preuve sans adresse (impossible en production : colonne nouvelle).
 - `account_purge_items` : CHECK `account_purge_items_exclu_reason_chk` : `exclu` a toujours un motif, et seul `exclu` en a un (`reporte` reste sans motif, transmis a DI-02).
-- `CREATE TABLE IF NOT EXISTS` saute une table reprise de `rf_backup_trial` : le up 024 verifie maintenant ses CHECK (`EXPECTED_CHECKS`) et refuse, sans rien changer,
-  une copie faite par une version anterieure de 024 (bases de dev et de recette seulement : 024 n'est pas en production).
-- Connu et transitoire : pendant qu'un down 024 est en vigueur, `rf_backup_trial.signup_requests` (lignes non expirees) et `outbound_emails` gardent des adresses
+- `CREATE TABLE IF NOT EXISTS` saute une table reprise de `rf_backup_trial` : le up 027 verifie maintenant ses CHECK (`EXPECTED_CHECKS`) et refuse, sans rien changer,
+  une copie faite par une version anterieure de 027 (bases de dev et de recette seulement : 027 n'est pas en production) ; il verifie aussi `outbound_emails.body` nullable.
+- Connu et transitoire : pendant qu'un down 027 est en vigueur, `rf_backup_trial.signup_requests` (lignes non expirees) et `outbound_emails` gardent des adresses
   en clair hors de la purge EF-CON-04 ; le up suivant les reprend. Un effacement execute pendant ce temps doit aussi vider ces copies.
 
 ## Non publie — P1.4 connexion par mot de passe, phase 1 console (branche feat/P1.4-mdp-api, D-13, ADR-020, EF-AUT-01)

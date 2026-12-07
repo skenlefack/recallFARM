@@ -41,6 +41,8 @@ export const EXPECTED_CHECKS: Readonly<Record<string, readonly string[]>> = {
   account_purge_runs: ["'interrompu'"],
   account_purge_items: ["'actif_pendant_preavis'", "'reporte'", "status = 'exclu'"],
 };
+/** Columns that must stay NULLABLE on a table taken back from the backup (a secret is never stored: `body` must accept NULL). */
+export const EXPECTED_NULLABLE: Readonly<Record<string, readonly string[]>> = { outbound_emails: ['body'] };
 /** A fingerprint is a lower-case hex HMAC-SHA256 (64 characters): never a number or an address in clear. */
 export const HMAC_HEX_RE = '^[0-9a-f]{64}$';
 
@@ -105,6 +107,14 @@ export class SignupTrialTables1761500000027 implements MigrationInterface {
       const defs = await q.query(`SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = to_regclass('public.${t}') AND contype = 'c'`);
       const text = defs.map((r: { d: string }) => r.d).join(' ');
       const lacking = (EXPECTED_CHECKS[t] ?? []).filter((frag) => !text.includes(frag));
+      const notNull: string[] = [];
+      for (const c of EXPECTED_NULLABLE[t] ?? []) {
+        const col = await q.query(`SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${t}' AND column_name = '${c}'`);
+        if (present && col[0]?.is_nullable !== 'YES') notNull.push(`${c} doit accepter NULL`);
+      }
+      if (present && notNull.length) {
+        throw new Error(`SignupTrialTables : la copie reprise de ${TRIAL_BACKUP_SCHEMA}.${t} n'a pas les colonnes attendues (${notNull.join(', ')}) : rien n'est change. Recreer la table ou corriger la colonne a la main.`);
+      }
       // A table that is absent is created below with every CHECK: only a taken-back table is compared.
       if (present && lacking.length) {
         throw new Error(
