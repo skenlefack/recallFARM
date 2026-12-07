@@ -165,12 +165,12 @@ void main() {
     expect(api.calls.map((c) => c.$2), ['/me']);
   });
 
-  test('gate closed during the cycle, then any API error (401 kept by the client): upgradeRequired, no back-off',
+  test('gate closed during the cycle by a concurrent call, push answered 500: upgradeRequired, no back-off',
       () async {
     await setUpEngine((m, p, b) async {
       if (p == '/sync/push') {
-        await gate.require(minVersion: '0.3.0'); // a 426 seen by the client on another call
-        throw ApiException(code: 'UNAUTHENTICATED', message: 'expired', status: 401);
+        await gate.require(minVersion: '0.3.0'); // a 426 seen by the client on a concurrent call (alert ack)
+        throw ApiException(code: 'SERVER_ERROR', message: 'boom', status: 500);
       }
       return ok(m, p, b);
     });
@@ -180,6 +180,28 @@ void main() {
     expect(engine.lastError, isNull);
     expect(engine.scheduledRetry, isNull);
     expect((await db.pendingChanges()).single.attempts, 0);
+  });
+
+  test('gate closed before the cycle, probe answered 500 (minimum maybe lowered): a real error, retried soon',
+      () async {
+    await setUpEngine((m, p, b) =>
+        p == '/me' ? throw ApiException(code: 'SERVER_ERROR', message: 'boom', status: 500) : ok(m, p, b));
+    await gate.require(minVersion: '0.3.0');
+    expect(await engine.sync(), isFalse);
+    expect(engine.phase, SyncPhase.error, reason: 'the true cause must stay visible');
+    expect(engine.lastError, contains('SERVER_ERROR'));
+    expect(engine.scheduledRetry, isNotNull);
+    expect(gate.required, isTrue, reason: 'the pill keeps saying « update needed » from the gate');
+  });
+
+  test('gate closed before the cycle, probe answered 403 (account suspended): error, not hidden', () async {
+    await setUpEngine((m, p, b) =>
+        p == '/me' ? throw ApiException(code: 'FORBIDDEN', message: 'suspendu', status: 403) : ok(m, p, b));
+    await gate.require(minVersion: '0.3.0');
+    expect(await engine.sync(), isFalse);
+    expect(engine.phase, SyncPhase.error);
+    expect(engine.lastError, 'FORBIDDEN: suspendu');
+    expect(gate.required, isTrue);
   });
 
   test('push answering the version rule in rejected[]: change neither rejected nor counted, gate closed', () async {

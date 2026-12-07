@@ -273,12 +273,16 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     _running = true;
     phase = SyncPhase.syncing;
     _notify();
+    // MS-05: the gate was already closed when this cycle began (cleared below once
+    // the probe is accepted). Only a gate closed DURING the cycle hides another error.
+    var gateClosedBefore = versionGate.required;
     try {
       if (versionGate.required) {
         // MS-05: one small request to learn whether the server accepts this version
         // again (minimum lowered); a 426 ends the cycle below, the queue untouched.
         final me = await api.get('/me');
         await versionGate.clear();
+        gateClosedBefore = false;
         await _applyMe(me, DateTime.now()); // the probe answer is the profile: not fetched again this cycle
       }
       // No manifest stored for the farm (update of an existing install): pulled before anything else (ENGINES.md §4.6).
@@ -304,10 +308,13 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       onSynced?.call();
       return true;
     } on ApiException catch (e) {
-      // MS-05: a 426 seen by the client on another call of this cycle (e.g. the
-      // token refresh after a 401) closed the gate: whatever error reached the
-      // engine, the cycle ends as « update the app », never as a failure.
-      if (e.isUpgradeRequired || (versionGate.required && !e.isNetwork && !e.isRetryLater)) {
+      // MS-05: a 426 seen by the client on a concurrent call closed the gate during
+      // this cycle: the error that reached the engine (e.g. a 500 of the push) ends
+      // it as « update the app ». A non-426 failure of the probe itself (500, 403
+      // suspended account) is a real error: shown and retried (the pill still says
+      // « update needed », it follows the gate).
+      final closedDuringCycle = !gateClosedBefore && versionGate.required;
+      if (e.isUpgradeRequired || (closedDuringCycle && !e.isNetwork && !e.isRetryLater)) {
         // MS-05: not a failure of the data. No back-off retry: the periodic timer,
         // the network coming back and the app resuming send the probe.
         _endBusyStreak();
