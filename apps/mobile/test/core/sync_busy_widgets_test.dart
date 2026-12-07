@@ -37,6 +37,8 @@ void main() {
 
   Future<void> pump(WidgetTester tester, SyncEngine sync) => tester.pumpWidget(ProviderScope(
         overrides: [
+          // the pill and the banner read the version gate of the API client (MS-05)
+          apiClientProvider.overrideWithValue(sync.api),
           syncEngineProvider.overrideWith((ref) => sync),
           connectivityProvider.overrideWith((ref) => ConnectivityService()),
         ],

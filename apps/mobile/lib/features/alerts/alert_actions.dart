@@ -24,7 +24,7 @@ class AlertActions {
 
     // MS-05: version already refused, nothing but the probe goes out; the queue
     // leaves with the updated app.
-    if (api.versionGate.required) return queue();
+    if (ref.read(versionGateProvider).required) return queue();
     try {
       final r = await api.post('/alerts/$id/$path', body);
       final updated = r.isEmpty ? {...alert, 'status': status, ...extra} : {...alert, ...r};

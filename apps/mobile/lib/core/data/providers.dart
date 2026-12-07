@@ -36,11 +36,12 @@ final entitlementsProvider =
     ChangeNotifierProvider<EntitlementsService>((ref) => throw UnimplementedError('override in main'));
 final syncEngineProvider = ChangeNotifierProvider<SyncEngine>((ref) => throw UnimplementedError('override in main'));
 
-/// « Update the app » state (MS-05). The shared instance is the one the API client, the sync engine and the
-/// router use by default, so main() needs no override; tests override it. A plain Provider, not a
-/// ChangeNotifierProvider: the gate outlives the scope and must never be disposed by it (listen with
-/// ListenableBuilder).
-final versionGateProvider = Provider<VersionGate>((ref) => VersionGate.shared);
+/// « Update the app » state (MS-05): the gate of the API client (the one its 426 interceptor closes), so that the
+/// pill, the banner, the update screen and AlertActions read ONE instance, in the app ([VersionGate.shared], the
+/// client default, also used by the sync engine and the router) and in tests (the gate of the fake client). A plain
+/// Provider, not a ChangeNotifierProvider: the gate outlives the scope and must never be disposed by it (listen
+/// with ListenableBuilder).
+final versionGateProvider = Provider<VersionGate>((ref) => ref.watch(apiClientProvider).versionGate);
 
 final repositoryProvider = Provider<FarmRepository>((ref) => FarmRepository(ref.watch(localDbProvider)));
 
