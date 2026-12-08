@@ -372,7 +372,8 @@
           "account",
           "farms",
           "farms_truncated",
-          "allowed_actions"
+          "allowed_actions",
+          "enforcement"
         ],
         "properties": {
           "plan": {
@@ -526,6 +527,13 @@
               ]
             },
             "description": "read_only_allowed_actions de l'objet entitlement_policy du pack (D-11 point 6)."
+          },
+          "enforcement": {
+            "enum": [
+              "off",
+              "on"
+            ],
+            "description": "Valeur de TRIAL_ENFORCEMENT a l emission, identique a la revendication enforcement du jeton : off -> le client n applique jamais la lecture seule (x-entitlement-token.enforcement_rule)."
           }
         }
       },
@@ -1252,9 +1260,23 @@
       "farms": "[{ farm_id, grants: indices }] (500 au plus, farms_truncated)",
       "allowed_actions": "actions permises en lecture seule (entitlement_policy)",
       "trial": "{ expires_at, last_day, timezone } ou null",
-      "server_time": "heure du serveur : le mobile n'utilise jamais une heure plus ancienne (effectiveNow)"
+      "server_time": "heure du serveur : le mobile n'utilise jamais une heure plus ancienne (effectiveNow)",
+      "enforcement": "\"off\" | \"on\" : valeur de TRIAL_ENFORCEMENT a l emission (revendication signee, OBLIGATOIRE dans tout jeton v2)"
     },
-    "expired_vs_absent": "Jeton a signature valide mais expire (exp passe) : ses droits restent lus, la regle donne lecture_seule, les ecrans des fonctions restent consultables. Jeton absent ou signature invalide : lecture seule sans fonctions payantes affichees (sauf compte provisoire jamais synchronise, MS-04) ; ne jamais confondre les deux (revue m-7)."
+    "expired_vs_absent": "Avec enforcement = \"on\" seulement : Jeton a signature valide mais expire (exp passe) : ses droits restent lus, la regle donne lecture_seule, les ecrans des fonctions restent consultables. Jeton absent ou signature invalide : lecture seule sans fonctions payantes affichees (sauf compte provisoire jamais synchronise, MS-04) ; ne jamais confondre les deux (revue m-7).",
+    "required_claims": [
+      "v",
+      "sub",
+      "iat",
+      "exp",
+      "enforcement",
+      "grants",
+      "account",
+      "farms",
+      "allowed_actions",
+      "server_time"
+    ],
+    "enforcement_rule": "Client (mobile MS-01 / MS-02, web) : enforcement = \"off\" -> JAMAIS de lecture seule, meme hors ligne apres la fin de l essai ou de la grace et meme jeton expire (comportement d un serveur en off : les fonctions de la formule gratuite restent ouvertes, aucune ecriture retenue ni bloquee) ; revendication absente (serveur anterieur) -> traitee comme \"off\" ; \"on\" -> regle des annexes A et C (entitlementState, writeDecisions). Toute autre valeur : signature valide mais jeton invalide -> traite comme \"off\" (jamais de blocage sur une valeur inconnue). Le moteur partage (vecteurs entitlements.json) ne lit pas enforcement : le client l applique AVANT d appeler le moteur ; aucun vecteur modifie (si moteurs-parametrage veut l integrer au moteur, ce sera une demande de vecteurs a l architecte avec ligne au CHANGELOG)."
   },
   "x-public-page": {
     "source": "GET /v1/plans?country=<pays> : propriete trial (TrialOfferView) et plans[] (prix depuis plan_price du pack pays). Aucun prix, aucune duree, aucune devise en dur dans apps/web.",
@@ -1407,7 +1429,7 @@
     {
       "version": "0.4.0",
       "date": "2026-12-08",
-      "change": "D-13 I-1 a I-15 : routes /v1/auth/signup* abandonnees et retirees (register, email/verify, email/resend decrites dans auth-mot-de-passe.openapi.json 0.2.0 : x-signup-routes) ; limites SIG-L01 a L12 gardees sur register (x-register-rate-limits), SIG-L13 a L19 et L21 a L27 sans objet ; x-trial-start (essai a la confirmation par startTrial) ; exceptions de lecture seule alignees (register, email/*, login, password/*, me/password, me/email) ; page /compte/confirmer ; questions SEC-01 renumerotees Q-SEC01-01 a 05 (collision avec Q-ESSAI-22 et 23 de main). Revue de l'orchestrateur du 2026-12-08 (avant toute integration, version inchangee) : empreintes des seuls identifiants prouves (x-trial-start.fingerprints, S-16, C21) ; issue de chaque limite (202 silencieux par identifiant, 429 par source et budget) ; 422 avant tout compteur ; duree du lien bornee par la demande ; envoi par MessagingService et budget SIG-L12 partage ; adresse verifiee ou non a register, forgot sur adresse verifiee ; connexion d'un compte du site ; un seul mecanisme d'exemption (garde globale + allowed-writes.ts) ; PATCH /v1/me limite a language et name ; ack et resolve d'alertes permis ; write_inventory classe chaque ecriture de apps/api/openapi.json ; startTrial(user, source, manager) ; deux confirmations simultanees -> 409."
+      "change": "D-13 I-1 a I-15 : routes /v1/auth/signup* abandonnees et retirees (register, email/verify, email/resend decrites dans auth-mot-de-passe.openapi.json 0.2.0 : x-signup-routes) ; limites SIG-L01 a L12 gardees sur register (x-register-rate-limits), SIG-L13 a L19 et L21 a L27 sans objet ; x-trial-start (essai a la confirmation par startTrial) ; exceptions de lecture seule alignees (register, email/*, login, password/*, me/password, me/email) ; page /compte/confirmer ; questions SEC-01 renumerotees Q-SEC01-01 a 05 (collision avec Q-ESSAI-22 et 23 de main). Revue de l'orchestrateur du 2026-12-08 (avant toute integration, version inchangee) : empreintes des seuls identifiants prouves (x-trial-start.fingerprints, S-16, C21) ; issue de chaque limite (202 silencieux par identifiant, 429 par source et budget) ; 422 avant tout compteur ; duree du lien bornee par la demande ; envoi par MessagingService et budget SIG-L12 partage ; adresse verifiee ou non a register, forgot sur adresse verifiee ; connexion d'un compte du site ; un seul mecanisme d'exemption (garde globale + allowed-writes.ts) ; PATCH /v1/me limite a language et name ; ack et resolve d'alertes permis ; write_inventory classe chaque ecriture de apps/api/openapi.json ; startTrial(user, source, manager) ; deux confirmations simultanees -> 409. Revue mobile M3 (2026-12-08, version inchangee, pas encore en production) : revendication signee obligatoire enforcement (off | on, valeur de TRIAL_ENFORCEMENT) dans x-entitlement-token et EntitlementsView ; off ou absente -> jamais de lecture seule cote client ; vecteurs inchanges."
     }
   ],
   "x-pack-policy-example": {
