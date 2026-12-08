@@ -79,7 +79,11 @@ export class MessagingService {
   private emailSender(): ChannelSender | null {
     const email = this.email;
     if (!email) return null;
-    return { name: email.name, send: (input, opts) => email.send({ to: input.email ?? '', subject: input.subject ?? '', text: input.text }, opts) };
+    return {
+      name: email.name,
+      // The template code chooses the provider stream (reminders apart from authentication e-mails, IN-EM-01).
+      send: (input, opts) => email.send({ to: input.email ?? '', subject: input.subject ?? '', text: input.text, template_code: input.template_code }, opts),
+    };
   }
 
   /** An SMS or WhatsApp adapter behind the common shape. */
