@@ -441,7 +441,7 @@ test('lecture seule (revue A-4, m11) : PATCH /v1/me limite a language et name ; 
 test('empreintes (revue B-1, SEC-01 C21) : seuls les identifiants prouves, preuve tardive, jamais de sentinelle, e2e S-16', () => {
   const fp = F['x-trial-start'].fingerprints;
   assert.match(fp.decision, /PROUVE/);
-  assert.match(fp.decision, /a confirmer par le PO avec Q-MDP-01/);
+  assert.match(fp.decision, /confirmee par le PO le 2026-12-08 \(Q-MDP-01 TRANCHEE\)/);
   assert.match(fp.register, /phone_hmac NULL/);
   assert.match(fp.later_proof, /UPDATE trial_grants/);
   assert.match(fp.never, /sentinelle/);
