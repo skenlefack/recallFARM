@@ -49,7 +49,7 @@ Regles de donnees ajoutees a la revue DI-01 :
 - **`outbound_emails.body` ne contient jamais de secret** (code d'inscription, lien de connexion ou de reinitialisation, meme hache) : la
   colonne est NULLABLE et les modeles porteurs de secret ne stockent pas leur corps (journal : modele, destinataire, statut, fournisseur).
   Seuls les modeles sans secret (avis, recus) peuvent garder leur corps. Conservation et purge : `queued_at` est indexe pour la purge ;
-  lignes gardees 90 jours (PO, 2026-12-08, questions.md Q-ESSAI-22 ; mise en oeuvre : docs/plan/requests.md, IN-01).
+  lignes gardees 90 jours, avis de preavis de purge 12 mois (PO, 2026-12-08, questions.md Q-ESSAI-22 ; mise en oeuvre : docs/plan/requests.md, IN-01).
 - Listes fermees en base : `outbound_emails.status` (`en_file`, `envoye`, `delivre`, `echoue`, `rebondi`, `reporte`, `inconnu`) et `lang` (`fr`, `en`) ;
   `account_purge_items.reason` = motifs de `docs/contracts/purge-decouverte.criteria.json` (`exclusions[].reason`, `restaure` compris), present si et seulement si `status = 'exclu'` (CHECK `account_purge_items_exclu_reason_chk` ; `a_traiter`, `reporte`, `efface` : NULL). Un compte restaure par le plan de retour passe `exclu` / `restaure`, jamais `a_traiter` (une passe reprise le retraiterait), et X-RESTORED l'exclut des passes suivantes (Q-ESSAI-23) ; empreintes `trial_grants` = 64 caracteres hexadecimaux minuscules.
 - Ordre de livraison : 026 (`TrialAccountColumns`, ex-023) et 027 (`SignupTrialTables`, ex-024) s'executent apres 025 (`PasswordAuth`, deja en production), dans l'ordre de leurs numeros, en production comme sur une base neuve (Q-MDP-08, ADR-017 point 10 : renumerotees avant fusion, jamais d'inversion).
