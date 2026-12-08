@@ -105,6 +105,19 @@ const Map<String, String> kAccessStringsFr = {
   'delete_with_password': 'Entrez votre mot de passe pour confirmer.',
   'delete_scheduled': 'Suppression programmée. Vous pouvez l\'annuler pendant 30 jours.',
   'delete_password_wrong': 'Mot de passe incorrect.',
+  // E20 — filters by subject and by disease
+  'filter_all': 'Tous',
+  'filter_disease': 'Maladie',
+  'filter_no_match': 'Rien pour ce filtre.',
+  // EF-CHE-01 « Archiver » (E14), RG-CAN-02 « Ceder » (E30)
+  'archive_cta': 'Archiver',
+  'archive_batch_title': 'Archiver le lot {name} ?',
+  'archive_batch_body': 'Le lot ne sera plus proposé pour les saisies. Vous pourrez toujours le consulter.',
+  'archive_done': 'Lot archivé.',
+  'transfer_cta': 'Céder',
+  'transfer_dog_title': 'Céder {name} ?',
+  'transfer_dog_body': 'Son statut passe à « cédé » et son carnet de santé est gardé. Vous pourrez ensuite enregistrer la vente.',
+  'transferred_label': 'Cédé',
 };
 
 const Map<String, String> kAccessStringsEn = {
@@ -201,6 +214,17 @@ const Map<String, String> kAccessStringsEn = {
   'delete_with_password': 'Enter your password to confirm.',
   'delete_scheduled': 'Deletion scheduled. You can cancel it for 30 days.',
   'delete_password_wrong': 'Wrong password.',
+  'filter_all': 'All',
+  'filter_disease': 'Disease',
+  'filter_no_match': 'Nothing for this filter.',
+  'archive_cta': 'Archive',
+  'archive_batch_title': 'Archive the batch {name}?',
+  'archive_batch_body': 'The batch will no longer be offered for entries. You can still look at it.',
+  'archive_done': 'Batch archived.',
+  'transfer_cta': 'Transfer',
+  'transfer_dog_title': 'Transfer {name}?',
+  'transfer_dog_body': 'Its status becomes « transferred » and its health book is kept. You can then record the sale.',
+  'transferred_label': 'Transferred',
 };
 
 extension AccessTr on BuildContext {
