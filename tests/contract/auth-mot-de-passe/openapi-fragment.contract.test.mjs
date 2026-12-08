@@ -289,7 +289,6 @@ test('connexion et envois (revue A-1, A-8, m3, m10) : compte du site connecte, d
   assert.match(r, /non verifiee sur un autre compte : le lien est envoye/);
   assert.match(r, /revoque les liens ouverts des autres demandes de la meme email_norm/);
   assert.match(r, /422 VALIDATION_ERROR avant tout compteur/);
-  assert.match(op('/v1/auth/password/forgot').description, /adresse VERIFIEE \(email_verified_at non nul\)/);
   assert.match(op('/v1/auth/email/verify').description, /users_email_lower_uq -> 409 SIGNUP-EMAIL-TAKEN/);
 });
 
@@ -395,4 +394,21 @@ test('donnees (ADR-020) : migration reversible sans perte, table serveur indexee
   assert.equal(t.synchronised, false);
   for (const idx of ['token_hash UNIQUE', '(user_id, purpose) WHERE consumed_at IS NULL AND revoked_at IS NULL', '(expires_at)']) assert.ok(t.indexes.includes(idx), idx);
   for (const c of ['password_hash', 'password_changed_at', 'phone_verified_at']) assert.ok(d.users_columns.includes(c), c);
+});
+
+test('mot de passe oublie (Q-MDP-18, PO 2026-12-08) : adresse verifiee, ou non verifiee pour un compte d avant P1.4 tant que personne d autre ne l a prouvee ; 202 identique', () => {
+  const o = op('/v1/auth/password/forgot');
+  const d = o.description;
+  assert.match(d, /Q-MDP-18/);
+  assert.match(d, /\(a\) email_verified_at est non nul, OU \(b\) .*users\.created_at < SIGNUP_CUTOVER_AT/);
+  assert.match(d, /register n est ouvert que si SIGNUP_CUTOVER_AT est pose et deja passe/, 'marqueur robuste : aucun compte du site avant la bascule');
+  assert.match(d, /absente ou illisible : aucun compte n est « d avant »/, 'echec ferme');
+  assert.match(d, /jamais modifie/);
+  assert.match(d, /Marqueurs ecartes : ligne signup_requests/);
+  assert.match(d, /users\.email = NULL/, 'adresse retiree a la preuve par un autre');
+  assert.match(d, /liens password_reset ouverts sont revoques/);
+  assert.match(d, /Reponse identique dans tous les cas/);
+  assert.match(d, /adresse non eligible/);
+  assert.deepEqual(Object.keys(o.responses).filter((c) => c.startsWith('2')), ['202']);
+  assert.match(op('/v1/auth/email/verify').description, /liens password_reset ouverts sont revoques/);
 });
