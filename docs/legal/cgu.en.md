@@ -2,8 +2,8 @@
 
 **DRAFT — to be reviewed by a lawyer before publication. Do not publish as is.**
 Proposed version: `cgu-2026-12` (status `brouillon`). The [A VALIDER : ...] tags must be resolved and then removed before
-publication; see `docs/legal/README.md`. The tags are kept in French on purpose: they are notes for the reviewer, not text for
-users.
+publication; see `docs/legal/README.md`. Only the marker "A VALIDER" stays in French (the publication
+test looks for it); the note inside each tag is in English.
 
 ---
 
@@ -20,8 +20,9 @@ RecallFarm helps you run your farm: your animals and groups, your care, your sto
 **reminders** for vaccines and care. The service works:
 
 - in the mobile app, even without network: what you enter is kept on the phone and sent when the network comes back;
-- on the recallfarm.com website;
-- by messages: notification in the app, e-mail and SMS, depending on your choices and your plan.
+- on the recallfarm.com website, to create your account and sign in (the farmer space in the browser comes later);
+- by messages: notification in the app, e-mail and SMS, depending on your choices and your plan. [A VALIDER : reminders and
+  alerts by e-mail to be delivered (D-14); WhatsApp offered in the boxes but with no sending (Q-SEC02-06).]
 
 Reminder schedules come from settings that we keep up to date for each country and each species.
 [A VALIDER : cite the sources of the schedules (national programme, veterinary services) if the lawyer finds it useful.]
@@ -48,11 +49,12 @@ wording of the box (Q-SEC01-04). No date of birth is asked.]
 ## 4. The free trial
 
 **Length.** A new account gets a **5-day** free trial, with the features of the Pro plan. The trial starts when you confirm your
-e-mail address and ends at midnight (your country's time) on the 5th following day: the exact end date is shown in the app.
+e-mail address (or, in the mobile app, when your account is created with a code received by SMS) and ends at midnight (your country's time) on the 5th following day: the exact end date is shown in the app.
 Some uses are limited during the trial (for example the number of SMS and farms): the limits are shown in the app.
 
 **One trial per person.** The trial is offered only once per person, per number and per e-mail address. To check this, we keep
-an unreadable fingerprint of your number and your address (see the Privacy Policy).
+an unreadable fingerprint of your number and your address, only once they have been proven, for 24 months, even after the
+account is deleted (see the Privacy Policy).
 
 [A VALIDER : the length and content of the trial are settings; if they change, a new version of this text will be published.
 The lawyer will say whether the text can refer to "the length shown at sign-up" instead of a figure.]
@@ -161,12 +163,17 @@ During a suspension, you can write to us to explain. [A VALIDER : notice period,
 ## 12. Deleting your account
 
 You can delete your account at any time, even in read-only mode, in the app ("My data", "Delete my account"). [A VALIDER : path
-on the website once the farmer web space exists; until then, by written request (section 1).]
+on the website once the farmer web space exists; until then, by written request (section 1). Today the request is confirmed by
+an SMS code: impossible for an account created on the website, whose number is not proven and which cannot yet sign in to the
+app; confirmation by password to be delivered (BE-MDP-08, MOB-MDP-01, gap E-11).]
 
 - Deletion takes place **30 days** after your request. During these 30 days, you can cancel it.
-- Then your name, your number, your e-mail address and what makes it possible to recognise you are erased.
-- Some data is kept longer because the law requires it or to prove what happened (for example payments, without your number):
-  the Privacy Policy gives the list and the periods.
+- Then your name, your number and your e-mail address are erased from your account, and your farms are stripped of their name,
+  location, notes and the names of your customers and suppliers. [A VALIDER : dogs' microchip number and photo, sensor readings not
+  erased yet (gaps E-15, E-19).]
+- Some data is kept longer because the law requires it or to prove what happened (for example payments, without your number;
+  the proof of your consents; the unreadable fingerprint that prevents a second trial): the Privacy Policy gives the list and the
+  periods.
 
 A payment already made is not refunded because of the deletion. [A VALIDER]
 
