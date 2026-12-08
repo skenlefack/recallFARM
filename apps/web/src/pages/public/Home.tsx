@@ -102,10 +102,10 @@ function Pricing() {
 }
 
 /** Formulaire « Etre rappele » ; `source` = motif transmis a POST /leads (chaine libre du contrat : site_public, site_partenaires). */
-export function LeadForm({ source = 'site_public' }: { source?: string } = {}) {
-  const [phone, setPhone] = useState('');
+export function LeadForm({ source = 'site_public', initialPhone = '', name }: { source?: string; initialPhone?: string; name?: string } = {}) {
+  const [phone, setPhone] = useState(initialPhone);
   const [localErr, setLocalErr] = useState<string | null>(null);
-  const m = useMutation({ mutationFn: (p: string) => api.lead({ phone: p, source }) });
+  const m = useMutation({ mutationFn: (p: string) => api.lead({ phone: p, source, ...(name ? { name } : {}) }) });
   const serverErr = m.error instanceof ApiError ? (m.error.fields?.phone ?? m.error.message) : m.error ? 'Envoi impossible pour le moment. Réessayez.' : null;
   const err = localErr ?? serverErr;
 
@@ -125,7 +125,7 @@ export function LeadForm({ source = 'site_public' }: { source?: string } = {}) {
       <div className="lead-done" role="status">
         <Check size={22} />
         <span>
-          <b>C'est noté.</b> Un conseiller vous rappelle au {phone} sous 24 h ouvrées.
+          <b>{t('lead.done.title')}</b> {t('lead.done.body', { phone })}
         </span>
       </div>
     );

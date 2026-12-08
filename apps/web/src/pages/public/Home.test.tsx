@@ -123,5 +123,7 @@ describe('Être rappelé form', () => {
     await userEvent.type(input, '6 99 12 34 56');
     await userEvent.click(within(form).getByRole('button', { name: 'Être rappelé' }));
     expect(await screen.findByText(/C'est noté/)).toBeInTheDocument();
+    expect(screen.getByText(/dans les meilleurs délais/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/24 h/);
   });
 });

@@ -225,10 +225,12 @@ describe('/partenaires', () => {
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(5);
     expect(screen.getByRole('heading', { name: 'Ce que RecallFarm apporte' })).toBeInTheDocument();
     expect(container.textContent).toMatch(/moins de cinq exploitations/);
+    expect(container.textContent).toContain('Des rappels de vaccins et de soins par l’application, et par e-mail ou SMS selon le pays.');
     expect(container.textContent).not.toMatch(/\d+\s?(FCFA|XAF|€|%)/);
     await user.type(screen.getByLabelText('Numéro de téléphone'), '6 99 12 34 56');
     await user.click(screen.getByRole('button', { name: 'Être rappelé' }));
     expect(await screen.findByText(/C'est noté/)).toBeInTheDocument();
+    expect(screen.getByText(/dans les meilleurs délais/)).toBeInTheDocument();
     expect(posts).toEqual([{ phone: '+237699123456', source: 'site_partenaires' }]);
     await expectNoSeriousViolations(container);
   });
@@ -245,5 +247,6 @@ describe('/partenaires', () => {
     );
     expect(screen.getByRole('heading', { level: 1, name: 'Become a partner' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What RecallFarm brings' })).toBeInTheDocument();
+    expect(screen.getByText('Vaccine and care reminders in the app, and by e-mail or SMS depending on the country.')).toBeInTheDocument();
   });
 });

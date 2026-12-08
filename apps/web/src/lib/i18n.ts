@@ -6,6 +6,8 @@ export type Locale = 'fr' | 'en';
 
 const DICT: Record<Locale, Record<string, string>> = {
   fr: {
+    'lead.done.title': "C'est noté.",
+    'lead.done.body': 'Un conseiller vous rappelle au {phone} dans les meilleurs délais.',
     'pay.init.title': 'Paiement refusé',
     'pay.init.body': "Votre opérateur n'a pas accepté la demande. Aucun montant n'a été prélevé. Vérifiez le numéro puis réessayez.",
     'pay.pending.title': 'Paiement en cours de vérification',
@@ -26,6 +28,8 @@ const DICT: Record<Locale, Record<string, string>> = {
     ...STUDIO_FR,
   },
   en: {
+    'lead.done.title': 'Noted.',
+    'lead.done.body': 'An adviser will call you back on {phone} as soon as possible.',
     'pay.init.title': 'Payment declined',
     'pay.init.body': 'Your operator did not accept the request. Nothing was charged. Check the number and try again.',
     'pay.pending.title': 'Payment being checked',

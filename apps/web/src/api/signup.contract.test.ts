@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mockTransport } from '../mocks/server';
-import { MOCK_LEGAL_VERSION, NO_PROOF_ACCOUNT, liveLinks, resetSignup } from '../mocks/signup';
+import { MOCK_LEGAL_VERSION, NO_PROOF_ACCOUNT, liveLinks, resetSignup, setMockSignupOpen } from '../mocks/signup';
 import { buildBody, signupErrorText, type SignupForm } from '../pages/public/Signup';
 import { checkShape, type Json } from '../test/schemaCheck';
 import { ApiError, setTransport } from './client';
@@ -233,6 +233,15 @@ describe('corps d’erreur du mock', () => {
     expect(checkShape(auth, dto, { token: t })).not.toEqual([]);
   });
 
+  it('inscription fermée : 422 SIGNUP-CLOSED conforme à SignupClosedErrorView, même réponse pour un corps invalide', async () => {
+    setMockSignupOpen(false);
+    for (const body of [reg({}), {}]) {
+      const r = await raw('POST', '/v1/auth/register', body);
+      expect(r.status).toBe(422);
+      expect(checkShape(auth, view('SignupClosedErrorView'), r.json)).toEqual([]);
+    }
+  });
+
   it('checkShape verifie les contraintes de longueur et de valeur', () => {
     const sch = { type: 'object', properties: { a: { type: 'string', minLength: 2, maxLength: 3 }, n: { type: 'integer', minimum: 1, maximum: 5 } } };
     expect(checkShape({}, sch, { a: 'x', n: 0 })).toHaveLength(2);
@@ -249,6 +258,7 @@ describe('regles d’erreur du contrat', () => {
     const handled: Record<string, string> = {
       'SIGNUP-IDEMPOTENCY': 'signup',
       'SIGNUP-COUNTRY': 'signup',
+      'SIGNUP-CLOSED': 'signup',
       'SIGNUP-RATE': 'signup',
       'AUTH-PASSWORD-POLICY': 'signup',
       'AUTH-BUSY': 'signup',

@@ -11,6 +11,7 @@ import { rateLimit } from '../../lib/rateLimit';
 import { useCountdown } from '../../lib/useCountdown';
 import { waitText } from '../../lib/authI18n';
 import { useDocumentTitle } from './SiteChrome';
+import { LeadForm } from './Home';
 import { SiteCardPage } from './SiteCard';
 
 ensureSignupTexts();
@@ -78,6 +79,7 @@ export function signupErrorText(e: unknown): Problem {
     const known = POLICY_REASONS.find((r) => r === e.details?.reason);
     return { field: 'password', text: t(known ? `signup.password.${known}` : 'signup.password.policy') };
   }
+  if (e.rule === 'SIGNUP-CLOSED') return { field: null, text: t('signup.closed') };
   if (e.rule === 'SIGNUP-COUNTRY') return { field: 'phone', text: t('signup.err.country') };
   if (e.rule === 'SIGNUP-IDEMPOTENCY') return { field: null, newId: true, text: t('signup.err.idempotency') };
   if (e.code === 'VALIDATION_ERROR') {
@@ -207,6 +209,8 @@ export default function Signup() {
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
   const [banner, setBanner] = useState<{ text: string; limit?: 'rate' | 'busy' } | null>(null);
   const [accepted, setAccepted] = useState<RegisterAccepted | null>(null);
+  // refus a l'envoi (422 SIGNUP-CLOSED) : le nom et le telephone saisis passent au formulaire de rappel
+  const [closedAtSend, setClosedAtSend] = useState<{ name: string; phone: string } | null>(null);
   const [wait, startWait] = useCountdown();
   const requestId = useRef<{ id: string; fp: string } | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -233,6 +237,11 @@ export default function Signup() {
       setAccepted(r);
     },
     onError: (e) => {
+      if (e instanceof ApiError && e.rule === 'SIGNUP-CLOSED') {
+        const sent = register.variables;
+        setClosedAtSend({ name: sent?.full_name ?? f.name.trim(), phone: sent?.phone ?? f.phone.trim() });
+        return;
+      }
       const p = signupErrorText(e);
       if (p.newId) requestId.current = null;
       if (p.wait) startWait(p.wait);
@@ -278,6 +287,24 @@ export default function Signup() {
     const fp = JSON.stringify({ ...f, phone });
     if (!requestId.current || requestId.current.fp !== fp) requestId.current = { id: newUuid(), fp };
     register.mutate(buildBody(requestId.current.id, f, phone, { cgu: cguQ.data.version, confidentialite: confQ.data.version }, locale));
+  }
+
+  // Inscription fermee (GET /countries : signup_open = false) ou refusee a l'envoi : pas de formulaire d'inscription, le rappel a la place.
+  if (closedAtSend || countriesQ.data?.signup_open === false) {
+    return (
+      <SiteCardPage done>
+        <h1 className="signup-title" ref={title} tabIndex={-1}>
+          {t('signup.closed.title')}
+        </h1>
+        <p className="signup-p" role="status">
+          {t('signup.closed')}
+        </p>
+        <LeadForm source="site_inscription" initialPhone={closedAtSend?.phone ?? ''} name={closedAtSend?.name || undefined} />
+        <p className="signup-sub">
+          {t('signup.have')} <Link to="/connexion">{t('signup.login')}</Link>
+        </p>
+      </SiteCardPage>
+    );
   }
 
   if (accepted) {
