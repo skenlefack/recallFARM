@@ -50,7 +50,6 @@ const refused = (r: { status: number; body: Record<string, any> }, scope: string
   expect(r.body.error.details).toMatchObject({ reason, scope });
   expect(fragment.errors(r.body, 'ReadOnlyErrorView')).toEqual([]);
 };
-const animal = (farmId: string) => ({ id: randomUUID(), farm_id: farmId, species: 'chien', name: 'Rex', sex: 'M' });
 
 describe('TRIAL_ENFORCEMENT=off: the guard blocks nothing', () => {
   it('an account with an ended trial writes as before', async () => {

@@ -12,7 +12,7 @@ const objects: ParamObject[] = [
   { kind: 'trial', code: 'essai_standard', plan: 'pro', duration_days: 5, quotas: { farms: 1 }, quota_period: 'essai' },
 ];
 const user = { id: 'u1', phone: '+237690000001', email: 'a@b.cm', country: 'CM' };
-const PROVEN = { id: 'u1', phone_verified_at: new Date(), email_verified_at: new Date() };
+const PROVEN = { id: 'u1', phone_proven: true, email_proven: true };
 const pepper = Buffer.alloc(40, 3).toString('base64');
 
 function make(packs: ParamObject[] = objects, queries: Array<(sql: string) => unknown[] | null> = []) {
@@ -76,16 +76,16 @@ describe('startTrial', () => {
 
   it('neither identifier proven: essai_indisponible; only the number proven: the address fingerprint is NULL (migration 028)', async () => {
     process.env.TRIAL_HASH_PEPPER = pepper;
-    const none = make(objects, [(sql) => (/FOR UPDATE/.test(sql) ? [{ id: 'u1', phone_verified_at: null, email_verified_at: null }] : null)]);
+    const none = make(objects, [(sql) => (/FOR UPDATE/.test(sql) ? [{ id: 'u1', phone_proven: false, email_proven: false }] : null)]);
     expect(await none.svc.startTrial(user, 'email_verify', none.m)).toEqual({ outcome: 'essai_indisponible' });
     // an address given but not proven does not count
     expect(none.calls.some((c) => /trial_grants/.test(c))).toBe(false);
-    const phoneOnly = make(objects, [(sql) => (/FOR UPDATE/.test(sql) ? [{ ...PROVEN, email_verified_at: null }] : null), (sql) => (/INSERT INTO trial_grants/.test(sql) ? [{ id: 'g' }] : null), (sql) => (/INSERT INTO subscriptions/.test(sql) ? [{ id: 's1' }] : null)]);
+    const phoneOnly = make(objects, [(sql) => (/FOR UPDATE/.test(sql) ? [{ ...PROVEN, email_proven: false }] : null), (sql) => (/INSERT INTO trial_grants/.test(sql) ? [{ id: 'g' }] : null), (sql) => (/INSERT INTO subscriptions/.test(sql) ? [{ id: 's1' }] : null)]);
     expect((await phoneOnly.svc.startTrial(user, 'otp_verify', phoneOnly.m)).outcome).toBe('essai_demarre');
     const insert = (phoneOnly.m.query as jest.Mock).mock.calls.find((c) => /INSERT INTO trial_grants/.test(c[0]));
     expect(insert[1][0]).toMatch(/^[0-9a-f]{64}$/);
     expect(insert[1][1]).toBeNull();
-    const emailOnly = make(objects, [(sql) => (/FOR UPDATE/.test(sql) ? [{ ...PROVEN, phone_verified_at: null }] : null), (sql) => (/INSERT INTO trial_grants/.test(sql) ? [{ id: 'g' }] : null), (sql) => (/INSERT INTO subscriptions/.test(sql) ? [{ id: 's1' }] : null)]);
+    const emailOnly = make(objects, [(sql) => (/FOR UPDATE/.test(sql) ? [{ ...PROVEN, phone_proven: false }] : null), (sql) => (/INSERT INTO trial_grants/.test(sql) ? [{ id: 'g' }] : null), (sql) => (/INSERT INTO subscriptions/.test(sql) ? [{ id: 's1' }] : null)]);
     await emailOnly.svc.startTrial(user, 'email_verify', emailOnly.m);
     const ins2 = (emailOnly.m.query as jest.Mock).mock.calls.find((c) => /INSERT INTO trial_grants/.test(c[0]));
     expect(ins2[1][0]).toBeNull();

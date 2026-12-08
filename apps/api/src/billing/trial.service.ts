@@ -70,15 +70,15 @@ export class TrialService {
       return { outcome: 'essai_indisponible' };
     }
     // The account row is the lock of this account: two simultaneous calls for it run one after the other.
-    const owner: Array<{ id: string; phone_verified_at: Date | null; email_verified_at: Date | null }> = await m.query(
-      `SELECT id, phone_verified_at, email_verified_at FROM users WHERE id = $1 FOR UPDATE`,
+    const owner: Array<{ id: string; phone_proven: boolean; email_proven: boolean }> = await m.query(
+      `SELECT id, (phone_verified_at IS NOT NULL) AS phone_proven, (email_verified_at IS NOT NULL) AS email_proven FROM users WHERE id = $1 FOR UPDATE`,
       [user.id],
     );
     if (!owner[0]) return { outcome: 'essai_indisponible' };
     // A fingerprint is written and checked only for a PROVEN identifier (number: phone_verified_at, address: email_verified_at); the other
     // column stays NULL (a NULL never equals anything). Neither proven: no trial, no error.
-    const emailKey = owner[0].email_verified_at && user.email ? trialEmailKey(user.email) : null;
-    const phoneProven = owner[0].phone_verified_at !== null;
+    const emailKey = owner[0].email_proven && user.email ? trialEmailKey(user.email) : null;
+    const phoneProven = owner[0].phone_proven;
     if (!phoneProven && !emailKey) return { outcome: 'essai_indisponible' };
     const fingerprints = (pepper: Buffer) => ({
       phone: phoneProven ? trialFingerprint('phone', user.phone, pepper) : null,

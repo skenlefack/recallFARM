@@ -207,16 +207,23 @@ describe('BillingService: currency from the country pack, never written in the c
         { code: 'gratuit', rank: 0, features: [], quotas: {} },
         { code: 'pro', rank: 1, features: ['x'], quotas: {} },
       ]),
+      offeredPlans: jest.fn().mockReturnValue([
+        { code: 'gratuit', rank: 0, features: [], quotas: {} },
+        { code: 'pro', rank: 1, features: ['x'], quotas: {} },
+      ]),
+      trial: jest.fn().mockReturnValue(null),
       label: jest.fn((_r: unknown, code: string) => code),
     };
     const provider = { name: 'sim', initiate: jest.fn() };
-    return new BillingService({} as DataSource, params as never, {} as never, {} as never, provider);
+    return new BillingService({} as DataSource, params as never, { invalidate: jest.fn() } as never, {} as never, provider);
   }
 
   it('takes the currency of the country pack (XOF), for free plans too', async () => {
     const s = service([pack('SN', 'XOF'), pack('CM', 'XAF')], { 'plan_price:pro': { kind: 'plan_price', code: 'pro', monthly_minor: 300000, yearly_minor: 3000000 } });
     const r = await s.plans('SN');
     expect(r.currency).toBe('XOF');
+    // No `trial` object in these packs: no trial offer (the public page shows no trial card, D-11).
+    expect(r.trial).toBeNull();
     // Time zone of the country, read from its pack (ENGINES.md §6).
     expect(r.timezone).toBe('Zone/Ville');
     expect(r.plans.map((p) => p.prices.monthly.currency)).toEqual(['XOF', 'XOF']);
@@ -272,7 +279,7 @@ describe('paymentEvents (Q-WEB-03)', () => {
 
 describe('BillingService.applyResult: journal written by our code (m4) and operator decisions (M2)', () => {
   function service(found: Partial<Payment>) {
-    const p = payment({ status: 'en_attente', connector: 'agg', raw: {}, ...found });
+    const p = payment({ status: 'en_attente', connector: 'agg', raw: {}, country: 'CM', ...found });
     const q: Record<string, jest.Mock> = {};
     for (const k of ['setLock', 'where', 'andWhere']) q[k] = jest.fn(() => q);
     q.getOne = jest.fn().mockResolvedValue(p);
@@ -280,7 +287,8 @@ describe('BillingService.applyResult: journal written by our code (m4) and opera
     const subs = { findOne: jest.fn().mockResolvedValue(null), create: jest.fn((x: object) => x), save: jest.fn(async (x: object) => ({ ...x, id: 'sub' })) };
     const m = { getRepository: (e: unknown) => (e === Payment ? repo : subs), query: jest.fn().mockResolvedValue([]) };
     const ds = { transaction: jest.fn(async (fn: (m: unknown) => unknown) => fn(m)) };
-    const s = new BillingService(ds as unknown as DataSource, {} as never, {} as never, {} as never, { name: 'x', initiate: jest.fn() });
+    const params = { resolveBase: jest.fn(async () => ({})), entitlementPolicy: jest.fn(() => ({ grace_days: 7 })) };
+    const s = new BillingService(ds as unknown as DataSource, params as never, { invalidate: jest.fn() } as never, {} as never, { name: 'x', initiate: jest.fn() });
     return { s, p, q, m };
   }
   const events = (p: Payment) => (p.raw as { events: Array<Record<string, unknown>> }).events;
@@ -351,10 +359,12 @@ describe('BillingService.checkout: PAY-RETRY (m6)', () => {
         },
       }),
       plans: jest.fn().mockReturnValue([{ code: 'pro', rank: 1, features: [], quotas: {} }]),
+      offeredPlans: jest.fn().mockReturnValue([{ code: 'pro', rank: 1, features: [], quotas: {} }]),
+      trial: jest.fn().mockReturnValue(null),
       label: jest.fn((_r: unknown, c: string) => c),
     };
     const provider = { name: 'x', initiate: jest.fn() };
-    const s = new BillingService(ds as unknown as DataSource, params as never, {} as never, {} as never, provider);
+    const s = new BillingService(ds as unknown as DataSource, params as never, { invalidate: jest.fn() } as never, {} as never, provider);
     const user = { id: '0b7c6f2e-1d2a-4c3b-9e8f-7a6b5c4d3e2f', phone: '+237690000001', platform_roles: [] };
     await expect(
       s.checkout(user, { account_type: 'user', account_id: user.id, plan: 'pro', period: 'monthly', method: 'orange_money', phone: '+237690000001' }),
@@ -387,10 +397,12 @@ describe('BillingService.checkout: lock timeout (S1)', () => {
         },
       }),
       plans: jest.fn().mockReturnValue([{ code: 'pro', rank: 1, features: [], quotas: {} }]),
+      offeredPlans: jest.fn().mockReturnValue([{ code: 'pro', rank: 1, features: [], quotas: {} }]),
+      trial: jest.fn().mockReturnValue(null),
       label: jest.fn((_r: unknown, c: string) => c),
     };
     const provider = { name: 'x', initiate: jest.fn() };
-    const s = new BillingService(ds as unknown as DataSource, params as never, {} as never, {} as never, provider);
+    const s = new BillingService(ds as unknown as DataSource, params as never, { invalidate: jest.fn() } as never, {} as never, provider);
     const user = { id: '0b7c6f2e-1d2a-4c3b-9e8f-7a6b5c4d3e2f', phone: '+237690000001', platform_roles: [] };
     const input = { account_type: 'user' as const, account_id: user.id, plan: 'pro', period: 'monthly' as const, method: 'orange_money', phone: '+237690000001' };
     await expect(s.checkout(user, input)).rejects.toMatchObject({ code: 'CONFLICT', extra: { details: { rule: 'PAY-RETRY' } } });

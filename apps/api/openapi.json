@@ -6532,12 +6532,24 @@
             "description": "Fuseau IANA des dates metier du pays : `timezone` du pack pays, sinon celui du deploiement (ENGINES.md §6)",
             "example": "Region/Ville",
             "type": "string"
+          },
+          "trial": {
+            "description": "null : le pack du pays ne declare pas d essai (pas de carte d essai)",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TrialOfferView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "country",
           "currency",
           "timezone",
+          "trial",
           "data",
           "plans",
           "payment_methods"
@@ -8127,6 +8139,50 @@
           "device_id",
           "metric",
           "value"
+        ],
+        "type": "object"
+      },
+      "TrialOfferView": {
+        "properties": {
+          "code": {
+            "example": "essai_standard",
+            "type": "string"
+          },
+          "duration_days": {
+            "maximum": 30,
+            "minimum": 1,
+            "type": "number"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "label": {
+            "description": "Libelle resolu (cle label_key du pack, francais)",
+            "type": "string"
+          },
+          "plan": {
+            "description": "Formule dont l essai donne les fonctions",
+            "example": "pro",
+            "type": "string"
+          },
+          "quotas": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Quotas de l essai, comptes sur toute sa duree",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "plan",
+          "duration_days",
+          "features",
+          "quotas"
         ],
         "type": "object"
       },

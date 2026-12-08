@@ -166,8 +166,6 @@ export function idFromKey(userId: string, key: string): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
-const GRACE_DAYS = 7;
-
 /** Longest text kept from a callback field: a reference or a status, never free text. */
 const KEPT_TEXT_MAX = 200;
 
@@ -302,6 +300,16 @@ export class BillingService implements OnApplicationBootstrap {
     return { amount_minor: Number(sub.price_minor), currency };
   }
 
+  /** Days of grace of a paid subscription: `entitlement_policy.grace_days` of the country packs (RG-ABO-01), 0 when the packs have no policy (nothing coded, ecart E4). */
+  private async graceDays(country: string): Promise<number> {
+    return this.params.entitlementPolicy(await this.params.resolveBase(country))?.grace_days ?? 0;
+  }
+
+  /** Forgets the cached rights of a payer (activation, refund): called once the transaction has committed. */
+  invalidateRights(p: Pick<Payment, 'payer_type' | 'payer_id'>): void {
+    this.entitlements.invalidate(p.payer_type as 'user' | 'organisation', p.payer_id);
+  }
+
   /** Country of a paying account (user or organisation). */
   private async accountCountry(type: 'user' | 'organisation', id: string): Promise<string> {
     const table = type === 'organisation' ? 'organisations' : 'users';
@@ -338,7 +346,8 @@ export class BillingService implements OnApplicationBootstrap {
         const money = (v: number | undefined) => (v !== undefined && m?.limits.currency === countryCurrency ? { amount_minor: v, currency: countryCurrency } : null);
         return { code: o.code, label: o.label, payer_fields: m?.payer_fields ?? [], redirect: m?.redirect ?? false, min: money(m?.limits.min_amount_minor), max: money(m?.limits.max_amount_minor) };
       });
-    const plans = this.params.plans(r).map((p) => {
+    // A plan retired from the packs (decouverte) is never offered (ADR-018, revue m-4): neither in `plans` nor in `data`.
+    const plans = this.params.offeredPlans(r).map((p) => {
       const price = prices.find((x) => x.code === p.code) as { currency: string; monthly_minor: number; yearly_minor: number; note?: string } | undefined;
       const currency = price?.currency ?? countryCurrency;
       return {
@@ -372,7 +381,10 @@ export class BillingService implements OnApplicationBootstrap {
           : null,
     }));
     // Time zone of the business dates of the country, read from its pack (ENGINES.md §6; web request of 2026-11-13).
-    return { country, currency: countryCurrency, timezone: await this.params.countryTimezone(country), data, plans, payment_methods: methods };
+    // The trial of the country (object `trial` of the packs), null when the packs declare none: the public page shows its card from it, nothing in the web code.
+    const t = this.params.trial(r);
+    const trial = t ? { code: t.code, plan: t.plan, duration_days: t.duration_days, features: t.features, quotas: t.quotas, ...(t.label_key ? { label: this.params.label(r, t.label_key).replace('{{duration_days}}', String(t.duration_days)) } : {}) } : null;
+    return { country, currency: countryCurrency, timezone: await this.params.countryTimezone(country), trial, data, plans, payment_methods: methods };
   }
 
   /** IANA time zone of a country, from its pack (business dates are dated there). */
@@ -903,6 +915,8 @@ export class BillingService implements OnApplicationBootstrap {
         if (within && !result.refused) await within(m, result.p);
         return result;
       });
+      // After the COMMIT: the rights of the payer changed (activation, refund): the 60 s cache is forgotten (ADR-018).
+      this.invalidateRights(p);
       return this.serialize(p);
     } finally {
       warnings.forEach((w) => this.logger.warn(w));
@@ -1072,7 +1086,8 @@ export class BillingService implements OnApplicationBootstrap {
     const left = addPeriod(before, p.period, -1);
     const ended = left <= now;
     const expires = ended ? now : left;
-    const grace = ended ? now : new Date(left.getTime() + GRACE_DAYS * 86400_000);
+    const graceMs = (await this.graceDays(p.country ?? (await this.accountCountry(p.payer_type as 'user' | 'organisation', p.payer_id)))) * 86400_000;
+    const grace = ended ? now : new Date(left.getTime() + graceMs);
     sub.expires_at = expires;
     sub.grace_until = grace;
     await repo.save(sub);
@@ -1091,9 +1106,12 @@ export class BillingService implements OnApplicationBootstrap {
   private async activate(repo: import('typeorm').Repository<Subscription>, p: Payment): Promise<Subscription> {
     const now = new Date();
     let sub = await repo.findOne({ where: { account_type: p.payer_type, account_id: p.payer_id } });
+    // The paid period starts where the rights of the same plan end: the end of a running trial (D-11: paying during the trial loses no day of it) or
+    // of a running subscription. Another plan, or nothing running: now.
     const startFrom = sub && sub.plan === p.plan && sub.expires_at && sub.expires_at > now ? sub.expires_at : now;
+    const wasTrial = sub?.status === 'essai';
     const expires = addPeriod(startFrom, p.period, 1);
-    const grace = new Date(expires.getTime() + GRACE_DAYS * 86400_000);
+    const grace = new Date(expires.getTime() + (await this.graceDays(p.country ?? (await this.accountCountry(p.payer_type as 'user' | 'organisation', p.payer_id)))) * 86400_000);
     if (!sub) sub = repo.create({ account_type: p.payer_type, account_id: p.payer_id });
     Object.assign(sub, {
       plan: p.plan!,
@@ -1101,7 +1119,7 @@ export class BillingService implements OnApplicationBootstrap {
       price_minor: p.amount_minor,
       currency: p.currency,
       payment_provider: p.method,
-      started_at: sub.started_at && sub.plan === p.plan ? sub.started_at : now,
+      started_at: sub.started_at && sub.plan === p.plan && !wasTrial ? sub.started_at : now,
       expires_at: expires,
       grace_until: grace,
       status: 'actif',

@@ -209,10 +209,21 @@ export class PaymentMethodView {
   @NullableRef(MoneyView, 'Montant maximal par transaction pour ce moyen, null : aucun') max: MoneyView | null;
 }
 
+/** Trial of the country, read from the packs (object `trial`): the public page shows its card from it, nothing is written in the web code (D-11). */
+export class TrialOfferView {
+  @ApiProperty({ example: 'essai_standard' }) code: string;
+  @ApiProperty({ example: 'pro', description: 'Formule dont l essai donne les fonctions' }) plan: string;
+  @ApiProperty({ minimum: 1, maximum: 30 }) duration_days: number;
+  @ApiProperty({ type: [String] }) features: string[];
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'integer', minimum: 0 }, description: 'Quotas de l essai, comptes sur toute sa duree' }) quotas: Record<string, number>;
+  @ApiPropertyOptional({ description: 'Libelle resolu (cle label_key du pack, francais)' }) label?: string;
+}
+
 export class PlansView {
   @ApiProperty({ example: 'CM' }) country: string;
   @ApiProperty({ example: 'XAF', description: 'Devise du pack pays (ISO 4217)' }) currency: string;
   @ApiProperty({ example: 'Region/Ville', description: 'Fuseau IANA des dates metier du pays : `timezone` du pack pays, sinon celui du deploiement (ENGINES.md §6)' }) timezone: string;
+  @NullableRef(TrialOfferView, 'null : le pack du pays ne declare pas d essai (pas de carte d essai)') trial: TrialOfferView | null;
   @ApiProperty({ type: [PlanCardView] }) data: PlanCardView[];
   @ApiProperty({ type: [PlanView] }) plans: PlanView[];
   @ApiProperty({ type: [PaymentMethodView] }) payment_methods: PaymentMethodView[];
@@ -304,4 +315,4 @@ export class CurrentSubscriptionView {
 }
 
 /** Models referenced only through NullableRef (registered with @ApiExtraModels). */
-export const BILLING_EXTRA_MODELS = [PaymentPollView, RefundView, MoneyView, PlanPricesView, SubscriptionRefView, SubscriptionEffectView];
+export const BILLING_EXTRA_MODELS = [TrialOfferView, PaymentPollView, RefundView, MoneyView, PlanPricesView, SubscriptionRefView, SubscriptionEffectView];

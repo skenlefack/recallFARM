@@ -22,7 +22,7 @@ function setup(transaction: () => Promise<Refusal>, refreshState: () => Promise<
     suspendedError: jest.fn(() => new Error('suspended')),
   };
   const ds = { getRepository: () => ({ findOne: async () => null }), transaction: jest.fn(transaction) };
-  const svc = new BillingService(ds as unknown as DataSource, {} as never, {} as never, {} as never, { name: 'x', initiate: jest.fn() }, routing as unknown as PaymentRoutingService, {} as PaymentRegistry);
+  const svc = new BillingService(ds as unknown as DataSource, {} as never, { invalidate: jest.fn() } as never, {} as never, { name: 'x', initiate: jest.fn() }, routing as unknown as PaymentRoutingService, {} as PaymentRegistry);
   const priv = svc as unknown as { accountCountry: () => Promise<string>; plans: () => Promise<unknown> };
   priv.accountCountry = async () => 'CM';
   priv.plans = async () => ({ plans: [{ code: 'pro', purchasable: true, label: 'Pro', prices: { monthly: { amount_minor: 2500, currency: 'XAF' }, yearly: { amount_minor: 25000, currency: 'XAF' } } }], payment_methods: [{ code: 'mtn_momo' }] });
