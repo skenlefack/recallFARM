@@ -10,7 +10,6 @@ import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/params/country_phone.dart';
 import '../../core/params/resolution.dart';
-import '../../core/params/signature.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/widgets/common.dart';
@@ -130,6 +129,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final ent = ref.read(entitlementsProvider);
     final sync = ref.read(syncEngineProvider);
     final db = ref.read(localDbProvider);
+    final params = ref.read(paramsRepositoryProvider);
     final typedName = _name.text.trim();
     final phone = _e164!;
     try {
@@ -150,8 +150,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       // Cache the platform public key (packs + entitlements verification) and /me.
       Map<String, dynamic>? me;
       try {
-        final key = Ed25519Verifier.parsePublicKey(await api.get('/params/public-key'));
-        if (key != null) await ent.setPublicKey(key);
+        // The kid is kept: a token signed by another key triggers a key refresh (B1, n1).
+        final info = await params.fetchPublicKeyInfo();
+        if (info != null) await ent.setPublicKey(info.key, kid: info.kid);
         me = await api.get('/me');
         if (me['entitlements'] is Map) {
           await ent.update(Map<String, dynamic>.from(me['entitlements'] as Map));

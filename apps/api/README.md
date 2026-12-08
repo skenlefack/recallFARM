@@ -270,6 +270,18 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - **`outbound_emails.body` : jamais de secret** (code, lien). La colonne est NULLABLE ; les modeles porteurs de secret ne stockent pas leur corps.
   Conservation : 90 jours apres `queued_at` (avis de preavis de purge : 12 mois), puis purge (Q-ESSAI-22, PO 2026-12-08 ; mise en oeuvre : requests.md IN-01).
 
+## Migration DI-03 : inscription par lien et mot de passe (028; D-13, ADR-018)
+- 028 (`SignupPassword`, apres 027) : `signup_requests.password_hash` (nullable, CHECK de forme `$algo$...` comme `users_password_hash_format_ck`) ;
+  `trial_grants.phone_hmac` et `email_hmac` nullables avec CHECK `trial_grants_one_fingerprint_chk` (`num_nonnulls >= 1`), CHECK de format et UNIQUE de 027 gardes
+  (NULL n'entre jamais en conflit). Aucun nouvel index (`password_hash` n'est jamais une cle de filtre). Les colonnes de codes de 027 sont gardees (I-10).
+- Retour (down) : refuse, rien modifie, si `rf_backup_password.signup_requests_password` ou `rf_backup_trial.trial_grants_partial` existe deja. Sinon copie des
+  seules demandes VIVANTES (`expires_at > now()`, hache non nul) et des lignes partielles de `trial_grants` (`id`, `phone_was_null`, `email_was_null`), puis chaque
+  empreinte manquante recoit une empreinte aleatoire propre a la ligne (64 hex, `encode(sha256(gen_random_uuid()::text::bytea), 'hex')` : aucune collision UNIQUE,
+  aucun essai bloque), puis `SET NOT NULL`. Le up suivant remet les NULL et les haches pour les seuls `id` encore presents et supprime les copies.
+- **Consigne de retour** : un down de 028 n'est sur qu'avec le retour du code d'avant BB-01 ; avec le code de BB-01, `startTrial` inserait des empreintes NULL et
+  echouerait (NOT NULL). Ne jamais faire le down seul.
+- Test : `test/signup-password-migration.e2e-spec.ts` (up/down/up deux cycles, demande vivante et expiree, lignes partielles, copie preexistante refusee, 23514).
+
 ## Changements de contrat
 
 - 2026-11-30 (fix/P1-v7-audit-retention) — aucun changement d'API. Comportement : `DELETE /me` anonymise le compte a l'execution (apres 30 jours)

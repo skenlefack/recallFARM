@@ -1,5 +1,11 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
+/** Drops the backup schema when nothing is left in it (shared with 028). */
+export async function dropPasswordBackupSchemaIfEmpty(q: QueryRunner): Promise<void> {
+  const left = await q.query(`SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = '${PASSWORD_BACKUP_SCHEMA}' LIMIT 1`);
+  if (!left.length) await q.query(`DROP SCHEMA IF EXISTS ${PASSWORD_BACKUP_SCHEMA} RESTRICT`);
+}
+
 /** Schema that keeps what the down of 025 would otherwise lose (nothing is dropped with its data, as for 021, 022 and 026). */
 export const PASSWORD_BACKUP_SCHEMA = 'rf_backup_password';
 
@@ -73,8 +79,7 @@ export class PasswordAuth1761500000025 implements MigrationInterface {
     await q.query(`CREATE INDEX IF NOT EXISTS auth_link_tokens_user_open_idx ON auth_link_tokens (user_id, purpose) WHERE consumed_at IS NULL AND revoked_at IS NULL`);
     await q.query(`CREATE INDEX IF NOT EXISTS auth_link_tokens_signup_open_idx ON auth_link_tokens (signup_request_id) WHERE consumed_at IS NULL AND revoked_at IS NULL`);
     await q.query(`CREATE INDEX IF NOT EXISTS auth_link_tokens_expires_idx ON auth_link_tokens (expires_at)`);
-    const left = await q.query(`SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = '${PASSWORD_BACKUP_SCHEMA}' LIMIT 1`);
-    if (!left.length) await q.query(`DROP SCHEMA IF EXISTS ${PASSWORD_BACKUP_SCHEMA} RESTRICT`);
+    await dropPasswordBackupSchemaIfEmpty(q);
   }
 
   async down(q: QueryRunner): Promise<void> {

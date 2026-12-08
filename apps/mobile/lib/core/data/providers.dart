@@ -5,6 +5,7 @@ import '../api/api_client.dart';
 import '../api/token_store.dart';
 import '../db/local_db.dart';
 import '../entitlements/entitlements.dart';
+import '../entitlements/write_gate.dart';
 import '../notifications/notification_service.dart';
 import '../params/params_repository.dart';
 import '../params/resolution.dart';
@@ -43,7 +44,17 @@ final syncEngineProvider = ChangeNotifierProvider<SyncEngine>((ref) => throw Uni
 /// with ListenableBuilder).
 final versionGateProvider = Provider<VersionGate>((ref) => ref.watch(apiClientProvider).versionGate);
 
-final repositoryProvider = Provider<FarmRepository>((ref) => FarmRepository(ref.watch(localDbProvider)));
+final Provider<FarmRepository> repositoryProvider =
+    Provider<FarmRepository>((ref) => FarmRepository(ref.watch(localDbProvider), gate: ref.watch(writeGateProvider)));
+
+/// Local write gate per farm (MS-02): current entitlements, user of the session, `entitlement_policy` of the active
+/// resolution. Read at each call, never cached. API: apps/mobile/README.md « Droits et lecture seule ».
+final Provider<WriteGate> writeGateProvider = Provider<WriteGate>((ref) => WriteGate(
+      state: () => ref.read(entitlementsProvider).state,
+      db: ref.watch(localDbProvider),
+      userId: () => ref.read(sessionProvider).userId,
+      packAllowedActions: () => WriteGate.policyActions(ref.read(resolutionProvider).valueOrNull),
+    ));
 
 // ---------------------------------------------------------------------------
 // Reactivity: any DB write bumps the revision; data providers watch it.

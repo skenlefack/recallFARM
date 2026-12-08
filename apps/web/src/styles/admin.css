@@ -625,21 +625,9 @@
     padding: 13px 22px;
     font-size: 16px;
   }
-  .link-btn {
-    border: 0;
-    background: transparent;
-    color: var(--blue-550);
-    padding: 0;
-    text-decoration: underline;
-    font-size: inherit;
-  }
   .pw-toggle {
     align-self: flex-start;
     font-size: 13px;
-  }
-  .link-btn:disabled {
-    color: var(--text-disabled);
-    text-decoration: none;
   }
   .quiet-link {
     color: inherit;

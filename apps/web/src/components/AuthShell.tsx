@@ -4,7 +4,7 @@ import { LogoMark } from './Logo';
 import { tl } from '../lib/authI18n';
 
 /** Cadre commun de la connexion, de « Mot de passe oublie » et de la reinitialisation (maquette de connexion). */
-export function AuthShell({ heading, children }: { heading: string; children: ReactNode }) {
+export function AuthShell({ heading, children, kicker, pitch }: { heading: string; children: ReactNode; kicker?: string; pitch?: string }) {
   return (
     <div className="login">
       <aside className="login-side" aria-hidden="true">
@@ -13,8 +13,8 @@ export function AuthShell({ heading, children }: { heading: string; children: Re
           <span>RecallFarm</span>
         </div>
         <div className="login-pitch">
-          <p className="login-kicker">{tl('login.kicker')}</p>
-          <p className="login-big">{tl('login.pitch')}</p>
+          <p className="login-kicker">{kicker ?? tl('login.kicker')}</p>
+          <p className="login-big">{pitch ?? tl('login.pitch')}</p>
         </div>
         <svg className="login-rings" viewBox="0 0 400 400">
           <circle cx="200" cy="200" r="190" fill="none" stroke="rgba(255,255,255,0.18)" />

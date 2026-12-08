@@ -5,6 +5,7 @@ import { ApiError } from '../../api/client';
 import { api } from '../../api/endpoints';
 import { devLinkHref } from '../../lib/devLink';
 import { parseIdentifier } from '../../lib/identifier';
+import { rememberResetOrigin } from '../../lib/resetOrigin';
 import { rateLimit } from '../../lib/rateLimit';
 import { useCountdown } from '../../lib/useCountdown';
 import { useDocumentTitle } from '../../pages/public/SiteChrome';
@@ -12,7 +13,7 @@ import { tl, waitText } from '../../lib/authI18n';
 import { AuthShell } from '../../components/AuthShell';
 
 /** « Mot de passe oublie » : meme message dans tous les cas (aucune indication sur l'existence du compte ou de l'adresse). */
-export default function ForgotPassword() {
+export default function ForgotPassword({ site = false }: { site?: boolean }) {
   useDocumentTitle(tl('forgot.title'));
   const [identifier, setIdentifier] = useState('');
   const [invalid, setInvalid] = useState(false);
@@ -23,6 +24,7 @@ export default function ForgotPassword() {
   const forgot = useMutation({
     mutationFn: (id: string) => api.forgotPassword(id),
     onSuccess: (r) => {
+      rememberResetOrigin(site ? 'site' : 'admin');
       setSent(true);
       setDevLink(devLinkHref(r.dev_link));
       startWait(r.retry_after_s);
@@ -89,7 +91,7 @@ export default function ForgotPassword() {
         <button type="submit" className="btn btn-primary btn-lg" disabled={forgot.isPending || wait > 0}>
           {forgot.isPending ? tl('forgot.sending') : wait > 0 ? tl('forgot.submit.in', { d: waitText(wait) }) : tl('forgot.submit')}
         </button>
-        <Link to="/admin/login" className="link-btn">
+        <Link to={site ? '/connexion' : '/admin/login'} className="link-btn">
           {tl('forgot.back')}
         </Link>
       </form>

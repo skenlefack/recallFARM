@@ -11,7 +11,8 @@ const ex = (id) => P.exclusions.find((e) => e.id === id);
 
 test('structure : version, commande, dry-run par defaut, execution sous triple condition', () => {
   assert.match(P.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(P.version, '1.1.0');
+  assert.equal(P.version, '1.2.0');
+  assert.deepEqual(P['x-changelog'].map((c) => c.version), ['1.0.0', '1.1.0', '1.2.0']);
   assert.equal(P.command, 'accounts:purge-decouverte');
   assert.equal(P.defaults.mode, 'dry-run');
   for (const f of ['--execute', '--po-approval', '--backup-label']) assert.ok(P.execute_requires.some((x) => x.startsWith(f)), f);
@@ -50,12 +51,18 @@ test('n-5 : fermes d organisation, adhesions retirees, partages, roles, suppress
   assert.ok(P.dry_run_report.includes('par_motif_exclusion'));
 });
 
-test('P-3 : un compte qui s inscrit ou se connecte pendant le preavis sort du perimetre (Q-ESSAI-21)', () => {
+test('P-3 et D-13 : un compte qui demarre son essai, paie ou exporte pendant le preavis sort du perimetre ; jamais l inscription du site (Q-ESSAI-21)', () => {
   const e = ex('X-ACTIVE-DURING-NOTICE');
   assert.ok(e);
   assert.match(e.rule, /notice_sent_at/);
+  assert.match(e.rule, /essai demarre/);
+  assert.match(e.rule, /SIGNUP-PHONE-TAKEN/, 'D-13 I-4 : le numero deja inscrit ne peut pas passer par register');
+  assert.match(e.rule, /connexion ne suffit pas/);
+  assert.doesNotMatch(e.rule, /signup_requests|compte_existant/, 'notions abandonnees par D-13');
   assert.match(e.source, /Q-ESSAI-21/);
-  assert.ok(P.notice.content.includes('export') && P.notice.content.includes('inscription_essai'));
+  assert.deepEqual(P.notice.content, ['export', 'essai_en_un_geste']);
+  assert.match(P.notice.content_note, /Q-SEC01-01/);
+  assert.ok(e.qa_cases.includes('QA-05-ESSAI-PENDANT-PREAVIS'));
 });
 
 test('preavis (D-11 point 10) : 30 jours, SMS et application, suppression 30 jours apres', () => {
@@ -102,4 +109,19 @@ test('Q-ESSAI-23 (voie a) : un compte restaure est exclu avec un motif, jamais r
 test('audit : aucune donnee personnelle dans le journal de purge', () => {
   assert.equal(P.audit.personal_data, false);
   for (const f of P.audit.fields) assert.ok(!/phone|email|name|nom|telephone/i.test(f), f);
+});
+
+test('SEC-01-R2 : operator_ref dans l audit, lien de preavis sans jeton, vagues et budget SMS separe, rejeu des effacements', () => {
+  assert.ok(P.audit.fields.includes('operator_ref'), 'C17');
+  assert.equal(P.notice.link_carries_token, false, 'C08');
+  assert.match(P.notice.link, /code/);
+  assert.equal(P.notice.waves.max_accounts_per_day, 3000, 'C11');
+  assert.match(P.notice.waves.sms_budget, /PURGE_NOTICE_SMS_DAILY_CAP/);
+  assert.match(P.notice.app_message, /chaque ouverture/);
+  assert.ok(P.rollback.after_production_restore && /rejouer/.test(P.rollback.after_production_restore), 'C09');
+  assert.match(P.rollback.after_production_restore, /EF-CON-04/);
+  assert.equal(P.writes_trial_fingerprints, false, 'Q-ESSAI-20');
+  assert.ok(P.notice.content.includes('essai_en_un_geste'), 'Q-SEC01-01 (hypothese)');
+  assert.match(P.notice.app_message, /Q-SEC01-01/);
+  assert.match(P.notice.link, /mot de passe/);
 });
