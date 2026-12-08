@@ -5189,7 +5189,7 @@
         "type": "object"
       },
       "LinkInvalidErrorView": {
-        "description": "Une seule regle pour un lien inconnu, expire, deja utilise ou revoque. Message : « Ce lien n est plus valable. Demandez-en un nouveau. »",
+        "description": "Une seule regle pour un lien inconnu, expire, deja utilise ou revoque. Message : « Ce lien n est plus valable. Si vous avez deja confirme, connectez-vous. Sinon, demandez-en un nouveau. »",
         "properties": {
           "error": {
             "properties": {
@@ -8151,7 +8151,7 @@
           "duration_days": {
             "maximum": 30,
             "minimum": 1,
-            "type": "number"
+            "type": "integer"
           },
           "features": {
             "items": {

@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { config } from '../../config';
+import { READ_ONLY_COVERAGE, uncoveredChannels } from './read-only.coverage';
 import { AppError } from '../../common/errors';
 import type { ReadOnlyReason } from '../../params/engine/entitlements';
 import { EntitlementsService, FarmRights, WriteScopeTarget } from '../entitlements.service';
@@ -31,8 +33,22 @@ const MESSAGES: Record<ReadOnlyReason, string> = {
  * organisation, else the account; never the actor alone. With TRIAL_ENFORCEMENT=off nothing is blocked and nothing is read.
  */
 @Injectable()
-export class ReadOnlyPolicy {
+export class ReadOnlyPolicy implements OnModuleInit {
+  private readonly logger = new Logger('ReadOnly');
+
   constructor(private readonly entitlements: EntitlementsService) {}
+
+  /** `TRIAL_ENFORCEMENT=on` is refused while a channel that writes without the guard is not wired to this policy (read-only.coverage.ts). */
+  onModuleInit(): void {
+    ReadOnlyPolicy.assertCovered(this.enforced && !config().openapiExport);
+  }
+
+  static assertCovered(enforced: boolean, coverage: Readonly<Record<string, boolean>> = READ_ONLY_COVERAGE): void {
+    const missing = uncoveredChannels(coverage);
+    if (enforced && missing.length) {
+      throw new Error(`TRIAL_ENFORCEMENT=on refuse : ${missing.join(', ')} ecrivent sans passer par ReadOnlyPolicy (BE-03, BE-05) ; garder off tant que ces canaux ne sont pas branches`);
+    }
+  }
 
   get enforced(): boolean {
     return this.entitlements.enforced;
@@ -50,7 +66,11 @@ export class ReadOnlyPolicy {
     const base = { scope: v.scope, reason: st.read_only_reason, read_only_since: st.read_only_since, required_plan: st.plan };
     if (v.allowed) return { ...base, allowed: true, via: st.read_only ? 'action' : 'droits' };
     const since = st.read_only_since === null ? null : Date.parse(st.read_only_since);
-    if (opts.replay && since !== null && v.sync_drain_hours > 0 && now.getTime() < since + v.sync_drain_hours * 3_600_000) return { ...base, allowed: true, via: 'fenetre_rejeu' };
+    if (opts.replay && since !== null && v.sync_drain_hours > 0 && now.getTime() < since + v.sync_drain_hours * 3_600_000) {
+      // Journal (identifiers and counts only): how many writes pass through the window, to size sync_drain_hours (revue f-9).
+      this.logger.log(`rejeu accepte dans la fenetre (portee ${v.scope}, lecture seule depuis ${st.read_only_since}, fenetre ${v.sync_drain_hours} h)`);
+      return { ...base, allowed: true, via: 'fenetre_rejeu' };
+    }
     return { ...base, allowed: false, via: 'refuse' };
   }
 

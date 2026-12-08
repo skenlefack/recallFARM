@@ -1,6 +1,6 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { IS_PUBLIC } from '../../common/auth';
+import { AuthUser, IS_PUBLIC } from '../../common/auth';
 import { isExempt, WRITE_METHODS } from './read-only.constants';
 import { ORDINARY_WRITE, ReadOnlyPolicy } from './read-only.policy';
 import { WriteTargetResolver } from './write-target';
@@ -26,11 +26,11 @@ export class ReadOnlyGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest();
     if (!WRITE_METHODS.includes(req.method)) return true;
     if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()])) return true;
-    const user: { id: string } | undefined = req.user;
+    const user: AuthUser | undefined = req.user;
     if (!user) return true;
     const route: string = req.route?.path ?? req.path;
-    if (isExempt(req.method, route)) return true;
-    const target = await this.targets.resolve(user.id, { route, params: req.params ?? {}, body: req.body, query: req.query ?? {} });
+    if (isExempt(req.method, route, req.body)) return true;
+    const target = await this.targets.resolve(user, { route, params: req.params ?? {}, body: req.body });
     if (!target) return true;
     await this.policy.assertTarget(target, ORDINARY_WRITE, { replay: req.headers?.[REPLAY_HEADER] === '1' });
     return true;

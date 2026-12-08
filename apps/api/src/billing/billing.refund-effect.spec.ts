@@ -46,7 +46,7 @@ describe('refundEffectOnSubscription', () => {
     expect(t.audits[0][0]).toMatch(/'subscription'/);
   });
 
-  it('the new grace is the one of the policy of the packs (grace_days), not a coded 7 (ecart E4); a policy absent gives none', async () => {
+  it('the new grace is the one of the policy of the packs (grace_days), not a coded 7 (ecart E4); a policy absent keeps 7 and logs an error', async () => {
     const run3 = (policy: { grace_days: number } | null) => {
       const t = run(payment(), sub());
       (t.svc as unknown as { params: { entitlementPolicy: jest.Mock } }).params.entitlementPolicy.mockReturnValue(policy);
@@ -54,10 +54,13 @@ describe('refundEffectOnSubscription', () => {
     };
     const a = run3({ grace_days: 3 });
     await a.call();
-    expect(a.repo.save.mock.calls[0][0].grace_until.toISOString()).toBe('2026-12-23T00:00:00.000Z');
+    expect(a.repo.save.mock.calls[0][0].grace_until!.toISOString()).toBe('2026-12-23T00:00:00.000Z');
+    // no policy in the packs: the former 7 days, and an error in the journal
     const b = run3(null);
+    const error = jest.spyOn((b.svc as unknown as { logger: { error: (m: string) => void } }).logger, 'error').mockImplementation(() => undefined);
     await b.call();
-    expect(b.repo.save.mock.calls[0][0].grace_until.toISOString()).toBe('2026-12-20T00:00:00.000Z');
+    expect(b.repo.save.mock.calls[0][0].grace_until!.toISOString()).toBe('2026-12-27T00:00:00.000Z');
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('entitlement_policy'));
   });
 
   it('annual: the year is subtracted', async () => {

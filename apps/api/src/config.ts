@@ -2,6 +2,7 @@ import { resolve } from 'path';
 import { isProductionEnv } from './common/env';
 import { configuredTz, deploymentZone, isTimeZone } from './common/dates';
 import { isEmailAddress } from './common/text';
+import { trialPepperProblem } from './billing/trial-fingerprints';
 import { defaultPacksDir, defaultVectorsDir } from './params/engine/packs-loader';
 
 function bool(v: string | undefined, def: boolean): boolean {
@@ -242,6 +243,11 @@ export function loadConfig() {
       }
     }
     if (problems.length) throw new Error(`Secrets invalides en production : ${problems.join(' ; ')} (generer avec : openssl rand -hex 32)`);
+  }
+  // ADR-018: without a valid pepper no trial could be fingerprinted (one trial per number AND per address): refused at start-up, like a missing secret.
+  if (production && !cfg.openapiExport) {
+    const pepper = trialPepperProblem(env);
+    if (pepper) throw new Error(`${pepper} (poivre des empreintes d essai : base64 de 32 octets au moins, hors depot, voir README)`);
   }
   return cfg;
 }

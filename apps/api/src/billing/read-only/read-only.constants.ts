@@ -11,6 +11,8 @@ export interface RouteRule {
   /** Route pattern with `{param}` (OpenAPI) or `:param` (Nest): both are read the same. */
   path: string;
   why: string;
+  /** Body fields the exception covers (PATCH /v1/me): a body with any other field is NOT exempt and goes through the rights like any write. */
+  fields?: readonly string[];
 }
 
 /** Writes always permitted in read-only mode (x-read-only-policy.allowed_writes). */
@@ -27,7 +29,7 @@ export const ALLOWED_WRITES: readonly RouteRule[] = [
   { method: 'POST', path: '/v1/auth/otp/verify', why: 'connexion' },
   { method: 'POST', path: '/v1/auth/refresh', why: 'session' },
   { method: 'POST', path: '/v1/auth/logout', why: 'session' },
-  { method: 'PATCH', path: '/v1/me', why: "profil (langue, nom) : pas une donnee d'elevage" },
+  { method: 'PATCH', path: '/v1/me', why: 'profil : seuls language et name ; country et default_currency sont refuses (403 SUB-READ-ONLY)', fields: ['language', 'name'] },
   { method: 'POST', path: '/v1/me/consents', why: "retrait d'un consentement toujours possible (loi 2024/017, EF-CON-02)" },
   { method: 'POST', path: '/v1/me/export', why: 'export des donnees (D-11, EF-CON-03)' },
   { method: 'POST', path: '/v1/exports', why: 'export des donnees (D-11)' },
@@ -38,6 +40,8 @@ export const ALLOWED_WRITES: readonly RouteRule[] = [
   { method: 'POST', path: '/v1/analytics/events', why: "mesure d'usage (pas une donnee d'elevage)" },
   { method: 'DELETE', path: '/v1/members/{id}', why: "retrait d'un membre ou depart d'une organisation (revue M-4)" },
   { method: 'POST', path: '/v1/reminders/{id}/confirm', why: 'rappel fait (D-11 point 6, sante publique)' },
+  { method: 'POST', path: '/v1/alerts/{id}/ack', why: 'securite des animaux : prendre en compte une alerte reste possible (decision m11)' },
+  { method: 'POST', path: '/v1/alerts/{id}/resolve', why: 'securite des animaux : clore une alerte reste possible (decision m11)' },
   { method: 'POST', path: '/v1/me/trial', why: "demarrer l'essai pour sortir de la lecture seule (Q-SEC01-01)" },
 ];
 
@@ -53,11 +57,20 @@ export const OUT_OF_POLICY_PREFIXES: readonly string[] = [
 export const normalisePath = (path: string): string => path.replace(/\{[^}/]+\}/g, '{}').replace(/:[A-Za-z_][A-Za-z0-9_]*/g, '{}').replace(/\/+$/, '');
 
 const key = (method: string, path: string): string => `${method.toUpperCase()} ${normalisePath(path)}`;
-const ALLOWED = new Set(ALLOWED_WRITES.map((r) => key(r.method, r.path)));
+const ALLOWED = new Map(ALLOWED_WRITES.map((r) => [key(r.method, r.path), r]));
 const SERVICE = new Set(SERVICE_LEVEL.map((r) => key(r.method, r.path)));
 
-/** Whether the guard lets this write through without looking at the rights. */
-export function isExempt(method: string, route: string): boolean {
+/**
+ * Whether the guard lets this write through without looking at the rights. An exception with `fields` (PATCH /v1/me) covers a body made of those fields
+ * only: any other key (country, default_currency...) leaves the exception. [body] is the parsed JSON body; a body that is not an object has no key.
+ */
+export function isExempt(method: string, route: string, body?: unknown): boolean {
   const k = key(method, route);
-  return ALLOWED.has(k) || SERVICE.has(k) || OUT_OF_POLICY_PREFIXES.some((p) => route.startsWith(p));
+  const rule = ALLOWED.get(k);
+  if (rule) {
+    if (!rule.fields) return true;
+    const keys = body !== null && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : [];
+    return keys.every((f) => rule.fields?.includes(f));
+  }
+  return SERVICE.has(k) || OUT_OF_POLICY_PREFIXES.some((p) => route.startsWith(p));
 }

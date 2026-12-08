@@ -213,7 +213,7 @@ export class PaymentMethodView {
 export class TrialOfferView {
   @ApiProperty({ example: 'essai_standard' }) code: string;
   @ApiProperty({ example: 'pro', description: 'Formule dont l essai donne les fonctions' }) plan: string;
-  @ApiProperty({ minimum: 1, maximum: 30 }) duration_days: number;
+  @ApiProperty({ type: 'integer', minimum: 1, maximum: 30 }) duration_days: number;
   @ApiProperty({ type: [String] }) features: string[];
   @ApiProperty({ type: 'object', additionalProperties: { type: 'integer', minimum: 0 }, description: 'Quotas de l essai, comptes sur toute sa duree' }) quotas: Record<string, number>;
   @ApiPropertyOptional({ description: 'Libelle resolu (cle label_key du pack, francais)' }) label?: string;

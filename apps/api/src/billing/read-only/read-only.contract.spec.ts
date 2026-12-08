@@ -18,7 +18,12 @@ interface Op {
   security?: unknown[];
 }
 const openapi: { paths: Record<string, Record<string, Op>> } = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'openapi.json'), 'utf8'));
-const fragment: { 'x-read-only-policy': { allowed_writes: Array<{ method: string; path: string }>; out_of_policy: Array<{ prefix: string }>; allowed_actions: Array<{ action: string }> } } = JSON.parse(
+interface Rule {
+  method: string;
+  path: string;
+  fields?: readonly string[];
+}
+const fragment: { 'x-read-only-policy': { allowed_writes: Rule[]; public_writes: Rule[]; out_of_policy: Array<{ prefix: string }>; allowed_actions: Array<{ action: string }>; write_inventory: { refused: string[] } } } = JSON.parse(
   readFileSync(join(__dirname, '..', '..', '..', '..', '..', 'docs', 'contracts', 'inscription-essai.openapi.json'), 'utf8'),
 );
 const policy = fragment['x-read-only-policy'];
@@ -29,42 +34,79 @@ const writes = Object.entries(openapi.paths).flatMap(([path, ops]) =>
     .map(([m, op]) => ({ method: m.toUpperCase(), path, public: !op.security || op.security.length === 0 })),
 );
 const key = (m: string, p: string) => `${m.toUpperCase()} ${normalisePath(p)}`;
+const keyOf = (r: Rule) => `${key(r.method, r.path)}${r.fields ? ` [${r.fields.join(',')}]` : ''}`;
 
-/**
- * Entries of the contract in force on this branch (0.2.1) replaced by 0.4.0 (password sign-up): the sign-up routes of 0.2.1 are not in the code list,
- * and the routes of 0.4.0 that openapi.json does not carry yet (BE-01, BE-02, IN: other agents) are listed so that a typo cannot hide.
- */
-const SUPERSEDED_BY_0_4_0 = new Set(['POST /v1/auth/signup', 'POST /v1/auth/signup/{}/verify-email', 'POST /v1/auth/signup/{}/verify', 'POST /v1/auth/signup/{}/resend']);
+/** The routes of the contract that openapi.json does not carry yet (other agents add them); the test fails when one arrives, so the list never rots. */
 const NOT_YET_IN_OPENAPI = new Set(['POST /v1/auth/register', 'POST /v1/auth/email/verify', 'POST /v1/auth/email/resend', 'POST /v1/me/email', 'POST /v1/me/trial']);
+
+/** The single category of the contract (write_inventory) of a write of openapi.json. */
+function categoryOf(method: string, path: string): 'allowed' | 'public' | 'out_of_policy' | 'refused' | 'unclassified' {
+  const k = key(method, path);
+  if (policy.allowed_writes.some((r) => key(r.method, r.path) === k)) return 'allowed';
+  if (policy.public_writes.some((r) => key(r.method, r.path) === k)) return 'public';
+  if (policy.out_of_policy.some((p) => path.startsWith(p.prefix))) return 'out_of_policy';
+  if (policy.write_inventory.refused.some((r) => { const [m, ...rest] = r.split(' '); return key(m, rest.join(' ')) === k; })) return 'refused';
+  return 'unclassified';
+}
 
 afterEach(() => {
   delete process.env.TRIAL_ENFORCEMENT;
   reloadConfig();
 });
 
-describe('the code lists and the contract x-read-only-policy', () => {
-  it('every allowed write of the contract is in the code (but the superseded sign-up routes), and nothing else of the contract is missing', () => {
-    const code = new Set(ALLOWED_WRITES.map((r) => key(r.method, r.path)));
-    for (const w of policy.allowed_writes) {
+describe('the code lists and the contract x-read-only-policy (write_inventory)', () => {
+  it('every write of openapi.json is in exactly one category of the contract; a new route unclassified fails here and names itself', () => {
+    for (const w of writes) {
       const k = key(w.method, w.path);
-      expect(code.has(k) || SUPERSEDED_BY_0_4_0.has(k)).toBe(true);
+      const cats = [
+        policy.allowed_writes.some((r) => key(r.method, r.path) === k),
+        policy.public_writes.some((r) => key(r.method, r.path) === k),
+        policy.out_of_policy.some((p) => w.path.startsWith(p.prefix)),
+        policy.write_inventory.refused.some((r) => { const [m, ...rest] = r.split(' '); return key(m, rest.join(' ')) === k; }),
+      ].filter(Boolean).length;
+      expect([k, cats]).toEqual([k, 1]);
     }
   });
 
-  it('every allowed write of the code exists in openapi.json, or is a route another task has yet to add (explicit list)', () => {
+  it('the refused list of the contract is exactly the authenticated writes of openapi.json outside the other categories', () => {
+    const computed = writes.filter((w) => categoryOf(w.method, w.path) === 'refused').map((w) => key(w.method, w.path)).sort();
+    const listed = policy.write_inventory.refused.map((r) => { const [m, ...rest] = r.split(' '); return key(m, rest.join(' ')); }).sort();
+    expect(computed).toEqual(listed);
+  });
+
+  it('the exceptions of the code equal the allowed writes of the contract (method, path, body fields), both ways', () => {
+    expect(ALLOWED_WRITES.map((r) => keyOf(r)).sort()).toEqual(policy.allowed_writes.map((r) => keyOf(r)).sort());
+  });
+
+  it('every allowed write exists in openapi.json, or is a route another task has yet to add (explicit list)', () => {
     const inOpenapi = new Set(writes.map((w) => key(w.method, w.path)));
     for (const r of ALLOWED_WRITES) {
       const k = key(r.method, r.path);
       expect([k, inOpenapi.has(k) || NOT_YET_IN_OPENAPI.has(k)]).toEqual([k, true]);
     }
-    // and the explicit list does not rot: a route that arrived in openapi.json leaves it
     for (const k of NOT_YET_IN_OPENAPI) expect([k, inOpenapi.has(k)]).toEqual([k, false]);
   });
 
   it('the prefixes out of policy, the service-level route and the permitted actions are those of the contract', () => {
     expect([...OUT_OF_POLICY_PREFIXES]).toEqual(policy.out_of_policy.map((p) => p.prefix));
-    expect(SERVICE_LEVEL.map((r) => key(r.method, r.path))).toEqual(['POST /v1/sync/push']);
+    // service-level routes are in the refused list of the contract (they are decided per change by their service, never as a whole)
+    for (const r of SERVICE_LEVEL) expect(policy.write_inventory.refused).toContain(`${r.method} ${r.path}`);
     expect(policy.allowed_actions.map((a) => a.action)).toEqual([...READ_ONLY_ACTIONS]);
+  });
+
+  it('PATCH /v1/me is exempt for language and name only: any other field (country, default_currency), or an extra one, leaves the exception', () => {
+    expect(isExempt('PATCH', '/v1/me', { language: 'en' })).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', { name: 'A', language: 'fr' })).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', {})).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', { country: 'SN' })).toBe(false);
+    expect(isExempt('PATCH', '/v1/me', { default_currency: 'XOF' })).toBe(false);
+    expect(isExempt('PATCH', '/v1/me', { language: 'en', country: 'SN' })).toBe(false);
+    expect(isExempt('PATCH', '/v1/me', 'texte')).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', [1])).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', undefined)).toBe(true);
+    // a rule without fields ignores the body
+    expect(isExempt('POST', '/v1/alerts/:id/ack', { anything: 1 })).toBe(true);
+    expect(isExempt('POST', '/v1/alerts/{id}/resolve')).toBe(true);
   });
 
   it('openapi.json carries writes of every kind (the enumeration below is not empty)', () => {
@@ -87,7 +129,7 @@ describe('every write of openapi.json through the guard, enforcement ON, account
   };
 
   it.each(writes.map((w) => [w.method, w.path, w.public] as const))('%s %s (public: %s)', async (method, path, isPublic) => {
-    const exempt = isExempt(method, path);
+    const exempt = isExempt(method, path, {});
     const g = guard();
     process.env.TRIAL_ENFORCEMENT = 'on';
     reloadConfig();

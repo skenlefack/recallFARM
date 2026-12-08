@@ -51,6 +51,8 @@ export interface Entitlements {
   grants: GrantClaim[];
   source: { account_type: 'user' | 'organisation' | 'none'; account_id: string | null };
   server_time: string;
+  /** TRIAL_ENFORCEMENT at emission (contract 0.4.0): with `off` a client never reads these rights as read-only. */
+  enforcement: 'off' | 'on';
   /** Indices of the account's own rights (writes without a farm, farms created offline). */
   account: number[];
   /** Rights of each farm of the perimeter (500 at most). */
@@ -195,6 +197,15 @@ export class EntitlementsService {
     this.cache.delete(key({ type, id }));
   }
 
+  /**
+   * Forgets the cached rights of an account now AND once more shortly after: called inside a transaction that has not committed yet (start of a trial),
+   * a request between the two could otherwise cache the old row for 60 s.
+   */
+  invalidateSoon(type: 'user' | 'organisation', id: string): void {
+    this.invalidate(type, id);
+    setTimeout(() => this.invalidate(type, id), 2000).unref();
+  }
+
   /** Forgets every cached right (tests, administration). */
   invalidateAll(): void {
     this.cache.clear();
@@ -255,6 +266,7 @@ export class EntitlementsService {
       trial: this.trialOf(entries, accountIdx, cat),
       grants: claims,
       server_time: now.toISOString(),
+      enforcement: (this.enforced ? 'on' : 'off') as 'off' | 'on',
       account: accountIdx,
       farms,
       farms_truncated: truncated,
@@ -427,7 +439,7 @@ export class EntitlementsService {
     return new SignJWT({
       v: '2',
       // TRIAL_ENFORCEMENT at emission: with `off` a client never reads the token as read-only (Q-ESSAI-MS-01, revue mobile M3).
-      enforcement: this.enforced ? 'on' : 'off',
+      enforcement: e.enforcement,
       plan: e.plan, features: e.features, quotas: e.quotas, expires_at: e.expires_at, grace_until: e.grace_until,
       status: e.status, read_only: e.read_only, grants: e.grants, account: e.account, farms: e.farms, farms_truncated: e.farms_truncated,
       allowed_actions: e.allowed_actions, trial: e.trial ? { expires_at: e.trial.expires_at, last_day: e.trial.last_day, timezone: e.trial.timezone } : null, server_time: e.server_time,

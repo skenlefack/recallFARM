@@ -9,6 +9,23 @@
 - `trial_grants` : une empreinte n'est ecrite que pour un identifiant PROUVE ; tant que la migration 028 (colonnes nullables) n'est pas la, seul un compte
   dont le numero ET l'adresse sont prouves peut recevoir l'essai (`test/entitlements-v2-028.e2e-spec.ts` echoue jusque-la, voulu).
 
+### Correctifs de revue (securite et relecteur)
+- `EntitlementsView.enforcement` (`off` | `on`, obligatoire 0.4.0) dans GET /v1/me, GET /v1/subscriptions/current et le jeton.
+- Garde de lecture seule : `PATCH /v1/me` ne passe que pour `language` et `name` (corps controle) ; `POST /v1/alerts/{id}/ack` et `/resolve` passent ; la liste
+  du code est celle de `x-read-only-policy.allowed_writes` 0.4.0 et le test de contrat classe chaque ecriture d'openapi.json dans UNE categorie de `write_inventory`.
+- CONTOURNEMENT ferme : un `farm_id` du query ou du corps ne choisit plus la ferme dont on emprunte les droits ; la cible n'est resolue que dans le perimetre
+  de l'acteur (`AccessService`), sinon le service repond 403/404 (plus de fuite avant le controle d'acces) ; `POST /imports` et `POST /farms` avec `organisation_id`
+  (membre seulement) visent l'organisation ; `mating-checks` la ferme du pere. Le formulaire multipart des imports reste a traiter par son service (requests.md).
+- `TRIAL_ENFORCEMENT=on` est refuse au demarrage tant que sync/push, USSD/SMS entrants, connecteurs et ingestion ne sont pas branches sur `ReadOnlyPolicy`
+  (`read-only.coverage.ts`, a lever par BE-03 et BE-05).
+- En production, refus de demarrer sans `TRIAL_HASH_PEPPER` valide (base64 strict, 32 octets, pas une valeur d'exemple) ; `TRIAL_HASH_*` dans le compose et `.env.example` ;
+  une ancienne cle ignoree est signalee (identifiant seulement).
+- `TrialService.recordProof(userId, 'phone' | 'email', manager)` : preuve tardive, remplit l'empreinte manquante (UNIQUE : rien d'ecrit, essai garde, journal sans donnee personnelle).
+- `startTrial` lit le numero, l'adresse et leurs preuves dans la ligne du compte verrouillee (jamais ceux de l'appelant) ; seul un abonnement paye EN COURS bloque l'essai
+  (un ancien abonnement fini est converti) ; un essai fini donne `essai_deja_utilise`.
+- Grace : repli de 7 jours (erreur journalisee) quand les packs n'ont pas de politique. `GET /v1/plans` n'expose plus Decouverte, meme avec `off` : a deployer avec le web.
+- Rejeu accepte dans la fenetre : ligne de journal (portee, fenetre).
+
 ### Ajouts
 - `EntitlementsService` v2 (BB-01, EF-ABO-02, RG-ABO-01) sur le moteur MP-01 : statuts `essai` / `actif` / `grace` / `lecture_seule`, motif, reserve de
   droits (fonctions et quotas par droit, 50 au plus), `account`, `farms` (500 au plus, `farms_truncated`), `allowed_actions`, `trial`, `server_time`.

@@ -53,3 +53,24 @@ describe('ReadOnlyPolicy.decide', () => {
     expect(ReadOnlyPolicy.error({ allowed: false, via: 'refuse', scope: null, reason: null, read_only_since: null, required_plan: null }).getResponse()).toMatchObject({ error: { details: { reason: 'aucun_droit' } } });
   });
 });
+
+describe('ReadOnlyPolicy.assertCovered: TRIAL_ENFORCEMENT=on is refused while a channel writes without the policy (M-E3)', () => {
+  it('on with an unwired channel: start-up refused, naming the channels; all wired, or off: accepted', () => {
+    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: false, inbound: true, connectors: false, ingest: true })).toThrow(/sync_push, connectors ecrivent sans passer par ReadOnlyPolicy/);
+    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: true, inbound: true, connectors: true, ingest: true })).not.toThrow();
+    expect(() => ReadOnlyPolicy.assertCovered(false, { sync_push: false })).not.toThrow();
+  });
+
+  it('the capability flags of the code are all false until BE-03 and BE-05 wire their channels: the real start-up check refuses `on` today', () => {
+    expect(() => ReadOnlyPolicy.assertCovered(true)).toThrow(/TRIAL_ENFORCEMENT=on refuse/);
+    expect(() => make({}, true).policy.onModuleInit()).toThrow(/TRIAL_ENFORCEMENT=on refuse/);
+    expect(() => make({}, false).policy.onModuleInit()).not.toThrow();
+  });
+
+  it('a replay accepted inside the window is journaled (scope and window, no personal data)', async () => {
+    const { policy } = make({});
+    const log = jest.spyOn((policy as unknown as { logger: { log: (m: string) => void } }).logger, 'log').mockImplementation(() => undefined);
+    await policy.decide({ farm }, 'ecriture', { replay: true, ...at('2026-12-10T01:00:00Z') });
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/rejeu accepte.*ferme.*72 h/));
+  });
+});

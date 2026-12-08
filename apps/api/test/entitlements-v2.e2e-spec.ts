@@ -60,7 +60,7 @@ describe('TRIAL_ENFORCEMENT=off (default): existing accounts see no change', () 
     const w = await s.login(phone());
     const m = await me(w);
     expect(fragment.errors(m.entitlements, 'EntitlementsView')).toEqual([]);
-    expect(m.entitlements).toMatchObject({ status: 'gratuit', plan: 'decouverte', read_only: false, read_only_reason: null, read_only_since: null, trial: null, account: [], farms: [], farms_truncated: false, allowed_actions: ['rappel_fait'] });
+    expect(m.entitlements).toMatchObject({ enforcement: 'off', status: 'gratuit', plan: 'decouverte', read_only: false, read_only_reason: null, read_only_since: null, trial: null, account: [], farms: [], farms_truncated: false, allowed_actions: ['rappel_fait'] });
     expect(m.entitlements.features).toEqual(['carnet', 'export_donnees', 'journal', 'marche', 'rappels_locaux', 'stocks', 'ventes']);
     // Compatibility (Q-ESSAI-MS-01): with enforcement off the signed token of such an account never reads as read-only: status stays `gratuit`,
     // read_only false, the v1 claims (plan, features) are those of the free plan, so a v1 app and a v2 app both see no change.
@@ -177,12 +177,32 @@ describe('startTrial (TrialService)', () => {
     const p1 = phone();
     const w1 = await s.login(p1);
     expect((await start(w1, p1, 'premier@example.cm')).outcome).toBe('essai_demarre');
+    // the first account leaves with its number (changed here); a new account gets that number: the trial is NOT given again
+    await s.db.query(`UPDATE users SET phone = $2 WHERE id = $1`, [w1.id, phone()]);
     const w2 = await s.login(phone());
+    await s.db.query(`UPDATE users SET phone = $2 WHERE id = $1`, [w2.id, p1]);
     expect(await start(w2, p1, 'autre@example.cm')).toEqual({ outcome: 'essai_deja_utilise' });
     const p3 = phone();
     const w3 = await s.login(p3);
     expect(await start(w3, p3, 'Premier+essai2@EXAMPLE.cm')).toEqual({ outcome: 'essai_deja_utilise' });
     expect((await count('subscriptions', w2)) + (await count('subscriptions', w3)) + (await count('trial_grants', w2)) + (await count('trial_grants', w3))).toBe(0);
+  });
+
+  it('a trial that is OVER is a trial already used (never essai_demarre again); an ENDED paid subscription does not forbid the trial: its row is converted', async () => {
+    const p = phone();
+    const w = await s.login(p);
+    expect((await start(w, p, 'fini@example.cm')).outcome).toBe('essai_demarre');
+    await s.db.query(`UPDATE subscriptions SET expires_at = now() - interval '1 hour' WHERE account_id = $1`, [w.id]);
+    expect(await start(w, p, 'fini@example.cm')).toEqual({ outcome: 'essai_deja_utilise' });
+    // an old paid subscription, over, on an account that never had a trial: converted
+    const p2 = phone();
+    const w2 = await s.login(p2);
+    await setSub(w2, { plan: 'pro', expires: '2026-10-01T00:00:00Z', grace: '2026-10-08T00:00:00Z' });
+    await s.db.query(`UPDATE subscriptions SET price_minor = 2500, currency = 'XAF', payment_provider = 'orange_money' WHERE account_id = $1`, [w2.id]);
+    expect((await start(w2, p2, 'ancien@example.cm')).outcome).toBe('essai_demarre');
+    const row = (await s.db.query(`SELECT * FROM subscriptions WHERE account_id = $1`, [w2.id])).rows[0];
+    expect(row).toMatchObject({ status: 'essai', trial_code: 'essai_standard', grace_until: null, price_minor: null, currency: null, payment_provider: null });
+    expect(await count('subscriptions', w2)).toBe(1);
   });
 
   it('neither identifier proven (number not verified, no proven address): essai_indisponible, nothing written', async () => {
@@ -227,7 +247,9 @@ describe('startTrial (TrialService)', () => {
     process.env.TRIAL_HASH_KEY_ID = 'k2';
     process.env.TRIAL_HASH_PEPPERS_PREVIOUS = `k1:${PEPPER}`;
     try {
+      await s.db.query(`UPDATE users SET phone = $2 WHERE id = $1`, [w.id, phone()]);
       const w2 = await s.login(phone());
+      await s.db.query(`UPDATE users SET phone = $2 WHERE id = $1`, [w2.id, p]);
       expect(await start(w2, p, 'neuf@example.cm')).toEqual({ outcome: 'essai_deja_utilise' });
       const p3 = phone();
       const w3 = await s.login(p3);
@@ -251,13 +273,16 @@ describe('TRIAL_ENFORCEMENT=on: statuses, reason, retired plan', () => {
     await setSub(w, { status: 'essai', trial_code: 'essai_standard', started: new Date(Date.now() - 6 * 86_400_000).toISOString(), expires: ended });
     const m = await me(w);
     expect(fragment.errors(m.entitlements, 'EntitlementsView')).toEqual([]);
-    expect(m.entitlements).toMatchObject({ status: 'lecture_seule', read_only: true, read_only_reason: 'essai_termine', read_only_since: ended, plan: 'pro', ends_at: null, quotas: { sms_per_month: 0, farms: 1, cameras: 0 } });
+    expect(m.entitlements).toMatchObject({ enforcement: 'on', status: 'lecture_seule', read_only: true, read_only_reason: 'essai_termine', read_only_since: ended, plan: 'pro', ends_at: null, quotas: { sms_per_month: 0, farms: 1, cameras: 0 } });
     expect(m.entitlements.features).toEqual(m.entitlements.grants[0].features);
     const { payload } = await jwtVerify(m.entitlements.token, s.app.get(KeysService).public, { issuer: 'recallfarm' });
     expect(payload).toMatchObject({ v: '2', enforcement: 'on', status: 'lecture_seule', read_only: true });
     const c = await current(w);
     expect(fragment.errors(c, 'CurrentSubscriptionV2View')).toEqual([]);
     expect(c).toMatchObject({ status: 'lecture_seule', plan: 'pro' });
+    expect(c.entitlements.enforcement).toBe('on');
+    enforce('off');
+    expect((await current(w)).entitlements).toMatchObject({ enforcement: 'off', status: 'gratuit', read_only: false });
   });
 
   it('no subscription: lecture_seule / aucun_droit, no plan (never the free plan); a right on the retired plan is not emitted', async () => {

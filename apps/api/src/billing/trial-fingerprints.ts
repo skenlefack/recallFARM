@@ -1,9 +1,12 @@
+import { Logger } from '@nestjs/common';
+
 /**
  * Peppers of the trial fingerprints (`trial_grants`, ADR-018): read from the environment, never from the repository.
- *  - TRIAL_HASH_PEPPER         current pepper, base64 of 32 bytes at least (`openssl rand -base64 48`);
- *  - TRIAL_HASH_KEY_ID         identifier written to `trial_grants.hash_key_id` with the current pepper (default `k1`);
+ *  - TRIAL_HASH_PEPPER            current pepper, STRICT base64 of 32 bytes at least (`openssl rand -base64 48`);
+ *  - TRIAL_HASH_KEY_ID            identifier written to `trial_grants.hash_key_id` with the current pepper (default `k1`);
  *  - TRIAL_HASH_PEPPERS_PREVIOUS  optional, rotation: `id:base64,id2:base64`, still READ (a trial given under an old key stays refused), never written.
- * Without a usable current pepper the trial is not granted (`indisponible`, logged): creating an account is never blocked by it.
+ * An example value (change-me, example...) is refused like a missing one. In production the API refuses to start without a valid current pepper
+ * (config.ts); elsewhere a trial is not granted without one (`essai_indisponible`, logged): creating an account is never blocked by it.
  */
 export interface TrialPepper {
   id: string;
@@ -12,23 +15,53 @@ export interface TrialPepper {
 
 const MIN_BYTES = 32;
 const ID_RE = /^[A-Za-z0-9._-]{1,32}$/;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+/** Values copied from an example file or a placeholder (same family as the secrets of config.ts). */
+const EXAMPLE = /change[-_]?me|dev-only|example|exemple|placeholder|secret123|password|votre|your[-_]/i;
+const logger = new Logger('TrialPeppers');
+const warned = new Set<string>();
+const warnOnce = (msg: string) => {
+  if (warned.has(msg)) return;
+  warned.add(msg);
+  logger.warn(msg);
+};
 
-function decode(v: string): Buffer | null {
-  const b = Buffer.from(v.trim(), 'base64');
-  return b.length >= MIN_BYTES ? b : null;
+/** Why a base64 pepper is unusable, or null: strict alphabet and padding (no whitespace, no URL alphabet), a canonical encoding, enough bytes, not an example. */
+function problemOf(v: string): string | null {
+  if (v !== v.trim() || !BASE64.test(v) || v.length % 4 !== 0) return 'pas du base64 strict (alphabet standard, rembourrage =, sans espace)';
+  const b = Buffer.from(v, 'base64');
+  if (b.toString('base64') !== v) return 'base64 non canonique';
+  if (b.length < MIN_BYTES) return `${b.length} octets, ${MIN_BYTES} au moins`;
+  if (EXAMPLE.test(v) || EXAMPLE.test(b.toString('latin1'))) return 'valeur d exemple';
+  return null;
 }
 
-/** Current pepper first, then the previous ones; null when the current one is absent, too short or its identifier is invalid. */
-export function trialPeppers(env: NodeJS.ProcessEnv = process.env): TrialPepper[] | null {
-  const current = env.TRIAL_HASH_PEPPER ? decode(env.TRIAL_HASH_PEPPER) : null;
+/** Why TRIAL_HASH_PEPPER cannot be used (message for the start-up error), or null when it can. */
+export function trialPepperProblem(env: NodeJS.ProcessEnv = process.env): string | null {
+  const v = env.TRIAL_HASH_PEPPER;
+  if (v === undefined || v === '') return 'TRIAL_HASH_PEPPER absent';
+  const p = problemOf(v);
+  if (p) return `TRIAL_HASH_PEPPER invalide : ${p}`;
   const id = (env.TRIAL_HASH_KEY_ID ?? '').trim() || 'k1';
-  if (!current || !ID_RE.test(id)) return null;
-  const out: TrialPepper[] = [{ id, pepper: current }];
+  return ID_RE.test(id) ? null : 'TRIAL_HASH_KEY_ID invalide (1 a 32 caracteres : lettres, chiffres, . _ -)';
+}
+
+/** Current pepper first, then the previous ones; null when the current one is unusable. A previous key that is skipped is reported (its identifier only). */
+export function trialPeppers(env: NodeJS.ProcessEnv = process.env): TrialPepper[] | null {
+  if (trialPepperProblem(env)) return null;
+  const id = (env.TRIAL_HASH_KEY_ID ?? '').trim() || 'k1';
+  const out: TrialPepper[] = [{ id, pepper: Buffer.from(env.TRIAL_HASH_PEPPER as string, 'base64') }];
   for (const part of (env.TRIAL_HASH_PEPPERS_PREVIOUS ?? '').split(',')) {
-    const [pid, value] = part.trim().split(':');
-    const b = value ? decode(value) : null;
-    // A malformed previous key is skipped, never guessed; one with the current identifier is the current key.
-    if (pid && ID_RE.test(pid) && b && !out.some((p) => p.id === pid)) out.push({ id: pid, pepper: b });
+    if (!part.trim()) continue;
+    const [pid, value, ...rest] = part.trim().split(':');
+    const validId = !!pid && ID_RE.test(pid);
+    const why = !validId ? 'identifiant invalide' : !value || rest.length ? 'forme id:base64 attendue' : out.some((p) => p.id === pid) ? 'identifiant deja pris' : problemOf(value);
+    if (why) {
+      // A skipped old key means its trials are no longer recognised: said once, with the identifier only (never the value).
+      warnOnce(`ancienne cle d'empreinte ignoree (${validId ? pid : '?'}) : ${why}`);
+      continue;
+    }
+    out.push({ id: pid, pepper: Buffer.from(value, 'base64') });
   }
   return out;
 }

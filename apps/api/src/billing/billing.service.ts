@@ -166,6 +166,9 @@ export function idFromKey(userId: string, key: string): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
+/** Grace of a paid subscription when the packs of its country carry no `entitlement_policy` (the value of the published policy, global.core). */
+const DEFAULT_GRACE_DAYS = 7;
+
 /** Longest text kept from a callback field: a reference or a status, never free text. */
 const KEPT_TEXT_MAX = 200;
 
@@ -300,9 +303,15 @@ export class BillingService implements OnApplicationBootstrap {
     return { amount_minor: Number(sub.price_minor), currency };
   }
 
-  /** Days of grace of a paid subscription: `entitlement_policy.grace_days` of the country packs (RG-ABO-01), 0 when the packs have no policy (nothing coded, ecart E4). */
+  /**
+   * Days of grace of a paid subscription: `entitlement_policy.grace_days` of the country packs (RG-ABO-01, ecart E4). A country whose packs carry no
+   * policy keeps the former 7 days (the value of the published policy, Q-ESSAI-BB-08) and an error is logged: a payment must never lose its grace to a pack gap.
+   */
   private async graceDays(country: string): Promise<number> {
-    return this.params.entitlementPolicy(await this.params.resolveBase(country))?.grace_days ?? 0;
+    const policy = this.params.entitlementPolicy(await this.params.resolveBase(country));
+    if (policy) return policy.grace_days;
+    this.logger.error(`pays ${country} : aucun objet entitlement_policy dans les packs, delai de grace de ${DEFAULT_GRACE_DAYS} jours par defaut`);
+    return DEFAULT_GRACE_DAYS;
   }
 
   /** Forgets the cached rights of a payer (activation, refund): called once the transaction has committed. */

@@ -97,21 +97,103 @@ describe('TRIAL_ENFORCEMENT=on: refused by default, by farm', () => {
     expect((await s.http.post(`/v1/farms/${farmId}/daily-logs`).set(as(w)).send({ id: randomUUID(), log_date: '2026-12-02' })).status).not.toBe(403);
   });
 
-  it('the rights of the FARM decide, not the actor: an agent with a live trial cannot write on the farm of a lapsed owner; a lapsed agent can write on a paid owner farm', async () => {
+  /** An organisation Q, an owner whose farm is shared with it, and an agent in scope: the agent really reaches the farm (AccessService). */
+  async function sharedFarm() {
     const owner = await s.login(phone());
     const agent = await s.login(phone());
     await setSub('user', owner.id, { expires: iso(DAY) });
     const farmId = await farmOf(owner);
+    const orgId = randomUUID();
+    await s.db.query(`INSERT INTO organisations (id, name, type, country) VALUES ($1, 'Coop', 'cooperative', 'CM')`, [orgId]);
+    await s.db.query(`INSERT INTO memberships (user_id, organisation_id, role, status) VALUES ($1, $2, 'proprietaire', 'actif')`, [owner.id, orgId]);
+    await s.db.query(`INSERT INTO memberships (user_id, organisation_id, role, status, farmer_scope) VALUES ($1, $2, 'agent', 'actif', $3::jsonb)`, [agent.id, orgId, JSON.stringify([farmId])]);
+    await s.db.query(`UPDATE farms SET organisation_id = $2 WHERE id = $1`, [farmId, orgId]);
+    await s.db.query(
+      `INSERT INTO consents (user_id, organisation_id, scope, granted, text_version, granted_at) VALUES ($1, $2, 'partage_organisation', true, 'v1', now())`,
+      [owner.id, orgId],
+    );
+    return { owner, agent, farmId, orgId };
+  }
+
+  it('the rights of the FARM decide, not the actor: an agent with a live trial cannot write on the shared farm of a lapsed owner; a lapsed agent can write on a paid owner farm', async () => {
+    const { owner, agent, farmId } = await sharedFarm();
     await setSub('user', agent.id, { trial: true, expires: iso(3 * DAY) });
     await setSub('user', owner.id, { expires: iso(-20 * DAY), grace: iso(-10 * DAY) });
     enforce('on');
-    // the agent has no access to the farm in this setup, so the access control would answer 403/404 AFTER the guard: the guard refuses first, by the farm's rights
     refused(await s.http.post(`/v1/farms/${farmId}/daily-logs`).set(as(agent)).send({ id: randomUUID(), log_date: '2026-12-01' }), 'ferme', 'abonnement_termine');
     await setSub('user', owner.id, { expires: iso(5 * DAY) });
     await setSub('user', agent.id, { trial: true, expires: iso(-DAY) });
     ent.invalidateAll();
     const r = await s.http.post(`/v1/farms/${farmId}/daily-logs`).set(as(agent)).send({ id: randomUUID(), log_date: '2026-12-01' });
     expect(r.body.error?.details?.rule).not.toBe('SUB-READ-ONLY');
+  });
+
+  it('nothing leaks before the access control: a farm outside the actor perimeter is answered by the service (403/404), never by SUB-READ-ONLY, whatever its owner pays', async () => {
+    const stranger = await s.login(phone());
+    const lapsed = await s.login(phone());
+    await setSub('user', lapsed.id, { expires: iso(DAY) });
+    const lapsedFarm = await farmOf(lapsed);
+    await setSub('user', lapsed.id, { trial: true, expires: iso(-DAY) });
+    const paid = await s.login(phone());
+    await setSub('user', paid.id, { expires: iso(30 * DAY) });
+    const paidFarm = await farmOf(paid);
+    await setSub('user', stranger.id, { expires: iso(30 * DAY) });
+    enforce('on');
+    for (const farmId of [lapsedFarm, paidFarm, randomUUID()]) {
+      const r = await s.http.post(`/v1/farms/${farmId}/daily-logs`).set(as(stranger)).send({ id: randomUUID(), log_date: '2026-12-01' });
+      expect([403, 404, 422]).toContain(r.status); // the service's own answer (access control or validation)
+      expect(r.body.error?.details?.rule).not.toBe('SUB-READ-ONLY');
+    }
+  });
+
+  it('BYPASS closed: a farm_id of the query or of the body never borrows the rights of another farm (POST /farms, /mating-checks, /imports)', async () => {
+    const paid = await s.login(phone());
+    await setSub('user', paid.id, { expires: iso(30 * DAY) });
+    const paidFarm = await farmOf(paid);
+    const w = await s.login(phone());
+    enforce('on');
+    const farm = () => ({ id: randomUUID(), name: 'Ferme', speculations: ['volaille'], country: 'CM' });
+    refused(await s.http.post(`/v1/farms?farm_id=${paidFarm}`).set(as(w)).send(farm()), 'compte', 'aucun_droit');
+    refused(await s.http.post('/v1/farms').set(as(w)).send({ ...farm(), farm_id: paidFarm }), 'compte', 'aucun_droit');
+    refused(await s.http.post('/v1/imports').set(as(w)).send({ csv: 'phone,name\n', farm_id: paidFarm }), 'compte', 'aucun_droit');
+    const mating = await s.http.post('/v1/mating-checks').set(as(w)).send({ species: 'chien', sire_id: randomUUID(), dam_id: randomUUID(), farm_id: paidFarm });
+    expect(mating.body.error?.details?.rule).not.toBe('SUB-READ-ONLY');
+    expect((await s.db.query(`SELECT count(*)::int AS n FROM farms WHERE owner_id = $1`, [w.id])).rows[0].n).toBe(0);
+  });
+
+  it('a mating check is refused by the rights of its sire farm (lapsed owner), a foreign sire is left to the service; an import names its organisation', async () => {
+    const owner = await s.login(phone());
+    await setSub('user', owner.id, { expires: iso(DAY) });
+    const farmId = await farmOf(owner);
+    const sire = (await s.http.post(`/v1/farms/${farmId}/dogs`).set(as(owner)).send({ id: randomUUID(), name: 'Rex', sex: 'M', birth_date: '2024-01-01' })).body;
+    const dam = (await s.http.post(`/v1/farms/${farmId}/dogs`).set(as(owner)).send({ id: randomUUID(), name: 'Lia', sex: 'F', birth_date: '2024-01-01' })).body;
+    await setSub('user', owner.id, { trial: true, expires: iso(-DAY) });
+    enforce('on');
+    refused(await s.http.post('/v1/mating-checks').set(as(owner)).send({ species: 'chien', sire_id: sire.id, dam_id: dam.id }), 'ferme', 'essai_termine');
+    // an organisation the actor does not belong to is never used as a target: the write is left to the service (403), the rights of that organisation are not borrowed
+    const orgId = randomUUID();
+    await s.db.query(`INSERT INTO organisations (id, name, type, country) VALUES ($1, 'Autre', 'cooperative', 'CM')`, [orgId]);
+    await setSub('organisation', orgId, { plan: 'structure', expires: iso(30 * DAY) });
+    const imp = await s.http.post('/v1/imports').set(as(owner)).send({ organisation_id: orgId, csv: 'phone,name' });
+    expect([imp.status, imp.body.error?.details?.rule]).not.toContain('SUB-READ-ONLY');
+    expect(imp.status).toBeGreaterThanOrEqual(400); // the service refuses (validation or access): the guard did not lend the organisation rights
+    const mk = await s.http.post('/v1/farms').set(as(owner)).send({ id: randomUUID(), name: 'F', speculations: ['volaille'], country: 'CM', organisation_id: orgId });
+    expect(mk.status).toBeGreaterThanOrEqual(400);
+    expect(mk.body.error?.details?.rule).not.toBe('SUB-READ-ONLY');
+  });
+
+  it('PATCH /v1/me: language and name pass in read-only mode, country and default_currency are refused (403 SUB-READ-ONLY); alerts ack and resolve pass', async () => {
+    const w = await s.login(phone());
+    enforce('on');
+    expect((await s.http.patch('/v1/me').set(as(w)).send({ language: 'en', name: 'Awa' })).status).toBe(200);
+    refused(await s.http.patch('/v1/me').set(as(w)).send({ country: 'SN' }), 'compte', 'aucun_droit');
+    refused(await s.http.patch('/v1/me').set(as(w)).send({ default_currency: 'XOF' }), 'compte', 'aucun_droit');
+    refused(await s.http.patch('/v1/me').set(as(w)).send({ language: 'fr', country: 'SN' }), 'compte', 'aucun_droit');
+    expect((await s.db.query(`SELECT country FROM users WHERE id = $1`, [w.id])).rows[0].country).toBe('CM');
+    for (const action of ['ack', 'resolve']) {
+      const r = await s.http.post(`/v1/alerts/${randomUUID()}/${action}`).set(as(w)).send({});
+      expect(r.body.error?.details?.rule).not.toBe('SUB-READ-ONLY');
+    }
   });
 });
 

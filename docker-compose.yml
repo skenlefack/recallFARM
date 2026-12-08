@@ -66,6 +66,12 @@ x-api-env: &api-env
   # Essai et lecture seule (ADR-018, D-11) : TRIAL_ENFORCEMENT=off (defaut) calcule les droits sans rien bloquer ; on = fin d'essai en lecture seule
   # (a ne basculer qu'apres la version minimale du mobile, MS-05).
   TRIAL_ENFORCEMENT:
+  # Poivre des empreintes d'essai (un essai par numero ET par adresse, ADR-018) : TRIAL_HASH_PEPPER = base64 strict de 32 octets au moins
+  # (openssl rand -base64 48), OBLIGATOIRE en production (l'API refuse de demarrer sans), jamais dans le depot ; TRIAL_HASH_KEY_ID = identifiant de la cle
+  # courante (defaut k1) ; TRIAL_HASH_PEPPERS_PREVIOUS = anciennes cles encore LUES apres une rotation (id:base64,id2:base64). A passer par .env, sans valeur ici.
+  TRIAL_HASH_PEPPER:
+  TRIAL_HASH_KEY_ID:
+  TRIAL_HASH_PEPPERS_PREVIOUS:
   OTP_EMAIL_ENABLED:
   AUTH_SCRYPT_LN:
   AUTH_SCRYPT_P:
