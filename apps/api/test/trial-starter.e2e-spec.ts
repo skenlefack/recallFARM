@@ -18,6 +18,8 @@ let n = 0;
 const phone = () => `+23769140${String(++n).padStart(4, '0')}`;
 const PW = 'ferme-du-lac-2026';
 const VERSION = 'cgu-2026-10';
+/** Version de la politique de confidentialite : celle des cases de messages et de surveillance (revue A3, CONSENT_TEXT_TYPE). */
+const PRIVACY = 'confidentialite-2026-10';
 
 beforeAll(async () => {
   process.env.TRIAL_HASH_PEPPER = Buffer.alloc(40, 11).toString('base64');
@@ -102,7 +104,7 @@ describe('email/verify (confirmer) : essai demarre par le vrai TrialService (sou
       password: PW,
       full_name: 'Awa Mballa',
       locale: 'fr',
-      consents: { cgu_confidentialite: { granted: true, text_version: VERSION }, messages_sms: { granted: false, text_version: VERSION }, surveillance_agregats: { granted: true, text_version: VERSION } },
+      consents: { cgu_confidentialite: { granted: true, text_version: VERSION }, messages_sms: { granted: false, text_version: PRIVACY }, surveillance_agregats: { granted: true, text_version: PRIVACY } },
     };
     const r = await s.http.post('/v1/auth/register').set('X-Forwarded-For', '198.51.100.7').send(body).expect(202);
     const token = String(r.body.dev_link).split('#t=')[1];

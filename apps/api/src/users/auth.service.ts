@@ -294,10 +294,10 @@ export class AuthService {
       const starter = this.trial;
       if (starter?.recordProof && lateProof) {
         const record = starter.recordProof.bind(starter);
-        await guardedTrial(em, this.logger, 'recordProof', () => record(saved.id, 'phone', em));
+        await guardedTrial(em, this.logger, 'recordProof', () => record(saved.id, 'phone', em), (kind) => this.metrics.trialFailures.inc({ op: 'recordProof', kind }));
       }
       if (firstProof && starter) {
-        await guardedTrial(em, this.logger, 'startTrial', () => starter.startTrial({ id: saved.id, phone: saved.phone, email: saved.email, country: saved.country }, 'otp_verify', em));
+        await guardedTrial(em, this.logger, 'startTrial', () => starter.startTrial({ id: saved.id, phone: saved.phone, email: saved.email, country: saved.country }, 'otp_verify', em), (kind) => this.metrics.trialFailures.inc({ op: 'startTrial', kind }));
       }
       return saved;
     });

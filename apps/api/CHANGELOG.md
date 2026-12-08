@@ -22,6 +22,18 @@
   (`details.reason`), 500 si le poivre manque (journalise), 429 au-dela de 10 appels par heure et par compte (KvService, cle `metrial:<compte>`).
   Reponse `EntitlementsView` avec jeton v2 neuf. Permis en lecture seule. `openapi.json` : operation et schemas fusionnes depuis le fragment.
 
+### Corrige apres les revues de 386ee98 (R-1/B1, A1 a A4, mineurs ; branche feat/P1.4-v2-branchement)
+- R-1/B1 (Q-MDP-01bis, PO 2026-12-08) : le filtre des SMS et WhatsApp vers un numero non prouve ne vise plus que les comptes du SITE (`isSiteAccount`,
+  `src/common/site-account.ts`) ; les eleveurs importes ou invites (sans preuve, souvent sans smartphone) recoivent de nouveau leurs rappels et les reponses a leurs SMS.
+- A1 : `email/verify` confirmer reserve l'essai du mot de passe AVANT scrypt (`email_attempts < 5`, atomique) : jamais plus de 5 calculs, meme en parallele ; un lien
+  neuf (`email/resend`) remet le compteur a zero.
+- A2 : `password` null ou vide sur `email/verify` (confirmer), `DELETE /v1/me` et `current_password` de `POST /v1/me/password` : 422, jamais 500 (`@MinLength(1)`, `== null`).
+- A3 : la version de chaque case de consentement doit etre celle de son texte (CGU pour `cgu_confidentialite`, confidentialite pour les autres) : sinon 422 (Q-A3-01).
+- A4 : le rejeu d'une demande echue efface aussi ses jetons `email_verify`.
+- Mineurs : echecs de l'essai classes (poivre, indisponibilite, inattendu) et comptes (`rf_trial_failures_total{op,kind}`), sans casser f-d ; `SIGNUP_CUTOVER_AT`
+  posee mais illisible : demarrage refuse en production ; `.env.example` (422 SIGNUP-CLOSED) ; `confirmOtp` lit le compte avec `withDeleted`.
+  Port `TrialStarter.recordProof` type `Promise<unknown>` (TrialService le satisfait au typage, verifie par tsc sur les tests).
+
 ### Corrige apres la revue securite (E-1, E-2, E-3)
 - E-1 : un code OTP ne connecte plus un compte du site (numero non prouve) : `otp/verify` et `confirmOtp` 401 « Code invalide », `otp/request` code leurre.
 - E-2 : `MessagingService.send` n'envoie aucun SMS ni WhatsApp (hors `otp_sms`) a un numero non prouve : statut `ignore`, journal sans numero.

@@ -23,13 +23,14 @@ import { ParamsService } from '../params/params.service';
 import { AUTH_EMAILS, AuthEmailCode, LOGIN_PATH, MailLang } from './auth-emails';
 import { AuthLimits, subjectKey } from './auth-limits';
 import { parseIdentifier } from './auth-password.service';
-import { isSignupOpen, knownTextVersions } from './legal-texts';
+import { CONSENT_TEXT_TYPE, currentVersionsOf, isSignupOpen, knownTextVersions } from './legal-texts';
 import { hashLinkToken, LINK_TTL_S, linkUrl, newLinkToken, publicAppBase } from './link-tokens';
 import { PasswordHasher } from './password-hasher.service';
 import { assertPasswordPolicy } from './password-policy';
 import { EmailVerifiedView, EmailVerifyDto, LinkPreviewView, RegisterAcceptedView, RegisterDto } from './signup.dto';
 import { exemptDomains, SignupLimits } from './signup-limits';
 import { guardedTrial, TRIAL_STARTER, TrialStarter, TrialStarterResult } from './trial-starter';
+import { MetricsService } from '../metrics/metrics.service';
 
 /** Vie d'une demande (SIG-L28) : numero, adresse, nom, consentements et haché sont purges 24 h apres sa creation. */
 export const SIGNUP_REQUEST_LIFE_S = SIGNUP_LIMITS.signup_request_life.windowS;
@@ -86,6 +87,8 @@ export class SignupService {
     private readonly params: ParamsService,
     private readonly audit: AuditService,
     @Optional() @Inject(TRIAL_STARTER) private readonly trial?: TrialStarter,
+    /** Compte des echecs de l'essai rattrapes (rf_trial_failures_total) ; optionnel pour les tests unitaires. */
+    @Optional() private readonly metrics?: MetricsService,
   ) {}
 
   /**
@@ -133,6 +136,10 @@ export class SignupService {
       const choice = raw?.[scope];
       if (!choice) continue;
       if (!known.has(choice.text_version)) throw Errors.validation({ consents: `version de texte inconnue (${scope})` });
+      // Revue A3 : la version doit etre celle du texte de la case (CGU pour cgu_confidentialite, confidentialite pour les autres).
+      if (!currentVersionsOf(CONSENT_TEXT_TYPE[scope]).has(choice.text_version)) {
+        throw Errors.validation({ consents: `version d'un autre texte pour ${scope} (attendu : ${CONSENT_TEXT_TYPE[scope]})` });
+      }
       out[scope] = { granted: choice.granted === true, text_version: choice.text_version };
     }
     if (out.cgu_confidentialite?.granted !== true) throw Errors.validation({ consents: 'les conditions d\'utilisation et la politique de confidentialité doivent être acceptées' });
@@ -260,7 +267,14 @@ export class SignupService {
     const row = rows[0];
     if (!row) return false;
     if (row.expired) {
-      await this.ds.query(`DELETE FROM signup_requests WHERE id = $1 AND expires_at <= now()`, [input.id]);
+      // Revue A4 : ses jetons email_verify partent avec elle (ils portent l'adresse en clair), comme dans la purge horaire (purgeSignupRequests).
+      await this.ds.transaction(async (em) => {
+        await em.query(
+          `DELETE FROM auth_link_tokens WHERE purpose = 'email_verify' AND signup_request_id IN (SELECT id FROM signup_requests WHERE id = $1 AND expires_at <= now())`,
+          [input.id],
+        );
+        await em.query(`DELETE FROM signup_requests WHERE id = $1 AND expires_at <= now()`, [input.id]);
+      });
       return false;
     }
     if (row.body_hash !== input.bodyHash) {
@@ -276,8 +290,9 @@ export class SignupService {
    */
   async verifyEmail(dto: EmailVerifyDto, ip?: string): Promise<EmailVerifiedView | LinkPreviewView> {
     // Forme de l'action (avant tout compteur) : confirmer exige le mot de passe de l'inscription, apercu et refuser l'interdisent.
-    if (dto.action === 'confirmer' && dto.password === undefined) throw Errors.validation({ password: "obligatoire : le mot de passe choisi à l'inscription" });
-    if (dto.action !== 'confirmer' && dto.password !== undefined) throw Errors.validation({ password: 'interdit pour cette action' });
+    // `== null` (revue A2) : un JSON `"password": null` passe @IsOptional ; il vaut absence, jamais un calcul scrypt sur null (500).
+    if (dto.action === 'confirmer' && dto.password == null) throw Errors.validation({ password: "obligatoire : le mot de passe choisi à l'inscription" });
+    if (dto.action !== 'confirmer' && dto.password != null) throw Errors.validation({ password: 'interdit pour cette action' });
     await this.limits.assertLinkAllowed(ip);
     const tokenHash = hashLinkToken(dto.token);
     if (dto.action === 'apercu') return this.preview(tokenHash, ip);
@@ -342,6 +357,8 @@ export class SignupService {
   /**
    * Action confirmer : le mot de passe de l'inscription est verifie AVANT toute consommation (un seul calcul scrypt). Faux : 403 AUTH-SIGNUP-PASSWORD, le lien n'est
    * PAS consomme, l'echec compte dans AUTH-L09 (IP) et par demande ; la 5e revoque les liens de la demande (celui qui n'a pas choisi le mot de passe ne confirme jamais).
+   * Revue A1 : l'essai est RESERVE avant le calcul scrypt (`email_attempts < 5`, atomique) : des essais paralleles ne depassent jamais 5 calculs ; un essai juste
+   * rend sa reservation. Un lien neuf (POST /auth/email/resend) remet le compteur a zero (contrat SignupPasswordErrorView).
    */
   private async assertSignupPassword(tokenHash: string, password: string, ip?: string): Promise<void> {
     const req = await this.liveRequest(tokenHash);
@@ -349,15 +366,29 @@ export class SignupService {
       await this.limits.registerInvalidLink(ip);
       throw linkInvalid();
     }
-    const verdict = await this.hasher.verify(password, req.password_hash);
-    if (verdict.ok) return;
-    await this.limits.registerInvalidLink(ip);
-    const [rows]: [Array<{ email_attempts: number }>, number] = await this.ds.query(`UPDATE signup_requests SET email_attempts = email_attempts + 1, updated_at = now() WHERE id = $1 RETURNING email_attempts`, [req.id]);
-    const left = Math.max(0, SIGNUP_PASSWORD_ATTEMPTS - (rows[0]?.email_attempts ?? SIGNUP_PASSWORD_ATTEMPTS));
-    if (left === 0) {
-      await this.ds.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE signup_request_id = $1 AND purpose = 'email_verify' AND consumed_at IS NULL AND revoked_at IS NULL`, [req.id]);
+    const [reserved]: [Array<{ email_attempts: number }>, number] = await this.ds.query(
+      `UPDATE signup_requests SET email_attempts = email_attempts + 1, updated_at = now() WHERE id = $1 AND email_attempts < $2 RETURNING email_attempts`,
+      [req.id, SIGNUP_PASSWORD_ATTEMPTS],
+    );
+    if (!reserved[0]) {
+      // Plus d'essai (essais paralleles au-dela du 5e) : aucun calcul, liens de la demande revoques (idempotent).
+      await this.limits.registerInvalidLink(ip);
+      await this.revokeRequestLinks(req.id);
+      throw signupPasswordWrong(0);
     }
-    throw new AppError('FORBIDDEN', "Ce n'est pas le mot de passe choisi à l'inscription.", { details: { rule: 'AUTH-SIGNUP-PASSWORD', attempts_left: left } });
+    const verdict = await this.hasher.verify(password, req.password_hash);
+    if (verdict.ok) {
+      await this.ds.query(`UPDATE signup_requests SET email_attempts = email_attempts - 1, updated_at = now() WHERE id = $1 AND email_attempts > 0`, [req.id]);
+      return;
+    }
+    await this.limits.registerInvalidLink(ip);
+    const left = Math.max(0, SIGNUP_PASSWORD_ATTEMPTS - reserved[0].email_attempts);
+    if (left === 0) await this.revokeRequestLinks(req.id);
+    throw signupPasswordWrong(left);
+  }
+
+  private async revokeRequestLinks(requestId: string): Promise<void> {
+    await this.ds.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE signup_request_id = $1 AND purpose = 'email_verify' AND consumed_at IS NULL AND revoked_at IS NULL`, [requestId]);
   }
 
   /** Action refuser : consomme le lien sans rien creer ; la demande passe expiree (outcome NULL, haché efface). */
@@ -447,7 +478,7 @@ export class SignupService {
     const starter = this.trial;
     // Sans fournisseur, ou si startTrial leve (sans poivre, f-d) : le compte est cree sans essai (essai_indisponible), jamais un 500.
     const trial: TrialStarterResult = (starter
-      ? await guardedTrial(em, this.logger, 'startTrial', () => starter.startTrial({ id: userId, phone: req.phone, email: req.email, country: req.country }, 'email_verify', em))
+      ? await guardedTrial(em, this.logger, 'startTrial', () => starter.startTrial({ id: userId, phone: req.phone, email: req.email, country: req.country }, 'email_verify', em), (kind) => this.metrics?.trialFailures.inc({ op: 'startTrial', kind }))
       : null) ?? { outcome: 'essai_indisponible' };
     if (!this.trial) this.logger.warn('aucun fournisseur TRIAL_STARTER : compte cree sans essai (lecture seule jusqu au paiement)');
     await em.query(
@@ -493,7 +524,8 @@ export class SignupService {
              FROM signup_requests r WHERE r.id = $1 AND $4::boolean`,
           [owner, p.hash, LINK_TTL_S.email_verify, p.send],
         );
-        await em.query(`UPDATE signup_requests SET last_sent_at = now(), email_sends = email_sends + 1, updated_at = now() WHERE id = $1 AND $2::boolean`, [owner, p.send]);
+        // Un lien neuf remet a zero le compteur d'echecs du mot de passe (contrat SignupPasswordErrorView, revue A1).
+        await em.query(`UPDATE signup_requests SET last_sent_at = now(), email_sends = email_sends + 1, email_attempts = 0, updated_at = now() WHERE id = $1 AND $2::boolean`, [owner, p.send]);
       }
     });
     const answer: { sent: true; retry_after_s: number; dev_link?: string } = { sent: true, retry_after_s: RESEND_COOLDOWN_S };
@@ -538,6 +570,10 @@ interface LiveRequest {
 
 /** Echecs du mot de passe de l'inscription avant la revocation du lien de la demande (AUTH-SIGNUP-PASSWORD). */
 export const SIGNUP_PASSWORD_ATTEMPTS = 5;
+
+/** 403 AUTH-SIGNUP-PASSWORD (SignupPasswordErrorView) avec les essais restants. */
+const signupPasswordWrong = (left: number): AppError =>
+  new AppError('FORBIDDEN', "Ce n'est pas le mot de passe choisi à l'inscription.", { details: { rule: 'AUTH-SIGNUP-PASSWORD', attempts_left: left } });
 /** Demandes vivantes servies par un renvoi (revue A-2). */
 export const MAX_RESEND_REQUESTS = 3;
 

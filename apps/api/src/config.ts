@@ -250,6 +250,11 @@ export function loadConfig() {
     }
     if (problems.length) throw new Error(`Secrets invalides en production : ${problems.join(' ; ')} (generer avec : openssl rand -hex 32)`);
   }
+  // Revue (mineure 2) : SIGNUP_CUTOVER_AT POSEE mais illisible = erreur de saisie (register resterait ferme et l'oubli du mot de passe
+  // traiterait tous les anciens comptes comme recents, sans que personne le voie) : demarrage refuse en production. Absente : permis (register ferme).
+  if (production && (env.SIGNUP_CUTOVER_AT ?? '').trim() !== '' && cfg.signupCutoverAt === null) {
+    throw new Error(`SIGNUP_CUTOVER_AT illisible : "${env.SIGNUP_CUTOVER_AT}" (ISO 8601 UTC strict, ex. 2026-12-15T08:00:00Z ; ou retirer la variable)`);
+  }
   // ADR-018: without a valid pepper no trial could be fingerprinted (one trial per number AND per address): refused at start-up, like a missing secret.
   if (production && !cfg.openapiExport) {
     const pepper = trialPepperConfigProblem(env);

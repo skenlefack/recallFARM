@@ -3,7 +3,7 @@ import { ApiForbiddenResponse, ApiTooManyRequestsResponse, ApiAcceptedResponse, 
 import { PageQuery } from '../common/pagination';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
-import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { config } from '../config';
@@ -94,9 +94,10 @@ export class DeleteMeDto {
   @Matches(/^\d{6}$/)
   otp_code?: string;
 
-  @ApiPropertyOptional({ format: 'password', writeOnly: true, description: 'Compte AVEC mot de passe : obligatoire (403 AUTH-CURRENT-PASSWORD si faux, limite AUTH-L06)' })
+  @ApiPropertyOptional({ format: 'password', writeOnly: true, minLength: 1, description: 'Compte AVEC mot de passe : obligatoire (403 AUTH-CURRENT-PASSWORD si faux, limite AUTH-L06)' })
   @IsOptional()
   @IsString()
+  @MinLength(1) // revue A2 : chaine vide = 422, jamais un 500
   @MaxLength(RAW_PASSWORD_GUARD)
   password?: string;
 }

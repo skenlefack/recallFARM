@@ -105,6 +105,29 @@ export function knownTextVersions(texts: readonly LegalTextRecord[] = LEGAL_TEXT
   return current;
 }
 
+/**
+ * Texte auquel renvoie chaque case de consentement du formulaire d'inscription (revue A3) : la case CGU porte la version des CGU, les cases de
+ * messages et de surveillance celle de la politique de confidentialite (ce que le site envoie, apps/web Signup.tsx). Une version d'un autre texte
+ * est refusee (422). La case `cgu_confidentialite` ne porte qu'UNE version (contrat RequiredConsentDto) : celle des CGU ; la version de la politique
+ * acceptee avec elle n'est pas enregistree (question Q-A3-01 a l'architecte).
+ */
+export const CONSENT_TEXT_TYPE = {
+  cgu_confidentialite: 'cgu',
+  messages_sms: 'confidentialite',
+  messages_whatsapp: 'confidentialite',
+  surveillance_agregats: 'confidentialite',
+} as const satisfies Record<string, LegalType>;
+
+/** Versions EN VIGUEUR d'un type de texte (toutes langues). */
+export function currentVersionsOf(type: LegalType, texts: readonly LegalTextRecord[] = LEGAL_TEXTS): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const lang of LEGAL_LANGS) {
+    const t = texts.find((x) => x.type === type && x.lang === lang);
+    if (t) out.add(t.version);
+  }
+  return out;
+}
+
 /** Vrai quand le texte en vigueur de chaque type (dans chaque langue) est valide : sinon l'inscription ne s'ouvre pas en production. */
 export function legalTextsValidated(texts: readonly LegalTextRecord[] = LEGAL_TEXTS): boolean {
   return LEGAL_TYPES.every((type) => LEGAL_LANGS.every((lang) => texts.find((t) => t.type === type && t.lang === lang)?.status === 'valide'));

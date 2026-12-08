@@ -285,6 +285,8 @@ Contrats : `docs/contracts/auth-mot-de-passe.openapi.json` 0.2.0 et `inscription
 - **Essai** : port `TRIAL_STARTER` (`trial-starter.ts`), lie dans `UsersModule` (`modules.ts`) a `TrialService` de BB-01 (`useExisting`). Appele dans la transaction qui cree le
   compte (`email_verify`) et dans celle de `otp/verify` (`otp_verify`). Sans fournisseur (tests seulement) : compte cree, `essai_indisponible`. Tests : `test/trial-starter.e2e-spec.ts`.
   Les e2e du harnais `sec-paiement-boot` qui demarrent l'essai eux-memes passent `{ loginWithoutTrial: true }` (le login ne laisse alors aucun essai au compte qu'il cree).
+  Echec de l'essai rattrape (`guardedTrial`, f-d : compte cree sans essai) : journalise et compte dans `rf_trial_failures_total{op,kind}` (kind = pepper, unavailable,
+  unexpected ; `unexpected` est un bogue a investiguer, a alerter des la premiere occurrence).
 - **`POST /v1/me/trial`** (BE-09, `me-trial.controller.ts`, `me-trial.service.ts`, regles pures `me-trial.ts`) : essai d'un compte deja inscrit, source `me_trial` ; 201 / 200
   idempotent / 409 `SIGNUP-TRIAL-USED` / 422 `TRIAL-UNAVAILABLE` (`details.reason`) / 500 sans poivre / 429 au-dela de 10 appels par heure et par compte. En ligne seulement.
   Tests : `me-trial.controller.spec.ts`, `test/me-trial.e2e-spec.ts`.

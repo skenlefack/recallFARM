@@ -83,9 +83,10 @@ export class EmailVerifyDto {
   @IsIn(['apercu', 'confirmer', 'refuser'])
   action: 'apercu' | 'confirmer' | 'refuser';
 
-  @ApiPropertyOptional({ format: 'password', writeOnly: true, description: "Mot de passe saisi a l'inscription : obligatoire pour confirmer, interdit pour apercu et refuser." })
+  @ApiPropertyOptional({ format: 'password', writeOnly: true, minLength: 1, description: "Mot de passe saisi a l'inscription : obligatoire pour confirmer, interdit pour apercu et refuser." })
   @IsOptional()
   @IsString()
+  @MinLength(1) // revue A2 : une chaine vide est une entree invalide (422), jamais un calcul scrypt
   @MaxLength(RAW_PASSWORD_GUARD)
   password?: string;
 }

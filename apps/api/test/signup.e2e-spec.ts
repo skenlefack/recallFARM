@@ -66,6 +66,8 @@ let mailCounter = 1;
 const nextMail = () => `eleveur.${mailCounter}@ferme${Math.floor(mailCounter++ / 10)}.cm`;
 const PW = 'ferme-du-lac-2026';
 const VERSION = 'cgu-2026-10';
+/** Version de la politique de confidentialite : celle des cases de messages et de surveillance (revue A3, CONSENT_TEXT_TYPE). */
+const PRIVACY = 'confidentialite-2026-10';
 const LAST_DAY = '2027-01-15';
 
 const sql = async (q: string, params: unknown[] = []) => {
@@ -88,7 +90,7 @@ const form = (over: Record<string, unknown> = {}) => ({
   password: PW,
   full_name: 'Awa Mballa',
   locale: 'fr',
-  consents: { cgu_confidentialite: { granted: true, text_version: VERSION }, messages_sms: { granted: false, text_version: VERSION }, surveillance_agregats: { granted: true, text_version: VERSION } },
+  consents: { cgu_confidentialite: { granted: true, text_version: VERSION }, messages_sms: { granted: false, text_version: PRIVACY }, surveillance_agregats: { granted: true, text_version: PRIVACY } },
   ...over,
 });
 const register = (body: Record<string, unknown>, ip = nextIp()) => http.post('/v1/auth/register').set('X-Forwarded-For', ip).send(body);
@@ -302,6 +304,29 @@ describe('POST /v1/auth/register', () => {
     expect(await sql(`SELECT 1 FROM signup_requests WHERE id = $1`, [body.id])).toHaveLength(1);
   });
 
+  it('revue A3 : la version d une case doit etre celle de son texte (CGU pour cgu_confidentialite, confidentialite pour les autres) : sinon 422', async () => {
+    const ok = { cgu_confidentialite: { granted: true, text_version: VERSION } };
+    const bad = async (consents: Record<string, unknown>) => (await register(form({ consents })).expect(422)).body.error.fields.consents as string;
+    expect(await bad({ cgu_confidentialite: { granted: true, text_version: PRIVACY } })).toMatch(/cgu_confidentialite/);
+    expect(await bad({ ...ok, messages_sms: { granted: true, text_version: VERSION } })).toMatch(/messages_sms/);
+    expect(await bad({ ...ok, messages_whatsapp: { granted: false, text_version: VERSION } })).toMatch(/messages_whatsapp/);
+    expect(await bad({ ...ok, surveillance_agregats: { granted: true, text_version: VERSION } })).toMatch(/surveillance_agregats/);
+    await register(form({ consents: { ...ok, messages_sms: { granted: true, text_version: PRIVACY }, messages_whatsapp: { granted: false, text_version: PRIVACY } } })).expect(202);
+  });
+
+  it('revue A4 : rejeu d une demande echue (purge pas encore passee) : la demande ET ses jetons email_verify sont effaces, une demande neuve repart avec son seul lien', async () => {
+    const body = form();
+    const first = await register(body).expect(202);
+    const oldHash = sha(tokenOf(first.body.dev_link));
+    await sql(`UPDATE signup_requests SET expires_at = now() - interval '1 minute' WHERE id = $1`, [body.id]);
+    const again = await register(body).expect(202);
+    expect(again.body.dev_link).toBeDefined();
+    expect(await sql(`SELECT 1 FROM auth_link_tokens WHERE token_hash = $1`, [oldHash])).toHaveLength(0);
+    const links = await sql(`SELECT token_hash FROM auth_link_tokens WHERE signup_request_id = $1 AND purpose = 'email_verify'`, [body.id]);
+    expect(links).toEqual([{ token_hash: sha(tokenOf(again.body.dev_link)) }]);
+    expect((await verify(tokenOf(first.body.dev_link)).expect(422)).body.error.details.rule).toBe('AUTH-LINK-INVALID');
+  });
+
   it('limites : par identifiant (SIG-L01 a L07) 202 silencieux sans envoi ; par IP (SIG-L08) 429 SIGNUP-RATE avec retry_after_s', async () => {
     const phone = nextPhone();
     const outcomes: Array<string | undefined> = [];
@@ -366,8 +391,8 @@ describe('POST /v1/auth/email/verify', () => {
     const consents = await sql(`SELECT scope, granted, text_version, channel, revoked_at IS NOT NULL AS revoked FROM consents WHERE user_id = $1 ORDER BY scope`, [u.id]);
     expect(consents).toEqual([
       { scope: 'cgu_confidentialite', granted: true, text_version: VERSION, channel: 'web', revoked: false },
-      { scope: 'messages_sms', granted: false, text_version: VERSION, channel: 'web', revoked: true },
-      { scope: 'surveillance_agregats', granted: true, text_version: VERSION, channel: 'web', revoked: false },
+      { scope: 'messages_sms', granted: false, text_version: PRIVACY, channel: 'web', revoked: true },
+      { scope: 'surveillance_agregats', granted: true, text_version: PRIVACY, channel: 'web', revoked: false },
     ]);
     // essai_demarre : la ligne de l'essai est dans la transaction du compte ; empreinte de l'ADRESSE seulement (le numero n'est pas prouve).
     const grants = await sql(`SELECT source, phone_hmac, email_hmac IS NOT NULL AS has_email FROM trial_grants WHERE user_id = $1`, [u.id]);
@@ -654,6 +679,14 @@ describe('DELETE /v1/me {password}', () => {
     expect(await sql(`SELECT 1 FROM account_requests WHERE user_id = $1`, [userId])).toHaveLength(0);
   });
 
+  it('revue A2 : password null ou vide : 422 (jamais 500), aucun echec compte, aucune demande', async () => {
+    const { access, userId } = await siteSession();
+    expect((await del(access, { password: null }).expect(422)).body.error.fields.password).toBeDefined();
+    expect((await del(access, { password: '' }).expect(422)).body.error.fields.password).toBeDefined();
+    expect(await sql(`SELECT 1 FROM account_requests WHERE user_id = $1`, [userId])).toHaveLength(0);
+    await del(access, { password: PW }).expect(202); // aucun echec n'a ete compte (AUTH-L06)
+  });
+
   it('validation : champ inconnu 422 ; un compte sans mot de passe garde la preuve par code (otp_code obligatoire)', async () => {
     const { access } = await siteSession();
     await del(access, { password: PW, extra: 1 }).expect(422);
@@ -856,6 +889,52 @@ describe('POST /v1/auth/email/verify : actions apercu, confirmer, refuser (M2, A
     }
     const dead = await verify(token).expect(422); // revoque : meme le bon mot de passe ne sert plus
     expect(dead.body.error.details.rule).toBe('AUTH-LINK-INVALID');
+  });
+
+  it('revue A1 : 5 echecs puis renvoi d un lien neuf : le compteur repart a zero (4 restantes au premier echec), le bon mot de passe confirme', async () => {
+    const body = form();
+    const r = await register(body).expect(202);
+    const token = tokenOf(r.body.dev_link);
+    for (let left = 4; left >= 0; left--) expect((await verify(token, nextIp(), 'pas-le-bon-mot-de-passe').expect(403)).body.error.details.attempts_left).toBe(left);
+    expect((await verify(token).expect(422)).body.error.details.rule).toBe('AUTH-LINK-INVALID');
+    await sql(`UPDATE signup_requests SET last_sent_at = now() - interval '2 minutes' WHERE id = $1`, [body.id]); // attente de 60 s entre deux envois ecoulee
+    const again = await resend(body.email as string).expect(202);
+    expect(again.body.dev_link).toBeDefined();
+    expect((await sql(`SELECT email_attempts FROM signup_requests WHERE id = $1`, [body.id]))[0].email_attempts).toBe(0);
+    const fresh = tokenOf(again.body.dev_link);
+    expect((await verify(fresh, nextIp(), 'pas-le-bon-mot-de-passe').expect(403)).body.error.details.attempts_left).toBe(4);
+    expect((await verify(fresh).expect(200)).body.status).toBe('compte_cree');
+  });
+
+  it('revue A1 : 12 essais faux en parallele ne font jamais plus de 5 calculs scrypt ; compteur borne a 5, lien revoque', async () => {
+    const body = form();
+    const r = await register(body).expect(202);
+    const token = tokenOf(r.body.dev_link);
+    const hasher = app.get(PasswordHasher) as { verify: (p: string, h: string) => Promise<unknown> };
+    const spy = jest.spyOn(hasher, 'verify');
+    try {
+      const all = await Promise.all(Array.from({ length: 12 }, () => verify(token, nextIp(), 'pas-le-bon-mot-de-passe')));
+      // Chaque reponse est un refus du mot de passe (403, au plus 5 avec des essais restants) ou un lien deja revoque (422) : jamais un compte.
+      for (const a of all) expect([403, 422]).toContain(a.status);
+      expect(all.filter((a) => a.status === 403 && a.body.error.details.attempts_left > 0).length).toBeLessThanOrEqual(4);
+      expect(spy.mock.calls.length).toBeLessThanOrEqual(5);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await sql(`SELECT email_attempts FROM signup_requests WHERE id = $1`, [body.id]))[0].email_attempts).toBe(5);
+    expect((await verify(token).expect(422)).body.error.details.rule).toBe('AUTH-LINK-INVALID');
+    expect(await sql(`SELECT 1 FROM users WHERE phone = $1`, [body.phone])).toHaveLength(0);
+  });
+
+  it('revue A2 : password null ou vide sur confirmer : 422 (jamais 500), lien non consomme ; null sur apercu = absent', async () => {
+    const r = await register(form()).expect(202);
+    const token = tokenOf(r.body.dev_link);
+    expect((await verifyRaw({ token, action: 'confirmer', password: null }).expect(422)).body.error.fields.password).toBeDefined();
+    expect((await verifyRaw({ token, action: 'confirmer', password: '' }).expect(422)).body.error.fields.password).toBeDefined();
+    expect((await sql(`SELECT consumed_at, revoked_at FROM auth_link_tokens WHERE signup_request_id = $1`, [r.body.id]))[0]).toEqual({ consumed_at: null, revoked_at: null });
+    expect((await sql(`SELECT email_attempts FROM signup_requests WHERE id = $1`, [r.body.id]))[0].email_attempts).toBe(0);
+    await verifyRaw({ token, action: 'apercu', password: null }).expect(200);
+    await verify(token).expect(200);
   });
 
   it('refuser : consomme le lien sans rien creer, demande_refusee ; la demande passe expiree ; confirmer ensuite : 422', async () => {

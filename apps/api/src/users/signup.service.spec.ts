@@ -60,6 +60,15 @@ describe('SignupService.parse', () => {
     expect((await fields({ consents: {} })).error.fields?.consents).toBeDefined();
   });
 
+  it('422 fields.consents (revue A3) : une version d un AUTRE texte que celui de la case est refusee', async () => {
+    // cgu_confidentialite porte la version des CGU ; les cases de messages et de surveillance celle de la politique de confidentialite.
+    expect((await fields({ consents: { cgu_confidentialite: { granted: true, text_version: 'confidentialite-2026-10' } } })).error.fields?.consents).toMatch(/cgu_confidentialite/);
+    expect((await fields({ consents: { ...consents, messages_sms: { granted: false, text_version: 'cgu-2026-10' } } })).error.fields?.consents).toMatch(/messages_sms/);
+    expect((await fields({ consents: { ...consents, surveillance_agregats: { granted: true, text_version: 'cgu-2026-10' } } })).error.fields?.consents).toMatch(/surveillance_agregats/);
+    const ok = await service.parse(dto({ consents: { ...consents, messages_sms: { granted: true, text_version: 'confidentialite-2026-10' }, messages_whatsapp: { granted: false, text_version: 'confidentialite-2026-10' } } }));
+    expect(ok.consents).toMatchObject({ cgu_confidentialite: { text_version: 'cgu-2026-10' }, messages_sms: { granted: true, text_version: 'confidentialite-2026-10' } });
+  });
+
   it('un pays sans bloc phone : seul E.164 est exige', async () => {
     const open = new SignupService(null as never, null as never, null as never, null as never, null as never, { ...params, countryPhone: async () => null } as unknown as ParamsService, null as never);
     expect((await open.parse(dto({ phone: '+237512345678' }))).country).toBe('CM');

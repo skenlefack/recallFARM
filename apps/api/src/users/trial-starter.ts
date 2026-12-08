@@ -6,6 +6,7 @@
  * le compte est cree en lecture seule, jamais bloque (meme regle que TrialService quand le pack n'a pas d'objet `trial`).
  */
 import type { EntityManager } from 'typeorm';
+import { isInfrastructureError } from '../common/infra-errors';
 
 export const TRIAL_STARTER = Symbol('TRIAL_STARTER');
 
@@ -35,20 +36,38 @@ export interface TrialStarter {
    * Preuve tardive (x-trial-start.fingerprints.later_proof, M-2) : ajoute l'empreinte du numero (ou de l'adresse) qui vient d'etre prouve a la ligne
    * trial_grants du compte, dans la transaction de la preuve. Fournie par BB (`TrialService.recordProof`) ; optionnelle tant que l'integration n'est pas faite.
    */
-  recordProof?(userId: string, kind: 'phone' | 'email', m: EntityManager): Promise<void>;
+  recordProof?(userId: string, kind: 'phone' | 'email', m: EntityManager): Promise<unknown>;
 }
 
 /** Journal minimal (Logger de Nest convient). */
 interface WarnLogger {
-  error(message: string): void;
+  error(message: string, stack?: string): void;
+}
+
+/** Nature d'un echec de l'essai : poivre absent ou invalide, base indisponible (erreurs d'exploitation attendues), ou toute autre erreur (inattendue). */
+export type TrialFailureKind = 'pepper' | 'unavailable' | 'unexpected';
+
+/** Classe l'erreur levee par startTrial ou recordProof (le poivre est nomme par le message de TrialService). */
+export function trialFailureKind(e: unknown): TrialFailureKind {
+  if (e instanceof Error && /TRIAL_HASH_PEPPER/.test(e.message)) return 'pepper';
+  if (isInfrastructureError(e)) return 'unavailable';
+  return 'unexpected';
 }
 
 /**
  * Appel de l'essai (startTrial, recordProof) sans jamais faire echouer l'appelant (f-d) : ces fonctions LEVENT sans poivre (TRIAL_HASH_PEPPER), meme hors production.
  * Un compte est cree ou connecte sans essai, jamais un 500. L'appel est entoure d'un SAVEPOINT : une erreur SQL de l'essai ne laisse pas la transaction du
  * compte en etat « abandonnee ». Rend null en cas d'echec (journalise, sans donnee personnelle).
+ * Revue (mineure 1) : seuls le poivre absent et l'indisponibilite sont des echecs ATTENDUS ; toute autre erreur est journalisee comme inattendue, avec sa pile,
+ * et chaque echec est compte par `onFailure` (metrique rf_trial_failures_total{op,kind}) pour qu'un bogue de l'essai ne passe jamais inapercu.
  */
-export async function guardedTrial<T>(em: EntityManager, logger: WarnLogger, label: string, fn: () => Promise<T>): Promise<T | null> {
+export async function guardedTrial<T>(
+  em: EntityManager,
+  logger: WarnLogger,
+  label: string,
+  fn: () => Promise<T>,
+  onFailure?: (kind: TrialFailureKind) => void,
+): Promise<T | null> {
   await em.query('SAVEPOINT rf_trial');
   try {
     const result = await fn();
@@ -56,7 +75,10 @@ export async function guardedTrial<T>(em: EntityManager, logger: WarnLogger, lab
     return result;
   } catch (e) {
     await em.query('ROLLBACK TO SAVEPOINT rf_trial');
-    logger.error(`essai : ${label} en echec, compte traite sans essai : ${(e as Error).message}`);
+    const kind = trialFailureKind(e);
+    if (kind === 'unexpected') logger.error(`essai : ${label} en ERREUR INATTENDUE, compte traite sans essai : ${(e as Error)?.message ?? String(e)}`, (e as Error)?.stack);
+    else logger.error(`essai : ${label} en echec (${kind}), compte traite sans essai : ${(e as Error).message}`);
+    onFailure?.(kind);
     return null;
   }
 }

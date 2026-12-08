@@ -275,7 +275,8 @@ export class AuthPasswordService {
     const rows: Array<{ password_hash: string | null }> = await this.ds.query(`SELECT password_hash FROM users WHERE id = $1 AND deleted_at IS NULL`, [user.id]);
     if (!rows.length) throw Errors.unauthenticated();
     if (!rows[0].password_hash) return 'otp';
-    if (dto.password === undefined) throw Errors.validation({ password: 'obligatoire : le compte a un mot de passe' });
+    // `== null` (revue A2) : `"password": null` vaut absence (422), jamais un calcul scrypt sur null (500).
+    if (dto.password == null) throw Errors.validation({ password: 'obligatoire : le compte a un mot de passe' });
     const verdict = await this.hasher.verify(dto.password, rows[0].password_hash);
     if (!verdict.ok) {
       await this.limits.registerAccountFailure(user.id);
@@ -295,7 +296,7 @@ export class AuthPasswordService {
     const account = rows[0];
     if (!account) throw Errors.unauthenticated();
     if (account.password_hash) {
-      if (dto.current_password === undefined) throw Errors.validation({ current_password: 'obligatoire : le compte a déjà un mot de passe' });
+      if (dto.current_password == null) throw Errors.validation({ current_password: 'obligatoire : le compte a déjà un mot de passe' });
       const verdict = await this.hasher.verify(dto.current_password, account.password_hash);
       if (!verdict.ok) {
         await this.limits.registerAccountFailure(user.id);
