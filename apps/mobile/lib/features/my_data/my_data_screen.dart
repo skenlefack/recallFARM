@@ -114,7 +114,8 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
     if (profile?.hasPassword == true) return _deleteWithPassword();
     if (profile?.hasPassword != false) {
       // Unknown (offline, error, field missing): never the code path on a guess (revue M-1), no call at all.
-      showSnack(context, context.tr('needs_network'));
+      showSnack(context,
+          ref.read(connectivityProvider).online ? context.trM('delete_profile_unknown') : context.tr('needs_network'));
       return;
     }
     final session = ref.read(sessionProvider);

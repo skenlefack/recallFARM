@@ -13,6 +13,8 @@ import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../access/access_strings.dart';
 import '../access/account_security.dart';
+import '../access/trial_start.dart';
+import '../access/account_profile.dart';
 import '../access/held_entries_panel.dart';
 import '../onboarding/consent_strings.dart';
 
@@ -220,6 +222,10 @@ class SettingsScreen extends ConsumerWidget {
       await session.signOutDiscardingHeld();
     }
     await ent.clear();
+    // Account data cached by the screens (revue N-B1): never shown to the next account.
+    ref.invalidate(accountProfileProvider);
+    ref.invalidate(trialOfferProvider);
+    ref.invalidate(trialStartGateProvider);
     router.go('/onboarding/speculation');
   }
 

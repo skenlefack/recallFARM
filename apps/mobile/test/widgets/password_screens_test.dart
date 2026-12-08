@@ -286,7 +286,7 @@ void main() {
       expect(rig.api.count('POST', '/auth/otp/request'), 0);
       expect(auth.calls, isEmpty);
       expect(find.byType(AlertDialog), findsNothing);
-      expect(find.text('Cette action nécessite une connexion.'), findsOneWidget);
+      expect(find.text('Impossible de vérifier votre compte pour le moment. Réessayez dans un moment.'), findsOneWidget);
     });
 
     testWidgets('429 in the password dialog: « Trop d essais » text', (t) async {

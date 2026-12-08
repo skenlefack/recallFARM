@@ -121,7 +121,7 @@ void main() {
     });
 
     testWidgets('account deletion offline: no dialog, clear message', (t) async {
-      final rig = Rig();
+      final rig = Rig(online: false);
       await pumpRouted(t, const MyDataScreen(), rig, size: const Size(400, 2000));
       await t.ensureVisible(find.text(fr('delete_account')).last);
       await t.tap(find.text(fr('delete_account')).last);

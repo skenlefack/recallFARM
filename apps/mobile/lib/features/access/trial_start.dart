@@ -58,6 +58,7 @@ TrialOfferStatus trialOfferStatus({required EntitlementState ent, required Trial
 
 /// Trial offer of the country, kept 10 minutes (revue C4: one `GET /plans` for all the trial buttons of a visit).
 final trialOfferProvider = FutureProvider.autoDispose<TrialOffer?>((ref) async {
+  ref.watch(sessionProvider.select((s) => s.userId)); // per account (revue N-B1)
   keepFor(ref, const Duration(minutes: 10));
   return (await ref.watch(plansProvider.future)).trial;
 });
@@ -72,7 +73,10 @@ void keepFor(Ref ref, Duration d) {
 /// One trial start in flight for the whole app, and the end of a 429 wait (f-1): every trial button reads them.
 class TrialStartGate extends Notifier<({bool inFlight, DateTime? retryUntil})> {
   @override
-  ({bool inFlight, DateTime? retryUntil}) build() => (inFlight: false, retryUntil: null);
+  ({bool inFlight, DateTime? retryUntil}) build() {
+    ref.watch(sessionProvider.select((s) => s.userId)); // a 429 wait belongs to the account that got it
+    return (inFlight: false, retryUntil: null);
+  }
 
   bool get blocked {
     final until = state.retryUntil;

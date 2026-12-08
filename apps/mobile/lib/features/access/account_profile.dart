@@ -35,12 +35,15 @@ class AccountProfile {
 
 /// `GET /v1/me` read once per screen visit, online only (an offline phone does not call).
 final accountProfileProvider = FutureProvider.autoDispose<AccountProfile?>((ref) async {
+  // Keyed on the account (revue N-B1): another account signed in on this phone never sees the cached profile.
+  ref.watch(sessionProvider.select((s) => s.userId));
+  final authenticated = ref.watch(sessionProvider.select((s) => s.isAuthenticated));
   if (!ref.watch(connectivityProvider.select((c) => c.online))) return null;
   // Kept 10 minutes after the last screen (revue C4): one `GET /me` per visit, not one per rebuild.
   final link = ref.keepAlive();
   final timer = Timer(const Duration(minutes: 10), link.close);
   ref.onDispose(timer.cancel);
-  if (!ref.read(sessionProvider).isAuthenticated) return null;
+  if (!authenticated) return null;
   try {
     return AccountProfile.fromMe(await ref.read(apiClientProvider).get('/me'));
   } on ApiException {
