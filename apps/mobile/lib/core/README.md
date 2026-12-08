@@ -44,7 +44,8 @@ paiement est confirme ; la synchro relache aussi d'elle-meme quand les droits de
 d'ecrire ou que les droits signes changent. Ces saisies ne comptent pas dans `pending` (pastille de synchro) mais
 comptent dans `SyncEngine.unsent` / `unsentSyncProvider` (en attente + retenues) : avertissement de deconnexion et
 ecran de mise a jour. **Deconnexion** : `AppSession.signOut()` refuse (`HeldEntriesNotDiscarded`, rien efface) tant
-que des saisies sont retenues ; `signOutDiscardingHeld()` apres confirmation explicite de l'eleveur.
+que des saisies sont retenues ; `signOutDiscardingHeld(confirmed: n)` apres confirmation explicite de l'eleveur
+(`n` = nombre montre ; s'il y en a davantage, nouveau refus et le dialogue redemande).
 
 ### Actions bloquees par le serveur : `stuckActionsProvider` (revue C2)
 Une action en file qui recoit une 5xx (hors 503) reste en file, sans tentative comptee ni rejet. Au-dela de 8 echecs

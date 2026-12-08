@@ -1000,14 +1000,14 @@ class LocalDb {
 
   /// Sign-out wipe. Entries held while read-only (MS-03, MS-06) are entries the farmer typed and that were never
   /// accepted by the server: the wipe REFUSES ([HeldEntriesNotDiscarded], nothing erased) unless [discardHeld] says the
-  /// farmer confirmed their loss (revue B1).
-  Future<void> wipeUserData({bool discardHeld = false}) async {
+  /// farmer confirmed their loss (revue B1). [discardAtMost]: the number of held entries the farmer saw when confirming;
+  /// more held since then (a sync ran meanwhile) refuses again, so that the dialog asks once more.
+  Future<void> wipeUserData({bool discardHeld = false, int? discardAtMost}) async {
     await _db.transaction((txn) async {
-      if (!discardHeld) {
-        final r = await txn.rawQuery("SELECT COUNT(*) AS c FROM outbox WHERE status = 'held'");
-        final held = (r.first['c'] as int?) ?? 0;
-        if (held > 0) throw HeldEntriesNotDiscarded(held);
-      }
+      final r = await txn.rawQuery("SELECT COUNT(*) AS c FROM outbox WHERE status = 'held'");
+      final held = (r.first['c'] as int?) ?? 0;
+      final allowed = discardHeld ? (discardAtMost ?? held) : 0;
+      if (held > allowed) throw HeldEntriesNotDiscarded(held);
       for (final t in kSyncedEntities) {
         await txn.delete(t);
       }

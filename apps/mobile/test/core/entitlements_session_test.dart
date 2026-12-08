@@ -218,7 +218,14 @@ void main() {
       expect(tokens.hasSession, isTrue);
       expect(s.userId, 'u1');
       expect(await db.heldCount(), 1);
-      await s.signOutDiscardingHeld();
+      // Mineur 2: one more entry held after the confirmation (of 1): refused, the dialog asks again.
+      await db.queueAction('POST', '/reminders/r2/snooze');
+      await db.markHeld((await db.pendingActions()).single.seq, 'essai_termine');
+      await expectLater(
+          s.signOutDiscardingHeld(confirmed: 1), throwsA(isA<HeldEntriesNotDiscarded>().having((e) => e.count, 'count', 2)));
+      expect(tokens.hasSession, isTrue);
+      expect(await db.heldCount(), 2);
+      await s.signOutDiscardingHeld(confirmed: 2);
       expect(tokens.hasSession, isFalse);
       expect(s.userId, isNull);
       expect(await db.heldCount(), 0);
@@ -226,8 +233,10 @@ void main() {
 
     test('the usage-measurement choice belongs to one person: erased by the sign-out wipe', () async {
       await db.setKv(LocalDb.kvAnalyticsEnabled, '1');
+      await db.setKv('other', 'x');
       await s.signOut();
       expect(await db.getKv(LocalDb.kvAnalyticsEnabled), isNull);
+      expect(await db.getKv('other'), isNull, reason: 'the sign-out erases every kv key');
     });
   });
 }

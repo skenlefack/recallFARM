@@ -184,10 +184,13 @@ class AppSession extends ChangeNotifier {
   Future<void> signOut() => _signOut(discardHeld: false);
 
   /// Logout after the farmer confirmed that the entries held while read-only (never accepted by the server) are lost.
-  Future<void> signOutDiscardingHeld() => _signOut(discardHeld: true);
+  /// [confirmed]: how many held entries the dialog showed; if more are held now, [HeldEntriesNotDiscarded] is thrown
+  /// (nothing erased) and the dialog asks again with the new count.
+  Future<void> signOutDiscardingHeld({int? confirmed}) => _signOut(discardHeld: true, discardAtMost: confirmed);
 
-  Future<void> _signOut({required bool discardHeld}) async {
-    await _db.wipeUserData(discardHeld: discardHeld); // first: a refusal leaves the session untouched
+  Future<void> _signOut({required bool discardHeld, int? discardAtMost}) async {
+    // first: a refusal leaves the session untouched
+    await _db.wipeUserData(discardHeld: discardHeld, discardAtMost: discardAtMost);
     await _tokens.clear();
     final keepDevice = deviceId;
     speculations = const [];
