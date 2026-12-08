@@ -228,24 +228,75 @@ export function sortReminders(list: ComputedReminder[]): ComputedReminder[] {
 export interface ReminderPlan {
   offsets_days: number[];
   channels: Record<string, string[]>;
+  /** External channels in order of priority (rule 6.d, D-14); absent = every allowed channel leaves together. */
+  channel_priority?: string[];
   quiet_hours?: { start: string; end: string };
   max_sms_per_day?: number;
+  max_email_per_day?: number;
+}
+
+/** Contact of the recipient (rule 6.c): `email_verified` = the address is usable (verified, no recent bounce). */
+export interface ReminderContact {
+  email_verified?: boolean;
 }
 
 export interface PlannedNotification {
   offset: number;
   send_date: string;
+  /** What leaves first: `app` always at the head, then the allowed channels (rule 6.e). */
   channels: string[];
+  /** Fallback channels in order, tried by the scheduler only after a failure or bounce; present only when not empty. */
+  fallback?: string[];
 }
 
-/** Rule 6: notification plan of an open reminder. sms/whatsapp require the `rappels_sms` entitlement. */
-export function notificationPlan(plan: ReminderPlan, dueDate: string, entitlements: string[]): PlannedNotification[] {
-  const smsAllowed = entitlements.includes('rappels_sms') || entitlements.includes('*');
-  return [...plan.offsets_days]
-    .sort((a, b) => a - b)
-    .map((offset) => {
-      const raw = plan.channels[String(offset)] ?? ['app'];
-      const channels = raw.filter((c) => (c === 'sms' || c === 'whatsapp' ? smsAllowed : true));
-      return { offset, send_date: addDays(dueDate, offset), channels: channels.length ? channels : ['app'] };
-    });
+/** Channels read by rule 6.b; any other value is ignored. */
+const KNOWN_CHANNELS = ['app', 'email', 'sms', 'whatsapp'];
+/** Channels that may appear in `channel_priority` (rule 6.d). */
+const EXTERNAL_CHANNELS = ['email', 'sms', 'whatsapp'];
+
+/** Keeps the first copy of each value, in order. */
+function uniq<T>(xs: T[]): T[] {
+  return xs.filter((x, i) => xs.indexOf(x) === i);
+}
+
+/**
+ * Rule 6 revised (ENGINES.md §2, D-14): notification plan of an open reminder. Pure; twin of
+ * ReminderEngine.notificationPlan (reminder_engine.dart), vectors `reminders.json` groups `notification_plan` and
+ * `delivery_plan`. `email` needs `contact.email_verified === true` (no entitlement), `sms` needs `rappels_sms`,
+ * `whatsapp` needs `rappels_whatsapp` (`*` grants both, never the e-mail). Without `channel_priority` every allowed
+ * channel leaves together; with it, `channels` carries the first allowed channel of the priority and `fallback` the rest.
+ */
+export function notificationPlan(
+  plan: ReminderPlan,
+  dueDate: string,
+  entitlements: string[],
+  contact?: ReminderContact | null,
+): PlannedNotification[] {
+  const all = entitlements.includes('*');
+  const allowed = (c: string): boolean =>
+    c === 'app' ||
+    (c === 'email' && contact?.email_verified === true) ||
+    (c === 'sms' && (all || entitlements.includes('rappels_sms'))) ||
+    (c === 'whatsapp' && (all || entitlements.includes('rappels_whatsapp')));
+  const rawOffsets: unknown[] = Array.isArray(plan.offsets_days) ? plan.offsets_days : [];
+  const offsets = uniq(rawOffsets.filter((o): o is number => typeof o === 'number' && Number.isInteger(o))).sort((a, b) => a - b);
+  const rawPrio: unknown = plan.channel_priority;
+  const priority = Array.isArray(rawPrio)
+    ? uniq(rawPrio.filter((c): c is string => typeof c === 'string' && EXTERNAL_CHANNELS.includes(c)))
+    : [];
+  const byOffset: unknown = plan.channels;
+  return offsets.map((offset) => {
+    const raw: unknown = isRecord(byOffset) ? byOffset[String(offset)] : undefined;
+    const declared = uniq((Array.isArray(raw) ? raw : ['app']).filter((c): c is string => typeof c === 'string' && KNOWN_CHANNELS.includes(c)));
+    const ok = declared.filter(allowed).filter((c) => c !== 'app');
+    const out: PlannedNotification = { offset, send_date: addDays(dueDate, offset), channels: ['app'] };
+    if (priority.length === 0) {
+      out.channels.push(...ok);
+      return out;
+    }
+    const chain = ok.filter((c) => priority.includes(c)).sort((a, b) => priority.indexOf(a) - priority.indexOf(b));
+    out.channels.push(...ok.filter((c) => !priority.includes(c)), ...chain.slice(0, 1));
+    if (chain.length > 1) out.fallback = chain.slice(1);
+    return out;
+  });
 }
