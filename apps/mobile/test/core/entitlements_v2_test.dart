@@ -188,7 +188,37 @@ void main() {
     });
 
     /// A view of a v2 server (EntitlementsView carries read_only and grants).
-    Map<String, dynamic> v2view([Object? token]) => {'read_only': false, 'grants': const [], 'plan': 'pro', if (token != null) 'token': token};
+    Map<String, dynamic> v2view([Object? token, String? enforcement = 'on']) => {
+          'read_only': false,
+          'grants': const [],
+          'plan': 'pro',
+          if (enforcement != null) 'enforcement': enforcement,
+          if (token != null) 'token': token,
+        };
+
+    for (final enforcement in ['off', null]) {
+      test('R1 v2 view with enforcement ${enforcement ?? 'absent'} without token: writable, no paid feature', () async {
+        final e = EntitlementsService(db);
+        await e.setPublicKey(pub, kid: 'k1');
+        await e.update(v2view(null, enforcement));
+        expect(e.state.readOnly, isFalse);
+        expect(e.state.legacy, isTrue);
+        expect(e.has('genealogie'), isFalse);
+      });
+
+      test('R1 v2 view with enforcement ${enforcement ?? 'absent'}, token refused after the key refresh: writable', () async {
+        final other = await Ed25519().newKeyPair();
+        final e = EntitlementsService(db);
+        await e.setPublicKey(pub, kid: 'k1');
+        await e.update(v2view(await jws(claimsV2(grants: [grant()]), other, kid: 'k2'), enforcement));
+        await e.setPublicKey(pub, kid: 'k1'); // refresh: the server still serves k1
+        expect(e.needsKeyRefresh, isFalse);
+        expect(e.state.readOnly, isFalse);
+        expect(e.state.verified, isFalse);
+        expect(e.has('genealogie'), isFalse);
+      });
+    }
+
 
     test('absent token in a v2 view after a sync: read-only, no paid feature', () async {
       final e = EntitlementsService(db);

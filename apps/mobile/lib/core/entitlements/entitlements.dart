@@ -20,8 +20,8 @@ enum TokenStatus {
   /// Signature valid, `exp` passed: its rights are still read (the rule gives read-only), feature screens stay readable.
   expired,
 
-  /// A v2 view was received but its token is absent or its signature invalid (with the right key, after a refresh of
-  /// the key when the kid differed): read-only, no paid feature.
+  /// A v2 view with `enforcement` = "on" was received but its token is absent or its signature invalid (with the right
+  /// key, after a refresh of the key when the kid differed): read-only, no paid feature.
   absent,
 
   /// Nothing verifiable yet: nothing received (fresh install, provisional account, after logout), public key not
@@ -400,6 +400,9 @@ class EntitlementsService extends ChangeNotifier {
       final rawV2 = raw.containsKey('read_only') || raw.containsKey('grants');
       if (!rawV2) return _legacyUnverified(raw);
       if (needsKeyRefresh) return _unsyncedState(raw['plan']);
+      // R1: « expired_vs_absent » applies with enforcement = on only (token is optional in EntitlementsView). The field is
+      // not signed but it can only open local writes; the server stays the authority (held, 403).
+      if (raw['enforcement'] != 'on') return _legacyUnverified(raw);
       return EntitlementState.none;
     }
     final exp = _claimTime(c['exp']);

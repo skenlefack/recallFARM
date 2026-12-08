@@ -238,7 +238,7 @@ Contrat : `docs/contracts/inscription-essai.openapi.json` (`EntitlementsView`, `
 | `features`, `has(f)`, `quotas` | fonctions et quotas **du droit signé** (aucune liste dans le code) ; en lecture seule, seuls les quotas d'envoi (`kSendingQuotas`) passent à 0 |
 | `endsAt`, `expiresAt`, `graceUntil` | fin de la phase en cours ; échéance et grâce du droit |
 | `trial` | `TrialInfo(expiresAt, lastDay, timezone)` : « Essai gratuit jusqu'au {lastDay} inclus » (date du pays, jamais recalculée ici) |
-| `token` | `valid` ; `expired` (signature bonne, `exp` passé : droits lus, règle appliquée, écrans consultables) ; `absent` (vue v2 dont le jeton manque ou ne se vérifie pas avec la bonne clé : lecture seule, aucune fonction) ; `unsynced` (rien de vérifiable : rien reçu, clé publique pas encore en cache, ou clé en cours de relecture : écriture permise, aucune fonction payante ; MS-04 bornera le compte provisoire) |
+| `token` | `valid` ; `expired` (signature bonne, `exp` passé : droits lus, règle appliquée, écrans consultables) ; `absent` (vue v2 avec `enforcement` = `on` dont le jeton manque ou ne se vérifie pas avec la bonne clé : lecture seule, aucune fonction ; avec `enforcement` off ou absent : ancienne forme non vérifiée, écriture permise) ; `unsynced` (rien de vérifiable : rien reçu, clé publique pas encore en cache, ou clé en cours de relecture : écriture permise, aucune fonction payante ; MS-04 bornera le compte provisoire) |
 | `legacy` | serveur sans essai : jeton v1, statut signé `gratuit`, ou vue sans marqueur v2 (`read_only`, `grants`) même non vérifiée : jamais lecture seule, fonctions seulement si le jeton est vérifié et la phase payée en cours |
 | `enforced` | revendication signée `enforcement` = `"on"` ; `"off"` ou absente : jamais lecture seule (après la grâce : formule gratuite, comme le serveur) |
 | `forFarm(farmId, owned:)` | état des droits qui gouvernent une ferme (un vétérinaire sans abonnement voit les fonctions de la ferme du client) |
@@ -286,6 +286,10 @@ final c2 = await gate.check(farmId: id);
   `cancel` sont des saisies ordinaires : `ReadOnlyException` en lecture seule, ni report local ni appel en file.
 - Écrans (ME-01) : attraper `ReadOnlyException` autour des enregistrements, verrouiller report et annulation avec
   `checkFarm`, masquer la consommation de stock du formulaire d'acte en lecture seule (elle est déjà ignorée).
+- **Risque connu jusqu'à ME-01** : les écrans n'attrapent pas encore `ReadOnlyException` ; en lecture seule (jeton v2,
+  `enforcement` = `on` seulement), un enregistrement, un report ou une annulation de rappel lève une exception non
+  attrapée (rien n'est écrit ni mis en file). Avec le serveur actuel (`enforcement` off ou absent, ancienne forme) la
+  porte ne refuse jamais.
 
 ## 5. Écrans
 

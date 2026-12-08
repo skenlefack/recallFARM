@@ -264,7 +264,7 @@ void main() {
     });
 
     test('absent token in a v2 view after a sync: read-only for entries, « fait » allowed by the pack', () async {
-      await ent.update({'status': 'actif', 'read_only': false, 'grants': const []});
+      await ent.update({'status': 'actif', 'read_only': false, 'grants': const [], 'enforcement': 'on'});
       final c = await repo.gate!.check(farmId: _own);
       expect(c.allowed, isFalse);
       expect(c.scope, 'compte');
@@ -329,7 +329,7 @@ void main() {
   });
 
   test('B1(4) « Fait » allowed while the resolution of the packs is not loaded (no token rights, no pack)', () async {
-    await ent.update({'read_only': true, 'grants': const []}); // v2 view without token: read-only
+    await ent.update({'read_only': true, 'grants': const [], 'enforcement': 'on'}); // v2 view, enforcement on, no token: read-only
     final session = AppSession(db, TokenStore(FakeSecureStorage()))..userId = _me;
     final never = Completer<Resolution>();
     final container = ProviderContainer(overrides: [
@@ -369,6 +369,13 @@ void main() {
       expect(await db.pendingActions(), isEmpty, reason: 'no server reminder: nothing queued');
       expect((await repo.reminderOverrides())['s:2']?['confirmed_on'], isNotNull);
     });
+  });
+
+  test('R1 v2 view enforcement off without token: writes allowed; on without token: read-only', () async {
+    await ent.update({'read_only': true, 'grants': const [], 'enforcement': 'off'});
+    expect((await repo.gate!.check(farmId: _own)).allowed, isTrue);
+    await ent.update({'read_only': true, 'grants': const [], 'enforcement': 'on'});
+    expect((await repo.gate!.check(farmId: _own)).allowed, isFalse);
   });
 
   test('M3 enforcement off: every write allowed even with read-only rights', () async {

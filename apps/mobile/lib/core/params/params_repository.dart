@@ -149,10 +149,7 @@ class ParamsRepository {
   }
 
   /// `GET /params/public-key` (cached at login, used for packs and entitlements).
-  Future<List<int>?> fetchPublicKey() async {
-    final body = await api.get('/params/public-key');
-    return Ed25519Verifier.parsePublicKey(body);
-  }
+  Future<List<int>?> fetchPublicKey() async => (await fetchPublicKeyInfo())?.key;
 
   /// Pulls the manifest and downloads missing pack versions. Returns the number
   /// of packs installed; packs whose signature fails, or whose version is not
