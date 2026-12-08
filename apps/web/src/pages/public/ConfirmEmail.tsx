@@ -111,7 +111,7 @@ export default function ConfirmEmail() {
     return (
       <Page>
         <h1 className="signup-title" ref={head} tabIndex={-1}>
-          {t('confirm.created.title')}
+          {t('confirm.loading.title')}
         </h1>
         <p role="status" aria-busy="true">
           {t('confirm.loading')}
@@ -193,7 +193,7 @@ export default function ConfirmEmail() {
             {t('confirm.error.title')}
           </h1>
           <p role="alert">{outcome.kind === 'rate' ? (wait > 0 ? t('confirm.rate', { d: waitText(wait) }) : t('confirm.error')) : t('confirm.error')}</p>
-          <button type="button" className="pill pill-lime signup-btn" disabled={wait > 0 || verify.isPending} onClick={retry}>
+          <button type="button" className="pill pill-lime signup-btn" disabled={wait > 0} onClick={retry}>
             {t('confirm.retry')}
           </button>
         </Page>
@@ -290,7 +290,7 @@ function Page({ children }: { children: ReactNode }) {
   return (
     <div className="site">
       <a href="#main" className="skip-link">
-        Aller au contenu
+        {t('common.skip')}
       </a>
       <SiteHeader />
       <main id="main" className="signup-main on-light">

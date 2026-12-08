@@ -1,46 +1,18 @@
 /**
- * Textes de la carte d'essai, de l'inscription par mot de passe et lien e-mail, de la confirmation et de la connexion du site
+ * Textes de l'inscription par mot de passe et lien e-mail, de la confirmation et de la connexion du site
  * (D-13, fr par defaut, en par cles). Aucun prix, aucune duree, aucun pays : tout vient de l'API.
- * Les pages d'inscription ajoutent leurs textes par extendDict (ensureSignupTexts) ; l'accueil n'ajoute que ceux de l'essai.
+ * Les pages d'inscription ajoutent leurs textes par extendDict (ensureSignupTexts) ; la carte d'essai de l'accueil a son module (i18n-trial.ts).
  */
-import { extendDict, getLocale, type Locale } from './i18n';
-
-export const TRIAL_FR = {
-  'trial.title': 'Essai gratuit {n} jours',
-  'trial.title.na': 'Essai gratuit',
-  'trial.price': 'Gratuit pendant {n} jours, puis {price} par mois',
-  'trial.price.free': 'Gratuit pendant {n} jours',
-  'trial.all': 'Toutes les fonctions {plan}',
-  'trial.q.sms_per_month': '{n} SMS de rappel pendant l’essai',
-  'trial.q.farms.one': '{n} exploitation',
-  'trial.q.farms.many': '{n} exploitations',
-  'trial.q.cameras.none': 'Pas de caméra pendant l’essai',
-  'trial.q.cameras': '{n} caméras pendant l’essai',
-  'trial.nocard': 'Sans carte, sans engagement',
-  'trial.cta': 'Créer mon compte',
-} as const satisfies Record<string, string>;
-
-export const TRIAL_EN: Record<keyof typeof TRIAL_FR, string> = {
-  'trial.title': 'Free trial, {n} days',
-  'trial.title.na': 'Free trial',
-  'trial.price': 'Free for {n} days, then {price} per month',
-  'trial.price.free': 'Free for {n} days',
-  'trial.all': 'All {plan} features',
-  'trial.q.sms_per_month': '{n} reminder SMS during the trial',
-  'trial.q.farms.one': '{n} farm',
-  'trial.q.farms.many': '{n} farms',
-  'trial.q.cameras.none': 'No camera during the trial',
-  'trial.q.cameras': '{n} cameras during the trial',
-  'trial.nocard': 'No card, no commitment',
-  'trial.cta': 'Create my account',
-};
+import { extendDict, type Locale } from './i18n';
 
 export const SIGNUP_FR = {
   'signup.doc': 'Inscription · RecallFarm',
   'signup.title': 'Créez votre compte',
   'signup.lead': 'Un formulaire, puis un lien par e-mail pour confirmer votre adresse. Aucun SMS.',
+  'common.skip': 'Aller au contenu',
   'signup.back': '← Retour au site',
-  'signup.formule': 'Vous avez choisi la formule {plan}. Votre essai commence à l’inscription ; le paiement se fait ensuite.',
+  'signup.formule': 'Vous avez choisi la formule {plan}. Vous la paierez après avoir créé votre compte.',
+  'signup.trial.note': 'Votre essai gratuit commence quand vous confirmez votre adresse.',
   'signup.country': 'Pays',
   'signup.country.choose': 'Choisissez votre pays',
   'signup.phone': 'Numéro de téléphone',
@@ -82,8 +54,9 @@ export const SIGNUP_FR = {
   'signup.err.rate': 'Trop de demandes pour le moment. Réessayez dans {d}.',
   'signup.err.rate.nowait': 'Trop de demandes pour le moment. Réessayez dans quelques minutes.',
   'signup.err.busy': 'Le service est très sollicité. Réessayez dans {d}.',
+  'signup.err.busy.nowait': 'Le service est très sollicité. Réessayez dans un instant.',
   'signup.err.idempotency': 'Cette demande avait déjà été envoyée avec d’autres informations. Vérifiez vos informations, puis envoyez à nouveau.',
-  'signup.err.country': 'Ce numéro n’appartient pas à un pays où RecallFarm est disponible.',
+  'signup.err.country': 'Ce numéro n’est pas valide pour le pays choisi.',
   'signup.err.consents': 'Les accords envoyés ne sont plus à jour. Rechargez la page puis réessayez.',
   'signup.err.network': 'Connexion impossible. Vérifiez votre réseau puis réessayez : vos informations sont conservées.',
   'signup.err.generic': 'L’inscription n’a pas abouti. Réessayez dans un instant.',
@@ -101,6 +74,7 @@ export const SIGNUP_FR = {
 
   'confirm.doc': 'Confirmation · RecallFarm',
   'confirm.loading': 'Confirmation en cours…',
+  'confirm.loading.title': 'Confirmation de votre adresse',
   'confirm.reopen.title': 'Ouvrez le lien reçu',
   'confirm.reopen.body': 'Cette page a besoin du lien complet reçu par e-mail. Rouvrez-le depuis votre messagerie. S’il ne marche plus, demandez-en un nouveau.',
   'confirm.created.title': 'Votre compte est créé',
@@ -138,6 +112,8 @@ export const SIGNUP_FR = {
   'site.login.logout': 'Me déconnecter',
   'site.login.noaccount': 'Pas encore de compte ?',
   'site.login.create': 'Créer mon compte',
+  'site.login.reset.done': 'Votre mot de passe est enregistré. Connectez-vous avec.',
+  'site.forgot.back': '← Retour à la connexion',
   'site.login.admin': 'Vous gérez une structure ? Console d’administration',
   'site.login.resend': 'Renvoyer le lien de confirmation',
   'site.login.resend.sent': 'Si une inscription est en attente pour cette adresse, un nouveau lien vient d’être envoyé.',
@@ -147,8 +123,10 @@ export const SIGNUP_EN: Record<keyof typeof SIGNUP_FR, string> = {
   'signup.doc': 'Sign up · RecallFarm',
   'signup.title': 'Create your account',
   'signup.lead': 'One form, then an e-mail link to confirm your address. No SMS.',
+  'common.skip': 'Skip to content',
   'signup.back': '← Back to the site',
-  'signup.formule': 'You picked the {plan} plan. Your trial starts at sign-up; you pay afterwards.',
+  'signup.formule': 'You picked the {plan} plan. You will pay for it after creating your account.',
+  'signup.trial.note': 'Your free trial starts when you confirm your address.',
   'signup.country': 'Country',
   'signup.country.choose': 'Choose your country',
   'signup.phone': 'Phone number',
@@ -190,8 +168,9 @@ export const SIGNUP_EN: Record<keyof typeof SIGNUP_FR, string> = {
   'signup.err.rate': 'Too many requests right now. Try again in {d}.',
   'signup.err.rate.nowait': 'Too many requests right now. Try again in a few minutes.',
   'signup.err.busy': 'The service is very busy. Try again in {d}.',
+  'signup.err.busy.nowait': 'The service is very busy. Try again in a moment.',
   'signup.err.idempotency': 'This request was already sent with other details. Check your details, then send again.',
-  'signup.err.country': 'This number is not in a country where RecallFarm is available.',
+  'signup.err.country': 'This number is not valid for the chosen country.',
   'signup.err.consents': 'The consents sent are out of date. Reload the page and try again.',
   'signup.err.network': 'Cannot connect. Check your network and try again: your details are kept.',
   'signup.err.generic': 'Sign-up did not complete. Try again in a moment.',
@@ -209,6 +188,7 @@ export const SIGNUP_EN: Record<keyof typeof SIGNUP_FR, string> = {
 
   'confirm.doc': 'Confirmation · RecallFarm',
   'confirm.loading': 'Confirming…',
+  'confirm.loading.title': 'Confirming your address',
   'confirm.reopen.title': 'Open the link you received',
   'confirm.reopen.body': 'This page needs the full link received by e-mail. Open it again from your mailbox. If it no longer works, ask for a new one.',
   'confirm.created.title': 'Your account is created',
@@ -246,6 +226,8 @@ export const SIGNUP_EN: Record<keyof typeof SIGNUP_FR, string> = {
   'site.login.logout': 'Sign out',
   'site.login.noaccount': 'No account yet?',
   'site.login.create': 'Create my account',
+  'site.login.reset.done': 'Your password is saved. Sign in with it.',
+  'site.forgot.back': '← Back to sign in',
   'site.login.admin': 'Managing an organisation? Administration console',
   'site.login.resend': 'Send the confirmation link again',
   'site.login.resend.sent': 'If a sign-up is waiting for this address, a new link was just sent.',
@@ -263,17 +245,8 @@ function ensure(name: string, fr: Dict, en: Dict): void {
   }
 }
 
-/** Textes de la carte d'essai (accueil). Idempotent. */
-export function ensureTrialTexts(): void {
-  ensure('trial', TRIAL_FR, TRIAL_EN);
-}
-
 /** Textes de l'inscription, de la confirmation et de la connexion du site. Idempotent. */
 export function ensureSignupTexts(): void {
   ensure('signup', SIGNUP_FR, SIGNUP_EN);
 }
 
-/** Locale de l'interface, pour la langue des textes legaux et des messages envoyes. */
-export function uiLocale(): Locale {
-  return getLocale();
-}

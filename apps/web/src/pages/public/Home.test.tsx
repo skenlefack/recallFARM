@@ -15,13 +15,14 @@ describe('Home pricing', () => {
     setTransport(mockTransport);
     renderApp(<Home />);
     const pricing = screen.getByRole('region', { name: /des tarifs/i });
-    await waitFor(() => expect(within(pricing).getAllByText(/2.500/).length).toBeGreaterThan(0));
+    const pro = () => within(pricing).getByRole('heading', { name: 'Pro' }).closest('article')!;
+    await waitFor(() => expect(within(pro()).getByText(/2.500/)).toBeInTheDocument());
     await userEvent.click(within(pricing).getByRole('button', { name: /annuel/i }));
     expect(within(pricing).getByRole('button', { name: /annuel/i })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(pricing).getByText(/25.000/)).toBeInTheDocument();
+    expect(within(pro()).getByText(/25.000/)).toBeInTheDocument();
     // la devise vient de /plans et est mise en forme par Intl : « 25 000 FCFA » puis « / an »
     expect(within(pricing).getAllByText(/\/ an/).length).toBeGreaterThan(0);
-    expect(within(pricing).getByText(/25.000.FCFA/)).toBeInTheDocument();
+    expect(within(pro()).getByText(/25.000.FCFA/)).toBeInTheDocument();
   });
 
   it("n'invente ni tarif ni devise quand l'API est injoignable", async () => {
@@ -60,6 +61,15 @@ describe('Carte d’essai (WEB-01)', () => {
     expect(within(card).getByRole('link', { name: 'Créer mon compte' })).toHaveAttribute('href', '/inscription');
   });
 
+  it('un quota sans libellé connu n’est pas affiché ; un libellé existant garde sa valeur', async () => {
+    serve({ ...plansBody('offer'), trial: { code: 't', plan: 'pro', duration_days: 5, features: [], quotas: { sms_per_month: 12, inconnu_xyz: 9, cameras: 2 } } });
+    renderApp(<Home />);
+    const card = (await screen.findByRole('heading', { name: 'Essai gratuit 5 jours' })).closest('article')!;
+    expect(card).toHaveTextContent('2 caméras pendant l’essai');
+    expect(card).toHaveTextContent('12 SMS');
+    expect(card.textContent).not.toMatch(/inconnu|\b9\b/);
+  });
+
   it('la durée suit la réponse : aucune durée ni prix en dur', async () => {
     serve(plansBody('offer', 3));
     renderApp(<Home />);
@@ -70,7 +80,8 @@ describe('Carte d’essai (WEB-01)', () => {
   it("sans objet trial dans le pack : pas de carte d'essai, les CTA mènent quand même à l'inscription", async () => {
     serve(plansBody(null));
     renderApp(<Home />);
-    await waitFor(() => expect(within(screen.getByRole('region', { name: /des tarifs/i })).getByText(/2.500/)).toBeInTheDocument());
+    const pricing = screen.getByRole('region', { name: /des tarifs/i });
+    await waitFor(() => expect(within(within(pricing).getByRole('heading', { name: 'Pro' }).closest('article')!).getByText(/2.500/)).toBeInTheDocument());
     expect(screen.queryByRole('heading', { name: /Essai gratuit/ })).toBeNull();
     expect(screen.getAllByRole('link', { name: /Commencer gratuitement|Essayer gratuitement/ })[0]).toHaveAttribute('href', '/inscription');
   });

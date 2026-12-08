@@ -88,6 +88,8 @@ export const signupApi = {
   register: (b: RegisterRequest) => http.post<RegisterAccepted>('/auth/register', b, noAuth),
   verifyEmail: (token: string) => http.post<EmailVerified>('/auth/email/verify', { token }, noAuth),
   resend: (identifier: string) => http.post<LinkSent>('/auth/email/resend', { identifier }, noAuth),
+  /** Revoque le jeton de rafraichissement cote serveur (tache de fond a la deconnexion). */
+  logout: (refreshToken: string) => http.post<unknown>('/auth/logout', { refresh_token: refreshToken }, noAuth),
   login: (identifier: string, password: string) => http.post<SessionTokens>('/auth/login', { identifier, password }, noAuth),
 };
 
@@ -102,6 +104,9 @@ export const memorySession = {
   },
   get access(): string | null {
     return memoryTokens?.access ?? null;
+  },
+  get refresh(): string | null {
+    return memoryTokens?.refresh ?? null;
   },
   get active(): boolean {
     return memoryTokens !== null;
