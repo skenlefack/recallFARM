@@ -174,17 +174,17 @@ class BatchDetailScreen extends ConsumerWidget {
                     children: [
                       PillButton(
                         label: context.tr('daily_journal'),
-                        onPressed: locked ? null : () => context.push('/journal?subject=batch:${b.id}'),
+                        onPressed: locked || !b.isActive ? null : () => context.push('/journal?subject=batch:${b.id}'),
                       ),
                       PillButton(
                         label: context.tr('vaccinate_treat'),
                         kind: PillKind.outline,
-                        onPressed: locked ? null : () => context.push('/health/new?subject=batch:${b.id}'),
+                        onPressed: locked || !b.isActive ? null : () => context.push('/health/new?subject=batch:${b.id}'),
                       ),
                       PillButton(
                         label: context.tr('sell'),
                         kind: PillKind.outline,
-                        onPressed: locked ? null : () => context.push('/sales/new?subject=batch:${b.id}'),
+                        onPressed: locked || !b.isActive ? null : () => context.push('/sales/new?subject=batch:${b.id}'),
                       ),
                     ],
                   ),

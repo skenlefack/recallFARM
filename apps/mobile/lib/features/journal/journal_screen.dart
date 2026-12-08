@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../access/access.dart';
+import '../access/access_strings.dart';
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
@@ -72,6 +73,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       for (final s in active) {
         if ('${s.subjectType}:${s.id}' == _subjectKey) return s;
       }
+      return null; // asked for but archived or unknown: never another subject in its place (revue C2)
     }
     if (active.isEmpty) return null;
     final ponte = active.whereType<Batch>().where((b) => b.productionType == 'ponte');
@@ -267,7 +269,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       body = const SkeletonList();
     } else {
       subject = _pick(subjects);
-      if (subject == null) {
+      if (subject == null && _subjectKey != null) {
+        body = EmptyState(message: context.trM('subject_not_active'));
+      } else if (subject == null) {
         body = EmptyState(
           message: context.tr('journal_no_subject'),
           actionLabel: context.tr('add_animal'),

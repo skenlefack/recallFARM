@@ -17,6 +17,7 @@ import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import '../access/access.dart';
+import '../access/access_strings.dart';
 import '../home/home_data.dart' show farmCurrencyProvider;
 import '../species_ui.dart';
 import 'reminder_actions.dart';
@@ -251,7 +252,9 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
     for (final s in active) {
       if ('${s.subjectType}:${s.id}' == _subjectKey) subject = s;
     }
-    subject ??= active.isEmpty ? null : active.first;
+    // A subject asked for (URL, reminder) that is not active is never replaced by another one (revue C2).
+    final askedMissing = subject == null && _subjectKey != null;
+    if (!askedMissing) subject ??= active.isEmpty ? null : active.first;
     final species = subject == null ? null : speciesAsync.requireValue.of(subject);
     // Unknown species (null): empty lists, never "every disease / every stock item" (revue R-SPEC-8 m1).
     bool forSpecies(Map<String, dynamic> d) =>
@@ -280,8 +283,10 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
               close: true,
             ),
             Expanded(
-              child: active.isEmpty
-                  ? EmptyState(message: context.tr('journal_no_subject'))
+              child: askedMissing
+                  ? EmptyState(message: context.trM('subject_not_active'))
+                  : active.isEmpty
+                      ? EmptyState(message: context.tr('journal_no_subject'))
                   : ListView(
                       padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 12, RfSpace.gutter, 24),
                       children: [
