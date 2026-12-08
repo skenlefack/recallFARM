@@ -27,6 +27,9 @@ const kTaskCategories = [
 ];
 const kRecurrences = {'none': null, 'daily': 'FREQ=DAILY', 'weekly': 'FREQ=WEEKLY', 'monthly': 'FREQ=MONTHLY'};
 
+/// Tasks being completed (revue C5): a double tap on the box completes the task ONCE (one next occurrence).
+final _completingProvider = StateProvider.autoDispose<Set<String>>((ref) => const {});
+
 /// E44 — tasks: Today / This week / Overdue, check « fait ».
 class TasksScreen extends ConsumerWidget {
   const TasksScreen({super.key});
@@ -36,6 +39,7 @@ class TasksScreen extends ConsumerWidget {
     final tasks = ref.watch(tasksProvider);
     final lang = context.lang;
     final locked = ref.watch(writeLockedProvider);
+    final completing = ref.watch(_completingProvider);
     final today = Dates.today();
     final weekEnd = Dates.addDays(today, 7);
     return Scaffold(
@@ -73,9 +77,18 @@ class TasksScreen extends ConsumerWidget {
                               ].join(' · '),
                               style: RfType.body(size: 12, color: RfColors.textMuted),
                             ),
-                            onChanged: locked
+                            onChanged: locked || completing.contains(t.id)
                                 ? null
-                                : (_) => guardWrite(context, () => ref.read(repositoryProvider).completeTask(t)),
+                                : (_) async {
+                                    final busy = ref.read(_completingProvider.notifier);
+                                    if (busy.state.contains(t.id)) return;
+                                    busy.state = {...busy.state, t.id};
+                                    // Kept in the set once done (the old row may still be on screen until the
+                                    // list reloads); released only when the write is refused.
+                                    final ok = await guardWrite(
+                                        context, () => ref.read(repositoryProvider).completeTask(t));
+                                    if (!ok) busy.state = {...busy.state}..remove(t.id);
+                                  },
                           ),
                       ],
                     );
