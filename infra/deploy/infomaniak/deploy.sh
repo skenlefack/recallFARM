@@ -65,7 +65,7 @@ if [ "$FILES_ONLY" = 1 ]; then
 fi
 
 echo "==> 4/6 Fichier .env du serveur (cree une seule fois, secrets aleatoires)"
-rf_ssh "DOMAIN='$DOMAIN' REMOTE_DIR='$REMOTE_DIR' CONFIRM_PASSPHRASE_SAVED='${CONFIRM_PASSPHRASE_SAVED:-0}' bash -s" <<'REMOTE'
+rf_ssh "DOMAIN='$DOMAIN' REMOTE_DIR='$REMOTE_DIR' TAG='$TAG' CONFIRM_PASSPHRASE_SAVED='${CONFIRM_PASSPHRASE_SAVED:-0}' bash -s" <<'REMOTE'
 set -euo pipefail
 cd "$REMOTE_DIR"
 if [ ! -f .env ]; then
@@ -89,6 +89,9 @@ mkdir -p /home/ubuntu/backups/recallfarm
 chmod 700 /home/ubuntu/backups/recallfarm
 # Phrase de passe des sauvegardes : jamais changee en silence ; arret tant que la copie au coffre n'est pas confirmee.
 bash infra/deploy/infomaniak/ensure-backup-passphrase.sh .env /home/ubuntu/recallfarm-backup.pass
+# OPS-TAG-01 : TAG deploye et fichiers compose du deploiement ecrits dans .env AVANT le demarrage (etape 5), donc vrais meme si
+# le controle de sante echoue : un `docker compose ...` fait a la main relance la version qui tourne, avec les limites de memoire.
+bash infra/deploy/infomaniak/pin-deployed-tag.sh .env "$TAG"
 REMOTE
 
 echo "==> 5/6 Demarrage (postgres, roles, puis migrate a execution unique, puis api : l'API ne recoit jamais les identifiants du proprietaire)"
