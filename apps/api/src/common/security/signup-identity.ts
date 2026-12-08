@@ -3,9 +3,13 @@
  * Modele de menaces et tableau des limites : docs/security/modele-menace-inscription-purge.md (le test
  * signup-identity.spec.ts verifie que SIGNUP_LIMITS est identique au tableau).
  *
- * - normaliseEmail : adresse gardee sur le compte (index unique lower(email)) ; ne retire ni point ni sous-adresse.
+ * - normaliseEmail : adresse gardee sur le compte (index unique lower(email)) ; meme regle ASCII que users.email
+ *   (common/text.ts isEmailAddress) ; ne retire ni point ni sous-adresse.
  * - trialEmailKey : cle de l'empreinte `trial_grants` et des compteurs par adresse ; replie toutes les ecritures
  *   d'une meme boite (casse, pleine chasse NFKC, +etiquette, points et googlemail.com de Gmail, domaine IDN en ASCII).
+ *   Appeler normaliseEmail d'abord et refuser (400) si null : une adresse que normaliseEmail refuse ne recoit jamais d'essai,
+ *   les replis NFKC et IDN ne servent alors qu'en defense en profondeur (cle d'un compteur calculee sur la saisie brute).
+ * - Les journaux masquent une adresse avec common/text.ts maskEmail.
  * - phoneRangeKey, ipRateKeys : cles des compteurs par tranche de numeros, par adresse IP et par prefixe.
  * - trialFingerprint : HMAC-SHA256 a poivre (TRIAL_HASH_PEPPER, hors depot et hors sauvegardes de la base).
  *
@@ -14,6 +18,7 @@
 import { createHmac } from 'crypto';
 import { isIP } from 'net';
 import { domainToASCII } from 'url';
+import { E164, isEmailAddress } from '../text';
 
 /** Limites de l'inscription (valeurs par defaut de configuration, ADR-018 « Anti-abus »). `windowS` en secondes. */
 export const SIGNUP_LIMITS = Object.freeze({
@@ -50,7 +55,6 @@ export const SIGNUP_LIMITS = Object.freeze({
   assisted_per_organisation_24h: { limit: 200, windowS: 86_400 },
 });
 
-const E164 = /^\+[1-9]\d{7,14}$/;
 // Espaces et separateurs Unicode, guillemets ; controles C0, DEL et C1 testes par code (pas de controle dans une regex).
 const FORBIDDEN = /[\s"]/;
 const isControl = (c: string): boolean => c.charCodeAt(0) < 0x20 || (c.charCodeAt(0) >= 0x7f && c.charCodeAt(0) <= 0x9f);
@@ -71,13 +75,15 @@ function validDomain(domain: string): boolean {
   return labels.length >= 2 && labels.every((l) => l.length > 0);
 }
 
-/** Adresse gardee sur le compte : espaces retires, NFC, minuscules. null si invalide. */
+/**
+ * Adresse gardee sur le compte : espaces de bord retires, minuscules. null si l'adresse ne passe pas isEmailAddress
+ * (ASCII seulement, 254 caracteres, partie locale de 64 au plus). Le controle precede la mise en minuscules : un caractere
+ * non ASCII qui deviendrait ASCII en minuscules (signe kelvin U+212A -> « k ») est refuse, jamais replie.
+ */
 export function normaliseEmail(raw: string): string | null {
   if (typeof raw !== 'string') return null;
-  const s = raw.trim().normalize('NFC').toLowerCase();
-  const parts = splitAddress(s);
-  if (!parts || !validDomain(parts[1])) return null;
-  return s;
+  const s = raw.trim();
+  return isEmailAddress(s) ? s.toLowerCase() : null;
 }
 
 /**
@@ -153,14 +159,6 @@ export function ipRateKeys(ip: string): IpRateKeys | null {
   if (mapped || nat64) return v4Keys(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
   const hex = g.map((x) => x.toString(16));
   return { family: 6, address: `${hex.slice(0, 4).join(':')}::/64`, prefix: `${hex.slice(0, 3).join(':')}::/48` };
-}
-
-/** Adresse pour les journaux : premiere lettre et domaine (« a•••@gmail.com ») ; rien de lisible si invalide. */
-export function maskEmail(raw: string): string {
-  const s = normaliseEmail(raw);
-  if (!s) return '•••';
-  const [local, domain] = s.split('@');
-  return `${local[0]}•••@${domain}`;
 }
 
 /**
