@@ -1,0 +1,93 @@
+/**
+ * BE-08 (EF-CON-01, Q-WEB-INS-02) : textes legaux versionnes servis par `GET /v1/legal/texts`. `version` est la valeur a envoyer en
+ * `text_version` des consentements ; une version inconnue a l'inscription rend 422 `fields.consents`.
+ *
+ * Les textes sont des DONNEES versionnees : une nouvelle version (ex. mention de majorite, Q-SEC01-04) s'ajoute en tete de la liste d'un
+ * type, sans toucher a la logique. Ils ne contiennent ni pays ni espece. Textes de travail a faire valider (docs/plan/questions.md Q-BE08-01).
+ */
+export const LEGAL_TYPES = ['cgu', 'confidentialite'] as const;
+export type LegalType = (typeof LEGAL_TYPES)[number];
+export const LEGAL_LANGS = ['fr', 'en'] as const;
+export type LegalLang = (typeof LEGAL_LANGS)[number];
+
+export interface LegalTextRecord {
+  type: LegalType;
+  lang: LegalLang;
+  /** Valeur de `text_version` (celle de l'application mobile pour la version d'octobre 2026). */
+  version: string;
+  title: string;
+  summary: string;
+  body: string;
+  /** ISO 8601 UTC. */
+  published_at: string;
+}
+
+export interface LegalTextView {
+  type: LegalType;
+  version: string;
+  lang: LegalLang;
+  title: string;
+  body: string;
+  published_at: string;
+  summary: string;
+}
+
+/** Du plus recent au plus ancien, par type et par langue. */
+export const LEGAL_TEXTS: readonly LegalTextRecord[] = [
+  {
+    type: 'cgu',
+    lang: 'fr',
+    version: 'cgu-2026-10',
+    title: "Conditions d'utilisation",
+    summary: "J'accepte les conditions d'utilisation de RecallFarm.",
+    body:
+      "# Conditions d'utilisation\n\nRecallFarm vous aide à suivre votre élevage et vos rappels de santé. Vous restez responsable des décisions prises dans votre élevage.\n\n" +
+      "Vos données d'élevage vous appartiennent. Vous pouvez les exporter et supprimer votre compte à tout moment.\n",
+    published_at: '2026-10-01T00:00:00.000Z',
+  },
+  {
+    type: 'cgu',
+    lang: 'en',
+    version: 'cgu-2026-10',
+    title: 'Terms of use',
+    summary: 'I accept the RecallFarm terms of use.',
+    body:
+      '# Terms of use\n\nRecallFarm helps you follow your livestock and your health reminders. You remain responsible for the decisions made on your farm.\n\n' +
+      'Your farm data belongs to you. You can export it and delete your account at any time.\n',
+    published_at: '2026-10-01T00:00:00.000Z',
+  },
+  {
+    type: 'confidentialite',
+    lang: 'fr',
+    version: 'cgu-2026-10',
+    title: 'Politique de confidentialité',
+    summary: "J'ai lu la politique de confidentialité.",
+    body:
+      "# Politique de confidentialité\n\nNous gardons votre numéro, votre adresse e-mail et les données de votre élevage pour faire fonctionner votre compte et vos rappels.\n\n" +
+      "Aucun partage sans votre accord. Les statistiques de surveillance sont toujours regroupées. Vous pouvez retirer un consentement à tout moment.\n",
+    published_at: '2026-10-01T00:00:00.000Z',
+  },
+  {
+    type: 'confidentialite',
+    lang: 'en',
+    version: 'cgu-2026-10',
+    title: 'Privacy policy',
+    summary: 'I have read the privacy policy.',
+    body:
+      '# Privacy policy\n\nWe keep your number, your e-mail address and your farm data to run your account and your reminders.\n\n' +
+      'Nothing is shared without your agreement. Surveillance statistics are always grouped. You can withdraw a consent at any time.\n',
+    published_at: '2026-10-01T00:00:00.000Z',
+  },
+];
+
+/** Texte en vigueur (le premier de la liste pour ce type et cette langue), ou null. */
+export function currentLegalText(type: string, lang: string, texts: readonly LegalTextRecord[] = LEGAL_TEXTS): LegalTextView | null {
+  const found = texts.find((t) => t.type === type && t.lang === lang);
+  if (!found) return null;
+  return { type: found.type, version: found.version, lang: found.lang, title: found.title, body: found.body, published_at: found.published_at, summary: found.summary };
+}
+
+/** Versions publiees (tous types et langues) : une `text_version` hors de cet ensemble est refusee a l'inscription. */
+export function knownTextVersions(texts: readonly LegalTextRecord[] = LEGAL_TEXTS): ReadonlySet<string> {
+  return new Set(texts.map((t) => t.version));
+}
