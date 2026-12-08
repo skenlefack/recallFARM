@@ -133,6 +133,23 @@ describe('POST /v1/me/trial : refus (409, 422)', () => {
     expect(await grants(other)).toEqual([]);
   });
 
+  it('S-16 : compte du site portant le numero d un tiers (numero non prouve, adresse prouvee) : 201, empreinte de l adresse seule (phone_hmac nul) ; le titulaire du numero garde son essai', async () => {
+    const P = phone();
+    const site = await s.login(P);
+    await s.db.query(`UPDATE users SET phone_verified_at = NULL, email = 'tiers.s16@exemple.cm', email_verified_at = now() WHERE id = $1`, [site.id]);
+    await trial(site).expect(201);
+    const g = (await s.db.query(`SELECT phone_hmac, email_hmac, source FROM trial_grants WHERE user_id = $1`, [site.id])).rows;
+    expect(g).toHaveLength(1);
+    expect(g[0].phone_hmac).toBeNull();
+    expect(g[0].email_hmac).toMatch(/^[0-9a-f]{64}$/);
+    expect(g[0].source).toBe('me_trial');
+    // Le support retire le numero du compte du tiers ; le vrai titulaire prouve son numero par code et demarre son propre essai.
+    await s.db.query(`UPDATE users SET phone = $2 WHERE id = $1`, [site.id, phone()]);
+    const owner = await s.login(P);
+    await trial(owner).expect(201);
+    expect((await s.db.query(`SELECT phone_hmac IS NOT NULL AS has_phone FROM trial_grants WHERE user_id = $1`, [owner.id])).rows).toEqual([{ has_phone: true }]);
+  });
+
   it('abonnement paye en cours : 409, rien d ecrit', async () => {
     const w = await s.login(phone());
     await setSub(w, { status: 'actif', expires: iso(20 * DAY) });

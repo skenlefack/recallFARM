@@ -359,6 +359,8 @@ export class SignupService {
    * PAS consomme, l'echec compte dans AUTH-L09 (IP) et par demande ; la 5e revoque les liens de la demande (celui qui n'a pas choisi le mot de passe ne confirme jamais).
    * Revue A1 : l'essai est RESERVE avant le calcul scrypt (`email_attempts < 5`, atomique) : des essais paralleles ne depassent jamais 5 calculs ; un essai juste
    * rend sa reservation. Un lien neuf (POST /auth/email/resend) remet le compteur a zero (contrat SignupPasswordErrorView).
+   * C1 : un calcul impossible (429 AUTH-BUSY, erreur du hacheur) rend aussi la reservation. Securite f-1 : 15 essais au plus par demande, tous liens
+   * confondus (SignupLimits.takeSignupPasswordAttempt) ; au-dela la demande est close.
    */
   private async assertSignupPassword(tokenHash: string, password: string, ip?: string): Promise<void> {
     const req = await this.liveRequest(tokenHash);
@@ -376,15 +378,40 @@ export class SignupService {
       await this.revokeRequestLinks(req.id);
       throw signupPasswordWrong(0);
     }
-    const verdict = await this.hasher.verify(password, req.password_hash);
-    if (verdict.ok) {
+    // Securite f-1 : plafond cumule de la demande (15 essais, tous liens confondus). Atteint : la demande est close, plus aucun lien ne la confirme.
+    if (!(await this.signupLimits.takeSignupPasswordAttempt(req.id))) {
+      await this.limits.registerInvalidLink(ip);
+      await this.closeRequestAfterAttempts(req.id);
+      throw signupPasswordWrong(0);
+    }
+    const release = async () => {
       await this.ds.query(`UPDATE signup_requests SET email_attempts = email_attempts - 1, updated_at = now() WHERE id = $1 AND email_attempts > 0`, [req.id]);
+      await this.signupLimits.releaseSignupPasswordAttempt(req.id);
+    };
+    let verdict;
+    try {
+      verdict = await this.hasher.verify(password, req.password_hash);
+    } catch (e) {
+      // C1 : calcul impossible (429 AUTH-BUSY de la porte AUTH-L05, ou autre erreur) : ce n'est pas un essai, la reservation est rendue.
+      await release();
+      throw e;
+    }
+    if (verdict.ok) {
+      await release();
       return;
     }
     await this.limits.registerInvalidLink(ip);
     const left = Math.max(0, SIGNUP_PASSWORD_ATTEMPTS - reserved[0].email_attempts);
     if (left === 0) await this.revokeRequestLinks(req.id);
     throw signupPasswordWrong(left);
+  }
+
+  /** Plafond cumule atteint (f-1) : liens revoques et demande close (expiree, haché efface) ; un renvoi ne la rouvre pas. */
+  private async closeRequestAfterAttempts(requestId: string): Promise<void> {
+    await this.ds.transaction(async (em) => {
+      await em.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE signup_request_id = $1 AND purpose = 'email_verify' AND consumed_at IS NULL AND revoked_at IS NULL`, [requestId]);
+      await em.query(`UPDATE signup_requests SET step = 'expiree', outcome = NULL, completed_at = now(), password_hash = NULL, updated_at = now() WHERE id = $1 AND step = 'email'`, [requestId]);
+    });
   }
 
   private async revokeRequestLinks(requestId: string): Promise<void> {

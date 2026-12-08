@@ -33,9 +33,28 @@ export interface IdentifierKeys {
 
 type Window = { limit: number; windowS: number };
 
+/** Securite f-1 : essais du mot de passe d'une demande, tous liens confondus (5 par lien, 15 au total). */
+export const SIGNUP_PASSWORD_TOTAL = 15;
+const SIGNUP_PASSWORD_TOTAL_WINDOW_S = 24 * 3600;
+
 @Injectable()
 export class SignupLimits {
   constructor(private readonly kv: KvService) {}
+
+  /**
+   * Securite f-1 : plafond CUMULE des essais du mot de passe d'une demande d'inscription (tous liens confondus), en plus des 5 par lien
+   * (`signup_requests.email_attempts`, remis a zero par un lien neuf). Reserve un essai AVANT le calcul scrypt ; false au-dela du plafond.
+   * Fenetre = duree de vie d'une demande (24 h, SIG-L28). Cle = id de la demande (UUID du client, aucune donnee personnelle).
+   */
+  async takeSignupPasswordAttempt(requestId: string): Promise<boolean> {
+    const hit = await this.kv.hit(`sig:pwtotal:${requestId}`, SIGNUP_PASSWORD_TOTAL_WINDOW_S * 1000);
+    return hit.count <= SIGNUP_PASSWORD_TOTAL;
+  }
+
+  /** Rend l'essai reserve (mot de passe juste, ou calcul impossible : 429 AUTH-BUSY, erreur) : seul un essai faux reste compte. */
+  async releaseSignupPasswordAttempt(requestId: string): Promise<void> {
+    await this.kv.decr(`sig:pwtotal:${requestId}`);
+  }
 
   private async over(prefix: string, key: string, w: Window): Promise<number> {
     const hit = await this.kv.hit(`sig:${prefix}:${key}`, w.windowS * 1000);

@@ -96,6 +96,16 @@ export class KvService implements OnModuleDestroy {
     return { count, ttlMs: e.exp - now };
   }
 
+  /** Gives back one unit of a fixed-window counter taken by `hit` (never below 0, window unchanged); no-op when the key is gone. */
+  async decr(key: string): Promise<void> {
+    if (this.redis) {
+      await this.redis.eval("if (tonumber(redis.call('get', KEYS[1]) or '0') > 0) then return redis.call('decr', KEYS[1]) else return 0 end", 1, key);
+      return;
+    }
+    const e = this.mem.get(key);
+    if (e && e.exp >= Date.now() && Number(e.v) > 0) e.v = String(Number(e.v) - 1);
+  }
+
   /** Lock helper: runs fn only if the lock was acquired. */
   async withLock<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T | undefined> {
     const token = `${process.pid}-${randomUUID()}`;

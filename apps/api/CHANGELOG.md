@@ -22,6 +22,13 @@
   (`details.reason`), 500 si le poivre manque (journalise), 429 au-dela de 10 appels par heure et par compte (KvService, cle `metrial:<compte>`).
   Reponse `EntitlementsView` avec jeton v2 neuf. Permis en lecture seule. `openapi.json` : operation et schemas fusionnes depuis le fragment.
 
+### Retouches apres integration dans int/P1.4-v2 (3297f50)
+- C1 : `email/verify` confirmer rend la reservation de l'essai du mot de passe quand le calcul est impossible (429 AUTH-BUSY, erreur du hacheur).
+- Securite f-1 : 15 essais du mot de passe au plus par demande d'inscription, tous liens confondus (Redis `sig:pwtotal:<demande>`, 24 h) ; au-dela la demande
+  est close (expiree, haché efface) et aucun renvoi ne la rouvre. `KvService.decr` (rend une unite d'un compteur).
+- Securite f-2 : e2e S-16 sur `POST /v1/me/trial` (compte du site portant le numero d'un tiers : `phone_hmac` nul).
+- Textes de `POST /v1/me/trial` accentues.
+
 ### Corrige apres les revues de 386ee98 (R-1/B1, A1 a A4, mineurs ; branche feat/P1.4-v2-branchement)
 - R-1/B1 (Q-MDP-01bis, PO 2026-12-08) : le filtre des SMS et WhatsApp vers un numero non prouve ne vise plus que les comptes du SITE (`isSiteAccount`,
   `src/common/site-account.ts`) ; les eleveurs importes ou invites (sans preuve, souvent sans smartphone) recoivent de nouveau leurs rappels et les reponses a leurs SMS.

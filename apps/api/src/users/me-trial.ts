@@ -21,16 +21,16 @@ export function meTrialRateLimit(hit: { count: number; ttlMs: number }): AppErro
 
 const UNAVAILABLE: Record<TrialUnavailableReason, string> = {
   pays_sans_essai: "Pas d'essai gratuit dans votre pays pour le moment.",
-  aucun_identifiant_prouve: "Confirmez votre numero ou votre adresse e-mail pour demarrer l'essai.",
+  aucun_identifiant_prouve: "Confirmez votre numéro ou votre adresse e-mail pour démarrer l'essai.",
   compte_inconnu: 'Compte introuvable.',
-  fenetre_impossible: "L'essai ne peut pas demarrer pour le moment.",
+  fenetre_impossible: "L'essai ne peut pas démarrer pour le moment.",
 };
 
 /** 422 BUSINESS_RULE TRIAL-UNAVAILABLE (TrialUnavailableErrorView) : jamais une faute de l'eleveur, le mobile adapte le bouton selon `reason`. */
 export const trialUnavailable = (reason: TrialUnavailableReason): AppError => Errors.business('TRIAL-UNAVAILABLE', UNAVAILABLE[reason], { reason });
 
 /** 409 CONFLICT SIGNUP-TRIAL-USED : une empreinte prouvee du compte a deja eu un essai, ou un abonnement paye est en cours. */
-export const trialUsed = (): AppError => Errors.conflict('Votre essai gratuit a deja ete utilise. Choisissez une formule.', { rule: 'SIGNUP-TRIAL-USED' });
+export const trialUsed = (): AppError => Errors.conflict('Votre essai gratuit a déjà été utilisé. Choisissez une formule.', { rule: 'SIGNUP-TRIAL-USED' });
 
 /** Code HTTP d'une issue de startTrial ; leve l'erreur du contrat pour les refus. */
 export function meTrialStatus(result: StartTrialResult): 200 | 201 {
