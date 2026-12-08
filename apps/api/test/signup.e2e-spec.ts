@@ -906,6 +906,33 @@ describe('POST /v1/auth/email/verify : actions apercu, confirmer, refuser (M2, A
     expect((await verify(fresh).expect(200)).body.status).toBe('compte_cree');
   });
 
+  it('securite f-1 : 15 essais faux au plus par demande, tous liens confondus : au 16e (lien neuf) 403 attempts_left 0, demande close, plus aucun lien', async () => {
+    const body = form();
+    let link = (await register(body).expect(202)).body.dev_link as string;
+    // Les limites d'envoi par adresse (3 / 15 min) sont levees entre deux renvois ; le compteur cumule (sig:pwtotal:*) est garde.
+    const liftSendLimits = async () => {
+      const r = new Redis(TEST_REDIS as string);
+      const keys = (await r.keys('*')).filter((k) => !k.startsWith('sig:pwtotal:'));
+      if (keys.length) await r.del(...keys);
+      r.disconnect();
+      await sql(`UPDATE signup_requests SET last_sent_at = now() - interval '2 minutes' WHERE id = $1`, [body.id]);
+    };
+    for (let round = 0; round < 3; round++) {
+      for (let left = 4; left >= 0; left--) expect((await verify(tokenOf(link), nextIp(), 'pas-le-bon-mot-de-passe').expect(403)).body.error.details.attempts_left).toBe(left);
+      await liftSendLimits();
+      link = (await resend(body.email as string).expect(202)).body.dev_link as string;
+      expect(link).toBeDefined();
+    }
+    // 4e lien, compteur par lien a zero, mais 15 essais deja faits : refus sans calcul, meme avec le bon mot de passe.
+    const capped = await verify(tokenOf(link)).expect(403);
+    expect(capped.body.error.details).toEqual({ rule: 'AUTH-SIGNUP-PASSWORD', attempts_left: 0 });
+    expect((await sql(`SELECT step, password_hash FROM signup_requests WHERE id = $1`, [body.id]))[0]).toEqual({ step: 'expiree', password_hash: null });
+    expect((await verify(tokenOf(link)).expect(422)).body.error.details.rule).toBe('AUTH-LINK-INVALID');
+    await liftSendLimits();
+    expect((await resend(body.email as string).expect(202)).body.dev_link).toBeUndefined(); // demande close : aucun lien neuf
+    expect(await sql(`SELECT 1 FROM users WHERE phone = $1`, [body.phone])).toHaveLength(0);
+  });
+
   it('revue A1 : 12 essais faux en parallele ne font jamais plus de 5 calculs scrypt ; compteur borne a 5, lien revoque', async () => {
     const body = form();
     const r = await register(body).expect(202);

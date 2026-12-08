@@ -133,3 +133,57 @@ describe('maskPhoneForPreview (apercu du lien)', () => {
     expect(maskPhoneForPreview('+237690000001', '99')).toMatch(PATTERN);
   });
 });
+
+/** C1 et securite f-1 : la reservation d'un essai du mot de passe d'inscription (par lien et cumulee) est rendue quand le calcul est impossible. */
+describe('SignupService.verifyEmail confirmer : reservation de l essai du mot de passe', () => {
+  const make = (opts: { verify: () => Promise<{ ok: boolean }>; total?: boolean }) => {
+    const sqls: string[] = [];
+    const ds = {
+      query: jest.fn(async (q: string) => {
+        sqls.push(q);
+        if (q.includes('FROM auth_link_tokens t JOIN signup_requests r')) return [{ id: 'req-1', phone: '+237690000001', country: 'CM', full_name: null, created_at: new Date(), password_hash: '$scrypt$x' }];
+        if (q.includes('email_attempts = email_attempts + 1')) return [[{ email_attempts: 1 }], 1];
+        return [[], 0];
+      }),
+      transaction: jest.fn(async (fn: (em: { query: (q: string) => Promise<unknown> }) => Promise<unknown>) => fn({ query: async (q: string) => { sqls.push(q); return []; } })),
+    };
+    const hasher = { verify: jest.fn(opts.verify) };
+    const limits = { assertLinkAllowed: jest.fn(async () => undefined), registerInvalidLink: jest.fn(async () => undefined) };
+    const signupLimits = { takeSignupPasswordAttempt: jest.fn(async () => opts.total ?? true), releaseSignupPasswordAttempt: jest.fn(async () => undefined) };
+    const svc = new SignupService(ds as never, hasher as never, limits as never, signupLimits as never, null as never, params, null as never);
+    return { svc, sqls, hasher, limits, signupLimits };
+  };
+  const confirm = (svc: SignupService) => svc.verifyEmail({ token: 'A'.repeat(43), action: 'confirmer', password: 'pas-le-bon' } as never, '198.51.100.1');
+
+  it('C1 : le hacheur leve (429 AUTH-BUSY) : l erreur remonte, les deux reservations sont rendues, aucun echec compte', async () => {
+    const busy = new AppError('RATE_LIMITED', 'occupe', { details: { rule: 'AUTH-BUSY', retry_after_s: 1 } });
+    const t = make({ verify: async () => { throw busy; } });
+    await expect(confirm(t.svc)).rejects.toBe(busy);
+    expect(t.sqls.some((q) => q.includes('email_attempts = email_attempts - 1'))).toBe(true);
+    expect(t.signupLimits.releaseSignupPasswordAttempt).toHaveBeenCalledWith('req-1');
+    expect(t.limits.registerInvalidLink).not.toHaveBeenCalled();
+  });
+
+  it('C1 : toute autre erreur du hacheur : meme chose', async () => {
+    const t = make({ verify: async () => { throw new Error('scrypt en panne'); } });
+    await expect(confirm(t.svc)).rejects.toThrow('scrypt en panne');
+    expect(t.signupLimits.releaseSignupPasswordAttempt).toHaveBeenCalledTimes(1);
+  });
+
+  it('mot de passe faux : 403 AUTH-SIGNUP-PASSWORD, 4 restants, reservations gardees', async () => {
+    const t = make({ verify: async () => ({ ok: false }) });
+    const e = await confirm(t.svc).catch((x: unknown) => x);
+    expect((e as AppError).getResponse()).toMatchObject({ error: { code: 'FORBIDDEN', details: { rule: 'AUTH-SIGNUP-PASSWORD', attempts_left: 4 } } });
+    expect(t.signupLimits.releaseSignupPasswordAttempt).not.toHaveBeenCalled();
+    expect(t.sqls.some((q) => q.includes('email_attempts = email_attempts - 1'))).toBe(false);
+  });
+
+  it('f-1 : plafond cumule atteint : 403 attempts_left 0 sans aucun calcul, liens revoques et demande close', async () => {
+    const t = make({ verify: async () => ({ ok: true }), total: false });
+    const e = await confirm(t.svc).catch((x: unknown) => x);
+    expect((e as AppError).getResponse()).toMatchObject({ error: { details: { rule: 'AUTH-SIGNUP-PASSWORD', attempts_left: 0 } } });
+    expect(t.hasher.verify).not.toHaveBeenCalled();
+    expect(t.sqls.some((q) => q.includes('UPDATE auth_link_tokens SET revoked_at'))).toBe(true);
+    expect(t.sqls.some((q) => q.includes("step = 'expiree'"))).toBe(true);
+  });
+});

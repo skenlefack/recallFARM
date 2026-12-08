@@ -38,6 +38,9 @@ describe('meTrialStatus (issue de startTrial -> HTTP, contrat Trial_start)', () 
     expect(statusOf(e)).toBe(409);
     expect(body(e).error).toMatchObject({ code: 'CONFLICT', details: { rule: 'SIGNUP-TRIAL-USED' } });
     expect(body(trialUsed()).error.details).toEqual({ rule: 'SIGNUP-TRIAL-USED' });
+    // Textes affiches a l'eleveur, accentues (mineur de revue).
+    expect((trialUsed().getResponse() as { error: { message: string } }).error.message).toBe('Votre essai gratuit a déjà été utilisé. Choisissez une formule.');
+    expect((trialUnavailable('aucun_identifiant_prouve').getResponse() as { error: { message: string } }).error.message).toBe("Confirmez votre numéro ou votre adresse e-mail pour démarrer l'essai.");
   });
 
   it.each(['pays_sans_essai', 'aucun_identifiant_prouve', 'compte_inconnu', 'fenetre_impossible'] as const)('essai_indisponible %s : 422 BUSINESS_RULE TRIAL-UNAVAILABLE avec reason', (reason) => {
