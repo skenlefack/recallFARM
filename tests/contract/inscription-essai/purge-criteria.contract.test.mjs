@@ -81,7 +81,9 @@ test('preavis (D-11 point 10, Q-D14-02) : 30 jours, SMS ET e-mail ET application
   assert.match(r, /SMS seulement vers un numero PROUVE/);
   assert.match(r, /notice\.delivery/);
   const d = P.notice.delivery;
-  assert.match(d.rule, /envoye, delivre ou inconnu ; jamais echoue ni rebondi/);
+  assert.match(d.rule, /envoye ou delivre \(ou devenu envoye ou delivre ensuite\) ; jamais inconnu/);
+  assert.match(d.qa_case, /QA-05-PREAVIS-EMAIL-INCONNU/);
+  assert.match(d.app_ack, /inscription-essai\.openapi\.json/);
   assert.match(d.rule, /accuse d'affichage du mobile/);
   assert.match(d.rule, /JAMAIS efface/);
   assert.match(d.rule, /preavis_non_remis \(pas un motif d'exclusion/);
