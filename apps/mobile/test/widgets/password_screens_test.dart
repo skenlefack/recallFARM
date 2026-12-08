@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/api/password_auth_client.dart';
 import 'package:recallfarm/core/data/providers.dart';
 import 'package:recallfarm/core/theme/typography.dart';
+import 'package:recallfarm/features/access/account_security.dart';
 import 'package:recallfarm/features/my_data/my_data_screen.dart';
 import 'package:recallfarm/features/onboarding/account_screen.dart';
 import 'package:recallfarm/features/settings/settings_screen.dart';
@@ -100,7 +101,7 @@ void main() {
       (const AuthUnconfirmed(), 'Ce compte n\'est pas encore confirmé. Utilisez le lien reçu par e-mail ou contactez le support.'),
       (const AuthInactive(), 'Ce compte est suspendu ou fermé. Contactez le support.'),
       (const AuthNeedsNetwork(), 'Il faut du réseau pour cette action.'),
-      (const AuthRateLimited(Duration(minutes: 3)), 'Trop de demandes. Réessayez dans 3 min.'),
+      (const AuthRateLimited(Duration(minutes: 3)), "Trop d'essais. Réessayez dans 3 min."),
     ]) {
       testWidgets('${r.runtimeType}: its text', (t) async {
         final auth = FakePasswordAuth()..next = r;
@@ -254,7 +255,7 @@ void main() {
       await t.pumpAndSettle();
       expect(auth.calls.last.$1, 'deleteAccount');
       expect(auth.calls.last.$2, {'password': 'Mangue-2027', 'otp': null});
-      expect(find.text('Suppression programmée. Vous pouvez l\'annuler pendant 30 jours.'), findsOneWidget);
+      expect(find.text("Suppression programmée le 7 janv. 2027. Vous pouvez l'annuler d'ici là."), findsOneWidget);
     });
 
     testWidgets('account without a password: the SMS code as before', (t) async {
@@ -269,6 +270,55 @@ void main() {
       await t.pumpAndSettle();
       expect(rig.api.count('POST', '/auth/otp/request'), 1);
       expect(find.text('Entrez votre mot de passe pour confirmer.'), findsNothing);
+    });
+  });
+
+  group('revue M-1, f-2, fidelite 6', () {
+    testWidgets('E65 profile unknown (GET /me in error): no code requested, no call, network message', (t) async {
+      final auth = FakePasswordAuth();
+      final rig = consentRig();
+      rig.extraOverrides.add(passwordAuthClientProvider.overrideWithValue(auth));
+      await pumpScreen(t, const Scaffold(body: MyDataScreen()), rig, size: kBig, textScale: 1.0);
+      await t.pump(const Duration(milliseconds: 300));
+      await t.ensureVisible(find.widgetWithText(TextButton, 'Supprimer mon compte'));
+      await t.tap(find.widgetWithText(TextButton, 'Supprimer mon compte'));
+      await t.pumpAndSettle();
+      expect(rig.api.count('POST', '/auth/otp/request'), 0);
+      expect(auth.calls, isEmpty);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Cette action nécessite une connexion.'), findsOneWidget);
+    });
+
+    testWidgets('429 in the password dialog: « Trop d essais » text', (t) async {
+      final auth = FakePasswordAuth()..next = const AuthRateLimited(Duration(seconds: 90));
+      final rig = withAuth(Rig(api: FakeApi((m, p, b) => throw offlineError())), auth, me: {'has_password': false});
+      await pumpScreen(t, const SettingsScreen(), rig, size: kBig, textScale: 1.0);
+      await t.pump(const Duration(milliseconds: 200));
+      await t.tap(find.text('Créer mon mot de passe'));
+      await t.pumpAndSettle();
+      await t.enterText(find.widgetWithText(TextField, 'Nouveau mot de passe'), 'Mangue-2026');
+      await t.enterText(find.widgetWithText(TextField, 'Confirmez le mot de passe'), 'Mangue-2026');
+      await t.tap(find.text('Enregistrer'));
+      await t.pump();
+      expect(find.text("Trop d'essais. Réessayez dans 2 min."), findsOneWidget);
+    });
+
+    testWidgets('« Mot de passe oublie ? » that cannot open the page: network message', (t) async {
+      final rig = withAuth(accountRig(), FakePasswordAuth());
+      final opened = <Uri>[];
+      rig.extraOverrides.add(forgotPasswordLauncherProvider.overrideWithValue((u) async {
+        opened.add(u);
+        return false;
+      }));
+      await pumpScreen(t, const Scaffold(body: AccountScreen()), rig, size: kBig, textScale: 1.0);
+      await t.pump(const Duration(milliseconds: 200));
+      await t.tap(find.text('Mot de passe').first);
+      await t.pump();
+      await t.tap(find.text('Mot de passe oublié ?'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 100));
+      expect(opened.single.path, '/mot-de-passe-oublie');
+      expect(find.text('Il faut du réseau pour cette action.'), findsOneWidget);
     });
   });
 }

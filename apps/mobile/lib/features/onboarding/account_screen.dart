@@ -272,7 +272,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             alignment: Alignment.centerLeft,
             child: TextButton(
               style: TextButton.styleFrom(minimumSize: const Size(RfSpace.minTouch, RfSpace.minTouch)),
-              onPressed: () => openForgotPassword(ref),
+              onPressed: () => openForgotPassword(context, ref, launcher: ref.read(forgotPasswordLauncherProvider)),
               child: Text(context.trM('pwd_forgot')),
             ),
           ),

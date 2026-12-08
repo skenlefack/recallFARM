@@ -36,16 +36,29 @@ String authResultText(BuildContext context, AuthResult r) => switch (r) {
         },
       AuthInvalidInput() => context.trM('pwd_invalid_input'),
       AuthRateLimited(:final retryAfter) =>
-        context.trM('trial_rate_limited', {'n': ((retryAfter?.inSeconds ?? 60) / 60).ceil().clamp(1, 60)}),
+        context.trM('pwd_rate_limited', {'n': ((retryAfter?.inSeconds ?? 60) / 60).ceil().clamp(1, 60)}),
       AuthNeedsNetwork() => context.trM('pwd_needs_network'),
       AuthFailed() => context.trM('trial_failed'),
     };
 
-/// Opens « Mot de passe oublie » on the web site (no route on the phone, D-13).
-Future<void> openForgotPassword(WidgetRef ref) async {
+/// Opens « Mot de passe oublie » on the web site (no route on the phone, D-13); when the page cannot be opened, a
+/// short message instead of nothing (fidelity 6).
+Future<void> openForgotPassword(BuildContext context, WidgetRef ref, {Future<bool> Function(Uri)? launcher}) async {
   final uri = ref.read(passwordAuthClientProvider).forgotPasswordUri;
-  await launchUrl(uri, mode: LaunchMode.externalApplication);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final failed = context.trM('pwd_needs_network');
+  var opened = false;
+  try {
+    opened = await (launcher ?? (u) => launchUrl(u, mode: LaunchMode.externalApplication))(uri);
+  } on Exception catch (e) {
+    debugPrint('openForgotPassword: $e');
+  }
+  if (!opened) messenger?.showSnackBar(SnackBar(content: Text(failed)));
 }
+
+/// Opener of the « Mot de passe oublie » page; replaced in tests.
+final forgotPasswordLauncherProvider = Provider<Future<bool> Function(Uri)>(
+    (ref) => (u) => launchUrl(u, mode: LaunchMode.externalApplication));
 
 /// Password field with a show / hide button (48 dp).
 class PasswordField extends StatefulWidget {
@@ -121,7 +134,8 @@ class AccountSecurityPanel extends ConsumerWidget {
               alignment: Alignment.centerLeft,
               child: TextButton(
                 style: TextButton.styleFrom(minimumSize: const Size(RfSpace.minTouch, RfSpace.minTouch)),
-                onPressed: () => openForgotPassword(ref),
+                onPressed: () =>
+                    openForgotPassword(context, ref, launcher: ref.read(forgotPasswordLauncherProvider)),
                 child: Text(context.trM('pwd_forgot')),
               ),
             ),

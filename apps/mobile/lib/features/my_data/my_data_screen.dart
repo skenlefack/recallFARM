@@ -8,6 +8,7 @@ import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
+import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../access/access_strings.dart';
 import '../access/account_profile.dart';
@@ -110,7 +111,12 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
     // MOB-MDP-01: an account with a password confirms with it (no SMS sent); otherwise the code as before.
     final profile = await ref.read(accountProfileProvider.future);
     if (!mounted) return;
-    if (profile?.hasPassword ?? false) return _deleteWithPassword();
+    if (profile?.hasPassword == true) return _deleteWithPassword();
+    if (profile?.hasPassword != false) {
+      // Unknown (offline, error, field missing): never the code path on a guess (revue M-1), no call at all.
+      showSnack(context, context.tr('needs_network'));
+      return;
+    }
     final session = ref.read(sessionProvider);
     final api = ref.read(apiClientProvider);
     final messenger = ScaffoldMessenger.of(context);
@@ -163,15 +169,21 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
 
   Future<void> _deleteWithPassword() async {
     final messenger = ScaffoldMessenger.of(context);
+    final lang = context.lang;
     final done = context.trM('delete_scheduled');
-    final ok = await showDialog<bool>(context: context, builder: (_) => const _DeleteWithPasswordDialog());
-    if (ok == true) messenger.showSnackBar(SnackBar(content: Text(done)));
+    String doneOn(String d) => context.trM('delete_scheduled_on', {'date': Fmt.date(d, lang)});
+    final data = await showDialog<Map<String, dynamic>>(
+        context: context, builder: (_) => const _DeleteWithPasswordDialog());
+    if (data == null) return;
+    final on = data['scheduled_for'];
+    messenger.showSnackBar(SnackBar(content: Text(on is String ? doneOn(on) : done)));
   }
 
   @override
   Widget build(BuildContext context) {
     final consents = _consents;
     final authed = ref.watch(sessionProvider.select((s) => s.isAuthenticated));
+    ref.watch(accountProfileProvider); // read on opening (cached), ready when « Supprimer mon compte » is tapped
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -268,7 +280,7 @@ class _DeleteWithPasswordDialogState extends ConsumerState<_DeleteWithPasswordDi
     final r = await ref.read(passwordAuthClientProvider).deleteAccount(password: _password.text);
     if (!mounted) return;
     if (r is AuthOk) {
-      Navigator.pop(context, true);
+      Navigator.pop(context, r.data);
       return;
     }
     setState(() {
@@ -302,7 +314,7 @@ class _DeleteWithPasswordDialogState extends ConsumerState<_DeleteWithPasswordDi
       actions: [
         TextButton(
           style: TextButton.styleFrom(minimumSize: const Size(RfSpace.minTouch, RfSpace.minTouch)),
-          onPressed: _busy ? null : () => Navigator.pop(context, false),
+          onPressed: _busy ? null : () => Navigator.pop(context),
           child: Text(context.tr('cancel')),
         ),
         TextButton(
