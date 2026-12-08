@@ -229,6 +229,69 @@
           }
         }
       }
+    },
+    "/v1/me/purge-notice/seen": {
+      "post": {
+        "operationId": "PurgeNotice_seen",
+        "tags": [
+          "billing"
+        ],
+        "summary": "Accuser l'affichage du message de preavis de suppression",
+        "description": "Le mobile l'envoie quand le message de preavis de suppression du compte gratuit a ete AFFICHE a l'ecran (pas a sa reception). Effet : UPDATE account_purge_items SET notice_app_at = now() WHERE run_id = :run_id AND user_id = <compte du jeton> AND notice_app_at IS NULL. Le compte vient TOUJOURS du jeton, jamais du corps. Un run_id inconnu, d'une autre personne, deja accuse ou dont la passe est close : aucun effet, meme reponse. Reponse 204 dans tous les cas valides (aucun 404, aucun oracle sur l'existence d'une passe ou d'un item). Permis en lecture seule. Hors ligne : action en file, renvoyee avec X-RF-Replay ; l'horodatage est celui de la reception par le serveur. Regle du preavis remis : purge-decouverte.criteria.json notice.delivery (BB-04).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-rate-limits": {
+          "per_account": "30 / h par compte ; au-dela 429 RATE_LIMITED"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurgeNoticeSeenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Toujours, pour un corps valide."
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR : run_id absent ou pas un UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1069,6 +1132,21 @@
             }
           }
         }
+      },
+      "PurgeNoticeSeenDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Passe de purge du message affiche (rendue avec le message de preavis)."
+          }
+        }
       }
     }
   },
@@ -1211,6 +1289,11 @@
         "method": "POST",
         "path": "/v1/alerts/{id}/resolve",
         "why": "securite des animaux : prendre en compte ou clore une alerte (mortalite, capteur) reste possible en lecture seule (decision d'orchestration 2026-12-08, m11)"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/me/purge-notice/seen",
+        "why": "accuse d'affichage du preavis de suppression (D-11 point 10) : jamais bloque par la lecture seule"
       }
     ],
     "future_allowed": [
@@ -1519,7 +1602,7 @@
     {
       "version": "0.4.0",
       "date": "2026-12-08",
-      "change": "D-13 I-1 a I-15 : routes /v1/auth/signup* abandonnees et retirees (register, email/verify, email/resend decrites dans auth-mot-de-passe.openapi.json 0.2.0 : x-signup-routes) ; limites SIG-L01 a L12 gardees sur register (x-register-rate-limits), SIG-L13 a L19 et L21 a L27 sans objet ; x-trial-start (essai a la confirmation par startTrial) ; exceptions de lecture seule alignees (register, email/*, login, password/*, me/password, me/email) ; page /compte/confirmer ; questions SEC-01 renumerotees Q-SEC01-01 a 05 (collision avec Q-ESSAI-22 et 23 de main). Revue de l'orchestrateur du 2026-12-08 (avant toute integration, version inchangee) : empreintes des seuls identifiants prouves (x-trial-start.fingerprints, S-16, C21) ; issue de chaque limite (202 silencieux par identifiant, 429 par source et budget) ; 422 avant tout compteur ; duree du lien bornee par la demande ; envoi par MessagingService et budget SIG-L12 partage ; adresse verifiee ou non a register, forgot sur adresse verifiee ; connexion d'un compte du site ; un seul mecanisme d'exemption (garde globale + allowed-writes.ts) ; PATCH /v1/me limite a language et name ; ack et resolve d'alertes permis ; write_inventory classe chaque ecriture de apps/api/openapi.json ; startTrial(user, source, manager) ; deux confirmations simultanees -> 409. Revue mobile M3 (2026-12-08, version inchangee, pas encore en production) : revendication signee obligatoire enforcement (off | on, valeur de TRIAL_ENFORCEMENT) dans x-entitlement-token et EntitlementsView ; off ou absente -> jamais de lecture seule cote client ; vecteurs inchanges. Q-MDP-18 (PO, 2026-12-08) : x-signup-routes.existing_email et cutover (SIGNUP_CUTOVER_AT ferme register tant qu elle n est pas posee). Revue de feat/P1.4-v2-elevage : sources d'essai alignees sur le code (email_verify, otp_verify, me_trial) ; une demande vivante par adresse, apercu et confirmation explicite sur /compte/confirmer, erreurs de connexion du site (B2, M2, m5). Revue de 5ccc57b : un lien par demande, confirmation par mot de passe, alerte de saturation du compteur par adresse (A-1, A-2). Q-SEC01-01 CONFIRME par le PO (2026-12-08, version inchangee) : POST /v1/me/trial passe d'hypothese a contrat (source me_trial, 200 idempotent, 409 CONFLICT SIGNUP-TRIAL-USED au lieu de BUSINESS_RULE, 422 TRIAL-UNAVAILABLE, sortie du perimetre de purge, en ligne seulement). Revue de 3cae891 (me/trial, version inchangee) : causes du 422 TRIAL-UNAVAILABLE (details.reason, TrialUnavailableErrorView), poivre absent = 500 journalise, limite 10 / h par compte (429)."
+      "change": "D-13 I-1 a I-15 : routes /v1/auth/signup* abandonnees et retirees (register, email/verify, email/resend decrites dans auth-mot-de-passe.openapi.json 0.2.0 : x-signup-routes) ; limites SIG-L01 a L12 gardees sur register (x-register-rate-limits), SIG-L13 a L19 et L21 a L27 sans objet ; x-trial-start (essai a la confirmation par startTrial) ; exceptions de lecture seule alignees (register, email/*, login, password/*, me/password, me/email) ; page /compte/confirmer ; questions SEC-01 renumerotees Q-SEC01-01 a 05 (collision avec Q-ESSAI-22 et 23 de main). Revue de l'orchestrateur du 2026-12-08 (avant toute integration, version inchangee) : empreintes des seuls identifiants prouves (x-trial-start.fingerprints, S-16, C21) ; issue de chaque limite (202 silencieux par identifiant, 429 par source et budget) ; 422 avant tout compteur ; duree du lien bornee par la demande ; envoi par MessagingService et budget SIG-L12 partage ; adresse verifiee ou non a register, forgot sur adresse verifiee ; connexion d'un compte du site ; un seul mecanisme d'exemption (garde globale + allowed-writes.ts) ; PATCH /v1/me limite a language et name ; ack et resolve d'alertes permis ; write_inventory classe chaque ecriture de apps/api/openapi.json ; startTrial(user, source, manager) ; deux confirmations simultanees -> 409. Revue mobile M3 (2026-12-08, version inchangee, pas encore en production) : revendication signee obligatoire enforcement (off | on, valeur de TRIAL_ENFORCEMENT) dans x-entitlement-token et EntitlementsView ; off ou absente -> jamais de lecture seule cote client ; vecteurs inchanges. Q-MDP-18 (PO, 2026-12-08) : x-signup-routes.existing_email et cutover (SIGNUP_CUTOVER_AT ferme register tant qu elle n est pas posee). Revue de feat/P1.4-v2-elevage : sources d'essai alignees sur le code (email_verify, otp_verify, me_trial) ; une demande vivante par adresse, apercu et confirmation explicite sur /compte/confirmer, erreurs de connexion du site (B2, M2, m5). Revue de 5ccc57b : un lien par demande, confirmation par mot de passe, alerte de saturation du compteur par adresse (A-1, A-2). Q-SEC01-01 CONFIRME par le PO (2026-12-08, version inchangee) : POST /v1/me/trial passe d'hypothese a contrat (source me_trial, 200 idempotent, 409 CONFLICT SIGNUP-TRIAL-USED au lieu de BUSINESS_RULE, 422 TRIAL-UNAVAILABLE, sortie du perimetre de purge, en ligne seulement). Revue de 3cae891 (me/trial, version inchangee) : causes du 422 TRIAL-UNAVAILABLE (details.reason, TrialUnavailableErrorView), poivre absent = 500 journalise, limite 10 / h par compte (429). Contre-revue (lot P1.4) : startTrial rend essai_indisponible avec reason ; poivre absent = erreur levee, rattrapee par email/verify et otp/verify qui creent le compte sans essai. Contre-revue (preavis) : POST /v1/me/purge-notice/seen (accuse d'affichage, 204 toujours, compte du jeton, sans oracle), permis en lecture seule."
     }
   ],
   "x-pack-policy-example": {
@@ -1686,7 +1769,7 @@
     "outcomes": {
       "essai_demarre": "essai ecrit",
       "essai_deja_utilise": "empreinte deja presente : compte en lecture seule, paiement propose",
-      "essai_indisponible": "aucun objet trial pour le pays (x-public-page.if_trial_null) : compte en lecture seule jusqu'au paiement"
+      "essai_indisponible": "aucun essai possible pour ce compte, avec reason : pays_sans_essai (aucun objet trial, x-public-page.if_trial_null), aucun_identifiant_prouve, compte_inconnu, fenetre_impossible ; compte en lecture seule jusqu'au paiement"
     },
     "enforcement": "TRIAL_ENFORCEMENT=off : l'essai est ecrit, la lecture seule n'est pas appliquee (OPS-03)",
     "fingerprints": {
@@ -1697,6 +1780,7 @@
       "never": "aucune valeur sentinelle (une sentinelle commune ferait taire tous les essais suivants par la contrainte UNIQUE) ; au moins une empreinte par ligne (CHECK num_nonnulls >= 1, migration 028)",
       "e2e_s16": "S-16 : un tiers s'inscrit avec le numero P de la victime et sa propre adresse, confirme -> essai_demarre, trial_grants.phone_hmac IS NULL ; le compte du tiers est supprime (support) ; la victime cree son compte par code avec P -> essai_demarre (aucune empreinte de P ne la bloque)"
     },
-    "sources": "source = valeur ecrite dans trial_grants.source, alignee sur le code (BB-01 trial.service.ts, BE-MDP-07, BE-02) : email_verify, otp_verify, me_trial (le declencheur, pas le canal)"
+    "sources": "source = valeur ecrite dans trial_grants.source, alignee sur le code (BB-01 trial.service.ts, BE-MDP-07, BE-02) : email_verify, otp_verify, me_trial (le declencheur, pas le canal)",
+    "errors": "poivre d'empreinte (TRIAL_HASH_PEPPER) absent ou invalide : startTrial LEVE une erreur d'exploitation (jamais une issue). Les appelants qui creent un compte (POST /v1/auth/email/verify, POST /v1/auth/otp/verify) la rattrapent, la journalisent (sans donnee personnelle) et creent le compte SANS essai : startTrial ne bloque jamais la creation d'un compte (la transaction de creation continue sans les ecritures d'essai). POST /v1/me/trial la laisse remonter : 500 SERVER_ERROR."
   }
 }
