@@ -13,6 +13,15 @@
 2. **Adresses verifiees seulement** (`users.email_verified_at` non nul), comme pour les SMS vers un numero non prouve
    (Q-MDP-01) : aucun rappel par e-mail vers une adresse jamais confirmee.
 3. **Pour tous** : l'e-mail n'est pas reserve a une formule payante (pas de fonction `rappels_email` exigee).
+4. **Base legale (PO, 2026-12-08)** : le consentement aux rappels couvre l'e-mail. Le consentement existant aux rappels
+   (portee `messages_sms`, traitement T-03 du registre `apps/api/src/users/data-registry.ts`) est elargi a tous les canaux de
+   rappel, e-mail compris. Aucun rappel par e-mail sans ce consentement accorde (en plus de l'adresse verifiee). Le code de
+   portee `messages_sms` est garde (aucune migration) ; son libelle, le registre T-03 et la politique de confidentialite sont
+   mis a jour (lot P1.4-email, SEC-EM-01) ; re-information des eleveurs ayant deja consenti : avis demande a
+   securite-conformite (requests.md).
+5. **Transfert vers Postmark (Etats-Unis) (PO, 2026-12-08)** : feu vert ecrit du PO au transfert des adresses e-mail et du
+   texte des messages vers Postmark, pour les e-mails de connexion (liens d'ADR-020) ET de rappel. Leve la reserve de D-11
+   point 14. A mentionner dans la politique de confidentialite (SEC-02).
 
 ## A specifier (architecte) puis livrer
 - Regle 6 du moteur (TS et Dart, vecteurs, CHANGELOG des vecteurs) et schema de `reminder_plan` : canal `email`, ordre de
