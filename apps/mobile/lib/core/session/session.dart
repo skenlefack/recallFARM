@@ -179,10 +179,16 @@ class AppSession extends ChangeNotifier {
   Future<void> setLanguage(String lang) => _update(() => language = lang);
   Future<void> setName(String value) => _update(() => name = value);
 
-  /// Logout: tokens and local data are wiped (encrypted DB stays, emptied).
-  Future<void> signOut() async {
+  /// Logout: tokens and local data are wiped (encrypted DB stays, emptied). Throws [HeldEntriesNotDiscarded] (nothing
+  /// erased, still signed in) when entries held while read-only exist: see [signOutDiscardingHeld].
+  Future<void> signOut() => _signOut(discardHeld: false);
+
+  /// Logout after the farmer confirmed that the entries held while read-only (never accepted by the server) are lost.
+  Future<void> signOutDiscardingHeld() => _signOut(discardHeld: true);
+
+  Future<void> _signOut({required bool discardHeld}) async {
+    await _db.wipeUserData(discardHeld: discardHeld); // first: a refusal leaves the session untouched
     await _tokens.clear();
-    await _db.wipeUserData();
     final keepDevice = deviceId;
     speculations = const [];
     userId = null;

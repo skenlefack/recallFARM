@@ -12,12 +12,14 @@ import 'package:recallfarm/core/api/api_client.dart';
 import 'package:recallfarm/core/api/token_store.dart';
 import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/entitlements/entitlements.dart';
+import 'package:recallfarm/core/params/entitlement_engine.dart' show FarmGrants;
 import 'package:recallfarm/core/params/params_repository.dart';
 import 'package:recallfarm/core/session/session.dart';
 import 'package:recallfarm/core/sync/connectivity_service.dart';
 import 'package:recallfarm/core/sync/held_entries.dart';
 import 'package:recallfarm/core/sync/sync_engine.dart';
 
+import 'entitlements_fixtures.dart' show grant;
 import 'memory_db.dart';
 
 typedef _Req = ({String method, String path, Map<String, dynamic> headers, Object? body});
@@ -362,6 +364,66 @@ void main() {
       expect(await db.heldCount(), 0);
       expect(await db.pendingCount(), 1);
     });
+  });
+
+  test('revue A4: v2 rights per farm: farm A paid is released and pushed, farm B read-only stays held; '
+      'a second cycle under the same rights sends nothing', () async {
+    const farmA = '11111111-1111-4111-8111-11111111111a';
+    const farmB = '11111111-1111-4111-8111-11111111111b';
+    const a1 = '33333333-3333-4333-8333-3333333333a1';
+    const b1 = '33333333-3333-4333-8333-3333333333b1';
+    await build();
+    final readOnlyFarms = <String>{farmA, farmB};
+    final pushed = <List<String>>[];
+    server.handler = (r) {
+      if (!r.path.endsWith('/sync/push')) return null;
+      final changes = [for (final c in (r.body! as Map)['changes'] as List) Map<String, dynamic>.from(c as Map)];
+      pushed.add([for (final c in changes) c['id'].toString()]);
+      bool held(Map<String, dynamic> c) => readOnlyFarms.contains((c['data'] as Map)['farm_id']);
+      return (200, {
+        'applied': [for (final c in changes) if (!held(c)) {'id': c['id'], 'sync_version': 3}],
+        'conflicts': [],
+        'rejected': [],
+        'held': [for (final c in changes) if (held(c)) {'id': c['id'], 'entity': 'batches', 'error': _readOnlyError()['error']}],
+      });
+    };
+    await db.saveLocal('batches', {'id': a1, 'farm_id': farmA, 'name': 'A'});
+    await db.saveLocal('batches', {'id': b1, 'farm_id': farmB, 'name': 'B'});
+    await engine.sync();
+    expect(await db.heldCount(), 2);
+    expect(engine.unsent, 2, reason: 'held entries are unsent entries (revue B1)');
+    expect(engine.pending, 0);
+
+    // The org pays for farm A: the signed rights list A with a paid grant, B with an ended trial.
+    final now = DateTime.now().toUtc();
+    final rights = EntitlementRights(
+      grants: [grant(expires: now.add(const Duration(days: 30))), grant(kind: 'essai', expires: now.subtract(const Duration(days: 1)))],
+      account: const [1],
+      farms: const [FarmGrants(farmA, [0]), FarmGrants(farmB, [1])],
+      allowedActions: const ['rappel_fait'],
+      now: now,
+    );
+    ent.current = EntitlementState(
+      plan: 'pro',
+      features: const {},
+      quotas: const {},
+      status: 'lecture_seule',
+      verified: true,
+      readOnly: true,
+      readOnlyReason: 'essai_termine',
+      rights: rights,
+    );
+    readOnlyFarms.remove(farmA);
+    expect(await engine.sync(), isTrue);
+    expect(pushed.last, [a1], reason: 'only farm A released and pushed');
+    expect([for (final e in await db.heldEntries()) e.entityId], [b1]);
+    expect((await db.get('batches', a1))!['sync_version'], 3);
+
+    final pushes = pushed.length;
+    expect(await engine.sync(), isTrue);
+    expect(pushed, hasLength(pushes), reason: 'same signature: nothing released, nothing sent');
+    expect(await db.heldCount(), 1);
+    expect(engine.unsent, 1);
   });
 
   test('afterSyncTasks (usage events, EF-ANA-01) run after a successful cycle only; a failing task is not fatal',

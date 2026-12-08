@@ -986,13 +986,28 @@ class LocalDb {
   }
 
   /// Wipes user data (logout / account deletion). Keeps bundled packs.
-  Future<void> wipeUserData() async {
+  /// kv key of the usage-measurement choice (EF-ANA-01): a device setting, kept by [wipeUserData].
+  static const String kvAnalyticsEnabled = 'analytics.enabled';
+
+  /// kv keys that survive a sign-out (device settings, never account data).
+  static const Set<String> kKvKeptOnWipe = {kvAnalyticsEnabled};
+
+  /// Sign-out wipe. Entries held while read-only (MS-03, MS-06) are entries the farmer typed and that were never
+  /// accepted by the server: the wipe REFUSES ([HeldEntriesNotDiscarded], nothing erased) unless [discardHeld] says the
+  /// farmer confirmed their loss (revue B1).
+  Future<void> wipeUserData({bool discardHeld = false}) async {
     await _db.transaction((txn) async {
+      if (!discardHeld) {
+        final r = await txn.rawQuery("SELECT COUNT(*) AS c FROM outbox WHERE status = 'held'");
+        final held = (r.first['c'] as int?) ?? 0;
+        if (held > 0) throw HeldEntriesNotDiscarded(held);
+      }
       for (final t in kSyncedEntities) {
         await txn.delete(t);
       }
       await txn.delete('outbox');
-      await txn.delete('kv');
+      await txn.delete('kv',
+          where: 'key NOT IN (${List.filled(kKvKeptOnWipe.length, '?').join(',')})', whereArgs: kKvKeptOnWipe.toList());
       await txn.delete('param_packs', where: "source != 'bundled'");
     });
     // PDF temporaires de certificats : en clair, hors SQLCipher.
@@ -1001,4 +1016,14 @@ class LocalDb {
       _notify(t);
     }
   }
+}
+
+/// [LocalDb.wipeUserData] refused: [count] entries held while read-only would be lost; nothing was erased. The screen
+/// warns the farmer (unsent entries) and calls `AppSession.signOutDiscardingHeld` only after confirmation.
+class HeldEntriesNotDiscarded implements Exception {
+  const HeldEntriesNotDiscarded(this.count);
+  final int count;
+
+  @override
+  String toString() => 'HeldEntriesNotDiscarded($count)';
 }

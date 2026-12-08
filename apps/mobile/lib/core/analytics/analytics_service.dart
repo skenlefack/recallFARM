@@ -6,16 +6,18 @@ import 'package:flutter/foundation.dart';
 import '../api/api_client.dart';
 import '../db/local_db.dart';
 import '../util/dates.dart';
+import '../util/ids.dart';
 import 'analytics_catalogue.dart';
 
 /// Usage events (EF-ANA-01 ; route `POST /v1/analytics/events`, `AnalyticsDto` of apps/api/openapi.json, 202).
 /// OFF BY DEFAULT (Q-MOBFIN-05, tranchee par securite-conformite : donnees liees au compte, loi 2024/017, aucune case
-/// pre-cochee) : nothing is recorded nor sent until the farmer turns it on ([setEnabled]). Hors ligne d'abord: [track]
-/// stores the event in kv (bounded buffer); [flush] sends the buffer in one request (the app runs it after each
-/// successful sync). Turning it off erases the buffer (local switch; the server opt-out route is missing:
-/// docs/plan/requests.md). A 403 of the server (account opted out) turns the switch off. Only the events and props of
-/// the closed catalogue ([AnalyticsEvent]) are recorded. No device identifier is sent: the server already ties the
-/// events to the account of the token, a device id would add linkable data that EF-ANA-01 does not need.
+/// pre-cochee) : nothing is recorded nor sent until the farmer turns it on ([setEnabled]); the choice survives a
+/// sign-out (`LocalDb.kKvKeptOnWipe`). Hors ligne d'abord: [track] stores the event in kv (bounded buffer); [flush]
+/// sends the buffer in one request (the app runs it after each successful sync), one flush at a time. Turning it off
+/// erases the buffer (local switch; the server opt-out route is missing: docs/plan/requests.md). Only the events and
+/// props of the closed catalogue ([AnalyticsEvent]) are recorded, so nothing refused by the server's catalogue is ever
+/// sent. No device identifier is sent: the server already ties the events to the account of the token, a device id
+/// would add linkable data that EF-ANA-01 does not need.
 class AnalyticsService extends ChangeNotifier {
   AnalyticsService({required LocalDb db, required ApiClient api})
       : _db = db,
@@ -30,14 +32,21 @@ class AnalyticsService extends ChangeNotifier {
   /// Events kept while offline; the oldest are dropped beyond.
   static const int maxBuffered = 200;
 
-  static const _kEnabled = 'analytics.enabled';
+  /// kv key of the farmer's choice (kept on sign-out).
+  static const kEnabledKey = LocalDb.kvAnalyticsEnabled;
   static const _kBuffer = 'analytics.buffer';
+
+  /// `details.rule` of a 403 meaning « this account opted out » (the only 403 that turns the switch off).
+  static const String ruleOptedOut = 'ANALYTICS-OPT-OUT';
 
   bool _enabled = false;
   bool _loaded = false;
 
   /// Buffer mutations run one after the other (track during a flush keeps its event).
   Future<void> _serial = Future<void>.value();
+
+  /// The flush in flight, shared by concurrent callers (one request at a time).
+  Future<int>? _flushing;
 
   Future<T> _locked<T>(Future<T> Function() f) {
     final c = Completer<T>();
@@ -53,7 +62,7 @@ class AnalyticsService extends ChangeNotifier {
 
   /// Loads the switch: on only after an explicit choice of the farmer.
   Future<void> load() async {
-    _enabled = await _db.getKv(_kEnabled) == '1';
+    _enabled = await _db.getKv(kEnabledKey) == '1';
     _loaded = true;
     notifyListeners();
   }
@@ -64,7 +73,8 @@ class AnalyticsService extends ChangeNotifier {
   /// Turns the measurement on or off (off erases the buffer).
   Future<void> setEnabled(bool value) async {
     _enabled = value;
-    await _db.setKv(_kEnabled, value ? '1' : '0');
+    _loaded = true;
+    await _db.setKv(kEnabledKey, value ? '1' : '0');
     if (!value) await _locked(() => _db.setKv(_kBuffer, null));
     notifyListeners();
   }
@@ -72,6 +82,7 @@ class AnalyticsService extends ChangeNotifier {
   /// Number of events waiting to be sent.
   Future<int> buffered() async => (await _read()).length;
 
+  /// Buffered events (each with its local `id`); entries without id (never released) are ignored.
   Future<List<Map<String, dynamic>>> _read() async {
     final raw = await _db.getKv(_kBuffer);
     if (raw == null) return [];
@@ -79,7 +90,7 @@ class AnalyticsService extends ChangeNotifier {
     return [
       if (list is List)
         for (final e in list)
-          if (e is Map) Map<String, dynamic>.from(e),
+          if (e is Map && e['id'] is String) Map<String, dynamic>.from(e),
     ];
   }
 
@@ -96,7 +107,7 @@ class AnalyticsService extends ChangeNotifier {
       debugPrint('AnalyticsService: ${event.wireName} not recorded, prop refused: $refused');
       return false;
     }
-    final record = {'name': event.wireName, 'ts': Dates.nowIso(), 'props': props};
+    final record = {'id': Ids.newId(), 'name': event.wireName, 'ts': Dates.nowIso(), 'props': props};
     await _locked(() async {
       final events = await _read()..add(record);
       final overflow = events.length - maxBuffered;
@@ -105,32 +116,33 @@ class AnalyticsService extends ChangeNotifier {
     return true;
   }
 
-  /// Sends the buffer (one request); keeps it on a network or server failure. Returns the number of events sent.
-  Future<int> flush() async {
+  /// Sends the buffer (one request; a second call while one runs gets the same result). Keeps it on any failure (the
+  /// buffer stays bounded). Returns the number of events sent.
+  Future<int> flush() => _flushing ??= _flush().whenComplete(() => _flushing = null);
+
+  Future<int> _flush() async {
     if (!_loaded) await load();
     if (!_enabled) return 0;
     final batch = await _read();
     if (batch.isEmpty) return 0;
     try {
-      await _api.post(path, {'events': batch});
+      await _api.post(path, {
+        'events': [
+          for (final e in batch) {'name': e['name'], 'ts': e['ts'], 'props': e['props']},
+        ],
+      });
     } on ApiException catch (e) {
-      if (e.status == 403) {
+      if (e.status == 403 && e.rule == ruleOptedOut) {
         // The account opted out on the server: respected here too.
         await setEnabled(false);
-      } else if (e.status == 422) {
-        // Names outside the closed catalogue of the server: resending would never pass.
-        debugPrint('AnalyticsService: batch refused (422), dropped: ${e.message}');
-        await _drop(batch.length);
+      } else {
+        debugPrint('AnalyticsService: batch kept (${e.status} ${e.code})');
       }
       return 0;
     }
-    await _drop(batch.length);
+    final sent = {for (final e in batch) e['id']};
+    // Removed by identity: events tracked meanwhile, or the oldest dropped by an overflow, are handled right.
+    await _locked(() async => _write([for (final e in await _read()) if (!sent.contains(e['id'])) e]));
     return batch.length;
   }
-
-  /// Removes the first [n] events (those just sent); events tracked meanwhile are kept.
-  Future<void> _drop(int n) => _locked(() async {
-        final events = await _read();
-        await _write(events.length <= n ? [] : events.sublist(n));
-      });
 }

@@ -55,6 +55,7 @@ class _Sync extends FakeSync {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized(); // the sign-out wipe purges the certificate files (path_provider)
   late LocalDb db;
   late _Server server;
   late AnalyticsService analytics;
@@ -171,29 +172,65 @@ void main() {
       expect((await build()).enabled, isFalse);
     });
 
-    test('403 (opted out on the server): switch turned off, buffer erased', () async {
+    test('revue A1: the choice survives a sign-out (wipe) and is read back by load', () async {
+      await db.wipeUserData();
+      final again = await build();
+      expect(again.enabled, isTrue);
+    });
+
+    test('403 with the opt-out rule: switch turned off, buffer erased', () async {
       await analytics.track(AnalyticsEvent.appOpened);
       server
         ..status = 403
-        ..body = {'error': {'code': 'FORBIDDEN', 'message': 'Analytique desactivee'}};
+        ..body = {
+          'error': {'code': 'FORBIDDEN', 'message': 'Analytique desactivee', 'details': {'rule': 'ANALYTICS-OPT-OUT'}}
+        };
       expect(await analytics.flush(), 0);
       expect(analytics.enabled, isFalse);
       expect(await analytics.buffered(), 0);
     });
 
-    test('422 (refused by the server catalogue): the batch is dropped, never resent; 5xx keeps it', () async {
+    test('revue m4 and A3: a 403 without the rule, a 422 or a 5xx never turn the switch off nor drop the batch', () async {
       await analytics.track(AnalyticsEvent.appOpened);
-      server
-        ..status = 500
-        ..body = {'error': {'code': 'SERVER_ERROR', 'message': 'x'}};
-      expect(await analytics.flush(), 0);
-      expect(await analytics.buffered(), 1);
-      server
-        ..status = 422
-        ..body = {'error': {'code': 'VALIDATION_ERROR', 'message': 'x', 'fields': {'events': 'Noms non reconnus'}}};
-      expect(await analytics.flush(), 0);
-      expect(await analytics.buffered(), 0);
-      expect(analytics.enabled, isTrue);
+      for (final (status, body) in [
+        (403, {'error': {'code': 'FORBIDDEN', 'message': 'non'}}),
+        (422, {'error': {'code': 'VALIDATION_ERROR', 'message': 'x', 'fields': {'events': 'Noms non reconnus'}}}),
+        (500, {'error': {'code': 'SERVER_ERROR', 'message': 'x'}}),
+      ]) {
+        server
+          ..status = status
+          ..body = body;
+        expect(await analytics.flush(), 0);
+        expect(await analytics.buffered(), 1, reason: '$status: kept');
+        expect(analytics.enabled, isTrue, reason: '$status: still on');
+      }
+    });
+
+    test('revue A2: one flush at a time (concurrent calls share one request), local ids never sent', () async {
+      await analytics.track(AnalyticsEvent.appOpened);
+      final a = analytics.flush();
+      final b = analytics.flush();
+      expect(await a, 1);
+      expect(await b, 1);
+      expect(server.paths, hasLength(1));
+      final sent = (server.bodies.single! as Map)['events'] as List;
+      expect((sent.single as Map).keys, ['name', 'ts', 'props']);
+    });
+
+    test('revue A2: overflow during a flush: removed by identity, newer events kept, nothing sent twice', () async {
+      for (var i = 0; i < AnalyticsService.maxBuffered; i++) {
+        await analytics.track(AnalyticsEvent.reminderSnoozed, {'days': i % 61});
+      }
+      final f = analytics.flush(); // takes the 200 buffered
+      for (var i = 0; i < 50; i++) {
+        await analytics.track(AnalyticsEvent.appBackgrounded); // pushes 50 of the sent ones out of the buffer
+      }
+      expect(await f, AnalyticsService.maxBuffered);
+      expect(await analytics.buffered(), 50, reason: 'only the 50 newer events are left');
+      server.bodies.clear();
+      expect(await analytics.flush(), 50);
+      final names = {for (final e in (server.bodies.single! as Map)['events'] as List) (e as Map)['name']};
+      expect(names, {'app_backgrounded'});
     });
 
     test('events tracked while a flush is in flight are kept', () async {

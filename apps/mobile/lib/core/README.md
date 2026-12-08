@@ -41,7 +41,10 @@ dans la file avec le statut `held` : ni rejete, ni tentative comptee, ni renvoye
 `aucun_droit`), `method` et `path` pour une action. Retour en file (`pending`) par
 `SyncEngine.rightsChanged()` : appele par `TrialClient` apres un essai, a appeler par l'ecran de paiement quand le
 paiement est confirme ; la synchro relache aussi d'elle-meme quand les droits de la ferme permettent a nouveau
-d'ecrire ou qu'un nouveau jeton de droits arrive. Ces saisies ne comptent pas dans `pending` (pastille de synchro).
+d'ecrire ou que les droits signes changent. Ces saisies ne comptent pas dans `pending` (pastille de synchro) mais
+comptent dans `SyncEngine.unsent` / `unsentSyncProvider` (en attente + retenues) : avertissement de deconnexion et
+ecran de mise a jour. **Deconnexion** : `AppSession.signOut()` refuse (`HeldEntriesNotDiscarded`, rien efface) tant
+que des saisies sont retenues ; `signOutDiscardingHeld()` apres confirmation explicite de l'eleveur.
 
 ### Lecture seule centralisee : `readOnlyEventsProvider` (tache 5)
 `ReadOnlyEvents` recoit chaque ecriture refusee : par `WriteGate.ensure` (source `localGate`, rien n'a ete ecrit) et

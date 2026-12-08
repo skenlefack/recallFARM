@@ -136,6 +136,7 @@ class PasswordAuthClient {
   /// i18n keys of the local form errors.
   static const String errIdentifier = 'auth_identifier_invalid';
   static const String errPasswordRequired = 'auth_password_required';
+  static const String errPasswordTooLong = 'auth_password_too_long';
   static const String errEmail = 'auth_email_invalid';
 
   /// Normalised identifier: an address trimmed and lower-cased; a number without spaces, dots, dashes or brackets.
@@ -153,7 +154,10 @@ class PasswordAuthClient {
     final id = normaliseIdentifier(identifier);
     final fields = <String, String>{
       if (!identifierPattern.hasMatch(id) || id.length > 254) 'identifier': errIdentifier,
-      if (password.isEmpty || password.runes.length > maxPasswordLength) 'password': errPasswordRequired,
+      if (password.isEmpty)
+        'password': errPasswordRequired
+      else if (password.runes.length > maxPasswordLength)
+        'password': errPasswordTooLong,
     };
     if (fields.isNotEmpty) return AuthInvalidInput(fields);
     if (!_connectivity.online) return const AuthNeedsNetwork();
@@ -174,7 +178,14 @@ class PasswordAuthClient {
     }
     final user = ApiClient.asMap(r['user']);
     await _tokens.save(access: access, refresh: r['refresh_token']?.toString());
-    await _applyUser(user, identifier: id);
+    try {
+      await _applyUser(user, identifier: id);
+    } catch (e, st) {
+      // m3: never a half-open session (tokens without the session that goes with them).
+      debugPrint('PasswordAuthClient: sign-in not applied, tokens removed: $e $st');
+      await _tokens.clear();
+      return AuthFailed(ApiException(code: 'CLIENT_ERROR', message: 'sign-in could not be applied on this phone'));
+    }
     final after = _onSignedIn;
     if (after != null) {
       unawaited(after().catchError((Object e, StackTrace st) => debugPrint('PasswordAuthClient: after sign-in: $e $st')));

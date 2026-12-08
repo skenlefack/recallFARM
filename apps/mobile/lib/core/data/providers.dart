@@ -210,6 +210,13 @@ final alertsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
 
 final pendingSyncProvider = Provider<int>((ref) => ref.watch(syncEngineProvider).pending);
 
+/// Entries typed on this phone and not accepted by the server yet: pending + held (revue B1). For the sign-out warning
+/// and the update screen: held entries are lost by a sign-out too.
+final unsentSyncProvider = Provider<int>((ref) {
+  final sync = ref.watch(syncEngineProvider);
+  return sync.pending + sync.held;
+});
+
 // ---------------------------------------------------------------------------
 // Services for the screens, lot P1.4 mobfin (lib/core/README.md). Built from the singletons above: main.dart has
 // nothing to wire. Widget tests override them with fakes.

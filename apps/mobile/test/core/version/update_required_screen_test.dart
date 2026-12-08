@@ -19,18 +19,27 @@ import 'package:recallfarm/core/widgets/common.dart';
 import '../../widgets/harness.dart';
 import '../memory_db.dart';
 
+/// FakeSync with the held entries of MS-03 (unsentSyncProvider = pending + held).
+class _Sync extends FakeSync {
+  int _held = 0;
+  @override
+  int get held => _held;
+  @override
+  set held(int v) => _held = v;
+}
+
 /// MS-05 : ecran « Mettez a jour » (fr/en, AA), ouvert PAR-DESSUS l'ecran courant :
 /// une saisie en cours et la file locale ne sont jamais perdues.
 void main() {
   late VersionGate gate;
-  late FakeSync sync;
+  late _Sync sync;
   late List<Uri> opened;
   var openResult = true;
 
   setUp(() {
     RfType.useBundledFonts = false;
     gate = VersionGate(currentVersion: AppVersion.current);
-    sync = FakeSync();
+    sync = _Sync();
     opened = [];
     openResult = true;
   });
@@ -90,7 +99,9 @@ void main() {
   testWidgets('French texts, versions and the number of entries kept on the phone; AA guidelines', (t) async {
     final handle = t.ensureSemantics();
     await gate.require(minVersion: '9.0.0');
-    sync.pending = 3;
+    sync
+      ..pending = 2
+      ..held = 1; // revue B1: held entries are on the phone too
     await pumpApp(t, testRouter(initial: updateRequiredPath));
     expect(find.text('Mettez à jour RecallFarm'), findsOneWidget);
     expect(find.text('Vos saisies restent sur ce téléphone. Rien n’est perdu.'), findsOneWidget);

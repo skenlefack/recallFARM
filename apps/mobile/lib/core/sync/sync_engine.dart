@@ -88,6 +88,10 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   /// Entries held because their farm or the account is read-only (MS-03, MS-06): kept, not sent, not counted in
   /// [pending]; released by [rightsChanged].
   int held = 0;
+
+  /// Everything typed on this phone and not accepted by the server yet: [pending] + [held]. The sign-out warning and
+  /// the update screen count this (revue B1), never [pending] alone.
+  int get unsent => pending + held;
   int conflictsMerged = 0;
 
   Timer? _timer;
@@ -208,14 +212,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   /// The server answered « retry later » for [busyAlertAfter] in a row.
   bool get serverBusy => phase == SyncPhase.busy;
 
-  /// A queued action is given up (marked rejected, visible and resendable from
-  /// Settings) only when the API answered it with another 5xx (500, 502, 504...)
-  /// at least this many times AND for at least [actionGiveUpAfter] since the
-  /// first of them. 503 and 409 SYNC-BUSY (« retry later ») never count: a
-  /// server outage never loses a farmer's action (orchestrator decision).
-  static const int maxActionAttempts = 8;
-  static const Duration actionGiveUpAfter = Duration(hours: 24);
-
+  /// Key of the first 5xx of a queued action, written by earlier versions (cleared when the action passes).
   static String _firstFailureKey(int seq) => 'outbox.first_failure.$seq';
 
   /// Resource of a queued call (`/reminders/r1/confirm` -> `/reminders/r1`): the
@@ -613,15 +610,8 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
           continue;
         }
         if ((e.status ?? 500) >= 500) {
-          final now = _clock();
-          if (a.attempts == 0) await db.setKv(_firstFailureKey(a.seq), now.toUtc().toIso8601String());
-          final first = DateTime.tryParse(await db.getKv(_firstFailureKey(a.seq)) ?? '') ?? now;
-          if (a.attempts + 1 >= maxActionAttempts && now.difference(first) >= actionGiveUpAfter) {
-            await db.markRejected(a.seq, S(session.language).t('action_gave_up', {'n': a.attempts + 1}));
-            await db.setKv(_firstFailureKey(a.seq), null);
-            continue;
-          }
-          await db.markAttempt(a.seq, '${e.status} ${e.code}');
+          // Revue A5: a server failure is never a verdict on the farmer's action: kept, never counted nor given up,
+          // retried at the next cycles (with the back-off of the cycle); the later calls of the resource wait.
           blocked.add(resource);
           deferred ??= e;
           continue;

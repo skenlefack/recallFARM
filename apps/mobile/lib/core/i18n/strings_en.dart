@@ -516,6 +516,7 @@ const Map<String, String> kStringsEn = {
   'auth_login_invalid': 'Wrong identifier or password. No password yet? Use « Forgot password ».',
   'auth_identifier_invalid': 'Enter a number with its country code (+…) or an e-mail address.',
   'auth_password_required': 'Enter your password.',
+  'auth_password_too_long': 'Password too long: 128 characters at most.',
   'auth_email_invalid': 'This e-mail address is not valid.',
   'provisional_write_closed': 'The time to record without an account is over. Sign in to keep recording. Your data stays on the phone.',
   'read_only_blocked': 'Your data stays visible. Pay to keep adding entries.',

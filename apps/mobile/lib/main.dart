@@ -39,6 +39,7 @@ Future<void> main() async {
   late final SyncEngine sync;
   final api = ApiClient(
     tokens: tokens,
+    readOnlyEvents: ReadOnlyEvents.shared, // the instance of the shell and of readOnlyEventsProvider
     onServerTime: (t) => unawaited(entitlements.recordServerTime(t)),
     onSessionExpired: () => debugPrint('session expired: OTP needed at next online action'),
   )..language = session.language;
