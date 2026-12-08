@@ -498,7 +498,10 @@ test('essai (revue m5) : sources alignees sur le code (email_verify, otp_verify,
   const t = F['x-trial-start'];
   assert.deepEqual(t.triggers.map((x) => x.source), ['email_verify', 'otp_verify', 'me_trial']);
   assert.match(t.sources, /trial_grants\.source/);
-  assert.match(F['x-signup-routes'].one_pending_per_address, /Une seule demande vivante par adresse/);
+  assert.match(F['x-signup-routes'].one_link_per_request, /Chaque demande a son propre lien/);
+  assert.match(F['x-signup-routes'].one_link_per_request, /mot de passe/);
+  assert.match(F['x-public-page'].after_signup, /AUTH-SIGNUP-PASSWORD/);
+  assert.match(F['x-register-rate-limits'].per_email, /OPS-02/);
   assert.match(F['x-signup-routes'].login_pending, /401 identique/);
   assert.match(F['x-public-page'].after_signup, /action apercu/);
   assert.match(F['x-public-page'].after_signup, /jamais de confirmation sans clic/);
