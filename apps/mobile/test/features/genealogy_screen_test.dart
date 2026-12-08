@@ -41,7 +41,7 @@ Future<void> _pump(WidgetTester t, Widget w, Rig r) =>
 
 void main() {
   testWidgets('without the genealogie entitlement the screen is locked', (t) async {
-    await _pump(t, const GenealogyScreen(), _rig(ent: EntitlementState.free));
+    await _pump(t, const GenealogyScreen(), _rig(ent: EntitlementState.none));
     await t.pump(const Duration(milliseconds: 300));
     expect(find.text('Simuler une saillie'), findsOneWidget);
     expect(find.text('Choisir'), findsNothing);

@@ -245,7 +245,7 @@ class FakeConnectivity extends ChangeNotifier implements ConnectivityService {
 }
 
 class FakeEntitlements extends ChangeNotifier implements EntitlementsService {
-  FakeEntitlements([EntitlementState? s]) : _state = s ?? EntitlementState.free;
+  FakeEntitlements([EntitlementState? s]) : _state = s ?? EntitlementState.unsynced;
   final EntitlementState _state;
   final List<Map<String, dynamic>?> updates = [];
 

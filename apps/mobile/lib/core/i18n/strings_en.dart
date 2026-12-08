@@ -511,6 +511,8 @@ const Map<String, String> kStringsEn = {
   'born_f': 'born {y}',
   'plan_pro': 'Pro',
   'plan_institution': 'Institution',
+  'plan_none': 'No plan',
+  'read_only_blocked': 'Your data stays visible. Pay to keep adding entries.',
   'price_on_request': 'On quote',
   'your_plan': 'Your plan',
   'choose_plan': 'Choose {plan}',
