@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mockTransport } from '../mocks/server';
-import { MOCK_LEGAL_VERSION, liveLinks, resetSignup } from '../mocks/signup';
+import { MOCK_LEGAL_VERSION, NO_PROOF_ACCOUNT, liveLinks, resetSignup } from '../mocks/signup';
 import { buildBody, signupErrorText, type SignupForm } from '../pages/public/Signup';
 import { checkShape, type Json } from '../test/schemaCheck';
 import { ApiError, setTransport } from './client';
@@ -149,6 +149,8 @@ describe('corps d’erreur du mock', () => {
       ['InvalidCredentialsErrorView', await raw('POST', '/v1/auth/login', { identifier: 'nobody@exemple.cm', password: 'x' }), 401],
       // demande en attente avec le bon mot de passe : 401 identique (aucun oracle, jamais de session)
       ['InvalidCredentialsErrorView', await raw('POST', '/v1/auth/login', { identifier: 'awa@exemple.cm', password: 'une phrase facile' }), 401],
+      // compte existant sans aucune preuve, mot de passe juste : 403
+      ['EmailUnverifiedErrorView', await raw('POST', '/v1/auth/login', { identifier: NO_PROOF_ACCOUNT, password: 'demo-motdepasse' }), 403],
     ];
     for (const [name, r, status] of cases) {
       expect(r.status, name).toBe(status);

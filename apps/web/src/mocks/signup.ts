@@ -6,12 +6,15 @@
  * Les demandes survivent au rechargement (sessionStorage) : le lien du message s'ouvre dans une nouvelle page.
  */
 import { addDays, today } from './db';
+import { DEMO_PASSWORD } from './demo';
 
 type Ctx = { body: unknown; query?: URLSearchParams };
 type On = (method: string, pattern: string, h: (ctx: Ctx, p: Record<string, string>) => unknown, auth?: boolean) => void;
 type HttpErrorCtor = new (status: number, code: string, message: string, fields?: Record<string, string>, details?: Record<string, unknown>) => Error;
 
 export const TRIAL_DAYS = 5;
+/** Compte de demonstration sans aucune preuve (mode mock et tests) : mot de passe DEMO_PASSWORD. */
+export const NO_PROOF_ACCOUNT = 'sans-preuve@exemple.cm';
 const KEY = 'mock-signup-v2';
 
 interface Pending {
@@ -68,11 +71,13 @@ const LEGAL: Record<string, { title: string; summary: string; body: string }> = 
 export const MOCK_LEGAL_VERSION = '2026-12';
 
 /** Connexion d'un compte cree par l'inscription (appelee par la route /auth/login du mock). null = pas un compte d'inscription. */
-export function signupLogin(identifier: string, password: string): { status: 'ok'; id: string } | { status: 'bad' } | null {
+export function signupLogin(identifier: string, password: string): { status: 'ok'; id: string } | { status: 'bad' } | { status: 'unverified' } | null {
   const s = load();
   const id = identifier.toLowerCase();
   const acc = s.accounts.find((a) => a.email === id || a.phone === identifier);
   if (acc) return acc.password === password ? { status: 'ok', id: acc.id } : { status: 'bad' };
+  // Compte de demonstration existant mais sans aucune preuve (ni adresse ni numero) : mot de passe juste -> 403 AUTH-EMAIL-UNVERIFIED.
+  if (id === NO_PROOF_ACCOUNT) return password === DEMO_PASSWORD ? { status: 'unverified' } : { status: 'bad' };
   // Une demande en attente (lien non clique) n'a aucune ligne users : meme 401 qu'un compte inconnu (aucun oracle).
   return null;
 }
