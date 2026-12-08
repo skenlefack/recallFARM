@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash, createHmac, randomBytes, randomInt } from 'crypto';
 import { DataSource, EntityManager, IsNull } from 'typeorm';
 import { TokenService } from '../common/auth';
@@ -12,6 +12,7 @@ import { MessagingService } from '../notifications/messaging.service';
 import type { Resolved } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
 import { checkOtpIp, OtpAbuseLimits, takeNewNumberBudget } from './otp-abuse';
+import { TRIAL_STARTER, TrialStarter } from './trial-starter';
 import { UsersService } from './users.service';
 
 const OTP_TTL_MS = 10 * 60_000; // RG-AUT-01
@@ -56,6 +57,8 @@ export class AuthService {
     private readonly params: ParamsService,
     private readonly users: UsersService,
     private readonly metrics: MetricsService,
+    /** Essai (BB-01, ADR-018) : ecrit dans la transaction qui cree ou prouve le compte ; absent (branche isolee) = compte sans essai. */
+    @Optional() @Inject(TRIAL_STARTER) private readonly trial?: TrialStarter,
   ) {}
 
   private hash(phone: string, code: string): string {
@@ -259,12 +262,21 @@ export class AuthService {
     await repo.save(otp);
     let user = existing ?? users.create({ phone, country, account_status: 'actif' });
     if (user.account_status === 'cloture' || user.account_status === 'suspendu') throw Errors.forbidden('Compte inactif');
+    // Account created by this code, or first proof of the number of an invited / imported account (BE-02): the trial is asked once, in the
+    // transaction that writes the proof (its fingerprint is then the number's, a proven identifier). A later code never asks again.
+    const firstProof = !existing || !existing.phone_verified_at;
     user.otp_verified = true;
     // The code proves the number (D-13): same meaning as the back-fill of migration 025, kept for the accounts created after it.
     user.phone_verified_at = user.phone_verified_at ?? new Date();
     if (user.account_status === 'provisoire' || user.account_status === 'verifie') user.account_status = 'actif';
     user.last_active_at = new Date();
-    user = await users.save(user);
+    const toSave = user;
+    user = await this.ds.transaction(async (em) => {
+      const saved = await em.getRepository(User).save(toSave);
+      // startTrial never refuses an account for eligibility (outcome only): logging in is never blocked by the trial.
+      if (firstProof && this.trial) await this.trial.startTrial({ id: saved.id, phone: saved.phone, email: saved.email, country: saved.country }, 'otp_verify', em);
+      return saved;
+    });
 
     // `provisional_user_id` is accepted for compatibility with the clients but never acted upon (revue securite v5 B1):
     // an identifier is no proof of possession, so no account is ever merged into the one that just logged in. The accounts created
