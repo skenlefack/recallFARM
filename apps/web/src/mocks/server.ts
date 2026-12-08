@@ -6,6 +6,7 @@ import type { Transport } from '../api/client';
 import type { PackContent, PackObject, ProtocolSimulation, ReconciliationReport, Reminder } from '../api/types';
 import { DEMO_PASSWORD } from './demo';
 import { registerAggregatorRoutes } from './aggregators';
+import { registerSignupRoutes, signupLogin } from './signup';
 import { acceptedSpeculations, adoptionShare, defaultDisease, filiereOfAlias, mockFilieres } from './filieres';
 import {
   ORG_ID,
@@ -141,7 +142,14 @@ on('POST', '/auth/login', ({ body }) => {
   const id = String(b?.identifier ?? '');
   if (!id || !b?.password) throw new HttpError(422, 'VALIDATION_ERROR', 'Identifiant et mot de passe requis.', { identifier: 'requis', password: 'requis' });
   if ((mockFails.get(id) ?? 0) >= 5) throw rule(429, 'RATE_LIMITED', 'Trop d’essais.', 'AUTH-RATE', { retry_after_s: 30 });
-  const u = users.find((x) => x.phone === id);
+  const su = signupLogin(id, b.password);
+  if (su?.status === 'ok') {
+    const acc = { id: su.id, phone: '', name: '', language: 'fr', platform_roles: [], memberships: [], farms: [], plan: 'pro' } as MockUser;
+    const t = issue(acc);
+    return { access_token: t.access, refresh_token: t.refresh, token_type: 'Bearer', expires_in: 900, user: { id: su.id } };
+  }
+  if (su?.status === 'unverified') throw rule(403, 'FORBIDDEN', 'Adresse non confirmée.', 'AUTH-EMAIL-UNVERIFIED');
+  const u = su ? undefined : users.find((x) => x.phone === id);
   if (!u || b.password !== MOCK_PASSWORD) {
     mockFails.set(id, (mockFails.get(id) ?? 0) + 1);
     throw rule(401, 'UNAUTHENTICATED', 'Identifiant ou mot de passe incorrect.', 'AUTH-INVALID-CREDENTIALS');
@@ -562,6 +570,7 @@ on('POST', '/admin/payments/:id/manual-refund', ({ user, body }, p) => {
 /* ------------------------------------------- agregateurs de paiement */
 
 registerAggregatorRoutes(on, HttpError, platformRole);
+registerSignupRoutes(on, HttpError);
 
 /* ----------------------------------------------------- import / export */
 

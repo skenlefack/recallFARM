@@ -22,11 +22,12 @@ export function forgetFragmentToken(): void {
 }
 
 export const RESET_PATH = '/compte/nouveau-mot-de-passe';
+export const CONFIRM_PATH = '/compte/confirmer';
 
 /**
- * A appeler dans main.tsx AVANT createRoot : sur la page de reinitialisation, capte et efface le fragment pour que le routeur
+ * A appeler dans main.tsx AVANT createRoot : sur la page de reinitialisation ou de confirmation, capte et efface le fragment pour que le routeur
  * (et tout code charge ensuite) ne voie jamais `#t=`. Le jeton reste en memoire du module (lecture unique par la page).
  */
 export function captureLinkTokenAtBoot(): void {
-  if (window.location.pathname === RESET_PATH) takeFragmentToken();
+  if (window.location.pathname === RESET_PATH || window.location.pathname === CONFIRM_PATH) takeFragmentToken();
 }
