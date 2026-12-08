@@ -211,8 +211,14 @@ test('journal e-mail (M1, m1, m2) : IN-EM-01bis ecrit NULL apres 030, retour dan
   assert.match(m.down, /recipient_phone = '\*\*\*'/);
   assert.match(m.down, /aucune jointure sur users\.phone/);
   assert.doesNotMatch(m.down, /users\.phone \(jointure/);
-  assert.match(m.rollback_order, /1\) revenir au code d'AVANT IN-EM-01bis/);
-  assert.match(m.rollback_order, /2\) PUIS seulement down de 030/);
+  assert.match(m.rollback_order, /A = code avec 030 SANS IN-EM-01bis/);
+  assert.match(m.rollback_order, /B = code avec IN-EM-01bis/);
+  assert.match(m.rollback_order, /arreter l'API/);
+  assert.match(m.rollback_order, /service migrate avec l'image A : node dist\/scripts\/revert\.js/);
+  assert.match(m.rollback_order, /jamais une image anterieure a 030/);
+  assert.match(m.up, /channel = 'email' ET recipient_phone = '\*\*\*'/);
+  assert.match(m.indexes, /range aussi les NULL/);
+  assert.doesNotMatch(m.indexes, /n'y entrent pas/);
   assert.match(SPEC.listing_note, /peut etre null/);
   assert.match(SPEC.listing_note, /'\*\*\*'/);
   const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4-email.md'), 'utf8');
