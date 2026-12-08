@@ -801,8 +801,15 @@ IN-EM-02 ; aucun rappel par e-mail en production avant SEC-EM-01, BE-EM-03 et la
       `docker compose up -d api` (l'ancienne et la nouvelle valeur passent) ;
    3. chez Postmark, mettre la nouvelle valeur dans l'en-tête des deux webhooks (outbound et rappels) ;
    4. retirer `previous_value` de `providers.json` et la variable `POSTMARK_WEBHOOK_TOKEN_PRECEDENT`, puis `docker compose up -d api`.
-   En production, chaque secret entrant (valeur, valeur précédente) doit faire 32 caractères au moins : sinon l'API refuse de démarrer
+   En production, chaque jeton entrant (valeur, valeur précédente) doit faire 32 caractères au moins : sinon l'API refuse de démarrer
    (« secret entrant trop court », avec l'emplacement, jamais la valeur).
+
+**Avant toute mise à jour de l'API (règle des 32 caractères, contre-revue IN-EM-01)** : une API qui refuse de démarrer après une mise à
+jour est un incident. Vérifier d'abord, sur le serveur, la longueur de chaque jeton `inbound_auth` de type `header` ou `query` de
+`providers.json` (valeur ou variable `${env:}` de `connectors.env`, avec `previous_value`) : 32 caractères au moins, sinon le remplacer
+(`openssl rand -hex 32`) chez le fournisseur ET dans `connectors.env` avant la mise à jour. Une clé HMAC (`secret`) plus courte ne bloque
+pas : avertissement « clé HMAC entrante courte » dans `docker compose logs api`. Si l'API refuse quand même de démarrer : revenir à l'image
+précédente (§ retour arrière), corriger le jeton, redéployer. Vérifié en production le 2026-12-09 : aucun connecteur n'y a d'`inbound_auth`.
 
 **Retour arrière** : remettre le bloc `connectors.postmark` du modèle 1.0.0 (`git show <tag précédent>:infra/providers/modeles/postmark.json`)
 puis `docker compose up -d api` : tout repart sur `outbound`, les accusés reçoivent 404 (Postmark ne les retente pas) ; supprimer les webhooks

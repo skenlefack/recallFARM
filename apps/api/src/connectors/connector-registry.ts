@@ -1,4 +1,5 @@
 import { isProductionEnv } from '../common/env';
+import { Logger } from '@nestjs/common';
 import { readFileSync } from 'fs';
 import { ConnectorHttp, FetchFn } from './connector-http';
 import { ConnectorSpec, ProvidersConfig } from './connector.types';
@@ -19,9 +20,14 @@ export function parseProvidersConfig(json: string, env: NodeJS.ProcessEnv = proc
   const cfg = raw as ProvidersConfig;
   const missing = missingEnv(cfg, env);
   if (missing.length) throw new ConnectorConfigError(`${source} : variables d'environnement absentes : ${missing.join(', ')}`);
-  // Production: an inbound secret a caller could guess is refused (development keeps short test values).
-  const weak = isProductionEnv(env) ? weakInboundSecrets(cfg, env) : [];
-  if (weak.length) throw new ConnectorConfigError(`${source} : secret entrant trop court (${MIN_INBOUND_SECRET} caracteres au moins) : ${weak.join(', ')}`);
+  // Production: one of OUR inbound tokens a caller could guess is refused; a short HMAC key (imposed by the provider) only warns.
+  // Development keeps short test values.
+  if (isProductionEnv(env)) {
+    const weak = weakInboundSecrets(cfg, env);
+    if (weak.tokens.length) throw new ConnectorConfigError(`${source} : secret entrant trop court (${MIN_INBOUND_SECRET} caracteres au moins) : ${weak.tokens.join(', ')}`);
+    if (weak.hmac_keys.length)
+      new Logger('Connectors').warn(`${source} : cle HMAC entrante courte (moins de ${MIN_INBOUND_SECRET} caracteres, imposee par le fournisseur ?) : ${weak.hmac_keys.join(', ')}`);
+  }
   return cfg;
 }
 

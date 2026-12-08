@@ -42,12 +42,15 @@
 
 ### Revue IN-EM-01 (mineurs)
 - `GET /v1/connectors/{name}/dlr?channel=email` repond 404 (accuses e-mail en POST seulement).
-- Production : un secret `inbound_auth` (valeur, `previous_value`, cle HMAC) de moins de 32 caracteres bloque le demarrage.
+- Production : un jeton `inbound_auth` `header` ou `query` (valeur, `previous_value`) de moins de 32 caracteres bloque le demarrage ;
+  une cle HMAC plus courte (imposee par le fournisseur) donne seulement un avertissement au demarrage (contre-revue IN-EM-01).
 - `inbound_auth.previous_value` (header, query) : seconde valeur acceptee pendant une rotation.
 - Accuse sans message correspondant : une ligne de journal (avertissement), reponse inchangee.
 
 ### A verifier avant la mise a jour
-- Production : verifier que les secrets `inbound_auth` des connecteurs de `providers.json` font 32 caracteres au moins (sinon refus de demarrer).
+- Production : AVANT la mise a jour, verifier que les jetons `inbound_auth` `header`/`query` de `providers.json` font 32 caracteres au moins
+  (sinon l'API refuse de demarrer : incident ; runbook docs/DEPLOIEMENT.md §8.1.1). Verifie en production le 2026-12-09 : aucun connecteur
+  n'y a d'`inbound_auth`.
 - Avec le bloc Postmark 1.1.0, l'API refuse de demarrer sans `POSTMARK_WEBHOOK_TOKEN` et `POSTMARK_REMINDER_STREAM` (`connectors.env`) ; creer
   le flux et les webhooks chez Postmark : docs/DEPLOIEMENT.md §8.1.1. Un bloc 1.0.0 continue de marcher (tout sur `outbound`, accuses e-mail 404).
 - Aucune migration : `outbound_messages.status` n'a pas de CHECK.
