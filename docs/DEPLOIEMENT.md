@@ -642,6 +642,10 @@ sauvegarde longue durée sans que le propriétaire du produit le sache. Vérifie
 L'API refuse de démarrer en production sans `TRIAL_HASH_PEPPER` valide (base64 strict, 32 octets au moins, pas une valeur d'exemple) : c'est lui qui rend
 les empreintes d'essai (un essai par numéro et par adresse) illisibles sans lui. `check-env.sh` applique les mêmes règles **avant** tout arrêt de l'API
 et nomme la variable et la raison, jamais la valeur. `deploy.sh` ne génère **pas** le poivre : c'est une étape manuelle, une seule fois par serveur.
+Les deux scripts lisent `.env` comme docker compose : une définition indentée, `export TRIAL_HASH_PEPPER=...`, des espaces autour du `=`, des guillemets ou
+une fin de ligne CRLF sont vus. Une variable `TRIAL_HASH_*` définie **deux fois** est refusée (compose prendrait la dernière) : n'en garder qu'une, celle du
+coffre. Seul `NODE_ENV` égal à `development` ou `test` (espaces retirés, casse ignorée) dispense du poivre, comme l'API (`common/env.ts`) ; `prod`, `staging`,
+`Production`, vide ou absent = production.
 
 1. **Sur le serveur, une fois, avant de lancer `deploy.sh`** : `cd ~/recallfarm && bash infra/deploy/infomaniak/ensure-trial-pepper.sh .env`.
    Il crée `TRIAL_HASH_PEPPER` (48 octets aléatoires) et `TRIAL_HASH_KEY_ID=k1` s'ils manquent, après une copie `.env.bak-<date>` (0600), et n'affiche

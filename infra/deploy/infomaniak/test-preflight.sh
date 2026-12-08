@@ -65,9 +65,12 @@ mv "$WORK/srv/.env.off" "$WORK/srv/.env"
 run "docker en erreur (ps --filter / volume ls) : refus" 1 "Echec SSH, docker" FAKE_DOCKER_FAIL=1
 run "PRODUCTION : conteneurs + recallfarm_pgdata + postgres en marche : OK" 0 "peut s.appliquer" FAKE_PROJ_CTN=abc FAKE_VOLS=recallfarm_pgdata FAKE_PS_ALL=abc FAKE_PS_RUN=abc
 run "volume recree a la main (sans labels, nom par defaut), sans conteneur : refus" 1 "Volume pgdata present" FAKE_PS_ALL= FAKE_PS_RUN= FAKE_VOL_INSPECT_OK=1 FAKE_VOL_NAME=recallfarm_pgdata
-printf "PGDATA_VOLUME='vol_deb12' # migration
-" > "$WORK/srv/.env"
+printf "PGDATA_VOLUME='vol_deb12' # migration\r\n" > "$WORK/srv/.env"
 run ".env avec CR et commentaire de fin de ligne : volume vu" 1 "Volume pgdata present" FAKE_PS_ALL= FAKE_PS_RUN= FAKE_VOL_INSPECT_OK=1
+# CRLF seul, sans commentaire qui masquerait le CR (OPS-V2-01 B3 : le \r de tr -d avait ete perdu dans deploy.sh) : volume vu sous son nom exact
+printf 'PGDATA_VOLUME=vol_deb12\r\n' > "$WORK/srv/.env"
+[ "$(tr -cd '\r' < "$WORK/srv/.env" | wc -c)" = 1 ] || { echo "FAIL le .env de test n'a pas de CR"; FAIL=1; }
+run ".env CRLF sans commentaire : volume vol_deb12 vu (CR retire)" 1 "Volume pgdata present" FAKE_PS_ALL= FAKE_PS_RUN= FAKE_VOL_INSPECT_OK=1
 : > "$WORK/srv/.env"
 # Cas du volume : pgdata present SANS conteneur postgres (apres un down ou un rm) = refus ; detecte par les labels compose OU par PGDATA_VOLUME du .env.
 run "volume pgdata (labels) sans conteneur : refus"   1 "Volume pgdata present" FAKE_PS_ALL= FAKE_PS_RUN= FAKE_VOLS=recallfarm_pgdata

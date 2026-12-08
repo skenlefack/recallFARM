@@ -84,8 +84,7 @@ have=0
 if cd "$REMOTE_DIR" 2>/dev/null && [ -f .env ] && [ -f docker-compose.yml ] && [ -f infra/deploy/infomaniak/docker-compose.infomaniak.yml ]; then have=1; fi
 # Volume nomme par PGDATA_VOLUME du .env (CR, guillemets et commentaire de fin de ligne retires) ; a defaut le volume par defaut du compose. Inspecte meme sans
 # fichiers et sans labels : un volume recree a la main (restauration) doit etre vu.
-V="$(sed -n 's/^PGDATA_VOLUME=//p' "$REMOTE_DIR/.env" 2>/dev/null | tail -1 | tr -d "'\"
-" | sed 's/[[:space:]]*#.*$//')"
+V="$(sed -n 's/^PGDATA_VOLUME=//p' "$REMOTE_DIR/.env" 2>/dev/null | tail -1 | tr -d "'\"" | tr -d $'\r' | sed 's/[[:space:]]*#.*$//')"
 V="${V:-${P}_pgdata}"
 if docker volume inspect "$V" >/dev/null 2>&1; then vols="$vols $V"; fi
 vols="$(echo $vols)"
