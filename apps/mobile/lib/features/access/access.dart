@@ -39,20 +39,24 @@ final farmDoneCheckProvider = Provider<WriteCheck>((ref) {
   return ref.watch(writeGateProvider).checkFarm(farm, userId: userId, action: WriteActions.reminderDone);
 });
 
-/// Runs [write]; a refusal of the gate ([ReadOnlyException]: nothing was written nor queued) shows the read-only
-/// message instead of an uncaught error. Returns true when the write went through.
+/// Runs [write] through the central read-only signal of the socle (`readOnlyEventsProvider.run`): a refusal of the
+/// local gate ([ReadOnlyException], nothing written nor queued) or a 403 SUB-READ-ONLY of a direct call is announced
+/// there and shown here as the read-only message instead of an uncaught error. Returns true when the write went
+/// through. The snack bar replaces the current one: with the socle's `ReadOnlyListener` also mounted, one message
+/// is visible.
 Future<bool> guardWrite(BuildContext context, Future<void> Function() write) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final message = context.tr('read_only_blocked');
-  try {
-    await write();
-    return true;
-  } on ReadOnlyException {
+  final events = ProviderScope.containerOf(context, listen: false).read(readOnlyEventsProvider);
+  final before = events.count;
+  await events.run(write);
+  if (events.count == before) return true;
+  final key = events.last?.messageKey ?? 'read_only_blocked';
+  if (context.mounted) {
     messenger
       ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-    return false;
+      ..showSnackBar(SnackBar(content: Text(context.tr(key))));
   }
+  return false;
 }
 
 /// Trial banner (« Essai gratuit jusqu'au {last_day} inclus ») or read-only banner, for the active farm; nothing in
