@@ -119,7 +119,7 @@ test('alerte critique (Q-D14-01, PO 2026-12-08) : push + tous les canaux externe
 });
 
 test('revue D-14 B-1 (PO 2026-12-08) : consentement aux rappels exige pour l e-mail, registre T-03 et transfert Postmark ecrits', () => {
-  assert.match(SPEC.contact.usable_email, /consentement aux rappels accorde \(portee messages_sms/);
+  assert.match(SPEC.contact.consent, /conditionne l'e-mail ET le SMS/);
   assert.match(SPEC.contact.consent, /D-14 point 4/);
   assert.match(SPEC.contact.consent, /Postmark/);
   assert.match(SPEC.contact.transfer, /feu vert ecrit du PO/);
@@ -131,7 +131,7 @@ test('revue D-14 B-1 (PO 2026-12-08) : consentement aux rappels exige pour l e-m
   assert.match(d11, /AUCUN e-mail\s+reel ne part avant le feu vert ecrit du PO/, 'texte d origine de D-11 point 14 garde');
   const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4-email.md'), 'utf8');
   for (const id of ['SEC-EM-01 | securite-conformite', 'BE-EM-03 | backend-elevage', 'IN-EM-02 | integrations', 'IOT-EM-01 | iot-edge']) assert.ok(lot.includes(`| ${id} |`), id);
-  assert.match(lot, /Aucun rappel par e-mail en production avant SEC-EM-01 et BE-EM-03/);
+  assert.match(lot, /Aucun rappel par e-mail, et aucun changement des SMS de rappel \(filtre du consentement\), en production avant/);
   const req = readFileSync(resolve(ROOT, 'docs/plan/requests.md'), 'utf8');
   assert.match(req, /re-informer/);
   assert.match(req, /notifications\.scheduler\.ts/);
@@ -155,4 +155,31 @@ test('revue D-14 M-3, m2, m3, m5 : plafond d e-mails, flux Postmark separe, volu
   assert.match(lot.split('\n').find((l) => l.startsWith('| IN-EM-01 |')), /POSTMARK_REMINDER_STREAM/);
   const md = readFileSync(resolve(ROOT, 'packages/params/ENGINES.md'), 'utf8');
   assert.ok(md.includes('Dart imposait `app` en tête'), 'm4 : ecart app cite');
+});
+
+test('contre-revue D-14 (A-1, m-a, m-b) : consentement = filtre de l ordonnanceur sur tous les canaux externes, Q-D14-04 avant toute coupure, alerte critique alignee, departage stable du plafond', () => {
+  const s = SPEC.scheduler;
+  assert.match(s.consent_filter, /retire TOUS les canaux externes/);
+  assert.match(s.consent_filter, /il ne reste que app/);
+  assert.match(s.consent_filter, /pas une entree de notificationPlan/);
+  assert.match(s.consent_filter, /Aucun vecteur change/);
+  assert.match(s.consent_filter, /Q-D14-04/);
+  assert.doesNotMatch(SPEC.contact.usable_email, /consentement aux rappels accorde/, 'le consentement n est plus melange a l adresse');
+  assert.match(SPEC.engine.inputs.contact, /N'EST PAS une entree du moteur/);
+  for (const c of DP.cases) assert.deepEqual(Object.keys(c.contact ?? {}).filter((k) => k !== 'email_verified'), [], `${c.name} : aucune autre entree de contact`);
+  assert.match(SPEC.production_guard, /Q-D14-04/);
+  assert.match(SPEC.production_guard, /SMS de rappel/);
+  assert.match(SPEC.alerts.legal_basis, /interet legitime/);
+  assert.match(SPEC.alerts.legal_basis, /meme regle pour les deux canaux/);
+  assert.match(SPEC.alerts.legal_basis, /jamais un seul/);
+  assert.match(s.email_cap, /priorite \(haute avant normale\), puis date due croissante, puis reminder_id croissant/);
+  const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4-email.md'), 'utf8');
+  const row = (id) => lot.split('\n').find((l) => l.startsWith(`| ${id} |`));
+  assert.match(lot, /\| E5 \|/);
+  assert.match(row('DI-EM-02'), /LECTURE SEULE/);
+  assert.match(row('IN-EM-02'), /\*\*plafond\*\*/);
+  assert.match(row('IN-EM-02'), /Q-D14-04/);
+  assert.match(row('SEC-EM-01'), /base legale de l'alerte critique/);
+  const q = readFileSync(resolve(ROOT, 'docs/plan/questions.md'), 'utf8');
+  assert.match(q, /\| Q-D14-04 \|/);
 });
