@@ -39,8 +39,18 @@ export interface RegisterAccepted {
   dev_link?: string;
 }
 
+/** Apercu d'un lien (action `apercu`, sans consommation) : de quoi reconnaitre sa propre demande. */
+export interface LinkPreview {
+  purpose: 'inscription' | 'changement_adresse';
+  /** Indicatif, points, deux derniers chiffres. */
+  phone_masked: string;
+  name_initial: string | null;
+  /** Date-heure UTC de la demande. */
+  requested_at: string;
+}
+
 export interface EmailVerified {
-  status: 'compte_cree' | 'adresse_confirmee';
+  status: 'compte_cree' | 'adresse_confirmee' | 'demande_refusee';
   trial: 'essai_demarre' | 'essai_deja_utilise' | 'essai_indisponible' | null;
   /** YYYY-MM-DD, fuseau du pays : dernier jour inclus de l'essai (null hors essai_demarre). */
   trial_last_day: string | null;
@@ -86,7 +96,10 @@ export const signupApi = {
   countries: () => http.get<{ data: Country[] }>('/countries', undefined, noAuth),
   legalText: (type: LegalText['type'], lang: 'fr' | 'en') => http.get<LegalText>('/legal/texts', { type, lang }, noAuth),
   register: (b: RegisterRequest) => http.post<RegisterAccepted>('/auth/register', b, noAuth),
-  verifyEmail: (token: string) => http.post<EmailVerified>('/auth/email/verify', { token }, noAuth),
+  /** Jamais de confirmation sans clic : l'apercu ne consomme pas le lien, confirmer exige le mot de passe choisi, refuser ne cree rien. */
+  previewLink: (token: string) => http.post<LinkPreview>('/auth/email/verify', { token, action: 'apercu' }, noAuth),
+  confirmLink: (token: string, password: string) => http.post<EmailVerified>('/auth/email/verify', { token, action: 'confirmer', password }, noAuth),
+  refuseLink: (token: string) => http.post<EmailVerified>('/auth/email/verify', { token, action: 'refuser' }, noAuth),
   resend: (identifier: string) => http.post<LinkSent>('/auth/email/resend', { identifier }, noAuth),
   /** Revoque le jeton de rafraichissement cote serveur (tache de fond a la deconnexion). */
   logout: (refreshToken: string) => http.post<unknown>('/auth/logout', { refresh_token: refreshToken }, noAuth),

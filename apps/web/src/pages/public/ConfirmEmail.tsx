@@ -1,17 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ApiError } from '../../api/client';
-import { signupApi, type EmailVerified } from '../../api/signup';
+import { signupApi, type EmailVerified, type LinkPreview } from '../../api/signup';
 import { waitText } from '../../lib/authI18n';
 import { forgetFragmentToken, takeFragmentToken } from '../../lib/fragmentToken';
 import { getLocale, t } from '../../lib/i18n';
 import { ensureSignupTexts } from '../../lib/i18n-signup';
 import { rateLimit } from '../../lib/rateLimit';
 import { useCountdown } from '../../lib/useCountdown';
-import { SiteFooter, SiteHeader, useDocumentTitle } from './SiteChrome';
+import { useDocumentTitle } from './SiteChrome';
+import { SiteCardPage } from './SiteCard';
 
-import '../../styles/signup.css';
 ensureSignupTexts();
 
 /** Date metier YYYY-MM-DD du fuseau du pays, affichee sans decalage d'heure (midi local : jamais de bascule de jour). */
@@ -28,6 +28,7 @@ function appUrl(): string | null {
 
 type Outcome =
   | { kind: 'done'; v: EmailVerified }
+  | { kind: 'refused' }
   | { kind: 'invalid' }
   | { kind: 'phone_taken' }
   | { kind: 'email_taken' }
@@ -47,91 +48,101 @@ function outcomeOf(e: unknown): Outcome {
   return { kind: 'error' };
 }
 
+type Phase = { k: 'preview' } | { k: 'ready'; p: LinkPreview } | { k: 'outcome'; o: Outcome };
+
+/** Date et heure de la demande, dans la langue de l'interface et le fuseau de l'appareil. */
+function formatWhen(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'long', timeStyle: 'short' }).format(d);
+}
+
 /**
  * Page du lien de confirmation (`/compte/confirmer#t=<jeton>`). Le jeton est capte et efface de la barre d'adresse avant le rendu
- * (main.tsx), garde en memoire, puis poste a l'API une seule fois. AUCUNE session n'est ouverte : un bouton mene a la connexion.
+ * (main.tsx) et garde en memoire. Au chargement : action `apercu` (le lien n'est pas consomme). Confirmer ou refuser : au clic
+ * seulement, jamais d'envoi automatique ; confirmer exige le mot de passe choisi a l'inscription. AUCUNE session n'est ouverte.
  */
 export default function ConfirmEmail() {
   useDocumentTitle(t('confirm.doc'));
   const [token] = useState(() => takeFragmentToken());
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [phase, setPhase] = useState<Phase>({ k: 'preview' });
   const [wait, startWait] = useCountdown();
   const sent = useRef(false);
   const head = useRef<HTMLHeadingElement>(null);
 
-  const verify = useMutation({
-    mutationFn: (tok: string) => signupApi.verifyEmail(tok),
-    onSuccess: (v) => {
-      forgetFragmentToken();
-      setOutcome({ kind: 'done', v });
-    },
-    onError: (e) => {
-      const o = outcomeOf(e);
-      // Le jeton est consomme par tout resultat definitif ; seuls la limite et le reseau le laissent valable.
-      if (o.kind !== 'rate' && o.kind !== 'error') forgetFragmentToken();
-      if (o.kind === 'rate') startWait(o.seconds);
-      setOutcome(o);
-    },
+  const finish = (o: Outcome) => {
+    // Le jeton est consomme par tout resultat definitif ; seuls la limite et le reseau le laissent valable.
+    if (o.kind !== 'rate' && o.kind !== 'error') forgetFragmentToken();
+    if (o.kind === 'rate') startWait(o.seconds);
+    setPhase({ k: 'outcome', o });
+  };
+
+  const preview = useMutation({
+    mutationFn: (tok: string) => signupApi.previewLink(tok),
+    onSuccess: (p) => setPhase({ k: 'ready', p }),
+    onError: (e) => finish(outcomeOf(e)),
   });
 
-  // Envoi automatique au chargement (une seule fois, meme sous StrictMode).
+  // Apercu automatique au chargement (une seule fois, meme sous StrictMode) : il ne consomme rien.
   useEffect(() => {
     if (token && !sent.current) {
       sent.current = true;
-      verify.mutate(token);
+      preview.mutate(token);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
   useEffect(() => {
-    if (outcome) head.current?.focus();
-  }, [outcome]);
+    head.current?.focus();
+  }, [phase.k]);
 
-  function retry() {
+  function retryPreview() {
     const tok = takeFragmentToken();
     if (tok) {
-      setOutcome(null);
-      verify.mutate(tok);
+      setPhase({ k: 'preview' });
+      preview.mutate(tok);
     }
   }
 
-  if (!token && !outcome) {
+  if (!token && phase.k === 'preview') {
     return (
-      <Page>
+      <SiteCardPage done>
         <h1 className="signup-title" ref={head} tabIndex={-1}>
           {t('confirm.reopen.title')}
         </h1>
         <p role="alert">{t('confirm.reopen.body')}</p>
         <NewLink />
-      </Page>
+      </SiteCardPage>
     );
   }
 
-  if (!outcome) {
+  if (phase.k === 'preview') {
     return (
-      <Page>
+      <SiteCardPage done>
         <h1 className="signup-title" ref={head} tabIndex={-1}>
           {t('confirm.loading.title')}
         </h1>
         <p role="status" aria-busy="true">
           {t('confirm.loading')}
         </p>
-      </Page>
+      </SiteCardPage>
     );
   }
 
+  if (phase.k === 'ready') return <ConfirmChoice preview={phase.p} headRef={head} onDone={finish} />;
+
+  const outcome = phase.o;
   switch (outcome.kind) {
     case 'done': {
       const { status, trial, trial_last_day } = outcome.v;
       if (status === 'adresse_confirmee')
         return (
-          <Page>
+          <SiteCardPage done>
             <h1 className="signup-title" ref={head} tabIndex={-1}>
               {t('confirm.address.title')}
             </h1>
             <p role="status">{t('confirm.address')}</p>
             <LoginButton />
-          </Page>
+          </SiteCardPage>
         );
       const text =
         trial === 'essai_demarre' && trial_last_day
@@ -141,7 +152,7 @@ export default function ConfirmEmail() {
             : t('confirm.used');
       const readOnly = !(trial === 'essai_demarre' && trial_last_day);
       return (
-        <Page>
+        <SiteCardPage done>
           <h1 className="signup-title" ref={head} tabIndex={-1}>
             {t('confirm.created.title')}
           </h1>
@@ -158,12 +169,24 @@ export default function ConfirmEmail() {
             )}
           </div>
           <AppLink />
-        </Page>
+        </SiteCardPage>
       );
     }
+    case 'refused':
+      return (
+        <SiteCardPage done>
+          <h1 className="signup-title" ref={head} tabIndex={-1}>
+            {t('confirm.refused.title')}
+          </h1>
+          <p role="status">{t('confirm.refused')}</p>
+          <Link to="/" className="pill pill-outline-dark signup-btn">
+            {t('confirm.home')}
+          </Link>
+        </SiteCardPage>
+      );
     case 'invalid':
       return (
-        <Page>
+        <SiteCardPage done>
           <h1 className="signup-title" ref={head} tabIndex={-1}>
             {t('confirm.invalid.title')}
           </h1>
@@ -172,33 +195,144 @@ export default function ConfirmEmail() {
             <LoginButton />
           </div>
           <NewLink />
-        </Page>
+        </SiteCardPage>
       );
     case 'phone_taken':
     case 'email_taken':
       return (
-        <Page>
+        <SiteCardPage done>
           <h1 className="signup-title" ref={head} tabIndex={-1}>
             {t(`confirm.${outcome.kind}.title`)}
           </h1>
           <p role="alert">{t(`confirm.${outcome.kind}`)}</p>
           <LoginButton />
-        </Page>
+        </SiteCardPage>
       );
     case 'rate':
     case 'error':
       return (
-        <Page>
+        <SiteCardPage done>
           <h1 className="signup-title" ref={head} tabIndex={-1}>
             {t('confirm.error.title')}
           </h1>
           <p role="alert">{outcome.kind === 'rate' ? (wait > 0 ? t('confirm.rate', { d: waitText(wait) }) : t('confirm.error')) : t('confirm.error')}</p>
-          <button type="button" className="pill pill-lime signup-btn" disabled={wait > 0} onClick={retry}>
+          <button type="button" className="pill pill-lime signup-btn" disabled={wait > 0} onClick={retryPreview}>
             {t('confirm.retry')}
           </button>
-        </Page>
+        </SiteCardPage>
       );
   }
+}
+
+/** Apercu affiche : « Creer le compte du numero … ? », mot de passe choisi a l'inscription, « Oui, creer mon compte » / « Ce n'est pas moi ». */
+function ConfirmChoice({ preview, headRef, onDone }: { preview: LinkPreview; headRef: RefObject<HTMLHeadingElement>; onDone: (o: Outcome) => void }) {
+  const [pw, setPw] = useState('');
+  const [shown, setShown] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [empty, setEmpty] = useState(false);
+  const [limited, setLimited] = useState(false);
+  const [wait, startWait] = useCountdown();
+  const signup = preview.purpose === 'inscription';
+
+  const fail = (e: unknown) => {
+    if (e instanceof ApiError && e.rule === 'AUTH-SIGNUP-PASSWORD') {
+      const left = Number(e.details?.attempts_left);
+      // Cinq echecs : le serveur revoque le lien (la demande reste confirmable par un nouveau lien).
+      if (left === 0) return onDone({ kind: 'invalid' });
+      setMsg(Number.isFinite(left) ? t(signup ? 'confirm.pw.bad.left' : 'confirm.pw.bad.left.account', { n: String(left) }) : t(signup ? 'confirm.pw.bad' : 'confirm.pw.bad.account'));
+      return;
+    }
+    const o = outcomeOf(e);
+    if (o.kind === 'rate') {
+      startWait(o.seconds);
+      setLimited(true);
+      setMsg(null);
+    } else if (o.kind === 'error') setMsg(t('confirm.error'));
+    else onDone(o);
+  };
+
+  const confirm = useMutation({
+    mutationFn: (v: { token: string; password: string }) => signupApi.confirmLink(v.token, v.password),
+    onSuccess: (v) => onDone({ kind: 'done', v }),
+    onError: fail,
+  });
+  const refuse = useMutation({
+    mutationFn: (token: string) => signupApi.refuseLink(token),
+    onSuccess: () => onDone({ kind: 'refused' }),
+    onError: fail,
+  });
+  const busy = confirm.isPending || refuse.isPending;
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (wait > 0 || busy) return;
+    const tok = takeFragmentToken();
+    if (!tok) return onDone({ kind: 'error' });
+    if (!pw) {
+      setEmpty(true);
+      document.getElementById('cf-pw')?.focus();
+      return;
+    }
+    setEmpty(false);
+    setMsg(null);
+    setLimited(false);
+    confirm.mutate({ token: tok, password: pw });
+  }
+  function decline() {
+    const tok = takeFragmentToken();
+    if (!tok || busy) return onDone({ kind: 'error' });
+    setMsg(null);
+    refuse.mutate(tok);
+  }
+
+  // Apres un 429 le message suit le decompte vivant, puis devient « dans un instant ».
+  const limitText = limited ? (wait > 0 ? t('confirm.rate', { d: waitText(wait) }) : t('confirm.rate.nowait')) : null;
+  const err = empty ? t(signup ? 'confirm.pw.required' : 'confirm.pw.required.account') : (limitText ?? msg);
+  const vars = { phone: preview.phone_masked, when: formatWhen(preview.requested_at) };
+
+  return (
+    <SiteCardPage>
+      <h1 className="signup-title" ref={headRef} tabIndex={-1}>
+        {t(signup ? 'confirm.ready.title' : 'confirm.ready.title.address')}
+      </h1>
+      <p className="signup-p">{t(signup ? 'confirm.ask' : 'confirm.ask.address', vars)}</p>
+      <p className="sf-hint">{t('confirm.ask.hint')}</p>
+      <form className="signup-form" onSubmit={submit} noValidate aria-label={t(signup ? 'confirm.ready.title' : 'confirm.ready.title.address')}>
+        <div className={`sf${err ? ' has-err' : ''}`}>
+          <label htmlFor="cf-pw">{t(signup ? 'confirm.pw' : 'confirm.pw.account')}</label>
+          <input
+            id="cf-pw"
+            type={shown ? 'text' : 'password'}
+            autoComplete="current-password"
+            maxLength={128}
+            value={pw}
+            onChange={(e) => {
+              setPw(e.target.value);
+              setEmpty(false);
+            }}
+            aria-invalid={!!err}
+            aria-describedby={err ? 'cf-err' : undefined}
+          />
+          <button type="button" className="link-btn" aria-pressed={shown} onClick={() => setShown((v) => !v)}>
+            {t('signup.password.show')}
+          </button>
+          {err && (
+            <span id="cf-err" className="sf-err" role="alert">
+              {err}
+            </span>
+          )}
+        </div>
+        <div className="signup-actions">
+          <button type="submit" className="pill pill-lime signup-btn" disabled={busy || wait > 0}>
+            {t(signup ? 'confirm.yes' : 'confirm.yes.address')}
+          </button>
+          <button type="button" className="pill pill-outline-dark signup-btn" disabled={busy} onClick={decline}>
+            {t('confirm.no')}
+          </button>
+        </div>
+      </form>
+    </SiteCardPage>
+  );
 }
 
 function LoginButton() {
@@ -283,22 +417,5 @@ function NewLink() {
         </p>
       )}
     </form>
-  );
-}
-
-function Page({ children }: { children: ReactNode }) {
-  return (
-    <div className="site">
-      <a href="#main" className="skip-link">
-        {t('common.skip')}
-      </a>
-      <SiteHeader />
-      <main id="main" className="signup-main on-light">
-        <div className="wrap signup-wrap">
-          <div className="signup-card signup-done">{children}</div>
-        </div>
-      </main>
-      <SiteFooter />
-    </div>
   );
 }

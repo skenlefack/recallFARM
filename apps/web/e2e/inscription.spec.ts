@@ -68,6 +68,15 @@ for (const [name, width] of [['bureau', 1280], ['mobile', 390]] as const) {
     // le lien du message (en mock : lien de developpement) ; le jeton quitte la barre d'adresse
     await page.getByRole('link', { name: '/compte/confirmer' }).click();
     await expect(page).toHaveURL(/\/compte\/confirmer$/);
+    // aperçu : jamais de confirmation sans clic ni sans le mot de passe choisi
+    await expect(page.getByText(/Créer le compte du numéro \+237 .+ \(demande du .+\) \?/)).toBeVisible();
+    await axeScan(page, 'apercu');
+    await page.screenshot({ path: `${SHOTS}/${name}-4a-apercu.png`, fullPage: true });
+    await page.getByLabel('Mot de passe choisi à l’inscription').fill('mauvais mot de passe');
+    await page.getByRole('button', { name: 'Oui, créer mon compte' }).click();
+    await expect(page.getByText(/Ce n’est pas le mot de passe choisi à l’inscription/)).toBeVisible();
+    await page.getByLabel('Mot de passe choisi à l’inscription').fill('une phrase facile');
+    await page.getByRole('button', { name: 'Oui, créer mon compte' }).click();
     await expect(page.getByText(/Votre essai gratuit est valable jusqu’au .+ inclus\./)).toBeVisible();
     expect(await page.evaluate(() => window.location.hash)).toBe('');
     await axeScan(page, 'confirmation');
@@ -80,6 +89,7 @@ for (const [name, width] of [['bureau', 1280], ['mobile', 390]] as const) {
     // connexion par mot de passe
     await page.getByRole('link', { name: 'Me connecter' }).click();
     await expect(page).toHaveURL(/\/connexion$/);
+    await expect(page.getByRole('link', { name: 'Créer un compte' })).toHaveAttribute('href', '/inscription');
     await axeScan(page, 'connexion');
     await page.screenshot({ path: `${SHOTS}/${name}-5-connexion.png`, fullPage: true });
     await page.getByLabel('Téléphone ou e-mail').fill('awa@exemple.cm');
@@ -104,11 +114,26 @@ test('lien déjà utilisé : message du contrat, connexion proposée', async ({ 
   await page.getByRole('button', { name: 'Créer mon compte' }).click();
   const href = await page.getByRole('link', { name: '/compte/confirmer' }).getAttribute('href');
   await page.goto(href!);
+  await page.getByLabel('Mot de passe choisi à l’inscription').fill('une phrase facile');
+  await page.getByRole('button', { name: 'Oui, créer mon compte' }).click();
   await expect(page.getByText(/valable jusqu’au/)).toBeVisible();
   await page.goto('/');
   await page.goto(href!);
   await expect(page.getByText('Ce lien n’est plus valable. Si vous avez déjà confirmé, connectez-vous. Sinon, demandez-en un nouveau.')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Me connecter' })).toBeVisible();
+});
+
+test('« Ce n’est pas moi » : rien n’est créé', async ({ page }) => {
+  await page.goto('/inscription');
+  await page.getByLabel('Pays').selectOption({ label: 'Cameroun (+237)' });
+  await page.getByLabel('Numéro de téléphone').fill('6 99 12 34 56');
+  await page.getByLabel('Adresse e-mail').fill('awa@exemple.cm');
+  await page.getByLabel('Mot de passe').fill('une phrase facile');
+  await page.getByLabel(/J’accepte les conditions d’utilisation/).check();
+  await page.getByRole('button', { name: 'Créer mon compte' }).click();
+  await page.getByRole('link', { name: '/compte/confirmer' }).click();
+  await page.getByRole('button', { name: 'Ce n’est pas moi' }).click();
+  await expect(page.getByText('C’est noté, rien n’a été créé.')).toBeVisible();
 });
 
 test('« Choisir Pro » mène à /inscription?formule=pro ; Structure garde « Être rappelé »', async ({ page }) => {

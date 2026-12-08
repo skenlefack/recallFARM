@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://recallfarm.org/schemas/contracts/pack-objet-plan-rappels.schema.json",
+  "title": "Objet de pack `reminder_plan` : plan d'envoi des rappels (moteur de rappels regle 6, D-14)",
+  "description": "Objet de objects[] du pack pays (surchargeable selon `override`). D-14 (PO, 2026-12-08) : canal `email` ajoute ; l'ordre de priorite des canaux externes vient du pack (`channel_priority`), jamais du code. Regle 6 : packages/params/ENGINES.md §2 ; vecteurs packages/params/vectors/reminders.json groupe `delivery_plan`. Regles du studio (MP-EM-02) : ce schema, plus chaque cle de `channels` doit etre un decalage de `offsets_days`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "code",
+    "offsets_days",
+    "channels"
+  ],
+  "properties": {
+    "kind": {
+      "const": "reminder_plan"
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$"
+    },
+    "offsets_days": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": {
+        "type": "integer",
+        "minimum": -60,
+        "maximum": 60
+      },
+      "description": "Decalages en jours par rapport a la date due ; le moteur les trie par ordre croissant."
+    },
+    "channels": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^-?[0-9]{1,2}$"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "enum": [
+            "app",
+            "email",
+            "sms",
+            "whatsapp"
+          ]
+        }
+      },
+      "description": "Canaux declares par decalage (cle = decalage en texte). Decalage absent : `app` seul. `app` est toujours envoye, meme s'il n'est pas declare."
+    },
+    "channel_priority": {
+      "type": "array",
+      "minItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "email",
+          "sms",
+          "whatsapp"
+        ]
+      },
+      "description": "Ordre de priorite des canaux externes (D-14 : [\"email\", \"sms\"]). Present : parmi les canaux d'un decalage qui y figurent et sont permis, seul le premier part ; les suivants sont le repli (`fallback`), tentes dans l'ordre si le precedent echoue (ordonnanceur, docs/contracts/rappels-email.spec.json). Absent : tous les canaux permis partent ensemble (comportement anterieur a D-14)."
+    },
+    "quiet_hours": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "end": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        }
+      },
+      "description": "Heures calmes (heure du pays) : aucun envoi externe (e-mail compris), repli compris."
+    },
+    "max_sms_per_day": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "max_email_per_day": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50,
+      "description": "Plafond d'e-mails de rappel par compte et par jour local (D-14, revue M-3) ; au-dela, canal suivant de la chaine. Absent : aucun plafond propre (le pack devrait le declarer)."
+    },
+    "override": {
+      "type": "object"
+    }
+  }
+}

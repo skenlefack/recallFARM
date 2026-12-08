@@ -6,12 +6,15 @@
  * Les demandes survivent au rechargement (sessionStorage) : le lien du message s'ouvre dans une nouvelle page.
  */
 import { addDays, today } from './db';
+import { DEMO_PASSWORD } from './demo';
 
 type Ctx = { body: unknown; query?: URLSearchParams };
 type On = (method: string, pattern: string, h: (ctx: Ctx, p: Record<string, string>) => unknown, auth?: boolean) => void;
 type HttpErrorCtor = new (status: number, code: string, message: string, fields?: Record<string, string>, details?: Record<string, unknown>) => Error;
 
 export const TRIAL_DAYS = 5;
+/** Compte de demonstration sans aucune preuve (mode mock et tests) : mot de passe DEMO_PASSWORD. */
+export const NO_PROOF_ACCOUNT = 'sans-preuve@exemple.cm';
 const KEY = 'mock-signup-v2';
 
 interface Pending {
@@ -23,6 +26,8 @@ interface Pending {
   name?: string;
   token: string | null;
   consumed: boolean;
+  requestedAt: string;
+  fails: number;
 }
 interface Store {
   pending: Pending[];
@@ -71,9 +76,18 @@ export function signupLogin(identifier: string, password: string): { status: 'ok
   const id = identifier.toLowerCase();
   const acc = s.accounts.find((a) => a.email === id || a.phone === identifier);
   if (acc) return acc.password === password ? { status: 'ok', id: acc.id } : { status: 'bad' };
-  const pend = s.pending.find((p) => !p.consumed && (p.email === id || p.phone === identifier));
-  if (pend) return pend.password === password ? { status: 'unverified' } : { status: 'bad' };
+  // Compte de demonstration existant mais sans aucune preuve (ni adresse ni numero) : mot de passe juste -> 403 AUTH-EMAIL-UNVERIFIED.
+  if (id === NO_PROOF_ACCOUNT) return password === DEMO_PASSWORD ? { status: 'unverified' } : { status: 'bad' };
+  // Une demande en attente (lien non clique) n'a aucune ligne users : meme 401 qu'un compte inconnu (aucun oracle).
   return null;
+}
+
+/** Tests : liens vivants d'un identifiant (le contrat ne rend qu'un dev_link, le plus recent). */
+export function liveLinks(identifier: string): string[] {
+  const id = identifier.toLowerCase();
+  return load()
+    .pending.filter((x) => !x.consumed && x.token && (x.email === id || x.phone === id))
+    .map((x) => `/compte/confirmer#t=${x.token}`);
 }
 
 const res = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -129,12 +143,9 @@ export function registerSignupRoutes(on: On, HttpError: HttpErrorCtor): void {
       if (known && known.fingerprint !== fingerprint) throw err(409, 'CONFLICT', 'Même identifiant, autre corps.', 'SIGNUP-IDEMPOTENCY');
       let link: string | undefined;
       if (!known) {
-        // une nouvelle demande revoque les liens ouverts des autres demandes de la meme adresse
-        s.pending.forEach((p) => {
-          if (p.email === email) p.token = null;
-        });
+        // un lien par demande : les autres demandes de la meme adresse gardent le leur (chaque lien exige le mot de passe de sa demande)
         const token = newToken();
-        s.pending.push({ id: b.id as string, fingerprint, email, phone, password: pw, name: b.full_name, token, consumed: false });
+        s.pending.push({ id: b.id as string, fingerprint, email, phone, password: pw, name: b.full_name, token, consumed: false, requestedAt: new Date().toISOString(), fails: 0 });
         link = `/compte/confirmer#t=${token}`;
         save(s);
       }
@@ -150,11 +161,12 @@ export function registerSignupRoutes(on: On, HttpError: HttpErrorCtor): void {
       const id = String((body as { identifier?: string })?.identifier ?? '').toLowerCase();
       if (!id) throw err(422, 'VALIDATION_ERROR', 'Identifiant requis.', undefined, undefined, { identifier: 'requis' });
       const s = load();
-      const p = s.pending.find((x) => !x.consumed && (x.email === id || x.phone === id));
+      const alive = s.pending.filter((x) => !x.consumed && (x.email === id || x.phone === id)).slice(-3);
       let link: string | undefined;
-      if (p) {
-        p.token = newToken();
-        link = `/compte/confirmer#t=${p.token}`;
+      // lien neuf pour CHAQUE demande vivante ; les anciens liens de ces demandes seulement sont revoques
+      for (const p of alive) p.token = newToken();
+      if (alive.length > 0) {
+        link = `/compte/confirmer#t=${alive[alive.length - 1].token}`;
         save(s);
       }
       return res(202, { sent: true, retry_after_s: 30, ...(link ? { dev_link: link } : {}) });
@@ -166,18 +178,41 @@ export function registerSignupRoutes(on: On, HttpError: HttpErrorCtor): void {
     'POST',
     '/auth/email/verify',
     ({ body }: Ctx) => {
-      const token = String((body as { token?: string })?.token ?? '');
+      const b = body as { token?: string; action?: string; password?: string };
+      const token = String(b?.token ?? '');
+      const action = b?.action;
       if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw err(422, 'VALIDATION_ERROR', 'Jeton invalide.', undefined, undefined, { token: 'format invalide' });
+      if (action !== 'apercu' && action !== 'confirmer' && action !== 'refuser') throw err(422, 'VALIDATION_ERROR', 'Action requise.', undefined, undefined, { action: 'apercu, confirmer ou refuser' });
+      if (action === 'confirmer' && typeof b.password !== 'string') throw err(422, 'VALIDATION_ERROR', 'Mot de passe requis.', undefined, undefined, { password: 'requis pour confirmer' });
+      if (action !== 'confirmer' && b.password !== undefined) throw err(422, 'VALIDATION_ERROR', 'Mot de passe interdit.', undefined, undefined, { password: 'interdit' });
       const s = load();
       const p = s.pending.find((x) => x.token === token && !x.consumed);
       if (!p) throw err(422, 'BUSINESS_RULE', 'Ce lien n’est plus valable. Si vous avez déjà confirmé, connectez-vous. Sinon, demandez-en un nouveau.', 'AUTH-LINK-INVALID');
+      if (action === 'apercu') {
+        const last2 = p.phone.slice(-2);
+        const cc = /^\+(?:1|7|2[0-9]{2}|[3-9][0-9]{1,2})/.exec(p.phone)?.[0] ?? '+0';
+        return res(200, { purpose: 'inscription', phone_masked: `${cc} ••• ••• •${last2}`, name_initial: p.name ? p.name.trim().charAt(0).toUpperCase() : null, requested_at: p.requestedAt });
+      }
+      if (action === 'refuser') {
+        p.consumed = true;
+        p.token = null;
+        save(s);
+        return res(200, { status: 'demande_refusee', trial: null, trial_last_day: null });
+      }
+      if (b.password !== p.password) {
+        p.fails += 1;
+        const left = Math.max(0, 5 - p.fails);
+        if (left === 0) p.token = null;
+        save(s);
+        throw err(403, 'FORBIDDEN', 'Ce n’est pas le mot de passe choisi à l’inscription.', 'AUTH-SIGNUP-PASSWORD', { attempts_left: left });
+      }
       p.consumed = true;
       p.token = null;
       if (p.phone.endsWith('1111')) {
         save(s);
         throw err(409, 'CONFLICT', 'Numéro déjà inscrit.', 'SIGNUP-PHONE-TAKEN');
       }
-      if (p.email.startsWith('pris@')) {
+      if (p.email.startsWith('pris@') || s.accounts.some((a) => a.email === p.email)) {
         save(s);
         throw err(409, 'CONFLICT', 'Adresse déjà prise.', 'SIGNUP-EMAIL-TAKEN');
       }

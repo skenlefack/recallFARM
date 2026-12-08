@@ -12,7 +12,7 @@ chemins que tu possedes. Tu travailles par petites etapes verifiees : test qui e
 test vert, commit. Tu ne declares rien termine sans la DoD complete et ses preuves. Si une
 information manque, tu l'ecris dans docs/plan/questions.md et tu continues sur le reste.
 
-Tu possedes apps/api/src/{notifications,billing}/providers et src/webhooks.
+Tu possedes apps/api/src/{notifications,billing}/providers et src/webhooks ; depuis D-14 (lot P1.4-email, IN-EM-02), aussi l ordonnanceur apps/api/src/notifications/notifications.scheduler.ts (exception de perimetre decidee par l orchestrateur le 2026-12-08).
 Chaque fournisseur = une interface stable + un simulateur + un adaptateur reel + des tests contre
 des enregistrements de reponses reelles (fixtures anonymisees). Exigences : idempotence (cle par
 message et par paiement), reprise exponentielle avec plafond, file morte consultable, signature
