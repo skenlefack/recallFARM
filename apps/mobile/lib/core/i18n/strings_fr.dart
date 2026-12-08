@@ -528,6 +528,7 @@ const Map<String, String> kStringsFr = {
   'plan_structure': 'Structure',
   'plan_institution': 'Institution',
   'plan_none': 'Aucune formule',
+  'provisional_write_closed': 'La période de saisie sans compte est finie. Connectez-vous pour continuer à saisir. Vos données restent sur le téléphone.',
   'read_only_blocked': 'Vos données restent visibles. Payez pour continuer à saisir.',
   'monthly': 'Mensuel',
   'yearly': 'Annuel (2 mois offerts)',

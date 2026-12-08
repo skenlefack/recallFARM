@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import '../config/app_config.dart';
+import '../entitlements/read_only_events.dart';
 import '../version/app_version.dart';
 import '../version/version_gate.dart';
 import 'token_store.dart';
@@ -157,8 +158,15 @@ class ApiResponse {
 
 /// Dio client with bearer injection and single-flight token refresh.
 class ApiClient {
-  ApiClient({required this.tokens, String? baseUrl, this.onSessionExpired, this.onServerTime, VersionGate? versionGate})
-      : versionGate = versionGate ?? VersionGate.shared,
+  ApiClient({
+    required this.tokens,
+    String? baseUrl,
+    this.onSessionExpired,
+    this.onServerTime,
+    VersionGate? versionGate,
+    ReadOnlyEvents? readOnlyEvents,
+  })  : versionGate = versionGate ?? VersionGate.shared,
+        readOnlyEvents = readOnlyEvents ?? ReadOnlyEvents.shared,
         dio = Dio(BaseOptions(
           baseUrl: baseUrl ?? AppConfig.apiBaseUrl,
           connectTimeout: AppConfig.connectTimeout,
@@ -200,6 +208,10 @@ class ApiClient {
           await this.versionGate.requireFromDetails(details);
           handler.next(err);
           return;
+        }
+        if (status == 403 && _ruleOf(err.response?.data) == ApiException.readOnlyRule && opts.extra['silentReadOnly'] != true) {
+          // Task 5: a direct write refused by the read-only policy is announced centrally (replays stay silent).
+          this.readOnlyEvents.report(ReadOnlyEvent.fromApi(ApiException.fromDio(err)));
         }
         if (status == 415 && opts.extra.containsKey('jsonBody') && opts.extra['noGzip'] != true) {
           // A server (or proxy) refusing gzip bodies: send this request once
@@ -251,6 +263,9 @@ class ApiClient {
 
   /// Closed by a 426 answer (MS-05); read by the sync engine and the router.
   final VersionGate versionGate;
+
+  /// Central read-only signal: 403 SUB-READ-ONLY answers of direct calls are announced here (task 5).
+  final ReadOnlyEvents readOnlyEvents;
 
   static bool _isVersionRefusal(Response<dynamic>? res) =>
       res != null && (res.statusCode == 426 || _ruleOf(res.data) == VersionGate.rule);

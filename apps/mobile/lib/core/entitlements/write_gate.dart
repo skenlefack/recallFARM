@@ -5,6 +5,7 @@ import '../db/local_db.dart';
 import '../params/entitlement_engine.dart' as engine;
 import '../params/resolution.dart';
 import 'entitlements.dart';
+import 'read_only_events.dart';
 
 /// Local write gate per farm (lot P1.4 MS-02, D-11 points 4 and 6, ADR-018 annexe C). The server stays the authority
 /// (403 SUB-READ-ONLY, `held[]`): this gate only spares the farmer an entry the server would refuse. API for the
@@ -50,9 +51,12 @@ class WriteCheck {
 
 /// A write refused by the gate: nothing was written. [messageKey] is the i18n key to show.
 class ReadOnlyException implements Exception {
-  const ReadOnlyException(this.check);
+  const ReadOnlyException(this.check, {this.reported = false});
   final WriteCheck check;
-  String get messageKey => 'read_only_blocked';
+
+  /// Already announced on `ReadOnlyEvents` by its source (the gate): not announced again.
+  final bool reported;
+  String get messageKey => check.reason == kReasonProvisional ? 'provisional_write_closed' : 'read_only_blocked';
 
   @override
   String toString() => 'ReadOnlyException($check)';
@@ -113,15 +117,20 @@ class WriteGate {
     required LocalDb db,
     required String? Function() userId,
     required List<String> Function() packAllowedActions,
+    ReadOnlyEvents? events,
   })  : _state = state,
         _db = db,
         _userId = userId,
-        _packActions = packAllowedActions;
+        _packActions = packAllowedActions,
+        _events = events;
 
   final EntitlementState Function() _state;
   final LocalDb _db;
   final String? Function() _userId;
   final List<String> Function() _packActions;
+
+  /// Central read-only signal: every refusal of [ensure] is announced here before the exception (task 5).
+  final ReadOnlyEvents? _events;
 
   /// `read_only_allowed_actions` of the `entitlement_policy` objects of [res]; while the packs load ([res] null), the
   /// enumeration of the contract ([kContractReadOnlyActions]).
@@ -156,9 +165,13 @@ class WriteGate {
     return decideWrite(s, farmId: farmId, owned: owned, action: action, packAllowedActions: _packActions());
   }
 
-  /// Throws [ReadOnlyException] when the write is refused.
+  /// Throws [ReadOnlyException] when the write is refused, after announcing it on the central signal.
   Future<void> ensure({String? farmId, String action = WriteActions.write}) async {
     final c = await check(farmId: farmId, action: action);
-    if (!c.allowed) throw ReadOnlyException(c);
+    if (c.allowed) return;
+    final events = _events;
+    if (events == null) throw ReadOnlyException(c);
+    events.report(ReadOnlyEvent.fromCheck(c, farmId: farmId));
+    throw ReadOnlyException(c, reported: true);
   }
 }
