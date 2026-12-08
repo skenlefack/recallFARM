@@ -150,7 +150,7 @@ class SettingsScreen extends ConsumerWidget {
                     contentPadding: EdgeInsets.zero,
                     title: Text(session.name ?? session.phone ?? '—', style: RfType.body(size: 14, color: RfColors.text)),
                     subtitle: Text(
-                      '${session.phone ?? ''} · ${context.tr('plan_${ent.plan}')}',
+                      '${session.phone ?? ''} · ${context.tr(ent.planKey)}',
                       style: RfType.body(size: 12, color: RfColors.textMuted),
                     ),
                   ),

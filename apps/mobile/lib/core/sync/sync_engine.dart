@@ -686,8 +686,8 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   /// rest of the refresh stay after the pull).
   Future<void> _pullManifestFirst() async {
     try {
-      final key = await params.fetchPublicKey();
-      if (key != null) await entitlements.setPublicKey(key);
+      final info = await params.fetchPublicKeyInfo();
+      if (info != null) await entitlements.setPublicKey(info.key, kid: info.kid);
     } catch (e, st) {
       _logBeforePush('params public key before push failed', e, st);
     }
@@ -715,8 +715,8 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
     if (entitlements.publicKey == null || due(await db.getKv(_kLastManifest), const Duration(hours: 6))) {
       try {
-        final key = await params.fetchPublicKey();
-        if (key != null) await entitlements.setPublicKey(key);
+        final info = await params.fetchPublicKeyInfo();
+        if (info != null) await entitlements.setPublicKey(info.key, kid: info.kid);
       } on ApiException catch (e) {
         if (e.isNetwork) rethrow;
       }
@@ -737,8 +737,22 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     await session.applyMe(me);
     if (me['entitlements'] is Map) {
       await entitlements.update(Map<String, dynamic>.from(me['entitlements'] as Map));
+      await _refreshKeyIfNeeded();
     }
     await db.setKv(_kLastMe, at.toUtc().toIso8601String());
+  }
+
+  /// B1: the token of `/me` could not be verified with the cached key (key missing, or another kid: rotation): fetch the
+  /// key once more before the rights conclude « absent ». A failure is logged and never stops the cycle (the rights stay
+  /// « unsynced »: writes allowed, no paid feature, until the next cycle).
+  Future<void> _refreshKeyIfNeeded() async {
+    if (!entitlements.needsKeyRefresh) return;
+    try {
+      final info = await params.fetchPublicKeyInfo();
+      if (info != null) await entitlements.setPublicKey(info.key, kid: info.kid);
+    } catch (e, st) {
+      _logBeforePush('entitlements public key refresh failed', e, st);
+    }
   }
 }
 
