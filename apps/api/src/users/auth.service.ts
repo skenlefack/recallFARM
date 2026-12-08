@@ -13,6 +13,7 @@ import type { Resolved } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
 import { checkOtpIp, OtpAbuseLimits, takeNewNumberBudget } from './otp-abuse';
 import { guardedTrial, TRIAL_STARTER, TrialStarter } from './trial-starter';
+import { isSiteAccount } from '../common/site-account';
 import { UsersService } from './users.service';
 
 const OTP_TTL_MS = 10 * 60_000; // RG-AUT-01
@@ -39,13 +40,8 @@ export const OTP_EMAIL_FALLBACK: Record<'fr' | 'en', { subject: string; text: st
   },
 };
 
-/**
- * Compte du site (Q-BEMDP07-04) : adresse prouvee par un lien, numero JAMAIS prouve. Son numero a ete saisi par un tiers possible : un code
- * SMS ne le connecte pas (le titulaire du numero ne prendrait pas le compte d'un autre). Un compte invite ou importe n'a ni l'un ni l'autre.
- */
-export function isSiteAccount(u: { phone_verified_at?: Date | null; email_verified_at?: Date | null } | null | undefined): boolean {
-  return !!u && !u.phone_verified_at && !!u.email_verified_at;
-}
+/** Compte du site (Q-BEMDP07-04) : predicat commun a l'authentification et a la messagerie (common/site-account.ts). */
+export { isSiteAccount };
 
 /** A signed pair whose refresh token is already stored. */
 export interface SessionTokens {
@@ -332,7 +328,8 @@ export class AuthService {
       throw Errors.unauthenticated('Code expiré ou inconnu, demandez un nouveau code');
     }
     if (otp.attempts >= OTP_MAX_ATTEMPTS) throw Errors.rateLimited(15 * 60);
-    const siteAccount = isSiteAccount(await this.ds.getRepository(User).findOne({ where: { phone } }));
+    // Lu avec withDeleted, comme otp/verify : un compte du site supprime (soft delete) reste refuse par code.
+    const siteAccount = isSiteAccount(await this.ds.getRepository(User).findOne({ where: { phone }, withDeleted: true }));
     if (siteAccount || otp.code_hash !== this.hash(phone, code)) {
       otp.attempts += 1;
       await repo.save(otp);
