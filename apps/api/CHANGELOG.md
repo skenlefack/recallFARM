@@ -1,5 +1,18 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 SEC-01, normalisations d'identite (branche feat/P1.4-securite)
+
+### Comportement modifie (voulu, revue SEC-01 M2)
+- `common/security/signup-identity.ts` `normaliseEmail` renvoie desormais `null` pour toute adresse qui ne passe pas `isEmailAddress`
+  (`common/text.ts`, regle ASCII de `users.email`) : une adresse accentuee (`élise@exemple.cm`), un domaine IDN non converti, la pleine
+  chasse, `a..b@`, une partie locale de plus de 64 caracteres sont refuses. Avant, `normaliseEmail` gardait `élise@exemple.cm`, que
+  `parseIdentifier`, le profil et l'envoi refusaient ensuite. Le controle precede la mise en minuscules (le signe kelvin U+212A n'est plus
+  replie en « k »). `parseIdentifier` (connexion par mot de passe) refusait deja ces adresses : aucun changement visible pour lui.
+- `trialEmailKey` inchange : appeler `normaliseEmail` d'abord et refuser si `null` ; ses replis NFKC et IDN restent en defense en profondeur.
+
+### Retire (revue SEC-01 M1)
+- `maskEmail` de `signup-identity.ts` (jamais utilise) : les journaux utilisent `common/text.ts` `maskEmail`. `E164` est importe de `common/text.ts`.
+
 ## Non publie — P1.4 inscription et essai, DI-01 (branche feat/P1.4-donnees)
 
 ### A verifier avant la mise a jour
