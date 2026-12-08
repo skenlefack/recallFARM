@@ -305,6 +305,11 @@ export class SignupService {
     if (outcome.kind === 'conflict') {
       throw Errors.conflict(outcome.rule === 'SIGNUP-PHONE-TAKEN' ? 'Ce numéro a déjà un compte. Connectez-vous.' : 'Cette adresse a déjà un compte. Connectez-vous.', { rule: outcome.rule });
     }
+    for (const account of outcome.lost) {
+      this.messaging
+        .send({ channel: 'push', phone: account.phone, user_id: account.id, text: ADDRESS_REMOVED_MESSAGE[account.locale === 'en' ? 'en' : 'fr'], template_code: 'address_removed', lang: account.locale === 'en' ? 'en' : 'fr' })
+        .catch((e: Error) => this.logger.error(`message « adresse retiree » non journalise pour le compte ${account.id} : ${e.message}`));
+    }
     return { status: 'compte_cree', trial: outcome.trial, trial_last_day: outcome.last_day };
   }
 
@@ -346,10 +351,12 @@ export class SignupService {
     };
     const phoneTaken = await em.query(`SELECT 1 FROM users WHERE phone = $1`, [req.phone]); // lignes effacees comprises : users.phone est unique
     if (phoneTaken.length) return refuse('SIGNUP-PHONE-TAKEN');
-    const holders: Array<{ id: string; email_verified_at: Date | null }> = await em.query(`SELECT id, email_verified_at FROM users WHERE lower(email) = $1 AND deleted_at IS NULL FOR UPDATE`, [req.email.toLowerCase()]);
+    const holders: Array<{ id: string; email_verified_at: Date | null; phone: string; locale: string }> = await em.query(`SELECT id, email_verified_at, phone, locale FROM users WHERE lower(email) = $1 AND deleted_at IS NULL FOR UPDATE`, [req.email.toLowerCase()]);
     if (holders.some((h) => h.email_verified_at)) return refuse('SIGNUP-EMAIL-TAKEN');
     // Adresse posee SANS preuve sur un autre compte : la preuve l'emporte, l'adresse lui est retiree (Q-SEC01-02), avec une ligne de journal.
+    const lost: LostAddress[] = [];
     for (const h of holders) {
+      lost.push({ id: h.id, phone: h.phone, locale: h.locale });
       await em.query(`UPDATE users SET email = NULL, updated_at = now() WHERE id = $1 AND email_verified_at IS NULL`, [h.id]);
       // Meme transaction : ses liens de reinitialisation ouverts partent avec l'adresse (Q-MDP-18).
       await em.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE user_id = $1 AND purpose = 'password_reset' AND consumed_at IS NULL AND revoked_at IS NULL`, [h.id]);
@@ -378,7 +385,7 @@ export class SignupService {
       [req.id, trial.outcome === 'essai_deja_utilise' ? 'essai_deja_utilise' : 'compte_cree', userId],
     );
     await this.audit.record({ entity: 'users', entity_id: userId, action: 'create', actor: null, actor_role: 'lien', diff: { event: 'signup_email_verified', country: req.country, trial: trial.outcome } }, em);
-    return { kind: 'ok', trial: trial.outcome, last_day: trial.outcome === 'essai_demarre' ? trial.last_day : null };
+    return { kind: 'ok', trial: trial.outcome, last_day: trial.outcome === 'essai_demarre' ? trial.last_day : null, lost };
   }
 
   /**
@@ -451,7 +458,20 @@ interface RequestRow {
 type VerifyOutcome =
   | { kind: 'invalid' }
   | { kind: 'conflict'; rule: 'SIGNUP-PHONE-TAKEN' | 'SIGNUP-EMAIL-TAKEN' }
-  | { kind: 'ok'; trial: 'essai_demarre' | 'essai_deja_utilise' | 'essai_indisponible'; last_day: string | null };
+  | { kind: 'ok'; trial: 'essai_demarre' | 'essai_deja_utilise' | 'essai_indisponible'; last_day: string | null; lost: LostAddress[] };
+
+/** Compte d'avant qui vient de perdre son adresse non prouvee (la preuve de l'autre l'emporte, Q-SEC01-02). */
+interface LostAddress {
+  id: string;
+  phone: string;
+  locale: string;
+}
+
+/** Message dans l'application (canal push, jamais d'e-mail ni de SMS : l'adresse vient d'etre retiree, le numero n'est peut-etre pas prouve). Aucune donnee de la personne qui a prouve l'adresse. */
+export const ADDRESS_REMOVED_MESSAGE: Record<MailLang, string> = {
+  fr: "L'adresse e-mail de votre compte a été retirée : une autre personne l'a confirmée. Si c'est un problème, ajoutez votre adresse dans votre profil ou contactez le support.",
+  en: 'The e-mail address of your account was removed: someone else confirmed it. If this is a problem, add your address in your profile or contact support.',
+};
 
 /** Regle 409 d'une violation d'unicite de la creation du compte (numero ou adresse), ou null pour toute autre erreur. */
 export function uniqueViolationRule(e: unknown): 'SIGNUP-PHONE-TAKEN' | 'SIGNUP-EMAIL-TAKEN' | null {

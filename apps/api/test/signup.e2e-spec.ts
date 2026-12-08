@@ -417,6 +417,13 @@ describe('POST /v1/auth/email/verify', () => {
     const journal = await sql(`SELECT diff FROM audit_log WHERE entity = 'users' AND entity_id = $1 AND diff->>'event' = 'removed_unproven_address_claimed_by_signup'`, [otherId]);
     expect(journal).toHaveLength(1);
     expect(JSON.stringify(journal)).not.toContain(body.email); // aucune donnee personnelle dans le journal
+    // Q-SEC01-02 : le compte qui perd son adresse recoit un message DANS L'APPLICATION (push), ni e-mail ni SMS, sans donnee de l'autre personne.
+    await flush();
+    const msgs = await sql(`SELECT channel, template_code, body FROM outbound_messages WHERE recipient_user_id = $1`, [otherId]);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]).toMatchObject({ channel: 'push', template_code: 'address_removed' });
+    for (const secret of [body.email, body.phone, body.full_name]) expect(msgs[0].body).not.toContain(secret as string);
+    expect(msgs[0].body).toContain('retirée');
   });
 
   it('deux liens de la meme adresse cliques ensemble : un compte (200) et un 409 SIGNUP-EMAIL-TAKEN, essai de la seconde annule', async () => {

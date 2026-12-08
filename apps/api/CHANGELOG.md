@@ -30,6 +30,8 @@
   sans TRIAL_STARTER pour SignupService ET AuthService. M6 : seule la version en vigueur de chaque texte est acceptee. m1 noms exacts des contraintes, m3 recherche d'une demande en attente
   par `email_norm`, DELETE /me documente 403 et 429.
 
+- Q-SEC01-02 (f-4) : le compte qui perd son adresse non prouvee au clic de `email/verify` recoit un message dans l'application (push `address_removed`), sans donnee de l'autre personne.
+
 ### Comportement modifie (voulu)
 - `POST /v1/auth/login` connecte un compte dont `email_verified_at` OU `phone_verified_at` est pose (avant : `phone_verified_at` seul) ; une demande
   d'inscription en attente ne connecte jamais : 403 AUTH-EMAIL-UNVERIFIED avec le bon mot de passe, 401 sinon.
