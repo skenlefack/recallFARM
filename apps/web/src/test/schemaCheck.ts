@@ -1,4 +1,4 @@
-/** Verificateur minimal de forme JSON Schema (required, additionalProperties false, const, enum, pattern, minLength/maxLength, minimum/maximum, $ref, oneOf/anyOf, items). */
+/** Verificateur minimal de forme JSON Schema (required, additionalProperties false, const, enum, pattern, minLength/maxLength, minimum/maximum, $ref, oneOf/anyOf, allOf, if/then/else, not, items). */
 export type Json = { [k: string]: unknown };
 
 export function checkShape(root: Json, schema: Json, value: unknown, path = '$'): string[] {
@@ -26,6 +26,18 @@ export function checkShape(root: Json, schema: Json, value: unknown, path = '$')
     if (typeof s.minimum === 'number' && value < s.minimum) errs.push(`${path}: inferieur a minimum ${s.minimum}`);
     if (typeof s.maximum === 'number' && value > s.maximum) errs.push(`${path}: superieur a maximum ${s.maximum}`);
   }
+  if (Array.isArray(s.allOf)) {
+    for (const sub of s.allOf as Json[]) {
+      const cond = sub.if as Json | undefined;
+      if (cond) {
+        // if / then / else : la branche choisie par la condition doit tenir
+        const matches = checkShape(root, cond, value, path).length === 0;
+        const branch = (matches ? sub.then : sub.else) as Json | undefined;
+        if (branch) errs.push(...checkShape(root, branch, value, path));
+      } else errs.push(...checkShape(root, sub, value, path));
+    }
+  }
+  if (s.not && typeof s.not === 'object' && checkShape(root, s.not as Json, value, path).length === 0) errs.push(`${path}: correspond a un schema interdit (not)`);
   if (Array.isArray(value) && s.items) value.forEach((v, i) => errs.push(...checkShape(root, s.items as Json, v, `${path}[${i}]`)));
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     const obj = value as Json;

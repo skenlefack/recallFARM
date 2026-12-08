@@ -6,7 +6,7 @@ const axeSrc = readFileSync('node_modules/axe-core/axe.min.js', 'utf8');
 /** Captures de /admin/login et /connexion (1280 et 390) sur le build mock : controle du .link-btn partage (44 px). Dossier non versionne. */
 const SHOTS = 'e2e-captures';
 for (const [name, width] of [['1280', 1280], ['390', 390]] as const) {
-  for (const [label, path] of [['admin-login', '/admin/login'], ['connexion', '/connexion'], ['mot-de-passe-oublie', '/mot-de-passe-oublie']] as const) {
+  for (const [label, path] of [['admin-login', '/admin/login'], ['connexion', '/connexion'], ['mot-de-passe-oublie', '/mot-de-passe-oublie'], ['nouveau-mot-de-passe', `/compte/nouveau-mot-de-passe#t=${'A'.repeat(43)}`]] as const) {
     test(`capture ${label} ${name}`, async ({ page }) => {
       mkdirSync(SHOTS, { recursive: true });
       await page.setViewportSize({ width, height: 900 });

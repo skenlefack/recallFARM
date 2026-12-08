@@ -148,7 +148,6 @@ on('POST', '/auth/login', ({ body }) => {
     const t = issue(acc);
     return { access_token: t.access, refresh_token: t.refresh, token_type: 'Bearer', expires_in: 900, user: { id: su.id } };
   }
-  if (su?.status === 'unverified') throw rule(403, 'FORBIDDEN', 'Adresse non confirmée.', 'AUTH-EMAIL-UNVERIFIED');
   const u = su ? undefined : users.find((x) => x.phone === id);
   if (!u || b.password !== MOCK_PASSWORD) {
     mockFails.set(id, (mockFails.get(id) ?? 0) + 1);

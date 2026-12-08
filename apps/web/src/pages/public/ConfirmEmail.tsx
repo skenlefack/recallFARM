@@ -230,6 +230,7 @@ function ConfirmChoice({ preview, headRef, onDone }: { preview: LinkPreview; hea
   const [shown, setShown] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [empty, setEmpty] = useState(false);
+  const [limited, setLimited] = useState(false);
   const [wait, startWait] = useCountdown();
   const signup = preview.purpose === 'inscription';
 
@@ -238,13 +239,14 @@ function ConfirmChoice({ preview, headRef, onDone }: { preview: LinkPreview; hea
       const left = Number(e.details?.attempts_left);
       // Cinq echecs : le serveur revoque le lien (la demande reste confirmable par un nouveau lien).
       if (left === 0) return onDone({ kind: 'invalid' });
-      setMsg(Number.isFinite(left) ? t('confirm.pw.bad.left', { n: String(left) }) : t('confirm.pw.bad'));
+      setMsg(Number.isFinite(left) ? t(signup ? 'confirm.pw.bad.left' : 'confirm.pw.bad.left.account', { n: String(left) }) : t(signup ? 'confirm.pw.bad' : 'confirm.pw.bad.account'));
       return;
     }
     const o = outcomeOf(e);
     if (o.kind === 'rate') {
       startWait(o.seconds);
-      setMsg(t('confirm.rate', { d: waitText(o.seconds) }));
+      setLimited(true);
+      setMsg(null);
     } else if (o.kind === 'error') setMsg(t('confirm.error'));
     else onDone(o);
   };
@@ -273,6 +275,7 @@ function ConfirmChoice({ preview, headRef, onDone }: { preview: LinkPreview; hea
     }
     setEmpty(false);
     setMsg(null);
+    setLimited(false);
     confirm.mutate({ token: tok, password: pw });
   }
   function decline() {
@@ -282,7 +285,9 @@ function ConfirmChoice({ preview, headRef, onDone }: { preview: LinkPreview; hea
     refuse.mutate(tok);
   }
 
-  const err = empty ? t('confirm.pw.required') : msg;
+  // Apres un 429 le message suit le decompte vivant, puis devient « dans un instant ».
+  const limitText = limited ? (wait > 0 ? t('confirm.rate', { d: waitText(wait) }) : t('confirm.rate.nowait')) : null;
+  const err = empty ? t(signup ? 'confirm.pw.required' : 'confirm.pw.required.account') : (limitText ?? msg);
   const vars = { phone: preview.phone_masked, when: formatWhen(preview.requested_at) };
 
   return (
@@ -292,7 +297,7 @@ function ConfirmChoice({ preview, headRef, onDone }: { preview: LinkPreview; hea
       </h1>
       <p className="signup-p">{t(signup ? 'confirm.ask' : 'confirm.ask.address', vars)}</p>
       <p className="sf-hint">{t('confirm.ask.hint')}</p>
-      <form className="signup-form" onSubmit={submit} noValidate aria-label={t('confirm.ready.title')}>
+      <form className="signup-form" onSubmit={submit} noValidate aria-label={t(signup ? 'confirm.ready.title' : 'confirm.ready.title.address')}>
         <div className={`sf${err ? ' has-err' : ''}`}>
           <label htmlFor="cf-pw">{t(signup ? 'confirm.pw' : 'confirm.pw.account')}</label>
           <input
@@ -319,7 +324,7 @@ function ConfirmChoice({ preview, headRef, onDone }: { preview: LinkPreview; hea
         </div>
         <div className="signup-actions">
           <button type="submit" className="pill pill-lime signup-btn" disabled={busy || wait > 0}>
-            {t('confirm.yes')}
+            {t(signup ? 'confirm.yes' : 'confirm.yes.address')}
           </button>
           <button type="button" className="pill pill-outline-dark signup-btn" disabled={busy} onClick={decline}>
             {t('confirm.no')}
