@@ -261,11 +261,11 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   porte plus de numero ; tout autre canal en exige un (23514). Aucun index nouveau ; les lignes existantes ne changent pas.
 - Down : refuse si `rf_backup_outbound.email_phone_filled` existe ; copie les `id` sans numero, ecrit `'***'` (marqueur de la conservation, aucune jointure sur
   `users.phone`), remet NOT NULL. Up suivant : NULL rendu aux `id` de la copie encore a `'***'` sur le canal e-mail, copie supprimee.
-- Ordre : mise en production 030 d'abord, IN-EM-01bis ensuite ; retour code d'avant IN-EM-01bis PUIS down de 030 (runbook : docs/DEPLOIEMENT.md 6.8).
+- Ordre : mise en production en deux images (A = 030, B = IN-EM-01bis). Retour : le down de 030 se lance avec une image qui contient 030, apres arret de `api` (runbook : docs/DEPLOIEMENT.md 6.8).
 - Entite `OutboundMessage.recipient_phone : string | null`. Lecteurs a revoir (IN-EM-01bis) : `notifications/messaging.service.ts` (`record` ecrit encore le numero ;
   l. ~274 filtre `recipient_phone = $1` sur sms/whatsapp, non touche par les NULL), `notifications/inbound.controller.ts` (lit `o.recipient_phone`, lignes sms),
-  `dev/dev.controller.ts` (filtre sur sms/whatsapp). Aucun appelant ne cesse de compiler (verifie : `tsc` sans erreur) ; la retention (`UPDATE ... recipient_phone <> '***'`)
-  laisse une ligne NULL sans corps intacte.
+  `dev/dev.controller.ts` (filtre sur sms/whatsapp). Aucun appelant ne cesse de compiler (verifie : `tsc` sans erreur) ; la retention (`recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END`)
+  garde NULL pour une ligne d'e-mail et efface son corps (tests dans `test/audit-retention.e2e-spec.ts`).
 - Preuve : `test/outbound-email-recipient-migration.e2e-spec.ts` (deux cycles, copie preexistante refusee, 23514, `'***'` apres le down).
 
 ## Migrations DI-01 : inscription et essai (026, 027; D-11, ADR-018)

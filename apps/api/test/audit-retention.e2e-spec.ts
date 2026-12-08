@@ -476,6 +476,31 @@ ${other},Autre Eleveur,Ferme Autre,Centre,volaille
   });
 });
 
+describe('journal des e-mails sans numero (DI-EM-03) : la conservation et l effacement de compte', () => {
+  it('RetentionService.anonymizeOldLogs : une ligne e-mail ancienne sans numero perd son corps et garde NULL ; une recente est intacte ; un sms devient ***', async () => {
+    const old = await sql(`INSERT INTO outbound_messages (recipient_phone, channel, template_code, body, queued_at) VALUES (NULL, 'email', 'old-mail', 'corps', now() - interval '25 months') RETURNING id`);
+    await sql(`INSERT INTO outbound_messages (recipient_phone, channel, template_code, body, queued_at) VALUES (NULL, 'email', 'recent-mail', 'corps', now() - interval '23 months')`);
+    await sql(`INSERT INTO outbound_messages (recipient_phone, channel, template_code, body, queued_at) VALUES ('+237600000005', 'sms', 'old-sms-mail', 'texte', now() - interval '25 months')`);
+    expect(await app.get(RetentionService).anonymizeOldLogs()).toBe(2);
+    expect((await sql(`SELECT recipient_phone, body FROM outbound_messages WHERE id = $1`, [old[0].id]))[0]).toEqual({ recipient_phone: null, body: null });
+    expect((await sql(`SELECT recipient_phone, body FROM outbound_messages WHERE template_code = 'recent-mail'`))[0]).toEqual({ recipient_phone: null, body: 'corps' });
+    expect((await sql(`SELECT recipient_phone, body FROM outbound_messages WHERE template_code = 'old-sms-mail'`))[0]).toEqual({ recipient_phone: '***', body: null });
+    expect(await app.get(RetentionService).anonymizeOldLogs()).toBe(0); // second pass: nothing left to do
+  });
+
+  it('effacement d un compte (purgeExpiredDeletions) : sa ligne e-mail sans numero perd son corps et garde NULL, sa ligne sms devient ***', async () => {
+    const u = await login();
+    await farm(u);
+    const mail = await sql(`INSERT INTO outbound_messages (recipient_user_id, recipient_phone, channel, template_code, body) VALUES ($1, NULL, 'email', 'del-mail', 'corps') RETURNING id`, [u.id]);
+    const sms = await sql(`INSERT INTO outbound_messages (recipient_user_id, recipient_phone, channel, template_code, body) VALUES ($1, $2, 'sms', 'del-sms', 'texte') RETURNING id`, [u.id, u.phone]);
+    const req = await deletion(u);
+    await sql(`UPDATE account_requests SET scheduled_for = now() - interval '1 minute' WHERE id = $1`, [req.body.request_id]);
+    await app.get(RetentionService).purgeExpiredDeletions();
+    expect((await sql(`SELECT recipient_phone, body FROM outbound_messages WHERE id = $1`, [mail[0].id]))[0]).toEqual({ recipient_phone: null, body: null });
+    expect((await sql(`SELECT recipient_phone, body FROM outbound_messages WHERE id = $1`, [sms[0].id]))[0]).toEqual({ recipient_phone: '***', body: null });
+  });
+});
+
 describe('balayage final du journal', () => {
   it('aucune ligne du journal ne contient une chaine connue (nom, lieu, gerant, client) ni un numero de telephone', async () => {
     const known = ['Nom Tres Secret', 'Autre Nom', 'Quartier Secret', 'Gerant Secret', 'Autre Gerant', 'Awa Secrete', 'Nom Secret', 'Village Secret', 'Eleveur Importe', 'Ferme importee', 'awa@example.org', 'Rex doit'];
