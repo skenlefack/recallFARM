@@ -293,7 +293,7 @@ function Page({ children }: { children: ReactNode }) {
         Aller au contenu
       </a>
       <SiteHeader />
-      <main id="main" className="signup-main">
+      <main id="main" className="signup-main on-light">
         <div className="wrap signup-wrap">
           <div className="signup-card signup-done">{children}</div>
         </div>

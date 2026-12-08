@@ -1,6 +1,8 @@
 /* Inscription du site (D-13) : style du site, charge avec les pages d'inscription seulement. Maquettes E02-E04 absentes de docs/design : a valider par UX-01 (Q-WEB-INS-05). */
 @layer pages {
   .signup-main {
+    background: var(--sand-100);
+    color: var(--blue-900);
     padding: 56px 0 88px;
     min-height: 60vh;
   }
@@ -9,6 +11,7 @@
     justify-content: center;
   }
   .signup-card {
+    color: var(--blue-900);
     width: 100%;
     max-width: 560px;
     background: #fff;
@@ -168,6 +171,9 @@
     flex-wrap: wrap;
     gap: 6px 18px;
     align-items: center;
+  }
+  .sf .link-btn {
+    align-self: flex-start;
   }
   .link-btn {
     background: none;

@@ -138,6 +138,7 @@ export const SIGNUP_FR = {
   'site.login.logout': 'Me déconnecter',
   'site.login.noaccount': 'Pas encore de compte ?',
   'site.login.create': 'Créer mon compte',
+  'site.login.admin': 'Vous gérez une structure ? Console d’administration',
   'site.login.resend': 'Renvoyer le lien de confirmation',
   'site.login.resend.sent': 'Si une inscription est en attente pour cette adresse, un nouveau lien vient d’être envoyé.',
 } as const satisfies Record<string, string>;
@@ -245,6 +246,7 @@ export const SIGNUP_EN: Record<keyof typeof SIGNUP_FR, string> = {
   'site.login.logout': 'Sign out',
   'site.login.noaccount': 'No account yet?',
   'site.login.create': 'Create my account',
+  'site.login.admin': 'Managing an organisation? Administration console',
   'site.login.resend': 'Send the confirmation link again',
   'site.login.resend.sent': 'If a sign-up is waiting for this address, a new link was just sent.',
 };

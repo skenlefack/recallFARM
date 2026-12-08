@@ -207,6 +207,9 @@ export default function SiteLogin() {
         <p className="muted small">
           {t('site.login.noaccount')} <Link to="/inscription">{t('site.login.create')}</Link>
         </p>
+        <p className="muted small">
+          <Link to="/admin/login">{t('site.login.admin')}</Link>
+        </p>
       </form>
     </AuthShell>
   );
