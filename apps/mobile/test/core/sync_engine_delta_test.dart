@@ -425,6 +425,61 @@ void main() {
     });
   }
 
+  test('revue C2: an action failing with 5xx past 8 failures AND 24 h no longer fails the cycle; still queued, listed, '
+      'sent when the server answers again', () async {
+    var now = DateTime.utc(2026, 11, 29, 10);
+    final busy = _BusyApi(status: 500, retryAfter: null, path: '/reminders/r1/confirm');
+    final t = await build(busy, () => now, _ZeroRandom());
+    await t.engine.db.setKv('outbox.first_failure.7', '2026-01-01T00:00:00Z'); // obsolete key of an earlier version
+    await t.engine.db.setKv('outbox.first_failures_other', 'kept'); // another key with a close name
+    await t.engine.start();
+    await t.engine.idle();
+    expect(await t.engine.db.getKv('outbox.first_failure.7'), isNull, reason: 'obsolete keys removed at start');
+    expect(await t.engine.db.getKv('outbox.first_failures_other'), 'kept');
+    await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
+    for (var i = 0; i < SyncEngine.stuckAfterFailures - 1; i++) {
+      now = now.add(const Duration(hours: 4));
+      expect(await t.engine.sync(), isFalse, reason: 'below the threshold the cycle reports the failure');
+    }
+    expect(t.engine.stuck, 0);
+    now = now.add(const Duration(hours: 4)); // 8th failure, 32 h after the first
+    expect(await t.engine.sync(), isTrue, reason: 'stuck: the cycle ends idle');
+    expect(t.engine.phase, SyncPhase.idle);
+    final last = t.engine.lastSyncAt;
+    expect(last, isNotNull);
+    expect(t.engine.stuck, 1);
+    expect((await t.engine.stuckActions()).single.payload['path'], '/reminders/r1/confirm');
+    final queued = (await t.engine.db.pendingActions()).single;
+    expect(queued.attempts, 0, reason: 'never an attempt');
+    expect(await t.engine.db.rejectedEntries(), isEmpty, reason: 'never rejected');
+    now = now.add(const Duration(hours: 1));
+    expect(await t.engine.sync(), isTrue);
+    expect(t.engine.lastSyncAt!.isBefore(last!), isFalse, reason: 'the sync time moves on');
+
+    busy.status = 200; // the server answers again
+    expect(await t.engine.sync(), isTrue);
+    expect(await t.engine.db.pendingActions(), isEmpty, reason: 'sent');
+    expect(t.engine.stuck, 0);
+    expect(await t.engine.stuckActions(), isEmpty);
+    expect(await t.engine.db.getKv('outbox.server_failures.${queued.seq}'), isNull, reason: 'failure record cleared');
+    t.engine.dispose();
+  });
+
+  test('revue C2: 503 and 429 have no threshold: they always report « retry later »', () async {
+    for (final status in [503, 429]) {
+      var now = DateTime.utc(2026, 11, 29, 10);
+      final busy = _BusyApi(status: status, retryAfter: null, path: '/reminders/r1/confirm');
+      final t = await build(busy, () => now, _ZeroRandom());
+      await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
+      for (var i = 0; i < 12; i++) {
+        now = now.add(const Duration(hours: 4));
+        expect(await t.engine.sync(), isFalse, reason: '$status cycle $i');
+      }
+      expect(t.engine.stuck, 0);
+      t.engine.dispose();
+    }
+  });
+
   test('an action failing because the network is down is not counted', () async {
     final t = await build(_OfflineApi());
     await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});

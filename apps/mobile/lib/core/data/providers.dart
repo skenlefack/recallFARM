@@ -232,6 +232,14 @@ final heldEntriesProvider = FutureProvider<List<HeldEntry>>((ref) async {
   return [for (final r in rows) HeldEntry.fromOutbox(r)];
 });
 
+/// Queued actions the server keeps failing (5xx past 8 failures and 24 h, revue C2): still queued and tried at every
+/// cycle, never rejected; listed so the farmer sees them (Settings).
+final stuckActionsProvider = FutureProvider<List<OutboxEntry>>((ref) async {
+  ref.watch(dbRevisionProvider);
+  ref.watch(syncEngineProvider.select((s) => s.stuck));
+  return ref.read(syncEngineProvider).stuckActions();
+});
+
 /// Number of writes waiting for payment.
 final heldCountProvider = FutureProvider<int>((ref) async {
   ref.watch(dbRevisionProvider);
