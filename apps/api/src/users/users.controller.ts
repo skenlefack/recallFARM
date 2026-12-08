@@ -8,7 +8,7 @@ import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { config } from '../config';
 import { AuthPasswordService } from './auth-password.service';
-import { ChangePasswordDto, IdentifierDto, LoginDto, PasswordResetDto, PasswordResetView, SentView } from './auth-password.dto';
+import { ChangePasswordDto, IdentifierDto, RAW_PASSWORD_GUARD, LoginDto, PasswordResetDto, PasswordResetView, SentView } from './auth-password.dto';
 import { AuthService, OTP_CHANNELS, OtpChannel } from './auth.service';
 import { DATA_REGISTRY } from './data-registry';
 import { CONSENT_CHANNELS, CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
@@ -89,7 +89,16 @@ export class ConsentsPageView {
 }
 
 export class DeleteMeDto {
-  @ApiProperty({ description: 'Code recu par SMS (POST /auth/otp/request) : preuve de possession du numero avant de programmer la suppression' }) @Matches(/^\d{6}$/) otp_code: string;
+  @ApiPropertyOptional({ description: 'Compte SANS mot de passe : code recu par SMS (POST /auth/otp/request), preuve de possession du numero avant de programmer la suppression' })
+  @IsOptional()
+  @Matches(/^\d{6}$/)
+  otp_code?: string;
+
+  @ApiPropertyOptional({ format: 'password', writeOnly: true, description: 'Compte AVEC mot de passe : obligatoire (403 AUTH-CURRENT-PASSWORD si faux, limite AUTH-L06)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(RAW_PASSWORD_GUARD)
+  password?: string;
 }
 
 @ApiTags('auth')
@@ -245,7 +254,12 @@ export class MeController {
   @Delete()
   @HttpCode(202)
   async remove(@CurrentUser() u: AuthUser, @Body() dto: DeleteMeDto) {
-    await this.auth.confirmOtp(u.phone, dto.otp_code);
+    // Compte avec mot de passe : le mot de passe est la preuve ; sans : le code du numero (anciens comptes).
+    const proof = await this.passwords.assertDeletionProof(u, dto);
+    if (proof === 'otp') {
+      if (!dto.otp_code) throw Errors.validation({ otp_code: 'obligatoire : code recu par SMS' });
+      await this.auth.confirmOtp(u.phone, dto.otp_code);
+    }
     return this.users.requestDeletion(u);
   }
 
