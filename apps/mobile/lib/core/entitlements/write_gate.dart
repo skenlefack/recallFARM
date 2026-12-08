@@ -4,6 +4,7 @@ import '../data/models.dart';
 import '../db/local_db.dart';
 import '../params/entitlement_engine.dart' as engine;
 import '../params/resolution.dart';
+import '../util/dates.dart';
 import 'entitlements.dart';
 import 'read_only_events.dart';
 
@@ -118,11 +119,13 @@ class WriteGate {
     required String? Function() userId,
     required List<String> Function() packAllowedActions,
     ReadOnlyEvents? events,
+    DateTime? Function()? provisionalDeadline,
   })  : _state = state,
         _db = db,
         _userId = userId,
         _packActions = packAllowedActions,
-        _events = events;
+        _events = events,
+        _provisionalDeadline = provisionalDeadline;
 
   final EntitlementState Function() _state;
   final LocalDb _db;
@@ -131,6 +134,26 @@ class WriteGate {
 
   /// Central read-only signal: every refusal of [ensure] is announced here before the exception (task 5).
   final ReadOnlyEvents? _events;
+
+  /// End of the write window of a provisional account never synced (MS-04, device local time); null: no window
+  /// (not provisional, or its packs are not resolved yet).
+  final DateTime? Function()? _provisionalDeadline;
+
+  /// MS-04: a decision left to the server (rights never synced) is refused once the provisional window is over,
+  /// except the actions allowed in read-only (« Fait »).
+  WriteCheck _bounded(WriteCheck c, String action) {
+    if (c.scope != 'serveur') return c;
+    final deadline = _provisionalDeadline?.call();
+    if (deadline == null || Dates.clock().isBefore(deadline)) return c;
+    final actions = {...kContractReadOnlyActions, ..._packActions()};
+    return WriteCheck(
+      allowed: actions.contains(action),
+      scope: 'provisoire',
+      readOnly: true,
+      status: c.status,
+      reason: kReasonProvisional,
+    );
+  }
 
   /// `read_only_allowed_actions` of the `entitlement_policy` objects of [res]; while the packs load ([res] null), the
   /// enumeration of the contract ([kContractReadOnlyActions]).
@@ -150,8 +173,9 @@ class WriteGate {
   }
 
   /// Synchronous decision for a screen that already holds the [farm] (null: a write without farm, account rights).
-  WriteCheck checkFarm(Farm? farm, {required String? userId, String action = WriteActions.write}) =>
-      decideWrite(_state(), farmId: farm?.id, owned: owns(farm, userId), action: action, packAllowedActions: _packActions());
+  WriteCheck checkFarm(Farm? farm, {required String? userId, String action = WriteActions.write}) => _bounded(
+      decideWrite(_state(), farmId: farm?.id, owned: owns(farm, userId), action: action, packAllowedActions: _packActions()),
+      action);
 
   /// Decision for a write on [farmId] (null: a write without farm, such as creating a farm). A farm absent from this
   /// phone is being created here: owned (annexe C2).
@@ -162,7 +186,7 @@ class WriteGate {
       final row = await _db.get('farms', farmId);
       if (row != null) owned = owns(Farm(row), _userId());
     }
-    return decideWrite(s, farmId: farmId, owned: owned, action: action, packAllowedActions: _packActions());
+    return _bounded(decideWrite(s, farmId: farmId, owned: owned, action: action, packAllowedActions: _packActions()), action);
   }
 
   /// Throws [ReadOnlyException] when the write is refused, after announcing it on the central signal.

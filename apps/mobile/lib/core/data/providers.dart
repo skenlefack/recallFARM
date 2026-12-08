@@ -9,6 +9,7 @@ import '../api/token_store.dart';
 import '../api/trial_client.dart';
 import '../db/local_db.dart';
 import '../entitlements/entitlements.dart';
+import '../entitlements/provisional.dart';
 import '../entitlements/read_only_events.dart';
 import '../entitlements/write_gate.dart';
 import '../notifications/notification_service.dart';
@@ -61,7 +62,19 @@ final Provider<WriteGate> writeGateProvider = Provider<WriteGate>((ref) => Write
       userId: () => ref.read(sessionProvider).userId,
       packAllowedActions: () => WriteGate.policyActions(ref.read(resolutionProvider).valueOrNull),
       events: ref.watch(readOnlyEventsProvider),
+      provisionalDeadline: () => _provisionalDeadline(ref),
     ));
+
+/// MS-04: end of the write window of a provisional account (creation date + `duration_days` of the `trial` object of
+/// the active resolution, bundled packs included). Packs not resolved yet: no bound (never blocks before loading). No
+/// `trial` object for the country: the window ends with the creation day (Q-MOBFIN-01).
+DateTime? _provisionalDeadline(Ref ref) {
+  final session = ref.read(sessionProvider);
+  if (!session.provisional) return null;
+  final res = ref.read(resolutionProvider).valueOrNull;
+  if (res == null) return null;
+  return provisionalDeadline(session.provisionalCreatedOn ?? Dates.today(), trialDurationDays(res.ofKind('trial')) ?? 0);
+}
 
 // ---------------------------------------------------------------------------
 // Reactivity: any DB write bumps the revision; data providers watch it.
