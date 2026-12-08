@@ -11,7 +11,14 @@
 - Modele `infra/providers/modeles/postmark.json` 1.1.0 : webhooks Delivery, Bounce, SpamComplaint ; jeton d'en-tete `X-RecallFarm-Webhook-Token`
   (`${env:POSTMARK_WEBHOOK_TOKEN}`) ; `rappel_email` et `alerte` sur `${env:POSTMARK_REMINDER_STREAM}`, le reste sur `outbound`.
 
+### Revue IN-EM-01 (mineurs)
+- `GET /v1/connectors/{name}/dlr?channel=email` repond 404 (accuses e-mail en POST seulement).
+- Production : un secret `inbound_auth` (valeur, `previous_value`, cle HMAC) de moins de 32 caracteres bloque le demarrage.
+- `inbound_auth.previous_value` (header, query) : seconde valeur acceptee pendant une rotation.
+- Accuse sans message correspondant : une ligne de journal (avertissement), reponse inchangee.
+
 ### A verifier avant la mise a jour
+- Production : verifier que les secrets `inbound_auth` des connecteurs de `providers.json` font 32 caracteres au moins (sinon refus de demarrer).
 - Avec le bloc Postmark 1.1.0, l'API refuse de demarrer sans `POSTMARK_WEBHOOK_TOKEN` et `POSTMARK_REMINDER_STREAM` (`connectors.env`) ; creer
   le flux et les webhooks chez Postmark : docs/DEPLOIEMENT.md §8.1.1. Un bloc 1.0.0 continue de marcher (tout sur `outbound`, accuses e-mail 404).
 - Aucune migration : `outbound_messages.status` n'a pas de CHECK.

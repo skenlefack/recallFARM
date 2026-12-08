@@ -91,10 +91,16 @@ typographique est remplacee par l'apostrophe droite (GSM-7).
 - Un connecteur inconnu recoit le meme 401 qu'un mauvais secret.
 - `/sms` et `/dlr` acceptent aussi GET (parametres d'URL). Les corps JSON et formulaire sont lus,
   pas `text/plain`. Accuses WhatsApp : `/dlr?channel=whatsapp` (format `whatsapp.dlr`) ; accuses e-mail :
-  `/dlr?channel=email` (format `email.dlr`, voir la section E-mail).
+  `/dlr?channel=email` (format `email.dlr`, voir la section E-mail), en **POST seulement** (GET : 404).
 - `dlr.status` : un chemin, ou une liste de chemins lus dans l'ordre (la premiere valeur non vide compte, ex.
   `["Type", "RecordType"]`). Valeurs absentes de `status_map` : accuse recu (200), rien ecrit.
 - Eviter `inbound_auth.type = "query"` : le secret finit dans les journaux du proxy.
+- Production : chaque secret entrant (`inbound_auth.value`, `previous_value`, cle HMAC `secret`), une fois `${env:}` resolu, doit
+  faire 32 caracteres au moins, sinon l'API refuse de demarrer (message avec l'emplacement, jamais la valeur).
+- Rotation d'un secret partage (`header` ou `query`) : `previous_value` (ex. `${env:NOM_PRECEDENT}`) est accepte en plus de `value`
+  pendant la bascule, compare en temps constant ; le retirer une fois le fournisseur passe a la nouvelle valeur. Refuse pour HMAC.
+- Accuse sans message correspondant (reference inconnue du connecteur et du canal) : 200 `applied: false` et une ligne
+  `<connecteur>: accuse <canal> sans message correspondant (ref ..., statut ...)` dans les journaux.
 
 ## Modeles d'agregateurs (`modeles/`, ADR-017)
 Pour les agregateurs de paiement configures dans l'administration (et non dans `providers.json`), un **modele** est un fichier JSON
