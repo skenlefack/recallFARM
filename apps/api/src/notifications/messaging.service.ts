@@ -266,6 +266,16 @@ export class MessagingService {
     return res[1] ?? 0;
   }
 
+  /** True when `provider` journaled a message on `channel` whose provider reference, or our id, is `ref` (unmatched delivery reports). */
+  async hasJournaledMessage(provider: string, channel: 'sms' | 'whatsapp' | 'email', ref: string): Promise<boolean> {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref);
+    const rows: unknown[] = await this.db.query(
+      `SELECT 1 FROM outbound_messages WHERE provider = $1 AND channel = $2 AND (provider_ref = $3 ${isUuid ? 'OR id = $3::uuid' : ''}) LIMIT 1`,
+      [provider, channel, ref],
+    );
+    return rows.length > 0;
+  }
+
   async smsSentToday(phone: string, sinceIso: string): Promise<{ total: number; high: number }> {
     const rows: Array<{ total: number; high: number }> = await this.db.query(
       `SELECT count(*)::int AS total,

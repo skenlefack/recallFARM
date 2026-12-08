@@ -1,7 +1,7 @@
 import { AuthSpec, ConnectorSpec, InboundAuthSpec, ProvidersConfig, RequestSpec, SmsSendSpec } from './connector.types';
 import { DEFAULT_RETRY_BASE_MS, DEFAULT_TIMEOUT_MS, DEFAULT_TOKEN_TIMEOUT_MS, emitsVar, SEND_BUDGET_MS, sendBudgetMs } from './send-policy';
 import { isEmailAddress } from '../common/text';
-import { envRefs, usesVar } from './template';
+import { envRefs, resolveEnv, usesVar } from './template';
 
 const NAME = /^[a-z0-9][a-z0-9_-]{1,40}$/;
 const CODE = /^[a-z0-9_]{2,30}$/;
@@ -42,10 +42,13 @@ function checkInboundAuth(a: InboundAuthSpec | undefined, where: string, errs: s
   if (a === undefined) return;
   if (!isObj(a)) return void errs.push(`${where}: objet attendu`);
   if (a.type === 'none') return;
+  const prev = (a as { previous_value?: unknown }).previous_value;
   if (a.type === 'header' || a.type === 'query') {
     if (typeof a.name !== 'string' || typeof a.value !== 'string') errs.push(`${where}: name et value requis`);
+    if (prev !== undefined && typeof prev !== 'string') errs.push(`${where}.previous_value: texte attendu`);
     return;
   }
+  if (prev !== undefined) errs.push(`${where}.previous_value: seulement pour header ou query`);
   if (a.type === 'hmac_sha256' || a.type === 'hmac_sha512') {
     if (typeof a.header !== 'string' || typeof a.secret !== 'string') errs.push(`${where}: header et secret requis`);
     if (a.encoding && !['hex', 'base64'].includes(a.encoding)) errs.push(`${where}.encoding: "hex" ou "base64"`);
@@ -146,6 +149,8 @@ function checkDlr(d: unknown, allowed: string[], where: string, errs: string[]) 
 }
 
 const TEMPLATE_CODE = /^[a-z0-9_]{2,40}$/;
+/** A journaled refusal code: http_<3 digits>, optionally :<short provider code>. */
+const BOUNCE_CODE = /^http_[1-5]\d\d(:[A-Za-z0-9_.-]{1,40})?$/;
 const isStreamValue = (v: unknown) => typeof v === 'string' && v.length >= 1 && v.length <= 100;
 
 /** Streams by template code ({{stream}}): a default, codes of templates, values of 1 to 100 characters (literal or ${env:}). */
@@ -183,6 +188,9 @@ function checkEmail(e: ConnectorSpec['email'], where: string, c: ConnectorSpec, 
   }
   if (e.idempotent !== undefined && typeof e.idempotent !== 'boolean') errs.push(`${where}.idempotent: booleen attendu`);
   checkStreams(e, where, errs);
+  const bc: unknown = e.bounce_codes;
+  if (bc !== undefined && (!Array.isArray(bc) || bc.length < 1 || bc.length > 20 || bc.some((c) => typeof c !== 'string' || !BOUNCE_CODE.test(c))))
+    errs.push(`${where}.bounce_codes: liste de 1 a 20 codes http_<statut>[:<code>]`);
   if (e.dlr !== undefined) checkDlr(e.dlr, EMAIL_DLR_STATUSES, `${where}.dlr`, errs);
   if (e.from !== undefined && !isEmailAddress(e.from)) errs.push(`${where}.from: adresse e-mail simple attendue (ex. no-reply@domaine.tld)`);
 }
@@ -327,6 +335,34 @@ export function validateProvidersConfig(cfg: unknown): string[] {
       }
   }
   return errs;
+}
+
+/** Shortest inbound secret accepted in production (shared value, previous value during a rotation, HMAC key). */
+export const MIN_INBOUND_SECRET = 32;
+
+/**
+ * Places (`connectors.<nom>.inbound_auth.<champ>`) whose secret, once its `${env:}` references are resolved, is shorter than
+ * MIN_INBOUND_SECRET. Never returns a value. Unresolvable values are left to missingEnv.
+ */
+export function weakInboundSecrets(cfg: ProvidersConfig, env: NodeJS.ProcessEnv = process.env): string[] {
+  const out: string[] = [];
+  for (const [name, c] of Object.entries(cfg.connectors)) {
+    const a = c.inbound_auth;
+    if (!a || a.type === 'none') continue;
+    const fields: Array<[string, string | undefined]> =
+      a.type === 'header' || a.type === 'query' ? [['value', a.value], ['previous_value', a.previous_value]] : [['secret', a.secret]];
+    for (const [field, v] of fields) {
+      if (v === undefined) continue;
+      let resolved: string;
+      try {
+        resolved = resolveEnv(v, env);
+      } catch {
+        continue; // reported by missingEnv
+      }
+      if (resolved.length < MIN_INBOUND_SECRET) out.push(`connectors.${name}.inbound_auth.${field}`);
+    }
+  }
+  return out;
 }
 
 /** Environment variables referenced by the configuration that are not set. */

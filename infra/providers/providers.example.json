@@ -136,6 +136,9 @@
       },
       "email": {
         "from": "no-reply@recallfarm.com",
+        "bounce_codes": [
+          "http_422:406"
+        ],
         "streams": {
           "default": "outbound",
           "by_template": {

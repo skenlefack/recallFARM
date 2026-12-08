@@ -26,12 +26,20 @@ const PHONE = '+237690770001';
 
 /** Faux Postmark : enregistre les corps recus, repond comme la documentation (200, ErrorCode 0, MessageID neuf). */
 const received: Array<Record<string, unknown>> = [];
+/** Next answers forced by a test (status, body), else the documented success. */
+const forced: Array<{ status: number; body: unknown }> = [];
 const fake: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
   let raw = '';
   req.on('data', (c: Buffer) => (raw += c.toString('utf8')));
   req.on('end', () => {
     const body = JSON.parse(raw) as Record<string, unknown>;
     received.push({ ...body, token: req.headers['x-postmark-server-token'] });
+    const next = forced.shift();
+    if (next) {
+      res.writeHead(next.status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(next.body));
+      return;
+    }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ To: body.To, SubmittedAt: '2026-12-08T07:00:00Z', MessageID: randomUUID(), ErrorCode: 0, Message: 'OK' }));
   });
@@ -111,6 +119,17 @@ describe('e-mails Postmark : flux par code de gabarit', () => {
   });
 });
 
+describe('refus immediat de Postmark (Q-D14-IN-02)', () => {
+  it('422 ErrorCode 406 (destinataire desactive) : ligne rebondi, pas echoue ; un autre refus 422 reste echoue', async () => {
+    forced.push({ status: 422, body: { ErrorCode: 406, Message: 'You tried to send to recipient(s) that have been marked as inactive.' } });
+    const dead = (await sendMail('rappel_email')) as unknown as { id: string };
+    expect(await row(dead.id)).toMatchObject({ status: 'rebondi', error_code: 'http_422:406', provider_ref: null });
+    forced.push({ status: 422, body: { ErrorCode: 300, Message: 'Invalid email request' } });
+    const bad = (await sendMail('rappel_email')) as unknown as { id: string };
+    expect(await row(bad.id)).toMatchObject({ status: 'echoue', error_code: 'http_422:300' });
+  });
+});
+
 describe('POST /v1/connectors/postmark/dlr?channel=email', () => {
   it('Delivery -> delivre ; rejoue : rien de plus ; SpamComplaint ensuite -> rebondi (final), plus jamais delivre', async () => {
     const m = await sendMail('rappel_email');
@@ -152,6 +171,27 @@ describe('POST /v1/connectors/postmark/dlr?channel=email', () => {
     await hook('hard_bounce', m.provider_ref, { 'X-RecallFarm-Webhook-Token': `${WEBHOOK_TOKEN}-faux` }).expect(401);
     await hook('hard_bounce', m.provider_ref, { 'X-Postmark-Server-Token': WEBHOOK_TOKEN }).expect(401);
     await hook('hard_bounce', m.provider_ref, HOOK, '').expect(404);
+    expect(await row(m.id)).toMatchObject({ status: 'envoye' });
+  });
+
+  it('apres delivre, un echec (SoftBounce, Blocked) est sans effet ; un SpamComplaint passe a rebondi en gardant delivered_at', async () => {
+    const m = await sendMail('rappel_email');
+    await hook('delivery', m.provider_ref).expect(200);
+    const deliveredAt = (await db.query('SELECT delivered_at FROM outbound_messages WHERE id = $1', [m.id])).rows[0].delivered_at as Date;
+    expect(deliveredAt).toBeInstanceOf(Date);
+    for (const later of [{ ...WEBHOOKS.soft_bounce }, { ...WEBHOOKS.soft_bounce, Type: 'Blocked', TypeCode: 100006, Name: 'ISP block' }]) {
+      const r = await http.post('/v1/connectors/postmark/dlr?channel=email').set(HOOK).send({ ...later, MessageID: m.provider_ref }).expect(200);
+      expect(r.body).toEqual({ received: true, applied: false });
+    }
+    expect(await row(m.id)).toMatchObject({ status: 'delivre', error_code: null });
+    await hook('spam_complaint', m.provider_ref).expect(200);
+    const after = (await db.query('SELECT status, error_code, delivered_at FROM outbound_messages WHERE id = $1', [m.id])).rows[0];
+    expect(after).toEqual({ status: 'rebondi', error_code: 'SpamComplaint', delivered_at: deliveredAt });
+  });
+
+  it('GET ?channel=email : 404 (POST seulement), meme avec le bon jeton ; rien ecrit', async () => {
+    const m = await sendMail('rappel_email');
+    await http.get(`/v1/connectors/postmark/dlr?channel=email&MessageID=${m.provider_ref}&RecordType=Delivery`).set(HOOK).expect(404);
     expect(await row(m.id)).toMatchObject({ status: 'envoye' });
   });
 

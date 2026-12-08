@@ -783,7 +783,10 @@ IN-EM-02 ; aucun rappel par e-mail en production avant SEC-EM-01, BE-EM-03 et la
    - URL : `https://<domaine de l'API>/v1/connectors/postmark/dlr?channel=email` (HTTPS seulement) ;
    - « Add custom header » : nom `X-RecallFarm-Webhook-Token`, valeur = `POSTMARK_WEBHOOK_TOKEN` (Postmark ne signe pas ses
      webhooks : ce jeton, comparé en temps constant, est la seule preuve que l'appel vient de Postmark) ;
-   - événements : **Delivery**, **Bounce**, **Spam Complaint** seulement (pas Open, Click, Subscription Change).
+   - événements : **Delivery**, **Bounce**, **Spam Complaint** seulement (pas Open, Click, Subscription Change) ;
+   - **décocher « Include bounce content »** (et le contenu des plaintes) : `IncludeContent: false`. Le contenu brut du rebond
+     (message d'origine, en-têtes, adresses) ne doit pas nous parvenir : nous ne lisons que `RecordType`, `Type` et `MessageID`.
+   - ne jamais mettre le jeton dans l'URL (pas d'authentification par paramètre d'URL) : les accusés e-mail en GET sont refusés (404).
 6. **Vérifier** : bouton « Send test » du webhook (le message d'essai n'existe pas chez nous : réponse 200 `applied: false`, rien écrit) ;
    `docker compose logs api | grep "appel entrant refuse"` ne doit rien montrer (sinon le jeton diffère : un 401 n'est **jamais** retenté
    par Postmark, les accusés seraient perdus). Après les premiers vrais envois, en lecture seule :
@@ -792,9 +795,14 @@ IN-EM-02 ; aucun rappel par e-mail en production avant SEC-EM-01, BE-EM-03 et la
     WHERE channel = 'email' AND queued_at > now() - interval '24 hours' GROUP BY 1, 2, 3 ORDER BY 1, 2;
    ```
    Dans l'activité Postmark, un rappel apparaît sous le flux `rappels`, un code de connexion sous `outbound`.
-7. **Rotation du jeton de webhook** : nouvelle valeur dans `connectors.env`, `docker compose up -d api`, puis tout de suite la même valeur
-   dans l'en-tête des deux webhooks chez Postmark (entre les deux, les accusés reçoivent 401 et sont perdus : faire la rotation hors des
-   heures d'envoi des rappels).
+7. **Rotation du jeton de webhook, sans perdre d'accusé** (les deux valeurs sont acceptées pendant la bascule) :
+   1. `connectors.env` : `POSTMARK_WEBHOOK_TOKEN_PRECEDENT=<valeur actuelle>` puis `POSTMARK_WEBHOOK_TOKEN=<nouvelle valeur, openssl rand -hex 32>` ;
+   2. `providers.json`, bloc `connectors.postmark.inbound_auth` : ajouter `"previous_value": "${env:POSTMARK_WEBHOOK_TOKEN_PRECEDENT}"` ;
+      `docker compose up -d api` (l'ancienne et la nouvelle valeur passent) ;
+   3. chez Postmark, mettre la nouvelle valeur dans l'en-tête des deux webhooks (outbound et rappels) ;
+   4. retirer `previous_value` de `providers.json` et la variable `POSTMARK_WEBHOOK_TOKEN_PRECEDENT`, puis `docker compose up -d api`.
+   En production, chaque secret entrant (valeur, valeur précédente) doit faire 32 caractères au moins : sinon l'API refuse de démarrer
+   (« secret entrant trop court », avec l'emplacement, jamais la valeur).
 
 **Retour arrière** : remettre le bloc `connectors.postmark` du modèle 1.0.0 (`git show <tag précédent>:infra/providers/modeles/postmark.json`)
 puis `docker compose up -d api` : tout repart sur `outbound`, les accusés reçoivent 404 (Postmark ne les retente pas) ; supprimer les webhooks

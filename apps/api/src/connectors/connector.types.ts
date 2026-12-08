@@ -108,11 +108,15 @@ export interface CostSpec {
   currency: string;
 }
 
-/** Shared-secret or signature check on calls the aggregator makes to us. */
+/**
+ * Shared-secret or signature check on calls the aggregator makes to us. `previous_value` (header and query only): a second accepted
+ * value during a rotation of the secret (new one in `value`, old one here), compared in constant time; removed once the provider uses
+ * the new value. In production every secret (value, previous_value, HMAC key) needs 32 characters at least (start-up check).
+ */
 export type InboundAuthSpec =
   | { type: 'none' }
-  | { type: 'header'; name: string; value: string }
-  | { type: 'query'; name: string; value: string }
+  | { type: 'header'; name: string; value: string; previous_value?: string }
+  | { type: 'query'; name: string; value: string; previous_value?: string }
   | {
       type: 'hmac_sha256' | 'hmac_sha512';
       header: string;
@@ -188,6 +192,12 @@ export interface EmailSpec {
    * (an e-mail retried without it can arrive twice). Postmark documents none: no retry.
    */
   idempotent?: boolean;
+  /**
+   * Refusal codes at send time (as journaled: `http_<status>` or `http_<status>:<provider code>`) meaning the address is dead or
+   * deactivated at the provider: the message is journaled `rebondi` (not `echoue`), so the address stops being usable for 30 days
+   * (Q-D14-IN-02; Postmark: `http_422:406` inactive recipient).
+   */
+  bounce_codes?: string[];
   /** Stream of each message, by template code ({{stream}}); see EmailStreamsSpec. */
   streams?: EmailStreamsSpec;
   /** Mapping of a delivery report (POST /v1/connectors/:name/dlr?channel=email); `rebondi` allowed. */
