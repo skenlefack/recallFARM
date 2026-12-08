@@ -32,6 +32,7 @@ void main() {
     await t.tap(find.text('Effacer et me déconnecter'));
     await t.pumpAndSettle();
     expect(rig.session.signedOutDiscarding, 1);
+    expect(rig.session.discardConfirmed, [3], reason: 'the number shown in the dialog is the one confirmed');
     expect(rig.session.signedOut, 0);
     expect(rig.entitlements.cleared, 1);
     expect(location(router), '/onboarding/speculation');
@@ -58,6 +59,7 @@ void main() {
     await t.tap(find.text('Se déconnecter').last);
     await t.pumpAndSettle();
     expect(rig.entitlements.cleared, 0, reason: 'rights are kept while the sign-out is refused');
+    expect(rig.session.discardConfirmed, isEmpty);
     expect(find.text('2 saisies en attente de paiement seront effacées de ce téléphone.'), findsOneWidget);
     await t.tap(find.text('Effacer et me déconnecter'));
     await t.pumpAndSettle();
@@ -108,5 +110,24 @@ void main() {
   testWidgets('no stuck action: no panel', (t) async {
     await pumpRouted(t, const SettingsScreen(), Rig());
     expect(find.textContaining("n'arrive"), findsNothing);
+  });
+
+  testWidgets('more entries held than the dialog showed: refused, asked again with the new number, then confirmed',
+      (t) async {
+    final rig = Rig();
+    rig.sync.held = 2;
+    rig.session.heldOnPhone = 4; // 2 more held while the dialog was open
+    await pumpRouted(t, const SettingsScreen(), rig);
+    await tapLogout(t);
+    expect(find.text('2 saisies en attente de paiement seront effacées de ce téléphone.'), findsOneWidget);
+    await t.tap(find.text('Effacer et me déconnecter'));
+    await t.pumpAndSettle();
+    expect(rig.entitlements.cleared, 0);
+    expect(find.text('4 saisies en attente de paiement seront effacées de ce téléphone.'), findsOneWidget);
+    await t.tap(find.text('Effacer et me déconnecter'));
+    await t.pumpAndSettle();
+    expect(rig.session.discardConfirmed, [2, 4]);
+    expect(rig.session.signedOutDiscarding, 1);
+    expect(rig.entitlements.cleared, 1);
   });
 }
