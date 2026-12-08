@@ -5,6 +5,7 @@ import { IsIn, IsOptional } from 'class-validator';
 import { Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { ParamsService } from '../params/params.service';
+import { SignupService } from './signup.service';
 import { LEGAL_LANGS, LEGAL_TYPES, currentLegalText } from './legal-texts';
 
 export class LegalTextQuery {
@@ -28,6 +29,7 @@ export class CountryView {
 
 export class CountriesView {
   @ApiProperty({ type: [CountryView] }) data: CountryView[];
+  @ApiProperty({ description: 'Q-WEB-MDP-12 : true si POST /v1/auth/register accepte les inscriptions (meme fonction que la garde SIGNUP-CLOSED) ; toujours true hors production. Indicatif : le serveur decide a l\'envoi.' }) signup_open: boolean;
 }
 
 export class LegalTextView {
@@ -62,12 +64,15 @@ export function preferredLang(header: string | undefined): string {
 @ApiTags('inscription')
 @Controller()
 export class PublicCatalogController {
-  constructor(private readonly params: ParamsService) {}
+  constructor(
+    private readonly params: ParamsService,
+    private readonly signup: SignupService,
+  ) {}
 
   /** Q-WEB-INS-01 : un element par pack pays publie (version servie) ; aucun pays dans le code. */
   @Public()
   @Get('countries')
-  @Header('Cache-Control', 'public, max-age=300')
+  @Header('Cache-Control', 'public, max-age=60')
   @ApiOperation({ operationId: 'Countries_list', summary: 'Pays servis et leur indicatif (packs pays publies)' })
   @ApiHeader({ name: 'Accept-Language', required: false, description: 'Langue du nom des pays (fr par defaut).' })
   @ApiOkResponse({ type: CountriesView })
@@ -89,7 +94,8 @@ export class PublicCatalogController {
         languages: Array.isArray(pack.languages) ? pack.languages : [],
       });
     }
-    return { data };
+    // L'ETag (Express, sur le corps) change avec les packs ET avec signup_open ; max-age de 60 s : la bascule se voit en moins d'une minute.
+    return { data, signup_open: this.signup.isOpen() };
   }
 
   /** Q-WEB-INS-02 : texte en vigueur d'un type, dans une langue ; `version` = `text_version` des consentements. */

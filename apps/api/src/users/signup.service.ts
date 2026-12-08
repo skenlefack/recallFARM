@@ -23,7 +23,7 @@ import { ParamsService } from '../params/params.service';
 import { AUTH_EMAILS, AuthEmailCode, LOGIN_PATH, MailLang } from './auth-emails';
 import { AuthLimits, subjectKey } from './auth-limits';
 import { parseIdentifier } from './auth-password.service';
-import { assertSignupOpen, knownTextVersions } from './legal-texts';
+import { isSignupOpen, knownTextVersions } from './legal-texts';
 import { hashLinkToken, LINK_TTL_S, linkUrl, newLinkToken, publicAppBase } from './link-tokens';
 import { PasswordHasher } from './password-hasher.service';
 import { assertPasswordPolicy } from './password-policy';
@@ -88,6 +88,14 @@ export class SignupService {
     @Optional() @Inject(TRIAL_STARTER) private readonly trial?: TrialStarter,
   ) {}
 
+  /**
+   * Inscription ouverte ? (textes legaux valides et SIGNUP_CUTOVER_AT posee et passee, en production ; toujours vrai ailleurs). Lu par SignupOpenGuard
+   * (422 SIGNUP-CLOSED avant toute validation) et par `GET /v1/countries` (`signup_open`) : une seule fonction.
+   */
+  isOpen(): boolean {
+    return isSignupOpen({ production: config().production, cutoverAt: config().signupCutoverAt });
+  }
+
   /** f-6 : en production, l'essai (BB-01) est obligatoire : sans lui, tous les comptes du site seraient crees en lecture seule. */
   onModuleInit(): void {
     if (config().production && !this.trial) throw new Error('SignupService : aucun fournisseur TRIAL_STARTER en production (lier TrialService, BB-01) : demarrage refuse');
@@ -99,8 +107,6 @@ export class SignupService {
    * et d'une version publiee, politique du mot de passe.
    */
   async parse(dto: RegisterDto): Promise<RegistrationInput> {
-    // E-3 : en production, pas d'inscription tant que les CGU ou la confidentialite en vigueur sont des textes de travail.
-    assertSignupOpen(config().production);
     const phone = normalisePhone(dto.phone);
     if (!E164.test(phone)) throw Errors.validation({ phone: phoneFormatError() });
     const email = normaliseEmail(dto.email);
@@ -163,9 +169,6 @@ export class SignupService {
    * que le numero ou l'adresse existent ou non ; seul l'e-mail change (lien ou « vous avez deja un compte »).
    */
   async register(dto: RegisterDto, ip?: string): Promise<RegisterAcceptedView> {
-    // Route fermee tant que la bascule (SIGNUP_CUTOVER_AT) n'est pas posee et passee : sans elle, on ne sait pas distinguer les comptes d'avant (Q-MDP-18).
-    const cutover = config().signupCutoverAt;
-    if (cutover === null || cutover.getTime() > Date.now()) throw Errors.notFound('Route');
     const input = await this.parse(dto);
     const replay = await this.replay(input);
     if (replay) return this.accepted(input.id);

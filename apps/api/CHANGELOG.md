@@ -39,6 +39,12 @@
   `attempts_left`, 5 echecs revoquent le lien), refuser consomme sans creer (`demande_refusee`, demande `expiree`). `resend` renvoie un lien neuf pour chaque demande vivante de
   l'identifiant (3 au plus), les renvois comptant une fois par adresse. Envois toujours hors requete.
 
+### Inscription fermee (Q-WEB-MDP-12)
+- `POST /v1/auth/register` : quand l'inscription est fermee (production : textes legaux non valides ou `SIGNUP_CUTOVER_AT` absente ou future), 422 BUSINESS_RULE `SIGNUP-CLOSED`
+  (« L'inscription ouvre bientôt. »), meme reponse quel que soit le corps, rendue par une garde AVANT validation, compteurs et hachage (`SignupOpenGuard`). Remplace le 404 et
+  `SIGNUP-LEGAL-DRAFT`. Hors production l'inscription est toujours ouverte. `email/verify` et `email/resend` inchanges.
+- `GET /v1/countries` porte `signup_open` (meme fonction `isSignupOpen`) ; cache 60 s ; l'ETag change avec lui.
+
 ### Comportement modifie (voulu)
 - `POST /v1/auth/login` connecte un compte dont `email_verified_at` OU `phone_verified_at` est pose (avant : `phone_verified_at` seul) ; une demande
   d'inscription en attente ne connecte jamais : 403 AUTH-EMAIL-UNVERIFIED avec le bon mot de passe, 401 sinon.

@@ -1,4 +1,3 @@
-import { Errors } from '../common/errors';
 /**
  * BE-08 (EF-CON-01, Q-WEB-INS-02) : textes legaux versionnes servis par `GET /v1/legal/texts`. `version` est la valeur a envoyer en
  * `text_version` des consentements ; une version inconnue a l'inscription rend 422 `fields.consents`.
@@ -111,7 +110,12 @@ export function legalTextsValidated(texts: readonly LegalTextRecord[] = LEGAL_TE
   return LEGAL_TYPES.every((type) => LEGAL_LANGS.every((lang) => texts.find((t) => t.type === type && t.lang === lang)?.status === 'valide'));
 }
 
-/** Refuse l'inscription (422 SIGNUP-LEGAL-DRAFT) en production tant qu'un texte en vigueur est un brouillon. */
-export function assertSignupOpen(production: boolean, texts: readonly LegalTextRecord[] = LEGAL_TEXTS): void {
-  if (production && !legalTextsValidated(texts)) throw Errors.business('SIGNUP-LEGAL-DRAFT', "L'inscription n'est pas encore ouverte.");
+/**
+ * Inscription ouverte (Q-WEB-MDP-12) : hors production toujours ; en production, textes legaux valides ET SIGNUP_CUTOVER_AT posee et passee.
+ * Une seule fonction pour `POST /v1/auth/register` (422 SIGNUP-CLOSED) et `signup_open` de `GET /v1/countries`.
+ */
+export function isSignupOpen(opts: { production: boolean; cutoverAt: Date | null; now?: Date; texts?: readonly LegalTextRecord[] }): boolean {
+  if (!opts.production) return true;
+  const now = opts.now ?? new Date();
+  return legalTextsValidated(opts.texts ?? LEGAL_TEXTS) && opts.cutoverAt !== null && opts.cutoverAt.getTime() <= now.getTime();
 }

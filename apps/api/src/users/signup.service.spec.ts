@@ -99,10 +99,14 @@ describe('SignupService : production (f-6, E-3)', () => {
     expect(() => make().onModuleInit()).not.toThrow();
   });
 
-  it('parse refuse en production tant que les textes sont des brouillons', async () => {
-    jest.spyOn(configModule, 'config').mockReturnValue({ production: true } as never);
-    await expect(service.parse(dto())).rejects.toMatchObject({ response: { error: { details: { rule: 'SIGNUP-LEGAL-DRAFT' } } } });
+  it('isOpen suit la production, les textes et la bascule', () => {
+    const svc = new SignupService(null as never, null as never, null as never, null as never, null as never, params, null as never);
+    jest.spyOn(configModule, 'config').mockReturnValue({ production: false, signupCutoverAt: null } as never);
+    expect(svc.isOpen()).toBe(true);
+    jest.spyOn(configModule, 'config').mockReturnValue({ production: true, signupCutoverAt: new Date('2026-01-01T00:00:00Z') } as never);
+    expect(svc.isOpen()).toBe(false); // textes de travail
   });
+
 });
 
 describe('maskPhoneForPreview (apercu du lien)', () => {

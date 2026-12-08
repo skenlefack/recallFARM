@@ -3305,10 +3305,15 @@
               "$ref": "#/components/schemas/CountryView"
             },
             "type": "array"
+          },
+          "signup_open": {
+            "description": "Q-WEB-MDP-12 : true si POST /v1/auth/register accepte les inscriptions (meme fonction que la garde SIGNUP-CLOSED) ; toujours true hors production. Indicatif : le serveur decide a l'envoi.",
+            "type": "boolean"
           }
         },
         "required": [
-          "data"
+          "data",
+          "signup_open"
         ],
         "type": "object"
       },
@@ -8098,6 +8103,42 @@
         ],
         "type": "object"
       },
+      "SignupClosedErrorView": {
+        "description": "Inscription fermee (Q-WEB-MDP-12, PO 2026-12-08) : en production, tant que les textes legaux en vigueur ne sont pas valides ou que SIGNUP_CUTOVER_AT n'est pas posee et passee (assertSignupOpen, BE-MDP-07). Meme reponse quel que soit le corps (meme invalide), rendue AVANT la validation, tout compteur et tout hachage : aucune enumeration, aucun budget consomme. Message : « L'inscription ouvre bientot. »",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "SIGNUP-CLOSED"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
       "SignupConflictErrorView": {
         "description": "Revele seulement au clic du lien (preuve de l adresse) : numero deja inscrit, ou adresse verifiee entre-temps sur un autre compte.",
         "properties": {
@@ -8174,7 +8215,7 @@
         "type": "object"
       },
       "SignupPasswordErrorView": {
-        "description": "Action confirmer avec un mot de passe qui n est pas celui de la demande (ou du compte, pour un changement d adresse). Le lien n est PAS consomme ; echec compte dans AUTH-L09 (IP) et par demande : 5 echecs revoquent le lien (la demande reste refusable ; la personne refait l inscription). Message : « Ce n est pas le mot de passe choisi a l inscription. »",
+        "description": "Action confirmer avec un mot de passe qui n est pas celui de la demande (ou du compte, pour un changement d adresse). Le lien n est PAS consomme ; echec compte dans AUTH-L09 (IP) et par lien : 5 echecs revoquent le lien. La demande reste confirmable par un nouveau lien (POST /v1/auth/email/resend) ; un lien neuf remet le compteur d echecs a zero. Message : « Ce n est pas le mot de passe choisi a l inscription. »",
         "properties": {
           "error": {
             "properties": {
@@ -12782,6 +12823,9 @@
                 "schema": {
                   "anyOf": [
                     {
+                      "$ref": "#/components/schemas/SignupClosedErrorView"
+                    },
+                    {
                       "$ref": "#/components/schemas/PasswordPolicyErrorView"
                     },
                     {
@@ -12791,7 +12835,7 @@
                 }
               }
             },
-            "description": "VALIDATION_ERROR (fields.phone, fields.email, fields.consents ; SIGNUP-COUNTRY) ou AUTH-PASSWORD-POLICY."
+            "description": "SIGNUP-CLOSED (inscription fermee, meme reponse quel que soit le corps) ; VALIDATION_ERROR ; AUTH-PASSWORD-POLICY."
           },
           "429": {
             "content": {

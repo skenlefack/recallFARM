@@ -909,3 +909,47 @@ describe('POST /v1/auth/email/resend : un lien par demande vivante (A-2)', () =>
     expect(sent).toHaveLength(3);
   });
 });
+
+describe('inscription fermee : SIGNUP-CLOSED et signup_open (Q-WEB-MDP-12)', () => {
+  /** La fermeture ne vient que de la production (textes non valides, bascule absente ou future) : l'e2e force la fonction commune. */
+  const closeSignup = (open: boolean) => jest.spyOn(app.get(SignupService) as { isOpen: () => boolean }, 'isOpen').mockReturnValue(open);
+  afterEach(() => jest.restoreAllMocks());
+
+  it('fermee : 422 BUSINESS_RULE SIGNUP-CLOSED, MEME reponse pour un corps valide, invalide ou vide, avant toute validation ; aucune cle Redis, aucune demande', async () => {
+    closeSignup(false);
+    const [{ n: before }] = await sql(`SELECT count(*)::int AS n FROM signup_requests`);
+    const bodies: unknown[] = [form(), { phone: 'pas un numero', email: 'x' }, {}, form({ password: 'court' }), form({ extra: 1 })];
+    const answers = [];
+    for (const b of bodies) answers.push((await register(b as Record<string, unknown>).expect(422)).body);
+    for (const a of answers) expect(a).toEqual(answers[0]);
+    expect(answers[0]).toEqual({ error: { code: 'BUSINESS_RULE', message: "L'inscription ouvre bientôt.", details: { rule: 'SIGNUP-CLOSED' } } });
+    expect(await redisKeys('sig:*')).toEqual([]);
+    expect(await redisKeys('mail:*')).toEqual([]);
+    expect((await sql(`SELECT count(*)::int AS n FROM signup_requests`))[0].n).toBe(before);
+  });
+
+  it('fermee : email/verify et email/resend ne changent pas (une demande deja faite se confirme)', async () => {
+    const body = form();
+    const r = await register(body).expect(202);
+    closeSignup(false);
+    await resend(body.email).expect(202);
+    await verify(tokenOf(r.body.dev_link)).expect(200);
+  });
+
+  it('GET /countries : signup_open obligatoire, vrai hors production, faux quand l inscription est fermee ; l ETag change ; cache 60 s au plus', async () => {
+    const open = await http.get('/v1/countries').expect(200);
+    expect(open.body.signup_open).toBe(true);
+    expect(open.headers['cache-control']).toContain('max-age=60');
+    closeSignup(false);
+    const closed = await http.get('/v1/countries').expect(200);
+    expect(closed.body.signup_open).toBe(false);
+    expect(closed.body.data).toEqual(open.body.data);
+    expect(closed.headers.etag).not.toBe(open.headers.etag);
+    await http.get('/v1/countries').set('If-None-Match', open.headers.etag).expect(200); // l'ancien ETag ne valide plus la reponse fermee
+  });
+
+  it('ouverte : comportement normal (202)', async () => {
+    closeSignup(true);
+    await register(form()).expect(202);
+  });
+});

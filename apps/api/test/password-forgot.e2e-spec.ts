@@ -157,34 +157,18 @@ describe('POST /v1/auth/password/forgot : regle d envoi (Q-MDP-18)', () => {
     expect(owner).toEqual([{ phone: body.phone }]);
   });
 
-  it('SIGNUP_CUTOVER_AT absente ou illisible : aucun compte « d avant » (seules les adresses verifiees recoivent un lien) et register est ferme (404)', async () => {
+  it('SIGNUP_CUTOVER_AT absente ou illisible : aucun compte « d avant » (seules les adresses verifiees recoivent un lien) (la fermeture de register en production est prouvee dans signup.e2e-spec.ts : SIGNUP-CLOSED)', async () => {
     const old = await account({ before: true, verified: false });
     const oldVerified = await account({ before: true, verified: true });
     for (const value of [undefined, 'demain', '2026-06-01', '2026-06-01T00:00:00+01:00']) {
       setEnv('SIGNUP_CUTOVER_AT', value);
       expect((await forgot(old.email).expect(202)).body.dev_link).toBeUndefined();
       expect((await forgot(oldVerified.email).expect(202)).body.dev_link).toBeDefined();
-      const closed = await http.post('/v1/auth/register').set('X-Forwarded-For', nextIp()).send({ id: randomUUID(), phone: `+2376${String(counter++).padStart(5, '0')}888`, email: `ferme.${counter}@ferme-x.cm`, password: 'ferme-du-lac-2026', consents: { cgu_confidentialite: { granted: true, text_version: 'cgu-2026-10' } } }).expect(404);
-      expect(closed.body.error.code).toBe('NOT_FOUND');
       await sql(`DELETE FROM auth_link_tokens`);
       const r = new Redis(TEST_REDIS as string);
       await r.flushdb();
       r.disconnect();
     }
-  });
-
-  it('register : ferme tant que la bascule est dans le futur, ouvert une fois passee', async () => {
-    const body = () => ({
-      id: randomUUID(),
-      phone: `+2376${String(counter++).padStart(5, '0')}777`,
-      email: `ouvert.${counter}@ferme${counter}.cm`,
-      password: 'ferme-du-lac-2026',
-      consents: { cgu_confidentialite: { granted: true, text_version: 'cgu-2026-10' } },
-    });
-    setEnv('SIGNUP_CUTOVER_AT', new Date(Date.now() + 3_600_000).toISOString());
-    await http.post('/v1/auth/register').set('X-Forwarded-For', nextIp()).send(body()).expect(404);
-    setEnv('SIGNUP_CUTOVER_AT', new Date(Date.now() - 1000).toISOString());
-    await http.post('/v1/auth/register').set('X-Forwarded-For', nextIp()).send(body()).expect(202);
   });
 
   it('202 identique : meme corps, meme travail (aucun hachage, memes acces Redis) et meme duree en mediane (inconnu, non eligible, eligible, inactif)', async () => {

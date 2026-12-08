@@ -1,5 +1,4 @@
-import { AppError } from '../common/errors';
-import { LEGAL_LANGS, LEGAL_TEXTS, LEGAL_TYPES, assertSignupOpen, currentLegalText, knownTextVersions, legalTextsValidated } from './legal-texts';
+import { LEGAL_LANGS, LEGAL_TEXTS, LEGAL_TYPES, isSignupOpen, currentLegalText, knownTextVersions, legalTextsValidated } from './legal-texts';
 import { countryName, preferredLang } from './public-catalog.controller';
 
 /** BE-08 (EF-CON-01, Q-WEB-INS-02) : textes legaux versionnes. */
@@ -59,16 +58,16 @@ describe('textes de travail (E-3)', () => {
     expect(legalTextsValidated()).toBe(false);
   });
 
-  it('en production, l inscription est refusee (422 SIGNUP-LEGAL-DRAFT) tant qu un texte en vigueur est un brouillon ; hors production ou une fois valides, elle s ouvre', () => {
-    expect(() => assertSignupOpen(true)).toThrow(AppError);
-    try {
-      assertSignupOpen(true);
-    } catch (e) {
-      expect((e as AppError).getResponse()).toMatchObject({ error: { code: 'BUSINESS_RULE', details: { rule: 'SIGNUP-LEGAL-DRAFT' } } });
-    }
-    expect(() => assertSignupOpen(false)).not.toThrow();
+  it('isSignupOpen : hors production toujours ; en production seulement textes valides ET bascule posee et passee', () => {
+    const past = new Date('2026-06-01T00:00:00Z');
+    const now = new Date('2026-12-01T00:00:00Z');
     const valid = LEGAL_TEXTS.map((t) => ({ ...t, status: 'valide' as const }));
-    expect(() => assertSignupOpen(true, valid)).not.toThrow();
+    expect(isSignupOpen({ production: false, cutoverAt: null })).toBe(true);
+    expect(isSignupOpen({ production: true, cutoverAt: past, now })).toBe(false); // textes de travail
+    expect(isSignupOpen({ production: true, cutoverAt: past, now, texts: valid })).toBe(true);
+    expect(isSignupOpen({ production: true, cutoverAt: null, now, texts: valid })).toBe(false); // bascule absente
+    expect(isSignupOpen({ production: true, cutoverAt: new Date('2027-01-01T00:00:00Z'), now, texts: valid })).toBe(false); // bascule future
+    expect(isSignupOpen({ production: true, cutoverAt: now, now, texts: valid })).toBe(true); // a l'instant exact
     expect(legalTextsValidated(valid.filter((t) => t.lang === 'fr'))).toBe(false); // une langue sans texte valide : fermee
   });
 });

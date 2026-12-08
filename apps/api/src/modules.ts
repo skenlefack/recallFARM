@@ -75,6 +75,7 @@ import { AuthPasswordService } from './users/auth-password.service';
 import { PublicCatalogController } from './users/public-catalog.controller';
 import { SignupController } from './users/signup.controller';
 import { SignupLimits } from './users/signup-limits';
+import { SignupOpenGuard } from './users/signup-open.guard';
 import { SignupService } from './users/signup.service';
 import { AuthService } from './users/auth.service';
 import { PasswordHasher } from './users/password-hasher.service';
@@ -182,7 +183,7 @@ export class MessagingModule {}
 export class BillingModule {}
 
 @Module({
-  providers: [UsersService, AuthService, AuthPasswordService, SignupService, SignupLimits, AuthLimits, PasswordHasher, RetentionService],
+  providers: [UsersService, AuthService, AuthPasswordService, SignupService, SignupLimits, SignupOpenGuard, AuthLimits, PasswordHasher, RetentionService],
   controllers: [AuthController, SignupController, PublicCatalogController, MeController, DataRegistryController],
   exports: [UsersService],
 })
