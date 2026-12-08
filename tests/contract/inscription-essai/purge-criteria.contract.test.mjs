@@ -121,7 +121,7 @@ test('SEC-01-R2 : operator_ref dans l audit, lien de preavis sans jeton, vagues 
   assert.ok(P.rollback.after_production_restore && /rejouer/.test(P.rollback.after_production_restore), 'C09');
   assert.match(P.rollback.after_production_restore, /EF-CON-04/);
   assert.equal(P.writes_trial_fingerprints, false, 'Q-ESSAI-20');
-  assert.ok(P.notice.content.includes('essai_en_un_geste'), 'Q-SEC01-01 (hypothese)');
+  assert.ok(P.notice.content.includes('essai_en_un_geste'), 'Q-SEC01-01 (confirme)');
   assert.match(P.notice.app_message, /Q-SEC01-01/);
   assert.match(P.notice.link, /mot de passe/);
 });
