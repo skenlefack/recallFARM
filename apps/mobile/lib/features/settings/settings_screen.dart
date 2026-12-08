@@ -11,6 +11,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../access/account_security.dart';
 import '../access/held_entries_panel.dart';
 import '../onboarding/consent_strings.dart';
 
@@ -147,6 +148,9 @@ class SettingsScreen extends ConsumerWidget {
                     trailing: const Icon(Icons.notifications_active_outlined, color: RfColors.lime),
                     onTap: () => ref.read(notificationServiceProvider).requestPermission(),
                   ),
+                  const SizedBox(height: RfSpace.gap),
+                  // MOB-MDP-01: create or change the password, add the e-mail address, forgotten password.
+                  const AccountSecurityPanel(),
                   const SizedBox(height: RfSpace.gap),
                   SectionLabel(context.tr('account')),
                   ListTile(

@@ -112,7 +112,8 @@ void main() {
       await t.enterText(find.byType(TextField), '123456');
       await t.tap(find.text(fr('delete')));
       await t.pumpAndSettle();
-      expect(calls, ['GET /me/consents', 'POST /auth/otp/request', 'DELETE /me']); // the GET is the consents refresh on opening
+      // GET /me/consents: consents refresh on opening; GET /me: has the account a password? (MOB-MDP-01: no -> SMS code)
+      expect(calls, ['GET /me/consents', 'GET /me', 'POST /auth/otp/request', 'DELETE /me']);
       expect(rig.api.calls.last.$3, {'otp_code': '123456'});
       expect(find.text('2026-12-10'), findsOneWidget);
     });

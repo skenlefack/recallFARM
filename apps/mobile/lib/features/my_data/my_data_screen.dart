@@ -3,15 +3,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/api/password_auth_client.dart';
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/widgets/common.dart';
+import '../access/access_strings.dart';
+import '../access/account_profile.dart';
+import '../access/account_security.dart';
 import '../onboarding/consent_strings.dart';
 import '../onboarding/consents_screen.dart';
 
-/// E65 — my data & consents: toggle consents, export request, account deletion (OTP).
+/// E65 — my data & consents: toggle consents, export request, account deletion (password for an account that has
+/// one, D-13 / BE-MDP-08a ; otherwise the SMS code).
 class MyDataScreen extends ConsumerStatefulWidget {
   const MyDataScreen({super.key});
 
@@ -102,6 +107,10 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
   }
 
   Future<void> _delete() async {
+    // MOB-MDP-01: an account with a password confirms with it (no SMS sent); otherwise the code as before.
+    final profile = await ref.read(accountProfileProvider.future);
+    if (!mounted) return;
+    if (profile?.hasPassword ?? false) return _deleteWithPassword();
     final session = ref.read(sessionProvider);
     final api = ref.read(apiClientProvider);
     final messenger = ScaffoldMessenger.of(context);
@@ -150,6 +159,13 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
     } on ApiException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.isNetwork ? offlineMsg : e.message)));
     }
+  }
+
+  Future<void> _deleteWithPassword() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final done = context.trM('delete_scheduled');
+    final ok = await showDialog<bool>(context: context, builder: (_) => const _DeleteWithPasswordDialog());
+    if (ok == true) messenger.showSnackBar(SnackBar(content: Text(done)));
   }
 
   @override
@@ -220,6 +236,81 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Deletion confirmed with the password (`DELETE /v1/me { password }`, socle `PasswordAuthClient.deleteAccount`).
+class _DeleteWithPasswordDialog extends ConsumerStatefulWidget {
+  const _DeleteWithPasswordDialog();
+
+  @override
+  ConsumerState<_DeleteWithPasswordDialog> createState() => _DeleteWithPasswordDialogState();
+}
+
+class _DeleteWithPasswordDialogState extends ConsumerState<_DeleteWithPasswordDialog> {
+  final _password = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy || _password.text.isEmpty) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final r = await ref.read(passwordAuthClientProvider).deleteAccount(password: _password.text);
+    if (!mounted) return;
+    if (r is AuthOk) {
+      Navigator.pop(context, true);
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _password.clear();
+      _error = r is AuthCurrentPasswordWrong ? context.trM('delete_password_wrong') : authResultText(context, r);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(context.tr('delete_account')),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(context.tr('delete_account_warning')),
+            const SizedBox(height: 8),
+            Text(context.trM('delete_with_password'), style: RfType.body(size: 13, color: RfColors.textSoft)),
+            const SizedBox(height: 10),
+            PasswordField(controller: _password, label: context.trM('pwd_password'), autofill: AutofillHints.password),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Semantics(liveRegion: true, child: Text(_error!, style: RfType.body(size: 13, color: RfColors.coral))),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size(RfSpace.minTouch, RfSpace.minTouch)),
+          onPressed: _busy ? null : () => Navigator.pop(context, false),
+          child: Text(context.tr('cancel')),
+        ),
+        TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size(RfSpace.minTouch, RfSpace.minTouch)),
+          onPressed: _busy ? null : _submit,
+          child: Text(context.tr('delete'), style: const TextStyle(color: RfColors.coral)),
+        ),
+      ],
     );
   }
 }
