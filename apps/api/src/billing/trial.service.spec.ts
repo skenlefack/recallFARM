@@ -235,6 +235,17 @@ describe('recordProof (later proof of a number or an address)', () => {
     expect(logged).not.toContain('+237690000001');
   });
 
+  it('f-b: the duplicate is looked for under EVERY active key (the same number fingerprinted under another key): conflit, nothing written', async () => {
+    process.env.TRIAL_HASH_PEPPERS_PREVIOUS = `k0:${Buffer.alloc(40, 6).toString('base64')}`;
+    const seen: unknown[][] = [];
+    const t = make(objects, [grant(), userRow('+237690000001'), (sql, p) => (/id <> \$1 AND hash_key_id/.test(sql) ? (seen.push(p), p[1] === 'k0' ? [{ id: 'other' }] : []) : null)]);
+    expect(await t.svc.recordProof('u1', 'phone', t.m)).toBe('conflit');
+    expect(seen.map((p) => p[1])).toEqual(['k1', 'k0']);
+    expect(t.sql(/UPDATE trial_grants SET/)).toEqual([]);
+    expect(t.warnSpy).toHaveBeenCalledWith(expect.stringContaining('cle k0'));
+    delete process.env.TRIAL_HASH_PEPPERS_PREVIOUS;
+  });
+
   it('any other database error is raised', async () => {
     const t = make(objects, [grant(), userRow('+237690000001')]);
     (t.m.query as jest.Mock).mockImplementation(async (sql: string) => {

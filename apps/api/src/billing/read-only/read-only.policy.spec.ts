@@ -1,4 +1,5 @@
 /** ReadOnlyPolicy (BB-02, ADR-018, D-11): decision, replay window by SERVER time, error shape, assertWritable for the services. */
+import { uncoveredChannels } from './read-only.coverage';
 import { ReadOnlyPolicy } from './read-only.policy';
 
 const T0 = '2026-12-10T00:00:00.000Z';
@@ -65,6 +66,11 @@ describe('ReadOnlyPolicy.assertCovered: TRIAL_ENFORCEMENT=on is refused while a 
     expect(() => ReadOnlyPolicy.assertCovered(true)).toThrow(/TRIAL_ENFORCEMENT=on refuse/);
     expect(() => make({}, true).policy.onModuleInit()).toThrow(/TRIAL_ENFORCEMENT=on refuse/);
     expect(() => make({}, false).policy.onModuleInit()).not.toThrow();
+  });
+
+  it('f-a: the multipart import is a channel of its own, not covered by the guard: its flag is false and named in the refusal', () => {
+    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: true, inbound: true, connectors: true, ingest: true, imports: false })).toThrow(/imports ecrivent sans passer par ReadOnlyPolicy/);
+    expect(uncoveredChannels()).toContain('imports');
   });
 
   it('a replay accepted inside the window is journaled (scope and window, no personal data)', async () => {

@@ -174,6 +174,14 @@ export class TrialService {
     const value = kind === 'phone' ? u[0]?.value : u[0]?.value ? trialEmailKey(u[0].value) : null;
     if (!value) return 'indisponible';
     const fp = trialFingerprint(kind, value, pepper.pepper);
+    // The duplicate is looked for under EVERY active key, like at the start: the same number may have been fingerprinted under another key.
+    for (const p of peppers) {
+      const dup: Array<{ id: string }> = await m.query(`SELECT id FROM trial_grants WHERE id <> $1 AND hash_key_id = $2 AND ${col} = $3 LIMIT 1`, [grant[0].id, p.id, trialFingerprint(kind, value, p.pepper)]);
+      if (dup[0]) {
+        this.logger.warn(`preuve tardive (${kind}) du compte ${userId} : empreinte deja presente sur un autre essai (cle ${p.id}), rien n'est ecrit ; l'essai en cours est garde`);
+        return 'conflit';
+      }
+    }
     await m.query('SAVEPOINT rf_trial_proof');
     try {
       await m.query(`UPDATE trial_grants SET ${col} = $2, updated_at = now() WHERE id = $1 AND ${col} IS NULL`, [grant[0].id, fp]);

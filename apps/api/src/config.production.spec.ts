@@ -65,6 +65,10 @@ describe('config : production', () => {
     expect(prod({ TRIAL_HASH_PEPPER: Buffer.from('change-me-change-me-change-me-change-me').toString('base64') })).toThrow(/valeur d exemple/);
     expect(prod({ TRIAL_HASH_KEY_ID: 'cle invalide !' })).toThrow(/TRIAL_HASH_KEY_ID invalide/);
     expect(prod({ TRIAL_HASH_KEY_ID: 'k2' })()).toBeDefined();
+    // f-c: a previous key malformed refuses the start like the current one; a good one is accepted
+    expect(prod({ TRIAL_HASH_PEPPERS_PREVIOUS: `k0:${Buffer.alloc(8, 1).toString('base64')}` })).toThrow(/TRIAL_HASH_PEPPERS_PREVIOUS invalide : cle k0/);
+    expect(prod({ TRIAL_HASH_PEPPERS_PREVIOUS: 'sans-forme' })).toThrow(/TRIAL_HASH_PEPPERS_PREVIOUS invalide/);
+    expect(prod({ TRIAL_HASH_PEPPERS_PREVIOUS: `k0:${Buffer.alloc(40, 2).toString('base64')}` })()).toBeDefined();
     // the export of the OpenAPI document needs none
     expect(prod({ TRIAL_HASH_PEPPER: undefined, OPENAPI_EXPORT: 'true' })()).toBeDefined();
   });

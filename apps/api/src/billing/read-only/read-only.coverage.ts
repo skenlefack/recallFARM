@@ -4,11 +4,13 @@
  * guard alone would let those channels write freely. The task that wires a channel (BE-03: sync_push; BE-05: inbound, connectors; ingest) flips its flag
  * in the same commit, with its test.
  */
-export const READ_ONLY_COVERAGE: Readonly<Record<'sync_push' | 'inbound' | 'connectors' | 'ingest', boolean>> = {
+export const READ_ONLY_COVERAGE: Readonly<Record<'sync_push' | 'inbound' | 'connectors' | 'ingest' | 'imports', boolean>> = {
   sync_push: false,
   inbound: false,
   connectors: false,
   ingest: false,
+  /** POST /imports as a multipart form: its organisation_id is invisible to a guard, the import service must call ReadOnlyPolicy itself. */
+  imports: false,
 };
 
 /** Names of the channels not wired yet. */

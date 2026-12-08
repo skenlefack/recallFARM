@@ -46,22 +46,39 @@ export function trialPepperProblem(env: NodeJS.ProcessEnv = process.env): string
   return ID_RE.test(id) ? null : 'TRIAL_HASH_KEY_ID invalide (1 a 32 caracteres : lettres, chiffres, . _ -)';
 }
 
-/** Current pepper first, then the previous ones; null when the current one is unusable. A previous key that is skipped is reported (its identifier only). */
-export function trialPeppers(env: NodeJS.ProcessEnv = process.env): TrialPepper[] | null {
-  if (trialPepperProblem(env)) return null;
-  const id = (env.TRIAL_HASH_KEY_ID ?? '').trim() || 'k1';
-  const out: TrialPepper[] = [{ id, pepper: Buffer.from(env.TRIAL_HASH_PEPPER as string, 'base64') }];
+/** Previous keys of TRIAL_HASH_PEPPERS_PREVIOUS: the usable ones, and the unusable ones with the reason (identifier only, never the value). */
+function previousKeys(env: NodeJS.ProcessEnv, currentId: string): { keys: TrialPepper[]; bad: Array<{ id: string; why: string }> } {
+  const keys: TrialPepper[] = [];
+  const bad: Array<{ id: string; why: string }> = [];
   for (const part of (env.TRIAL_HASH_PEPPERS_PREVIOUS ?? '').split(',')) {
     if (!part.trim()) continue;
     const [pid, value, ...rest] = part.trim().split(':');
     const validId = !!pid && ID_RE.test(pid);
-    const why = !validId ? 'identifiant invalide' : !value || rest.length ? 'forme id:base64 attendue' : out.some((p) => p.id === pid) ? 'identifiant deja pris' : problemOf(value);
-    if (why) {
-      // A skipped old key means its trials are no longer recognised: said once, with the identifier only (never the value).
-      warnOnce(`ancienne cle d'empreinte ignoree (${validId ? pid : '?'}) : ${why}`);
-      continue;
-    }
-    out.push({ id: pid, pepper: Buffer.from(value, 'base64') });
+    const taken = pid === currentId || keys.some((p) => p.id === pid);
+    const why = !validId ? 'identifiant invalide' : !value || rest.length ? 'forme id:base64 attendue' : taken ? 'identifiant deja pris' : problemOf(value);
+    if (why) bad.push({ id: validId ? pid : '?', why });
+    else keys.push({ id: pid, pepper: Buffer.from(value, 'base64') });
   }
-  return out;
+  return { keys, bad };
+}
+
+/**
+ * Why the whole configuration of the peppers cannot be accepted at start-up (production): the current pepper, then every previous key (a malformed
+ * previous key would silently forget the trials given under it, so it refuses like the current one). null when all is usable.
+ */
+export function trialPepperConfigProblem(env: NodeJS.ProcessEnv = process.env): string | null {
+  const current = trialPepperProblem(env);
+  if (current) return current;
+  const { bad } = previousKeys(env, (env.TRIAL_HASH_KEY_ID ?? '').trim() || 'k1');
+  return bad.length ? `TRIAL_HASH_PEPPERS_PREVIOUS invalide : ${bad.map((b) => `cle ${b.id} (${b.why})`).join(', ')}` : null;
+}
+
+/** Current pepper first, then the previous ones; null when the current one is unusable. A previous key that is skipped is reported (its identifier only). */
+export function trialPeppers(env: NodeJS.ProcessEnv = process.env): TrialPepper[] | null {
+  if (trialPepperProblem(env)) return null;
+  const id = (env.TRIAL_HASH_KEY_ID ?? '').trim() || 'k1';
+  const { keys, bad } = previousKeys(env, id);
+  // A skipped old key means its trials are no longer recognised: said once, with the identifier only (never the value).
+  for (const b of bad) warnOnce(`ancienne cle d'empreinte ignoree (${b.id}) : ${b.why}`);
+  return [{ id, pepper: Buffer.from(env.TRIAL_HASH_PEPPER as string, 'base64') }, ...keys];
 }

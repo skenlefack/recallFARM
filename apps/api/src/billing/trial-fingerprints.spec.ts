@@ -1,8 +1,25 @@
 /** Peppers of the trial fingerprints (M-3, f-8): strict base64, no example value, an ignored old key is reported (identifier only). */
 import { Logger } from '@nestjs/common';
-import { trialPepperProblem, trialPeppers } from './trial-fingerprints';
+import { trialPepperConfigProblem, trialPepperProblem, trialPeppers } from './trial-fingerprints';
 
 const b = (n: number, fill = 7) => Buffer.alloc(n, fill).toString('base64');
+
+describe('trialPepperConfigProblem (start-up in production, f-c)', () => {
+  it('a malformed previous key refuses like the current one (identifier and reason, never the value); good keys and none are accepted', () => {
+    const cur = { TRIAL_HASH_PEPPER: b(32), TRIAL_HASH_KEY_ID: 'k2' };
+    expect(trialPepperConfigProblem(cur)).toBeNull();
+    expect(trialPepperConfigProblem({ ...cur, TRIAL_HASH_PEPPERS_PREVIOUS: `k1:${b(32, 8)}` })).toBeNull();
+    expect(trialPepperConfigProblem({ ...cur, TRIAL_HASH_PEPPERS_PREVIOUS: '' })).toBeNull();
+    expect(trialPepperConfigProblem({ ...cur, TRIAL_HASH_PEPPERS_PREVIOUS: `k1:${b(8)}` })).toMatch(/TRIAL_HASH_PEPPERS_PREVIOUS invalide : cle k1 \(8 octets/);
+    expect(trialPepperConfigProblem({ ...cur, TRIAL_HASH_PEPPERS_PREVIOUS: `k1:${b(32, 8)}, nokey` })).toMatch(/cle \? \(identifiant invalide\)|cle nokey/);
+    expect(trialPepperConfigProblem({ ...cur, TRIAL_HASH_PEPPERS_PREVIOUS: `k2:${b(32, 8)}` })).toMatch(/cle k2 \(identifiant deja pris\)/);
+    expect(trialPepperConfigProblem({ ...cur, TRIAL_HASH_PEPPERS_PREVIOUS: `k1:${b(32, 8)}:x` })).toMatch(/forme id:base64/);
+    expect(trialPepperConfigProblem({ ...cur, TRIAL_HASH_PEPPERS_PREVIOUS: `k1:${b(32, 8)}` }.TRIAL_HASH_PEPPERS_PREVIOUS ? { TRIAL_HASH_PEPPER: b(16) } : {})).toMatch(/16 octets/);
+    expect(trialPepperConfigProblem({})).toBe('TRIAL_HASH_PEPPER absent');
+    // the current key stays usable for the rest of the code even when a previous one is bad (outside production: a warning only)
+    expect(trialPeppers({ ...cur, TRIAL_HASH_PEPPERS_PREVIOUS: `k1:${b(8)}` })?.map((p) => p.id)).toEqual(['k2']);
+  });
+});
 
 describe('trialPepperProblem / trialPeppers', () => {
   it('absent, empty, short, example, non strict base64 (URL alphabet, spaces, missing padding, trailing garbage), bad key id: unusable', () => {

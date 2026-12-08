@@ -25,6 +25,8 @@
   (un ancien abonnement fini est converti) ; un essai fini donne `essai_deja_utilise`.
 - Grace : repli de 7 jours (erreur journalisee) quand les packs n'ont pas de politique. `GET /v1/plans` n'expose plus Decouverte, meme avec `off` : a deployer avec le web.
 - Rejeu accepte dans la fenetre : ligne de journal (portee, fenetre).
+- Contre-revue : drapeau `imports` dans `READ_ONLY_COVERAGE` (import multipart non couvert par le garde, refus de `on` au demarrage) ; `recordProof` cherche le doublon sous TOUTES les cles actives ;
+  en production, une ancienne cle mal formee de `TRIAL_HASH_PEPPERS_PREVIOUS` refuse le demarrage comme la cle courante.
 
 ### Ajouts
 - `EntitlementsService` v2 (BB-01, EF-ABO-02, RG-ABO-01) sur le moteur MP-01 : statuts `essai` / `actif` / `grace` / `lecture_seule`, motif, reserve de
