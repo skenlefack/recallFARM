@@ -13,6 +13,7 @@ export const FORBIDDEN_IN_PUBLIC: RegExp[] = [
   /PROJET/,
   /DRAFT\s*[—–-]+\s*to be/, // en-tete reel du texte anglais (« DRAFT — to be reviewed ... ») et ses variantes
   /\bDRAFT\b(?![-_])/, // le mot isole, sensible a la casse (decision de l'orchestrateur du 2026-12-08 : voir scripts/check-public-bundle.mjs)
+  /\(\s*T-\d+/, // renvoi au registre des traitements
   /SEC-0\d/,
   /Q-SEC/,
   /Q-RET/,
@@ -51,17 +52,17 @@ export function stripInternalHeader(md: string): string {
   return [...lines.slice(0, title + 1), '', ...lines.slice(rule + 1)].join('\n');
 }
 
-/** Retire des titres les renvois internes au registre des traitements : « (T-01) », « (T-14, propose) », « (T-08, T-09) ». */
-export function removeRecordRefsInHeadings(md: string): string {
+/** Retire du texte public (titres ET corps) les renvois internes au registre des traitements : « (T-01) », « (T-14, propose) », « (T-08, T-09) ». */
+export function removeRecordRefs(md: string): string {
   return md
     .split('\n')
-    .map((l) => (/^#{1,6}\s/.test(l) ? l.replace(/\s*\(\s*T-\d+(?:\s*(?:,|and|et)\s*(?:T-\d+|proposed|proposé|propose))*\s*\)/gi, '') : l))
+    .map((l) => (l.includes('(') ? l.replace(/\s*\(\s*T-\d+(?:\s*(?:,|and|et)\s*(?:T-\d+|proposed|proposé|propose))*\s*\)/gi, '') : l))
     .join('\n');
 }
 
 /** Texte public : en-tete retire, balises remplacees, renvois de titres retires. Echoue si un motif interdit subsiste. */
 export function cleanLegalText(md: string, lang: LegalLang): string {
-  const out = removeRecordRefsInHeadings(replaceValidationTags(stripInternalHeader(md), lang));
+  const out = removeRecordRefs(replaceValidationTags(stripInternalHeader(md), lang));
   for (const re of FORBIDDEN_IN_PUBLIC) if (re.test(out)) throw new Error(`Texte juridique public : motif interne interdit apres nettoyage (${re}).`);
   return out;
 }

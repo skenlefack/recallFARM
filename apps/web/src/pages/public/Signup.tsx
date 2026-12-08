@@ -299,6 +299,7 @@ export default function Signup() {
         <p className="signup-p" role="status">
           {t('signup.closed')}
         </p>
+        {closedAtSend?.name && <p className="sf-hint">{t('signup.closed.for', { name: closedAtSend.name })}</p>}
         <LeadForm source="site_inscription" initialPhone={closedAtSend?.phone ?? ''} name={closedAtSend?.name || undefined} />
         <p className="signup-sub">
           {t('signup.have')} <Link to="/connexion">{t('signup.login')}</Link>

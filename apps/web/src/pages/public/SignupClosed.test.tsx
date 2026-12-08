@@ -39,7 +39,7 @@ describe('Inscription fermée (Q-WEB-MDP-12)', () => {
     expect(screen.queryByLabelText('Mot de passe')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Créer mon compte' })).toBeNull();
     await expectNoSeriousViolations(container);
-    await user.type(screen.getByLabelText('Numéro de téléphone'), '6 99 12 34 56');
+    await user.type(screen.getByLabelText('Numéro de téléphone'), '+237 6 99 12 34 56');
     await user.click(screen.getByRole('button', { name: 'Être rappelé' }));
     expect(await screen.findByText(/C'est noté/)).toBeInTheDocument();
     expect(calls.find((c) => c.url.endsWith('/leads'))!.body).toEqual({ phone: '+237699123456', source: 'site_inscription' });
@@ -69,6 +69,8 @@ describe('Inscription fermée (Q-WEB-MDP-12)', () => {
     await user.click(screen.getByRole('button', { name: 'Créer mon compte' }));
     expect(await screen.findByText('L’inscription ouvre bientôt. Laissez vos coordonnées : nous vous préviendrons.')).toBeInTheDocument();
     expect(screen.getByLabelText('Numéro de téléphone')).toHaveValue('+237699123456');
+    // le nom saisi est repris à l'écran
+    expect(screen.getByText('Au nom de Awa Ngo')).toBeInTheDocument();
     expect(screen.queryByLabelText('Mot de passe')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Être rappelé' }));
     await screen.findByText(/C'est noté/);

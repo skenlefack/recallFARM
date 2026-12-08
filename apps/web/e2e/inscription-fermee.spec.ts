@@ -28,7 +28,7 @@ for (const [name, width] of [['1280', 1280], ['390', 390]] as const) {
     await expect(page.getByLabel('Mot de passe')).toHaveCount(0);
     await axeScan(page, 'inscription fermee');
     await page.screenshot({ path: `${SHOTS}/inscription-fermee-${name}.png`, fullPage: true });
-    await page.getByLabel('Numéro de téléphone').fill('6 99 12 34 56');
+    await page.getByLabel('Numéro de téléphone').fill('+237 6 99 12 34 56');
     await page.getByRole('button', { name: 'Être rappelé' }).click();
     await expect(page.getByText(/dans les meilleurs délais/)).toBeVisible();
   });
