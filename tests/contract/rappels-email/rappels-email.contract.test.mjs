@@ -114,7 +114,45 @@ test('alerte critique (Q-D14-01, PO 2026-12-08) : push + tous les canaux externe
   const adr = readFileSync(resolve(ROOT, 'docs/adr/ADR-021-rappels-email-prioritaire.md'), 'utf8');
   assert.match(adr, /Q-D14-01, TRANCHEE/);
   const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4-email.md'), 'utf8');
-  const be = lot.split('\n').find((l) => l.startsWith('| BE-EM-02 |'));
+  const be = lot.split('\n').find((l) => l.startsWith('| IOT-EM-01 | iot-edge |'));
   assert.match(be, /e-mail ET SMS a la meme passe/);
 });
 
+test('revue D-14 B-1 (PO 2026-12-08) : consentement aux rappels exige pour l e-mail, registre T-03 et transfert Postmark ecrits', () => {
+  assert.match(SPEC.contact.usable_email, /consentement aux rappels accorde \(portee messages_sms/);
+  assert.match(SPEC.contact.consent, /D-14 point 4/);
+  assert.match(SPEC.contact.consent, /Postmark/);
+  assert.match(SPEC.contact.transfer, /feu vert ecrit du PO/);
+  const d14 = readFileSync(resolve(ROOT, 'docs/plan/decisions/D-14-rappels-email-prioritaire.md'), 'utf8');
+  assert.match(d14, /le consentement aux rappels couvre l'e-mail/);
+  assert.match(d14, /Transfert vers Postmark/);
+  const d11 = readFileSync(resolve(ROOT, 'docs/plan/decisions/D-11-inscription-essai-5-jours.md'), 'utf8');
+  assert.match(d11, /Leve le 2026-12-08 par D-14/);
+  assert.match(d11, /AUCUN e-mail\s+reel ne part avant le feu vert ecrit du PO/, 'texte d origine de D-11 point 14 garde');
+  const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4-email.md'), 'utf8');
+  for (const id of ['SEC-EM-01 | securite-conformite', 'BE-EM-03 | backend-elevage', 'IN-EM-02 | integrations', 'IOT-EM-01 | iot-edge']) assert.ok(lot.includes(`| ${id} |`), id);
+  assert.match(lot, /Aucun rappel par e-mail en production avant SEC-EM-01 et BE-EM-03/);
+  const req = readFileSync(resolve(ROOT, 'docs/plan/requests.md'), 'utf8');
+  assert.match(req, /re-informer/);
+  assert.match(req, /notifications\.scheduler\.ts/);
+});
+
+test('revue D-14 M-3, m2, m3, m5 : plafond d e-mails, flux Postmark separe, volumetrie, heures calmes, mobile', () => {
+  const ex = SPEC.pack_example.reminder_plan;
+  assert.equal(ex.max_email_per_day, 5);
+  assert.deepEqual(VP.errors(ex), []);
+  assert.equal(VP.valid({ ...ex, max_email_per_day: -1 }), false);
+  assert.match(SPEC.scheduler.email_cap, /max_email_per_day/);
+  assert.match(SPEC.scheduler.email_cap, /canal suivant/);
+  assert.match(SPEC.scheduler.stream, /« rappels »/);
+  assert.match(SPEC.scheduler.stream, /« outbound »/);
+  assert.match(SPEC.volumetry, /4 M\/an/);
+  assert.match(SPEC.volumetry, /330 000/);
+  assert.match(SPEC.scheduler.quiet_hours_risk, /Risque accepte/);
+  assert.match(SPEC.scheduler.metrics, /repli_perdu/);
+  assert.match(SPEC.compatibility.mobile, /ni les rebonds ni les replis/);
+  const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4-email.md'), 'utf8');
+  assert.match(lot.split('\n').find((l) => l.startsWith('| IN-EM-01 |')), /POSTMARK_REMINDER_STREAM/);
+  const md = readFileSync(resolve(ROOT, 'packages/params/ENGINES.md'), 'utf8');
+  assert.ok(md.includes('Dart imposait `app` en tête'), 'm4 : ecart app cite');
+});

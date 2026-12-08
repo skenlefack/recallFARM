@@ -27,13 +27,15 @@ Option 3.
 - Ordonnanceur (serveur) : repli seulement si les envois deja tentes de l'entree sont `echoue` ou `rebondi` le meme jour local ;
   jamais apres un statut `inconnu` (Postmark n'a pas de cle d'idempotence) ; une ligne `outbound_messages` au plus par
   (rappel, decalage, canal). Adresse utilisable = verifiee et sans rebond depuis 30 jours.
+- Base legale et transfert (D-14 points 4 et 5, PO 2026-12-08) : le consentement aux rappels (`messages_sms`, T-03) couvre l'e-mail et est exige en plus de l'adresse verifiee ; feu vert ecrit du PO au transfert vers Postmark (connexion et rappels). Registre T-03, libelle du consentement et politique de confidentialite mis a jour (SEC-EM-01).
+- Plafond `max_email_per_day` dans le plan du pack (au-dela : canal suivant) et flux Postmark « rappels » separe du flux des e-mails d'authentification.
 - Pack : `pays.CM` 1.5.0 (le plan et les gabarits `rappel_sms` y vivent deja) : `email` dans les canaux, priorite
   `["email", "sms"]`, gabarits `rappel_email` fr et en. `global.core` inchange.
 - Alertes critiques (Q-D14-01, TRANCHEE par le PO le 2026-12-08) : `push` + **tous** les canaux externes permis **en meme temps**, sans repli : e-mail si l'adresse est utilisable, SMS si permis par les droits et le pays comme aujourd'hui ; journal et idempotence par (`alert_event_id`, canal). La chaine de repli (`channel_priority`, `fallback`) ne vaut que pour les rappels.
 
 ## Consequences
-- Cout SMS en baisse ; jusqu'a ~250 000 e-mails/mois a pleine adoption (palier Postmark : Q-D14-03).
-- Un rebond tardif (apres le jour) ne declenche pas de SMS : risque accepte, journal et metrique de rebond (alerte a 5 %).
+- Cout SMS en baisse ; jusqu'a ~330 000 e-mails/mois a pleine adoption (4 decalages par rappel, borne par `max_email_per_day` ; palier Postmark : Q-D14-03).
+- Un echec ou un rebond connu apres le debut des heures calmes ne declenche pas de SMS : risque accepte, le decalage suivant prend le relais ; metrique `repli_perdu` et alerte de rebond a 5 %.
 - Changer `reminder_plan` recalcule les rappels ouverts (ADR-007, Q-ESSAI-MP-02) ; l'ordonnanceur relit le plan a chaque envoi.
 - Parite : l'ecart TS/Dart de la regle 6 est tranche par le texte et couvert par 11 vecteurs ; MP-EM-01 aligne les deux moteurs.
 - Une migration reversible ajoute l'index de recherche du dernier rebond par compte (DI-EM-01).

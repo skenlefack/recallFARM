@@ -182,8 +182,9 @@ enregistrés (`health_events` avec `protocol_step` ou `disease` + `event_date`),
       `notification_plan` restent exactes). L'ordonnanceur (`docs/contracts/rappels-email.spec.json`) envoie `channels`
       et ne tente `fallback[i]` que si les canaux externes déjà tentés de l'entrée ont échoué ou rebondi le même jour.
    Écart corrigé par cette révision (relevé par l'architecte le 2026-12-08) : TS exigeait `rappels_sms` pour `whatsapp`,
-   Dart `rappels_whatsapp` ; Dart ne triait pas les décalages et dédoublonnait, TS non ; la règle ci-dessus tranche
-   (`rappels_whatsapp`, tri, dédoublonnage, `app` en tête) et les vecteurs `delivery_plan` le couvrent.
+   Dart `rappels_whatsapp` ; Dart ne triait pas les décalages et dédoublonnait, TS non ; Dart imposait `app` en tête même
+   non déclaré, TS ne l'ajoutait que si aucun canal ne restait ; la règle ci-dessus tranche
+   (`rappels_whatsapp`, tri, dédoublonnage, `app` toujours imposé en tête) et les vecteurs `delivery_plan` le couvrent.
 7. Les étapes passées de plus de 30 jours non réalisées au moment de la **création** du sujet
    (sujet enregistré « en cours de vie ») sont marquées `ignore` (pas de rappel).
 8. Une étape n'est retenue que si `code` et `disease` sont des textes non vides et `offset_days` un nombre JSON entier
