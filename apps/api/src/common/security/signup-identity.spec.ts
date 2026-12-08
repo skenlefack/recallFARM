@@ -8,17 +8,39 @@ import { join } from 'path';
 import {
   SIGNUP_LIMITS,
   ipRateKeys,
-  maskEmail,
   normaliseEmail,
   phoneRangeKey,
   trialEmailKey,
   trialFingerprint,
 } from './signup-identity';
+import { isEmailAddress } from '../text';
 
 describe('normaliseEmail (adresse gardee et index lower(email))', () => {
-  it('retire les espaces, met en minuscules, compose en NFC', () => {
+  it('retire les espaces et met en minuscules', () => {
     expect(normaliseEmail('  Awa.Ndiaye@Gmail.COM ')).toBe('awa.ndiaye@gmail.com');
-    expect(normaliseEmail('élise@exemple.cm')).toBe('élise@exemple.cm');
+  });
+  // Revue SEC-01 M2 : meme regle ASCII que users.email (common/text.ts isEmailAddress). Avant, normaliseEmail gardait
+  // une adresse accentuee (« elise » avec e accent aigu), que parseIdentifier, le profil et l'envoi refusent ensuite.
+  // Refus voulu, pas un affaiblissement.
+  it.each([
+    ['\u00e9lise@exemple.cm', 'partie locale non ASCII, e accent aigu compose'],
+    ['e\u0301lise@exemple.cm', 'partie locale non ASCII, e accent aigu decompose (NFD)'],
+    ['awa@ex\u00e4mple.cm', 'domaine IDN non converti'],
+    ['\uff41\uff57\uff41@exemple.cm', 'pleine chasse'],
+    ['\u212Aawa@exemple.cm', 'signe kelvin, qui devient « k » en minuscules : controle AVANT la mise en minuscules'],
+    ['a..b@exemple.cm', 'partie vide entre deux points'],
+    ['a@-exemple.cm', 'label commencant par un tiret'],
+    ['a@exemple.c', 'domaine de premier niveau d une lettre'],
+    [`${'a'.repeat(65)}@exemple.cm`, 'partie locale de plus de 64 caracteres'],
+  ])('refuse %j (%s, regle isEmailAddress)', (raw) => {
+    expect(normaliseEmail(raw)).toBeNull();
+  });
+  it('toute adresse acceptee passe isEmailAddress (users.email, parseIdentifier)', () => {
+    for (const raw of ['  Awa.Ndiaye@Gmail.COM ', 'a.b+ferme@gmail.com', 'x_y%z-1@sous.domaine.cm']) {
+      const s = normaliseEmail(raw);
+      expect(s).not.toBeNull();
+      expect(isEmailAddress(s)).toBe(true);
+    }
   });
   it('garde la sous-adresse et les points (adresse reelle de la personne)', () => {
     expect(normaliseEmail('a.b+ferme@gmail.com')).toBe('a.b+ferme@gmail.com');
@@ -71,6 +93,12 @@ describe('trialEmailKey (empreinte et compteurs : contournement de l essai uniqu
     ['a@.', 'domaine vide apres point final'],
     ['a@b', 'domaine sans point'],
     ['pas une adresse', 'forme'],
+    ['a@b@c.cm', 'deux @'],
+    ['@exemple.cm', 'partie locale vide'],
+    ['a@', 'domaine vide'],
+    ['"a"@exemple.cm', 'guillemets'],
+    ['a@exemple.cm', 'controle C1'],
+    [`${'a'.repeat(250)}@x.cm`, 'plus de 254 caracteres'],
   ])('refuse %j (%s)', (raw) => {
     expect(trialEmailKey(raw)).toBeNull();
   });
@@ -118,15 +146,6 @@ describe('ipRateKeys (cles par adresse et par prefixe)', () => {
   });
   it('refuse une valeur qui n est pas une chaine', () => {
     expect(ipRateKeys(undefined as unknown as string)).toBeNull();
-  });
-});
-
-describe('maskEmail (journaux)', () => {
-  it('garde la premiere lettre et le domaine', () => {
-    expect(maskEmail('Awa.Ndiaye@gmail.com')).toBe('a•••@gmail.com');
-  });
-  it('adresse invalide : rien de lisible', () => {
-    expect(maskEmail('n importe quoi')).toBe('•••');
   });
 });
 
