@@ -11,6 +11,7 @@ import '../../core/theme/typography.dart';
 import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../access/access.dart';
 import '../health/reminder_actions.dart';
 import '../species_ui.dart' show countLabel;
 import 'home_data.dart';
@@ -109,6 +110,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ],
           ),
           const SizedBox(height: RfSpace.gap),
+          const AccessBanner(padding: EdgeInsets.only(bottom: RfSpace.gap)),
           AsyncBuilder<HomeData>(
             value: data,
             loading: const SkeletonList(rows: 3),
@@ -170,6 +172,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ? (texts?.subtitle(context, r) ?? r.subjectName)
         : (t!.category == null ? context.tr('task') : context.tr('task_cat_${t.category}'));
     final overdueDate = (r != null && r.status == 'en_retard') ? r.dueDate : null;
+    // ME-01: « Fait » on a reminder stays allowed in read-only (D-11 point 6); a task and « Reporter » are entries.
+    final locked = ref.watch(writeLockedProvider);
 
     return Semantics(
       container: true,
@@ -231,7 +235,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     label: context.tr('done'),
                     kind: PillKind.dark,
                     busy: _busy,
-                    onPressed: () => _done(item),
+                    onPressed: r == null && locked ? null : () => _done(item),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -239,7 +243,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   label: context.tr('postpone'),
                   kind: PillKind.outlineDark,
                   bold: false,
-                  onPressed: _busy ? null : () => _postpone(item),
+                  onPressed: _busy || locked ? null : () => _postpone(item),
                 ),
               ],
             ),
@@ -255,12 +259,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final msg = context.tr('saved_offline_short');
     try {
       final r = item.reminder;
-      if (r != null) {
-        await ReminderActions(ref).confirm(r);
-      } else {
-        await ref.read(repositoryProvider).completeTask(item.task!);
-      }
-      messenger.showSnackBar(SnackBar(content: Text(msg)));
+      final ok = await guardWrite(context, () async {
+        if (r != null) {
+          await ReminderActions(ref).confirm(r);
+        } else {
+          await ref.read(repositoryProvider).completeTask(item.task!);
+        }
+      });
+      if (ok) messenger.showSnackBar(SnackBar(content: Text(msg)));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -269,13 +275,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _postpone(TodoItem item) async {
     final r = item.reminder;
     final tomorrow = Dates.addDays(Dates.today(), 1);
-    if (r != null) {
-      await ReminderActions(ref).snooze(r, tomorrow);
-    } else {
-      final t = item.task!;
-      await ref.read(repositoryProvider).saveTask({...t.data, 'due_date': tomorrow});
-    }
-    if (mounted) setState(() => _index = 0);
+    final ok = await guardWrite(context, () async {
+      if (r != null) {
+        await ReminderActions(ref).snooze(r, tomorrow);
+      } else {
+        final t = item.task!;
+        await ref.read(repositoryProvider).saveTask({...t.data, 'due_date': tomorrow});
+      }
+    });
+    if (ok && mounted) setState(() => _index = 0);
   }
 
   Widget _upcoming(BuildContext context, HomeData d, ReminderTexts? texts) {

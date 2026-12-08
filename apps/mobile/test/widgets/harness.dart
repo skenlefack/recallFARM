@@ -533,6 +533,7 @@ Future<void> pumpScreen(
   Rig rig, {
   Size size = const Size(360, 640),
   double textScale = 1.3,
+  Locale locale = const Locale('fr'),
 }) async {
   RfType.useBundledFonts = false;
   tester.view.physicalSize = size;
@@ -543,7 +544,7 @@ Future<void> pumpScreen(
       overrides: rig.overrides,
       child: MaterialApp(
         theme: AppTheme.dark(),
-        locale: const Locale('fr'),
+        locale: locale,
         supportedLocales: const [Locale('fr'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         builder: (context, c) => MediaQuery(

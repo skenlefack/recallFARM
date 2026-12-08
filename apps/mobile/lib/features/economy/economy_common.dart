@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
@@ -6,12 +7,13 @@ import '../../core/theme/typography.dart';
 import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../access/access.dart';
 import '../business_day.dart';
 
 const kPaymentMethods = ['orange_money', 'mtn_momo', 'especes', 'credit'];
 
-/// List page layout: header, CTA, rows.
-class SimpleListPage extends StatelessWidget {
+/// List page layout: header, CTA, rows. In read-only (ME-01) the banner is shown and the CTA (an entry) is inactive.
+class SimpleListPage extends ConsumerWidget {
   const SimpleListPage({
     super.key,
     required this.title,
@@ -30,7 +32,8 @@ class SimpleListPage extends StatelessWidget {
   final Widget? summary;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final locked = ref.watch(writeLockedProvider);
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -40,7 +43,8 @@ class SimpleListPage extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 8, RfSpace.gutter, 24),
                 children: [
-                  PillButton(label: ctaLabel, expand: true, onPressed: onCta),
+                  const AccessBanner(padding: EdgeInsets.only(bottom: 12)),
+                  PillButton(label: ctaLabel, expand: true, onPressed: locked ? null : onCta),
                   if (summary != null) ...[const SizedBox(height: RfSpace.gap), summary!],
                   const SizedBox(height: RfSpace.gap),
                   ...children,
@@ -54,8 +58,9 @@ class SimpleListPage extends StatelessWidget {
   }
 }
 
-/// Form page layout: header, scrollable fields, save button + offline hint.
-class SimpleFormPage extends StatelessWidget {
+/// Form page layout: header, scrollable fields, save button + offline hint. In read-only (ME-01) the read-only banner
+/// is shown on top and the save button is inactive.
+class SimpleFormPage extends ConsumerWidget {
   const SimpleFormPage({
     super.key,
     required this.title,
@@ -72,7 +77,8 @@ class SimpleFormPage extends StatelessWidget {
   final GlobalKey<FormState>? formKey;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final locked = ref.watch(writeLockedProvider);
     return Scaffold(
       body: SafeArea(
         child: Form(
@@ -84,6 +90,7 @@ class SimpleFormPage extends StatelessWidget {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 12, RfSpace.gutter, 24),
                   children: [
+                    const AccessBanner(showTrial: false, padding: EdgeInsets.only(bottom: 14)),
                     for (var i = 0; i < children.length; i++) ...[
                       if (i > 0) const SizedBox(height: 14),
                       children[i],
@@ -101,11 +108,14 @@ class SimpleFormPage extends StatelessWidget {
                       fontSize: 16,
                       padding: const EdgeInsets.all(16),
                       busy: busy,
-                      onPressed: onSave,
+                      onPressed: locked ? null : onSave,
                     ),
                     const SizedBox(height: 8),
-                    Text(context.tr('saved_offline_hint'),
-                        textAlign: TextAlign.center, style: RfType.body(size: 12, color: RfColors.textMuted)),
+                    if (locked)
+                      const WriteLockedHint()
+                    else
+                      Text(context.tr('saved_offline_hint'),
+                          textAlign: TextAlign.center, style: RfType.body(size: 12, color: RfColors.textMuted)),
                   ],
                 ),
               ),

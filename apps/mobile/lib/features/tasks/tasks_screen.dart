@@ -11,6 +11,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
+import '../access/access.dart';
 import '../economy/economy_common.dart';
 
 const kTaskCategories = [
@@ -34,6 +35,7 @@ class TasksScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tasks = ref.watch(tasksProvider);
     final lang = context.lang;
+    final locked = ref.watch(writeLockedProvider);
     final today = Dates.today();
     final weekEnd = Dates.addDays(today, 7);
     return Scaffold(
@@ -71,7 +73,9 @@ class TasksScreen extends ConsumerWidget {
                               ].join(' · '),
                               style: RfType.body(size: 12, color: RfColors.textMuted),
                             ),
-                            onChanged: (_) => ref.read(repositoryProvider).completeTask(t),
+                            onChanged: locked
+                                ? null
+                                : (_) => guardWrite(context, () => ref.read(repositoryProvider).completeTask(t)),
                           ),
                       ],
                     );
@@ -80,10 +84,11 @@ class TasksScreen extends ConsumerWidget {
                   return ListView(
                     padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 8, RfSpace.gutter, 24),
                     children: [
+                      const AccessBanner(padding: EdgeInsets.only(bottom: 12)),
                       PillButton(
                         label: context.tr('new_task'),
                         expand: true,
-                        onPressed: () => context.push('/tasks/new'),
+                        onPressed: locked ? null : () => context.push('/tasks/new'),
                       ),
                       if (open.isEmpty) EmptyState(message: context.tr('no_tasks')),
                       section('overdue', overdue, RfColors.coral),
@@ -128,7 +133,7 @@ class _TaskFormScreenState extends ConsumerState<TaskFormScreen> {
     setState(() => _busy = true);
     final router = GoRouter.of(context);
     final i = _subjectKey?.indexOf(':') ?? -1;
-    await ref.read(repositoryProvider).saveTask({
+    final ok = await guardWrite(context, () => ref.read(repositoryProvider).saveTask({
       'id': Ids.newId(),
       'farm_id': ref.read(sessionProvider).farmId,
       'title': _title.text.trim(),
@@ -138,7 +143,11 @@ class _TaskFormScreenState extends ConsumerState<TaskFormScreen> {
       'status': 'a_faire',
       if (i > 0) 'subject_type': _subjectKey!.substring(0, i),
       if (i > 0) 'subject_id': _subjectKey!.substring(i + 1),
-    });
+    }));
+    if (!ok) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     if (router.canPop()) {
       router.pop();
     } else {

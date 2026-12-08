@@ -9,6 +9,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../access/access.dart';
 import '../home/home_screen.dart' show ReminderTexts;
 import '../species_ui.dart';
 
@@ -31,6 +32,7 @@ class HealthScreen extends ConsumerWidget {
     final res = ref.watch(resolutionProvider).valueOrNull;
     final species = ref.watch(farmSpeciesProvider).valueOrNull;
     final lang = context.lang;
+    final locked = ref.watch(writeLockedProvider);
     final names = {for (final s in subjects) s.id: s.name};
     String label(String? c) => c == null ? '' : (res?.label(c, lang) ?? c);
     // Certificate for an act of the disease of the subject's regulatory validity (`validity_rule` of its entity).
@@ -45,10 +47,11 @@ class HealthScreen extends ConsumerWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 8, RfSpace.gutter, 24),
                 children: [
+                  const AccessBanner(padding: EdgeInsets.only(bottom: 12)),
                   PillButton(
                     label: context.tr('record_act_cta'),
                     expand: true,
-                    onPressed: () => context.push('/health/new'),
+                    onPressed: locked ? null : () => context.push('/health/new'),
                   ),
                   const SizedBox(height: RfSpace.gap),
                   SectionLabel(context.tr('upcoming_reminders')),

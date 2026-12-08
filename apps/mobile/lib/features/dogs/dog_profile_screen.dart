@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../access/access.dart';
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../../core/data/species.dart';
@@ -67,6 +68,7 @@ class DogProfileScreen extends ConsumerWidget {
     final res = ref.watch(resolutionProvider).valueOrNull;
     final speciesAsync = ref.watch(farmSpeciesProvider);
     final ent = ref.watch(entitlementsProvider);
+    final locked = ref.watch(writeLockedProvider); // ME-01: entries locked in read-only
     final lang = context.lang;
 
     return Theme(
@@ -100,6 +102,7 @@ class DogProfileScreen extends ConsumerWidget {
                       children: [
                         _header(context, dg, label, lang),
                         const SizedBox(height: RfSpace.gap),
+                        const AccessBanner(showTrial: false, padding: EdgeInsets.only(bottom: RfSpace.gap)),
                         // No validity rule for the dog entity: no regulatory card (nothing to certify).
                         if (rabies.disease != null) ...[
                           _rabiesCard(context, ref, rabies, upcoming, ent.has('certificat_qr'), lang, label(rabies.disease)),
@@ -126,7 +129,7 @@ class DogProfileScreen extends ConsumerWidget {
                         Expanded(
                           flex: 14,
                           child: _creamButton(context, context.tr('record_act'),
-                              onTap: () => context.push('/health/new?subject=dog:${dg.id}')),
+                              onTap: locked ? null : () => context.push('/health/new?subject=dog:${dg.id}')),
                         ),
                       ],
                     ),
@@ -140,7 +143,7 @@ class DogProfileScreen extends ConsumerWidget {
     );
   }
 
-  Widget _creamButton(BuildContext context, String text, {bool outlined = false, required VoidCallback onTap}) {
+  Widget _creamButton(BuildContext context, String text, {bool outlined = false, required VoidCallback? onTap}) {
     return TextButton(
       onPressed: onTap,
       style: TextButton.styleFrom(

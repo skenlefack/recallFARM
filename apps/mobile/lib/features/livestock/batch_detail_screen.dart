@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../access/access.dart';
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
@@ -63,6 +64,7 @@ class BatchDetailScreen extends ConsumerWidget {
     final speciesAsync = ref.watch(farmSpeciesProvider);
     final reminders = ref.watch(remindersProvider).valueOrNull ?? const <ReminderView>[];
     final lang = context.lang;
+    final locked = ref.watch(writeLockedProvider); // ME-01: entries locked in read-only
     return Scaffold(
       body: SafeArea(
         child: AsyncBuilder<_BatchDetail?>(
@@ -87,13 +89,14 @@ class BatchDetailScreen extends ConsumerWidget {
                   trailing: IconButton(
                     tooltip: context.tr('edit'),
                     icon: const Icon(Icons.edit_outlined, color: RfColors.textMuted),
-                    onPressed: () => context.push('/livestock/add/batch?id=${b.id}'),
+                    onPressed: locked ? null : () => context.push('/livestock/add/batch?id=${b.id}'),
                   ),
                 ),
                 Expanded(
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 8, RfSpace.gutter, 24),
                     children: [
+                      const AccessBanner(showTrial: false, padding: EdgeInsets.only(bottom: RfSpace.gap)),
                       if (withdrawal != null) ...[
                         Panel(
                           color: RfColors.amberPanel,
@@ -153,17 +156,17 @@ class BatchDetailScreen extends ConsumerWidget {
                     children: [
                       PillButton(
                         label: context.tr('daily_journal'),
-                        onPressed: () => context.push('/journal?subject=batch:${b.id}'),
+                        onPressed: locked ? null : () => context.push('/journal?subject=batch:${b.id}'),
                       ),
                       PillButton(
                         label: context.tr('vaccinate_treat'),
                         kind: PillKind.outline,
-                        onPressed: () => context.push('/health/new?subject=batch:${b.id}'),
+                        onPressed: locked ? null : () => context.push('/health/new?subject=batch:${b.id}'),
                       ),
                       PillButton(
                         label: context.tr('sell'),
                         kind: PillKind.outline,
-                        onPressed: () => context.push('/sales/new?subject=batch:${b.id}'),
+                        onPressed: locked ? null : () => context.push('/sales/new?subject=batch:${b.id}'),
                       ),
                     ],
                   ),

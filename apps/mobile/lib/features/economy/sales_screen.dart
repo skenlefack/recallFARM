@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
+import '../access/access.dart';
 import '../../core/data/repository.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
@@ -158,7 +159,7 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final msg = context.tr('saved');
     final res = ref.read(resolutionProvider).valueOrNull;
-    await ref.read(repositoryProvider).saveSale({
+    final ok = await guardWrite(context, () => ref.read(repositoryProvider).saveSale({
       'id': Ids.newId(),
       'farm_id': ref.read(sessionProvider).farmId,
       'product': _product,
@@ -174,7 +175,11 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
       if (p != null) 'subject_id': p.$2,
       'attributes': <String, dynamic>{},
       if (res != null) 'param_version': res.paramVersion,
-    });
+    }));
+    if (!ok) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     messenger.showSnackBar(SnackBar(content: Text(msg)));
     if (router.canPop()) {
       router.pop();
