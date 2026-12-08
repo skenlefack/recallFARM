@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm : connexion par mot de passe (D-13)",
-    "version": "0.1.2",
+    "version": "0.2.0",
     "description": "Fragment de contrat (contrat d abord) : connexion par numero ou e-mail + mot de passe, inscription confirmee par lien e-mail, mot de passe oublie, changement connecte, adresse ajoutee depuis l application. Decision D-13 (docs/plan/decisions/D-13-connexion-mot-de-passe.md), ADR-020. Erreurs : { error: { code, message, fields?, details? } }, regles dans details.rule. Fusion dans apps/api/openapi.json : par export-openapi.ts (mergeFragment) une fois les routes implementees (BE-MDP-03) ; jusque-la apps/api/openapi.json ne les porte pas (le controle CI « Contrat OpenAPI a jour » regenere ce fichier depuis le code)."
   },
   "servers": [
@@ -117,8 +117,8 @@
         "summary": "S inscrire (telephone, e-mail, mot de passe) : lien de confirmation par e-mail",
         "description": "Remplace POST /v1/auth/signup et ses etapes (inscription-essai 0.3.0, D-13 I-2). Cree ou rejoue une demande signup_requests identifiee par id (idempotence ; meme id et meme corps hors mot de passe : meme reponse, aucun renvoi ; autre corps : 409 SIGNUP-IDEMPOTENCY). Le mot de passe est controle (politique) puis hache ; aucune ligne users avant la confirmation, la demande n occupe ni le numero ni l adresse. Reponse 202 identique dans tous les cas : adresse deja inscrite (e-mail auth_account_exists au lieu du lien), numero deja inscrit (lien envoye ; revele au clic, 409 SIGNUP-PHONE-TAKEN), limites par identifiant. Consentements gardes avec la demande et enregistres a la creation du compte (EF-CON-01).",
         "x-rate-limits": {
-          "source": "ADR-018 et SEC-01 : SIG-L01 a SIG-L12 (numero, tranche, adresse, domaine, IP, prefixe, budget e-mail) ; AUTH-L05 pour le hachage",
-          "note": "Aucun SMS a l inscription : SIG-L13 a L20 sans objet ici."
+          "source": "ADR-018 et SEC-01 : SIG-L01 a SIG-L12 (numero, tranche, adresse, domaine, IP, prefixe, budget e-mail) et SIG-L28, detail et cles dans inscription-essai.openapi.json#/x-register-rate-limits ; AUTH-L05 pour le hachage",
+          "note": "Aucun SMS a l'inscription : SIG-L13 a L19 et L21 a L27 sans objet ici."
         },
         "requestBody": {
           "required": true,
@@ -196,7 +196,7 @@
         ],
         "security": [],
         "summary": "Confirmer une adresse par le jeton du lien",
-        "description": "Consomme le jeton (usage unique, atomique). Inscription : cree le compte (phone_verified_at nul, email_verified_at pose, consentements enregistres), demarre l essai si l empreinte du numero et de l adresse n a jamais eu d essai (ADR-018), sinon trial = essai_deja_utilise ; adresse posee sans preuve sur un autre compte : retiree de cet autre compte (journal) et gardee ici (Q-ESSAI-23). Changement d adresse (POST /v1/me/email) : users.email remplacee et email_verified_at pose. Aucune session ouverte.",
+        "description": "Consomme le jeton (usage unique, atomique). Inscription : cree le compte (phone_verified_at nul, email_verified_at pose, consentements enregistres), demarre l essai dans la meme transaction par EntitlementsService.startTrial(user, web) (inscription-essai.openapi.json#/x-trial-start, ADR-018) : trial = essai_demarre et trial_last_day = dernier jour inclus au fuseau du pays ; empreinte du numero ou de l adresse deja presente dans trial_grants : trial = essai_deja_utilise ; aucun objet trial pour le pays : trial = essai_indisponible (les deux derniers : compte en lecture seule, trial_last_day null) ; adresse posee sans preuve sur un autre compte : retiree de cet autre compte (journal) et gardee ici (hypothese Q-SEC01-02, numero provisoire, ex Q-ESSAI-23 de la branche SEC-01). Numero deja inscrit : 409 SIGNUP-PHONE-TAKEN, aucun rattachement a un compte existant (D-13 I-4). Changement d adresse (POST /v1/me/email) : users.email remplacee et email_verified_at pose. Aucune session ouverte.",
         "x-rate-limits": {
           "source": "docs/adr/ADR-020-mots-de-passe-et-liens-par-e-mail.md (L) : cles Redis = HMAC de l identifiant normalise, independantes de l existence du compte, controlees avant le hachage",
           "invalid_per_ip": "AUTH-L09 : 20 liens invalides / h par IP"
@@ -829,7 +829,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 40,
-            "description": "Valeur version rendue par GET /v1/legal/texts."
+            "description": "Valeur version rendue par GET /v1/legal/texts (inscription-essai.openapi.json) ; version inconnue : 422."
           }
         }
       },
@@ -990,9 +990,19 @@
             "enum": [
               "essai_demarre",
               "essai_deja_utilise",
+              "essai_indisponible",
               null
             ],
-            "description": "compte_cree seulement (sinon null) : essai demarre selon l objet de pack trial (ADR-018), ou deja utilise par ce numero ou cette adresse (trial_grants) : compte en lecture seule, paiement propose."
+            "description": "compte_cree seulement (sinon null) : essai demarre selon l objet de pack trial (ADR-018) ; deja utilise par ce numero ou cette adresse (trial_grants) ; ou indisponible (aucun objet trial pour le pays). Les deux derniers : compte en lecture seule, paiement propose (inscription-essai.openapi.json#/x-trial-start)."
+          },
+          "trial_last_day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Dernier jour inclus de l essai (YYYY-MM-DD, fuseau du pays du compte, annexe B d ADR-018) quand trial = essai_demarre, sinon null. Affiche par /compte/confirmer : « Votre essai gratuit est valable jusqu'au {trial_last_day} inclus. »"
           }
         }
       },
@@ -1905,8 +1915,8 @@
       "change": "deprecated: true (decorateurs) ; voir x-otp-deprecation."
     },
     {
-      "path": "POST /v1/auth/signup, /v1/auth/signup/{id}/verify-email, /verify, /resend (inscription-essai 0.3.0, non fusionne)",
-      "change": "Abandonnes avant fusion, remplaces par /v1/auth/register, /v1/auth/email/verify, /v1/auth/email/resend (D-13, impact sur ADR-018)."
+      "path": "POST /v1/auth/signup, /v1/auth/signup/{id}/verify-email, /verify, /resend (inscription-essai.openapi.json 0.3.0)",
+      "change": "Abandonnees avant toute livraison, retirees de inscription-essai.openapi.json 0.4.0 (x-signup-routes) ; remplacees par /v1/auth/register, /v1/auth/email/verify, /v1/auth/email/resend (D-13, impact sur ADR-018)."
     }
   ],
   "x-data": {
@@ -1962,7 +1972,15 @@
     },
     "reversible": true,
     "down_keeps_data_in": "rf_backup_password",
-    "test": "up, down, up dans apps/api/test/migrations.e2e-spec.ts"
+    "test": "up, down, up dans apps/api/test/migrations.e2e-spec.ts",
+    "migration_028": {
+      "name": "1761500000028-SignupPassword",
+      "up": "ALTER TABLE signup_requests ADD COLUMN IF NOT EXISTS password_hash text NULL, CHECK signup_requests_password_hash_chk (password_hash IS NULL OR password_hash ~ '^\\$scrypt\\$v=1\\$') ; si rf_backup_password.signup_requests_password existe : reprise de password_hash par id puis suppression de la copie",
+      "down": "copie (id, password_hash) des lignes non nulles vers rf_backup_password.signup_requests_password, puis DROP CONSTRAINT et DROP COLUMN ; aucune perte (schema de retour de 025, x-data.down_keeps_data_in)",
+      "unchanged": "colonnes de codes (email_code_*, sms_code_*, email_attempts, sms_*) gardees et inutilisees (I-10, pas de migration destructive) ; CHECK step et outcome inchanges : step email = en attente du lien, termine apres le clic ; outcome compte_cree (essai demarre ou indisponible) ou essai_deja_utilise ; compte_existant n est plus jamais ecrit ; refus 409 au clic : step termine, outcome NULL, completed_at pose",
+      "indexes": "aucun nouvel index : password_hash n est jamais une cle de filtre ; la demande est retrouvee par id (cle primaire) ou par auth_link_tokens.signup_request_id (index existant de 025)",
+      "test": "up, down, up sur base reelle avec une demande portant un password_hash (rendu identique), deux cycles ; test/signup-password-migration.e2e-spec.ts"
+    }
   },
   "x-changelog": [
     {
@@ -1979,6 +1997,11 @@
       "version": "0.1.2",
       "date": "2026-12-07",
       "change": "x-data : migrations d essai renumerotees 026 et 027 (ex-023, ex-024), SignupPassword 028 ; 025 inchangee ; depends_on = dependances de 028 (phase site), 025 ne depend que du schema de main. Aucune route ni schema modifie (Q-MDP-08, ADR-017 point 10)."
+    },
+    {
+      "version": "0.2.0",
+      "date": "2026-12-08",
+      "change": "Compatible (ajouts) : EmailVerifiedView.trial accepte essai_indisponible et rend trial_last_day ; email/verify decrit l essai par startTrial (inscription-essai.openapi.json 0.4.0 x-trial-start) et SIGNUP-PHONE-TAKEN sans rattachement ; register renvoie ses limites a inscription-essai.openapi.json#/x-register-rate-limits ; x-data.migration_028 ; question Q-SEC01-02 (ex Q-ESSAI-23 de SEC-01)."
     }
   ]
 }

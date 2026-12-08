@@ -335,18 +335,19 @@ D-11 fait foi. Chaque question a une hypothese retenue en attendant : le travail
 ## Suites de SEC-01 et des questions web (architecte, P1.4, contrat 0.3.0, 2026-12-05)
 
 Les lignes Q-ESSAI-22 a 26 de SEC-01 sont dans `docs/plan/questions.md` de la branche feat/P1.4-securite, Q-WEB-INS-01 a 06 dans celle de
-feat/P1.4-web (fusion a l'integration). **Collision d'identifiants (constat a la fusion de main, 2026-12-08)** : `main` a attribue Q-ESSAI-22
-(conservation de `outbound_emails`) et Q-ESSAI-23 (item restaure) a d'autres questions, TRANCHEES, qui gardent leur numero. Les questions
-22 et 23 de SEC-01 sont renumerotees **Q-ESSAI-27** (essai d'un geste pendant le preavis) et **Q-ESSAI-28** (la preuve d'adresse l'emporte) ;
-D-13 (lignes I-8 et I-13) les cite encore sous leurs anciens numeros SEC-01 (correspondance ci-dessous ; demande a securite-conformite dans
-requests.md pour sa branche). Sort donne au contrat :
+feat/P1.4-web (fusion a l'integration). **Collision d'identifiants (constat a la fusion de main, 2026-12-08 ; consigne de l'orchestrateur)** : `main` a attribue Q-ESSAI-22
+(conservation de `outbound_emails`) et Q-ESSAI-23 (item restaure) a d'autres questions, TRANCHEES, qui gardent leur numero. Les cinq
+questions de SEC-01 sont renumerotees par securite-conformite **Q-SEC01-01 a 05** (numeros provisoires ici, dans l'ordre d'origine,
+jusqu'a la correspondance exacte de requests.md sur feat/P1.4-securite) : Q-SEC01-01 = ex Q-ESSAI-22 (essai d'un geste, `POST /v1/me/trial`),
+Q-SEC01-02 = ex Q-ESSAI-23 (la preuve d'adresse l'emporte), Q-SEC01-03 = ex Q-ESSAI-24 (Postmark, transfert), Q-SEC01-04 = ex Q-ESSAI-25
+(mention de majorite), Q-SEC01-05 = ex Q-ESSAI-26 (inscription assistee). D-13 I-8 et I-13 corriges dans cette branche. Sort donne au contrat :
 
 | ID | Sort |
 |----|------|
-| Q-ESSAI-27 (ex Q-ESSAI-22 de SEC-01, cite « Q-ESSAI-22 » par D-13 I-13) | **Question PO ouverte.** Un eleveur Decouverte sans e-mail, prevenu de la suppression, peut-il demarrer son essai d'un geste dans l'application ? Hypothese retenue (SEC-01 C10) : oui, bouton « Garder mes donnees : essai gratuit » dans le message de preavis ; contractee comme `POST /v1/me/trial` (eligibilite par empreinte, sortie du perimetre de purge), livree seulement si le PO confirme (BE-02). |
-| Q-ESSAI-28 (ex Q-ESSAI-23 de SEC-01, cite « Q-ESSAI-23 » par D-13 I-8) | **Question PO ouverte**, hypothese contractee : la preuve d'une adresse l'emporte sur une adresse saisie sans preuve sur un autre compte (retiree de cet autre compte, journal, message) ; 409 SIGNUP-EMAIL-TAKEN seulement si l'adresse y est verifiee. |
-| Q-ESSAI-24 | **TRANCHEE (PO, D-11 point 14)** : on garde Postmark ; le PO demande lui-meme l'autorisation de transfert ; developpement et tests avec Postmark, aucun e-mail reel avant son feu vert ecrit. |
-| Q-ESSAI-25, Q-ESSAI-26 | Ouvertes (PO) ; sans effet sur le contrat 0.3.0 : la mention de majorite est une nouvelle version des CGU servie par `GET /v1/legal/texts` ; l'inscription assistee (e-mail facultatif) est une route V1, hors contrat P1.4. |
+| Q-SEC01-01 (provisoire, ex Q-ESSAI-22 de SEC-01) | **Question PO ouverte.** Un eleveur Decouverte sans e-mail, prevenu de la suppression, peut-il demarrer son essai d'un geste dans l'application ? Hypothese retenue (SEC-01 C10) : oui, bouton « Garder mes donnees : essai gratuit » dans le message de preavis ; contractee comme `POST /v1/me/trial` (eligibilite par empreinte, sortie du perimetre de purge), livree seulement si le PO confirme (BE-02). |
+| Q-SEC01-02 (provisoire, ex Q-ESSAI-23 de SEC-01) | **Question PO ouverte**, hypothese contractee : la preuve d'une adresse l'emporte sur une adresse saisie sans preuve sur un autre compte (retiree de cet autre compte, journal, message) ; 409 SIGNUP-EMAIL-TAKEN seulement si l'adresse y est verifiee. |
+| Q-SEC01-03 (provisoire, ex Q-ESSAI-24 de SEC-01, cite ainsi par D-11 point 14) | **TRANCHEE (PO, D-11 point 14)** : on garde Postmark ; le PO demande lui-meme l'autorisation de transfert ; developpement et tests avec Postmark, aucun e-mail reel avant son feu vert ecrit. |
+| Q-SEC01-04, Q-SEC01-05 (provisoires, ex Q-ESSAI-25 et 26 de SEC-01) | Ouvertes (PO) ; sans effet sur le contrat 0.3.0 : la mention de majorite est une nouvelle version des CGU servie par `GET /v1/legal/texts` ; l'inscription assistee (e-mail facultatif) est une route V1, hors contrat P1.4. |
 | Q-WEB-INS-01 | **Decidee au contrat** : `GET /v1/countries` (public) rend les pays servis, leur indicatif et le bloc `phone` du pack ; le formulaire en tire le selecteur et compose le numero E.164 (BE-08). |
 | Q-WEB-INS-02 | **Decidee au contrat** : `GET /v1/legal/texts?type=cgu|confidentialite&lang=` (public) rend le texte en vigueur et sa `version`, a envoyer en `text_version` ; version inconnue : 422 (BE-08). La constante du web disparait a l'integration. |
 | Q-WEB-INS-03 | **Decidee** : hors API ; variable de construction `VITE_APP_DOWNLOAD_URL` fournie par l'exploitation (OPS-01) ; absente, pas de lien. |

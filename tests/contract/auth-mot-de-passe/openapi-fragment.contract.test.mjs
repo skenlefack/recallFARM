@@ -45,9 +45,9 @@ const ruleOf = (view) => {
 };
 const responseSchema = (path, method, status) => op(path, method).responses[String(status)]?.content?.['application/json']?.schema;
 
-test('structure : OpenAPI 3.1, version 0.1.2, operationId uniques, 10 operations dont 2 existantes', () => {
+test('structure : OpenAPI 3.1, version 0.2.0, operationId uniques, 10 operations dont 2 existantes', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.1.2');
+  assert.equal(F.info.version, '0.2.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
@@ -258,6 +258,28 @@ test('sessions (ADR-020 S) : reinitialisation et changement revoquent tout ; auc
   for (const v of ['PasswordResetView', 'EmailVerifiedView']) {
     for (const p of Object.keys(S[v].properties)) assert.doesNotMatch(p, /token/, `${v} ne rend aucun jeton`);
   }
+});
+
+test('confirmation (0.2.0, ADR-018) : issue de l essai et dernier jour rendus sans session, essai par startTrial, numero deja inscrit refuse', () => {
+  const V2 = schema('EmailVerifiedView');
+  assert.deepEqual(S.EmailVerifiedView.properties.trial.enum, ['essai_demarre', 'essai_deja_utilise', 'essai_indisponible', null]);
+  assert.deepEqual(V.errors({ status: 'compte_cree', trial: 'essai_demarre', trial_last_day: '2026-12-13' }, V2), []);
+  assert.deepEqual(V.errors({ status: 'compte_cree', trial: 'essai_indisponible', trial_last_day: null }, V2), []);
+  assert.equal(V.valid({ status: 'compte_cree', trial: 'essai_demarre', trial_last_day: '13/12/2026' }, V2), false, 'YYYY-MM-DD');
+  assert.equal(V.valid({ status: 'compte_existant', trial: null }, V2), false, 'D-13 I-4');
+  const d = op('/v1/auth/email/verify').description;
+  assert.match(d, /startTrial/);
+  assert.match(d, /inscription-essai\.openapi\.json#\/x-trial-start/);
+  assert.match(d, /SIGNUP-PHONE-TAKEN/);
+  assert.doesNotMatch(d, /Q-ESSAI-23\)/, 'Q-ESSAI-23 designe sur main l item restaure : Q-SEC01-02');
+  assert.match(d, /Q-SEC01-02/);
+  assert.match(op('/v1/auth/register')['x-rate-limits'].source, /inscription-essai\.openapi\.json#\/x-register-rate-limits/);
+  const m = F['x-data'].migration_028;
+  assert.equal(m.name, '1761500000028-SignupPassword');
+  assert.match(m.up, /password_hash text NULL/);
+  assert.match(m.down, /rf_backup_password/);
+  assert.match(m.unchanged, /gardees et inutilisees/);
+  assert.match(m.test, /up, down, up/);
 });
 
 test('limites (ADR-020 L) : AUTH-L01 a L09, cles independantes de l existence du compte, verrou jamais au-dela de 60 min', () => {
