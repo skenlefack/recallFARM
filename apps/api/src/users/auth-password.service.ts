@@ -46,9 +46,10 @@ interface AccountRow {
   account_status: string;
   password_hash: string | null;
   phone_verified_at: Date | null;
+  email_verified_at: Date | null;
 }
 
-const COLUMNS = `id, phone, email, locale, country, account_status, password_hash, phone_verified_at`;
+const COLUMNS = `id, phone, email, locale, country, account_status, password_hash, phone_verified_at, email_verified_at`;
 const INACTIVE = ['cloture', 'suspendu'];
 
 const invalidCredentials = () =>
@@ -89,22 +90,38 @@ export class AuthPasswordService {
   }
 
   /**
+   * Demande d'inscription en attente (lien non clique) de l'identifiant : au plus UNE, sinon aucune n'est choisie (le haché factice sert).
+   * Elle ne connecte jamais : aucune ligne users n'existe avant le clic (BE-MDP-07).
+   */
+  private async findPendingHash(id: Identifier): Promise<string | null> {
+    const rows: Array<{ password_hash: string | null }> = await this.ds.query(
+      `SELECT password_hash FROM signup_requests WHERE ${id.kind === 'phone' ? 'phone' : 'email'} = $1 AND step = 'email' AND completed_at IS NULL AND expires_at > now() LIMIT 2`,
+      [id.value],
+    );
+    return rows.length === 1 ? rows[0].password_hash : null;
+  }
+
+  /**
    * POST /auth/login. Les limites sont lues AVANT le hachage. Echec (identifiant inconnu, mot de passe faux, compte sans mot de passe) :
-   * meme 401. Seul un mot de passe juste revele un etat : 403 AUTH-ACCOUNT-INACTIVE ou AUTH-EMAIL-UNVERIFIED (numero non prouve).
+   * meme 401. Seul un mot de passe juste revele un etat : 403 AUTH-ACCOUNT-INACTIVE ou AUTH-EMAIL-UNVERIFIED (ni numero ni adresse prouves,
+   * ou inscription en attente). Un compte du site (adresse prouvee, numero non prouve) se connecte : email_verified_at OU phone_verified_at.
    */
   async login(identifier: string, password: string, ip?: string) {
     const id = parseIdentifier(identifier);
     const key = subjectKey(id.value);
     await this.limits.assertLoginAllowed(key, ip);
     const user = await this.find(id);
-    const verdict = await this.hasher.verify(password, user?.password_hash ?? null);
-    if (!user || !verdict.ok) {
+    // Sans compte : l'inscription en attente (un seul calcul scrypt dans tous les cas : son haché, ou le haché factice).
+    const pendingHash = user ? null : await this.findPendingHash(id);
+    const verdict = await this.hasher.verify(password, user?.password_hash ?? pendingHash);
+    if (!verdict.ok) {
       await this.limits.registerLoginFailure(key, ip);
       throw invalidCredentials();
     }
+    if (!user) throw new AppError('FORBIDDEN', "Confirmez d'abord votre adresse e-mail avec le lien reçu.", { details: { rule: 'AUTH-EMAIL-UNVERIFIED' } });
     if (INACTIVE.includes(user.account_status)) throw new AppError('FORBIDDEN', 'Compte inactif', { details: { rule: 'AUTH-ACCOUNT-INACTIVE' } });
-    // La preuve du numero (code, D-13) ou de l'adresse (phase 2) : sans elle un mot de passe ne suffit pas.
-    if (!user.phone_verified_at) {
+    // La preuve du numero (code) OU de l'adresse (lien) : sans l'une des deux un mot de passe ne suffit pas.
+    if (!user.phone_verified_at && !user.email_verified_at) {
       throw new AppError('FORBIDDEN', "Confirmez d'abord votre adresse e-mail avec le lien reçu.", { details: { rule: 'AUTH-EMAIL-UNVERIFIED' } });
     }
     // The hash computation is long: a reset or a change may have committed since the row was read. The session is opened only if the hash
@@ -254,6 +271,26 @@ export class AuthPasswordService {
         this.logger.error(`envoi de l'avis de changement a ${maskEmail(email)} en echec : ${e.message}`),
       );
     });
+  }
+
+  /**
+   * DELETE /me (EF-CON-04, BE-MDP-08a) : preuve de la demande de suppression. Un compte AVEC mot de passe le donne (obligatoire ; faux : 403
+   * AUTH-CURRENT-PASSWORD, comptes des echecs AUTH-L06, 5 / 15 min : 429) : un compte du site n'a pas de numero prouve, aucun code ne
+   * peut lui parvenir. Un compte SANS mot de passe (ancien compte par code) garde la preuve par code : `otp` est rendu, l'appelant la verifie.
+   */
+  async assertDeletionProof(user: AuthUser, dto: { password?: string }): Promise<'password' | 'otp'> {
+    await this.limits.assertAccountAllowed(user.id);
+    const rows: Array<{ password_hash: string | null }> = await this.ds.query(`SELECT password_hash FROM users WHERE id = $1 AND deleted_at IS NULL`, [user.id]);
+    if (!rows.length) throw Errors.unauthenticated();
+    if (!rows[0].password_hash) return 'otp';
+    if (dto.password === undefined) throw Errors.validation({ password: 'obligatoire : le compte a un mot de passe' });
+    const verdict = await this.hasher.verify(dto.password, rows[0].password_hash);
+    if (!verdict.ok) {
+      await this.limits.registerAccountFailure(user.id);
+      throw new AppError('FORBIDDEN', 'Mot de passe actuel incorrect.', { details: { rule: 'AUTH-CURRENT-PASSWORD' } });
+    }
+    await this.limits.clearAccountFailures(user.id);
+    return 'password';
   }
 
   /**

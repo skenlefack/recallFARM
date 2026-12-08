@@ -61,6 +61,7 @@ export class UsersService {
       platform_roles: u.platform_roles,
       has_password,
       phone_verified: u.phone_verified_at !== null,
+      email_verified: u.email_verified_at !== null,
       memberships,
       farms,
       entitlements: await this.entitlements.forUser(u.id),

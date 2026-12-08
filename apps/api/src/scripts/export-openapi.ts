@@ -14,10 +14,18 @@ const CONTRACTS = resolve(__dirname, '../../../../docs/contracts');
 const PAYMENT_FRAGMENT = resolve(CONTRACTS, 'paiement-agregateurs.openapi.json');
 /**
  * D-13 (ADR-020): fragment of the password sign-in. Phase 1 (console) implements these operations; register, email/verify, email/resend
- * (phase 2) and me/email (phase 3) join this list in the commit that delivers their routes (mergeFragment refuses an operation the code lacks).
+ * (phase 2, BE-MDP-07: now in the list) and me/email (phase 3) join this list in the commit that delivers their routes (mergeFragment refuses an operation the code lacks).
  */
 const AUTH_FRAGMENT = resolve(CONTRACTS, 'auth-mot-de-passe.openapi.json');
-const AUTH_OPERATIONS: ReadonlySet<string> = new Set(['post /v1/auth/login', 'post /v1/auth/password/forgot', 'post /v1/auth/password/reset', 'post /v1/me/password']);
+const AUTH_OPERATIONS: ReadonlySet<string> = new Set([
+  'post /v1/auth/login',
+  'post /v1/auth/password/forgot',
+  'post /v1/auth/password/reset',
+  'post /v1/me/password',
+  'post /v1/auth/register',
+  'post /v1/auth/email/verify',
+  'post /v1/auth/email/resend',
+]);
 
 function sortDeep(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortDeep);

@@ -3110,13 +3110,31 @@
         ],
         "type": "object"
       },
+      "ConsentChoiceDto": {
+        "properties": {
+          "granted": {
+            "type": "boolean"
+          },
+          "text_version": {
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "granted",
+          "text_version"
+        ],
+        "type": "object"
+      },
       "ConsentDto": {
         "properties": {
           "channel": {
             "enum": [
               "app",
               "ussd",
-              "agent"
+              "agent",
+              "web"
             ],
             "type": "string"
           },
@@ -3162,7 +3180,8 @@
             "enum": [
               "app",
               "ussd",
-              "agent"
+              "agent",
+              "web"
             ],
             "type": "string"
           },
@@ -3279,6 +3298,20 @@
         ],
         "type": "object"
       },
+      "CountriesView": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/CountryView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
       "CountryMethodsView": {
         "additionalProperties": false,
         "description": "Moyens de paiement (objets payment_method) de la version publiee la plus recente du pack pays, celle que PUT /admin/payment-routing controle (PAY-ROUTE-METHOD). Le code n'en connait aucun : tout vient du pack.",
@@ -3317,6 +3350,51 @@
           "country",
           "pack_version",
           "methods"
+        ],
+        "type": "object"
+      },
+      "CountryView": {
+        "properties": {
+          "calling_code": {
+            "description": "Sans le +.",
+            "example": "237",
+            "type": "string"
+          },
+          "country": {
+            "example": "CM",
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          },
+          "languages": {
+            "example": [
+              "fr",
+              "en"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "example": "Cameroun",
+            "type": "string"
+          },
+          "national_example": {
+            "type": "string"
+          },
+          "national_numbers": {
+            "items": {
+              "$ref": "#/components/schemas/NationalNumberRuleView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "country",
+          "name",
+          "calling_code",
+          "national_numbers",
+          "languages"
         ],
         "type": "object"
       },
@@ -4183,13 +4261,16 @@
       "DeleteMeDto": {
         "properties": {
           "otp_code": {
-            "description": "Code recu par SMS (POST /auth/otp/request) : preuve de possession du numero avant de programmer la suppression",
+            "description": "Compte SANS mot de passe : code recu par SMS (POST /auth/otp/request), preuve de possession du numero avant de programmer la suppression",
             "type": "string"
+          },
+          "password": {
+            "description": "Compte AVEC mot de passe : obligatoire (403 AUTH-CURRENT-PASSWORD si faux, limite AUTH-L06)",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
           }
         },
-        "required": [
-          "otp_code"
-        ],
         "type": "object"
       },
       "DogDto": {
@@ -4343,6 +4424,42 @@
         },
         "required": [
           "error"
+        ],
+        "type": "object"
+      },
+      "EmailVerifiedView": {
+        "properties": {
+          "status": {
+            "enum": [
+              "compte_cree",
+              "adresse_confirmee"
+            ],
+            "type": "string"
+          },
+          "trial": {
+            "enum": [
+              "essai_demarre",
+              "essai_deja_utilise",
+              "essai_indisponible"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trial_last_day": {
+            "description": "Dernier jour inclus de l essai (YYYY-MM-DD, fuseau du pays) quand trial = essai_demarre, sinon null.",
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "trial",
+          "trial_last_day"
         ],
         "type": "object"
       },
@@ -5188,8 +5305,55 @@
         ],
         "type": "object"
       },
+      "LegalTextView": {
+        "properties": {
+          "body": {
+            "description": "Texte complet (Markdown simple).",
+            "type": "string"
+          },
+          "lang": {
+            "enum": [
+              "fr",
+              "en"
+            ],
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "summary": {
+            "description": "Resume lisible affiche a cote de la case (E03).",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "cgu",
+              "confidentialite"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "version",
+          "lang",
+          "title",
+          "body",
+          "published_at"
+        ],
+        "type": "object"
+      },
       "LinkInvalidErrorView": {
-        "description": "Une seule regle pour un lien inconnu, expire, deja utilise ou revoque. Message : « Ce lien n est plus valable. Demandez-en un nouveau. »",
+        "description": "Une seule regle pour un lien inconnu, expire, deja utilise ou revoque. Message : « Ce lien n est plus valable. Si vous avez deja confirme, connectez-vous. Sinon, demandez-en un nouveau. »",
         "properties": {
           "error": {
             "properties": {
@@ -5221,6 +5385,19 @@
         },
         "required": [
           "error"
+        ],
+        "type": "object"
+      },
+      "LinkTokenDto": {
+        "properties": {
+          "token": {
+            "description": "32 octets aleatoires en base64url sans remplissage, lus par la page dans le fragment #t= du lien.",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
         ],
         "type": "object"
       },
@@ -5368,6 +5545,25 @@
         "required": [
           "amount_minor",
           "currency"
+        ],
+        "type": "object"
+      },
+      "NationalNumberRuleView": {
+        "properties": {
+          "length": {
+            "maximum": 14,
+            "minimum": 4,
+            "type": "integer"
+          },
+          "prefixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "length"
         ],
         "type": "object"
       },
@@ -7053,6 +7249,118 @@
         ],
         "type": "object"
       },
+      "RegisterAcceptedView": {
+        "properties": {
+          "dev_link": {
+            "description": "Hors production seulement (AUTH_DEV_ECHO_LINKS), si un lien a reellement ete emis.",
+            "type": "string"
+          },
+          "expires_in_s": {
+            "description": "Validite du lien de confirmation (86 400 s).",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "retry_after_s": {
+            "description": "Attente avant un renvoi (POST /v1/auth/email/resend).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "example": "lien_envoye",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "expires_in_s",
+          "retry_after_s"
+        ],
+        "type": "object"
+      },
+      "RegisterConsentsDto": {
+        "properties": {
+          "cgu_confidentialite": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ConsentChoiceDto"
+              }
+            ],
+            "description": "Obligatoire et accepte (EF-CON-01) ; text_version = version rendue par GET /v1/legal/texts."
+          },
+          "messages_sms": {
+            "$ref": "#/components/schemas/ConsentChoiceDto"
+          },
+          "messages_whatsapp": {
+            "$ref": "#/components/schemas/ConsentChoiceDto"
+          },
+          "surveillance_agregats": {
+            "$ref": "#/components/schemas/ConsentChoiceDto"
+          }
+        },
+        "required": [
+          "cgu_confidentialite"
+        ],
+        "type": "object"
+      },
+      "RegisterDto": {
+        "properties": {
+          "consents": {
+            "$ref": "#/components/schemas/RegisterConsentsDto"
+          },
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+            "type": "string"
+          },
+          "full_name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "description": "UUID v4 cree par le client, reutilise pour toute relance reseau (idempotence).",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "locale": {
+            "description": "Langue des messages (defaut fr).",
+            "enum": [
+              "fr",
+              "en"
+            ],
+            "type": "string"
+          },
+          "password": {
+            "description": "Nouveau mot de passe : 8 a 128 caracteres, aucune regle de composition. Refuse (422 AUTH-PASSWORD-POLICY) s il est courant ou egal au numero ou a l adresse.",
+            "format": "password",
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string",
+            "writeOnly": true
+          },
+          "phone": {
+            "description": "E.164. Numero NON prouve (aucun SMS) : phone_verified_at reste nul.",
+            "example": "+237690000001",
+            "pattern": "^\\+[1-9][0-9]{7,14}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "phone",
+          "email",
+          "password",
+          "consents"
+        ],
+        "type": "object"
+      },
       "RejectDto": {
         "properties": {
           "comment": {
@@ -7734,6 +8042,123 @@
         "required": [
           "sent",
           "retry_after_s"
+        ],
+        "type": "object"
+      },
+      "SignupConflictErrorView": {
+        "description": "Revele seulement au clic du lien (preuve de l adresse) : numero deja inscrit, ou adresse verifiee entre-temps sur un autre compte.",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "enum": [
+                      "SIGNUP-PHONE-TAKEN",
+                      "SIGNUP-EMAIL-TAKEN"
+                    ]
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "SignupIdempotencyErrorView": {
+        "description": "Meme id, autre corps (empreinte hors mot de passe).",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "SIGNUP-IDEMPOTENCY"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "SignupRateLimitedErrorView": {
+        "description": "Limites SIG-L01 a L12 d ADR-018 (SEC-01).",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "RATE_LIMITED"
+              },
+              "details": {
+                "properties": {
+                  "retry_after_s": {
+                    "description": "Secondes avant de reessayer.",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "rule": {
+                    "const": "SIGNUP-RATE"
+                  }
+                },
+                "required": [
+                  "rule",
+                  "retry_after_s"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
         ],
         "type": "object"
       },
@@ -11792,6 +12217,127 @@
         ]
       }
     },
+    "/v1/auth/email/resend": {
+      "post": {
+        "operationId": "Auth_resendEmail",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentifierDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentView"
+                }
+              }
+            },
+            "description": ""
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR (forme)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            },
+            "description": "Limite atteinte (meme reponse que le compte existe ou non)."
+          }
+        },
+        "summary": "Renvoyer le lien de confirmation d'une inscription en attente",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/email/verify": {
+      "post": {
+        "operationId": "Auth_verifyEmail",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkTokenDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailVerifiedView"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupConflictErrorView"
+                }
+              }
+            },
+            "description": "SIGNUP-PHONE-TAKEN ou SIGNUP-EMAIL-TAKEN (le jeton est consomme)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LinkInvalidErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "AUTH-LINK-INVALID, ou VALIDATION_ERROR sur la forme du jeton."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            },
+            "description": "Limite atteinte (meme reponse que le compte existe ou non)."
+          }
+        },
+        "summary": "Confirmer une adresse par le jeton du lien",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/login": {
       "post": {
         "operationId": "Auth_login",
@@ -12087,6 +12633,82 @@
             "description": ""
           }
         },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/register": {
+      "post": {
+        "operationId": "Auth_register",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterAcceptedView"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupIdempotencyErrorView"
+                }
+              }
+            },
+            "description": "SIGNUP-IDEMPOTENCY."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PasswordPolicyErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR (fields.phone, fields.email, fields.consents ; SIGNUP-COUNTRY) ou AUTH-PASSWORD-POLICY."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SignupRateLimitedErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "SIGNUP-RATE ou AUTH-BUSY."
+          }
+        },
+        "summary": "S'inscrire (telephone, e-mail, mot de passe) : lien de confirmation par e-mail",
         "tags": [
           "auth"
         ]
@@ -12422,6 +13044,38 @@
         "summary": "Etape de session USSD (menu du pack pays, saisie cumulee ou derniere saisie, ecrans pagines)",
         "tags": [
           "connectors"
+        ]
+      }
+    },
+    "/v1/countries": {
+      "get": {
+        "operationId": "Countries_list",
+        "parameters": [
+          {
+            "description": "Langue du nom des pays (fr par defaut).",
+            "in": "header",
+            "name": "Accept-Language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountriesView"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Pays servis et leur indicatif (packs pays publies)",
+        "tags": [
+          "inscription"
         ]
       }
     },
@@ -14327,6 +14981,57 @@
         },
         "tags": [
           "misc"
+        ]
+      }
+    },
+    "/v1/legal/texts": {
+      "get": {
+        "operationId": "Legal_text",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "cgu",
+                "confidentialite"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "fr",
+              "enum": [
+                "fr",
+                "en"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalTextView"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "Aucun texte publie pour ce type et cette langue."
+          }
+        },
+        "summary": "Texte legal en vigueur (CGU, confidentialite)",
+        "tags": [
+          "inscription"
         ]
       }
     },
