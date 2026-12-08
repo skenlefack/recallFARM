@@ -115,7 +115,7 @@
         ],
         "security": [],
         "summary": "S inscrire (telephone, e-mail, mot de passe) : lien de confirmation par e-mail",
-        "description": "Remplace POST /v1/auth/signup et ses etapes (inscription-essai 0.3.0, D-13 I-2). Cree ou rejoue une demande signup_requests identifiee par id (idempotence ; meme id et meme corps hors mot de passe : meme reponse, aucun renvoi ; autre corps : 409 SIGNUP-IDEMPOTENCY). Le mot de passe est controle (politique) puis hache ; aucune ligne users avant la confirmation, la demande n occupe ni le numero ni l adresse. Reponse 202 identique dans tous les cas : adresse deja VERIFIEE sur un compte (e-mail auth_account_exists au lieu du lien ; adresse presente mais non verifiee sur un autre compte : le lien est envoye, la preuve l emporte au clic, Q-SEC01-02), numero deja inscrit (lien envoye ; revele au clic, 409 SIGNUP-PHONE-TAKEN), limites par identifiant. Consentements gardes avec la demande et enregistres a la creation du compte (EF-CON-01). Chaque demande a son propre lien (revue A-2, option a) : une nouvelle demande ne revoque jamais le lien d une autre, meme pour la meme adresse ; seul celui qui connait le mot de passe de la demande peut la confirmer (email/verify action confirmer). Le frein a l occupation d une adresse par un tiers est le compteur par adresse (SIG-L05, L06 : 202 silencieux au-dela) ; sa saturation leve une alerte (OPS-02). Tous les envois partent hors de la requete (file, apres la reponse) et le meme travail est fait avec ou sans envoi : temps de reponse independant du cas. Entree invalide (adresse hors normaliseEmail, ASCII strict ; numero hors E.164) : 422 VALIDATION_ERROR avant tout compteur. Envoi : MessagingService.send (canal email, sensitive), comme password/forgot ; budget SIG-L12 partage (AuthLimits.takeEmailBudget). Issue de chaque limite : inscription-essai.openapi.json#/x-register-rate-limits/outcomes.",
+        "description": "Remplace POST /v1/auth/signup et ses etapes (inscription-essai 0.3.0, D-13 I-2). Cree ou rejoue une demande signup_requests identifiee par id (idempotence ; meme id et meme corps hors mot de passe : meme reponse, aucun renvoi ; autre corps : 409 SIGNUP-IDEMPOTENCY). Le mot de passe est controle (politique) puis hache ; aucune ligne users avant la confirmation, la demande n occupe ni le numero ni l adresse. Reponse 202 identique dans tous les cas : adresse deja VERIFIEE sur un compte (e-mail auth_account_exists au lieu du lien ; adresse presente mais non verifiee sur un autre compte : le lien est envoye, la preuve l emporte au clic, Q-SEC01-02), numero deja inscrit (lien envoye ; revele au clic, 409 SIGNUP-PHONE-TAKEN), limites par identifiant. Consentements gardes avec la demande et enregistres a la creation du compte (EF-CON-01). Chaque demande a son propre lien (revue A-2, option a) : une nouvelle demande ne revoque jamais le lien d une autre, meme pour la meme adresse ; seul celui qui connait le mot de passe de la demande peut la confirmer (email/verify action confirmer). Le frein a l occupation d une adresse par un tiers est le compteur par adresse (SIG-L05, L06 : 202 silencieux au-dela) ; sa saturation leve une alerte (OPS-02). Tous les envois partent hors de la requete (file, apres la reponse) et le meme travail est fait avec ou sans envoi : temps de reponse independant du cas. Entree invalide (adresse hors normaliseEmail, ASCII strict ; numero hors E.164) : 422 VALIDATION_ERROR avant tout compteur. Envoi : MessagingService.send (canal email, sensitive), comme password/forgot ; budget SIG-L12 partage (AuthLimits.takeEmailBudget). Issue de chaque limite : inscription-essai.openapi.json#/x-register-rate-limits/outcomes. Inscription fermee (Q-WEB-MDP-12) : 422 BUSINESS_RULE SIGNUP-CLOSED pour TOUT corps, avant validation, compteurs et hachage ; le site le sait avant la saisie par GET /v1/countries (signup_open). 422 et non 503 : ErrorView n'a pas de code d'indisponibilite et le contrat n'ajoute aucun code ; ce n'est pas une panne mais un etat du produit. email/verify et email/resend sont inchanges (une demande faite pendant une ouverture reste confirmable).",
         "x-rate-limits": {
           "source": "ADR-018 et SEC-01 : SIG-L01 a SIG-L12 (numero, tranche, adresse, domaine, IP, prefixe, budget e-mail) et SIG-L28, detail et cles dans inscription-essai.openapi.json#/x-register-rate-limits ; AUTH-L05 pour le hachage",
           "note": "Aucun SMS a l'inscription : SIG-L13 a L19 et L21 a L27 sans objet ici."
@@ -152,11 +152,14 @@
             }
           },
           "422": {
-            "description": "VALIDATION_ERROR (fields.phone, fields.email, fields.consents ; SIGNUP-COUNTRY) ou AUTH-PASSWORD-POLICY.",
+            "description": "SIGNUP-CLOSED (inscription fermee, avant tout le reste), puis VALIDATION_ERROR (fields.phone, fields.email, fields.consents ; SIGNUP-COUNTRY) ou AUTH-PASSWORD-POLICY.",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SignupClosedErrorView"
+                    },
                     {
                       "$ref": "#/components/schemas/PasswordPolicyErrorView"
                     },
@@ -1758,6 +1761,42 @@
             }
           }
         }
+      },
+      "SignupClosedErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "description": "Inscription fermee (Q-WEB-MDP-12, PO 2026-12-08) : en production, tant que les textes legaux en vigueur ne sont pas valides ou que SIGNUP_CUTOVER_AT n'est pas posee et passee (assertSignupOpen, BE-MDP-07). Meme reponse quel que soit le corps (meme invalide), rendue AVANT la validation, tout compteur et tout hachage : aucune enumeration, aucun budget consomme. Message : « L'inscription ouvre bientot. »",
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {
+                    "const": "SIGNUP-CLOSED"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -2156,7 +2195,7 @@
     {
       "version": "0.2.0",
       "date": "2026-12-08",
-      "change": "Compatible (ajouts) : EmailVerifiedView.trial accepte essai_indisponible et rend trial_last_day ; email/verify decrit l essai par startTrial (inscription-essai.openapi.json 0.4.0 x-trial-start) et SIGNUP-PHONE-TAKEN sans rattachement ; register renvoie ses limites a inscription-essai.openapi.json#/x-register-rate-limits ; x-data.migration_028 ; question Q-SEC01-02 (SEC-01 C06). Revue de l orchestrateur du 2026-12-08 (avant integration, version inchangee) : login = email_verified_at OU phone_verified_at, demande en attente jamais connectee ; register : adresse verifiee ailleurs -> auth_account_exists, non verifiee -> lien, revocation des liens des autres demandes de la meme adresse, 422 avant tout compteur ; forgot seulement vers une adresse verifiee (ecart du code : BE-MDP-04ter) ; trial_last_day obligatoire (nullable) ; message AUTH-LINK-INVALID ; duree du lien bornee par la demande ; migration_028 : trial_grants a empreintes nullables (CHECK num_nonnulls), CHECK de format aligne sur users, down a copies refusees si deja presentes, proprietaire donnees-interop (DI-03). Q-MDP-18 TRANCHEE (PO, 2026-12-08) : forgot envoie a une adresse verifiee, ou non verifiee pour un compte d avant P1.4 (users.created_at < SIGNUP_CUTOVER_AT, register ferme sans cette variable) tant qu aucune autre personne n a prouve l adresse ; a la preuve par un autre : adresse retiree et liens de reinitialisation revoques ; version inchangee (pas en production). Revue de feat/P1.4-v2-elevage (2026-12-08, version inchangee) : B2 une demande d inscription en attente ne change jamais la reponse de login (toujours 401, meme travail), AUTH-EMAIL-UNVERIFIED reserve aux comptes existants sans aucune preuve ; M2 une seule demande vivante par adresse (la suivante n emet aucun lien et ne revoque rien), resend ne renvoie que l unique demande correspondante (ambigu : rien), email/verify a action obligatoire apercu | confirmer | refuser (LinkPreviewView, numero masque) et la page ne confirme qu au clic. Revue de 5ccc57b (2026-12-08, version inchangee) : A-1 confirmer exige le mot de passe de la demande (EmailVerifyDto.password, 403 AUTH-SIGNUP-PASSWORD, 5 echecs revoquent le lien) ; A-2 exclusivite par adresse supprimee, chaque demande a son lien, resend renvoie chaque demande vivante de l identifiant (3 au plus) ; n1 envois hors requete ; n2 motif de phone_masked exigeant des points ; n3 refuser un changement d adresse ; n4 discriminant de la reponse 200. Revue D-14 (m1) : un lien neuf (resend) remet a zero le compteur d echecs de AUTH-SIGNUP-PASSWORD."
+      "change": "Compatible (ajouts) : EmailVerifiedView.trial accepte essai_indisponible et rend trial_last_day ; email/verify decrit l essai par startTrial (inscription-essai.openapi.json 0.4.0 x-trial-start) et SIGNUP-PHONE-TAKEN sans rattachement ; register renvoie ses limites a inscription-essai.openapi.json#/x-register-rate-limits ; x-data.migration_028 ; question Q-SEC01-02 (SEC-01 C06). Revue de l orchestrateur du 2026-12-08 (avant integration, version inchangee) : login = email_verified_at OU phone_verified_at, demande en attente jamais connectee ; register : adresse verifiee ailleurs -> auth_account_exists, non verifiee -> lien, revocation des liens des autres demandes de la meme adresse, 422 avant tout compteur ; forgot seulement vers une adresse verifiee (ecart du code : BE-MDP-04ter) ; trial_last_day obligatoire (nullable) ; message AUTH-LINK-INVALID ; duree du lien bornee par la demande ; migration_028 : trial_grants a empreintes nullables (CHECK num_nonnulls), CHECK de format aligne sur users, down a copies refusees si deja presentes, proprietaire donnees-interop (DI-03). Q-MDP-18 TRANCHEE (PO, 2026-12-08) : forgot envoie a une adresse verifiee, ou non verifiee pour un compte d avant P1.4 (users.created_at < SIGNUP_CUTOVER_AT, register ferme sans cette variable) tant qu aucune autre personne n a prouve l adresse ; a la preuve par un autre : adresse retiree et liens de reinitialisation revoques ; version inchangee (pas en production). Revue de feat/P1.4-v2-elevage (2026-12-08, version inchangee) : B2 une demande d inscription en attente ne change jamais la reponse de login (toujours 401, meme travail), AUTH-EMAIL-UNVERIFIED reserve aux comptes existants sans aucune preuve ; M2 une seule demande vivante par adresse (la suivante n emet aucun lien et ne revoque rien), resend ne renvoie que l unique demande correspondante (ambigu : rien), email/verify a action obligatoire apercu | confirmer | refuser (LinkPreviewView, numero masque) et la page ne confirme qu au clic. Revue de 5ccc57b (2026-12-08, version inchangee) : A-1 confirmer exige le mot de passe de la demande (EmailVerifyDto.password, 403 AUTH-SIGNUP-PASSWORD, 5 echecs revoquent le lien) ; A-2 exclusivite par adresse supprimee, chaque demande a son lien, resend renvoie chaque demande vivante de l identifiant (3 au plus) ; n1 envois hors requete ; n2 motif de phone_masked exigeant des points ; n3 refuser un changement d adresse ; n4 discriminant de la reponse 200. Revue D-14 (m1) : un lien neuf (resend) remet a zero le compteur d echecs de AUTH-SIGNUP-PASSWORD. Q-WEB-MDP-12 (PO, 2026-12-08, version inchangee) : register rend 422 BUSINESS_RULE SIGNUP-CLOSED quand l'inscription est fermee (SignupClosedErrorView), pour tout corps, avant validation, compteurs et hachage."
     }
   ]
 }
