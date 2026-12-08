@@ -6,7 +6,8 @@
 // page publique sans prix en dur.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { readJson, makeValidator, unknownKeywords, ROOT } from '../payment-aggregators/lib/schema-validator.mjs';
 
 const F = readJson('docs/contracts/inscription-essai.openapi.json');
@@ -384,13 +385,30 @@ test('web (Q-WEB-INS-01 a 03) : pays servis et indicatif, textes legaux versionn
   assert.match(F['x-public-page'].android_download_url, /VITE_APP_DOWNLOAD_URL/);
 });
 
-test('essai en un geste (Q-SEC01-01, hypothese) : POST /v1/me/trial pour un compte existant eligible, permis en lecture seule', () => {
+test('essai en un geste (Q-SEC01-01, CONFIRME par le PO le 2026-12-08) : POST /v1/me/trial, source me_trial, 201 / 200 idempotent / 409 CONFLICT / 422, permis en lecture seule, sortie de la purge', () => {
   const op = F.paths['/v1/me/trial'].post;
   assert.deepEqual(op.security, [{ bearer: [] }]);
-  assert.match(op.description, /Q-SEC01-01/);
-  assert.match(op.description, /SIGNUP-PHONE-TAKEN/, 'seul chemin pour un compte deja inscrit');
-  assert.ok(op.responses['201'] && op.responses['409']);
-  assert.match(JSON.stringify(op.responses['409']), /TRIAL-USED/);
+  assert.match(op.description, /CONFIRME par le PO le 2026-12-08 \(Q-SEC01-01/);
+  assert.match(op.description, /startTrial\(user, 'me_trial', manager\)/);
+  assert.match(op.description, /X-ACTIVE-DURING-NOTICE/);
+  assert.match(op.description, /en ligne seulement/i);
+  assert.deepEqual(Object.keys(op.responses).sort(), ['200', '201', '401', '409', '422', '429', '500']);
+  assert.deepEqual(S.TrialUnavailableErrorView.properties.error.properties.details.properties.reason.enum, ['pays_sans_essai', 'aucun_identifiant_prouve', 'compte_inconnu', 'fenetre_impossible']);
+  assert.match(op.description, /500 SERVER_ERROR journalise, jamais 422/);
+  assert.match(op['x-rate-limits'].per_account, /10 \/ h par compte/);
+  assert.match(op.responses['200'].description, /idempotence/);
+  assert.match(op.responses['409'].description, /^CONFLICT details\.rule SIGNUP-TRIAL-USED/);
+  assert.match(op.responses['422'].description, /^BUSINESS_RULE details\.rule TRIAL-UNAVAILABLE/);
+  assert.deepEqual(V.errors({ error: { code: 'BUSINESS_RULE', message: 'x', details: { rule: 'TRIAL-UNAVAILABLE', reason: 'aucun_identifiant_prouve' } } }, schema('TrialUnavailableErrorView')), []);
+  assert.equal(V.valid({ error: { code: 'BUSINESS_RULE', message: 'x', details: { rule: 'TRIAL-UNAVAILABLE', reason: 'poivre_absent' } } }, schema('TrialUnavailableErrorView')), false);
+  const lotRows = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4.md'), 'utf8').split(/\r?\n/);
+  assert.match(lotRows.find((l) => l.startsWith('| BE-02 |')), /source `otp_verify`/);
+  assert.match(lotRows.find((l) => l.startsWith('| ME-03 |')), /Confirmez votre numero ou votre adresse e-mail/);
+  assert.equal(F['x-trial-start'].triggers.find((t) => t.route === 'POST /v1/me/trial').source, 'me_trial');
+  assert.ok(pol.allowed_writes.some((w) => w.path === '/v1/me/trial' && /confirme/.test(w.why)));
+  assert.doesNotMatch(JSON.stringify(F), /hypothese Q-SEC01-01/);
+  const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4.md'), 'utf8');
+  for (const id of ['BE-09 | backend-elevage', 'MS-07 | mobile-socle', 'ME-03 | mobile-ecrans']) assert.ok(lot.includes(`| ${id} |`), id);
 });
 
 test('numeros de questions : jamais Q-ESSAI-22 ni 23 pour l essai en un geste ou la preuve d adresse (sens de main : outbound_emails, item restaure)', () => {
