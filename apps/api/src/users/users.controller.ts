@@ -11,7 +11,7 @@ import { AuthPasswordService } from './auth-password.service';
 import { ChangePasswordDto, IdentifierDto, LoginDto, PasswordResetDto, PasswordResetView, SentView } from './auth-password.dto';
 import { AuthService, OTP_CHANNELS, OtpChannel } from './auth.service';
 import { DATA_REGISTRY } from './data-registry';
-import { CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
+import { CONSENT_CHANNELS, CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
 
 export class OtpRequestDto {
   @ApiProperty({ example: '+237690000001' }) @IsString() @MaxLength(20) phone: string;
@@ -65,7 +65,7 @@ export class ConsentDto {
   @ApiProperty({ example: '2026-10' }) @IsString() @MaxLength(40) text_version: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() organisation_id?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() farm_id?: string;
-  @ApiPropertyOptional({ enum: ['app', 'ussd', 'agent'] }) @IsOptional() @IsIn(['app', 'ussd', 'agent']) channel?: string;
+  @ApiPropertyOptional({ enum: CONSENT_CHANNELS }) @IsOptional() @IsIn(CONSENT_CHANNELS) channel?: string;
 }
 
 /** A consent line (dossier 03, EF-CON-01). */
@@ -75,7 +75,7 @@ export class ConsentView {
   @ApiProperty({ enum: CONSENT_SCOPES }) scope: string;
   @ApiProperty() granted: boolean;
   @ApiProperty({ example: '2026-10' }) text_version: string;
-  @ApiProperty({ enum: ['app', 'ussd', 'agent'] }) channel: string;
+  @ApiProperty({ enum: CONSENT_CHANNELS }) channel: string;
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) organisation_id: string | null;
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) farm_id: string | null;
   @ApiProperty({ type: String, format: 'date-time' }) granted_at: string;
