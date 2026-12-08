@@ -6,6 +6,8 @@ import type { Plan } from '../../api/types';
 import { Check } from '../../components/icons';
 import { money } from '../../lib/format';
 import { t } from '../../lib/i18n';
+import { Link } from 'react-router';
+import { TrialCard } from './TrialCard';
 import { SiteFooter, SiteHeader, useDocumentTitle } from './SiteChrome';
 
 import { priceOf, type Period } from '../../lib/plans';
@@ -26,10 +28,11 @@ function Price({ plans, currency, code, period, loading }: { plans: Plan[] | und
 
 function Pricing() {
   const [period, setPeriod] = useState<Period>('monthly');
-  const q = useQuery({ queryKey: ['plans', 'CM'], queryFn: () => api.plans('CM'), select: (x) => ({ plans: listOf(x), currency: Array.isArray(x) ? undefined : x.currency }), retry: 1, staleTime: 3_600_000 });
+  const q = useQuery({ queryKey: ['plans', 'CM'], queryFn: () => api.plans('CM'), select: (x) => ({ plans: listOf(x), currency: Array.isArray(x) ? undefined : x.currency, trial: Array.isArray(x) ? undefined : x.trial }), retry: 1, staleTime: 3_600_000 });
   const plans = q.isError ? undefined : q.data?.plans;
   const currency = q.isError ? undefined : q.data?.currency;
   const loading = q.isLoading;
+  const trial = q.isError ? undefined : q.data?.trial;
   return (
     <section id="tarifs" className="light tarifs on-light" aria-labelledby="tarifs-title">
       <div className="wrap section tarifs-inner">
@@ -45,19 +48,7 @@ function Pricing() {
           </div>
         </div>
         <div className="plans" aria-live="polite">
-          <article className="plan">
-            <h3>Découverte</h3>
-            <Price plans={plans} currency={currency} code="decouverte" period={period} loading={loading} />
-            <ul>
-              <li>1 exploitation</li>
-              <li>Carnet et rappels sur le téléphone</li>
-              <li>Journal, stocks, ventes</li>
-              <li>Marché et vétérinaires</li>
-            </ul>
-            <a href="#demarrer" className="pill pill-outline-dark">
-              Commencer
-            </a>
-          </article>
+          <TrialCard trial={trial} plans={plans} currency={currency} loading={loading} />
           <article className="plan plan-pro">
             <div className="plan-top">
               <h3>Pro</h3>
@@ -71,9 +62,9 @@ function Pricing() {
               <li>Dressage, pension, facturation</li>
               <li>3 exploitations, 2 caméras</li>
             </ul>
-            <a href="#demarrer" className="pill pill-lime">
+            <Link to="/inscription?formule=pro" className="pill pill-lime">
               Choisir Pro
-            </a>
+            </Link>
           </article>
           <article className="plan">
             <h3>Structure</h3>
@@ -84,8 +75,8 @@ function Pricing() {
               <li>Studio : vos protocoles et champs</li>
               <li>Prix selon le nombre d'éleveurs suivis</li>
             </ul>
-            <a href="#demo" className="pill pill-outline-dark">
-              Parler à l'équipe
+            <a href="#demarrer" className="pill pill-outline-dark">
+              Être rappelé
             </a>
           </article>
           <article className="plan">
@@ -205,9 +196,9 @@ export default function Home() {
                 Carnet sanitaire, rappels par SMS et USSD, suivi de la production, capteurs et caméras : une seule application, paramétrée pour votre filière et votre pays.
               </p>
               <div className="hero-ctas">
-                <a href="#demarrer" className="pill pill-lime">
+                <Link to="/inscription" className="pill pill-lime">
                   Commencer gratuitement
-                </a>
+                </Link>
                 <a href="#demo" className="pill pill-ghost">
                   Demander une démonstration
                 </a>
@@ -492,7 +483,7 @@ export default function Home() {
             </h2>
             <div className="audiences">
               {[
-                ['Éleveurs', 'Carnet, rappels, journal en une minute, marge et ventes. Gratuit pour démarrer.'],
+                ['Éleveurs', 'Carnet, rappels, journal en une minute, marge et ventes. Essai gratuit pour démarrer.'],
                 ['Coopératives et projets', 'Mode agent, import de vos membres, campagnes et tableaux de bord consolidés.'],
                 ['Vétérinaires', "Clientèle, tournée des rappels manqués, certificats et factures, même pour l'éleveur sans smartphone."],
                 ['Professionnels canins', "Élevage, dressage, pension : admission bloquée si la rage n'est pas à jour, facturation, paiement mobile."],

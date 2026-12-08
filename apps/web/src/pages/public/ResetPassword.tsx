@@ -9,6 +9,7 @@ import { AuthShell, PasswordToggle } from '../../components/AuthShell';
 import { tl, waitText, type LoginKey } from '../../lib/authI18n';
 import { forgetFragmentToken, takeFragmentToken } from '../../lib/fragmentToken';
 import { checkPasswordLength, PASSWORD_MAX } from '../../lib/passwordPolicy';
+import { resetOrigin, rememberResetOrigin } from '../../lib/resetOrigin';
 import { rateLimit } from '../../lib/rateLimit';
 import { useCountdown } from '../../lib/useCountdown';
 import { useDocumentTitle } from './SiteChrome';
@@ -42,7 +43,9 @@ export default function ResetPassword() {
       forgetFragmentToken();
       // Les sessions du compte sont revoquees par le serveur : l'appareil repart d'une session locale vide.
       session.clear();
-      navigate('/admin/login?reset=1', { replace: true });
+      const fromSite = resetOrigin() === 'site';
+      rememberResetOrigin('admin');
+      navigate(fromSite ? '/connexion?reset=1' : '/admin/login?reset=1', { replace: true });
     },
     onError: (e) => {
       const r = rateLimit(e);
@@ -58,7 +61,7 @@ export default function ResetPassword() {
     return (
       <AuthShell heading={tl(reopen ? 'reset.reopen.title' : 'reset.invalid.title')}>
         <p role="alert">{tl(reopen ? 'reset.reopen.body' : 'reset.invalid.body')}</p>
-        <Link to="/admin/mot-de-passe-oublie" className="btn btn-primary btn-lg">
+        <Link to={resetOrigin() === 'site' ? '/mot-de-passe-oublie' : '/admin/mot-de-passe-oublie'} className="btn btn-primary btn-lg">
           {tl('reset.invalid.cta')}
         </Link>
       </AuthShell>
