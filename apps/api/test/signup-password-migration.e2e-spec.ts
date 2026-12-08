@@ -60,16 +60,19 @@ beforeAll(async () => {
   await runMigrations(TEST_DB);
   ds = createDataSource(TEST_DB);
   await ds.initialize();
-  // 029 (DI-EM-01, two indexes of outbound_messages) is independent of 028 and runs after it. These tests assume 028 is the LAST migration
-  // (undoLastMigration, rerun === [NAME]): 029 is undone, then this file works on a data source that knows the migrations up to 028 only.
-  // The up/down/up of 029 is proven in outbound-email-indexes-migration.e2e-spec.ts.
-  await undoThrough(ds, 'OutboundMessagesEmailIndexes1761500000029');
+  // The migrations that run AFTER 028 (029, 030...) are independent of it. These tests assume 028 is the LAST migration (undoLastMigration,
+  // rerun === [NAME]): everything executed after 028 is undone (read from the executed list, no later migration is named), then this file works
+  // on a data source that knows the migrations up to 028 only (filtered by timestamp). Each later migration has its own up/down/up test.
+  const executed = await executedMigrations(ds);
+  const after = executed[executed.indexOf(NAME) + 1];
+  if (after) await undoThrough(ds, after);
   await ds.destroy();
   /* eslint-disable-next-line @typescript-eslint/no-var-requires */
   const { MIGRATIONS, dataSourceOptions } = require('../src/database/data-source');
+  const stamp = (n: string) => Number(/(\d{13})$/.exec(n)![1]);
   ds = new DataSource({
     ...dataSourceOptions(TEST_DB, { extra: { max: 2 } }),
-    migrations: (MIGRATIONS as Array<{ name: string }>).filter((m) => m.name !== 'OutboundMessagesEmailIndexes1761500000029'),
+    migrations: (MIGRATIONS as Array<{ name: string }>).filter((m) => stamp(m.name) <= stamp(NAME)),
   });
   await ds.initialize();
 });

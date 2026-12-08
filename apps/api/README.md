@@ -251,7 +251,7 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   des rappels (`reminder_id, plan_offset, channel`) est couverte par `outbound_reminder_idx` depuis InitSchema. Index non UNIQUE : des doublons anciens
   ne doivent pas faire echouer une passe ; la garde reste la lecture sous le verrou de la passe.
 - `CREATE INDEX` simple, pas `CONCURRENTLY` (interdit dans la transaction `each` de TypeORM) : quelques centaines de lignes en production, donc
-  construction en millisecondes ; ~330 000 e-mails/mois ensuite (un index de plus par insertion). Une reconstruction sur grosse table se fait a la main en
+  construction en millisecondes ; ~330 000 e-mails/mois ensuite (deux index de plus a maintenir : chaque insertion d'une ligne d'e-mail ou d'alerte met a jour l'index concerne). Le cout du parcours complet sans index : 11 054 contre 17,5 avec, sur 3 M de lignes. Apres la creation, la migration verifie que l'index est valide et de la bonne definition (un objet de meme nom, invalide ou different, fait echouer le up avec le nom de l'index). Une reconstruction sur grosse table se fait a la main en
   `CONCURRENTLY` (docs/DEPLOIEMENT.md section 5).
 - Preuve : `test/outbound-email-indexes-migration.e2e-spec.ts` (up/down/up, forme des index, EXPLAIN avant/apres sur 300 000 lignes ; `EMAIL_IDX_ROWS=3000000`
   pour le volume du lot : parcours d'index, cout 17,5 contre 11 054 avant, parcours sequentiel parallele). Le down laisse les lignes intactes.
