@@ -37,6 +37,10 @@ class _Adapter implements HttpClientAdapter {
 
 class _DioApi extends FakeApi {
   _DioApi(super.handler);
+
+  /// MS-06: queued actions are replayed with `X-RF-Replay: 1` (header tested in sync_held_test); recorded as `send`.
+  @override
+  Future<Map<String, dynamic>> replay(String method, String path, [Object? body]) => send(method, path, body);
   final Dio _dio = Dio()..httpClientAdapter = _Adapter();
   @override
   Dio get dio => _dio;

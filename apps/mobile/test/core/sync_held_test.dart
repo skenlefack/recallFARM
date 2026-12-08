@@ -1,0 +1,273 @@
+// MS-06 and MS-03 (lot P1.4, D-11 point 4, revue M-1 ; contract x-read-only-policy.replay, SyncHeldEntryView):
+// queued actions are replayed with `X-RF-Replay: 1`; a 403 SUB-READ-ONLY action and a change returned in `held[]` of
+// /sync/push are HELD (never rejected, no attempt counted, not resent) and released after a payment or a trial.
+import 'dart:convert';
+import 'dart:io' show gzip;
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:recallfarm/core/api/api_client.dart';
+import 'package:recallfarm/core/api/token_store.dart';
+import 'package:recallfarm/core/db/local_db.dart';
+import 'package:recallfarm/core/entitlements/entitlements.dart';
+import 'package:recallfarm/core/params/params_repository.dart';
+import 'package:recallfarm/core/session/session.dart';
+import 'package:recallfarm/core/sync/connectivity_service.dart';
+import 'package:recallfarm/core/sync/held_entries.dart';
+import 'package:recallfarm/core/sync/sync_engine.dart';
+
+import 'memory_db.dart';
+
+typedef _Req = ({String method, String path, Map<String, dynamic> headers, Object? body});
+typedef _Res = (int, Object?);
+
+/// Scripted server behind a REAL ApiClient: [handler] answers each request; every request is recorded.
+class _Server implements HttpClientAdapter {
+  _Server(this.handler);
+  _Res? Function(_Req r) handler;
+  final List<_Req> requests = [];
+
+  List<_Req> to(String suffix) => requests.where((r) => r.path.endsWith(suffix)).toList();
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? s, Future<void>? c) async {
+    final bytes = <int>[];
+    if (s != null) {
+      await for (final chunk in s) {
+        bytes.addAll(chunk);
+      }
+    }
+    Object? body;
+    if (bytes.isNotEmpty) {
+      final raw = o.headers['Content-Encoding'] == 'gzip' ? gzip.decode(bytes) : bytes;
+      body = jsonDecode(utf8.decode(raw));
+    }
+    final r = (method: o.method, path: o.uri.path, headers: Map<String, dynamic>.from(o.headers), body: body);
+    requests.add(r);
+    final (status, payload) = handler(r) ?? _default(r);
+    return ResponseBody.fromString(jsonEncode(payload), status, headers: {
+      Headers.contentTypeHeader: ['application/json'],
+    });
+  }
+
+  static _Res _default(_Req r) {
+    if (r.path.endsWith('/sync/push')) {
+      final changes = (r.body! as Map)['changes'] as List;
+      return (200, {
+        'applied': [for (final c in changes) {'id': (c as Map)['id'], 'sync_version': 1}],
+        'conflicts': [],
+        'rejected': [],
+      });
+    }
+    if (r.path.endsWith('/sync/pull')) return (200, {'changes': [], 'server_version': 1, 'has_more': false});
+    if (r.path.endsWith('/me')) return (200, <String, dynamic>{});
+    if (r.method == 'POST') return (200, {'ok': true});
+    return (404, {'error': {'code': 'NOT_FOUND', 'message': 'absent'}});
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// Rights whose state the test changes.
+class _Ent extends ChangeNotifier implements EntitlementsService {
+  _Ent(this.current);
+  EntitlementState current;
+  @override
+  EntitlementState get state => current;
+  @override
+  bool has(String feature) => current.has(feature);
+  @override
+  Future<void> update(Map<String, dynamic>? entitlements) async {}
+  @override
+  List<int>? get publicKey => const [1];
+  @override
+  Future<void> setPublicKey(List<int> k, {String? kid}) async {}
+  @override
+  bool get needsKeyRefresh => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
+}
+
+const _readOnly = EntitlementState(
+  plan: 'p1',
+  features: {},
+  quotas: {},
+  status: 'lecture_seule',
+  verified: true,
+  readOnly: true,
+  readOnlyReason: 'essai_termine',
+);
+const _trial = EntitlementState(plan: 'p1', features: {}, quotas: {}, status: 'essai', verified: true);
+
+Map<String, dynamic> _readOnlyError([String reason = 'essai_termine']) => {
+      'error': {
+        'code': 'PLAN_REQUIRED',
+        'message': 'Lecture seule',
+        'details': {'rule': 'SUB-READ-ONLY', 'reason': reason, 'read_only_since': '2026-12-01T00:00:00Z', 'scope': 'compte'},
+      }
+    };
+
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+  late LocalDb db;
+  late _Server server;
+  late _Ent ent;
+  late SyncEngine engine;
+
+  Future<void> build({EntitlementState state = _readOnly}) async {
+    db = await memoryLocalDb();
+    final tokens = TokenStore();
+    await tokens.save(access: 'a', refresh: 'r');
+    final session = AppSession(db, tokens);
+    await session.load();
+    await session.signedIn(userId: 'u1', phone: '+237690000001');
+    final api = ApiClient(tokens: tokens, baseUrl: 'https://api.test/v1');
+    server = _Server((_) => null);
+    api.dio.httpClientAdapter = server;
+    ent = _Ent(state);
+    engine = SyncEngine(
+      db: db,
+      api: api,
+      session: session,
+      connectivity: ConnectivityService(),
+      params: ParamsRepository(db, api),
+      entitlements: ent,
+    );
+  }
+
+  tearDown(() async {
+    await engine.idle();
+    engine.dispose();
+    await db.close();
+  });
+
+  group('MS-06 queued actions', () {
+    test('every queued action is replayed with X-RF-Replay: 1', () async {
+      await build(state: _trial);
+      await db.queueAction('POST', '/reminders/r1/confirm', {'a': 1});
+      await db.queueAction('POST', '/alerts/a1/ack');
+      expect(await engine.sync(), isTrue);
+      final calls = [...server.to('/reminders/r1/confirm'), ...server.to('/alerts/a1/ack')];
+      expect(calls, hasLength(2));
+      for (final c in calls) {
+        expect(c.headers['X-RF-Replay'], '1');
+      }
+      expect(server.to('/me').single.headers.containsKey('X-RF-Replay'), isFalse, reason: 'only replays carry it');
+      expect(await db.pendingCount(), 0);
+    });
+
+    test('403 SUB-READ-ONLY: held (not rejected, no attempt), not resent, the cycle succeeds', () async {
+      await build();
+      server.handler = (r) => r.path.endsWith('/reminders/r1/snooze') ? (403, _readOnlyError()) : null;
+      await db.queueAction('POST', '/reminders/r1/snooze', {'days': 2});
+      expect(await engine.sync(), isTrue, reason: 'a held action is not a failure');
+      expect(await db.rejectedEntries(), isEmpty);
+      expect(await db.pendingCount(), 0);
+      final held = await db.heldEntries();
+      expect(held, hasLength(1));
+      expect(held.single.attempts, 0);
+      expect(held.single.status, kOutboxHeld);
+      final view = HeldEntry.fromOutbox(held.single);
+      expect(view.isAction, isTrue);
+      expect(view.path, '/reminders/r1/snooze');
+      expect(view.reason, 'essai_termine');
+      expect(engine.held, 1);
+      expect(engine.pending, 0);
+
+      expect(await engine.sync(), isTrue);
+      expect(server.to('/reminders/r1/snooze'), hasLength(1), reason: 'held: never resent while read-only');
+    });
+
+    test('a 403 without the read-only rule is still a rejection', () async {
+      await build();
+      server.handler = (r) => r.path.endsWith('/x')
+          ? (403, {'error': {'code': 'FORBIDDEN', 'message': 'non'}})
+          : null;
+      await db.queueAction('POST', '/x');
+      expect(await engine.sync(), isTrue);
+      expect(await db.heldCount(), 0);
+      expect((await db.rejectedEntries()).single.lastError, contains('FORBIDDEN'));
+    });
+
+    test('a held action does not hold back the later calls of the same resource (« Fait » always passes)', () async {
+      await build();
+      server.handler = (r) => r.path.endsWith('/reminders/r1/snooze') ? (403, _readOnlyError()) : null;
+      await db.queueAction('POST', '/reminders/r1/snooze', {'days': 2});
+      await db.queueAction('POST', '/reminders/r1/confirm', {'a': 1});
+      expect(await engine.sync(), isTrue);
+      expect(server.to('/reminders/r1/confirm'), hasLength(1));
+      expect(await db.heldCount(), 1);
+      expect(await db.pendingCount(), 0);
+    });
+
+    test('rightsChanged (payment, trial): held actions go back to the queue and are sent', () async {
+      await build();
+      var refuse = true;
+      server.handler = (r) => r.path.endsWith('/reminders/r1/snooze') && refuse ? (403, _readOnlyError()) : null;
+      await db.queueAction('POST', '/reminders/r1/snooze', {'days': 2});
+      await engine.sync();
+      expect(await db.heldCount(), 1);
+
+      refuse = false;
+      await engine.rightsChanged();
+      await engine.idle();
+      expect(server.to('/reminders/r1/snooze'), hasLength(2));
+      expect(server.to('/reminders/r1/snooze').last.headers['X-RF-Replay'], '1');
+      expect(await db.heldCount(), 0);
+      expect(await db.pendingCount(), 0);
+      expect(engine.held, 0);
+    });
+
+    test('rights back to writable (new token): the next cycle releases and resends; same rights: nothing resent', () async {
+      await build();
+      var refuse = true;
+      server.handler = (r) => r.path.endsWith('/reminders/r1/snooze') && refuse ? (403, _readOnlyError()) : null;
+      await db.queueAction('POST', '/reminders/r1/snooze', {'days': 2});
+      await engine.sync();
+      await engine.sync();
+      expect(server.to('/reminders/r1/snooze'), hasLength(1), reason: 'same rights: kept aside');
+
+      refuse = false;
+      ent.current = _trial;
+      expect(await engine.sync(), isTrue);
+      expect(server.to('/reminders/r1/snooze'), hasLength(2));
+      expect(await db.heldCount(), 0);
+    });
+
+    test('rights still read-only but different (token refreshed): nothing released', () async {
+      await build();
+      server.handler = (r) => r.path.endsWith('/reminders/r1/snooze') ? (403, _readOnlyError()) : null;
+      await db.queueAction('POST', '/reminders/r1/snooze', {'days': 2});
+      await engine.sync();
+      ent.current = const EntitlementState(
+          plan: 'p1', features: {}, quotas: {}, status: 'lecture_seule', verified: true, readOnly: true, readOnlyReason: 'abonnement_termine');
+      await engine.sync();
+      expect(server.to('/reminders/r1/snooze'), hasLength(1));
+      expect(await db.heldCount(), 1);
+    });
+  });
+
+  test('LocalDb: releaseHeld of selected entries only, empty list releases nothing, markHeld only holds pending', () async {
+    await build();
+    await db.queueAction('POST', '/a');
+    await db.queueAction('POST', '/b');
+    final seqs = [for (final a in await db.pendingActions()) a.seq];
+    await db.markHeld(seqs[0], 'essai_termine');
+    await db.markHeld(seqs[1], null);
+    expect(await db.heldCount(), 2);
+    expect(await db.releaseHeld(seqs: const []), 0);
+    expect(await db.releaseHeld(seqs: [seqs[1]]), 1);
+    expect(await db.heldCount(), 1);
+    await db.markRejected(seqs[1], 'x');
+    await db.markHeld(seqs[1], 'y');
+    expect((await db.rejectedEntries()).single.lastError, 'x', reason: 'a rejected entry is not held');
+    expect(await db.releaseHeld(), 1);
+    expect(await db.heldCount(), 0);
+  });
+}
