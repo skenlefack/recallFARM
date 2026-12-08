@@ -60,6 +60,7 @@ final Provider<WriteGate> writeGateProvider = Provider<WriteGate>((ref) => Write
       db: ref.watch(localDbProvider),
       userId: () => ref.read(sessionProvider).userId,
       packAllowedActions: () => WriteGate.policyActions(ref.read(resolutionProvider).valueOrNull),
+      events: ref.watch(readOnlyEventsProvider),
     ));
 
 // ---------------------------------------------------------------------------

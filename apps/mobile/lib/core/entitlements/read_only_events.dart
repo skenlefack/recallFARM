@@ -86,24 +86,58 @@ class ReadOnlyEvents extends ChangeNotifier {
   static final ReadOnlyEvents shared = ReadOnlyEvents();
 
   final StreamController<ReadOnlyEvent> _events = StreamController<ReadOnlyEvent>.broadcast();
+  ReadOnlyEvent? _last;
+  int _count = 0;
 
   /// Every refusal, as it happens.
   Stream<ReadOnlyEvent> get events => _events.stream;
 
   /// Last refusal seen since launch; null when none.
-  ReadOnlyEvent? get last => throw UnimplementedError('mobfin task 5');
+  ReadOnlyEvent? get last => _last;
 
   /// Number of refusals since launch (a screen can show its message once per new refusal).
-  int get count => throw UnimplementedError('mobfin task 5 ($_events)');
+  int get count => _count;
 
   /// Announces a refusal.
   void report(ReadOnlyEvent event) {
-    throw UnimplementedError('mobfin task 5: implementation in the next commits');
+    _last = event;
+    _count++;
+    if (!_events.isClosed) _events.add(event);
+    notifyListeners();
   }
 
-  /// Runs [write]; a [ReadOnlyException] or an [ApiException] with [ApiException.isReadOnly] is reported (if not
-  /// already reported by its source) and swallowed: the result is null. Any other error is rethrown as is.
-  Future<T?> run<T>(Future<T> Function() write) {
-    throw UnimplementedError('mobfin task 5: implementation in the next commits');
+  /// Runs [write]; a [ReadOnlyException] (reported here unless its source already did) or an [ApiException] with
+  /// [ApiException.isReadOnly] (already announced by the API client) is swallowed: the result is null. Any other
+  /// error is rethrown as is.
+  Future<T?> run<T>(Future<T> Function() write) async {
+    try {
+      return await write();
+    } on ReadOnlyException catch (e) {
+      if (!e.reported) report(ReadOnlyEvent.fromCheck(e.check));
+      return null;
+    } on ApiException catch (e) {
+      if (e.isReadOnly) return null;
+      rethrow;
+    }
+  }
+
+  /// A refused write, from the gate or the server.
+  static bool isReadOnlyError(Object error) =>
+      error is ReadOnlyException || (error is ApiException && error.isReadOnly);
+
+  /// For the app's uncaught-error hook (`PlatformDispatcher.instance.onError`): a [ReadOnlyException] that reached
+  /// it is announced (if not already) and handled (true); anything else is not ours (false).
+  bool handleUncaught(Object error) {
+    if (error is ReadOnlyException) {
+      if (!error.reported) report(ReadOnlyEvent.fromCheck(error.check));
+      return true;
+    }
+    return error is ApiException && error.isReadOnly;
+  }
+
+  @override
+  void dispose() {
+    _events.close();
+    super.dispose();
   }
 }

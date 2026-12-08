@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/widgets.dart';
@@ -6,12 +7,15 @@ import 'package:flutter/widgets.dart';
 import '../api/api_client.dart';
 import '../config/app_config.dart';
 import '../db/local_db.dart';
+import '../data/models.dart' show Farm;
 import '../entitlements/entitlements.dart';
+import '../entitlements/write_gate.dart' show WriteGate, decideWrite;
 import '../i18n/strings.dart';
 import '../params/params_repository.dart';
 import '../session/session.dart';
 import '../version/version_gate.dart';
 import 'connectivity_service.dart';
+import 'held_entries.dart';
 
 /// `busy`: the server answered « retry later » (409 SYNC-BUSY / 503) for 10 min
 /// in a row. Not an error: entries are kept and sent as soon as it answers.
@@ -105,6 +109,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     final last = await db.getKv(_kLastSync);
     if (last != null) lastSyncAt = DateTime.tryParse(last);
     pending = await db.pendingCount();
+    held = await db.heldCount();
     _wasOnline = connectivity.online;
     connectivity.addListener(_onConnectivity);
     WidgetsBinding.instance.addObserver(this);
@@ -152,8 +157,10 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _refreshPending() async {
     final c = await db.pendingCount();
-    if (c != pending) {
+    final h = await db.heldCount();
+    if (c != pending || h != held) {
       pending = c;
+      held = h;
       _notify();
     }
   }
@@ -293,6 +300,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       if (await params.lastManifest(session.farmId) == null) await _pullManifestFirst();
       // MS-05: a 426 answered to the manifest (swallowed there) already closed the gate: no push body in 2G.
       if (versionGate.required) throw _versionRefused();
+      await _releaseHeldIfWritable();
       await _push();
       final deferred = await _replayActions();
       await _pull();
@@ -364,6 +372,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       _running = false;
       if (!_disposed) {
         pending = await db.pendingCount();
+        held = await db.heldCount();
         _notify();
       }
     }
@@ -374,7 +383,68 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The rights changed (trial started, payment confirmed, new token): held entries go back to the queue and a sync
   /// is started (MS-03, MS-06). Safe to call offline (the entries wait for the network).
-  Future<void> rightsChanged() => throw UnimplementedError('MS-03: implementation in the next commit');
+  Future<void> rightsChanged() async {
+    final n = await db.releaseHeld();
+    if (n > 0) await db.setKv(_kHeldRights, null);
+    await _refreshPending();
+    await idle(); // a cycle already running would skip the released entries: run a new one after it
+    await sync(manual: true);
+  }
+
+  /// Signature of the rights when entries were last held: the next cycles release nothing while it is unchanged
+  /// (no resend loop when the local token is stale and the server keeps holding).
+  static const _kHeldRights = 'sync.held_rights';
+
+  /// What the held entries depend on (status, read-only, signed grants of the account and of the farms), without the
+  /// evaluation instant: a token refreshed with the same rights gives the same signature.
+  @visibleForTesting
+  static String rightsSignature(EntitlementState s) {
+    final r = s.rights;
+    return jsonEncode({
+      'status': s.status,
+      'read_only': s.readOnly,
+      'reason': s.readOnlyReason,
+      'plan': s.plan,
+      'token': s.token.name,
+      'legacy': s.legacy,
+      'enforced': s.enforced,
+      if (r != null) 'grants': r.grants,
+      if (r != null) 'account': r.account,
+      if (r != null) 'farms': [for (final f in r.farms) [f.farmId, f.grants]],
+    });
+  }
+
+  /// Holds a queued entry (MS-03, MS-06) and records the rights it was held under.
+  Future<void> _hold(int seq, Object? error) async {
+    final details = error is Map ? error['details'] : null;
+    final reason = details is Map ? details['reason']?.toString() : null;
+    await db.markHeld(seq, reason);
+    await db.setKv(_kHeldRights, rightsSignature(entitlements.state));
+  }
+
+  /// Puts back in the queue the held entries whose farm (or the account, for an action) can be written again, once the
+  /// rights differ from those they were held under. The server stays the authority: a wrong local guess only costs
+  /// one more `held` answer, never a loss.
+  Future<void> _releaseHeldIfWritable() async {
+    final entries = await db.heldEntries();
+    if (entries.isEmpty) return;
+    final state = entitlements.state;
+    final sig = rightsSignature(state);
+    if (await db.getKv(_kHeldRights) == sig) return;
+    final release = <int>[];
+    for (final e in entries) {
+      final h = HeldEntry.fromOutbox(e);
+      var owned = true;
+      if (h.farmId != null) {
+        final row = await db.get('farms', h.farmId!);
+        if (row != null) owned = WriteGate.owns(Farm(row), session.userId);
+      }
+      if (decideWrite(state, farmId: h.farmId, owned: owned).allowed) release.add(e.seq);
+    }
+    await db.releaseHeld(seqs: release);
+    // Remaining entries stay held under these rights: not evaluated again until they change.
+    await db.setKv(_kHeldRights, sig);
+  }
 
   // ------------------------------------------------------------------ push
 
@@ -464,6 +534,16 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         await versionGate.requireFromDetails(versionRefused);
         throw _versionRefused();
       }
+      // MS-03 (D-11 point 4, SyncHeldEntryView): changes aimed at a farm in read-only, neither applied nor rejected.
+      // Handled (otherwise counted as an attempt, and a batch entirely held would stop the cycle): kept in the queue
+      // without attempt, not sent again until the rights change.
+      for (final h in ApiClient.asList(res['held'])) {
+        final id = h['id']?.toString();
+        final entry = byId[id];
+        if (id == null || entry == null) continue;
+        handled.add(id);
+        await _hold(entry.seq, h['error']);
+      }
       // Anything the server did not mention: count an attempt; stop if no progress.
       final unhandled = chunk.where((e) => !handled.contains(e.entityId)).toList();
       for (final e in unhandled) {
@@ -505,13 +585,20 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       final resource = actionResource(path);
       if (blocked.contains(resource)) continue; // keep the order within a resource
       try {
-        await api.send(method, path, a.payload['body']);
+        // MS-06: a replay of a write made earlier (x-read-only-policy.replay): applied within the drain window.
+        await api.replay(method, path, a.payload['body']);
         await db.removeOutbox(a.seq);
         if (a.attempts > 0) await db.setKv(_firstFailureKey(a.seq), null);
       } on ApiException catch (e) {
         // No network: not counted, the cycle stops (offline). Version refused
         // (426, MS-05): kept as is, the cycle stops until the app is updated.
         if (e.isNetwork || e.status == null || e.isUpgradeRequired) rethrow;
+        if (e.isReadOnly) {
+          // MS-06 (revue M-1): read-only, not a verdict on the action. Held: neither rejected nor counted, not resent
+          // until the rights change. It does not hold back the later calls of the resource (« Fait » always passes).
+          await _hold(a.seq, {'details': e.details});
+          continue;
+        }
         if (e.isRetryLater) {
           // 503 / 409 SYNC-BUSY: kept, never counted, never given up.
           blocked.add(resource);

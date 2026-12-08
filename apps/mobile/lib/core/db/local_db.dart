@@ -788,19 +788,36 @@ class LocalDb {
   }
 
   /// Entries held because their farm (or the account) is read-only (MS-03, MS-06), oldest first.
-  Future<List<OutboxEntry>> heldEntries() =>
-      throw UnimplementedError('MS-03: implementation in the next commit');
+  Future<List<OutboxEntry>> heldEntries() async {
+    final rows = await _db.query('outbox', where: "status = 'held'", orderBy: 'seq ASC');
+    return rows.map(OutboxEntry.fromRow).toList();
+  }
 
   /// Number of held entries (status `held`).
-  Future<int> heldCount() => throw UnimplementedError('MS-03: implementation in the next commit');
+  Future<int> heldCount() async {
+    final r = await _db.rawQuery("SELECT COUNT(*) AS c FROM outbox WHERE status = 'held'");
+    return (r.first['c'] as int?) ?? 0;
+  }
 
-  /// Holds the entry [seq]: status `held`, [reason] kept in `last_error`, attempts unchanged.
-  Future<void> markHeld(int seq, String? reason) =>
-      throw UnimplementedError('MS-03: implementation in the next commit');
+  /// Holds the entry [seq]: status `held`, [reason] kept in `last_error`, attempts unchanged. Only a pending entry is
+  /// held (an entry replaced by a newer local edit meanwhile is left alone).
+  Future<void> markHeld(int seq, String? reason) async {
+    await _db.update('outbox', {'status': 'held', 'last_error': reason},
+        where: "seq = ? AND status = 'pending'", whereArgs: [seq]);
+    _notify('outbox');
+  }
 
   /// Puts held entries back to `pending` (all, or only [seqs]); returns how many.
-  Future<int> releaseHeld({Iterable<int>? seqs}) =>
-      throw UnimplementedError('MS-03: implementation in the next commit');
+  Future<int> releaseHeld({Iterable<int>? seqs}) async {
+    final ids = seqs?.toList();
+    if (ids != null && ids.isEmpty) return 0;
+    final n = ids == null
+        ? await _db.update('outbox', {'status': 'pending', 'last_error': null}, where: "status = 'held'")
+        : await _db.update('outbox', {'status': 'pending', 'last_error': null},
+            where: "status = 'held' AND seq IN (${List.filled(ids.length, '?').join(',')})", whereArgs: ids);
+    if (n > 0) _notify('outbox');
+    return n;
+  }
 
   Future<int> pendingCount() async {
     final r = await _db.rawQuery("SELECT COUNT(*) AS c FROM outbox WHERE status = 'pending'");

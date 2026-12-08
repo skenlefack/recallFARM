@@ -10,6 +10,13 @@ import '../memory_db.dart';
 
 const _b1 = '33333333-3333-4333-8333-333333333333';
 
+/// MS-06: queued actions are replayed through [ApiClient.replay] (`X-RF-Replay: 1`); recorded as `send` here.
+class _ReplayApi extends FakeApi {
+  _ReplayApi(super.handler);
+  @override
+  Future<Map<String, dynamic>> replay(String method, String path, [Object? body]) => send(method, path, body);
+}
+
 ApiException _upgrade() => ApiException(
       code: 'BUSINESS_RULE',
       message: 'Version trop ancienne',
@@ -28,7 +35,7 @@ void main() {
 
   Future<void> setUpEngine(ApiHandler handler) async {
     db = await memoryLocalDb();
-    api = FakeApi(handler);
+    api = _ReplayApi(handler);
     gate = VersionGate(currentVersion: '0.2.0');
     await gate.load(db);
     engine = SyncEngine(
@@ -255,7 +262,7 @@ void main() {
 
   test('network lost while the version is refused: the phase stays upgradeRequired', () async {
     db = await memoryLocalDb();
-    api = FakeApi((m, p, b) => throw _upgrade());
+    api = _ReplayApi((m, p, b) => throw _upgrade());
     gate = VersionGate(currentVersion: '0.2.0');
     await gate.load(db);
     final connectivity = FakeConnectivity(isOnline: true);

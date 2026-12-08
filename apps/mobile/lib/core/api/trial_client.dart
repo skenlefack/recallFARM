@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
 import '../entitlements/entitlements.dart';
 import '../sync/connectivity_service.dart';
 import 'api_client.dart';
@@ -80,7 +84,46 @@ class TrialClient {
   static const String path = '/me/trial';
 
   /// Starts the trial. Never throws an [ApiException]: every answer of the contract is a [TrialStartResult].
-  Future<TrialStartResult> startTrial() {
-    throw UnimplementedError('MS-07: implementation in the next commit ($_api $_entitlements $_connectivity $_onRightsChanged)');
+  /// Returns as soon as the rights are applied; the release of held writes and the sync run in the background.
+  Future<TrialStartResult> startTrial() async {
+    if (!_connectivity.online) return const TrialNeedsNetwork(); // never queued
+    final ApiResponse r;
+    try {
+      r = await _api.postResponse(path);
+    } on ApiException catch (e) {
+      return _failure(e);
+    }
+    final view = r.data;
+    if (view.isEmpty) {
+      return TrialFailed(ApiException(code: 'SERVER_ERROR', message: 'empty answer to POST $path', status: r.status));
+    }
+    await _entitlements.update(view);
+    final release = _onRightsChanged;
+    if (release != null) {
+      unawaited(release().catchError((Object e, StackTrace st) {
+        // The trial is started and applied; held writes are released by the next cycle anyway.
+        debugPrint('TrialClient: release of held writes failed: $e $st');
+      }));
+    }
+    return TrialStarted(created: r.status == 201, entitlements: view);
   }
+
+  static TrialStartResult _failure(ApiException e) {
+    if (e.isNetwork) return const TrialNeedsNetwork();
+    if (e.status == 409 && e.rule == ruleTrialUsed) return const TrialAlreadyUsed();
+    if (e.status == 422 && e.rule == ruleUnavailable) {
+      return TrialUnavailable(e.details['reason']?.toString() ?? '');
+    }
+    if (e.status == 429) {
+      final s = e.details['retry_after_s'];
+      return TrialRateLimited(s is num && s >= 0 ? Duration(seconds: s.toInt()) : e.retryAfter);
+    }
+    return TrialFailed(e);
+  }
+
+  /// `details.rule` of the 409.
+  static const String ruleTrialUsed = 'SIGNUP-TRIAL-USED';
+
+  /// `details.rule` of the 422.
+  static const String ruleUnavailable = 'TRIAL-UNAVAILABLE';
 }
