@@ -35,7 +35,7 @@
       "sms_budget": "PURGE_NOTICE_SMS_DAILY_CAP, separe du budget d'inscription (C11) ; le budget d'inscription peut etre releve pendant la fenetre (OPS-03)",
       "order": "comptes les moins actifs d'abord ; chaque compte a ses propres 30 jours a partir de son notice_sent_at"
     },
-    "app_message": "Affiche a chaque ouverture de l'application pendant les 30 jours, avec le bouton « Garder mes donnees : essai gratuit » (POST /v1/me/trial, hypothese Q-SEC01-01, numero provisoire, ex Q-ESSAI-22 de la branche SEC-01)",
+    "app_message": "Affiche a chaque ouverture de l'application pendant les 30 jours, avec le bouton « Garder mes donnees : essai gratuit » (POST /v1/me/trial, hypothese Q-SEC01-01, SEC-01 C10)",
     "content_note": "D-13 (I-4) : un compte existant ne peut plus s inscrire par le site avec son numero (409 SIGNUP-PHONE-TAKEN au clic du lien) ; le preavis propose l export et l essai en un geste dans l application (POST /v1/me/trial, hypothese Q-SEC01-01), jamais l inscription du site. Sans confirmation du PO pour Q-SEC01-01 : seul le paiement garde les donnees."
   },
   "scope_inclusion": [

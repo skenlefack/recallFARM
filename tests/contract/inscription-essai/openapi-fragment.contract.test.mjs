@@ -406,3 +406,68 @@ test('e-mail deja saisi sans preuve (Q-SEC01-02, hypothese) : la preuve l emport
   assert.match(d, /retiree de cet autre compte/);
   assert.match(JSON.stringify(A.paths['/v1/auth/email/verify'].post.responses['409']), /SIGNUP-EMAIL-TAKEN/);
 });
+
+test('lecture seule (revue A-5, m9) : un seul mecanisme (garde globale + allowed-writes.ts) ; chaque ecriture de apps/api/openapi.json classee une fois', () => {
+  assert.match(pol.rule, /ReadOnlyGuard/);
+  assert.match(pol.rule, /allowed-writes\.ts/);
+  assert.match(pol.rule, /aucun decorateur/);
+  assert.doesNotMatch(JSON.stringify(F), /@AllowWhenReadOnly/, 'plus de decorateur');
+  const allowed = new Set(pol.allowed_writes.map((w) => `${w.method} ${w.path}`));
+  const pub = new Set(pol.public_writes.map((w) => `${w.method} ${w.path}`));
+  const refused = new Set(pol.write_inventory.refused);
+  const oop = (x) => pol.out_of_policy.some((q) => x.split(' ')[1].startsWith(q.prefix));
+  const writes = Object.entries(API.paths).flatMap(([p, o]) => ['post', 'put', 'patch', 'delete'].filter((m) => o[m]).map((m) => `${m.toUpperCase()} ${p}`));
+  assert.ok(writes.length > 50);
+  for (const w of writes) {
+    const n = [allowed.has(w), pub.has(w), oop(w), refused.has(w)].filter(Boolean).length;
+    assert.equal(n, 1, `${w} : classee ${n} fois (permise, publique, hors politique, refusee) ; une route nouvelle se classe dans x-read-only-policy`);
+  }
+  for (const r of refused) assert.ok(writes.includes(r), `${r} : refusee mais absente de apps/api/openapi.json`);
+  for (const must of ['POST /v1/sync/push', 'POST /v1/farms', 'POST /v1/reminders/{id}/snooze', 'POST /v1/health-events']) assert.ok(refused.has(must), must);
+});
+
+test('lecture seule (revue A-4, m11) : PATCH /v1/me limite a language et name ; ack et resolve d alertes permis', () => {
+  const me = pol.allowed_writes.find((w) => w.method === 'PATCH' && w.path === '/v1/me');
+  assert.deepEqual(me.fields, ['language', 'name']);
+  const body = API.components.schemas[API.paths['/v1/me'].patch.requestBody.content['application/json'].schema.$ref.split('/').pop()].properties;
+  for (const f of me.fields) assert.ok(body[f], `${f} existe dans PatchMeDto`);
+  for (const f of ['country', 'default_currency']) {
+    assert.ok(body[f]);
+    assert.ok(!me.fields.includes(f), `${f} refuse en lecture seule`);
+  }
+  for (const p of ['/v1/alerts/{id}/ack', '/v1/alerts/{id}/resolve']) assert.ok(pol.allowed_writes.some((w) => w.path === p && /securite des animaux/.test(w.why)), p);
+});
+
+test('empreintes (revue B-1, SEC-01 C21) : seuls les identifiants prouves, preuve tardive, jamais de sentinelle, e2e S-16', () => {
+  const fp = F['x-trial-start'].fingerprints;
+  assert.match(fp.decision, /PROUVE/);
+  assert.match(fp.decision, /a confirmer par le PO avec Q-MDP-01/);
+  assert.match(fp.register, /phone_hmac NULL/);
+  assert.match(fp.later_proof, /UPDATE trial_grants/);
+  assert.match(fp.never, /sentinelle/);
+  assert.match(fp.never, /num_nonnulls/);
+  assert.match(fp.e2e_s16, /S-16/);
+  assert.match(F['x-trial-start'].eligibility, /PROUVE/);
+  assert.match(F['x-trial-start'].function, /startTrial\(user, source, manager\)/);
+  assert.match(F['x-trial-start'].atomicity, /409 SIGNUP-EMAIL-TAKEN/);
+});
+
+test('register (revue A-3, A-6, A-7, A-8, m10) : issue de chaque limite, 422 avant compteur, lien borne, envoi et budget, adresse verifiee ou non, forgot, connexion', () => {
+  const lim = F['x-register-rate-limits'];
+  const all = [...lim.outcomes.silent_202, ...lim.outcomes.error_429].sort();
+  assert.deepEqual(all, Array.from({ length: 12 }, (_, i) => `SIG-L${String(i + 1).padStart(2, '0')}`));
+  assert.deepEqual(lim.outcomes.error_429, ['SIG-L08', 'SIG-L09', 'SIG-L10', 'SIG-L11', 'SIG-L12']);
+  assert.match(lim.input_check, /422 VALIDATION_ERROR/);
+  assert.match(lim.input_check, /AVANT tout compteur/);
+  assert.match(lim.request_life, /min\(now \+ 24 h, signup_requests\.expires_at\)/);
+  assert.match(lim.email_daily_budget, /takeEmailBudget/);
+  const sr = F['x-signup-routes'];
+  assert.match(sr.sending, /MessagingService/);
+  assert.match(sr.sending, /IN-01/);
+  assert.match(sr.existing_email, /VERIFIEE/);
+  assert.match(sr.existing_email, /auth_account_exists/);
+  assert.match(sr.existing_email, /BE-MDP-04ter/);
+  assert.match(sr.login, /email_verified_at OU phone_verified_at/);
+  assert.match(sr.login, /ne permet jamais la connexion/);
+  assert.match(sr.phone_proof, /Aucun SMS/);
+});

@@ -274,12 +274,46 @@ test('confirmation (0.2.0, ADR-018) : issue de l essai et dernier jour rendus sa
   assert.doesNotMatch(d, /Q-ESSAI-23\)/, 'Q-ESSAI-23 designe sur main l item restaure : Q-SEC01-02');
   assert.match(d, /Q-SEC01-02/);
   assert.match(op('/v1/auth/register')['x-rate-limits'].source, /inscription-essai\.openapi\.json#\/x-register-rate-limits/);
+  assert.deepEqual(S.EmailVerifiedView.required, ['status', 'trial', 'trial_last_day'], 'm6 : trial_last_day obligatoire (nullable)');
+  assert.match(S.LinkInvalidErrorView.description, /Si vous avez deja confirme, connectez-vous\./);
+  assert.match(F['x-link-tokens'].email_verify_expiry, /min\(now \+ ttl_s\.email_verify, signup_requests\.expires_at\)/);
+});
+
+test('connexion et envois (revue A-1, A-8, m3, m10) : compte du site connecte, demande en attente jamais, forgot vers une adresse verifiee', () => {
+  const l = op('/v1/auth/login').description;
+  assert.match(l, /email_verified_at OU phone_verified_at/);
+  assert.match(l, /JAMAIS de session/);
+  assert.match(l, /auth-password\.service\.ts/);
+  const r = op('/v1/auth/register').description;
+  assert.match(r, /VERIFIEE sur un compte \(e-mail auth_account_exists/);
+  assert.match(r, /non verifiee sur un autre compte : le lien est envoye/);
+  assert.match(r, /revoque les liens ouverts des autres demandes de la meme email_norm/);
+  assert.match(r, /422 VALIDATION_ERROR avant tout compteur/);
+  assert.match(op('/v1/auth/password/forgot').description, /adresse VERIFIEE \(email_verified_at non nul\)/);
+  assert.match(op('/v1/auth/email/verify').description, /users_email_lower_uq -> 409 SIGNUP-EMAIL-TAKEN/);
+});
+
+test('migration 028 (revue B-1, A-9, m1, m2, m9) : reversible sans perte, empreintes nullables bornees, copies jamais ecrasees, proprietaire donnees-interop', () => {
   const m = F['x-data'].migration_028;
   assert.equal(m.name, '1761500000028-SignupPassword');
+  assert.match(m.owner, /donnees-interop \(tache DI-03\)/);
+  assert.match(m.owner, /signup-trial\.ts/);
   assert.match(m.up, /password_hash text NULL/);
-  assert.match(m.down, /rf_backup_password/);
+  assert.ok(m.up.includes("'^\\$[a-z0-9-]+\\$'"), 'm1 : meme motif que users_password_hash_format_ck (025)');
+  assert.match(m.up, /phone_hmac et email_hmac DROP NOT NULL/);
+  assert.match(m.up, /num_nonnulls\(phone_hmac, email_hmac\) >= 1/);
+  assert.match(m.up, /UNIQUE .*gardes/);
+  assert.match(m.up, /seuls id encore presents/);
+  assert.match(m.down, /refuse .* existe deja/);
+  assert.match(m.down, /expires_at > now\(\)/);
+  assert.match(m.down, /rf_backup_password\.signup_requests_password/);
+  assert.match(m.down, /rf_backup_trial\.trial_grants_partial/);
+  assert.match(m.down, /jamais une sentinelle commune/);
+  assert.match(m.down, /SET NOT NULL/);
+  assert.match(m.down, /Aucune perte/);
+  assert.match(m.indexes, /aucun nouvel index/);
   assert.match(m.unchanged, /gardees et inutilisees/);
-  assert.match(m.test, /up, down, up/);
+  for (const k of ['up, down, up', 'deux cycles', 'demande expiree', 'sans phone_hmac', 'copie preexistante', '23514']) assert.ok(m.test.includes(k), k);
 });
 
 test('limites (ADR-020 L) : AUTH-L01 a L09, cles independantes de l existence du compte, verrou jamais au-dela de 60 min', () => {
