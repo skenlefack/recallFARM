@@ -70,5 +70,107 @@
       { "offset": 0, "send_date": "2026-10-30", "channels": ["app"] },
       { "offset": 3, "send_date": "2026-11-02", "channels": ["app"] }
     ]
+  },
+  "delivery_plan": {
+    "description": "Regle 6 revisee (ENGINES.md §2, D-14, 2026-12-08) : notificationPlan(plan, reminder_due_date, entitlements, contact). Ajout de l'architecte (CHANGELOG des vecteurs). TS et Dart lisent ce groupe (MP-EM-01).",
+    "base_plan": {
+      "kind": "reminder_plan", "code": "plan_rappels_cm", "offsets_days": [-7, -1, 0, 3],
+      "channels": { "-7": ["app", "email"], "-1": ["app", "email", "sms"], "0": ["app", "email", "sms"], "3": ["app", "email", "sms"] },
+      "channel_priority": ["email", "sms"]
+    },
+    "cases": [
+      {
+        "name": "D-14 : adresse verifiee et rappels_sms -> e-mail d'abord, SMS en repli",
+        "plan": "base_plan", "reminder_due_date": "2026-10-30", "entitlements": ["rappels_sms"], "contact": { "email_verified": true },
+        "expected": [
+          { "offset": -7, "send_date": "2026-10-23", "channels": ["app", "email"] },
+          { "offset": -1, "send_date": "2026-10-29", "channels": ["app", "email"], "fallback": ["sms"] },
+          { "offset": 0, "send_date": "2026-10-30", "channels": ["app", "email"], "fallback": ["sms"] },
+          { "offset": 3, "send_date": "2026-11-02", "channels": ["app", "email"], "fallback": ["sms"] }
+        ]
+      },
+      {
+        "name": "D-14 point 2 : adresse non verifiee -> jamais d'e-mail, SMS si permis",
+        "plan": "base_plan", "reminder_due_date": "2026-10-30", "entitlements": ["rappels_sms"], "contact": { "email_verified": false },
+        "expected": [
+          { "offset": -7, "send_date": "2026-10-23", "channels": ["app"] },
+          { "offset": -1, "send_date": "2026-10-29", "channels": ["app", "sms"] },
+          { "offset": 0, "send_date": "2026-10-30", "channels": ["app", "sms"] },
+          { "offset": 3, "send_date": "2026-11-02", "channels": ["app", "sms"] }
+        ]
+      },
+      {
+        "name": "D-14 point 3 : e-mail sans aucune fonction (formule sans rappels_sms), pas de repli SMS",
+        "plan": "base_plan", "reminder_due_date": "2026-10-30", "entitlements": [], "contact": { "email_verified": true },
+        "expected": [
+          { "offset": -7, "send_date": "2026-10-23", "channels": ["app", "email"] },
+          { "offset": -1, "send_date": "2026-10-29", "channels": ["app", "email"] },
+          { "offset": 0, "send_date": "2026-10-30", "channels": ["app", "email"] },
+          { "offset": 3, "send_date": "2026-11-02", "channels": ["app", "email"] }
+        ]
+      },
+      {
+        "name": "contact absent et aucune fonction : app seul",
+        "plan": "base_plan", "reminder_due_date": "2026-10-30", "entitlements": [],
+        "expected": [
+          { "offset": -7, "send_date": "2026-10-23", "channels": ["app"] },
+          { "offset": -1, "send_date": "2026-10-29", "channels": ["app"] },
+          { "offset": 0, "send_date": "2026-10-30", "channels": ["app"] },
+          { "offset": 3, "send_date": "2026-11-02", "channels": ["app"] }
+        ]
+      },
+      {
+        "name": "l'ordre vient du pack : channel_priority sms puis email",
+        "plan": { "kind": "reminder_plan", "code": "p_ordre", "offsets_days": [-7, 0], "channels": { "-7": ["app", "email"], "0": ["app", "email", "sms"] }, "channel_priority": ["sms", "email"] },
+        "reminder_due_date": "2026-10-30", "entitlements": ["rappels_sms"], "contact": { "email_verified": true },
+        "expected": [
+          { "offset": -7, "send_date": "2026-10-23", "channels": ["app", "email"] },
+          { "offset": 0, "send_date": "2026-10-30", "channels": ["app", "sms"], "fallback": ["email"] }
+        ]
+      },
+      {
+        "name": "sans channel_priority : tous les canaux permis partent ensemble (comportement anterieur)",
+        "plan": { "kind": "reminder_plan", "code": "p_sans_prio", "offsets_days": [0], "channels": { "0": ["app", "email", "sms"] } },
+        "reminder_due_date": "2026-10-30", "entitlements": ["rappels_sms"], "contact": { "email_verified": true },
+        "expected": [ { "offset": 0, "send_date": "2026-10-30", "channels": ["app", "email", "sms"] } ]
+      },
+      {
+        "name": "whatsapp exige rappels_whatsapp (ecart TS/Dart tranche), sms exige rappels_sms",
+        "plan": { "kind": "reminder_plan", "code": "p_wa", "offsets_days": [0], "channels": { "0": ["app", "whatsapp", "sms"] } },
+        "reminder_due_date": "2026-10-30", "entitlements": ["rappels_sms"],
+        "expected": [ { "offset": 0, "send_date": "2026-10-30", "channels": ["app", "sms"] } ]
+      },
+      {
+        "name": "'*' accorde tout ; app ajoute en tete ; chaine rangee selon la priorite",
+        "plan": { "kind": "reminder_plan", "code": "p_etoile", "offsets_days": [0], "channels": { "0": ["sms", "whatsapp", "email"] }, "channel_priority": ["email", "whatsapp", "sms"] },
+        "reminder_due_date": "2026-10-30", "entitlements": ["*"], "contact": { "email_verified": true },
+        "expected": [ { "offset": 0, "send_date": "2026-10-30", "channels": ["app", "email"], "fallback": ["whatsapp", "sms"] } ]
+      },
+      {
+        "name": "robustesse : decalages tries et dedoublonnes (non entiers ignores), canal inconnu et doublon ignores, decalage sans canaux = app",
+        "plan": { "kind": "reminder_plan", "code": "p_robuste", "offsets_days": [3, -1, 3, "7", 1.5], "channels": { "-1": ["email", "pigeon", "email"] }, "channel_priority": ["email", "fax"] },
+        "reminder_due_date": "2026-10-30", "entitlements": [], "contact": { "email_verified": true },
+        "expected": [
+          { "offset": -1, "send_date": "2026-10-29", "channels": ["app", "email"] },
+          { "offset": 3, "send_date": "2026-11-02", "channels": ["app"] }
+        ]
+      },
+      {
+        "name": "channel_priority qui n'est pas un tableau : vaut absent",
+        "plan": { "kind": "reminder_plan", "code": "p_prio_texte", "offsets_days": [0], "channels": { "0": ["app", "sms", "email"] }, "channel_priority": "email,sms" },
+        "reminder_due_date": "2026-10-30", "entitlements": ["rappels_sms"], "contact": { "email_verified": true },
+        "expected": [ { "offset": 0, "send_date": "2026-10-30", "channels": ["app", "sms", "email"] } ]
+      },
+      {
+        "name": "'*' n'accorde pas l'e-mail : seule la preuve de l'adresse le permet",
+        "plan": "base_plan", "reminder_due_date": "2026-10-30", "entitlements": ["*"], "contact": { "email_verified": false },
+        "expected": [
+          { "offset": -7, "send_date": "2026-10-23", "channels": ["app"] },
+          { "offset": -1, "send_date": "2026-10-29", "channels": ["app", "sms"] },
+          { "offset": 0, "send_date": "2026-10-30", "channels": ["app", "sms"] },
+          { "offset": 3, "send_date": "2026-11-02", "channels": ["app", "sms"] }
+        ]
+      }
+    ]
   }
 }
