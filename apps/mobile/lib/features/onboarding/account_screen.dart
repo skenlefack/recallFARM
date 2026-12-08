@@ -260,7 +260,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             keyboardType: TextInputType.emailAddress,
             autocorrect: false,
             autofillHints: const [AutofillHints.username],
-            decoration: InputDecoration(labelText: context.trM('pwd_identifier')),
+            decoration: InputDecoration(
+              labelText: context.trM('pwd_identifier'),
+              helperText: context.trM('pwd_identifier_help'),
+              helperMaxLines: 2,
+            ),
           ),
           const SizedBox(height: 14),
           PasswordField(controller: _password, label: context.trM('pwd_password'), autofill: AutofillHints.password),
@@ -298,8 +302,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final selected = _selected;
     return OnboardingScaffold(
       step: 2,
-      title: context.tr('onb_account_title'),
-      subtitle: context.tr('onb_account_subtitle'),
+      title: _passwordMode ? context.trM('pwd_title') : context.tr('onb_account_title'),
+      subtitle: _passwordMode ? context.trM('pwd_subtitle') : context.tr('onb_account_subtitle'),
       onBack: () => session.setSpeculations(const []),
       body: AutofillGroup(
         child: Column(

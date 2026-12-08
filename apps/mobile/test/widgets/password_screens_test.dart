@@ -64,7 +64,7 @@ const kBig = Size(400, 1600);
 Future<void> enterLogin(WidgetTester t, String id, String pwd) async {
   await t.tap(find.text('Mot de passe').first);
   await t.pump();
-  await t.enterText(find.widgetWithText(TextField, 'Numéro (avec l\'indicatif) ou adresse e-mail'), id);
+  await t.enterText(find.widgetWithText(TextField, 'Numéro ou adresse e-mail'), id);
   await t.enterText(find.widgetWithText(TextField, 'Mot de passe'), pwd);
   await t.tap(find.text('Se connecter'));
   await t.pump();
