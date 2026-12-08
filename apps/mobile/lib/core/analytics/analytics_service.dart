@@ -11,8 +11,8 @@ import 'analytics_catalogue.dart';
 
 /// Usage events (EF-ANA-01 ; route `POST /v1/analytics/events`, `AnalyticsDto` of apps/api/openapi.json, 202).
 /// OFF BY DEFAULT (Q-MOBFIN-05, tranchee par securite-conformite : donnees liees au compte, loi 2024/017, aucune case
-/// pre-cochee) : nothing is recorded nor sent until the farmer turns it on ([setEnabled]); the choice survives a
-/// sign-out (`LocalDb.kKvKeptOnWipe`). Hors ligne d'abord: [track] stores the event in kv (bounded buffer); [flush]
+/// pre-cochee) : nothing is recorded nor sent until the farmer turns it on ([setEnabled]). The choice belongs to one
+/// person: a sign-out erases it with the buffer (back to « off »), the service re-reads it at once. Hors ligne d'abord: [track] stores the event in kv (bounded buffer); [flush]
 /// sends the buffer in one request (the app runs it after each successful sync), one flush at a time. Turning it off
 /// erases the buffer (local switch; the server opt-out route is missing: docs/plan/requests.md). Only the events and
 /// props of the closed catalogue ([AnalyticsEvent]) are recorded, so nothing refused by the server's catalogue is ever
@@ -21,7 +21,31 @@ import 'analytics_catalogue.dart';
 class AnalyticsService extends ChangeNotifier {
   AnalyticsService({required LocalDb db, required ApiClient api})
       : _db = db,
-        _api = api;
+        _api = api {
+    // A sign-out wipes the kv: the choice in memory must follow (the next person starts « off »).
+    _kvSub = db.changes.where((t) => t == 'kv').listen((_) => unawaited(_reload()));
+  }
+
+  StreamSubscription<String>? _kvSub;
+
+  /// Bumped by every explicit choice: a re-read started before it never overrides it.
+  int _choice = 0;
+
+  Future<void> _reload() async {
+    if (!_loaded) return;
+    final choice = _choice;
+    final on = await _db.getKv(kEnabledKey) == '1';
+    if (choice == _choice && on != _enabled) {
+      _enabled = on;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _kvSub?.cancel();
+    super.dispose();
+  }
 
   final LocalDb _db;
   final ApiClient _api;
@@ -72,6 +96,7 @@ class AnalyticsService extends ChangeNotifier {
 
   /// Turns the measurement on or off (off erases the buffer).
   Future<void> setEnabled(bool value) async {
+    _choice++;
     _enabled = value;
     _loaded = true;
     await _db.setKv(kEnabledKey, value ? '1' : '0');
