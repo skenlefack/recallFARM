@@ -309,7 +309,8 @@ final c2 = await gate.check(farmId: id);
 | E65 | Mes données | `features/my_data/my_data_screen.dart` |
 | E70 | Ferme en direct (maquette MobileFerme) | `features/farm_live/farm_live_screen.dart` |
 | E72 | Alertes + alerte critique (maquette MobileAlerte) | `features/alerts/*` |
-| E60 / — | Plus, Réglages (langue, synchro, notifications, déconnexion) | `features/more`, `features/settings` |
+| E60 / — | Plus, Réglages (langue, synchro, saisies en attente de paiement, connexion : mot de passe et adresse, notifications, déconnexion) | `features/more`, `features/settings` |
+| P1.4 mobfin | Bandeau d'essai, bandeau et verrou de lecture seule (« Fait » toujours permis), carte d'essai E50, « Démarrer mon essai gratuit », préavis de suppression (accusé à l'affichage), connexion par mot de passe (E02), suppression du compte par mot de passe (E65), filtres E20, « Archiver » (E14) et « Céder » (E30) | `features/access/*` (README du dossier), `features/livestock/subject_actions.dart` |
 
 Accessibilité : cibles ≥ 48 dp (boutons, puces, pas-à-pas 52 dp), libellés `Semantics`, échelle de texte
 plafonnée à 1,3 et mises en page testées à 360×640 (test `form_renderer_test.dart`).
@@ -334,6 +335,13 @@ plafonnée à 1,3 et mises en page testées à 360×640 (test `form_renderer_tes
    vétérinaire, note vocale, caméra, commande d'équipement, planification de saillie) : boutons présents,
    message « prochaine version ».
 9. Pas de capture GPS ni de scanner (dépendances `geolocator` / `mobile_scanner` non ajoutées).
+10. **E10** : la fiche demande 3 indicateurs, la maquette MobileAccueil en montre 2 (taux de ponte, marge du mois) : la
+    maquette prime (Q-MOBFIN-E04).
+11. **E50** : la carte « Essai gratuit {n} jours » remplace Découverte (D-11) ; les formules `retired` des packs ne sont
+    plus proposées hors ligne. **Préavis de suppression** : aucune source du message dans le contrat (Q-MOBFIN-E01) ;
+    l'écran est prêt et n'affiche rien tant que le socle ne le fournit pas.
+12. **Archiver un lot** = statut `terminee` ; un chien n'a pas d'état d'archive (Q-MOBFIN-E03) ; « Céder » met le statut
+    `cede` puis ouvre la vente ; le transfert de la fiche à l'acheteur attend un contrat (requests.md).
 
 ## 7. Hypothèses de contrat à aligner avec `apps/api`
 
