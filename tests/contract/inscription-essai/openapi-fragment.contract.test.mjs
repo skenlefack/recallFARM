@@ -526,3 +526,18 @@ test('essai (revue m5) : sources alignees sur le code (email_verify, otp_verify,
   assert.match(F['x-public-page'].login_errors, /AUTH-EMAIL-UNVERIFIED/);
   assert.match(F['x-public-page'].login_errors, /sans bouton de renvoi/);
 });
+
+test('contre-revue (BB-01 amende) : essai_indisponible porte un reason, un poivre absent leve une erreur que la creation de compte rattrape', () => {
+  const t = F['x-trial-start'];
+  for (const r of ['pays_sans_essai', 'aucun_identifiant_prouve', 'compte_inconnu', 'fenetre_impossible']) assert.match(t.outcomes.essai_indisponible, new RegExp(r));
+  assert.match(t.errors, /LEVE une erreur d'exploitation \(jamais une issue\)/);
+  assert.match(t.errors, /creent le compte SANS essai/);
+  assert.match(t.errors, /500 SERVER_ERROR/);
+  const rows = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4.md'), 'utf8').split(/\r?\n/);
+  const row = (id) => rows.find((l) => l.startsWith(`| ${id} |`));
+  assert.match(row('BB-01'), /amendement/);
+  assert.match(row('BE-09'), /amendement `reason`/);
+  assert.match(row('BE-MDP-07'), /rattrapee dans `email\/verify`/);
+  assert.match(row('BE-02'), /rattrapee dans `otp\/verify`/);
+});
+
