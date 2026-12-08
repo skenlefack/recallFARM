@@ -29,7 +29,7 @@ import { PasswordHasher } from './password-hasher.service';
 import { assertPasswordPolicy } from './password-policy';
 import { EmailVerifiedView, EmailVerifyDto, LinkPreviewView, RegisterAcceptedView, RegisterDto } from './signup.dto';
 import { exemptDomains, SignupLimits } from './signup-limits';
-import { TRIAL_STARTER, TrialStarter } from './trial-starter';
+import { guardedTrial, TRIAL_STARTER, TrialStarter, TrialStarterResult } from './trial-starter';
 
 /** Vie d'une demande (SIG-L28) : numero, adresse, nom, consentements et haché sont purges 24 h apres sa creation. */
 export const SIGNUP_REQUEST_LIFE_S = SIGNUP_LIMITS.signup_request_life.windowS;
@@ -444,9 +444,11 @@ export class SignupService {
         [userId, scope, choice.granted, choice.text_version],
       );
     }
-    const trial = this.trial
-      ? await this.trial.startTrial({ id: userId, phone: req.phone, email: req.email, country: req.country }, 'email_verify', em)
-      : ({ outcome: 'essai_indisponible' } as const);
+    const starter = this.trial;
+    // Sans fournisseur, ou si startTrial leve (sans poivre, f-d) : le compte est cree sans essai (essai_indisponible), jamais un 500.
+    const trial: TrialStarterResult = (starter
+      ? await guardedTrial(em, this.logger, 'startTrial', () => starter.startTrial({ id: userId, phone: req.phone, email: req.email, country: req.country }, 'email_verify', em))
+      : null) ?? { outcome: 'essai_indisponible' };
     if (!this.trial) this.logger.warn('aucun fournisseur TRIAL_STARTER : compte cree sans essai (lecture seule jusqu au paiement)');
     await em.query(
       `UPDATE signup_requests SET step = 'termine', outcome = $2, user_id = $3, completed_at = now(), email_verified_at = now(), password_hash = NULL, updated_at = now() WHERE id = $1`,

@@ -110,20 +110,43 @@ async function signedUp(over: Record<string, unknown> = {}) {
 
 /** Double de BB-01 : une ligne trial_grants dans la transaction de l'appelant, une empreinte par identifiant prouve. */
 const trialCalls: Array<{ source: string; userId: string }> = [];
+const trialResults: Array<{ userId: string; outcome: string }> = [];
+/** `nopepper` : startTrial et recordProof levent (TRIAL_HASH_PEPPER absent) ; `sqlerror` : ils echouent par une erreur SQL dans la transaction de l'appelant (f-d). */
+let trialMode: 'ok' | 'nopepper' | 'sqlerror' = 'ok';
+const failTrial = async (m: { query: (q: string, p: unknown[]) => Promise<unknown[]> }) => {
+  if (trialMode === 'nopepper') throw new Error('TRIAL_HASH_PEPPER absent ou trop court');
+  if (trialMode === 'sqlerror') await m.query('SELECT * FROM table_qui_n_existe_pas', []);
+};
 const fakeTrial = {
   async startTrial(user: { id: string; phone: string; email?: string | null; country: string }, source: string, m: { query: (q: string, p: unknown[]) => Promise<unknown[]> }) {
     trialCalls.push({ source, userId: user.id });
+    await failTrial(m);
     const rows = (await m.query(`SELECT phone_verified_at IS NOT NULL AS pv, email_verified_at IS NOT NULL AS ev FROM users WHERE id = $1 FOR UPDATE`, [user.id])) as Array<{ pv: boolean; ev: boolean }>;
     const proofs = rows[0];
     const phoneHmac = proofs.pv ? sha(`phone:${user.phone}`) : null;
     const emailHmac = proofs.ev && user.email ? sha(`email:${user.email.toLowerCase().replace(/\+[^@]*@/, '@')}`) : null;
+    // Idempotent pour le compte qui detient deja l'essai.
+    if ((await m.query(`SELECT 1 FROM trial_grants WHERE user_id = $1`, [user.id])).length) {
+      trialResults.push({ userId: user.id, outcome: 'essai_demarre' });
+      return { outcome: 'essai_demarre' as const, last_day: LAST_DAY };
+    }
     const taken = (await m.query(
       `SELECT 1 FROM trial_grants WHERE ($1::text IS NOT NULL AND phone_hmac = $1) OR ($2::text IS NOT NULL AND email_hmac = $2)`,
       [phoneHmac, emailHmac],
     )) as unknown[];
-    if (taken.length) return { outcome: 'essai_deja_utilise' as const };
+    if (taken.length) {
+      trialResults.push({ userId: user.id, outcome: 'essai_deja_utilise' });
+      return { outcome: 'essai_deja_utilise' as const };
+    }
     await m.query(`INSERT INTO trial_grants (phone_hmac, email_hmac, hash_key_id, user_id, trial_code, source) VALUES ($1, $2, 'test', $3, 'essai', $4)`, [phoneHmac, emailHmac, user.id, source]);
+    trialResults.push({ userId: user.id, outcome: 'essai_demarre' });
     return { outcome: 'essai_demarre' as const, last_day: LAST_DAY };
+  },
+  /** Preuve tardive (BB-01 TrialService.recordProof) : l'empreinte du numero s'ajoute a la ligne du compte. */
+  async recordProof(userId: string, kind: 'phone' | 'email', m: { query: (q: string, p: unknown[]) => Promise<unknown[]> }) {
+    await failTrial(m);
+    const rows = (await m.query(`SELECT phone FROM users WHERE id = $1`, [userId])) as Array<{ phone: string }>;
+    if (kind === 'phone') await m.query(`UPDATE trial_grants SET phone_hmac = $2 WHERE user_id = $1 AND phone_hmac IS NULL`, [userId, sha(`phone:${rows[0].phone}`)]);
   },
 };
 
@@ -951,5 +974,44 @@ describe('inscription fermee : SIGNUP-CLOSED et signup_open (Q-WEB-MDP-12)', () 
   it('ouverte : comportement normal (202)', async () => {
     closeSignup(true);
     await register(form()).expect(202);
+  });
+});
+
+describe('preuve tardive et essai sans poivre (M-2, f-d)', () => {
+  afterEach(() => {
+    trialMode = 'ok';
+  });
+
+  it('M-2 : le numero prouve par un code s ajoute a la ligne d essai du compte ; apres suppression du compte, un second essai est refuse avec le meme numero', async () => {
+    const phone = nextPhone();
+    // Compte invite (numero jamais prouve) qui a deja un essai fonde sur une autre empreinte.
+    const [{ id }] = await sql(`INSERT INTO users (phone, account_status, otp_verified) VALUES ($1, 'provisoire', false) RETURNING id`, [phone]);
+    await sql(`INSERT INTO trial_grants (email_hmac, hash_key_id, user_id, trial_code, source) VALUES ($1, 'test', $2, 'essai', 'email_verify')`, [sha(`email:${id}`), id]);
+    const o = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone }).expect(200);
+    const s = await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone, code: o.body.dev_code }).expect(200);
+    expect((await sql(`SELECT phone_hmac IS NOT NULL AS has_phone FROM trial_grants WHERE user_id = $1`, [id]))[0].has_phone).toBe(true);
+    // Suppression reelle du compte (code, delai de retractation echu, retention), puis nouveau compte par code avec le meme numero.
+    const del = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone }).expect(200);
+    await http.delete('/v1/me').set(asUser(s.body.access_token)).send({ otp_code: del.body.dev_code }).expect(202);
+    await sql(`UPDATE account_requests SET scheduled_for = now() - interval '1 minute' WHERE user_id = $1 AND type = 'suppression'`, [id]);
+    await (app.get(RetentionService) as { purgeExpiredDeletions: () => Promise<number> }).purgeExpiredDeletions();
+    const o2 = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone }).expect(200);
+    const again = await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone, code: o2.body.dev_code }).expect(200);
+    expect(trialResults.filter((r) => r.userId === again.body.user.id)).toEqual([{ userId: again.body.user.id, outcome: 'essai_deja_utilise' }]);
+  });
+
+  it.each(['nopepper', 'sqlerror'] as const)('f-d (%s) : email/verify cree le compte sans essai (essai_indisponible) et otp/verify connecte : jamais de 500', async (mode) => {
+    trialMode = mode;
+    const { body, confirmed } = await signedUp();
+    expect(confirmed.body).toEqual({ status: 'compte_cree', trial: 'essai_indisponible', trial_last_day: null });
+    const [u] = await sql(`SELECT id, email_verified_at IS NOT NULL AS ev FROM users WHERE phone = $1`, [body.phone]);
+    expect(u.ev).toBe(true);
+    expect(await sql(`SELECT 1 FROM trial_grants WHERE user_id = $1`, [u.id])).toHaveLength(0);
+    expect(await sql(`SELECT 1 FROM consents WHERE user_id = $1`, [u.id])).not.toHaveLength(0); // le reste de la transaction est valide
+    const phone = nextPhone();
+    const o = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone }).expect(200);
+    const s = await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone, code: o.body.dev_code }).expect(200);
+    expect(s.body.access_token).toBeDefined();
+    expect(await sql(`SELECT 1 FROM trial_grants WHERE user_id = $1`, [s.body.user.id])).toHaveLength(0);
   });
 });

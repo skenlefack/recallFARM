@@ -37,3 +37,26 @@ export interface TrialStarter {
    */
   recordProof?(userId: string, kind: 'phone' | 'email', m: EntityManager): Promise<void>;
 }
+
+/** Journal minimal (Logger de Nest convient). */
+interface WarnLogger {
+  error(message: string): void;
+}
+
+/**
+ * Appel de l'essai (startTrial, recordProof) sans jamais faire echouer l'appelant (f-d) : ces fonctions LEVENT sans poivre (TRIAL_HASH_PEPPER), meme hors production.
+ * Un compte est cree ou connecte sans essai, jamais un 500. L'appel est entoure d'un SAVEPOINT : une erreur SQL de l'essai ne laisse pas la transaction du
+ * compte en etat « abandonnee ». Rend null en cas d'echec (journalise, sans donnee personnelle).
+ */
+export async function guardedTrial<T>(em: EntityManager, logger: WarnLogger, label: string, fn: () => Promise<T>): Promise<T | null> {
+  await em.query('SAVEPOINT rf_trial');
+  try {
+    const result = await fn();
+    await em.query('RELEASE SAVEPOINT rf_trial');
+    return result;
+  } catch (e) {
+    await em.query('ROLLBACK TO SAVEPOINT rf_trial');
+    logger.error(`essai : ${label} en echec, compte traite sans essai : ${(e as Error).message}`);
+    return null;
+  }
+}

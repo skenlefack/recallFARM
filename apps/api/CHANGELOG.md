@@ -45,6 +45,11 @@
   `SIGNUP-LEGAL-DRAFT`. Hors production l'inscription est toujours ouverte. `email/verify` et `email/resend` inchanges.
 - `GET /v1/countries` porte `signup_open` (meme fonction `isSignupOpen`) ; cache 60 s ; l'ETag change avec lui.
 
+### Preuve tardive et essai sans poivre (M-2, f-d)
+- `otp/verify` appelle `recordProof(userId, 'phone', em)` (port TRIAL_STARTER) quand le numero d'un compte existant passe de non prouve a prouve ; `recordProof` et `startTrial` sont appeles
+  par `guardedTrial` (SAVEPOINT) : sans poivre ou en cas d'erreur SQL, `email/verify` cree le compte sans essai (`essai_indisponible`) et `otp/verify` connecte, jamais de 500.
+- Corrige : l'etat « numero non prouve » etait lu apres sa mutation (`lateProof` lu avant).
+
 ### Comportement modifie (voulu)
 - `POST /v1/auth/login` connecte un compte dont `email_verified_at` OU `phone_verified_at` est pose (avant : `phone_verified_at` seul) ; une demande
   d'inscription en attente ne connecte jamais : 403 AUTH-EMAIL-UNVERIFIED avec le bon mot de passe, 401 sinon.

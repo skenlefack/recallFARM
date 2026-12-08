@@ -12,7 +12,7 @@ import { MessagingService } from '../notifications/messaging.service';
 import type { Resolved } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
 import { checkOtpIp, OtpAbuseLimits, takeNewNumberBudget } from './otp-abuse';
-import { TRIAL_STARTER, TrialStarter } from './trial-starter';
+import { guardedTrial, TRIAL_STARTER, TrialStarter } from './trial-starter';
 import { UsersService } from './users.service';
 
 const OTP_TTL_MS = 10 * 60_000; // RG-AUT-01
@@ -283,6 +283,8 @@ export class AuthService {
     // Account created by this code, or first proof of the number of an invited / imported account (BE-02): the trial is asked once, in the
     // transaction that writes the proof (its fingerprint is then the number's, a proven identifier). A later code never asks again.
     const firstProof = !existing || !existing.phone_verified_at;
+    // Lu AVANT la mutation ci-dessous (`user` est `existing`) : un compte existant dont le numero n'etait pas prouve.
+    const lateProof = !!existing && !existing.phone_verified_at;
     user.otp_verified = true;
     // The code proves the number (D-13): same meaning as the back-fill of migration 025, kept for the accounts created after it.
     user.phone_verified_at = user.phone_verified_at ?? new Date();
@@ -292,9 +294,15 @@ export class AuthService {
     user = await this.ds.transaction(async (em) => {
       const saved = await em.getRepository(User).save(toSave);
       // startTrial never refuses an account for eligibility (outcome only): logging in is never blocked by the trial.
-      // Numero prouve tardivement par un compte qui a deja une ligne d'essai : son empreinte s'y ajoute (M-2).
-      if (existing && !existing.phone_verified_at && this.trial?.recordProof) await this.trial.recordProof(saved.id, 'phone', em);
-      if (firstProof && this.trial) await this.trial.startTrial({ id: saved.id, phone: saved.phone, email: saved.email, country: saved.country }, 'otp_verify', em);
+      // Numero prouve tardivement par un compte qui a deja une ligne d'essai : son empreinte s'y ajoute (M-2). Jamais bloquant (f-d : sans poivre ces appels levent).
+      const starter = this.trial;
+      if (starter?.recordProof && lateProof) {
+        const record = starter.recordProof.bind(starter);
+        await guardedTrial(em, this.logger, 'recordProof', () => record(saved.id, 'phone', em));
+      }
+      if (firstProof && starter) {
+        await guardedTrial(em, this.logger, 'startTrial', () => starter.startTrial({ id: saved.id, phone: saved.phone, email: saved.email, country: saved.country }, 'otp_verify', em));
+      }
       return saved;
     });
 
