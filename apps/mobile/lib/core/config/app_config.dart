@@ -23,9 +23,9 @@ class AppConfig {
       defaultValue: 'https://play.google.com/store/apps/details?id=app.recallfarm.recallfarm');
 
   /// Public web site (D-13: « Mot de passe oublie » opens `{publicWebUrl}/mot-de-passe-oublie`), without trailing
-  /// slash. Same value as the server's PUBLIC_APP_URL (Q-MOBFIN-02).
+  /// slash. Production public site by default (Q-MOBFIN-02, tranchee par l'orchestrateur); `--dart-define` overrides it.
   static const String publicWebUrl =
-      String.fromEnvironment('PUBLIC_WEB_URL', defaultValue: 'https://pilote.recallfarm.app');
+      String.fromEnvironment('PUBLIC_WEB_URL', defaultValue: 'https://recallfarm.com');
 
   static const Duration connectTimeout = Duration(seconds: 20);
   static const Duration receiveTimeout = Duration(seconds: 40);

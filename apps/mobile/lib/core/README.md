@@ -53,9 +53,10 @@ par tout appel direct qui recoit 403 `SUB-READ-ONLY` (source `server`). Les ecra
 - `ReadOnlyEvent.messageKey` : `read_only_blocked` (« Vos donnees restent visibles. Payez pour continuer a saisir. »)
   ou `provisional_write_closed` (compte provisoire au-dela de sa fenetre, MS-04).
 Le rejeu des actions en file par la synchro n'annonce rien (retenue silencieuse, voir ci-dessus).
-Affichage par defaut : `ReadOnlyListener(events: ref.watch(readOnlyEventsProvider), child: ...)`
-(`core/widgets/read_only_listener.dart`) montre une snack bar a chaque refus ; `onEvent` la remplace (bandeau, actions).
-Crochet d'erreurs de l'application : `ReadOnlyEvents.shared.handleUncaught(error)` rend vrai pour un refus deja annonce.
+Branche dans l'application : `AppShell` (coquille des onglets) contient un `ReadOnlyListener` sur
+`ReadOnlyEvents.shared` (snack bar a chaque refus ; `onEvent` la remplace pour un bandeau ou des actions) et
+`main.dart` installe `installReadOnlyErrorHook` : une `ReadOnlyException` qu'aucun ecran n'attrape est annoncee, jamais
+une erreur non geree.
 
 ### Connexion par mot de passe : `PasswordAuthClient` (MOB-MDP-01, D-13 phase 3)
 Rend un `AuthResult` scelle. **Connexion sans oracle** : toute reponse 401 donne `AuthInvalidCredentials`, un seul
@@ -69,7 +70,7 @@ texte (`auth_login_invalid`).
   `AuthPasswordPolicy(reason)` : `too_short`, `too_long`, `too_common`, `contains_identifier`.
 - `addEmail(email:, currentPassword:)` : un lien est envoye ; reponse identique dans tous les cas.
 - `deleteAccount(password:)` (ou `otpCode:`) : `DELETE /v1/me`, 202 suppression programmee.
-- `forgotPasswordUri` : page web `{PUBLIC_WEB_URL}/mot-de-passe-oublie`, a ouvrir avec `url_launcher`.
+- `forgotPasswordUri` : page web `{PUBLIC_WEB_URL}/mot-de-passe-oublie` (defaut `https://recallfarm.com`), a ouvrir avec `url_launcher`.
 
 ### Preavis de suppression : `PurgeNoticeClient` (ME-04)
 `markSeen(runId)` quand le message est **effectivement affiche** ; une seule fois par passe (`wasSeen(runId)`) ;
