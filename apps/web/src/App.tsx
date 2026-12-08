@@ -5,6 +5,9 @@ import { ToastProvider } from './components/ui';
 import Home from './pages/public/Home';
 
 const Verify = lazy(() => import('./pages/public/Verify'));
+const Signup = lazy(() => import('./pages/public/Signup'));
+const ConfirmEmail = lazy(() => import('./pages/public/ConfirmEmail'));
+const SiteLogin = lazy(() => import('./pages/public/SiteLogin'));
 const NotFound = lazy(() => import('./pages/public/NotFound'));
 const ResetPassword = lazy(() => import('./pages/public/ResetPassword'));
 const AdminApp = lazy(() => import('./admin/AdminApp'));
@@ -24,6 +27,9 @@ export default function App() {
         <Suspense fallback={<PageLoader />}>
           <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/inscription" element={<Signup />} />
+            <Route path="/compte/confirmer" element={<ConfirmEmail />} />
+            <Route path="/connexion" element={<SiteLogin />} />
             <Route path="/verifier" element={<Verify />} />
             <Route path="/compte/nouveau-mot-de-passe" element={<ResetPassword />} />
             <Route path="/admin/*" element={<AdminApp />} />

@@ -37,12 +37,12 @@ export function SiteHeader() {
           <a href={a('confiance')}>Normes et données</a>
         </div>
         <div className="nav-actions">
-          <Link to="/admin/login" className="nav-login">
+          <Link to="/connexion" className="nav-login">
             Se connecter
           </Link>
-          <a href={a('demarrer')} className="pill pill-lime nav-cta">
+          <Link to="/inscription" className="pill pill-lime nav-cta">
             Essayer gratuitement
-          </a>
+          </Link>
         </div>
       </nav>
     </header>

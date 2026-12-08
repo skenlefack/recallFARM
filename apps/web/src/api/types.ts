@@ -284,8 +284,20 @@ export interface PaymentMethodOption {
   label: string;
 }
 
+/** Offre d'essai du pays lue du pack (inscription-essai 0.4.0, TrialOfferView). */
+export interface TrialOffer {
+  code: string;
+  plan: string;
+  duration_days: number;
+  features: string[];
+  quotas: Record<string, number>;
+  label?: string;
+}
+
 /** GET /plans : `data` = formules, `payment_methods` = moyens du pack pays. */
 export interface PlansResponse extends Page<Plan> {
+  /** null = le pack ne declare pas d'essai. */
+  trial?: TrialOffer | null;
   country?: string;
   currency?: string;
   /**
