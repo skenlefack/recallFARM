@@ -245,6 +245,7 @@ final passwordAuthClientProvider = Provider<PasswordAuthClient>((ref) => Passwor
       entitlements: ref.read(entitlementsProvider),
       connectivity: ref.read(connectivityProvider),
       params: ref.read(paramsRepositoryProvider),
+      onSignedIn: () => ref.read(syncEngineProvider).sync(manual: true),
     ));
 
 /// Acknowledgement of the purge notice (ME-04): once per run, queued offline.

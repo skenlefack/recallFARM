@@ -512,6 +512,11 @@ const Map<String, String> kStringsEn = {
   'plan_pro': 'Pro',
   'plan_institution': 'Institution',
   'plan_none': 'No plan',
+  // Password sign-in (D-13, MOB-MDP-01): one text for every refused login (no oracle).
+  'auth_login_invalid': 'Wrong identifier or password. No password yet? Use « Forgot password ».',
+  'auth_identifier_invalid': 'Enter a number with its country code (+…) or an e-mail address.',
+  'auth_password_required': 'Enter your password.',
+  'auth_email_invalid': 'This e-mail address is not valid.',
   'provisional_write_closed': 'The time to record without an account is over. Sign in to keep recording. Your data stays on the phone.',
   'read_only_blocked': 'Your data stays visible. Pay to keep adding entries.',
   'price_on_request': 'On quote',
