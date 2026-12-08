@@ -1,5 +1,32 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie - P1.4 vague 2, economie : droits v2, essai, lecture seule (branche feat/P1.4-v2-economie, BB-01 a BB-03)
+
+### A verifier avant la mise a jour
+- Variables : `TRIAL_ENFORCEMENT` (`off` par defaut ; `on` seulement apres la version minimale du mobile, MS-05), `TRIAL_HASH_PEPPER`
+  (base64, 32 octets au moins), `TRIAL_HASH_KEY_ID` (defaut `k1`), `TRIAL_HASH_PEPPERS_PREVIOUS` (rotation, `id:base64,...`). Sans poivre, aucun essai n'est
+  accorde (`essai_indisponible`, erreur journalisee), la creation de compte n'est jamais bloquee. Les trois `TRIAL_HASH_*` sont a ajouter au compose (OPS-01).
+- `trial_grants` : une empreinte n'est ecrite que pour un identifiant PROUVE ; tant que la migration 028 (colonnes nullables) n'est pas la, seul un compte
+  dont le numero ET l'adresse sont prouves peut recevoir l'essai (`test/entitlements-v2-028.e2e-spec.ts` echoue jusque-la, voulu).
+
+### Ajouts
+- `EntitlementsService` v2 (BB-01, EF-ABO-02, RG-ABO-01) sur le moteur MP-01 : statuts `essai` / `actif` / `grace` / `lecture_seule`, motif, reserve de
+  droits (fonctions et quotas par droit, 50 au plus), `account`, `farms` (500 au plus, `farms_truncated`), `allowed_actions`, `trial`, `server_time`.
+  Jeton v2 (`v: "2"`, revendication `enforcement`). Plus de `FREE_PLAN_CODE` ni de droit sur une formule retiree (avec `TRIAL_ENFORCEMENT=on`).
+  Avec `off` (defaut) : un compte sans droit garde `status: "gratuit"`, la formule et les fonctions de la plus basse formule, jamais lecture seule.
+- `TrialService.startTrial(user, source, manager)` (`apps/api/src/billing/trial.service.ts`) : dans la transaction de l'appelant, `trial_grants` en
+  `ON CONFLICT DO NOTHING`, issues `essai_demarre` / `essai_deja_utilise` / `essai_indisponible`, sources `email_verify` / `otp_verify` / `me_trial`.
+- `ReadOnlyGuard` global apres `AuthGuard` (BB-02, D-11 points 4 et 6) : 403 `PLAN_REQUIRED` / `SUB-READ-ONLY` par ferme, organisation ou compte,
+  liste d'exceptions de `x-read-only-policy` 0.4.0, `X-RF-Replay` dans la fenetre `sync_drain_hours` (heure du serveur), `ReadOnlyPolicy.assertWritable(ferme, action)`
+  pour les services. Cache des droits 60 s, invalide apres COMMIT au paiement, au remboursement et au debut d'essai.
+- `GET /v1/plans` (BB-03) : propriete `trial` (objet `trial` du pack), formules retirees exclues de `plans[]` et `data[]`.
+
+### Modifie
+- Le paiement pendant l'essai : la periode payee part de la fin d'essai pour la meme formule, de maintenant pour une autre ; l'essai devient `actif`.
+- Le delai de grace d'un abonnement paye vient de `entitlement_policy.grace_days` (plus de `GRACE_DAYS = 7`) ; sans politique : 0.
+- Remboursement `retour_gratuit` : meme valeur, sens « lecture seule », `plan_after: null` ; le code n'ecrit plus `decouverte`.
+- `Entitlements.plan` peut etre `null` (aucun droit) : `misc.controller.ts` (drapeaux) tient compte du null (une ligne).
+
 ## Non publie — P1.4 inscription et essai, DI-01 (branche feat/P1.4-donnees)
 
 ### A verifier avant la mise a jour

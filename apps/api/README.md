@@ -324,3 +324,17 @@ docs/DEPLOIEMENT.md 8.2). Migration `1761500000025-PasswordAuth` (depends on the
 Not in this phase: `register`, `email/verify`, `email/resend` (phase 2), `me/email`, `DELETE /me {password}` (phase 3).
 
 **Accepted risk (OTP lock hijack).** The per-number OTP lock (5 wrong codes: 15 min, 1 h, 24 h) lets a third party who knows a number lock that account by sending wrong codes (targeted denial of service). Proposed mitigation, not coded: lock per number AND per device/IP, and a simple challenge (CAPTCHA/question) on USSD before the 24 h step. Locks are logged (`OTP verrouille`); administration can release an account. See ADR-012.
+
+## Droits, essai et lecture seule (P1.4 vague 2, BB-01 a BB-03, ADR-018, D-11)
+- **`EntitlementsService`** (`src/billing/entitlements.service.ts`) : `forUser` / `forFarm` / `forOrganisation` rendent la vue `EntitlementsView` du contrat
+  `docs/contracts/inscription-essai.openapi.json` (GET `/v1/me`, GET `/v1/subscriptions/current`), calculee par le moteur `src/params/engine/entitlements.ts`
+  (memes vecteurs que le mobile). `writeVerdict` decide une ecriture (annexe C), avec un cache de 60 s par compte, invalide par `invalidate(type, id)`.
+- **`TRIAL_ENFORCEMENT`** (`off` par defaut) : `off` calcule les droits sans rien bloquer ; un compte sans droit reste `gratuit` (comportement inchange pour les
+  anciennes applications et le mobile v2, qui lit `status = gratuit` ou `enforcement = off` comme « jamais lecture seule »). `on` : fin d'essai = lecture seule.
+- **`TrialService.startTrial(user, source, manager, now?)`** (`src/billing/trial.service.ts`) : seul chemin qui ecrit un essai. A appeler DANS la transaction
+  qui cree le compte ou confirme l'adresse ; sources `email_verify`, `otp_verify`, `me_trial` ; ne leve jamais pour un refus. `user = { id, phone, email?, country }`.
+  Seuls les identifiants prouves (`phone_verified_at`, `email_verified_at`) donnent une empreinte HMAC (poivre `TRIAL_HASH_PEPPER`, voir `trial-fingerprints.ts`).
+- **Lecture seule** (`src/billing/read-only/`) : `ReadOnlyGuard` global, enregistre apres `AuthGuard` dans `app.module.ts`. Refus par defaut de toute ecriture
+  authentifiee ; exceptions = `read-only.constants.ts` (`ALLOWED_WRITES`, `SERVICE_LEVEL`, `OUT_OF_POLICY_PREFIXES`), comparees a `openapi.json` et au contrat par
+  `read-only.contract.spec.ts`. Les services sans utilisateur HTTP (USSD, SMS entrants, `/sync/push`) appellent `ReadOnlyPolicy.assertWritable(ferme, action)` ou `decide(...)`.
+  Tests : `test/entitlements-v2.e2e-spec.ts`, `test/read-only.e2e-spec.ts`, `test/billing-trial.e2e-spec.ts` (+ `test/entitlements-v2-028.e2e-spec.ts`, migration 028).
