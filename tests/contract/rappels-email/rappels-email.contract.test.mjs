@@ -83,7 +83,7 @@ test('schema message_template : rappel_email fr et en (sujet obligatoire), SMS s
 test('ordonnanceur : adresse utilisable, repli seulement apres echec ou rebond le meme jour, idempotence, journal, alertes, autres avis', () => {
   const s = SPEC.scheduler;
   assert.match(SPEC.contact.usable_email, /email_verified_at non nul/);
-  assert.match(SPEC.contact.usable_email, /rebondi/);
+  assert.match(SPEC.contact.usable_email, /contact\.recent_bounce/);
   assert.match(SPEC.contact.no_feature, /aucune fonction/);
   assert.match(s.fallback, /echoue ou rebondi/);
   assert.match(s.fallback, /inconnu : aucun repli/);
@@ -200,7 +200,7 @@ test('avant IN-EM-02 : journal e-mail sans numero (migration 030 reversible), da
   assert.ok(md.includes('donne un plan vide `[]`, jamais une exception'));
   assert.match(SPEC.scheduler.status_source, /406/);
   assert.match(SPEC.scheduler.status_source, /rebondi, pas echoue/);
-  assert.match(SPEC.contact.usable_email, /envoye apres users\.email_verified_at/);
+  assert.match(SPEC.contact.recent_bounce.rule, /GREATEST\(now\(\) - 30 jours, users\.email_verified_at\)/);
   const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4-email.md'), 'utf8');
   for (const id of ['DI-EM-03 | donnees-interop', 'MP-EM-01bis | moteurs-parametrage']) assert.ok(lot.includes(`| ${id} |`), id);
   assert.match(lot.split('\n').find((l) => l.startsWith('| IN-EM-02 |')), /DI-EM-03/);
@@ -243,5 +243,18 @@ test('revue IN-EM-01 : accuses alignes sur postmark.json 1.1.0, pas de repli apr
   const row = lot.split('\n').find((l) => l.startsWith('| IN-EM-02 |'));
   assert.match(row, /plainte pour spam\) -> aucun SMS/);
   assert.match(row, /Postmark 1\.1\.0/);
+});
+
+test('revue DI-EM-01 m4 : rebond recent defini (queued_at du message rebondi, 30 jours bornes par la preuve d adresse, tous les e-mails du compte), aucune colonne nouvelle', () => {
+  const b = SPEC.contact.recent_bounce;
+  assert.match(b.rule, /channel = 'email', status = 'rebondi'/);
+  assert.match(b.rule, /queued_at > GREATEST\(now\(\) - 30 jours, users\.email_verified_at\)/);
+  assert.match(b.reference_date, /PAS une date de rebond/);
+  assert.match(b.reference_date, /aucune colonne bounced_at/);
+  assert.match(b.reference_date, /406/);
+  assert.match(b.reference_date, /migration 029/);
+  assert.doesNotMatch(JSON.stringify(SPEC.migration_030), /bounced_at/);
+  assert.match(b.which_emails, /e-mails d'authentification/);
+  assert.match(b.which_emails, /outbound_emails \(027\) n'est ecrite par aucun code/);
 });
 
