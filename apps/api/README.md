@@ -256,6 +256,18 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - Preuve : `test/outbound-email-indexes-migration.e2e-spec.ts` (up/down/up, forme des index, EXPLAIN avant/apres sur 300 000 lignes ; `EMAIL_IDX_ROWS=3000000`
   pour le volume du lot : parcours d'index, cout 17,5 contre 11 054 avant, parcours sequentiel parallele). Le down laisse les lignes intactes.
 
+## Migration DI-EM-03 : journal d'e-mail sans numero (030; D-14, minimisation)
+- `outbound_messages.recipient_phone` nullable + CHECK `outbound_messages_phone_chk (channel = 'email' OR recipient_phone IS NOT NULL)` : une ligne d'e-mail ne
+  porte plus de numero ; tout autre canal en exige un (23514). Aucun index nouveau ; les lignes existantes ne changent pas.
+- Down : refuse si `rf_backup_outbound.email_phone_filled` existe ; copie les `id` sans numero, ecrit `'***'` (marqueur de la conservation, aucune jointure sur
+  `users.phone`), remet NOT NULL. Up suivant : NULL rendu aux `id` de la copie encore a `'***'` sur le canal e-mail, copie supprimee.
+- Ordre : mise en production 030 d'abord, IN-EM-01bis ensuite ; retour code d'avant IN-EM-01bis PUIS down de 030 (runbook : docs/DEPLOIEMENT.md 6.8).
+- Entite `OutboundMessage.recipient_phone : string | null`. Lecteurs a revoir (IN-EM-01bis) : `notifications/messaging.service.ts` (`record` ecrit encore le numero ;
+  l. ~274 filtre `recipient_phone = $1` sur sms/whatsapp, non touche par les NULL), `notifications/inbound.controller.ts` (lit `o.recipient_phone`, lignes sms),
+  `dev/dev.controller.ts` (filtre sur sms/whatsapp). Aucun appelant ne cesse de compiler (verifie : `tsc` sans erreur) ; la retention (`UPDATE ... recipient_phone <> '***'`)
+  laisse une ligne NULL sans corps intacte.
+- Preuve : `test/outbound-email-recipient-migration.e2e-spec.ts` (deux cycles, copie preexistante refusee, 23514, `'***'` apres le down).
+
 ## Migrations DI-01 : inscription et essai (026, 027; D-11, ADR-018)
 - Ordre de la liste `MIGRATIONS` : ...022, 025, 026, 027. La 025 (`PasswordAuth`) est deja en production : 026 et 027 s'executent apres elle, dans le meme
   ordre en production et sur une base neuve (A-02 point 10 : pas d'horodatage plus ancien que la derniere migration executee ; test « base de production

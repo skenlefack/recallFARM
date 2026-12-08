@@ -12,6 +12,8 @@ import { undoThrough } from './migration-steps';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const NAME = 'OutboundMessagesEmailIndexes1761500000029';
+/** 029 and the migration that follows it (030, DI-EM-03): undoThrough undoes everything executed after NAME, the next run replays both. */
+const ALL = [NAME, 'OutboundMessagesEmailRecipient1761500000030'];
 const ROWS = Number(process.env.EMAIL_IDX_ROWS || 300000);
 let db: Client;
 let ds: DataSource;
@@ -59,18 +61,18 @@ describe('migration 029 OutboundMessagesEmailIndexes', () => {
   it('up, down, up: the down drops the two indexes and keeps every row; the next up brings them back', async () => {
     const id = randomUUID();
     await db.query(`INSERT INTO outbound_messages (id, recipient_user_id, recipient_phone, channel, template_code) VALUES ($1, $2, 'x', 'email', 'rappel_email')`, [id, randomUUID()]);
-    expect(await undoThrough(ds, NAME)).toEqual([NAME]);
+    expect(await undoThrough(ds, NAME)).toEqual(ALL);
     expect(await def(OUTBOUND_RECIPIENT_USER_INDEX)).toBeUndefined();
     expect(await def(OUTBOUND_ALERT_INDEX)).toBeUndefined();
     expect((await db.query(`SELECT 1 FROM outbound_messages WHERE id = $1`, [id])).rowCount).toBe(1);
-    expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual([NAME]);
+    expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(ALL);
     expect(await def(OUTBOUND_RECIPIENT_USER_INDEX)).toBeDefined();
     expect(await def(OUTBOUND_ALERT_INDEX)).toBeDefined();
     // a second cycle changes nothing
-    expect(await undoThrough(ds, NAME)).toEqual([NAME]);
+    expect(await undoThrough(ds, NAME)).toEqual(ALL);
     expect(await def(OUTBOUND_RECIPIENT_USER_INDEX)).toBeUndefined();
     expect(await def(OUTBOUND_ALERT_INDEX)).toBeUndefined();
-    expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual([NAME]);
+    expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(ALL);
     expect(await def(OUTBOUND_RECIPIENT_USER_INDEX)).toBeDefined();
     expect(await def(OUTBOUND_ALERT_INDEX)).toBeDefined();
     expect((await db.query(`SELECT 1 FROM outbound_messages WHERE id = $1`, [id])).rowCount).toBe(1);

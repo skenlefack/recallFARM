@@ -1,5 +1,16 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
+
+### A verifier avant la mise a jour
+- Migration `1761500000030` (`OutboundMessagesEmailRecipient`) : `outbound_messages.recipient_phone` nullable + CHECK `outbound_messages_phone_chk`. Aucune donnee modifiee.
+  **Mettre 030 en production AVANT le code IN-EM-01bis** (qui ecrit NULL pour les e-mails).
+
+### Retour
+- **Revenir d'abord au code d'avant IN-EM-01bis, puis seulement le down de 030** (sinon chaque envoi d'e-mail echoue sur NOT NULL). Le down copie les `id` des
+  lignes sans numero vers `rf_backup_outbound.email_phone_filled`, y met `'***'`, remet NOT NULL ; il refuse si la copie existe deja. Le up suivant remet NULL.
+- Entite `OutboundMessage.recipient_phone : string | null`.
+
 ## Non publie — P1.4-email, DI-EM-01 migration 029 (branche feat/P1.4-email-donnees)
 
 ### A verifier avant la mise a jour
