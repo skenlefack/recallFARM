@@ -103,7 +103,7 @@ class _PurgeNoticeCardState extends ConsumerState<_PurgeNoticeCard> {
         color: RfColors.alertBg,
         borderColor: RfColors.coral,
         radius: RfRadii.input,
-        padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+        padding: const EdgeInsets.fromLTRB(14, 8, 4, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

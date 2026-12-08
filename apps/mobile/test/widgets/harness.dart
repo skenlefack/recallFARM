@@ -626,8 +626,11 @@ Future<void> pumpScreen(
   Size size = const Size(360, 640),
   double textScale = 1.3,
   Locale locale = const Locale('fr'),
+  bool debugBanner = true,
+  bool bundledFonts = false,
 }) async {
-  RfType.useBundledFonts = false;
+  // Screenshots (docs) load the shipped fonts and render with them; tests use the test font.
+  RfType.useBundledFonts = bundledFonts;
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -635,6 +638,7 @@ Future<void> pumpScreen(
     ProviderScope(
       overrides: rig.overrides,
       child: MaterialApp(
+        debugShowCheckedModeBanner: debugBanner,
         theme: AppTheme.dark(),
         locale: locale,
         supportedLocales: const [Locale('fr'), Locale('en')],

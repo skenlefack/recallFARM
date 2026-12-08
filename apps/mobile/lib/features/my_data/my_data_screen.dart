@@ -235,7 +235,11 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
                   const SizedBox(height: RfSpace.gap * 2),
                   SectionLabel(context.tr('delete_account'), color: RfColors.coral),
                   const SizedBox(height: 8),
-                  Text(context.tr('delete_account_desc'), style: RfType.body(size: 13, color: RfColors.textSoft)),
+                  Text(
+                      ref.watch(accountProfileProvider).valueOrNull?.hasPassword == true
+                          ? context.trM('delete_desc_password')
+                          : context.tr('delete_account_desc'),
+                      style: RfType.body(size: 13, color: RfColors.textSoft)),
                   const SizedBox(height: 8),
                   PillButton(
                     label: context.tr('delete_account'),
@@ -299,7 +303,7 @@ class _DeleteWithPasswordDialogState extends ConsumerState<_DeleteWithPasswordDi
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(context.tr('delete_account_warning')),
+            Text(context.trM('delete_password_warning')),
             const SizedBox(height: 8),
             Text(context.trM('delete_with_password'), style: RfType.body(size: 13, color: RfColors.textSoft)),
             const SizedBox(height: 10),

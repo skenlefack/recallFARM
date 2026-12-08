@@ -2,7 +2,11 @@
 // per run; received but not displayed -> nothing sent; second display -> no second send. Offline queueing with
 // X-RF-Replay is the socle's (`PurgeNoticeClient`, MS-06) and is NOT proven here. ME-04 stays OPEN: no source of the
 // notice exists yet (Q-MOBFIN-E01), these tests use an injected notice.
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/api/purge_notice_client.dart';
 import 'package:recallfarm/core/data/providers.dart';
@@ -11,6 +15,7 @@ import 'package:recallfarm/core/util/dates.dart';
 import 'package:recallfarm/features/access/purge_notice.dart';
 import 'package:recallfarm/features/home/home_screen.dart';
 
+import 'access_read_only_test.dart' show rigWith;
 import 'harness.dart';
 import 'trial_start_test.dart' show FakeTrialClient, plansWithTrial, kNoRightsState;
 import 'package:recallfarm/core/api/trial_client.dart';
@@ -128,5 +133,33 @@ void main() {
     await pumpScreen(t, const HomeScreen(), purgeRig(FakePurgeNoticeClient()));
     await t.pump(const Duration(milliseconds: 300));
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets("360x640 x1.3 with notice and read-only, real fonts: « C'est fait » visible without scrolling", (t) async {
+    // The test font draws every glyph 1 em wide: the check is made with the fonts the app ships (assets/fonts).
+    await t.runAsync(() async {
+      for (final family in const ['BricolageGrotesque', 'IBMPlexSans', 'IBMPlexMono']) {
+        final loader = FontLoader(family);
+        for (final f in Directory('assets/fonts').listSync().whereType<File>()) {
+          if (f.path.contains(family)) loader.addFont(Future.value(ByteData.view(f.readAsBytesSync().buffer)));
+        }
+        await loader.load();
+      }
+    });
+    final base = rigWith(kNoRightsState);
+    final rig = purgeRig(FakePurgeNoticeClient());
+    rig.db.tables
+      ..clear()
+      ..addAll(base.db.tables);
+    await pumpScreen(t, const HomeScreen(), rig);
+    RfType.useBundledFonts = true;
+    addTearDown(() => RfType.useBundledFonts = false);
+    unawaited(t.binding.reassembleApplication());
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+    final done = find.text("C'est fait");
+    expect(done, findsOneWidget);
+    expect(t.getRect(done).bottom, lessThanOrEqualTo(640));
+    expect(find.text('Lecture seule · Voir les formules'), findsOneWidget);
   });
 }

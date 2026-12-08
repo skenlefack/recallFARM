@@ -4,12 +4,17 @@
 //   flutter test --update-goldens test/widgets/mobfin_golden_test.dart
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recallfarm/core/api/password_auth_client.dart';
 import 'package:recallfarm/core/api/trial_client.dart';
 import 'package:recallfarm/core/data/providers.dart';
 import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/util/dates.dart';
 import 'package:recallfarm/features/access/purge_notice.dart';
+import 'package:recallfarm/features/dogs/dog_profile_screen.dart';
+import 'package:recallfarm/features/health/health_screen.dart';
+import 'package:recallfarm/features/livestock/batch_detail_screen.dart';
+import 'package:recallfarm/features/my_data/my_data_screen.dart';
 import 'package:recallfarm/features/health/reminder_detail_screen.dart';
 import 'package:recallfarm/features/home/home_screen.dart';
 import 'package:recallfarm/features/onboarding/account_screen.dart';
@@ -20,7 +25,7 @@ import 'access_read_only_test.dart' show kReadOnlyState, kReminderKey, kTrialSta
 import 'harness.dart';
 import 'password_screens_test.dart' show FakePasswordAuth;
 import 'purge_notice_test.dart' show FakePurgeNoticeClient, kRun;
-import 'screens_golden_test.dart' show accountRig;
+import 'screens_golden_test.dart' show accountRig, consentRig, kBatchId, kDogId, richRig;
 import 'trial_start_test.dart' show FakeTrialClient, kNoRightsState, plansWithTrial;
 
 class GoldenCase {
@@ -54,6 +59,62 @@ OutboxEntry _held(int seq, String entity, String reason) => OutboxEntry(
     attempts: 0,
     status: 'held',
     lastError: reason);
+
+Rig _e50(List<TrialStartResult> results, {bool online = true}) {
+  final rig = rigWith(kNoRightsState, online: online);
+  final previous = rig.api.handler;
+  rig.api.handler = (m, p, b) {
+    if (!online) throw offlineError();
+    if (p == '/plans') return plansWithTrial();
+    if (p == '/me') return {'user': {'phone_verified': true, 'has_password': false}};
+    return previous(m, p, b);
+  };
+  rig.extraOverrides.add(trialClientProvider.overrideWithValue(FakeTrialClient(results)));
+  return rig;
+}
+
+Rig _withMe(Rig rig, Map<String, dynamic> me, {PasswordAuthClient? auth}) {
+  final previous = rig.api.handler;
+  rig.api.handler = (m, p, b) => m == 'GET' && p == '/me' ? me : previous(m, p, b);
+  rig.extraOverrides.add(passwordAuthClientProvider.overrideWithValue(auth ?? FakePasswordAuth()));
+  return rig;
+}
+
+Future<void> _tapText(WidgetTester t, String text, {bool settle = true}) async {
+  // Lazy list: scroll the screen's list until the item is built (the text may appear twice, e.g. title and button).
+  for (var i = 0; i < 20 && find.text(text).evaluate().isEmpty; i++) {
+    await t.drag(find.byType(Scrollable).first, const Offset(0, -200));
+    await t.pump();
+  }
+  final f = find.text(text).last;
+  await t.ensureVisible(f);
+  await t.pump();
+  await t.tap(f);
+  if (settle) {
+    await t.pumpAndSettle();
+  } else {
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+  }
+}
+
+Future<void> _menu(WidgetTester t, String item) async {
+  await t.tap(find.byTooltip("Plus d'options").first);
+  await t.pumpAndSettle();
+  await t.tap(find.text(item).last);
+  await t.pumpAndSettle();
+}
+
+const _kCta = 'Démarrer mon essai gratuit';
+
+Rig _dogRig() {
+  final rig = richRig();
+  rig.db.tables['dogs']!.add({
+    'id': 'd1', 'farm_id': kFarmId, 'name': 'Bobi', 'sex': 'M', 'breed': 'Berger', 'birth_date': '2026-09-01',
+    'created_at': '2026-09-02T08:00:00Z',
+  });
+  return rig;
+}
 
 /// The new states of lot P1.4 mobfin (also rendered with the real fonts for docs/screenshots/mobfin).
 List<GoldenCase> mobfinCases() => <GoldenCase>[
@@ -89,6 +150,42 @@ List<GoldenCase> mobfinCases() => <GoldenCase>[
         rig.extraOverrides.add(passwordAuthClientProvider.overrideWithValue(FakePasswordAuth()));
         return rig;
       }),
+      // Revue fidelite 5: dialogs, errors and trial answers.
+      GoldenCase('E20_health_filters', () => const HealthScreen(), _dogRig),
+      GoldenCase('ME03_E50_offline', () => const SubscriptionScreen(), () => _e50(const [TrialAlreadyUsed()], online: false)),
+      GoldenCase('ME03_E50_409', () => const SubscriptionScreen(), () => _e50(const [TrialAlreadyUsed()]),
+          before: (t) => _tapText(t, _kCta, settle: false)),
+      GoldenCase('ME03_E50_422', () => const SubscriptionScreen(),
+          () => _e50(const [TrialUnavailable(TrialUnavailable.countryWithoutTrial)]),
+          before: (t) => _tapText(t, _kCta, settle: false)),
+      GoldenCase('ME03_E50_429', () => const SubscriptionScreen(),
+          () => _e50(const [TrialRateLimited(Duration(minutes: 2))]),
+          before: (t) => _tapText(t, _kCta, settle: false)),
+      GoldenCase('MDP_E02_login_error', () => const AccountScreen(), () {
+        final rig = accountRig();
+        rig.extraOverrides
+            .add(passwordAuthClientProvider.overrideWithValue(FakePasswordAuth()..next = const AuthInvalidCredentials()));
+        return rig;
+      }, before: (t) async {
+        await t.tap(find.text('Mot de passe').first);
+        await t.pump();
+        await t.enterText(find.widgetWithText(TextField, 'Numéro ou adresse e-mail'), 'awa@exemple.cm');
+        await t.enterText(find.widgetWithText(TextField, 'Mot de passe'), 'mauvais');
+        await _tapText(t, 'Se connecter', settle: false);
+      }),
+      GoldenCase('MDP_E81_password_dialog', () => const SettingsScreen(),
+          () => _withMe(Rig(api: FakeApi((m, p, b) => throw offlineError())), {'has_password': false}),
+          before: (t) => _tapText(t, 'Créer mon mot de passe')),
+      GoldenCase('MDP_E81_email_dialog', () => const SettingsScreen(),
+          () => _withMe(Rig(api: FakeApi((m, p, b) => throw offlineError())), {'has_password': true}),
+          before: (t) => _tapText(t, 'Ajouter mon adresse')),
+      GoldenCase('MDP_E65_delete_password_dialog', () => const MyDataScreen(),
+          () => _withMe(consentRig(), {'has_password': true}),
+          before: (t) => _tapText(t, 'Supprimer mon compte')),
+      GoldenCase('E14_archive_dialog', () => const BatchDetailScreen(id: kBatchId), richRig,
+          before: (t) => _menu(t, 'Archiver')),
+      GoldenCase('E30_transfer_dialog', () => const DogProfileScreen(id: kDogId), richRig,
+          before: (t) => _menu(t, 'Céder')),
     ];
 
 void main() {
