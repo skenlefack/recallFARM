@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../data/providers.dart';
 import '../i18n/strings.dart';
 import '../sync/sync_engine.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
+import '../version/version_gate.dart' show updateRequiredPath;
 import 'glyphs.dart';
 
 /// Pill button variants of the mock-ups.
@@ -244,13 +246,24 @@ class ScreenHeader extends StatelessWidget {
 }
 
 /// "Hors ligne" amber pill of MobileAccueil; shows sync state when online.
+/// « Update needed » (MS-05) wins: it follows the version gate itself, so it
+/// shows while the probe runs and offline too.
 class ConnectionBadge extends ConsumerWidget {
   const ConnectionBadge({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final gate = ref.watch(versionGateProvider);
+    return ListenableBuilder(listenable: gate, builder: (context, _) => _badge(context, ref, gate.required));
+  }
+
+  Widget _badge(BuildContext context, WidgetRef ref, bool upgradeRequired) {
     final online = ref.watch(connectivityProvider.select((c) => c.online));
     final phase = ref.watch(syncEngineProvider.select((s) => s.phase));
+    if (upgradeRequired || phase == SyncPhase.upgradeRequired) {
+      // MS-05: the server refuses this version; entries are kept until the update
+      return _pill(context, context.tr('sync_upgrade_short'), RfColors.amber, RfColors.amberBorder);
+    }
     if (!online || phase == SyncPhase.offline) {
       return _pill(context, context.tr('offline'), RfColors.amber, RfColors.amberBorder);
     }
@@ -296,18 +309,30 @@ class PendingSyncBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final gate = ref.watch(versionGateProvider);
+    return ListenableBuilder(listenable: gate, builder: (context, _) => _banner(context, ref, gate.required));
+  }
+
+  Widget _banner(BuildContext context, WidgetRef ref, bool upgradeRequired) {
     final pending = ref.watch(pendingSyncProvider);
-    final busy = ref.watch(syncEngineProvider.select((s) => s.phase == SyncPhase.busy));
+    final phase = ref.watch(syncEngineProvider.select((s) => s.phase));
     if (pending == 0) return const SizedBox.shrink();
-    final key = busy
-        ? (pending == 1 ? 'pending_sync_busy_one' : 'pending_sync_busy_many')
-        : (pending == 1 ? 'pending_sync_one' : 'pending_sync_many');
+    // MS-05: follows the gate itself (probe in flight, offline), not only the phase.
+    final upgrade = upgradeRequired || phase == SyncPhase.upgradeRequired;
+    final key = upgrade
+        ? (pending == 1 ? 'pending_sync_upgrade_one' : 'pending_sync_upgrade_many')
+        : phase == SyncPhase.busy
+            ? (pending == 1 ? 'pending_sync_busy_one' : 'pending_sync_busy_many')
+            : (pending == 1 ? 'pending_sync_one' : 'pending_sync_many');
     return Panel(
       dashed: true,
       color: Colors.transparent,
       borderColor: RfColors.border,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      onTap: () => ref.read(syncEngineProvider).sync(manual: true),
+      // MS-05: while the version is refused the banner leads to the update screen.
+      onTap: upgrade
+          ? () => GoRouter.maybeOf(context)?.push(updateRequiredPath)
+          : () => ref.read(syncEngineProvider).sync(manual: true),
       child: Row(
         children: [
           const RfGlyph(Glyph.clock, color: RfColors.cyan, strokeWidth: 1.3),

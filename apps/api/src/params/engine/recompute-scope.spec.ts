@@ -88,12 +88,33 @@ describe('protocolsToRecompute: a policy-only change (Q-PAR-WF-06, ADR-007)', ()
   it('the four served versions of Q-PAR-WF-06 (1) change policies only: nothing to recompute without farm settings', () => {
     const pairs: Array<[string, string]> = [
       ['pays.CM@1.2.0.json', 'pays.CM.json'],
-      ['global.core@1.0.0.json', 'global.core.json'],
       ['filiere.volaille@1.1.0.json', 'filiere.volaille.json'],
       ['filiere.canin@1.1.0.json', 'filiere.canin.json'],
     ];
-    const served = ['global.core.json', 'filiere.volaille.json', 'filiere.canin.json', 'pays.CM.json'].map(read);
+    // global.core 1.1.0 (Q-PAR-WF-06) is now published and kept as a fixture; the repository carries 1.2.0 (P1.4, below).
+    const served = [fixture('global.core@1.1.0.json'), ...['filiere.volaille.json', 'filiere.canin.json', 'pays.CM.json'].map(read)];
     for (const [before, after] of pairs) expect(protocolsToRecompute(fixture(before), read(after), served)).toEqual([]);
+    expect(protocolsToRecompute(fixture('global.core@1.0.0.json'), fixture('global.core@1.1.0.json'), served)).toEqual([]);
     expect(protocolsToRecompute(fixture('pays.CM@1.2.0.json'), read('pays.CM.json'), served, new Set(['vaccination_protocol:chien_cm']))).toEqual(['chien_cm']);
+  });
+});
+
+describe('protocolsToRecompute: global.core 1.2.0 (P1.4 MP-03, ADR-018)', () => {
+  const root = resolve(__dirname, '../../../../../packages/params/packs');
+  const read = (f: string): PackDoc => JSON.parse(readFileSync(join(root, f), 'utf8'));
+  const fixture = (f: string): PackDoc => JSON.parse(readFileSync(resolve(__dirname, '../../../test/fixtures/packs-published', f), 'utf8'));
+  const served = ['global.core.json', 'filiere.volaille.json', 'filiere.canin.json', 'pays.CM.json'].map(read);
+  const allProtocols = [...new Set(served.flatMap((d) => d.objects.filter((o) => o.kind === 'vaccination_protocol').map((o) => o.code)))].sort();
+
+  it('trial, entitlement_policy and message templates alone recompute nothing', () => {
+    const before = fixture('global.core@1.1.0.json');
+    const next = read('global.core.json');
+    const plansAsBefore = { ...next, objects: next.objects.map((o) => (o.kind === 'plan' ? before.objects.find((b) => b.kind === 'plan' && b.code === o.code)! : o)) } as PackDoc;
+    expect(protocolsToRecompute(before, plansAsBefore, served)).toEqual([]);
+  });
+
+  it('the retired mark of plan:decouverte is a plan change: every served protocol is recomputed once at publication (questions.md Q-ESSAI-MP-02)', () => {
+    expect(allProtocols.length).toBeGreaterThan(0);
+    expect(protocolsToRecompute(fixture('global.core@1.1.0.json'), read('global.core.json'), served)).toEqual(allProtocols);
   });
 });

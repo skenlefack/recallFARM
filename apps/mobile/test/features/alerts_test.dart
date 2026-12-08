@@ -29,6 +29,13 @@ Map<String, dynamic> _alert({String status = 'ouverte', String severity = 'criti
       ],
     };
 
+/// 426 APP-VERSION-UNSUPPORTED as typed by ApiClient (MS-05).
+ApiException _upgrade() => ApiException(
+    code: 'BUSINESS_RULE',
+    message: 'Version trop ancienne',
+    status: 426,
+    details: const {'rule': 'APP-VERSION-UNSUPPORTED', 'min_version': '0.3.0'});
+
 Rig _rig({bool online = true, List<Map<String, dynamic>>? alerts, ApiHandler? handler}) {
   final rig = Rig(online: online, api: FakeApi(handler ?? (m, p, b) => throw offlineError()));
   rig.db.seed('alerts', alerts ?? [_alert()]);
@@ -77,6 +84,41 @@ void main() {
       await t.pumpAndSettle();
       expect(rig.api.count('POST', '/alerts/$_id/ack'), 1);
       expect(rig.db.queued, isEmpty);
+    });
+
+    testWidgets('426 on ack (version refused, MS-05): action queued, local row updated, no error shown', (t) async {
+      late final Rig rig;
+      rig = _rig(handler: (m, p, b) async {
+        if (p == '/alerts/$_id/ack') {
+          await rig.api.versionGate.require(minVersion: '0.3.0'); // what ApiClient's interceptor does
+          throw _upgrade();
+        }
+        throw offlineError();
+      });
+      await pumpRouted(t, const AlertsScreen(), rig);
+      await t.tap(find.text('Acquitter'));
+      await t.pumpAndSettle();
+      expect(rig.api.count('POST', '/alerts/$_id/ack'), 1);
+      expect(rig.db.queued.single.$2, '/alerts/$_id/ack');
+      expect(rig.db.tables['alerts']!.single['status'], 'acquittee');
+      expect(find.text('acquittée'), findsOneWidget);
+      expect(find.textContaining('Version trop ancienne'), findsNothing);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('version gate already closed: resolve queued at once, no network call', (t) async {
+      final rig = _rig(handler: (m, p, b) => throw StateError('no call expected: $m $p'));
+      await rig.api.versionGate.require(minVersion: '0.3.0');
+      await pumpRouted(t, const AlertsScreen(), rig);
+      await t.tap(find.text('Résoudre'));
+      await t.pumpAndSettle();
+      await t.enterText(find.widgetWithText(TextField, 'Cause *'), 'Panne ventilo');
+      await t.enterText(find.widgetWithText(TextField, 'Action menée *'), 'Remplace');
+      await t.tap(find.text('Confirmer'));
+      await t.pumpAndSettle();
+      expect(rig.api.count('POST', '/alerts/$_id/resolve'), 0);
+      expect(rig.db.queued.single.$2, '/alerts/$_id/resolve');
+      expect(rig.db.tables['alerts']!.single['status'], 'resolue');
     });
 
     testWidgets('resolve needs a cause and, for a critical alert, an action', (t) async {

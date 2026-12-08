@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://recallfarm.org/schemas/contracts/pack-objet-essai.schema.json",
+  "title": "Objet de pack `trial` : essai gratuit (ADR-018, D-11)",
+  "description": "Objet de objects[] d'un pack global ou pays (jamais filiere ni org). La duree, la formule de reference et les quotas de l'essai viennent de cet objet, jamais du code. Regles que le schema ne peut pas exprimer, controlees par le studio et l'import des sources (apps/api/src/studio/pack-validation.ts, tache MP-03) : (1) `plan` designe un objet `plan` de la pile resolue, non retire ; (2) chaque quota d'essai est <= au quota du meme nom de la formule de reference, et un quota absent ici vaut celui de la formule ; (3) un seul objet `trial` actif par pile resolue : un pack pays qui en declare un remplace celui du pack global (meme code) ; (4) la fenetre de rejeu et les actions permises en lecture seule sont dans l'objet entitlement_policy, pas ici ; (4 bis) les niveaux org et ferme ne peuvent rien surcharger (politique verrouillee) ; (5) `exclude_features` ne contient que des fonctions de la formule de reference.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "code",
+    "plan",
+    "duration_days",
+    "quotas",
+    "quota_period"
+  ],
+  "properties": {
+    "kind": {
+      "const": "trial"
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$"
+    },
+    "plan": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$",
+      "description": "Code de la formule de reference (ex. pro) : fonctions de l'essai = fonctions de cette formule moins exclude_features."
+    },
+    "duration_days": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30,
+      "description": "Duree en jours calendaires du pays. Fin a minuit (heure du pays) a la fin du jour 'date locale du debut + duration_days' : l'essai dure donc entre duration_days et duration_days + 1 jours selon l'heure d'inscription (ADR-018 annexe B, vecteurs trial_window ; Q-ESSAI-13)."
+    },
+    "quotas": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{1,63}$"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100000
+      },
+      "description": "Quotas d'essai bornes, comptes sur toute la duree de l'essai et non par mois (revue m-12) : sms_per_month garde le nom du quota de la formule pour la comparaison, mais vaut ici le nombre de SMS pour tout l'essai, compte depuis started_at. D-11 point 7 : sms_per_month 10, farms 1, cameras 0."
+    },
+    "quota_period": {
+      "const": "essai",
+      "description": "Periode de comptage des quotas : toute la duree de l'essai, depuis started_at (revue n-2) ; jamais par mois."
+    },
+    "exclude_features": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 50,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{1,63}$"
+      },
+      "description": "Fonctions de la formule de reference retirees pendant l'essai (vide par defaut : D-11 = toutes les fonctions Pro)."
+    },
+    "notices_days_before_end": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 5,
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 30
+      },
+      "description": "Jours avant la fin ou un message est envoye (0 = le jour de la fin). Canaux : app et e-mail ; SMS selon Q-ESSAI-06."
+    },
+    "label_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]{1,127}$",
+      "description": "Cle i18n du libelle (ex. trial.label : « Essai gratuit {jours} jours »)."
+    },
+    "override": {
+      "type": "object",
+      "description": "Politiques de surcharge (dossier 12) : verrouillee pour tous les champs aux niveaux org et ferme."
+    }
+  }
+}

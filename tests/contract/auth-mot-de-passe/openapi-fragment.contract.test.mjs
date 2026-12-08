@@ -45,9 +45,9 @@ const ruleOf = (view) => {
 };
 const responseSchema = (path, method, status) => op(path, method).responses[String(status)]?.content?.['application/json']?.schema;
 
-test('structure : OpenAPI 3.1, version 0.1.1, operationId uniques, 10 operations dont 2 existantes', () => {
+test('structure : OpenAPI 3.1, version 0.1.2, operationId uniques, 10 operations dont 2 existantes', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.1.1');
+  assert.equal(F.info.version, '0.1.2');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
@@ -329,7 +329,12 @@ test('donnees (ADR-020) : migration reversible sans perte, table serveur indexee
   assert.equal(d.reversible, true);
   assert.equal(d.down_keeps_data_in, 'rf_backup_password');
   assert.match(d.migrations.join(' '), /1761500000025-PasswordAuth/);
-  assert.match(d.depends_on.join(' '), /1761500000023/);
+  assert.match(d.migrations.join(' '), /1761500000028-SignupPassword/);
+  assert.match(d.depends_on.join(' '), /1761500000026-TrialAccountColumns/);
+  assert.match(d.depends_on.join(' '), /1761500000027-SignupTrialTables/);
+  for (const m of d.depends_on) assert.match(m, /pour 028 \(phase site\)/, m); // 025 ne depend que du schema de main (Q-MDP-08)
+  // A-02 point 10 : aucune migration citee sous un numero anterieur a 025 (deja en production)
+  for (const m of [...d.migrations, ...d.depends_on]) assert.ok(Number(m.slice(0, 13)) >= 1761500000025, m);
   const t = d.tables.auth_link_tokens;
   assert.equal(t.synchronised, false);
   for (const idx of ['token_hash UNIQUE', '(user_id, purpose) WHERE consumed_at IS NULL AND revoked_at IS NULL', '(expires_at)']) assert.ok(t.indexes.includes(idx), idx);

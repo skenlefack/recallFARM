@@ -8,12 +8,98 @@
 #
 # Variables : SERVER (ubuntu@179.237.97.57), SSH_KEY (obligatoire), REMOTE_DIR (/home/ubuntu/recallfarm),
 #             DOMAIN (recallfarm.com), TAG (sha git court), CONFIRM_PASSPHRASE_SAVED=1 (apres copie de la
-#             phrase des sauvegardes au coffre : le premier deploiement s'arrete tant que ce n'est pas fait).
+#             phrase des sauvegardes au coffre : le premier deploiement s'arrete tant que ce n'est pas fait),
+#             CHECK_EMAIL_DUPLICATES (defaut 1 pour P1.4 ; 0 = desactiver) : controle prealable en LECTURE SEULE des doublons lower(email) et
+#             des anciens noms de migration ...023/...024 ; refuse le deploiement s'il y en a (DEPLOIEMENT 6.7).
 set -euo pipefail
 
 # Trois points d'extension, que test-collation-guard.sh redefinit apres avoir SOURCE ce fichier (aucune variable de test en production) :
 rf_ssh() { ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=20 "$SERVER" "$@"; }
 rf_build() { POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}" REDIS_PASSWORD="${REDIS_PASSWORD:-build-only}" TAG="$TAG" docker compose build api web postgres; }
+# Requete psql en lecture seule dans le conteneur postgres du serveur (SQL sur l'entree standard, super-utilisateur d'exploitation du conteneur).
+rf_psql_ro() {
+  rf_ssh "cd '$REMOTE_DIR' && $COMPOSE exec -T postgres sh -c 'PGOPTIONS=\"-c default_transaction_read_only=on\" psql -X -v ON_ERROR_STOP=1 -At -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\"'"
+}
+# Doublons d'e-mail a la casse pres (migration 026, EMAIL_DUPLICATES_SQL d'apps/api/src/database/email-duplicates.ts) : meme regroupement, mais
+# on n'affiche JAMAIS d'adresse (identifiants seulement : la sortie finit dans le terminal et les journaux). Ne modifie rien.
+rf_check_email_duplicates() {
+  local has_users dup
+  has_users="$(echo "SELECT to_regclass('public.users') IS NOT NULL" | rf_psql_ro)" || { echo "Controle des doublons impossible (base injoignable) : deploiement refuse." >&2; return 1; }
+  if [ "$has_users" != "t" ]; then echo "    table users absente (base neuve) : rien a controler."; return 0; fi
+  dup="$(rf_psql_ro <<'SQL'
+SELECT count(*)::int || ' comptes : ' || array_to_string(array_agg(id ORDER BY created_at, id), ' ')
+  FROM users
+ WHERE email IS NOT NULL AND deleted_at IS NULL
+ GROUP BY lower(email)
+HAVING count(*) > 1
+ ORDER BY count(*) DESC, min(created_at), min(id::text)
+SQL
+)" || { echo "Controle des doublons en echec : deploiement refuse (rien n'a ete modifie)." >&2; return 1; }
+  if [ -n "$dup" ]; then
+    echo "DOUBLONS d'e-mail (a la casse pres) : la migration 026 refuserait de s'appliquer. Groupes (identifiants) :" >&2
+    echo "$dup" >&2
+    echo "Ne pas deployer : resolution a decider avec le proprietaire du produit (DEPLOIEMENT 6.7)." >&2
+    return 1
+  fi
+  echo "    aucun doublon d'e-mail : la migration 026 peut s'appliquer."
+}
+# Anciens noms de migration (DA-P14-01 point 9) : 023/024 sont devenues 1761500000026/27. Une base migree par l'ancien code porte ...023/...024 :
+# 027 refuserait et le nouveau code ne saurait pas defaire ...024. Lecture seule ; refus si une ligne sort.
+rf_check_old_migration_names() {
+  local has_tbl old
+  has_tbl="$(echo "SELECT to_regclass('public.typeorm_migrations') IS NOT NULL" | rf_psql_ro)" || { echo "Controle des anciens noms de migration impossible : deploiement refuse." >&2; return 1; }
+  if [ "$has_tbl" != "t" ]; then return 0; fi
+  old="$(echo "SELECT name FROM typeorm_migrations WHERE name ~ '176150000002[34]\$'" | rf_psql_ro)" || { echo "Controle des anciens noms de migration en echec : deploiement refuse." >&2; return 1; }
+  if [ -n "$old" ]; then
+    echo "ANCIENS NOMS de migration presents dans typeorm_migrations :" >&2
+    echo "$old" >&2
+    echo "Ne pas deployer : avec l'image precedente, migration:revert jusqu'a defaire ...023 inclus, ou recreer la base jetable (DEPLOIEMENT 6.7 point 0)." >&2
+    return 1
+  fi
+  echo "    aucun ancien nom de migration (...023/...024)."
+}
+# Controles prealables de P1.4 (2b), en lecture seule, avec les fichiers DEJA en place sur le serveur : un refus ne laisse rien de nouveau
+# hormis les images chargees. Etat lu SUR LE SERVEUR (projet compose "recallfarm", volume pgdata par ses labels compose, par PGDATA_VOLUME du .env ET par le nom par defaut recallfarm_pgdata) :
+#   NOINSTALL : ni fichiers, ni conteneur du projet, ni volume pgdata = premier deploiement : sautes ;
+#   NOCONTAINER : fichiers en place, aucun conteneur postgres ET aucun volume pgdata : sautes ;
+#   RUNNING : controles lances ;
+#   REFUS : conteneur postgres ARRETE, volume pgdata SANS conteneur (apres un down ou un rm : l'etape 5 recreerait postgres, 026/027 refuseraient et l'API
+#           resterait arretee), fichiers manquants alors que des conteneurs ou un volume existent, echec SSH, docker ou compose.
+rf_preflight_checks() {
+  local st
+  st="$(rf_ssh "REMOTE_DIR='$REMOTE_DIR' COMPOSE='$COMPOSE' bash -s" <<'REMOTE'
+P=recallfarm
+ctn="$(docker ps -a -q --filter "label=com.docker.compose.project=$P")" || exit 1
+vols="$(docker volume ls -q --filter "label=com.docker.compose.project=$P" --filter "label=com.docker.compose.volume=pgdata")" || exit 1
+have=0
+if cd "$REMOTE_DIR" 2>/dev/null && [ -f .env ] && [ -f docker-compose.yml ] && [ -f infra/deploy/infomaniak/docker-compose.infomaniak.yml ]; then have=1; fi
+# Volume nomme par PGDATA_VOLUME du .env (CR, guillemets et commentaire de fin de ligne retires) ; a defaut le volume par defaut du compose. Inspecte meme sans
+# fichiers et sans labels : un volume recree a la main (restauration) doit etre vu.
+V="$(sed -n 's/^PGDATA_VOLUME=//p' "$REMOTE_DIR/.env" 2>/dev/null | tail -1 | tr -d "'\"" | sed 's/[[:space:]]*#.*$//')"
+V="${V:-${P}_pgdata}"
+if docker volume inspect "$V" >/dev/null 2>&1; then vols="$vols $V"; fi
+vols="$(echo $vols)"
+if [ "$have" = 0 ]; then
+  if [ -n "$ctn" ] || [ -n "$vols" ]; then echo MISSINGFILES; else echo NOINSTALL; fi
+  exit 0
+fi
+a="$($COMPOSE ps -a -q postgres)" || exit 1
+r="$($COMPOSE ps --status running -q postgres)" || exit 1
+if [ -z "$a" ]; then
+  if [ -n "$vols" ]; then echo VOLUMENOCONTAINER; else echo NOCONTAINER; fi
+elif [ -z "$r" ]; then echo STOPPED
+else echo RUNNING; fi
+REMOTE
+)" || { echo "Echec SSH, docker ou compose pendant le controle prealable : deploiement refuse." >&2; return 1; }
+  case "$st" in
+    NOINSTALL|NOCONTAINER) echo "    pas d'installation ou pas de conteneur postgres ni de volume pgdata (premier deploiement) : controles sautes." ;;
+    STOPPED) echo "Le conteneur postgres existe mais est ARRETE : controles impossibles, deploiement refuse. Le demarrer a la main (compose up -d postgres), puis relancer." >&2; return 1 ;;
+    VOLUMENOCONTAINER) echo "Volume pgdata present sans conteneur postgres : controles impossibles, deploiement refuse. Demarrer postgres a la main (compose up -d postgres), puis relancer." >&2; return 1 ;;
+    MISSINGFILES) echo "Des conteneurs ou un volume du projet existent mais les fichiers de deploiement manquent sur le serveur : deploiement refuse (verifier $REMOTE_DIR)." >&2; return 1 ;;
+    RUNNING) rf_check_email_duplicates || return 1; rf_check_old_migration_names || return 1 ;;
+    *) echo "Reponse inattendue du controle prealable ($st) : deploiement refuse." >&2; return 1 ;;
+  esac
+}
 rf_check_clean() {
   if [ -n "$(git status --porcelain)" ]; then echo "Le depot contient des modifications non enregistrees : commit avant de deployer." >&2; exit 1; fi
 }
@@ -33,6 +119,7 @@ TAG="${TAG:-$(git rev-parse --short HEAD)}"
 # Meme regle que pin-deployed-tag.sh, verifiee AVANT tout transfert (TAG est aussi colle entre apostrophes dans les commandes ssh).
 [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "TAG invalide : '$TAG'" >&2; return 2; }
 ROOT="$(git rev-parse --show-toplevel)"
+case "${CHECK_EMAIL_DUPLICATES:-1}" in 0|1) ;; *) echo "CHECK_EMAIL_DUPLICATES : 0 ou 1 seulement (valeur recue : ${CHECK_EMAIL_DUPLICATES})." >&2; return 2 ;; esac
 COMPOSE="docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml"
 
 cd "$ROOT"
@@ -56,6 +143,14 @@ docker save "recallfarm/api:$TAG" "recallfarm/web:$TAG" "recallfarm/postgres:$PG
 if [ "$FILES_ONLY" = 0 ]; then
   rf_ssh "V=\"\$(sed -n 's/^PGDATA_VOLUME=//p' '$REMOTE_DIR/.env' 2>/dev/null | tail -1 | tr -d \"'\\\"\")\"; PGDATA_VOLUME=\"\$V\" PGDATA_VOLUME_EXPLICIT=\"\$([ -n \"\$V\" ] && echo 1 || echo 0)\" RF_MIGRATION_IN_PROGRESS=\"\$(sed -n 's/^RF_MIGRATION_IN_PROGRESS=//p' '$REMOTE_DIR/.env' 2>/dev/null | tail -1 | tr -d \"'\\\"\")\" PG_DEB12_MIGRATED='${PG_DEB12_MIGRATED:-0}' bash -s -- 'recallfarm/postgres:$PGTAG'" < infra/deploy/infomaniak/check-pg-image.sh
 fi
+
+case "${CHECK_EMAIL_DUPLICATES:-1}" in
+  1) if [ "$FILES_ONLY" = 0 ]; then
+       echo "==> 2b/6 Controles prealables en lecture seule (doublons d'e-mail, anciens noms de migration ; P1.4)"
+       rf_preflight_checks || exit 1
+     fi ;;
+  *) ;;
+esac
 
 echo "==> 3/6 Envoi des fichiers de deploiement"
 tar czf - --exclude='infra/providers/providers.json' --exclude='infra/providers/connectors.env' docker-compose.yml docker-compose.pitr.yml Makefile .env.example infra apps/api/src/database/migrations \

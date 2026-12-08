@@ -243,6 +243,33 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - **Sauvegardes** : une donnee supprimee ou anonymisee reste dans les sauvegardes pgBackRest jusqu'a leur expiration (35 jours, dossier 15) ; apres
   une restauration, rejouer `RetentionService.purgeExpiredDeletions`.
 
+## Migrations DI-01 : inscription et essai (026, 027; D-11, ADR-018)
+- Ordre de la liste `MIGRATIONS` : ...022, 025, 026, 027. La 025 (`PasswordAuth`) est deja en production : 026 et 027 s'executent apres elle, dans le meme
+  ordre en production et sur une base neuve (A-02 point 10 : pas d'horodatage plus ancien que la derniere migration executee ; test « base de production
+  (...022 et 025) puis 026 et 027 » dans `test/signup-trial-migration.e2e-spec.ts`).
+- 026 : verrou `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`, controle des doublons `lower(email)` (identifiants seulement), colonnes, index,
+  declencheur `users_email_proof_reset` (la preuve d'adresse suit l'adresse : un changement de `lower(email)` remet `email_verified_at` a NULL sauf si la meme
+  instruction pose une nouvelle preuve) et CHECK `users_email_proof_chk` (pas de preuve sans adresse).
+- 027 : tables serveur `trial_grants`, `signup_requests`, `outbound_emails`, `account_purge_runs`, `account_purge_items` (CHECK : empreintes hex 64,
+  statuts (dont `inconnu`) et langue des e-mails, motifs de purge dont `restaure` (compte restaure par le plan de retour : `exclu` / `restaure`, Q-ESSAI-23), `exclu` <=> motif). Une copie reprise de `rf_backup_trial` dont les CHECK sont plus anciens
+  fait refuser le up.
+- **Bases ayant deja execute l'ancien code (023, 024)** : `SELECT name FROM typeorm_migrations WHERE name ~ '176150000002[34]$'` ; si une ligne sort :
+  1. `npm run migration:revert` avec l'ANCIEN code jusqu'a defaire 023 (le nouveau code ne sait pas defaire 023 et 024) ;
+  2. puis `DROP TABLE rf_backup_trial.trial_grants, rf_backup_trial.signup_requests, rf_backup_trial.outbound_emails, rf_backup_trial.account_purge_runs, rf_backup_trial.account_purge_items;`
+     (donnees d'essai jetables hors production ; ces copies ont les CHECK de l'ancienne 024 et le up 027 les refuserait). Garder `rf_backup_trial.users_email_verified`
+     et `rf_backup_trial.subscriptions_trial_code` : 026 les reprend. Puis `npm run migration:run` avec le nouveau code. Ou recreer la base.
+  Si le revert a ete fait avec la PREMIERE version de 023 (8793fa9, code du 5/12), `rf_backup_trial.users_email_verified` n'a pas de colonne `email` : 026 refuse
+  (« users_email_verified sans colonne email (code du 5/12) : la supprimer ... »). La supprimer (`DROP TABLE rf_backup_trial.users_email_verified;`, preuve d'adresse
+  de dev jetable), puis relancer. 026 refuse aussi, avec les identifiants, un abonnement `essai` sans `trial_code`.
+  (Test : « recovery of a base that ran the OLD 024 » dans `test/signup-trial-migration.e2e-spec.ts`.)
+- Regle de revue : seule la route qui consomme un jeton `email_verify` ou `password_reset` ecrit `users.email_verified_at` ; aucun autre code de `src` ne
+  l'ecrit (test `src/database/email-proof-writers.spec.ts` : cible les ecritures, pas les lectures).
+- Retour (down) : copie ou deplacement vers `rf_backup_trial`, jamais de DROP avec donnees ; les demandes d'inscription expirees sont supprimees
+  avant la mise de cote. Un down refuse (rien modifie) si `rf_backup_trial` contient deja une copie qu'aucun up n'a reprise ; un up refuse si
+  `public.<table>` existe deja. Aucune des deux ne remplace une copie en silence.
+- **`outbound_emails.body` : jamais de secret** (code, lien). La colonne est NULLABLE ; les modeles porteurs de secret ne stockent pas leur corps.
+  Conservation : 90 jours apres `queued_at` (avis de preavis de purge : 12 mois), puis purge (Q-ESSAI-22, PO 2026-12-08 ; mise en oeuvre : requests.md IN-01).
+
 ## Changements de contrat
 
 - 2026-11-30 (fix/P1-v7-audit-retention) — aucun changement d'API. Comportement : `DELETE /me` anonymise le compte a l'execution (apres 30 jours)

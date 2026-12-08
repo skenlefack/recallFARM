@@ -559,6 +559,84 @@ BYPASSRLS, CREATEROLE, proprietaire de tables, vues, sequences ou fonctions, ou 
 les roles `rf_*` peuvent rester. **Preuve rejouable** : `bash infra/scripts/test-app-role.sh` (postgis jetable initialise comme la production, migrations par `rf_owner`, essais
 d'attaque avec `rf_app`, base existante, retour). Les e2e tournent avec les deux roles : `TEST_DATABASE_URL` (proprietaire), `TEST_APP_DATABASE_URL` (`rf_app`), `DB_APP_ROLE=rf_app`.
 
+### 6.7 Déploiement de P1.4 : migrations 026 et 027 (D-11, DI-01)
+
+La migration 026 (`users_email_lower_uq`, index unique sur `lower(email)` des comptes actifs) **refuse de s'appliquer** (rien n'est modifié) si deux comptes
+actifs ont la même adresse à la casse près. En production, `api` attend `migrate` en `service_completed_successfully` (`docker-compose.yml`) : si 026 refuse,
+l'API ne redémarre pas tant qu'on n'est pas revenu à l'image précédente. D'où ce contrôle **avant** de déployer.
+
+**0. Anciens numéros (DA-P14-01 point 9).** L'architecte a renuméroté : 023 devient `1761500000026` (TrialAccountColumns), 024 devient `1761500000027`
+(SignupTrialTables) ; 025 (PasswordAuth, déjà en production, connexion de la console) garde son numéro. Une base déjà migrée par l'ancien code porte les anciens
+noms `...023`/`...024` : 027 refuserait (« public.trial_grants existe deja »), l'API resterait arrêtée et le nouveau code ne pourrait plus défaire `...024`. Contrôle :
+
+```bash
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml exec -T postgres sh -c   'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"    -c "SELECT name FROM typeorm_migrations WHERE name ~ '"'"'176150000002[34]$'"'"'"'
+```
+
+Aucune ligne : continuer. Si une ligne sort : **ne pas déployer**. Avec l'image précédente, qui contient encore ces migrations, faire `migration:revert` jusqu'à
+défaire `...023` inclus (les données vont dans `rf_backup_trial`, le up de 026/027 les reprend), ou recréer la base si elle est jetable. Ensuite seulement, déployer.
+**Après ce `migration:revert` (ancienne image) et avant de déployer**, faire `DROP TABLE` des cinq tables d'essai laissées dans `rf_backup_trial` : sinon la copie de
+`account_purge_items`, dont le CHECK des motifs n'a pas `restaure`, est refusée par le up de 027 (« n'a pas les CHECK attendus ») et `migrate` échoue. Ce sont des données d'essai
+jetables, hors production. Avec le compte propriétaire (`rf_owner`), après sauvegarde si l'on veut garder une trace :
+
+```sql
+DROP TABLE rf_backup_trial.account_purge_items, rf_backup_trial.account_purge_runs, rf_backup_trial.outbound_emails,
+           rf_backup_trial.signup_requests, rf_backup_trial.trial_grants;
+```
+
+**Garder** (sauf l'exception ci-dessous) `rf_backup_trial.users_email_verified` et `rf_backup_trial.subscriptions_trial_code` : 026 les reprend.
+**Exception pour `users_email_verified`** : une base revenue en arrière avec la première version de 023 (code du 5/12, commit 8793fa9) a une copie sans colonne `email`, et 026 la refusera (« rf_backup_trial.users_email_verified sans colonne email (code du 5/12) : la supprimer (preuve d'adresse de dev jetable), puis relancer »). Vérifier, avec `rf_owner` :
+
+```sql
+SELECT 1 FROM information_schema.columns
+ WHERE table_schema='rf_backup_trial' AND table_name='users_email_verified' AND column_name='email';
+```
+
+Une ligne : la copie est bonne, la garder. Aucune ligne (et la table existe) : `DROP TABLE rf_backup_trial.users_email_verified;` avec le compte propriétaire `rf_owner`, comme pour les cinq autres tables, puis déployer. La production n'est pas concernée (0 ancien nom, vérifié) ;
+cette procédure ne vaut que pour une base de recette ou de développement déjà migrée par l'ancien code (même consigne dans le README et le CHANGELOG de l'API).
+Selon l'ordre d'exécution, **025 (PasswordAuth) peut être défaite au passage** : le up suivant la rejoue, par copie dans le schéma de sauvegarde de PasswordAuth puis reprise, et la connexion de la console est coupée entre les deux. Ce schéma doit être vidé avant un futur down de 025.
+
+**1. Contrôle préalable (lecture seule, sur le serveur)**, depuis `/home/ubuntu/recallfarm`. La requête est celle d'`EMAIL_DUPLICATES_SQL`
+(`apps/api/src/database/email-duplicates.ts`) sans la colonne d'adresse : seuls les identifiants sortent.
+
+```bash
+cd /home/ubuntu/recallfarm
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml exec -T postgres sh -c \
+  'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+   SELECT count(*)::int || '"'"' comptes : '"'"' || array_to_string(array_agg(id ORDER BY created_at, id), '"'"' '"'"')
+     FROM users WHERE email IS NOT NULL AND deleted_at IS NULL
+    GROUP BY lower(email) HAVING count(*) > 1 ORDER BY count(*) DESC, min(created_at), min(id::text)"'
+```
+
+Aucune ligne = pas de doublon : on peut déployer. Le même contrôle est intégré à `deploy.sh` : `SSH_KEY=... infra/deploy/infomaniak/deploy.sh`
+(étape 2b, juste après la garde de collation et avant l'envoi des fichiers : un refus ne laisse rien de nouveau sur le serveur hormis les images chargées ; avant tout arrêt ou redémarrage . Il est **actif par défaut** pour ce déploiement (`CHECK_EMAIL_DUPLICATES=0` pour le désactiver explicitement) et contrôle aussi les anciens noms de migration du point 0. Il lit l'état sur le serveur (projet `recallfarm` ; volume `pgdata` par ses labels compose, par `PGDATA_VOLUME` du `.env` et par le nom par défaut `recallfarm_pgdata`) et distingue cinq états :
+
+- **Premier déploiement** (ni fichiers, ni conteneur, ni volume) : contrôles sautés. Rien à faire.
+- **Fichiers en place, ni conteneur postgres ni volume** : contrôles sautés. Rien à faire.
+- **Postgres en marche** : contrôles lancés ; un refus (doublons, anciens noms) se traite selon les points 0 et 2.
+- **Conteneur postgres arrêté** : refus. Le démarrer à la main (`docker compose ... up -d postgres`), puis relancer.
+- **Volume `pgdata` sans conteneur postgres** (après un `down` ou un `rm`) : refus (`VOLUMENOCONTAINER`) ; sinon l'étape 5 recréerait postgres, 026/027 refuseraient et l'API resterait arrêtée. Démarrer postgres à la main, puis relancer.
+- **Fichiers manquants alors que des conteneurs ou un volume existent** : refus (`MISSINGFILES`). Vérifier `/home/ubuntu/recallfarm` (livrer les fichiers avec `--files-only`), puis relancer.
+
+Un échec SSH, docker ou compose est aussi un refus. `CHECK_EMAIL_DUPLICATES` n'accepte que `0` ou `1`. Test : `bash infra/deploy/infomaniak/test-preflight.sh`.
+
+**2. Si des doublons existent : ne pas déployer.** Ne rien fusionner ni supprimer automatiquement. La résolution (garder une adresse par groupe, corriger ou
+vider les autres par la route normale du profil) se décide avec le propriétaire du produit, par écrit, puis on relance le contrôle jusqu'à zéro ligne.
+Les adresses sont des données personnelles : ne pas les copier dans un ticket ou un journal, travailler par identifiant.
+
+**3. Si `migrate` échoue malgré tout** (l'API reste à l'arrêt, les données ne sont pas touchées) :
+`ssh ... 'cd /home/ubuntu/recallfarm && docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml logs --tail=80 migrate'`,
+puis retour à l'image précédente : `TAG=<sha précédent> docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml up -d --no-build`
+(l'image précédente est restée sur le serveur ; ne jamais la supprimer avant validation, voir 6.5). Le message de refus de 026 ne liste que des identifiants.
+État partiel possible : 026 appliquée, 027 refusée. Il est sans danger pour l'image précédente, sauf une erreur 23505 si un e-mail ne diffère d'un autre que par la casse
+(l'index unique `lower(email)` de 026 est déjà posé).
+
+**4. Retour (down) de 026 et 027 : `rf_backup_trial`.** Le retour se fait par **deux `migration:revert`** (027 puis 026) et ne doit pas toucher 025 (PasswordAuth, connexion de la console) : avant de lancer les deux `migration:revert`, vérifier avec `SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 2` que ce sont bien `...027` puis `...026` (sinon, voir le point 0 : 025 peut être défaite au passage). Le down ne perd rien : colonnes et tables sont copiées ou déplacées vers le schéma `rf_backup_trial`,
+que le up suivant reprend. Pendant ce retour, ce schéma garde des **adresses e-mail en clair, hors de la purge EF-CON-04** : c'est transitoire et
+inaccessible au rôle applicatif (`rf_app`), mais il doit être **vidé après la reprise** (une fois le up rejoué et vérifié) et ne doit pas rester dans une
+sauvegarde longue durée sans que le propriétaire du produit le sache. Vérifier après reprise : `\dt rf_backup_trial.*` puis supprimer le schéma avec le compte propriétaire
+(`rf_owner`) selon la décision du propriétaire du produit.
+
 ## 7. Supervision et alertes
 - Pile Prometheus + Alertmanager + Grafana + Loki : `make obs-min` (VM de 2 Go) ou `make obs`
   (`infra/observability/README.md`) ; 32 regles d'alerte testees (dossier 15 §2 et §8) ; ADR-009.

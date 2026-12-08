@@ -79,9 +79,10 @@ $SC down -v >/dev/null 2>&1
 docker tag alpine recallfarm/api:guardfo; docker tag alpine recallfarm/web:guardfo
 RD="$T/remote"; mkdir -p "$RD"
 # deploy.sh est SOURCE (il n'execute rien) ; on redefinit rf_ssh (execution locale, sur un projet compose jetable), rf_build et rf_check_clean.
+# Ce test porte sur la garde de collation : les controles prealables P1.4 (2b, test-preflight.sh) sont desactives ici (un volume sans conteneur y est refuse par conception).
 dep() { ( source "$ROOT/infra/deploy/infomaniak/deploy.sh"
     rf_ssh() { PG_PROJECT="${P}stop" bash -c "$1"; }; rf_build() { :; }; rf_check_clean() { :; }
-    SSH_KEY=x REMOTE_DIR="$RD" TAG=guardfo DOMAIN=exemple.org main "$@" ) >"$T/dep.out" 2>&1; echo $?; }
+    CHECK_EMAIL_DUPLICATES=0 SSH_KEY=x REMOTE_DIR="$RD" TAG=guardfo DOMAIN=exemple.org main "$@" ) >"$T/dep.out" 2>&1; echo $?; }
 snap() { docker ps -a --format '{{.Names}} {{.ID}} {{.Status}}' | grep -v "^${P}" | sed 's/ Up .*/ Up/' | sort | md5sum; }
 BEFORE="$(snap)"
 [ "$(dep --files-only)" = 0 ] || { cat "$T/dep.out" >&2; ko "deploy.sh --files-only doit reussir"; }

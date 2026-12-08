@@ -75,6 +75,8 @@ export class Subscription {
   @Column('timestamptz', { nullable: true }) expires_at: Date | null;
   @Column('timestamptz', { nullable: true }) grace_until: Date | null;
   @Column('text', { default: 'actif' }) status: string;
+  /** Code of the pack object `trial` that gave the trial; required when status = 'essai' (CHECK subscriptions_trial_code_chk). */
+  @Column('text', { nullable: true }) trial_code: string | null;
   @Column('jsonb', { default: () => "'{}'::jsonb" }) entitlements_snapshot: Record<string, unknown>;
   @CreateDateColumn({ type: 'timestamptz' }) created_at: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at: Date;
