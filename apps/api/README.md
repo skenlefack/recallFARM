@@ -268,7 +268,7 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   avant la mise de cote. Un down refuse (rien modifie) si `rf_backup_trial` contient deja une copie qu'aucun up n'a reprise ; un up refuse si
   `public.<table>` existe deja. Aucune des deux ne remplace une copie en silence.
 - **`outbound_emails.body` : jamais de secret** (code, lien). La colonne est NULLABLE ; les modeles porteurs de secret ne stockent pas leur corps.
-  Duree de conservation et purge sur `queued_at` : a fixer (requests.md IN-01, Q-ESSAI-22).
+  Conservation : 90 jours apres `queued_at`, puis purge (Q-ESSAI-22, PO 2026-12-08 ; mise en oeuvre : requests.md IN-01).
 
 ## Changements de contrat
 
