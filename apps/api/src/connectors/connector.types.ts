@@ -192,6 +192,12 @@ export interface EmailSpec {
    * (an e-mail retried without it can arrive twice). Postmark documents none: no retry.
    */
   idempotent?: boolean;
+  /**
+   * Refusal codes at send time (as journaled: `http_<status>` or `http_<status>:<provider code>`) meaning the address is dead or
+   * deactivated at the provider: the message is journaled `rebondi` (not `echoue`), so the address stops being usable for 30 days
+   * (Q-D14-IN-02; Postmark: `http_422:406` inactive recipient).
+   */
+  bounce_codes?: string[];
   /** Stream of each message, by template code ({{stream}}); see EmailStreamsSpec. */
   streams?: EmailStreamsSpec;
   /** Mapping of a delivery report (POST /v1/connectors/:name/dlr?channel=email); `rebondi` allowed. */

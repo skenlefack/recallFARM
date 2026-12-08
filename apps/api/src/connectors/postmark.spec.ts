@@ -87,6 +87,10 @@ describe('Postmark model: start-up validation', () => {
     expect(example.routing?.email).toBe('postmark');
   });
 
+  it('bounce_codes: only the refusal 422 / ErrorCode 406 (inactive recipient) is a bounce at send time', () => {
+    expect(model.descriptor.email?.bounce_codes).toEqual(['http_422:406']);
+  });
+
   it('no immediate retry (Postmark documents no idempotency key) and one 10 s attempt within the 30 s budget', () => {
     expect(model.descriptor.email?.send.retry).toBeUndefined();
     expect(sendBudgetMs(model.descriptor.email!.send)).toBe(10_000);
@@ -261,11 +265,11 @@ describe('Postmark model against a local fake server', () => {
     expect(received).toHaveLength(1);
   });
 
-  it('406 inactive recipient: the address in the reason is masked', async () => {
+  it('406 inactive recipient: "rebondi" (Q-D14-IN-02, address deactivated at Postmark), the address in the reason is masked', async () => {
     queue.push('inactive_recipient');
     const { p } = provider();
     const res = await p.send(MSG, { message_id: MESSAGE_ID });
-    expect(res).toMatchObject({ status: 'echoue', error_code: 'http_422:406', retryable: false });
+    expect(res).toMatchObject({ status: 'rebondi', error_code: 'http_422:406', retryable: false });
     expect(res.error_message).toContain('Found inactive addresses: e***@e***.cm.');
     expect(res.error_message).not.toContain(TO);
     expect([...(res.error_message ?? '')].length).toBeLessThanOrEqual(200);

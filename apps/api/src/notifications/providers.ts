@@ -12,8 +12,11 @@ import { emailStream } from '../connectors/email-stream';
 import { envRefs, formatPhone, getPath, getString, smsSegments, TemplateError, Vars } from '../connectors/template';
 
 export interface SendResult {
-  /** "inconnu": the provider answered a code declared in `unknown_http` (the message may have left). */
-  status: 'envoye' | 'echoue' | 'inconnu';
+  /**
+   * "inconnu": the provider answered a code declared in `unknown_http` (the message may have left). "rebondi" (e-mail only): a
+   * definitive refusal listed in `email.bounce_codes` (dead or deactivated address).
+   */
+  status: 'envoye' | 'echoue' | 'inconnu' | 'rebondi';
   provider_ref?: string;
   error_code?: string;
   /**
@@ -330,7 +333,10 @@ export class ConnectorEmailProvider implements EmailProvider {
       return { status: 'echoue', error_code: 'template', retryable: false };
     }
     const vars = { to: message.to, subject: message.subject, text: message.text, from: this.from, message_id: opts.message_id ?? randomUUID(), stream };
-    return this.core.sendVars(vars, 1, opts);
+    const res = await this.core.sendVars(vars, 1, opts);
+    // A definitive refusal saying the address is dead (Q-D14-IN-02): a bounce, never retried, never a temporary failure.
+    if (res.status === 'echoue' && !res.retryable && res.error_code && this.spec.bounce_codes?.includes(res.error_code)) return { ...res, status: 'rebondi' };
+    return res;
   }
 }
 

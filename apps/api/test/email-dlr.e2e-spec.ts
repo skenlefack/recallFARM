@@ -26,12 +26,20 @@ const PHONE = '+237690770001';
 
 /** Faux Postmark : enregistre les corps recus, repond comme la documentation (200, ErrorCode 0, MessageID neuf). */
 const received: Array<Record<string, unknown>> = [];
+/** Next answers forced by a test (status, body), else the documented success. */
+const forced: Array<{ status: number; body: unknown }> = [];
 const fake: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
   let raw = '';
   req.on('data', (c: Buffer) => (raw += c.toString('utf8')));
   req.on('end', () => {
     const body = JSON.parse(raw) as Record<string, unknown>;
     received.push({ ...body, token: req.headers['x-postmark-server-token'] });
+    const next = forced.shift();
+    if (next) {
+      res.writeHead(next.status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(next.body));
+      return;
+    }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ To: body.To, SubmittedAt: '2026-12-08T07:00:00Z', MessageID: randomUUID(), ErrorCode: 0, Message: 'OK' }));
   });
@@ -108,6 +116,17 @@ describe('e-mails Postmark : flux par code de gabarit', () => {
       ['outbound', 'jeton-serveur-e2e-factice'],
       ['outbound', 'jeton-serveur-e2e-factice'],
     ]);
+  });
+});
+
+describe('refus immediat de Postmark (Q-D14-IN-02)', () => {
+  it('422 ErrorCode 406 (destinataire desactive) : ligne rebondi, pas echoue ; un autre refus 422 reste echoue', async () => {
+    forced.push({ status: 422, body: { ErrorCode: 406, Message: 'You tried to send to recipient(s) that have been marked as inactive.' } });
+    const dead = (await sendMail('rappel_email')) as unknown as { id: string };
+    expect(await row(dead.id)).toMatchObject({ status: 'rebondi', error_code: 'http_422:406', provider_ref: null });
+    forced.push({ status: 422, body: { ErrorCode: 300, Message: 'Invalid email request' } });
+    const bad = (await sendMail('rappel_email')) as unknown as { id: string };
+    expect(await row(bad.id)).toMatchObject({ status: 'echoue', error_code: 'http_422:300' });
   });
 });
 

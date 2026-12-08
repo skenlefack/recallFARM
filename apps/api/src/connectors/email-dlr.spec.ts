@@ -2,7 +2,9 @@
  * IN-EM-01 (D-14, ADR-021): delivery reports of the e-mail channel (`email.dlr`, status `rebondi`) and the message stream chosen by
  * template code (`email.streams`, variable {{stream}}). Generic connector rules (ADR-002): no provider and no country in the code.
  */
-import { inspectInbound } from './connector-http';
+import { Logger } from '@nestjs/common';
+import { ConnectorEmailProvider } from '../notifications/providers';
+import { ConnectorHttp, inspectInbound } from './connector-http';
 import { ConnectorConfigError, parseProvidersConfig } from './connector-registry';
 import { ConnectorSpec } from './connector.types';
 import { validateProvidersConfig } from './connector.validation';
@@ -150,5 +152,32 @@ describe('inbound_auth: previous value during a rotation', () => {
     expect(errorsOf({ inbound_auth: { ...AUTH, previous_value: 3 }, email: { send: SEND } })).toContain('connectors.mail.inbound_auth.previous_value: texte attendu');
     const hmac = { type: 'hmac_sha256', header: 'x-sig', secret: 'k', previous_value: 'y' };
     expect(errorsOf({ inbound_auth: hmac, email: { send: SEND } })).toContain('connectors.mail.inbound_auth.previous_value: seulement pour header ou query');
+  });
+});
+
+/** Q-D14-IN-02 (TRANCHEE): a refusal at send time whose code says the address is dead is journaled "rebondi", not "echoue". */
+describe('email.bounce_codes', () => {
+  it('validation: 1 to 20 journal codes http_<status>[:<provider code>]', () => {
+    expect(validateProvidersConfig({ connectors: { mail: { email: { send: SEND, bounce_codes: ['http_422:406', 'http_410'] } } } })).toEqual([]);
+    for (const bad of [[], 'http_422:406', ['422:406'], ['http_42:406'], ['http_422:'], Array(21).fill('http_422:406')])
+      expect(errorsOf({ email: { send: SEND, bounce_codes: bad } })).toContain('connectors.mail.email.bounce_codes: liste de 1 a 20 codes http_<statut>[:<code>]');
+  });
+
+  it('a listed definitive refusal becomes "rebondi" (not retryable); other refusals and temporary failures are unchanged', async () => {
+    const fetchFn = jest.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ErrorCode: 406 }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ErrorCode: 300 }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ErrorCode: 406 }), { status: 500 }));
+    const spec = { send: { ...SEND, result: { error_code: 'ErrorCode' } }, bounce_codes: ['http_422:406'] };
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const p = new ConnectorEmailProvider(new ConnectorHttp('mail', { email: spec }, fetchFn), spec, 'no-reply@exemple.cm');
+      const msg = { to: 'a@exemple.cm', subject: 's', text: 't' };
+      expect(await p.send(msg)).toMatchObject({ status: 'rebondi', error_code: 'http_422:406', retryable: false });
+      expect(await p.send(msg)).toMatchObject({ status: 'echoue', error_code: 'http_422:300' });
+      expect(await p.send(msg)).toMatchObject({ status: 'echoue', error_code: 'http_500:406', retryable: true });
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

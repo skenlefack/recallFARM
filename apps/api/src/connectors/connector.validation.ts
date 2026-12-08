@@ -149,6 +149,8 @@ function checkDlr(d: unknown, allowed: string[], where: string, errs: string[]) 
 }
 
 const TEMPLATE_CODE = /^[a-z0-9_]{2,40}$/;
+/** A journaled refusal code: http_<3 digits>, optionally :<short provider code>. */
+const BOUNCE_CODE = /^http_[1-5]\d\d(:[A-Za-z0-9_.-]{1,40})?$/;
 const isStreamValue = (v: unknown) => typeof v === 'string' && v.length >= 1 && v.length <= 100;
 
 /** Streams by template code ({{stream}}): a default, codes of templates, values of 1 to 100 characters (literal or ${env:}). */
@@ -186,6 +188,9 @@ function checkEmail(e: ConnectorSpec['email'], where: string, c: ConnectorSpec, 
   }
   if (e.idempotent !== undefined && typeof e.idempotent !== 'boolean') errs.push(`${where}.idempotent: booleen attendu`);
   checkStreams(e, where, errs);
+  const bc: unknown = e.bounce_codes;
+  if (bc !== undefined && (!Array.isArray(bc) || bc.length < 1 || bc.length > 20 || bc.some((c) => typeof c !== 'string' || !BOUNCE_CODE.test(c))))
+    errs.push(`${where}.bounce_codes: liste de 1 a 20 codes http_<statut>[:<code>]`);
   if (e.dlr !== undefined) checkDlr(e.dlr, EMAIL_DLR_STATUSES, `${where}.dlr`, errs);
   if (e.from !== undefined && !isEmailAddress(e.from)) errs.push(`${where}.from: adresse e-mail simple attendue (ex. no-reply@domaine.tld)`);
 }

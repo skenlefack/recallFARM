@@ -272,6 +272,8 @@ docs/DEPLOIEMENT.md). Le code ne connait que le canal « email », jamais un fou
   caracteres). Un code non liste prend `default`. `{{stream}}` sans `streams`, ou `streams` sans `{{stream}}` dans ce qui est
   envoye : refus au demarrage. Variable absente au moment d'un envoi : rien ne part, ligne `echoue` (`template`). Les codes sont
   des codes de message generiques (`rappel_email`, `alerte`, `otp_email`, `auth_password_reset`...), jamais un pays.
+- `connectors.<nom>.email.bounce_codes` (Q-D14-IN-02) : codes de refus a l'envoi, tels que journalises (`http_<statut>` ou
+  `http_<statut>:<code>`), qui veulent dire « adresse morte ou desactivee » : la ligne est `rebondi` (pas `echoue`), jamais reprise.
 - `connectors.<nom>.email.dlr` (D-14, IN-EM-01) : accuses e-mail sur `POST /v1/connectors/<nom>/dlr?channel=email` (`ref`,
   `status` chemin ou liste, `status_map`, `error`). Statuts : `delivre`, `echoue`, `envoye` et **`rebondi`** (rebond definitif ou
   plainte : l'adresse cesse d'etre utilisable 30 jours, `docs/contracts/rappels-email.spec.json` `contact.usable_email`) ;
@@ -314,7 +316,7 @@ le 2026-12-06 : https://postmarkapp.com/developer/api/email-api et https://postm
 - Succes : HTTP 200 **et** `ErrorCode` = 0 ; reference `MessageID`. Refus : `http_<code>:<ErrorCode>`
   (`http_422:300` adresse ou contenu invalide, `http_422:406` destinataire desactive, `http_422:412`
   compte en attente d'approbation : seuls les destinataires du domaine de l'expediteur passent,
-  `http_401:10` jeton invalide) ; motif `Message`, masque, dans les journaux.
+  `http_401:10` jeton invalide) ; motif `Message`, masque, dans les journaux. `http_422:406` est un rebond (`bounce_codes`) : ligne `rebondi`.
 - Postmark ne documente **aucune cle d'idempotence** : pas de `retry` (un 429 ou un 5xx est un echec
   temporaire, l'utilisateur redemande un code). 10 s par envoi.
 - Expediteur `no-reply@recallfarm.com` : signature d'expediteur ou domaine a confirmer chez Postmark.
