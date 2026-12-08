@@ -376,3 +376,12 @@ Q-WEB-INS-01 a 03 : decidees au contrat (voir ci-dessus), appliquees. Q-WEB-INS-
 | Q-WEB-MDP-08 | L'accueil appelle `GET /plans?country=CM` (pays en dur, code existant d'avant ce lot) alors que `GET /countries` en sert plusieurs. Quel pays pour la carte d'essai et les prix de la page publique ? | Inchange (CM) pour ne pas deplacer le prix affiche ; a remplacer par le pays choisi ou deduit (selecteur de la page publique) des que le proprietaire du produit tranche. L'inscription, elle, lit les formules du pays choisi dans le formulaire. |
 | Q-WEB-MDP-09 | Phrase de fin d'inscription : « Votre essai se termine le {date} a minuit » ou « Votre essai gratuit est valable jusqu'au {date} inclus » ? (ux-fidelite, 2026-12-08) | **TRANCHEE (PO, 2026-12-08)** : garder « valable jusqu'au {date} inclus » (deja dans auth-mot-de-passe 0.2.0, inscription-essai 0.4.0 x-public-page et le gabarit trial_notice de global.core ; date en forme longue a l'ecran). |
 | Q-WEB-MDP-10 | Pourquoi `lib/resetOrigin.ts` ecrit-il dans localStorage alors que les jetons du site sont en memoire seulement ? | Il ne garde que la valeur `site` (cle `rf.reset.origin`), aucun secret ni identifiant : le lien « Mot de passe oublie » s'ouvre dans un autre onglet (sessionStorage et memoire n'y sont pas visibles) et il faut ramener la personne a `/connexion` plutot qu'a `/admin/login`. Exception explicite du garde-fou de `signup.contract.test.ts` (liste `allowed`). A retirer si l'espace eleveur P1.5 (ADR-019) fournit une autre voie. |
+
+## Questions de D-14 (architecte, 2026-12-08, lot P1.4-email)
+
+| ID | Question pour le PO (simple) | Hypothese retenue en attendant |
+|----|------------------------------|--------------------------------|
+| Q-D14-01 | Une alerte grave (mortalite, capteur) : l'e-mail d'abord puis le SMS seulement s'il echoue, ou les deux en meme temps ? | E-mail d'abord, SMS si l'e-mail echoue ou rebondit dans l'heure (meme regle que les rappels, D-14 « pour tous ») ; l'escalade vers l'astreinte est inchangee. |
+| Q-D14-02 | Le preavis de suppression des comptes gratuits reste-t-il par SMS (D-11 point 10), meme si le compte a une adresse verifiee ? | Oui, inchange : decision D-11 explicite, et ces comptes n'ont presque jamais d'adresse verifiee. |
+| Q-D14-03 | A pleine adoption, jusqu'a environ 250 000 e-mails de rappel par mois : quel palier Postmark prendre ? | Aucun changement avant la mesure : alerte a 80 % du palier en cours (OPS-EM-01). |
+

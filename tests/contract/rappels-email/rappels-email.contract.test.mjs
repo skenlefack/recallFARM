@@ -1,0 +1,102 @@
+// D-14 / ADR-021 : rappels par e-mail d'abord, SMS en secours. Contrat d'abord : regle 6 revisee (ENGINES.md §2), vecteurs
+// `delivery_plan` rejoues sur l'oracle de l'architecte, schemas des objets de pack `reminder_plan` et `message_template`,
+// specification de l'ordonnanceur (docs/contracts/rappels-email.spec.json).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { readJson, makeValidator, unknownKeywords, ROOT } from '../payment-aggregators/lib/schema-validator.mjs';
+import { notificationPlan } from './lib/delivery-oracle.mjs';
+
+const VEC = readJson('packages/params/vectors/reminders.json');
+const SPEC = readJson('docs/contracts/rappels-email.spec.json');
+const PLAN_S = readJson('docs/contracts/schemas/pack-objet-plan-rappels.schema.json');
+const TPL_S = readJson('docs/contracts/schemas/pack-objet-gabarit-message.schema.json');
+const CM = readJson('packages/params/packs/pays.CM.json');
+const VP = makeValidator(PLAN_S);
+const VT = makeValidator(TPL_S);
+const DP = VEC.delivery_plan;
+const planOf = (c) => (c.plan === 'base_plan' ? DP.base_plan : c.plan);
+const cmPlan = CM.objects.find((o) => o.kind === 'reminder_plan');
+
+test('vecteurs delivery_plan : chaque cas est exact selon la regle 6 revisee (oracle)', () => {
+  assert.ok(DP.cases.length >= 10);
+  for (const c of DP.cases) assert.deepEqual(notificationPlan(planOf(c), c.reminder_due_date, c.entitlements, c.contact), c.expected, c.name);
+});
+
+test('compatibilite : notification_plan existant reste exact avec le plan actuel ET avec le plan pays.CM 1.5.0 propose (contact absent)', () => {
+  const np = VEC.notification_plan;
+  for (const plan of [cmPlan, SPEC.pack_example.reminder_plan]) {
+    assert.deepEqual(notificationPlan(plan, np.reminder_due_date, np.entitlements), np.expected);
+    assert.deepEqual(notificationPlan(plan, np.reminder_due_date, []), np.expected_without_sms);
+  }
+  assert.deepEqual(DP.base_plan, Object.fromEntries(Object.entries(SPEC.pack_example.reminder_plan).filter(([k]) => ['kind', 'code', 'offsets_days', 'channels', 'channel_priority'].includes(k))));
+});
+
+test('contre-epreuves : les vecteurs detectent un e-mail sans preuve d adresse et un ordre code en dur', () => {
+  const c = DP.cases.find((x) => /non verifiee/.test(x.name));
+  assert.notDeepEqual(notificationPlan(planOf(c), c.reminder_due_date, c.entitlements, c.contact, { emailNeedsProof: false }), c.expected);
+  const o = DP.cases.find((x) => /ordre vient du pack/.test(x.name));
+  const forced = { ...o.plan, channel_priority: ['email', 'sms'] };
+  assert.notDeepEqual(notificationPlan(forced, o.reminder_due_date, o.entitlements, o.contact), o.expected);
+  for (const name of ['adresse verifiee et rappels_sms', 'sans aucune fonction', 'whatsapp exige', "'*' n'accorde pas"]) assert.ok(DP.cases.some((x) => x.name.includes(name)), name);
+});
+
+test('ENGINES.md : regle 6 revisee ecrite (D-14), ecart TS/Dart tranche ; CHANGELOG des vecteurs', () => {
+  const md = readFileSync(resolve(ROOT, 'packages/params/ENGINES.md'), 'utf8');
+  for (const k of ['révisée D-14', 'contact.email_verified === true', 'channel_priority', '`fallback` **seulement s\'il n\'est pas vide**', 'rappels_whatsapp', 'triés par ordre croissant']) assert.ok(md.includes(k), k);
+  const cl = readFileSync(resolve(ROOT, 'packages/params/vectors/CHANGELOG.md'), 'utf8');
+  assert.match(cl, /delivery_plan/);
+  assert.match(cl, /D-14/);
+});
+
+test('schema reminder_plan : plan actuel et plan 1.5.0 valides ; canal inconnu, priorite trop courte, decalage non entier refuses', () => {
+  for (const s of [PLAN_S, TPL_S]) assert.deepEqual(unknownKeywords(s), []);
+  assert.deepEqual(VP.errors(cmPlan), []);
+  const ex = SPEC.pack_example.reminder_plan;
+  assert.deepEqual(VP.errors(ex), []);
+  for (const bad of [
+    { ...ex, channels: { 0: ['app', 'pigeon'] } },
+    { ...ex, channel_priority: ['email'] },
+    { ...ex, channel_priority: ['email', 'app'] },
+    { ...ex, offsets_days: [0, 1.5] },
+    { ...ex, kind: 'trial' },
+  ]) assert.equal(VP.valid(bad), false, JSON.stringify(bad).slice(0, 120));
+});
+
+test('schema message_template : rappel_email fr et en (sujet obligatoire), SMS sans sujet, aucun numero ni adresse dans le texte', () => {
+  const tpls = SPEC.pack_example.templates;
+  assert.deepEqual(tpls.map((t) => `${t.code}/${t.channel}/${t.lang}`).sort(), ['rappel_email/email/en', 'rappel_email/email/fr']);
+  for (const t of tpls) assert.deepEqual(VT.errors(t), [], t.lang);
+  for (const t of CM.objects.filter((o) => o.kind === 'message_template')) assert.deepEqual(VT.errors(t), [], `${t.code}/${t.lang} du pack actuel`);
+  const fr = tpls[0];
+  const { subject, ...sansSujet } = fr;
+  assert.equal(VT.valid(sansSujet), false, 'e-mail sans sujet');
+  assert.equal(VT.valid({ ...fr, text: 'Bonjour {{full_name}}' }), false, 'nom dans le texte');
+  assert.equal(VT.valid({ ...fr, text: 'Appelez {{phone}}' }), false, 'numero dans le texte');
+  assert.equal(VT.valid({ ...fr, channel: 'sms' }), false, 'SMS avec sujet');
+  const vars = (t) => [...t.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]).sort();
+  const sms = CM.objects.find((o) => o.code === 'rappel_sms' && o.lang === 'fr');
+  for (const t of tpls) assert.deepEqual([...new Set(vars(t.text))], [...new Set(vars(sms.text))], 'memes variables que rappel_sms');
+});
+
+test('ordonnanceur : adresse utilisable, repli seulement apres echec ou rebond le meme jour, idempotence, journal, alertes, autres avis', () => {
+  const s = SPEC.scheduler;
+  assert.match(SPEC.contact.usable_email, /email_verified_at non nul/);
+  assert.match(SPEC.contact.usable_email, /rebondi/);
+  assert.match(SPEC.contact.no_feature, /aucune fonction/);
+  assert.match(s.fallback, /echoue ou rebondi/);
+  assert.match(s.fallback, /inconnu : aucun repli/);
+  assert.match(s.fallback, /MEME jour local/);
+  assert.match(s.fallback, /heures calmes/);
+  assert.match(s.idempotence, /\(reminder_id, plan_offset, channel\)/);
+  assert.match(s.journal, /outbound_messages/);
+  assert.match(s.template, /rappel_email/);
+  assert.match(s.budget, /ne consomment pas SIG-L12/);
+  assert.match(SPEC.alerts.rule, /channel_priority/);
+  assert.match(SPEC.alerts.rule, /Q-D14-01/);
+  assert.match(SPEC.other_notifications.purge_notice, /D-11 point 10/);
+  assert.match(SPEC.pack_example.pack, /pays\.CM 1\.5\.0/);
+  assert.match(SPEC.compatibility.resolution_vector, /pays\.CM@1\.5\.0/);
+  assert.match(SPEC.volumetry, /Q-D14-03/);
+});
