@@ -138,6 +138,16 @@ class ParamsRepository {
     }
   }
 
+  /// `GET /params/public-key` with its key id (`kid`, written by the server in the header of the signed tokens): the
+  /// entitlements service fetches the key again when a token carries another kid (rotation, B1).
+  Future<({List<int> key, String? kid})?> fetchPublicKeyInfo() async {
+    final body = await api.get('/params/public-key');
+    final key = Ed25519Verifier.parsePublicKey(body);
+    if (key == null) return null;
+    final kid = body['kid'];
+    return (key: key, kid: kid is String ? kid : null);
+  }
+
   /// `GET /params/public-key` (cached at login, used for packs and entitlements).
   Future<List<int>?> fetchPublicKey() async {
     final body = await api.get('/params/public-key');

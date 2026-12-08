@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../db/local_db.dart';
@@ -18,19 +20,24 @@ enum TokenStatus {
   /// Signature valid, `exp` passed: its rights are still read (the rule gives read-only), feature screens stay readable.
   expired,
 
-  /// Rights were received but the token is absent, its signature invalid, or the public key unknown: read-only,
-  /// no paid feature.
+  /// A v2 view was received but its token is absent or its signature invalid (with the right key, after a refresh of
+  /// the key when the kid differed): read-only, no paid feature.
   absent,
 
-  /// Nothing ever received on this phone (fresh install, provisional account, after logout): the server decides at
-  /// the first sync. MS-04 bounds the provisional account (EF-AUT-02).
+  /// Nothing verifiable yet: nothing received (fresh install, provisional account, after logout), public key not
+  /// cached, or the key is being fetched again (kid of the token different from the cached one). Writes allowed
+  /// locally (the server decides), no paid feature. MS-04 bounds the provisional account (EF-AUT-02).
   unsynced,
 }
 
 /// Status values outside the shared rule: `gratuit` from a server without the trial (TRIAL_ENFORCEMENT=off,
-/// deprecated in EntitlementsView) and `provisoire` for [TokenStatus.unsynced] (local only, never sent).
+/// deprecated in EntitlementsView, or enforcement off) and `provisoire` for [TokenStatus.unsynced] (local only).
 const String kStatusFreeLegacy = 'gratuit';
 const String kStatusUnsynced = 'provisoire';
+
+/// Sending quotas, set to 0 in read-only (EntitlementsView.quotas: « en lecture seule : quotas d'envoi a 0 »); the
+/// other quotas are kept. Quota keys of the packs (`plan.quotas`, `trial.quotas`), not plan names.
+const Set<String> kSendingQuotas = {'sms_per_month'};
 
 /// `trial` of the token: end, last day included (country date, to display) and time zone of the country pack.
 @immutable
@@ -81,11 +88,14 @@ class EntitlementState {
     this.trial,
     this.token = TokenStatus.valid,
     this.legacy = false,
+    this.enforced = true,
     this.rights,
     this.allowedActions = const [],
+    this.serverFreePlan,
   });
 
-  /// Plan code of the deciding grant (read-only: the last one); null without any right.
+  /// Plan code of the deciding grant (read-only: the last one); the free plan last returned by the server when the
+  /// rights are those of a server without the trial; null when nothing is known.
   final String? plan;
   final Set<String> features;
   final Map<String, dynamic> quotas;
@@ -110,8 +120,11 @@ class EntitlementState {
   final TrialInfo? trial;
   final TokenStatus token;
 
-  /// Token of a server without the trial (v1 claims, or status `gratuit`): never read-only.
+  /// Rights of a server without the trial (v1 claims, status `gratuit`, or a former view not verified): never read-only.
   final bool legacy;
+
+  /// Signed claim `enforcement` = "on" (TRIAL_ENFORCEMENT=on). Off or absent: never read-only (M3).
+  final bool enforced;
 
   /// Signed v2 rights (per-farm decisions); null for a legacy, absent or constructed state.
   final EntitlementRights? rights;
@@ -119,12 +132,15 @@ class EntitlementState {
   /// Actions allowed in read-only according to the token (`entitlement_policy.read_only_allowed_actions`).
   final List<String> allowedActions;
 
+  /// Free plan last returned by the server (status `gratuit`), shown when the rights fall back to it.
+  final String? serverFreePlan;
+
   bool has(String feature) => features.contains('*') || features.contains(feature);
 
   /// i18n key of the plan label (`plan_<code>`, `plan_none` without any plan).
   String get planKey => 'plan_${plan ?? 'none'}';
 
-  /// Absent or invalid token after rights were received: read-only, no feature (m-7).
+  /// Absent or invalid token in a v2 view: read-only, no feature (m-7).
   static const none = EntitlementState(
     plan: null,
     features: {},
@@ -136,7 +152,7 @@ class EntitlementState {
     token: TokenStatus.absent,
   );
 
-  /// Nothing received yet: no feature, writes allowed locally (the server decides).
+  /// Nothing verifiable yet: no feature, writes allowed locally (the server decides).
   static const unsynced = EntitlementState(
     plan: null,
     features: {},
@@ -161,16 +177,34 @@ class EntitlementState {
       allowedActions: r.allowedActions,
     ).single.state;
     if (st == null) return this;
-    return fromRule(st, rights: r, token: token, trial: trial);
+    return fromRule(st, rights: r, token: token, trial: trial, enforced: enforced, serverFreePlan: serverFreePlan);
   }
 
-  /// Builds the state from an output of the shared rule (grant = index in the reserve of [rights]).
+  /// Builds the state from an output of the shared rule (grant = index in the reserve of [rights]). Not [enforced]
+  /// and read-only by the rule: the free state of a server without the trial (never read-only, no paid feature).
   static EntitlementState fromRule(
     engine.EntitlementState st, {
     required EntitlementRights rights,
     required TokenStatus token,
     required TrialInfo? trial,
+    bool enforced = true,
+    String? serverFreePlan,
   }) {
+    if (!enforced && st.readOnly) {
+      return EntitlementState(
+        plan: serverFreePlan,
+        features: const {},
+        quotas: const {},
+        status: kStatusFreeLegacy,
+        verified: true,
+        trial: trial,
+        token: token,
+        enforced: false,
+        rights: rights,
+        allowedActions: rights.allowedActions,
+        serverFreePlan: serverFreePlan,
+      );
+    }
     final g = st.grant == null ? null : rights.grants[st.grant!];
     final m = g is Map ? g : const {};
     final rawFeatures = m['features'];
@@ -183,7 +217,8 @@ class EntitlementState {
     final quotas = <String, dynamic>{
       if (rawQuotas is Map)
         for (final e in rawQuotas.entries)
-          if (e.key is String && e.value is num) e.key as String: st.readOnly ? 0 : (e.value as num).toInt(),
+          if (e.key is String && e.value is num)
+            e.key as String: st.readOnly && kSendingQuotas.contains(e.key) ? 0 : (e.value as num).toInt(),
     };
     return EntitlementState(
       plan: st.plan,
@@ -199,8 +234,10 @@ class EntitlementState {
       endsAt: _instant(st.endsAt),
       trial: trial,
       token: token,
+      enforced: enforced,
       rights: rights,
       allowedActions: rights.allowedActions,
+      serverFreePlan: serverFreePlan,
     );
   }
 }
@@ -223,6 +260,18 @@ List<String> _strings(Object? v) => [
           if (x is String) x,
     ];
 
+/// Protected header of a compact JWS (NOT verified: only to read `kid`); null when malformed.
+Map<String, dynamic>? _jwsHeader(String token) {
+  final parts = token.split('.');
+  if (parts.length != 3) return null;
+  try {
+    final h = jsonDecode(utf8.decode(Ed25519Verifier.b64(parts[0])));
+    return h is Map ? Map<String, dynamic>.from(h) : null;
+  } on FormatException {
+    return null;
+  }
+}
+
 class EntitlementsService extends ChangeNotifier {
   EntitlementsService(this._db);
 
@@ -232,29 +281,58 @@ class EntitlementsService extends ChangeNotifier {
   /// Verified payload of the token; null when absent or invalid.
   Map<String, dynamic>? _claims;
   List<int>? _publicKey;
+  String? _keyId;
   DateTime? _lastServerTime;
+
+  /// Token for which the public key was fetched again after a failed verification (B1: conclude only after it).
+  String? _refreshTriedFor;
+  String? _freePlan;
 
   static const _kEnt = 'entitlements';
   static const _kKey = 'params.public_key';
+  static const _kKeyId = 'params.public_key_kid';
   static const _kServerTime = 'last_server_time';
+  static const _kFreePlan = 'entitlements.server_free_plan';
 
   /// State at [effectiveNow], evaluated at each read: a trial that ends while the app is open is read-only at once.
   EntitlementState get state => _compute(effectiveNow());
   bool has(String feature) => state.has(feature);
   List<int>? get publicKey => _publicKey;
 
+  /// The token cannot be verified yet and fetching the public key again may change that: key not cached, or the kid of
+  /// the token differs from the cached key (rotation) and no refresh was tried for this token. The sync engine then
+  /// calls `GET /params/public-key` and [setPublicKey]; until then the state is [TokenStatus.unsynced], never absent.
+  bool get needsKeyRefresh {
+    final token = _raw?['token'];
+    if (token is! String || _claims != null) return false;
+    if (_publicKey == null) return true;
+    if (_refreshTriedFor == token) return false;
+    final header = _jwsHeader(token);
+    if (header == null) return false;
+    final kid = header['kid'];
+    return kid is! String || kid != _keyId;
+  }
+
   Future<void> load() async {
     final key = await _db.getKv(_kKey);
     if (key != null) _publicKey = Ed25519Verifier.b64(key);
+    _keyId = await _db.getKv(_kKeyId);
     final st = await _db.getKv(_kServerTime);
     if (st != null) _lastServerTime = DateTime.tryParse(st)?.toUtc();
+    _freePlan = await _db.getKv(_kFreePlan);
     _raw = await _db.getKvJson(_kEnt);
     await _recompute();
   }
 
-  Future<void> setPublicKey(List<int> key) async {
+  /// Caches the platform public key and its [kid] (`GET /params/public-key`; null when unknown). Counts as the key
+  /// refresh of a token that failed to verify.
+  Future<void> setPublicKey(List<int> key, {String? kid}) async {
+    final token = _raw?['token'];
+    if (token is String && _claims == null) _refreshTriedFor = token;
     _publicKey = key;
+    _keyId = kid;
     await _db.setKv(_kKey, Ed25519Verifier.b64UrlNoPad(key));
+    await _db.setKv(_kKeyId, kid);
     await _recompute();
   }
 
@@ -277,9 +355,15 @@ class EntitlementsService extends ChangeNotifier {
   Future<void> update(Map<String, dynamic>? entitlements) async {
     _raw = entitlements;
     await _db.setKvJson(_kEnt, entitlements);
+    final plan = entitlements?['plan'];
+    if (entitlements?['status'] == kStatusFreeLegacy && plan is String && plan != _freePlan) {
+      _freePlan = plan;
+      await _db.setKv(_kFreePlan, plan);
+    }
     await _recompute();
   }
 
+  /// Logout: the rights of the account are erased (the free plan name of the server is kept: not personal).
   Future<void> clear() async {
     _raw = null;
     _claims = null;
@@ -297,10 +381,27 @@ class EntitlementsService extends ChangeNotifier {
     notifyListeners();
   }
 
+  EntitlementState _unsyncedState([Object? plan]) => EntitlementState(
+        plan: plan is String ? plan : _freePlan,
+        features: const {},
+        quotas: const {},
+        status: kStatusUnsynced,
+        verified: false,
+        token: TokenStatus.unsynced,
+        serverFreePlan: _freePlan,
+      );
+
   EntitlementState _compute(DateTime now) {
-    if (_raw == null) return EntitlementState.unsynced;
+    final raw = _raw;
+    if (raw == null) return _unsyncedState();
     final c = _claims;
-    if (c == null) return EntitlementState.none;
+    if (c == null) {
+      // B1: a view without the v2 markers comes from a server without the trial: never read-only, nothing unlocked.
+      final rawV2 = raw.containsKey('read_only') || raw.containsKey('grants');
+      if (!rawV2) return _legacyUnverified(raw);
+      if (needsKeyRefresh) return _unsyncedState(raw['plan']);
+      return EntitlementState.none;
+    }
     final exp = _claimTime(c['exp']);
     final token = exp != null && !now.isBefore(exp) ? TokenStatus.expired : TokenStatus.valid;
     final isV2 = c['v']?.toString() == '2' || c.containsKey('grants');
@@ -337,7 +438,26 @@ class EntitlementsService extends ChangeNotifier {
       targets: const [engine.WriteTarget(null, owned: true, action: '')],
       allowedActions: rights.allowedActions,
     ).single.state!;
-    return EntitlementState.fromRule(st, rights: rights, token: token, trial: trial);
+    // M3: absent claim = off (the version gate MS-05 makes every client read it before TRIAL_ENFORCEMENT=on).
+    final enforced = c['enforcement'] == 'on';
+    return EntitlementState.fromRule(st, rights: rights, token: token, trial: trial, enforced: enforced, serverFreePlan: _freePlan);
+  }
+
+  /// A former view whose token is missing or not verifiable (B1): rights of a server without the trial, never
+  /// read-only, no feature unlocked (unsigned), plan and status as the server returned them (display only).
+  EntitlementState _legacyUnverified(Map<String, dynamic> raw) {
+    final plan = raw['plan'];
+    final status = raw['status'];
+    return EntitlementState(
+      plan: plan is String ? plan : _freePlan,
+      features: const {},
+      quotas: const {},
+      status: status is String ? status : kStatusFreeLegacy,
+      verified: false,
+      token: needsKeyRefresh ? TokenStatus.unsynced : TokenStatus.absent,
+      legacy: true,
+      serverFreePlan: _freePlan,
+    );
   }
 
   /// Former shape (claims v1 `plan`, `features`, `quotas`, `expires_at`, `grace_until`, possibly nested under
@@ -359,7 +479,7 @@ class EntitlementsService extends ChangeNotifier {
     final over = status == kStatusFreeLegacy && !free;
     final quotas = ent['quotas'];
     return EntitlementState(
-      plan: over ? null : ent['plan']?.toString(),
+      plan: over ? _freePlan : ent['plan']?.toString(),
       features: over ? const {} : _strings(ent['features']).toSet(),
       quotas: !over && quotas is Map ? Map<String, dynamic>.from(quotas) : const {},
       status: status,
@@ -368,6 +488,8 @@ class EntitlementsService extends ChangeNotifier {
       graceUntil: grace,
       token: token,
       legacy: true,
+      enforced: false,
+      serverFreePlan: _freePlan,
     );
   }
 }

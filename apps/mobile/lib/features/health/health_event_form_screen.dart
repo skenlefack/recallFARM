@@ -151,11 +151,11 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
     final msg = context.tr('act_saved');
     final costMinor = int.tryParse(_cost.text.replaceAll(RegExp(r'[^0-9]'), ''));
 
-    String? stockMovementId;
+    Map<String, dynamic>? stockMovement;
     if (_canStock && _consume && _stockItem != null) {
       final qty = double.tryParse(_qty.text.replaceAll(',', '.')) ?? 1;
       final item = res.get('stock_item', _stockItem!);
-      final m = await repo.saveStockMovement({
+      stockMovement = {
         'id': Ids.newId(),
         'farm_id': farmId,
         'item_id': _stockItem,
@@ -166,8 +166,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
         'subject_type': s.subjectType,
         'subject_id': s.id,
         'notes': 'health_event',
-      });
-      stockMovementId = m['id'].toString();
+      };
     }
 
     final fields = <String, dynamic>{
@@ -182,13 +181,17 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
       if (_eggsUntil != null) 'withdrawal_eggs_until': _eggsUntil,
       if (costMinor != null && currency != null) 'cost': {'amount_minor': costMinor, 'currency': currency},
       if (_by.text.trim().isNotEmpty) 'performed_by': _by.text.trim(),
-      if (stockMovementId != null) 'stock_movement_id': stockMovementId,
       'param_version': res.paramVersion,
     };
     final r = _reminder;
     if (r != null) {
-      await actions.confirm(r, extra: fields);
+      // « Fait » (MS-02): in read-only the stock consumption is skipped, the confirmation still passes.
+      await actions.confirm(r, extra: fields, stockMovement: stockMovement);
     } else {
+      if (stockMovement != null) {
+        final m = await repo.saveStockMovement(stockMovement);
+        fields['stock_movement_id'] = m['id'].toString();
+      }
       await repo.saveHealthEvent(farmId, {
         'id': Ids.newId(),
         'subject_type': s.subjectType,

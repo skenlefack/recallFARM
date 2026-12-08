@@ -21,9 +21,9 @@ abstract final class WriteActions {
   static const reminderDone = 'rappel_fait';
 }
 
-/// Account actions outside the farm data, always allowed in read-only (`x-read-only-policy.allowed_writes`): export,
-/// account deletion and its withdrawal, consents, profile, payment, leaving an organisation.
-enum AccountAction { export, deleteAccount, cancelRequest, consents, profile, payment, leaveOrganisation }
+/// `x-read-only-policy.allowed_actions` of the contract (enumeration of EntitlementsView.allowed_actions): used only
+/// while the packs of the active farm are not resolved yet, so that « Fait » never depends on loading them (B1).
+const List<String> kContractReadOnlyActions = [WriteActions.reminderDone];
 
 /// Decision for one write.
 @immutable
@@ -72,6 +72,8 @@ WriteCheck decideWrite(
     return WriteCheck(allowed: true, scope: 'serveur', readOnly: false, status: s.status);
   }
   if (s.legacy) return WriteCheck(allowed: true, scope: 'compte', readOnly: false, status: s.status);
+  // M3: rights of a server whose TRIAL_ENFORCEMENT is off (signed claim `enforcement` not "on"): never read-only.
+  if (!s.enforced) return WriteCheck(allowed: true, scope: 'compte', readOnly: false, status: s.status);
   final actions = {...s.allowedActions, ...packAllowedActions};
   final r = s.rights;
   if (r == null) {
@@ -121,9 +123,11 @@ class WriteGate {
   final String? Function() _userId;
   final List<String> Function() _packActions;
 
-  /// `read_only_allowed_actions` of the `entitlement_policy` objects of [res] (none while the packs load).
-  static List<String> policyActions(Resolution? res) => [
-        if (res != null)
+  /// `read_only_allowed_actions` of the `entitlement_policy` objects of [res]; while the packs load ([res] null), the
+  /// enumeration of the contract ([kContractReadOnlyActions]).
+  static List<String> policyActions(Resolution? res) => res == null
+      ? kContractReadOnlyActions
+      : [
           for (final p in res.ofKind('entitlement_policy'))
             if (p['read_only_allowed_actions'] is List)
               for (final a in p['read_only_allowed_actions'] as List)
@@ -157,8 +161,4 @@ class WriteGate {
     final c = await check(farmId: farmId, action: action);
     if (!c.allowed) throw ReadOnlyException(c);
   }
-
-  /// Export, account deletion, consents, profile, payment, leaving an organisation: always allowed (D-11 point 4,
-  /// `x-read-only-policy.allowed_writes`). Screens never lock them.
-  bool allowsAccountAction(AccountAction action) => true;
 }

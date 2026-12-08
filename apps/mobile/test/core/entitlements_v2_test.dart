@@ -92,7 +92,8 @@ void main() {
       expect(s.readOnlySince!.isAtSameMomentAs(DateTime.fromMillisecondsSinceEpoch(graceEnd.millisecondsSinceEpoch, isUtc: true)), isTrue);
       expect(s.plan, 'pro');
       expect(e.has('genealogie'), isTrue, reason: 'screens stay readable in read-only (x-entitlement-token)');
-      expect(s.quotas.values.every((q) => q == 0), isTrue, reason: 'read-only: sending quotas at 0');
+      expect(s.quotas['sms_per_month'], 0, reason: 'read-only: sending quotas at 0 (m2)');
+      expect(s.quotas['farms'], 3, reason: 'read-only: the other quotas are kept (m2)');
       expect(s.planKey, 'plan_pro');
     });
 
@@ -186,35 +187,70 @@ void main() {
       expect(e.state.status, 'actif');
     });
 
-    test('absent token after a sync: read-only, no paid feature', () async {
+    /// A view of a v2 server (EntitlementsView carries read_only and grants).
+    Map<String, dynamic> v2view([Object? token]) => {'read_only': false, 'grants': const [], 'plan': 'pro', if (token != null) 'token': token};
+
+    test('absent token in a v2 view after a sync: read-only, no paid feature', () async {
       final e = EntitlementsService(db);
-      await e.setPublicKey(pub);
-      await e.update({'status': 'actif', 'plan': 'pro', 'features': ['genealogie']});
+      await e.setPublicKey(pub, kid: 'k1');
+      await e.update({...v2view(), 'status': 'actif', 'features': ['genealogie']});
       expect(e.state.token, TokenStatus.absent);
       expect(e.state.readOnly, isTrue);
       expect(e.state.verified, isFalse);
       expect(e.has('genealogie'), isFalse, reason: 'unsigned fields never give a feature');
+      expect(e.needsKeyRefresh, isFalse, reason: 'no token: nothing to verify again');
     });
 
-    test('signature by another key, altered payload, malformed: absent, never expired', () async {
-      final other = await Ed25519().newKeyPair();
-      final good = await jws(claimsV2(grants: [grant()]), pair);
+    test('altered payload under the cached kid, or a malformed token: absent at once, never expired', () async {
+      final good = await jws(claimsV2(grants: [grant()]), pair, kid: 'k1');
       final parts = good.split('.');
       final forged = base64Url.encode(utf8.encode(jsonEncode(claimsV2(grants: [grant(features: const ['*'])])))).replaceAll('=', '');
       final e = EntitlementsService(db);
-      await e.setPublicKey(pub);
-      for (final bad in [await jws(claimsV2(grants: [grant()]), other), '${parts[0]}.$forged.${parts[2]}', 'a.b', '', 'x.y.z.w']) {
-        await e.update({'token': bad});
+      await e.setPublicKey(pub, kid: 'k1');
+      for (final bad in ['${parts[0]}.$forged.${parts[2]}', 'a.b', '', 'x.y.z.w', '!!!.???.***']) {
+        await e.update(v2view(bad));
         expect(e.state.token, TokenStatus.absent, reason: bad);
         expect(e.state.readOnly, isTrue, reason: bad);
         expect(e.has('genealogie'), isFalse, reason: bad);
+        expect(e.needsKeyRefresh, isFalse, reason: bad);
       }
     });
 
-    test('token without the public key yet: absent until the key arrives, then valid', () async {
+    test('B1(3) kid of the token different from the cached key: key refresh first, then valid with the new key', () async {
+      final rotated = await Ed25519().newKeyPair();
+      final rotatedPub = (await rotated.extractPublicKey()).bytes;
       final e = EntitlementsService(db);
-      await e.update({'token': await jws(claimsV2(grants: [grant()]), pair)});
+      await e.setPublicKey(pub, kid: 'k1');
+      await e.update(v2view(await jws(claimsV2(grants: [grant()]), rotated, kid: 'k2')));
+      expect(e.needsKeyRefresh, isTrue);
+      expect(e.state.token, TokenStatus.unsynced, reason: 'never concluded absent before the key is fetched again');
+      expect(e.state.readOnly, isFalse);
+      expect(e.has('genealogie'), isFalse);
+      await e.setPublicKey(rotatedPub, kid: 'k2');
+      expect(e.needsKeyRefresh, isFalse);
+      expect(e.state.token, TokenStatus.valid);
+      expect(e.has('genealogie'), isTrue);
+    });
+
+    test('B1(3) kid different and the refreshed key still refuses it: absent after the refresh', () async {
+      final other = await Ed25519().newKeyPair();
+      final e = EntitlementsService(db);
+      await e.setPublicKey(pub, kid: 'k1');
+      await e.update(v2view(await jws(claimsV2(grants: [grant()]), other, kid: 'k9')));
+      expect(e.state.token, TokenStatus.unsynced);
+      await e.setPublicKey(pub, kid: 'k1'); // the server still serves k1
+      expect(e.needsKeyRefresh, isFalse);
       expect(e.state.token, TokenStatus.absent);
+      expect(e.state.readOnly, isTrue);
+    });
+
+    test('B1(1) token without the public key yet: unsynced (writable, no paid feature), never none; valid when the key arrives', () async {
+      final e = EntitlementsService(db);
+      await e.update(v2view(await jws(claimsV2(grants: [grant()]), pair)));
+      expect(e.state.token, TokenStatus.unsynced);
+      expect(e.state.readOnly, isFalse);
+      expect(e.has('genealogie'), isFalse);
+      expect(e.needsKeyRefresh, isTrue);
       await e.setPublicKey(pub);
       expect(e.state.token, TokenStatus.valid);
       expect(e.state.status, 'actif');
@@ -232,6 +268,77 @@ void main() {
   });
 
   group('compatibilite : serveur a l\'ancienne forme (TRIAL_ENFORCEMENT=off)', () {
+    test('B1 current server (v1 token, status gratuit) and no public key cached: writable, plan of the server', () async {
+      final e = EntitlementsService(db);
+      await e.update({
+        'plan': 'decouverte',
+        'status': 'gratuit',
+        'features': ['carnet'],
+        'expires_at': null,
+        'grace_until': null,
+        'token': await jws({'plan': 'decouverte', 'features': ['carnet'], 'expires_at': null}, pair, kid: 'k1'),
+      });
+      expect(e.state.readOnly, isFalse, reason: 'never aucun_droit with the server of today');
+      expect(e.state.plan, 'decouverte', reason: 'm3: the plan returned by the server');
+      expect(e.has('carnet'), isFalse, reason: 'unverified: no feature');
+      expect(e.needsKeyRefresh, isTrue);
+      await e.setPublicKey(pub, kid: 'k1');
+      expect(e.state.legacy, isTrue);
+      expect(e.has('carnet'), isTrue);
+    });
+
+    test('B1(2) former view without token, or with a token the key refuses: unverified former shape, never read-only', () async {
+      final other = await Ed25519().newKeyPair();
+      final e = EntitlementsService(db);
+      await e.setPublicKey(pub, kid: 'k1');
+      for (final view in [
+        {'plan': 'decouverte', 'status': 'gratuit', 'features': ['carnet']},
+        {'plan': 'pro', 'status': 'actif', 'token': await jws({'plan': 'pro', 'features': ['genealogie']}, other, kid: 'k1')},
+        {'plan': 'pro', 'status': 'actif', 'token': 'a.b'},
+      ]) {
+        await e.update(view);
+        expect(e.state.legacy, isTrue, reason: '$view');
+        expect(e.state.readOnly, isFalse, reason: '$view');
+        expect(e.state.verified, isFalse, reason: '$view');
+        expect(e.has('genealogie'), isFalse, reason: '$view');
+      }
+    });
+
+    test('B1(3) v1 token with a kid different from the cached key: refresh, then read', () async {
+      final rotated = await Ed25519().newKeyPair();
+      final e = EntitlementsService(db);
+      await e.setPublicKey(pub, kid: 'k1');
+      await e.update({'status': 'actif', 'token': await jws({'plan': 'pro', 'features': ['genealogie']}, rotated, kid: 'k2')});
+      expect(e.needsKeyRefresh, isTrue);
+      expect(e.state.readOnly, isFalse);
+      await e.setPublicKey((await rotated.extractPublicKey()).bytes, kid: 'k2');
+      expect(e.state.verified, isTrue);
+      expect(e.has('genealogie'), isTrue);
+    });
+
+    test('m3: after the grace, the free plan last returned by the server is shown', () async {
+      final e = await service({'plan': 'decouverte', 'features': ['carnet']}, extra: {'status': 'gratuit', 'plan': 'decouverte'});
+      expect(e.state.plan, 'decouverte');
+      await e.update({
+        'token': await jws({
+          'plan': 'pro',
+          'features': ['genealogie'],
+          'expires_at': iso(now.subtract(const Duration(days: 9))),
+          'grace_until': iso(now.subtract(const Duration(days: 2))),
+        }, pair)
+      });
+      expect(e.state.status, 'gratuit');
+      expect(e.state.plan, 'decouverte');
+      await e.clear();
+      expect(e.state.plan, 'decouverte', reason: 'unsynced (logout, fresh session): same server plan');
+    });
+
+    test('m3: fresh install, nothing ever returned by the server: no plan', () async {
+      final e = EntitlementsService(db);
+      await e.load();
+      expect(e.state.plan, isNull);
+    });
+
     test('v1 token of a free account (statut gratuit): writable, features of the token, legacy', () async {
       final e = await service(
         {'plan': 'decouverte', 'features': ['carnet', 'journal'], 'quotas': {'farms': 1}, 'expires_at': null, 'grace_until': null, 'sub': 'u1'},
@@ -291,6 +398,40 @@ void main() {
       final e = await service({'plan': 'pro', 'features': ['genealogie'], 'exp': secs(now.subtract(const Duration(days: 1)))});
       expect(e.state.token, TokenStatus.expired);
       expect(e.state.status, 'actif', reason: 'v1 without expires_at: no end');
+    });
+  });
+
+  group('M3 : revendication signee enforcement', () {
+    for (final enforcement in ['off', null]) {
+      test('enforcement ${enforcement ?? 'absent'}: never read-only (free like the server), even after the grace offline', () async {
+        final e = await service(claimsV2(
+          grants: [grant(expires: now.subtract(const Duration(days: 9)), grace: now.subtract(const Duration(days: 2)))],
+          farms: [
+            {'farm_id': 'f1', 'grants': [0]}
+          ],
+          enforcement: enforcement,
+        ));
+        final s = e.state;
+        expect(s.enforced, isFalse);
+        expect(s.readOnly, isFalse);
+        expect(s.status, 'gratuit');
+        expect(s.features, isEmpty, reason: 'paid features end with the grace, like the server off');
+        expect(s.forFarm('f1').readOnly, isFalse);
+        expect(s.forFarm('f1').status, 'gratuit');
+      });
+    }
+
+    test('enforcement off with a live grant: the rule is shown as is (essai)', () async {
+      final e = await service(claimsV2(grants: [grant(kind: 'essai', expires: now.add(const Duration(days: 2)))], enforcement: 'off'));
+      expect(e.state.status, 'essai');
+      expect(e.state.enforced, isFalse);
+      expect(e.has('genealogie'), isTrue);
+    });
+
+    test('enforcement on: read-only by the rule', () async {
+      final e = await service(claimsV2(grants: [grant(kind: 'essai', expires: now.subtract(const Duration(days: 1)))]));
+      expect(e.state.enforced, isTrue);
+      expect(e.state.readOnly, isTrue);
     });
   });
 

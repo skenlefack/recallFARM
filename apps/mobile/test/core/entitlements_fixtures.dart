@@ -3,9 +3,10 @@ import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
 
 /// Signed entitlements tokens for the MS-01 and MS-02 tests (claims v2 of `x-entitlement-token`, contract 0.2.1).
-Future<String> jws(Map<String, dynamic> payload, SimpleKeyPair pair) async {
+/// [kid]: key id of the protected header (the server writes KeysService.kid).
+Future<String> jws(Map<String, dynamic> payload, SimpleKeyPair pair, {String? kid}) async {
   String b(List<int> x) => base64Url.encode(x).replaceAll('=', '');
-  final h = b(utf8.encode(jsonEncode({'alg': 'EdDSA', 'typ': 'JWT'})));
+  final h = b(utf8.encode(jsonEncode({'alg': 'EdDSA', 'typ': 'JWT', if (kid != null) 'kid': kid})));
   final p = b(utf8.encode(jsonEncode(payload)));
   final sig = await Ed25519().sign(ascii.encode('$h.$p'), keyPair: pair);
   return '$h.$p.${b(sig.bytes)}';
@@ -44,6 +45,7 @@ Map<String, dynamic> claimsV2({
   Map<String, dynamic>? trial,
   DateTime? exp,
   DateTime? serverTime,
+  String? enforcement = 'on',
 }) {
   final now = DateTime.now().toUtc();
   return {
@@ -60,6 +62,7 @@ Map<String, dynamic> claimsV2({
     'allowed_actions': allowed,
     'trial': trial,
     'server_time': iso(serverTime ?? now),
+    if (enforcement != null) 'enforcement': enforcement,
   };
 }
 

@@ -232,15 +232,26 @@ Contrat : `docs/contracts/inscription-essai.openapi.json` (`EntitlementsView`, `
 
 | Champ | Sens |
 |---|---|
-| `status` | `essai`, `actif`, `grace`, `lecture_seule` (règle MP-02) ; `gratuit` (serveur sans essai, ancienne forme) ; `provisoire` (rien reçu) |
+| `status` | `essai`, `actif`, `grace`, `lecture_seule` (règle MP-02) ; `gratuit` (serveur sans essai : ancienne forme, ou `enforcement` off) ; `provisoire` (rien de vérifiable) |
 | `readOnly`, `readOnlyReason`, `readOnlySince` | lecture seule du **compte** ; motif `essai_termine`, `abonnement_termine`, `aucun_droit` |
-| `plan`, `planKey` | formule du droit qui décide (null sans droit) ; `context.tr(state.planKey)` donne le libellé (`plan_none`) |
-| `features`, `has(f)`, `quotas` | fonctions et quotas **du droit signé** (aucune liste dans le code) ; quotas à 0 en lecture seule |
+| `plan`, `planKey` | formule du droit qui décide ; quand les droits retombent à la formule gratuite d'un serveur sans essai (ou rien de vérifiable), la dernière formule gratuite renvoyée par le serveur (`decouverte` aujourd'hui, gardée en kv) ; null si rien n'est connu ; `context.tr(state.planKey)` donne le libellé (`plan_none`) |
+| `features`, `has(f)`, `quotas` | fonctions et quotas **du droit signé** (aucune liste dans le code) ; en lecture seule, seuls les quotas d'envoi (`kSendingQuotas`) passent à 0 |
 | `endsAt`, `expiresAt`, `graceUntil` | fin de la phase en cours ; échéance et grâce du droit |
 | `trial` | `TrialInfo(expiresAt, lastDay, timezone)` : « Essai gratuit jusqu'au {lastDay} inclus » (date du pays, jamais recalculée ici) |
-| `token` | `valid`, `expired` (signature bonne, `exp` passé : droits lus, lecture seule par la règle, écrans consultables), `absent` (absent, signature invalide ou clé inconnue : lecture seule, aucune fonction), `unsynced` (rien reçu : le serveur décide ; MS-04 bornera le compte provisoire) |
-| `legacy` | jeton v1 ou statut signé `gratuit` (TRIAL_ENFORCEMENT=off) : jamais lecture seule, fonctions du jeton tant que la phase payée dure |
+| `token` | `valid` ; `expired` (signature bonne, `exp` passé : droits lus, règle appliquée, écrans consultables) ; `absent` (vue v2 dont le jeton manque ou ne se vérifie pas avec la bonne clé : lecture seule, aucune fonction) ; `unsynced` (rien de vérifiable : rien reçu, clé publique pas encore en cache, ou clé en cours de relecture : écriture permise, aucune fonction payante ; MS-04 bornera le compte provisoire) |
+| `legacy` | serveur sans essai : jeton v1, statut signé `gratuit`, ou vue sans marqueur v2 (`read_only`, `grants`) même non vérifiée : jamais lecture seule, fonctions seulement si le jeton est vérifié et la phase payée en cours |
+| `enforced` | revendication signée `enforcement` = `"on"` ; `"off"` ou absente : jamais lecture seule (après la grâce : formule gratuite, comme le serveur) |
 | `forFarm(farmId, owned:)` | état des droits qui gouvernent une ferme (un vétérinaire sans abonnement voit les fonctions de la ferme du client) |
+
+**Clé publique (B1)** : `GET /params/public-key` donne la clé et son `kid` (`ParamsRepository.fetchPublicKeyInfo`,
+`setPublicKey(key, kid:)`). Après `GET /me`, si le jeton ne se vérifie pas et que la clé manque ou que le `kid` du jeton
+diffère de celui en cache (rotation), `needsKeyRefresh` est vrai et la synchro relit la clé une fois avant de conclure
+`absent` ; un échec est journalisé et l'état reste `unsynced` jusqu'au cycle suivant.
+
+**Horloge reculée** : « maintenant » vaut au moins la dernière heure serveur vue (en-tête `Date`, `server_time` signé) ;
+reculer l'horloge du téléphone ne prolonge ni l'essai ni la grâce. Risque restant : un téléphone qui n'a jamais vu
+l'heure du serveur après la fin de ses droits garde l'heure de l'appareil (borne basse seulement ; le serveur refuse
+ou retient à la synchro).
 
 **Porte d'écriture (`writeGateProvider`, `lib/core/entitlements/write_gate.dart`)** :
 
@@ -252,7 +263,6 @@ final done = gate.checkFarm(farm, userId: session.userId, action: WriteActions.r
 if (!c.allowed) { /* bandeau + bouton inactif, texte context.tr('read_only_blocked') */ }
 // Par identifiant (lit le propriétaire dans la base locale) :
 final c2 = await gate.check(farmId: id);
-gate.allowsAccountAction(AccountAction.export); // toujours true : export, suppression, consentements, profil, paiement, départ
 ```
 
 - `WriteCheck` : `allowed`, `scope` (`ferme` = droits de la ferme du jeton, `compte` = droits du compte, `serveur` =
@@ -260,17 +270,22 @@ gate.allowsAccountAction(AccountAction.export); // toujours true : export, suppr
 - Règle (annexe C) : ferme présente dans le jeton : ses droits ; absente et possédée (créée hors ligne, ou sans
   propriétaire connu) : droits du compte ; absente et non possédée (`farms_truncated`, ferme partagée récente) : permis
   localement ; sans ferme (création de ferme) : droits du compte. Permis si pas en lecture seule, ou si l'action est
-  dans `allowed_actions` du jeton **ou** `entitlement_policy.read_only_allowed_actions` des packs de la résolution
-  (global.core embarqué : `rappel_fait`), d'où « Fait » toujours permis.
+  dans `allowed_actions` du jeton **ou** `entitlement_policy.read_only_allowed_actions` des packs de la résolution ;
+  tant que la résolution n'est pas chargée, l'énumération du contrat (`kContractReadOnlyActions` = `rappel_fait`) :
+  « Fait » ne dépend jamais du chargement des packs.
+- Hors porte, toujours permis (`x-read-only-policy.allowed_writes`, aucune API à appeler) : export, suppression du
+  compte et sa rétractation, consentements, profil, paiement, départ d'une organisation ; acquittement et résolution
+  d'alerte (sécurité des animaux, décision m11 : actions en file de `alert_actions.dart`, laissées permises).
 - **Dépôts** : `FarmRepository` (fourni par `repositoryProvider`) passe chaque écriture par la porte de sa ferme
   (`saveFarm`, `saveSubject`, `saveDailyLog`, `saveHealthEvent`, `saveTask`, `completeTask`, `saveSale`,
   `saveExpense`, `saveStockMovement`) : refus = `ReadOnlyException` (`check`, `messageKey = read_only_blocked`),
-  **rien n'est écrit ni mis en file**. L'acte qui ferme un rappel passe `action: WriteActions.reminderDone`
-  (`ReminderActions.confirm` le fait). Non couverts par la porte : les reports et annulations locaux de rappel (kv) et
-  les actions en file (`queueAction` : acquittement d'alerte, report, annulation) : le serveur les retient (MS-06) ;
-  les écrans doivent verrouiller ces boutons avec `checkFarm` (ME-01).
-- Écrans (ME-01) : attraper `ReadOnlyException` autour des enregistrements ; dans le formulaire d'acte ouvert depuis
-  un rappel, la consommation de stock est une saisie ordinaire : la masquer en lecture seule, sinon « Fait » échoue.
+  **rien n'est écrit ni mis en file**.
+- **Rappels** (`lib/core/data/reminder_writes.dart`, appelé par `ReminderActions`) : `confirm` (« Fait ») enregistre
+  l'acte avec l'action `rappel_fait` ; une consommation de stock passée en `stockMovement` n'est enregistrée (et liée par
+  `stock_movement_id`) que si la ferme est en écriture, sinon elle est ignorée et la confirmation passe ; `snooze` et
+  `cancel` sont des saisies ordinaires : `ReadOnlyException` en lecture seule, ni report local ni appel en file.
+- Écrans (ME-01) : attraper `ReadOnlyException` autour des enregistrements, verrouiller report et annulation avec
+  `checkFarm`, masquer la consommation de stock du formulaire d'acte en lecture seule (elle est déjà ignorée).
 
 ## 5. Écrans
 

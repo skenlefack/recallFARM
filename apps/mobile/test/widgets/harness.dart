@@ -271,7 +271,10 @@ class FakeEntitlements extends ChangeNotifier implements EntitlementsService {
   List<int>? get publicKey => key;
 
   @override
-  Future<void> setPublicKey(List<int> k) async => key = k;
+  Future<void> setPublicKey(List<int> k, {String? kid}) async => key = k;
+
+  @override
+  bool get needsKeyRefresh => false;
 
   @override
   Future<void> clear() async => cleared++;

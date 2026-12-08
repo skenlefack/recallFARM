@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/widgets.dart';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,12 +10,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/api/token_store.dart';
 import 'package:recallfarm/core/data/models.dart';
 import 'package:recallfarm/core/data/providers.dart';
+import 'package:recallfarm/core/data/reminder_writes.dart';
 import 'package:recallfarm/core/data/repository.dart';
 import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/entitlements/entitlements.dart';
 import 'package:recallfarm/core/entitlements/write_gate.dart';
 import 'package:recallfarm/core/params/resolution.dart';
 import 'package:recallfarm/core/session/session.dart';
+import 'package:recallfarm/features/health/reminder_actions.dart';
 
 import 'entitlements_fixtures.dart';
 import 'fake_secure_storage.dart';
@@ -26,6 +31,20 @@ const _me = 'u-me';
 const _own = 'f-own';
 const _client = 'f-client';
 const _unknown = 'f-unknown';
+
+ReminderView reminder({String? serverId, String kind = 'protocole', String subject = 's'}) => ReminderView(
+      key: '$subject:2',
+      subjectType: 'batch',
+      subjectId: subject,
+      subjectName: 'Chair',
+      step: '2',
+      disease: 'newcastle',
+      dueDate: '2026-12-08',
+      status: 'aujourdhui',
+      priority: 'normale',
+      kind: kind,
+      serverId: serverId,
+    );
 
 /// The policy of the bundled global.core pack (entitlement_policy), as a resolution.
 Resolution bundledPolicy() {
@@ -123,11 +142,24 @@ void main() {
       expect((await repo.farms()).map((f) => f.id), containsAll([_own, _client]));
     });
 
-    test('export and account deletion (and the other closed exceptions) are always allowed', () {
-      final gate = repo.gate!;
-      for (final a in AccountAction.values) {
-        expect(gate.allowsAccountAction(a), isTrue, reason: a.name);
-      }
+    test('M1 snooze and cancel are ordinary writes: refused, no override, nothing queued', () async {
+      final w = ReminderWrites(repo, db);
+      final r = reminder(serverId: 'r1');
+      await expectLater(w.snooze(_own, r, '2026-12-20'), throwsA(isA<ReadOnlyException>()));
+      await expectLater(w.cancel(_own, r, 'vendu'), throwsA(isA<ReadOnlyException>()));
+      expect(await repo.reminderOverrides(), isEmpty);
+      expect(await db.pendingActions(), isEmpty);
+    });
+
+    test('M2 « Fait » with a stock consumption: the consumption is skipped, the confirmation passes and is queued', () async {
+      final w = ReminderWrites(repo, db);
+      final saved = await w.confirm(_own, reminder(serverId: 'r1'), {'id': 'ev1', 'subject_id': 's', 'event_type': 'vaccination', 'protocol_step': '2'},
+          stockMovement: {'id': 'sm1', 'farm_id': _own, 'quantity': 1, 'direction': 'sortie'});
+      expect(await db.get('stock_movements', 'sm1'), isNull);
+      expect(saved.data.containsKey('stock_movement_id'), isFalse);
+      expect(await db.get('health_events', 'ev1'), isNotNull);
+      expect((await db.pendingActions()).single.payload['path'], '/reminders/r1/confirm');
+      expect((await repo.reminderOverrides())['s:2']?['confirmed_on'], isNotNull);
     });
   });
 
@@ -203,7 +235,8 @@ void main() {
   group('politique : jeton et pack', () {
     test('the bundled pack allows rappel_fait in read-only', () {
       expect(packActions, contains(WriteActions.reminderDone));
-      expect(WriteGate.policyActions(null), isEmpty);
+      expect(WriteGate.policyActions(null), kContractReadOnlyActions, reason: 'packs not resolved yet: the contract enumeration');
+      expect(kContractReadOnlyActions, [WriteActions.reminderDone]);
       expect(WriteGate.policyActions(Resolution.empty()), isEmpty);
     });
 
@@ -223,8 +256,15 @@ void main() {
   });
 
   group('etats du jeton', () {
-    test('absent token after a sync: read-only for entries, « fait » allowed by the pack', () async {
-      await ent.update({'status': 'actif'});
+    test('B1 former view without token or key (server of today): writable, never aucun_droit', () async {
+      await ent.update({'status': 'gratuit', 'plan': 'decouverte'});
+      final c = await repo.gate!.check(farmId: _own);
+      expect(c.allowed, isTrue);
+      expect(c.readOnly, isFalse);
+    });
+
+    test('absent token in a v2 view after a sync: read-only for entries, « fait » allowed by the pack', () async {
+      await ent.update({'status': 'actif', 'read_only': false, 'grants': const []});
       final c = await repo.gate!.check(farmId: _own);
       expect(c.allowed, isFalse);
       expect(c.scope, 'compte');
@@ -286,6 +326,92 @@ void main() {
     await expectLater(r.saveSale({'farm_id': _own, 'quantity': 1}), throwsA(isA<ReadOnlyException>()));
     final act = await r.saveHealthEvent(_own, {'subject_id': 's', 'event_type': 'vaccination'}, action: WriteActions.reminderDone);
     expect(await db.get('health_events', act.id), isNotNull, reason: '« fait » allowed by the pack policy of the resolution');
-    expect(container.read(writeGateProvider).allowsAccountAction(AccountAction.export), isTrue);
+  });
+
+  test('B1(4) « Fait » allowed while the resolution of the packs is not loaded (no token rights, no pack)', () async {
+    await ent.update({'read_only': true, 'grants': const []}); // v2 view without token: read-only
+    final session = AppSession(db, TokenStore(FakeSecureStorage()))..userId = _me;
+    final never = Completer<Resolution>();
+    final container = ProviderContainer(overrides: [
+      localDbProvider.overrideWithValue(db),
+      entitlementsProvider.overrideWith((ref) => ent),
+      sessionProvider.overrideWith((ref) => session),
+      resolutionProvider.overrideWith((ref) => never.future),
+    ]);
+    addTearDown(container.dispose);
+    expect(container.read(resolutionProvider).isLoading, isTrue);
+    final gate = container.read(writeGateProvider);
+    expect((await gate.check(farmId: _own, action: WriteActions.reminderDone)).allowed, isTrue);
+    expect((await gate.check(farmId: _own)).allowed, isFalse);
+  });
+
+  group('writable rights', () {
+    setUp(() => token(claimsV2(grants: [paid()], farms: [
+          {'farm_id': _own, 'grants': [0]}
+        ])));
+
+    test('M1 snooze and cancel write the override and queue the call', () async {
+      final w = ReminderWrites(repo, db);
+      await w.snooze(_own, reminder(serverId: 'r1'), '2026-12-20');
+      await w.cancel(_own, reminder(serverId: 'r2', subject: 't'), 'vendu');
+      final o = await repo.reminderOverrides();
+      expect(o['s:2']?['snoozed_until'], '2026-12-20');
+      expect(o['t:2']?['cancelled'], isTrue);
+      expect((await db.pendingActions()).map((a) => a.payload['path']), ['/reminders/r1/snooze', '/reminders/r2/cancel']);
+    });
+
+    test('M2 « Fait » with a stock consumption on a writable farm: the movement is saved and linked', () async {
+      final w = ReminderWrites(repo, db);
+      final saved = await w.confirm(_own, reminder(kind: 'manuel'), {'id': 'ev2', 'subject_id': 's', 'event_type': 'vaccination'},
+          stockMovement: {'id': 'sm2', 'farm_id': _own, 'quantity': 1, 'direction': 'sortie'});
+      expect(await db.get('stock_movements', 'sm2'), isNotNull);
+      expect(saved.data['stock_movement_id'], 'sm2');
+      expect(await db.pendingActions(), isEmpty, reason: 'no server reminder: nothing queued');
+      expect((await repo.reminderOverrides())['s:2']?['confirmed_on'], isNotNull);
+    });
+  });
+
+  test('M3 enforcement off: every write allowed even with read-only rights', () async {
+    await token(claimsV2(grants: [trialOver()], farms: [
+      {'farm_id': _own, 'grants': [0]}
+    ], enforcement: 'off'));
+    final c = await repo.gate!.check(farmId: _own);
+    expect(c.allowed, isTrue);
+    expect(c.readOnly, isFalse);
+    await repo.saveSale({'farm_id': _own, 'quantity': 1});
+    await token(claimsV2(grants: [trialOver()], enforcement: null));
+    expect((await repo.gate!.check(farmId: _own)).allowed, isTrue, reason: 'absent claim = off');
+  });
+
+  testWidgets('M2 end to end: ReminderActions.confirm from a screen in read-only, with a stock consumption', (t) async {
+    late WidgetRef widgetRef;
+    final session = AppSession(db, TokenStore(FakeSecureStorage()))
+      ..userId = _me
+      ..farmId = _own;
+    await t.runAsync(() => token(claimsV2(grants: [trialOver()], farms: [
+          {'farm_id': _own, 'grants': [0]}
+        ])));
+    await t.pumpWidget(ProviderScope(
+      overrides: [
+        localDbProvider.overrideWithValue(db),
+        entitlementsProvider.overrideWith((ref) => ent),
+        sessionProvider.overrideWith((ref) => session),
+        resolutionProvider.overrideWith((ref) async => bundledPolicy()),
+      ],
+      child: Consumer(builder: (context, ref, _) {
+        widgetRef = ref;
+        return const SizedBox();
+      }),
+    ));
+    final saved = await t.runAsync(() => ReminderActions(widgetRef).confirm(reminder(serverId: 'r9'),
+        extra: {'product': 'Vaccin'}, stockMovement: {'id': 'sm9', 'farm_id': _own, 'quantity': 1, 'direction': 'sortie'}));
+    await t.runAsync(() async {
+      expect(await db.get('health_events', saved!.id), isNotNull);
+      expect(saved.data['product'], 'Vaccin');
+      expect(saved.data['protocol_step'], '2');
+      expect(await db.get('stock_movements', 'sm9'), isNull);
+      expect((await db.pendingActions()).single.payload['path'], '/reminders/r9/confirm');
+      await expectLater(ReminderActions(widgetRef).snooze(reminder(serverId: 'r9'), '2026-12-20'), throwsA(isA<ReadOnlyException>()));
+    });
   });
 }
