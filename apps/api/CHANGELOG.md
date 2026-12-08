@@ -1,5 +1,84 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 2, inscription du site (D-13, branche feat/P1.4-v2-elevage)
+
+### Ajouts
+- `POST /v1/auth/register`, `POST /v1/auth/email/verify`, `POST /v1/auth/email/resend` (BE-MDP-07, `users/signup.*`) : inscription par mot de passe et lien
+  e-mail, aucun SMS, aucune session. 202 identique que le numero ou l'adresse existent ou non ; 429 SIGNUP-RATE seulement par IP, prefixe ou budget
+  d'e-mails (SIG-L08 a L12), silence 202 pour les limites par identifiant (SIG-L01 a L07) ; 422 avant tout compteur. Le compte est cree au clic
+  (`phone_verified_at` nul, `email_verified_at` pose), consentements `channel = web`, essai dans la meme transaction (port `TRIAL_STARTER`).
+  Purge des demandes a 24 h (`RetentionService.purgeSignupRequests`, toutes les heures).
+- `GET /v1/countries` et `GET /v1/legal/texts` (BE-08, `users/public-catalog.controller.ts`, `users/legal-texts.ts`).
+- `DELETE /v1/me` accepte `{ password }` (BE-MDP-08a) : obligatoire pour un compte avec mot de passe (403 AUTH-CURRENT-PASSWORD, limite AUTH-L06) ;
+  `otp_code` n'est plus obligatoire dans le schema (reste exige pour un compte sans mot de passe).
+- `POST /v1/me/consents` accepte `channel = web` (BE-04). `GET /v1/me` rend `email_verified`.
+- `POST /v1/auth/otp/verify` demande l'essai (`startTrial`, source `otp_verify`) a la creation d'un compte et a la premiere verification d'un compte
+  invite ou importe (BE-02).
+- Branchement (feat/P1.4-v2-branchement) : `UsersModule` lie `TRIAL_STARTER` au `TrialService` de BB-01 (`useExisting`) ; otp/verify et email/verify
+  ecrivent maintenant le vrai essai (`trial_grants.source` otp_verify / email_verify) et le demarrage en production n'est plus refuse (BE-02).
+  Harnais e2e `sec-paiement-boot` : option `loginWithoutTrial` pour les suites qui demarrent l'essai elles-memes.
+- `POST /v1/me/trial` (BE-09, Q-SEC01-01, `users/me-trial.*`, operation `Trial_start` du fragment inscription-essai 0.4.0) : `startTrial(user, 'me_trial')`
+  en transaction ; 201 essai demarre, 200 essai deja en cours (idempotent), 409 CONFLICT SIGNUP-TRIAL-USED, 422 BUSINESS_RULE TRIAL-UNAVAILABLE
+  (`details.reason`), 500 si le poivre manque (journalise), 429 au-dela de 10 appels par heure et par compte (KvService, cle `metrial:<compte>`).
+  Reponse `EntitlementsView` avec jeton v2 neuf. Permis en lecture seule. `openapi.json` : operation et schemas fusionnes depuis le fragment.
+
+### Corrige apres les revues de 386ee98 (R-1/B1, A1 a A4, mineurs ; branche feat/P1.4-v2-branchement)
+- R-1/B1 (Q-MDP-01bis, PO 2026-12-08) : le filtre des SMS et WhatsApp vers un numero non prouve ne vise plus que les comptes du SITE (`isSiteAccount`,
+  `src/common/site-account.ts`) ; les eleveurs importes ou invites (sans preuve, souvent sans smartphone) recoivent de nouveau leurs rappels et les reponses a leurs SMS.
+- A1 : `email/verify` confirmer reserve l'essai du mot de passe AVANT scrypt (`email_attempts < 5`, atomique) : jamais plus de 5 calculs, meme en parallele ; un lien
+  neuf (`email/resend`) remet le compteur a zero.
+- A2 : `password` null ou vide sur `email/verify` (confirmer), `DELETE /v1/me` et `current_password` de `POST /v1/me/password` : 422, jamais 500 (`@MinLength(1)`, `== null`).
+- A3 : la version de chaque case de consentement doit etre celle de son texte (CGU pour `cgu_confidentialite`, confidentialite pour les autres) : sinon 422 (Q-A3-01).
+- A4 : le rejeu d'une demande echue efface aussi ses jetons `email_verify`.
+- Mineurs : echecs de l'essai classes (poivre, indisponibilite, inattendu) et comptes (`rf_trial_failures_total{op,kind}`), sans casser f-d ; `SIGNUP_CUTOVER_AT`
+  posee mais illisible : demarrage refuse en production ; `.env.example` (422 SIGNUP-CLOSED) ; `confirmOtp` lit le compte avec `withDeleted`.
+  Port `TrialStarter.recordProof` type `Promise<unknown>` (TrialService le satisfait au typage, verifie par tsc sur les tests).
+
+### Corrige apres la revue securite (E-1, E-2, E-3)
+- E-1 : un code OTP ne connecte plus un compte du site (numero non prouve) : `otp/verify` et `confirmOtp` 401 « Code invalide », `otp/request` code leurre.
+- E-2 : `MessagingService.send` n'envoie aucun SMS ni WhatsApp (hors `otp_sms`) a un numero non prouve : statut `ignore`, journal sans numero.
+- E-3 : textes legaux avec `status` (brouillon/valide), versions distinctes CGU / confidentialite ; en production register refuse (422 SIGNUP-LEGAL-DRAFT) tant qu'un texte est un brouillon.
+- f-1 haché factice quand une limite par identifiant est atteinte ; f-2 `retry_after_s` = reste de la fenetre du budget ; f-3 exemption outlook.fr, googlemail.com retire ;
+  f-6 demarrage refuse en production sans TRIAL_STARTER ; port `recordProof` (preuve tardive) appele par `otp/verify`.
+
+### BE-MDP-04ter et corrections de revue (relecteur B1, M1 a M6, m1 a m8)
+- `POST /v1/auth/password/forgot` (Q-MDP-18) : le lien part si `email_verified_at` est non nul OU si `users.created_at < SIGNUP_CUTOVER_AT` (nouvelle variable, `config.ts`,
+  ISO 8601 UTC strict ; absente ou illisible : aucun compte « d'avant »). `POST /v1/auth/register` rend 404 tant que `SIGNUP_CUTOVER_AT` n'est pas posee et passee. Le clic de
+  `email/verify` revoque, dans la meme transaction, les liens de reinitialisation du compte qui perd son adresse non prouvee. Variable ajoutee a docker-compose.yml et .env.example.
+- B1 : `otp/request` rend un code leurre (aucun SMS) pour un compte du site. M4 : la purge des demandes supprime aussi leurs jetons `email_verify`. M5 : demarrage refuse en production
+  sans TRIAL_STARTER pour SignupService ET AuthService. M6 : seule la version en vigueur de chaque texte est acceptee. m1 noms exacts des contraintes, m3 recherche d'une demande en attente
+  par `email_norm`, DELETE /me documente 403 et 429.
+
+- Q-SEC01-02 (f-4) : le compte qui perd son adresse non prouvee au clic de `email/verify` recoit un message dans l'application (push `address_removed`), sans donnee de l'autre personne.
+
+### Regles de contrat B2 et M2 (revue, auth-mot-de-passe 0.2.0)
+- B2 : `login` ne lit jamais le haché d'une demande d'inscription en attente : 401 identique (haché du compte, sinon haché factice) ; 403 AUTH-EMAIL-UNVERIFIED seulement pour un compte existant sans aucune preuve.
+- M2 / A-1 / A-2 : chaque demande a son propre lien, `register` ne revoque plus rien. `POST /v1/auth/email/verify` a une action obligatoire `apercu | confirmer | refuser`
+  (`EmailVerifyDto`) : apercu ne consomme pas (`LinkPreviewView`, `phone_masked`), confirmer exige le mot de passe de l'inscription (403 AUTH-SIGNUP-PASSWORD sans consommer,
+  `attempts_left`, 5 echecs revoquent le lien), refuser consomme sans creer (`demande_refusee`, demande `expiree`). `resend` renvoie un lien neuf pour chaque demande vivante de
+  l'identifiant (3 au plus), les renvois comptant une fois par adresse. Envois toujours hors requete.
+
+### Inscription fermee (Q-WEB-MDP-12)
+- `POST /v1/auth/register` : quand l'inscription est fermee (production : textes legaux non valides ou `SIGNUP_CUTOVER_AT` absente ou future), 422 BUSINESS_RULE `SIGNUP-CLOSED`
+  (« L'inscription ouvre bientôt. »), meme reponse quel que soit le corps, rendue par une garde AVANT validation, compteurs et hachage (`SignupOpenGuard`). Remplace le 404 et
+  `SIGNUP-LEGAL-DRAFT`. Hors production l'inscription est toujours ouverte. `email/verify` et `email/resend` inchanges.
+- `GET /v1/countries` porte `signup_open` (meme fonction `isSignupOpen`) ; cache 60 s ; l'ETag change avec lui.
+
+### Preuve tardive et essai sans poivre (M-2, f-d)
+- `otp/verify` appelle `recordProof(userId, 'phone', em)` (port TRIAL_STARTER) quand le numero d'un compte existant passe de non prouve a prouve ; `recordProof` et `startTrial` sont appeles
+  par `guardedTrial` (SAVEPOINT) : sans poivre ou en cas d'erreur SQL, `email/verify` cree le compte sans essai (`essai_indisponible`) et `otp/verify` connecte, jamais de 500.
+- Corrige : l'etat « numero non prouve » etait lu apres sa mutation (`lateProof` lu avant).
+
+### Comportement modifie (voulu)
+- `POST /v1/auth/login` connecte un compte dont `email_verified_at` OU `phone_verified_at` est pose (avant : `phone_verified_at` seul) ; une demande
+  d'inscription en attente ne connecte jamais : 403 AUTH-EMAIL-UNVERIFIED avec le bon mot de passe, 401 sinon.
+
+### Depend de (a l'integration)
+- Migration 028 (DI-03) : `signup_requests.password_hash`, `trial_grants.phone_hmac` et `email_hmac` nullables. Sans elle, register et login echouent en SQL.
+- BB-01 : `{ provide: TRIAL_STARTER, useExisting: TrialService }` dans `UsersModule` ; compatible par les types (verifie par `tsc` a la fusion de int/P1.4-v2) mais NON branche ici :
+  branche, chaque `otp/verify` des e2e de BB-01 demarre un essai et 17 tests de `entitlements-v2*.e2e-spec.ts` echouent (voir requests.md). Sans fournisseur,
+  le compte est cree sans essai (`essai_indisponible`) ; sans poivre, cree ou connecte sans essai, jamais un 500 (f-d).
+
 ## Non publie - P1.4 vague 2, economie : droits v2, essai, lecture seule (branche feat/P1.4-v2-economie, BB-01 a BB-03)
 
 ### A verifier avant la mise a jour

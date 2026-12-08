@@ -18,6 +18,9 @@ export const EXPORT_DATA_TABLES = ['farms', 'batches', 'dogs', 'animals', 'daily
 /** Every part of the export, one CSV file each (EF-CON-03). */
 export const EXPORT_CSV_TABLES = ['user', 'consents', ...EXPORT_DATA_TABLES] as const;
 
+/** Canaux d'un consentement (EF-CON-01) : `web` = inscription du site (BE-04, D-13). */
+export const CONSENT_CHANNELS = ['app', 'ussd', 'agent', 'web'] as const;
+
 export const CONSENT_SCOPES = [
   'cgu_confidentialite', 'surveillance_agregats', 'partage_organisation', 'partage_veterinaire', 'partage_prestataire', 'messages_whatsapp', 'messages_sms',
 ];
@@ -58,6 +61,7 @@ export class UsersService {
       platform_roles: u.platform_roles,
       has_password,
       phone_verified: u.phone_verified_at !== null,
+      email_verified: u.email_verified_at !== null,
       memberships,
       farms,
       entitlements: await this.entitlements.forUser(u.id),

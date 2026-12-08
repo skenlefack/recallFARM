@@ -30,10 +30,24 @@ export class RetentionService {
     await this.anonymizeOldLogs();
     await this.purgeOtpCodes();
     await this.purgeLinkTokens();
+    await this.purgeSignupRequests();
     await this.purgeLeads();
     await this.purgeAnalyticsEvents();
     await this.purgeAuditLog();
     // membership_scope_history is purged by the OWNER (migrate service, mode purge-scope-history), never by the API (revue v8 MAJ-1).
+  }
+
+  /**
+   * Demandes d'inscription du site (SIG-L28) : numero, adresse, nom, choix de consentement et haché du mot de passe ne vivent pas plus de
+   * 24 h (`expires_at`). Passe chaque heure : une demande echue est lue par rien (le lien expire avec elle), la purge borne la conservation.
+   */
+  @Cron('7 * * * *')
+  async purgeSignupRequests(): Promise<number> {
+    // Les jetons email_verify des demandes echues portent l'adresse en clair (`auth_link_tokens.email`) : ils partent avec elles (aucune adresse au-dela de 24 h).
+    await this.ds.query(`DELETE FROM auth_link_tokens WHERE purpose = 'email_verify' AND signup_request_id IN (SELECT id FROM signup_requests WHERE expires_at < now())`);
+    const count = affected(await this.ds.query(`DELETE FROM signup_requests WHERE expires_at < now()`));
+    this.logger.log(`purgeSignupRequests: ${count} demande(s) d'inscription supprimee(s)`);
+    return count;
   }
 
   /**

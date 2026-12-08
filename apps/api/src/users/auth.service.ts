@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash, createHmac, randomBytes, randomInt } from 'crypto';
 import { DataSource, EntityManager, IsNull } from 'typeorm';
 import { TokenService } from '../common/auth';
@@ -12,6 +12,8 @@ import { MessagingService } from '../notifications/messaging.service';
 import type { Resolved } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
 import { checkOtpIp, OtpAbuseLimits, takeNewNumberBudget } from './otp-abuse';
+import { guardedTrial, TRIAL_STARTER, TrialStarter } from './trial-starter';
+import { isSiteAccount } from '../common/site-account';
 import { UsersService } from './users.service';
 
 const OTP_TTL_MS = 10 * 60_000; // RG-AUT-01
@@ -38,6 +40,9 @@ export const OTP_EMAIL_FALLBACK: Record<'fr' | 'en', { subject: string; text: st
   },
 };
 
+/** Compte du site (Q-BEMDP07-04) : predicat commun a l'authentification et a la messagerie (common/site-account.ts). */
+export { isSiteAccount };
+
 /** A signed pair whose refresh token is already stored. */
 export interface SessionTokens {
   access: string;
@@ -56,7 +61,14 @@ export class AuthService {
     private readonly params: ParamsService,
     private readonly users: UsersService,
     private readonly metrics: MetricsService,
+    /** Essai (BB-01, ADR-018) : ecrit dans la transaction qui cree ou prouve le compte ; absent (branche isolee) = compte sans essai. */
+    @Optional() @Inject(TRIAL_STARTER) private readonly trial?: TrialStarter,
   ) {}
+
+  /** M5 : en production, l'essai (BB-01) est obligatoire : sans lui, les comptes crees par code n'auraient pas d'essai. */
+  onModuleInit(): void {
+    if (config().production && !this.trial) throw new Error('AuthService : aucun fournisseur TRIAL_STARTER en production (lier TrialService, BB-01) : demarrage refuse');
+  }
 
   private hash(phone: string, code: string): string {
     return createHash('sha256').update(`${config().jwtAccessSecret}:${phone}:${code}`).digest('hex');
@@ -120,9 +132,11 @@ export class AuthService {
     if (day.count > cfg.otpMaxRequestsPerDay) throw Errors.rateLimited(Math.ceil(day.ttlMs / 1000));
     const answer = { sent: true, retry_after_s: 60 };
     const user = await this.ds.getRepository(User).findOne({ where: { phone } });
-    if (channel === 'email') return this.requestEmailOtp(phone, user, answer);
+    // Compte du site (numero non prouve, Q-BEMDP07-04) : aucun code ne peut le connecter, aucun SMS ne part vers son numero : code leurre, meme reponse.
+    const siteAccount = isSiteAccount(user);
+    if (channel === 'email') return this.requestEmailOtp(phone, siteAccount ? null : user, answer);
     const country = user ? user.country : await this.params.countryOfPhone(phone);
-    let issue = !!country;
+    let issue = !!country && !siteAccount;
     if (!user && country) {
       // Numero sans compte : un SMS facture pour un inconnu consomme le budget global du jour.
       const budget = await takeNewNumberBudget(this.kv, limits);
@@ -243,7 +257,10 @@ export class AuthService {
       throw Errors.unauthenticated('Code expiré ou inconnu, demandez un nouveau code');
     }
     if (otp.attempts >= OTP_MAX_ATTEMPTS) throw Errors.rateLimited(15 * 60);
-    if (otp.code_hash !== this.hash(phone, code)) {
+    const users0 = this.ds.getRepository(User);
+    // Compte du site : meme refus qu'un code faux (compteurs compris), le code n'est pas consomme (E-1, Q-BEMDP07-04).
+    const siteAccount = isSiteAccount(await users0.findOne({ where: { phone }, withDeleted: true }));
+    if (siteAccount || otp.code_hash !== this.hash(phone, code)) {
       otp.attempts += 1;
       await repo.save(otp);
       await this.registerFailure(phone, ip);
@@ -259,12 +276,31 @@ export class AuthService {
     await repo.save(otp);
     let user = existing ?? users.create({ phone, country, account_status: 'actif' });
     if (user.account_status === 'cloture' || user.account_status === 'suspendu') throw Errors.forbidden('Compte inactif');
+    // Account created by this code, or first proof of the number of an invited / imported account (BE-02): the trial is asked once, in the
+    // transaction that writes the proof (its fingerprint is then the number's, a proven identifier). A later code never asks again.
+    const firstProof = !existing || !existing.phone_verified_at;
+    // Lu AVANT la mutation ci-dessous (`user` est `existing`) : un compte existant dont le numero n'etait pas prouve.
+    const lateProof = !!existing && !existing.phone_verified_at;
     user.otp_verified = true;
     // The code proves the number (D-13): same meaning as the back-fill of migration 025, kept for the accounts created after it.
     user.phone_verified_at = user.phone_verified_at ?? new Date();
     if (user.account_status === 'provisoire' || user.account_status === 'verifie') user.account_status = 'actif';
     user.last_active_at = new Date();
-    user = await users.save(user);
+    const toSave = user;
+    user = await this.ds.transaction(async (em) => {
+      const saved = await em.getRepository(User).save(toSave);
+      // startTrial never refuses an account for eligibility (outcome only): logging in is never blocked by the trial.
+      // Numero prouve tardivement par un compte qui a deja une ligne d'essai : son empreinte s'y ajoute (M-2). Jamais bloquant (f-d : sans poivre ces appels levent).
+      const starter = this.trial;
+      if (starter?.recordProof && lateProof) {
+        const record = starter.recordProof.bind(starter);
+        await guardedTrial(em, this.logger, 'recordProof', () => record(saved.id, 'phone', em), (kind) => this.metrics.trialFailures.inc({ op: 'recordProof', kind }));
+      }
+      if (firstProof && starter) {
+        await guardedTrial(em, this.logger, 'startTrial', () => starter.startTrial({ id: saved.id, phone: saved.phone, email: saved.email, country: saved.country }, 'otp_verify', em), (kind) => this.metrics.trialFailures.inc({ op: 'startTrial', kind }));
+      }
+      return saved;
+    });
 
     // `provisional_user_id` is accepted for compatibility with the clients but never acted upon (revue securite v5 B1):
     // an identifier is no proof of possession, so no account is ever merged into the one that just logged in. The accounts created
@@ -292,7 +328,9 @@ export class AuthService {
       throw Errors.unauthenticated('Code expiré ou inconnu, demandez un nouveau code');
     }
     if (otp.attempts >= OTP_MAX_ATTEMPTS) throw Errors.rateLimited(15 * 60);
-    if (otp.code_hash !== this.hash(phone, code)) {
+    // Lu avec withDeleted, comme otp/verify : un compte du site supprime (soft delete) reste refuse par code.
+    const siteAccount = isSiteAccount(await this.ds.getRepository(User).findOne({ where: { phone }, withDeleted: true }));
+    if (siteAccount || otp.code_hash !== this.hash(phone, code)) {
       otp.attempts += 1;
       await repo.save(otp);
       await this.registerFailure(phone, ip);

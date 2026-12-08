@@ -38,9 +38,10 @@ const keyOf = (r: Rule) => `${key(r.method, r.path)}${r.fields ? ` [${r.fields.j
 
 /**
  * The routes of the contract that openapi.json does not carry yet (other agents add them); the test fails when one arrives, so the list never rots.
- * Delivered by: register, email/verify, email/resend, me/email (BE-01 and the password sign-up), me/trial (BE-09), me/purge-notice/seen (BB-04).
+ * Still to deliver: me/email (BE-01), me/purge-notice/seen (BB-04). Arrived (removed from the list): register, email/verify,
+ * email/resend (BE-MDP-07, feat/P1.4-v2-elevage), me/trial (BE-09, feat/P1.4-v2-branchement).
  */
-const NOT_YET_IN_OPENAPI = new Set(['POST /v1/auth/register', 'POST /v1/auth/email/verify', 'POST /v1/auth/email/resend', 'POST /v1/me/email', 'POST /v1/me/trial', 'POST /v1/me/purge-notice/seen']);
+const NOT_YET_IN_OPENAPI = new Set(['POST /v1/me/email', 'POST /v1/me/purge-notice/seen']);
 
 /** The single category of the contract (write_inventory) of a write of openapi.json. */
 function categoryOf(method: string, path: string): 'allowed' | 'public' | 'out_of_policy' | 'refused' | 'unclassified' {

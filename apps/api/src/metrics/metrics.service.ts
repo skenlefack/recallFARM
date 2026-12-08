@@ -66,6 +66,17 @@ export class MetricsService {
     registers: [this.registry],
   });
 
+  /**
+   * Essai (BB-01, revue mineure 1) : echecs de startTrial / recordProof rattrapes par otp/verify et email/verify (le compte est cree sans essai, f-d).
+   * kind = pepper (poivre absent ou invalide), unavailable (base indisponible), unexpected (toute autre erreur : a investiguer, alerte).
+   */
+  readonly trialFailures = new Counter({
+    name: 'rf_trial_failures_total',
+    help: "Echecs de l'essai rattrapes (compte cree sans essai), par operation et par nature",
+    labelNames: ['op', 'kind'] as const,
+    registers: [this.registry],
+  });
+
   /** Payment registry (ADR-017 D5): a rebuild that failed keeps the previous registry; an unavailable aggregator refuses new payments. */
   readonly paymentRegistryReloadFailures = new Counter({
     name: 'rf_payment_registry_reload_failures_total',

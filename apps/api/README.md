@@ -270,6 +270,33 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - **`outbound_emails.body` : jamais de secret** (code, lien). La colonne est NULLABLE ; les modeles porteurs de secret ne stockent pas leur corps.
   Conservation : 90 jours apres `queued_at` (avis de preavis de purge : 12 mois), puis purge (Q-ESSAI-22, PO 2026-12-08 ; mise en oeuvre : requests.md IN-01).
 
+## Inscription du site (BE-MDP-07, D-13, ADR-018, ADR-020)
+
+Code : `src/users/signup.{controller,service,dto}.ts`, `signup-limits.ts`, `trial-starter.ts`, `auth-emails.ts`, `legal-texts.ts`, `public-catalog.controller.ts`.
+Contrats : `docs/contracts/auth-mot-de-passe.openapi.json` 0.2.0 et `inscription-essai.openapi.json` 0.4.0.
+
+- **Parcours** : `register` (202 `lien_envoye`) -> e-mail avec `{PUBLIC_APP_URL}/compte/confirmer#t=<jeton>` -> `email/verify` (cree le compte, demarre
+  l'essai, aucune session) -> `login`. Le numero n'est pas prouve : `users.phone_verified_at` reste nul, aucun SMS ne part.
+- **Aucun oracle** : meme reponse (contenu, statut, duree) que le numero ou l'adresse existent ou non ; un numero deja pris ne se revele qu'au clic
+  (409 SIGNUP-PHONE-TAKEN). Une adresse deja verifiee recoit `auth_account_exists` au lieu du lien.
+- **Limites** (valeurs de `SIGNUP_LIMITS`, cles HMAC) : par identifiant (numero, tranche, adresse, domaine) -> 202 silencieux ; par IP, prefixe et budget
+  d'e-mails du jour (`mail:budget:24h`, partage avec l'oubli et les renvois) -> 429 `SIGNUP-RATE`. `SIGNUP_EMAIL_DOMAIN_EXEMPT` (liste de domaines,
+  defaut : grands fournisseurs) exempte le domaine de SIG-L07.
+- **Essai** : port `TRIAL_STARTER` (`trial-starter.ts`), lie dans `UsersModule` (`modules.ts`) a `TrialService` de BB-01 (`useExisting`). Appele dans la transaction qui cree le
+  compte (`email_verify`) et dans celle de `otp/verify` (`otp_verify`). Sans fournisseur (tests seulement) : compte cree, `essai_indisponible`. Tests : `test/trial-starter.e2e-spec.ts`.
+  Les e2e du harnais `sec-paiement-boot` qui demarrent l'essai eux-memes passent `{ loginWithoutTrial: true }` (le login ne laisse alors aucun essai au compte qu'il cree).
+  Echec de l'essai rattrape (`guardedTrial`, f-d : compte cree sans essai) : journalise et compte dans `rf_trial_failures_total{op,kind}` (kind = pepper, unavailable,
+  unexpected ; `unexpected` est un bogue a investiguer, a alerter des la premiere occurrence).
+- **`POST /v1/me/trial`** (BE-09, `me-trial.controller.ts`, `me-trial.service.ts`, regles pures `me-trial.ts`) : essai d'un compte deja inscrit, source `me_trial` ; 201 / 200
+  idempotent / 409 `SIGNUP-TRIAL-USED` / 422 `TRIAL-UNAVAILABLE` (`details.reason`) / 500 sans poivre / 429 au-dela de 10 appels par heure et par compte. En ligne seulement.
+  Tests : `me-trial.controller.spec.ts`, `test/me-trial.e2e-spec.ts`.
+- **Textes legaux** : `legal-texts.ts` (donnees versionnees ; ajouter une version en tete de la liste d'un type). `text_version` inconnue : 422 `fields.consents`.
+- **Numero non prouve** : un compte du site (`phone_verified_at` nul, `email_verified_at` pose) n'est pas connecte par un code (`otp/verify` et `confirmOtp` : 401
+  « Code invalide » ; `otp/request` : code leurre) ; aucun SMS ni WhatsApp ne lui part (`MessagingService.send`, statut `ignore`, hors `otp_sms`). Q-BEMDP07-04, Q-BEMDP07-06.
+- **Production** : l'inscription est refusee (422 `SIGNUP-LEGAL-DRAFT`) tant qu'un texte legal en vigueur est un brouillon (`legal-texts.ts`, champ `status`) ; le demarrage
+  est refuse sans fournisseur `TRIAL_STARTER`. `AUTH_DEV_ECHO_LINKS` (dev_link) est refuse en production et doit etre coupe en recette.
+- **Consentements** : `granted_at` est l'instant de la CONFIRMATION du lien (creation du compte), pas celui de l'envoi du formulaire ; la demande garde le choix 24 h au plus.
+- **Tests** : `test/signup.e2e-spec.ts` (Postgres et Redis jetables : `TEST_DATABASE_URL`, `TEST_REDIS_URL`).
 ## Migration DI-03 : inscription par lien et mot de passe (028; D-13, ADR-018)
 - 028 (`SignupPassword`, apres 027) : `signup_requests.password_hash` (nullable, CHECK de forme `$algo$...` comme `users_password_hash_format_ck`) ;
   `trial_grants.phone_hmac` et `email_hmac` nullables avec CHECK `trial_grants_one_fingerprint_chk` (`num_nonnulls >= 1`), CHECK de format et UNIQUE de 027 gardes

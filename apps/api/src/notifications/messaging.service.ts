@@ -5,6 +5,7 @@ import { SEND_BUDGET_MS } from '../connectors/send-policy';
 import { OutboundMessage } from '../database/entities';
 import { MetricsService } from '../metrics/metrics.service';
 import { isEmailAddress, maskEmail } from '../common/text';
+import { SITE_ACCOUNT_SQL } from '../common/site-account';
 import { EMAIL_PROVIDER, EmailProvider, SendOptions, SendResult, SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
 
 export type DeliveryStatus = 'delivre' | 'echoue' | 'envoye';
@@ -74,6 +75,17 @@ export class MessagingService {
     if (this.email) for (const status of SMS_METRIC_STATUSES) this.metrics.emailSent.inc({ provider: this.email.name, status }, 0);
   }
 
+  /**
+   * True when the message is an SMS or WhatsApp for a SITE account (Q-MDP-01bis, PO 2026-12-08): number typed at the web sign-up and never proven,
+   * address proven (`isSiteAccount`). An account invited or imported by a cooperative (no proof at all, often without a smartphone) is NOT filtered:
+   * its reminders (rabies included) and the answers to its inbound SMS leave. The login code itself (`otp_sms`) always leaves. No account: not filtered.
+   */
+  private async toUnprovenNumber(input: OutboundInput): Promise<boolean> {
+    if (!input.user_id || input.template_code === 'otp_sms') return false;
+    const rows: Array<{ site: boolean }> = await this.db.query(`SELECT ${SITE_ACCOUNT_SQL('u')} AS site FROM users u WHERE u.id = $1`, [input.user_id]);
+    return rows.length > 0 && rows[0].site;
+  }
+
   /** The e-mail adapter behind the common shape (destination and subject read from the input), or null when none is configured. */
   private emailSender(): ChannelSender | null {
     const email = this.email;
@@ -136,6 +148,12 @@ export class MessagingService {
       return this.record(input, 'envoye', { sent_at: new Date(), provider_ref: 'app' });
     }
     if (input.channel === 'email') return this.sendEmail(input, opts);
+    // Q-MDP-01 / Q-MDP-01bis (PO 2026-12-08) : jamais de SMS ni de WhatsApp vers le numero non prouve d'un compte du SITE, hors code de connexion ;
+    // les comptes invites ou importes (sans preuve, souvent sans smartphone) recoivent leurs messages.
+    if (await this.toUnprovenNumber(input)) {
+      this.logger.log(`message ${input.template_code} (${input.channel}) non envoye : numero non prouve d un compte du site`);
+      return this.record({ ...input, phone: '-', text: '' }, 'ignore', { error_code: 'phone_unproven' });
+    }
     return this.sendWith(input.channel === 'whatsapp' ? this.whatsapp : this.sms, input, opts);
   }
 

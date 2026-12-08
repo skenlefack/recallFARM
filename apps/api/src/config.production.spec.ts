@@ -1,6 +1,6 @@
 /** Configuration de production : refus de demarrer sur secrets faibles, echo OTP, seed de demonstration (revue securite M8). */
 const env = { ...process.env };
-const KEYS = /^(NODE_ENV|TRIAL_|JWT_|PAYMENT_|METRICS_|INBOUND_|OTP_DEV_ECHO|SEED_ON_START|ALLOW_DEMO_SEED|DEMO_ADMIN_PHONE|TRUST_PROXY_HOPS|OPENAPI_EXPORT|TZ|PUBLIC_VERIFY_URL)$/;
+const KEYS = /^(NODE_ENV|TRIAL_|JWT_|PAYMENT_|METRICS_|INBOUND_|OTP_DEV_ECHO|SEED_ON_START|ALLOW_DEMO_SEED|DEMO_ADMIN_PHONE|TRUST_PROXY_HOPS|OPENAPI_EXPORT|TZ|PUBLIC_VERIFY_URL|SIGNUP_CUTOVER_AT)$/;
 
 const VALID = {
   NODE_ENV: 'production',
@@ -42,6 +42,15 @@ describe('config : production', () => {
     // Hors production la valeur par defaut (localhost) reste permise.
     const dev = prod({ PUBLIC_VERIFY_URL: undefined, NODE_ENV: 'development' });
     expect(dev().publicVerifyUrl).toContain('localhost');
+  });
+
+  it('SIGNUP_CUTOVER_AT posee mais illisible : demarrage refuse en production ; absente ou lisible : permis ; hors production : ignoree (null)', () => {
+    expect(prod({ SIGNUP_CUTOVER_AT: '15/12/2026' })).toThrow(/SIGNUP_CUTOVER_AT illisible/);
+    expect(prod({ SIGNUP_CUTOVER_AT: '2026-12-15T08:00:00+01:00' })).toThrow(/SIGNUP_CUTOVER_AT illisible/);
+    expect(prod({ SIGNUP_CUTOVER_AT: '2026-12-15T08:00:00Z' })().signupCutoverAt?.toISOString()).toBe('2026-12-15T08:00:00.000Z');
+    expect(prod({ SIGNUP_CUTOVER_AT: undefined })().signupCutoverAt).toBeNull();
+    expect(prod({ SIGNUP_CUTOVER_AT: '   ' })().signupCutoverAt).toBeNull();
+    expect(prod({ SIGNUP_CUTOVER_AT: 'demain', NODE_ENV: 'development' })().signupCutoverAt).toBeNull();
   });
 
   it('refuse OTP_DEV_ECHO=true en production, sans exception', () => {

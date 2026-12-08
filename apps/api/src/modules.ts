@@ -5,6 +5,9 @@ import { AdminPaymentsController } from './billing/admin-payments.controller';
 import { BillingController } from './billing/billing.controller';
 import { BillingService } from './billing/billing.service';
 import { TrialService } from './billing/trial.service';
+import { TRIAL_STARTER } from './users/trial-starter';
+import { TrialController } from './users/me-trial.controller';
+import { MeTrialService } from './users/me-trial.service';
 import { ReadOnlyPolicy, WriteTargetResolver } from './billing/read-only';
 import { EntitlementsService } from './billing/entitlements.service';
 import { PaymentAggregatorsModule } from './billing/aggregators/aggregators.module';
@@ -74,6 +77,11 @@ import { AnalyticsService } from './analytics/analytics.service';
 import { AggregationService } from './analytics/aggregation.service';
 import { AuthLimits } from './users/auth-limits';
 import { AuthPasswordService } from './users/auth-password.service';
+import { PublicCatalogController } from './users/public-catalog.controller';
+import { SignupController } from './users/signup.controller';
+import { SignupLimits } from './users/signup-limits';
+import { SignupOpenGuard } from './users/signup-open.guard';
+import { SignupService } from './users/signup.service';
 import { AuthService } from './users/auth.service';
 import { PasswordHasher } from './users/password-hasher.service';
 import { RetentionService } from './users/retention.service';
@@ -182,7 +190,19 @@ export class MessagingModule {}
 })
 export class BillingModule {}
 
-@Module({ providers: [UsersService, AuthService, AuthPasswordService, AuthLimits, PasswordHasher, RetentionService], controllers: [AuthController, MeController, DataRegistryController], exports: [UsersService] })
+/**
+ * The trial port of the auth flows (TRIAL_STARTER, src/users/trial-starter.ts) is satisfied by the real TrialService of the global BillingModule (BB-01,
+ * BE-02): otp/verify and email/verify start the trial through it. Without this binding AuthService and SignupService refuse to start in production.
+ */
+@Module({
+  providers: [
+    UsersService, AuthService, AuthPasswordService, SignupService, SignupLimits, SignupOpenGuard, AuthLimits, PasswordHasher, RetentionService,
+    MeTrialService,
+    { provide: TRIAL_STARTER, useExisting: TrialService },
+  ],
+  controllers: [AuthController, SignupController, PublicCatalogController, MeController, TrialController, DataRegistryController],
+  exports: [UsersService],
+})
 export class UsersModule {}
 
 @Module({ providers: [AnalyticsService, AggregationService], controllers: [AdminAnalyticsController], exports: [AnalyticsService] })

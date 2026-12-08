@@ -14,10 +14,22 @@ const CONTRACTS = resolve(__dirname, '../../../../docs/contracts');
 const PAYMENT_FRAGMENT = resolve(CONTRACTS, 'paiement-agregateurs.openapi.json');
 /**
  * D-13 (ADR-020): fragment of the password sign-in. Phase 1 (console) implements these operations; register, email/verify, email/resend
- * (phase 2) and me/email (phase 3) join this list in the commit that delivers their routes (mergeFragment refuses an operation the code lacks).
+ * (phase 2, BE-MDP-07: now in the list) and me/email (phase 3) join this list in the commit that delivers their routes (mergeFragment refuses an operation the code lacks).
  */
 const AUTH_FRAGMENT = resolve(CONTRACTS, 'auth-mot-de-passe.openapi.json');
-const AUTH_OPERATIONS: ReadonlySet<string> = new Set(['post /v1/auth/login', 'post /v1/auth/password/forgot', 'post /v1/auth/password/reset', 'post /v1/me/password']);
+const AUTH_OPERATIONS: ReadonlySet<string> = new Set([
+  'post /v1/auth/login',
+  'post /v1/auth/password/forgot',
+  'post /v1/auth/password/reset',
+  'post /v1/me/password',
+  'post /v1/auth/register',
+  'post /v1/auth/email/verify',
+  'post /v1/auth/email/resend',
+]);
+
+/** BE-09 (Q-SEC01-01): the trial fragment; only POST /v1/me/trial is implemented from it (EntitlementsView and TrialUnavailableErrorView come with it). */
+const TRIAL_FRAGMENT = resolve(CONTRACTS, 'inscription-essai.openapi.json');
+const TRIAL_OPERATIONS: ReadonlySet<string> = new Set(['post /v1/me/trial']);
 
 function sortDeep(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortDeep);
@@ -63,7 +75,7 @@ async function main() {
     const files = Object.fromEntries(fileRefsOf(fragment).map((f) => [f, JSON.parse(readFileSync(resolve(dirname(path), f), 'utf8')) as unknown]));
     return mergeFragment(current, fragment, files);
   };
-  const doc = merge(merge(generated, PAYMENT_FRAGMENT), AUTH_FRAGMENT, AUTH_OPERATIONS) as Record<string, unknown>;
+  const doc = merge(merge(merge(generated, PAYMENT_FRAGMENT), AUTH_FRAGMENT, AUTH_OPERATIONS), TRIAL_FRAGMENT, TRIAL_OPERATIONS) as Record<string, unknown>;
   doc.openapi = '3.1.0';
   const out = resolve(__dirname, '../../openapi.json');
   writeFileSync(out, `${JSON.stringify(sortDeep(to31(doc)), null, 2)}\n`);

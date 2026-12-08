@@ -13,7 +13,8 @@ let ds: DataSource;
 let n = 0;
 beforeAll(async () => {
   process.env.TRIAL_HASH_PEPPER = Buffer.alloc(40, 9).toString('base64');
-  s = await bootSecStack();
+  // Accounts created by login start without a trial: these suites start it themselves through TrialService (see SecStackOptions).
+  s = await bootSecStack({}, { loginWithoutTrial: true });
   trials = s.app.get(TrialService);
   ds = s.app.get(DataSource);
 }, 180_000);
