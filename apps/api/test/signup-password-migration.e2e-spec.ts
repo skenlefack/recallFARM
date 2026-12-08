@@ -11,7 +11,7 @@ import { TRIAL_BACKUP_SCHEMA } from '../src/database/migrations/1761500000026-Tr
 import { HMAC_HEX_RE } from '../src/database/migrations/1761500000027-SignupTrialTables';
 import { SIGNUP_PASSWORD_CHECK, TRIAL_ONE_FINGERPRINT_CHECK } from '../src/database/migrations/1761500000028-SignupPassword';
 import { PASSWORD_BACKUP_SCHEMA } from '../src/database/migrations/1761500000025-PasswordAuth';
-import { RESET_SQL } from './db-harness';
+import { appUrl, itTwoRoles, RESET_SQL } from './db-harness';
 import { executedMigrations, undoThrough } from './migration-steps';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
@@ -71,6 +71,10 @@ describe('migration 028 SignupPassword', () => {
     expect(await column('signup_requests', 'password_hash')).toMatchObject({ is_nullable: 'YES' });
     expect(await column('trial_grants', 'phone_hmac')).toMatchObject({ is_nullable: 'YES' });
     expect(await column('trial_grants', 'email_hmac')).toMatchObject({ is_nullable: 'YES' });
+    // R2: the shape CHECK of the request is the one of `users` (same regular expression in the catalogue)
+    const shape = async (name: string) => ((await one(`SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = $1`, [name])).d as string).match(/~ '([^']*)'/)?.[1];
+    expect(await shape(SIGNUP_PASSWORD_CHECK)).toBeDefined();
+    expect(await shape(SIGNUP_PASSWORD_CHECK)).toBe(await shape('users_password_hash_format_ck'));
     await request(randomUUID(), `now() + interval '1 hour'`, HASH);
     await request(randomUUID(), `now() + interval '1 hour'`, null);
     await expect(fail(request(randomUUID(), `now() + interval '1 hour'`, 'motdepasse'))).resolves.toMatchObject({ code: '23514', constraint: SIGNUP_PASSWORD_CHECK });
@@ -107,7 +111,7 @@ describe('migration 028 SignupPassword', () => {
     for (let cycle = 1; cycle <= 2; cycle++) {
       const undone = await undoThrough(ds, NAME);
       expect(undone).toEqual([NAME]);
-      // gone: column, CHECKs
+      // down: the column and the at-least-one CHECK are gone, NOT NULL is back
       expect(await column('signup_requests', 'password_hash')).toBeUndefined();
       expect(await column('trial_grants', 'phone_hmac')).toMatchObject({ is_nullable: 'NO' });
       expect(await column('trial_grants', 'email_hmac')).toMatchObject({ is_nullable: 'NO' });
@@ -149,12 +153,18 @@ describe('migration 028 SignupPassword', () => {
       expect(await exists(TRIAL_BACKUP_SCHEMA, 'trial_grants_partial')).toBe(false);
       expect(await one(`SELECT 1 AS x FROM pg_namespace WHERE nspname IN ($1, $2)`, [PASSWORD_BACKUP_SCHEMA, TRIAL_BACKUP_SCHEMA])).toBeUndefined();
       expect(await executedFrom()).toEqual([NAME]);
-      // the live hash survived the cycle: expired row (not copied) stays NULL; the live one still passes the CHECK
+      // the shape CHECK is back after the up (a hash without the `$algorithm$` shape is refused)
       expect(await fail(db.query(`UPDATE signup_requests SET password_hash = 'x' WHERE id = $1`, [live]))).toMatchObject({ code: '23514' });
     }
   });
 
   it('D-13 : a down finding a copy already there refuses and changes nothing; each copy alone is enough to refuse', async () => {
+    await db.query(`DELETE FROM trial_grants`);
+    await db.query(`DELETE FROM signup_requests`);
+    const keepReq = randomUUID();
+    const keepGrant = randomUUID();
+    await request(keepReq, `now() + interval '1 hour'`, HASH);
+    await grant(keepGrant, null, H('6'));
     for (const copy of [`${PASSWORD_BACKUP_SCHEMA}.signup_requests_password`, `${TRIAL_BACKUP_SCHEMA}.trial_grants_partial`]) {
       const [schema] = copy.split('.');
       await db.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
@@ -163,9 +173,14 @@ describe('migration 028 SignupPassword', () => {
       expect(await column('trial_grants', 'phone_hmac')).toMatchObject({ is_nullable: 'YES' });
       expect(await column('signup_requests', 'password_hash')).toMatchObject({ is_nullable: 'YES' });
       expect((await executedMigrations(ds)).slice(-1)).toEqual([NAME]);
+      // the rows are intact: hash kept, partial fingerprint still NULL
+      expect(await rows(`SELECT id, password_hash FROM signup_requests`)).toEqual([{ id: keepReq, password_hash: HASH }]);
+      expect(await rows(`SELECT id, phone_hmac, email_hmac FROM trial_grants`)).toEqual([{ id: keepGrant, phone_hmac: null, email_hmac: H('6') }]);
       await db.query(`DROP TABLE ${copy}`);
       await db.query(`DROP SCHEMA ${schema}`);
     }
+    await db.query(`DELETE FROM trial_grants`);
+    await db.query(`DELETE FROM signup_requests`);
   });
 
   it('D-13 : the up takes back the ids that still exist only (a request purged or a grant erased between down and up is not recreated)', async () => {
@@ -187,13 +202,52 @@ describe('migration 028 SignupPassword', () => {
     expect(await rows(`SELECT id, phone_hmac, email_hmac FROM trial_grants`)).toEqual([{ id: kept, phone_hmac: null, email_hmac: H('7') }]);
   });
 
-  it('D-13 : a copy of a down made on the other side of 027 (27 down then 27 up) is still taken back by 028', async () => {
+  it('D-13 : a real fingerprint written between the down and the up is kept; the NULL comes back only where the random value is still there', async () => {
     await db.query(`DELETE FROM trial_grants`);
+    const written = randomUUID();
+    const untouched = randomUUID();
+    await grant(written, null, H('a'));
+    await grant(untouched, H('b'), null);
+    await undoThrough(ds, NAME);
+    const random = await one(`SELECT phone_hmac FROM trial_grants WHERE id = $1`, [written]);
+    expect(random.phone_hmac).toMatch(new RegExp(HMAC_HEX_RE));
+    // the number is proven in the meantime (the code of before 028 wrote a real fingerprint over the random one)
+    await db.query(`UPDATE trial_grants SET phone_hmac = $2 WHERE id = $1`, [written, H('c')]);
+    await rerun();
+    expect(await rows(`SELECT id, phone_hmac, email_hmac FROM trial_grants ORDER BY id`)).toEqual(
+      [
+        { id: written, phone_hmac: H('c'), email_hmac: H('a') },
+        { id: untouched, phone_hmac: H('b'), email_hmac: null },
+      ].sort((a, b) => (a.id < b.id ? -1 : 1)),
+    );
+  });
+
+  it('D-13 : a live request with its hash and a partial grant cross a down and an up of 027 between the down and the up of 028', async () => {
+    await db.query(`DELETE FROM trial_grants`);
+    await db.query(`DELETE FROM signup_requests`);
+    const live = randomUUID();
     const partial = randomUUID();
+    await request(live, `now() + interval '1 hour'`, HASH);
     await grant(partial, null, H('9'));
     const undone = await undoThrough(ds, 'SignupTrialTables1761500000027');
     expect(undone).toEqual(['SignupTrialTables1761500000027', NAME]);
     expect(await rerun()).toEqual(undone);
     expect(await rows(`SELECT id, phone_hmac, email_hmac FROM trial_grants`)).toEqual([{ id: partial, phone_hmac: null, email_hmac: H('9') }]);
+    expect(await rows(`SELECT id, password_hash FROM signup_requests`)).toEqual([{ id: live, password_hash: HASH }]);
+  });
+
+  itTwoRoles('D-13 : the application role cannot read the copies the down leaves (hashes and fingerprints stay with the owner: 42501)', async () => {
+    await request(randomUUID(), `now() + interval '1 hour'`, HASH);
+    await grant(randomUUID(), null, H('d'));
+    await undoThrough(ds, NAME);
+    const app = new Client({ connectionString: appUrl(TEST_DB) });
+    await app.connect();
+    try {
+      await expect(fail(app.query(`SELECT * FROM ${PASSWORD_BACKUP_SCHEMA}.signup_requests_password`))).resolves.toMatchObject({ code: '42501' });
+      await expect(fail(app.query(`SELECT * FROM ${TRIAL_BACKUP_SCHEMA}.trial_grants_partial`))).resolves.toMatchObject({ code: '42501' });
+    } finally {
+      await app.end();
+    }
+    await rerun();
   });
 });

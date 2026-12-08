@@ -41,8 +41,11 @@ export class SignupRequest {
   @Column('text', { nullable: true }) ip_hash: string | null;
   @Column('text', { nullable: true }) ip_prefix_hash: string | null;
   @Column('text', { default: 'email' }) step: string;
-  /** Hash of the password chosen at sign-up (migration 028), kept for the life of the request (24 h). */
-  @Column('text', { nullable: true }) password_hash: string | null;
+  /**
+   * Hash of the password chosen at sign-up (migration 028), kept for the life of the request (24 h). Never selected by default (like
+   * `users.password_hash`): the sign-up service reads it with an explicit `addSelect('r.password_hash')` and never serialises it.
+   */
+  @Column('text', { nullable: true, select: false }) password_hash: string | null;
   @Column('text', { nullable: true }) email_code_hash: string | null;
   @Column('timestamptz', { nullable: true }) email_code_expires_at: Date | null;
   @Column('int', { default: 0 }) email_attempts: number;

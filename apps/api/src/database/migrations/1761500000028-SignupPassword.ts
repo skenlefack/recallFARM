@@ -1,5 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
-import { PASSWORD_BACKUP_SCHEMA } from './1761500000025-PasswordAuth';
+import { dropPasswordBackupSchemaIfEmpty, PASSWORD_BACKUP_SCHEMA } from './1761500000025-PasswordAuth';
 import { dropTrialBackupSchemaIfEmpty, TRIAL_BACKUP_SCHEMA } from './1761500000026-TrialAccountColumns';
 
 /** Copies made by the down (names are part of the return plan; the up takes them back and drops them). */
@@ -22,9 +22,9 @@ const RANDOM_FINGERPRINT = `encode(sha256(gen_random_uuid()::text::bytea), 'hex'
  *
  * Return (down), all or nothing: refuses (nothing changed) when a copy of an earlier down is still there; copies (id, password_hash) of the
  * LIVE requests only to `rf_backup_password.signup_requests_password` (the expired ones are purged at 24 h anyway) and the partial rows of
- * `trial_grants` to `rf_backup_trial.trial_grants_partial` (id, phone_was_null, email_was_null); the missing fingerprint gets a random
- * fingerprint of its own (no shared value: no UNIQUE collision, no trial blocked), then NOT NULL is set again. The next up puts the NULLs
- * back for the ids that still exist and drops the copies.
+ * `trial_grants` to `rf_backup_trial.trial_grants_partial` (id, phone_was_null, email_was_null, phone_random, email_random); the missing
+ * fingerprint gets a random fingerprint of its own (kept in the copy) (no shared value: no UNIQUE collision, no trial blocked), then NOT NULL is set again. The next up puts the NULLs
+ * back for the ids that still exist, only where the column still holds the random value (a real fingerprint written since is kept), and drops the copies.
  *
  * WARNING: after this down, the code of BB-01 (`startTrial`) would insert NULL fingerprints and fail: a down of 028 is safe only together
  * with the return of the code from before BB-01.
@@ -50,8 +50,9 @@ export class SignupPassword1761500000028 implements MigrationInterface {
     }
     if ((await q.query(`SELECT to_regclass('${TRIAL_PARTIAL_COPY}') AS t`))[0]?.t) {
       await q.query(
-        `UPDATE trial_grants g SET phone_hmac = CASE WHEN b.phone_was_null THEN NULL ELSE g.phone_hmac END,
-                                   email_hmac = CASE WHEN b.email_was_null THEN NULL ELSE g.email_hmac END
+        // NULL is put back only while the column still holds the random value the down wrote: a real fingerprint written since is kept.
+        `UPDATE trial_grants g SET phone_hmac = CASE WHEN b.phone_was_null AND g.phone_hmac = b.phone_random THEN NULL ELSE g.phone_hmac END,
+                                   email_hmac = CASE WHEN b.email_was_null AND g.email_hmac = b.email_random THEN NULL ELSE g.email_hmac END
            FROM ${TRIAL_PARTIAL_COPY} b WHERE b.id = g.id`,
       );
       await q.query(`DROP TABLE ${TRIAL_PARTIAL_COPY}`);
@@ -81,21 +82,20 @@ export class SignupPassword1761500000028 implements MigrationInterface {
     await q.query(`ALTER TABLE signup_requests DROP COLUMN IF EXISTS password_hash`);
 
     await q.query(`CREATE SCHEMA IF NOT EXISTS ${TRIAL_BACKUP_SCHEMA}`);
+    // The random fingerprint of each missing column is drawn once, kept in the copy, then written to the row.
     await q.query(
-      `CREATE TABLE ${TRIAL_PARTIAL_COPY} AS SELECT id, phone_hmac IS NULL AS phone_was_null, email_hmac IS NULL AS email_was_null
-         FROM trial_grants WHERE phone_hmac IS NULL OR email_hmac IS NULL`,
+      `CREATE TABLE ${TRIAL_PARTIAL_COPY} AS
+         SELECT id, phone_hmac IS NULL AS phone_was_null, email_hmac IS NULL AS email_was_null,
+                CASE WHEN phone_hmac IS NULL THEN ${RANDOM_FINGERPRINT} END AS phone_random,
+                CASE WHEN email_hmac IS NULL THEN ${RANDOM_FINGERPRINT} END AS email_random
+           FROM trial_grants WHERE phone_hmac IS NULL OR email_hmac IS NULL`,
     );
     await q.query(
-      `UPDATE trial_grants SET phone_hmac = COALESCE(phone_hmac, ${RANDOM_FINGERPRINT}), email_hmac = COALESCE(email_hmac, ${RANDOM_FINGERPRINT})
-        WHERE phone_hmac IS NULL OR email_hmac IS NULL`,
+      `UPDATE trial_grants g SET phone_hmac = COALESCE(g.phone_hmac, b.phone_random), email_hmac = COALESCE(g.email_hmac, b.email_random)
+         FROM ${TRIAL_PARTIAL_COPY} b WHERE b.id = g.id`,
     );
     await q.query(`ALTER TABLE trial_grants DROP CONSTRAINT IF EXISTS ${TRIAL_ONE_FINGERPRINT_CHECK}`);
     await q.query(`ALTER TABLE trial_grants ALTER COLUMN phone_hmac SET NOT NULL`);
     await q.query(`ALTER TABLE trial_grants ALTER COLUMN email_hmac SET NOT NULL`);
   }
-}
-
-async function dropPasswordBackupSchemaIfEmpty(q: QueryRunner): Promise<void> {
-  const left = await q.query(`SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = '${PASSWORD_BACKUP_SCHEMA}' LIMIT 1`);
-  if (!left.length) await q.query(`DROP SCHEMA IF EXISTS ${PASSWORD_BACKUP_SCHEMA} RESTRICT`);
 }
