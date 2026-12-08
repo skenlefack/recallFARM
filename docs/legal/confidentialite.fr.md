@@ -2,7 +2,8 @@
 
 **PROJET — à faire relire par un juriste et par le délégué à la protection des données avant publication. Ne pas publier en
 l'état.** Version proposée : `confidentialite-2026-12` (statut `brouillon`). Les balises [A VALIDER : ...] sont à traiter puis
-à retirer ; les renvois « (T-xx) » au registre des traitements peuvent rester ou être retirés au choix du juriste. Conditions
+à retirer ; les renvois « (T-xx) » au registre des traitements (T-13 et T-14 sont proposés, pas encore au registre)
+peuvent rester ou être retirés au choix du juriste. Conditions
 de publication : `docs/legal/README.md`.
 
 ---
@@ -44,7 +45,7 @@ requalifier les lignes concernées.]
 
 Si une adresse e-mail est confirmée par quelqu'un d'autre que vous, elle est retirée de votre compte (vous recevez un message).
 
-### 3.2 Inscription et essai gratuit unique
+### 3.2 Inscription et essai gratuit unique (T-14, proposé)
 
 - **Données** : votre demande d'inscription (numéro, adresse, nom, langue, choix de consentement, mot de passe sous forme
   illisible) ; une **empreinte illisible** de votre numéro et de votre adresse e-mail ; des compteurs techniques liés à votre
@@ -55,41 +56,64 @@ Si une adresse e-mail est confirmée par quelqu'un d'autre que vous, elle est re
   lutter contre la fraude. [A VALIDER : base retenue par le DPO.]
 - **Durée** : demande d'inscription : **24 heures**, même si le compte est créé. Compteurs : **24 heures au plus**. Empreintes :
   **24 mois** après la plus tardive de ces dates : fin de votre essai, suppression de votre compte. Une empreinte est calculée
-  avec une clé secrète gardée hors de la base de données : sans cette clé, on ne peut pas retrouver votre numéro.
+  avec une clé secrète gardée hors de la base de données : sans cette clé, on ne peut pas retrouver votre numéro. Les empreintes
+  restent après la suppression du compte, sans lien lisible avec vous. [A VALIDER : la purge à 24 mois n'existe pas encore
+  (SEC-01-R7) ; à livrer avant publication.]
 
-L'empreinte de votre numéro n'est créée que lorsque ce numéro a été prouvé (par un code reçu par SMS).
+L'empreinte de votre numéro n'est créée que lorsque ce numéro a été prouvé (par un code reçu par SMS) : un numéro non prouvé
+n'en reçoit aucune. Dans l'application mobile, un compte créé par code SMS reçoit l'essai à sa création.
 
 ### 3.3 Votre élevage (T-02)
 
 - **Données** : nom et lieu de la ferme (localité, position GPS si vous la saisissez), nom du gérant, animaux et lots, soins et
   vaccinations, rappels, journal, stocks, ventes et dépenses (y compris les noms de clients et fournisseurs que vous saisissez),
-  notes, réglages d'alerte et coordonnées de la personne d'astreinte que vous désignez.
+  notes, réglages d'alerte et coordonnées de la personne d'astreinte que vous désignez ; pour un chien, numéro de puce et photo ;
+  si vous reliez un capteur, ses mesures (température, etc.).
 - **Pourquoi** : tenir votre élevage, calculer vos rappels, vous alerter.
 - **Base** : le contrat. [A VALIDER : le registre actuel indique « intérêt légitime (surveillance sanitaire) » ; nous proposons
   le contrat, voir README, écart E-03.]
 - **Durée** : tant que votre compte existe. À la suppression du compte, vos fermes sont fermées et vidées de ce qui identifie une
   personne : nom de la ferme remplacé, lieu, GPS, nom du gérant, notes, noms des clients et fournisseurs et coordonnées
-  d'astreinte effacés. Les fiches d'élevage qui restent ne sont plus liées à vous. [A VALIDER : le registre indique « 5 ans » sans
-  point de départ ; durée de ces fiches à fixer (question Q-RET-01).]
+  d'astreinte effacés. Les fiches d'élevage qui restent ne contiennent plus votre nom ni votre numéro. [A VALIDER : le registre
+  indique « 5 ans » sans point de départ ; durée de ces fiches à fixer (Q-RET-01). Aujourd'hui le numéro de puce et la photo d'un
+  chien, et les mesures des capteurs, ne sont pas effacés à la suppression et n'ont aucune durée (écarts E-15, E-19).]
+
+**Réponses par SMS ou USSD.** Si vous confirmez un rappel ou déclarez une mortalité par SMS ou par code USSD, nous utilisons votre
+numéro pour retrouver votre compte et enregistrer l'action ; le message reçu n'est pas gardé à part. [A VALIDER : vérifier ce que
+gardent l'opérateur et nos journaux (écart E-19).]
+
+**Certificats.** Si vous remettez un certificat de vaccination avec un code QR, toute personne qui le scanne voit le nom de
+l'animal, l'espèce, la maladie, la date et la validité ; jamais votre nom ni votre numéro.
 
 Si vous saisissez les coordonnées d'autres personnes (client, fournisseur, astreinte), informez-les.
 
 ### 3.4 Rappels par SMS et par e-mail (T-03)
 
 Si vous l'acceptez (case « Recevoir mes rappels par SMS et e-mail »), nous vous envoyons les rappels de vaccins et de soins
-prévus pour vos animaux. Ils partent par e-mail si votre adresse est confirmée ; sinon, ou si l'e-mail n'arrive pas, par SMS si
+prévus pour vos animaux. [A VALIDER : libellé de case à livrer (aujourd'hui « J'accepte de recevoir des rappels par SMS. » sur le
+site, « Recevoir des SMS » sur le mobile) ; envoi par e-mail à livrer (D-14).] Ils partent par e-mail si votre adresse est confirmée ; sinon, ou si l'e-mail n'arrive pas, par SMS si
 votre formule le permet. Le message contient le nom de la maladie ou du soin, l'animal ou le lot concerné et la date prévue.
-Nous n'envoyons aucun SMS à un numéro qui n'a pas été prouvé.
+Nous n'envoyons aucun SMS à un numéro qui n'a pas été prouvé. [A VALIDER : fonction à livrer, NT-01.]
 
 - **Base** : votre consentement. Vous pouvez arrêter à tout moment dans l'application (Mes données) : l'arrêt vaut pour les SMS
   et les e-mails, dès l'envoi suivant. Les rappels restent visibles dans l'application.
 - **Durée** : voir 3.6.
 
-### 3.5 Alertes graves (T-13)
+### 3.4 bis Messages WhatsApp
+
+La case « Recevoir des rappels par WhatsApp » est proposée à l'inscription et dans l'application. Si vous l'acceptez, des rappels
+pourraient vous être envoyés par WhatsApp, un service de Meta, qui recevrait votre numéro et le texte du message.
+
+- **Base** : votre consentement, retirable dans l'application (Mes données).
+- **Durée** : traces des messages comme en 3.6 (24 mois).
+- [A VALIDER : aucun envoi par WhatsApp n'existe aujourd'hui ; entité Meta destinataire, pays de traitement et garanties du
+  transfert ; garder la case ou la retirer avant publication (Q-SEC02-06, écart E-12).]
+
+### 3.5 Alertes graves (T-13, proposé)
 
 Quand une règle d'alerte de votre ferme détecte un problème grave (par exemple une mortalité ou une mesure de capteur anormale),
 nous vous prévenons dans l'application, et aussi par e-mail et par SMS, parce que c'est le service d'alerte que vous utilisez.
-Si vous avez désigné une personne d'astreinte, elle peut aussi recevoir l'alerte.
+Si vous avez désigné une personne d'astreinte, elle peut aussi recevoir l'alerte. [A VALIDER : alertes par e-mail à livrer (D-14).]
 
 - **Base** : le contrat ; à défaut, notre intérêt légitime à protéger vos animaux.
 - **Vous pouvez refuser** ces e-mails et SMS d'alerte dans Réglages ; l'alerte reste affichée dans l'application.
@@ -100,7 +124,8 @@ Si vous avez désigné une personne d'astreinte, elle peut aussi recevoir l'aler
 - Nous gardons la trace des SMS et e-mails de rappel et d'alerte **24 mois**, puis nous effaçons le numéro et le texte ; votre
   adresse e-mail n'y est pas copiée.
 - La trace des autres e-mails (inscription, connexion, essai, avis sur le compte) est gardée **90 jours**, sauf l'avis qui
-  annonce la suppression d'un compte gratuit : **12 mois**.
+  annonce la suppression d'un compte gratuit : **12 mois**. [A VALIDER : purge à 90 jours et effacement à la suppression à livrer
+  (EM-09).]
 - Postmark garde le contenu des e-mails pendant une durée courte fixée dans notre compte [A VALIDER : durée réglée (OPS-EM-01) ;
   45 jours par défaut chez Postmark selon sa documentation, à vérifier dans le compte]. Si une adresse est refusée définitivement
   par sa boîte (rebond), Postmark garde cette adresse dans sa liste de blocage pour ne plus y écrire.
@@ -127,7 +152,7 @@ Si vous avez désigné une personne d'astreinte, elle peut aussi recevoir l'aler
   (Mes données) : l'accès s'arrête aussitôt.
 - **Durée** : tant que dure ce partage. Les téléphones des personnes qui n'ont plus accès effacent vos fermes à leur prochaine
   synchronisation ; nous gardons pour cela la liste des fermes qu'elles ont pu voir, sans nom ni numéro, jusqu'à 35 jours après la
-  fermeture de leur compte (T-12).
+  fermeture de leur compte, et au plus 5 ans après la suppression d'une ferme (T-12). [A VALIDER : durée provisoire (Q-RET-02).]
 
 ### 3.9 Surveillance sanitaire, toujours regroupée (T-05)
 
@@ -136,7 +161,8 @@ statistiques sur les maladies animales destinées aux services vétérinaires.
 
 - Ces statistiques sont **toujours regroupées** : une case (zone, période, maladie) qui compte **moins de 5 fermes** n'est jamais
   montrée. Aucun nom, numéro ni lieu précis.
-- Si vous retirez votre accord, vos données ne comptent plus dans les statistiques calculées ensuite.
+- Si vous retirez votre accord, vos données ne comptent plus dans les statistiques calculées ensuite. [A VALIDER : à livrer avec
+  le premier calcul destiné aux services vétérinaires (écart E-04).]
 - **Base** : votre consentement. **Durée** des statistiques regroupées : 10 ans (elles ne permettent plus de vous identifier).
 - Aujourd'hui, aucune statistique n'est encore envoyée aux services vétérinaires ; un envoi n'aura lieu qu'après la signature
   d'une convention avec le service concerné. [A VALIDER : vérifier au moment de la publication.]
@@ -154,6 +180,8 @@ portabilité.
 - **Journal des actions sensibles** (suppressions, exports, imports, changements de membres, accès du support) : identifiants,
   rôle, date ; **sans nom ni numéro** ; gardé **5 ans**, pour pouvoir dire qui a fait quoi.
 - **Journaux techniques du serveur** : numéro et adresse masqués, jamais de mot de passe ni de lien ; gardés **14 jours**.
+  [A VALIDER : les journaux bruts des conteneurs et du serveur web (adresse IP, numéro en clair possible) n'ont ni masquage ni
+  durée fixée (écart E-16).]
 - **Sauvegardes** : copie chiffrée de toute la base, gardée **35 jours**. Une donnée supprimée reste dans les sauvegardes jusqu'à
   leur expiration ; si nous devions un jour restaurer une sauvegarde, nous referions d'abord toutes les suppressions demandées.
 - **Base** : notre intérêt légitime à protéger le service et vos données, et notre obligation de sécurité.
@@ -186,7 +214,8 @@ question Q-RET-01, suite).]
 - **Nos prestataires**, qui agissent pour notre compte et seulement pour ce service :
   - l'hébergeur de nos serveurs et de nos sauvegardes : [A VALIDER : nom et pays de l'hébergeur de production (décision D-01) ;
     la recette actuelle, à données fictives, est chez Infomaniak en Suisse] ;
-  - **Postmark**, service d'ActiveCampaign LLC, aux **États-Unis**, pour les e-mails ;
+  - **Postmark**, service d'ActiveCampaign LLC, aux **États-Unis**, pour les e-mails [A VALIDER : entité contractante exacte à
+    lire dans l'accord de traitement de Postmark] ;
   - un opérateur SMS : [A VALIDER : nommer MboaSMS ou rester générique ; pays où il traite les numéros (Q-SEC01-03)] ;
   - un prestataire de paiement et les opérateurs de mobile money : [A VALIDER : nommer l'agrégateur (NOKASH) et son pays de
     traitement].
@@ -197,7 +226,7 @@ Nous ne vendons pas vos données et ne les utilisons pas pour de la publicité.
 ## 5. Données envoyées hors du Cameroun
 
 Les e-mails (connexion, confirmation d'adresse, rappels, alertes, avis sur votre essai ou votre compte) passent par Postmark,
-aux États-Unis. Postmark reçoit votre adresse e-mail et le texte du message, uniquement pour l'envoyer ; il agit pour notre
+aux États-Unis. [A VALIDER : les e-mails de rappel et d'alerte sont à livrer (D-14).] Postmark reçoit votre adresse e-mail et le texte du message, uniquement pour l'envoyer ; il agit pour notre
 compte, selon un accord de traitement des données. Ce transfert hors du Cameroun a été décidé par RecallFarm avec ces
 garanties. Nos e-mails ne contiennent ni votre numéro de téléphone ni votre mot de passe.
 
@@ -219,15 +248,18 @@ Cameroun, opérateur SMS, prestataire de paiement.]
 ## 7. Vos droits et comment les exercer
 
 - **Voir** vos données : dans l'application ; ou demandez un export.
-- **Corriger** vos données : dans l'application (profil, fiches) ; sinon écrivez-nous.
+- **Corriger** vos données : dans l'application (profil, fiches) ; sinon écrivez-nous. En lecture seule, seuls votre nom, votre
+  langue, votre adresse e-mail et votre mot de passe se corrigent dans l'application ; pour corriger une fiche de ferme, écrivez au
+  DPO. [A VALIDER : la correction d'une donnée personnelle peut-elle dépendre du paiement ? (Q-SEC02-07, écart E-17).]
 - **Récupérer** vos données (export) : dans l'application, « Mes données », « Exporter mes données » (fichier prêt au plus tard sous 72 heures, lien valable 7 jours).
-- **Supprimer** votre compte : dans l'application, « Mes données », « Supprimer mon compte » : suppression 30 jours plus tard, annulable pendant ce délai. [A VALIDER : aujourd'hui la demande se confirme par un code SMS, impossible pour un compte créé sur le site (numéro non prouvé) ; confirmation par mot de passe à livrer (BE-MDP-08, écart E-11).]
+- **Supprimer** votre compte : dans l'application, « Mes données », « Supprimer mon compte » : suppression 30 jours plus tard, annulable pendant ce délai. [A VALIDER : aujourd'hui la demande se confirme par un code SMS, impossible pour un compte créé sur le site (numéro non prouvé), qui ne peut pas non plus se connecter à l'application actuelle ; confirmation par mot de passe et connexion mobile par mot de passe à livrer (BE-MDP-08, MOB-MDP-01, écart E-11) ; d'ici là, demande écrite au DPO.]
 - **Retirer un consentement** (rappels, partage, surveillance) : dans l'application, « Mes données » : effet immédiat pour la suite.
 - **Refuser les e-mails et SMS d'alerte** : dans l'application, « Réglages » [A VALIDER : réglage à livrer, EM-05].
 - **Vous opposer** à un usage fondé sur notre intérêt légitime : écrivez au DPO (article 2).
 - **Toute autre demande**, ou si vous n'avez pas l'application : écrivez au DPO (article 2). [A VALIDER : délai de réponse légal.]
 
-Retirer un consentement ne remet pas en cause ce qui a été fait avant. En lecture seule, tous ces droits restent possibles.
+Retirer un consentement ne remet pas en cause ce qui a été fait avant. En lecture seule, tous ces droits restent possibles, sauf la
+correction des fiches de ferme dans l'application (voir « Corriger »).
 Sur le site recallfarm.com, l'espace éleveur n'existe pas encore : utilisez l'application ou écrivez-nous. Pour une demande
 écrite, nous pouvons vous demander de prouver que le compte est le vôtre.
 
@@ -242,13 +274,18 @@ de la majorité applicable.]
 
 ## 9. Site web et téléphone : ce qui est enregistré sur votre appareil
 
-- **Site recallfarm.com** : aucun cookie publicitaire ni outil de mesure d'audience. Quand vous vous connectez, votre session est
-  gardée en mémoire seulement : elle disparaît quand vous fermez l'onglet. Une seule valeur est écrite dans le stockage du
+- **Pages éleveurs du site recallfarm.com** (inscription, connexion, mot de passe oublié) : aucun cookie publicitaire ni outil de
+  mesure d'audience. Quand vous vous connectez, votre session est gardée en mémoire seulement : elle disparaît quand vous fermez
+  l'onglet. Une seule valeur est écrite dans le stockage du
   navigateur : le mot « site », pour vous ramener à la bonne page après « Mot de passe oublié » ; elle ne contient ni identifiant
   ni secret. [A VALIDER : revérifier au moment de la publication (Q-WEB-MDP-10) ; l'espace éleveur web prévu pourra changer
   cela.]
+- **Console d'administration du site** (réservée à l'équipe RecallFarm et aux gestionnaires d'organisation) : la session y est
+  gardée dans le stockage du navigateur (localStorage) jusqu'à la déconnexion ; un paiement en cours y est aussi suivi (numéro masqué ;
+  numéro complet seulement le temps de l'onglet, en sessionStorage). [A VALIDER : à garder en mémoire comme les pages éleveurs (écart E-20, ADR-019).]
 - **Application mobile** : vos données sont gardées sur le téléphone, dans une base chiffrée, pour fonctionner sans réseau.
-  Elles sont effacées si vous désinstallez l'application.
+  Elles sont effacées si vous désinstallez l'application. [A VALIDER : la sauvegarde Android (compte Google) n'est pas désactivée
+  dans l'application ; à couper ou à décrire ici (écart E-18).]
 
 ## 10. Changements de cette politique
 

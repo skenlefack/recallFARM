@@ -1,7 +1,8 @@
 # Textes légaux de RecallFarm (SEC-02) — PROJET
 
 Auteur : securite-conformite. Date : 2026-12-08. Demande du PO du 2026-12-08 (tâche SEC-02), branche `feat/P1.4-textes-legaux`
-(partie de `int/P1.4-email` cce7fe6). **Premier projet complet, à faire relire par un juriste (et le DPO) avant toute
+(partie de `int/P1.4-email` cce7fe6), révisée le 2026-12-08 après la revue de l'orchestrateur sur cbc1706 (M1 à M10, m1 à m12)
+et la fusion de `int/P1.4-email`. **Premier projet complet, à faire relire par un juriste (et le DPO) avant toute
 publication.** Aucun de ces textes n'est en ligne ; aucun code applicatif n'est modifié.
 
 ## 1. Fichiers et découpage
@@ -14,7 +15,8 @@ publication.** Aucun de ces textes n'est en ligne ; aucun code applicatif n'est 
 
 Choix de découpage : un fichier par type et par langue, comme l'API (`type` x `lang`) ; le résumé est séparé parce que le
 contrat `LegalTextView` n'a pas de champ pour lui (`summary` est le libellé de la case, pas une page). Dans les fichiers
-anglais, les balises `[A VALIDER : ...]` restent en français : ce sont des notes pour le relecteur, pas du texte utilisateur.
+anglais, seul le repère `[A VALIDER` reste en français (le test de publication le cherche) ; la note qu'il contient est en
+anglais.
 
 Les sections ne citent **aucun numéro d'article de loi**. La loi camerounaise n° 2024/017 est citée par son nom, avec
 « intitulé exact à confirmer ». Les mots « article 1 », « article 2 » des textes renvoient aux sections des textes eux-mêmes.
@@ -28,12 +30,14 @@ Les sections ne citent **aucun numéro d'article de loi**. La loi camerounaise n
 
 Le suffixe `2026-12` est celui du projet ; au moment de la publication, prendre le mois de publication réel, **le même pour
 les deux types** (écart E-06). La nouvelle version de `confidentialite` est celle qu'exige SEC-EM-01 §2 et §3 (rappels par
-e-mail, Postmark) : les consentements `messages_sms` recueillis ensuite la référencent.
+e-mail, Postmark). Les consentements recueillis **sur le site** la référencent (le web lit les versions servies par l'API).
+**Pas ceux du mobile** : `apps/mobile/lib/features/onboarding/consents_screen.dart` écrit en dur `kConsentTextVersion =
+'cgu-2026-10'` pour toutes les portées, et `POST /v1/me/consents` ne vérifie pas la version (écart E-13, condition §6.1).
 
 ## 3. Points à valider
 
-Chaque point porte une balise visible `[A VALIDER : ...]` dans les textes (16 par fichier de CGU, 27 par fichier de
-politique, mêmes points en fr et en). Qui tranche : J = juriste, P = PO, D = DPO, T = équipe technique (le texte ne se
+Chaque point porte une balise visible `[A VALIDER : ...]` dans les textes (18 par fichier de CGU, 42 par fichier de
+politique, 1 par résumé, mêmes points en fr et en ; plusieurs balises peuvent porter sur un même point). Qui tranche : J = juriste, P = PO, D = DPO, T = équipe technique (le texte ne se
 publie qu'une fois la fonction livrée), E = exploitation.
 
 | ID | Point | Où | Qui | Source |
@@ -75,6 +79,16 @@ publie qu'une fois la fonction livrée), E = exploitation.
 | V-35 | Nom et coordonnées de l'autorité de protection des données | Conf. 7 | J | — |
 | V-36 | Suppression confirmée par mot de passe (aujourd'hui code SMS seulement) | Conf. 7 | T | E-11, BE-MDP-08 |
 | V-37 | Stockage du site à revérifier (une seule valeur « site » en localStorage) | Conf. 9 | T | Q-WEB-MDP-10 |
+| V-38 | WhatsApp : garder ou retirer la case ; entité Meta, pays, garanties | Conf. 3.4 bis ; CGU 2 | P, D | Q-SEC02-06, E-12 |
+| V-39 | Promesses à livrer avant publication, une balise par promesse : NT-01 (aucun SMS vers un numéro non prouvé), EM-09 (purge d'`outbound_emails`), SEC-01-R7 (purge des empreintes à 24 mois), D-14 (rappels et alertes par e-mail), E-04 (retrait = sortie des statistiques) | Conf. 3.2, 3.4, 3.5, 3.6, 3.9, 5 ; CGU 2 ; résumés | T | E-08 |
+| V-40 | Libellé « Recevoir mes rappels par SMS et e-mail » à livrer (aujourd'hui web « J'accepte de recevoir des rappels par SMS. », mobile « Recevoir des SMS ») | Conf. 3.4 ; résumés | T | SEC-EM-01 §2, E-08 |
+| V-41 | Rectification d'une fiche de ferme en lecture seule : peut-elle dépendre du paiement ? | Conf. 7 | J | Q-SEC02-07, E-17 |
+| V-42 | Puce, photo des chiens et mesures des capteurs non effacées à la suppression ; capteurs sans durée ; SMS et USSD entrants | Conf. 3.3 ; CGU 12 | T, P | E-15, E-19 |
+| V-43 | Journaux bruts des conteneurs et de nginx : masquage et durée | Conf. 3.11 | E | E-16 |
+| V-44 | Console d'administration : session en localStorage | Conf. 9 | T | E-20 |
+| V-45 | Sauvegarde Android non désactivée | Conf. 9 | T | E-18 |
+| V-46 | Entité contractante de Postmark (ActiveCampaign LLC) à lire dans l'accord de traitement | Conf. 4 | P | EM-01 |
+| V-47 | Durée provisoire de l'historique de portée (T-12) | Conf. 3.8 | P | Q-RET-02 |
 
 ## 4. D'où viennent les faits (traçabilité)
 
@@ -98,7 +112,15 @@ publie qu'une fois la fonction livrée), E = exploitation.
 | Export sous 72 h | EF-CON-03 ; mobile `export_desc` (lien 7 jours) |
 | Base chiffrée sur le téléphone | `apps/mobile/lib/core/db/local_db.dart` (sqflite_sqlcipher) |
 | Site : jetons en mémoire, une valeur « site » en localStorage | SEC-01 §8 ; Q-WEB-MDP-10 |
-| Libellés des écrans (Mes données, Exporter mes données, Supprimer mon compte, case surveillance) | `apps/mobile/lib/core/i18n/strings_fr.dart`, `strings_en.dart` |
+| Libellés des écrans (Mes données, Exporter mes données, Supprimer mon compte, case surveillance) | `apps/mobile/lib/core/i18n/strings_fr.dart`, `strings_en.dart` ; le libellé de la case des rappels est celui **proposé** par SEC-EM-01 §2, pas encore livré (V-40) |
+| Case WhatsApp recueillie | web `apps/web/src/lib/i18n-signup.ts` (`signup.consent.whatsapp`), mobile `consents_screen.dart` (`messages_whatsapp`) |
+| Puce et photo du chien, mesures de capteurs | `apps/api/src/database/entities/farming.ts` (`chip_number`, `photo_uri`), `economy.ts` (`telemetry`) ; absents d'`executeDeletion` |
+| Certificat vérifié par QR : nom de l'animal, espèce, maladie, date, validité | `apps/api/src/health/dto.ts` `CertificateVerifyView` |
+| SMS et USSD entrants : confirmation de rappel, mortalité | `apps/api/src/notifications/inbound.service.ts` |
+| Console : session en localStorage ; paiement suivi (numéro masqué, complet en sessionStorage) | `apps/web/src/api/session.ts` (`rf.session.v1`), `apps/web/src/admin/paymentTracker.tsx` |
+| Journaux Docker bruts, rotation par taille | `docs/DEPLOIEMENT.md` §7 (« Rotation `json-file` … `max-size: 50m` ») |
+| Sauvegarde Android | `apps/mobile/android/app/src/main/AndroidManifest.xml` (`allowBackup` absent, donc actif par défaut) |
+| Essai à la création d'un compte par code | `apps/api/src/users/auth.service.ts` (`startTrial(..., 'otp_verify')`) ; contrat `x-trial-start` |
 | Recette chez Infomaniak (Suisse), production prévue au Cameroun | `docs/plan/questions.md` D-01 ; `docs/DEPLOIEMENT.md` |
 
 ## 5. Écarts entre le registre, le code et ce que les textes doivent promettre
@@ -115,36 +137,52 @@ Plusieurs écarts sont des **conditions de publication** (§6.1). Chaque écart 
 | E-05 | Moyen | Aucune coordonnée de DPO ni d'éditeur nulle part (EF-CMP-04, écran E65) ; les textes ne peuvent pas être publiés sans. | Q-SEC02-01 ; SEC-02-R5 |
 | E-06 | Faible | Le consentement obligatoire `cgu_confidentialite` ne porte qu'**une** `text_version` (le web envoie celle des CGU) : la version de la politique acceptée à l'inscription ne se lit que par la date. | SEC-02-R3 (règle « publiés ensemble, même suffixe » + test) |
 | E-07 | Faible | `legal-texts.ts` (branche `feat/P1.4-v2-elevage`) annonce des textes « sans pays ni espèce », or la politique doit nommer le Cameroun, sa loi et le transfert hors du pays. Acceptable pour le pilote (un seul pays) ; à revoir avant un deuxième pays. | Q-SEC02-04 |
-| E-08 | Moyen | Promesses des textes qui ne sont pas encore tenues par le code : purge d'`outbound_emails` à 90 jours et effacement à la suppression (EM-09, SEC-01-R4, SEC-01-R7), opposition aux alertes (EM-05), aucun SMS vers un numéro non prouvé (NT-01), registre T-01, T-03, T-13 (BE-EM-03). | demandes existantes ; portes §6.1 |
+| E-08 | Moyen | Promesses des textes qui ne sont pas encore tenues par le code, chacune balisée dans les textes : purge d'`outbound_emails` à 90 jours et effacement à la suppression (EM-09, SEC-01-R4) ; purge des empreintes `trial_grants` à 24 mois (SEC-01-R7 : aucune purge) ; opposition aux alertes (EM-05) ; aucun SMS vers un numéro non prouvé (NT-01) ; rappels et alertes par e-mail (D-14, pas livré) ; libellé de case « Recevoir mes rappels par SMS et e-mail » (web et mobile) ; retrait de `surveillance_agregats` = sortie des statistiques (E-04) ; registre T-01, T-03, T-13 (BE-EM-03). | demandes existantes ; portes §6.1 |
 | E-09 | Faible | Durée de conservation des preuves de consentement et de `payments.raw` après suppression non fixée. | Q-RET-01 (suite), existante |
 | E-10 | Moyen | Lieu d'hébergement de la production réelle non fixé (D-01 provisoire : Suisse pour la recette). Si de vraies données restent hors du Cameroun, c'est un transfert à autoriser et à écrire dans la politique. | Q-SEC02-02 |
 | E-11 | Moyen | Suppression du compte : `DELETE /v1/me` n'accepte qu'un code SMS (`confirmOtp`) ; un compte créé sur le site (numéro non prouvé, SMS bloqués) ne peut pas supprimer son compte lui-même. Il ne peut pas non plus se connecter à l'application actuelle (code SMS seulement). Le texte mobile dit « Confirmation par code SMS ». | SEC-02-R4 (BE-MDP-08, MOB-MDP-01) |
+| E-12 | Moyen | La case `messages_whatsapp` est recueillie (web `i18n-signup.ts`, `Signup.tsx` ; mobile `consents_screen.dart`) alors qu'aucun envoi WhatsApp n'existe et que le registre ne décrit ni le destinataire (Meta) ni le transfert (EM-07). Section 3.4 bis ajoutée, balisée. | Q-SEC02-06 |
+| E-13 | Moyen | Le mobile envoie `text_version = 'cgu-2026-10'` en dur pour toutes les portées (`consents_screen.dart` l. 26 et 201) ; `POST /v1/me/consents` accepte toute version. Après publication, les consentements mobiles ne prouveraient pas le texte vu. | SEC-02-R7 |
+| E-14 | Moyen | `assertSignupOpen` (refus en production tant que les textes sont `brouillon`) n'est appelé que par `SignupService.register` (`signup.service.ts` l. 103, branche `feat/P1.4-v2-elevage`). `POST /v1/auth/otp/verify` crée encore un compte et démarre l'essai (`auth.service.ts`, `startTrial(..., 'otp_verify')`) sans ce contrôle : en production, des comptes naissent sous des textes non validés. | SEC-02-R8 |
+| E-15 | Moyen | `executeDeletion` n'efface ni `dogs.chip_number` ni `dogs.photo_uri` (ni le fichier de la photo) : « les fiches ne contiennent plus votre nom ni votre numéro » est vrai, « plus liées à vous » ne l'est pas (une puce identifie le chien et, par le fichier national, son détenteur). | SEC-02-R8 |
+| E-16 | Moyen | Journaux : Loki garde 14 jours, masqués ; mais les journaux bruts des conteneurs (`docker compose logs`, pilote `json-file`, rotation par taille seulement, `DEPLOIEMENT.md` §7) et ceux de nginx sur l'hôte gardent IP et parfois numéro en clair, sans durée. | SEC-02-R11 |
+| E-17 | Faible | En lecture seule, `PATCH /v1/me` ne laisse passer que `name` et `language` ; les champs personnels d'une ferme (nom, localité, GPS, gérant) ne se corrigent plus sans payer. Le droit de rectification ne devrait pas dépendre du paiement. | Q-SEC02-07 ; SEC-02-R9 |
+| E-18 | Faible | `AndroidManifest.xml` ne fixe pas `android:allowBackup` (actif par défaut) : la base locale (chiffrée) et les préférences peuvent partir dans la sauvegarde Google du téléphone. | SEC-02-R7 |
+| E-19 | Faible | Données absentes du registre : mesures des capteurs (`telemetry`, aucune purge, absentes d'`executeDeletion`), SMS et USSD entrants (journaux de l'opérateur et des connecteurs), vérification publique des certificats (nom de l'animal, maladie, date). | SEC-02-R1, SEC-02-R8 |
+| E-20 | Faible | Console d'administration : jetons dans `localStorage` (`rf.session.v1`, accès 15 min, rafraîchissement 30 jours) ; contraire à la règle « jetons en mémoire » des pages éleveurs (SEC-01 §8). | SEC-02-R10 |
 
 ## 6. Publication
 
 ### 6.1 Conditions avant de passer un texte en `valide`
 
-1. Relecture par un juriste ; points V-01 à V-37 tranchés ; **toutes** les balises `[A VALIDER` et le bandeau « PROJET »
+1. Relecture par un juriste ; points V-01 à V-47 tranchés ; **toutes** les balises `[A VALIDER` et le bandeau « PROJET »
    retirés ; accord écrit du PO.
-2. Code et exploitation qui tiennent les promesses : E-08 (EM-09, EM-05, NT-01, BE-EM-03), E-11 (suppression par mot de passe,
-   ou texte limité à la demande écrite), E-01 (opposition à la mesure d'usage, ou aucune mesure), E-05 (contact DPO affiché),
-   OPS-EM-01 (durée Postmark).
+2. Code et exploitation qui tiennent les promesses : E-08 en entier (EM-09, SEC-01-R7, EM-05, NT-01, D-14 livré, libellé de la
+   case des rappels livré sur le web ET le mobile, BE-EM-03 ; sinon retirer la phrase concernée du texte), E-11 (suppression par
+   mot de passe, ou texte limité à la demande écrite), E-01 (opposition à la mesure d'usage, ou aucune mesure), E-05 (contact DPO
+   affiché), E-12 (case WhatsApp retirée ou section validée), E-13 (le mobile envoie la version servie par l'API), E-14 (aucune
+   création de compte sans textes valides), E-15 et E-16 (ou textes corrigés), OPS-EM-01 (durée Postmark).
 3. Pièces du transfert archivées (EM-01) avant tout pilote avec de vrais éleveurs.
 4. Les deux types publiés **ensemble**, même suffixe de version, fr et en ensemble.
 
 ### 6.2 Comment BE-EM-03 / BE-08 publient (`apps/api/src/users/legal-texts.ts`)
 
-- Ajouter **en tête** de `LEGAL_TEXTS` quatre enregistrements (`cgu` fr et en, `confidentialite` fr et en), `version` du §2,
-  `title` = titre du fichier, `summary` = libellé du §2, `body` = le Markdown du fichier sans le bandeau « PROJET » ni les
-  balises, `published_at` = instant de publication (UTC), **`status: 'brouillon'`**. Ne jamais retirer les versions anciennes :
-  elles restent la référence des consentements déjà donnés (preuve).
-- Tant qu'un texte en vigueur est `brouillon`, `assertSignupOpen` refuse l'inscription en production (`SIGNUP-LEGAL-DRAFT`) :
-  c'est voulu.
-- Passage à `valide` : un commit séparé, qui cite l'accord écrit du PO et la relecture du juriste (date, référence), relu par
-  securite-conformite.
-- Tests attendus dans la spec de `legal-texts.ts` (SEC-02-R6) : aucun `body` `valide` ne contient `[A VALIDER` ni `PROJET` ;
-  fr et en d'un même type ont la même `version` ; `cgu` et `confidentialite` en vigueur ont le même suffixe ; `version` ≤ 40
-  caractères (contrat `LegalTextView`).
+- **Règle retenue (option a)** : les nouveaux textes n'entrent dans `LEGAL_TEXTS` **qu'au commit qui les rend `valide`**.
+  Raison : `currentLegalText` rend le premier enregistrement d'un type et d'une langue **sans regarder le statut**, et
+  `GET /v1/legal/texts` est public : un brouillon placé en tête serait servi à tout le monde, balises comprises (ce qui
+  contredirait aussi §6.1). D'ici là, les projets vivent ici, dans `docs/legal/`, et la relecture se fait sur ces fichiers.
+  (Option b écartée pour ce lot : faire servir par `GET` le dernier `valide` hors recette ; plus de code, même effet.)
+- Ce commit ajoute **en tête** quatre enregistrements (`cgu` fr et en, `confidentialite` fr et en), `version` du §2, `title` =
+  titre du fichier, `summary` = libellé du §2, `body` = le Markdown du fichier sans bandeau ni balises, `published_at` =
+  instant de publication (UTC), `status: 'valide'`. Il cite l'accord écrit du PO et la relecture du juriste (date, référence)
+  et est relu par securite-conformite. Ne jamais retirer les versions anciennes : elles restent la référence des consentements
+  déjà donnés (preuve).
+- Tant qu'un texte en vigueur est `brouillon` (aujourd'hui les textes de travail `-2026-10`), `assertSignupOpen` refuse
+  l'inscription du site en production (`SIGNUP-LEGAL-DRAFT`) : voulu. Il ne couvre pas la création de compte par code (E-14).
+- Tests attendus dans la spec de `legal-texts.ts` (SEC-02-R6) : seuls les enregistrements `-2026-10` existants peuvent être
+  `brouillon` (tout nouvel enregistrement est `valide`) ; aucun `body` ne contient `[A VALIDER` ni `PROJET` ; fr et en d'un même
+  type ont la même `version` ; `cgu` et `confidentialite` en vigueur ont le même suffixe ; `version` ≤ 40 caractères (contrat
+  `LegalTextView`).
 - Le corps est servi en « Markdown simple » : les textes n'utilisent que titres, paragraphes, listes et gras, sans
   tableau (les droits sont une liste, lisible sur un petit écran). Vérifier le rendu web et mobile.
 
@@ -157,9 +195,11 @@ par l'API.
 ## 7. Contrôles faits sur ces documents
 
 - Aucun numéro d'article de loi : `grep -n -i "art\." docs/legal/*.md` ne rend rien ; la seule mention de la loi est son nom.
-- Parité fr/en : même nombre de balises par paire de fichiers (CGU 16/16, politique 27/27), mêmes sections, mêmes durées.
+- Parité fr/en : même nombre de balises par paire de fichiers (CGU 18/18, politique 42/42, résumé 1/1), mêmes sections
+  (15 sous-sections de politique de chaque côté), mêmes nombres dans chaque paire.
 - Aucun prix, aucune devise, aucun secret dans les textes.
-- Libellés d'écrans repris des fichiers i18n réels (pas de « Mes données » inventé pour le site).
+- Libellés d'écrans repris des fichiers i18n réels (pas de « Mes données » inventé pour le site), **sauf** le libellé de la case
+  des rappels, qui est le libellé proposé par SEC-EM-01 §2 et pas encore livré : il est balisé (V-40).
 
 ## 8. Textes de registre prêts à coller (pour SEC-02-R1, BE-EM-03)
 
@@ -189,4 +229,9 @@ Même forme que `apps/api/src/users/data-registry.ts` (ASCII, sans apostrophe). 
   },
 ```
 
-T-08 : ajouter à `retention` la phrase `'Journaux applicatifs (Loki) : 14 jours, numero et adresse masques'`.
+T-08 : ajouter à `retention` la phrase `'Journaux applicatifs (Loki) : 14 jours, numero et adresse masques ; journaux bruts
+des conteneurs et de nginx : duree a fixer (SEC-02-R11)'`.
+
+T-02 : ajouter aux `data_categories` `'numero de puce et photo (chien)'`, `'mesures des capteurs (telemetry)'` ; durée des
+mesures à fixer (E-19). T-03 : ajouter `'reponses entrantes par SMS et USSD (confirmation, mortalite)'` (E-19). Nouvelle ligne
+à rédiger seulement si la case est gardée : WhatsApp (destinataire Meta, transfert), au choix du PO (Q-SEC02-06).

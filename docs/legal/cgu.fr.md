@@ -20,8 +20,9 @@ RecallFarm vous aide à tenir votre élevage : vos animaux et vos lots, vos soin
 **rappels** de vaccins et de soins. Le service fonctionne :
 
 - dans l'application mobile, même sans réseau : vos saisies sont gardées sur le téléphone puis envoyées quand le réseau revient ;
-- sur le site recallfarm.com ;
-- par messages : notification dans l'application, e-mail et SMS, selon vos choix et votre formule.
+- sur le site recallfarm.com, pour créer votre compte et vous connecter (l'espace éleveur dans le navigateur arrive plus tard) ;
+- par messages : notification dans l'application, e-mail et SMS, selon vos choix et votre formule. [A VALIDER : rappels et
+  alertes par e-mail à livrer (D-14) ; WhatsApp proposé dans les cases mais sans envoi (Q-SEC02-06).]
 
 Les calendriers de rappels viennent de paramètres que nous tenons à jour pour chaque pays et chaque espèce.
 [A VALIDER : citer les sources des calendriers (programme national, services vétérinaires) si le juriste le juge utile.]
@@ -49,12 +50,14 @@ confirmer) et formulation de la case (Q-SEC01-04). Aucune date de naissance n'es
 ## 4. L'essai gratuit
 
 **Durée.** Un nouveau compte reçoit un essai gratuit de **5 jours**, avec les fonctions de la formule Pro. L'essai commence
-quand vous confirmez votre adresse e-mail et se termine à minuit (heure de votre pays) le 5e jour qui suit : la date exacte de
+quand vous confirmez votre adresse e-mail (ou, dans l'application mobile, quand votre compte est créé avec un code reçu par SMS)
+et se termine à minuit (heure de votre pays) le 5e jour qui suit : la date exacte de
 fin est affichée dans l'application. Certains usages ont des limites pendant l'essai (par exemple le nombre de SMS et de
 fermes) : elles sont affichées dans l'application.
 
 **Un essai par personne.** L'essai n'est offert qu'une fois par personne, par numéro et par adresse e-mail. Pour le vérifier,
-nous gardons une empreinte illisible de votre numéro et de votre adresse (voir la Politique de confidentialité).
+nous gardons une empreinte illisible de votre numéro et de votre adresse, seulement quand ils ont été prouvés, pendant 24 mois,
+même après la suppression du compte (voir la Politique de confidentialité).
 
 [A VALIDER : la durée et le contenu de l'essai sont des paramètres ; s'ils changent, une nouvelle version de ce texte sera
 publiée. Le juriste dira si le texte peut renvoyer à « la durée affichée à l'inscription » plutôt qu'à un chiffre.]
@@ -171,12 +174,18 @@ contestation, durée maximale.]
 ## 12. Supprimer votre compte
 
 Vous pouvez supprimer votre compte à tout moment, même en lecture seule, dans l'application (« Mes données », « Supprimer mon
-compte »). [A VALIDER : chemin sur le site quand l'espace éleveur web existera ; d'ici là, sur demande écrite (article 1).]
+compte »). [A VALIDER : chemin sur le site quand l'espace éleveur web existera ; d'ici là, sur demande écrite (article 1).
+Aujourd'hui la demande se confirme par un code SMS : impossible pour un compte créé sur le site, dont le numéro n'est pas prouvé
+et qui ne peut pas encore se connecter à l'application ; confirmation par mot de passe à livrer (BE-MDP-08, MOB-MDP-01, écart
+E-11).]
 
 - La suppression a lieu **30 jours** après votre demande. Pendant ces 30 jours, vous pouvez l'annuler.
-- Ensuite, votre nom, votre numéro, votre adresse e-mail et ce qui permet de vous reconnaître sont effacés.
+- Ensuite, votre nom, votre numéro et votre adresse e-mail sont effacés de votre compte, et vos fermes sont vidées de leur nom,
+  de leur lieu, des notes et des noms de vos clients et fournisseurs. [A VALIDER : numéro de puce et photo des chiens, mesures
+  des capteurs pas encore effacés (écarts E-15, E-19).]
 - Certaines données sont gardées plus longtemps parce que la loi l'exige ou pour prouver ce qui s'est passé (par exemple les
-  paiements, sans votre numéro) : la Politique de confidentialité donne la liste et les durées.
+  paiements, sans votre numéro ; les preuves de vos consentements ; l'empreinte illisible qui empêche un second essai) : la
+  Politique de confidentialité donne la liste et les durées.
 
 Un paiement déjà fait n'est pas remboursé du fait de la suppression. [A VALIDER]
 
