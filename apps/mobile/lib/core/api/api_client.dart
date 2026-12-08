@@ -94,6 +94,17 @@ class ApiException implements Exception {
   /// queued stays queued until the app is updated.
   bool get isUpgradeRequired => !isNetwork && (status == 426 || details['rule'] == VersionGate.rule);
 
+  /// Write refused because the rights governing it are read-only (contract `x-read-only-policy`, `ReadOnlyErrorView`):
+  /// HTTP 403, code `PLAN_REQUIRED`, `details.rule = SUB-READ-ONLY`. Never a verdict on the data: a queued action is
+  /// held (MS-06), a direct call is announced on `ReadOnlyEvents`.
+  bool get isReadOnly => status == 403 && details['rule'] == readOnlyRule;
+
+  /// `details.rule` of a read-only refusal.
+  static const String readOnlyRule = 'SUB-READ-ONLY';
+
+  /// `details.rule` of the error, when any.
+  String? get rule => details['rule']?.toString();
+
   @override
   String toString() => 'ApiException($status $code: $message)';
 
@@ -134,6 +145,14 @@ class ApiException implements Exception {
       retryAfter: retryAfter,
     );
   }
+}
+
+/// Status and body of a successful answer, for the few calls whose status carries meaning (201 vs 200 of
+/// `POST /v1/me/trial`, 204 of `POST /v1/me/purge-notice/seen`).
+class ApiResponse {
+  const ApiResponse(this.status, this.data);
+  final int status;
+  final Map<String, dynamic> data;
 }
 
 /// Dio client with bearer injection and single-flight token refresh.
@@ -346,4 +365,26 @@ class ApiClient {
   /// Generic call used by the outbox to replay queued actions.
   Future<Map<String, dynamic>> send(String method, String path, [Object? body]) =>
       _wrap(() => dio.request<dynamic>(path, data: body, options: Options(method: method)), asMap);
+
+  /// Header of a queued write replayed by the phone (contract `x-read-only-policy.replay`, MS-06).
+  static const String replayHeader = 'X-RF-Replay';
+
+  /// Replays a queued action with `X-RF-Replay: 1` (MS-06): the server applies it if it arrives within the drain
+  /// window after the end of the rights, otherwise answers 403 SUB-READ-ONLY (the sync engine then holds it).
+  /// A read-only refusal here is NOT announced on `ReadOnlyEvents` (background replay).
+  Future<Map<String, dynamic>> replay(String method, String path, [Object? body]) => _wrap(
+      () => dio.request<dynamic>(path,
+          data: body,
+          options: Options(method: method, headers: {replayHeader: '1'}, extra: {'silentReadOnly': true})),
+      asMap);
+
+  /// POST returning the status with the body (201 vs 200, 204).
+  Future<ApiResponse> postResponse(String path, [Object? body]) async {
+    try {
+      final r = await dio.post<dynamic>(path, data: body ?? const <String, dynamic>{});
+      return ApiResponse(r.statusCode ?? 200, asMap(r.data));
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
 }

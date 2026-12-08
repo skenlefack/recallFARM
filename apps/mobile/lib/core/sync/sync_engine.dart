@@ -76,6 +76,10 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   DateTime? lastSyncAt;
   String? lastError;
   int pending = 0;
+
+  /// Entries held because their farm or the account is read-only (MS-03, MS-06): kept, not sent, not counted in
+  /// [pending]; released by [rightsChanged].
+  int held = 0;
   int conflictsMerged = 0;
 
   Timer? _timer;
@@ -367,6 +371,10 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   static ApiException _versionRefused() => ApiException(
       code: 'BUSINESS_RULE', message: 'app version refused', status: 426, details: const {'rule': VersionGate.rule});
+
+  /// The rights changed (trial started, payment confirmed, new token): held entries go back to the queue and a sync
+  /// is started (MS-03, MS-06). Safe to call offline (the entries wait for the network).
+  Future<void> rightsChanged() => throw UnimplementedError('MS-03: implementation in the next commit');
 
   // ------------------------------------------------------------------ push
 

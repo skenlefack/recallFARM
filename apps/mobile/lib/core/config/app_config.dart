@@ -22,6 +22,11 @@ class AppConfig {
   static const String updateUrl = String.fromEnvironment('UPDATE_URL',
       defaultValue: 'https://play.google.com/store/apps/details?id=app.recallfarm.recallfarm');
 
+  /// Public web site (D-13: « Mot de passe oublie » opens `{publicWebUrl}/mot-de-passe-oublie`), without trailing
+  /// slash. Same value as the server's PUBLIC_APP_URL (Q-MOBFIN-02).
+  static const String publicWebUrl =
+      String.fromEnvironment('PUBLIC_WEB_URL', defaultValue: 'https://pilote.recallfarm.app');
+
   static const Duration connectTimeout = Duration(seconds: 20);
   static const Duration receiveTimeout = Duration(seconds: 40);
 }

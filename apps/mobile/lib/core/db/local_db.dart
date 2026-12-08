@@ -787,6 +787,21 @@ class LocalDb {
     return rows.map(OutboxEntry.fromRow).toList();
   }
 
+  /// Entries held because their farm (or the account) is read-only (MS-03, MS-06), oldest first.
+  Future<List<OutboxEntry>> heldEntries() =>
+      throw UnimplementedError('MS-03: implementation in the next commit');
+
+  /// Number of held entries (status `held`).
+  Future<int> heldCount() => throw UnimplementedError('MS-03: implementation in the next commit');
+
+  /// Holds the entry [seq]: status `held`, [reason] kept in `last_error`, attempts unchanged.
+  Future<void> markHeld(int seq, String? reason) =>
+      throw UnimplementedError('MS-03: implementation in the next commit');
+
+  /// Puts held entries back to `pending` (all, or only [seqs]); returns how many.
+  Future<int> releaseHeld({Iterable<int>? seqs}) =>
+      throw UnimplementedError('MS-03: implementation in the next commit');
+
   Future<int> pendingCount() async {
     final r = await _db.rawQuery("SELECT COUNT(*) AS c FROM outbox WHERE status = 'pending'");
     return (r.first['c'] as int?) ?? 0;

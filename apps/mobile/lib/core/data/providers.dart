@@ -1,16 +1,22 @@
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../analytics/analytics_service.dart';
 import '../api/api_client.dart';
+import '../api/password_auth_client.dart';
+import '../api/purge_notice_client.dart';
 import '../api/token_store.dart';
+import '../api/trial_client.dart';
 import '../db/local_db.dart';
 import '../entitlements/entitlements.dart';
+import '../entitlements/read_only_events.dart';
 import '../entitlements/write_gate.dart';
 import '../notifications/notification_service.dart';
 import '../params/params_repository.dart';
 import '../params/resolution.dart';
 import '../session/session.dart';
 import '../sync/connectivity_service.dart';
+import '../sync/held_entries.dart';
 import '../sync/sync_engine.dart';
 import '../util/dates.dart';
 import '../version/version_gate.dart';
@@ -187,3 +193,53 @@ final alertsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
 });
 
 final pendingSyncProvider = Provider<int>((ref) => ref.watch(syncEngineProvider).pending);
+
+// ---------------------------------------------------------------------------
+// Services for the screens, lot P1.4 mobfin (lib/core/README.md). Built from the singletons above: main.dart has
+// nothing to wire. Widget tests override them with fakes.
+
+/// Central read-only signal (refusals of the local gate and 403 SUB-READ-ONLY of direct calls): listen to it instead
+/// of catching ReadOnlyException in each screen.
+final readOnlyEventsProvider = Provider<ReadOnlyEvents>((ref) => ReadOnlyEvents.shared);
+
+/// Writes waiting for payment (MS-03, MS-06), oldest first; rebuilt on every outbox change.
+final heldEntriesProvider = FutureProvider<List<HeldEntry>>((ref) async {
+  ref.watch(dbRevisionProvider);
+  final rows = await ref.read(localDbProvider).heldEntries();
+  return [for (final r in rows) HeldEntry.fromOutbox(r)];
+});
+
+/// Number of writes waiting for payment.
+final heldCountProvider = FutureProvider<int>((ref) async {
+  ref.watch(dbRevisionProvider);
+  return ref.read(localDbProvider).heldCount();
+});
+
+/// `POST /v1/me/trial` (MS-07): online only, applies the v2 token, releases held writes.
+final trialClientProvider = Provider<TrialClient>((ref) => TrialClient(
+      api: ref.watch(apiClientProvider),
+      entitlements: ref.read(entitlementsProvider),
+      connectivity: ref.read(connectivityProvider),
+      onRightsChanged: () => ref.read(syncEngineProvider).rightsChanged(),
+    ));
+
+/// Password sign-in, password creation, address, deletion (D-13, MOB-MDP-01).
+final passwordAuthClientProvider = Provider<PasswordAuthClient>((ref) => PasswordAuthClient(
+      api: ref.watch(apiClientProvider),
+      tokens: ref.watch(tokenStoreProvider),
+      session: ref.read(sessionProvider),
+      entitlements: ref.read(entitlementsProvider),
+      connectivity: ref.read(connectivityProvider),
+      params: ref.read(paramsRepositoryProvider),
+    ));
+
+/// Acknowledgement of the purge notice (ME-04): once per run, queued offline.
+final purgeNoticeClientProvider = Provider<PurgeNoticeClient>((ref) => PurgeNoticeClient(
+      api: ref.watch(apiClientProvider),
+      db: ref.watch(localDbProvider),
+      connectivity: ref.read(connectivityProvider),
+    ));
+
+/// Usage events with the off switch (EF-ANA-01).
+final analyticsProvider = ChangeNotifierProvider<AnalyticsService>(
+    (ref) => AnalyticsService(db: ref.watch(localDbProvider), api: ref.watch(apiClientProvider)));
