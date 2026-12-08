@@ -111,6 +111,10 @@ Map<String, dynamic> _readOnlyError([String reason = 'essai_termine']) => {
     };
 
 
+const _farm = '11111111-1111-4111-8111-111111111111';
+const _b1 = '33333333-3333-4333-8333-333333333331';
+const _b2 = '33333333-3333-4333-8333-333333333332';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -250,6 +254,113 @@ void main() {
       await engine.sync();
       expect(server.to('/reminders/r1/snooze'), hasLength(1));
       expect(await db.heldCount(), 1);
+    });
+  });
+
+  group('MS-03 /sync/push held[]', () {
+    Future<void> addBatch(String id) => db.saveLocal('batches', {'id': id, 'farm_id': _farm, 'name': id}).then((_) {});
+
+    test('held[] counts as handled: kept without attempt, the cycle goes on and succeeds', () async {
+      await build();
+      server.handler = (r) {
+        if (!r.path.endsWith('/sync/push')) return null;
+        return (200, {
+          'applied': [
+            {'id': _b2, 'sync_version': 4}
+          ],
+          'conflicts': [],
+          'rejected': [],
+          'held': [
+            {'id': _b1, 'entity': 'batches', 'error': (_readOnlyError('abonnement_termine')['error'])},
+          ],
+        });
+      };
+      await addBatch(_b1);
+      await addBatch(_b2);
+      expect(await engine.sync(), isTrue);
+      expect(server.to('/sync/pull'), hasLength(1), reason: 'the pull still ran');
+      expect(server.to('/sync/push'), hasLength(1), reason: 'nothing left pending: no second push');
+      final held = await db.heldEntries();
+      expect(held.single.entityId, _b1);
+      expect(held.single.attempts, 0, reason: 'never counted as an attempt');
+      final view = HeldEntry.fromOutbox(held.single);
+      expect(view.farmId, _farm);
+      expect(view.reason, 'abonnement_termine');
+      expect(await db.rejectedEntries(), isEmpty);
+      expect(await db.pendingCount(), 0);
+      expect(engine.held, 1);
+
+      await engine.sync();
+      expect(server.to('/sync/push'), hasLength(1), reason: 'held: not pushed again while read-only');
+    });
+
+    test('a push entirely held ends the push loop: every change offered once, all kept', () async {
+      await build();
+      final pushed = <List<String>>[];
+      server.handler = (r) {
+        if (!r.path.endsWith('/sync/push')) return null;
+        final ids = [for (final c in (r.body! as Map)['changes'] as List) (c as Map)['id'].toString()];
+        pushed.add(ids);
+        return (200, {
+          'applied': [],
+          'conflicts': [],
+          'rejected': [],
+          'held': [for (final id in ids) {'id': id, 'entity': 'batches', 'error': _readOnlyError()['error']}],
+        });
+      };
+      for (var i = 0; i < 30; i++) {
+        await addBatch('33333333-3333-4333-8333-3333333334${i.toString().padLeft(2, '0')}');
+      }
+      expect(await engine.sync(), isTrue);
+      expect(pushed.expand((b) => b).toSet(), hasLength(30), reason: 'every change was offered once');
+      expect(await db.heldCount(), 30);
+      expect(await db.pendingCount(), 0);
+    });
+
+    test('farm writable again: held changes are released and pushed; rightsChanged releases all', () async {
+      await build();
+      var hold = true;
+      server.handler = (r) {
+        if (!r.path.endsWith('/sync/push') || !hold) return null;
+        final ids = [for (final c in (r.body! as Map)['changes'] as List) (c as Map)['id'].toString()];
+        return (200, {
+          'applied': [],
+          'conflicts': [],
+          'rejected': [],
+          'held': [for (final id in ids) {'id': id, 'entity': 'batches', 'error': _readOnlyError()['error']}],
+        });
+      };
+      await addBatch(_b1);
+      await engine.sync();
+      expect(await db.heldCount(), 1);
+
+      hold = false;
+      ent.current = _trial;
+      expect(await engine.sync(), isTrue);
+      expect(server.to('/sync/push'), hasLength(2));
+      expect(await db.heldCount(), 0);
+      expect(await db.pendingCount(), 0);
+      expect((await db.get('batches', _b1))!['sync_version'], 1);
+    });
+
+    test('a local edit of a held row replaces it with a pending change', () async {
+      await build();
+      server.handler = (r) {
+        if (!r.path.endsWith('/sync/push')) return null;
+        final ids = [for (final c in (r.body! as Map)['changes'] as List) (c as Map)['id'].toString()];
+        return (200, {
+          'applied': [],
+          'conflicts': [],
+          'rejected': [],
+          'held': [for (final id in ids) {'id': id, 'entity': 'batches', 'error': _readOnlyError()['error']}],
+        });
+      };
+      await addBatch(_b1);
+      await engine.sync();
+      expect(await db.heldCount(), 1);
+      await db.saveLocal('batches', {'id': _b1, 'farm_id': _farm, 'name': 'renamed'});
+      expect(await db.heldCount(), 0);
+      expect(await db.pendingCount(), 1);
     });
   });
 

@@ -534,6 +534,16 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         await versionGate.requireFromDetails(versionRefused);
         throw _versionRefused();
       }
+      // MS-03 (D-11 point 4, SyncHeldEntryView): changes aimed at a farm in read-only, neither applied nor rejected.
+      // Handled (otherwise counted as an attempt, and a batch entirely held would stop the cycle): kept in the queue
+      // without attempt, not sent again until the rights change.
+      for (final h in ApiClient.asList(res['held'])) {
+        final id = h['id']?.toString();
+        final entry = byId[id];
+        if (id == null || entry == null) continue;
+        handled.add(id);
+        await _hold(entry.seq, h['error']);
+      }
       // Anything the server did not mention: count an attempt; stop if no progress.
       final unhandled = chunk.where((e) => !handled.contains(e.entityId)).toList();
       for (final e in unhandled) {
