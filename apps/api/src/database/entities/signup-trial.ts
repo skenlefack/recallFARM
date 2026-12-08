@@ -9,8 +9,10 @@ import { Column, CreateDateColumn, Entity, PrimaryColumn, PrimaryGeneratedColumn
 @Entity('trial_grants')
 export class TrialGrant {
   @PrimaryGeneratedColumn('uuid') id: string;
-  @Column('text') phone_hmac: string;
-  @Column('text') email_hmac: string;
+  /** NULL while the number is not proven (S-16, migration 028); at least one fingerprint is set, never a sentinel. */
+  @Column('text', { nullable: true }) phone_hmac: string | null;
+  /** NULL while the address is not proven (migration 028). */
+  @Column('text', { nullable: true }) email_hmac: string | null;
   /** Identifier of the pepper key that computed both fingerprints (rotation). */
   @Column('text') hash_key_id: string;
   @Column('uuid', { nullable: true }) user_id: string | null;
@@ -39,6 +41,8 @@ export class SignupRequest {
   @Column('text', { nullable: true }) ip_hash: string | null;
   @Column('text', { nullable: true }) ip_prefix_hash: string | null;
   @Column('text', { default: 'email' }) step: string;
+  /** Hash of the password chosen at sign-up (migration 028), kept for the life of the request (24 h). */
+  @Column('text', { nullable: true }) password_hash: string | null;
   @Column('text', { nullable: true }) email_code_hash: string | null;
   @Column('timestamptz', { nullable: true }) email_code_expires_at: Date | null;
   @Column('int', { default: 0 }) email_attempts: number;
