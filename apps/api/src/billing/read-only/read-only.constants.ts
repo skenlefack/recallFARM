@@ -1,0 +1,63 @@
+/**
+ * Read-only mode (ADR-018, D-11, contract x-read-only-policy 0.4.0): what the global ReadOnlyGuard lets through. Refusal is the DEFAULT for any
+ * write (POST, PUT, PATCH, DELETE) of an authenticated user; this closed list is the exception, tested against apps/api/openapi.json
+ * (src/billing/read-only/read-only.contract.spec.ts). No decorator is placed in the controllers of other modules.
+ */
+
+export const WRITE_METHODS: readonly string[] = ['POST', 'PUT', 'PATCH', 'DELETE'];
+
+export interface RouteRule {
+  method: string;
+  /** Route pattern with `{param}` (OpenAPI) or `:param` (Nest): both are read the same. */
+  path: string;
+  why: string;
+}
+
+/** Writes always permitted in read-only mode (x-read-only-policy.allowed_writes). */
+export const ALLOWED_WRITES: readonly RouteRule[] = [
+  { method: 'POST', path: '/v1/auth/register', why: 'inscription' },
+  { method: 'POST', path: '/v1/auth/email/verify', why: "confirmation de l'adresse" },
+  { method: 'POST', path: '/v1/auth/email/resend', why: 'renvoi du lien' },
+  { method: 'POST', path: '/v1/auth/login', why: 'connexion' },
+  { method: 'POST', path: '/v1/auth/password/forgot', why: 'mot de passe oublie' },
+  { method: 'POST', path: '/v1/auth/password/reset', why: 'mot de passe oublie' },
+  { method: 'POST', path: '/v1/me/password', why: 'securite du compte' },
+  { method: 'POST', path: '/v1/me/email', why: "profil : ajouter ou changer son adresse" },
+  { method: 'POST', path: '/v1/auth/otp/request', why: 'connexion' },
+  { method: 'POST', path: '/v1/auth/otp/verify', why: 'connexion' },
+  { method: 'POST', path: '/v1/auth/refresh', why: 'session' },
+  { method: 'POST', path: '/v1/auth/logout', why: 'session' },
+  { method: 'PATCH', path: '/v1/me', why: "profil (langue, nom) : pas une donnee d'elevage" },
+  { method: 'POST', path: '/v1/me/consents', why: "retrait d'un consentement toujours possible (loi 2024/017, EF-CON-02)" },
+  { method: 'POST', path: '/v1/me/export', why: 'export des donnees (D-11, EF-CON-03)' },
+  { method: 'POST', path: '/v1/exports', why: 'export des donnees (D-11)' },
+  { method: 'DELETE', path: '/v1/me', why: 'suppression du compte (EF-CON-04)' },
+  { method: 'POST', path: '/v1/me/requests/{id}/cancel', why: "annulation d'une demande d'export ou de suppression" },
+  { method: 'POST', path: '/v1/me/delete/cancel', why: 'retractation de la suppression' },
+  { method: 'POST', path: '/v1/subscriptions/checkout', why: 'payer pour sortir de la lecture seule' },
+  { method: 'POST', path: '/v1/analytics/events', why: "mesure d'usage (pas une donnee d'elevage)" },
+  { method: 'DELETE', path: '/v1/members/{id}', why: "retrait d'un membre ou depart d'une organisation (revue M-4)" },
+  { method: 'POST', path: '/v1/reminders/{id}/confirm', why: 'rappel fait (D-11 point 6, sante publique)' },
+  { method: 'POST', path: '/v1/me/trial', why: "demarrer l'essai pour sortir de la lecture seule (Q-SEC01-01)" },
+];
+
+/** Routes decided per change by their service, never as a whole by the guard (x-read-only-policy.service_level and .replay): `held[]` of the push. */
+export const SERVICE_LEVEL: readonly RouteRule[] = [{ method: 'POST', path: '/v1/sync/push', why: 'held[] par changement (BE-03), ReadOnlyPolicy dans le service' }];
+
+/** Prefixes outside the policy (x-read-only-policy.out_of_policy). */
+export const OUT_OF_POLICY_PREFIXES: readonly string[] = [
+  '/v1/admin/', '/v1/studio/', '/v1/dev/', '/v1/payments/webhook', '/v1/connectors/', '/v1/inbound/', '/v1/ingest/',
+];
+
+/** `{id}` and `:id` become `{}`: the same route written either way. */
+export const normalisePath = (path: string): string => path.replace(/\{[^}/]+\}/g, '{}').replace(/:[A-Za-z_][A-Za-z0-9_]*/g, '{}').replace(/\/+$/, '');
+
+const key = (method: string, path: string): string => `${method.toUpperCase()} ${normalisePath(path)}`;
+const ALLOWED = new Set(ALLOWED_WRITES.map((r) => key(r.method, r.path)));
+const SERVICE = new Set(SERVICE_LEVEL.map((r) => key(r.method, r.path)));
+
+/** Whether the guard lets this write through without looking at the rights. */
+export function isExempt(method: string, route: string): boolean {
+  const k = key(method, route);
+  return ALLOWED.has(k) || SERVICE.has(k) || OUT_OF_POLICY_PREFIXES.some((p) => route.startsWith(p));
+}
