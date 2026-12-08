@@ -206,3 +206,19 @@ test('avant IN-EM-02 : journal e-mail sans numero (migration 030 reversible), da
   assert.match(lot.split('\n').find((l) => l.startsWith('| IN-EM-02 |')), /DI-EM-03/);
 });
 
+test('journal e-mail (M1, m1, m2) : IN-EM-01bis ecrit NULL apres 030, retour dans l ordre code puis down, down remplit *** sans jointure', () => {
+  const m = SPEC.migration_030;
+  assert.match(m.down, /recipient_phone = '\*\*\*'/);
+  assert.match(m.down, /aucune jointure sur users\.phone/);
+  assert.doesNotMatch(m.down, /users\.phone \(jointure/);
+  assert.match(m.rollback_order, /1\) revenir au code d'AVANT IN-EM-01bis/);
+  assert.match(m.rollback_order, /2\) PUIS seulement down de 030/);
+  assert.match(SPEC.listing_note, /peut etre null/);
+  assert.match(SPEC.listing_note, /'\*\*\*'/);
+  const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4-email.md'), 'utf8');
+  const row = (id) => lot.split('\n').find((l) => l.startsWith(`| ${id} |`));
+  assert.match(row('IN-EM-01bis'), /mise en production apres 030 en production/);
+  assert.match(row('DI-EM-03'), /PUIS down de 030/);
+  assert.match(row('IN-EM-02'), /IN-EM-01bis/);
+});
+
