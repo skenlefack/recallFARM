@@ -3,7 +3,7 @@
  * le corps envoye par le web et les reponses du mock respectent les schemas des fragments (le mock est la seule source de
  * reponses tant que BE-MDP-07 n'est pas integre), et chaque regle d'erreur du contrat a un message lisible.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mockTransport } from '../mocks/server';
@@ -206,6 +206,13 @@ describe('garde-fous du code de production', () => {
   const code = (f: string) => readFileSync(resolve(process.cwd(), f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   it('ni localStorage, ni sessionStorage, ni X-RF-Replay dans les fichiers du site (jetons en memoire seulement)', () => {
     for (const f of files) expect(code(f), f).not.toMatch(/localStorage|sessionStorage|X-RF-Replay/i);
+  });
+  it('src/lib/ : aucun stockage navigateur, sauf exceptions explicites (resetOrigin.ts : le seul mot « site », sans secret, Q-WEB-MDP-10)', () => {
+    const allowed = ['resetOrigin.ts'];
+    const libs = readdirSync(resolve(process.cwd(), 'src/lib')).filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f));
+    expect(libs.length).toBeGreaterThan(5);
+    const using = libs.filter((f) => /localStorage|sessionStorage/.test(code(`src/lib/${f}`)));
+    expect(using).toEqual(allowed);
   });
   it('aucun pays ni indicatif ecrits en dur dans les fichiers du site', () => {
     for (const f of files) expect(code(f), f).not.toMatch(/\+237|\+221|Cameroun|'CM'|\bXAF\b|FCFA/);

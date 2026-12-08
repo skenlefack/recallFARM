@@ -77,7 +77,7 @@ export default function SiteLogin() {
           onClick={() => {
             // Le jeton de rafraichissement est revoque cote serveur en tache de fond ; la session locale est effacee tout de suite.
             const rt = memorySession.refresh;
-            if (rt) void signupApi.logout(rt).catch(() => undefined);
+            if (rt) void signupApi.logout(rt).catch((e: unknown) => console.warn('[connexion] revocation du jeton de rafraichissement impossible', e instanceof Error ? e.message : e));
             memorySession.clear();
             setDone(false);
             login.reset();

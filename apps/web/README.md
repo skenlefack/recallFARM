@@ -88,6 +88,9 @@ farm `locality`; `/alerts?organisation_id=`; `/studio/versions/:id/test` returns
 simulation offsets read from `events[].notifications`; inherited labels fetched with
 `/params/packs/:code/versions/:version`; axial hex coordinates of the coverage map laid out as a honeycomb.
 
+## Site public : essai, inscription, connexion (P1.4, D-13)
+Routes `/inscription`, `/compte/confirmer` (jeton dans `#t=`, efface, aucune session), `/connexion`, `/mot-de-passe-oublie`. Jetons de connexion en memoire seulement (`api/signup.ts`) ; seul `lib/resetOrigin.ts` ecrit en localStorage (le mot « site »). Mocks : `src/mocks/signup.ts` (mode `VITE_MOCK=1` et tests, jamais dans le build de production). Parcours Playwright : `npm run build:mock`, `npx vite preview --outDir dist-mock --port 4173`, puis `BASE_URL=http://localhost:4173 npx playwright test e2e/inscription.spec.ts`. Attention : `.link-btn` (styles/base.css, 44 px) est partage avec la console (`/admin/login`, `/admin/mot-de-passe-oublie`) et `/compte/nouveau-mot-de-passe`.
+
 ## Payments (P1.1 / P1.2)
 
 - **Money**: integer in the ISO 4217 minor unit + the currency received from the API, formatted by
