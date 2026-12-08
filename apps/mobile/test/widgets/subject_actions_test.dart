@@ -5,10 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/util/dates.dart';
 import 'package:recallfarm/features/dogs/dog_profile_screen.dart';
+import 'package:recallfarm/features/economy/sales_screen.dart';
 import 'package:recallfarm/features/livestock/batch_detail_screen.dart';
 
 import '../features/support.dart';
 import 'access_read_only_test.dart' show rigWith, kReadOnlyState;
+import 'harness.dart';
 import 'screens_golden_test.dart' show richRig, kBatchId, kDogId;
 
 void main() {
@@ -45,19 +47,49 @@ void main() {
     expect(rig.db.tables['batches']!.firstWhere((r) => r['id'] == kBatchId)['status'], 'en_cours');
   });
 
-  testWidgets('E30 « Ceder »: status cede, then the sale form of this dog', (t) async {
-    final rig = richRig();
-    final router = await pumpRouted(t, const DogProfileScreen(id: kDogId), rig);
-    await t.tap(find.byTooltip('Plus d\'options'));
+  Future<void> openTransfer(WidgetTester t) async {
+    await t.tap(find.byTooltip("Plus d'options"));
     await t.pumpAndSettle();
     await t.tap(find.text('Céder'));
     await t.pumpAndSettle();
     expect(find.text('Céder Rex ?'), findsOneWidget);
     await t.tap(find.widgetWithText(TextButton, 'Céder'));
     await t.pumpAndSettle();
-    expect(rig.db.tables['dogs']!.firstWhere((r) => r['id'] == kDogId)['status'], 'cede');
-    expect(location(router), '/sales/new');
-    expect(find.textContaining('subject=dog:$kDogId'), findsOneWidget); // stub of the routed test shows the uri
+  }
+
+  String? dogStatus(Rig rig) => rig.db.tables['dogs']!.firstWhere((r) => r['id'] == kDogId)['status'] as String?;
+
+  testWidgets('E30 « Ceder »: the sale form of this dog; status cede written WITH the sale', (t) async {
+    final rig = richRig();
+    await pumpRouted(t, const DogProfileScreen(id: kDogId), rig, size: const Size(400, 1600));
+    await openTransfer(t);
+    expect(find.byType(SaleFormScreen), findsOneWidget);
+    expect(dogStatus(rig), isNot('cede'), reason: 'nothing changes before the sale is saved');
+    final product = find.byWidgetPredicate((w) => w is DropdownButtonFormField).first;
+    await t.tap(product);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Autre').last); // 'chiot' is filtered on a speculation named 'chien' (existing gap, reported)
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextFormField).at(0), '1');
+    await t.enterText(find.byType(TextFormField).at(1), '50000');
+    await t.ensureVisible(find.text('Enregistrer'));
+    await t.tap(find.text('Enregistrer'));
+    await t.pumpAndSettle();
+    final sale = rig.db.tables['sales']!.single;
+    expect(sale['subject_id'], kDogId);
+    expect(dogStatus(rig), 'cede');
+  });
+
+  testWidgets('E30 « Ceder » abandoned (sale not saved): the dog is unchanged', (t) async {
+    final rig = richRig();
+    await pumpRouted(t, const DogProfileScreen(id: kDogId), rig, size: const Size(400, 1600));
+    await openTransfer(t);
+    expect(find.byType(SaleFormScreen), findsOneWidget);
+    await t.tap(find.byTooltip('Fermer'));
+    await t.pumpAndSettle();
+    expect(find.byType(SaleFormScreen), findsNothing);
+    expect(dogStatus(rig), isNot('cede'));
+    expect(rig.db.tables['sales'] ?? const [], isEmpty);
   });
 
   testWidgets('read-only: menu of the batch locked; « Ceder » disabled', (t) async {

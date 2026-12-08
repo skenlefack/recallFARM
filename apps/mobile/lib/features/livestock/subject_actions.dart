@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
@@ -8,6 +7,7 @@ import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../access/access.dart';
 import '../access/access_strings.dart';
+import '../economy/sales_screen.dart';
 
 /// End-of-life actions of a subject (EF-CHE-01 « archiver », RG-CAN-02 « ceder »). Status values are those of the data
 /// model (dossier 03: batch `terminee`, dog `cede`); the change goes through the socle repository (write gate, outbox,
@@ -59,7 +59,8 @@ Future<bool> archiveBatch(BuildContext context, WidgetRef ref, Batch b) async {
   return saved;
 }
 
-/// « Ceder » a dog (E30, RG-CAN-02): confirmation, status `cede`, then the sale form for this dog.
+/// « Ceder » a dog (E30, RG-CAN-02): confirmation, then the sale form of this dog; the status `cede` is written with
+/// the sale (abandoning the sale changes nothing). Returns true when the sale (and the status) were saved.
 Future<bool> transferDog(BuildContext context, WidgetRef ref, Dog d) async {
   final ok = await _confirm(
     context,
@@ -68,9 +69,9 @@ Future<bool> transferDog(BuildContext context, WidgetRef ref, Dog d) async {
     context.trM('transfer_cta'),
   );
   if (!ok || !context.mounted) return false;
-  final router = GoRouter.maybeOf(context);
-  final saved = await guardWrite(
-      context, () => ref.read(repositoryProvider).saveSubject('dog', {...d.data, 'status': kDogTransferredStatus}));
-  if (saved) router?.push('/sales/new?subject=dog:${d.id}');
-  return saved;
+  await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
+    builder: (_) => SaleFormScreen(subjectRef: 'dog:${d.id}', transferDogId: d.id),
+  ));
+  final row = await ref.read(localDbProvider).get('dogs', d.id);
+  return row?['status'] == kDogTransferredStatus;
 }

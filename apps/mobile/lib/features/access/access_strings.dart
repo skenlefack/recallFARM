@@ -123,7 +123,7 @@ const Map<String, String> kAccessStringsFr = {
   'archive_done': 'Lot archivé.',
   'transfer_cta': 'Céder',
   'transfer_dog_title': 'Céder {name} ?',
-  'transfer_dog_body': 'Son statut passe à « cédé » et son carnet de santé est gardé. Vous pourrez ensuite enregistrer la vente.',
+  'transfer_dog_body': 'Enregistrez la vente : le chien passera alors au statut « cédé » et son carnet de santé sera gardé.',
   'transferred_label': 'Cédé',
 };
 
@@ -236,7 +236,7 @@ const Map<String, String> kAccessStringsEn = {
   'archive_done': 'Batch archived.',
   'transfer_cta': 'Transfer',
   'transfer_dog_title': 'Transfer {name}?',
-  'transfer_dog_body': 'Its status becomes « transferred » and its health book is kept. You can then record the sale.',
+  'transfer_dog_body': 'Record the sale: the dog then becomes "transferred" and its health record is kept.',
   'transferred_label': 'Transferred',
 };
 

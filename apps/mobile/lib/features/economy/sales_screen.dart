@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../access/access.dart';
+import '../livestock/subject_actions.dart' show kDogTransferredStatus;
 import '../../core/data/repository.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
@@ -91,8 +92,12 @@ class SalesScreen extends ConsumerWidget {
 
 /// E25 — sale form: amount = quantity × unit price (RG-VEN-01), withdrawal block (RG-VEN-02).
 class SaleFormScreen extends ConsumerStatefulWidget {
-  const SaleFormScreen({super.key, this.subjectRef});
+  const SaleFormScreen({super.key, this.subjectRef, this.transferDogId});
   final String? subjectRef;
+
+  /// « Ceder » (RG-CAN-02): the dog passes to `cede` only when THIS sale is saved (same write); an abandoned sale
+  /// changes nothing.
+  final String? transferDogId;
 
   @override
   ConsumerState<SaleFormScreen> createState() => _SaleFormScreenState();
@@ -159,7 +164,13 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final msg = context.tr('saved');
     final res = ref.read(resolutionProvider).valueOrNull;
-    final ok = await guardWrite(context, () => ref.read(repositoryProvider).saveSale({
+    final transferId = widget.transferDogId;
+    Subject? transferred;
+    for (final s in subjects) {
+      if (s is Dog && s.id == transferId) transferred = s;
+    }
+    final ok = await guardWrite(context, () async {
+      await ref.read(repositoryProvider).saveSale({
       'id': Ids.newId(),
       'farm_id': ref.read(sessionProvider).farmId,
       'product': _product,
@@ -175,7 +186,11 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
       if (p != null) 'subject_id': p.$2,
       'attributes': <String, dynamic>{},
       if (res != null) 'param_version': res.paramVersion,
-    }));
+      });
+      if (transferred != null) {
+        await ref.read(repositoryProvider).saveSubject('dog', {...transferred.data, 'status': kDogTransferredStatus});
+      }
+    });
     if (!ok) {
       if (mounted) setState(() => _busy = false);
       return;
