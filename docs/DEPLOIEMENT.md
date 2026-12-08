@@ -643,10 +643,23 @@ sauvegarde longue durée sans que le propriétaire du produit le sache. Vérifie
   quelques millisecondes). Elle refuse (message nommant l'index) si un index de même nom est invalide ou de définition différente : `DROP INDEX <nom>` puis relancer.
 - **030** (`OutboundMessagesEmailRecipient`) : `outbound_messages.recipient_phone` devient nullable, avec le CHECK `outbound_messages_phone_chk`
   (`channel = 'email' OR recipient_phone IS NOT NULL`). Aucune ligne n'est modifiée.
-- **Ordre de mise en production : 030 d'abord, le code IN-EM-01bis ensuite** (ce code écrit `recipient_phone` NULL pour les lignes d'e-mail ; sur une colonne
-  encore NOT NULL, chaque envoi d'e-mail échouerait). `migrate` s'exécute avant l'API : déployer l'image qui contient 030 et IN-EM-01bis ensemble convient.
-- **Retour, dans CET ordre** : 1) revenir au code (image) d'AVANT IN-EM-01bis ; 2) PUIS seulement `npm run migration:revert` pour 030 (puis pour 029 si voulu).
-  Dans l'autre ordre, le code écrirait NULL dans une colonne redevenue NOT NULL.
+- **Mise en production en DEUX images** : **A** = migration 030 sans IN-EM-01bis (le code d'avant continue d'écrire le numéro : colonne nullable, rien ne casse),
+  puis **B** = IN-EM-01bis (écrit `recipient_phone` NULL pour les e-mails). Jamais 030 et IN-EM-01bis dans la même image : le retour ci-dessous deviendrait impossible.
+- **Retour de 030** (après B ou A) : le down de 030 ne peut être lancé que par une image qui **contient 030** (`undoLastMigration` échoue sur une migration inconnue) ; il
+  faut aussi que plus aucun code n'écrive NULL pour un e-mail. Dans cet ordre :
+  1. **arrêter `api` et le planificateur** (`docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml stop api`) : aucun envoi pendant le retour ;
+  2. vérifier la dernière migration : `SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 1` doit rendre `OutboundMessagesEmailRecipient1761500000030` (sinon on défairait autre chose) ;
+  3. lancer le revert **avec l'image courante (qui contient 030)**, par le service `migrate` (seul à porter `MIGRATION_DATABASE_URL`, compte `rf_owner`). L'entrypoint n'a pas de mode
+     `revert` (il refuserait les variables du propriétaire) et `revert.js` lit `DATABASE_URL` (rôle `rf_app`, sans DDL) : on contourne l'entrypoint et on donne l'URL du propriétaire :
+```bash
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml run --rm --entrypoint sh migrate -c 'DATABASE_URL="$MIGRATION_DATABASE_URL" node dist/scripts/revert.js'
+```
+     (sortie attendue : `Reverted last migration`) ;
+  4. **puis** démarrer l'image précédente, sans la reconstruire : `TAG=<etiquette precedente> docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml up -d --no-build`.
+     Attention : `up` relance `migrate` avec l'image précédente (qui ne connaît pas 030 : sans effet, 030 est déjà défaite).
+  Dans un autre ordre (revert après avoir démarré l'image d'avant, ou code B encore actif), le code écrirait NULL dans une colonne redevenue NOT NULL : chaque envoi d'e-mail échouerait.
+- Table volumineuse (au-delà de quelques millions de lignes, pas le cas aujourd'hui : quelques centaines) : le `ADD CONSTRAINT` de 030 verrouille la table le temps de la vérification ;
+  on le ferait alors à la main en deux temps, `ADD CONSTRAINT outbound_messages_phone_chk CHECK (...) NOT VALID` puis `VALIDATE CONSTRAINT outbound_messages_phone_chk` (verrou léger).
 - Le down de 030 copie les `id` des lignes sans numéro vers `rf_backup_outbound.email_phone_filled`, y écrit `'***'` (marqueur d'anonymisation de la conservation ;
   aucun numéro n'est recopié depuis `users`), supprime le CHECK et remet NOT NULL. Il **refuse** (rien n'est modifié) si cette copie existe déjà. Le up suivant remet
   NULL pour les `id` de la copie qui valent encore `'***'` sur le canal e-mail, puis supprime la copie et le schéma. Contrôle avant un retour :

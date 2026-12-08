@@ -4,10 +4,11 @@
 
 ### A verifier avant la mise a jour
 - Migration `1761500000030` (`OutboundMessagesEmailRecipient`) : `outbound_messages.recipient_phone` nullable + CHECK `outbound_messages_phone_chk`. Aucune donnee modifiee.
-  **Mettre 030 en production AVANT le code IN-EM-01bis** (qui ecrit NULL pour les e-mails).
+  **Mise en production en deux images : A = 030 seule, puis B = IN-EM-01bis** (qui ecrit NULL pour les e-mails) ; jamais les deux dans la meme image.
 
 ### Retour
-- **Revenir d'abord au code d'avant IN-EM-01bis, puis seulement le down de 030** (sinon chaque envoi d'e-mail echoue sur NOT NULL). Le down copie les `id` des
+- **Le down de 030 se lance avec une image qui CONTIENT 030** (l'image d'avant ne la connait pas) : arreter `api` et le planificateur, verifier la derniere migration,
+  lancer le revert par le service `migrate` (commande exacte : docs/DEPLOIEMENT.md 6.8), puis demarrer l'image precedente (`TAG=... up -d --no-build`). Le down copie les `id` des
   lignes sans numero vers `rf_backup_outbound.email_phone_filled`, y met `'***'`, remet NOT NULL ; il refuse si la copie existe deja. Le up suivant remet NULL.
 - Entite `OutboundMessage.recipient_phone : string | null`.
 
