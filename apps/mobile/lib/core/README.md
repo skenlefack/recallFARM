@@ -70,22 +70,30 @@ texte (`auth_login_invalid`).
   `AuthPasswordPolicy(reason)` : `too_short`, `too_long`, `too_common`, `contains_identifier`.
 - `addEmail(email:, currentPassword:)` : un lien est envoye ; reponse identique dans tous les cas.
 - `deleteAccount(password:)` (ou `otpCode:`) : `DELETE /v1/me`, 202 suppression programmee.
-- `forgotPasswordUri` : page web `{PUBLIC_WEB_URL}/mot-de-passe-oublie` (defaut `https://recallfarm.com`), a ouvrir avec `url_launcher`.
+- `forgotPasswordUri` : page web `{PUBLIC_WEB_URL}/mot-de-passe-oublie` (defaut `https://recallfarm.com` ; une valeur
+  qui n'est pas une URL `https://` avec un hote retombe sur ce defaut), a ouvrir avec `url_launcher`.
 
 ### Preavis de suppression : `PurgeNoticeClient` (ME-04)
 `markSeen(runId)` quand le message est **effectivement affiche** ; une seule fois par passe (`wasSeen(runId)`) ;
 hors ligne : action en file renvoyee avec `X-RF-Replay: 1`.
 
 ### Mesure d'usage : `AnalyticsService` (EF-ANA-01)
-`track(name, props)` (catalogue ferme du serveur ; jamais de donnee personnelle), `enabled` / `setEnabled(bool)`
-(interrupteur local ; desactive = rien n'est enregistre, le tampon est efface, rien n'est envoye), `flush()` envoie le
-tampon (200 evenements au plus) ; `analyticsProvider` l'enregistre dans `SyncEngine.afterSyncTasks` : envoi apres chaque
+**Desactivee par defaut** (Q-MOBFIN-05, tranchee par securite-conformite) : rien n'est enregistre ni envoye tant que
+l'eleveur ne l'a pas activee (`setEnabled(true)`, ecran des reglages). `track(AnalyticsEvent, props)` : catalogue ferme
+(`core/analytics/analytics_catalogue.dart`, aligne sur `EVENT_CATALOGUE` du serveur, test de parite) ; chaque
+evenement liste ses seules cles permises, valeurs scalaires courtes (ensemble ferme, compteur borne, booleen, code
+d'ecran `E00`) ; tout le reste est refuse (rend false). Aucun identifiant d'appareil envoye (le compte du jeton suffit).
+Desactivee = rien n'est enregistre, le tampon est efface, rien n'est envoye ; `flush()` envoie le tampon (200
+evenements au plus) ; `analyticsProvider` l'enregistre dans `SyncEngine.afterSyncTasks` : envoi apres chaque
 synchro reussie. Un 403 du serveur (compte desinscrit) coupe l'interrupteur ; un 422 jette le lot.
 
 ### Compte provisoire (MS-04, EF-AUT-02)
 `AppSession.provisionalCreatedOn` (date de l'appareil a la creation). `writeGateProvider` refuse toute saisie a partir
 de 00:00 (fuseau de l'appareil) du lendemain de « creation + `duration_days` » de l'objet `trial` resolu (pack embarque
 compris) ; « Fait » reste permis ; le refus passe par `ReadOnlyEvents` (`messageKey` = `provisional_write_closed`).
+**Risque accepte (horloge)** : la fenetre se lit sur l'horloge du telephone ; reculer l'heure la prolonge. La borne
+reste la synchro suivante : le compte provisoire n'a aucun droit signe, le serveur decide (lecture seule, `held[]`) a
+la premiere synchro et, ensuite, « maintenant » ne recule jamais sous la derniere heure serveur vue.
 
 ### Non livre faute de contrat (voir `docs/plan/requests.md`)
 Preferences de notification par canal et heures calmes (EF-NOT-01), interrupteurs de fonctionnalite

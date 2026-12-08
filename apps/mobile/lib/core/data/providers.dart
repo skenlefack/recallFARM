@@ -260,12 +260,7 @@ final purgeNoticeClientProvider = Provider<PurgeNoticeClient>((ref) => PurgeNoti
 /// Usage events with the off switch (EF-ANA-01).
 /// The buffer is sent after each successful sync (the provider registers [AnalyticsService.flush] on the engine).
 final analyticsProvider = ChangeNotifierProvider<AnalyticsService>((ref) {
-  final session = ref.read(sessionProvider);
-  final service = AnalyticsService(
-    db: ref.watch(localDbProvider),
-    api: ref.watch(apiClientProvider),
-    deviceId: () => session.deviceId,
-  );
+  final service = AnalyticsService(db: ref.watch(localDbProvider), api: ref.watch(apiClientProvider));
   unawaited(service.load());
   final sync = ref.read(syncEngineProvider); // read: the engine notifies at every cycle, the service must survive it
   Future<void> flush() => service.flush();
