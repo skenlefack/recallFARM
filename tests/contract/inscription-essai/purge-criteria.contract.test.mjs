@@ -79,7 +79,24 @@ test('preavis (D-11 point 10, Q-D14-02) : 30 jours, SMS ET e-mail ET application
   assert.match(r, /cree avant SIGNUP_CUTOVER_AT/);
   assert.match(r, /tant qu'aucune autre personne ne l'a prouvee/);
   assert.match(r, /SMS seulement vers un numero PROUVE/);
-  assert.match(r, /notice_sent_at est pose a l'envoi du premier canal externe/);
+  assert.match(r, /notice\.delivery/);
+  const d = P.notice.delivery;
+  assert.match(d.rule, /envoye, delivre ou inconnu ; jamais echoue ni rebondi/);
+  assert.match(d.rule, /accuse d'affichage du mobile/);
+  assert.match(d.rule, /JAMAIS efface/);
+  assert.match(d.rule, /preavis_non_remis \(pas un motif d'exclusion/);
+  assert.ok(!P.exclusions.some((e) => e.reason === 'preavis_non_remis'), 'aucun motif nouveau : CHECK de 027 inchange');
+  assert.match(d.recompute, /RELU sous verrou/);
+  assert.match(d.per_channel, /notice_sms_at, notice_email_at, notice_app_at \(migration 1761500000031, tache DI-04\)/);
+  assert.match(d.per_channel, /SANS horodatage/);
+  assert.match(d.app_ack, /POST \/v1\/me\/purge-notice\/seen/);
+  assert.match(d.qa_case, /QA-05-PREAVIS-NON-REMIS/);
+  for (const t of P.notice.templates_example.filter((x) => x.channel === 'sms')) {
+    const out = t.text.replace('{{date}}', '07/01/2027').replace('{{link}}', 'https://recallfarm.com/c'.padEnd(40, 'x'));
+    assert.ok(out.length <= 160, `${t.lang} : ${out.length} caracteres`);
+    assert.match(out, /^[A-Za-z0-9 @£$¥\n!"#%&'()*+,\-.\/:;<=>?_]*$/, `${t.lang} : GSM-7`);
+  }
+  assert.match(P.notice.sms_length, /160 caracteres/);
   assert.match(P.notice.idempotence, /\(compte, passe, canal\)/);
   assert.match(P.notice.email_budget, /PURGE_NOTICE_EMAIL_DAILY_CAP/);
   assert.match(P.notice.email_budget, /« rappels »/);
