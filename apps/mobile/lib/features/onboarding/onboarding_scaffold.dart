@@ -64,7 +64,11 @@ class OnboardingScaffold extends StatelessWidget {
                           onPressed: onBack,
                           style: TextButton.styleFrom(padding: EdgeInsets.zero, foregroundColor: RfColors.textMuted),
                           // The arrow alone would be read as "arrow"; the button keeps its tap action.
-                          child: Semantics(label: context.tr('back'), excludeSemantics: true, child: const Text('←')),
+                          child: Semantics(
+                            label: context.tr('back'),
+                            excludeSemantics: true,
+                            child: const Icon(Icons.arrow_back, size: 20, color: RfColors.text),
+                          ),
                         ),
                       ),
                     Text('RecallFarm', style: RfType.mono(size: 11, color: RfColors.lime, letterSpacing: 0.66)),

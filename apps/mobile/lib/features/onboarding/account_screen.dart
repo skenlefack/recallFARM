@@ -235,7 +235,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             RfChip(
               label: context.trM('pwd_mode_code'),
               selected: !_passwordMode,
-              onTap: () => setState(() {
+              onTap: _busy
+                  ? () {}
+                  : () => setState(() {
                 _passwordMode = false;
                 _error = null;
               }),
@@ -243,7 +245,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             RfChip(
               label: context.trM('pwd_mode_password'),
               selected: _passwordMode,
-              onTap: () => setState(() {
+              onTap: _busy
+                  ? () {}
+                  : () => setState(() {
                 _passwordMode = true;
                 _error = null;
               }),

@@ -58,8 +58,10 @@ void main() {
 
   testWidgets('read-only locks: dog « Enregistrer un acte », batch actions, SimpleListPage CTA', (t) async {
     await pumpRouted(t, const DogProfileScreen(id: kDogId), rigWith(kReadOnlyState));
-    final act = t.widget<TextButton>(find.widgetWithText(TextButton, 'Enregistrer un acte'));
-    expect(act.onPressed, isNull);
+    // Visibly inactive: no button, a lock and the reason (fidelite 2).
+    expect(find.widgetWithText(TextButton, 'Enregistrer un acte'), findsNothing);
+    expect(find.text('Enregistrer un acte · Lecture seule'), findsOneWidget);
+    expect(find.byIcon(Icons.lock_outline), findsWidgets);
 
     await pumpRouted(t, const BatchDetailScreen(id: kBatchId), rigWith(kReadOnlyState));
     for (final label in ['Journal du jour', 'Vacciner / soigner', 'Vendre']) {

@@ -173,7 +173,7 @@ void main() {
     testWidgets('back returns to the speculation step', (t) async {
       final rig = _rig();
       await open(t, rig);
-      await t.tap(find.text('←'));
+      await t.tap(find.byIcon(Icons.arrow_back));
       await t.pumpAndSettle();
       expect(rig.session.speculationsSet, [<String>[]]);
     });

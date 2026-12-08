@@ -93,15 +93,19 @@ class BatchDetailScreen extends ConsumerWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       IconButton(
-                        tooltip: context.tr('edit'),
-                        icon: const Icon(Icons.edit_outlined, color: RfColors.textMuted),
+                        tooltip: locked ? '${context.tr('edit')} · ${context.trM('read_only_title')}' : context.tr('edit'),
+                        icon: Icon(Icons.edit_outlined,
+                            color: locked ? RfColors.textMuted.withValues(alpha: 0.4) : RfColors.textMuted),
                         onPressed: locked ? null : () => context.push('/livestock/add/batch?id=${b.id}'),
                       ),
                       if (b.status != kBatchArchivedStatus)
                         PopupMenuButton<String>(
-                          tooltip: context.tr('more_options'),
+                          tooltip: locked
+                              ? '${context.tr('more_options')} · ${context.trM('read_only_title')}'
+                              : context.tr('more_options'),
                           enabled: !locked,
-                          icon: const Icon(Icons.more_vert, color: RfColors.textMuted),
+                          icon: Icon(Icons.more_vert,
+                              color: locked ? RfColors.textMuted.withValues(alpha: 0.4) : RfColors.textMuted),
                           onSelected: (v) {
                             if (v == 'archive') archiveBatch(context, ref, b);
                           },

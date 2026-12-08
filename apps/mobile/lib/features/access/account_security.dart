@@ -153,7 +153,7 @@ class AccountSecurityPanel extends ConsumerWidget {
             label: context.trM(p.email == null ? 'email_add_cta' : 'email_change_cta'),
             kind: PillKind.outline,
             expand: true,
-            onPressed: () => _emailDialog(context, ref, hasPassword: p.hasPassword == true),
+            onPressed: () => _emailDialog(context, ref, hasPassword: p.hasPassword == true, change: p.email != null),
           ),
         ],
       ],
@@ -171,8 +171,9 @@ class AccountSecurityPanel extends ConsumerWidget {
     }
   }
 
-  Future<void> _emailDialog(BuildContext context, WidgetRef ref, {required bool hasPassword}) async {
-    final ok = await showDialog<bool>(context: context, builder: (_) => _EmailDialog(hasPassword: hasPassword));
+  Future<void> _emailDialog(BuildContext context, WidgetRef ref, {required bool hasPassword, bool change = false}) async {
+    final ok = await showDialog<bool>(
+        context: context, builder: (_) => _EmailDialog(hasPassword: hasPassword, change: change));
     if (ok == true && context.mounted) {
       showSnack(context, context.trM('email_link_sent'));
       ref.invalidate(accountProfileProvider);
@@ -277,8 +278,9 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
 }
 
 class _EmailDialog extends ConsumerStatefulWidget {
-  const _EmailDialog({required this.hasPassword});
+  const _EmailDialog({required this.hasPassword, this.change = false});
   final bool hasPassword;
+  final bool change;
 
   @override
   ConsumerState<_EmailDialog> createState() => _EmailDialogState();
@@ -326,7 +328,7 @@ class _EmailDialogState extends ConsumerState<_EmailDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(context.trM('email_add_cta')),
+      title: Text(context.trM(widget.change ? 'email_change_cta' : 'email_add_cta')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,

@@ -90,7 +90,7 @@ void main() {
     testWidgets('English text', (t) async {
       await pumpScreen(t, const Scaffold(body: TrialBanner(lastDay: '2026-12-12')), richRig(), locale: const Locale('en'));
       expect(find.textContaining('Free trial until'), findsOneWidget);
-      expect(find.textContaining('included'), findsOneWidget);
+      expect(find.textContaining('inclusive'), findsOneWidget);
     });
   });
 

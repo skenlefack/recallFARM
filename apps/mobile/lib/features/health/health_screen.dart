@@ -84,6 +84,9 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
         if (e.disease != null) e.disease!,
     }.toList()
       ..sort((a, b) => label(a).compareTo(label(b)));
+    // A selected option that no longer exists is dropped (never an empty list for an invisible filter).
+    if (_subject != null && !subjects.any((s) => s.id == _subject)) _subject = null;
+    if (_disease != null && !diseases.contains(_disease)) _disease = null;
     final shownEvents = events.where((e) => _keep(e.subjectId, e.disease)).toList();
 
     return Scaffold(

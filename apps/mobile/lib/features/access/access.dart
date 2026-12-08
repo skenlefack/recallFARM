@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/api_client.dart';
+import '../../core/entitlements/read_only_events.dart';
 import '../../core/data/providers.dart';
 import '../../core/entitlements/write_gate.dart';
 import '../../core/i18n/strings.dart';
@@ -47,10 +49,17 @@ final farmDoneCheckProvider = Provider<WriteCheck>((ref) {
 Future<bool> guardWrite(BuildContext context, Future<void> Function() write) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final events = ProviderScope.containerOf(context, listen: false).read(readOnlyEventsProvider);
-  final before = events.count;
-  await events.run(write);
-  if (events.count == before) return true;
-  final key = events.last?.messageKey ?? 'read_only_blocked';
+  String? key;
+  try {
+    await write();
+    return true;
+  } on ReadOnlyException catch (e) {
+    if (!e.reported) events.report(ReadOnlyEvent.fromCheck(e.check));
+    key = e.messageKey;
+  } on ApiException catch (e) {
+    if (!e.isReadOnly) rethrow; // already announced by the API client
+    key = 'read_only_blocked';
+  }
   if (context.mounted) {
     messenger
       ?..hideCurrentSnackBar()
@@ -78,7 +87,10 @@ class AccessBanner extends ConsumerWidget {
     if (check.readOnly && !check.allowed) {
       // The purge notice, when shown, already carries « Garder mes donnees : essai gratuit » (one button only).
       final notice = ref.watch(pendingPurgeNoticeProvider) != null;
-      return Padding(padding: padding, child: ReadOnlyBanner(showPlans: actions, showTrialAction: actions && !notice));
+      return Padding(
+        padding: padding,
+        child: ReadOnlyBanner(showPlans: actions, showTrialAction: actions && !notice, compact: notice && actions),
+      );
     }
     if (!showTrial) return const SizedBox.shrink();
     final ent = ref.watch(entitlementsProvider).state;
@@ -127,16 +139,47 @@ class TrialBanner extends StatelessWidget {
 /// « Vos données restent visibles. Payez pour continuer à saisir. » with the way to E50, the reminder of the « Fait »
 /// exception, the trial start (ME-03) and an optional [trailing] action.
 class ReadOnlyBanner extends StatelessWidget {
-  const ReadOnlyBanner({super.key, this.trailing, this.showPlans = true, this.showTrialAction = true});
+  const ReadOnlyBanner(
+      {super.key, this.trailing, this.showPlans = true, this.showTrialAction = true, this.compact = false});
   final Widget? trailing;
   final bool showPlans;
   final bool showTrialAction;
 
+  /// One line (« Lecture seule · Voir les formules »), when another notice already takes the top of the screen.
+  final bool compact;
+
   @override
   Widget build(BuildContext context) {
+    if (compact) {
+      return Panel(
+        color: RfColors.amberPanel,
+        borderColor: RfColors.amberBorder,
+        radius: RfRadii.input,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        onTap: () => GoRouter.maybeOf(context)?.push('/subscription'),
+        child: Semantics(
+          button: true,
+          label: '${context.trM('read_only_title')}. ${context.tr('read_only_blocked')}',
+          excludeSemantics: true,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: RfSpace.minTouch - 12),
+            child: Row(
+              children: [
+                const Icon(Icons.lock_outline, size: 18, color: RfColors.amber),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('${context.trM('read_only_title')} · ${context.trM('read_only_see_plans')}',
+                      style: RfType.body(size: 13, weight: FontWeight.w600, color: RfColors.amberStrong)),
+                ),
+                const Icon(Icons.chevron_right, size: 20, color: RfColors.amber),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Semantics(
       container: true,
-      liveRegion: true,
       child: Panel(
         color: RfColors.amberPanel,
         borderColor: RfColors.amberBorder,
@@ -170,7 +213,7 @@ class ReadOnlyBanner extends StatelessWidget {
               const SizedBox(height: 10),
               PillButton(
                 label: context.trM('read_only_see_plans'),
-                kind: PillKind.amber,
+                kind: PillKind.outline,
                 expand: true,
                 onPressed: () => GoRouter.maybeOf(context)?.push('/subscription'),
               ),

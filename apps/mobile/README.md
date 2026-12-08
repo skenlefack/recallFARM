@@ -340,8 +340,12 @@ plafonnée à 1,3 et mises en page testées à 360×640 (test `form_renderer_tes
 11. **E50** : la carte « Essai gratuit {n} jours » remplace Découverte (D-11) ; les formules `retired` des packs ne sont
     plus proposées hors ligne. **Préavis de suppression** : aucune source du message dans le contrat (Q-MOBFIN-E01) ;
     l'écran est prêt et n'affiche rien tant que le socle ne le fournit pas.
-12. **Archiver un lot** = statut `terminee` ; un chien n'a pas d'état d'archive (Q-MOBFIN-E03) ; « Céder » met le statut
-    `cede` puis ouvre la vente ; le transfert de la fiche à l'acheteur attend un contrat (requests.md).
+12. **Archiver un lot** = statut `terminee` ; un chien n'a pas d'état d'archive (Q-MOBFIN-E03) ; « Céder » ouvre la vente
+    du chien, le statut `cede` est posé avec l'enregistrement de la vente (abandon : rien ne change) ; le transfert de la fiche à l'acheteur attend un contrat (requests.md).
+13. **E02** : l'e-mail facultatif n'est pas demandé à la création par code ; il s'ajoute dans Réglages
+    (« Ajouter mon adresse », lien de confirmation, D-13). La connexion par mot de passe est un second mode d'E02.
+14. **E65** : un compte qui a un mot de passe confirme la suppression avec lui (D-13, BE-MDP-08a) ; le code SMS ne sert
+    qu'à un compte dont on SAIT qu'il n'en a pas (profil inconnu : aucune action, revue M-1).
 
 ## 7. Hypothèses de contrat à aligner avec `apps/api`
 

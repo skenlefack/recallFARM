@@ -99,33 +99,39 @@ class _PurgeNoticeCardState extends ConsumerState<_PurgeNoticeCard> {
     final date = Fmt.date(widget.notice.deleteOn, context.lang);
     return Semantics(
       container: true,
-      liveRegion: true,
       child: Panel(
         color: RfColors.alertBg,
         borderColor: RfColors.coral,
         radius: RfRadii.input,
+        padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Semantics(
-              header: true,
-              child: Text(
-                widget.notice.deleteOn == null
-                    ? context.trM('purge_title_nodate')
-                    : context.trM('purge_title', {'date': date}),
-                style: RfType.body(size: 15, weight: FontWeight.w600, color: RfColors.alertText),
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      widget.notice.deleteOn == null
+                          ? context.trM('purge_title_nodate')
+                          : context.trM('purge_title', {'date': date}),
+                      style: RfType.body(size: 15, weight: FontWeight.w600, color: RfColors.alertText),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: context.trM('purge_export'),
+                  icon: const Icon(Icons.download_outlined, color: RfColors.alertText),
+                  onPressed: () => GoRouter.maybeOf(context)?.push('/my-data'),
+                ),
+              ],
             ),
-            const SizedBox(height: 6),
-            Text(context.trM('purge_body'), style: RfType.body(size: 13, color: RfColors.alertMuted)),
-            const SizedBox(height: 10),
-            const TrialStartAction(labelKey: 'trial_keep_data_cta', textColor: RfColors.alertText),
-            const SizedBox(height: 8),
-            PillButton(
-              label: context.trM('purge_export'),
-              kind: PillKind.outlineCoral,
-              expand: true,
-              onPressed: () => GoRouter.maybeOf(context)?.push('/my-data'),
+            const SizedBox(height: 4),
+            const Padding(
+              padding: EdgeInsets.only(right: 8),
+              child: TrialStartAction(labelKey: 'trial_keep_data_cta', textColor: RfColors.alertText),
             ),
           ],
         ),

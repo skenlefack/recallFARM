@@ -136,12 +136,12 @@ const Map<String, String> kAccessStringsFr = {
 };
 
 const Map<String, String> kAccessStringsEn = {
-  'trial_banner': 'Free trial until {last_day} included',
+  'trial_banner': 'Free trial until {last_day}, inclusive',
   'read_only_title': 'Read only',
-  'read_only_done_ok': 'You can still tick « Done » on a reminder.',
+  'read_only_done_ok': 'You can still tick "Done" on a reminder.',
   'read_only_see_plans': 'See the plans',
   'read_only_locked_hint': 'Entry blocked: pay to continue.',
-  'trial_card_title': 'Free trial {n} days',
+  'trial_card_title': '{n}-day free trial',
   'trial_card_price': 'Free for {n} days, then {price} per month',
   'trial_card_price_free': 'Free for {n} days',
   'trial_card_all_features': 'All the {plan} features',

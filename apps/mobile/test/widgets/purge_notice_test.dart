@@ -67,7 +67,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     expect(find.text('Votre compte gratuit sera supprimé le 10 déc. 2026'), findsOneWidget);
     expect(find.text('Garder mes données : essai gratuit'), findsOneWidget);
-    expect(find.text('Exporter mes données'), findsOneWidget);
+    expect(find.byTooltip('Exporter mes données'), findsOneWidget);
     expect(client.marked, [kRun]);
     // Rebuilds (data changes, scroll) never send it again.
     await t.pump(const Duration(seconds: 1));
