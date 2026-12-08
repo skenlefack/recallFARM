@@ -965,6 +965,9 @@ déplacé au Cameroun (loi 2024/017) au passage en production réelle.
   `docker exec recallvet-certbot certbot certonly --webroot -w /var/www/certbot -d recallfarm.com -d www.recallfarm.com`.
 - Contrôle sans DNS : `ssh ubuntu@179.237.97.57 curl -s http://127.0.0.1:8090/v1/health`.
 - Sauvegardes : profil `backup` actif, dumps dans `/home/ubuntu/backups/recallfarm`.
+- **Construction des images sur le poste** : `deploy.sh` (`rf_build`) donne une valeur factice `build-only` à chaque variable obligatoire de
+  `docker-compose.yml` (`${X:?}`), car la lecture du compose au build l'exige ; ces valeurs ne vont ni dans les images ni sur le serveur. Toute nouvelle
+  variable obligatoire s'y ajoute (test : `bash infra/deploy/infomaniak/test-build-env.sh`, qui échoue sinon ; arrêt du 2026-12-08 à l'étape 1 sur `RF_OWNER_PASSWORD`).
 - **Commandes compose faites à la main (OPS-TAG-01)** : `deploy.sh` écrit dans `.env` du serveur, **avant** le démarrage, `TAG=<version>` et
   `COMPOSE_FILE=docker-compose.yml:infra/deploy/infomaniak/docker-compose.infomaniak.yml` (`pin-deployed-tag.sh`, copie `.env.bak-pin` ; test :
   `test-pin-deployed-tag.sh`). `.env` porte donc la **dernière version déployée ou tentée** : un `docker compose up -d api` fait à la main (changement

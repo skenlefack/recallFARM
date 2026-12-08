@@ -15,7 +15,11 @@ set -euo pipefail
 
 # Trois points d'extension, que test-collation-guard.sh redefinit apres avoir SOURCE ce fichier (aucune variable de test en production) :
 rf_ssh() { ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=20 "$SERVER" "$@"; }
-rf_build() { POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}" REDIS_PASSWORD="${REDIS_PASSWORD:-build-only}" TAG="$TAG" docker compose build api web postgres; }
+# Valeurs factices pour les variables obligatoires (${X:?}) de docker-compose.yml : seule la lecture du compose au build les demande ;
+# elles ne vont ni dans les images ni sur le serveur (test : test-build-env.sh). Une nouvelle variable obligatoire s'ajoute ici.
+rf_build() {
+  POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}" REDIS_PASSWORD="${REDIS_PASSWORD:-build-only}"   RF_OWNER_PASSWORD="${RF_OWNER_PASSWORD:-build-only}" RF_APP_PASSWORD="${RF_APP_PASSWORD:-build-only}"   TAG="$TAG" docker compose build api web postgres
+}
 # Requete psql en lecture seule dans le conteneur postgres du serveur (SQL sur l'entree standard, super-utilisateur d'exploitation du conteneur).
 rf_psql_ro() {
   rf_ssh "cd '$REMOTE_DIR' && $COMPOSE exec -T postgres sh -c 'PGOPTIONS=\"-c default_transaction_read_only=on\" psql -X -v ON_ERROR_STOP=1 -At -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\"'"
