@@ -222,3 +222,26 @@ test('journal e-mail (M1, m1, m2) : IN-EM-01bis ecrit NULL apres 030, retour dan
   assert.match(row('IN-EM-02'), /IN-EM-01bis/);
 });
 
+test('revue IN-EM-01 : accuses alignes sur postmark.json 1.1.0, pas de repli apres delivre, descripteur deploye avant IN-EM-02, ligne de retrait dans chaque rappel', () => {
+  const st = SPEC.scheduler.status_source;
+  for (const t of ['BadEmailAddress', 'SpamComplaint', 'ManuallyDeactivated']) assert.match(st, new RegExp(`${t}[^;]*-> rebondi`), t);
+  assert.match(st, /Transient, DnsError, AutoResponder[^.]*JAMAIS echoue/);
+  assert.match(st, /Risque accepte \(Q-D14-IN-01, TRANCHEE\)/);
+  const model = readJson('infra/providers/modeles/postmark.json');
+  const txt = JSON.stringify(model);
+  for (const t of ['BadEmailAddress', 'SpamComplaint', 'ManuallyDeactivated']) assert.match(txt, new RegExp(`"${t}":"rebondi"`), `modele : ${t}`);
+  assert.doesNotMatch(txt, /"(Transient|DnsError|AutoResponder)":"echoue"/, 'modele : temporaires jamais echoue');
+  assert.match(SPEC.scheduler.fallback, /delivered_at IS NULL/);
+  assert.match(SPEC.production_guard, /descripteur Postmark 1\.1\.0 deploye/);
+  assert.match(SPEC.scheduler.unsubscribe, /jamais un lien porteur de jeton/);
+  const fr = SPEC.pack_example.templates.find((t) => t.lang === 'fr');
+  const en = SPEC.pack_example.templates.find((t) => t.lang === 'en');
+  assert.match(fr.text, /Pour ne plus recevoir ces rappels : Mes donnees, dans l'application RecallFarm\./);
+  assert.match(en.text, /To stop these reminders: My data, in the RecallFarm app\./);
+  for (const t of [fr, en]) assert.deepEqual(VT.errors(t), []);
+  const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4-email.md'), 'utf8');
+  const row = lot.split('\n').find((l) => l.startsWith('| IN-EM-02 |'));
+  assert.match(row, /plainte pour spam\) -> aucun SMS/);
+  assert.match(row, /Postmark 1\.1\.0/);
+});
+
