@@ -6,13 +6,16 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/analytics/analytics_service.dart';
 import 'package:recallfarm/core/api/api_client.dart';
 import 'package:recallfarm/core/api/token_store.dart';
+import 'package:recallfarm/core/data/providers.dart';
 import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/util/dates.dart';
 
+import '../widgets/harness.dart' show FakeApi, FakeSession, FakeSync;
 import 'fake_secure_storage.dart';
 import 'memory_db.dart';
 
@@ -69,6 +72,8 @@ void main() {
     Dates.clock = DateTime.now;
     await db.close();
   });
+
+  providerTests();
 
   test('enabled by default; track buffers offline-first, flush sends one request with the pseudonymised device', () async {
     expect(analytics.enabled, isTrue);
@@ -154,5 +159,35 @@ void main() {
     await analytics.track('app_backgrounded');
     await f;
     expect(await analytics.buffered(), 1);
+  });
+}
+
+/// Sync engine of the provider test: only what analyticsProvider touches.
+class _Sync extends FakeSync {
+  final List<Future<void> Function()> _tasks = [];
+  @override
+  List<Future<void> Function()> get afterSyncTasks => _tasks;
+}
+
+void providerTests() {
+  test('analyticsProvider: one service per scope, its flush registered once on the engine, removed on dispose',
+      () async {
+    final db = await memoryLocalDb();
+    addTearDown(db.close);
+    final sync = _Sync();
+    final container = ProviderContainer(overrides: [
+      localDbProvider.overrideWithValue(db),
+      apiClientProvider.overrideWithValue(FakeApi((m, p, b) => {})),
+      sessionProvider.overrideWith((ref) => FakeSession()),
+      syncEngineProvider.overrideWith((ref) => sync),
+    ]);
+    final first = container.read(analyticsProvider);
+    expect(sync.afterSyncTasks, hasLength(1));
+    sync.notifyListeners(); // every sync cycle notifies: the service must survive it
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(analyticsProvider), same(first));
+    expect(sync.afterSyncTasks, hasLength(1));
+    container.dispose();
+    expect(sync.afterSyncTasks, isEmpty);
   });
 }

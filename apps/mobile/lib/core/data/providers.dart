@@ -267,7 +267,7 @@ final analyticsProvider = ChangeNotifierProvider<AnalyticsService>((ref) {
     deviceId: () => session.deviceId,
   );
   unawaited(service.load());
-  final sync = ref.watch(syncEngineProvider);
+  final sync = ref.read(syncEngineProvider); // read: the engine notifies at every cycle, the service must survive it
   Future<void> flush() => service.flush();
   sync.afterSyncTasks.add(flush);
   ref.onDispose(() => sync.afterSyncTasks.remove(flush));
