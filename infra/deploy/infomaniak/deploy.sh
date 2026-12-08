@@ -116,6 +116,8 @@ SSH_KEY="${SSH_KEY:?SSH_KEY : chemin de la cle privee du serveur}"
 REMOTE_DIR="${REMOTE_DIR:-/home/ubuntu/recallfarm}"
 DOMAIN="${DOMAIN:-recallfarm.com}"
 TAG="${TAG:-$(git rev-parse --short HEAD)}"
+# Meme regle que pin-deployed-tag.sh, verifiee AVANT tout transfert (TAG est aussi colle entre apostrophes dans les commandes ssh).
+[[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "TAG invalide : '$TAG'" >&2; return 2; }
 ROOT="$(git rev-parse --show-toplevel)"
 case "${CHECK_EMAIL_DUPLICATES:-1}" in 0|1) ;; *) echo "CHECK_EMAIL_DUPLICATES : 0 ou 1 seulement (valeur recue : ${CHECK_EMAIL_DUPLICATES})." >&2; return 2 ;; esac
 COMPOSE="docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml"
@@ -160,7 +162,7 @@ if [ "$FILES_ONLY" = 1 ]; then
 fi
 
 echo "==> 4/6 Fichier .env du serveur (cree une seule fois, secrets aleatoires)"
-rf_ssh "DOMAIN='$DOMAIN' REMOTE_DIR='$REMOTE_DIR' CONFIRM_PASSPHRASE_SAVED='${CONFIRM_PASSPHRASE_SAVED:-0}' bash -s" <<'REMOTE'
+rf_ssh "DOMAIN='$DOMAIN' REMOTE_DIR='$REMOTE_DIR' TAG='$TAG' CONFIRM_PASSPHRASE_SAVED='${CONFIRM_PASSPHRASE_SAVED:-0}' bash -s" <<'REMOTE'
 set -euo pipefail
 cd "$REMOTE_DIR"
 if [ ! -f .env ]; then
@@ -184,6 +186,10 @@ mkdir -p /home/ubuntu/backups/recallfarm
 chmod 700 /home/ubuntu/backups/recallfarm
 # Phrase de passe des sauvegardes : jamais changee en silence ; arret tant que la copie au coffre n'est pas confirmee.
 bash infra/deploy/infomaniak/ensure-backup-passphrase.sh .env /home/ubuntu/recallfarm-backup.pass
+# OPS-TAG-01 : TAG et fichiers compose du deploiement ecrits dans .env AVANT le demarrage (etape 5) : .env porte la derniere version
+# deployee OU TENTEE (vrai si le controle de sante expire alors que les nouveaux conteneurs tournent ; si migrate echoue, l'ancienne API
+# tourne encore et .env vise deja la nouvelle : voir le message d'echec de l'etape 6). Commandes compose a la main : limites de memoire comprises.
+bash infra/deploy/infomaniak/pin-deployed-tag.sh .env "$TAG"
 REMOTE
 
 echo "==> 5/6 Demarrage (postgres, roles, puis migrate a execution unique, puis api : l'API ne recoit jamais les identifiants du proprietaire)"
@@ -208,6 +214,7 @@ for i in $(seq 1 36); do
   sleep 5
 done
 echo "L'API ne repond pas apres 3 minutes. Si elle n'a pas demarre, le service d'execution unique migrate (migrations, droits, seed) a peut-etre echoue : ssh $SERVER 'cd $REMOTE_DIR && $COMPOSE logs --tail=80 migrate api'" >&2
+echo "Attention : le .env du serveur vise maintenant $TAG (OPS-TAG-01). Pour revenir : bash infra/deploy/infomaniak/pin-deployed-tag.sh .env <version precedente>, puis docker compose up -d --no-build (DEPLOIEMENT, section Infomaniak)." >&2
 exit 1
 }
 
