@@ -127,27 +127,80 @@
       }
     },
     "postmark": {
-      "label": "Postmark (e-mail : codes de connexion)",
+      "label": "Postmark (e-mail)",
       "base_url": "https://api.postmarkapp.com",
+      "inbound_auth": {
+        "type": "header",
+        "name": "X-RecallFarm-Webhook-Token",
+        "value": "${env:POSTMARK_WEBHOOK_TOKEN}"
+      },
       "email": {
         "from": "no-reply@recallfarm.com",
+        "streams": {
+          "default": "outbound",
+          "by_template": {
+            "rappel_email": "${env:POSTMARK_REMINDER_STREAM}",
+            "alerte": "${env:POSTMARK_REMINDER_STREAM}"
+          }
+        },
         "send": {
           "method": "POST",
           "url": "/email",
           "format": "json",
           "timeout_ms": 10000,
-          "headers": { "Accept": "application/json", "X-Postmark-Server-Token": "${env:POSTMARK_SERVER_TOKEN}" },
+          "headers": {
+            "Accept": "application/json",
+            "X-Postmark-Server-Token": "${env:POSTMARK_SERVER_TOKEN}"
+          },
           "body": {
             "From": "{{from}}",
             "To": "{{to}}",
             "Subject": "{{subject}}",
             "TextBody": "{{text}}",
-            "MessageStream": "outbound",
+            "MessageStream": "{{stream}}",
             "TrackLinks": "None",
-            "Metadata": { "message_id": "{{message_id}}" }
+            "Metadata": {
+              "message_id": "{{message_id}}"
+            }
           },
-          "success": { "http": [200], "path": "ErrorCode", "equals": [0] },
-          "result": { "ref": "MessageID", "error_code": ["ErrorCode"], "error_message_paths": ["Message"] }
+          "success": {
+            "http": [
+              200
+            ],
+            "path": "ErrorCode",
+            "equals": [
+              0
+            ]
+          },
+          "result": {
+            "ref": "MessageID",
+            "error_code": [
+              "ErrorCode"
+            ],
+            "error_message_paths": [
+              "Message"
+            ]
+          }
+        },
+        "dlr": {
+          "ref": "MessageID",
+          "status": [
+            "Type",
+            "RecordType"
+          ],
+          "status_map": {
+            "Delivery": "delivre",
+            "HardBounce": "rebondi",
+            "BadEmailAddress": "rebondi",
+            "SpamComplaint": "rebondi",
+            "ManuallyDeactivated": "rebondi",
+            "SoftBounce": "echoue",
+            "Blocked": "echoue",
+            "DMARCPolicy": "echoue",
+            "SMTPApiError": "echoue",
+            "TemplateRenderingFailed": "echoue"
+          },
+          "error": "Type"
         }
       }
     }

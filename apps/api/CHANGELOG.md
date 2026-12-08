@@ -1,5 +1,21 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4-email IN-EM-01, accuses e-mail et flux Postmark (branche feat/P1.4-email-integrations)
+
+### Ajoute
+- Accuses de reception e-mail : `POST|GET /v1/connectors/{name}/dlr?channel=email`, format `connectors.<nom>.email.dlr` ; statut `rebondi`
+  (rebond definitif ou plainte), final, seul statut qui peut suivre `delivre` ; refuse pour les accuses SMS et WhatsApp. `dlr.status` accepte
+  une liste de chemins (premiere valeur non vide). `error_code` d'un rebond : valeur lue a `dlr.error`, sinon `rebond`.
+- `connectors.<nom>.email.streams` (`default`, `by_template`) et variable `{{stream}}` : le flux du fournisseur suit le code de gabarit du
+  message (`EmailMessage.template_code`, transmis par `MessagingService`).
+- Modele `infra/providers/modeles/postmark.json` 1.1.0 : webhooks Delivery, Bounce, SpamComplaint ; jeton d'en-tete `X-RecallFarm-Webhook-Token`
+  (`${env:POSTMARK_WEBHOOK_TOKEN}`) ; `rappel_email` et `alerte` sur `${env:POSTMARK_REMINDER_STREAM}`, le reste sur `outbound`.
+
+### A verifier avant la mise a jour
+- Avec le bloc Postmark 1.1.0, l'API refuse de demarrer sans `POSTMARK_WEBHOOK_TOKEN` et `POSTMARK_REMINDER_STREAM` (`connectors.env`) ; creer
+  le flux et les webhooks chez Postmark : docs/DEPLOIEMENT.md §8.1.1. Un bloc 1.0.0 continue de marcher (tout sur `outbound`, accuses e-mail 404).
+- Aucune migration : `outbound_messages.status` n'a pas de CHECK.
+
 ## Non publie — P1.4 vague 2, DI-03 migration 028 (branche feat/P1.4-v2-donnees)
 
 ### A verifier avant la mise a jour
