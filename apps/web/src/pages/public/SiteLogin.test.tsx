@@ -27,7 +27,7 @@ async function register(confirm: boolean) {
   setTransport(mockTransport);
   const form = { country: 'CM', phone: '', name: '', email: 'awa@exemple.cm', password: 'une phrase facile', cgu: true, sms: false, whatsapp: false, surveillance: false };
   await signupApi.register(buildBody(newUuid(), form, '+237699123456', { cgu: '2026-12', confidentialite: '2026-12' }, 'fr'));
-  if (confirm) await signupApi.verifyEmail((await signupApi.resend('awa@exemple.cm')).dev_link!.split('#t=')[1]);
+  if (confirm) await signupApi.confirmLink((await signupApi.resend('awa@exemple.cm')).dev_link!.split('#t=')[1], 'une phrase facile');
 }
 
 beforeEach(() => {
@@ -77,23 +77,33 @@ describe('Connexion du site', () => {
     await user.type(screen.getByLabelText('Téléphone ou e-mail'), 'awa@exemple.cm');
     await user.type(screen.getByLabelText('Mot de passe'), 'mauvais mot de passe');
     await user.click(screen.getByRole('button', { name: 'Se connecter' }));
-    expect(await screen.findByText(/Identifiant ou mot de passe incorrect\. Pas encore de mot de passe/)).toBeInTheDocument();
+    expect(await screen.findByText('Identifiant ou mot de passe incorrect. Vous venez de vous inscrire ? Ouvrez d’abord le lien reçu par e-mail.')).toBeInTheDocument();
     expect(memorySession.active).toBe(false);
   });
 
-  it('inscription non confirmée (403 AUTH-EMAIL-UNVERIFIED) : aucune session, renvoi du lien proposé', async () => {
+  it('inscription en attente (lien non cliqué) : le 401 unique du contrat, aucune session, aucun renvoi lié à l’identifiant', async () => {
     await register(false);
-    const calls = spy();
+    const calls = spy((c) => (c.url.endsWith('/auth/login') ? new Response(JSON.stringify({ error: { code: 'UNAUTHENTICATED', message: 'x', details: { rule: 'AUTH-INVALID-CREDENTIALS' } } }), { status: 401 }) : null));
     const user = userEvent.setup();
     renderApp(<SiteLogin />, '/connexion');
     await user.type(screen.getByLabelText('Téléphone ou e-mail'), 'awa@exemple.cm');
     await user.type(screen.getByLabelText('Mot de passe'), 'une phrase facile');
     await user.click(screen.getByRole('button', { name: 'Se connecter' }));
-    expect(await screen.findByText(/Votre adresse e-mail n’est pas encore confirmée/)).toBeInTheDocument();
+    expect(await screen.findByText(/Vous venez de vous inscrire \? Ouvrez d’abord le lien reçu par e-mail\./)).toBeInTheDocument();
     expect(memorySession.active).toBe(false);
-    await user.click(screen.getByRole('button', { name: 'Renvoyer le lien de confirmation' }));
-    expect(await screen.findByText(/Si une inscription est en attente/)).toBeInTheDocument();
-    expect(calls.find((c) => c.url.endsWith('/email/resend'))!.body).toEqual({ identifier: 'awa@exemple.cm' });
+    expect(screen.queryByRole('button', { name: /Renvoyer/ })).toBeNull();
+    expect(calls.some((c) => c.url.endsWith('/email/resend'))).toBe(false);
+  });
+
+  it('403 AUTH-EMAIL-UNVERIFIED : texte du contrat, sans bouton de renvoi', async () => {
+    spy((c) => (c.url.endsWith('/auth/login') ? new Response(JSON.stringify({ error: { code: 'FORBIDDEN', message: 'x', details: { rule: 'AUTH-EMAIL-UNVERIFIED' } } }), { status: 403 }) : null));
+    const user = userEvent.setup();
+    renderApp(<SiteLogin />, '/connexion');
+    await user.type(screen.getByLabelText('Téléphone ou e-mail'), 'awa@exemple.cm');
+    await user.type(screen.getByLabelText('Mot de passe'), 'une phrase facile');
+    await user.click(screen.getByRole('button', { name: 'Se connecter' }));
+    expect(await screen.findByText('Ce compte n’est pas encore confirmé. Utilisez le lien reçu par e-mail ou contactez le support.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Renvoyer/ })).toBeNull();
   });
 
   it('429 : attente affichée et bouton bloqué', async () => {
@@ -111,7 +121,18 @@ describe('Connexion du site', () => {
     spy();
     const { container } = renderApp(<SiteLogin />, '/connexion');
     expect(screen.getByRole('link', { name: 'Mot de passe oublié ?' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Créer mon compte' })).toHaveAttribute('href', '/inscription');
+    expect(screen.getByRole('link', { name: 'Créer un compte' })).toHaveAttribute('href', '/inscription');
     await expectNoSeriousViolations(container);
+  });
+
+  it('style du site public : en-tête et pied du site, carte, bouton lime, ni AuthShell ni « Espace d’administration »', () => {
+    spy();
+    const { container } = renderApp(<SiteLogin />, '/connexion');
+    expect(screen.getByRole('banner')).toBeInTheDocument();
+    expect(screen.getByRole('contentinfo')).toBeInTheDocument();
+    expect(container.querySelector('.signup-card')).not.toBeNull();
+    expect(container.querySelector('.login-side')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Se connecter' })).toHaveClass('pill-lime');
+    expect(container.textContent).not.toMatch(/Espace d’administration/);
   });
 });

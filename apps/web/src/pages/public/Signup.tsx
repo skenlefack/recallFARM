@@ -10,9 +10,9 @@ import { PASSWORD_MAX, checkPasswordLength } from '../../lib/passwordPolicy';
 import { rateLimit } from '../../lib/rateLimit';
 import { useCountdown } from '../../lib/useCountdown';
 import { waitText } from '../../lib/authI18n';
-import { SiteFooter, SiteHeader, useDocumentTitle } from './SiteChrome';
+import { useDocumentTitle } from './SiteChrome';
+import { SiteCardPage } from './SiteCard';
 
-import '../../styles/signup.css';
 ensureSignupTexts();
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -282,7 +282,7 @@ export default function Signup() {
 
   if (accepted) {
     return (
-      <Shell>
+      <SiteCardPage>
         <MailSent
           email={f.email.trim().toLowerCase()}
           accepted={accepted}
@@ -291,12 +291,12 @@ export default function Signup() {
             setTimeout(() => title.current?.focus(), 0);
           }}
         />
-      </Shell>
+      </SiteCardPage>
     );
   }
 
   return (
-    <Shell>
+    <SiteCardPage>
       <h1 className="signup-title" ref={title} tabIndex={-1}>
         {t('signup.title')}
       </h1>
@@ -455,7 +455,7 @@ export default function Signup() {
           </p>
         </form>
       )}
-    </Shell>
+    </SiteCardPage>
   );
 }
 
@@ -467,21 +467,4 @@ function bannerText(b: { text: string; limit?: 'rate' | 'busy' }, wait: number):
 
 function fieldId(f: FieldName): string {
   return f === 'cgu' ? 'su-cgu' : `su-${f}`;
-}
-
-function Shell({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="site">
-      <a href="#main" className="skip-link">
-        {t('common.skip')}
-      </a>
-      <SiteHeader />
-      <main id="main" className="signup-main on-light">
-        <div className="wrap signup-wrap">
-          <div className="signup-card">{children}</div>
-        </div>
-      </main>
-      <SiteFooter />
-    </div>
-  );
 }

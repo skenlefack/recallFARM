@@ -23,6 +23,8 @@ interface Pending {
   name?: string;
   token: string | null;
   consumed: boolean;
+  requestedAt: string;
+  fails: number;
 }
 interface Store {
   pending: Pending[];
@@ -134,7 +136,7 @@ export function registerSignupRoutes(on: On, HttpError: HttpErrorCtor): void {
           if (p.email === email) p.token = null;
         });
         const token = newToken();
-        s.pending.push({ id: b.id as string, fingerprint, email, phone, password: pw, name: b.full_name, token, consumed: false });
+        s.pending.push({ id: b.id as string, fingerprint, email, phone, password: pw, name: b.full_name, token, consumed: false, requestedAt: new Date().toISOString(), fails: 0 });
         link = `/compte/confirmer#t=${token}`;
         save(s);
       }
@@ -166,11 +168,34 @@ export function registerSignupRoutes(on: On, HttpError: HttpErrorCtor): void {
     'POST',
     '/auth/email/verify',
     ({ body }: Ctx) => {
-      const token = String((body as { token?: string })?.token ?? '');
+      const b = body as { token?: string; action?: string; password?: string };
+      const token = String(b?.token ?? '');
+      const action = b?.action;
       if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw err(422, 'VALIDATION_ERROR', 'Jeton invalide.', undefined, undefined, { token: 'format invalide' });
+      if (action !== 'apercu' && action !== 'confirmer' && action !== 'refuser') throw err(422, 'VALIDATION_ERROR', 'Action requise.', undefined, undefined, { action: 'apercu, confirmer ou refuser' });
+      if (action === 'confirmer' && typeof b.password !== 'string') throw err(422, 'VALIDATION_ERROR', 'Mot de passe requis.', undefined, undefined, { password: 'requis pour confirmer' });
+      if (action !== 'confirmer' && b.password !== undefined) throw err(422, 'VALIDATION_ERROR', 'Mot de passe interdit.', undefined, undefined, { password: 'interdit' });
       const s = load();
       const p = s.pending.find((x) => x.token === token && !x.consumed);
       if (!p) throw err(422, 'BUSINESS_RULE', 'Ce lien n’est plus valable. Si vous avez déjà confirmé, connectez-vous. Sinon, demandez-en un nouveau.', 'AUTH-LINK-INVALID');
+      if (action === 'apercu') {
+        const last2 = p.phone.slice(-2);
+        const cc = /^\+(?:1|7|2[0-9]{2}|[3-9][0-9]{1,2})/.exec(p.phone)?.[0] ?? '+0';
+        return res(200, { purpose: 'inscription', phone_masked: `${cc} ••• ••• •${last2}`, name_initial: p.name ? p.name.trim().charAt(0).toUpperCase() : null, requested_at: p.requestedAt });
+      }
+      if (action === 'refuser') {
+        p.consumed = true;
+        p.token = null;
+        save(s);
+        return res(200, { status: 'demande_refusee', trial: null, trial_last_day: null });
+      }
+      if (b.password !== p.password) {
+        p.fails += 1;
+        const left = Math.max(0, 5 - p.fails);
+        if (left === 0) p.token = null;
+        save(s);
+        throw err(403, 'FORBIDDEN', 'Ce n’est pas le mot de passe choisi à l’inscription.', 'AUTH-SIGNUP-PASSWORD', { attempts_left: left });
+      }
       p.consumed = true;
       p.token = null;
       if (p.phone.endsWith('1111')) {

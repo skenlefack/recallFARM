@@ -13,7 +13,7 @@ import { tl, waitText } from '../../lib/authI18n';
 import { AuthShell } from '../../components/AuthShell';
 
 /** « Mot de passe oublie » : meme message dans tous les cas (aucune indication sur l'existence du compte ou de l'adresse). */
-export default function ForgotPassword({ site = false }: { site?: boolean }) {
+export default function ForgotPassword() {
   useDocumentTitle(tl('forgot.title'));
   const [identifier, setIdentifier] = useState('');
   const [invalid, setInvalid] = useState(false);
@@ -24,7 +24,7 @@ export default function ForgotPassword({ site = false }: { site?: boolean }) {
   const forgot = useMutation({
     mutationFn: (id: string) => api.forgotPassword(id),
     onSuccess: (r) => {
-      rememberResetOrigin(site ? 'site' : 'admin');
+      rememberResetOrigin('admin');
       setSent(true);
       setDevLink(devLinkHref(r.dev_link));
       startWait(r.retry_after_s);
@@ -91,7 +91,7 @@ export default function ForgotPassword({ site = false }: { site?: boolean }) {
         <button type="submit" className="btn btn-primary btn-lg" disabled={forgot.isPending || wait > 0}>
           {forgot.isPending ? tl('forgot.sending') : wait > 0 ? tl('forgot.submit.in', { d: waitText(wait) }) : tl('forgot.submit')}
         </button>
-        <Link to={site ? '/connexion' : '/admin/login'} className="link-btn">
+        <Link to="/admin/login" className="link-btn">
           {tl('forgot.back')}
         </Link>
       </form>

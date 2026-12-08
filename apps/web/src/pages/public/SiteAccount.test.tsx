@@ -32,7 +32,7 @@ async function register(confirm: boolean) {
   setTransport(mockTransport);
   const form = { country: 'CM', phone: '', name: '', email: 'awa@exemple.cm', password: 'une phrase facile', cgu: true, sms: false, whatsapp: false, surveillance: false };
   await signupApi.register(buildBody(newUuid(), form, '+237699123456', { cgu: '2026-12', confidentialite: '2026-12' }, 'fr'));
-  if (confirm) await signupApi.verifyEmail((await signupApi.resend('awa@exemple.cm')).dev_link!.split('#t=')[1]);
+  if (confirm) await signupApi.confirmLink((await signupApi.resend('awa@exemple.cm')).dev_link!.split('#t=')[1], 'une phrase facile');
 }
 
 async function signIn(user: ReturnType<typeof userEvent.setup>) {
@@ -64,16 +64,6 @@ describe('Compte du site : déconnexion, renvoi, mot de passe oublié', () => {
     expect(memorySession.active).toBe(false);
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/auth/logout'))).toBe(true));
     expect((calls.find((c) => c.url.endsWith('/auth/logout'))!.body as { refresh_token: string }).refresh_token).toMatch(/^mock-rt\./);
-  });
-
-  it('une erreur du renvoi du lien est annoncée', async () => {
-    await register(false);
-    spy((c) => (c.url.endsWith('/email/resend') ? new Response(JSON.stringify({ error: { code: 'SERVER_ERROR', message: 'x' } }), { status: 500 }) : null));
-    const user = userEvent.setup();
-    renderApp(<SiteLogin />, '/connexion');
-    await signIn(user);
-    await user.click(await screen.findByRole('button', { name: 'Renvoyer le lien de confirmation' }));
-    expect(await screen.findByText('Envoi impossible pour le moment. Réessayez.')).toBeInTheDocument();
   });
 
   it('« Mot de passe oublié » du site : page /mot-de-passe-oublie avec retour à /connexion, origine « site » retenue', async () => {
@@ -127,5 +117,14 @@ describe('Compte du site : déconnexion, renvoi, mot de passe oublié', () => {
     expect(resetOrigin()).toBe('admin');
     forgetFragmentToken();
     window.history.replaceState(null, '', '/');
+  });
+
+  it('« Mot de passe oublié » du site : en-tête du site, carte, aucun AuthShell', async () => {
+    spy();
+    const { container } = renderApp(<SiteForgotPassword />, '/mot-de-passe-oublie');
+    expect(screen.getByRole('banner')).toBeInTheDocument();
+    expect(container.querySelector('.signup-card')).not.toBeNull();
+    expect(container.querySelector('.login-side')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Envoyer le lien' })).toHaveClass('pill-lime');
   });
 });
