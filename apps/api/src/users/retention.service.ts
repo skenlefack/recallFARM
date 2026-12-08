@@ -43,6 +43,8 @@ export class RetentionService {
    */
   @Cron('7 * * * *')
   async purgeSignupRequests(): Promise<number> {
+    // Les jetons email_verify des demandes echues portent l'adresse en clair (`auth_link_tokens.email`) : ils partent avec elles (aucune adresse au-dela de 24 h).
+    await this.ds.query(`DELETE FROM auth_link_tokens WHERE purpose = 'email_verify' AND signup_request_id IN (SELECT id FROM signup_requests WHERE expires_at < now())`);
     const count = affected(await this.ds.query(`DELETE FROM signup_requests WHERE expires_at < now()`));
     this.logger.log(`purgeSignupRequests: ${count} demande(s) d'inscription supprimee(s)`);
     return count;

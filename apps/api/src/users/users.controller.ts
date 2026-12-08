@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res } from '@nestjs/common';
-import { ApiAcceptedResponse, ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiForbiddenResponse, ApiTooManyRequestsResponse, ApiAcceptedResponse, ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { PageQuery } from '../common/pagination';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
@@ -253,6 +253,8 @@ export class MeController {
 
   @Delete()
   @HttpCode(202)
+  @ApiForbiddenResponse({ description: 'AUTH-CURRENT-PASSWORD : mot de passe faux (compte avec mot de passe).' })
+  @ApiTooManyRequestsResponse({ description: 'AUTH-RATE : 5 echecs en 15 min (AUTH-L06) ; retry_after_s.' })
   async remove(@CurrentUser() u: AuthUser, @Body() dto: DeleteMeDto) {
     // Compte avec mot de passe : le mot de passe est la preuve ; sans : le code du numero (anciens comptes).
     const proof = await this.passwords.assertDeletionProof(u, dto);

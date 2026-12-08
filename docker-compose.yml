@@ -69,6 +69,7 @@ x-api-env: &api-env
   AUTH_HASH_CONCURRENCY:
   AUTH_HASH_QUEUE:
   AUTH_DEV_ECHO_LINKS:
+  SIGNUP_CUTOVER_AT:
   # scrypt tourne sur le pool de threads de libuv (32 Mio par calcul) : 8 threads au lieu de 4 pour que le hachage ne retarde pas le reste (ADR-020 H).
   UV_THREADPOOL_SIZE: ${UV_THREADPOOL_SIZE:-8}
   PAYMENT_PROVIDER:

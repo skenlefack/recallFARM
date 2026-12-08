@@ -163,6 +163,9 @@ export class SignupService {
    * que le numero ou l'adresse existent ou non ; seul l'e-mail change (lien ou « vous avez deja un compte »).
    */
   async register(dto: RegisterDto, ip?: string): Promise<RegisterAcceptedView> {
+    // Route fermee tant que la bascule (SIGNUP_CUTOVER_AT) n'est pas posee et passee : sans elle, on ne sait pas distinguer les comptes d'avant (Q-MDP-18).
+    const cutover = config().signupCutoverAt;
+    if (cutover === null || cutover.getTime() > Date.now()) throw Errors.notFound('Route');
     const input = await this.parse(dto);
     const replay = await this.replay(input);
     if (replay) return this.accepted(input.id);
@@ -348,6 +351,8 @@ export class SignupService {
     // Adresse posee SANS preuve sur un autre compte : la preuve l'emporte, l'adresse lui est retiree (Q-SEC01-02), avec une ligne de journal.
     for (const h of holders) {
       await em.query(`UPDATE users SET email = NULL, updated_at = now() WHERE id = $1 AND email_verified_at IS NULL`, [h.id]);
+      // Meme transaction : ses liens de reinitialisation ouverts partent avec l'adresse (Q-MDP-18).
+      await em.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE user_id = $1 AND purpose = 'password_reset' AND consumed_at IS NULL AND revoked_at IS NULL`, [h.id]);
       await this.audit.record({ entity: 'users', entity_id: h.id, action: 'update', actor: null, actor_role: 'lien', diff: { field: 'email', event: 'removed_unproven_address_claimed_by_signup' } }, em);
     }
 
@@ -454,8 +459,8 @@ export function uniqueViolationRule(e: unknown): 'SIGNUP-PHONE-TAKEN' | 'SIGNUP-
   const code = err?.driverError?.code ?? err?.code;
   if (code !== '23505') return null;
   const constraint = err?.driverError?.constraint ?? err?.constraint ?? '';
-  // users_email_lower_uq (index sur lower(email)) ou users_email_key (unicite de la colonne) : la meme regle.
-  if (/email/.test(constraint)) return 'SIGNUP-EMAIL-TAKEN';
-  if (/phone/.test(constraint)) return 'SIGNUP-PHONE-TAKEN';
+  // Noms exacts : users_email_lower_uq (index sur lower(email)) et users_email_key (unicite de la colonne) : la meme regle.
+  if (constraint === 'users_email_lower_uq' || constraint === 'users_email_key') return 'SIGNUP-EMAIL-TAKEN';
+  if (constraint === 'users_phone_key') return 'SIGNUP-PHONE-TAKEN';
   return null;
 }

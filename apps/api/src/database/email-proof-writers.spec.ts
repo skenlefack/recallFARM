@@ -9,6 +9,7 @@ import { join, relative, sep } from 'path';
  * The future sign-up service (BB-01) writes `signup_requests.email_verified_at`, which carries the same name: it must be listed in ALLOWED_WRITERS too
  * (with its reason), the scan cannot tell the two tables apart.
  */
+/** GARDE : toute entree demande une revue securite (la preuve d'adresse decide de l'essai et du lien d'oubli) ; ne jamais l'allonger pour faire passer le test. */
 const ALLOWED_WRITERS: readonly string[] = [
   // BE-MDP-07 : POST /auth/email/verify (purpose email_verify) ecrit users.email_verified_at a la creation du compte ET signup_requests.email_verified_at.
   'users/signup.service.ts',

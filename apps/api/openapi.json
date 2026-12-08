@@ -15079,8 +15079,11 @@
           "required": true
         },
         "responses": {
-          "202": {
-            "description": ""
+          "403": {
+            "description": "AUTH-CURRENT-PASSWORD : mot de passe faux (compte avec mot de passe)."
+          },
+          "429": {
+            "description": "AUTH-RATE : 5 echecs en 15 min (AUTH-L06) ; retry_after_s."
           }
         },
         "security": [

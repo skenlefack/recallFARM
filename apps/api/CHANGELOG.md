@@ -22,6 +22,14 @@
 - f-1 haché factice quand une limite par identifiant est atteinte ; f-2 `retry_after_s` = reste de la fenetre du budget ; f-3 exemption outlook.fr, googlemail.com retire ;
   f-6 demarrage refuse en production sans TRIAL_STARTER ; port `recordProof` (preuve tardive) appele par `otp/verify`.
 
+### BE-MDP-04ter et corrections de revue (relecteur B1, M1 a M6, m1 a m8)
+- `POST /v1/auth/password/forgot` (Q-MDP-18) : le lien part si `email_verified_at` est non nul OU si `users.created_at < SIGNUP_CUTOVER_AT` (nouvelle variable, `config.ts`,
+  ISO 8601 UTC strict ; absente ou illisible : aucun compte « d'avant »). `POST /v1/auth/register` rend 404 tant que `SIGNUP_CUTOVER_AT` n'est pas posee et passee. Le clic de
+  `email/verify` revoque, dans la meme transaction, les liens de reinitialisation du compte qui perd son adresse non prouvee. Variable ajoutee a docker-compose.yml et .env.example.
+- B1 : `otp/request` rend un code leurre (aucun SMS) pour un compte du site. M4 : la purge des demandes supprime aussi leurs jetons `email_verify`. M5 : demarrage refuse en production
+  sans TRIAL_STARTER pour SignupService ET AuthService. M6 : seule la version en vigueur de chaque texte est acceptee. m1 noms exacts des contraintes, m3 recherche d'une demande en attente
+  par `email_norm`, DELETE /me documente 403 et 429.
+
 ### Comportement modifie (voulu)
 - `POST /v1/auth/login` connecte un compte dont `email_verified_at` OU `phone_verified_at` est pose (avant : `phone_verified_at` seul) ; une demande
   d'inscription en attente ne connecte jamais : 403 AUTH-EMAIL-UNVERIFIED avec le bon mot de passe, 401 sinon.

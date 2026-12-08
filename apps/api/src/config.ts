@@ -152,6 +152,12 @@ export function loadConfig() {
     authHashQueue: bounded('AUTH_HASH_QUEUE', env.AUTH_HASH_QUEUE, 20, 0, 1000),
     /** Hors production seulement : le lien emis (oubli du mot de passe) est rendu dans la reponse `dev_link` (refuse au demarrage en production). */
     authDevEchoLinks: bool(env.AUTH_DEV_ECHO_LINKS, !production),
+    /**
+     * Bascule de l'inscription du site (Q-MDP-18, ADR-018) : instant ISO 8601 UTC fixe UNE fois a la mise en service. Les comptes crees avant sont des comptes
+     * « d'avant P1.4 » (leur adresse non verifiee recoit encore le lien d'oubli) ; `POST /v1/auth/register` n'est ouvert que si elle est posee et passee.
+     * Absente ou illisible : aucun compte « d'avant » et register ferme.
+     */
+    signupCutoverAt: parseCutoverAt(env.SIGNUP_CUTOVER_AT),
     inboundSecret: env.INBOUND_SECRET || '',
     /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
     metricsToken: (env.METRICS_TOKEN || '').trim(),
@@ -235,6 +241,14 @@ export function loadConfig() {
 export type AppConfig = ReturnType<typeof loadConfig>;
 
 let cached: AppConfig | null = null;
+/** `SIGNUP_CUTOVER_AT` : ISO 8601 UTC strict (`2026-12-15T08:00:00Z`, fraction admise) ; null si absente ou illisible. */
+export function parseCutoverAt(raw: string | undefined): Date | null {
+  const text = (raw ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(text)) return null;
+  const at = new Date(text);
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
 export function config(): AppConfig {
   if (!cached) cached = loadConfig();
   return cached;

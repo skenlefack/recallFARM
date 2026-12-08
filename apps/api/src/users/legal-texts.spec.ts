@@ -72,3 +72,13 @@ describe('textes de travail (E-3)', () => {
     expect(legalTextsValidated(valid.filter((t) => t.lang === 'fr'))).toBe(false); // une langue sans texte valide : fermee
   });
 });
+
+describe('versions en vigueur seulement (M6)', () => {
+  it('une version historique n est plus acceptee a l inscription', () => {
+    const next = LEGAL_TEXTS.map((t) => (t.type === 'cgu' ? { ...t, version: 'cgu-2027-01' } : t));
+    const texts = [...next, ...LEGAL_TEXTS.filter((t) => t.type === 'cgu')]; // les anciennes versions suivent dans la liste
+    const known = knownTextVersions(texts);
+    expect(known.has('cgu-2027-01')).toBe(true);
+    expect(known.has('cgu-2026-10')).toBe(false);
+  });
+});

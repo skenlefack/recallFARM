@@ -286,7 +286,7 @@ Contrats : `docs/contracts/auth-mot-de-passe.openapi.json` 0.2.0 et `inscription
   compte (`email_verify`) et dans celle de `otp/verify` (`otp_verify`). Sans fournisseur : compte cree, `essai_indisponible`.
 - **Textes legaux** : `legal-texts.ts` (donnees versionnees ; ajouter une version en tete de la liste d'un type). `text_version` inconnue : 422 `fields.consents`.
 - **Numero non prouve** : un compte du site (`phone_verified_at` nul, `email_verified_at` pose) n'est pas connecte par un code (`otp/verify` et `confirmOtp` : 401
-  « Code invalide » ; `otp/request` : code leurre) ; aucun SMS ni WhatsApp ne lui part (`MessagingService.send`, statut `ignore`, hors `otp_sms`). Q-BE07-04, Q-BE07-06.
+  « Code invalide » ; `otp/request` : code leurre) ; aucun SMS ni WhatsApp ne lui part (`MessagingService.send`, statut `ignore`, hors `otp_sms`). Q-BEMDP07-04, Q-BEMDP07-06.
 - **Production** : l'inscription est refusee (422 `SIGNUP-LEGAL-DRAFT`) tant qu'un texte legal en vigueur est un brouillon (`legal-texts.ts`, champ `status`) ; le demarrage
   est refuse sans fournisseur `TRIAL_STARTER`. `AUTH_DEV_ECHO_LINKS` (dev_link) est refuse en production et doit etre coupe en recette.
 - **Consentements** : `granted_at` est l'instant de la CONFIRMATION du lien (creation du compte), pas celui de l'envoi du formulaire ; la demande garde le choix 24 h au plus.

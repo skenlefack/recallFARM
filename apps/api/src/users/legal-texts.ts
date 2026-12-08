@@ -96,9 +96,14 @@ export function currentLegalText(type: string, lang: string, texts: readonly Leg
   return { type: found.type, version: found.version, lang: found.lang, title: found.title, body: found.body, published_at: found.published_at, summary: found.summary };
 }
 
-/** Versions publiees (tous types et langues) : une `text_version` hors de cet ensemble est refusee a l'inscription. */
+/** Versions EN VIGUEUR (le premier texte de chaque type et langue) : toute autre `text_version`, y compris une version historique, est refusee a l'inscription. */
 export function knownTextVersions(texts: readonly LegalTextRecord[] = LEGAL_TEXTS): ReadonlySet<string> {
-  return new Set(texts.map((t) => t.version));
+  const current = new Set<string>();
+  for (const type of LEGAL_TYPES) for (const lang of LEGAL_LANGS) {
+    const t = texts.find((x) => x.type === type && x.lang === lang);
+    if (t) current.add(t.version);
+  }
+  return current;
 }
 
 /** Vrai quand le texte en vigueur de chaque type (dans chaque langue) est valide : sinon l'inscription ne s'ouvre pas en production. */

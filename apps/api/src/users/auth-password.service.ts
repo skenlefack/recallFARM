@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuthUser } from '../common/auth';
 import { AppError, Errors } from '../common/errors';
-import { normaliseEmail, SIGNUP_LIMITS } from '../common/security/signup-identity';
+import { normaliseEmail, SIGNUP_LIMITS, trialEmailKey } from '../common/security/signup-identity';
 import { E164, isEmailAddress, maskEmail, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
 import { config } from '../config';
 import { User } from '../database/entities';
@@ -47,9 +47,10 @@ interface AccountRow {
   password_hash: string | null;
   phone_verified_at: Date | null;
   email_verified_at: Date | null;
+  created_at: Date;
 }
 
-const COLUMNS = `id, phone, email, locale, country, account_status, password_hash, phone_verified_at, email_verified_at`;
+const COLUMNS = `id, phone, email, locale, country, account_status, password_hash, phone_verified_at, email_verified_at, created_at`;
 const INACTIVE = ['cloture', 'suspendu'];
 
 const invalidCredentials = () =>
@@ -94,9 +95,12 @@ export class AuthPasswordService {
    * Elle ne connecte jamais : aucune ligne users n'existe avant le clic (BE-MDP-07).
    */
   private async findPendingHash(id: Identifier): Promise<string | null> {
+    const key = id.kind === 'phone' ? id.value : trialEmailKey(id.value);
+    if (!key) return null;
+    // Par email_norm (indexee, signup_requests_email_idx), comme register et resend.
     const rows: Array<{ password_hash: string | null }> = await this.ds.query(
-      `SELECT password_hash FROM signup_requests WHERE ${id.kind === 'phone' ? 'phone' : 'email'} = $1 AND step = 'email' AND completed_at IS NULL AND expires_at > now() LIMIT 2`,
-      [id.value],
+      `SELECT password_hash FROM signup_requests WHERE ${id.kind === 'phone' ? 'phone' : 'email_norm'} = $1 AND step = 'email' AND completed_at IS NULL AND expires_at > now() LIMIT 2`,
+      [key],
     );
     return rows.length === 1 ? rows[0].password_hash : null;
   }
@@ -165,7 +169,11 @@ export class AuthPasswordService {
     const { send: underLimits } = await this.limits.takeLinkRequest(subjectKey(id.value), ip);
     const user = await this.find(id);
     const deliverable = !(cfg.production && cfg.emailProvider !== 'connector') && publicAppBase() !== null;
-    const to = user && !INACTIVE.includes(user.account_status) && isEmailAddress(user.email) && deliverable ? user.email : null;
+    // Q-MDP-18 : adresse verifiee, OU compte d'avant l'inscription P1.4 (created_at < SIGNUP_CUTOVER_AT) tant que personne d'autre n'a prouve l'adresse
+    // (a cette preuve l'adresse est retiree du compte). Variable absente ou illisible : aucun compte « d'avant ».
+    const cutover = cfg.signupCutoverAt;
+    const eligible = !!user && (user.email_verified_at !== null || (cutover !== null && user.created_at.getTime() < cutover.getTime()));
+    const to = user && eligible && !INACTIVE.includes(user.account_status) && isEmailAddress(user.email) && deliverable ? user.email : null;
     const budget = await this.limits.takeEmailBudget(SIGNUP_LIMITS.email_daily_budget.limit, underLimits && to !== null);
     const send = underLimits && budget && to !== null;
     const { token, hash } = newLinkToken();

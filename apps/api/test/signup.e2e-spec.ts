@@ -31,6 +31,7 @@ Object.assign(process.env, {
   AUTH_SCRYPT_LN: '14',
   AUTH_SCRYPT_P: '1',
   AUTH_DEV_ECHO_LINKS: 'true',
+  SIGNUP_CUTOVER_AT: '2020-01-01T00:00:00Z', // register n'est ouvert que si la bascule est posee et passee (Q-MDP-18)
   PUBLIC_APP_URL: 'https://app.exemple.test',
   EMAIL_PROVIDER: 'simulator',
   PAYMENT_WEBHOOK_SECRET: 'e2e-webhook-secret',
@@ -49,6 +50,8 @@ const { SignupService } = require('../src/users/signup.service');
 const { AuthService } = require('../src/users/auth.service');
 const { RetentionService } = require('../src/users/retention.service');
 const { MessagingService } = require('../src/notifications/messaging.service');
+const { PasswordHasher } = require('../src/users/password-hasher.service');
+const { KvService } = require('../src/common/kv.service');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 let app: NestExpressApplication;
@@ -202,43 +205,60 @@ describe('POST /v1/auth/register', () => {
     expect((await sql(`SELECT count(*)::int AS n FROM signup_requests`))[0].n).toBe(requestsBefore); // aucune demande creee
   });
 
-  it('202 identique (contenu, statut, temps < 50 ms) : numero libre, numero pris, adresse verifiee ailleurs, adresse non verifiee ailleurs', async () => {
+  it('202 identique : meme reponse, meme travail (hacheur et compteurs Redis) et meme duree en mediane (numero libre, numero pris, adresse verifiee ailleurs, non verifiee ailleurs)', async () => {
+    const hasher = app.get(PasswordHasher) as { hash: (p: string) => Promise<string> };
+    const kv = app.get(KvService) as { hit: (k: string, w: number) => Promise<unknown> };
+    const hashSpy = jest.spyOn(hasher, 'hash');
+    const hitSpy = jest.spyOn(kv, 'hit');
+    const names = ['libre', 'numero_pris', 'adresse_verifiee_ailleurs', 'adresse_non_verifiee_ailleurs'] as const;
     const times: Record<string, number[]> = {};
+    const work: Record<string, Array<{ hashes: number; hits: number }>> = {};
     const shapes: Record<string, unknown> = {};
     await register(form()).expect(202); // chauffe (connexions, hachage)
-    // Des identifiants NEUFS a chaque tour (les compteurs par numero et par adresse, 3 / 15 min, rendraient le 202 silencieux, donc sans hachage).
-    for (let round = 0; round < 8; round++) {
-      const takenPhone = nextPhone();
-      await sql(`INSERT INTO users (phone, otp_verified, phone_verified_at) VALUES ($1, true, now())`, [takenPhone]);
-      const verifiedMail = nextMail();
-      await sql(`INSERT INTO users (phone, email, email_verified_at, otp_verified) VALUES ($1, $2, now(), false)`, [nextPhone(), verifiedMail]);
-      const unverifiedMail = nextMail();
-      await sql(`INSERT INTO users (phone, email, otp_verified, phone_verified_at) VALUES ($1, $2, true, now())`, [nextPhone(), unverifiedMail]);
-      const cases = {
-        libre: () => form(),
-        numero_pris: () => form({ phone: takenPhone }),
-        adresse_verifiee_ailleurs: () => form({ email: verifiedMail }),
-        adresse_non_verifiee_ailleurs: () => form({ email: unverifiedMail }),
-      } as const;
-      for (const [name, make] of Object.entries(cases)) {
-        const body = make();
-        const t0 = process.hrtime.bigint();
-        const r = await register(body).expect(202);
-        (times[name] ??= []).push(Number(process.hrtime.bigint() - t0) / 1e6);
-        const { id, dev_link, ...rest } = r.body;
-        expect(id).toBe(body.id);
-        shapes[name] = rest;
-        // Un lien n'est emis que si l'adresse n'est pas verifiee ailleurs (la reponse ne le revele pas : dev_link n'existe qu'hors production).
-        if (name === 'adresse_verifiee_ailleurs') expect(dev_link).toBeUndefined();
-        else expect(dev_link).toBeDefined();
+    try {
+      // Des identifiants NEUFS a chaque tour (les compteurs par numero et par adresse, 3 / 15 min, rendraient le 202 silencieux) ; ordre des cas tire au hasard a chaque tour.
+      for (let round = 0; round < 12; round++) {
+        const takenPhone = nextPhone();
+        await sql(`INSERT INTO users (phone, otp_verified, phone_verified_at) VALUES ($1, true, now())`, [takenPhone]);
+        const verifiedMail = nextMail();
+        await sql(`INSERT INTO users (phone, email, email_verified_at, otp_verified) VALUES ($1, $2, now(), false)`, [nextPhone(), verifiedMail]);
+        const unverifiedMail = nextMail();
+        await sql(`INSERT INTO users (phone, email, otp_verified, phone_verified_at) VALUES ($1, $2, true, now())`, [nextPhone(), unverifiedMail]);
+        const make: Record<string, () => Record<string, unknown>> = {
+          libre: () => form(),
+          numero_pris: () => form({ phone: takenPhone }),
+          adresse_verifiee_ailleurs: () => form({ email: verifiedMail }),
+          adresse_non_verifiee_ailleurs: () => form({ email: unverifiedMail }),
+        };
+        for (const name of [...names].sort(() => Math.random() - 0.5)) {
+          const body = make[name]();
+          hashSpy.mockClear();
+          hitSpy.mockClear();
+          const t0 = process.hrtime.bigint();
+          const r = await register(body).expect(202);
+          (times[name] ??= []).push(Number(process.hrtime.bigint() - t0) / 1e6);
+          (work[name] ??= []).push({ hashes: hashSpy.mock.calls.length, hits: hitSpy.mock.calls.length });
+          const { id, dev_link, ...rest } = r.body;
+          expect(id).toBe(body.id);
+          shapes[name] = rest;
+          // Un lien n'est emis que si l'adresse n'est pas verifiee ailleurs (la reponse ne le revele pas : dev_link n'existe qu'hors production).
+          if (name === 'adresse_verifiee_ailleurs') expect(dev_link).toBeUndefined();
+          else expect(dev_link).toBeDefined();
+        }
       }
+    } finally {
+      hashSpy.mockRestore();
+      hitSpy.mockRestore();
     }
     const shapeList = Object.values(shapes);
     for (const s of shapeList) expect(s).toEqual(shapeList[0]);
     expect(shapeList[0]).toEqual({ status: 'lien_envoye', expires_in_s: 86400, retry_after_s: 60 });
-    // Le meilleur temps de chaque cas (le bruit de la machine ne s'ajoute qu'au temps, jamais ne le diminue) : aucun cas n'est plus rapide ou plus lent de 50 ms.
-    const best = Object.values(times).map((xs) => Math.min(...xs));
-    expect(Math.max(...best) - Math.min(...best)).toBeLessThan(50);
+    // Egalite structurelle du travail : un hachage et le meme nombre d'acces aux compteurs dans chaque cas.
+    for (const name of names) for (const w of work[name]) expect(w).toEqual({ hashes: 1, hits: work.libre[0].hits });
+    // Duree : medianes proches (seuil relatif, le bruit de la machine joue sur tous les cas).
+    const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    const medians = names.map((n) => median(times[n]));
+    expect(Math.max(...medians) - Math.min(...medians)).toBeLessThan(0.3 * Math.min(...medians));
     await flush();
     expect(await mails('auth_account_exists')).not.toHaveLength(0); // adresse verifiee ailleurs : « vous avez deja un compte » au lieu du lien
   });
@@ -441,14 +461,19 @@ describe('POST /v1/auth/email/verify', () => {
     expect(confirmed.body.trial).toBe('essai_demarre');
     const [attacker] = await sql(`SELECT id FROM users WHERE phone = $1`, [victim]);
     expect(await sql(`SELECT phone_hmac FROM trial_grants WHERE user_id = $1`, [attacker.id])).toEqual([{ phone_hmac: null }]);
-    // E-1 : tant que le compte du tiers existe, aucun code ne le connecte (le titulaire du numero ne prend pas le compte d'un autre).
+    // E-1 : tant que le compte du tiers existe, ni code ni SMS : otp/request rend un code leurre (aucun SMS vers un numero non prouve), otp/verify 401.
+    const smsBefore = (await sql(`SELECT 1 FROM outbound_messages WHERE recipient_phone = $1 AND channel = 'sms'`, [victim])).length;
     const early = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone: victim }).expect(200);
-    // Compte du site = « sans compte » pour otp/request (code emis, budget SIG-L20) ; mais ce code, meme juste, ne le connecte pas.
-    await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone: victim, code: early.body.dev_code }).expect(401);
-    // Le support supprime le compte du tiers ; la victime cree son compte par code avec son numero.
-    await sql(`DELETE FROM consents WHERE user_id = $1`, [attacker.id]);
-    await sql(`DELETE FROM users WHERE id = $1`, [attacker.id]);
-    expect(body.phone).toBe(victim);
+    expect(early.body.dev_code).toBeUndefined();
+    await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone: victim, code: '000000' }).expect(401);
+    await flush();
+    expect((await sql(`SELECT 1 FROM outbound_messages WHERE recipient_phone = $1 AND channel = 'sms'`, [victim])).length).toBe(smsBefore);
+    // Le support supprime le compte du tiers par la voie reelle (EF-CON-04) : demande de suppression, delai de retractation echu, effacement par la retention.
+    const tiers = await login(body.email as string, PW).expect(200);
+    await http.delete('/v1/me').set(asUser(tiers.body.access_token)).send({ password: PW }).expect(202);
+    await sql(`UPDATE account_requests SET scheduled_for = now() - interval '1 minute' WHERE user_id = $1 AND type = 'suppression'`, [attacker.id]);
+    await (app.get(RetentionService) as { purgeExpiredDeletions: () => Promise<number> }).purgeExpiredDeletions();
+    expect((await sql(`SELECT phone FROM users WHERE id = $1`, [attacker.id]))[0].phone).not.toBe(victim); // le numero est libere
     const o = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone: victim }).expect(200);
     const session = await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone: victim, code: o.body.dev_code }).expect(200);
     const mine = trialCalls.filter((c) => c.userId === session.body.user.id);
@@ -651,9 +676,13 @@ describe('purge des demandes a 24 h (SIG-L28)', () => {
     await register(live).expect(202);
     await register(old).expect(202);
     await sql(`UPDATE signup_requests SET expires_at = now() - interval '1 minute' WHERE id = $1`, [old.id]);
+    expect(await sql(`SELECT 1 FROM auth_link_tokens WHERE signup_request_id = $1`, [old.id])).toHaveLength(1);
     const retention = app.get(RetentionService) as { purgeSignupRequests: () => Promise<number> };
     expect(await retention.purgeSignupRequests()).toBeGreaterThanOrEqual(1); // celle-ci, et les echues des autres tests
     expect((await sql(`SELECT id FROM signup_requests WHERE id = ANY($1)`, [[live.id, old.id]])).map((r) => r.id)).toEqual([live.id]);
+    // Aucune adresse en clair au-dela de 24 h : le jeton de la demande purgee (colonne email) part avec elle ; celui de la demande vivante reste.
+    expect(await sql(`SELECT 1 FROM auth_link_tokens WHERE signup_request_id = $1`, [old.id])).toHaveLength(0);
+    expect(await sql(`SELECT 1 FROM auth_link_tokens WHERE signup_request_id = $1`, [live.id])).toHaveLength(1);
   });
 });
 
@@ -689,7 +718,7 @@ describe('POST /v1/auth/otp/verify : essai du compte cree par code (BE-02)', () 
   });
 });
 
-describe('compte du site et numero non prouve (E-1, E-2, Q-MDP-01, Q-BE07-04)', () => {
+describe('compte du site et numero non prouve (E-1, E-2, Q-MDP-01, Q-BEMDP07-04)', () => {
   it('E-1 : un code valide demande AVANT l inscription ne connecte pas le compte du site : 401, aucune session, code non consomme, phone_verified_at nul', async () => {
     const phone = nextPhone();
     const o = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone }).expect(200);
@@ -712,7 +741,8 @@ describe('compte du site et numero non prouve (E-1, E-2, Q-MDP-01, Q-BE07-04)', 
     const s = await login(body.email as string, PW).expect(200);
     await sql(`UPDATE users SET password_hash = NULL WHERE phone = $1`, [body.phone]); // compte du site sans mot de passe (cas limite)
     const o = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone: body.phone }).expect(200);
-    await http.delete('/v1/me').set(asUser(s.body.access_token)).send({ otp_code: o.body.dev_code }).expect(401); // code juste, refuse
+    expect(o.body.dev_code).toBeUndefined(); // code leurre
+    await http.delete('/v1/me').set(asUser(s.body.access_token)).send({ otp_code: '123456' }).expect(401);
     expect(await sql(`SELECT 1 FROM account_requests WHERE user_id = (SELECT id FROM users WHERE phone = $1)`, [body.phone])).toHaveLength(0);
   });
 

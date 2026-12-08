@@ -40,7 +40,7 @@ export const OTP_EMAIL_FALLBACK: Record<'fr' | 'en', { subject: string; text: st
 };
 
 /**
- * Compte du site (Q-BE07-04) : adresse prouvee par un lien, numero JAMAIS prouve. Son numero a ete saisi par un tiers possible : un code
+ * Compte du site (Q-BEMDP07-04) : adresse prouvee par un lien, numero JAMAIS prouve. Son numero a ete saisi par un tiers possible : un code
  * SMS ne le connecte pas (le titulaire du numero ne prendrait pas le compte d'un autre). Un compte invite ou importe n'a ni l'un ni l'autre.
  */
 export function isSiteAccount(u: { phone_verified_at?: Date | null; email_verified_at?: Date | null } | null | undefined): boolean {
@@ -68,6 +68,11 @@ export class AuthService {
     /** Essai (BB-01, ADR-018) : ecrit dans la transaction qui cree ou prouve le compte ; absent (branche isolee) = compte sans essai. */
     @Optional() @Inject(TRIAL_STARTER) private readonly trial?: TrialStarter,
   ) {}
+
+  /** M5 : en production, l'essai (BB-01) est obligatoire : sans lui, les comptes crees par code n'auraient pas d'essai. */
+  onModuleInit(): void {
+    if (config().production && !this.trial) throw new Error('AuthService : aucun fournisseur TRIAL_STARTER en production (lier TrialService, BB-01) : demarrage refuse');
+  }
 
   private hash(phone: string, code: string): string {
     return createHash('sha256').update(`${config().jwtAccessSecret}:${phone}:${code}`).digest('hex');
@@ -130,12 +135,12 @@ export class AuthService {
     const day = await this.kv.hit(`otp:reqday:${phone}`, DAY_MS);
     if (day.count > cfg.otpMaxRequestsPerDay) throw Errors.rateLimited(Math.ceil(day.ttlMs / 1000));
     const answer = { sent: true, retry_after_s: 60 };
-    const found = await this.ds.getRepository(User).findOne({ where: { phone } });
-    // Un compte du site est traite comme « sans compte » (budget SIG-L20, code leurre) : aucun code ne peut le connecter.
-    const user = isSiteAccount(found) ? null : found;
-    if (channel === 'email') return this.requestEmailOtp(phone, user, answer);
+    const user = await this.ds.getRepository(User).findOne({ where: { phone } });
+    // Compte du site (numero non prouve, Q-BEMDP07-04) : aucun code ne peut le connecter, aucun SMS ne part vers son numero : code leurre, meme reponse.
+    const siteAccount = isSiteAccount(user);
+    if (channel === 'email') return this.requestEmailOtp(phone, siteAccount ? null : user, answer);
     const country = user ? user.country : await this.params.countryOfPhone(phone);
-    let issue = !!country;
+    let issue = !!country && !siteAccount;
     if (!user && country) {
       // Numero sans compte : un SMS facture pour un inconnu consomme le budget global du jour.
       const budget = await takeNewNumberBudget(this.kv, limits);
@@ -257,7 +262,7 @@ export class AuthService {
     }
     if (otp.attempts >= OTP_MAX_ATTEMPTS) throw Errors.rateLimited(15 * 60);
     const users0 = this.ds.getRepository(User);
-    // Compte du site : meme refus qu'un code faux (compteurs compris), le code n'est pas consomme (E-1, Q-BE07-04).
+    // Compte du site : meme refus qu'un code faux (compteurs compris), le code n'est pas consomme (E-1, Q-BEMDP07-04).
     const siteAccount = isSiteAccount(await users0.findOne({ where: { phone }, withDeleted: true }));
     if (siteAccount || otp.code_hash !== this.hash(phone, code)) {
       otp.attempts += 1;
