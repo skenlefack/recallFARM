@@ -32,3 +32,6 @@
 
 ## Complement (PO, 2026-12-08, Q-SEC-EM-01)
 Le feu vert du transfert vers Postmark (point 5) couvre aussi les e-mails d'alerte grave et les avis de fin d'essai.
+
+## Complement (PO, 2026-12-08, Q-D14-02)
+Le preavis de suppression des comptes Decouverte (D-11 point 10) part par SMS ET par e-mail, en plus du message dans l'application.
