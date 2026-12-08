@@ -1313,10 +1313,11 @@
       "Commencer gratuitement",
       "Commencer"
     ],
-    "after_signup": "Apres register : ecran « Verifiez votre boite mail » (adresse saisie, bouton de renvoi POST /v1/auth/email/resend apres retry_after_s). Page /compte/confirmer (lien du mail, jeton lu dans #t= puis efface) : POST /v1/auth/email/verify ; compte_cree + essai_demarre : « Votre compte est cree. Votre essai gratuit est valable jusqu'au {trial_last_day} inclus. » (meme phrase que le gabarit trial_notice de global.core 1.2.0, date au fuseau du pays, revue m-5) puis bouton « Me connecter » ; essai_deja_utilise ou essai_indisponible : compte cree, paiement propose ; 409 SIGNUP-PHONE-TAKEN : « Ce numero a deja un compte. Connectez-vous. » ; AUTH-LINK-INVALID : « Ce lien n'est plus valable. Si vous avez deja confirme, connectez-vous. Sinon, demandez-en un nouveau. » La confirmation n'ouvre aucune session : connexion par POST /v1/auth/login. Liens vers l'application Android et, en P1.5, l'espace eleveur web. Jetons de la connexion gardes en memoire seulement, jamais dans localStorage (revue m-10).",
+    "after_signup": "Apres register : ecran « Verifiez votre boite mail » (adresse saisie, bouton de renvoi POST /v1/auth/email/resend apres retry_after_s). Page /compte/confirmer (lien du mail, jeton lu dans #t= puis efface) : POST /v1/auth/email/verify action apercu, puis « Creer le compte du numero {phone_masked} (demande du {requested_at}) ? » avec un champ « Mot de passe choisi a l'inscription » et « Oui, creer mon compte » (confirmer avec ce mot de passe ; 403 AUTH-SIGNUP-PASSWORD : « Ce n'est pas le mot de passe choisi a l'inscription. ») et « Ce n'est pas moi » (refuser, demande_refusee : « C'est note, rien n'a ete cree. ») ; jamais de confirmation sans clic ; compte_cree + essai_demarre : « Votre compte est cree. Votre essai gratuit est valable jusqu'au {trial_last_day} inclus. » (meme phrase que le gabarit trial_notice de global.core 1.2.0, date au fuseau du pays, revue m-5) puis bouton « Me connecter » ; essai_deja_utilise ou essai_indisponible : compte cree, paiement propose ; 409 SIGNUP-PHONE-TAKEN : « Ce numero a deja un compte. Connectez-vous. » ; AUTH-LINK-INVALID : « Ce lien n'est plus valable. Si vous avez deja confirme, connectez-vous. Sinon, demandez-en un nouveau. » La confirmation n'ouvre aucune session : connexion par POST /v1/auth/login. Liens vers l'application Android et, en P1.5, l'espace eleveur web. Jetons de la connexion gardes en memoire seulement, jamais dans localStorage (revue m-10).",
     "if_trial_null": "Pas de carte d'essai ; les CTA menent a l'inscription quand meme (compte en lecture seule jusqu'au paiement).",
     "android_download_url": "Hors API (Q-WEB-INS-03) : variable de construction VITE_APP_DOWNLOAD_URL fournie par l'exploitation (OPS-01) ; absente, l'ecran de fin n'affiche pas de lien (« le lien arrive bientot »). Jamais d'URL en dur.",
-    "country_and_phone": "Selecteur de pays et indicatif depuis GET /v1/countries (Q-WEB-INS-01) ; consentements depuis GET /v1/legal/texts (Q-WEB-INS-02)."
+    "country_and_phone": "Selecteur de pays et indicatif depuis GET /v1/countries (Q-WEB-INS-01) ; consentements depuis GET /v1/legal/texts (Q-WEB-INS-02).",
+    "login_errors": "Connexion sur le site : 401 -> « Identifiant ou mot de passe incorrect. Vous venez de vous inscrire ? Ouvrez d'abord le lien recu par e-mail. » (meme texte dans tous les cas, aucun oracle) ; 403 AUTH-EMAIL-UNVERIFIED (compte existant sans aucune preuve) -> « Ce compte n'est pas encore confirme. Utilisez le lien recu par e-mail ou contactez le support. », sans bouton de renvoi lie a l'identifiant tape ; le renvoi du lien se fait depuis l'ecran « Verifiez votre boite mail »."
   },
   "x-pack-object-example": {
     "kind": "trial",
@@ -1429,7 +1430,7 @@
     {
       "version": "0.4.0",
       "date": "2026-12-08",
-      "change": "D-13 I-1 a I-15 : routes /v1/auth/signup* abandonnees et retirees (register, email/verify, email/resend decrites dans auth-mot-de-passe.openapi.json 0.2.0 : x-signup-routes) ; limites SIG-L01 a L12 gardees sur register (x-register-rate-limits), SIG-L13 a L19 et L21 a L27 sans objet ; x-trial-start (essai a la confirmation par startTrial) ; exceptions de lecture seule alignees (register, email/*, login, password/*, me/password, me/email) ; page /compte/confirmer ; questions SEC-01 renumerotees Q-SEC01-01 a 05 (collision avec Q-ESSAI-22 et 23 de main). Revue de l'orchestrateur du 2026-12-08 (avant toute integration, version inchangee) : empreintes des seuls identifiants prouves (x-trial-start.fingerprints, S-16, C21) ; issue de chaque limite (202 silencieux par identifiant, 429 par source et budget) ; 422 avant tout compteur ; duree du lien bornee par la demande ; envoi par MessagingService et budget SIG-L12 partage ; adresse verifiee ou non a register, forgot sur adresse verifiee ; connexion d'un compte du site ; un seul mecanisme d'exemption (garde globale + allowed-writes.ts) ; PATCH /v1/me limite a language et name ; ack et resolve d'alertes permis ; write_inventory classe chaque ecriture de apps/api/openapi.json ; startTrial(user, source, manager) ; deux confirmations simultanees -> 409. Revue mobile M3 (2026-12-08, version inchangee, pas encore en production) : revendication signee obligatoire enforcement (off | on, valeur de TRIAL_ENFORCEMENT) dans x-entitlement-token et EntitlementsView ; off ou absente -> jamais de lecture seule cote client ; vecteurs inchanges. Q-MDP-18 (PO, 2026-12-08) : x-signup-routes.existing_email et cutover (SIGNUP_CUTOVER_AT ferme register tant qu elle n est pas posee)."
+      "change": "D-13 I-1 a I-15 : routes /v1/auth/signup* abandonnees et retirees (register, email/verify, email/resend decrites dans auth-mot-de-passe.openapi.json 0.2.0 : x-signup-routes) ; limites SIG-L01 a L12 gardees sur register (x-register-rate-limits), SIG-L13 a L19 et L21 a L27 sans objet ; x-trial-start (essai a la confirmation par startTrial) ; exceptions de lecture seule alignees (register, email/*, login, password/*, me/password, me/email) ; page /compte/confirmer ; questions SEC-01 renumerotees Q-SEC01-01 a 05 (collision avec Q-ESSAI-22 et 23 de main). Revue de l'orchestrateur du 2026-12-08 (avant toute integration, version inchangee) : empreintes des seuls identifiants prouves (x-trial-start.fingerprints, S-16, C21) ; issue de chaque limite (202 silencieux par identifiant, 429 par source et budget) ; 422 avant tout compteur ; duree du lien bornee par la demande ; envoi par MessagingService et budget SIG-L12 partage ; adresse verifiee ou non a register, forgot sur adresse verifiee ; connexion d'un compte du site ; un seul mecanisme d'exemption (garde globale + allowed-writes.ts) ; PATCH /v1/me limite a language et name ; ack et resolve d'alertes permis ; write_inventory classe chaque ecriture de apps/api/openapi.json ; startTrial(user, source, manager) ; deux confirmations simultanees -> 409. Revue mobile M3 (2026-12-08, version inchangee, pas encore en production) : revendication signee obligatoire enforcement (off | on, valeur de TRIAL_ENFORCEMENT) dans x-entitlement-token et EntitlementsView ; off ou absente -> jamais de lecture seule cote client ; vecteurs inchanges. Q-MDP-18 (PO, 2026-12-08) : x-signup-routes.existing_email et cutover (SIGNUP_CUTOVER_AT ferme register tant qu elle n est pas posee). Revue de feat/P1.4-v2-elevage : sources d'essai alignees sur le code (email_verify, otp_verify, me_trial) ; une demande vivante par adresse, apercu et confirmation explicite sur /compte/confirmer, erreurs de connexion du site (B2, M2, m5). Revue de 5ccc57b : un lien par demande, confirmation par mot de passe, alerte de saturation du compteur par adresse (A-1, A-2)."
     }
   ],
   "x-pack-policy-example": {
@@ -1464,7 +1465,7 @@
         "path": "/v1/auth/email/verify",
         "operationId": "Auth_verifyEmail",
         "ref": "auth-mot-de-passe.openapi.json#/paths/~1v1~1auth~1email~1verify/post",
-        "role": "clic du lien : cree le compte, demarre l'essai (x-trial-start), n'ouvre AUCUNE session ; 409 SIGNUP-PHONE-TAKEN ou SIGNUP-EMAIL-TAKEN"
+        "role": "clic du lien : action apercu (numero masque) puis confirmer avec le mot de passe de l'inscription (cree le compte, demarre l'essai : x-trial-start) ou refuser ; n'ouvre AUCUNE session ; 403 AUTH-SIGNUP-PASSWORD ; 409 SIGNUP-PHONE-TAKEN ou SIGNUP-EMAIL-TAKEN"
       },
       {
         "method": "POST",
@@ -1511,7 +1512,8 @@
     "new_rules": [
       "SIGNUP-PHONE-TAKEN",
       "AUTH-PASSWORD-POLICY",
-      "AUTH-LINK-INVALID"
+      "AUTH-LINK-INVALID",
+      "AUTH-SIGNUP-PASSWORD"
     ],
     "outcomes": "email/verify rend status = compte_cree, trial = essai_demarre | essai_deja_utilise | essai_indisponible et trial_last_day ; l'issue compte_existant disparait : sans preuve du numero, une inscription ne se rattache jamais a un compte existant (I-4).",
     "phone_proof": "Aucun SMS a l'inscription : le numero n'est PAS prouve (users.phone_verified_at nul ; Q-MDP-01). Un code OTP ne connecte jamais ce compte (x-otp-deprecation de auth-mot-de-passe.openapi.json). Aucun SMS (rappel, avis) ne part vers un numero non prouve tant que phone_verified_at est nul (SEC-01 C20, C21 ; confirmee par le PO le 2026-12-08 (Q-MDP-01 TRANCHEE)).",
@@ -1520,14 +1522,16 @@
     "sending": "Envoi par MessagingService.send({ channel: 'email', sensitive: true, template_code }) comme password/forgot (AuthPasswordService.deliver, apps/api/src/users/auth-password.service.ts) : corps jamais garde, journal actuel de MessagingService ; modeles auth_email_verify et auth_account_exists (x-emails de auth-mot-de-passe.openapi.json). Le journal dedie outbound_emails (IN-01) n'est pas un prealable : IN-01 est replanifie en vague 3.",
     "existing_email": "register, adresse deja presente : VERIFIEE sur un compte (email_verified_at non nul) -> e-mail auth_account_exists (« Vous avez deja un compte ») au lieu du lien ; NON verifiee ailleurs -> le lien est envoye (la preuve l'emporte au clic, Q-SEC01-02 : l'adresse est alors retiree de l'autre compte et ses liens de reinitialisation sont revoques). password/forgot (Q-MDP-18, TRANCHEE) : adresse verifiee, ou non verifiee pour un compte d'avant P1.4 (users.created_at < SIGNUP_CUTOVER_AT) tant que personne d'autre ne l'a prouvee ; regle exacte dans auth-mot-de-passe.openapi.json ; ecart du code de main : tache BE-MDP-04ter.",
     "login": "Connexion d'un compte du site : POST /v1/auth/login accepte un compte dont email_verified_at OU phone_verified_at est non nul (auth-mot-de-passe.openapi.json 0.2.0, x-changes-to-existing). Une demande d'inscription en attente (signup_requests, lien non clique) ne permet jamais la connexion : aucune ligne users n'existe avant le clic.",
-    "cutover": "SIGNUP_CUTOVER_AT (ISO 8601 UTC) : register n'est ouvert que si la variable est posee et passee (sinon 404 NOT_FOUND, route fermee) ; fixee une fois a la mise en service, jamais modifiee (OPS-01, OPS-03)."
+    "cutover": "SIGNUP_CUTOVER_AT (ISO 8601 UTC) : register n'est ouvert que si la variable est posee et passee (sinon 404 NOT_FOUND, route fermee) ; fixee une fois a la mise en service, jamais modifiee (OPS-01, OPS-03).",
+    "login_pending": "Une demande en attente ne change jamais la reponse de login (401 identique, revue B2).",
+    "one_link_per_request": "Chaque demande a son propre lien ; aucune demande ne revoque le lien d'une autre ; confirmer exige le mot de passe de la demande ; resend renvoie chaque demande vivante de l'identifiant (3 au plus) ; frein : compteur par adresse et alerte OPS-02 (revues A-1, A-2, auth-mot-de-passe.openapi.json)."
   },
   "x-register-rate-limits": {
     "applies_to": "POST /v1/auth/register (auth-mot-de-passe.openapi.json ; son x-rate-limits.source renvoie ici)",
     "source": "docs/security/modele-menace-inscription-purge.md §4 (branche feat/P1.4-securite, SEC-01) : valeurs SIG-L01 a SIG-L31 ; cles construites par apps/api/src/common/security/signup-identity.ts (ipRateKeys, phoneRangeKey, trialEmailKey), cles Redis hachees (C19)",
     "per_phone": "SIG-L01, L02 : 3 / 15 min et 6 / 24 h par numero, cle propre a register (jamais partagee avec /auth/otp/request : C03) ; aucun SMS",
     "per_phone_range": "SIG-L03, L04 : 10 / h et 30 / 24 h par tranche (E.164 sans les 3 derniers chiffres)",
-    "per_email": "SIG-L05, L06 : 3 / 15 min et 6 / 24 h par adresse (cle trialEmailKey), renvois du lien (email/resend) compris",
+    "per_email": "SIG-L05, L06 : 3 / 15 min et 6 / 24 h par adresse (cle trialEmailKey), renvois du lien (email/resend) compris ; saturation (occupation d'une adresse par un tiers) : alerte OPS-02, la victime attend la fenetre ou passe par le support ; aucune demande d'un tiers ne peut etre confirmee sans son mot de passe (revue A-2)",
     "per_email_domain": "SIG-L07 : 20 / h par domaine, sauf grands fournisseurs (SIGNUP_EMAIL_DOMAIN_EXEMPT)",
     "per_ip": "SIG-L08, L09 : 10 / h et 30 / 24 h par adresse : IPv4, ou /64 IPv6 (un /64 = une adresse ; IPv4 mappee traitee en IPv4, C04)",
     "per_ip_prefix": "SIG-L10, L11 : 60 / h et 300 / 24 h par prefixe : /24 IPv4 ou /48 IPv6 (CGNAT des operateurs, C05)",
@@ -1573,23 +1577,23 @@
     "triggers": [
       {
         "route": "POST /v1/auth/email/verify",
-        "source": "web",
-        "when": "status = compte_cree, dans la transaction qui cree le compte (D-13 point 2 : l'essai demarre a la confirmation)"
+        "source": "email_verify",
+        "when": "status = compte_cree (action confirmer), dans la transaction qui cree le compte (D-13 point 2 : l'essai demarre a la confirmation)"
       },
       {
         "route": "POST /v1/auth/otp/verify",
-        "source": "app",
+        "source": "otp_verify",
         "when": "creation d'un compte par code (anciennes applications, EF-AUT-01) ou premiere verification d'un compte invite ou importe (BE-02)"
       },
       {
         "route": "POST /v1/me/trial",
-        "source": "app",
+        "source": "me_trial",
         "when": "compte existant eligible, en un geste (hypothese Q-SEC01-01, BE-02)"
       }
     ],
     "eligibility": "objet trial resolu pour le pays du compte (ParamsService.trial(), MP-04) ET aucune ligne trial_grants pour l'empreinte d'un identifiant PROUVE du compte (numero si phone_verified_at, adresse si email_verified_at ; toutes les cles actives de hash_key_id) ET aucun abonnement paye en cours",
     "effect": "une ligne subscriptions status essai, trial_code, expires_at = trialWindow (annexe B) ; une ligne trial_grants (empreintes des identifiants prouves seulement, source) ; cache des droits invalide ; un compte au preavis de purge sort du perimetre (actif_pendant_preavis, Q-ESSAI-21)",
-    "atomicity": "insertion trial_grants ON CONFLICT DO NOTHING sur les uniques d'empreinte, dans la meme transaction que subscriptions et que la creation du compte : deux confirmations concurrentes ne donnent jamais deux essais. Deux liens de la meme adresse (deux demandes) cliques ensemble : la seconde creation de compte echoue sur users_email_lower_uq -> 409 SIGNUP-EMAIL-TAKEN, sa transaction (startTrial compris) est annulee ; register revoque d'ailleurs les liens ouverts des autres demandes de la meme email_norm.",
+    "atomicity": "insertion trial_grants ON CONFLICT DO NOTHING sur les uniques d'empreinte, dans la meme transaction que subscriptions et que la creation du compte : deux confirmations concurrentes ne donnent jamais deux essais. Deux liens de la meme adresse (deux demandes) cliques ensemble : la seconde creation de compte echoue sur users_email_lower_uq -> 409 SIGNUP-EMAIL-TAKEN, sa transaction (startTrial compris) est annulee  (chaque demande a son lien, mais un seul compte par adresse : users_email_lower_uq).",
     "outcomes": {
       "essai_demarre": "essai ecrit",
       "essai_deja_utilise": "empreinte deja presente : compte en lecture seule, paiement propose",
@@ -1603,6 +1607,7 @@
       "later_proof": "quand un numero (ou une adresse) est prouve plus tard (code, lien de me/email, reset par e-mail) : UPDATE trial_grants SET phone_hmac (ou email_hmac) WHERE user_id = compte AND colonne IS NULL, dans la transaction de la preuve ; si l'empreinte existe deja sur une autre ligne (UNIQUE), rien n'est ecrit (journal sans donnee personnelle) et l'essai en cours n'est pas retire",
       "never": "aucune valeur sentinelle (une sentinelle commune ferait taire tous les essais suivants par la contrainte UNIQUE) ; au moins une empreinte par ligne (CHECK num_nonnulls >= 1, migration 028)",
       "e2e_s16": "S-16 : un tiers s'inscrit avec le numero P de la victime et sa propre adresse, confirme -> essai_demarre, trial_grants.phone_hmac IS NULL ; le compte du tiers est supprime (support) ; la victime cree son compte par code avec P -> essai_demarre (aucune empreinte de P ne la bloque)"
-    }
+    },
+    "sources": "source = valeur ecrite dans trial_grants.source, alignee sur le code (BB-01 trial.service.ts, BE-MDP-07, BE-02) : email_verify, otp_verify, me_trial (le declencheur, pas le canal)"
   }
 }
