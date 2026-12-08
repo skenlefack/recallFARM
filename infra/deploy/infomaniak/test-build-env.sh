@@ -9,7 +9,7 @@ command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 || {
 cp "$R/docker-compose.yml" "$T/" || ko "copie impossible"   # compose seul : config -q n'a besoin d'aucun autre fichier (pas de secrets copies)
 # Toutes les variables obligatoires du compose (${X:?}) retirees de l'environnement, plus COMPOSE_FILE : le poste ne masque rien.
 UNSET=(-u COMPOSE_FILE); for v in $(grep -oE '\$\{[A-Z_][A-Z0-9_]*:\?' "$R/docker-compose.yml" | sed -E 's/^\$\{([A-Z0-9_]+):\?$/\1/' | sort -u); do UNSET+=(-u "$v"); done
-[ "${#UNSET[@]}" -ge 10 ] || ko "variables obligatoires introuvables dans le compose"
+for v in POSTGRES_PASSWORD REDIS_PASSWORD RF_OWNER_PASSWORD RF_APP_PASSWORD; do [[ " ${UNSET[*]} " == *" $v "* ]] || ko "variable obligatoire $v introuvable dans le compose (lecture du grep ?)"; done
 # deploy.sh est SOURCE (aucune execution) ; docker remplace : `compose -f docker-compose.yml build ...` devient `compose config -q`.
 # shellcheck source=deploy.sh
 source "$R/infra/deploy/infomaniak/deploy.sh"

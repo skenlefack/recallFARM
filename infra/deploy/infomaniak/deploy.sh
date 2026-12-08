@@ -18,7 +18,12 @@ rf_ssh() { ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=20 "$SERVER" "$@
 # Valeurs factices pour les variables obligatoires (${X:?}) de docker-compose.yml : seule la lecture du compose au build les demande ;
 # elles ne vont ni dans les images ni sur le serveur (test : test-build-env.sh). Une nouvelle variable obligatoire s'ajoute ici.
 rf_build() {
-  POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}"   REDIS_PASSWORD="${REDIS_PASSWORD:-build-only}"   RF_OWNER_PASSWORD="${RF_OWNER_PASSWORD:-build-only}"   RF_APP_PASSWORD="${RF_APP_PASSWORD:-build-only}"   TAG="$TAG" docker compose -f docker-compose.yml build api web postgres   # -f : un COMPOSE_FILE du poste (pitr) n'entre pas au build
+  # -f : un COMPOSE_FILE du poste (pitr) n'entre pas au build.
+  POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-build-only}" \
+  REDIS_PASSWORD="${REDIS_PASSWORD:-build-only}" \
+  RF_OWNER_PASSWORD="${RF_OWNER_PASSWORD:-build-only}" \
+  RF_APP_PASSWORD="${RF_APP_PASSWORD:-build-only}" \
+  TAG="$TAG" docker compose -f docker-compose.yml build api web postgres
 }
 # Requete psql en lecture seule dans le conteneur postgres du serveur (SQL sur l'entree standard, super-utilisateur d'exploitation du conteneur).
 rf_psql_ro() {
