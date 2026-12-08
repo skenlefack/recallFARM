@@ -270,6 +270,23 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - **`outbound_emails.body` : jamais de secret** (code, lien). La colonne est NULLABLE ; les modeles porteurs de secret ne stockent pas leur corps.
   Conservation : 90 jours apres `queued_at` (avis de preavis de purge : 12 mois), puis purge (Q-ESSAI-22, PO 2026-12-08 ; mise en oeuvre : requests.md IN-01).
 
+## Inscription du site (BE-MDP-07, D-13, ADR-018, ADR-020)
+
+Code : `src/users/signup.{controller,service,dto}.ts`, `signup-limits.ts`, `trial-starter.ts`, `auth-emails.ts`, `legal-texts.ts`, `public-catalog.controller.ts`.
+Contrats : `docs/contracts/auth-mot-de-passe.openapi.json` 0.2.0 et `inscription-essai.openapi.json` 0.4.0.
+
+- **Parcours** : `register` (202 `lien_envoye`) -> e-mail avec `{PUBLIC_APP_URL}/compte/confirmer#t=<jeton>` -> `email/verify` (cree le compte, demarre
+  l'essai, aucune session) -> `login`. Le numero n'est pas prouve : `users.phone_verified_at` reste nul, aucun SMS ne part.
+- **Aucun oracle** : meme reponse (contenu, statut, duree) que le numero ou l'adresse existent ou non ; un numero deja pris ne se revele qu'au clic
+  (409 SIGNUP-PHONE-TAKEN). Une adresse deja verifiee recoit `auth_account_exists` au lieu du lien.
+- **Limites** (valeurs de `SIGNUP_LIMITS`, cles HMAC) : par identifiant (numero, tranche, adresse, domaine) -> 202 silencieux ; par IP, prefixe et budget
+  d'e-mails du jour (`mail:budget:24h`, partage avec l'oubli et les renvois) -> 429 `SIGNUP-RATE`. `SIGNUP_EMAIL_DOMAIN_EXEMPT` (liste de domaines,
+  defaut : grands fournisseurs) exempte le domaine de SIG-L07.
+- **Essai** : port `TRIAL_STARTER` (`trial-starter.ts`) ; l'integration le lie a `TrialService.startTrial` de BB-01. Appele dans la transaction qui cree le
+  compte (`email_verify`) et dans celle de `otp/verify` (`otp_verify`). Sans fournisseur : compte cree, `essai_indisponible`.
+- **Textes legaux** : `legal-texts.ts` (donnees versionnees ; ajouter une version en tete de la liste d'un type). `text_version` inconnue : 422 `fields.consents`.
+- **Tests** : `test/signup.e2e-spec.ts` (Postgres et Redis jetables : `TEST_DATABASE_URL`, `TEST_REDIS_URL`).
+
 ## Changements de contrat
 
 - 2026-11-30 (fix/P1-v7-audit-retention) — aucun changement d'API. Comportement : `DELETE /me` anonymise le compte a l'execution (apres 30 jours)

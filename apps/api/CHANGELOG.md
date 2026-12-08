@@ -1,5 +1,28 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 2, inscription du site (D-13, branche feat/P1.4-v2-elevage)
+
+### Ajouts
+- `POST /v1/auth/register`, `POST /v1/auth/email/verify`, `POST /v1/auth/email/resend` (BE-MDP-07, `users/signup.*`) : inscription par mot de passe et lien
+  e-mail, aucun SMS, aucune session. 202 identique que le numero ou l'adresse existent ou non ; 429 SIGNUP-RATE seulement par IP, prefixe ou budget
+  d'e-mails (SIG-L08 a L12), silence 202 pour les limites par identifiant (SIG-L01 a L07) ; 422 avant tout compteur. Le compte est cree au clic
+  (`phone_verified_at` nul, `email_verified_at` pose), consentements `channel = web`, essai dans la meme transaction (port `TRIAL_STARTER`).
+  Purge des demandes a 24 h (`RetentionService.purgeSignupRequests`, toutes les heures).
+- `GET /v1/countries` et `GET /v1/legal/texts` (BE-08, `users/public-catalog.controller.ts`, `users/legal-texts.ts`).
+- `DELETE /v1/me` accepte `{ password }` (BE-MDP-08a) : obligatoire pour un compte avec mot de passe (403 AUTH-CURRENT-PASSWORD, limite AUTH-L06) ;
+  `otp_code` n'est plus obligatoire dans le schema (reste exige pour un compte sans mot de passe).
+- `POST /v1/me/consents` accepte `channel = web` (BE-04). `GET /v1/me` rend `email_verified`.
+- `POST /v1/auth/otp/verify` demande l'essai (`startTrial`, source `otp_verify`) a la creation d'un compte et a la premiere verification d'un compte
+  invite ou importe (BE-02).
+
+### Comportement modifie (voulu)
+- `POST /v1/auth/login` connecte un compte dont `email_verified_at` OU `phone_verified_at` est pose (avant : `phone_verified_at` seul) ; une demande
+  d'inscription en attente ne connecte jamais : 403 AUTH-EMAIL-UNVERIFIED avec le bon mot de passe, 401 sinon.
+
+### Depend de (a l'integration)
+- Migration 028 (DI-03) : `signup_requests.password_hash`, `trial_grants.phone_hmac` et `email_hmac` nullables. Sans elle, register et login echouent en SQL.
+- BB-01 : `{ provide: TRIAL_STARTER, useExisting: TrialService }` dans `UsersModule` ; sans fournisseur, le compte est cree sans essai (`essai_indisponible`).
+
 ## Non publie — P1.4 SEC-01, normalisations d'identite (branche feat/P1.4-securite)
 
 ### Comportement modifie (voulu, revue SEC-01 M2)
