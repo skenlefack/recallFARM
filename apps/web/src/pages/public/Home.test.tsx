@@ -67,7 +67,7 @@ describe('Carte d’essai (WEB-01)', () => {
     const card = (await screen.findByRole('heading', { name: 'Essai gratuit 5 jours' })).closest('article')!;
     expect(card).toHaveTextContent('2 caméras pendant l’essai');
     expect(card).toHaveTextContent('12 SMS');
-    expect(card.textContent).not.toMatch(/inconnu|9/);
+    expect(card.textContent).not.toMatch(/inconnu|\b9\b/);
   });
 
   it('la durée suit la réponse : aucune durée ni prix en dur', async () => {

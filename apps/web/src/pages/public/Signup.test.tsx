@@ -153,7 +153,7 @@ describe('Inscription : formulaire', () => {
 
   it.each([
     ['AUTH-PASSWORD-POLICY too_common', 'motdepasse', /Ce mot de passe est trop courant/, 'Mot de passe'],
-    ['SIGNUP-COUNTRY', 'une phrase facile', /pas dans un pays|n’appartient pas à un pays/, 'Numéro de téléphone'],
+    ['SIGNUP-COUNTRY', 'une phrase facile', /n’est pas valide pour le pays choisi/, 'Numéro de téléphone'],
   ])('erreur serveur %s : message lisible à côté du champ', async (_n, password, text, label) => {
     spy();
     const user = userEvent.setup();

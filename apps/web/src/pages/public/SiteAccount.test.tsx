@@ -103,8 +103,8 @@ describe('Compte du site : déconnexion, renvoi, mot de passe oublié', () => {
   });
 
   it.each([
-    ['site', 'Votre mot de passe est enregistré. Connectez-vous avec.', /Se connecter/],
-    ['admin', null, /Console|Se connecter/],
+    ['site', 'Votre mot de passe est enregistré. Connectez-vous avec.'],
+    ['admin', null],
   ] as const)('après réinitialisation (origine %s) : retour à la bonne connexion', async (origin, notice) => {
     const token = 'A'.repeat(20) + 'b_-' + '0'.repeat(20);
     rememberResetOrigin(origin);

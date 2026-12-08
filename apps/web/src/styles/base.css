@@ -159,7 +159,7 @@
     outline-offset: 2px;
   }
   .link-btn:disabled {
-    color: var(--stone-600);
+    color: var(--text-disabled);
     text-decoration: none;
     cursor: default;
   }
