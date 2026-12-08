@@ -155,6 +155,27 @@ describe('POST /v1/connectors/postmark/dlr?channel=email', () => {
     expect(await row(m.id)).toMatchObject({ status: 'envoye' });
   });
 
+  it('apres delivre, un echec (SoftBounce, Blocked) est sans effet ; un SpamComplaint passe a rebondi en gardant delivered_at', async () => {
+    const m = await sendMail('rappel_email');
+    await hook('delivery', m.provider_ref).expect(200);
+    const deliveredAt = (await db.query('SELECT delivered_at FROM outbound_messages WHERE id = $1', [m.id])).rows[0].delivered_at as Date;
+    expect(deliveredAt).toBeInstanceOf(Date);
+    for (const later of [{ ...WEBHOOKS.soft_bounce }, { ...WEBHOOKS.soft_bounce, Type: 'Blocked', TypeCode: 100006, Name: 'ISP block' }]) {
+      const r = await http.post('/v1/connectors/postmark/dlr?channel=email').set(HOOK).send({ ...later, MessageID: m.provider_ref }).expect(200);
+      expect(r.body).toEqual({ received: true, applied: false });
+    }
+    expect(await row(m.id)).toMatchObject({ status: 'delivre', error_code: null });
+    await hook('spam_complaint', m.provider_ref).expect(200);
+    const after = (await db.query('SELECT status, error_code, delivered_at FROM outbound_messages WHERE id = $1', [m.id])).rows[0];
+    expect(after).toEqual({ status: 'rebondi', error_code: 'SpamComplaint', delivered_at: deliveredAt });
+  });
+
+  it('GET ?channel=email : 404 (POST seulement), meme avec le bon jeton ; rien ecrit', async () => {
+    const m = await sendMail('rappel_email');
+    await http.get(`/v1/connectors/postmark/dlr?channel=email&MessageID=${m.provider_ref}&RecordType=Delivery`).set(HOOK).expect(404);
+    expect(await row(m.id)).toMatchObject({ status: 'envoye' });
+  });
+
   it('MessageID inconnu : accuse recu, aucune ligne touchee ; sans MessageID : 422', async () => {
     expect((await hook('hard_bounce', randomUUID()).expect(200)).body).toEqual({ received: true, applied: false });
     await http.post('/v1/connectors/postmark/dlr?channel=email').set(HOOK).send({ RecordType: 'Delivery' }).expect(422);

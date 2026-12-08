@@ -216,9 +216,11 @@ export class ConnectorsController implements OnModuleInit {
   @SkipThrottle()
   @HttpCode(200)
   @Get('connectors/:name/dlr')
-  @ApiOperation({ summary: 'Accuse de reception en GET (parametres d’URL)' })
-  @ApiQuery({ name: 'channel', required: false, enum: ['sms', 'whatsapp', 'email'] })
-  dlrGet(@Param('name') name: string, @Req() req: InboundReq, @Query('channel') channel?: string) {
+  @ApiOperation({ summary: 'Accuse de reception en GET (parametres d’URL) ; jamais pour l’e-mail (POST seulement)' })
+  @ApiQuery({ name: 'channel', required: false, enum: ['sms', 'whatsapp'] })
+  async dlrGet(@Param('name') name: string, @Req() req: InboundReq, @Query('channel') channel?: string) {
+    // E-mail reports come by POST only (revue IN-EM-01 m4): a GET would put the reference and the token in proxy logs.
+    if (channel === 'email') throw Errors.notFound('Accuses de reception');
     return this.dlr(name, req, {}, channel);
   }
 
@@ -243,7 +245,13 @@ export class ConnectorsController implements OnModuleInit {
     if (!status) return { received: true, applied: false };
     return this.once<Record<string, unknown>>(
       auth,
-      async () => ({ received: true, applied: (await this.messaging.applyDeliveryReport(name, ch, ref, status, report.error)) > 0 }),
+      async () => {
+        const applied = (await this.messaging.applyDeliveryReport(name, ch, ref, status, report.error)) > 0;
+        // Nothing updated: a replay or a status that cannot go back is normal; a report for no message of ours is traced (revue m7).
+        if (!applied && !(await this.messaging.hasJournaledMessage(name, ch, ref)))
+          this.logger.warn(`${name}: accuse ${ch} sans message correspondant (ref ${logSafe(ref)}, statut ${status})`);
+        return { received: true, applied };
+      },
       async () => ({ received: true, applied: false, duplicate: true }),
     );
   }

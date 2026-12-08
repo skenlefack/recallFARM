@@ -12236,8 +12236,7 @@
             "schema": {
               "enum": [
                 "sms",
-                "whatsapp",
-                "email"
+                "whatsapp"
               ],
               "type": "string"
             }
@@ -12248,7 +12247,7 @@
             "description": ""
           }
         },
-        "summary": "Accuse de reception en GET (parametres d’URL)",
+        "summary": "Accuse de reception en GET (parametres d’URL) ; jamais pour l’e-mail (POST seulement)",
         "tags": [
           "connectors"
         ]

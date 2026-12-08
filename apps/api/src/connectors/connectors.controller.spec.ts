@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { createHmac } from 'crypto';
 import type { Response } from 'express';
 import { BillingService } from '../billing/billing.service';
@@ -162,5 +163,51 @@ describe('ConnectorsController: e-mail delivery reports', () => {
       new KvService(),
     );
     await expect(smsOnly.dlr('sms1', req(), { MessageID: 'x' }, 'email')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+/** Review IN-EM-01 (4, 7): e-mail reports only by POST; a report matching no journaled message is logged. */
+describe('ConnectorsController: e-mail reports by POST only, unmatched reports traced', () => {
+  const registry = new ConnectorRegistry({
+    connectors: {
+      mail: {
+        inbound_auth: { type: 'header', name: 'x-webhook-token', value: 'jeton-webhook-factice-0003' },
+        email: {
+          send: { url: 'https://mail.example/send', body: { to: '{{to}}', subject: '{{subject}}', text: '{{text}}' } },
+          dlr: { ref: 'MessageID', status: 'RecordType', status_map: { Delivery: 'delivre' } },
+        },
+      },
+    },
+  });
+  const req = (method = 'POST') => ({ method, headers: { 'x-webhook-token': 'jeton-webhook-factice-0003' }, query: { MessageID: 'pm-9', RecordType: 'Delivery' }, rawBody: Buffer.from('{}') }) as never;
+  const make = (applied: number, known: boolean) => {
+    const messaging = { applyDeliveryReport: jest.fn().mockResolvedValue(applied), hasJournaledMessage: jest.fn().mockResolvedValue(known) };
+    const c = new ConnectorsController(registry, {} as InboundService, messaging as unknown as MessagingService, {} as BillingService, {} as UssdSessionService, new KvService());
+    return { c, messaging };
+  };
+
+  it('GET ?channel=email is refused (404) before anything is read or applied', async () => {
+    const { c, messaging } = make(1, true);
+    await expect(c.dlrGet('mail', req('GET'), 'email')).rejects.toMatchObject({ status: 404 });
+    expect(messaging.applyDeliveryReport).not.toHaveBeenCalled();
+  });
+
+  it('nothing updated and no journaled message: one warning with connector, channel and reference; known message: no warning', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const unknown = make(0, false);
+      expect(await unknown.c.dlr('mail', req(), { MessageID: 'pm-9', RecordType: 'Delivery' }, 'email')).toEqual({ received: true, applied: false });
+      expect(unknown.messaging.hasJournaledMessage).toHaveBeenCalledWith('mail', 'email', 'pm-9');
+      expect(warn.mock.calls.map((x: unknown[]) => String(x[0]))).toEqual(['mail: accuse email sans message correspondant (ref pm-9, statut delivre)']);
+      warn.mockClear();
+      const known = make(0, true);
+      await known.c.dlr('mail', req(), { MessageID: 'pm-9', RecordType: 'Delivery' }, 'email');
+      const applied = make(1, true);
+      await applied.c.dlr('mail', req(), { MessageID: 'pm-9', RecordType: 'Delivery' }, 'email');
+      expect(applied.messaging.hasJournaledMessage).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

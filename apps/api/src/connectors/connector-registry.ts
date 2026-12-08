@@ -2,7 +2,7 @@ import { isProductionEnv } from '../common/env';
 import { readFileSync } from 'fs';
 import { ConnectorHttp, FetchFn } from './connector-http';
 import { ConnectorSpec, ProvidersConfig } from './connector.types';
-import { missingEnv, validateProvidersConfig } from './connector.validation';
+import { MIN_INBOUND_SECRET, missingEnv, validateProvidersConfig, weakInboundSecrets } from './connector.validation';
 
 export class ConnectorConfigError extends Error {}
 
@@ -19,6 +19,9 @@ export function parseProvidersConfig(json: string, env: NodeJS.ProcessEnv = proc
   const cfg = raw as ProvidersConfig;
   const missing = missingEnv(cfg, env);
   if (missing.length) throw new ConnectorConfigError(`${source} : variables d'environnement absentes : ${missing.join(', ')}`);
+  // Production: an inbound secret a caller could guess is refused (development keeps short test values).
+  const weak = isProductionEnv(env) ? weakInboundSecrets(cfg, env) : [];
+  if (weak.length) throw new ConnectorConfigError(`${source} : secret entrant trop court (${MIN_INBOUND_SECRET} caracteres au moins) : ${weak.join(', ')}`);
   return cfg;
 }
 
