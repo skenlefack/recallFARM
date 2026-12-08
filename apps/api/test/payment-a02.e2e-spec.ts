@@ -311,11 +311,11 @@ describe('BE-A02-7, BE-A02-12, BE-A02-14: manual refund', () => {
     expect((await get(`/v1/admin/payments/${id}`, A)).body.subscription_effect).toMatchObject({ kind: 'droits_retires_jusqu_au' });
   });
 
-  it('nothing left: the subscription ends now without grace and the account is back on the free plan (retour_gratuit); annual: the year', async () => {
+  it('nothing left: the subscription ends now without grace and the account is read-only, no plan after (retour_gratuit, plan_after null; the view stays the former free one while TRIAL_ENFORCEMENT is off); annual: the year', async () => {
     const p = await payer(2);
     const id = await confirmedPayment(p, { expiresInDays: 10 });
     const r = await refund(id, { external_ref: 'NK-A02-2' }).expect(200);
-    expect(r.body.subscription_effect).toMatchObject({ kind: 'retour_gratuit', rights_until: null, plan_after: 'decouverte' });
+    expect(r.body.subscription_effect).toMatchObject({ kind: 'retour_gratuit', rights_until: null, plan_after: null });
     const cur = (await s.http.get('/v1/subscriptions/current').set(as(p)).expect(200)).body;
     expect(cur).toMatchObject({ plan: 'decouverte', status: 'gratuit' });
     const y = await payer(3);

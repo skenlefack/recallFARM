@@ -186,6 +186,7 @@ describe('apps/api/.env.example : demarre en production', () => {
     expect(vars.SEED_ON_START).toBe('false');
     Object.assign(process.env, vars, {
       NODE_ENV: 'production',
+      TRIAL_HASH_PEPPER: Buffer.alloc(40, 5).toString('base64'),
       JWT_ACCESS_SECRET: 'a'.repeat(32),
       JWT_REFRESH_SECRET: 'b'.repeat(32),
       PAYMENT_WEBHOOK_SECRET: 'c'.repeat(32),
@@ -202,7 +203,7 @@ describe('config : METRICS_TOKEN en production', () => {
     process.env = { ...env };
   });
   const prod = (token?: string) => {
-    Object.assign(process.env, { NODE_ENV: 'production', JWT_ACCESS_SECRET: 'a'.repeat(32), JWT_REFRESH_SECRET: 'b'.repeat(32), PAYMENT_WEBHOOK_SECRET: 'c'.repeat(32), TZ: 'Africa/Douala', PUBLIC_VERIFY_URL: 'https://pilote.recallfarm.app/verifier' });
+    Object.assign(process.env, { NODE_ENV: 'production', TRIAL_HASH_PEPPER: Buffer.alloc(40, 5).toString('base64'), JWT_ACCESS_SECRET: 'a'.repeat(32), JWT_REFRESH_SECRET: 'b'.repeat(32), PAYMENT_WEBHOOK_SECRET: 'c'.repeat(32), TZ: 'Africa/Douala', PUBLIC_VERIFY_URL: 'https://pilote.recallfarm.app/verifier' });
     if (token === undefined) delete process.env.METRICS_TOKEN;
     else process.env.METRICS_TOKEN = token;
     // eslint-disable-next-line @typescript-eslint/no-var-requires

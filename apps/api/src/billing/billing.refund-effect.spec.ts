@@ -8,7 +8,7 @@ import { addPeriod, BillingService, capabilitiesNeeded, parseCapabilities } from
 
 const NOW = new Date('2026-12-10T12:00:00Z');
 const admin = { id: 'u-admin', platform_roles: ['platform_admin'] } as never;
-const payment = (over: Partial<Payment> = {}) => Object.assign(new Payment(), { id: 'p1', payer_type: 'user', payer_id: 'u1', purpose: 'abonnement', plan: 'pro', period: 'mensuel', ...over });
+const payment = (over: Partial<Payment> = {}) => Object.assign(new Payment(), { id: 'p1', payer_type: 'user', payer_id: 'u1', purpose: 'abonnement', plan: 'pro', period: 'mensuel', country: 'CM', ...over });
 const sub = (over: Partial<Subscription> = {}) =>
   Object.assign(new Subscription(), { id: 's1', account_type: 'user', account_id: 'u1', plan: 'pro', period: 'mensuel', expires_at: new Date('2027-01-20T00:00:00Z'), grace_until: new Date('2027-01-27T00:00:00Z'), status: 'actif', ...over });
 
@@ -16,7 +16,9 @@ function run(p: Payment, s: Subscription | null, keep = { keep: false } as { kee
   const repo = { findOne: jest.fn(async () => s), save: jest.fn(async (x: Subscription) => x) };
   const audits: Array<[string, unknown[]]> = [];
   const m = { getRepository: () => repo, query: jest.fn(async (sql: string, params: unknown[]) => (audits.push([sql, params]), [])) };
-  const svc = new BillingService({} as never, {} as never, {} as never, {} as never, { name: 'x', initiate: jest.fn() });
+  // The grace comes from the policy of the packs (RG-ABO-01, ecart E4): 7 days here, as in global.core.
+  const params = { resolveBase: jest.fn(async () => ({})), entitlementPolicy: jest.fn(() => ({ grace_days: 7 })) };
+  const svc = new BillingService({} as never, params as never, {} as never, {} as never, { name: 'x', initiate: jest.fn() });
   return { svc, repo, audits, call: () => svc.refundEffectOnSubscription(m as unknown as EntityManager, p, keep, actor as never, NOW) };
 }
 const action = (audits: Array<[string, unknown[]]>) => audits[0][1][1];
@@ -44,19 +46,36 @@ describe('refundEffectOnSubscription', () => {
     expect(t.audits[0][0]).toMatch(/'subscription'/);
   });
 
+  it('the new grace is the one of the policy of the packs (grace_days), not a coded 7 (ecart E4); a policy absent keeps 7 and logs an error', async () => {
+    const run3 = (policy: { grace_days: number } | null) => {
+      const t = run(payment(), sub());
+      (t.svc as unknown as { params: { entitlementPolicy: jest.Mock } }).params.entitlementPolicy.mockReturnValue(policy);
+      return t;
+    };
+    const a = run3({ grace_days: 3 });
+    await a.call();
+    expect(a.repo.save.mock.calls[0][0].grace_until!.toISOString()).toBe('2026-12-23T00:00:00.000Z');
+    // no policy in the packs: the former 7 days, and an error in the journal
+    const b = run3(null);
+    const error = jest.spyOn((b.svc as unknown as { logger: { error: (m: string) => void } }).logger, 'error').mockImplementation(() => undefined);
+    await b.call();
+    expect(b.repo.save.mock.calls[0][0].grace_until!.toISOString()).toBe('2026-12-27T00:00:00.000Z');
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('entitlement_policy'));
+  });
+
   it('annual: the year is subtracted', async () => {
     const t = run(payment({ period: 'annuel' }), sub({ period: 'annuel', expires_at: new Date('2027-12-20T00:00:00Z') }));
     expect((await t.call()).expires_after).toBe('2026-12-20T00:00:00.000Z');
   });
 
-  it('nothing left: the subscription ends NOW without grace, back to the free plan (retour_gratuit, rights_until null)', async () => {
+  it('nothing left: the subscription ends NOW without grace, read-only, no plan after (retour_gratuit, plan_after null, ecart E11)', async () => {
     const s = sub({ expires_at: new Date('2026-12-25T00:00:00Z'), grace_until: new Date('2027-01-01T00:00:00Z') });
     const t = run(payment(), s);
     const e = await t.call();
-    expect(e).toMatchObject({ kind: 'retour_gratuit', expires_after: NOW.toISOString(), rights_until: null, plan_after: 'decouverte' });
+    expect(e).toMatchObject({ kind: 'retour_gratuit', expires_after: NOW.toISOString(), rights_until: null, plan_after: null });
     expect(s.expires_at).toEqual(NOW);
     expect(s.grace_until).toEqual(NOW);
-    expect(diff(t.audits)).toMatchObject({ grace_after: NOW.toISOString(), plan_after: 'decouverte' });
+    expect(diff(t.audits)).toMatchObject({ grace_after: NOW.toISOString(), plan_after: null });
   });
 
   it('keep_subscription: nothing changes, droits_gardes with the reason, journaled droits_gardes {payment_id, reason}', async () => {

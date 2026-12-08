@@ -2,6 +2,7 @@ import { resolve } from 'path';
 import { isProductionEnv } from './common/env';
 import { configuredTz, deploymentZone, isTimeZone } from './common/dates';
 import { isEmailAddress } from './common/text';
+import { trialPepperConfigProblem } from './billing/trial-fingerprints';
 import { defaultPacksDir, defaultVectorsDir } from './params/engine/packs-loader';
 
 function bool(v: string | undefined, def: boolean): boolean {
@@ -20,6 +21,15 @@ function bounded(name: string, v: string | undefined, def: number, min: number, 
   const n = Number(v);
   if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} invalide : "${v}" (entier entre ${min} et ${max})`);
   return n;
+}
+
+/** TRIAL_ENFORCEMENT : `off` (defaut) ou `on` ; toute autre valeur est une erreur de demarrage (jamais « a peu pres on »). */
+function trialEnforcement(v: string | undefined): boolean {
+  if (v === undefined || v.trim() === '') return false;
+  const s = v.trim().toLowerCase();
+  if (s === 'on') return true;
+  if (s === 'off') return false;
+  throw new Error(`TRIAL_ENFORCEMENT invalide : "${v}" (off ou on)`);
 }
 
 const DEV_SECRET = 'dev-only-change-me';
@@ -156,6 +166,11 @@ export function loadConfig() {
     /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
     metricsToken: (env.METRICS_TOKEN || '').trim(),
     publicVerifyUrl: env.PUBLIC_VERIFY_URL || 'http://localhost:8080/verifier',
+    /**
+     * ADR-018, D-11 : application de la lecture seule. `off` (defaut) : les droits sont calcules mais RIEN n'est bloque et les comptes
+     * existants gardent leur comportement visible ; `on` : fin d'essai = lecture seule (403 SUB-READ-ONLY). Bascule apres la version minimale du mobile (MS-05).
+     */
+    trialEnforcement: trialEnforcement(env.TRIAL_ENFORCEMENT),
     devEndpoints: !production,
     openapiExport: bool(env.OPENAPI_EXPORT, false),
   };
@@ -228,6 +243,11 @@ export function loadConfig() {
       }
     }
     if (problems.length) throw new Error(`Secrets invalides en production : ${problems.join(' ; ')} (generer avec : openssl rand -hex 32)`);
+  }
+  // ADR-018: without a valid pepper no trial could be fingerprinted (one trial per number AND per address): refused at start-up, like a missing secret.
+  if (production && !cfg.openapiExport) {
+    const pepper = trialPepperConfigProblem(env);
+    if (pepper) throw new Error(`${pepper} (poivre des empreintes d essai : base64 de 32 octets au moins, hors depot, voir README)`);
   }
   return cfg;
 }

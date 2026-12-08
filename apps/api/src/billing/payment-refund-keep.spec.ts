@@ -25,7 +25,7 @@ function setup(p: Payment, refundResult: { status: string } = { status: 'inconnu
     query: jest.fn(async () => []),
     getRepository: () => ({ findOne: jest.fn(async () => p) }),
   };
-  const billing = { serialize: (x: Payment) => ({ id: x.id, status: x.status }), refundEffectOnSubscription: jest.fn(async () => effect) };
+  const billing = { serialize: (x: Payment) => ({ id: x.id, status: x.status }), refundEffectOnSubscription: jest.fn(async () => effect), invalidateRights: jest.fn() };
   const provider = { name: 'x', initiate: jest.fn(), refund: jest.fn(async () => refundResult) };
   const svc = new PaymentOpsService(ds as unknown as DataSource, billing as never, provider as never);
   return { svc, repo, billing, provider, updates };
