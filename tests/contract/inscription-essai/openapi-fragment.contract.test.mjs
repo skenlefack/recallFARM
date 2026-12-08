@@ -52,13 +52,13 @@ const entitlements = (over = {}) => ({
   ...over,
 });
 
-test('structure : OpenAPI 3.1, version 0.4.0, operationId uniques, 4 operations, aucune route /v1/auth/signup (D-13)', () => {
+test('structure : OpenAPI 3.1, version 0.4.0, operationId uniques, 5 operations, aucune route /v1/auth/signup (D-13)', () => {
   assert.match(F.openapi, /^3\.1\./);
   assert.equal(F.info.version, '0.4.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
-  assert.deepEqual(ids.sort(), ['Billing_current', 'Countries_list', 'Legal_text', 'Trial_start']);
+  assert.deepEqual(ids.sort(), ['Billing_current', 'Countries_list', 'Legal_text', 'PurgeNotice_seen', 'Trial_start']);
   for (const doc of [F, A, API]) for (const p of Object.keys(doc.paths)) assert.ok(!p.startsWith('/v1/auth/signup'), `${p} abandonnee (D-13 I-2 a I-5)`);
   assert.equal(F['x-changelog'].at(-1).version, '0.4.0');
 });
@@ -539,5 +539,21 @@ test('contre-revue (BB-01 amende) : essai_indisponible porte un reason, un poivr
   assert.match(row('BE-09'), /amendement `reason`/);
   assert.match(row('BE-MDP-07'), /rattrapee dans `email\/verify`/);
   assert.match(row('BE-02'), /rattrapee dans `otp\/verify`/);
+});
+
+test('accuse d affichage du preavis : POST /v1/me/purge-notice/seen, 204 toujours, compte du jeton, aucun oracle, permis en lecture seule', () => {
+  const op = F.paths['/v1/me/purge-notice/seen'].post;
+  assert.deepEqual(op.security, [{ bearer: [] }]);
+  assert.deepEqual(Object.keys(op.responses).sort(), ['204', '401', '422', '429']);
+  assert.equal(op.responses['404'], undefined, 'aucun 404 : pas d oracle');
+  assert.match(op.description, /TOUJOURS du jeton, jamais du corps/);
+  assert.match(op.description, /WHERE run_id = :run_id AND user_id = <compte du jeton> AND notice_app_at IS NULL/);
+  assert.match(op.description, /aucun effet, meme reponse/);
+  assert.match(op.description, /X-RF-Replay/);
+  assert.deepEqual(V.errors({ run_id: UUID }, schema('PurgeNoticeSeenDto')), []);
+  assert.equal(V.valid({ run_id: UUID, user_id: UUID }, schema('PurgeNoticeSeenDto')), false, 'jamais de compte dans le corps');
+  assert.ok(pol.allowed_writes.some((w) => w.method === 'POST' && w.path === '/v1/me/purge-notice/seen'));
+  const rows = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4.md'), 'utf8').split(/\r?\n/);
+  assert.match(rows.find((l) => l.startsWith('| ME-04 |')), /X-RF-Replay/);
 });
 
