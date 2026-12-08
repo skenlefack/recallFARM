@@ -224,12 +224,10 @@ void main() {
       expect(await db.heldCount(), 0);
     });
 
-    test('revue A1: the usage-measurement choice is a device setting, kept by the sign-out wipe', () async {
+    test('the usage-measurement choice belongs to one person: erased by the sign-out wipe', () async {
       await db.setKv(LocalDb.kvAnalyticsEnabled, '1');
-      await db.setKv('other', 'x');
       await s.signOut();
-      expect(await db.getKv(LocalDb.kvAnalyticsEnabled), '1');
-      expect(await db.getKv('other'), isNull);
+      expect(await db.getKv(LocalDb.kvAnalyticsEnabled), isNull);
     });
   });
 }

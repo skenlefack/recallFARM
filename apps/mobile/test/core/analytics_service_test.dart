@@ -14,6 +14,7 @@ import 'package:recallfarm/core/api/api_client.dart';
 import 'package:recallfarm/core/api/token_store.dart';
 import 'package:recallfarm/core/data/providers.dart';
 import 'package:recallfarm/core/db/local_db.dart';
+import 'package:recallfarm/core/session/session.dart';
 import 'package:recallfarm/core/util/dates.dart';
 
 import '../widgets/harness.dart' show FakeApi, FakeSession, FakeSync;
@@ -172,11 +173,6 @@ void main() {
       expect((await build()).enabled, isFalse);
     });
 
-    test('revue A1: the choice survives a sign-out (wipe) and is read back by load', () async {
-      await db.wipeUserData();
-      final again = await build();
-      expect(again.enabled, isTrue);
-    });
 
     test('403 with the opt-out rule: switch turned off, buffer erased', () async {
       await analytics.track(AnalyticsEvent.appOpened);
@@ -240,6 +236,37 @@ void main() {
       await f;
       expect(await analytics.buffered(), 1);
     });
+  });
+
+  test('shared phone (Q-MOBFIN-05, each person decides): A turns it on and signs out; B starts off, nothing recorded '
+      'nor sent; A refuses, signs out and in again: still off', () async {
+    final tokens = TokenStore(FakeSecureStorage());
+    final session = AppSession(db, tokens);
+    await session.load();
+    // The same service instance lives across sign-outs (one ProviderScope for the app).
+    await session.signedIn(userId: 'user-a', phone: '+237690000001');
+    await analytics.setEnabled(true);
+    expect(await analytics.track(AnalyticsEvent.appOpened), isTrue);
+    await session.signOutDiscardingHeld();
+    await Future<void>.delayed(Duration.zero); // the kv change reaches the service
+
+    await session.signedIn(userId: 'user-b', phone: '+237690000002');
+    expect(analytics.enabled, isFalse, reason: 'B never inherits the choice of A');
+    expect(await analytics.track(AnalyticsEvent.appOpened), isFalse);
+    expect(await analytics.buffered(), 0, reason: 'the events of A were erased with the sign-out');
+    expect(await analytics.flush(), 0);
+    expect((await build()).enabled, isFalse, reason: 'also after a restart');
+    await session.signOutDiscardingHeld();
+    await Future<void>.delayed(Duration.zero);
+
+    await session.signedIn(userId: 'user-a', phone: '+237690000001');
+    await analytics.setEnabled(false); // A refuses
+    await session.signOutDiscardingHeld();
+    await Future<void>.delayed(Duration.zero);
+    await session.signedIn(userId: 'user-a', phone: '+237690000001');
+    expect(analytics.enabled, isFalse);
+    expect((await build()).enabled, isFalse);
+    expect(server.paths, isEmpty, reason: 'nothing ever sent');
   });
 
   test('catalogue = EVENT_CATALOGUE of the server (apps/api/src/analytics/analytics.service.ts)', () {

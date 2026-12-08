@@ -991,12 +991,12 @@ class LocalDb {
     _notify('outbox');
   }
 
-  /// Wipes user data (logout / account deletion). Keeps bundled packs.
-  /// kv key of the usage-measurement choice (EF-ANA-01): a device setting, kept by [wipeUserData].
+  /// kv key of the usage-measurement choice (EF-ANA-01). It is the choice of ONE person: erased by [wipeUserData] like
+  /// the rest of the kv (back to the default « off », Q-MOBFIN-05), so that on a shared phone the next person never
+  /// inherits it.
   static const String kvAnalyticsEnabled = 'analytics.enabled';
 
-  /// kv keys that survive a sign-out (device settings, never account data).
-  static const Set<String> kKvKeptOnWipe = {kvAnalyticsEnabled};
+  /// Wipes user data (logout / account deletion). Keeps bundled packs.
 
   /// Sign-out wipe. Entries held while read-only (MS-03, MS-06) are entries the farmer typed and that were never
   /// accepted by the server: the wipe REFUSES ([HeldEntriesNotDiscarded], nothing erased) unless [discardHeld] says the
@@ -1012,8 +1012,7 @@ class LocalDb {
         await txn.delete(t);
       }
       await txn.delete('outbox');
-      await txn.delete('kv',
-          where: 'key NOT IN (${List.filled(kKvKeptOnWipe.length, '?').join(',')})', whereArgs: kKvKeptOnWipe.toList());
+      await txn.delete('kv');
       await txn.delete('param_packs', where: "source != 'bundled'");
     });
     // PDF temporaires de certificats : en clair, hors SQLCipher.
