@@ -127,4 +127,18 @@ describe('Compte du site : déconnexion, renvoi, mot de passe oublié', () => {
     expect(container.querySelector('.login-side')).toBeNull();
     expect(screen.getByRole('button', { name: 'Envoyer le lien' })).toHaveClass('pill-lime');
   });
+
+  it('« Nouveau mot de passe » au style du site : en-tête, carte, bouton lime, aucun AuthShell ; accessibilité', async () => {
+    spy();
+    window.history.replaceState(null, '', `/compte/nouveau-mot-de-passe#t=${'A'.repeat(20) + 'b_-' + '0'.repeat(20)}`);
+    const { container } = renderApp(<ResetPassword />, '/compte/nouveau-mot-de-passe');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Choisir un mot de passe' })).toBeInTheDocument();
+    expect(screen.getByRole('banner')).toBeInTheDocument();
+    expect(container.querySelector('.signup-card')).not.toBeNull();
+    expect(container.querySelector('.login-side')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Enregistrer le mot de passe' })).toHaveClass('pill-lime');
+    await expectNoSeriousViolations(container);
+    forgetFragmentToken();
+    window.history.replaceState(null, '', '/');
+  });
 });

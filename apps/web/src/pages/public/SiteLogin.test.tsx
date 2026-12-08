@@ -83,7 +83,7 @@ describe('Connexion du site', () => {
 
   it('inscription en attente (lien non cliqué) : le 401 unique du contrat, aucune session, aucun renvoi lié à l’identifiant', async () => {
     await register(false);
-    const calls = spy((c) => (c.url.endsWith('/auth/login') ? new Response(JSON.stringify({ error: { code: 'UNAUTHENTICATED', message: 'x', details: { rule: 'AUTH-INVALID-CREDENTIALS' } } }), { status: 401 }) : null));
+    const calls = spy();
     const user = userEvent.setup();
     renderApp(<SiteLogin />, '/connexion');
     await user.type(screen.getByLabelText('Téléphone ou e-mail'), 'awa@exemple.cm');

@@ -68,14 +68,21 @@ const LEGAL: Record<string, { title: string; summary: string; body: string }> = 
 export const MOCK_LEGAL_VERSION = '2026-12';
 
 /** Connexion d'un compte cree par l'inscription (appelee par la route /auth/login du mock). null = pas un compte d'inscription. */
-export function signupLogin(identifier: string, password: string): { status: 'ok'; id: string } | { status: 'bad' } | { status: 'unverified' } | null {
+export function signupLogin(identifier: string, password: string): { status: 'ok'; id: string } | { status: 'bad' } | null {
   const s = load();
   const id = identifier.toLowerCase();
   const acc = s.accounts.find((a) => a.email === id || a.phone === identifier);
   if (acc) return acc.password === password ? { status: 'ok', id: acc.id } : { status: 'bad' };
-  const pend = s.pending.find((p) => !p.consumed && (p.email === id || p.phone === identifier));
-  if (pend) return pend.password === password ? { status: 'unverified' } : { status: 'bad' };
+  // Une demande en attente (lien non clique) n'a aucune ligne users : meme 401 qu'un compte inconnu (aucun oracle).
   return null;
+}
+
+/** Tests : liens vivants d'un identifiant (le contrat ne rend qu'un dev_link, le plus recent). */
+export function liveLinks(identifier: string): string[] {
+  const id = identifier.toLowerCase();
+  return load()
+    .pending.filter((x) => !x.consumed && x.token && (x.email === id || x.phone === id))
+    .map((x) => `/compte/confirmer#t=${x.token}`);
 }
 
 const res = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -131,10 +138,7 @@ export function registerSignupRoutes(on: On, HttpError: HttpErrorCtor): void {
       if (known && known.fingerprint !== fingerprint) throw err(409, 'CONFLICT', 'Même identifiant, autre corps.', 'SIGNUP-IDEMPOTENCY');
       let link: string | undefined;
       if (!known) {
-        // une nouvelle demande revoque les liens ouverts des autres demandes de la meme adresse
-        s.pending.forEach((p) => {
-          if (p.email === email) p.token = null;
-        });
+        // un lien par demande : les autres demandes de la meme adresse gardent le leur (chaque lien exige le mot de passe de sa demande)
         const token = newToken();
         s.pending.push({ id: b.id as string, fingerprint, email, phone, password: pw, name: b.full_name, token, consumed: false, requestedAt: new Date().toISOString(), fails: 0 });
         link = `/compte/confirmer#t=${token}`;
@@ -152,11 +156,12 @@ export function registerSignupRoutes(on: On, HttpError: HttpErrorCtor): void {
       const id = String((body as { identifier?: string })?.identifier ?? '').toLowerCase();
       if (!id) throw err(422, 'VALIDATION_ERROR', 'Identifiant requis.', undefined, undefined, { identifier: 'requis' });
       const s = load();
-      const p = s.pending.find((x) => !x.consumed && (x.email === id || x.phone === id));
+      const alive = s.pending.filter((x) => !x.consumed && (x.email === id || x.phone === id)).slice(-3);
       let link: string | undefined;
-      if (p) {
-        p.token = newToken();
-        link = `/compte/confirmer#t=${p.token}`;
+      // lien neuf pour CHAQUE demande vivante ; les anciens liens de ces demandes seulement sont revoques
+      for (const p of alive) p.token = newToken();
+      if (alive.length > 0) {
+        link = `/compte/confirmer#t=${alive[alive.length - 1].token}`;
         save(s);
       }
       return res(202, { sent: true, retry_after_s: 30, ...(link ? { dev_link: link } : {}) });
@@ -202,7 +207,7 @@ export function registerSignupRoutes(on: On, HttpError: HttpErrorCtor): void {
         save(s);
         throw err(409, 'CONFLICT', 'Numéro déjà inscrit.', 'SIGNUP-PHONE-TAKEN');
       }
-      if (p.email.startsWith('pris@')) {
+      if (p.email.startsWith('pris@') || s.accounts.some((a) => a.email === p.email)) {
         save(s);
         throw err(409, 'CONFLICT', 'Adresse déjà prise.', 'SIGNUP-EMAIL-TAKEN');
       }

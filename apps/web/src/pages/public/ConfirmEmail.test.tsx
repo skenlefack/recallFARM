@@ -271,9 +271,24 @@ describe('/compte/confirmer : aperçu, confirmation explicite', () => {
     const user = userEvent.setup();
     renderApp(<ConfirmEmail />, '/compte/confirmer');
     expect(await screen.findByRole('heading', { name: 'Confirmer votre nouvelle adresse' })).toBeInTheDocument();
+    expect(screen.getByRole('form', { name: 'Confirmer votre nouvelle adresse' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Oui, confirmer cette adresse' }));
+    expect(await screen.findByText('Saisissez le mot de passe de votre compte.')).toBeInTheDocument();
     await user.type(screen.getByLabelText('Mot de passe de votre compte'), PW);
-    await user.click(screen.getByRole('button', { name: 'Oui, créer mon compte' }));
+    await user.click(screen.getByRole('button', { name: 'Oui, confirmer cette adresse' }));
     expect(await screen.findByText('Votre nouvelle adresse e-mail est confirmée.')).toBeInTheDocument();
+  });
+
+  it('429 au clic : le message suit le décompte vivant, puis « dans un instant »', async () => {
+    spy((c) => (c.body.action === 'apercu' ? preview() : c.url.endsWith('/email/verify') ? err(429, 'RATE_LIMITED', 'AUTH-RATE', { retry_after_s: 2 }) : null));
+    setHash(TOKEN);
+    const user = userEvent.setup();
+    renderApp(<ConfirmEmail />, '/compte/confirmer');
+    await confirmWith(user);
+    expect(await screen.findByText('Trop de demandes. Réessayez dans 2 s.')).toBeInTheDocument();
+    expect(await screen.findByText('Trop de demandes. Réessayez dans 1 s.', undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText('Trop de demandes. Réessayez dans un instant.', undefined, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Oui, créer mon compte' })).toBeEnabled();
   });
 
   it('la date du dernier jour est celle de la réponse, sans décalage de fuseau', async () => {
@@ -313,6 +328,35 @@ describe('/compte/confirmer : aperçu, confirmation explicite', () => {
     );
     await screen.findByRole('button', { name: 'Oui, créer mon compte' });
     expect(verifies(calls)).toHaveLength(1);
+  });
+
+  it('sous StrictMode : « Réessayer » reste actif après une erreur réseau à l’aperçu, et le même jeton est rejoué', async () => {
+    const link = await pendingLink();
+    let down = true;
+    const calls = spy((c) => {
+      if (c.url.endsWith('/email/verify') && down) {
+        down = false;
+        throw new TypeError('offline');
+      }
+      return null;
+    });
+    setHash(link.split('#t=')[1]);
+    const user = userEvent.setup();
+    renderApp(
+      <StrictMode>
+        <ConfirmEmail />
+      </StrictMode>,
+      '/compte/confirmer',
+    );
+    expect(await screen.findByText(/Nous n’avons pas pu confirmer votre adresse/)).toBeInTheDocument();
+    expect(verifies(calls)).toHaveLength(1);
+    const retry = screen.getByRole('button', { name: 'Réessayer' });
+    expect(retry).toBeEnabled();
+    await user.click(retry);
+    expect(await screen.findByRole('button', { name: 'Oui, créer mon compte' })).toBeInTheDocument();
+    const toks = verifies(calls).map((c) => c.body.token);
+    expect(toks).toHaveLength(2);
+    expect(toks[0]).toBe(toks[1]);
   });
 
   it('un jeton reçu par une autre page (réinitialisation) n’est jamais rendu à la confirmation', () => {

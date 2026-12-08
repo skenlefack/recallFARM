@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mockTransport } from '../mocks/server';
-import { MOCK_LEGAL_VERSION, resetSignup } from '../mocks/signup';
+import { MOCK_LEGAL_VERSION, liveLinks, resetSignup } from '../mocks/signup';
 import { buildBody, signupErrorText, type SignupForm } from '../pages/public/Signup';
 import { checkShape, type Json } from '../test/schemaCheck';
 import { ApiError, setTransport } from './client';
@@ -147,7 +147,8 @@ describe('corps d’erreur du mock', () => {
       ['SignupRateLimitedErrorView', await raw('POST', '/v1/auth/register', reg({}, '+237699124290')), 429],
       ['LinkInvalidErrorView', await raw('POST', '/v1/auth/email/verify', { token: 'A'.repeat(43), action: 'apercu' }), 422],
       ['InvalidCredentialsErrorView', await raw('POST', '/v1/auth/login', { identifier: 'nobody@exemple.cm', password: 'x' }), 401],
-      ['EmailUnverifiedErrorView', await raw('POST', '/v1/auth/login', { identifier: 'awa@exemple.cm', password: 'une phrase facile' }), 403],
+      // demande en attente avec le bon mot de passe : 401 identique (aucun oracle, jamais de session)
+      ['InvalidCredentialsErrorView', await raw('POST', '/v1/auth/login', { identifier: 'awa@exemple.cm', password: 'une phrase facile' }), 401],
     ];
     for (const [name, r, status] of cases) {
       expect(r.status, name).toBe(status);
@@ -182,6 +183,52 @@ describe('corps d’erreur du mock', () => {
     expect(refused.json).toEqual({ status: 'demande_refusee', trial: null, trial_last_day: null });
     // jamais de confirmation par defaut : action et mot de passe obligatoires
     expect((await raw('POST', '/v1/auth/email/verify', { token })).status).toBe(422);
+  });
+
+  it('deux demandes, même adresse : deux liens confirmables, chacun avec le mot de passe de sa demande', async () => {
+    const a = await raw('POST', '/v1/auth/register', { ...buildBody(newUuid(), { ...form, password: 'mot de passe de A' }, '+237699123401', versions, 'fr') });
+    const b = await raw('POST', '/v1/auth/register', { ...buildBody(newUuid(), { ...form, password: 'mot de passe de B' }, '+237699123402', versions, 'fr') });
+    const tokA = (a.json as { dev_link: string }).dev_link.split('#t=')[1];
+    const tokB = (b.json as { dev_link: string }).dev_link.split('#t=')[1];
+    expect(tokA).not.toBe(tokB);
+    // les deux liens vivent (la seconde demande ne revoque pas la première)
+    for (const tok of [tokA, tokB]) expect(checkShape(auth, auth.components.schemas.LinkPreviewView, (await raw('POST', '/v1/auth/email/verify', { token: tok, action: 'apercu' })).json)).toEqual([]);
+    // chaque lien exige le mot de passe de SA demande
+    expect((await raw('POST', '/v1/auth/email/verify', { token: tokA, action: 'confirmer', password: 'mot de passe de B' })).status).toBe(403);
+    const okA = await raw('POST', '/v1/auth/email/verify', { token: tokA, action: 'confirmer', password: 'mot de passe de A' });
+    expect(okA.status).toBe(200);
+    expect(okA.json).toMatchObject({ status: 'compte_cree' });
+    // la seconde confirmation de la même adresse échoue sur l'index unique
+    const okB = await raw('POST', '/v1/auth/email/verify', { token: tokB, action: 'confirmer', password: 'mot de passe de B' });
+    expect(okB.status).toBe(409);
+    expect(okB.json).toMatchObject({ error: { details: { rule: 'SIGNUP-EMAIL-TAKEN' } } });
+  });
+
+  it('resend : un lien neuf pour chaque demande vivante (3 plus récentes), les anciens liens de ces demandes sont révoqués', async () => {
+    const olds: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const r = await raw('POST', '/v1/auth/register', { ...buildBody(newUuid(), form, `+23769912340${i}`, versions, 'fr') });
+      olds.push((r.json as { dev_link: string }).dev_link.split('#t=')[1]);
+    }
+    expect((await raw('POST', '/v1/auth/email/resend', { identifier: 'awa@exemple.cm' })).status).toBe(202);
+    const fresh = liveLinks('awa@exemple.cm').map((l) => l.split('#t=')[1]);
+    expect(fresh).toHaveLength(4);
+    // les 3 plus récentes ont un lien neuf ; l'ancien lien de chacune est révoqué
+    for (const old of olds.slice(1)) expect((await raw('POST', '/v1/auth/email/verify', { token: old, action: 'apercu' })).status).toBe(422);
+    for (const tok of fresh.slice(1)) expect((await raw('POST', '/v1/auth/email/verify', { token: tok, action: 'apercu' })).status).toBe(200);
+    // la plus ancienne (hors des 3) garde son lien d'origine
+    expect((await raw('POST', '/v1/auth/email/verify', { token: olds[0], action: 'apercu' })).status).toBe(200);
+  });
+
+  it('EmailVerifyDto : apercu avec mot de passe et confirmer sans mot de passe sont refusés par le schéma (if/then, not)', () => {
+    const dto = auth.components.schemas.EmailVerifyDto;
+    const t = 'A'.repeat(43);
+    expect(checkShape(auth, dto, { token: t, action: 'apercu', password: 'x' }).length).toBeGreaterThan(0);
+    expect(checkShape(auth, dto, { token: t, action: 'refuser', password: 'x' }).length).toBeGreaterThan(0);
+    expect(checkShape(auth, dto, { token: t, action: 'confirmer' }).length).toBeGreaterThan(0);
+    expect(checkShape(auth, dto, { token: t, action: 'confirmer', password: 'x' })).toEqual([]);
+    expect(checkShape(auth, dto, { token: t, action: 'apercu' })).toEqual([]);
+    expect(checkShape(auth, dto, { token: t })).not.toEqual([]);
   });
 
   it('checkShape verifie les contraintes de longueur et de valeur', () => {
