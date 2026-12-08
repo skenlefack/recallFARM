@@ -70,7 +70,19 @@ export function secretForms(v: string): string[] {
   ];
 }
 
-export async function bootSecStack(extraEnv: Record<string, string> = {}): Promise<SecStack> {
+/** Options of the stack (not environment variables). */
+export interface SecStackOptions {
+  /**
+   * Since TRIAL_STARTER is bound to TrialService (BE-02), `otp/verify` starts the trial of an account it CREATES (source otp_verify, contract
+   * x-trial-start) whenever TRIAL_HASH_PEPPER is set. The suites that exercise TrialService or the rights engine themselves need an authenticated
+   * account whose trial does not exist yet (the state of a fixture account before any trigger): with `loginWithoutTrial`, `login` removes, for an
+   * account created BY THIS LOGIN only, the trial_grants row and the trial subscription that otp/verify has just written, and forgets the cached rights.
+   * An account that already existed is never touched. The automatic start itself is proven by test/trial-starter.e2e-spec.ts.
+   */
+  loginWithoutTrial?: boolean;
+}
+
+export async function bootSecStack(extraEnv: Record<string, string> = {}, options: SecStackOptions = {}): Promise<SecStack> {
   const dir = mkdtempSync(join(tmpdir(), 'rf-s03-'));
   const keyring = join(dir, 'keyring.json');
   writeFileSync(keyring, JSON.stringify({ format: 'rf-keyring-v1', active: 'k1', keys: [{ kid: 'k1', key: randomBytes(32).toString('base64') }] }));
@@ -125,10 +137,20 @@ export async function bootSecStack(extraEnv: Record<string, string> = {}): Promi
   const complete = aggregators.validator;
   aggregators.validator = { isComplete: false, validate: (d, c) => complete.validate(d, c) };
   const http = request(app.getHttpServer()) as unknown as ReturnType<typeof request>;
+  /* eslint-disable-next-line @typescript-eslint/no-var-requires */
+  const entitlements = app.get(require('../src/billing/entitlements.service').EntitlementsService) as { invalidate(type: 'user', id: string): void };
+  // Only what otp/verify writes for a NEW account (BE-02): its trial_grants row (source otp_verify) and its trial subscription row.
+  const removeLoginTrial = async (userId: string): Promise<void> => {
+    await db.query(`DELETE FROM trial_grants WHERE user_id = $1 AND source = 'otp_verify'`, [userId]);
+    await db.query(`DELETE FROM subscriptions WHERE account_type = 'user' AND account_id = $1 AND status = 'essai'`, [userId]);
+    entitlements.invalidate('user', userId);
+  };
   const login = async (phone: string, roles: string[] = []): Promise<Who> => {
+    const existed = options.loginWithoutTrial ? (await db.query(`SELECT 1 FROM users WHERE phone = $1`, [phone])).rowCount !== 0 : true;
     const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
     const r2 = await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.dev_code }).expect(200);
     const w = { token: r2.body.access_token as string, id: r2.body.user.id as string };
+    if (!existed) await removeLoginTrial(w.id);
     await db.query(`UPDATE users SET platform_roles = $2 WHERE id = $1`, [w.id, `{${roles.join(',')}}`]);
     return w;
   };

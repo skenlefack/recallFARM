@@ -5,6 +5,7 @@ import { AdminPaymentsController } from './billing/admin-payments.controller';
 import { BillingController } from './billing/billing.controller';
 import { BillingService } from './billing/billing.service';
 import { TrialService } from './billing/trial.service';
+import { TRIAL_STARTER } from './users/trial-starter';
 import { ReadOnlyPolicy, WriteTargetResolver } from './billing/read-only';
 import { EntitlementsService } from './billing/entitlements.service';
 import { PaymentAggregatorsModule } from './billing/aggregators/aggregators.module';
@@ -187,8 +188,15 @@ export class MessagingModule {}
 })
 export class BillingModule {}
 
+/**
+ * The trial port of the auth flows (TRIAL_STARTER, src/users/trial-starter.ts) is satisfied by the real TrialService of the global BillingModule (BB-01,
+ * BE-02): otp/verify and email/verify start the trial through it. Without this binding AuthService and SignupService refuse to start in production.
+ */
 @Module({
-  providers: [UsersService, AuthService, AuthPasswordService, SignupService, SignupLimits, SignupOpenGuard, AuthLimits, PasswordHasher, RetentionService],
+  providers: [
+    UsersService, AuthService, AuthPasswordService, SignupService, SignupLimits, SignupOpenGuard, AuthLimits, PasswordHasher, RetentionService,
+    { provide: TRIAL_STARTER, useExisting: TrialService },
+  ],
   controllers: [AuthController, SignupController, PublicCatalogController, MeController, DataRegistryController],
   exports: [UsersService],
 })
