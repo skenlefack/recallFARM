@@ -1,12 +1,22 @@
 # Modèle de menaces : inscription en libre service, essai et purge des comptes Découverte (P1.4, SEC-01)
 
-Statut : **livré par securite-conformite, 2026-12-05** (tâche SEC-01 du lot `docs/plan/lots/P1.4.md`). Fait foi : décision PO
-`docs/plan/decisions/D-11-inscription-essai-5-jours.md` (points 1 à 12). Sources : ADR-018, contrat
-`docs/contracts/inscription-essai.openapi.json` 0.2.1, `docs/contracts/purge-decouverte.criteria.json` 1.0.0, code existant
-`apps/api/src/users/auth.service.ts`, `users.controller.ts`, `config.ts`, `app.module.ts` (Throttler), `infra/nginx/gateway.conf`.
+> **Partiellement périmé par D-13 (I-1 à I-15).** L'inscription par deux codes (e-mail puis SMS) est remplacée par un mot de
+> passe et un lien e-mail, sans SMS (`docs/plan/decisions/D-13-connexion-mot-de-passe.md`, « Impact sur ADR-018 »).
+> **Numéro non prouvé à l'inscription : voir Q-MDP-01.** S-15 et S-16 dans leur version du 2026-12-05 ne valent plus (réécrits
+> ci-dessous) ; la colonne « Statut D-13 » du §4 dit quelles limites restent en vigueur. Les parties purge (§11), loi (§12) et
+> conservation (§13) restent valables.
 
-Code livré avec ce document : `apps/api/src/common/security/signup-identity.ts` (normalisation de l'adresse pour l'empreinte,
-tranche de numéros, clés IP, masquage, empreinte HMAC, constantes `SIGNUP_LIMITS`). Le test
+Statut : **livré par securite-conformite, 2026-12-05 ; révisé le 2026-12-08** après la revue du relecteur et D-13 (tâche SEC-01
+du lot `docs/plan/lots/P1.4.md`). Font foi : décisions PO `docs/plan/decisions/D-11-inscription-essai-5-jours.md` (points 1 à
+12) et `D-13-connexion-mot-de-passe.md`. Sources : ADR-018 ; contrats `docs/contracts/inscription-essai.openapi.json` (0.2.1 sur
+`main`, 0.3.0 puis 0.4.0 en préparation par l'architecte) et `docs/contracts/auth-mot-de-passe.openapi.json` (0.1.2 :
+`POST /v1/auth/register`, `/v1/auth/email/verify`, `/v1/auth/email/resend`, `x-rate-limits-auth`) ;
+`docs/contracts/purge-decouverte.criteria.json` 1.0.0 ; code existant `apps/api/src/users/auth.service.ts`,
+`auth-password.service.ts`, `users.controller.ts`, `config.ts`, `app.module.ts` (Throttler), `infra/nginx/gateway.conf`.
+
+Code livré avec ce document : `apps/api/src/common/security/signup-identity.ts` (normalisation de l'adresse gardée et de
+l'adresse pour l'empreinte, tranche de numéros, clés IP, empreinte HMAC, constantes `SIGNUP_LIMITS`). Le masquage des adresses
+dans les journaux est celui de `apps/api/src/common/text.ts` `maskEmail` (une seule fonction pour tout le code). Le test
 `signup-identity.spec.ts` vérifie que `SIGNUP_LIMITS` est **identique** au tableau du §4 : changer une valeur ici sans changer le
 code (ou l'inverse) casse le test.
 
@@ -25,6 +35,11 @@ réelle). Ce document leur sert de référence.
 | F6 | Web `/inscription` (WEB-02) : formulaire, jetons reçus à F3 | jetons en mémoire |
 | F7 | Inscription assistée par un agent (V1, §10) | consentement `channel = agent` |
 | F8 | Purge `accounts:purge-decouverte` : dry-run, préavis (SMS + application), exécution à J+30, restauration par compte | effacement irréversible hors sauvegarde |
+
+Depuis D-13 : F1 devient `POST /v1/auth/register` (mot de passe, lien e-mail, aucun SMS ; I-2) ; F2 et F3 sont remplacés par
+`POST /v1/auth/email/verify {token}`, qui crée le compte et accorde l'essai **sans ouvrir de session** (I-3, I-4) ; F4 devient
+`POST /v1/auth/email/resend {identifier}` (I-5). F5 reste (anciennes applications ; un code ne connecte jamais un compte dont le
+numéro n'est pas prouvé, BE-MDP-08). Les lignes S-01, S-06 à S-08, S-11 à S-13 ci-dessous ne portent plus que sur F5.
 
 ## 2. Hypothèses d'attaquant
 
@@ -60,9 +75,9 @@ pour EF-AUT-01) ; accès root à l'hôte.
 | S-12 | Déni de service (A4) | **Blocage de la connexion d'un éleveur** : 3 demandes F1 avec son numéro (aucun SMS ne part) consomment le compteur `otp:req:<numéro>` partagé (contrat 0.2.1) | **Constat C03** : F1 a ses propres clés (`signup:req:*`) ; seul l'envoi d'un SMS (F2, F4 sms, `otp/request`) incrémente le compteur partagé | BE-01, architecte | 3 F1 avec le numéro d'un compte, puis `otp/request` : code envoyé |
 | S-13 | Déni de service (A4) | Échecs volontaires à F3 pour verrouiller le numéro d'autrui | Accepté (même exposition qu'`otp/verify` aujourd'hui, et ici il faut d'abord prouver une adresse) | — | — |
 | S-14 | Élévation (A3) | Second essai par variante d'adresse (casse, `+`, points Gmail, `googlemail.com`, pleine chasse, IDN, point final) | Empreinte sur `trialEmailKey` (NFKC, minuscules, `+` retiré, règles Gmail, domaine IDNA) ; numéro en E.164 validé par le pack pays | BE-01 (avec `signup-identity.ts`) | Spec livrée (`trialEmailKey`, 9 variantes) ; e2e : second essai refusé (`essai_deja_utilise`) |
-| S-15 | Élévation (A3) | Second essai avec un nouveau numéro **et** une nouvelle adresse | Accepté : il faut une nouvelle carte SIM enregistrée (pièce d'identité exigée par les opérateurs) et la recevoir ; coût de l'essai borné (10 SMS, 1 ferme, 0 caméra) ; suivi par l'alerte de conversion (§4, OPS-02) | — | — |
-| S-16 | Usurpation (A5) | « Griller » l'essai d'autrui en s'inscrivant avec son adresse | Impossible sans le code envoyé à cette adresse (S-06) | — | — |
-| S-17 | Usurpation (A5) | Adresse **non vérifiée** saisie par un tiers sur son propre compte (`users.email`) : le vrai titulaire reçoit 409 SIGNUP-EMAIL-TAKEN | **Constat C06** : une preuve l'emporte sur une saisie non prouvée (adresse détachée de l'autre compte, journal, message à ce compte) ; à trancher | architecte, PO | Q-ESSAI-23 |
+| S-15 | Élévation (A3) | **(révisé D-13)** Essais successifs **pour le prix d'une adresse e-mail** : le numéro n'étant plus prouvé (I-1), chaque nouvelle boîte (Gmail gratuite, ou domaine attrape-tout) plus un numéro quelconque jamais utilisé donne un essai ; la carte SIM n'est plus un coût | **Constat C20** : `trialEmailKey` replie les variantes d'une même boîte (S-14) ; SIG-L07 freine le domaine attrape-tout ; coût de l'essai borné (1 ferme, 0 caméra) ; **aucun SMS sortant vers un numéro non prouvé** (Q-MDP-01), donc le quota de 10 SMS de l'essai n'est pas consommable avant la preuve du numéro ; alerte de conversion inscription → paiement (OPS-02). Abus résiduel accepté tant que l'essai ne coûte que de la capacité | architecte, PO (Q-MDP-01), BE-MDP-07 | e2e : aucun SMS (rappel, avis) vers `phone` d'un compte à `phone_verified_at` nul |
+| S-16 | Usurpation, déni de service (A5) | **(révisé D-13)** Essai d'une victime consommé **avec son numéro** : un tiers s'inscrit avec le numéro d'autrui (non prouvé) et sa propre adresse ; l'empreinte « numéro » de l'essai est écrite, la victime reçoit ensuite 409 SIGNUP-PHONE-TAKEN ou `essai_deja_utilise`, et les SMS du compte du tiers pourraient partir vers elle | **Constat C21** : tant que `phone_verified_at` est nul, **l'empreinte d'essai n'est écrite que pour l'adresse** (l'empreinte du numéro l'est à la preuve du numéro) ; un numéro non prouvé ne bloque pas une personne qui le prouve (même règle que S-17 : la preuve l'emporte) ; aucun SMS vers un numéro non prouvé ; d'ici là, passage par le support (Q-MDP-01) | architecte, PO (Q-MDP-01), BE-MDP-07 | e2e : inscription avec le numéro d'un tiers, puis inscription du vrai titulaire : essai accordé |
+| S-17 | Usurpation (A5) | Adresse **non vérifiée** saisie par un tiers sur son propre compte (`users.email`) : le vrai titulaire reçoit 409 SIGNUP-EMAIL-TAKEN | **Constat C06** : une preuve l'emporte sur une saisie non prouvée (adresse détachée de l'autre compte, journal, message à ce compte) ; conservé par D-13 (I-8, au clic du lien) | architecte, PO | Q-SEC01-02 |
 | S-18 | Usurpation (A5) | Faux e-mails « RecallFarm » (hameçonnage du code) | SPF, DKIM (Postmark), DMARC `p=none` avec rapports puis `quarantine` puis `reject` ; e-mails **texte seul, sans lien** autre que `https://recallfarm.com` ; texte « RecallFarm ne vous demandera jamais ce code » (e-mail et SMS) | OPS-01, MP-03 | Contrôle DNS (dig) ; gabarits relus par SEC-02 |
 | S-19 | Altération (A5) | Injection d'en-tête ou de HTML dans l'e-mail par `full_name` | `full_name` jamais dans un en-tête ni dans le corps des e-mails de code ; corps texte seul (`TextBody`) | IN-01, IN-02 | Spec de l'adaptateur |
 | S-20 | Divulgation (A6) | Vol des jetons sur le web | **Jetons en mémoire seulement**, jamais `localStorage`/`sessionStorage`/cookie lisible ; P1.4 : rien à garder après l'écran de fin, le jeton de rafraîchissement est révoqué (`POST /auth/logout`) une fois l'écran de fin affiché (constat C15) ; aucun script tiers sur `/inscription` ; CSP actuelle (`script-src 'self'`, `frame-ancestors 'none'`) gardée | WEB-02 | Vitest : aucun accès au stockage ; Playwright : `localStorage` vide après F3 |
@@ -80,39 +95,55 @@ travail coûteux ; l'IP est `req.ip` (proxy de confiance) passée par `ipRateKey
 `phoneRangeKey`. « Adresse IP » = IPv4 entière ou **/64 IPv6** ; « préfixe » = **/24 IPv4** ou **/48 IPv6**. Colonnes : seuil, fenêtre en
 secondes.
 
-| ID | Clé (`SIGNUP_LIMITS`) | Seuil | Fenêtre (s) | Portée | Où |
-|---|---|---|---|---|---|
-| SIG-L01 | `req_per_phone_15m` | 3 | 900 | demandes F1 par numéro (clé propre à l'inscription) | F1 |
-| SIG-L02 | `req_per_phone_24h` | 6 | 86400 | demandes F1 par numéro | F1 |
-| SIG-L03 | `req_per_phone_range_1h` | 10 | 3600 | demandes F1 par tranche (E.164 sans les 3 derniers chiffres) | F1 |
-| SIG-L04 | `req_per_phone_range_24h` | 30 | 86400 | demandes F1 par tranche | F1 |
-| SIG-L05 | `req_per_email_15m` | 3 | 900 | e-mails de code par adresse normalisée (F1 + renvois e-mail) | F1, F4 |
-| SIG-L06 | `req_per_email_24h` | 6 | 86400 | e-mails de code par adresse normalisée | F1, F4 |
-| SIG-L07 | `req_per_email_domain_1h` | 20 | 3600 | demandes par domaine e-mail, sauf grands fournisseurs (`SIGNUP_EMAIL_DOMAIN_EXEMPT`, défaut : gmail.com, yahoo.com, yahoo.fr, outlook.com, outlook.fr, hotmail.com, hotmail.fr, live.com, icloud.com) | F1 |
-| SIG-L08 | `req_per_ip_1h` | 10 | 3600 | demandes F1 par adresse IP | F1 |
-| SIG-L09 | `req_per_ip_24h` | 30 | 86400 | demandes F1 par adresse IP | F1 |
-| SIG-L10 | `req_per_ip_prefix_1h` | 60 | 3600 | demandes F1 par préfixe (CGNAT des opérateurs) | F1 |
-| SIG-L11 | `req_per_ip_prefix_24h` | 300 | 86400 | demandes F1 par préfixe | F1 |
-| SIG-L12 | `email_daily_budget` | 2000 | 86400 | e-mails d'inscription, tous comptes (`SIGNUP_EMAIL_DAILY_CAP`) ; au-delà : 429 pour tous à F1 | F1, F4 |
-| SIG-L13 | `sms_per_phone_15m` | 3 | 900 | SMS réellement envoyés par numéro, **compteur partagé** avec `otp/request` (valeur actuelle `OTP_MAX_PER_WINDOW`) | F2, F4, F5 |
-| SIG-L14 | `sms_per_phone_24h` | 10 | 86400 | idem sur 24 h (valeur actuelle `OTP_MAX_REQUESTS_PER_DAY`) | F2, F4, F5 |
-| SIG-L15 | `sms_per_phone_range_1h` | 10 | 3600 | SMS d'inscription par tranche | F2, F4 |
-| SIG-L16 | `sms_per_ip_1h` | 10 | 3600 | SMS d'inscription par adresse IP | F2, F4 |
-| SIG-L17 | `sms_per_ip_prefix_1h` | 60 | 3600 | SMS d'inscription par préfixe | F2, F4 |
-| SIG-L18 | `sms_hourly_budget` | 150 | 3600 | SMS d'inscription, tous comptes (`SIGNUP_SMS_HOURLY_CAP`) | F2, F4 |
-| SIG-L19 | `sms_daily_budget` | 600 | 86400 | SMS d'inscription, tous comptes (`SIGNUP_SMS_DAILY_CAP`) ; alerte à 80 % (480) ; au-delà : 429 pour tous à F2 | F2, F4 |
-| SIG-L20 | `otp_new_number_sms_daily_budget` | 600 | 86400 | SMS de `otp/request` vers un numéro **sans compte** (`OTP_NEW_NUMBER_SMS_DAILY_CAP`) ; au-delà : code leurre, même réponse | F5 |
-| SIG-L21 | `code_ttl` | 1 | 600 | durée de vie d'un code e-mail ou SMS (RG-AUT-01) | F1 à F4 |
-| SIG-L22 | `code_fails_per_step` | 5 | 600 | échecs par étape et par demande, puis demande close (SIGNUP-EXPIRED) | F2, F3 |
-| SIG-L23 | `verify_per_phone_24h` | 30 | 86400 | vérifications par numéro, **partagé** avec `otp/verify` (`OTP_MAX_VERIFY_PER_DAY`) + verrou progressif `OTP_LOCK_*` | F3, F5 |
-| SIG-L24 | `verify_per_email_24h` | 30 | 86400 | vérifications du code e-mail par adresse normalisée | F2 |
-| SIG-L25 | `verify_fails_per_ip_1h` | 30 | 3600 | échecs de code d'inscription par adresse IP (clé propre, plus stricte que `OTP_IP_MAX_FAILS` = 100) | F2, F3 |
-| SIG-L26 | `resend_cooldown` | 1 | 60 | un renvoi par canal par minute | F4 |
-| SIG-L27 | `resends_per_channel` | 3 | 86400 | renvois par canal et par demande | F4 |
-| SIG-L28 | `signup_request_life` | 1 | 86400 | demande purgée 24 h après sa création (codes, adresse, numéro, nom, choix de consentement) | F1 |
-| SIG-L29 | `assisted_per_agent_1h` | 10 | 3600 | inscriptions assistées par agent (V1, §10) | F7 |
-| SIG-L30 | `assisted_per_agent_24h` | 30 | 86400 | inscriptions assistées par agent | F7 |
-| SIG-L31 | `assisted_per_organisation_24h` | 200 | 86400 | inscriptions assistées par organisation | F7 |
+| ID | Clé (`SIGNUP_LIMITS`) | Seuil | Fenêtre (s) | Portée | Où | Statut D-13 |
+|---|---|---|---|---|---|---|
+| SIG-L01 | `req_per_phone_15m` | 3 | 900 | demandes F1 par numéro (clé propre à l'inscription) | F1 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L02 | `req_per_phone_24h` | 6 | 86400 | demandes F1 par numéro | F1 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L03 | `req_per_phone_range_1h` | 10 | 3600 | demandes F1 par tranche (E.164 sans les 3 derniers chiffres) | F1 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L04 | `req_per_phone_range_24h` | 30 | 86400 | demandes F1 par tranche | F1 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L05 | `req_per_email_15m` | 3 | 900 | e-mails de code par adresse normalisée (F1 + renvois e-mail) | F1, F4 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L06 | `req_per_email_24h` | 6 | 86400 | e-mails de code par adresse normalisée | F1, F4 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L07 | `req_per_email_domain_1h` | 20 | 3600 | demandes par domaine e-mail, sauf grands fournisseurs (`SIGNUP_EMAIL_DOMAIN_EXEMPT`, défaut : gmail.com, yahoo.com, yahoo.fr, outlook.com, outlook.fr, hotmail.com, hotmail.fr, live.com, icloud.com) | F1 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L08 | `req_per_ip_1h` | 10 | 3600 | demandes F1 par adresse IP | F1 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L09 | `req_per_ip_24h` | 30 | 86400 | demandes F1 par adresse IP | F1 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L10 | `req_per_ip_prefix_1h` | 60 | 3600 | demandes F1 par préfixe (CGNAT des opérateurs) | F1 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L11 | `req_per_ip_prefix_24h` | 300 | 86400 | demandes F1 par préfixe | F1 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L12 | `email_daily_budget` | 2000 | 86400 | e-mails d'inscription, tous comptes (`SIGNUP_EMAIL_DAILY_CAP`) ; au-delà : 429 pour tous à F1 | F1, F4 | en vigueur sur `register` (I-7, AUTH-L08) |
+| SIG-L13 | `sms_per_phone_15m` | 3 | 900 | SMS réellement envoyés par numéro, **compteur partagé** avec `otp/request` (valeur actuelle `OTP_MAX_PER_WINDOW`) | F2, F4, F5 | sans objet (aucun SMS à l'inscription, I-7) |
+| SIG-L14 | `sms_per_phone_24h` | 10 | 86400 | idem sur 24 h (valeur actuelle `OTP_MAX_REQUESTS_PER_DAY`) | F2, F4, F5 | sans objet (aucun SMS à l'inscription, I-7) |
+| SIG-L15 | `sms_per_phone_range_1h` | 10 | 3600 | SMS d'inscription par tranche | F2, F4 | sans objet (aucun SMS à l'inscription, I-7) |
+| SIG-L16 | `sms_per_ip_1h` | 10 | 3600 | SMS d'inscription par adresse IP | F2, F4 | sans objet (aucun SMS à l'inscription, I-7) |
+| SIG-L17 | `sms_per_ip_prefix_1h` | 60 | 3600 | SMS d'inscription par préfixe | F2, F4 | sans objet (aucun SMS à l'inscription, I-7) |
+| SIG-L18 | `sms_hourly_budget` | 150 | 3600 | SMS d'inscription, tous comptes (`SIGNUP_SMS_HOURLY_CAP`) | F2, F4 | sans objet (aucun SMS à l'inscription, I-7) |
+| SIG-L19 | `sms_daily_budget` | 600 | 86400 | SMS d'inscription, tous comptes (`SIGNUP_SMS_DAILY_CAP`) ; alerte à 80 % (480) ; au-delà : 429 pour tous à F2 | F2, F4 | sans objet (aucun SMS à l'inscription, I-7) |
+| SIG-L20 | `otp_new_number_sms_daily_budget` | 600 | 86400 | SMS de `otp/request` vers un numéro **sans compte** (`OTP_NEW_NUMBER_SMS_DAILY_CAP`) ; au-delà : code leurre, même réponse | F5 | **en vigueur** (`otp/request`, implémenté par 0bbb10d) |
+| SIG-L21 | `code_ttl` | 1 | 600 | durée de vie d'un code e-mail ou SMS (RG-AUT-01) | F1 à F4 | à revoir : lien de 24 h (I-6) |
+| SIG-L22 | `code_fails_per_step` | 5 | 600 | échecs par étape et par demande, puis demande close (SIGNUP-EXPIRED) | F2, F3 | sans objet (plus de code, I-6, I-7 ; liens invalides : AUTH-L09) |
+| SIG-L23 | `verify_per_phone_24h` | 30 | 86400 | vérifications par numéro, **partagé** avec `otp/verify` (`OTP_MAX_VERIFY_PER_DAY`) + verrou progressif `OTP_LOCK_*` | F3, F5 | sans objet (plus de code, I-6, I-7 ; liens invalides : AUTH-L09) |
+| SIG-L24 | `verify_per_email_24h` | 30 | 86400 | vérifications du code e-mail par adresse normalisée | F2 | sans objet (plus de code, I-6, I-7 ; liens invalides : AUTH-L09) |
+| SIG-L25 | `verify_fails_per_ip_1h` | 30 | 3600 | échecs de code d'inscription par adresse IP (clé propre, plus stricte que `OTP_IP_MAX_FAILS` = 100) | F2, F3 | sans objet (plus de code, I-6, I-7 ; liens invalides : AUTH-L09) |
+| SIG-L26 | `resend_cooldown` | 1 | 60 | un renvoi par canal par minute | F4 | à revoir : renvoi par identifiant (I-5, AUTH-L07) |
+| SIG-L27 | `resends_per_channel` | 3 | 86400 | renvois par canal et par demande | F4 | à revoir : renvoi par identifiant (I-5, AUTH-L07) |
+| SIG-L28 | `signup_request_life` | 1 | 86400 | demande purgée 24 h après sa création (codes, adresse, numéro, nom, choix de consentement) | F1 | en vigueur (purge à 24 h inchangée, I-10) |
+| SIG-L29 | `assisted_per_agent_1h` | 10 | 3600 | inscriptions assistées par agent (V1, §10) | F7 | inchangé (V1, §10) |
+| SIG-L30 | `assisted_per_agent_24h` | 30 | 86400 | inscriptions assistées par agent | F7 | inchangé (V1, §10) |
+| SIG-L31 | `assisted_per_organisation_24h` | 200 | 86400 | inscriptions assistées par organisation | F7 | inchangé (V1, §10) |
+
+Statut D-13 (dernière colonne, la spec ne lit que les 4 premières) : « sans objet » = la clé reste dans `SIGNUP_LIMITS` tant que
+le tableau et le code doivent rester égaux, mais aucune route d'inscription ne l'applique plus ; SIG-L13 et L14 continuent de
+valoir pour `otp/request` sous leurs noms actuels (`OTP_MAX_PER_WINDOW`, `OTP_MAX_REQUESTS_PER_DAY`). « À revoir » = valeur à
+remplacer par celle du contrat `auth-mot-de-passe.openapi.json` lors de la contractualisation de `register` (demande SEC-01-R1).
+
+Tranche de numéros (`phoneRangeKey`, E.164 sans ses **3** derniers chiffres, soit 1 000 numéros voisins) :
+- faux positifs : des cartes SIM achetées ensemble (famille, coopérative, flotte d'entreprise) tombent souvent dans la même
+  tranche ; 10 demandes/heure et 30/jour par tranche (SIG-L03, L04) laissent une session de groupe passer, une campagne de
+  masse sur des SIM d'un même lot non ;
+- faux négatifs : un attaquant qui contrôle des numéros dispersés sur plusieurs tranches n'est pas freiné ; **depuis D-13,
+  le numéro n'est plus prouvé** : l'attaquant choisit librement des numéros dans des tranches différentes, la clé de tranche
+  ne freine plus que les scripts naïfs (numéros consécutifs). Les clés par adresse, domaine, IP et préfixe portent désormais
+  l'essentiel de la protection de `register` ;
+- 3 chiffres plutôt que 2 ou 4 : 100 numéros seraient contournés trop vite, 10 000 regrouperaient des abonnés sans lien (les
+  opérateurs attribuent par blocs). Valeur de configuration à ajuster sur les mesures du pilote.
 
 Justification des chiffres :
 - **Budget SMS** : estimation de 150 inscriptions/jour (ADR-018) ; un parcours réussi coûte 1 SMS, au plus 4 avec les renvois.
@@ -148,8 +179,22 @@ Passerelle (OPS-01) : `location ~ ^/v1/auth/signup` avec la zone `otp_per_ip` (6
 ## 6. Essai unique : normalisation, empreintes, poivre
 
 - Numéro : E.164 après `normalisePhone` avec le bloc `phone` du pack pays (longueur nationale contrôlée).
-- Adresse : `trialEmailKey` (code livré) pour l'empreinte et les compteurs ; `normaliseEmail` pour l'adresse gardée (index
-  `lower(email)`) qui garde points et sous-adresse.
+- Numéro **non prouvé** (D-13, Q-MDP-01) : l'empreinte « numéro » n'est écrite qu'à la preuve du numéro (constat C21, S-16).
+- Adresse : `normaliseEmail` d'abord, pour l'adresse gardée (index `lower(email)`, points et sous-adresse gardés) ; depuis la
+  revue SEC-01 (M2) elle applique la règle ASCII de `users.email` (`common/text.ts` `isEmailAddress`) et renvoie `null` pour une
+  adresse accentuée, IDN, en pleine chasse ou mal formée : **refus 400 avant tout compteur ou empreinte**. Puis `trialEmailKey`
+  pour l'empreinte et les compteurs. Effet sur `trialEmailKey` : son code est inchangé ; sur une adresse acceptée par
+  `normaliseEmail` (ASCII), ses replis NFKC et IDN n'agissent plus et ne restent qu'en défense en profondeur (clé d'un compteur
+  calculée sur la saisie brute, autre appelant).
+- Limites connues de `trialEmailKey` (à accepter ou à corriger par configuration, jamais par une règle de pays dans le code) :
+  - faux positifs (deux personnes, une seule clé, second essai refusé à tort ; recours : support) : un domaine où `+` n'est pas
+    une sous-adresse mais un caractère d'un nom de boîte distinct (`a+b@x` et `a@x` sont deux personnes) ; rare ;
+  - faux négatifs (une personne, plusieurs clés) : Google Workspace sur un domaine propre (les points y comptent pour nous mais
+    pas pour Google) ; les séparateurs autres que `+` (Yahoo `-`, adresses jetables Fastmail ou iCloud « masquer mon
+    adresse ») ; les domaines attrape-tout (chaque adresse est une boîte : freinés par SIG-L07, non repliés) ; les alias de
+    domaine d'un même fournisseur (`outlook.com`, `hotmail.fr`, `live.com` restent distincts). Depuis D-13, l'essai coûte une
+    adresse e-mail (C20) : ces faux négatifs comptent davantage ; une liste de domaines repliés pourrait venir du pack global
+    plus tard (décision architecte).
 - Empreinte : `trialFingerprint(type, valeur, poivre)` = HMAC-SHA256, préfixe d'usage `rf-trial-v1`, poivre ≥ 32 octets
   (`TRIAL_HASH_PEPPER`), identifiant de clé `hash_key_id`. Rotation : vérifier avec toutes les clés actives, écrire avec la
   courante ; une ancienne clé reste active tant qu'une empreinte la cite (≤ 24 mois, §12).
@@ -200,7 +245,7 @@ Spécification de la route V1 (à contractualiser par l'architecte) : `POST /v1/
 - authentifiée : rôle `agent` avec une adhésion **active** à une organisation ; limites **par agent et par organisation**
   (SIG-L29 à L31), jamais par IP ; les SMS comptent dans le budget global (SIG-L18, L19) ;
 - l'éleveur prouve son numéro : code SMS reçu sur **son** téléphone et saisi devant l'agent ; e-mail facultatif (beaucoup
-  d'éleveurs n'en ont pas ; écart à D-11 point 1 à faire valider par le PO) ; l'essai est alors ancré sur le numéro seul ;
+  d'éleveurs n'en ont pas ; écart à D-11 point 1 à faire valider par le PO, Q-SEC01-05) ; l'essai est alors ancré sur le numéro seul ;
 - consentements recueillis par l'agent : `channel = agent`, puis **SMS de confirmation** à l'éleveur (EF-CON-05) avec le moyen
   de retirer ; CGU lues ou expliquées (case cochée par l'agent avec mention « expliqué par l'agent ») ;
 - **aucun jeton de l'éleveur n'est rendu à l'agent** ; l'éleveur se connecte lui-même (application ou USSD) ; l'agent n'obtient
@@ -239,14 +284,14 @@ confirmer par le DPO ou un juriste** avant la mise en production (SEC-02).
    Une empreinte poivrée reste une donnée personnelle pseudonymisée : elle entre au registre des traitements (EF-CMP-01).
 4. **Transferts hors du pays** : Postmark traite les adresses e-mail et les codes aux États-Unis. La loi exige une autorisation
    préalable de transfert (dossier 15 §4, EF-CMP-03) — **constat C02, bloquant pour l'envoi d'e-mails réels**, non pour
-   l'intégration du code (aucun e-mail réel sans accord du PO, D-11 point 8). Vérifier aussi la localisation de MboaSMS.
+   l'intégration du code (aucun e-mail réel sans accord du PO, D-11 point 8). Vérifier aussi la localisation de MboaSMS (Q-SEC01-03).
 5. **Préavis de 30 jours** (D-11 point 10) : conforme à l'esprit de la loi (information préalable, droit à la portabilité par
    l'export) ; le préavis est un message de service, pas de la prospection : la mention de l'essai reste informative (« pour
    garder vos données ») ; il est envoyé même sans consentement `messages_sms` (information contractuelle), une seule fois par SMS
    et affiché à chaque ouverture de l'application pendant la fenêtre.
 6. **Sauvegarde gardée 35 jours** (Q-ESSAI-19) : acceptable si chiffrée, accès restreint, détruite à l'échéance avec preuve,
    jamais restaurée en production sans rejouer les effacements (P-07), et mentionnée dans la politique de confidentialité.
-7. **Mineurs (Q-ESSAI-12)** : voir §14.
+7. **Mineurs (Q-ESSAI-12)** : voir §14 et Q-SEC01-04.
 8. **Notification de violation** (EF-CMP-05) : les tables `signup_requests` (numéro, adresse en clair) et `trial_grants` entrent
    dans le périmètre de la procédure.
 
@@ -254,12 +299,12 @@ confirmer par le DPO ou un juriste** avant la mise en production (SEC-02).
 
 | Donnée | Où | Contenu | Conservation | Porteur |
 |---|---|---|---|---|
-| Demande d'inscription | `signup_requests` | numéro, adresse, nom facultatif, langue, choix de consentement, empreintes HMAC des codes, compteurs | **24 h** après création (purge), même si le compte est créé | DI-01, BE-01 |
+| Demande d'inscription | `signup_requests` | numéro, adresse, nom facultatif, langue, choix de consentement, haché du mot de passe (`password_hash`, D-13 I-10 ; colonnes de codes inutilisées), compteurs | **24 h** après création (purge), même si le compte est créé ; le haché du mot de passe ne survit pas à la demande | DI-01, BE-01, BE-MDP-07 |
 | Compteurs | Redis | clés par numéro, tranche, adresse normalisée, IP, préfixe | durée de la fenêtre (≤ 24 h) ; recommandé : clés hachées pour l'adresse et le numéro (constat C19) | BE-01 |
-| Empreintes d'essai | `trial_grants` | empreintes HMAC, `hash_key_id`, `user_id`, dates | **24 mois** après la plus tardive de : fin de l'essai, suppression du compte ; purge périodique | DI-01, BE-01 |
-| Journal des e-mails | `outbound_emails` | destinataire, gabarit, statut, id fournisseur ; **jamais le corps d'un code** | destinataire anonymisé à la suppression du compte et à 24 mois (comme `outbound_messages`) ; **30 jours** si la demande n'a jamais créé de compte (constat C18) | DI-01, IN-01, BE-06 |
+| Empreintes d'essai | `trial_grants` | empreintes HMAC, `hash_key_id`, `user_id`, dates ; empreinte du numéro seulement après sa preuve (C21) | **24 mois** après la plus tardive de : fin de l'essai, suppression du compte ; purge périodique | DI-01, BE-01 |
+| Journal des e-mails | `outbound_emails` | destinataire, gabarit, statut, id fournisseur ; **jamais de secret** (code, lien de confirmation ou de réinitialisation : `body` NULL) | **90 jours après `queued_at`**, puis purge de la ligne ; exception : avis de préavis de purge gardés **12 mois** (Q-ESSAI-22, tranchée par le PO le 2026-12-08) ; destinataire anonymisé plus tôt à la suppression du compte (EF-CON-04) | DI-01, IN-01, BE-06 |
 | Journal des SMS | `outbound_messages` | existant (`sensitive` : corps non gardé pour les codes) | existant (24 mois, effacement EF-CON-04) | — |
-| Journaux applicatifs | Loki | numéro masqué (`maskPhone`), adresse masquée (`maskEmail`), id de demande | rétention Loki existante | BE-01 |
+| Journaux applicatifs | Loki | numéro masqué (`maskPhone`), adresse masquée par `apps/api/src/common/text.ts` `maskEmail` (« s\*\*\*@g\*\*\*.com »), id de demande ; jamais de lien ni de mot de passe | rétention Loki existante | BE-01 |
 | Purge | `account_purge_runs`, `account_purge_items` | identifiants, motifs, dates, références | durée du registre des traitements (preuve d'effacement), sans donnée personnelle | DI-02 |
 | Sauvegarde dédiée | pgBackRest | base complète | **35 jours** puis destruction journalisée | OPS-05 |
 
@@ -277,7 +322,7 @@ adresse), `outbound_emails` (destinataire), et **garder** `trial_grants` (sans `
   Motifs : le public est adulte (éleveurs, paiement mobile money qui exige un titulaire majeur) ; ne collecter aucune date de
   naissance (minimisation) ; un âge chiffré « 18 » serait faux si la majorité civile applicable diffère (au Cameroun, elle serait
   de 21 ans selon le droit civil hérité : **à confirmer par le juriste**) et dépend du pays — si un seuil devient nécessaire, il
-  viendra du pack pays, jamais du code. Nouvelle version du texte CGU (consentement versionné), à valider par SEC-02 et le PO.
+  viendra du pack pays, jamais du code. Nouvelle version du texte CGU (consentement versionné), à valider par SEC-02 et le PO (Q-SEC01-04).
 - **Q-ESSAI-16 (suppression = effacement EF-CON-04)** : **d'accord**. Conditions : l'anonymisation est irréversible (aucune
   table de correspondance gardée hors de la sauvegarde de 35 jours) ; le préavis de 30 jours tient lieu de délai de rétractation
   d'EF-CON-04 ; les journaux anonymisés et les certificats QR restent vérifiables **sans** nom ni numéro du propriétaire (à
@@ -290,7 +335,7 @@ adresse), `outbound_emails` (destinataire), et **garder** `trial_grants` (sans `
 - **Q-ESSAI-21 (inscription ou paiement pendant le préavis)** : **d'accord** ; deux ajouts : (1) tout signe d'activité retenu par
   la spécification est relu **dans** la transaction d'effacement (déjà prévu) ; (2) **un éleveur Découverte sans e-mail n'a
   aujourd'hui que le paiement pour garder ses données** (l'inscription du site exige une adresse ; le mobile n'accorde l'essai qu'à
-  la création d'un compte) : proposer l'essai **en un geste dans l'application**, numéro déjà prouvé (constat C10, Q-ESSAI-22).
+  la création d'un compte) : proposer l'essai **en un geste dans l'application**, numéro déjà prouvé (constat C10, Q-SEC01-01 ; route `POST /v1/me/trial`, maintenue par D-13 I-13).
 
 ## 15. Constats classés
 
@@ -298,16 +343,16 @@ Critique ou élevé = intégration bloquée de la tâche porteuse tant que la pa
 
 | ID | Gravité | Constat | Parade | Porteur | Bloque |
 |---|---|---|---|---|---|
-| C01 | **Élevé** | `POST /v1/auth/otp/request` envoie un vrai SMS à tout numéro d'un pays servi, compte ou non (`auth.service.ts` `requestOtp`), sans budget global ; seules limites : par numéro et 10/min/IP (Nest), 6/min/IP (nginx) : le budget d'inscription (SIG-L19) serait contourné par cette route | SIG-L20 (code leurre au-delà, réponse identique) ; limites par IP et préfixe sur `otp/request` (SIG-L08 à L11 sur clés `otp:`) | BE-01 | Intégration de BE-01 ; mise en ligne |
-| C02 | **Élevé** | Postmark (États-Unis) reçoit adresses et codes : transfert hors du Cameroun soumis à autorisation préalable (loi 2024/017, EF-CMP-03) | Autorisation de transfert (ou fournisseur hébergé au pays) avant tout e-mail réel ; e-mails minimaux (§7) | PO, DPO | **Envoi d'e-mails réels** (pas l'intégration du code) |
-| C03 | Moyen | Contrat 0.2.1 : compteur par numéro de F1 partagé avec `otp/request` : 3 inscriptions forgées bloquent 15 min la connexion d'un éleveur sans qu'aucun SMS ne parte | Clés propres à F1 ; seul un SMS envoyé compte dans le compteur partagé (SIG-L13, L14) | architecte, BE-01 | — |
+| C01 | **Élevé** | `POST /v1/auth/otp/request` envoie un vrai SMS à tout numéro d'un pays servi, compte ou non (`auth.service.ts` `requestOtp`), sans budget global ; seules limites : par numéro et 10/min/IP (Nest), 6/min/IP (nginx) : le budget d'inscription (SIG-L19) serait contourné par cette route | SIG-L20 (code leurre au-delà, réponse identique) ; limites par IP et préfixe sur `otp/request` (SIG-L08 à L11 sur clés `otp:`) | BE-01 | Intégration de BE-01 ; mise en ligne ; **SIG-L20 livré par 0bbb10d** (`otp-abuse.ts`), reste à vérifier en recette |
+| C02 | **Élevé** | Postmark (États-Unis) reçoit adresses et codes : transfert hors du Cameroun soumis à autorisation préalable (loi 2024/017, EF-CMP-03) | Autorisation de transfert (ou fournisseur hébergé au pays) avant tout e-mail réel ; e-mails minimaux (§7) | PO, DPO (Q-SEC01-03) | **Envoi d'e-mails réels** (pas l'intégration du code) |
+| C03 | Moyen | Contrat 0.2.1 : compteur par numéro de F1 partagé avec `otp/request` : 3 inscriptions forgées bloquent 15 min la connexion d'un éleveur sans qu'aucun SMS ne parte | Clés propres à F1 ; seul un SMS envoyé compte dans le compteur partagé (SIG-L13, L14) | architecte, BE-01 | — ; **sans objet depuis D-13** (`register` n'envoie aucun SMS) |
 | C04 | Moyen | IPv4 mappée (`::ffff:a.b.c.d`) : un /64 calculé dessus met tout IPv4 dans le même seau (blocage général à 60/h) | `ipRateKeys` (livré, testé) obligatoire pour toute clé IP | BE-01 | — |
 | C05 | Moyen | Valeurs 0.2.1 inadaptées au CGNAT (/24 à 30/h) et à IPv6 (/64 traité comme préfixe) | SIG-L08 à L11 (/64 = adresse, /48 = préfixe, 60/h) | architecte | — |
-| C06 | Moyen | Adresse non vérifiée d'un autre compte : le vrai titulaire reçoit SIGNUP-EMAIL-TAKEN (squattage) | Preuve > saisie non prouvée ; à trancher | architecte, PO | — (Q-ESSAI-23) |
+| C06 | Moyen | Adresse non vérifiée d'un autre compte : le vrai titulaire reçoit SIGNUP-EMAIL-TAKEN (squattage) | Preuve > saisie non prouvée ; conservé par D-13 (I-8) | architecte, PO | — (Q-SEC01-02) |
 | C07 | Moyen | Course sur le compteur d'essais (`verifyOtp` lit puis `save`) : plus de 5 essais par code en parallèle ; borné aujourd'hui par `otp:verday` (30/jour, `INCR` atomique) | Compteurs atomiques et consommation atomique pour l'inscription (S-07, S-08) ; corriger aussi `verifyOtp`/`confirmOtp` | BE-01 | — |
 | C08 | Moyen | Préavis vers des numéros recyclés : un lien d'export porteur d'un jeton livrerait les données | Lien sans jeton, connexion par code ; texte sans donnée | BB-04, DI-02 | Exécution réelle de la purge |
 | C09 | Moyen | Restauration de production ≤ 35 jours : comptes effacés ressuscités | Rejeu des effacements après restauration (runbook) | OPS-05, DI-02 | Exécution réelle de la purge |
-| C10 | Moyen | Éleveur Découverte actif sans e-mail : aucun chemin d'essai pour garder ses données | Essai en un geste dans l'application pendant le préavis | PO (Q-ESSAI-22) | Préavis |
+| C10 | Moyen | Éleveur Découverte actif sans e-mail : aucun chemin d'essai pour garder ses données | Essai en un geste dans l'application pendant le préavis | PO (Q-SEC01-01) | Préavis |
 | C11 | Moyen | Préavis de masse (estimation 35 700 SMS) et vague d'inscriptions : budget de 600/jour dépassé, inscriptions bloquées | Vagues ≤ 3 000/jour, budget du préavis séparé, budget d'inscription relevé pendant la fenêtre | BB-04, OPS-03 | Préavis |
 | C12 | Faible | Codes OTP hachés avec `JWT_ACCESS_SECRET` (`auth.service.ts` `hash`) : un secret, deux usages ; une rotation JWT invalide les codes en vol | Clé dérivée dédiée (HKDF, étiquette `rf-signup-code-v1`) pour les codes d'inscription | BE-01 | — |
 | C13 | Faible | `confirmOtp` (suppression du compte) appelé sans IP (`users.controller.ts`) : pas de plafond d'échecs par IP | Passer `req.ip` | backend-elevage | — |
@@ -315,8 +360,10 @@ Critique ou élevé = intégration bloquée de la tâche porteuse tant que la pa
 | C15 | Faible | Jeton de rafraîchissement de 30 jours émis au web sans usage en P1.4 | Révocation après l'écran de fin | WEB-02 | — |
 | C16 | Faible | Passerelle : aucune `limit_req` sur `/v1/auth/signup*` (seulement la zone générale 20 r/s) | Zone `otp_per_ip` | OPS-01 | — |
 | C17 | Faible | Spécification de purge : audit sans identité de l'opérateur | `operator_ref` dans `audit.fields` | architecte | — |
-| C18 | Faible | Destinataires des e-mails de demandes jamais abouties gardés 24 mois | 30 jours | DI-01, IN-01 | — |
+| C18 | Faible | Destinataires des e-mails de demandes jamais abouties gardés 24 mois | **Clos** : toutes les lignes d'`outbound_emails` purgées 90 jours après `queued_at`, avis de préavis 12 mois (PO, 2026-12-08, Q-ESSAI-22) | DI-01, IN-01 | — |
 | C19 | Info | Clés Redis en clair (numéro, adresse) | Clés HMAC (même poivre ou clé dérivée) | BE-01 | — |
+| C20 | Moyen | D-13 : numéro non prouvé, l'essai ne coûte plus qu'une adresse e-mail (S-15) | Aucun SMS vers un numéro non prouvé ; `trialEmailKey` ; SIG-L07 ; alerte de conversion ; abus résiduel accepté tant que l'essai ne coûte que de la capacité | architecte, PO (Q-MDP-01), BE-MDP-07 | — |
+| C21 | Moyen | D-13 : l'empreinte du numéro d'une victime, posée par un tiers, lui refuse l'essai ou l'inscription (S-16) | Empreinte du numéro écrite à la preuve du numéro seulement ; la preuve l'emporte sur un numéro non prouvé ; support en attendant | architecte, PO (Q-MDP-01), BE-MDP-07 | — |
 
 ## 16. Tests négatifs attendus (BE-01, QA-01, DI-02, QA-05)
 
