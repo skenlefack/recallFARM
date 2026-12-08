@@ -21,7 +21,8 @@ function build() {
     },
   };
   const userRepo = { findOne: async () => null, create: (u: Partial<User>) => ({ ...u }), save: async (u: Partial<User>) => ({ ...u, id: 'u1' }) };
-  const ds = { getRepository: (e: unknown) => (e === OtpCode ? otpRepo : userRepo) };
+  const repoOf = (e: unknown) => (e === OtpCode ? otpRepo : userRepo);
+  const ds = { getRepository: repoOf, transaction: async (fn: (em: unknown) => Promise<unknown>) => fn({ getRepository: repoOf }) };
   const params = { countryOfPhone: async () => 'CM', resolveBase: async () => ({}), template: () => null };
   const messaging = { send: async () => undefined };
   const tokens = { signAccess: async () => 'a', signRefresh: async () => ({ token: 'r', jti: 'j', expiresAt: new Date() }), accessTtlS: () => 900 };

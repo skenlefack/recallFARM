@@ -9,7 +9,10 @@ import { join, relative, sep } from 'path';
  * The future sign-up service (BB-01) writes `signup_requests.email_verified_at`, which carries the same name: it must be listed in ALLOWED_WRITERS too
  * (with its reason), the scan cannot tell the two tables apart.
  */
-const ALLOWED_WRITERS: readonly string[] = [];
+const ALLOWED_WRITERS: readonly string[] = [
+  // BE-MDP-07 : POST /auth/email/verify (purpose email_verify) ecrit users.email_verified_at a la creation du compte ET signup_requests.email_verified_at.
+  'users/signup.service.ts',
+];
 
 /** A write: a SET clause naming the column, an assignment (`x.email_verified_at = ...`, not `==`), or an object property given a date. */
 export const WRITE_RE = new RegExp(

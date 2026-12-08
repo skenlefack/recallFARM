@@ -5,8 +5,6 @@
  *
  * L'essai (startTrial, BB-01) est un DOUBLE DE TEST branche sur SignupService / AuthService : il ecrit une ligne `trial_grants` dans la
  * transaction de l'appelant (preuve d'atomicite), avec une empreinte par identifiant PROUVE seulement (x-trial-start.fingerprints).
- * Les colonnes de la migration 028 (DI-03, signup_requests.password_hash, trial_grants nullables) sont posees par `ensureMigration028` quand
- * la base de test ne les a pas encore ; elles sont un no-op des que la migration est fusionnee.
  */
 import { createHash, randomUUID } from 'crypto';
 import { mkdtempSync } from 'fs';
@@ -123,13 +121,6 @@ const fakeTrial = {
   },
 };
 
-/** Colonnes de la migration 028 (DI-03) : posees pour la base de test tant que la migration n'est pas fusionnee (no-op ensuite). */
-async function ensureMigration028() {
-  await sql(`ALTER TABLE signup_requests ADD COLUMN IF NOT EXISTS password_hash text`);
-  await sql(`ALTER TABLE trial_grants ALTER COLUMN phone_hmac DROP NOT NULL`);
-  await sql(`ALTER TABLE trial_grants ALTER COLUMN email_hmac DROP NOT NULL`);
-}
-
 async function flushRedis() {
   if (!TEST_REDIS) throw new Error('TEST_REDIS_URL requis (Redis jetable) : les limites SIG-L* et AUTH-L* vivent dans Redis');
   const r = new Redis(TEST_REDIS);
@@ -151,7 +142,6 @@ beforeAll(async () => {
   await c.query(RESET_SQL);
   await c.end();
   await runMigrations(TEST_DB);
-  await ensureMigration028();
   app = await createApp({ databaseUrl: appUrl(TEST_DB), logger: false });
   await app.init();
   await runSeed(app);
