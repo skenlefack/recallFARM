@@ -42,6 +42,7 @@ export const ALLOWED_WRITES: readonly RouteRule[] = [
   { method: 'POST', path: '/v1/reminders/{id}/confirm', why: 'rappel fait (D-11 point 6, sante publique)' },
   { method: 'POST', path: '/v1/alerts/{id}/ack', why: 'securite des animaux : prendre en compte une alerte reste possible (decision m11)' },
   { method: 'POST', path: '/v1/alerts/{id}/resolve', why: 'securite des animaux : clore une alerte reste possible (decision m11)' },
+  { method: 'POST', path: '/v1/me/purge-notice/seen', why: "accuse d'affichage du preavis de suppression (D-11 point 10) : jamais bloque par la lecture seule" },
   { method: 'POST', path: '/v1/me/trial', why: "demarrer l'essai pour sortir de la lecture seule (Q-SEC01-01)" },
 ];
 

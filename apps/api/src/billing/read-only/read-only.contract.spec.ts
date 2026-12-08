@@ -36,8 +36,11 @@ const writes = Object.entries(openapi.paths).flatMap(([path, ops]) =>
 const key = (m: string, p: string) => `${m.toUpperCase()} ${normalisePath(p)}`;
 const keyOf = (r: Rule) => `${key(r.method, r.path)}${r.fields ? ` [${r.fields.join(',')}]` : ''}`;
 
-/** The routes of the contract that openapi.json does not carry yet (other agents add them); the test fails when one arrives, so the list never rots. */
-const NOT_YET_IN_OPENAPI = new Set(['POST /v1/auth/register', 'POST /v1/auth/email/verify', 'POST /v1/auth/email/resend', 'POST /v1/me/email', 'POST /v1/me/trial']);
+/**
+ * The routes of the contract that openapi.json does not carry yet (other agents add them); the test fails when one arrives, so the list never rots.
+ * Delivered by: register, email/verify, email/resend, me/email (BE-01 and the password sign-up), me/trial (BE-09), me/purge-notice/seen (BB-04).
+ */
+const NOT_YET_IN_OPENAPI = new Set(['POST /v1/auth/register', 'POST /v1/auth/email/verify', 'POST /v1/auth/email/resend', 'POST /v1/me/email', 'POST /v1/me/trial', 'POST /v1/me/purge-notice/seen']);
 
 /** The single category of the contract (write_inventory) of a write of openapi.json. */
 function categoryOf(method: string, path: string): 'allowed' | 'public' | 'out_of_policy' | 'refused' | 'unclassified' {
