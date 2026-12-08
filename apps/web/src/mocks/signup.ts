@@ -52,7 +52,21 @@ function save(s: Store): void {
   }
 }
 
+/** Etat « inscription fermee » du mock : pose par les tests (setMockSignupOpen) ou, dans le navigateur, par sessionStorage `mock-signup-closed`. */
+let mockClosed = false;
+export function setMockSignupOpen(open: boolean): void {
+  mockClosed = !open;
+}
+function isClosed(): boolean {
+  try {
+    return mockClosed || sessionStorage.getItem('mock-signup-closed') === '1';
+  } catch {
+    return mockClosed;
+  }
+}
+
 export function resetSignup(): void {
+  mockClosed = false;
   save({ pending: [], accounts: [] });
 }
 
@@ -96,7 +110,7 @@ export function registerSignupRoutes(on: On, HttpError: HttpErrorCtor): void {
   const err = (status: number, code: string, message: string, rule?: string, extra?: Record<string, unknown>, fields?: Record<string, string>) =>
     new HttpError(status, code, message, fields, rule ? { rule, ...extra } : extra);
 
-  on('GET', '/countries', () => ({ data: MOCK_COUNTRIES }), false);
+  on('GET', '/countries', () => ({ data: MOCK_COUNTRIES, signup_open: !isClosed() }), false);
 
   on(
     'GET',
@@ -115,6 +129,8 @@ export function registerSignupRoutes(on: On, HttpError: HttpErrorCtor): void {
     'POST',
     '/auth/register',
     ({ body }: Ctx) => {
+      // inscription fermee : meme reponse quel que soit le corps, AVANT toute validation
+      if (isClosed()) throw err(422, 'BUSINESS_RULE', 'L’inscription ouvre bientôt.', 'SIGNUP-CLOSED');
       const b = body as {
         id?: string;
         phone?: string;

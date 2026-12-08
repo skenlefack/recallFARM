@@ -94,7 +94,7 @@ export class MiscController {
       out[f.key] =
         f.enabled &&
         (!r.countries || r.countries.includes(u.country)) &&
-        (!r.plans || r.plans.includes(ent.plan)) &&
+        (!r.plans || (ent.plan !== null && r.plans.includes(ent.plan))) &&
         (r.percent === undefined || bucket < r.percent);
     }
     return { flags: out };

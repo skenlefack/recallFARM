@@ -5,6 +5,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setTransport } from '../../api/client';
 import { mockTransport } from '../../mocks/server';
+import { setLocale } from '../../lib/i18n';
 import { renderApp } from '../../test/utils';
 import Home from './Home';
 
@@ -120,8 +121,61 @@ describe('Être rappelé form', () => {
     await userEvent.click(within(form).getByRole('button', { name: 'Être rappelé' }));
     expect(await within(form).findByRole('alert')).toHaveTextContent(/numéro complet/i);
     await userEvent.clear(input);
-    await userEvent.type(input, '6 99 12 34 56');
+    await userEvent.type(input, '+237 6 99 12 34 56');
     await userEvent.click(within(form).getByRole('button', { name: 'Être rappelé' }));
     expect(await screen.findByText(/C'est noté/)).toBeInTheDocument();
+    expect(screen.getByText(/dans les meilleurs délais/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/24 h/);
+  });
+});
+
+describe('Être rappelé : aucun pays supposé', () => {
+  const posted: unknown[] = [];
+  async function send(raw: string) {
+    posted.length = 0;
+    setTransport(async (m, u, i) => {
+      if (m === 'POST' && u.endsWith('/leads')) {
+        posted.push(JSON.parse(String(i.body)));
+        return new Response('{}', { status: 201 });
+      }
+      return mockTransport(m, u, i);
+    });
+    renderApp(<Home />);
+    const form = screen.getByRole('form', { name: 'Être rappelé' });
+    await userEvent.type(within(form).getByLabelText('Numéro de téléphone'), raw);
+    await userEvent.click(within(form).getByRole('button', { name: 'Être rappelé' }));
+    return form;
+  }
+
+  it.each([
+    ['numéro sénégalais avec +', '+221 77 123 45 67', '+221771234567'],
+    ['numéro camerounais avec +', '+237 6 99 12 34 56', '+237699123456'],
+    ['numéro avec 00', '00 33 6 12 34 56 78', '+33612345678'],
+  ])('%s : envoyé tel quel en E.164', async (_n, raw, e164) => {
+    await send(raw);
+    expect(await screen.findByText(/C'est noté/)).toBeInTheDocument();
+    expect(posted).toEqual([{ phone: e164, source: 'site_public' }]);
+  });
+
+  it.each(['771234567', '699123456', '0771234567'])('%s (sans indicatif) : refusé, aucun pays n’est ajouté, rien n’est envoyé', async (raw) => {
+    const form = await send(raw);
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Saisissez le numéro complet, précédé de + et de l’indicatif de votre pays.');
+    expect(posted).toEqual([]);
+  });
+
+  it('message d’erreur et exemple en anglais par clés, sans indicatif de pays', async () => {
+    setLocale('en');
+    try {
+      const form = await send('771234567');
+      expect(await within(form).findByRole('alert')).toHaveTextContent('Enter the full number, preceded by + and your country code.');
+      expect(within(form).getByLabelText('Numéro de téléphone')).toHaveAttribute('placeholder', '+ country code, then the number');
+    } finally {
+      setLocale('fr');
+    }
+  });
+
+  it('le source du code ne cite plus d’indicatif de pays', () => {
+    const src = readFileSync(resolve(__dirname, 'Home.tsx'), 'utf8');
+    expect(src).not.toMatch(/\+237|\+221/);
   });
 });

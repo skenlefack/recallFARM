@@ -101,22 +101,25 @@ function Pricing() {
   );
 }
 
-export function LeadForm() {
-  const [phone, setPhone] = useState('');
+/** Formulaire « Etre rappele » ; `source` = motif transmis a POST /leads (chaine libre du contrat : site_public, site_partenaires). */
+export function LeadForm({ source = 'site_public', initialPhone = '', name }: { source?: string; initialPhone?: string; name?: string } = {}) {
+  const [phone, setPhone] = useState(initialPhone);
   const [localErr, setLocalErr] = useState<string | null>(null);
-  const m = useMutation({ mutationFn: (p: string) => api.lead({ phone: p, source: 'site_public' }) });
+  const m = useMutation({ mutationFn: (p: string) => api.lead({ phone: p, source, ...(name ? { name } : {}) }) });
   const serverErr = m.error instanceof ApiError ? (m.error.fields?.phone ?? m.error.message) : m.error ? 'Envoi impossible pour le moment. Réessayez.' : null;
   const err = localErr ?? serverErr;
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    const clean = phone.replace(/[\s.-]/g, '');
-    if (!/^\+?\d{9,15}$/.test(clean)) {
-      setLocalErr('Saisissez un numéro complet, par exemple +237 6 99 12 34 56.');
+    // Aucun pays suppose : l'indicatif est obligatoire (« + » ou « 00 »), comme a la connexion (lib/identifier.ts).
+    const d = phone.replace(/[\s.()-]/g, '');
+    const intl = d.startsWith('00') ? '+' + d.slice(2) : d;
+    if (!/^\+[1-9]\d{7,14}$/.test(intl)) {
+      setLocalErr(t('lead.err.phone'));
       return;
     }
     setLocalErr(null);
-    m.mutate(clean.startsWith('+') ? clean : clean.length === 9 ? `+237${clean}` : `+${clean}`);
+    m.mutate(intl);
   }
 
   if (m.isSuccess)
@@ -124,7 +127,7 @@ export function LeadForm() {
       <div className="lead-done" role="status">
         <Check size={22} />
         <span>
-          <b>C'est noté.</b> Un conseiller vous rappelle au {phone} sous 24 h ouvrées.
+          <b>{t('lead.done.title')}</b> {t('lead.done.body', { phone })}
         </span>
       </div>
     );
@@ -139,7 +142,7 @@ export function LeadForm() {
         type="tel"
         inputMode="tel"
         autoComplete="tel"
-        placeholder="+237 6 XX XX XX XX"
+        placeholder={t('lead.placeholder')}
         value={phone}
         onChange={(e) => {
           setPhone(e.target.value);

@@ -431,6 +431,7 @@ export class PaymentOpsService {
       if ((e as { code?: string; constraint?: string }).code === '23505' && (e as { constraint?: string }).constraint === 'payments_manual_refund_ref_uq') throw this.refUsed();
       throw e;
     });
+    this.billing.invalidateRights(result.p);
     if (!result.replay) this.logger.warn(`payment ${id}: remboursement manuel enregistre par ${user.id}`);
     return this.adminView(result.p);
   }
@@ -539,6 +540,7 @@ export class PaymentOpsService {
     });
     await this.audit(id, `refund_${refundPatch.status as string}`, user, refundPatch);
     const fresh = (await this.ds.getRepository(Payment).findOne({ where: { id } }))!;
+    this.billing.invalidateRights(fresh);
     return this.refundView(fresh);
   }
 

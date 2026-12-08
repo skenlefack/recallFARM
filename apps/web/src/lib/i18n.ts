@@ -6,6 +6,10 @@ export type Locale = 'fr' | 'en';
 
 const DICT: Record<Locale, Record<string, string>> = {
   fr: {
+    'lead.err.phone': 'Saisissez le numéro complet, précédé de + et de l’indicatif de votre pays.',
+    'lead.placeholder': '+ indicatif du pays, puis le numéro',
+    'lead.done.title': "C'est noté.",
+    'lead.done.body': 'Un conseiller vous rappelle au {phone} dans les meilleurs délais.',
     'pay.init.title': 'Paiement refusé',
     'pay.init.body': "Votre opérateur n'a pas accepté la demande. Aucun montant n'a été prélevé. Vérifiez le numéro puis réessayez.",
     'pay.pending.title': 'Paiement en cours de vérification',
@@ -26,6 +30,10 @@ const DICT: Record<Locale, Record<string, string>> = {
     ...STUDIO_FR,
   },
   en: {
+    'lead.err.phone': 'Enter the full number, preceded by + and your country code.',
+    'lead.placeholder': '+ country code, then the number',
+    'lead.done.title': 'Noted.',
+    'lead.done.body': 'An adviser will call you back on {phone} as soon as possible.',
     'pay.init.title': 'Payment declined',
     'pay.init.body': 'Your operator did not accept the request. Nothing was charged. Check the number and try again.',
     'pay.pending.title': 'Payment being checked',
@@ -62,6 +70,12 @@ export function setLocale(l: Locale): void {
 }
 export function getLocale(): Locale {
   return locale;
+}
+
+/** Traduit dans une langue donnee (pages dont la langue se choisit localement, ex. les textes juridiques). */
+export function tIn(l: Locale, key: string, vars?: Record<string, string>): string {
+  const raw = DICT[l][key] ?? DICT.fr[key] ?? key;
+  return vars ? raw.replace(/\{(\w+)\}/g, (_m, k: string) => vars[k] ?? '') : raw;
 }
 
 export function t(key: string, vars?: Record<string, string>): string {
