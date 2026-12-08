@@ -95,7 +95,7 @@ describe('Carte d’essai (WEB-01)', () => {
 
   it('le texte de la page ne contient ni durée ni prix de l’essai écrits en dur', () => {
     const src = readFileSync(resolve(__dirname, 'TrialCard.tsx'), 'utf8') + readFileSync(resolve(__dirname, 'Home.tsx'), 'utf8');
-    expect(src).not.toMatch(/(5|7|14|30) jours|FCFA|XAF/);
+    expect(src).not.toMatch(/(5|7|14|30) jours|FCFA|XAF/);
   });
 });
 
