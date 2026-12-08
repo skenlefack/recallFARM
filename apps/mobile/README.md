@@ -110,7 +110,7 @@ lib/
     sync/        SyncEngine (push/actions/pull/params), ConnectivityService
     params/      moteurs purs Dart : expr/ (CEL MVP), resolution, form_engine, reminder_engine, inbreeding,
                  signature (Ed25519), params_repository (packs embarqués + manifeste signé)
-    entitlements/ droits signés (JWS Ed25519) vérifiés hors ligne, grâce, horloge
+    entitlements/ droits signés v2 (JWS Ed25519) lus par le moteur MP-02 par ferme, porte d'écriture (MS-01, MS-02)
     notifications/ rappels locaux J-7/J-1/J/J+3 à 08:00 + alerte critique
     data/        modèles, FarmRepository, ReminderService (fusion moteur + serveur), providers Riverpod
     widgets/     composants des maquettes (PillButton, Panel, KpiTile, Sparkline, ChevronRow, RfChip…),
@@ -190,8 +190,10 @@ calculé » sous les œufs, comme la maquette), puce RFID, `subject_ref`, et les
 - **Rappels** : calculés sur le téléphone par le moteur partagé (protocole résolu + actes), fusionnés avec les
   rappels serveur (même clé `sujet:étape`) et les reports/annulations locaux ; notifications locales planifiées
   (J-7, J-1, J, J+3 à 08:00) → fonctionnent sans réseau. Le serveur envoie SMS/WhatsApp indépendamment.
-- **Droits** : `entitlements.token` (JWS EdDSA) vérifié localement ; `active` / `grace` / `expired`
-  (repli Découverte) ; « maintenant » ne peut pas être antérieur à la dernière heure serveur vue (en-tête `Date`).
+- **Droits** : `entitlements.token` (JWS EdDSA) vérifié localement puis lu par la règle partagée MP-02
+  (`essai` / `actif` / `grace` / `lecture_seule`), par ferme ; plus aucune formule gratuite codée (E3, E5).
+  « Maintenant » ne peut pas être antérieur à la dernière heure serveur vue (en-tête `Date`, `server_time` signé).
+  Détail et API des écrans : « Droits et lecture seule » ci-dessous.
 - **Compte provisoire** : « Continuer hors ligne » crée un utilisateur local (UUID) ; tout fonctionne en local ;
   la vérification OTP ultérieure envoie `provisional_user_id`, puis la file est poussée.
 - **Version minimale (MS-05, lot P1.4, avant `TRIAL_ENFORCEMENT=on`)** : chaque requête porte
@@ -218,6 +220,57 @@ calculé » sous les œufs, comme la maquette), puce RFID, `subject_ref`, et les
   numéro de build `+n` (`versionCode` Android, `CFBundleVersion` iOS) ne sert qu'aux magasins et n'est jamais
   envoyé. Pour exiger une mise à jour, monter `x.y.z` (pas seulement `+n`) et changer `AppVersion.current`
   avec pubspec (le test `app_version_test` échoue sinon).
+
+### Droits et lecture seule (lot P1.4, MS-01 et MS-02)
+
+Contrat : `docs/contracts/inscription-essai.openapi.json` (`EntitlementsView`, `x-entitlement-token` v2,
+`x-read-only-policy`), ADR-018 annexes A et C, D-11 points 4 et 6. Le serveur reste l'autorité (403
+`SUB-READ-ONLY`, `held[]`) : la porte locale évite seulement à l'éleveur une saisie que le serveur refuserait.
+
+**État (`entitlementsProvider`, `EntitlementsService.state`)** : recalculé à chaque lecture avec
+`effectiveNow()` (un essai qui finit pendant l'utilisation passe en lecture seule sans resynchroniser).
+
+| Champ | Sens |
+|---|---|
+| `status` | `essai`, `actif`, `grace`, `lecture_seule` (règle MP-02) ; `gratuit` (serveur sans essai, ancienne forme) ; `provisoire` (rien reçu) |
+| `readOnly`, `readOnlyReason`, `readOnlySince` | lecture seule du **compte** ; motif `essai_termine`, `abonnement_termine`, `aucun_droit` |
+| `plan`, `planKey` | formule du droit qui décide (null sans droit) ; `context.tr(state.planKey)` donne le libellé (`plan_none`) |
+| `features`, `has(f)`, `quotas` | fonctions et quotas **du droit signé** (aucune liste dans le code) ; quotas à 0 en lecture seule |
+| `endsAt`, `expiresAt`, `graceUntil` | fin de la phase en cours ; échéance et grâce du droit |
+| `trial` | `TrialInfo(expiresAt, lastDay, timezone)` : « Essai gratuit jusqu'au {lastDay} inclus » (date du pays, jamais recalculée ici) |
+| `token` | `valid`, `expired` (signature bonne, `exp` passé : droits lus, lecture seule par la règle, écrans consultables), `absent` (absent, signature invalide ou clé inconnue : lecture seule, aucune fonction), `unsynced` (rien reçu : le serveur décide ; MS-04 bornera le compte provisoire) |
+| `legacy` | jeton v1 ou statut signé `gratuit` (TRIAL_ENFORCEMENT=off) : jamais lecture seule, fonctions du jeton tant que la phase payée dure |
+| `forFarm(farmId, owned:)` | état des droits qui gouvernent une ferme (un vétérinaire sans abonnement voit les fonctions de la ferme du client) |
+
+**Porte d'écriture (`writeGateProvider`, `lib/core/entitlements/write_gate.dart`)** :
+
+```dart
+final gate = ref.read(writeGateProvider);
+// Écran qui tient déjà la ferme (synchrone) : verrouiller un bouton.
+final c = gate.checkFarm(farm, userId: session.userId);                  // saisie ordinaire
+final done = gate.checkFarm(farm, userId: session.userId, action: WriteActions.reminderDone); // « Fait »
+if (!c.allowed) { /* bandeau + bouton inactif, texte context.tr('read_only_blocked') */ }
+// Par identifiant (lit le propriétaire dans la base locale) :
+final c2 = await gate.check(farmId: id);
+gate.allowsAccountAction(AccountAction.export); // toujours true : export, suppression, consentements, profil, paiement, départ
+```
+
+- `WriteCheck` : `allowed`, `scope` (`ferme` = droits de la ferme du jeton, `compte` = droits du compte, `serveur` =
+  inconnu ici, permis, le serveur peut retenir ou refuser), `readOnly`, `status`, `reason`, `readOnlySince`.
+- Règle (annexe C) : ferme présente dans le jeton : ses droits ; absente et possédée (créée hors ligne, ou sans
+  propriétaire connu) : droits du compte ; absente et non possédée (`farms_truncated`, ferme partagée récente) : permis
+  localement ; sans ferme (création de ferme) : droits du compte. Permis si pas en lecture seule, ou si l'action est
+  dans `allowed_actions` du jeton **ou** `entitlement_policy.read_only_allowed_actions` des packs de la résolution
+  (global.core embarqué : `rappel_fait`), d'où « Fait » toujours permis.
+- **Dépôts** : `FarmRepository` (fourni par `repositoryProvider`) passe chaque écriture par la porte de sa ferme
+  (`saveFarm`, `saveSubject`, `saveDailyLog`, `saveHealthEvent`, `saveTask`, `completeTask`, `saveSale`,
+  `saveExpense`, `saveStockMovement`) : refus = `ReadOnlyException` (`check`, `messageKey = read_only_blocked`),
+  **rien n'est écrit ni mis en file**. L'acte qui ferme un rappel passe `action: WriteActions.reminderDone`
+  (`ReminderActions.confirm` le fait). Non couverts par la porte : les reports et annulations locaux de rappel (kv) et
+  les actions en file (`queueAction` : acquittement d'alerte, report, annulation) : le serveur les retient (MS-06) ;
+  les écrans doivent verrouiller ces boutons avec `checkFarm` (ME-01).
+- Écrans (ME-01) : attraper `ReadOnlyException` autour des enregistrements ; dans le formulaire d'acte ouvert depuis
+  un rappel, la consommation de stock est une saisie ordinaire : la masquer en lecture seule, sinon « Fait » échoue.
 
 ## 5. Écrans
 
@@ -272,8 +325,10 @@ plafonnée à 1,3 et mises en page testées à 360×640 (test `form_renderer_tes
   sur les octets du hash, ou sur le JSON canonique — l'un des trois suffit. Corps de
   `/params/packs/:code/versions/:version` : le pack lui-même ou `{content:{…}, hash?, signature?}`.
 - `GET /params/public-key` : `{public_key: base64(32 octets) | SPKI DER base64 | PEM}` ou JWK `{x}`.
-- `entitlements.token` : JWS compact `alg: EdDSA`, charge `{plan, features[], quotas, expires_at, grace_until}`
-  (ou imbriquée sous `entitlements`).
+- `entitlements.token` : JWS compact `alg: EdDSA`. v2 (`v: "2"` ou `grants` présent) : revendications de
+  `x-entitlement-token` (`grants` = GrantClaimView avec `features` et `quotas`, `account`, `farms`, `allowed_actions`,
+  `trial`, `server_time`, `exp`). Ancienne forme encore lue (mode `legacy`) : `{plan, features[], quotas, expires_at,
+  grace_until}` (ou imbriquée sous `entitlements`), ou un statut signé `gratuit`.
 - Rappels serveur : `{id, farm_id, subject_type, subject_id, protocol_step|step, disease, due_date, status, priority}`
   (rapprochés des rappels locaux par `subject_id:step`).
 - Alertes : `{id, farm_id, severity, status, title?, message?, value, unit, housing_name?, duration_min?,

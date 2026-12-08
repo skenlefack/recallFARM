@@ -244,8 +244,13 @@ class FakeConnectivity extends ChangeNotifier implements ConnectivityService {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 }
 
+/// Default rights of the widget tests: the shape a server without the trial still sends (TRIAL_ENFORCEMENT=off,
+/// status `gratuit`, legacy token, never read-only), as before MS-01; the goldens keep showing the current plan.
+const kLegacyFreeState =
+    EntitlementState(plan: 'decouverte', features: {}, quotas: {}, status: 'gratuit', verified: true, legacy: true);
+
 class FakeEntitlements extends ChangeNotifier implements EntitlementsService {
-  FakeEntitlements([EntitlementState? s]) : _state = s ?? EntitlementState.unsynced;
+  FakeEntitlements([EntitlementState? s]) : _state = s ?? kLegacyFreeState;
   final EntitlementState _state;
   final List<Map<String, dynamic>?> updates = [];
 

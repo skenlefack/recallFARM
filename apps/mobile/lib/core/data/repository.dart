@@ -1,13 +1,21 @@
 import '../db/local_db.dart';
+import '../entitlements/write_gate.dart';
 import '../util/dates.dart';
 import '../util/ids.dart';
 import 'models.dart';
 
 /// Offline-first data access. Every write goes to the encrypted local DB and the
 /// outbox; the sync engine pushes it later.
+///
+/// Every write first passes the local write gate of its farm when [gate] is set (lot P1.4 MS-02, D-11 points 4 and 6):
+/// a refused write throws [ReadOnlyException] and writes nothing. The app always sets it ([repositoryProvider]).
 class FarmRepository {
-  FarmRepository(this.db);
+  FarmRepository(this.db, {this.gate});
   final LocalDb db;
+  final WriteGate? gate;
+
+  Future<void> _ensure(Object? farmId, {String action = WriteActions.write}) async =>
+      gate?.ensure(farmId: farmId?.toString(), action: action);
 
   // ------------------------------------------------------------------ farms
 
@@ -19,7 +27,10 @@ class FarmRepository {
     return r == null || r['deleted_at'] != null ? null : Farm(r);
   }
 
-  Future<Farm> saveFarm(Map<String, dynamic> data) async => Farm(await db.saveLocal('farms', data));
+  Future<Farm> saveFarm(Map<String, dynamic> data) async {
+    await _ensure(data['id']);
+    return Farm(await db.saveLocal('farms', data));
+  }
 
   // ------------------------------------------------------------------ subjects
 
@@ -59,8 +70,10 @@ class FarmRepository {
     return null;
   }
 
-  Future<Map<String, dynamic>> saveSubject(String type, Map<String, dynamic> payload) =>
-      db.saveLocal(type == 'dog' ? 'dogs' : 'batches', payload);
+  Future<Map<String, dynamic>> saveSubject(String type, Map<String, dynamic> payload) async {
+    await _ensure(payload['farm_id']);
+    return db.saveLocal(type == 'dog' ? 'dogs' : 'batches', payload);
+  }
 
   // ------------------------------------------------------------------ daily logs
 
@@ -74,6 +87,7 @@ class FarmRepository {
 
   /// RG-JOU-05: a second entry the same day for the same subject updates the first.
   Future<Map<String, dynamic>> saveDailyLog(Map<String, dynamic> payload) async {
+    await _ensure(payload['farm_id']);
     final existing = await dailyLogFor(
       payload['farm_id'].toString(),
       payload['subject_id'].toString(),
@@ -95,8 +109,10 @@ class FarmRepository {
   }
 
   /// Stores an act. `farm_id` is kept in the local-only `_local` bag (the API
-  /// shape of health events has no farm_id).
-  Future<HealthEvent> saveHealthEvent(String farmId, Map<String, dynamic> payload) async {
+  /// shape of health events has no farm_id). [action]: [WriteActions.reminderDone] for the act that closes a
+  /// reminder (« fait », allowed in read-only by the policy), [WriteActions.write] otherwise.
+  Future<HealthEvent> saveHealthEvent(String farmId, Map<String, dynamic> payload, {String action = WriteActions.write}) async {
+    await _ensure(farmId, action: action);
     final data = {
       ...payload,
       'id': payload['id'] ?? Ids.newId(),
@@ -139,10 +155,14 @@ class FarmRepository {
   Future<List<TaskItem>> tasks(String farmId) async =>
       (await db.list('tasks', farmId: farmId, orderBy: 'date_key ASC')).map(TaskItem.new).toList();
 
-  Future<TaskItem> saveTask(Map<String, dynamic> data) async => TaskItem(await db.saveLocal('tasks', data));
+  Future<TaskItem> saveTask(Map<String, dynamic> data) async {
+    await _ensure(data['farm_id']);
+    return TaskItem(await db.saveLocal('tasks', data));
+  }
 
   /// Marks a task done; a recurring task spawns its next occurrence locally.
   Future<void> completeTask(TaskItem task) async {
+    await _ensure(task.data['farm_id']);
     await db.saveLocal('tasks', {...task.data, 'status': 'fait', 'done_at': Dates.nowIso()});
     final every = _recurrenceDays(task.recurrence);
     if (every != null) {
@@ -181,14 +201,23 @@ class FarmRepository {
 
   Future<List<Map<String, dynamic>>> sales(String farmId, {String? from}) =>
       db.list('sales', farmId: farmId, dateFrom: from);
-  Future<Map<String, dynamic>> saveSale(Map<String, dynamic> d) => db.saveLocal('sales', d);
+  Future<Map<String, dynamic>> saveSale(Map<String, dynamic> d) async {
+    await _ensure(d['farm_id']);
+    return db.saveLocal('sales', d);
+  }
 
   Future<List<Map<String, dynamic>>> expenses(String farmId, {String? from}) =>
       db.list('expenses', farmId: farmId, dateFrom: from);
-  Future<Map<String, dynamic>> saveExpense(Map<String, dynamic> d) => db.saveLocal('expenses', d);
+  Future<Map<String, dynamic>> saveExpense(Map<String, dynamic> d) async {
+    await _ensure(d['farm_id']);
+    return db.saveLocal('expenses', d);
+  }
 
   Future<List<Map<String, dynamic>>> stockMovements(String farmId) => db.list('stock_movements', farmId: farmId);
-  Future<Map<String, dynamic>> saveStockMovement(Map<String, dynamic> d) => db.saveLocal('stock_movements', d);
+  Future<Map<String, dynamic>> saveStockMovement(Map<String, dynamic> d) async {
+    await _ensure(d['farm_id']);
+    return db.saveLocal('stock_movements', d);
+  }
 
   /// Current quantity per stock item (entrée +, sortie −, ajustement = signed delta).
   Future<Map<String, double>> stockSummary(String farmId) async {

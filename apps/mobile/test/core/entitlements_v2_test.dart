@@ -5,72 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/entitlements/entitlements.dart';
 
+import 'entitlements_fixtures.dart';
 import 'memory_db.dart';
 
 /// MS-01 (lot P1.4, EF-ABO-02, RG-ABO-01, ADR-018 annexes A et C, ecarts E3 et E5) : droits v2 cote mobile.
 /// Jeton v2 (reserve `grants` avec fonctions et quotas, `account`, `farms`, `allowed_actions`, `trial`, `server_time`),
 /// regle partagee MP-02 par ferme, jeton expire != jeton absent (revue m-7), compatibilite avec un serveur qui renvoie
 /// encore l'ancienne forme (TRIAL_ENFORCEMENT=off, statut gratuit).
-Future<String> jws(Map<String, dynamic> payload, SimpleKeyPair pair) async {
-  String b(List<int> x) => base64Url.encode(x).replaceAll('=', '');
-  final h = b(utf8.encode(jsonEncode({'alg': 'EdDSA', 'typ': 'JWT'})));
-  final p = b(utf8.encode(jsonEncode(payload)));
-  final sig = await Ed25519().sign(ascii.encode('$h.$p'), keyPair: pair);
-  return '$h.$p.${b(sig.bytes)}';
-}
-
-String iso(DateTime t) => t.toUtc().toIso8601String();
-int secs(DateTime t) => t.millisecondsSinceEpoch ~/ 1000;
-
-Map<String, dynamic> grant({
-  String kind = 'paye',
-  String plan = 'pro',
-  int rank = 1,
-  String state = 'en_cours',
-  DateTime? expires,
-  DateTime? grace,
-  List<String> features = const ['genealogie', 'certificat_qr'],
-  Map<String, int> quotas = const {'farms': 3, 'sms_per_month': 50},
-}) =>
-    {
-      'kind': kind,
-      'plan': plan,
-      'rank': rank,
-      'state': state,
-      'expires_at': expires == null ? null : iso(expires),
-      'grace_until': grace == null ? null : iso(grace),
-      'features': features,
-      'quotas': quotas,
-    };
-
-/// Claims v2 as documented by `x-entitlement-token` (contract 0.2.1).
-Map<String, dynamic> claimsV2({
-  required List<Map<String, dynamic>> grants,
-  List<int> account = const [0],
-  List<Map<String, dynamic>> farms = const [],
-  List<String> allowed = const ['rappel_fait'],
-  Map<String, dynamic>? trial,
-  DateTime? exp,
-  DateTime? serverTime,
-}) {
-  final now = DateTime.now().toUtc();
-  return {
-    'v': '2',
-    'sub': 'u1',
-    'iat': secs(now),
-    'exp': secs(exp ?? now.add(const Duration(days: 30))),
-    'plan': 'indicatif',
-    'features': ['indicatif'],
-    'status': 'indicatif',
-    'grants': grants,
-    'account': account,
-    'farms': farms,
-    'allowed_actions': allowed,
-    'trial': trial,
-    'server_time': iso(serverTime ?? now),
-  };
-}
-
 void main() {
   late LocalDb db;
   late SimpleKeyPair pair;

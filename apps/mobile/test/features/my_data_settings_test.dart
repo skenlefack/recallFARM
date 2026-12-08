@@ -200,7 +200,7 @@ void main() {
       await t.tap(find.text(fr('allow_notifications')));
       await t.pump();
       expect(notifs.asked, 1);
-      expect(find.textContaining(fr('plan_none')), findsOneWidget);
+      expect(find.textContaining(fr('plan_decouverte')), findsOneWidget);
     });
 
     testWidgets('logout asks for confirmation, warns about unsynced entries, then wipes the session', (t) async {

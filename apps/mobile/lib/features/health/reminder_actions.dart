@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
+import '../../core/entitlements/write_gate.dart';
 import '../../core/util/dates.dart';
 import '../../core/util/ids.dart';
 
@@ -30,7 +31,8 @@ class ReminderActions {
       if (r.route != null) 'dose_route': r.route,
       ...extra,
     };
-    final saved = await repo.saveHealthEvent(farmId, event);
+    // « Fait » stays allowed in read-only (D-11 point 6): the local gate checks the action rappel_fait (MS-02).
+    final saved = await repo.saveHealthEvent(farmId, event, action: WriteActions.reminderDone);
     if (r.serverId != null) {
       final payload = Map<String, dynamic>.from(saved.data)
         ..remove('_local')
