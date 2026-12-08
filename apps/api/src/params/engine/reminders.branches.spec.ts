@@ -2,7 +2,7 @@
  * Moteur de rappels : branches non couvertes par les vecteurs communs (EF-VAC-02, EF-VAC-04, RG-VAC-01, RG-VAC-02,
  * RG-VAC-04, RG-NOT-01, T-01, T-02, T-03). Protocoles synthetiques : aucune espece codee en dur.
  */
-import { computeManualReminders, computeProtocolReminders, notificationPlan, Protocol, protocolIssues, sortReminders, timing } from './reminders';
+import { computeManualReminders, computeProtocolReminders, notificationPlan, Protocol, protocolIssues, ReminderPlan, sortReminders, timing } from './reminders';
 import { entityValidity } from './validity';
 
 const diseases = { rage: { code: 'rage', notifiable: true }, toux: { code: 'toux' } };
@@ -136,13 +136,45 @@ describe('notification plan (RG-NOT-01)', () => {
     ]);
   });
 
-  it('keeps sms and whatsapp with the entitlement or the wildcard', () => {
-    expect(notificationPlan(plan, '2026-03-10', ['rappels_sms']).map((n) => n.channels)).toEqual([['app', 'sms'], ['sms'], ['whatsapp']]);
-    expect(notificationPlan(plan, '2026-03-10', ['*']).map((n) => n.channels)).toEqual([['app', 'sms'], ['sms'], ['whatsapp']]);
+  // Rule 6 revised (D-14, ENGINES.md §2): `app` always at the head, whatsapp needs `rappels_whatsapp` (no longer `rappels_sms`).
+  it('keeps sms with rappels_sms, whatsapp with rappels_whatsapp, both with the wildcard; app always at the head', () => {
+    expect(notificationPlan(plan, '2026-03-10', ['rappels_sms']).map((n) => n.channels)).toEqual([['app', 'sms'], ['app', 'sms'], ['app']]);
+    expect(notificationPlan(plan, '2026-03-10', ['rappels_whatsapp']).map((n) => n.channels)).toEqual([['app'], ['app'], ['app', 'whatsapp']]);
+    expect(notificationPlan(plan, '2026-03-10', ['*']).map((n) => n.channels)).toEqual([['app', 'sms'], ['app', 'sms'], ['app', 'whatsapp']]);
   });
 
   it('defaults to the app when an offset has no channel list', () => {
     expect(notificationPlan({ offsets_days: [1], channels: {} }, '2026-03-10', [])).toEqual([{ offset: 1, send_date: '2026-03-11', channels: ['app'] }]);
+  });
+});
+
+describe('rule 6 revised (D-14, MP-EM-01): branches outside the shared vectors', () => {
+  const due = '2026-03-10';
+  it('a contact without email_verified, or null, never allows the e-mail', () => {
+    const plan = { offsets_days: [0], channels: { '0': ['email'] }, channel_priority: ['email'] };
+    expect(notificationPlan(plan, due, ['*'], {})).toEqual([{ offset: 0, send_date: due, channels: ['app'] }]);
+    expect(notificationPlan(plan, due, ['*'], null)).toEqual([{ offset: 0, send_date: due, channels: ['app'] }]);
+  });
+
+  it('offsets_days or channels that are not of the expected type produce no crash', () => {
+    const bad = { offsets_days: 'x', channels: [] } as unknown as ReminderPlan;
+    expect(notificationPlan(bad, due, [])).toEqual([]);
+    const noMap = { offsets_days: [0], channels: ['sms'] } as unknown as ReminderPlan;
+    expect(notificationPlan(noMap, due, ['*'])).toEqual([{ offset: 0, send_date: due, channels: ['app'] }]);
+  });
+
+  it('non-text channel values are ignored; an empty priority after reduction is absent', () => {
+    const plan = { offsets_days: [0], channels: { '0': [3, 'sms', null, 'email'] }, channel_priority: ['fax', 7] } as unknown as ReminderPlan;
+    expect(notificationPlan(plan, due, ['rappels_sms'], { email_verified: true })).toEqual([
+      { offset: 0, send_date: due, channels: ['app', 'sms', 'email'] },
+    ]);
+  });
+
+  it('a declared channel outside the priority leaves first, before the head of the chain', () => {
+    const plan = { offsets_days: [0], channels: { '0': ['sms', 'whatsapp', 'email'] }, channel_priority: ['email', 'sms', 'email'] };
+    expect(notificationPlan(plan, due, ['*'], { email_verified: true })).toEqual([
+      { offset: 0, send_date: due, channels: ['app', 'whatsapp', 'email'], fallback: ['sms'] },
+    ]);
   });
 });
 
