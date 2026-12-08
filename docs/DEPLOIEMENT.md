@@ -887,6 +887,17 @@ déplacé au Cameroun (loi 2024/017) au passage en production réelle.
   `docker exec recallvet-certbot certbot certonly --webroot -w /var/www/certbot -d recallfarm.com -d www.recallfarm.com`.
 - Contrôle sans DNS : `ssh ubuntu@179.237.97.57 curl -s http://127.0.0.1:8090/v1/health`.
 - Sauvegardes : profil `backup` actif, dumps dans `/home/ubuntu/backups/recallfarm`.
+- **Commandes compose faites à la main (OPS-TAG-01)** : `deploy.sh` écrit dans `.env` du serveur, **avant** le démarrage, `TAG=<version>` et
+  `COMPOSE_FILE=docker-compose.yml:infra/deploy/infomaniak/docker-compose.infomaniak.yml` (`pin-deployed-tag.sh`, copie `.env.bak-pin` ; test :
+  `test-pin-deployed-tag.sh`). `.env` porte donc la **dernière version déployée ou tentée** : un `docker compose up -d api` fait à la main (changement
+  de variable, §8) prend cette image et les limites de mémoire. Si un déploiement a échoué (`migrate` en erreur, l'ancienne API tourne encore),
+  `.env` vise déjà la nouvelle version : revenir en arrière (ci-dessous) avant toute commande à la main.
+  **Tant que ce correctif n'a pas été déployé**, toute commande à la main porte `-f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml`
+  et `TAG=<version en ligne>` (incident du 2026-12-08 : `docker compose up -d api` seul a relancé l'ancienne image, `/v1/auth/login` en 404 environ
+  une minute, postgres, redis et api sans limite de mémoire). Après : `grep -E '^(TAG|COMPOSE_FILE)=' .env` montre les deux lignes.
+  **Retour à une version précédente** : `docker image inspect recallfarm/api:<v> recallfarm/web:<v> >/dev/null` (images encore là), puis
+  `bash infra/deploy/infomaniak/pin-deployed-tag.sh .env <v> && docker compose up -d --no-build` (ne pas se contenter de `TAG=<v> docker compose up -d` :
+  `.env` garderait la version abandonnée pour la commande suivante).
 
 ### État au 2026-11-10
 - **En ligne : https://recallfarm.com** (certificat Let's Encrypt jusqu'au 2027-02-08, `www` et HTTP redirigés).
