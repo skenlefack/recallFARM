@@ -87,11 +87,36 @@ describe('contrôle du JavaScript public (scripts/check-public-bundle.mjs)', () 
       mkdirSync(join(dir, 'assets'));
       writeFileSync(join(dir, 'assets', 'ok.js'), 'export default "texte public (à préciser)"');
       expect(run(dir).status).toBe(0);
-      for (const bad of ['[A VALIDER : x]', 'PROJET — à faire relire', "Ne pas publier en l'etat", 'Q-SEC02-06', 'SEC-01-R7', 'DRAFT']) {
+      for (const bad of ['[A VALIDER : x]', 'PROJET — à faire relire', "Ne pas publier en l'etat", 'Q-SEC02-06', 'SEC-01-R7', 'DRAFT — to be reviewed by a lawyer']) {
         writeFileSync(join(dir, 'assets', 'bad.js'), `export default "${bad}"`);
         const r = run(dir);
         expect(r.status, bad).toBe(1);
         expect(r.stderr).toContain('bad.js');
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('DRAFT : la clé de règle PAY-AGG-DRAFT-OPEN d’un chunk console passe ; le mot isolé dans un chunk Legal échoue ; l’en-tête anglais échoue partout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rf-bundle-'));
+    try {
+      mkdirSync(join(dir, 'assets'));
+      const put = (name: string, text: string) => writeFileSync(join(dir, 'assets', name), `export default ${JSON.stringify(text)}`);
+      put('AdminApp-abc.js', 'agg.rule.PAY-AGG-DRAFT-OPEN : A draft is already open ; DRAFT_STATE ; a DRAFT badge');
+      expect(run(dir).status).toBe(0);
+      put('Legal-abc.js', 'texte public sans mot interdit');
+      expect(run(dir).status).toBe(0);
+      put('Legal-abc.js', 'Terms DRAFT of use');
+      const r = run(dir);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('Legal-abc.js');
+      put('Legal-abc.js', 'PAY-AGG-DRAFT-OPEN et DRAFT_X restent permis meme ici');
+      expect(run(dir).status).toBe(0);
+      put('Legal-abc.js', 'texte public');
+      for (const header of ['DRAFT — to be reviewed by a lawyer', 'DRAFT - to be reviewed', 'DRAFT – to be reviewed']) {
+        put('AdminApp-abc.js', header);
+        expect(run(dir).status, header).toBe(1);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

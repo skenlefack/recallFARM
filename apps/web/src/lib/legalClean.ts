@@ -8,7 +8,19 @@ export type LegalLang = 'fr' | 'en';
 export const PLACEHOLDER: Record<LegalLang, string> = { fr: '(à préciser)', en: '(to be specified)' };
 
 /** Motifs qui ne doivent jamais figurer dans le JavaScript public (verifies au build par le plugin et par scripts/check-public-bundle.mjs). */
-export const FORBIDDEN_IN_PUBLIC: RegExp[] = [/A VALIDER/, /PROJET/, /DRAFT/, /SEC-0\d/, /Q-SEC/, /Q-RET/, /Ne pas publier/, /Do not publish/, /Version propos/, /Proposed version/];
+export const FORBIDDEN_IN_PUBLIC: RegExp[] = [
+  /A VALIDER/,
+  /PROJET/,
+  /DRAFT\s*[—–-]+\s*to be/, // en-tete reel du texte anglais (« DRAFT — to be reviewed ... ») et ses variantes
+  /\bDRAFT\b(?![-_])/, // le mot isole, sensible a la casse (decision de l'orchestrateur du 2026-12-08 : voir scripts/check-public-bundle.mjs)
+  /SEC-0\d/,
+  /Q-SEC/,
+  /Q-RET/,
+  /Ne pas publier/,
+  /Do not publish/,
+  /Version propos/,
+  /Proposed version/,
+];
 
 /** Remplace chaque balise [A VALIDER : ...] (parfois sur plusieurs lignes) par le texte neutre. Une balise jamais fermee leve une erreur. */
 export function replaceValidationTags(md: string, lang: LegalLang): string {
