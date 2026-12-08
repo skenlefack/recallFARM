@@ -364,6 +364,23 @@ void main() {
     });
   });
 
+  test('afterSyncTasks (usage events, EF-ANA-01) run after a successful cycle only; a failing task is not fatal',
+      () async {
+    await build(state: _trial);
+    var runs = 0;
+    engine.afterSyncTasks
+      ..add(() async => throw StateError('analytics down'))
+      ..add(() async => runs++);
+    expect(await engine.sync(), isTrue);
+    await engine.idle();
+    await Future<void>.delayed(Duration.zero);
+    expect(runs, 1);
+    server.handler = (r) => r.path.endsWith('/sync/pull') ? (500, {'error': {'code': 'SERVER_ERROR', 'message': 'x'}}) : null;
+    expect(await engine.sync(), isFalse);
+    await Future<void>.delayed(Duration.zero);
+    expect(runs, 1, reason: 'not after a failed cycle');
+  });
+
   test('LocalDb: releaseHeld of selected entries only, empty list releases nothing, markHeld only holds pending', () async {
     await build();
     await db.queueAction('POST', '/a');

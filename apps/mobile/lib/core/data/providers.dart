@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -256,5 +258,18 @@ final purgeNoticeClientProvider = Provider<PurgeNoticeClient>((ref) => PurgeNoti
     ));
 
 /// Usage events with the off switch (EF-ANA-01).
-final analyticsProvider = ChangeNotifierProvider<AnalyticsService>(
-    (ref) => AnalyticsService(db: ref.watch(localDbProvider), api: ref.watch(apiClientProvider)));
+/// The buffer is sent after each successful sync (the provider registers [AnalyticsService.flush] on the engine).
+final analyticsProvider = ChangeNotifierProvider<AnalyticsService>((ref) {
+  final session = ref.read(sessionProvider);
+  final service = AnalyticsService(
+    db: ref.watch(localDbProvider),
+    api: ref.watch(apiClientProvider),
+    deviceId: () => session.deviceId,
+  );
+  unawaited(service.load());
+  final sync = ref.watch(syncEngineProvider);
+  Future<void> flush() => service.flush();
+  sync.afterSyncTasks.add(flush);
+  ref.onDispose(() => sync.afterSyncTasks.remove(flush));
+  return service;
+});
