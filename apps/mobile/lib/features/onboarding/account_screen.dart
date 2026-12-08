@@ -129,6 +129,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final ent = ref.read(entitlementsProvider);
     final sync = ref.read(syncEngineProvider);
     final db = ref.read(localDbProvider);
+    final params = ref.read(paramsRepositoryProvider);
     final typedName = _name.text.trim();
     final phone = _e164!;
     try {
@@ -150,7 +151,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       Map<String, dynamic>? me;
       try {
         // The kid is kept: a token signed by another key triggers a key refresh (B1, n1).
-        final info = await ref.read(paramsRepositoryProvider).fetchPublicKeyInfo();
+        final info = await params.fetchPublicKeyInfo();
         if (info != null) await ent.setPublicKey(info.key, kid: info.kid);
         me = await api.get('/me');
         if (me['entitlements'] is Map) {
