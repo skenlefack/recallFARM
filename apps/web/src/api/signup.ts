@@ -72,6 +72,12 @@ export interface Country {
   languages: string[];
 }
 
+/** GET /v1/countries : `signup_open` = false quand l'inscription est fermee (Q-WEB-MDP-12) ; le serveur decide a l'envoi (SIGNUP-CLOSED). */
+export interface CountriesResponse {
+  data: Country[];
+  signup_open: boolean;
+}
+
 export interface LegalText {
   type: 'cgu' | 'confidentialite';
   version: string;
@@ -93,7 +99,7 @@ export interface SessionTokens {
 const noAuth = { auth: false } as const;
 
 export const signupApi = {
-  countries: () => http.get<{ data: Country[] }>('/countries', undefined, noAuth),
+  countries: () => http.get<CountriesResponse>('/countries', undefined, noAuth),
   legalText: (type: LegalText['type'], lang: 'fr' | 'en') => http.get<LegalText>('/legal/texts', { type, lang }, noAuth),
   register: (b: RegisterRequest) => http.post<RegisterAccepted>('/auth/register', b, noAuth),
   /** Jamais de confirmation sans clic : l'apercu ne consomme pas le lien, confirmer exige le mot de passe choisi, refuser ne cree rien. */

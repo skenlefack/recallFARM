@@ -1,13 +1,34 @@
 /// <reference types="vitest" />
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { readFileSync } from 'node:fs';
+import { cleanLegalText } from './src/lib/legalClean';
+
+/**
+ * Textes juridiques provisoires (docs/legal/*.md?raw) : nettoyes AU BUILD (en-tete interne, balises [A VALIDER], renvois de titres),
+ * pour que le JavaScript public n'en contienne jamais le brut. Une balise non fermee ou un motif interne restant fait echouer le build.
+ */
+function legalClean(): Plugin {
+  const re = /[/\x5c]docs[/\x5c]legal[/\x5c](?:cgu|confidentialite)\.(fr|en)\.md\?raw$/;
+  return {
+    name: 'rf-legal-clean',
+    enforce: 'pre',
+    load(id) {
+      const m = re.exec(id);
+      if (!m) return null;
+      const file = id.replace(/\?raw$/, '');
+      return `export default ${JSON.stringify(cleanLegalText(readFileSync(file, 'utf8'), m[1] as 'fr' | 'en'))};`;
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const apiTarget = env.VITE_API_PROXY ?? 'http://localhost:3000';
   return {
     plugins: [
+      legalClean(),
       react(),
       VitePWA({
         registerType: 'autoUpdate',
