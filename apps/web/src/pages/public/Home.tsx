@@ -101,10 +101,11 @@ function Pricing() {
   );
 }
 
-export function LeadForm() {
+/** Formulaire « Etre rappele » ; `source` = motif transmis a POST /leads (chaine libre du contrat : site_public, site_partenaires). */
+export function LeadForm({ source = 'site_public' }: { source?: string } = {}) {
   const [phone, setPhone] = useState('');
   const [localErr, setLocalErr] = useState<string | null>(null);
-  const m = useMutation({ mutationFn: (p: string) => api.lead({ phone: p, source: 'site_public' }) });
+  const m = useMutation({ mutationFn: (p: string) => api.lead({ phone: p, source }) });
   const serverErr = m.error instanceof ApiError ? (m.error.fields?.phone ?? m.error.message) : m.error ? 'Envoi impossible pour le moment. Réessayez.' : null;
   const err = localErr ?? serverErr;
 

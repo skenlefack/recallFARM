@@ -9,6 +9,9 @@ const Signup = lazy(() => import('./pages/public/Signup'));
 const ConfirmEmail = lazy(() => import('./pages/public/ConfirmEmail'));
 const SiteForgot = lazy(() => import('./pages/public/SiteForgotPassword'));
 const SiteLogin = lazy(() => import('./pages/public/SiteLogin'));
+const Conditions = lazy(() => import('./pages/public/Legal').then((m) => ({ default: m.Conditions })));
+const Confidentialite = lazy(() => import('./pages/public/Legal').then((m) => ({ default: m.Confidentialite })));
+const Partners = lazy(() => import('./pages/public/Partners'));
 const NotFound = lazy(() => import('./pages/public/NotFound'));
 const ResetPassword = lazy(() => import('./pages/public/ResetPassword'));
 const AdminApp = lazy(() => import('./admin/AdminApp'));
@@ -30,6 +33,9 @@ export default function App() {
             <Route path="/" element={<Home />} />
             <Route path="/inscription" element={<Signup />} />
             <Route path="/compte/confirmer" element={<ConfirmEmail />} />
+            <Route path="/conditions" element={<Conditions />} />
+            <Route path="/confidentialite" element={<Confidentialite />} />
+            <Route path="/partenaires" element={<Partners />} />
             <Route path="/connexion" element={<SiteLogin />} />
             <Route path="/mot-de-passe-oublie" element={<SiteForgot />} />
             <Route path="/verifier" element={<Verify />} />

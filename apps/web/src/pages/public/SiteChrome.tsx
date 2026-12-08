@@ -67,9 +67,9 @@ export function SiteFooter() {
         </nav>
         <nav className="footer-col" aria-labelledby="ft-res">
           <h2 id="ft-res">Ressources</h2>
-          <a href={a('confiance')}>Charte des données</a>
-          <a href={a('confiance')}>Fiches et audios</a>
-          <a href={a('demo')}>Devenir partenaire</a>
+          <Link to="/confidentialite">Charte des données</Link>
+          <Link to="/conditions">Conditions d'utilisation</Link>
+          <Link to="/partenaires">Devenir partenaire</Link>
           <Link to="/verifier">Vérifier un certificat</Link>
         </nav>
         <div className="footer-col">
