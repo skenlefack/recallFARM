@@ -183,3 +183,26 @@ test('contre-revue D-14 (A-1, m-a, m-b) : consentement = filtre de l ordonnanceu
   const q = readFileSync(resolve(ROOT, 'docs/plan/questions.md'), 'utf8');
   assert.match(q, /\| Q-D14-04 \|/);
 });
+
+test('avant IN-EM-02 : journal e-mail sans numero (migration 030 reversible), date due invalide -> plan vide, refus 406 = rebondi', () => {
+  assert.match(SPEC.scheduler.journal, /recipient_phone = NULL/);
+  assert.match(SPEC.scheduler.journal, /l'adresse n'est PAS journalisee/);
+  const m = SPEC.migration_030;
+  assert.match(m.name, /^1761500000030-/);
+  assert.match(m.up, /DROP NOT NULL/);
+  assert.match(m.up, /channel = 'email' OR recipient_phone IS NOT NULL/);
+  assert.match(m.down, /refuse si .* existe deja/);
+  assert.match(m.down, /Aucune perte/);
+  for (const k of ['up, down, up', 'deux cycles', '23514', 'copie preexistante']) assert.ok(m.test.includes(k), k);
+  assert.match(SPEC.engine.invalid_due_date, /plan vide \[\]/);
+  assert.match(SPEC.engine.invalid_due_date, /jamais d'exception/);
+  const md = readFileSync(resolve(ROOT, 'packages/params/ENGINES.md'), 'utf8');
+  assert.ok(md.includes('donne un plan vide `[]`, jamais une exception'));
+  assert.match(SPEC.scheduler.status_source, /406/);
+  assert.match(SPEC.scheduler.status_source, /rebondi, pas echoue/);
+  assert.match(SPEC.contact.usable_email, /envoye apres users\.email_verified_at/);
+  const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4-email.md'), 'utf8');
+  for (const id of ['DI-EM-03 | donnees-interop', 'MP-EM-01bis | moteurs-parametrage']) assert.ok(lot.includes(`| ${id} |`), id);
+  assert.match(lot.split('\n').find((l) => l.startsWith('| IN-EM-02 |')), /DI-EM-03/);
+});
+
