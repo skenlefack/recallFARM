@@ -88,3 +88,22 @@ Toujours sans code par fournisseur ni dependance nouvelle :
 - Modele : `infra/providers/modeles/mboasms.json`, sans `sms.inbound` ni `sms.dlr` (non documentes) et
   sans cout (credits sans devise). Relance differee, file morte et suivi `sms.status` : demandes du
   2026-12-04 (docs/plan/requests.md), questions Q-SMS-01 a Q-SMS-06.
+
+## Complement du 2026-12-06 : canal e-mail (codes de connexion)
+- Contexte : decision ecrite du PO du 2026-12-06 (« sms ou email ») : tant que le nom d'expediteur SMS
+  n'est pas valide chez MboaSMS, les codes de connexion doivent pouvoir partir par e-mail.
+- Decision : un canal `email` sur le meme moteur que `sms.send` (`connectors.<id>.email.send`,
+  `email.from`, `routing.email`, variables `{{to}}`, `{{subject}}`, `{{text}}`, `{{from}}`,
+  `{{message_id}}`, `result.error_code`, `result.error_message_paths`, `retry`, `unknown_http`).
+  `segments`, `cost_minor`, `currency` sont refuses. Le code ne connait que « email » ; aucune
+  dependance nouvelle (fetch natif, comme les autres connecteurs). `EMAIL_PROVIDER` = `simulator` |
+  `connector`, expediteur `email.from` sinon `EMAIL_FROM`, controles au demarrage.
+- Fournisseur de reference : Postmark (`infra/providers/modeles/postmark.json`). Pages officielles
+  lues le 2026-12-06 : https://postmarkapp.com/developer/api/email-api (POST /email, champs, reponse
+  `MessageID` / `ErrorCode` / `Message`) et https://postmarkapp.com/developer/api/overview (codes HTTP,
+  corps d'erreur, en-tete `X-Postmark-Server-Token`, table des codes 10, 300, 406, 412, 413).
+  Postmark ne documente aucune cle d'idempotence : le modele n'a pas de `retry` (notre id part dans
+  `Metadata.message_id` pour la tracabilite seulement).
+- Journal : `outbound_messages` sans migration (aucune contrainte sur `channel`) ; `recipient_phone`
+  = numero du compte, l'adresse n'est jamais stockee ; adresses masquees dans les journaux et les
+  motifs de refus.

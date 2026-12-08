@@ -31,6 +31,8 @@ import '../../features/settings/settings_screen.dart';
 import '../../features/subscription/subscription_screen.dart';
 import '../../features/tasks/tasks_screen.dart';
 import '../session/session.dart';
+import '../version/update_required_screen.dart';
+import '../version/version_gate.dart';
 import '../widgets/shell.dart';
 
 const _stagePaths = {
@@ -75,7 +77,48 @@ String? onboardingAdvanceTarget(OnboardingStage previous, OnboardingStage curren
   return current == OnboardingStage.ready ? '/home' : _stagePaths[current];
 }
 
-GoRouter buildRouter(AppSession session, GlobalKey<NavigatorState> rootKey) {
+/// MS-05: the update screen only stays while the server refuses this version;
+/// null for any other location (the onboarding guard then applies).
+String? versionGateRedirect(VersionGate gate, String location) {
+  if (location != updateRequiredPath) return null;
+  return gate.required ? updateRequiredPath : '/home';
+}
+
+/// MS-05: shows the update screen when the server starts refusing this version
+/// and removes it when the server accepts it again. Always PUSHED on top (never
+/// a `go`, never a redirect on refresh): the screen underneath, and a form being
+/// filled, stay as they are. Returns the function that detaches the listener.
+VoidCallback attachVersionGate(GoRouter router, VersionGate gate, {bool Function()? isDisposed}) {
+  var wasRequired = gate.required;
+  void onChange() {
+    final becameRequired = gate.required && !wasRequired;
+    final cleared = !gate.required && wasRequired;
+    wasRequired = gate.required;
+    if (!becameRequired && !cleared) return;
+    scheduleMicrotask(() {
+      if (isDisposed?.call() ?? false) return;
+      final config = router.routerDelegate.currentConfiguration;
+      // `last`, not `uri`: a pushed route keeps the uri of the screen underneath.
+      final onScreen = config.isNotEmpty && config.last.matchedLocation == updateRequiredPath;
+      if (becameRequired && gate.mustShow && !onScreen) {
+        router.push(updateRequiredPath);
+      } else if (cleared && onScreen) {
+        if (router.canPop()) {
+          router.pop();
+        } else {
+          router.go('/home');
+        }
+      }
+    });
+  }
+
+  gate.addListener(onChange);
+  return () => gate.removeListener(onChange);
+}
+
+/// [versionGate] defaults to [VersionGate.shared], the instance the API client and the sync engine use.
+GoRouter buildRouter(AppSession session, GlobalKey<NavigatorState> rootKey, {VersionGate? versionGate}) {
+  final gate = versionGate ?? VersionGate.shared;
   final shellKey = GlobalKey<NavigatorState>(debugLabel: 'shell');
   String? q(GoRouterState s, String name) => s.uri.queryParameters[name];
   late final GoRouter router;
@@ -98,6 +141,7 @@ GoRouter buildRouter(AppSession session, GlobalKey<NavigatorState> rootKey) {
 
   final routes = <RouteBase>[
       GoRoute(path: '/', redirect: (_, __) => '/home'),
+      GoRoute(path: updateRequiredPath, parentNavigatorKey: rootKey, builder: (_, __) => const UpdateRequiredScreen()),
       GoRoute(path: '/onboarding/speculation', builder: (_, __) => const SpeculationScreen()),
       GoRoute(path: '/onboarding/account', builder: (_, __) => const AccountScreen()),
       GoRoute(path: '/onboarding/consents', builder: (_, __) => const ConsentsScreen()),
@@ -182,19 +226,26 @@ GoRouter buildRouter(AppSession session, GlobalKey<NavigatorState> rootKey) {
   ];
   final config = ValueNotifier(RoutingConfig(
     routes: routes,
-    redirect: (context, state) => onboardingRedirect(session.stage, state.matchedLocation),
+    redirect: (context, state) {
+      if (state.matchedLocation == updateRequiredPath) return versionGateRedirect(gate, state.matchedLocation);
+      return onboardingRedirect(session.stage, state.matchedLocation);
+    },
   ));
+  late final VoidCallback detachGate;
   router = _RfGoRouter(
     onDispose: () {
       disposed = true;
       session.removeListener(followAdvance);
+      detachGate();
       config.dispose();
     },
     routingConfig: config,
     navigatorKey: rootKey,
-    initialLocation: '/home',
+    // Cold start of a refused version (stored, also offline): the update screen first.
+    initialLocation: gate.mustShow ? updateRequiredPath : '/home',
     refreshListenable: session,
   );
+  detachGate = attachVersionGate(router, gate, isDisposed: () => disposed);
   return router;
 }
 

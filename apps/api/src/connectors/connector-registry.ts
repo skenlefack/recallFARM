@@ -57,7 +57,7 @@ export class ConnectorRegistry {
     return client ? { client, spec: client.spec } : null;
   }
 
-  route(channel: 'sms' | 'whatsapp' | 'ussd'): string | undefined {
+  route(channel: 'sms' | 'whatsapp' | 'email' | 'ussd'): string | undefined {
     return this.config.routing?.[channel];
   }
 
@@ -70,9 +70,9 @@ export class ConnectorRegistry {
     return Object.entries(this.config.connectors).map(([name, c]) => ({
       name,
       label: c.label ?? name,
-      channels: (['sms', 'whatsapp', 'ussd', 'payment'] as const).filter((k) => !!c[k]),
+      channels: (['sms', 'whatsapp', 'email', 'ussd', 'payment'] as const).filter((k) => !!c[k]),
       routed_for: [
-        ...(['sms', 'whatsapp', 'ussd'] as const).filter((k) => this.config.routing?.[k] === name),
+        ...(['sms', 'whatsapp', 'email', 'ussd'] as const).filter((k) => this.config.routing?.[k] === name),
         ...Object.entries(this.config.routing?.payment ?? {})
           .filter(([, n]) => n === name)
           .map(([m]) => `payment:${m}`),

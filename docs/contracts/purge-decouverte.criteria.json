@@ -188,6 +188,15 @@
         "QA-05-INSCRIT-PENDANT-PREAVIS",
         "QA-05-PAYE-PENDANT-PREAVIS"
       ]
+    },
+    {
+      "id": "X-RESTORED",
+      "reason": "restaure",
+      "rule": "existe account_purge_items (user_id = compte, status exclu, reason restaure) d une passe quelconque : un compte restaure par le plan de retour n est plus jamais candidat (index account_purge_items_user_idx)",
+      "source": "plan de retour (rollback, etape 6) ; decision architecte 2026-12-07 (Q-ESSAI-23, voie a)",
+      "qa_cases": [
+        "QA-05-RESTAURE-JAMAIS-REPRIS"
+      ]
     }
   ],
   "dry_run_report": [
@@ -229,7 +238,7 @@
       "3. En cas de conflit de numero : si le numero a ete repris par une nouvelle inscription, ne rien ecraser ; rapport au support, rattachement seulement avec l'accord ecrit de la personne",
       "4. Reimport en production dans une transaction par compte : lignes remises (deleted_at = NULL, valeurs d'origine), nouvelles valeurs de sync_version pour que les mobiles les tirent au prochain pull, audit restore sans donnee personnelle",
       "5. Fichiers d'export (exportsDir) : hors pgBackRest, non restaurables ; le noter dans le rapport (la personne peut redemander un export)",
-      "6. Item repasse a_traiter avec motif restaure, exclu des passes suivantes"
+      "6. Dans la transaction du reimport : l item efface passe exclu avec le motif restaure (processed_at et updated_at mis a jour), jamais a_traiter (une passe reprise retraite les items a_traiter et reporte) ; X-RESTORED l exclut des passes suivantes"
     ],
     "script": "accounts:purge-decouverte --restore --from-instance=<url> --run=<id> [--account=<id>] (DI-02)",
     "rehearsal": [

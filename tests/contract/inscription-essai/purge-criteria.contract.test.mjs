@@ -11,6 +11,7 @@ const ex = (id) => P.exclusions.find((e) => e.id === id);
 
 test('structure : version, commande, dry-run par defaut, execution sous triple condition', () => {
   assert.match(P.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(P.version, '1.1.0');
   assert.equal(P.command, 'accounts:purge-decouverte');
   assert.equal(P.defaults.mode, 'dry-run');
   for (const f of ['--execute', '--po-approval', '--backup-label']) assert.ok(P.execute_requires.some((x) => x.startsWith(f)), f);
@@ -85,6 +86,17 @@ test('P-4 : plan de retour precis et repete (reimport par compte, conflit de num
   assert.ok(r.steps.length >= 5);
   for (const k of ['instance a part', 'conflit', 'sync_version', 'export']) assert.ok(txt.includes(k), k);
   assert.ok(r.rehearsal.some((x) => x.startsWith('QA-05-ROLLBACK')));
+});
+
+test('Q-ESSAI-23 (voie a) : un compte restaure est exclu avec un motif, jamais remis a_traiter, et jamais repris', () => {
+  const step = P.rollback.steps.find((s) => /motif restaure/.test(s));
+  assert.ok(step);
+  assert.match(step, /passe exclu avec le motif restaure/);
+  assert.match(step, /jamais a_traiter/);
+  assert.equal(ex('X-RESTORED').reason, 'restaure');
+  // exclu <=> motif : les statuts sans motif ne portent aucun motif d exclusion
+  assert.ok(P.per_account_transaction.item_statuses.includes('exclu'));
+  assert.equal(P.per_account_transaction.out_of_scope_status, 'exclu');
 });
 
 test('audit : aucune donnee personnelle dans le journal de purge', () => {

@@ -70,7 +70,8 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   `/v1/connectors/:name/{sms,dlr,ussd,payment}` (`sms` and `dlr` also as GET; `dlr?channel=whatsapp`);
   `GET /v1/admin/connectors`, `POST /v1/admin/connectors/:name/test-sms`. SMS sends can retry temporary failures
   (`sms.send.retry`, same `{{message_id}}` idempotency key on every attempt) and read the provider error code and
-  billed parts (`result.error_code`, `result.segments`). One send lasts 30 s at most (checked at start-up); the
+  billed parts (`result.error_code`, one path or a list, `result.segments`); `result.error_message_paths` gives the
+  provider's free-text reason of a refusal, masked, cut to 200 characters and logged with the message id (never stored). One send lasts 30 s at most (checked at start-up); the
   notifications pass starts no send that could end after its deadline (lock 55 s - 5 s margin) and stops immediate
   retries for a connector after a 429/5xx in the same pass. 202 = sent but pending (`rf_sms_sent_total{status="pending"}`),
   `unknown_http` = journaled `inconnu` (`status="unknown"`). `KvService.withLock` releases only its own lock
@@ -242,6 +243,33 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - **Sauvegardes** : une donnee supprimee ou anonymisee reste dans les sauvegardes pgBackRest jusqu'a leur expiration (35 jours, dossier 15) ; apres
   une restauration, rejouer `RetentionService.purgeExpiredDeletions`.
 
+## Migrations DI-01 : inscription et essai (026, 027; D-11, ADR-018)
+- Ordre de la liste `MIGRATIONS` : ...022, 025, 026, 027. La 025 (`PasswordAuth`) est deja en production : 026 et 027 s'executent apres elle, dans le meme
+  ordre en production et sur une base neuve (A-02 point 10 : pas d'horodatage plus ancien que la derniere migration executee ; test « base de production
+  (...022 et 025) puis 026 et 027 » dans `test/signup-trial-migration.e2e-spec.ts`).
+- 026 : verrou `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`, controle des doublons `lower(email)` (identifiants seulement), colonnes, index,
+  declencheur `users_email_proof_reset` (la preuve d'adresse suit l'adresse : un changement de `lower(email)` remet `email_verified_at` a NULL sauf si la meme
+  instruction pose une nouvelle preuve) et CHECK `users_email_proof_chk` (pas de preuve sans adresse).
+- 027 : tables serveur `trial_grants`, `signup_requests`, `outbound_emails`, `account_purge_runs`, `account_purge_items` (CHECK : empreintes hex 64,
+  statuts (dont `inconnu`) et langue des e-mails, motifs de purge dont `restaure` (compte restaure par le plan de retour : `exclu` / `restaure`, Q-ESSAI-23), `exclu` <=> motif). Une copie reprise de `rf_backup_trial` dont les CHECK sont plus anciens
+  fait refuser le up.
+- **Bases ayant deja execute l'ancien code (023, 024)** : `SELECT name FROM typeorm_migrations WHERE name ~ '176150000002[34]$'` ; si une ligne sort :
+  1. `npm run migration:revert` avec l'ANCIEN code jusqu'a defaire 023 (le nouveau code ne sait pas defaire 023 et 024) ;
+  2. puis `DROP TABLE rf_backup_trial.trial_grants, rf_backup_trial.signup_requests, rf_backup_trial.outbound_emails, rf_backup_trial.account_purge_runs, rf_backup_trial.account_purge_items;`
+     (donnees d'essai jetables hors production ; ces copies ont les CHECK de l'ancienne 024 et le up 027 les refuserait). Garder `rf_backup_trial.users_email_verified`
+     et `rf_backup_trial.subscriptions_trial_code` : 026 les reprend. Puis `npm run migration:run` avec le nouveau code. Ou recreer la base.
+  Si le revert a ete fait avec la PREMIERE version de 023 (8793fa9, code du 5/12), `rf_backup_trial.users_email_verified` n'a pas de colonne `email` : 026 refuse
+  (« users_email_verified sans colonne email (code du 5/12) : la supprimer ... »). La supprimer (`DROP TABLE rf_backup_trial.users_email_verified;`, preuve d'adresse
+  de dev jetable), puis relancer. 026 refuse aussi, avec les identifiants, un abonnement `essai` sans `trial_code`.
+  (Test : « recovery of a base that ran the OLD 024 » dans `test/signup-trial-migration.e2e-spec.ts`.)
+- Regle de revue : seule la route qui consomme un jeton `email_verify` ou `password_reset` ecrit `users.email_verified_at` ; aucun autre code de `src` ne
+  l'ecrit (test `src/database/email-proof-writers.spec.ts` : cible les ecritures, pas les lectures).
+- Retour (down) : copie ou deplacement vers `rf_backup_trial`, jamais de DROP avec donnees ; les demandes d'inscription expirees sont supprimees
+  avant la mise de cote. Un down refuse (rien modifie) si `rf_backup_trial` contient deja une copie qu'aucun up n'a reprise ; un up refuse si
+  `public.<table>` existe deja. Aucune des deux ne remplace une copie en silence.
+- **`outbound_emails.body` : jamais de secret** (code, lien). La colonne est NULLABLE ; les modeles porteurs de secret ne stockent pas leur corps.
+  Conservation : 90 jours apres `queued_at` (avis de preavis de purge : 12 mois), puis purge (Q-ESSAI-22, PO 2026-12-08 ; mise en oeuvre : requests.md IN-01).
+
 ## Changements de contrat
 
 - 2026-11-30 (fix/P1-v7-audit-retention) — aucun changement d'API. Comportement : `DELETE /me` anonymise le compte a l'execution (apres 30 jours)
@@ -263,5 +291,36 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - Telemetry is stored in PostgreSQL (no TimescaleDB); MQTT ingestion is out of scope (HTTP fallback only).
 - `provisional_user_id` (OTP verify) is accepted but ignored: no account is merged without proof of possession (security review v5, B1). Invited or imported accounts are claimed by the OTP of their own number.
 - Access matrix (PROVISIONAL, Q-SEC-02): `AccessService.canAccessFarm(user, farm, 'read' | 'write' | 'configure' | 'delete')` and `assertOrgManager(user, org, 'read' | 'write')`. `support` is read only; settings (`PUT /farms/:id/settings`) are for the owner and the org admin; the farm itself is deleted and moved (`organisation_id`) by its owner only; nobody grants, edits or removes a role above their own, and the last admin stays. `GET /organisations/:id/members` only returns user_id and phone to managers.
+
+**OTP request budget (SEC-01 C01, BE-07).** `POST /auth/otp/request` sends a real SMS to any number of a served country, so it has a global
+budget: `OTP_NEW_NUMBER_SMS_DAILY_CAP` (default 600/day, SIG-L20) counts the SMS sent to numbers WITHOUT an account; beyond it the answer stays
+`{ sent: true }` with a stored decoy code and NO SMS (no enumeration). Existing accounts never use it. Per IP (IPv6 /64) and per prefix (IPv4 /24, IPv6 /48):
+`OTP_REQ_PER_IP_1H/24H`, `OTP_REQ_PER_PREFIX_1H/24H` (10/30/60/300), 429 for everybody. Counters are atomic (Redis INCR; per-process memory without Redis).
+Metrics `rf_otp_request_refusals_total{reason}`, `rf_otp_new_number_sms_total`, `rf_otp_new_number_budget_cap`; alerts `OtpNewNumberBudget80` (80 %) and
+`OtpNewNumberBudgetExhausted`. Code: `src/users/otp-abuse.ts`. Table of limits: docs/security/modele-menace-inscription-purge.md (branch feat/P1.4-securite).
+
+**Login codes by e-mail (decision PO 2026-12-06).** `POST /auth/otp/request {phone, channel: "email"}` sends the code to `users.email` of the
+account of that number (`channel` defaults to `sms`). No active account, no valid address, no real e-mail adapter in production, or over `OTP_EMAIL_PER_1H/24H` (5/6 per address) = decoy code,
+nothing sent, the same answer; never the SMS budget of numbers without an account; IP, prefix and per-number limits are shared by both channels.
+Delivery through `EMAIL_PROVIDER` (`simulator` | `connector`: `routing.email` of the providers configuration, `connectors.<id>.email.send`, sender
+`email.from` or `EMAIL_FROM`); reference model `infra/providers/modeles/postmark.json`. Journal `outbound_messages` (channel `email`, the account's
+phone, never the address), addresses masked in logs (`s***@g***.com`). Addresses are given by `npm run accounts:set-email -- --phone ... --email ...
+[--execute]` (`src/users/set-email.ts`, runbook docs/DEPLOIEMENT.md 8.1). Metrics `rf_email_sent_total{provider,status}`, `rf_otp_codes_total{channel,outcome}`.
+
+**Password sign-in (D-13, ADR-020, phase 1: console).** `POST /auth/login {identifier, password}` (identifier = E.164 number OR e-mail address;
+same answer as `/auth/otp/verify`), `POST /auth/password/forgot {identifier}` (202 identical in every case; the link goes by e-mail to the address of
+an active account), `POST /auth/password/reset {token, password}`, `POST /me/password {current_password?, new_password}`; `GET /me` also returns
+`has_password` and `phone_verified`. Code: `src/users/auth-password.service.ts` (flows), `password-hash.ts` (scrypt `$scrypt$v=1$ln=15,r=8,p=3$salt$hash`,
+parameters read from the string, re-hash on login when `AUTH_SCRYPT_LN/P` change, `HashGate`: 2 concurrent computations + queue of 20, then 429 `AUTH-BUSY`),
+`password-policy.ts` (8..128 code points after NFKC, no composition rule, `common-passwords.ts` = copy of `docs/contracts/mots-de-passe-courants.json`
+checked for equality by `password-policy.spec.ts`, refused: the number, the address), `auth-limits.ts` (AUTH-L01..L09, Redis keys = HMAC of the normalised
+identifier, never depending on the existence of the account; lock 15/30/60 min at most; a reset starts a new "epoch" that clears L01/L02),
+`link-tokens.ts` (32 random bytes base64url, stored SHA-256, single use by `UPDATE ... RETURNING`, 60 min by e-mail, link `PUBLIC_APP_URL` + page + `#t=`).
+A password change or reset sets `users.password_changed_at`, revokes every refresh token and the other reset links; the guard (`common/auth.ts`)
+refuses (401) an access token whose `iat` precedes it. The token of a login carries `auth_time` (used by `/me/password` for the first password of an old
+code account: login of less than 15 min). `OTP_EMAIL_ENABLED=false` turns the e-mail channel of the codes into decoys. Operations command
+`npm run accounts:password-link -- (--phone ... | --email ...) [--ttl-min 30] [--execute --operator <name>]` (`src/users/password-link.ts`, runbook
+docs/DEPLOIEMENT.md 8.2). Migration `1761500000025-PasswordAuth` (depends on the schema of `main` only, reversible without loss through `rf_backup_password`).
+Not in this phase: `register`, `email/verify`, `email/resend` (phase 2), `me/email`, `DELETE /me {password}` (phase 3).
 
 **Accepted risk (OTP lock hijack).** The per-number OTP lock (5 wrong codes: 15 min, 1 h, 24 h) lets a third party who knows a number lock that account by sending wrong codes (targeted denial of service). Proposed mitigation, not coded: lock per number AND per device/IP, and a simple challenge (CAPTCHA/question) on USSD before the 24 h step. Locks are logged (`OTP verrouille`); administration can release an account. See ADR-012.

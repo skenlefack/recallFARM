@@ -50,6 +50,37 @@
     "status": 409,
     "body": { "success": false, "message": "Idempotency key already used", "error": { "code": "IDEMPOTENCY_KEY_CONFLICT", "details": "Same key with a different request" } }
   },
+  "failed_200": {
+    "_note": "Forme documentee (status de premier niveau FAILED, results[].errorMessage) ; motif construit pour le test ; la reponse reelle du refus de production est sender_unrecognized_200.",
+    "status": 200,
+    "body": {
+      "requestId": "7c1d9e40-2b6a-4f3e-8d5c-0a9b8c7d6e5f",
+      "status": "FAILED",
+      "success": false,
+      "totalRecipients": 1,
+      "successCount": 0,
+      "failedCount": 1,
+      "creditUsed": 0,
+      "results": [{ "phoneNumber": "+237690000001", "status": "FAILED", "messageId": null, "smsCount": 1, "errorMessage": "Sender ID not authorized" }],
+      "errorMessage": null
+    }
+  },
+  "sender_unrecognized_200": {
+    "_note": "Reponse REELLE de MboaSMS a un refus (production, 2026-12-05, Sender ID non valide), recopiee telle quelle ; la fin du motif est abregee (\"...\") comme dans la transmission du PO. Aucun numero ni identifiant dans la reponse. status null et results vide : le code lu est http_200, le motif vient de errorMessage.",
+    "status": 200,
+    "body": {
+      "requestId": null,
+      "status": null,
+      "success": false,
+      "results": [],
+      "errorMessage": "The Sender ID \"RecallFarm\" is not recognized as belonging to your company. ..."
+    }
+  },
+  "no_status_200": {
+    "_note": "200 sans status de premier niveau, motif dans message : non documente, construit pour le test.",
+    "status": 200,
+    "body": { "success": false, "message": "Request could not be processed" }
+  },
   "rate_limited": {
     "status": 429,
     "body": { "success": false, "message": "Too many requests", "error": { "code": "RATE_LIMIT_EXCEEDED", "details": "Retry after 1 second" } }

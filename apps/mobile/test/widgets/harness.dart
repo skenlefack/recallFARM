@@ -21,6 +21,7 @@ import 'package:recallfarm/core/sync/connectivity_service.dart';
 import 'package:recallfarm/core/sync/sync_engine.dart';
 import 'package:recallfarm/core/theme/app_theme.dart';
 import 'package:recallfarm/core/theme/typography.dart';
+import 'package:recallfarm/core/version/version_gate.dart';
 
 const kFarmId = '11111111-1111-4111-8111-111111111111';
 const kUserId = '22222222-2222-4222-8222-222222222222';
@@ -207,6 +208,10 @@ class FakeApi implements ApiClient {
 
   @override
   String language = 'fr';
+
+  /// « Update the app » state of this client (MS-05); a fresh one per fake, never [VersionGate.shared].
+  @override
+  final VersionGate versionGate = VersionGate(currentVersion: '0.2.0');
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>

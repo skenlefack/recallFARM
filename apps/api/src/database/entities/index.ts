@@ -12,6 +12,8 @@ export * from './accounts';
 export * from './economy';
 export * from './farming';
 export * from './payment-aggregator';
+export * from './signup-trial';
+import { AccountPurgeItem, AccountPurgeRun, OutboundEmail, SignupRequest, TrialGrant } from './signup-trial';
 
 export const ENTITIES = [
   User, OtpCode, RefreshToken, Organisation, Membership, Consent, AccountRequest,
@@ -19,4 +21,5 @@ export const ENTITIES = [
   StockMovement, StockThreshold, Sale, Expense, Subscription, Payment, AlertEvent, Device, Telemetry, MatingCheck,
   OutboundMessage, Lead, FeatureFlag, ImportJob, ExportJob, ParamPack, ParamPackVersion, ParamReview, ParamTestRun, ParamPublication,
   PaymentAggregator, PaymentAggregatorVersion, PaymentAggregatorSecret, PaymentRoute, PaymentRoutingSettings, PaymentAggregatorTest, PaymentConfigState,
+  TrialGrant, SignupRequest, OutboundEmail, AccountPurgeRun, AccountPurgeItem,
 ];

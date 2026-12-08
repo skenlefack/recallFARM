@@ -1,0 +1,61 @@
+{
+  "template": {
+    "code": "postmark",
+    "version": "1.0.0",
+    "label": "Postmark (e-mail)",
+    "description": "Envoi d'e-mails transactionnels (codes de connexion) par l'API Email de Postmark. Envoi seulement : ni accuse de remise ni e-mail entrant branches.",
+    "docs_url": "https://postmarkapp.com/developer/api/email-api",
+    "docs_read_at": "2026-12-06",
+    "hosts": ["api.postmarkapp.com"],
+    "default_code": "postmark",
+    "callbacks": [],
+    "notes": [
+      "Pages lues le 2026-12-06 : https://postmarkapp.com/developer/api/email-api (POST /email, champs From, To, Subject, TextBody, MessageStream, TrackLinks, Metadata ; reponse To, SubmittedAt, MessageID, ErrorCode, Message) et https://postmarkapp.com/developer/api/overview (codes HTTP 200, 401, 404, 413, 415, 422, 429, 500, 503 ; corps d'erreur ErrorCode + Message ; en-tete X-Postmark-Server-Token ; table des codes d'erreur 10, 300, 406, 412, 413).",
+      "Authentification : en-tete X-Postmark-Server-Token (jeton de serveur) ; il reste dans infra/providers/connectors.env (POSTMARK_SERVER_TOKEN), jamais dans ce fichier.",
+      "Expediteur : no-reply@recallfarm.com, signature d'expediteur (ou domaine) a confirmer chez Postmark, sinon refus 422. Il est dans email.from du connecteur (ou EMAIL_FROM), pas dans le code.",
+      "Succes : HTTP 200 ET ErrorCode = 0 ; reference gardee = MessageID. Refus : outbound_messages.error_code = http_<code>:<ErrorCode> (ex. http_422:300 adresse ou contenu invalide, http_422:406 destinataire desactive, http_422:412 compte en attente d'approbation, http_401:10 jeton invalide) ; le motif (Message) est masque (adresses comprises), coupe a 200 caracteres et journalise, jamais stocke.",
+      "Idempotence : Postmark ne documente aucune cle d'idempotence. Notre identifiant de message part dans Metadata.message_id (retrouvable dans l'activite Postmark) mais ne protege pas d'un double envoi : AUCUNE reprise immediate (pas de bloc retry). Un 429 ou un 5xx donne un echec temporaire (retryable), l'utilisateur redemande un code.",
+      "TrackLinks: None : Postmark ne reecrit pas les liens (pas de redirection par un domaine tiers ni de comptage de clics) ; indispensable pour les liens a usage unique de mot de passe (le jeton est dans le fragment #t=, D-13) : un lien reecrit perdrait le fragment et passerait par un tiers.",
+      "Delai : 10 s par envoi (budget 30 s).",
+      "Cout : facturation au volume mensuel, pas par message : aucun cout enregistre.",
+      "Mode d'essai : tant que le compte Postmark est en attente d'approbation, seuls les destinataires du domaine de l'expediteur sont acceptes (ErrorCode 412)."
+    ]
+  },
+  "fields": [
+    {
+      "name": "server_token",
+      "kind": "secret",
+      "label": "Jeton de serveur Postmark (X-Postmark-Server-Token)",
+      "help": "Postmark > Servers > API Tokens. Traite comme un secret : jamais affiche ni journalise.",
+      "required": true,
+      "min_length": 16,
+      "env": "POSTMARK_SERVER_TOKEN"
+    }
+  ],
+  "secret_paths": ["email.send.headers.X-Postmark-Server-Token"],
+  "descriptor": {
+    "label": "Postmark (e-mail)",
+    "base_url": "https://api.postmarkapp.com",
+    "email": {
+      "from": "no-reply@recallfarm.com",
+      "send": {
+        "method": "POST",
+        "url": "/email",
+        "format": "json",
+        "timeout_ms": 10000,
+        "headers": { "Accept": "application/json", "X-Postmark-Server-Token": "${env:POSTMARK_SERVER_TOKEN}" },
+        "body": {
+          "From": "{{from}}",
+          "To": "{{to}}",
+          "Subject": "{{subject}}",
+          "TextBody": "{{text}}",
+          "MessageStream": "outbound",
+          "TrackLinks": "None",
+          "Metadata": { "message_id": "{{message_id}}" }
+        },
+        "success": { "http": [200], "path": "ErrorCode", "equals": [0] },
+        "result": { "ref": "MessageID", "error_code": ["ErrorCode"], "error_message_paths": ["Message"] }
+      }
+    }
+  }
+}

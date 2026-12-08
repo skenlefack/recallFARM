@@ -41,6 +41,8 @@ export class UsersService {
         WHERE m.user_id = $1 AND m.status = 'actif' AND m.deleted_at IS NULL ORDER BY o.name`,
       [userId],
     );
+    // password_hash is never selected by the entity (select: false): only whether one exists is read, never the string (D-13).
+    const [{ has_password }]: Array<{ has_password: boolean }> = await this.ds.query(`SELECT (password_hash IS NOT NULL) AS has_password FROM users WHERE id = $1`, [userId]);
     const authUser: AuthUser = { id: u.id, phone: u.phone, platform_roles: u.platform_roles };
     const ids = await this.access.farmIds(authUser);
     const farms: Array<{ id: string; name: string }> = ids.length
@@ -54,6 +56,8 @@ export class UsersService {
       country: u.country,
       default_currency: u.default_currency,
       platform_roles: u.platform_roles,
+      has_password,
+      phone_verified: u.phone_verified_at !== null,
       memberships,
       farms,
       entitlements: await this.entitlements.forUser(u.id),

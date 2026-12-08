@@ -42,6 +42,11 @@ x-api-env: &api-env
   OTP_MAX_VERIFY_PER_DAY:
   OTP_IP_MAX_FAILS:
   OTP_IP_WINDOW_S:
+  OTP_NEW_NUMBER_SMS_DAILY_CAP:
+  OTP_REQ_PER_IP_1H:
+  OTP_REQ_PER_IP_24H:
+  OTP_REQ_PER_PREFIX_1H:
+  OTP_REQ_PER_PREFIX_24H:
   SMS_PROVIDER:
   SMS_HTTP_URL:
   SMS_HTTP_TOKEN:
@@ -49,6 +54,23 @@ x-api-env: &api-env
   SMS_SIM_COST_MINOR:
   SMS_SIM_CURRENCY:
   WHATSAPP_PROVIDER:
+  # Codes de connexion par e-mail (decision PO 2026-12-06) : EMAIL_PROVIDER simulator | connector (routing.email de providers.json),
+  # EMAIL_FROM = expediteur si le connecteur n'a pas email.from. Le jeton du fournisseur (${env:...} du connecteur) vient de connectors.env.
+  EMAIL_PROVIDER:
+  EMAIL_FROM:
+  OTP_EMAIL_PER_1H:
+  OTP_EMAIL_PER_24H:
+  # Connexion par mot de passe (D-13, ADR-020) : OTP_EMAIL_ENABLED=false coupe le canal e-mail des codes (a faire des que les administrateurs ont
+  # un mot de passe, DEPLOIEMENT 8.2) ; AUTH_SCRYPT_LN / AUTH_SCRYPT_P : cout du hachage (defauts 15 et 3, a ne baisser qu'apres mesure) ;
+  # AUTH_HASH_CONCURRENCY / AUTH_HASH_QUEUE : calculs simultanes (2) et file (20), au-dela 429 AUTH-BUSY ; AUTH_DEV_ECHO_LINKS : jamais en production.
+  OTP_EMAIL_ENABLED:
+  AUTH_SCRYPT_LN:
+  AUTH_SCRYPT_P:
+  AUTH_HASH_CONCURRENCY:
+  AUTH_HASH_QUEUE:
+  AUTH_DEV_ECHO_LINKS:
+  # scrypt tourne sur le pool de threads de libuv (32 Mio par calcul) : 8 threads au lieu de 4 pour que le hachage ne retarde pas le reste (ADR-020 H).
+  UV_THREADPOOL_SIZE: ${UV_THREADPOOL_SIZE:-8}
   PAYMENT_PROVIDER:
   PAYMENT_SIM_AUTOCONFIRM_MS:
   PAYMENT_STATUS_AFTER_MIN:

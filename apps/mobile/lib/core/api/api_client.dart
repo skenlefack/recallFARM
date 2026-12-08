@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import '../config/app_config.dart';
+import '../version/app_version.dart';
+import '../version/version_gate.dart';
 import 'token_store.dart';
 
 /// Uniform API error (`{ "error": { code, message, fields?, details? } }`, dossier 05).
@@ -87,6 +89,11 @@ class ApiException implements Exception {
   bool get isPlanRequired => code == 'PLAN_REQUIRED';
   bool get isConflict => status == 409 || code == 'CONFLICT';
 
+  /// This app version is refused by the server (MS-05): HTTP 426 or rule
+  /// `APP-VERSION-UNSUPPORTED`. Never a verdict on the data sent: whatever is
+  /// queued stays queued until the app is updated.
+  bool get isUpgradeRequired => !isNetwork && (status == 426 || details['rule'] == VersionGate.rule);
+
   @override
   String toString() => 'ApiException($status $code: $message)';
 
@@ -131,8 +138,9 @@ class ApiException implements Exception {
 
 /// Dio client with bearer injection and single-flight token refresh.
 class ApiClient {
-  ApiClient({required this.tokens, String? baseUrl, this.onSessionExpired, this.onServerTime})
-      : dio = Dio(BaseOptions(
+  ApiClient({required this.tokens, String? baseUrl, this.onSessionExpired, this.onServerTime, VersionGate? versionGate})
+      : versionGate = versionGate ?? VersionGate.shared,
+        dio = Dio(BaseOptions(
           baseUrl: baseUrl ?? AppConfig.apiBaseUrl,
           connectTimeout: AppConfig.connectTimeout,
           receiveTimeout: AppConfig.receiveTimeout,
@@ -146,6 +154,9 @@ class ApiClient {
           options.headers['Authorization'] = 'Bearer $t';
         }
         options.headers['Accept-Language'] = language;
+        // MS-05: the server can ask for an update (426) before TRIAL_ENFORCEMENT=on.
+        options.headers[AppVersion.headerVersion] = AppVersion.current;
+        options.headers[AppVersion.headerPlatform] = AppVersion.platform;
         final zipped = gzipEnabled && options.extra['noGzip'] != true ? gzipJsonBody(options.data) : null;
         if (zipped != null) {
           // 2G: a push of 200 changes is ~10x smaller (API body parser inflates it).
@@ -162,6 +173,15 @@ class ApiClient {
       onError: (err, handler) async {
         final status = err.response?.statusCode;
         final opts = err.requestOptions;
+        if (status == 426 || _ruleOf(err.response?.data) == VersionGate.rule) {
+          final body = err.response?.data;
+          final details = body is Map && body['error'] is Map && (body['error'] as Map)['details'] is Map
+              ? Map<String, dynamic>.from((body['error'] as Map)['details'] as Map)
+              : const <String, dynamic>{};
+          await this.versionGate.requireFromDetails(details);
+          handler.next(err);
+          return;
+        }
         if (status == 415 && opts.extra.containsKey('jsonBody') && opts.extra['noGzip'] != true) {
           // A server (or proxy) refusing gzip bodies: send this request once
           // more uncompressed, and stop compressing for this client.
@@ -177,7 +197,7 @@ class ApiClient {
           return;
         }
         if (status == 401 && opts.extra['retried'] != true && opts.extra['noAuth'] != true) {
-          final ok = await _refresh();
+          final (ok, versionRefusal) = await _refresh();
           if (ok) {
             try {
               opts.extra['retried'] = true;
@@ -189,6 +209,17 @@ class ApiClient {
             }
             return;
           }
+          if (versionRefusal != null) {
+            // MS-05: the refresh was refused for the app version, not the session.
+            // The caller gets the 426 (gate already closed), the session is kept.
+            handler.next(DioException(
+              requestOptions: opts,
+              response: versionRefusal.response,
+              type: DioExceptionType.badResponse,
+              error: versionRefusal.error,
+            ));
+            return;
+          }
           onSessionExpired?.call();
         }
         handler.next(err);
@@ -198,13 +229,25 @@ class ApiClient {
 
   final Dio dio;
   final TokenStore tokens;
+
+  /// Closed by a 426 answer (MS-05); read by the sync engine and the router.
+  final VersionGate versionGate;
+
+  static bool _isVersionRefusal(Response<dynamic>? res) =>
+      res != null && (res.statusCode == 426 || _ruleOf(res.data) == VersionGate.rule);
+
+  static Object? _ruleOf(Object? body) {
+    if (body is! Map || body['error'] is! Map) return null;
+    final details = (body['error'] as Map)['details'];
+    return details is Map ? details['rule'] : null;
+  }
   final void Function()? onSessionExpired;
 
   /// Called with the server `Date` header (clock-tampering detection, dossier 04 §4.8).
   final void Function(DateTime serverTime)? onServerTime;
   String language = 'fr';
 
-  Completer<bool>? _refreshing;
+  Completer<(bool, DioException?)>? _refreshing;
 
   void _captureServerTime(Headers headers) {
     final date = headers.value('date');
@@ -214,15 +257,18 @@ class ApiClient {
     } catch (_) {}
   }
 
-  Future<bool> _refresh() async {
+  /// Single-flight token refresh: (true, null) when new tokens were saved;
+  /// (false, the 426) when the server refused this app version (MS-05), which
+  /// is not an expired session; (false, null) otherwise.
+  Future<(bool, DioException?)> _refresh() async {
     final existing = _refreshing;
     if (existing != null) return existing.future;
-    final completer = Completer<bool>();
+    final completer = Completer<(bool, DioException?)>();
     _refreshing = completer;
     try {
       final rt = tokens.refreshToken;
       if (rt == null) {
-        completer.complete(false);
+        completer.complete((false, null));
       } else {
         final r = await dio.post<dynamic>('/auth/refresh',
             data: {'refresh_token': rt}, options: Options(extra: {'noAuth': true}));
@@ -232,13 +278,15 @@ class ApiClient {
             access: body['access_token'] as String,
             refresh: body['refresh_token'] as String?,
           );
-          completer.complete(true);
+          completer.complete((true, null));
         } else {
-          completer.complete(false);
+          completer.complete((false, null));
         }
       }
+    } on DioException catch (e) {
+      if (!completer.isCompleted) completer.complete((false, _isVersionRefusal(e.response) ? e : null));
     } catch (_) {
-      if (!completer.isCompleted) completer.complete(false);
+      if (!completer.isCompleted) completer.complete((false, null));
     } finally {
       _refreshing = null;
     }
