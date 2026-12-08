@@ -6,6 +6,8 @@ import { BillingController } from './billing/billing.controller';
 import { BillingService } from './billing/billing.service';
 import { TrialService } from './billing/trial.service';
 import { TRIAL_STARTER } from './users/trial-starter';
+import { TrialController } from './users/me-trial.controller';
+import { MeTrialService } from './users/me-trial.service';
 import { ReadOnlyPolicy, WriteTargetResolver } from './billing/read-only';
 import { EntitlementsService } from './billing/entitlements.service';
 import { PaymentAggregatorsModule } from './billing/aggregators/aggregators.module';
@@ -195,9 +197,10 @@ export class BillingModule {}
 @Module({
   providers: [
     UsersService, AuthService, AuthPasswordService, SignupService, SignupLimits, SignupOpenGuard, AuthLimits, PasswordHasher, RetentionService,
+    MeTrialService,
     { provide: TRIAL_STARTER, useExisting: TrialService },
   ],
-  controllers: [AuthController, SignupController, PublicCatalogController, MeController, DataRegistryController],
+  controllers: [AuthController, SignupController, PublicCatalogController, MeController, TrialController, DataRegistryController],
   exports: [UsersService],
 })
 export class UsersModule {}

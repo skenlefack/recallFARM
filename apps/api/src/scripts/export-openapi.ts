@@ -27,6 +27,10 @@ const AUTH_OPERATIONS: ReadonlySet<string> = new Set([
   'post /v1/auth/email/resend',
 ]);
 
+/** BE-09 (Q-SEC01-01): the trial fragment; only POST /v1/me/trial is implemented from it (EntitlementsView and TrialUnavailableErrorView come with it). */
+const TRIAL_FRAGMENT = resolve(CONTRACTS, 'inscription-essai.openapi.json');
+const TRIAL_OPERATIONS: ReadonlySet<string> = new Set(['post /v1/me/trial']);
+
 function sortDeep(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortDeep);
   if (v && typeof v === 'object') {
@@ -71,7 +75,7 @@ async function main() {
     const files = Object.fromEntries(fileRefsOf(fragment).map((f) => [f, JSON.parse(readFileSync(resolve(dirname(path), f), 'utf8')) as unknown]));
     return mergeFragment(current, fragment, files);
   };
-  const doc = merge(merge(generated, PAYMENT_FRAGMENT), AUTH_FRAGMENT, AUTH_OPERATIONS) as Record<string, unknown>;
+  const doc = merge(merge(merge(generated, PAYMENT_FRAGMENT), AUTH_FRAGMENT, AUTH_OPERATIONS), TRIAL_FRAGMENT, TRIAL_OPERATIONS) as Record<string, unknown>;
   doc.openapi = '3.1.0';
   const out = resolve(__dirname, '../../openapi.json');
   writeFileSync(out, `${JSON.stringify(sortDeep(to31(doc)), null, 2)}\n`);

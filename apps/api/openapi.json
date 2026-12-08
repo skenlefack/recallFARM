@@ -4498,6 +4498,191 @@
         ],
         "type": "object"
       },
+      "EntitlementsView": {
+        "properties": {
+          "account": {
+            "description": "Droits du compte lui-meme (indices) : ecritures sans ferme et fermes creees hors ligne par le compte (annexe C2).",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "allowed_actions": {
+            "description": "read_only_allowed_actions de l'objet entitlement_policy du pack (D-11 point 6).",
+            "items": {
+              "enum": [
+                "rappel_fait"
+              ]
+            },
+            "type": "array"
+          },
+          "ends_at": {
+            "description": "Fin de la phase en cours (essai, actif, grace) ; null en lecture seule ou sans echeance.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enforcement": {
+            "description": "Valeur de TRIAL_ENFORCEMENT a l emission, identique a la revendication enforcement du jeton : off -> le client n applique jamais la lecture seule (x-entitlement-token.enforcement_rule).",
+            "enum": [
+              "off",
+              "on"
+            ]
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "farms": {
+            "description": "Droits par ferme du perimetre (revue B-1) : le mobile applique la regle a la ferme visee (annexe C).",
+            "items": {
+              "$ref": "#/components/schemas/FarmGrantsView"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "farms_truncated": {
+            "description": "true au-dela de 500 fermes (agents a grand perimetre) : une ferme absente non possedee = le serveur decide (C2), jamais un refus local.",
+            "type": "boolean"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "grace_until": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grants": {
+            "description": "Reserve des droits distincts (compte, organisations, proprietaires des fermes du perimetre), referencee par indices.",
+            "items": {
+              "$ref": "#/components/schemas/GrantClaimView"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "plan": {
+            "description": "Formule effective du compte (droits du compte) ; en lecture seule, formule du dernier droit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quotas": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "En essai : quotas de l'objet trial (bornes) ; en lecture seule : quotas d'envoi a 0.",
+            "type": "object"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "read_only_reason": {
+            "description": "Sortie read_only_reason de la regle (vecteurs state).",
+            "enum": [
+              "essai_termine",
+              "abonnement_termine",
+              "aucun_droit",
+              null
+            ]
+          },
+          "read_only_since": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_time": {
+            "description": "Heure du serveur a l'emission (borne basse de l'horloge du mobile).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "source": {
+            "properties": {
+              "account_id": {
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "account_type": {
+                "enum": [
+                  "user",
+                  "organisation",
+                  "none"
+                ]
+              }
+            },
+            "required": [
+              "account_type",
+              "account_id"
+            ],
+            "type": "object"
+          },
+          "status": {
+            "description": "Sortie de la regle ADR-018 annexe A. gratuit : deprecie, jamais emis apres la mise en service de l'essai.",
+            "enum": [
+              "essai",
+              "actif",
+              "grace",
+              "lecture_seule",
+              "gratuit"
+            ]
+          },
+          "token": {
+            "description": "JWS EdDSA signe (x-entitlement-token).",
+            "type": "string"
+          },
+          "trial": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TrialStateView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "plan",
+          "status",
+          "read_only",
+          "read_only_since",
+          "read_only_reason",
+          "ends_at",
+          "expires_at",
+          "grace_until",
+          "features",
+          "quotas",
+          "trial",
+          "grants",
+          "source",
+          "server_time",
+          "account",
+          "farms",
+          "farms_truncated",
+          "allowed_actions",
+          "enforcement"
+        ],
+        "type": "object"
+      },
       "ErrorDetailView": {
         "properties": {
           "code": {
@@ -4681,6 +4866,29 @@
           "name",
           "speculations",
           "country"
+        ],
+        "type": "object"
+      },
+      "FarmGrantsView": {
+        "additionalProperties": false,
+        "description": "Droits qui gouvernent une ferme du perimetre de l'utilisateur (proprietaire et organisation de la ferme) : indices dans EntitlementsView.grants.",
+        "properties": {
+          "farm_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "grants": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
+        "required": [
+          "farm_id",
+          "grants"
         ],
         "type": "object"
       },
@@ -5022,6 +5230,71 @@
           "subjects",
           "requested_by",
           "at"
+        ],
+        "type": "object"
+      },
+      "GrantClaimView": {
+        "additionalProperties": false,
+        "description": "Droit signe dans le jeton : champs de GrantCoreView + fonctions et quotas resolus a la signature (fonctions de la formule moins exclude_features, quotas d essai bornes) : le mobile n a aucune liste de fonctions codee (revue m-1, ecart E5).",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "grace_until": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "essai",
+              "paye"
+            ]
+          },
+          "plan": {
+            "type": "string"
+          },
+          "quotas": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "rank": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "description": "en_cours = subscriptions.status essai | actif | expire | grace ; suspendu et cloture tels quels.",
+            "enum": [
+              "en_cours",
+              "suspendu",
+              "cloture"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "plan",
+          "rank",
+          "state",
+          "expires_at",
+          "grace_until",
+          "features",
+          "quotas"
         ],
         "type": "object"
       },
@@ -8742,6 +9015,97 @@
           "duration_days",
           "features",
           "quotas"
+        ],
+        "type": "object"
+      },
+      "TrialStateView": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "Code de l'objet trial du pack applique au demarrage.",
+            "type": "string"
+          },
+          "duration_days": {
+            "maximum": 30,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "expires_at": {
+            "description": "Minuit (heure du pays) a la fin de last_day : l'essai dure entre duration_days et duration_days + 1 jours selon l'heure d'inscription (vecteurs trial_window, Q-ESSAI-13).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_day": {
+            "description": "Dernier jour inclus, au fuseau du pays : a afficher (« jusqu'au … inclus »).",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "timezone": {
+            "description": "Fuseau IANA du pack pays du compte.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "plan",
+          "duration_days",
+          "started_at",
+          "expires_at",
+          "last_day",
+          "timezone"
+        ],
+        "type": "object"
+      },
+      "TrialUnavailableErrorView": {
+        "description": "POST /v1/me/trial impossible pour ce compte (pas une erreur de l'eleveur). Le mobile masque ou adapte le bouton selon reason (ME-03).",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "details": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "pays_sans_essai",
+                      "aucun_identifiant_prouve",
+                      "compte_inconnu",
+                      "fenetre_impossible"
+                    ]
+                  },
+                  "rule": {
+                    "const": "TRIAL-UNAVAILABLE"
+                  }
+                },
+                "required": [
+                  "rule",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
         ],
         "type": "object"
       },
@@ -15664,6 +16028,92 @@
         ],
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/v1/me/trial": {
+      "post": {
+        "operationId": "Trial_start",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntitlementsView"
+                }
+              }
+            },
+            "description": "Essai deja en cours sur ce compte : meme etat, rien d'ecrit (idempotence)."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntitlementsView"
+                }
+              }
+            },
+            "description": "Essai demarre par cet appel."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "UNAUTHENTICATED"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "CONFLICT details.rule SIGNUP-TRIAL-USED : un essai a deja ete accorde a une empreinte prouvee de ce compte (numero ou adresse), ou un abonnement paye est en cours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialUnavailableErrorView"
+                }
+              }
+            },
+            "description": "BUSINESS_RULE details.rule TRIAL-UNAVAILABLE, details.reason pays_sans_essai | aucun_identifiant_prouve | compte_inconnu | fenetre_impossible."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "RATE_LIMITED : plus de 10 appels par heure pour ce compte."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "SERVER_ERROR : erreur d'exploitation (poivre d'empreinte absent ou invalide), journalisee ; jamais un 422."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "billing"
         ]
       }
     },

@@ -282,8 +282,12 @@ Contrats : `docs/contracts/auth-mot-de-passe.openapi.json` 0.2.0 et `inscription
 - **Limites** (valeurs de `SIGNUP_LIMITS`, cles HMAC) : par identifiant (numero, tranche, adresse, domaine) -> 202 silencieux ; par IP, prefixe et budget
   d'e-mails du jour (`mail:budget:24h`, partage avec l'oubli et les renvois) -> 429 `SIGNUP-RATE`. `SIGNUP_EMAIL_DOMAIN_EXEMPT` (liste de domaines,
   defaut : grands fournisseurs) exempte le domaine de SIG-L07.
-- **Essai** : port `TRIAL_STARTER` (`trial-starter.ts`) ; l'integration le lie a `TrialService.startTrial` de BB-01. Appele dans la transaction qui cree le
-  compte (`email_verify`) et dans celle de `otp/verify` (`otp_verify`). Sans fournisseur : compte cree, `essai_indisponible`.
+- **Essai** : port `TRIAL_STARTER` (`trial-starter.ts`), lie dans `UsersModule` (`modules.ts`) a `TrialService` de BB-01 (`useExisting`). Appele dans la transaction qui cree le
+  compte (`email_verify`) et dans celle de `otp/verify` (`otp_verify`). Sans fournisseur (tests seulement) : compte cree, `essai_indisponible`. Tests : `test/trial-starter.e2e-spec.ts`.
+  Les e2e du harnais `sec-paiement-boot` qui demarrent l'essai eux-memes passent `{ loginWithoutTrial: true }` (le login ne laisse alors aucun essai au compte qu'il cree).
+- **`POST /v1/me/trial`** (BE-09, `me-trial.controller.ts`, `me-trial.service.ts`, regles pures `me-trial.ts`) : essai d'un compte deja inscrit, source `me_trial` ; 201 / 200
+  idempotent / 409 `SIGNUP-TRIAL-USED` / 422 `TRIAL-UNAVAILABLE` (`details.reason`) / 500 sans poivre / 429 au-dela de 10 appels par heure et par compte. En ligne seulement.
+  Tests : `me-trial.controller.spec.ts`, `test/me-trial.e2e-spec.ts`.
 - **Textes legaux** : `legal-texts.ts` (donnees versionnees ; ajouter une version en tete de la liste d'un type). `text_version` inconnue : 422 `fields.consents`.
 - **Numero non prouve** : un compte du site (`phone_verified_at` nul, `email_verified_at` pose) n'est pas connecte par un code (`otp/verify` et `confirmOtp` : 401
   « Code invalide » ; `otp/request` : code leurre) ; aucun SMS ni WhatsApp ne lui part (`MessagingService.send`, statut `ignore`, hors `otp_sms`). Q-BEMDP07-04, Q-BEMDP07-06.

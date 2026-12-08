@@ -14,6 +14,13 @@
 - `POST /v1/me/consents` accepte `channel = web` (BE-04). `GET /v1/me` rend `email_verified`.
 - `POST /v1/auth/otp/verify` demande l'essai (`startTrial`, source `otp_verify`) a la creation d'un compte et a la premiere verification d'un compte
   invite ou importe (BE-02).
+- Branchement (feat/P1.4-v2-branchement) : `UsersModule` lie `TRIAL_STARTER` au `TrialService` de BB-01 (`useExisting`) ; otp/verify et email/verify
+  ecrivent maintenant le vrai essai (`trial_grants.source` otp_verify / email_verify) et le demarrage en production n'est plus refuse (BE-02).
+  Harnais e2e `sec-paiement-boot` : option `loginWithoutTrial` pour les suites qui demarrent l'essai elles-memes.
+- `POST /v1/me/trial` (BE-09, Q-SEC01-01, `users/me-trial.*`, operation `Trial_start` du fragment inscription-essai 0.4.0) : `startTrial(user, 'me_trial')`
+  en transaction ; 201 essai demarre, 200 essai deja en cours (idempotent), 409 CONFLICT SIGNUP-TRIAL-USED, 422 BUSINESS_RULE TRIAL-UNAVAILABLE
+  (`details.reason`), 500 si le poivre manque (journalise), 429 au-dela de 10 appels par heure et par compte (KvService, cle `metrial:<compte>`).
+  Reponse `EntitlementsView` avec jeton v2 neuf. Permis en lecture seule. `openapi.json` : operation et schemas fusionnes depuis le fragment.
 
 ### Corrige apres la revue securite (E-1, E-2, E-3)
 - E-1 : un code OTP ne connecte plus un compte du site (numero non prouve) : `otp/verify` et `confirmOtp` 401 « Code invalide », `otp/request` code leurre.
