@@ -467,6 +467,9 @@ test('register (revue A-3, A-6, A-7, A-8, m10) : issue de chaque limite, 422 ava
   assert.match(sr.existing_email, /VERIFIEE/);
   assert.match(sr.existing_email, /auth_account_exists/);
   assert.match(sr.existing_email, /BE-MDP-04ter/);
+  assert.match(sr.existing_email, /Q-MDP-18/);
+  assert.match(sr.cutover, /SIGNUP_CUTOVER_AT/);
+  assert.match(sr.cutover, /register n'est ouvert que si/);
   assert.match(sr.login, /email_verified_at OU phone_verified_at/);
   assert.match(sr.login, /ne permet jamais la connexion/);
   assert.match(sr.phone_proof, /Aucun SMS/);
