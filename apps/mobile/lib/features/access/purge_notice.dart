@@ -103,7 +103,7 @@ class _PurgeNoticeCardState extends ConsumerState<_PurgeNoticeCard> {
         color: RfColors.alertBg,
         borderColor: RfColors.coral,
         radius: RfRadii.input,
-        padding: const EdgeInsets.fromLTRB(14, 8, 4, 10),
+        padding: const EdgeInsets.fromLTRB(14, 8, 4, 2),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -121,17 +121,38 @@ class _PurgeNoticeCardState extends ConsumerState<_PurgeNoticeCard> {
                     ),
                   ),
                 ),
-                IconButton(
-                  tooltip: context.trM('purge_export'),
-                  icon: const Icon(Icons.download_outlined, color: RfColors.alertText),
-                  onPressed: () => GoRouter.maybeOf(context)?.push('/my-data'),
-                ),
               ],
             ),
             const SizedBox(height: 4),
-            const Padding(
-              padding: EdgeInsets.only(right: 8),
-              child: TrialStartAction(labelKey: 'trial_keep_data_cta', textColor: RfColors.alertText),
+            // Trial and export side by side: the notice stays short so that « C'est fait » is in view (revue fidelite).
+            Padding(
+              padding: const EdgeInsets.only(right: 8, bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Expanded(
+                    flex: 3,
+                    child: TrialStartAction(labelKey: 'trial_keep_data_cta', textColor: RfColors.alertText, fontSize: 12),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    flex: 2,
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(RfSpace.minTouch, RfSpace.minTouch),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                        foregroundColor: RfColors.alertText,
+                        side: const BorderSide(color: RfColors.alertLine),
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: () => GoRouter.maybeOf(context)?.push('/my-data'),
+                      child: Text(context.trM('purge_export'),
+                          textAlign: TextAlign.center,
+                          style: RfType.body(size: 11.5, weight: FontWeight.w600, color: RfColors.alertText)),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

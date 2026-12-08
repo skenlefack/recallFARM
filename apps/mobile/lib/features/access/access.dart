@@ -72,7 +72,11 @@ Future<bool> guardWrite(BuildContext context, Future<void> Function() write) asy
 /// any other state. The read-only banner carries the trial start (ME-03) and the way to E50 unless [actions] is false
 /// (E50 itself shows them in its cards).
 class AccessBanner extends ConsumerWidget {
-  const AccessBanner({super.key, this.showTrial = true, this.actions = true, this.padding = EdgeInsets.zero});
+  const AccessBanner(
+      {super.key, this.showTrial = true, this.actions = true, this.padding = EdgeInsets.zero, this.hideWithNotice = false});
+
+  /// Home: nothing when the purge notice is shown (it already carries the trial; revue fidelite).
+  final bool hideWithNotice;
 
   /// Show the trial banner (forms show only the read-only one).
   final bool showTrial;
@@ -87,6 +91,7 @@ class AccessBanner extends ConsumerWidget {
     if (check.readOnly && !check.allowed) {
       // The purge notice, when shown, already carries « Garder mes donnees : essai gratuit » (one button only).
       final notice = ref.watch(pendingPurgeNoticeProvider) != null;
+      if (notice && hideWithNotice) return const SizedBox.shrink();
       return Padding(
         padding: padding,
         child: ReadOnlyBanner(showPlans: actions, showTrialAction: actions && !notice, compact: notice && actions),

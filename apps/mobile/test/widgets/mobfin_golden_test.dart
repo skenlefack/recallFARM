@@ -10,6 +10,7 @@ import 'package:recallfarm/core/data/providers.dart';
 import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/util/dates.dart';
+import 'package:recallfarm/core/widgets/shell.dart';
 import 'package:recallfarm/features/access/purge_notice.dart';
 import 'package:recallfarm/features/dogs/dog_profile_screen.dart';
 import 'package:recallfarm/features/health/health_screen.dart';
@@ -148,6 +149,14 @@ List<GoldenCase> mobfinCases() => <GoldenCase>[
       GoldenCase('MDP_E81_settings_connexion', () => const SettingsScreen(), () {
         final rig = _trialRig(rigWith(kTrialState), me: {'has_password': false, 'phone_verified': true});
         rig.extraOverrides.add(passwordAuthClientProvider.overrideWithValue(FakePasswordAuth()));
+        return rig;
+      }),
+      GoldenCase('ME04_E10_shell_purge_notice', () => const AppShell(location: '/home', child: HomeScreen()), () {
+        final rig = _trialRig(rigWith(kNoRightsState));
+        rig.extraOverrides.addAll([
+          purgeNoticeClientProvider.overrideWithValue(FakePurgeNoticeClient()),
+          pendingPurgeNoticeProvider.overrideWithValue(const PurgeNotice(runId: kRun, deleteOn: '2026-12-10')),
+        ]);
         return rig;
       }),
       // Revue fidelite 5: dialogs, errors and trial answers.

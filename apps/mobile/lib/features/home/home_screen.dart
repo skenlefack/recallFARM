@@ -113,7 +113,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           const SizedBox(height: RfSpace.gap),
           // Notices kept tight so that « C'est fait » stays in view at 360x640, text x1.3 (revue fidelite 3).
           const PurgeNoticeBanner(padding: EdgeInsets.only(bottom: 8)),
-          const AccessBanner(padding: EdgeInsets.only(bottom: 10)),
+          const AccessBanner(padding: EdgeInsets.only(bottom: 10), hideWithNotice: true),
           AsyncBuilder<HomeData>(
             value: data,
             loading: const SkeletonList(rows: 3),

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/util/dates.dart';
 import 'package:recallfarm/features/dogs/dog_profile_screen.dart';
+import 'package:recallfarm/features/economy/economy_common.dart';
 import 'package:recallfarm/features/economy/sales_screen.dart';
 import 'package:recallfarm/features/livestock/batch_detail_screen.dart';
 
@@ -78,6 +79,19 @@ void main() {
     final sale = rig.db.tables['sales']!.single;
     expect(sale['subject_id'], kDogId);
     expect(dogStatus(rig), 'cede');
+    // Back on the sheet of the dog (revue N-C2).
+    expect(find.byType(SaleFormScreen), findsNothing);
+    expect(find.byType(DogProfileScreen), findsOneWidget);
+    expect(find.text('Cédé'), findsOneWidget);
+  });
+
+  testWidgets('E30 « Ceder »: the subject of the sale is locked on the transferred dog (revue N-C1)', (t) async {
+    final rig = richRig();
+    await pumpRouted(t, const DogProfileScreen(id: kDogId), rig, size: const Size(400, 1600));
+    await openTransfer(t);
+    final subject = t.widget<LabeledDropdown>(find.byType(LabeledDropdown).last);
+    expect(subject.value, 'dog:$kDogId');
+    expect(subject.onChanged, isNull);
   });
 
   testWidgets('E30 « Ceder » abandoned (sale not saved): the dog is unchanged', (t) async {

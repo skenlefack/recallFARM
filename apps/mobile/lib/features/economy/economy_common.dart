@@ -174,7 +174,7 @@ class LabeledDropdown extends StatelessWidget {
   final String? value;
   final List<String> options;
   final String Function(String) optionLabel;
-  final ValueChanged<String?> onChanged;
+  final ValueChanged<String?>? onChanged; // null: locked
 
   @override
   Widget build(BuildContext context) {

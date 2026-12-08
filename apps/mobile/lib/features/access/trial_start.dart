@@ -41,14 +41,17 @@ TrialOfferStatus? trialStatusFromRights(EntitlementState ent) {
   if (ent.token == TokenStatus.unsynced) return TrialOfferStatus.hidden; // no account on the server yet
   if (ent.status == 'actif' || ent.status == 'grace') return TrialOfferStatus.hidden;
   if (ent.trial != null) return TrialOfferStatus.hidden;
-  if (ent.readOnlyReason == 'essai_termine' || ent.readOnlyReason == 'abonnement_termine') return TrialOfferStatus.hidden;
+  if (ent.readOnlyReason == 'essai_termine' || ent.readOnlyReason == 'abonnement_termine') {
+    return TrialOfferStatus.hidden;
+  }
   return null;
 }
 
 /// ME-03 conditions: offered only when the country has a trial offer and the account has neither a trial nor a
 /// subscription (Q-MOBFIN-E02: a past trial or a past subscription does not see the button); replaced by the proof
 /// text when both identifiers are known unproven. The server stays the authority (409, 422).
-TrialOfferStatus trialOfferStatus({required EntitlementState ent, required TrialOffer? offer, AccountProfile? profile}) {
+TrialOfferStatus trialOfferStatus(
+    {required EntitlementState ent, required TrialOffer? offer, AccountProfile? profile}) {
   final byRights = trialStatusFromRights(ent);
   if (byRights != null) return byRights;
   if (offer == null) return TrialOfferStatus.hidden;
@@ -110,7 +113,11 @@ class TrialStartAction extends ConsumerStatefulWidget {
     this.kind = PillKind.lime,
     this.showRunning = false,
     this.textColor = RfColors.textSoft,
+    this.fontSize = 14,
   });
+
+  /// Label size (the purge notice uses a smaller one to stay short).
+  final double fontSize;
 
   final String labelKey;
   final PillKind kind;
@@ -221,6 +228,9 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
             label: label,
             kind: widget.kind,
             expand: true,
+            fontSize: widget.fontSize,
+            padding: EdgeInsets.symmetric(
+                horizontal: widget.fontSize < 14 ? 10 : 16, vertical: widget.fontSize < 14 ? 8 : 12),
             busy: gate.inFlight,
             onPressed: gate.inFlight || waiting ? null : _start,
             semanticsHint: waiting ? transient : null,
@@ -259,7 +269,8 @@ class _OfflineAction extends StatelessWidget {
               Icon(Icons.wifi_off_rounded, size: 18, color: color),
               const SizedBox(width: 8),
               Flexible(
-                child: Text(label, textAlign: TextAlign.center, style: RfType.body(size: 14, weight: FontWeight.w600, color: color)),
+                child: Text(label,
+                    textAlign: TextAlign.center, style: RfType.body(size: 14, weight: FontWeight.w600, color: color)),
               ),
             ],
           ),

@@ -85,9 +85,14 @@ class TasksScreen extends ConsumerWidget {
                                     busy.state = {...busy.state, t.id};
                                     // Kept in the set once done (the old row may still be on screen until the
                                     // list reloads); released only when the write is refused.
-                                    final ok = await guardWrite(
-                                        context, () => ref.read(repositoryProvider).completeTask(t));
-                                    if (!ok) busy.state = {...busy.state}..remove(t.id);
+                                    var ok = false;
+                                    try {
+                                      ok = await guardWrite(
+                                          context, () => ref.read(repositoryProvider).completeTask(t));
+                                    } finally {
+                                      // Refused or failed (any error): the box can be ticked again (revue C5).
+                                      if (!ok) busy.state = {...busy.state}..remove(t.id);
+                                    }
                                   },
                           ),
                       ],

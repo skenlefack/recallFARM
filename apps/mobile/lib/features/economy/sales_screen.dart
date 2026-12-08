@@ -167,7 +167,8 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
     final transferId = widget.transferDogId;
     Subject? transferred;
     for (final s in subjects) {
-      if (s is Dog && s.id == transferId) transferred = s;
+      // `cede` only when the subject sold is this dog (revue N-C1).
+      if (s is Dog && s.id == transferId && p != null && p.$1 == 'dog' && p.$2 == transferId) transferred = s;
     }
     final ok = await guardWrite(context, () async {
       await ref.read(repositoryProvider).saveSale({
@@ -196,7 +197,10 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
       return;
     }
     messenger.showSnackBar(SnackBar(content: Text(msg)));
-    if (router.canPop()) {
+    if (widget.transferDogId != null) {
+      // Opened by « Ceder » with Navigator.push over the dog sheet: back to the sheet (revue N-C2).
+      if (mounted) Navigator.of(context).pop();
+    } else if (router.canPop()) {
       router.pop();
     } else {
       router.go('/sales');
@@ -298,7 +302,8 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
             final s = subjects.firstWhere((x) => x.id == id);
             return s is Batch ? context.tr('batch_named', {'name': s.name}) : s.name;
           },
-          onChanged: (v) => setState(() => _subjectKey = v),
+          // « Ceder » (RG-CAN-02): the subject of the sale is the transferred dog, locked (revue N-C1).
+          onChanged: widget.transferDogId != null ? null : (v) => setState(() => _subjectKey = v),
         ),
         if (speciesAsync.hasError && !speciesAsync.hasValue)
           Semantics(
