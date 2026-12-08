@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,7 @@ import 'core/api/token_store.dart';
 import 'core/data/providers.dart';
 import 'core/db/local_db.dart';
 import 'core/entitlements/entitlements.dart';
+import 'core/entitlements/read_only_events.dart';
 import 'core/notifications/notification_service.dart';
 import 'core/params/params_repository.dart';
 import 'core/session/session.dart';
@@ -19,6 +21,8 @@ import 'core/theme/typography.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Task 5: a refused write no screen caught is announced (shell banner), never an unhandled error.
+  installReadOnlyErrorHook(PlatformDispatcher.instance, ReadOnlyEvents.shared);
   RfType.registerFontLicenses();
   await initializeDateFormatting('fr');
   await initializeDateFormatting('en');
@@ -35,6 +39,7 @@ Future<void> main() async {
   late final SyncEngine sync;
   final api = ApiClient(
     tokens: tokens,
+    readOnlyEvents: ReadOnlyEvents.shared, // the instance of the shell and of readOnlyEventsProvider
     onServerTime: (t) => unawaited(entitlements.recordServerTime(t)),
     onSessionExpired: () => debugPrint('session expired: OTP needed at next online action'),
   )..language = session.language;

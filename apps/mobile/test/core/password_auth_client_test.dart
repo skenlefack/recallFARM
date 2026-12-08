@@ -173,7 +173,7 @@ void main() {
       r = await client.login(identifier: 'a@b.cm', password: '');
       expect((r as AuthInvalidInput).fields.keys, ['password']);
       r = await client.login(identifier: 'a@b.cm', password: 'x' * 129);
-      expect((r as AuthInvalidInput).fields.keys, ['password']);
+      expect((r as AuthInvalidInput).fields, {'password': 'auth_password_too_long'}, reason: 'revue m3: the length is said');
       expect(server.seen, isEmpty);
     });
 
@@ -191,6 +191,15 @@ void main() {
       conn.isOnline = false;
       expect(await client.login(identifier: 'a@b.cm', password: 'x'), isA<AuthNeedsNetwork>());
       expect(server.seen, hasLength(calls), reason: 'offline: nothing sent');
+    });
+
+    test('revue m3: the session cannot be applied on the phone: tokens removed, AuthFailed', () async {
+      await db.close(); // the session write fails
+      final r = await client.login(identifier: 'a@b.cm', password: 'x');
+      expect(r, isA<AuthFailed>());
+      expect(tokens.accessToken, isNull);
+      expect(tokens.refreshToken, isNull);
+      db = await memoryLocalDb(); // for tearDown
     });
 
     test('a 200 without tokens is a failure, nothing saved', () async {

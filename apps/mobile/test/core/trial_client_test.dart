@@ -44,6 +44,13 @@ class _Ent extends ChangeNotifier implements EntitlementsService {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 }
 
+class _FailingEnt extends ChangeNotifier implements EntitlementsService {
+  @override
+  Future<void> update(Map<String, dynamic>? entitlements) async => throw StateError('database closed');
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
+}
+
 Map<String, dynamic> _view() => {
       'plan': 'pro',
       'status': 'essai',
@@ -158,6 +165,18 @@ void main() {
       expect(await c.startTrial(), isA<TrialFailed>(), reason: '${s.status} ${s.body}');
     }
     expect(ent.updates, isEmpty);
+  });
+
+  test('revue m2: the rights cannot be applied after 201: still TrialStarted (never throws), release still asked',
+      () async {
+    final tokens = TokenStore(FakeSecureStorage());
+    final api = ApiClient(tokens: tokens, baseUrl: 'https://api.test/v1')..dio.httpClientAdapter = _Server(201, _view());
+    final c = TrialClient(
+        api: api, entitlements: _FailingEnt(), connectivity: conn, onRightsChanged: () async => rightsChanged++);
+    final r = await c.startTrial();
+    expect((r as TrialStarted).created, isTrue);
+    await Future<void>.delayed(Duration.zero);
+    expect(rightsChanged, 1);
   });
 
   test('a failure of the release after success does not change the result', () async {

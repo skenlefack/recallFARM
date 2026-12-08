@@ -454,8 +454,21 @@ class FakeSession extends ChangeNotifier implements AppSession {
     notifyListeners();
   }
 
+  /// Held entries refused by [signOut] (like `AppSession`: `HeldEntriesNotDiscarded`, nothing erased).
+  int heldOnPhone = 0;
+  int signedOutDiscarding = 0;
+
   @override
-  Future<void> signOut() async => signedOut++;
+  Future<void> signOut() async {
+    if (heldOnPhone > 0) throw HeldEntriesNotDiscarded(heldOnPhone);
+    signedOut++;
+  }
+
+  @override
+  Future<void> signOutDiscardingHeld() async {
+    heldOnPhone = 0;
+    signedOutDiscarding++;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
@@ -482,6 +495,9 @@ class FakeSync extends ChangeNotifier implements SyncEngine {
 
   @override
   Future<void> rightsChanged() async => rightsChangedCalls++;
+
+  @override
+  int get unsent => pending + held;
 
   @override
   final List<Future<void> Function()> afterSyncTasks = [];

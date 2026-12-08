@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -15,8 +16,11 @@ import 'package:recallfarm/core/entitlements/entitlements.dart';
 import 'package:recallfarm/core/entitlements/read_only_events.dart';
 import 'package:recallfarm/core/entitlements/write_gate.dart';
 import 'package:recallfarm/core/i18n/strings.dart';
+import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/widgets/read_only_listener.dart';
+import 'package:recallfarm/core/widgets/shell.dart';
 
+import '../widgets/test_app.dart';
 import 'fake_secure_storage.dart';
 import 'memory_db.dart';
 
@@ -64,6 +68,8 @@ void main() {
   late ReadOnlyEvents events;
   setUp(() => events = ReadOnlyEvents());
   tearDown(() => events.dispose());
+
+  wiringTests();
 
   test('report: last, count, stream and listeners', () async {
     var notified = 0;
@@ -211,5 +217,71 @@ void main() {
     await t.pump();
     expect(got, hasLength(1), reason: 'unsubscribed when removed');
     unawaited(Future<void>.value());
+  });
+}
+
+/// Retouches (orchestrateur) : listener swap, coquille et crochet d'erreurs de l'application.
+void wiringTests() {
+  testWidgets('ReadOnlyListener follows a new events instance and forgets the old one', (t) async {
+    final a = ReadOnlyEvents();
+    final b = ReadOnlyEvents();
+    addTearDown(a.dispose);
+    addTearDown(b.dispose);
+    final got = <ReadOnlyEvent>[];
+    Widget host(ReadOnlyEvents e) =>
+        MaterialApp(home: Scaffold(body: ReadOnlyListener(events: e, onEvent: (_, ev) => got.add(ev), child: const Text('x'))));
+    await t.pumpWidget(host(a));
+    await t.pumpWidget(host(b));
+    a.report(ReadOnlyEvent(source: ReadOnlySource.server, at: DateTime.utc(2026), reason: 'aucun_droit'));
+    await t.pump();
+    expect(got, isEmpty, reason: 'unsubscribed from the old instance');
+    b.report(ReadOnlyEvent(source: ReadOnlySource.server, at: DateTime.utc(2026), reason: 'essai_termine'));
+    await t.pump();
+    expect(got.single.reason, 'essai_termine');
+  });
+
+  testWidgets('AppShell shows every refused write of the app (snack bar above the tabs)', (t) async {
+    RfType.useBundledFonts = false;
+    final events = ReadOnlyEvents();
+    addTearDown(events.dispose);
+    await t.pumpWidget(testApp(AppShell(location: '/home', readOnlyEvents: events, child: const Text('CORPS'))));
+    events.report(ReadOnlyEvent(source: ReadOnlySource.localGate, at: DateTime.utc(2026)));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text(const S('fr').t('read_only_blocked')), findsOneWidget);
+    expect(find.text('CORPS'), findsOneWidget);
+  });
+
+  test('AppShell listens to the app instance by default', () {
+    const shell = AppShell(location: '/home', child: SizedBox());
+    expect(shell.readOnlyEvents, isNull);
+  });
+
+  testWidgets('installReadOnlyErrorHook: a refused write is handled and announced; other errors go to the previous hook',
+      (t) async {
+    final dispatcher = PlatformDispatcher.instance; // the real one, as in main.dart
+    final events = ReadOnlyEvents();
+    addTearDown(events.dispose);
+    final previousSeen = <Object>[];
+    final original = dispatcher.onError;
+    dispatcher.onError = (e, st) {
+      previousSeen.add(e);
+      return true;
+    };
+    final restore = installReadOnlyErrorHook(dispatcher, events);
+    const check = WriteCheck(allowed: false, scope: 'compte', readOnly: true, reason: 'essai_termine');
+    expect(dispatcher.onError!(const ReadOnlyException(check), StackTrace.empty), isTrue);
+    expect(events.count, 1);
+    expect(previousSeen, isEmpty);
+    final other = StateError('bug');
+    expect(dispatcher.onError!(other, StackTrace.empty), isTrue);
+    expect(previousSeen, [other], reason: 'not ours: the previous hook decides');
+    restore();
+    dispatcher.onError = null;
+    final restoreNone = installReadOnlyErrorHook(dispatcher, events);
+    expect(dispatcher.onError!(StateError('x'), StackTrace.empty), isFalse, reason: 'no previous hook: unhandled');
+    restoreNone();
+    expect(dispatcher.onError, isNull);
+    dispatcher.onError = original;
   });
 }

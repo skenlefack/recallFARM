@@ -141,3 +141,15 @@ class ReadOnlyEvents extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// Installs [events] in front of the app's uncaught-error hook (`PlatformDispatcher.onError`, task 5): a refused write
+/// that no screen caught is announced (if not already) and handled; any other error goes to the previous hook (or is
+/// left unhandled when there is none). Returns a function that puts the previous hook back.
+VoidCallback installReadOnlyErrorHook(PlatformDispatcher dispatcher, ReadOnlyEvents events) {
+  final previous = dispatcher.onError;
+  dispatcher.onError = (Object error, StackTrace stack) {
+    if (events.handleUncaught(error)) return true;
+    return previous?.call(error, stack) ?? false;
+  };
+  return () => dispatcher.onError = previous;
+}

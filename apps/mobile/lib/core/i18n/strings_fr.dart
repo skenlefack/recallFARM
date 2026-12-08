@@ -532,6 +532,7 @@ const Map<String, String> kStringsFr = {
   'auth_login_invalid': 'Identifiant ou mot de passe incorrect. Pas encore de mot de passe ? Utilisez « Mot de passe oublié ».',
   'auth_identifier_invalid': "Entrez un numéro avec l'indicatif (+…) ou une adresse e-mail.",
   'auth_password_required': 'Entrez votre mot de passe.',
+  'auth_password_too_long': 'Mot de passe trop long : 128 caractères au plus.',
   'auth_email_invalid': 'Adresse e-mail non valide.',
   'provisional_write_closed': 'La période de saisie sans compte est finie. Connectez-vous pour continuer à saisir. Vos données restent sur le téléphone.',
   'read_only_blocked': 'Vos données restent visibles. Payez pour continuer à saisir.',

@@ -27,11 +27,12 @@ class ApiException implements Exception {
   final Duration? retryAfter;
 
   /// « Try again later with the same request » (contract of /sync/push): 409
-  /// SYNC-BUSY (a push of this device is still running) or a 503 of the API
+  /// SYNC-BUSY (a push of this device is still running), a 429 (rate limit, revue A5) or a 503 of the API
   /// (database saturated or down). Never a verdict on the changes sent. A 503
   /// that is neither an API error nor carries Retry-After (captive portal,
   /// proxy) is not an API answer: [fromDio] reports it as a network failure.
-  bool get isRetryLater => !isNetwork && (status == 503 || (status == 409 && details['rule'] == 'SYNC-BUSY'));
+  bool get isRetryLater =>
+      !isNetwork && (status == 503 || status == 429 || (status == 409 && details['rule'] == 'SYNC-BUSY'));
 
   /// Shortest wait honoured for an HTTP-date Retry-After (review v11 M2).
   static const Duration minDateRetryAfter = Duration(seconds: 5);
@@ -166,7 +167,7 @@ class ApiClient {
     VersionGate? versionGate,
     ReadOnlyEvents? readOnlyEvents,
   })  : versionGate = versionGate ?? VersionGate.shared,
-        readOnlyEvents = readOnlyEvents ?? ReadOnlyEvents.shared,
+        readOnlyEvents = readOnlyEvents ?? ReadOnlyEvents(),
         dio = Dio(BaseOptions(
           baseUrl: baseUrl ?? AppConfig.apiBaseUrl,
           connectTimeout: AppConfig.connectTimeout,
@@ -264,7 +265,8 @@ class ApiClient {
   /// Closed by a 426 answer (MS-05); read by the sync engine and the router.
   final VersionGate versionGate;
 
-  /// Central read-only signal: 403 SUB-READ-ONLY answers of direct calls are announced here (task 5).
+  /// Central read-only signal: 403 SUB-READ-ONLY answers of direct calls are announced here (task 5). The app passes
+  /// `ReadOnlyEvents.shared` (main.dart); a client built without it (tests, tools) gets its own instance.
   final ReadOnlyEvents readOnlyEvents;
 
   static bool _isVersionRefusal(Response<dynamic>? res) =>

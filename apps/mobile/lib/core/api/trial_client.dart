@@ -97,7 +97,12 @@ class TrialClient {
     if (view.isEmpty) {
       return TrialFailed(ApiException(code: 'SERVER_ERROR', message: 'empty answer to POST $path', status: r.status));
     }
-    await _entitlements.update(view);
+    try {
+      await _entitlements.update(view);
+    } catch (e, st) {
+      // m2: the trial IS started on the server; the rights are read again at the next sync.
+      debugPrint('TrialClient: trial started but the rights could not be applied now: $e $st');
+    }
     final release = _onRightsChanged;
     if (release != null) {
       unawaited(release().catchError((Object e, StackTrace st) {

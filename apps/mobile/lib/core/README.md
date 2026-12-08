@@ -41,7 +41,10 @@ dans la file avec le statut `held` : ni rejete, ni tentative comptee, ni renvoye
 `aucun_droit`), `method` et `path` pour une action. Retour en file (`pending`) par
 `SyncEngine.rightsChanged()` : appele par `TrialClient` apres un essai, a appeler par l'ecran de paiement quand le
 paiement est confirme ; la synchro relache aussi d'elle-meme quand les droits de la ferme permettent a nouveau
-d'ecrire ou qu'un nouveau jeton de droits arrive. Ces saisies ne comptent pas dans `pending` (pastille de synchro).
+d'ecrire ou que les droits signes changent. Ces saisies ne comptent pas dans `pending` (pastille de synchro) mais
+comptent dans `SyncEngine.unsent` / `unsentSyncProvider` (en attente + retenues) : avertissement de deconnexion et
+ecran de mise a jour. **Deconnexion** : `AppSession.signOut()` refuse (`HeldEntriesNotDiscarded`, rien efface) tant
+que des saisies sont retenues ; `signOutDiscardingHeld()` apres confirmation explicite de l'eleveur.
 
 ### Lecture seule centralisee : `readOnlyEventsProvider` (tache 5)
 `ReadOnlyEvents` recoit chaque ecriture refusee : par `WriteGate.ensure` (source `localGate`, rien n'a ete ecrit) et
@@ -53,9 +56,10 @@ par tout appel direct qui recoit 403 `SUB-READ-ONLY` (source `server`). Les ecra
 - `ReadOnlyEvent.messageKey` : `read_only_blocked` (« Vos donnees restent visibles. Payez pour continuer a saisir. »)
   ou `provisional_write_closed` (compte provisoire au-dela de sa fenetre, MS-04).
 Le rejeu des actions en file par la synchro n'annonce rien (retenue silencieuse, voir ci-dessus).
-Affichage par defaut : `ReadOnlyListener(events: ref.watch(readOnlyEventsProvider), child: ...)`
-(`core/widgets/read_only_listener.dart`) montre une snack bar a chaque refus ; `onEvent` la remplace (bandeau, actions).
-Crochet d'erreurs de l'application : `ReadOnlyEvents.shared.handleUncaught(error)` rend vrai pour un refus deja annonce.
+Branche dans l'application : `AppShell` (coquille des onglets) contient un `ReadOnlyListener` sur
+`ReadOnlyEvents.shared` (snack bar a chaque refus ; `onEvent` la remplace pour un bandeau ou des actions) et
+`main.dart` installe `installReadOnlyErrorHook` : une `ReadOnlyException` qu'aucun ecran n'attrape est annoncee, jamais
+une erreur non geree.
 
 ### Connexion par mot de passe : `PasswordAuthClient` (MOB-MDP-01, D-13 phase 3)
 Rend un `AuthResult` scelle. **Connexion sans oracle** : toute reponse 401 donne `AuthInvalidCredentials`, un seul
@@ -69,22 +73,30 @@ texte (`auth_login_invalid`).
   `AuthPasswordPolicy(reason)` : `too_short`, `too_long`, `too_common`, `contains_identifier`.
 - `addEmail(email:, currentPassword:)` : un lien est envoye ; reponse identique dans tous les cas.
 - `deleteAccount(password:)` (ou `otpCode:`) : `DELETE /v1/me`, 202 suppression programmee.
-- `forgotPasswordUri` : page web `{PUBLIC_WEB_URL}/mot-de-passe-oublie`, a ouvrir avec `url_launcher`.
+- `forgotPasswordUri` : page web `{PUBLIC_WEB_URL}/mot-de-passe-oublie` (defaut `https://recallfarm.com` ; une valeur
+  qui n'est pas une URL `https://` avec un hote retombe sur ce defaut), a ouvrir avec `url_launcher`.
 
 ### Preavis de suppression : `PurgeNoticeClient` (ME-04)
 `markSeen(runId)` quand le message est **effectivement affiche** ; une seule fois par passe (`wasSeen(runId)`) ;
 hors ligne : action en file renvoyee avec `X-RF-Replay: 1`.
 
 ### Mesure d'usage : `AnalyticsService` (EF-ANA-01)
-`track(name, props)` (catalogue ferme du serveur ; jamais de donnee personnelle), `enabled` / `setEnabled(bool)`
-(interrupteur local ; desactive = rien n'est enregistre, le tampon est efface, rien n'est envoye), `flush()` envoie le
-tampon (200 evenements au plus) ; `analyticsProvider` l'enregistre dans `SyncEngine.afterSyncTasks` : envoi apres chaque
+**Desactivee par defaut** (Q-MOBFIN-05, tranchee par securite-conformite) : rien n'est enregistre ni envoye tant que
+l'eleveur ne l'a pas activee (`setEnabled(true)`, ecran des reglages). `track(AnalyticsEvent, props)` : catalogue ferme
+(`core/analytics/analytics_catalogue.dart`, aligne sur `EVENT_CATALOGUE` du serveur, test de parite) ; chaque
+evenement liste ses seules cles permises, valeurs scalaires courtes (ensemble ferme, compteur borne, booleen, code
+d'ecran `E00`) ; tout le reste est refuse (rend false). Aucun identifiant d'appareil envoye (le compte du jeton suffit).
+Desactivee = rien n'est enregistre, le tampon est efface, rien n'est envoye ; `flush()` envoie le tampon (200
+evenements au plus) ; `analyticsProvider` l'enregistre dans `SyncEngine.afterSyncTasks` : envoi apres chaque
 synchro reussie. Un 403 du serveur (compte desinscrit) coupe l'interrupteur ; un 422 jette le lot.
 
 ### Compte provisoire (MS-04, EF-AUT-02)
 `AppSession.provisionalCreatedOn` (date de l'appareil a la creation). `writeGateProvider` refuse toute saisie a partir
 de 00:00 (fuseau de l'appareil) du lendemain de « creation + `duration_days` » de l'objet `trial` resolu (pack embarque
 compris) ; « Fait » reste permis ; le refus passe par `ReadOnlyEvents` (`messageKey` = `provisional_write_closed`).
+**Risque accepte (horloge)** : la fenetre se lit sur l'horloge du telephone ; reculer l'heure la prolonge. La borne
+reste la synchro suivante : le compte provisoire n'a aucun droit signe, le serveur decide (lecture seule, `held[]`) a
+la premiere synchro et, ensuite, « maintenant » ne recule jamais sous la derniere heure serveur vue.
 
 ### Non livre faute de contrat (voir `docs/plan/requests.md`)
 Preferences de notification par canal et heures calmes (EF-NOT-01), interrupteurs de fonctionnalite

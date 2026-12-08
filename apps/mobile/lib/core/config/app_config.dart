@@ -23,9 +23,20 @@ class AppConfig {
       defaultValue: 'https://play.google.com/store/apps/details?id=app.recallfarm.recallfarm');
 
   /// Public web site (D-13: « Mot de passe oublie » opens `{publicWebUrl}/mot-de-passe-oublie`), without trailing
-  /// slash. Same value as the server's PUBLIC_APP_URL (Q-MOBFIN-02).
-  static const String publicWebUrl =
-      String.fromEnvironment('PUBLIC_WEB_URL', defaultValue: 'https://pilote.recallfarm.app');
+  /// slash. Production public site by default (Q-MOBFIN-02, tranchee par l'orchestrateur); `--dart-define` overrides it.
+  /// A value that is not an https URL with a host falls back to [defaultPublicWebUrl] (never a plain-http or odd page
+  /// for a password reset).
+  static String get publicWebUrl => safePublicWebUrl(const String.fromEnvironment('PUBLIC_WEB_URL'));
+
+  static const String defaultPublicWebUrl = 'https://recallfarm.com';
+
+  /// [raw] without trailing slash when it is an `https://` URL with a host; [defaultPublicWebUrl] otherwise.
+  static String safePublicWebUrl(String raw) {
+    final v = raw.trim();
+    final uri = Uri.tryParse(v);
+    if (!v.startsWith('https://') || uri == null || uri.host.isEmpty) return defaultPublicWebUrl;
+    return v.endsWith('/') ? v.substring(0, v.length - 1) : v;
+  }
 
   static const Duration connectTimeout = Duration(seconds: 20);
   static const Duration receiveTimeout = Duration(seconds: 40);
