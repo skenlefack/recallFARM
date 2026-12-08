@@ -126,7 +126,7 @@ export class RetentionService {
     await em.query(`DELETE FROM otp_codes WHERE phone = $1`, [phone]);
     await em.query(`DELETE FROM analytics_events WHERE user_id = $1`, [u.id]);
     await em.query(`DELETE FROM leads WHERE phone = $1`, [phone]);
-    await em.query(`UPDATE outbound_messages SET recipient_phone = '***', body = NULL WHERE recipient_user_id = $1 OR recipient_phone = $2`, [u.id, phone]);
+    await em.query(`UPDATE outbound_messages SET recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END, body = NULL WHERE recipient_user_id = $1 OR recipient_phone = $2`, [u.id, phone]);
     await em.query(`UPDATE memberships SET status = 'retire', deleted_at = COALESCE(deleted_at, now()) WHERE user_id = $1`, [u.id]);
     await em.query(`UPDATE consents SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [u.id]);
 
@@ -209,7 +209,7 @@ export class RetentionService {
    */
   async anonymizeOldLogs(): Promise<number> {
     const count = affected(
-      await this.ds.query(`UPDATE outbound_messages SET recipient_phone = '***', body = NULL WHERE queued_at < now() - interval '24 months' AND (recipient_phone <> '***' OR body IS NOT NULL)`),
+      await this.ds.query(`UPDATE outbound_messages SET recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END, body = NULL WHERE queued_at < now() - interval '24 months' AND (recipient_phone <> '***' OR body IS NOT NULL)`),
     );
     this.logger.log(`anonymizeOldLogs: ${count} message(s) anonymized`);
     return count;
