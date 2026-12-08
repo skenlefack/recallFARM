@@ -57,7 +57,7 @@ fermes) : elles sont affichées dans l'application.
 
 **Un essai par personne.** L'essai n'est offert qu'une fois par personne, par numéro et par adresse e-mail. Pour le vérifier,
 nous gardons une empreinte illisible de votre numéro et de votre adresse, seulement quand ils ont été prouvés, pendant 24 mois,
-même après la suppression du compte (voir la Politique de confidentialité).
+même après la suppression du compte (voir la Politique de confidentialité). [A VALIDER : purge à 24 mois à livrer, SEC-01-R7.]
 
 [A VALIDER : la durée et le contenu de l'essai sont des paramètres ; s'ils changent, une nouvelle version de ce texte sera
 publiée. Le juriste dira si le texte peut renvoyer à « la durée affichée à l'inscription » plutôt qu'à un chiffre.]

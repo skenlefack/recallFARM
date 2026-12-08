@@ -7,7 +7,8 @@
   vous le demandera jamais.
 - **5 jours gratuits** avec toutes les fonctions Pro. Ensuite, sans paiement, votre compte passe en **lecture seule** : vous
   voyez tout, vous pouvez exporter, supprimer votre compte et marquer vos rappels « fait ». Vos données sont gardées.
-- **Un seul essai par personne** : nous gardons pour cela une empreinte illisible de votre numéro et de votre e-mail, 24 mois.
+- **Un seul essai par personne** : nous gardons pour cela une empreinte illisible de votre e-mail (et de votre numéro une fois
+  prouvé), 24 mois. [A VALIDER : purge à 24 mois à livrer, SEC-01-R7.]
 - **Vos rappels par e-mail ou SMS** : seulement si vous cochez la case. Vous pouvez arrêter quand vous voulez. [A VALIDER :
   rappels par e-mail et libellé de la case à livrer (D-14).]
 - **Nos e-mails passent par Postmark, aux États-Unis.** Ils ne contiennent ni votre numéro ni votre mot de passe.
