@@ -31,4 +31,9 @@ export type TrialStarterResult =
 export interface TrialStarter {
   /** Dans la transaction `m` de l'appelant : l'essai devient visible avec son COMMIT. Ne leve jamais pour une raison d'eligibilite. */
   startTrial(user: TrialStarterUser, source: TrialStarterSource, m: EntityManager): Promise<TrialStarterResult>;
+  /**
+   * Preuve tardive (x-trial-start.fingerprints.later_proof, M-2) : ajoute l'empreinte du numero (ou de l'adresse) qui vient d'etre prouve a la ligne
+   * trial_grants du compte, dans la transaction de la preuve. Fournie par BB (`TrialService.recordProof`) ; optionnelle tant que l'integration n'est pas faite.
+   */
+  recordProof?(userId: string, kind: 'phone' | 'email', m: EntityManager): Promise<void>;
 }

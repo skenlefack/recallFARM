@@ -1,3 +1,4 @@
+import { Errors } from '../common/errors';
 /**
  * BE-08 (EF-CON-01, Q-WEB-INS-02) : textes legaux versionnes servis par `GET /v1/legal/texts`. `version` est la valeur a envoyer en
  * `text_version` des consentements ; une version inconnue a l'inscription rend 422 `fields.consents`.
@@ -10,8 +11,12 @@ export type LegalType = (typeof LEGAL_TYPES)[number];
 export const LEGAL_LANGS = ['fr', 'en'] as const;
 export type LegalLang = (typeof LEGAL_LANGS)[number];
 
+/** `brouillon` : texte de travail, non valide par le PO / un juriste ; en production l'inscription du site est refusee tant que le texte en vigueur est un brouillon (E-3). */
+export type LegalStatus = 'brouillon' | 'valide';
+
 export interface LegalTextRecord {
   type: LegalType;
+  status: LegalStatus;
   lang: LegalLang;
   /** Valeur de `text_version` (celle de l'application mobile pour la version d'octobre 2026). */
   version: string;
@@ -36,6 +41,7 @@ export interface LegalTextView {
 export const LEGAL_TEXTS: readonly LegalTextRecord[] = [
   {
     type: 'cgu',
+    status: 'brouillon',
     lang: 'fr',
     version: 'cgu-2026-10',
     title: "Conditions d'utilisation",
@@ -47,6 +53,7 @@ export const LEGAL_TEXTS: readonly LegalTextRecord[] = [
   },
   {
     type: 'cgu',
+    status: 'brouillon',
     lang: 'en',
     version: 'cgu-2026-10',
     title: 'Terms of use',
@@ -58,8 +65,9 @@ export const LEGAL_TEXTS: readonly LegalTextRecord[] = [
   },
   {
     type: 'confidentialite',
+    status: 'brouillon',
     lang: 'fr',
-    version: 'cgu-2026-10',
+    version: 'confidentialite-2026-10',
     title: 'Politique de confidentialité',
     summary: "J'ai lu la politique de confidentialité.",
     body:
@@ -69,8 +77,9 @@ export const LEGAL_TEXTS: readonly LegalTextRecord[] = [
   },
   {
     type: 'confidentialite',
+    status: 'brouillon',
     lang: 'en',
-    version: 'cgu-2026-10',
+    version: 'confidentialite-2026-10',
     title: 'Privacy policy',
     summary: 'I have read the privacy policy.',
     body:
@@ -90,4 +99,14 @@ export function currentLegalText(type: string, lang: string, texts: readonly Leg
 /** Versions publiees (tous types et langues) : une `text_version` hors de cet ensemble est refusee a l'inscription. */
 export function knownTextVersions(texts: readonly LegalTextRecord[] = LEGAL_TEXTS): ReadonlySet<string> {
   return new Set(texts.map((t) => t.version));
+}
+
+/** Vrai quand le texte en vigueur de chaque type (dans chaque langue) est valide : sinon l'inscription ne s'ouvre pas en production. */
+export function legalTextsValidated(texts: readonly LegalTextRecord[] = LEGAL_TEXTS): boolean {
+  return LEGAL_TYPES.every((type) => LEGAL_LANGS.every((lang) => texts.find((t) => t.type === type && t.lang === lang)?.status === 'valide'));
+}
+
+/** Refuse l'inscription (422 SIGNUP-LEGAL-DRAFT) en production tant qu'un texte en vigueur est un brouillon. */
+export function assertSignupOpen(production: boolean, texts: readonly LegalTextRecord[] = LEGAL_TEXTS): void {
+  if (production && !legalTextsValidated(texts)) throw Errors.business('SIGNUP-LEGAL-DRAFT', "L'inscription n'est pas encore ouverte.");
 }

@@ -48,6 +48,7 @@ const { runSeed } = require('../src/seed/seed');
 const { SignupService } = require('../src/users/signup.service');
 const { AuthService } = require('../src/users/auth.service');
 const { RetentionService } = require('../src/users/retention.service');
+const { MessagingService } = require('../src/notifications/messaging.service');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 let app: NestExpressApplication;
@@ -283,6 +284,8 @@ describe('POST /v1/auth/register', () => {
     r.disconnect();
     const limited = await register(form()).expect(429);
     expect(limited.body.error).toMatchObject({ code: 'RATE_LIMITED', details: { rule: 'SIGNUP-RATE' } });
+    expect(limited.body.error.details.retry_after_s).toBeGreaterThan(0);
+    expect(limited.body.error.details.retry_after_s).toBeLessThanOrEqual(3600); // reste de la fenetre du budget (f-2) : la cle est posee avec EX 3600
   });
 
   it('un nouveau register revoque les liens ouverts des autres demandes de la meme adresse (un seul lien vivant)', async () => {
@@ -438,6 +441,10 @@ describe('POST /v1/auth/email/verify', () => {
     expect(confirmed.body.trial).toBe('essai_demarre');
     const [attacker] = await sql(`SELECT id FROM users WHERE phone = $1`, [victim]);
     expect(await sql(`SELECT phone_hmac FROM trial_grants WHERE user_id = $1`, [attacker.id])).toEqual([{ phone_hmac: null }]);
+    // E-1 : tant que le compte du tiers existe, aucun code ne le connecte (le titulaire du numero ne prend pas le compte d'un autre).
+    const early = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone: victim }).expect(200);
+    // Compte du site = « sans compte » pour otp/request (code emis, budget SIG-L20) ; mais ce code, meme juste, ne le connecte pas.
+    await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone: victim, code: early.body.dev_code }).expect(401);
     // Le support supprime le compte du tiers ; la victime cree son compte par code avec son numero.
     await sql(`DELETE FROM consents WHERE user_id = $1`, [attacker.id]);
     await sql(`DELETE FROM users WHERE id = $1`, [attacker.id]);
@@ -679,5 +686,55 @@ describe('POST /v1/auth/otp/verify : essai du compte cree par code (BE-02)', () 
     const before = trialCalls.length;
     await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone, code: '000000' }).expect(401);
     expect(trialCalls.length).toBe(before);
+  });
+});
+
+describe('compte du site et numero non prouve (E-1, E-2, Q-MDP-01, Q-BE07-04)', () => {
+  it('E-1 : un code valide demande AVANT l inscription ne connecte pas le compte du site : 401, aucune session, code non consomme, phone_verified_at nul', async () => {
+    const phone = nextPhone();
+    const o = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone }).expect(200);
+    expect(o.body.dev_code).toBeDefined(); // numero sans compte : vrai code
+    const { body } = await signedUp({ phone }); // un tiers s'inscrit ensuite avec ce numero
+    const [{ n: sessions }] = await sql(`SELECT count(*)::int AS n FROM refresh_tokens`);
+    const r = await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone, code: o.body.dev_code }).expect(401);
+    expect(r.body.error).toMatchObject({ code: 'UNAUTHENTICATED', message: 'Code invalide' });
+    expect(r.body.access_token).toBeUndefined();
+    expect((await sql(`SELECT count(*)::int AS n FROM refresh_tokens`))[0].n).toBe(sessions);
+    expect((await sql(`SELECT phone_verified_at, otp_verified FROM users WHERE phone = $1`, [body.phone]))[0]).toEqual({ phone_verified_at: null, otp_verified: false });
+    expect(await sql(`SELECT 1 FROM otp_codes WHERE phone = $1 AND consumed_at IS NOT NULL`, [phone])).toHaveLength(0);
+    // Meme refus qu'un code faux.
+    const wrong = await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone, code: '000001' }).expect(401);
+    expect(wrong.body).toEqual(r.body);
+  });
+
+  it('E-1 : DELETE /me par code (confirmOtp) ne contourne pas non plus : compte du site sans mot de passe = 401', async () => {
+    const { body } = await signedUp();
+    const s = await login(body.email as string, PW).expect(200);
+    await sql(`UPDATE users SET password_hash = NULL WHERE phone = $1`, [body.phone]); // compte du site sans mot de passe (cas limite)
+    const o = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone: body.phone }).expect(200);
+    await http.delete('/v1/me').set(asUser(s.body.access_token)).send({ otp_code: o.body.dev_code }).expect(401); // code juste, refuse
+    expect(await sql(`SELECT 1 FROM account_requests WHERE user_id = (SELECT id FROM users WHERE phone = $1)`, [body.phone])).toHaveLength(0);
+  });
+
+  it('E-2 : aucun SMS ni WhatsApp vers un numero non prouve (journal « ignore » sans numero) ; l e-mail et le code de connexion partent', async () => {
+    const { body } = await signedUp();
+    const [{ id }] = await sql(`SELECT id FROM users WHERE phone = $1`, [body.phone]);
+    const messaging = app.get(MessagingService) as { send: (i: Record<string, unknown>) => Promise<{ status: string; recipient_phone: string }> };
+    const base = { phone: body.phone, text: 'Rappel : vaccin', lang: 'fr', user_id: id };
+    for (const channel of ['sms', 'whatsapp']) {
+      for (const template_code of ['rappel_j0', 'avis_preavis']) {
+        const r = await messaging.send({ ...base, channel, template_code });
+        expect(r.status).toBe('ignore');
+        expect(r.recipient_phone).toBe('-');
+      }
+    }
+    expect(await sql(`SELECT 1 FROM outbound_messages WHERE recipient_phone = $1 AND channel IN ('sms','whatsapp') AND template_code <> 'otp_sms'`, [body.phone])).toHaveLength(0);
+    expect((await messaging.send({ ...base, channel: 'sms', template_code: 'otp_sms' })).status).not.toBe('ignore'); // le code de connexion est la preuve
+    expect((await messaging.send({ ...base, channel: 'email', email: body.email, subject: 's', template_code: 'auth_password_changed' })).status).not.toBe('ignore');
+    // Un numero prouve recoit ses rappels.
+    const phone = nextPhone();
+    const o = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone }).expect(200);
+    const s = await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone, code: o.body.dev_code }).expect(200);
+    expect((await messaging.send({ phone, text: 'Rappel', lang: 'fr', user_id: s.body.user.id, channel: 'sms', template_code: 'rappel_j0' })).status).not.toBe('ignore');
   });
 });

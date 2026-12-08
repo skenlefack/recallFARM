@@ -1,4 +1,5 @@
-import { LEGAL_LANGS, LEGAL_TEXTS, LEGAL_TYPES, currentLegalText, knownTextVersions } from './legal-texts';
+import { AppError } from '../common/errors';
+import { LEGAL_LANGS, LEGAL_TEXTS, LEGAL_TYPES, assertSignupOpen, currentLegalText, knownTextVersions, legalTextsValidated } from './legal-texts';
 import { countryName, preferredLang } from './public-catalog.controller';
 
 /** BE-08 (EF-CON-01, Q-WEB-INS-02) : textes legaux versionnes. */
@@ -48,5 +49,26 @@ describe('catalogue public', () => {
     expect(countryName('CM', 'fr')).toBe('Cameroun');
     expect(countryName('CM', 'en')).toBe('Cameroon');
     expect(countryName('ZZZ-invalide', 'fr')).toBe('ZZZ-invalide');
+  });
+});
+
+describe('textes de travail (E-3)', () => {
+  it('les textes livres sont des brouillons, avec une version distincte par type', () => {
+    expect(LEGAL_TEXTS.every((t) => t.status === 'brouillon')).toBe(true);
+    expect(currentLegalText('cgu', 'fr')!.version).not.toBe(currentLegalText('confidentialite', 'fr')!.version);
+    expect(legalTextsValidated()).toBe(false);
+  });
+
+  it('en production, l inscription est refusee (422 SIGNUP-LEGAL-DRAFT) tant qu un texte en vigueur est un brouillon ; hors production ou une fois valides, elle s ouvre', () => {
+    expect(() => assertSignupOpen(true)).toThrow(AppError);
+    try {
+      assertSignupOpen(true);
+    } catch (e) {
+      expect((e as AppError).getResponse()).toMatchObject({ error: { code: 'BUSINESS_RULE', details: { rule: 'SIGNUP-LEGAL-DRAFT' } } });
+    }
+    expect(() => assertSignupOpen(false)).not.toThrow();
+    const valid = LEGAL_TEXTS.map((t) => ({ ...t, status: 'valide' as const }));
+    expect(() => assertSignupOpen(true, valid)).not.toThrow();
+    expect(legalTextsValidated(valid.filter((t) => t.lang === 'fr'))).toBe(false); // une langue sans texte valide : fermee
   });
 });

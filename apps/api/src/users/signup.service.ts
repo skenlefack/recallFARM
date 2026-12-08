@@ -23,7 +23,7 @@ import { ParamsService } from '../params/params.service';
 import { AUTH_EMAILS, AuthEmailCode, LOGIN_PATH, MailLang } from './auth-emails';
 import { AuthLimits, subjectKey } from './auth-limits';
 import { parseIdentifier } from './auth-password.service';
-import { knownTextVersions } from './legal-texts';
+import { assertSignupOpen, knownTextVersions } from './legal-texts';
 import { hashLinkToken, LINK_TTL_S, linkUrl, newLinkToken, publicAppBase } from './link-tokens';
 import { PasswordHasher } from './password-hasher.service';
 import { assertPasswordPolicy } from './password-policy';
@@ -88,12 +88,19 @@ export class SignupService {
     @Optional() @Inject(TRIAL_STARTER) private readonly trial?: TrialStarter,
   ) {}
 
+  /** f-6 : en production, l'essai (BB-01) est obligatoire : sans lui, tous les comptes du site seraient crees en lecture seule. */
+  onModuleInit(): void {
+    if (config().production && !this.trial) throw new Error('SignupService : aucun fournisseur TRIAL_STARTER en production (lier TrialService, BB-01) : demarrage refuse');
+  }
+
   /**
    * Controles qui ne dependent d'aucun compte et n'ont besoin d'aucun compteur : 422 AVANT tout compteur (une entree invalide ne cree
    * aucune cle de limite). Numero E.164 d'un pays servi (SIGNUP-COUNTRY), adresse conforme a normaliseEmail, consentement des CGU accepte
    * et d'une version publiee, politique du mot de passe.
    */
   async parse(dto: RegisterDto): Promise<RegistrationInput> {
+    // E-3 : en production, pas d'inscription tant que les CGU ou la confidentialite en vigueur sont des textes de travail.
+    assertSignupOpen(config().production);
     const phone = normalisePhone(dto.phone);
     if (!E164.test(phone)) throw Errors.validation({ phone: phoneFormatError() });
     const email = normaliseEmail(dto.email);
@@ -167,11 +174,14 @@ export class SignupService {
     const holders: Array<{ id: string }> = await this.ds.query(`SELECT id FROM users WHERE lower(email) = $1 AND email_verified_at IS NOT NULL AND deleted_at IS NULL LIMIT 1`, [input.email]);
     const exists = holders.length > 0;
     const canSend = under && this.deliverable();
-    const budget = await this.limits.takeEmailBudget(SIGNUP_LIMITS.email_daily_budget.limit, canSend);
-    if (canSend && !budget) throw rateLimited(3600);
+    const budgetHit = await this.limits.takeEmailBudgetDetailed(SIGNUP_LIMITS.email_daily_budget.limit, canSend);
+    const budget = budgetHit.ok;
+    if (canSend && !budget) throw rateLimited(budgetHit.retryAfterS);
     const send = canSend && budget;
     // Le haché n'est calcule qu'une fois les limites passees (AUTH-L05) ; dans tous les cas ou elles passent (meme duree : aucun oracle).
-    const passwordHash = under ? await this.hasher.hash(dto.password) : null;
+    // Limite par identifiant atteinte : un haché factice est calcule quand meme (meme duree, aucun oracle sur l'etat des compteurs).
+    const computed = await this.hasher.hash(under ? dto.password : randomUUID());
+    const passwordHash = under ? computed : null;
     const wantsLink = send && !exists;
     const { token, hash } = newLinkToken();
     const keys = ip ? ipRateKeys(ip) : null;

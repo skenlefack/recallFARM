@@ -1,4 +1,5 @@
 import { AppError } from '../common/errors';
+import * as configModule from '../config';
 import { ParamsService } from '../params/params.service';
 import { RegisterDto } from './signup.dto';
 import { registrationBodyHash, SignupService, uniqueViolationRule } from './signup.service';
@@ -84,5 +85,22 @@ describe('uniqueViolationRule (course de deux confirmations)', () => {
     expect(uniqueViolationRule({ driverError: { code: '23503', constraint: 'users_email_lower_uq' } })).toBeNull();
     expect(uniqueViolationRule(new Error('boom'))).toBeNull();
     expect(uniqueViolationRule(null)).toBeNull();
+  });
+});
+
+describe('SignupService : production (f-6, E-3)', () => {
+  afterEach(() => jest.restoreAllMocks());
+  it('onModuleInit refuse le demarrage en production sans fournisseur d essai ; l accepte avec ou hors production', () => {
+    const make = (trial?: unknown) => new SignupService(null as never, null as never, null as never, null as never, null as never, params, null as never, trial as never);
+    jest.spyOn(configModule, 'config').mockReturnValue({ production: true } as never);
+    expect(() => make().onModuleInit()).toThrow(/TRIAL_STARTER/);
+    expect(() => make({ startTrial: jest.fn() }).onModuleInit()).not.toThrow();
+    jest.spyOn(configModule, 'config').mockReturnValue({ production: false } as never);
+    expect(() => make().onModuleInit()).not.toThrow();
+  });
+
+  it('parse refuse en production tant que les textes sont des brouillons', async () => {
+    jest.spyOn(configModule, 'config').mockReturnValue({ production: true } as never);
+    await expect(service.parse(dto())).rejects.toMatchObject({ response: { error: { details: { rule: 'SIGNUP-LEGAL-DRAFT' } } } });
   });
 });

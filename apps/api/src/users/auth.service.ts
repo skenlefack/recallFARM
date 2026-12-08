@@ -39,6 +39,14 @@ export const OTP_EMAIL_FALLBACK: Record<'fr' | 'en', { subject: string; text: st
   },
 };
 
+/**
+ * Compte du site (Q-BE07-04) : adresse prouvee par un lien, numero JAMAIS prouve. Son numero a ete saisi par un tiers possible : un code
+ * SMS ne le connecte pas (le titulaire du numero ne prendrait pas le compte d'un autre). Un compte invite ou importe n'a ni l'un ni l'autre.
+ */
+export function isSiteAccount(u: { phone_verified_at?: Date | null; email_verified_at?: Date | null } | null | undefined): boolean {
+  return !!u && !u.phone_verified_at && !!u.email_verified_at;
+}
+
 /** A signed pair whose refresh token is already stored. */
 export interface SessionTokens {
   access: string;
@@ -122,7 +130,9 @@ export class AuthService {
     const day = await this.kv.hit(`otp:reqday:${phone}`, DAY_MS);
     if (day.count > cfg.otpMaxRequestsPerDay) throw Errors.rateLimited(Math.ceil(day.ttlMs / 1000));
     const answer = { sent: true, retry_after_s: 60 };
-    const user = await this.ds.getRepository(User).findOne({ where: { phone } });
+    const found = await this.ds.getRepository(User).findOne({ where: { phone } });
+    // Un compte du site est traite comme « sans compte » (budget SIG-L20, code leurre) : aucun code ne peut le connecter.
+    const user = isSiteAccount(found) ? null : found;
     if (channel === 'email') return this.requestEmailOtp(phone, user, answer);
     const country = user ? user.country : await this.params.countryOfPhone(phone);
     let issue = !!country;
@@ -246,7 +256,10 @@ export class AuthService {
       throw Errors.unauthenticated('Code expiré ou inconnu, demandez un nouveau code');
     }
     if (otp.attempts >= OTP_MAX_ATTEMPTS) throw Errors.rateLimited(15 * 60);
-    if (otp.code_hash !== this.hash(phone, code)) {
+    const users0 = this.ds.getRepository(User);
+    // Compte du site : meme refus qu'un code faux (compteurs compris), le code n'est pas consomme (E-1, Q-BE07-04).
+    const siteAccount = isSiteAccount(await users0.findOne({ where: { phone }, withDeleted: true }));
+    if (siteAccount || otp.code_hash !== this.hash(phone, code)) {
       otp.attempts += 1;
       await repo.save(otp);
       await this.registerFailure(phone, ip);
@@ -274,6 +287,8 @@ export class AuthService {
     user = await this.ds.transaction(async (em) => {
       const saved = await em.getRepository(User).save(toSave);
       // startTrial never refuses an account for eligibility (outcome only): logging in is never blocked by the trial.
+      // Numero prouve tardivement par un compte qui a deja une ligne d'essai : son empreinte s'y ajoute (M-2).
+      if (existing && !existing.phone_verified_at && this.trial?.recordProof) await this.trial.recordProof(saved.id, 'phone', em);
       if (firstProof && this.trial) await this.trial.startTrial({ id: saved.id, phone: saved.phone, email: saved.email, country: saved.country }, 'otp_verify', em);
       return saved;
     });
@@ -304,7 +319,8 @@ export class AuthService {
       throw Errors.unauthenticated('Code expiré ou inconnu, demandez un nouveau code');
     }
     if (otp.attempts >= OTP_MAX_ATTEMPTS) throw Errors.rateLimited(15 * 60);
-    if (otp.code_hash !== this.hash(phone, code)) {
+    const siteAccount = isSiteAccount(await this.ds.getRepository(User).findOne({ where: { phone } }));
+    if (siteAccount || otp.code_hash !== this.hash(phone, code)) {
       otp.attempts += 1;
       await repo.save(otp);
       await this.registerFailure(phone, ip);

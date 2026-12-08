@@ -15,6 +15,13 @@
 - `POST /v1/auth/otp/verify` demande l'essai (`startTrial`, source `otp_verify`) a la creation d'un compte et a la premiere verification d'un compte
   invite ou importe (BE-02).
 
+### Corrige apres la revue securite (E-1, E-2, E-3)
+- E-1 : un code OTP ne connecte plus un compte du site (numero non prouve) : `otp/verify` et `confirmOtp` 401 « Code invalide », `otp/request` code leurre.
+- E-2 : `MessagingService.send` n'envoie aucun SMS ni WhatsApp (hors `otp_sms`) a un numero non prouve : statut `ignore`, journal sans numero.
+- E-3 : textes legaux avec `status` (brouillon/valide), versions distinctes CGU / confidentialite ; en production register refuse (422 SIGNUP-LEGAL-DRAFT) tant qu'un texte est un brouillon.
+- f-1 haché factice quand une limite par identifiant est atteinte ; f-2 `retry_after_s` = reste de la fenetre du budget ; f-3 exemption outlook.fr, googlemail.com retire ;
+  f-6 demarrage refuse en production sans TRIAL_STARTER ; port `recordProof` (preuve tardive) appele par `otp/verify`.
+
 ### Comportement modifie (voulu)
 - `POST /v1/auth/login` connecte un compte dont `email_verified_at` OU `phone_verified_at` est pose (avant : `phone_verified_at` seul) ; une demande
   d'inscription en attente ne connecte jamais : 403 AUTH-EMAIL-UNVERIFIED avec le bon mot de passe, 401 sinon.

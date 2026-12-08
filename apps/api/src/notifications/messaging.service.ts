@@ -74,6 +74,16 @@ export class MessagingService {
     if (this.email) for (const status of SMS_METRIC_STATUSES) this.metrics.emailSent.inc({ provider: this.email.name, status }, 0);
   }
 
+  /**
+   * True when the message is an SMS or WhatsApp for a known account whose number was never proven (no `phone_verified_at` and no code ever
+   * verified). The login code itself (`otp_sms`) is the proof and always leaves. A message without an account (user_id null) is not filtered.
+   */
+  private async toUnprovenNumber(input: OutboundInput): Promise<boolean> {
+    if (!input.user_id || input.template_code === 'otp_sms') return false;
+    const rows: Array<{ proven: boolean }> = await this.db.query(`SELECT (phone_verified_at IS NOT NULL OR otp_verified) AS proven FROM users WHERE id = $1`, [input.user_id]);
+    return rows.length > 0 && !rows[0].proven;
+  }
+
   /** The e-mail adapter behind the common shape (destination and subject read from the input), or null when none is configured. */
   private emailSender(): ChannelSender | null {
     const email = this.email;
@@ -136,6 +146,11 @@ export class MessagingService {
       return this.record(input, 'envoye', { sent_at: new Date(), provider_ref: 'app' });
     }
     if (input.channel === 'email') return this.sendEmail(input, opts);
+    // Q-MDP-01 (SEC-01 C20, C21) : jamais de SMS ni de WhatsApp vers un numero non prouve (compte du site, compte invite), hors code de connexion.
+    if (await this.toUnprovenNumber(input)) {
+      this.logger.log(`message ${input.template_code} (${input.channel}) non envoye : numero du compte non prouve`);
+      return this.record({ ...input, phone: '-', text: '' }, 'ignore', { error_code: 'phone_unproven' });
+    }
     return this.sendWith(input.channel === 'whatsapp' ? this.whatsapp : this.sms, input, opts);
   }
 

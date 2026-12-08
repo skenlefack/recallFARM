@@ -14,7 +14,7 @@ import { IpRateKeys, ipRateKeys, SIGNUP_LIMITS } from '../common/security/signup
 import { subjectKey } from './auth-limits';
 
 /** Grands fournisseurs : la limite par domaine (SIG-L07) ne s'applique pas (valeur par defaut de SIGNUP_EMAIL_DOMAIN_EXEMPT). */
-export const DEFAULT_EXEMPT_DOMAINS: readonly string[] = ['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.fr', 'outlook.com', 'hotmail.com', 'hotmail.fr', 'live.com', 'icloud.com'];
+export const DEFAULT_EXEMPT_DOMAINS: readonly string[] = ['gmail.com', 'yahoo.com', 'yahoo.fr', 'outlook.com', 'outlook.fr', 'hotmail.com', 'hotmail.fr', 'live.com', 'icloud.com'];
 
 /** `SIGNUP_EMAIL_DOMAIN_EXEMPT` (liste separee par des virgules) ou la liste par defaut. */
 export function exemptDomains(env: NodeJS.ProcessEnv = process.env): ReadonlySet<string> {
