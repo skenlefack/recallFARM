@@ -75,12 +75,13 @@ gets none. In the mobile app, an account created by SMS code gets the trial when
   a starting point; period for these records to be set (Q-RET-01). Today a dog's microchip number and photo, and sensor readings,
   are not erased on deletion and have no retention period (gaps E-15, E-19).]
 
-**Replies by SMS or USSD.** If you confirm a reminder or report deaths by SMS or USSD code, we use your number to find your account
+**Replies by SMS or USSD.** If you confirm a reminder by SMS or USSD code, or report deaths by USSD code, we use your number to find your account
 and record the action; the message received is not kept separately. [A VALIDER : check what the operator and our logs keep (gap
 E-19).]
 
-**Certificates.** If you hand over a vaccination certificate with a QR code, anyone who scans it sees the animal's name, the
-species, the disease, the date and the validity; never your name or your number.
+**Certificates.** If you hand over a vaccination certificate with a QR code, scanning the code shows the animal's name, the
+species, the disease, the date and the validity; the certificate carries only your initials (and a masked microchip number),
+never your full name or your number.
 
 If you enter other people's contact details (customer, supplier, on-call person), inform them.
 

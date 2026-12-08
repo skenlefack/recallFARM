@@ -54,7 +54,7 @@ Some uses are limited during the trial (for example the number of SMS and farms)
 
 **One trial per person.** The trial is offered only once per person, per number and per e-mail address. To check this, we keep
 an unreadable fingerprint of your number and your address, only once they have been proven, for 24 months, even after the
-account is deleted (see the Privacy Policy).
+account is deleted (see the Privacy Policy). [A VALIDER : 24-month purge to be delivered, SEC-01-R7.]
 
 [A VALIDER : the length and content of the trial are settings; if they change, a new version of this text will be published.
 The lawyer will say whether the text can refer to "the length shown at sign-up" instead of a figure.]

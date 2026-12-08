@@ -78,12 +78,13 @@ n'en reçoit aucune. Dans l'application mobile, un compte créé par code SMS re
   indique « 5 ans » sans point de départ ; durée de ces fiches à fixer (Q-RET-01). Aujourd'hui le numéro de puce et la photo d'un
   chien, et les mesures des capteurs, ne sont pas effacés à la suppression et n'ont aucune durée (écarts E-15, E-19).]
 
-**Réponses par SMS ou USSD.** Si vous confirmez un rappel ou déclarez une mortalité par SMS ou par code USSD, nous utilisons votre
-numéro pour retrouver votre compte et enregistrer l'action ; le message reçu n'est pas gardé à part. [A VALIDER : vérifier ce que
+**Réponses par SMS ou USSD.** Si vous confirmez un rappel par SMS ou par code USSD, ou déclarez une mortalité par code USSD, nous
+utilisons votre numéro pour retrouver votre compte et enregistrer l'action ; le message reçu n'est pas gardé à part. [A VALIDER : vérifier ce que
 gardent l'opérateur et nos journaux (écart E-19).]
 
-**Certificats.** Si vous remettez un certificat de vaccination avec un code QR, toute personne qui le scanne voit le nom de
-l'animal, l'espèce, la maladie, la date et la validité ; jamais votre nom ni votre numéro.
+**Certificats.** Si vous remettez un certificat de vaccination avec un code QR, en scannant le code, on voit le nom de l'animal,
+l'espèce, la maladie, la date et la validité ; le certificat porte seulement vos initiales (et un numéro de puce masqué),
+jamais votre nom complet ni votre numéro.
 
 Si vous saisissez les coordonnées d'autres personnes (client, fournisseur, astreinte), informez-les.
 

@@ -36,8 +36,8 @@ e-mail, Postmark). Les consentements recueillis **sur le site** la référencent
 
 ## 3. Points à valider
 
-Chaque point porte une balise visible `[A VALIDER : ...]` dans les textes (18 par fichier de CGU, 42 par fichier de
-politique, 1 par résumé, mêmes points en fr et en ; plusieurs balises peuvent porter sur un même point). Qui tranche : J = juriste, P = PO, D = DPO, T = équipe technique (le texte ne se
+Chaque point porte une balise visible `[A VALIDER : ...]` dans les textes (19 par fichier de CGU, 42 par fichier de
+politique, 2 par résumé, mêmes points en fr et en ; plusieurs balises peuvent porter sur un même point). Qui tranche : J = juriste, P = PO, D = DPO, T = équipe technique (le texte ne se
 publie qu'une fois la fonction livrée), E = exploitation.
 
 | ID | Point | Où | Qui | Source |
@@ -186,6 +186,26 @@ Plusieurs écarts sont des **conditions de publication** (§6.1). Chaque écart 
 - Le corps est servi en « Markdown simple » : les textes n'utilisent que titres, paragraphes, listes et gras, sans
   tableau (les droits sont une liste, lisible sur un petit écran). Vérifier le rendu web et mobile.
 
+### 6.2 bis Décision du PO (2026-12-08) : publication du projet sur le site public avant la relecture du juriste
+
+Le PO a décidé de **publier le projet tel quel** sur le site public, avant la relecture du juriste : pages `/conditions` et
+`/confidentialite` (tâche web), avec un bandeau « Version provisoire, en cours de relecture juridique » (en : « Provisional
+version, under legal review »), et les balises `[A VALIDER : ...]` remplacées à l'affichage par « (à préciser) » (en : « (to be
+specified) »). Les fichiers de `docs/legal/` restent la source ; les balises n'y sont pas retirées.
+
+Ce que cette décision **ne change pas** : la règle de `legal-texts.ts`. Ces pages ne passent pas par `LEGAL_TEXTS` ;
+aucun enregistrement nouveau n'y entre avant le commit `valide` (option a, §6.2) ; l'inscription en production reste refusée
+tant que les textes en vigueur ne sont pas `valide` (`assertSignupOpen`) ; aucun consentement ne référence une version
+provisoire.
+
+Risques acceptés par le PO (avis securite-conformite : moyen, non bloquant pour l'intégration) :
+- un texte non relu par un juriste est rendu public et peut être opposé à RecallFarm tel qu'il est écrit ;
+- plusieurs promesses balisées ne sont pas encore tenues par le code (E-08 : NT-01, EM-09, SEC-01-R7, D-14, EM-05, E-04 ;
+  E-11, E-15, E-16) : un lecteur peut s'en prévaloir ; « (à préciser) » masque à l'affichage qu'il s'agit de fonctions à livrer ;
+- éditeur et contact du DPO absents (E-05) : la page publique n'indique à qui écrire qu'une fois Q-SEC02-01 tranchée.
+Mesures demandées à la tâche web : bandeau visible en haut de chaque page, date de mise en ligne affichée, aucune case à cocher
+sur ces pages, lien depuis le pied de page seulement ; retrait ou remplacement dès la publication de la version `valide`.
+
 ### 6.3 Résumé « Ce qui change pour vous »
 
 Pas de champ au contrat : à poser en clés i18n (web : `signup.whats_new.*` ; mobile : écran de consentement), texte des
@@ -195,7 +215,7 @@ par l'API.
 ## 7. Contrôles faits sur ces documents
 
 - Aucun numéro d'article de loi : `grep -n -i "art\." docs/legal/*.md` ne rend rien ; la seule mention de la loi est son nom.
-- Parité fr/en : même nombre de balises par paire de fichiers (CGU 18/18, politique 42/42, résumé 1/1), mêmes sections
+- Parité fr/en : même nombre de balises par paire de fichiers (CGU 19/19, politique 42/42, résumé 2/2), mêmes sections
   (15 sous-sections de politique de chaque côté), mêmes nombres dans chaque paire.
 - Aucun prix, aucune devise, aucun secret dans les textes.
 - Libellés d'écrans repris des fichiers i18n réels (pas de « Mes données » inventé pour le site), **sauf** le libellé de la case
