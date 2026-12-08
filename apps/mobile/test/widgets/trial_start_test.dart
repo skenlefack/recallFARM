@@ -207,7 +207,9 @@ void main() {
     testWidgets('offline: button inactive, « Il faut du reseau pour demarrer l\'essai », no call', (t) async {
       final client = FakeTrialClient(const [TrialStarted(created: true, entitlements: {})]);
       await pumpE50(t, e50Rig(online: false, client: client));
-      expect(ctaButton(t)?.onPressed, isNull);
+      expect(ctaButton(t), isNull, reason: 'offline: no active PillButton, the inactive outline only');
+      await t.tap(find.text(kCta).first, warnIfMissed: false);
+      await t.pump();
       expect(find.text('Il faut du réseau pour démarrer l\'essai'), findsOneWidget);
       expect(client.calls, 0);
     });
@@ -219,17 +221,45 @@ void main() {
       expect(find.text(kCta), findsNothing);
     });
 
-    testWidgets('429 and server error: short message, button stays', (t) async {
-      final client = FakeTrialClient([
-        const TrialRateLimited(Duration(seconds: 120)),
-        TrialFailed(ApiException(code: 'SERVER_ERROR', message: 'x', status: 500)),
-      ]);
+    testWidgets('429: message, button inactive during the wait (no second call), active again after it', (t) async {
+      final client = FakeTrialClient(const [TrialRateLimited(Duration(milliseconds: 300))]);
       await pumpE50(t, e50Rig(client: client));
       await tapCta(t);
-      expect(find.text('Trop de demandes. Réessayez dans 2 min.'), findsOneWidget);
+      expect(find.text('Trop de demandes. Réessayez dans 1 min.'), findsOneWidget);
+      expect(ctaButton(t)?.onPressed, isNull);
+      await t.tap(find.text(kCta), warnIfMissed: false);
+      await t.pump();
+      expect(client.calls, 1);
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 350)));
+      await t.pump(const Duration(milliseconds: 350));
+      expect(ctaButton(t)?.onPressed, isNotNull);
+    });
+
+    testWidgets('server error: short message, button stays', (t) async {
+      final client = FakeTrialClient([TrialFailed(ApiException(code: 'SERVER_ERROR', message: 'x', status: 500))]);
+      await pumpE50(t, e50Rig(client: client));
       await tapCta(t);
       expect(find.text('Le service ne répond pas. Réessayez dans un moment.'), findsOneWidget);
       expect(ctaButton(t)?.onPressed, isNotNull);
+    });
+
+    testWidgets('rights alone exclude the button: no GET /plans for the offer, no GET /me', (t) async {
+      final client = FakeTrialClient(const [TrialAlreadyUsed()]);
+      final rig = e50Rig(state: kTrialState, client: client);
+      await pumpScreen(t, const Scaffold(body: TrialStartAction()), rig, size: kBig, textScale: 1.0);
+      await t.pump(const Duration(milliseconds: 200));
+      expect(rig.api.count('GET', '/plans'), 0);
+      expect(rig.api.count('GET', '/me'), 0);
+    });
+
+    testWidgets('offline: readable inactive button with its reason as semantics hint', (t) async {
+      final handle = t.ensureSemantics();
+      await pumpE50(t, e50Rig(online: false, client: FakeTrialClient(const [TrialAlreadyUsed()])));
+      expect(find.byIcon(Icons.wifi_off_rounded), findsOneWidget);
+      expect(find.bySemanticsLabel(kCta), findsOneWidget);
+      final node = t.getSemantics(find.bySemanticsLabel(kCta));
+      expect(node.hint, "Il faut du réseau pour démarrer l'essai");
+      handle.dispose();
     });
 
     testWidgets('read-only banner (E10) carries the button for an account without trial nor subscription', (t) async {

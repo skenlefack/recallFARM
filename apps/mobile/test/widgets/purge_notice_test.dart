@@ -1,6 +1,7 @@
 // Lot P1.4 ME-04 (D-11 point 10, EF-CON-04): acknowledgement of the purge notice when it is ACTUALLY displayed, once
 // per run; received but not displayed -> nothing sent; second display -> no second send. Offline queueing with
-// X-RF-Replay is the socle's (`PurgeNoticeClient`, MS-06): here the screen calls it whatever the network.
+// X-RF-Replay is the socle's (`PurgeNoticeClient`, MS-06) and is NOT proven here. ME-04 stays OPEN: no source of the
+// notice exists yet (Q-MOBFIN-E01), these tests use an injected notice.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/api/purge_notice_client.dart';
@@ -115,7 +116,7 @@ void main() {
     expect(client.marked, isEmpty);
   });
 
-  testWidgets('offline: still acknowledged through the socle (which queues it with X-RF-Replay)', (t) async {
+  testWidgets('offline: the screen still hands the acknowledgement to the socle client (its queueing is tested in test/core)', (t) async {
     final client = FakePurgeNoticeClient();
     await pumpScreen(t, const HomeScreen(), purgeRig(client, online: false), size: const Size(400, 1600), textScale: 1.0);
     await t.pump(const Duration(milliseconds: 300));

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
@@ -34,6 +36,10 @@ class AccountProfile {
 /// `GET /v1/me` read once per screen visit, online only (an offline phone does not call).
 final accountProfileProvider = FutureProvider.autoDispose<AccountProfile?>((ref) async {
   if (!ref.watch(connectivityProvider.select((c) => c.online))) return null;
+  // Kept 10 minutes after the last screen (revue C4): one `GET /me` per visit, not one per rebuild.
+  final link = ref.keepAlive();
+  final timer = Timer(const Duration(minutes: 10), link.close);
+  ref.onDispose(timer.cancel);
   if (!ref.read(sessionProvider).isAuthenticated) return null;
   try {
     return AccountProfile.fromMe(await ref.read(apiClientProvider).get('/me'));
