@@ -46,7 +46,7 @@ const entitlements = (over = {}) => ({
   expires_at: '2026-12-20T23:00:00.000Z', grace_until: null, features: ['carnet'], quotas: { sms_per_month: 10 },
   trial: { code: 'essai_standard', plan: 'pro', duration_days: 5, started_at: '2026-12-15T10:00:00.000Z', expires_at: '2026-12-20T23:00:00.000Z', last_day: '2026-12-20', timezone: 'Africa/Douala' },
   grants: [{ ...VEC.state[1].grants[0], features: ['carnet', 'rappels_sms'], quotas: { sms_per_month: 10, farms: 1, cameras: 0 } }],
-  account: [0], farms: [{ farm_id: UUID, grants: [0] }], farms_truncated: false, allowed_actions: ['rappel_fait'],
+  account: [0], farms: [{ farm_id: UUID, grants: [0] }], farms_truncated: false, allowed_actions: ['rappel_fait'], enforcement: 'on',
   source: { account_type: 'user', account_id: UUID }, server_time: '2026-12-20T12:00:00.000Z', token: 'eyJ.x.y',
   ...over,
 });
@@ -441,7 +441,7 @@ test('lecture seule (revue A-4, m11) : PATCH /v1/me limite a language et name ; 
 test('empreintes (revue B-1, SEC-01 C21) : seuls les identifiants prouves, preuve tardive, jamais de sentinelle, e2e S-16', () => {
   const fp = F['x-trial-start'].fingerprints;
   assert.match(fp.decision, /PROUVE/);
-  assert.match(fp.decision, /a confirmer par le PO avec Q-MDP-01/);
+  assert.match(fp.decision, /confirmee par le PO le 2026-12-08 \(Q-MDP-01 TRANCHEE\)/);
   assert.match(fp.register, /phone_hmac NULL/);
   assert.match(fp.later_proof, /UPDATE trial_grants/);
   assert.match(fp.never, /sentinelle/);
@@ -470,4 +470,21 @@ test('register (revue A-3, A-6, A-7, A-8, m10) : issue de chaque limite, 422 ava
   assert.match(sr.login, /email_verified_at OU phone_verified_at/);
   assert.match(sr.login, /ne permet jamais la connexion/);
   assert.match(sr.phone_proof, /Aucun SMS/);
+});
+
+test('jeton v2 (revue mobile M3) : revendication signee obligatoire enforcement (off | on) ; off ou absente -> jamais de lecture seule ; vecteurs inchanges', () => {
+  const tok = F['x-entitlement-token'];
+  assert.ok(tok.claims.enforcement, 'revendication enforcement');
+  assert.match(tok.claims.enforcement, /TRIAL_ENFORCEMENT/);
+  assert.ok(tok.required_claims.includes('enforcement'), 'obligatoire');
+  assert.match(tok.enforcement_rule, /"off" -> JAMAIS de lecture seule/);
+  assert.match(tok.enforcement_rule, /absente .* traitee comme "off"/);
+  assert.match(tok.enforcement_rule, /aucun vecteur modifie/);
+  assert.deepEqual(S.EntitlementsView.properties.enforcement.enum, ['off', 'on']);
+  assert.ok(S.EntitlementsView.required.includes('enforcement'));
+  const { enforcement, ...sans } = entitlements();
+  assert.equal(V.valid(sans, schema('EntitlementsView')), false, 'enforcement obligatoire dans la vue');
+  assert.equal(V.valid(entitlements({ enforcement: 'maybe' }), schema('EntitlementsView')), false, 'valeur fermee');
+  assert.deepEqual(V.errors(entitlements({ enforcement: 'off' }), schema('EntitlementsView')), []);
+  for (const c of [...VEC.state, ...VEC.per_farm]) assert.ok(!('enforcement' in c), `${c.name} : les vecteurs ne lisent pas enforcement`);
 });

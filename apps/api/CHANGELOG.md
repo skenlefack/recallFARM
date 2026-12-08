@@ -22,6 +22,17 @@
 ### Depend de (a l'integration)
 - Migration 028 (DI-03) : `signup_requests.password_hash`, `trial_grants.phone_hmac` et `email_hmac` nullables. Sans elle, register et login echouent en SQL.
 - BB-01 : `{ provide: TRIAL_STARTER, useExisting: TrialService }` dans `UsersModule` ; sans fournisseur, le compte est cree sans essai (`essai_indisponible`).
+## Non publie — P1.4 vague 2, DI-03 migration 028 (branche feat/P1.4-v2-donnees)
+
+### A verifier avant la mise a jour
+- Migration `1761500000028` (`SignupPassword`) : ajoute `signup_requests.password_hash` et rend `trial_grants.phone_hmac` / `email_hmac` nullables
+  (CHECK au moins une empreinte). Aucune donnee modifiee. Le code de BB-01 (`startTrial`) ecrit des empreintes NULL pour un identifiant non prouve.
+
+### Retour
+- Le down de 028 copie les haches des demandes vivantes vers `rf_backup_password.signup_requests_password` et les lignes partielles de `trial_grants` vers
+  `rf_backup_trial.trial_grants_partial`, remplace chaque empreinte manquante par une empreinte aleatoire propre a la ligne, puis remet NOT NULL ; il refuse si une
+  copie existe deja. **Un down de 028 n'est sur qu'avec le retour du code d'avant BB-01** (sinon `startTrial` inserait NULL et echouerait).
+- Le up suivant reprend les valeurs pour les seuls `id` encore presents.
 
 ## Non publie — P1.4 SEC-01, normalisations d'identite (branche feat/P1.4-securite)
 

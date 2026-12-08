@@ -527,6 +527,8 @@ const Map<String, String> kStringsFr = {
   'plan_pro': 'Pro',
   'plan_structure': 'Structure',
   'plan_institution': 'Institution',
+  'plan_none': 'Aucune formule',
+  'read_only_blocked': 'Vos données restent visibles. Payez pour continuer à saisir.',
   'monthly': 'Mensuel',
   'yearly': 'Annuel (2 mois offerts)',
   'free': 'Gratuit',

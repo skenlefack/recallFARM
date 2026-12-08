@@ -286,6 +286,17 @@ Contrats : `docs/contracts/auth-mot-de-passe.openapi.json` 0.2.0 et `inscription
   compte (`email_verify`) et dans celle de `otp/verify` (`otp_verify`). Sans fournisseur : compte cree, `essai_indisponible`.
 - **Textes legaux** : `legal-texts.ts` (donnees versionnees ; ajouter une version en tete de la liste d'un type). `text_version` inconnue : 422 `fields.consents`.
 - **Tests** : `test/signup.e2e-spec.ts` (Postgres et Redis jetables : `TEST_DATABASE_URL`, `TEST_REDIS_URL`).
+## Migration DI-03 : inscription par lien et mot de passe (028; D-13, ADR-018)
+- 028 (`SignupPassword`, apres 027) : `signup_requests.password_hash` (nullable, CHECK de forme `$algo$...` comme `users_password_hash_format_ck`) ;
+  `trial_grants.phone_hmac` et `email_hmac` nullables avec CHECK `trial_grants_one_fingerprint_chk` (`num_nonnulls >= 1`), CHECK de format et UNIQUE de 027 gardes
+  (NULL n'entre jamais en conflit). Aucun nouvel index (`password_hash` n'est jamais une cle de filtre). Les colonnes de codes de 027 sont gardees (I-10).
+- Retour (down) : refuse, rien modifie, si `rf_backup_password.signup_requests_password` ou `rf_backup_trial.trial_grants_partial` existe deja. Sinon copie des
+  seules demandes VIVANTES (`expires_at > now()`, hache non nul) et des lignes partielles de `trial_grants` (`id`, `phone_was_null`, `email_was_null`), puis chaque
+  empreinte manquante recoit une empreinte aleatoire propre a la ligne (64 hex, `encode(sha256(gen_random_uuid()::text::bytea), 'hex')` : aucune collision UNIQUE,
+  aucun essai bloque), puis `SET NOT NULL`. Le up suivant remet les NULL et les haches pour les seuls `id` encore presents et supprime les copies.
+- **Consigne de retour** : un down de 028 n'est sur qu'avec le retour du code d'avant BB-01 ; avec le code de BB-01, `startTrial` inserait des empreintes NULL et
+  echouerait (NOT NULL). Ne jamais faire le down seul.
+- Test : `test/signup-password-migration.e2e-spec.ts` (up/down/up deux cycles, demande vivante et expiree, lignes partielles, copie preexistante refusee, 23514).
 
 ## Changements de contrat
 

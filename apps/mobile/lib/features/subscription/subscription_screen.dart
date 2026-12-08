@@ -310,7 +310,7 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            ScreenHeader(title: context.tr('plans'), subtitle: context.tr('current_plan', {'plan': context.tr('plan_${ent.plan}')})),
+            ScreenHeader(title: context.tr('plans'), subtitle: context.tr('current_plan', {'plan': context.tr(ent.planKey)})),
             Expanded(
               child: ListView(
                 controller: _scroll,
@@ -328,7 +328,7 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
                         style: RfType.body(size: 13, color: RfColors.amberText),
                       ),
                     ),
-                  if (ent.status == 'active' && ent.expiresAt != null)
+                  if (ent.status == 'actif' && ent.expiresAt != null)
                     Text(context.tr('expires_on', {'date': Fmt.date(ent.expiresAt!.toIso8601String(), lang)}),
                         style: RfType.body(size: 13, color: RfColors.textMuted)),
                   const SizedBox(height: 12),

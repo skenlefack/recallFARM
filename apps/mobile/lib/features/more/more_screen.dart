@@ -49,7 +49,7 @@ class MoreScreen extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: 6),
-        Text(context.tr('current_plan', {'plan': context.tr('plan_${ent.plan}')}),
+        Text(context.tr('current_plan', {'plan': context.tr(ent.planKey)}),
             style: RfType.body(size: 13, color: RfColors.textMuted)),
         const SizedBox(height: RfSpace.gap),
         for (final it in items)

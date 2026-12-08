@@ -372,7 +372,8 @@
           "account",
           "farms",
           "farms_truncated",
-          "allowed_actions"
+          "allowed_actions",
+          "enforcement"
         ],
         "properties": {
           "plan": {
@@ -526,6 +527,13 @@
               ]
             },
             "description": "read_only_allowed_actions de l'objet entitlement_policy du pack (D-11 point 6)."
+          },
+          "enforcement": {
+            "enum": [
+              "off",
+              "on"
+            ],
+            "description": "Valeur de TRIAL_ENFORCEMENT a l emission, identique a la revendication enforcement du jeton : off -> le client n applique jamais la lecture seule (x-entitlement-token.enforcement_rule)."
           }
         }
       },
@@ -1252,9 +1260,23 @@
       "farms": "[{ farm_id, grants: indices }] (500 au plus, farms_truncated)",
       "allowed_actions": "actions permises en lecture seule (entitlement_policy)",
       "trial": "{ expires_at, last_day, timezone } ou null",
-      "server_time": "heure du serveur : le mobile n'utilise jamais une heure plus ancienne (effectiveNow)"
+      "server_time": "heure du serveur : le mobile n'utilise jamais une heure plus ancienne (effectiveNow)",
+      "enforcement": "\"off\" | \"on\" : valeur de TRIAL_ENFORCEMENT a l emission (revendication signee, OBLIGATOIRE dans tout jeton v2)"
     },
-    "expired_vs_absent": "Jeton a signature valide mais expire (exp passe) : ses droits restent lus, la regle donne lecture_seule, les ecrans des fonctions restent consultables. Jeton absent ou signature invalide : lecture seule sans fonctions payantes affichees (sauf compte provisoire jamais synchronise, MS-04) ; ne jamais confondre les deux (revue m-7)."
+    "expired_vs_absent": "Avec enforcement = \"on\" seulement : Jeton a signature valide mais expire (exp passe) : ses droits restent lus, la regle donne lecture_seule, les ecrans des fonctions restent consultables. Jeton absent ou signature invalide : lecture seule sans fonctions payantes affichees (sauf compte provisoire jamais synchronise, MS-04) ; ne jamais confondre les deux (revue m-7).",
+    "required_claims": [
+      "v",
+      "sub",
+      "iat",
+      "exp",
+      "enforcement",
+      "grants",
+      "account",
+      "farms",
+      "allowed_actions",
+      "server_time"
+    ],
+    "enforcement_rule": "Client (mobile MS-01 / MS-02, web) : enforcement = \"off\" -> JAMAIS de lecture seule, meme hors ligne apres la fin de l essai ou de la grace et meme jeton expire (comportement d un serveur en off : les fonctions de la formule gratuite restent ouvertes, aucune ecriture retenue ni bloquee) ; revendication absente (serveur anterieur) -> traitee comme \"off\" ; \"on\" -> regle des annexes A et C (entitlementState, writeDecisions). Toute autre valeur : signature valide mais jeton invalide -> traite comme \"off\" (jamais de blocage sur une valeur inconnue). Le moteur partage (vecteurs entitlements.json) ne lit pas enforcement : le client l applique AVANT d appeler le moteur ; aucun vecteur modifie (si moteurs-parametrage veut l integrer au moteur, ce sera une demande de vecteurs a l architecte avec ligne au CHANGELOG)."
   },
   "x-public-page": {
     "source": "GET /v1/plans?country=<pays> : propriete trial (TrialOfferView) et plans[] (prix depuis plan_price du pack pays). Aucun prix, aucune duree, aucune devise en dur dans apps/web.",
@@ -1407,7 +1429,7 @@
     {
       "version": "0.4.0",
       "date": "2026-12-08",
-      "change": "D-13 I-1 a I-15 : routes /v1/auth/signup* abandonnees et retirees (register, email/verify, email/resend decrites dans auth-mot-de-passe.openapi.json 0.2.0 : x-signup-routes) ; limites SIG-L01 a L12 gardees sur register (x-register-rate-limits), SIG-L13 a L19 et L21 a L27 sans objet ; x-trial-start (essai a la confirmation par startTrial) ; exceptions de lecture seule alignees (register, email/*, login, password/*, me/password, me/email) ; page /compte/confirmer ; questions SEC-01 renumerotees Q-SEC01-01 a 05 (collision avec Q-ESSAI-22 et 23 de main). Revue de l'orchestrateur du 2026-12-08 (avant toute integration, version inchangee) : empreintes des seuls identifiants prouves (x-trial-start.fingerprints, S-16, C21) ; issue de chaque limite (202 silencieux par identifiant, 429 par source et budget) ; 422 avant tout compteur ; duree du lien bornee par la demande ; envoi par MessagingService et budget SIG-L12 partage ; adresse verifiee ou non a register, forgot sur adresse verifiee ; connexion d'un compte du site ; un seul mecanisme d'exemption (garde globale + allowed-writes.ts) ; PATCH /v1/me limite a language et name ; ack et resolve d'alertes permis ; write_inventory classe chaque ecriture de apps/api/openapi.json ; startTrial(user, source, manager) ; deux confirmations simultanees -> 409."
+      "change": "D-13 I-1 a I-15 : routes /v1/auth/signup* abandonnees et retirees (register, email/verify, email/resend decrites dans auth-mot-de-passe.openapi.json 0.2.0 : x-signup-routes) ; limites SIG-L01 a L12 gardees sur register (x-register-rate-limits), SIG-L13 a L19 et L21 a L27 sans objet ; x-trial-start (essai a la confirmation par startTrial) ; exceptions de lecture seule alignees (register, email/*, login, password/*, me/password, me/email) ; page /compte/confirmer ; questions SEC-01 renumerotees Q-SEC01-01 a 05 (collision avec Q-ESSAI-22 et 23 de main). Revue de l'orchestrateur du 2026-12-08 (avant toute integration, version inchangee) : empreintes des seuls identifiants prouves (x-trial-start.fingerprints, S-16, C21) ; issue de chaque limite (202 silencieux par identifiant, 429 par source et budget) ; 422 avant tout compteur ; duree du lien bornee par la demande ; envoi par MessagingService et budget SIG-L12 partage ; adresse verifiee ou non a register, forgot sur adresse verifiee ; connexion d'un compte du site ; un seul mecanisme d'exemption (garde globale + allowed-writes.ts) ; PATCH /v1/me limite a language et name ; ack et resolve d'alertes permis ; write_inventory classe chaque ecriture de apps/api/openapi.json ; startTrial(user, source, manager) ; deux confirmations simultanees -> 409. Revue mobile M3 (2026-12-08, version inchangee, pas encore en production) : revendication signee obligatoire enforcement (off | on, valeur de TRIAL_ENFORCEMENT) dans x-entitlement-token et EntitlementsView ; off ou absente -> jamais de lecture seule cote client ; vecteurs inchanges."
     }
   ],
   "x-pack-policy-example": {
@@ -1492,7 +1514,7 @@
       "AUTH-LINK-INVALID"
     ],
     "outcomes": "email/verify rend status = compte_cree, trial = essai_demarre | essai_deja_utilise | essai_indisponible et trial_last_day ; l'issue compte_existant disparait : sans preuve du numero, une inscription ne se rattache jamais a un compte existant (I-4).",
-    "phone_proof": "Aucun SMS a l'inscription : le numero n'est PAS prouve (users.phone_verified_at nul ; Q-MDP-01). Un code OTP ne connecte jamais ce compte (x-otp-deprecation de auth-mot-de-passe.openapi.json). Aucun SMS (rappel, avis) ne part vers un numero non prouve tant que phone_verified_at est nul (SEC-01 C20, C21 ; a confirmer par le PO avec Q-MDP-01).",
+    "phone_proof": "Aucun SMS a l'inscription : le numero n'est PAS prouve (users.phone_verified_at nul ; Q-MDP-01). Un code OTP ne connecte jamais ce compte (x-otp-deprecation de auth-mot-de-passe.openapi.json). Aucun SMS (rappel, avis) ne part vers un numero non prouve tant que phone_verified_at est nul (SEC-01 C20, C21 ; confirmee par le PO le 2026-12-08 (Q-MDP-01 TRANCHEE)).",
     "existence_revealed": "Seulement apres le clic du lien (preuve de l'adresse) : register et resend repondent pareil dans tous les cas ; adresse deja inscrite : e-mail « Vous avez deja un compte » au lieu du lien (I-12).",
     "existing_free_account": "Un compte existant (Decouverte compris) dont le numero est deja inscrit ne passe jamais par register : le lien mene a 409 SIGNUP-PHONE-TAKEN. Il demarre son essai par POST /v1/me/trial apres connexion (hypothese Q-SEC01-01) ou paie. Le preavis de purge ne propose donc pas l'inscription du site a ces comptes (purge-decouverte.criteria.json 1.2.0).",
     "sending": "Envoi par MessagingService.send({ channel: 'email', sensitive: true, template_code }) comme password/forgot (AuthPasswordService.deliver, apps/api/src/users/auth-password.service.ts) : corps jamais garde, journal actuel de MessagingService ; modeles auth_email_verify et auth_account_exists (x-emails de auth-mot-de-passe.openapi.json). Le journal dedie outbound_emails (IN-01) n'est pas un prealable : IN-01 est replanifie en vague 3.",
@@ -1574,7 +1596,7 @@
     },
     "enforcement": "TRIAL_ENFORCEMENT=off : l'essai est ecrit, la lecture seule n'est pas appliquee (OPS-03)",
     "fingerprints": {
-      "decision": "Decision d'orchestration du 2026-12-08 (recommandation SEC-01 C21 et S-16, relecteur), a confirmer par le PO avec Q-MDP-01 : une empreinte n'est ecrite ET verifiee que pour un identifiant PROUVE : numero si users.phone_verified_at est non nul, adresse si users.email_verified_at est non nul.",
+      "decision": "Decision d'orchestration du 2026-12-08 (recommandation SEC-01 C21 et S-16, relecteur), confirmee par le PO le 2026-12-08 (Q-MDP-01 TRANCHEE) : une empreinte n'est ecrite ET verifiee que pour un identifiant PROUVE : numero si users.phone_verified_at est non nul, adresse si users.email_verified_at est non nul.",
       "register": "compte cree par email/verify : adresse prouvee, numero non prouve -> seule l'empreinte de l'adresse est verifiee et ecrite (phone_hmac NULL)",
       "otp": "compte cree par code : numero prouve -> empreinte du numero ; adresse ecrite seulement si elle est deja prouvee",
       "later_proof": "quand un numero (ou une adresse) est prouve plus tard (code, lien de me/email, reset par e-mail) : UPDATE trial_grants SET phone_hmac (ou email_hmac) WHERE user_id = compte AND colonne IS NULL, dans la transaction de la preuve ; si l'empreinte existe deja sur une autre ligne (UNIQUE), rien n'est ecrit (journal sans donnee personnelle) et l'essai en cours n'est pas retire",
