@@ -11,6 +11,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
+import '../access/access.dart';
 import '../economy/economy_common.dart';
 
 const kTaskCategories = [
@@ -26,6 +27,9 @@ const kTaskCategories = [
 ];
 const kRecurrences = {'none': null, 'daily': 'FREQ=DAILY', 'weekly': 'FREQ=WEEKLY', 'monthly': 'FREQ=MONTHLY'};
 
+/// Tasks being completed (revue C5): a double tap on the box completes the task ONCE (one next occurrence).
+final _completingProvider = StateProvider.autoDispose<Set<String>>((ref) => const {});
+
 /// E44 — tasks: Today / This week / Overdue, check « fait ».
 class TasksScreen extends ConsumerWidget {
   const TasksScreen({super.key});
@@ -34,6 +38,8 @@ class TasksScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tasks = ref.watch(tasksProvider);
     final lang = context.lang;
+    final locked = ref.watch(writeLockedProvider);
+    final completing = ref.watch(_completingProvider);
     final today = Dates.today();
     final weekEnd = Dates.addDays(today, 7);
     return Scaffold(
@@ -71,7 +77,23 @@ class TasksScreen extends ConsumerWidget {
                               ].join(' · '),
                               style: RfType.body(size: 12, color: RfColors.textMuted),
                             ),
-                            onChanged: (_) => ref.read(repositoryProvider).completeTask(t),
+                            onChanged: locked || completing.contains(t.id)
+                                ? null
+                                : (_) async {
+                                    final busy = ref.read(_completingProvider.notifier);
+                                    if (busy.state.contains(t.id)) return;
+                                    busy.state = {...busy.state, t.id};
+                                    // Kept in the set once done (the old row may still be on screen until the
+                                    // list reloads); released only when the write is refused.
+                                    var ok = false;
+                                    try {
+                                      ok = await guardWrite(
+                                          context, () => ref.read(repositoryProvider).completeTask(t));
+                                    } finally {
+                                      // Refused or failed (any error): the box can be ticked again (revue C5).
+                                      if (!ok) busy.state = {...busy.state}..remove(t.id);
+                                    }
+                                  },
                           ),
                       ],
                     );
@@ -80,10 +102,11 @@ class TasksScreen extends ConsumerWidget {
                   return ListView(
                     padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 8, RfSpace.gutter, 24),
                     children: [
+                      const AccessBanner(padding: EdgeInsets.only(bottom: 12)),
                       PillButton(
                         label: context.tr('new_task'),
                         expand: true,
-                        onPressed: () => context.push('/tasks/new'),
+                        onPressed: locked ? null : () => context.push('/tasks/new'),
                       ),
                       if (open.isEmpty) EmptyState(message: context.tr('no_tasks')),
                       section('overdue', overdue, RfColors.coral),
@@ -128,7 +151,7 @@ class _TaskFormScreenState extends ConsumerState<TaskFormScreen> {
     setState(() => _busy = true);
     final router = GoRouter.of(context);
     final i = _subjectKey?.indexOf(':') ?? -1;
-    await ref.read(repositoryProvider).saveTask({
+    final ok = await guardWrite(context, () => ref.read(repositoryProvider).saveTask({
       'id': Ids.newId(),
       'farm_id': ref.read(sessionProvider).farmId,
       'title': _title.text.trim(),
@@ -138,7 +161,11 @@ class _TaskFormScreenState extends ConsumerState<TaskFormScreen> {
       'status': 'a_faire',
       if (i > 0) 'subject_type': _subjectKey!.substring(0, i),
       if (i > 0) 'subject_id': _subjectKey!.substring(i + 1),
-    });
+    }));
+    if (!ok) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     if (router.canPop()) {
       router.pop();
     } else {

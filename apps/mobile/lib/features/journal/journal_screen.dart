@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../access/access.dart';
+import '../access/access_strings.dart';
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
@@ -71,6 +73,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       for (final s in active) {
         if ('${s.subjectType}:${s.id}' == _subjectKey) return s;
       }
+      return null; // asked for but archived or unknown: never another subject in its place (revue C2)
     }
     if (active.isEmpty) return null;
     final ponte = active.whereType<Batch>().where((b) => b.productionType == 'ponte');
@@ -150,7 +153,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final savedMsg = context.tr('journal_saved');
     final payload = engine.toPayload(_values, ev);
-    await repo.saveDailyLog({
+    final ok = await guardWrite(context, () => repo.saveDailyLog({
       ...payload,
       'id': _existingId ?? Ids.newId(),
       'farm_id': farmId,
@@ -159,7 +162,11 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       'log_date': _date,
       if (present != null) 'present_count': present,
       'param_version': res.paramVersion,
-    });
+    }));
+    if (!ok) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
 
     // Local evaluation of the resolved alert rules (RG-JOU-06): shown at once, offline.
     final logCtx = <String, Object?>{
@@ -262,7 +269,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       body = const SkeletonList();
     } else {
       subject = _pick(subjects);
-      if (subject == null) {
+      if (subject == null && _subjectKey != null) {
+        body = EmptyState(message: context.trM('subject_not_active'));
+      } else if (subject == null) {
         body = EmptyState(
           message: context.tr('journal_no_subject'),
           actionLabel: context.tr('add_animal'),
@@ -283,6 +292,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
           body = ListView(
             padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 18, RfSpace.gutter, 16),
             children: [
+              const AccessBanner(showTrial: false, padding: EdgeInsets.only(bottom: 14)),
               _subjectAndDate(context, subjects, subject, lang),
               const SizedBox(height: 18),
               FormRenderer(
@@ -306,6 +316,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     final filled = engine == null ? 0 : journalCompletion(engine, _values, exprContext);
     final saveSubject = subject;
     final saveEngine = engine;
+    final locked = ref.watch(writeLockedProvider); // ME-01
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -351,13 +362,16 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                     fontSize: 16,
                     padding: const EdgeInsets.all(16),
                     busy: _busy,
-                    onPressed: saveSubject == null || saveEngine == null || res == null
+                    onPressed: saveSubject == null || saveEngine == null || res == null || locked
                         ? null
                         : () => _save(saveSubject, saveEngine, res),
                   ),
                   const SizedBox(height: 8),
-                  Text(context.tr('saved_offline_hint'),
-                      textAlign: TextAlign.center, style: RfType.body(size: 12, color: RfColors.textMuted)),
+                  if (locked)
+                    const WriteLockedHint()
+                  else
+                    Text(context.tr('saved_offline_hint'),
+                        textAlign: TextAlign.center, style: RfType.body(size: 12, color: RfColors.textMuted)),
                 ],
               ),
             ),

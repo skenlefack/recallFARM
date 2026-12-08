@@ -11,6 +11,11 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../access/access_strings.dart';
+import '../access/account_security.dart';
+import '../access/trial_start.dart';
+import '../access/account_profile.dart';
+import '../access/held_entries_panel.dart';
 import '../onboarding/consent_strings.dart';
 
 final _rejectedProvider = FutureProvider.autoDispose<List<OutboxEntry>>((ref) async {
@@ -94,6 +99,9 @@ class SettingsScreen extends ConsumerWidget {
                       ],
                     ),
                   ),
+                  // ME-02: writes held by the server while the farm is read-only, sent after payment.
+                  const HeldEntriesPanel(padding: EdgeInsets.only(top: 12)),
+                  const StuckActionsPanel(padding: EdgeInsets.only(top: 12)),
                   if (rejected.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     Panel(
@@ -121,7 +129,8 @@ class SettingsScreen extends ConsumerWidget {
                                 ),
                               )
                             else
-                              Text('${r.payload['path'] == '/me/consents' ? context.tr('consents') : r.entity} · ${r.lastError ?? ''}',
+                              Text(
+                                  '${r.payload['path'] == '/me/consents' ? context.tr('consents') : r.entity} · ${r.lastError ?? ''}',
                                   style: RfType.mono(size: 11, color: RfColors.textMuted)),
                           TextButton(
                             onPressed: () async {
@@ -139,16 +148,20 @@ class SettingsScreen extends ConsumerWidget {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(context.tr('allow_notifications'), style: RfType.body(size: 14, color: RfColors.text)),
-                    subtitle: Text(context.tr('notifications_desc'),
-                        style: RfType.body(size: 12, color: RfColors.textMuted)),
+                    subtitle:
+                        Text(context.tr('notifications_desc'), style: RfType.body(size: 12, color: RfColors.textMuted)),
                     trailing: const Icon(Icons.notifications_active_outlined, color: RfColors.lime),
                     onTap: () => ref.read(notificationServiceProvider).requestPermission(),
                   ),
                   const SizedBox(height: RfSpace.gap),
+                  // MOB-MDP-01: create or change the password, add the e-mail address, forgotten password.
+                  const AccountSecurityPanel(),
+                  const SizedBox(height: RfSpace.gap),
                   SectionLabel(context.tr('account')),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(session.name ?? session.phone ?? '—', style: RfType.body(size: 14, color: RfColors.text)),
+                    title:
+                        Text(session.name ?? session.phone ?? '—', style: RfType.body(size: 14, color: RfColors.text)),
                     subtitle: Text(
                       '${session.phone ?? ''} · ${context.tr(ent.planKey)}',
                       style: RfType.body(size: 12, color: RfColors.textMuted),
@@ -183,25 +196,69 @@ class SettingsScreen extends ConsumerWidget {
     }
   }
 
+  /// Sign-out (revue B1): entries not accepted by the server are counted (pending + held while read-only). Held
+  /// entries are erased only after an explicit confirmation ([AppSession.signOutDiscardingHeld]); the rights are
+  /// erased only after a successful sign-out (a refused sign-out keeps the session and its rights).
   Future<void> _logout(BuildContext context, WidgetRef ref) async {
     final session = ref.read(sessionProvider);
     final ent = ref.read(entitlementsProvider);
-    final pending = ref.read(syncEngineProvider).pending;
+    final sync = ref.read(syncEngineProvider);
     final router = GoRouter.of(context);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(c.tr('logout')),
-        content: Text(pending > 0 ? c.tr('logout_pending_warning', {'n': pending}) : c.tr('logout_confirm')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(c.tr('cancel'))),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: Text(c.tr('logout'))),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    final held = sync.held;
+    final pending = sync.pending; // stuck actions are still queued: counted here
+    final ok = await _confirmLogout(context, pending: pending, held: held, stuck: sync.stuck);
+    if (ok != true || !context.mounted) return;
+    try {
+      if (held > 0) {
+        await session.signOutDiscardingHeld();
+      } else {
+        await session.signOut();
+      }
+    } on HeldEntriesNotDiscarded catch (e) {
+      // Entries were held between the dialog and the sign-out: ask again with their number.
+      if (!context.mounted) return;
+      final again = await _confirmLogout(context, pending: 0, held: e.count);
+      if (again != true) return;
+      await session.signOutDiscardingHeld();
+    }
     await ent.clear();
-    await session.signOut();
+    // Account data cached by the screens (revue N-B1): never shown to the next account.
+    ref.invalidate(accountProfileProvider);
+    ref.invalidate(trialOfferProvider);
+    ref.invalidate(trialStartGateProvider);
     router.go('/onboarding/speculation');
   }
+
+  Future<bool?> _confirmLogout(BuildContext context, {required int pending, required int held, int stuck = 0}) =>
+      showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(c.tr('logout')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (held > 0)
+                Text(
+                  held == 1 ? c.trM('logout_held_one') : c.trM('logout_held_many', {'n': held}),
+                  style: RfType.body(size: 14, weight: FontWeight.w600, color: RfColors.coral),
+                ),
+              if (held > 0) const SizedBox(height: 8),
+              Text(pending > 0 ? c.tr('logout_pending_warning', {'n': pending}) : c.tr('logout_confirm')),
+              if (stuck > 0) ...[
+                const SizedBox(height: 8),
+                Text(stuck == 1 ? c.trM('logout_stuck_one') : c.trM('logout_stuck_many', {'n': stuck})),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(c.tr('cancel'))),
+            TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(held > 0 ? c.trM('logout_held_cta') : c.tr('logout'),
+                  style: TextStyle(color: held > 0 ? RfColors.coral : null)),
+            ),
+          ],
+        ),
+      );
 }

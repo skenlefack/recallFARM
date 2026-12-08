@@ -16,6 +16,8 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
+import '../access/access.dart';
+import '../access/access_strings.dart';
 import '../home/home_data.dart' show farmCurrencyProvider;
 import '../species_ui.dart';
 import 'reminder_actions.dart';
@@ -184,20 +186,26 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
       'param_version': res.paramVersion,
     };
     final r = _reminder;
-    if (r != null) {
-      // « Fait » (MS-02): in read-only the stock consumption is skipped, the confirmation still passes.
-      await actions.confirm(r, extra: fields, stockMovement: stockMovement);
-    } else {
-      if (stockMovement != null) {
-        final m = await repo.saveStockMovement(stockMovement);
-        fields['stock_movement_id'] = m['id'].toString();
+    final ok = await guardWrite(context, () async {
+      if (r != null) {
+        // « Fait » (MS-02): in read-only the stock consumption is skipped, the confirmation still passes.
+        await actions.confirm(r, extra: fields, stockMovement: stockMovement);
+      } else {
+        if (stockMovement != null) {
+          final m = await repo.saveStockMovement(stockMovement);
+          fields['stock_movement_id'] = m['id'].toString();
+        }
+        await repo.saveHealthEvent(farmId, {
+          'id': Ids.newId(),
+          'subject_type': s.subjectType,
+          'subject_id': s.id,
+          ...fields,
+        });
       }
-      await repo.saveHealthEvent(farmId, {
-        'id': Ids.newId(),
-        'subject_type': s.subjectType,
-        'subject_id': s.id,
-        ...fields,
-      });
+    });
+    if (!ok) {
+      if (mounted) setState(() => _busy = false);
+      return;
     }
     messenger.showSnackBar(SnackBar(content: Text(msg)));
     if (router.canPop()) {
@@ -217,8 +225,13 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
     final ent = ref.watch(entitlementsProvider);
     final lang = context.lang;
     final session = ref.watch(sessionProvider);
-    _canStock = canWriteFinance(ref.watch(currentFarmProvider).valueOrNull,
-        userId: session.userId, memberships: session.memberships);
+    // ME-01: an ordinary act is an entry; confirming a reminder (« Fait ») stays allowed in read-only (D-11 point 6),
+    // without the stock consumption (an entry, skipped by the socle anyway).
+    final writeLocked = ref.watch(writeLockedProvider);
+    final locked = _reminder == null ? writeLocked : !ref.watch(farmDoneCheckProvider).allowed;
+    _canStock = !writeLocked &&
+        canWriteFinance(ref.watch(currentFarmProvider).valueOrNull,
+            userId: session.userId, memberships: session.memberships);
     // A failed species or reminders provider is an error with a retry, not an endless skeleton (R-SPEC-8 m2).
     if ((speciesAsync.hasError && !speciesAsync.hasValue) || (remindersAsync.hasError && reminders == null)) {
       return Scaffold(
@@ -239,7 +252,9 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
     for (final s in active) {
       if ('${s.subjectType}:${s.id}' == _subjectKey) subject = s;
     }
-    subject ??= active.isEmpty ? null : active.first;
+    // A subject asked for (URL, reminder) that is not active is never replaced by another one (revue C2).
+    final askedMissing = subject == null && _subjectKey != null;
+    if (!askedMissing) subject ??= active.isEmpty ? null : active.first;
     final species = subject == null ? null : speciesAsync.requireValue.of(subject);
     // Unknown species (null): empty lists, never "every disease / every stock item" (revue R-SPEC-8 m1).
     bool forSpecies(Map<String, dynamic> d) =>
@@ -268,11 +283,14 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
               close: true,
             ),
             Expanded(
-              child: active.isEmpty
-                  ? EmptyState(message: context.tr('journal_no_subject'))
+              child: askedMissing
+                  ? EmptyState(message: context.trM('subject_not_active'))
+                  : active.isEmpty
+                      ? EmptyState(message: context.tr('journal_no_subject'))
                   : ListView(
                       padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 12, RfSpace.gutter, 24),
                       children: [
+                        const AccessBanner(showTrial: false, padding: EdgeInsets.only(bottom: 14)),
                         DropdownButtonFormField<String>(
                           initialValue: sub == null ? null : '${sub.subjectType}:${sub.id}',
                           isExpanded: true,
@@ -423,11 +441,14 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
                     fontSize: 16,
                     padding: const EdgeInsets.all(16),
                     busy: _busy,
-                    onPressed: sub == null ? null : () => _save(sub, res, cur?.code),
+                    onPressed: sub == null || locked ? null : () => _save(sub, res, cur?.code),
                   ),
                   const SizedBox(height: 8),
-                  Text(context.tr('saved_offline_hint'),
-                      textAlign: TextAlign.center, style: RfType.body(size: 12, color: RfColors.textMuted)),
+                  if (locked)
+                    const WriteLockedHint()
+                  else
+                    Text(context.tr('saved_offline_hint'),
+                        textAlign: TextAlign.center, style: RfType.body(size: 12, color: RfColors.textMuted)),
                 ],
               ),
             ),

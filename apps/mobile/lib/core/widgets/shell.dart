@@ -2,23 +2,31 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/home/quick_entry_sheet.dart';
+import '../entitlements/read_only_events.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
 import 'glyphs.dart';
+import 'read_only_listener.dart';
 
-/// Bottom navigation of the mock-ups: Accueil · Cheptel · (+) · Ferme · Plus.
+/// Bottom navigation of the mock-ups: Accueil · Cheptel · (+) · Ferme · Plus. Every refused write is shown here
+/// (task 5, ME-01): [ReadOnlyListener] on [readOnlyEvents] (default: the app's [ReadOnlyEvents.shared], the instance of
+/// `readOnlyEventsProvider`).
 class AppShell extends StatelessWidget {
-  const AppShell({super.key, required this.location, required this.child});
+  const AppShell({super.key, required this.location, required this.child, this.readOnlyEvents});
 
   final String location;
   final Widget child;
+  final ReadOnlyEvents? readOnlyEvents;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: RfColors.bg,
-      body: SafeArea(bottom: false, child: child),
+      body: SafeArea(
+        bottom: false,
+        child: ReadOnlyListener(events: readOnlyEvents ?? ReadOnlyEvents.shared, child: child),
+      ),
       bottomNavigationBar: RfBottomNav(location: location),
     );
   }

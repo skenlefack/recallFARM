@@ -234,7 +234,7 @@ void main() {
     expect(data.flagsCollection.isButton, isTrue);
     expect(data.hasAction(SemanticsAction.tap), isTrue);
     expect(find.bySemanticsLabel('←'), findsNothing);
-    await t.tap(find.text('←'));
+    await t.tap(find.byIcon(Icons.arrow_back));
     expect(backs, 1);
     handle.dispose();
   });

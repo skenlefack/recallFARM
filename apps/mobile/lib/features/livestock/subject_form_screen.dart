@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../access/access.dart';
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../../core/data/species.dart';
@@ -131,6 +132,7 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
       data['species'] = speciesCode;
       data.putIfAbsent('status', () => 'en_cours');
     }
+    final ok = await guardWrite(context, () async {
     final saved = await repo.saveSubject(widget.type, data);
     final disease = _isDog ? validityDisease(sp, 'dog') : null;
     if (disease != null && _lastRabies != null) {
@@ -148,6 +150,11 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
         if (!hadAct && primo != null) 'protocol_step': primo,
         if (next != null) 'next_due': next,
       });
+    }
+    });
+    if (!ok) {
+      if (mounted) setState(() => _busy = false);
+      return;
     }
     messenger.showSnackBar(SnackBar(content: Text(msg)));
     if (router.canPop()) {
@@ -210,6 +217,7 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 12, RfSpace.gutter, 24),
                     children: [
+                      const AccessBanner(showTrial: false, padding: EdgeInsets.only(bottom: 14)),
                       FormRenderer(
                         engine: engine,
                         values: _values,
@@ -260,11 +268,14 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
                         fontSize: 16,
                         padding: const EdgeInsets.all(16),
                         busy: _busy,
-                        onPressed: () => _save(engine, res),
+                        onPressed: ref.watch(writeLockedProvider) ? null : () => _save(engine, res),
                       ),
                       const SizedBox(height: 8),
-                      Text(context.tr('saved_offline_hint'),
-                          textAlign: TextAlign.center, style: RfType.body(size: 12, color: RfColors.textMuted)),
+                      if (ref.watch(writeLockedProvider))
+                        const WriteLockedHint()
+                      else
+                        Text(context.tr('saved_offline_hint'),
+                            textAlign: TextAlign.center, style: RfType.body(size: 12, color: RfColors.textMuted)),
                     ],
                   ),
                 ),

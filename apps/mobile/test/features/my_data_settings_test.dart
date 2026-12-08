@@ -100,6 +100,7 @@ void main() {
       final calls = <String>[];
       final rig = Rig(api: FakeApi((m, p, b) {
         calls.add('$m $p');
+        if (m == 'GET' && p == '/me') return {'has_password': false}; // known: no password -> SMS code
         if (p == '/me') return {'scheduled_for': '2026-12-10'};
         return {};
       }));
@@ -112,13 +113,15 @@ void main() {
       await t.enterText(find.byType(TextField), '123456');
       await t.tap(find.text(fr('delete')));
       await t.pumpAndSettle();
-      expect(calls, ['GET /me/consents', 'POST /auth/otp/request', 'DELETE /me']); // the GET is the consents refresh on opening
+      // GET /me: has the account a password? (read on opening; known « no » -> SMS code, MOB-MDP-01, revue M-1);
+      // GET /me/consents: consents refresh on opening.
+      expect(calls, ['GET /me', 'GET /me/consents', 'POST /auth/otp/request', 'DELETE /me']);
       expect(rig.api.calls.last.$3, {'otp_code': '123456'});
       expect(find.text('2026-12-10'), findsOneWidget);
     });
 
     testWidgets('account deletion offline: no dialog, clear message', (t) async {
-      final rig = Rig();
+      final rig = Rig(online: false);
       await pumpRouted(t, const MyDataScreen(), rig, size: const Size(400, 2000));
       await t.ensureVisible(find.text(fr('delete_account')).last);
       await t.tap(find.text(fr('delete_account')).last);
@@ -128,7 +131,7 @@ void main() {
     });
 
     testWidgets('account deletion cancelled in the dialog: nothing deleted', (t) async {
-      final rig = Rig(api: FakeApi((m, p, b) => {}));
+      final rig = Rig(api: FakeApi((m, p, b) => m == 'GET' && p == '/me' ? {'has_password': false} : {}));
       await pumpRouted(t, const MyDataScreen(), rig, size: const Size(400, 2000));
       await t.ensureVisible(find.text(fr('delete_account')).last);
       await t.tap(find.text(fr('delete_account')).last);

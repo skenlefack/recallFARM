@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
+import '../access/access.dart';
+import '../livestock/subject_actions.dart' show kDogTransferredStatus;
 import '../../core/data/repository.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
@@ -90,8 +92,12 @@ class SalesScreen extends ConsumerWidget {
 
 /// E25 — sale form: amount = quantity × unit price (RG-VEN-01), withdrawal block (RG-VEN-02).
 class SaleFormScreen extends ConsumerStatefulWidget {
-  const SaleFormScreen({super.key, this.subjectRef});
+  const SaleFormScreen({super.key, this.subjectRef, this.transferDogId});
   final String? subjectRef;
+
+  /// « Ceder » (RG-CAN-02): the dog passes to `cede` only when THIS sale is saved (same write); an abandoned sale
+  /// changes nothing.
+  final String? transferDogId;
 
   @override
   ConsumerState<SaleFormScreen> createState() => _SaleFormScreenState();
@@ -158,7 +164,14 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final msg = context.tr('saved');
     final res = ref.read(resolutionProvider).valueOrNull;
-    await ref.read(repositoryProvider).saveSale({
+    final transferId = widget.transferDogId;
+    Subject? transferred;
+    for (final s in subjects) {
+      // `cede` only when the subject sold is this dog (revue N-C1).
+      if (s is Dog && s.id == transferId && p != null && p.$1 == 'dog' && p.$2 == transferId) transferred = s;
+    }
+    final ok = await guardWrite(context, () async {
+      await ref.read(repositoryProvider).saveSale({
       'id': Ids.newId(),
       'farm_id': ref.read(sessionProvider).farmId,
       'product': _product,
@@ -174,9 +187,20 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
       if (p != null) 'subject_id': p.$2,
       'attributes': <String, dynamic>{},
       if (res != null) 'param_version': res.paramVersion,
+      });
+      if (transferred != null) {
+        await ref.read(repositoryProvider).saveSubject('dog', {...transferred.data, 'status': kDogTransferredStatus});
+      }
     });
+    if (!ok) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     messenger.showSnackBar(SnackBar(content: Text(msg)));
-    if (router.canPop()) {
+    if (widget.transferDogId != null) {
+      // Opened by « Ceder » with Navigator.push over the dog sheet: back to the sheet (revue N-C2).
+      if (mounted) Navigator.of(context).pop();
+    } else if (router.canPop()) {
       router.pop();
     } else {
       router.go('/sales');
@@ -278,7 +302,8 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
             final s = subjects.firstWhere((x) => x.id == id);
             return s is Batch ? context.tr('batch_named', {'name': s.name}) : s.name;
           },
-          onChanged: (v) => setState(() => _subjectKey = v),
+          // « Ceder » (RG-CAN-02): the subject of the sale is the transferred dog, locked (revue N-C1).
+          onChanged: widget.transferDogId != null ? null : (v) => setState(() => _subjectKey = v),
         ),
         if (speciesAsync.hasError && !speciesAsync.hasValue)
           Semantics(

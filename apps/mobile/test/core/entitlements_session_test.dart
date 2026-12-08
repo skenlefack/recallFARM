@@ -207,5 +207,27 @@ void main() {
       expect(s.deviceId, device);
       expect(s.stage, OnboardingStage.speculation);
     });
+
+    test('revue B1: signOut refuses while entries are held (nothing erased, still signed in); explicit variant wipes',
+        () async {
+      await tokens.save(access: 'a', refresh: 'r');
+      await s.signedIn(userId: 'u1', phone: '+237690000001');
+      await db.queueAction('POST', '/reminders/r1/snooze');
+      await db.markHeld((await db.pendingActions()).single.seq, 'essai_termine');
+      await expectLater(s.signOut(), throwsA(isA<HeldEntriesNotDiscarded>().having((e) => e.count, 'count', 1)));
+      expect(tokens.hasSession, isTrue);
+      expect(s.userId, 'u1');
+      expect(await db.heldCount(), 1);
+      await s.signOutDiscardingHeld();
+      expect(tokens.hasSession, isFalse);
+      expect(s.userId, isNull);
+      expect(await db.heldCount(), 0);
+    });
+
+    test('the usage-measurement choice belongs to one person: erased by the sign-out wipe', () async {
+      await db.setKv(LocalDb.kvAnalyticsEnabled, '1');
+      await s.signOut();
+      expect(await db.getKv(LocalDb.kvAnalyticsEnabled), isNull);
+    });
   });
 }

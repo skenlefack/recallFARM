@@ -155,6 +155,43 @@ class FakeDb implements LocalDb {
       ];
 
   final List<OutboxEntry> rejected = [];
+
+  /// Entries held by the server while read-only (MS-03, MS-06).
+  final List<OutboxEntry> held = [];
+
+  @override
+  Future<List<OutboxEntry>> heldEntries() async => [...held];
+
+  @override
+  Future<int> heldCount() async => held.length;
+
+  /// Holds the outbox entry [seq] (MS-03): kept with its reason, never sent.
+  @override
+  Future<void> markHeld(int seq, String? reason) async {
+    if (seq < 0 || seq >= queued.length) return;
+    final q = queued.removeAt(seq); // out of the queue: never sent while held
+    held.add(OutboxEntry(
+      seq: seq,
+      entity: '_action',
+      entityId: 'a$seq',
+      op: 'call',
+      clientRev: 0,
+      payload: {'method': q.$1, 'path': q.$2, if (q.$3 != null) 'body': q.$3},
+      attempts: 0,
+      status: 'held',
+      lastError: reason,
+    ));
+  }
+
+  /// Puts held entries back in the queue (all, or [seqs]); returns how many.
+  @override
+  Future<int> releaseHeld({Iterable<int>? seqs}) async {
+    final keep = seqs?.toSet();
+    final before = held.length;
+    held.removeWhere((e) => keep == null || keep.contains(e.seq));
+    if (before != held.length) _changes.add('outbox');
+    return before - held.length;
+  }
   int retried = 0;
 
   @override
@@ -205,6 +242,22 @@ class FakeApi implements ApiClient {
 
   @override
   Future<Map<String, dynamic>> send(String method, String path, [Object? body]) => _call(method, path, body);
+
+  /// Queued action replayed with `X-RF-Replay: 1` (MS-06); recorded in [replays], answered by [handler].
+  final List<(String, String)> replays = [];
+
+  @override
+  Future<Map<String, dynamic>> replay(String method, String path, [Object? body]) {
+    replays.add((method, path));
+    return _call(method, path, body);
+  }
+
+  /// POST with its status: [statusFor] gives it (default 200).
+  int Function(String path) statusFor = (_) => 200;
+
+  @override
+  Future<ApiResponse> postResponse(String path, [Object? body]) async =>
+      ApiResponse(statusFor(path), await _call('POST', path, body));
 
   @override
   String language = 'fr';
@@ -298,6 +351,10 @@ class FakeSession extends ChangeNotifier implements AppSession {
   bool consentsDone = true;
   @override
   String? farmId = kFarmId;
+
+  /// Local creation day of a provisional account (MS-04).
+  @override
+  String? provisionalCreatedOn;
 
   /// Simulates an interruption (app killed) at `setFarm`.
   bool failSetFarm = false;
@@ -397,8 +454,21 @@ class FakeSession extends ChangeNotifier implements AppSession {
     notifyListeners();
   }
 
+  /// Held entries refused by [signOut] (like `AppSession`: `HeldEntriesNotDiscarded`, nothing erased).
+  int heldOnPhone = 0;
+  int signedOutDiscarding = 0;
+
   @override
-  Future<void> signOut() async => signedOut++;
+  Future<void> signOut() async {
+    if (heldOnPhone > 0) throw HeldEntriesNotDiscarded(heldOnPhone);
+    signedOut++;
+  }
+
+  @override
+  Future<void> signOutDiscardingHeld() async {
+    heldOnPhone = 0;
+    signedOutDiscarding++;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
@@ -417,6 +487,28 @@ class FakeSync extends ChangeNotifier implements SyncEngine {
   String? lastError;
   @override
   int conflictsMerged = 0;
+
+  /// Entries held while read-only (MS-03) and calls of [rightsChanged].
+  @override
+  int held = 0;
+  int rightsChangedCalls = 0;
+
+  @override
+  Future<void> rightsChanged() async => rightsChangedCalls++;
+
+  @override
+  int get unsent => pending + held;
+
+  /// Actions failing on the server for more than 24 h, still queued (revue C2 of the socle).
+  @override
+  int stuck = 0;
+  final List<OutboxEntry> stuckEntries = [];
+
+  @override
+  Future<List<OutboxEntry>> stuckActions() async => [...stuckEntries];
+
+  @override
+  final List<Future<void> Function()> afterSyncTasks = [];
   final List<bool> syncCalls = [];
   @override
   Future<bool> sync({bool manual = false}) async {
@@ -533,8 +625,12 @@ Future<void> pumpScreen(
   Rig rig, {
   Size size = const Size(360, 640),
   double textScale = 1.3,
+  Locale locale = const Locale('fr'),
+  bool debugBanner = true,
+  bool bundledFonts = false,
 }) async {
-  RfType.useBundledFonts = false;
+  // Screenshots (docs) load the shipped fonts and render with them; tests use the test font.
+  RfType.useBundledFonts = bundledFonts;
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -542,8 +638,9 @@ Future<void> pumpScreen(
     ProviderScope(
       overrides: rig.overrides,
       child: MaterialApp(
+        debugShowCheckedModeBanner: debugBanner,
         theme: AppTheme.dark(),
-        locale: const Locale('fr'),
+        locale: locale,
         supportedLocales: const [Locale('fr'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         builder: (context, c) => MediaQuery(

@@ -402,33 +402,88 @@ void main() {
     t.engine.dispose();
   });
 
-  test('action answered 500: counted; given up only after 8 attempts AND 24 h since the first, then resendable', () async {
+  // Revue A5 (orchestrateur, 2026-12-08): replaces the former « given up after 8 attempts AND 24 h » rule. A server
+  // failure (5xx) or a rate limit (429) is never a verdict on the farmer's action: kept, never counted, never rejected.
+  for (final status in [500, 502, 504, 429]) {
+    test('action answered $status for 3 days: never counted nor rejected; the other resources and the pull go on',
+        () async {
+      var now = DateTime.utc(2026, 11, 29, 10);
+      final busy = _BusyApi(status: status, retryAfter: null, path: '/reminders/r1/confirm');
+      final t = await build(busy, () => now, _ZeroRandom());
+      await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
+      await t.engine.db.queueAction('POST', '/reminders/r2/confirm', {'note': 'y'});
+      for (var i = 0; i < 20; i++) {
+        await t.engine.sync();
+        now = now.add(const Duration(hours: 4));
+      }
+      expect(await t.engine.db.rejectedEntries(), isEmpty, reason: 'never given up');
+      final left = (await t.engine.db.pendingActions()).single;
+      expect(left.payload['path'], '/reminders/r1/confirm', reason: 'r2 sent');
+      expect(left.attempts, 0, reason: 'never counted');
+      expect(t.fake.requests.where((r) => r.path.endsWith('/sync/pull')), isNotEmpty, reason: 'the pull still ran');
+      t.engine.dispose();
+    });
+  }
+
+  test('revue C2: an action failing with 5xx past 8 failures AND 24 h no longer fails the cycle; still queued, listed, '
+      'sent when the server answers again', () async {
     var now = DateTime.utc(2026, 11, 29, 10);
     final busy = _BusyApi(status: 500, retryAfter: null, path: '/reminders/r1/confirm');
     final t = await build(busy, () => now, _ZeroRandom());
+    await t.engine.db.setKv('outbox.first_failure.7', '2026-01-01T00:00:00Z'); // obsolete key of an earlier version
+    await t.engine.db.setKv('outbox.first_failures_other', 'kept'); // another key with a close name
+    await t.engine.start();
+    await t.engine.idle();
+    expect(await t.engine.db.getKv('outbox.first_failure.7'), isNull, reason: 'obsolete keys removed at start');
+    expect(await t.engine.db.getKv('outbox.first_failures_other'), 'kept');
     await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
-    await t.engine.db.queueAction('POST', '/reminders/r2/confirm', {'note': 'y'});
-    for (var i = 0; i < SyncEngine.maxActionAttempts + 4; i++) {
-      expect(await t.engine.sync(), isFalse);
-      now = now.add(const Duration(minutes: 30));
+    for (var i = 0; i < SyncEngine.stuckAfterFailures - 1; i++) {
+      now = now.add(const Duration(hours: 4));
+      expect(await t.engine.sync(), isFalse, reason: 'below the threshold the cycle reports the failure');
     }
-    expect(await t.engine.db.rejectedEntries(), isEmpty, reason: '12 attempts but only 6 h: kept');
-    expect((await t.engine.db.pendingActions()).single.payload['path'], '/reminders/r1/confirm', reason: 'r2 sent');
-    now = DateTime.utc(2026, 11, 30, 10, 1); // 24 h after the first refusal
-    expect(await t.engine.sync(), isTrue, reason: 'given up: the cycle completes');
-    final rejected = await t.engine.db.rejectedEntries();
-    expect(rejected.single.payload['path'], '/reminders/r1/confirm');
-    expect(rejected.single.lastError, contains('24 h'));
-    // Settings « Réessayer » (retryRejected): pending again, counting from zero
-    await t.engine.db.retryRejected();
-    expect((await t.engine.db.pendingActions()).single.attempts, 0);
+    expect(t.engine.stuck, 0);
+    now = now.add(const Duration(hours: 4)); // 8th failure, 32 h after the first
+    expect(await t.engine.sync(), isTrue, reason: 'stuck: the cycle ends idle');
+    expect(t.engine.phase, SyncPhase.idle);
+    final last = t.engine.lastSyncAt;
+    expect(last, isNotNull);
+    expect(t.engine.stuck, 1);
+    expect((await t.engine.stuckActions()).single.payload['path'], '/reminders/r1/confirm');
+    final queued = (await t.engine.db.pendingActions()).single;
+    expect(queued.attempts, 0, reason: 'never an attempt');
+    expect(await t.engine.db.rejectedEntries(), isEmpty, reason: 'never rejected');
+    now = now.add(const Duration(hours: 1));
+    expect(await t.engine.sync(), isTrue);
+    expect(t.engine.lastSyncAt!.isBefore(last!), isFalse, reason: 'the sync time moves on');
+
+    busy.status = 200; // the server answers again
+    expect(await t.engine.sync(), isTrue);
+    expect(await t.engine.db.pendingActions(), isEmpty, reason: 'sent');
+    expect(t.engine.stuck, 0);
+    expect(await t.engine.stuckActions(), isEmpty);
+    expect(await t.engine.db.getKv('outbox.server_failures.${queued.seq}'), isNull, reason: 'failure record cleared');
     t.engine.dispose();
+  });
+
+  test('revue C2: 503 and 429 have no threshold: they always report « retry later »', () async {
+    for (final status in [503, 429]) {
+      var now = DateTime.utc(2026, 11, 29, 10);
+      final busy = _BusyApi(status: status, retryAfter: null, path: '/reminders/r1/confirm');
+      final t = await build(busy, () => now, _ZeroRandom());
+      await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
+      for (var i = 0; i < 12; i++) {
+        now = now.add(const Duration(hours: 4));
+        expect(await t.engine.sync(), isFalse, reason: '$status cycle $i');
+      }
+      expect(t.engine.stuck, 0);
+      t.engine.dispose();
+    }
   });
 
   test('an action failing because the network is down is not counted', () async {
     final t = await build(_OfflineApi());
     await t.engine.db.queueAction('POST', '/reminders/r1/confirm', {'note': 'x'});
-    for (var i = 0; i < SyncEngine.maxActionAttempts + 2; i++) {
+    for (var i = 0; i < 10; i++) {
       expect(await t.engine.sync(), isFalse);
     }
     expect(await t.engine.db.rejectedEntries(), isEmpty);

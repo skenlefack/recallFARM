@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
+import '../access/access.dart';
 
 /// Quick-entry sheet opened by the central lime "+" of the bottom nav.
 Future<void> showQuickEntrySheet(BuildContext context) {
@@ -39,6 +40,8 @@ Future<void> showQuickEntrySheet(BuildContext context) {
             const SizedBox(height: 14),
             Text(sheetContext.tr('qe_title'), style: RfType.title(size: 20, color: RfColors.text)),
             const SizedBox(height: 12),
+            // ME-01: in read-only the entries are refused; the banner says why before a form is opened.
+            const AccessBanner(showTrial: false, padding: EdgeInsets.only(bottom: 12)),
             LayoutBuilder(builder: (context, c) {
               final cols = c.maxWidth > 330 ? 2 : 1;
               final w = (c.maxWidth - (cols - 1) * 10) / cols;
