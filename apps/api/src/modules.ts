@@ -4,6 +4,7 @@ import { AlertsService } from './alerts/alerts.service';
 import { AdminPaymentsController } from './billing/admin-payments.controller';
 import { BillingController } from './billing/billing.controller';
 import { BillingService } from './billing/billing.service';
+import { TrialService } from './billing/trial.service';
 import { EntitlementsService } from './billing/entitlements.service';
 import { PaymentAggregatorsModule } from './billing/aggregators/aggregators.module';
 import { PaymentOpsService } from './billing/payment-ops.service';
@@ -160,6 +161,7 @@ export class MessagingModule {}
   imports: [PaymentAggregatorsModule],
   providers: [
     EntitlementsService,
+    TrialService,
     BillingService,
     PaymentOpsService,
     PaymentsScheduler,
@@ -173,7 +175,7 @@ export class MessagingModule {}
     },
   ],
   controllers: [BillingController, AdminPaymentsController],
-  exports: [EntitlementsService, BillingService, PaymentOpsService],
+  exports: [EntitlementsService, TrialService, BillingService, PaymentOpsService],
 })
 export class BillingModule {}
 

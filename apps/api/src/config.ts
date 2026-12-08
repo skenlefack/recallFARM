@@ -22,6 +22,15 @@ function bounded(name: string, v: string | undefined, def: number, min: number, 
   return n;
 }
 
+/** TRIAL_ENFORCEMENT : `off` (defaut) ou `on` ; toute autre valeur est une erreur de demarrage (jamais « a peu pres on »). */
+function trialEnforcement(v: string | undefined): boolean {
+  if (v === undefined || v.trim() === '') return false;
+  const s = v.trim().toLowerCase();
+  if (s === 'on') return true;
+  if (s === 'off') return false;
+  throw new Error(`TRIAL_ENFORCEMENT invalide : "${v}" (off ou on)`);
+}
+
 const DEV_SECRET = 'dev-only-change-me';
 
 /** Paliers de verrouillage OTP en minutes (defaut 15 min, 1 h, 24 h) ; le dernier palier se repete. */
@@ -156,6 +165,11 @@ export function loadConfig() {
     /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
     metricsToken: (env.METRICS_TOKEN || '').trim(),
     publicVerifyUrl: env.PUBLIC_VERIFY_URL || 'http://localhost:8080/verifier',
+    /**
+     * ADR-018, D-11 : application de la lecture seule. `off` (defaut) : les droits sont calcules mais RIEN n'est bloque et les comptes
+     * existants gardent leur comportement visible ; `on` : fin d'essai = lecture seule (403 SUB-READ-ONLY). Bascule apres la version minimale du mobile (MS-05).
+     */
+    trialEnforcement: trialEnforcement(env.TRIAL_ENFORCEMENT),
     devEndpoints: !production,
     openapiExport: bool(env.OPENAPI_EXPORT, false),
   };

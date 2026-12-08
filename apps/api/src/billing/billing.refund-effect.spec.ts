@@ -49,14 +49,14 @@ describe('refundEffectOnSubscription', () => {
     expect((await t.call()).expires_after).toBe('2026-12-20T00:00:00.000Z');
   });
 
-  it('nothing left: the subscription ends NOW without grace, back to the free plan (retour_gratuit, rights_until null)', async () => {
+  it('nothing left: the subscription ends NOW without grace, read-only, no plan after (retour_gratuit, plan_after null, ecart E11)', async () => {
     const s = sub({ expires_at: new Date('2026-12-25T00:00:00Z'), grace_until: new Date('2027-01-01T00:00:00Z') });
     const t = run(payment(), s);
     const e = await t.call();
-    expect(e).toMatchObject({ kind: 'retour_gratuit', expires_after: NOW.toISOString(), rights_until: null, plan_after: 'decouverte' });
+    expect(e).toMatchObject({ kind: 'retour_gratuit', expires_after: NOW.toISOString(), rights_until: null, plan_after: null });
     expect(s.expires_at).toEqual(NOW);
     expect(s.grace_until).toEqual(NOW);
-    expect(diff(t.audits)).toMatchObject({ grace_after: NOW.toISOString(), plan_after: 'decouverte' });
+    expect(diff(t.audits)).toMatchObject({ grace_after: NOW.toISOString(), plan_after: null });
   });
 
   it('keep_subscription: nothing changes, droits_gardes with the reason, journaled droits_gardes {payment_id, reason}', async () => {

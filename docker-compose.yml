@@ -63,6 +63,9 @@ x-api-env: &api-env
   # Connexion par mot de passe (D-13, ADR-020) : OTP_EMAIL_ENABLED=false coupe le canal e-mail des codes (a faire des que les administrateurs ont
   # un mot de passe, DEPLOIEMENT 8.2) ; AUTH_SCRYPT_LN / AUTH_SCRYPT_P : cout du hachage (defauts 15 et 3, a ne baisser qu'apres mesure) ;
   # AUTH_HASH_CONCURRENCY / AUTH_HASH_QUEUE : calculs simultanes (2) et file (20), au-dela 429 AUTH-BUSY ; AUTH_DEV_ECHO_LINKS : jamais en production.
+  # Essai et lecture seule (ADR-018, D-11) : TRIAL_ENFORCEMENT=off (defaut) calcule les droits sans rien bloquer ; on = fin d'essai en lecture seule
+  # (a ne basculer qu'apres la version minimale du mobile, MS-05).
+  TRIAL_ENFORCEMENT:
   OTP_EMAIL_ENABLED:
   AUTH_SCRYPT_LN:
   AUTH_SCRYPT_P:

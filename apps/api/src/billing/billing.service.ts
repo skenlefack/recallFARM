@@ -18,7 +18,7 @@ import { PAYMENT_SECRET_BOX } from './aggregators/secrets.box';
 import type { SecretBox } from '../common/security/secret-box';
 import { OutcomeClass } from './aggregators/payment-breaker';
 import { BreakerOpenRefusal, PaymentRoutingService, RouteDecision } from './aggregators/payment-routing.service';
-import { EntitlementsService, FREE_PLAN_CODE } from './entitlements.service';
+import { EntitlementsService } from './entitlements.service';
 import { initiationStep, storedInitiationStep, InitiateExtra, PAYMENT_PROVIDER, PaymentProvider, PaymentProviderError, SimulatorPaymentProvider } from './payment.providers';
 
 /** Effect of a refund on the subscription (contract SubscriptionEffectView, Q-PAY-29). */
@@ -1076,7 +1076,8 @@ export class BillingService implements OnApplicationBootstrap {
     sub.expires_at = expires;
     sub.grace_until = grace;
     await repo.save(sub);
-    const planAfter = ended ? FREE_PLAN_CODE : sub.plan;
+    // Nothing left: the account is read-only (RG-ABO-01, D-11): no plan after the refund, and `decouverte` is never written (revue m-4, ecart E11).
+    const planAfter = ended ? null : sub.plan;
     await audit('droits_retires', {
       payment_id: p.id, period: p.period, expires_before: before.toISOString(), expires_after: expires.toISOString(),
       grace_before: graceBefore?.toISOString() ?? null, grace_after: grace.toISOString(), plan_after: planAfter,
