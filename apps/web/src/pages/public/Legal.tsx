@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import '../../styles/signup.css';
 import '../../styles/legal.css';
-import { parseBlocks, renderBlocks } from '../../lib/legalMarkdown';
+import { ensureLegalTexts } from '../../lib/i18n-legal';
+import { parseBlocks, plainInline, renderBlocks } from '../../lib/legalMarkdown';
 import { LEGAL_PUBLISHED_ON, preparedLegalText, type LegalKind, type LegalLang } from '../../lib/legalText';
-import { getLocale } from '../../lib/i18n';
+import { getLocale, tIn } from '../../lib/i18n';
 import { SiteFooter, SiteHeader, useDocumentTitle } from './SiteChrome';
 
 /**
@@ -11,26 +12,7 @@ import { SiteFooter, SiteHeader, useDocumentTitle } from './SiteChrome';
  * (decision du PO, README §6.2 bis). Bandeau « version provisoire » et date de mise en ligne en haut ; AUCUNE case a cocher ni
  * aucun consentement lie a ces pages (elles ne passent pas par les versions de consentement de GET /v1/legal/texts).
  */
-const TXT: Record<LegalLang, Record<string, string>> = {
-  fr: {
-    skip: 'Aller au contenu',
-    banner: 'Version provisoire, en cours de relecture juridique',
-    online: 'Mise en ligne le {date}.',
-    toc: 'Sommaire',
-    lang: 'Langue du texte',
-    cgu: 'Conditions d’utilisation · RecallFarm',
-    confidentialite: 'Confidentialité · RecallFarm',
-  },
-  en: {
-    skip: 'Skip to content',
-    banner: 'Provisional version, under legal review',
-    online: 'Published on {date}.',
-    toc: 'Contents',
-    lang: 'Language of the text',
-    cgu: 'Terms of use · RecallFarm',
-    confidentialite: 'Privacy · RecallFarm',
-  },
-};
+ensureLegalTexts();
 
 function formatDate(iso: string, lang: LegalLang): string {
   const [y, m, d] = iso.split('-').map(Number);
@@ -39,27 +21,27 @@ function formatDate(iso: string, lang: LegalLang): string {
 
 export function LegalPage({ kind }: { kind: LegalKind }) {
   const [lang, setLang] = useState<LegalLang>(() => (getLocale() === 'en' ? 'en' : 'fr'));
-  const tx = TXT[lang];
-  useDocumentTitle(tx[kind]);
+  const tx = (key: string, vars?: Record<string, string>) => tIn(lang, `legal.${key}`, vars);
+  useDocumentTitle(tx(`title.${kind}`));
   const { title, blocks, toc } = useMemo(() => {
     const md = preparedLegalText(kind, lang);
     const parsed = parseBlocks(md);
-    return { title: parsed.headings.find((h) => h.level === 1)?.text ?? '', blocks: parsed.blocks, toc: parsed.headings.filter((h) => h.level === 2) };
+    return { title: plainInline(parsed.headings.find((h) => h.level === 1)?.text ?? ''), blocks: parsed.blocks, toc: parsed.headings.filter((h) => h.level === 2) };
   }, [kind, lang]);
 
   return (
     <div className="site">
       <a href="#main" className="skip-link">
-        {tx.skip}
+        {tx('skip')}
       </a>
       <SiteHeader />
       <main id="main" className="signup-main on-light">
         <div className="wrap legal-wrap">
           <article className="signup-card legal-card" lang={lang}>
             <p className="legal-banner" role="note">
-              <strong>{tx.banner}</strong> · {tx.online.replace('{date}', formatDate(LEGAL_PUBLISHED_ON, lang))}
+              <strong>{tx('banner')}</strong> · {tx('online', { date: formatDate(LEGAL_PUBLISHED_ON, lang) })}
             </p>
-            <div className="legal-lang" role="group" aria-label={tx.lang}>
+            <div className="legal-lang" role="group" aria-label={tx('lang')}>
               <button type="button" aria-pressed={lang === 'fr'} lang="fr" onClick={() => setLang('fr')}>
                 Français
               </button>
@@ -69,12 +51,12 @@ export function LegalPage({ kind }: { kind: LegalKind }) {
             </div>
             <h1 className="signup-title">{title}</h1>
             {toc.length > 0 && (
-              <nav aria-label={tx.toc} className="legal-toc">
-                <h2 className="legal-toc-title">{tx.toc}</h2>
+              <nav aria-label={tx('toc')} className="legal-toc">
+                <h2 className="legal-toc-title">{tx('toc')}</h2>
                 <ol>
                   {toc.map((h) => (
                     <li key={h.id}>
-                      <a href={`#${h.id}`}>{h.text.replace(/^\d+\.\s*/, '')}</a>
+                      <a href={`#${h.id}`}>{plainInline(h.text).replace(/^\d+\.\s*/, '')}</a>
                     </li>
                   ))}
                 </ol>

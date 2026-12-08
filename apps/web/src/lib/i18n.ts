@@ -64,6 +64,12 @@ export function getLocale(): Locale {
   return locale;
 }
 
+/** Traduit dans une langue donnee (pages dont la langue se choisit localement, ex. les textes juridiques). */
+export function tIn(l: Locale, key: string, vars?: Record<string, string>): string {
+  const raw = DICT[l][key] ?? DICT.fr[key] ?? key;
+  return vars ? raw.replace(/\{(\w+)\}/g, (_m, k: string) => vars[k] ?? '') : raw;
+}
+
 export function t(key: string, vars?: Record<string, string>): string {
   const raw = DICT[locale][key] ?? DICT.fr[key] ?? key;
   return vars ? raw.replace(/\{(\w+)\}/g, (_m, k: string) => vars[k] ?? '') : raw;

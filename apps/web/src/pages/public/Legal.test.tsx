@@ -1,11 +1,16 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { setTransport, type Transport } from '../../api/client';
-import { parseBlocks, renderBlocks } from '../../lib/legalMarkdown';
-import { LEGAL_PUBLISHED_ON, LEGAL_SOURCES, preparedLegalText, replaceValidationTags, stripInternalHeader, type LegalKind, type LegalLang } from '../../lib/legalText';
+import { parseBlocks, plainInline, renderBlocks } from '../../lib/legalMarkdown';
+import { FORBIDDEN_IN_PUBLIC, cleanLegalText, removeRecordRefsInHeadings, replaceValidationTags, stripInternalHeader } from '../../lib/legalClean';
+import { LEGAL_PUBLISHED_ON, preparedLegalText, type LegalKind, type LegalLang } from '../../lib/legalText';
 import { setLocale } from '../../lib/i18n';
 import { expectNoSeriousViolations } from '../../test/a11y';
 import { renderApp } from '../../test/utils';
@@ -25,14 +30,26 @@ const ALL: [LegalKind, LegalLang][] = [
   ['confidentialite', 'en'],
 ];
 
-describe('textes embarqués (docs/legal)', () => {
-  it.each(ALL)('%s %s : en-tête interne retiré, aucune balise [A VALIDER] ni « PROJET » à l’affichage', (kind, lang) => {
-    expect(LEGAL_SOURCES[kind][lang]).toMatch(/A VALIDER/); // la source garde ses balises
-    const out = preparedLegalText(kind, lang);
-    expect(out).not.toMatch(/A VALIDER|\[A VALIDER/);
-    expect(out).not.toMatch(/PROJET|DRAFT|Version proposée|Proposed version/);
-    expect(out).toContain(lang === 'fr' ? '(à préciser)' : '(to be specified)');
-    expect(out.split('\n')[0]).toMatch(/^# /);
+const SRC = (kind: LegalKind, lang: LegalLang) => readFileSync(resolve(process.cwd(), '..', '..', 'docs/legal', `${kind}.${lang}.md`), 'utf8');
+
+describe('textes embarqués (docs/legal), nettoyés AU BUILD', () => {
+  it.each(ALL)('%s %s : les fichiers sources gardent leurs balises, le texte embarqué n’en contient plus aucune trace', (kind, lang) => {
+    expect(SRC(kind, lang)).toMatch(/A VALIDER/);
+    const embedded = preparedLegalText(kind, lang);
+    for (const re of FORBIDDEN_IN_PUBLIC) expect(embedded, String(re)).not.toMatch(re);
+    expect(embedded).toContain(lang === 'fr' ? '(à préciser)' : '(to be specified)');
+    expect(embedded.split('\n')[0]).toMatch(/^# /);
+    // le nettoyage du plugin est celui des fonctions pures : même résultat
+    expect(embedded).toBe(cleanLegalText(SRC(kind, lang), lang));
+  });
+
+  it('les titres publics n’ont plus de renvois « (T-xx) » ni « (T-xx, proposé) »', () => {
+    for (const [kind, lang] of ALL) {
+      const heads = preparedLegalText(kind, lang).split('\n').filter((l) => /^#{1,6}\s/.test(l));
+      for (const h of heads) expect(h).not.toMatch(/\(\s*T-\d+/);
+    }
+    expect(removeRecordRefsInHeadings('### 3.2 Inscription (T-14, proposé)\n### 3.11 Sécurité (T-08, T-09)\ntexte (T-01)')).toBe('### 3.2 Inscription\n### 3.11 Sécurité\ntexte (T-01)');
+    expect(removeRecordRefsInHeadings('### 3.2 Sign-up (T-14, proposed)')).toBe('### 3.2 Sign-up');
   });
 
   it('balise sur plusieurs lignes et balises voisines : chacune devient un texte neutre', () => {
@@ -41,8 +58,50 @@ describe('textes embarqués (docs/legal)', () => {
     expect(replaceValidationTags(md, 'en')).toBe('a (to be specified) b (to be specified) c');
   });
 
-  it('stripInternalHeader : garde le titre et ce qui suit le premier filet', () => {
+  it('une balise [A VALIDER jamais fermée fait échouer le nettoyage (donc le build)', () => {
+    expect(() => replaceValidationTags('ok [A VALIDER : jamais fermee', 'fr')).toThrow(/non fermee/);
+    expect(() => cleanLegalText('# T\n\n---\n\ntexte [A VALIDER : x', 'fr')).toThrow(/non fermee/);
+  });
+
+  it('stripInternalHeader : garde le titre et ce qui suit le premier filet ; sans filet, échec explicite', () => {
     expect(stripInternalHeader('# Titre\n\n**PROJET**\nVersion proposée : x\n\n---\n\n## 1. Suite\ntexte')).toBe('# Titre\n\n\n## 1. Suite\ntexte');
+    expect(() => stripInternalHeader('# Titre\n\ntexte sans filet')).toThrow(/En-tete interne introuvable/);
+  });
+
+  it('un motif interne restant après nettoyage fait échouer le build', () => {
+    expect(() => cleanLegalText('# T\n\n---\n\nvoir Q-SEC02-06 dans le texte', 'fr')).toThrow(/interdit/);
+  });
+
+  it('plainInline : sommaire sans marqueurs Markdown', () => {
+    expect(plainInline('**Gras** et `code` et *ital*')).toBe('Gras et code et ital');
+  });
+});
+
+describe('contrôle du JavaScript public (scripts/check-public-bundle.mjs)', () => {
+  const script = resolve(process.cwd(), 'scripts/check-public-bundle.mjs');
+  const run = (dir: string) => spawnSync(process.execPath, [script, dir], { encoding: 'utf8' });
+
+  it('échoue si un fichier public contient un motif interne, réussit sinon', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rf-bundle-'));
+    try {
+      mkdirSync(join(dir, 'assets'));
+      writeFileSync(join(dir, 'assets', 'ok.js'), 'export default "texte public (à préciser)"');
+      expect(run(dir).status).toBe(0);
+      for (const bad of ['[A VALIDER : x]', 'PROJET — à faire relire', "Ne pas publier en l'etat", 'Q-SEC02-06', 'SEC-01-R7', 'DRAFT']) {
+        writeFileSync(join(dir, 'assets', 'bad.js'), `export default "${bad}"`);
+        const r = run(dir);
+        expect(r.status, bad).toBe(1);
+        expect(r.stderr).toContain('bad.js');
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('le dist/ construit, quand il existe, ne contient aucun motif interne', () => {
+    const dist = resolve(process.cwd(), 'dist');
+    if (!existsSync(dist)) return;
+    expect(run(dist).status).toBe(0);
   });
 });
 
@@ -95,6 +154,8 @@ describe('/conditions et /confidentialite', () => {
     const toc = screen.getByRole('navigation', { name: 'Sommaire' });
     const links = within(toc).getAllByRole('link');
     expect(links.length).toBeGreaterThan(5);
+    for (const l of links) expect(l.textContent).not.toMatch(/\*|`/);
+    for (const h of screen.queryAllByRole('heading', { level: 3 })) expect(h.textContent).not.toMatch(/\(T-\d/);
     for (const l of links) expect(document.getElementById(l.getAttribute('href')!.slice(1)), l.textContent ?? '').not.toBeNull();
     // aucun consentement lié à ces pages
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);

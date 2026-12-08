@@ -35,7 +35,7 @@ const EN: Record<keyof typeof FR, string> = {
   'partners.who.coop.title': 'Cooperatives, associations and farming projects',
   'partners.who.coop': 'You follow dozens or hundreds of farmers. With agent mode, a field worker can enter data for a farmer without a smartphone; you enrol your members at once from a file; you see where reminders are done and where they are missing.',
   'partners.who.vet.title': 'Vets',
-  'partners.who.vet': 'You look after a clientele of farmers and dog owners. You find missed reminders before your round, and you issue vaccination certificates that can be checked with a QR code.',
+  'partners.who.vet': 'You look after a clientele of farmers and pet owners. You find missed reminders before your round, and you issue vaccination certificates that can be checked with a QR code.',
   'partners.who.gov.title': 'Veterinary services and institutions',
   'partners.who.gov': 'You follow animal health across a territory. RecallFarm can give you aggregated figures, never information about one farmer: no figure is given when fewer than five farms are concerned, and only if the farmers have agreed.',
   'partners.who.iot.title': 'Sensor and camera installers',

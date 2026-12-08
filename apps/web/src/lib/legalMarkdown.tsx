@@ -111,6 +111,11 @@ export function parseBlocks(md: string): { blocks: Block[]; headings: Heading[] 
   return { blocks, headings };
 }
 
+/** Texte sans marqueurs Markdown (gras, italique, code) : sommaire, titres de page. */
+export function plainInline(s: string): string {
+  return s.replace(/`([^`]+)`/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*([^*\s][^*]*)\*/g, '$1');
+}
+
 const INLINE = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*)/;
 
 function inline(text: string, key = 'i'): ReactNode {
