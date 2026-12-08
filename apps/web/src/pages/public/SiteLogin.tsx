@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import '../../styles/admin.css';
 import { ApiError } from '../../api/client';
 import { memorySession, signupApi } from '../../api/signup';
@@ -35,7 +35,8 @@ export default function SiteLogin() {
   const [wait, startWait] = useCountdown();
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
-  const [resendNote, setResendNote] = useState(false);
+  const [resendNote, setResendNote] = useState<'sent' | 'error' | null>(null);
+  const [params] = useSearchParams();
 
   const login = useMutation({
     mutationFn: (v: { identifier: string; password: string }) => signupApi.login(v.identifier, v.password),
@@ -54,7 +55,8 @@ export default function SiteLogin() {
   const unverified = login.error instanceof ApiError && login.error.status === 403 && login.error.rule === 'AUTH-EMAIL-UNVERIFIED';
   const resend = useMutation({
     mutationFn: (id: string) => signupApi.resend(id),
-    onSuccess: () => setResendNote(true),
+    onSuccess: () => setResendNote('sent'),
+    onError: () => setResendNote('error'),
   });
 
   if (done) {
@@ -73,6 +75,9 @@ export default function SiteLogin() {
           type="button"
           className="link-btn"
           onClick={() => {
+            // Le jeton de rafraichissement est revoque cote serveur en tache de fond ; la session locale est effacee tout de suite.
+            const rt = memorySession.refresh;
+            if (rt) void signupApi.logout(rt).catch(() => undefined);
             memorySession.clear();
             setDone(false);
             login.reset();
@@ -99,7 +104,7 @@ export default function SiteLogin() {
       return;
     }
     setLocalErr(null);
-    setResendNote(false);
+    setResendNote(null);
     login.mutate({ identifier: id.value, password });
   }
 
@@ -123,6 +128,11 @@ export default function SiteLogin() {
 
   return (
     <AuthShell heading={tl('login.heading')} kicker={t('site.login.kicker')} pitch={t('site.login.pitch')}>
+      {params.get('reset') && (
+        <p className="notice notice-ok" role="status">
+          {t('site.login.reset.done')}
+        </p>
+      )}
       <form onSubmit={submit} noValidate className="stack">
         <div className="field">
           <label htmlFor="sl-id">{tl('login.identifier.label')}</label>
@@ -193,7 +203,7 @@ export default function SiteLogin() {
             </button>
             {resendNote && (
               <p className="muted small" role="status">
-                {t('site.login.resend.sent')}
+                {resendNote === 'sent' ? t('site.login.resend.sent') : t('mail.resend.error')}
               </p>
             )}
           </div>
@@ -201,7 +211,7 @@ export default function SiteLogin() {
         <button type="submit" className="btn btn-primary btn-lg" disabled={login.isPending || wait > 0}>
           {login.isPending ? tl('login.submitting') : wait > 0 ? tl('login.submit.in', { d: waitText(wait) }) : tl('login.submit')}
         </button>
-        <Link to="/admin/mot-de-passe-oublie" className="link-btn">
+        <Link to="/mot-de-passe-oublie" className="link-btn">
           {tl('login.forgot')}
         </Link>
         <p className="muted small">

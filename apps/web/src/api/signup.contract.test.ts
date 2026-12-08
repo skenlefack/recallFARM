@@ -123,6 +123,53 @@ describe('reponses du mock', () => {
   });
 });
 
+describe('corps d’erreur du mock', () => {
+  const view = (name: string) => auth.components.schemas[name];
+  async function raw(method: string, url: string, body?: unknown): Promise<{ status: number; json: unknown }> {
+    const r = await mockTransport(method, url, { headers: { 'Content-Type': 'application/json' }, body: body === undefined ? null : JSON.stringify(body) });
+    return { status: r.status, json: await r.json() };
+  }
+  const reg = (over: object, phone = '+237699123456') => ({ ...buildBody(newUuid(), form, phone, versions, 'fr'), ...over });
+
+  it('chaque erreur du mock respecte la vue d’erreur de son contrat', async () => {
+    const id = newUuid();
+    const okBody = { ...buildBody(id, form, '+237699123456', versions, 'fr') };
+    await raw('POST', '/v1/auth/register', okBody);
+    const cases: [string, { status: number; json: unknown }, number][] = [
+      ['PasswordPolicyErrorView', await raw('POST', '/v1/auth/register', reg({ password: 'court' })), 422],
+      ['SignupIdempotencyErrorView', await raw('POST', '/v1/auth/register', { ...okBody, full_name: 'Autre' }), 409],
+      ['SignupRateLimitedErrorView', await raw('POST', '/v1/auth/register', reg({}, '+237699124290')), 429],
+      ['LinkInvalidErrorView', await raw('POST', '/v1/auth/email/verify', { token: 'A'.repeat(43) }), 422],
+      ['InvalidCredentialsErrorView', await raw('POST', '/v1/auth/login', { identifier: 'nobody@exemple.cm', password: 'x' }), 401],
+      ['EmailUnverifiedErrorView', await raw('POST', '/v1/auth/login', { identifier: 'awa@exemple.cm', password: 'une phrase facile' }), 403],
+    ];
+    for (const [name, r, status] of cases) {
+      expect(r.status, name).toBe(status);
+      expect(checkShape(auth, view(name), r.json), name).toEqual([]);
+    }
+    // 409 SIGNUP-PHONE-TAKEN / SIGNUP-EMAIL-TAKEN au clic du lien
+    for (const [email, phone] of [['pris@exemple.cm', '+237699123457'], ['z@exemple.cm', '+237699121111']] as const) {
+      await raw('POST', '/v1/auth/register', reg({ email }, phone));
+      const link = (await raw('POST', '/v1/auth/email/resend', { identifier: email })).json as { dev_link: string };
+      const r = await raw('POST', '/v1/auth/email/verify', { token: link.dev_link.split('#t=')[1] });
+      expect(r.status).toBe(409);
+      expect(checkShape(auth, view('SignupConflictErrorView'), r.json)).toEqual([]);
+    }
+    // limite de connexion : AuthRateLimitedErrorView
+    let last: { status: number; json: unknown } = { status: 0, json: null };
+    for (let i = 0; i < 6; i++) last = await raw('POST', '/v1/auth/login', { identifier: 'zzz@exemple.cm', password: 'x' });
+    expect(last.status).toBe(429);
+    expect(checkShape(auth, view('AuthRateLimitedErrorView'), last.json)).toEqual([]);
+  });
+
+  it('checkShape verifie les contraintes de longueur et de valeur', () => {
+    const sch = { type: 'object', properties: { a: { type: 'string', minLength: 2, maxLength: 3 }, n: { type: 'integer', minimum: 1, maximum: 5 } } };
+    expect(checkShape({}, sch, { a: 'x', n: 0 })).toHaveLength(2);
+    expect(checkShape({}, sch, { a: 'abcd', n: 6 })).toHaveLength(2);
+    expect(checkShape({}, sch, { a: 'ab', n: 3 })).toEqual([]);
+  });
+});
+
 describe('regles d’erreur du contrat', () => {
   it('chaque regle SIGNUP-* et AUTH-* de register, verify, resend, login a un message lisible', () => {
     const text = JSON.stringify([auth.paths['/v1/auth/register'], auth.paths['/v1/auth/email/verify'], auth.paths['/v1/auth/email/resend'], auth.paths['/v1/auth/login'], auth.components.schemas]);

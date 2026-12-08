@@ -78,8 +78,7 @@
     min-width: 0;
   }
   .sf input:focus-visible,
-  .sc input:focus-visible,
-  .link-btn:focus-visible {
+  .sc input:focus-visible {
     outline: 2px solid var(--blue-900);
     outline-offset: 2px;
   }
@@ -114,16 +113,17 @@
   }
   .sc {
     display: grid;
-    grid-template-columns: 22px 1fr;
+    grid-template-columns: 24px 1fr;
     gap: 4px 10px;
-    align-items: start;
+    align-items: center;
+    min-height: 44px;
     font-size: 15px;
     line-height: 1.45;
   }
   .sc input {
-    width: 20px;
-    height: 20px;
-    margin: 1px 0 0;
+    width: 24px;
+    height: 24px;
+    margin: 0;
     accent-color: var(--blue-900);
   }
   .sc .sf-err {
@@ -154,8 +154,10 @@
     font-size: 16px;
     cursor: pointer;
   }
-  .signup-btn:disabled {
-    opacity: 0.7;
+  .site button.signup-btn:disabled,
+  .site button.signup-btn.pill-lime:disabled {
+    background: var(--sand-300);
+    color: var(--stone-800);
     cursor: default;
   }
   .site a.signup-btn.pill-lime,
@@ -174,20 +176,6 @@
   }
   .sf .link-btn {
     align-self: flex-start;
-  }
-  .link-btn {
-    background: none;
-    border: 0;
-    padding: 4px 0;
-    font: inherit;
-    color: var(--blue-550);
-    text-decoration: underline;
-    cursor: pointer;
-  }
-  .link-btn:disabled {
-    color: var(--stone-600);
-    text-decoration: none;
-    cursor: default;
   }
   .signup-done {
     display: flex;
@@ -238,6 +226,9 @@
     font-weight: 600;
   }
   .signup-legal summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
     cursor: pointer;
     color: var(--blue-550);
     text-decoration: underline;

@@ -1,9 +1,10 @@
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setTransport, type Transport } from '../../api/client';
 import { newUuid, signupApi } from '../../api/signup';
-import { forgetFragmentToken } from '../../lib/fragmentToken';
+import { LINK_TOKEN, forgetFragmentToken, takeFragmentToken } from '../../lib/fragmentToken';
 import { mockTransport } from '../../mocks/server';
 import { resetSignup } from '../../mocks/signup';
 import { expectNoSeriousViolations } from '../../test/a11y';
@@ -190,5 +191,58 @@ describe('/compte/confirmer', () => {
     const second = renderApp(<ConfirmEmail />, '/compte/confirmer');
     await screen.findByRole('heading', { name: 'Ce lien n’est plus valable' });
     await expectNoSeriousViolations(second.container);
+  });
+
+  it('pendant la vérification, le titre est neutre (« Confirmation de votre adresse »), jamais « compte créé »', async () => {
+    const link = await pendingLink();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const t: Transport = async (m, u, i) => {
+      if (u.endsWith('/email/verify')) await gate;
+      return mockTransport(m, u, i);
+    };
+    setTransport(t);
+    open(link);
+    expect(screen.getByRole('heading', { level: 1, name: 'Confirmation de votre adresse' })).toBeInTheDocument();
+    expect(screen.queryByText('Votre compte est créé')).toBeNull();
+    release();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Votre compte est créé' })).toBeInTheDocument();
+  });
+
+  it('sous StrictMode : un seul POST, et « Réessayer » reste actif après une erreur réseau', async () => {
+    const link = await pendingLink();
+    let down = true;
+    const calls = spy((c) => {
+      if (c.url.endsWith('/email/verify') && down) {
+        down = false;
+        throw new TypeError('offline');
+      }
+      return null;
+    });
+    setHash(link.split('#t=')[1]);
+    const user = userEvent.setup();
+    renderApp(
+      <StrictMode>
+        <ConfirmEmail />
+      </StrictMode>,
+      '/compte/confirmer',
+    );
+    expect(await screen.findByText(/Nous n’avons pas pu confirmer votre adresse/)).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.endsWith('/email/verify'))).toHaveLength(1);
+    const retry = screen.getByRole('button', { name: 'Réessayer' });
+    expect(retry).toBeEnabled();
+    await user.click(retry);
+    expect(await screen.findByText(/valable jusqu’au/)).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.endsWith('/email/verify'))).toHaveLength(2);
+  });
+
+  it('un jeton reçu par une autre page (réinitialisation) n’est jamais rendu à la confirmation', () => {
+    window.history.replaceState(null, '', `/compte/nouveau-mot-de-passe#t=${TOKEN}`);
+    expect(takeFragmentToken()).toBe(TOKEN);
+    expect(LINK_TOKEN.test(TOKEN)).toBe(true);
+    window.history.replaceState(null, '', '/compte/confirmer');
+    expect(takeFragmentToken()).toBeNull();
+    window.history.replaceState(null, '', '/compte/nouveau-mot-de-passe');
+    expect(takeFragmentToken()).toBe(TOKEN);
   });
 });

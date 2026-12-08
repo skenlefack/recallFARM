@@ -61,8 +61,9 @@ type FieldName = 'country' | 'phone' | 'email' | 'password' | 'cgu';
 export interface Problem {
   field: FieldName | null;
   text: string;
-  /** Secondes d'attente avant un nouvel essai (429). */
+  /** Secondes d'attente avant un nouvel essai (429) et type de limite : le message suit le decompte. */
   wait?: number;
+  limit?: 'rate' | 'busy';
   /** Le meme id ne doit pas etre reutilise (409 SIGNUP-IDEMPOTENCY). */
   newId?: boolean;
 }
@@ -72,7 +73,7 @@ export function signupErrorText(e: unknown): Problem {
   if (!(e instanceof ApiError)) return { field: null, text: t('signup.err.generic') };
   if (e.code === 'NETWORK') return { field: null, text: t('signup.err.network') };
   const rl = rateLimit(e);
-  if (rl) return { field: null, wait: rl.seconds, text: t(rl.busy ? 'signup.err.busy' : 'signup.err.rate', { d: waitText(rl.seconds) }) };
+  if (rl) return { field: null, wait: rl.seconds, limit: rl.busy ? 'busy' : 'rate', text: t(rl.busy ? 'signup.err.busy' : 'signup.err.rate', { d: waitText(rl.seconds) }) };
   if (e.rule === 'AUTH-PASSWORD-POLICY') {
     const known = POLICY_REASONS.find((r) => r === e.details?.reason);
     return { field: 'password', text: t(known ? `signup.password.${known}` : 'signup.password.policy') };
@@ -112,7 +113,7 @@ function Field({ id, label, hint, error, children }: { id: string; label: string
         </span>
       )}
       {error && (
-        <span id={`${id}-err`} className="sf-err" role="alert">
+        <span id={`${id}-err`} className="sf-err">
           {error}
         </span>
       )}
@@ -204,7 +205,7 @@ export default function Signup() {
   const [f, setF] = useState<SignupForm>(empty);
   const [shown, setShown] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
-  const [banner, setBanner] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ text: string; limit?: 'rate' | 'busy' } | null>(null);
   const [accepted, setAccepted] = useState<RegisterAccepted | null>(null);
   const [wait, startWait] = useCountdown();
   const requestId = useRef<{ id: string; fp: string } | null>(null);
@@ -219,10 +220,11 @@ export default function Signup() {
   const plansQ = useQuery({
     queryKey: ['plans', country?.country],
     queryFn: () => api.plans(country?.country),
-    enabled: !!formule && !!country,
+    enabled: !!country,
     staleTime: 3_600_000,
   });
   const formuleName = formule ? listOf(plansQ.data ?? []).find((p) => p.code === formule)?.name : undefined;
+  const hasTrial = !!plansQ.data && !Array.isArray(plansQ.data) && !!plansQ.data.trial;
 
   const register = useMutation({
     mutationFn: (body: RegisterRequest) => signupApi.register(body),
@@ -237,7 +239,7 @@ export default function Signup() {
       if (p.field) {
         setErrors({ [p.field]: p.text });
         document.getElementById(fieldId(p.field))?.focus();
-      } else setBanner(p.text);
+      } else setBanner({ text: p.text, limit: p.limit });
     },
   });
 
@@ -267,7 +269,7 @@ export default function Signup() {
     setErrors(errs);
     const first = (['country', 'phone', 'email', 'password', 'cgu'] as const).find((k) => errs[k]);
     if (first || !phone) {
-      setBanner(first ? t('signup.err.summary') : null);
+      setBanner(first ? { text: t('signup.err.summary') } : null);
       if (first) document.getElementById(fieldId(first))?.focus();
       return;
     }
@@ -300,6 +302,7 @@ export default function Signup() {
       </h1>
       <p className="signup-p">{t('signup.lead')}</p>
       {formuleName && <p className="signup-note">{t('signup.formule', { plan: formuleName })}</p>}
+      {hasTrial && <p className="signup-note">{t('signup.trial.note')}</p>}
 
       {loading && (
         <p className="signup-p" role="status" aria-busy="true">
@@ -415,7 +418,7 @@ export default function Signup() {
               />
               <label htmlFor="su-cgu">{t('signup.consent.cgu')}</label>
               {errors.cgu && (
-                <span id="su-cgu-err" className="sf-err" role="alert">
+                <span id="su-cgu-err" className="sf-err">
                   {errors.cgu}
                 </span>
               )}
@@ -439,7 +442,7 @@ export default function Signup() {
 
           {banner && (
             <p className="signup-banner" role="alert">
-              {wait > 0 ? t('signup.err.rate', { d: waitText(wait) }) : banner}
+              {bannerText(banner, wait)}
             </p>
           )}
           <div className="signup-actions">
@@ -456,6 +459,12 @@ export default function Signup() {
   );
 }
 
+/** Message de la banniere : pour une limite, il suit le decompte et garde le type (limite ou service charge) quand il est ecoule. */
+function bannerText(b: { text: string; limit?: 'rate' | 'busy' }, wait: number): string {
+  if (!b.limit) return b.text;
+  return wait > 0 ? t(`signup.err.${b.limit}`, { d: waitText(wait) }) : t(`signup.err.${b.limit}.nowait`);
+}
+
 function fieldId(f: FieldName): string {
   return f === 'cgu' ? 'su-cgu' : `su-${f}`;
 }
@@ -464,7 +473,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="site">
       <a href="#main" className="skip-link">
-        Aller au contenu
+        {t('common.skip')}
       </a>
       <SiteHeader />
       <main id="main" className="signup-main on-light">

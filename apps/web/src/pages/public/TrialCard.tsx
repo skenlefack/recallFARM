@@ -1,18 +1,20 @@
 import { Link } from 'react-router';
 import type { Plan, TrialOffer } from '../../api/types';
 import { money } from '../../lib/format';
-import { ensureTrialTexts } from '../../lib/i18n-signup';
+import { ensureTrialTexts } from '../../lib/i18n-trial';
 import { t } from '../../lib/i18n';
 import { priceOf } from '../../lib/plans';
 
 ensureTrialTexts();
 
-/** Lignes de quotas : seuls les quotas connus ont un libelle ; la valeur vient toujours du pack. */
+/** Lignes de quotas : la valeur vient toujours du pack ; un quota sans libelle (cle trial.q.<code>) n'est pas affiche. */
 function quotaLines(quotas: Record<string, number>): string[] {
   const out: string[] = [];
-  if (quotas.sms_per_month !== undefined) out.push(t('trial.q.sms_per_month', { n: String(quotas.sms_per_month) }));
-  if (quotas.farms !== undefined) out.push(t(quotas.farms === 1 ? 'trial.q.farms.one' : 'trial.q.farms.many', { n: String(quotas.farms) }));
-  if (quotas.cameras !== undefined) out.push(quotas.cameras === 0 ? t('trial.q.cameras.none') : t('trial.q.cameras', { n: String(quotas.cameras) }));
+  for (const [code, n] of Object.entries(quotas)) {
+    const key = code === 'farms' ? (n === 1 ? 'trial.q.farms.one' : 'trial.q.farms.many') : code === 'cameras' && n === 0 ? 'trial.q.cameras.none' : `trial.q.${code}`;
+    const label = t(key, { n: String(n) });
+    if (label !== key) out.push(label);
+  }
   return out;
 }
 

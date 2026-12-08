@@ -139,3 +139,28 @@
     transform: rotate(360deg);
   }
 }
+
+/* Bouton d'apparence lien : defini ici une seule fois (site, inscription, console). Cible tactile de 44 px (AA 2.5.8 / ux-fidelite). */
+@layer components {
+  .link-btn {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    border: 0;
+    background: transparent;
+    color: var(--blue-550);
+    padding: 0;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .link-btn:focus-visible {
+    outline: 2px solid var(--blue-900);
+    outline-offset: 2px;
+  }
+  .link-btn:disabled {
+    color: var(--stone-600);
+    text-decoration: none;
+    cursor: default;
+  }
+}
