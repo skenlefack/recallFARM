@@ -27,7 +27,7 @@ the app (requirement EF-CMP-04)].
 
 For each use, we say what allows us to do it ("basis"): the **contract** (what is needed to provide the service you asked for),
 your **consent** (which you can withdraw), a **legal obligation**, or our **legitimate interest** (a reasonable need, which must
-not override your rights). [A VALIDER : does Cameroon's law No. 2024/017 on the protection of personal data recognise legitimate
+not override your rights). [A VALIDER : does Cameroon's law No. 2024/017 (exact title to be confirmed) on the protection of personal data recognise legitimate
 interest as a stand-alone basis? If not, requalify the lines concerned.]
 
 ### 3.1 Your account and signing in (T-01)
@@ -213,16 +213,14 @@ payment provider.]
 
 ## 7. Your rights and how to use them
 
-| You want to… | How |
-|---|---|
-| **See** your data | In the app; or ask for an export. |
-| **Correct** your data | In the app (profile, records); otherwise write to us. |
-| **Get** your data (export) | App, "My data", "Export my data" (file ready within 72 hours at most, link valid 7 days). |
-| **Delete** your account | App, "My data", "Delete my account": deletion 30 days later, can be cancelled during that time. |
-| **Withdraw a consent** (reminders, sharing, surveillance) | App, "My data": immediate effect from then on. |
-| **Refuse alert e-mails and SMS** | App, "Settings" [A VALIDER : setting to be delivered, EM-05]. |
-| **Object** to a use based on our legitimate interest | Write to the DPO (section 2). |
-| **Any other request**, or if you do not have the app | Write to the DPO (section 2). [A VALIDER : legal response time.] |
+- **See** your data: in the app; or ask for an export.
+- **Correct** your data: in the app (profile, records); otherwise write to us.
+- **Get** your data (export): in the app, "My data", "Export my data" (file ready within 72 hours at most, link valid 7 days).
+- **Delete** your account: in the app, "My data", "Delete my account": deletion 30 days later, can be cancelled during that time. [A VALIDER : today the request is confirmed by an SMS code, impossible for an account created on the website (number not proven); confirmation by password to be delivered (BE-MDP-08, gap E-11).]
+- **Withdraw a consent** (reminders, sharing, surveillance): in the app, "My data": immediate effect from then on.
+- **Refuse alert e-mails and SMS**: in the app, "Settings" [A VALIDER : setting to be delivered, EM-05].
+- **Object** to a use based on our legitimate interest: write to the DPO (section 2).
+- **Any other request**, or if you do not have the app: write to the DPO (section 2). [A VALIDER : legal response time.]
 
 Withdrawing a consent does not affect what was done before. In read-only mode, all these rights remain available. On the
 recallfarm.com website, the farmer space does not exist yet: use the app or write to us. For a written request, we may ask you to

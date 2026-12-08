@@ -28,7 +28,7 @@ Délégué à la protection des données (DPO) : [A VALIDER : nom ou fonction, a
 
 Pour chaque usage, nous indiquons ce qui nous permet de le faire (« base ») : le **contrat** (ce qu'il faut pour vous rendre le
 service que vous avez demandé), votre **consentement** (que vous pouvez retirer), une **obligation légale**, ou notre **intérêt
-légitime** (un besoin raisonnable, qui ne doit pas l'emporter sur vos droits). [A VALIDER : la loi n° 2024/017 relative à la
+légitime** (un besoin raisonnable, qui ne doit pas l'emporter sur vos droits). [A VALIDER : la loi n° 2024/017 (intitulé exact à confirmer) relative à la
 protection des données à caractère personnel au Cameroun reconnaît-elle l'intérêt légitime comme base autonome ? Sinon,
 requalifier les lignes concernées.]
 
@@ -218,16 +218,14 @@ Cameroun, opérateur SMS, prestataire de paiement.]
 
 ## 7. Vos droits et comment les exercer
 
-| Vous voulez… | Comment |
-|---|---|
-| **Voir** vos données | Dans l'application ; ou demandez un export. |
-| **Corriger** vos données | Dans l'application (profil, fiches) ; sinon écrivez-nous. |
-| **Récupérer** vos données (export) | Application, « Mes données », « Exporter mes données » (fichier prêt au plus tard sous 72 heures, lien valable 7 jours). |
-| **Supprimer** votre compte | Application, « Mes données », « Supprimer mon compte » : suppression 30 jours plus tard, annulable pendant ce délai. |
-| **Retirer un consentement** (rappels, partage, surveillance) | Application, « Mes données » : effet immédiat pour la suite. |
-| **Refuser les e-mails et SMS d'alerte** | Application, « Réglages » [A VALIDER : réglage à livrer, EM-05]. |
-| **Vous opposer** à un usage fondé sur notre intérêt légitime | Écrivez au DPO (article 2). |
-| **Toute autre demande**, ou si vous n'avez pas l'application | Écrivez au DPO (article 2). [A VALIDER : délai de réponse légal.] |
+- **Voir** vos données : dans l'application ; ou demandez un export.
+- **Corriger** vos données : dans l'application (profil, fiches) ; sinon écrivez-nous.
+- **Récupérer** vos données (export) : dans l'application, « Mes données », « Exporter mes données » (fichier prêt au plus tard sous 72 heures, lien valable 7 jours).
+- **Supprimer** votre compte : dans l'application, « Mes données », « Supprimer mon compte » : suppression 30 jours plus tard, annulable pendant ce délai. [A VALIDER : aujourd'hui la demande se confirme par un code SMS, impossible pour un compte créé sur le site (numéro non prouvé) ; confirmation par mot de passe à livrer (BE-MDP-08, écart E-11).]
+- **Retirer un consentement** (rappels, partage, surveillance) : dans l'application, « Mes données » : effet immédiat pour la suite.
+- **Refuser les e-mails et SMS d'alerte** : dans l'application, « Réglages » [A VALIDER : réglage à livrer, EM-05].
+- **Vous opposer** à un usage fondé sur notre intérêt légitime : écrivez au DPO (article 2).
+- **Toute autre demande**, ou si vous n'avez pas l'application : écrivez au DPO (article 2). [A VALIDER : délai de réponse légal.]
 
 Retirer un consentement ne remet pas en cause ce qui a été fait avant. En lecture seule, tous ces droits restent possibles.
 Sur le site recallfarm.com, l'espace éleveur n'existe pas encore : utilisez l'application ou écrivez-nous. Pour une demande
