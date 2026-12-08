@@ -185,7 +185,9 @@ on('PATCH', '/me', ({ user, body }) => {
 
 /* --------------------------------------------------------------- public */
 
-on('GET', '/plans', () => ({ country: 'CM', currency: 'XAF', data: plans, next_cursor: null, payment_methods: paymentMethods }), false);
+/** Formule retiree par le pack (decouverte, ADR-018) : exclue de GET /plans ; l'offre d'essai vient de l'objet trial du pack. */
+const trialOffer = { code: 'essai_standard', plan: 'pro', duration_days: 5, features: plans.find((p) => p.code === 'pro')?.features ?? [], quotas: { sms_per_month: 10, farms: 1, cameras: 0 }, label: 'Essai gratuit' };
+on('GET', '/plans', () => ({ country: 'CM', currency: 'XAF', data: plans.filter((p) => p.code !== 'decouverte'), next_cursor: null, payment_methods: paymentMethods, trial: trialOffer }), false);
 on('POST', '/leads', ({ body }) => {
   const b = body as { phone?: string; name?: string; source?: string };
   const phone = String(b.phone ?? '').replace(/[\s.-]/g, '');
