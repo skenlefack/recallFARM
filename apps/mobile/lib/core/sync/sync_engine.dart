@@ -70,6 +70,10 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   /// Called after each successful sync (e.g. reschedule notifications).
   VoidCallback? onSynced;
 
+  /// Background tasks run (not awaited) after each successful cycle, e.g. sending the usage events (EF-ANA-01); a
+  /// failure is logged and never fails the sync.
+  final List<Future<void> Function()> afterSyncTasks = [];
+
   /// Called for every pulled alert row (critical alert notification).
   void Function(Map<String, dynamic> alert)? onAlertPulled;
 
@@ -318,6 +322,9 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       _retry?.cancel();
       connectivity.reportSuccess();
       onSynced?.call();
+      for (final task in [...afterSyncTasks]) {
+        unawaited(task().catchError((Object e, StackTrace st) => debugPrint('SyncEngine: after-sync task failed: $e $st')));
+      }
       return true;
     } on ApiException catch (e) {
       // MS-05: a 426 seen by the client on a concurrent call closed the gate during

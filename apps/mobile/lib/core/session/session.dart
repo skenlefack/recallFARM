@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/token_store.dart';
 import '../db/local_db.dart';
+import '../util/dates.dart';
 import '../util/ids.dart';
 
 /// Onboarding stages (E01 → E02 → E03 → E04 → E10). `noSharedFarm`: an agent or a vétérinaire with no farm
@@ -29,6 +30,10 @@ class AppSession extends ChangeNotifier {
 
   /// True when the account was created offline (dossier 05 §1 `provisional_user_id`).
   bool provisional = false;
+
+  /// Device date (YYYY-MM-DD) the provisional account was created: start of its write window (MS-04). Null when the
+  /// account is not provisional.
+  String? provisionalCreatedOn;
   bool consentsDone = false;
   String? farmId;
   String language = 'fr';
@@ -58,6 +63,7 @@ class AppSession extends ChangeNotifier {
       phone = j['phone'] as String?;
       name = j['name'] as String?;
       provisional = j['provisional'] == true;
+      provisionalCreatedOn = j['provisional_created_on'] as String?;
       consentsDone = j['consents_done'] == true;
       farmId = j['farm_id'] as String?;
       language = (j['language'] as String?) ?? 'fr';
@@ -68,10 +74,17 @@ class AppSession extends ChangeNotifier {
           if (m is Map) Map<String, dynamic>.from(m)
       ];
     }
+    var changed = false;
     if (deviceId.isEmpty) {
       deviceId = Ids.newId();
-      await _persist();
+      changed = true;
     }
+    if (provisional && provisionalCreatedOn == null) {
+      // Saved before MS-04: the creation date is unknown, the window starts now (never earlier than the truth).
+      provisionalCreatedOn = Dates.today();
+      changed = true;
+    }
+    if (changed) await _persist();
     notifyListeners();
   }
 
@@ -87,6 +100,7 @@ class AppSession extends ChangeNotifier {
         'phone': phone,
         'name': name,
         'provisional': provisional,
+        'provisional_created_on': provisionalCreatedOn,
         'consents_done': consentsDone,
         'farm_id': farmId,
         'language': language,
@@ -116,6 +130,7 @@ class AppSession extends ChangeNotifier {
         this.name = name ?? this.name;
         if (language != null) this.language = language;
         provisional = false;
+        provisionalCreatedOn = null;
       });
 
   /// Offline provisional account (attached at the next OTP verification).
@@ -124,6 +139,7 @@ class AppSession extends ChangeNotifier {
         this.phone = phone;
         this.name = name;
         provisional = true;
+        provisionalCreatedOn ??= Dates.today(); // device date: the window starts once (MS-04)
       });
 
   Future<void> applyMe(Map<String, dynamic> me) => _update(() {
@@ -173,6 +189,7 @@ class AppSession extends ChangeNotifier {
     phone = null;
     name = null;
     provisional = false;
+    provisionalCreatedOn = null;
     consentsDone = false;
     farmId = null;
     platformRoles = const [];

@@ -53,6 +53,9 @@ par tout appel direct qui recoit 403 `SUB-READ-ONLY` (source `server`). Les ecra
 - `ReadOnlyEvent.messageKey` : `read_only_blocked` (« Vos donnees restent visibles. Payez pour continuer a saisir. »)
   ou `provisional_write_closed` (compte provisoire au-dela de sa fenetre, MS-04).
 Le rejeu des actions en file par la synchro n'annonce rien (retenue silencieuse, voir ci-dessus).
+Affichage par defaut : `ReadOnlyListener(events: ref.watch(readOnlyEventsProvider), child: ...)`
+(`core/widgets/read_only_listener.dart`) montre une snack bar a chaque refus ; `onEvent` la remplace (bandeau, actions).
+Crochet d'erreurs de l'application : `ReadOnlyEvents.shared.handleUncaught(error)` rend vrai pour un refus deja annonce.
 
 ### Connexion par mot de passe : `PasswordAuthClient` (MOB-MDP-01, D-13 phase 3)
 Rend un `AuthResult` scelle. **Connexion sans oracle** : toute reponse 401 donne `AuthInvalidCredentials`, un seul
@@ -74,7 +77,14 @@ hors ligne : action en file renvoyee avec `X-RF-Replay: 1`.
 
 ### Mesure d'usage : `AnalyticsService` (EF-ANA-01)
 `track(name, props)` (catalogue ferme du serveur ; jamais de donnee personnelle), `enabled` / `setEnabled(bool)`
-(interrupteur local ; desactive = rien n'est enregistre ni envoye), `flush()` envoie le tampon.
+(interrupteur local ; desactive = rien n'est enregistre, le tampon est efface, rien n'est envoye), `flush()` envoie le
+tampon (200 evenements au plus) ; `analyticsProvider` l'enregistre dans `SyncEngine.afterSyncTasks` : envoi apres chaque
+synchro reussie. Un 403 du serveur (compte desinscrit) coupe l'interrupteur ; un 422 jette le lot.
+
+### Compte provisoire (MS-04, EF-AUT-02)
+`AppSession.provisionalCreatedOn` (date de l'appareil a la creation). `writeGateProvider` refuse toute saisie a partir
+de 00:00 (fuseau de l'appareil) du lendemain de « creation + `duration_days` » de l'objet `trial` resolu (pack embarque
+compris) ; « Fait » reste permis ; le refus passe par `ReadOnlyEvents` (`messageKey` = `provisional_write_closed`).
 
 ### Non livre faute de contrat (voir `docs/plan/requests.md`)
 Preferences de notification par canal et heures calmes (EF-NOT-01), interrupteurs de fonctionnalite

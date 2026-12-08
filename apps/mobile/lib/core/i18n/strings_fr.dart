@@ -528,6 +528,11 @@ const Map<String, String> kStringsFr = {
   'plan_structure': 'Structure',
   'plan_institution': 'Institution',
   'plan_none': 'Aucune formule',
+  // Password sign-in (D-13, MOB-MDP-01): one text for every refused login (no oracle).
+  'auth_login_invalid': 'Identifiant ou mot de passe incorrect. Pas encore de mot de passe ? Utilisez « Mot de passe oublié ».',
+  'auth_identifier_invalid': "Entrez un numéro avec l'indicatif (+…) ou une adresse e-mail.",
+  'auth_password_required': 'Entrez votre mot de passe.',
+  'auth_email_invalid': 'Adresse e-mail non valide.',
   'provisional_write_closed': 'La période de saisie sans compte est finie. Connectez-vous pour continuer à saisir. Vos données restent sur le téléphone.',
   'read_only_blocked': 'Vos données restent visibles. Payez pour continuer à saisir.',
   'monthly': 'Mensuel',
