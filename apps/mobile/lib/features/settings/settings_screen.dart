@@ -208,18 +208,23 @@ class SettingsScreen extends ConsumerWidget {
     final pending = sync.pending; // stuck actions are still queued: counted here
     final ok = await _confirmLogout(context, pending: pending, held: held, stuck: sync.stuck);
     if (ok != true || !context.mounted) return;
-    try {
-      if (held > 0) {
-        await session.signOutDiscardingHeld();
-      } else {
-        await session.signOut();
+    // [confirmed] = the number of held entries the farmer saw; more held since -> refused, asked again with the new
+    // number (lib/core/README.md, AppSession.signOutDiscardingHeld).
+    int? confirmed = held > 0 ? held : null;
+    while (true) {
+      try {
+        if (confirmed != null) {
+          await session.signOutDiscardingHeld(confirmed: confirmed);
+        } else {
+          await session.signOut();
+        }
+        break;
+      } on HeldEntriesNotDiscarded catch (e) {
+        if (!context.mounted) return;
+        final again = await _confirmLogout(context, pending: 0, held: e.count);
+        if (again != true) return;
+        confirmed = e.count;
       }
-    } on HeldEntriesNotDiscarded catch (e) {
-      // Entries were held between the dialog and the sign-out: ask again with their number.
-      if (!context.mounted) return;
-      final again = await _confirmLogout(context, pending: 0, held: e.count);
-      if (again != true) return;
-      await session.signOutDiscardingHeld();
     }
     await ent.clear();
     // Account data cached by the screens (revue N-B1): never shown to the next account.

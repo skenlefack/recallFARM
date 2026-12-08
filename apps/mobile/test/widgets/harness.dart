@@ -464,8 +464,14 @@ class FakeSession extends ChangeNotifier implements AppSession {
     signedOut++;
   }
 
+  /// `confirmed` of each call (how many held entries the dialog showed).
+  final List<int?> discardConfirmed = [];
+
+  /// Like `AppSession.signOutDiscardingHeld`: more held entries than [confirmed] -> refused, nothing erased.
   @override
-  Future<void> signOutDiscardingHeld() async {
+  Future<void> signOutDiscardingHeld({int? confirmed}) async {
+    discardConfirmed.add(confirmed);
+    if (confirmed != null && heldOnPhone > confirmed) throw HeldEntriesNotDiscarded(heldOnPhone);
     heldOnPhone = 0;
     signedOutDiscarding++;
   }
