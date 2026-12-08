@@ -81,15 +81,17 @@ test('structure : le validateur de test connait tous les mots-cles des schemas (
   assert.deepEqual(unknownKeywords(POLICY), []);
 });
 
-test('coherence avec apps/api/openapi.json : chemins nouveaux absents, chemin modifie present avec le meme operationId', () => {
+test('coherence avec apps/api/openapi.json : chemin existant present avec le meme operationId ; chemin nouveau absent ou, s il est livre, conforme (operationId et statuts)', () => {
   for (const o of OPS) {
     const existing = API.paths[o.path]?.[o.method];
     if (o.op['x-existing']) {
       assert.ok(existing, `${label(o)} doit exister dans apps/api/openapi.json`);
       assert.equal(existing.operationId, o.op.operationId, label(o));
-    } else {
-      assert.equal(existing, undefined, `${label(o)} est nouveau : absent de apps/api/openapi.json`);
+      continue;
     }
+    if (!existing) continue; // contrat d'abord : pas encore livre
+    assert.equal(existing.operationId, o.op.operationId, `${label(o)} livre : meme operationId`);
+    for (const code of Object.keys(o.op.responses)) assert.ok(existing.responses?.[code], `${label(o)} ${code} absent de apps/api/openapi.json`);
   }
 });
 
@@ -490,4 +492,19 @@ test('jeton v2 (revue mobile M3) : revendication signee obligatoire enforcement 
   assert.equal(V.valid(entitlements({ enforcement: 'maybe' }), schema('EntitlementsView')), false, 'valeur fermee');
   assert.deepEqual(V.errors(entitlements({ enforcement: 'off' }), schema('EntitlementsView')), []);
   for (const c of [...VEC.state, ...VEC.per_farm]) assert.ok(!('enforcement' in c), `${c.name} : les vecteurs ne lisent pas enforcement`);
+});
+
+test('essai (revue m5) : sources alignees sur le code (email_verify, otp_verify, me_trial) ; confirmation explicite et login sans oracle cote site', () => {
+  const t = F['x-trial-start'];
+  assert.deepEqual(t.triggers.map((x) => x.source), ['email_verify', 'otp_verify', 'me_trial']);
+  assert.match(t.sources, /trial_grants\.source/);
+  assert.match(F['x-signup-routes'].one_link_per_request, /Chaque demande a son propre lien/);
+  assert.match(F['x-signup-routes'].one_link_per_request, /mot de passe/);
+  assert.match(F['x-public-page'].after_signup, /AUTH-SIGNUP-PASSWORD/);
+  assert.match(F['x-register-rate-limits'].per_email, /OPS-02/);
+  assert.match(F['x-signup-routes'].login_pending, /401 identique/);
+  assert.match(F['x-public-page'].after_signup, /action apercu/);
+  assert.match(F['x-public-page'].after_signup, /jamais de confirmation sans clic/);
+  assert.match(F['x-public-page'].login_errors, /AUTH-EMAIL-UNVERIFIED/);
+  assert.match(F['x-public-page'].login_errors, /sans bouton de renvoi/);
 });
