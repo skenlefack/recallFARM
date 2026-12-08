@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "command": "accounts:purge-decouverte",
   "decision": "D-11 points 9 et 10 (PO, 2026-12-05) ; ADR-018 ; contre-revue P-1 a P-4, n-5. Specification lisible par machine : DI-02 lit ce fichier (ou un test du code le compare a ce fichier) et QA-05 couvre chaque cas cite. Aucune execution reelle sans accord ecrit du PO au moment de lancer.",
   "defaults": {
@@ -12,7 +12,7 @@
   ],
   "phases": [
     "1. dry-run : decompte et rapport (aucune ecriture)",
-    "2. preavis : SMS une fois + message dans l'application, notice_sent_at enregistre par compte (account_purge_items)",
+    "2. preavis : SMS ET e-mail (envoi simultane, sans repli) une fois + message dans l'application, notice_sent_at enregistre par compte (account_purge_items) ; Q-D14-02",
     "3. attente de 30 jours",
     "4. execution : relecture de tous les criteres compte par compte, effacement EF-CON-04 (BE-06)"
   ],
@@ -20,13 +20,14 @@
     "days_before": 30,
     "channels": [
       "sms",
+      "email",
       "app"
     ],
     "content": [
       "export",
       "essai_en_un_geste"
     ],
-    "text_hint": "« Votre compte RecallFarm gratuit sera supprime le {date}. Pour exporter vos donnees ou demarrer votre essai gratuit, ouvrez l'application ou {lien}. » (aucune donnee du compte dans le texte)",
+    "text_hint": "« Votre compte RecallFarm gratuit sera supprime le {date}. Pour exporter vos donnees ou demarrer votre essai gratuit, ouvrez l'application ou {lien}. » (aucune donnee du compte dans le texte) ; e-mail : purge_notice_email",
     "eligible_after": "notice_sent_at + 30 jours (heure du serveur) ; sans preavis envoye : jamais efface",
     "link": "URL fixe de l espace de connexion (mot de passe, ou code SMS pour un compte sans mot de passe : la plupart des comptes Decouverte, D-13), sans jeton ni identifiant : un numero recycle ne livre aucune donnee (C08)",
     "link_carries_token": false,
@@ -36,7 +37,43 @@
       "order": "comptes les moins actifs d'abord ; chaque compte a ses propres 30 jours a partir de son notice_sent_at"
     },
     "app_message": "Affiche a chaque ouverture de l'application pendant les 30 jours, avec le bouton « Garder mes donnees : essai gratuit » (POST /v1/me/trial, Q-SEC01-01 confirme par le PO le 2026-12-08, SEC-01 C10)",
-    "content_note": "D-13 (I-4) : un compte existant ne peut plus s inscrire par le site avec son numero (409 SIGNUP-PHONE-TAKEN au clic du lien) ; le preavis propose l export et l essai en un geste dans l application (POST /v1/me/trial, Q-SEC01-01 confirme par le PO le 2026-12-08), jamais l inscription du site."
+    "content_note": "D-13 (I-4) : un compte existant ne peut plus s inscrire par le site avec son numero (409 SIGNUP-PHONE-TAKEN au clic du lien) ; le preavis propose l export et l essai en un geste dans l application (POST /v1/me/trial, Q-SEC01-01 confirme par le PO le 2026-12-08), jamais l inscription du site.",
+    "channels_rule": "Q-D14-02 (TRANCHEE par le PO le 2026-12-08) : SMS ET e-mail ET message dans l'application, envoyes ENSEMBLE, sans chaine de repli (un echec de l'un ne declenche rien de plus). Avis d'information sur le compte (traitement T-01), PAS un rappel : aucun filtre du consentement aux rappels (messages_sms). E-mail (regle d'adresse TRANCHEE par le PO, 2026-12-08) : adresse VERIFIEE (users.email_verified_at non nul), OU adresse non verifiee d'un compte cree avant SIGNUP_CUTOVER_AT (users.created_at < SIGNUP_CUTOVER_AT ; les comptes Decouverte sont tous d'avant) tant qu'aucune autre personne ne l'a prouvee (sinon elle a ete retiree du compte, Q-SEC01-02) ; meme regle que « mot de passe oublie » (Q-MDP-18) ; adresse conforme a isEmailAddress ; aucun rebond recent (contact.recent_bounce de rappels-email.spec.json). SMS seulement vers un numero PROUVE (users.phone_verified_at non nul, Q-MDP-01). Un compte sans adresse eligible ni numero prouve n'a que le message dans l'application (compte dans le rapport du dry-run). notice_sent_at est pose a l'envoi du premier canal externe (ou, sans canal externe eligible, a l'enregistrement du message dans l'application) : les 30 jours partent de la.",
+    "idempotence": "au plus un envoi par (compte, passe, canal) : account_purge_items (run_id, user_id) porte notice_sent_at ; les lignes outbound_messages portent template_code purge_notice_sms / purge_notice_email et recipient_user_id ; une passe reprise ou rejouee n'envoie rien de plus a un compte dont l'item a deja notice_sent_at",
+    "email_budget": "e-mails du preavis : vagues de waves.max_accounts_per_day, budget propre PURGE_NOTICE_EMAIL_DAILY_CAP (OPS-01), flux Postmark « rappels » (pas « outbound », reserve a l'authentification) ; ne consomment pas SIG-L12",
+    "templates": "global.core 1.3.0 (version mineure ; les avis de compte trial_notice et read_only_notice y vivent deja) : purge_notice_email (fr, en : sujet, date, lien fixe de connexion sans jeton, proposition d'essai en un geste) et purge_notice_sms (fr, en) ; exemples dans templates_example",
+    "templates_example": [
+      {
+        "kind": "message_template",
+        "code": "purge_notice_email",
+        "channel": "email",
+        "lang": "fr",
+        "subject": "Votre compte RecallFarm gratuit sera supprime le {{date}}",
+        "text": "Bonjour,\n\nVotre compte RecallFarm gratuit et ses donnees seront supprimes le {{date}}.\n\nPour garder vos donnees, demarrez votre essai gratuit dans l'application RecallFarm (Mes formules), ou payez votre abonnement.\nPour exporter vos donnees avant cette date, connectez-vous : {{link}} puis Mes donnees.\n\nL'equipe RecallFarm"
+      },
+      {
+        "kind": "message_template",
+        "code": "purge_notice_email",
+        "channel": "email",
+        "lang": "en",
+        "subject": "Your free RecallFarm account will be deleted on {{date}}",
+        "text": "Hello,\n\nYour free RecallFarm account and its data will be deleted on {{date}}.\n\nTo keep your data, start your free trial in the RecallFarm app (My plans), or pay for a subscription.\nTo export your data before that date, sign in: {{link}} then My data.\n\nThe RecallFarm team"
+      },
+      {
+        "kind": "message_template",
+        "code": "purge_notice_sms",
+        "channel": "sms",
+        "lang": "fr",
+        "text": "RecallFarm: votre compte gratuit sera supprime le {{date}}. Pour garder vos donnees (essai gratuit) ou les exporter, ouvrez l'application ou {{link}}"
+      },
+      {
+        "kind": "message_template",
+        "code": "purge_notice_sms",
+        "channel": "sms",
+        "lang": "en",
+        "text": "RecallFarm: your free account will be deleted on {{date}}. To keep your data (free trial) or export it, open the app or {{link}}"
+      }
+    ]
   },
   "scope_inclusion": [
     {
@@ -277,6 +314,11 @@
       "version": "1.2.0",
       "date": "2026-12-08",
       "change": "D-13 : contenu du preavis sans inscription du site (inscription_essai retire, content_note), lien vers la connexion par mot de passe ou code, X-ACTIVE-DURING-NOTICE sans signup_requests ni compte_existant (essai demarre, paiement, export ; une connexion seule ne suffit pas), cas QA-05-INSCRIT-PENDANT-PREAVIS renomme QA-05-ESSAI-PENDANT-PREAVIS ; motifs inchanges (liste egale a PURGE_ITEM_REASONS de la migration 027)."
+    },
+    {
+      "version": "1.3.0",
+      "date": "2026-12-08",
+      "change": "Q-D14-02 (PO) : preavis par SMS ET e-mail ET application, simultanes sans repli ; avis de compte (T-01), pas de filtre du consentement aux rappels ; regle d'adresse du PO (verifiee, ou non verifiee d'un compte d'avant SIGNUP_CUTOVER_AT tant que personne d'autre ne l'a prouvee), SMS vers numero prouve ; idempotence par (compte, passe, canal) ; gabarits purge_notice_email et purge_notice_sms (global.core 1.3.0)."
     }
   ]
 }

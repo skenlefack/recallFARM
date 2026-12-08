@@ -95,7 +95,10 @@ test('ordonnanceur : adresse utilisable, repli seulement apres echec ou rebond l
   assert.match(s.budget, /ne consomment pas SIG-L12/);
   assert.match(SPEC.alerts.rule, /channel_priority/);
   assert.match(SPEC.alerts.rule, /Q-D14-01/);
-  assert.match(SPEC.other_notifications.purge_notice, /D-11 point 10/);
+  assert.match(SPEC.other_notifications.purge_notice, /Q-D14-02 \(TRANCHEE par le PO/);
+  assert.match(SPEC.other_notifications.purge_notice, /n'est PAS un rappel : traitement T-01 \(gestion du compte\), pas de filtre consent_filter/);
+  assert.match(SPEC.other_notifications.purge_notice, /ENVOYES ENSEMBLE, sans repli/);
+  assert.match(SPEC.other_notifications.purge_notice, /\(compte, passe, canal\)/);
   assert.match(SPEC.pack_example.pack, /pays\.CM 1\.5\.0/);
   assert.match(SPEC.compatibility.resolution_vector, /pays\.CM@1\.5\.0/);
   assert.match(SPEC.volumetry, /Q-D14-03/);

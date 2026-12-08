@@ -4,15 +4,15 @@
 // n-5 (fermes d'organisation, adhesions retirees, comptes synchronises recemment, sauvegarde perimee a la reprise).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readJson } from '../payment-aggregators/lib/schema-validator.mjs';
+import { readJson, makeValidator } from '../payment-aggregators/lib/schema-validator.mjs';
 
 const P = readJson('docs/contracts/purge-decouverte.criteria.json');
 const ex = (id) => P.exclusions.find((e) => e.id === id);
 
 test('structure : version, commande, dry-run par defaut, execution sous triple condition', () => {
   assert.match(P.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(P.version, '1.2.0');
-  assert.deepEqual(P['x-changelog'].map((c) => c.version), ['1.0.0', '1.1.0', '1.2.0']);
+  assert.equal(P.version, '1.3.0');
+  assert.deepEqual(P['x-changelog'].map((c) => c.version), ['1.0.0', '1.1.0', '1.2.0', '1.3.0']);
   assert.equal(P.command, 'accounts:purge-decouverte');
   assert.equal(P.defaults.mode, 'dry-run');
   for (const f of ['--execute', '--po-approval', '--backup-label']) assert.ok(P.execute_requires.some((x) => x.startsWith(f)), f);
@@ -65,10 +65,35 @@ test('P-3 et D-13 : un compte qui demarre son essai, paie ou exporte pendant le 
   assert.ok(e.qa_cases.includes('QA-05-ESSAI-PENDANT-PREAVIS'));
 });
 
-test('preavis (D-11 point 10) : 30 jours, SMS et application, suppression 30 jours apres', () => {
+test('preavis (D-11 point 10, Q-D14-02) : 30 jours, SMS ET e-mail ET application simultanes, regle d adresse du PO, suppression 30 jours apres', () => {
   assert.equal(P.notice.days_before, 30);
-  assert.deepEqual([...P.notice.channels].sort(), ['app', 'sms']);
+  assert.deepEqual([...P.notice.channels].sort(), ['app', 'email', 'sms']);
   assert.match(P.notice.eligible_after, /notice_sent_at \+ 30/);
+  const r = P.notice.channels_rule;
+  assert.match(r, /TRANCHEE par le PO le 2026-12-08/);
+  assert.match(r, /ENSEMBLE, sans chaine de repli/);
+  assert.match(r, /T-01/);
+  assert.match(r, /aucun filtre du consentement aux rappels/);
+  assert.match(r, /regle d'adresse TRANCHEE par le PO/);
+  assert.match(r, /adresse VERIFIEE/);
+  assert.match(r, /cree avant SIGNUP_CUTOVER_AT/);
+  assert.match(r, /tant qu'aucune autre personne ne l'a prouvee/);
+  assert.match(r, /SMS seulement vers un numero PROUVE/);
+  assert.match(r, /notice_sent_at est pose a l'envoi du premier canal externe/);
+  assert.match(P.notice.idempotence, /\(compte, passe, canal\)/);
+  assert.match(P.notice.email_budget, /PURGE_NOTICE_EMAIL_DAILY_CAP/);
+  assert.match(P.notice.email_budget, /« rappels »/);
+  assert.match(P.notice.templates, /global\.core 1\.3\.0/);
+  const tpls = P.notice.templates_example;
+  assert.deepEqual(tpls.map((t) => `${t.code}/${t.channel}/${t.lang}`).sort(), ['purge_notice_email/email/en', 'purge_notice_email/email/fr', 'purge_notice_sms/sms/en', 'purge_notice_sms/sms/fr']);
+  const VT = makeValidator(readJson('docs/contracts/schemas/pack-objet-gabarit-message.schema.json'));
+  for (const t of tpls) {
+    assert.deepEqual(VT.errors(t), [], `${t.code}/${t.lang}`);
+    assert.match(t.text, /\{\{date\}\}/);
+    assert.match(t.text, /\{\{link\}\}/);
+    assert.match(t.text, /essai|trial/i, 'proposition d essai');
+  }
+  assert.equal(P.notice.link_carries_token, false);
 });
 
 test('P-2 : relecture de TOUS les criteres compte par compte, sous verrou, dans la transaction d effacement', () => {

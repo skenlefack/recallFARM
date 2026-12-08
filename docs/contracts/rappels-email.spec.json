@@ -53,7 +53,7 @@
   },
   "other_notifications": {
     "trial_notices": "BB-04 : application + e-mail (deja prevu par ADR-018) ; e-mail seulement vers une adresse utilisable",
-    "purge_notice": "inchange : SMS une fois + message dans l'application (D-11 point 10, decision PO explicite ; la plupart des comptes Decouverte n'ont pas d'adresse verifiee) ; Q-D14-02",
+    "purge_notice": "Q-D14-02 (TRANCHEE par le PO le 2026-12-08) : SMS ET e-mail ET message dans l'application, ENVOYES ENSEMBLE, sans repli. Le preavis n'est PAS un rappel : traitement T-01 (gestion du compte), pas de filtre consent_filter (messages_sms), pas de channel_priority. Adresse (regle du PO) : adresse VERIFIEE (users.email_verified_at non nul), OU adresse non verifiee d'un compte cree avant SIGNUP_CUTOVER_AT (users.created_at < SIGNUP_CUTOVER_AT ; les comptes Decouverte sont tous d'avant) tant qu'aucune autre personne ne l'a prouvee (sinon elle a ete retiree du compte, Q-SEC01-02) ; meme regle que « mot de passe oublie » (Q-MDP-18) ; adresse conforme a isEmailAddress ; aucun rebond recent (contact.recent_bounce de rappels-email.spec.json). SMS seulement vers un numero PROUVE (users.phone_verified_at non nul, Q-MDP-01). Idempotence par (compte, passe, canal) ; regle complete : docs/contracts/purge-decouverte.criteria.json 1.3.0 notice.channels_rule.",
     "auth_emails": "inchanges (liens d'ADR-020, budget SIG-L12)"
   },
   "pack_example": {
