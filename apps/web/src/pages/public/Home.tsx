@@ -111,13 +111,15 @@ export function LeadForm({ source = 'site_public', initialPhone = '', name }: { 
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    const clean = phone.replace(/[\s.-]/g, '');
-    if (!/^\+?\d{9,15}$/.test(clean)) {
-      setLocalErr('Saisissez un numéro complet, par exemple +237 6 99 12 34 56.');
+    // Aucun pays suppose : l'indicatif est obligatoire (« + » ou « 00 »), comme a la connexion (lib/identifier.ts).
+    const d = phone.replace(/[\s.()-]/g, '');
+    const intl = d.startsWith('00') ? '+' + d.slice(2) : d;
+    if (!/^\+[1-9]\d{7,14}$/.test(intl)) {
+      setLocalErr(t('lead.err.phone'));
       return;
     }
     setLocalErr(null);
-    m.mutate(clean.startsWith('+') ? clean : clean.length === 9 ? `+237${clean}` : `+${clean}`);
+    m.mutate(intl);
   }
 
   if (m.isSuccess)
@@ -140,7 +142,7 @@ export function LeadForm({ source = 'site_public', initialPhone = '', name }: { 
         type="tel"
         inputMode="tel"
         autoComplete="tel"
-        placeholder="+237 6 XX XX XX XX"
+        placeholder={t('lead.placeholder')}
         value={phone}
         onChange={(e) => {
           setPhone(e.target.value);

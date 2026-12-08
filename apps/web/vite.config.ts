@@ -10,7 +10,7 @@ import { cleanLegalText } from './src/lib/legalClean';
  * pour que le JavaScript public n'en contienne jamais le brut. Une balise non fermee ou un motif interne restant fait echouer le build.
  */
 function legalClean(): Plugin {
-  const re = /[/\x5c]docs[/\x5c]legal[/\x5c](?:cgu|confidentialite)\.(fr|en)\.md\?raw$/;
+  const re = /[/\x5c]docs[/\x5c]legal[/\x5c][^/\x5c]+\.(fr|en)\.md\?raw$/;
   return {
     name: 'rf-legal-clean',
     enforce: 'pre',

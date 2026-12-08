@@ -6,6 +6,8 @@ export type Locale = 'fr' | 'en';
 
 const DICT: Record<Locale, Record<string, string>> = {
   fr: {
+    'lead.err.phone': 'Saisissez le numéro complet, précédé de + et de l’indicatif de votre pays.',
+    'lead.placeholder': '+ indicatif du pays, puis le numéro',
     'lead.done.title': "C'est noté.",
     'lead.done.body': 'Un conseiller vous rappelle au {phone} dans les meilleurs délais.',
     'pay.init.title': 'Paiement refusé',
@@ -28,6 +30,8 @@ const DICT: Record<Locale, Record<string, string>> = {
     ...STUDIO_FR,
   },
   en: {
+    'lead.err.phone': 'Enter the full number, preceded by + and your country code.',
+    'lead.placeholder': '+ country code, then the number',
     'lead.done.title': 'Noted.',
     'lead.done.body': 'An adviser will call you back on {phone} as soon as possible.',
     'pay.init.title': 'Payment declined',

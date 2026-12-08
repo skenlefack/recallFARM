@@ -9,7 +9,7 @@ import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { setTransport, type Transport } from '../../api/client';
 import { parseBlocks, plainInline, renderBlocks } from '../../lib/legalMarkdown';
-import { FORBIDDEN_IN_PUBLIC, cleanLegalText, removeRecordRefsInHeadings, replaceValidationTags, stripInternalHeader } from '../../lib/legalClean';
+import { FORBIDDEN_IN_PUBLIC, cleanLegalText, removeRecordRefs, replaceValidationTags, stripInternalHeader } from '../../lib/legalClean';
 import { LEGAL_PUBLISHED_ON, preparedLegalText, type LegalKind, type LegalLang } from '../../lib/legalText';
 import { setLocale } from '../../lib/i18n';
 import { expectNoSeriousViolations } from '../../test/a11y';
@@ -43,13 +43,10 @@ describe('textes embarqués (docs/legal), nettoyés AU BUILD', () => {
     expect(embedded).toBe(cleanLegalText(SRC(kind, lang), lang));
   });
 
-  it('les titres publics n’ont plus de renvois « (T-xx) » ni « (T-xx, proposé) »', () => {
-    for (const [kind, lang] of ALL) {
-      const heads = preparedLegalText(kind, lang).split('\n').filter((l) => /^#{1,6}\s/.test(l));
-      for (const h of heads) expect(h).not.toMatch(/\(\s*T-\d+/);
-    }
-    expect(removeRecordRefsInHeadings('### 3.2 Inscription (T-14, proposé)\n### 3.11 Sécurité (T-08, T-09)\ntexte (T-01)')).toBe('### 3.2 Inscription\n### 3.11 Sécurité\ntexte (T-01)');
-    expect(removeRecordRefsInHeadings('### 3.2 Sign-up (T-14, proposed)')).toBe('### 3.2 Sign-up');
+  it('le texte public (titres ET corps) n’a plus aucun renvoi « (T-xx) » ni « (T-xx, proposé) »', () => {
+    for (const [kind, lang] of ALL) expect(preparedLegalText(kind, lang), `${kind}.${lang}`).not.toMatch(/\(\s*T-\d+/);
+    expect(removeRecordRefs('### 3.2 Inscription (T-14, proposé)\n### 3.11 Sécurité (T-08, T-09)\ntexte (T-01)')).toBe('### 3.2 Inscription\n### 3.11 Sécurité\ntexte');
+    expect(removeRecordRefs('### 3.2 Sign-up (T-14, proposed)')).toBe('### 3.2 Sign-up');
   });
 
   it('balise sur plusieurs lignes et balises voisines : chacune devient un texte neutre', () => {
@@ -80,47 +77,69 @@ describe('textes embarqués (docs/legal), nettoyés AU BUILD', () => {
 describe('contrôle du JavaScript public (scripts/check-public-bundle.mjs)', () => {
   const script = resolve(process.cwd(), 'scripts/check-public-bundle.mjs');
   const run = (dir: string) => spawnSync(process.execPath, [script, dir], { encoding: 'utf8' });
+  // Un fichier qui porte un texte juridique est reconnu à ses titres (empreinte), pas à son nom.
+  const LEGAL = 'Conditions générales d\'utilisation de RecallFarm : texte public';
 
-  it('échoue si un fichier public contient un motif interne, réussit sinon', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'rf-bundle-'));
-    try {
-      mkdirSync(join(dir, 'assets'));
-      writeFileSync(join(dir, 'assets', 'ok.js'), 'export default "texte public (à préciser)"');
-      expect(run(dir).status).toBe(0);
-      for (const bad of ['[A VALIDER : x]', 'PROJET — à faire relire', "Ne pas publier en l'etat", 'Q-SEC02-06', 'SEC-01-R7', 'DRAFT — to be reviewed by a lawyer']) {
-        writeFileSync(join(dir, 'assets', 'bad.js'), `export default "${bad}"`);
-        const r = run(dir);
-        expect(r.status, bad).toBe(1);
-        expect(r.stderr).toContain('bad.js');
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('DRAFT : la clé de règle PAY-AGG-DRAFT-OPEN d’un chunk console passe ; le mot isolé dans un chunk Legal échoue ; l’en-tête anglais échoue partout', () => {
+  /** Faux dist : `legal.js` porte l'empreinte (propre), les autres fichiers sont posés par chaque test. */
+  function fakeDist(fn: (put: (name: string, text: string) => void, dir: string) => void) {
     const dir = mkdtempSync(join(tmpdir(), 'rf-bundle-'));
     try {
       mkdirSync(join(dir, 'assets'));
       const put = (name: string, text: string) => writeFileSync(join(dir, 'assets', name), `export default ${JSON.stringify(text)}`);
+      put('texte-public.js', LEGAL);
+      fn(put, dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('échoue si un fichier public contient un motif interne, réussit sinon', () => {
+    fakeDist((put, dir) => {
+      put('ok.js', 'export default "texte public (à préciser)"');
+      expect(run(dir).status).toBe(0);
+      for (const bad of ['[A VALIDER : x]', 'PROJET — à faire relire', "Ne pas publier en l'etat", 'Q-SEC02-06', 'SEC-01-R7', 'DRAFT — to be reviewed by a lawyer', 'Inscription (T-14, proposé)']) {
+        put('bad.js', bad);
+        const r = run(dir);
+        expect(r.status, bad).toBe(1);
+        expect(r.stderr).toContain('bad.js');
+      }
+    });
+  });
+
+  it('DRAFT : la clé PAY-AGG-DRAFT-OPEN d’un chunk console passe ; le mot isolé dans un fichier portant l’empreinte juridique échoue, quel que soit son nom', () => {
+    fakeDist((put, dir) => {
       put('AdminApp-abc.js', 'agg.rule.PAY-AGG-DRAFT-OPEN : A draft is already open ; DRAFT_STATE ; a DRAFT badge');
       expect(run(dir).status).toBe(0);
-      put('Legal-abc.js', 'texte public sans mot interdit');
+      // un chunk nommé « Legal-… » SANS empreinte n'est pas un texte juridique : le nom ne compte pas
+      put('Legal-abc.js', 'chunk sans texte juridique avec DRAFT');
       expect(run(dir).status).toBe(0);
-      put('Legal-abc.js', 'Terms DRAFT of use');
+      // le même mot dans un fichier qui porte l'empreinte échoue, même sous un nom de chunk quelconque
+      put('chunk-quelconque.js', `${LEGAL} Terms DRAFT of use`);
       const r = run(dir);
       expect(r.status).toBe(1);
-      expect(r.stderr).toContain('Legal-abc.js');
-      put('Legal-abc.js', 'PAY-AGG-DRAFT-OPEN et DRAFT_X restent permis meme ici');
+      expect(r.stderr).toContain('chunk-quelconque.js');
+      put('chunk-quelconque.js', `${LEGAL} PAY-AGG-DRAFT-OPEN et DRAFT_X restent permis`);
+      put('Legal-abc.js', 'x');
       expect(run(dir).status).toBe(0);
-      put('Legal-abc.js', 'texte public');
+    });
+  });
+
+  it('l’en-tête anglais « DRAFT — to be reviewed » échoue partout, avec les trois variantes de tiret', () => {
+    fakeDist((put, dir) => {
       for (const header of ['DRAFT — to be reviewed by a lawyer', 'DRAFT - to be reviewed', 'DRAFT – to be reviewed']) {
         put('AdminApp-abc.js', header);
         expect(run(dir).status, header).toBe(1);
       }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
+  });
+
+  it('aucun fichier ne porte l’empreinte juridique : le contrôle échoue (il serait inopérant)', () => {
+    fakeDist((put, dir) => {
+      put('texte-public.js', 'plus aucun titre reconnaissable');
+      const r = run(dir);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('empreinte');
+    });
   });
 
   it('le dist/ construit, quand il existe, ne contient aucun motif interne', () => {
@@ -252,7 +271,7 @@ describe('/partenaires', () => {
     expect(container.textContent).toMatch(/moins de cinq exploitations/);
     expect(container.textContent).toContain('Des rappels de vaccins et de soins par l’application, et par e-mail ou SMS selon le pays.');
     expect(container.textContent).not.toMatch(/\d+\s?(FCFA|XAF|€|%)/);
-    await user.type(screen.getByLabelText('Numéro de téléphone'), '6 99 12 34 56');
+    await user.type(screen.getByLabelText('Numéro de téléphone'), '+237 6 99 12 34 56');
     await user.click(screen.getByRole('button', { name: 'Être rappelé' }));
     expect(await screen.findByText(/C'est noté/)).toBeInTheDocument();
     expect(screen.getByText(/dans les meilleurs délais/)).toBeInTheDocument();
