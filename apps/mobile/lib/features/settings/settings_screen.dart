@@ -11,6 +11,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../access/held_entries_panel.dart';
 import '../onboarding/consent_strings.dart';
 
 final _rejectedProvider = FutureProvider.autoDispose<List<OutboxEntry>>((ref) async {
@@ -94,6 +95,8 @@ class SettingsScreen extends ConsumerWidget {
                       ],
                     ),
                   ),
+                  // ME-02: writes held by the server while the farm is read-only, sent after payment.
+                  const HeldEntriesPanel(padding: EdgeInsets.only(top: 12)),
                   if (rejected.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     Panel(

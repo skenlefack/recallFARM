@@ -12,6 +12,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../access/access.dart';
+import '../access/purge_notice.dart';
 import '../health/reminder_actions.dart';
 import '../species_ui.dart' show countLabel;
 import 'home_data.dart';
@@ -110,6 +111,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ],
           ),
           const SizedBox(height: RfSpace.gap),
+          const PurgeNoticeBanner(padding: EdgeInsets.only(bottom: RfSpace.gap)),
           const AccessBanner(padding: EdgeInsets.only(bottom: RfSpace.gap)),
           AsyncBuilder<HomeData>(
             value: data,

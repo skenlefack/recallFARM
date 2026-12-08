@@ -7,94 +7,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_client.dart';
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
-import '../../core/params/resolution.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../access/access.dart';
+import '../access/access_strings.dart';
+import '../access/trial_start.dart';
 import '../home/home_data.dart' show farmCurrencyProvider;
+import 'plans.dart';
 import 'subscription_strings.dart';
 
-/// A plan card model built from `GET /plans?country=` or, offline, from the
-/// resolved packs (`plan` + `plan_price`).
-class PlanInfo {
-  PlanInfo({required this.code, required this.monthlyMinor, required this.yearlyMinor, required this.features});
-  final String code;
-  final int? monthlyMinor;
-  final int? yearlyMinor;
-  final List<String> features;
-
-  static List<PlanInfo> fromPacks(Resolution res) {
-    final out = <PlanInfo>[];
-    for (final code in const ['decouverte', 'pro', 'structure']) {
-      final p = res.get('plan', code);
-      if (p == null) continue;
-      final price = res.get('plan_price', code);
-      out.add(PlanInfo(
-        code: code,
-        monthlyMinor: code == 'decouverte' ? 0 : (price?['monthly_minor'] as num?)?.toInt(),
-        yearlyMinor: code == 'decouverte' ? 0 : (price?['yearly_minor'] as num?)?.toInt(),
-        features: [for (final f in (p['features'] as List? ?? const [])) f.toString()],
-      ));
-    }
-    return out;
-  }
-
-  static List<PlanInfo> fromApi(List<Map<String, dynamic>> rows) => [
-        for (final r in rows)
-          PlanInfo(
-            code: (r['code'] ?? r['plan']).toString(),
-            monthlyMinor: _minor(r['monthly'] ?? r['price_monthly'] ?? r['monthly_minor']),
-            yearlyMinor: _minor(r['yearly'] ?? r['price_yearly'] ?? r['yearly_minor']),
-            features: [for (final f in (r['features'] as List? ?? const [])) f.toString()],
-          )
-      ];
-
-  static int? _minor(Object? v) {
-    if (v is num) return v.toInt();
-    if (v is Map && v['amount_minor'] is num) return (v['amount_minor'] as num).toInt();
-    return null;
-  }
-}
-
-/// A payment method of the country pack (`GET /plans` → `payment_methods`).
-class PayMethod {
-  const PayMethod(this.code, this.label);
-  final String code;
-  final String label;
-}
-
-/// Plans + payment methods of the country. Online: `GET /plans`; offline: packs.
-class PlansCatalog {
-  const PlansCatalog(this.plans, this.methods);
-  final List<PlanInfo> plans;
-  final List<PayMethod> methods;
-
-  static List<PayMethod> methodsFromApi(Object? raw) => [
-        for (final m in (raw as List? ?? const []))
-          if (m is Map && m['code'] != null) PayMethod(m['code'].toString(), (m['label'] ?? m['code']).toString()),
-      ];
-
-  static List<PayMethod> methodsFromPacks(Resolution res) => [
-        for (final o in res.ofKind('payment_method')) PayMethod(o['code'].toString(), (o['label'] ?? o['code']).toString()),
-      ];
-}
-
-final plansProvider = FutureProvider.autoDispose<PlansCatalog>((ref) async {
-  final res = await ref.watch(resolutionProvider.future);
-  final farm = await ref.watch(currentFarmProvider.future);
-  try {
-    final body = await ref.read(apiClientProvider).get('/plans', query: {if (farm?.country != null) 'country': farm!.country!});
-    final plans = PlanInfo.fromApi(ApiClient.asList(body));
-    final methods = PlansCatalog.methodsFromApi(body['payment_methods']);
-    if (plans.isNotEmpty) {
-      return PlansCatalog(plans, methods.isNotEmpty ? methods : PlansCatalog.methodsFromPacks(res));
-    }
-  } on ApiException {
-    // offline: packs
-  }
-  return PlansCatalog(PlanInfo.fromPacks(res), PlansCatalog.methodsFromPacks(res));
-});
+export 'plans.dart';
 
 /// Local status shown in the status panel.
 /// sending | initie | en_attente | confirme | echoue | refused | pending_check | still_pending | lost
@@ -316,6 +240,7 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
                 controller: _scroll,
                 padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 8, RfSpace.gutter, 24),
                 children: [
+                  const AccessBanner(showTrial: false, actions: false, padding: EdgeInsets.only(bottom: 12)),
                   if (ent.status == 'grace')
                     Panel(
                       color: RfColors.amberPanel,
@@ -347,8 +272,15 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
                     value: catalog,
                     builder: (c) => Column(
                       children: [
+                        // ME-02: the trial card replaces Decouverte (D-11), only when the country has a trial offer.
+                        if (c.trial != null) ...[
+                          _TrialCard(offer: c.trial!, plans: c.plans, symbol: cur.symbol, minorUnit: cur.minorUnit),
+                          const SizedBox(height: 12),
+                        ],
                         for (final p in c.plans) ...[
-                          _planCard(context, p, c.methods, ent.plan == p.code, online, locked, cur.symbol, cur.minorUnit, lang),
+                          // A trial or read-only rights name a plan they do not pay for: it can be bought.
+                          _planCard(context, p, c.methods, ent.plan == p.code && !ent.readOnly && ent.status != 'essai',
+                              online, locked, cur.symbol, cur.minorUnit, lang),
                           const SizedBox(height: 12),
                         ],
                         Text(context.tr('institution_note'), style: RfType.body(size: 12, color: RfColors.textMuted)),
@@ -405,7 +337,7 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
     final featured = p.code == 'pro';
     final price = _yearly ? p.yearlyMinor : p.monthlyMinor;
     final fg = featured ? RfColors.bg : RfColors.text;
-    final canBuy = !current && p.code != 'decouverte';
+    final canBuy = !current && price != 0;
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -460,6 +392,68 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
               padding: const EdgeInsets.only(top: 6),
               child: Text(context.tr('payment_needs_network'), style: RfType.body(size: 12, color: fg)),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// E50 trial card (ME-02, x-public-page of inscription-essai 0.4.0): « Essai gratuit {n} jours », price after the
+/// trial (monthly price of the trial plan, from the same catalogue), plan features, trial quotas, and the trial action
+/// (ME-03). Nothing about the trial is in the code: duration, plan and quotas come from the offer.
+class _TrialCard extends StatelessWidget {
+  const _TrialCard({required this.offer, required this.plans, required this.symbol, required this.minorUnit});
+  final TrialOffer offer;
+  final List<PlanInfo> plans;
+  final String symbol;
+  final int minorUnit;
+
+  @override
+  Widget build(BuildContext context) {
+    final lang = context.lang;
+    int? monthly;
+    for (final p in plans) {
+      if (p.code == offer.plan) monthly = p.monthlyMinor;
+    }
+    final planLabel = context.tr('plan_${offer.plan}');
+    final sms = offer.quotas['sms_per_month'];
+    final farms = offer.quotas['farms'];
+    final bullets = <String>[
+      context.trM('trial_card_all_features', {'plan': planLabel}),
+      if (sms != null && sms > 0) context.trM('trial_card_sms', {'n': sms}),
+      if (farms != null && farms > 0)
+        farms == 1 ? context.trM('trial_card_farms_one') : context.trM('trial_card_farms_many', {'n': farms}),
+      context.trM('trial_card_no_card'),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: RfColors.panel2,
+        border: Border.all(color: RfColors.cyan),
+        borderRadius: BorderRadius.circular(RfRadii.hero),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(context.trM('trial_card_title', {'n': offer.durationDays}),
+                style: RfType.title(size: 22, color: RfColors.text)),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            monthly == null || monthly == 0
+                ? context.trM('trial_card_price_free', {'n': offer.durationDays})
+                : context.trM('trial_card_price', {
+                    'n': offer.durationDays,
+                    'price': Fmt.money(monthly, symbol, lang, minorUnit: minorUnit),
+                  }),
+            style: RfType.mono(size: 14, color: RfColors.cyan),
+          ),
+          const SizedBox(height: 10),
+          for (final b in bullets) Text('• $b', style: RfType.body(size: 13, color: RfColors.textSoft)),
+          const SizedBox(height: 12),
+          const TrialStartAction(showRunning: true),
         ],
       ),
     );

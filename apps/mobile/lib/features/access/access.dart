@@ -10,6 +10,8 @@ import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import 'access_strings.dart';
+import 'purge_notice.dart';
+import 'trial_start.dart';
 
 /// Trial and read-only on the screens (lot P1.4 ME-01, D-11 points 3, 4 and 6). No rule here: the decision is the one
 /// of the socle write gate (`writeGateProvider`, MS-02) for the active farm; this file only shows it.
@@ -54,13 +56,14 @@ Future<bool> guardWrite(BuildContext context, Future<void> Function() write) asy
 }
 
 /// Trial banner (« Essai gratuit jusqu'au {last_day} inclus ») or read-only banner, for the active farm; nothing in
-/// any other state. [trailing] is shown under the read-only text (trial start button, ME-03).
+/// any other state. The read-only banner carries the trial start (ME-03) and the way to E50 unless [actions] is false
+/// (E50 itself shows them in its cards).
 class AccessBanner extends ConsumerWidget {
-  const AccessBanner({super.key, this.showTrial = true, this.trailing, this.padding = EdgeInsets.zero});
+  const AccessBanner({super.key, this.showTrial = true, this.actions = true, this.padding = EdgeInsets.zero});
 
   /// Show the trial banner (forms show only the read-only one).
   final bool showTrial;
-  final Widget? trailing;
+  final bool actions;
 
   /// Space around the banner, only when a banner is shown.
   final EdgeInsets padding;
@@ -68,7 +71,11 @@ class AccessBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final check = ref.watch(farmWriteCheckProvider);
-    if (check.readOnly && !check.allowed) return Padding(padding: padding, child: ReadOnlyBanner(trailing: trailing));
+    if (check.readOnly && !check.allowed) {
+      // The purge notice, when shown, already carries « Garder mes donnees : essai gratuit » (one button only).
+      final notice = ref.watch(pendingPurgeNoticeProvider) != null;
+      return Padding(padding: padding, child: ReadOnlyBanner(showPlans: actions, showTrialAction: actions && !notice));
+    }
     if (!showTrial) return const SizedBox.shrink();
     final ent = ref.watch(entitlementsProvider).state;
     final lastDay = ent.trial?.lastDay;
@@ -114,11 +121,12 @@ class TrialBanner extends StatelessWidget {
 }
 
 /// « Vos données restent visibles. Payez pour continuer à saisir. » with the way to E50, the reminder of the « Fait »
-/// exception and an optional [trailing] action.
+/// exception, the trial start (ME-03) and an optional [trailing] action.
 class ReadOnlyBanner extends StatelessWidget {
-  const ReadOnlyBanner({super.key, this.trailing, this.showPlans = true});
+  const ReadOnlyBanner({super.key, this.trailing, this.showPlans = true, this.showTrialAction = true});
   final Widget? trailing;
   final bool showPlans;
+  final bool showTrialAction;
 
   @override
   Widget build(BuildContext context) {
@@ -149,6 +157,11 @@ class ReadOnlyBanner extends StatelessWidget {
             Text(context.tr('read_only_blocked'), style: RfType.body(size: 13, color: RfColors.amberText)),
             const SizedBox(height: 4),
             Text(context.trM('read_only_done_ok'), style: RfType.body(size: 12, color: RfColors.amberMuted)),
+            // ME-03: the trial in one tap when the account can still have one (nothing shown otherwise).
+            if (showTrialAction) ...[
+              const SizedBox(height: 10),
+              const TrialStartAction(textColor: RfColors.amberText),
+            ],
             if (showPlans) ...[
               const SizedBox(height: 10),
               PillButton(

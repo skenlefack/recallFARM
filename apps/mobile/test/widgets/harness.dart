@@ -155,6 +155,15 @@ class FakeDb implements LocalDb {
       ];
 
   final List<OutboxEntry> rejected = [];
+
+  /// Entries held by the server while read-only (MS-03, MS-06).
+  final List<OutboxEntry> held = [];
+
+  @override
+  Future<List<OutboxEntry>> heldEntries() async => [...held];
+
+  @override
+  Future<int> heldCount() async => held.length;
   int retried = 0;
 
   @override
