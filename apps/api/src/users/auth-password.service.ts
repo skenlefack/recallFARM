@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuthUser } from '../common/auth';
 import { AppError, Errors } from '../common/errors';
-import { normaliseEmail, SIGNUP_LIMITS, trialEmailKey } from '../common/security/signup-identity';
+import { normaliseEmail, SIGNUP_LIMITS } from '../common/security/signup-identity';
 import { E164, isEmailAddress, maskEmail, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
 import { config } from '../config';
 import { User } from '../database/entities';
@@ -91,21 +91,6 @@ export class AuthPasswordService {
   }
 
   /**
-   * Demande d'inscription en attente (lien non clique) de l'identifiant : au plus UNE, sinon aucune n'est choisie (le haché factice sert).
-   * Elle ne connecte jamais : aucune ligne users n'existe avant le clic (BE-MDP-07).
-   */
-  private async findPendingHash(id: Identifier): Promise<string | null> {
-    const key = id.kind === 'phone' ? id.value : trialEmailKey(id.value);
-    if (!key) return null;
-    // Par email_norm (indexee, signup_requests_email_idx), comme register et resend.
-    const rows: Array<{ password_hash: string | null }> = await this.ds.query(
-      `SELECT password_hash FROM signup_requests WHERE ${id.kind === 'phone' ? 'phone' : 'email_norm'} = $1 AND step = 'email' AND completed_at IS NULL AND expires_at > now() LIMIT 2`,
-      [key],
-    );
-    return rows.length === 1 ? rows[0].password_hash : null;
-  }
-
-  /**
    * POST /auth/login. Les limites sont lues AVANT le hachage. Echec (identifiant inconnu, mot de passe faux, compte sans mot de passe) :
    * meme 401. Seul un mot de passe juste revele un etat : 403 AUTH-ACCOUNT-INACTIVE ou AUTH-EMAIL-UNVERIFIED (ni numero ni adresse prouves,
    * ou inscription en attente). Un compte du site (adresse prouvee, numero non prouve) se connecte : email_verified_at OU phone_verified_at.
@@ -115,14 +100,13 @@ export class AuthPasswordService {
     const key = subjectKey(id.value);
     await this.limits.assertLoginAllowed(key, ip);
     const user = await this.find(id);
-    // Sans compte : l'inscription en attente (un seul calcul scrypt dans tous les cas : son haché, ou le haché factice).
-    const pendingHash = user ? null : await this.findPendingHash(id);
-    const verdict = await this.hasher.verify(password, user?.password_hash ?? pendingHash);
-    if (!verdict.ok) {
+    // Un seul calcul scrypt dans tous les cas : le haché du compte, sinon le haché factice. JAMAIS le haché d'une demande d'inscription en attente
+    // (B2) : sinon register(identifiant d'autrui, P) puis login(identifiant, P) dirait si l'identifiant a deja un compte.
+    const verdict = await this.hasher.verify(password, user?.password_hash ?? null);
+    if (!user || !verdict.ok) {
       await this.limits.registerLoginFailure(key, ip);
       throw invalidCredentials();
     }
-    if (!user) throw new AppError('FORBIDDEN', "Confirmez d'abord votre adresse e-mail avec le lien reçu.", { details: { rule: 'AUTH-EMAIL-UNVERIFIED' } });
     if (INACTIVE.includes(user.account_status)) throw new AppError('FORBIDDEN', 'Compte inactif', { details: { rule: 'AUTH-ACCOUNT-INACTIVE' } });
     // La preuve du numero (code) OU de l'adresse (lien) : sans l'une des deux un mot de passe ne suffit pas.
     if (!user.phone_verified_at && !user.email_verified_at) {

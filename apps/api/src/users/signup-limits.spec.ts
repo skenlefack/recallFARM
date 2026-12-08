@@ -4,6 +4,9 @@ import { DEFAULT_EXEMPT_DOMAINS, exemptDomains, SignupLimits } from './signup-li
 /** Compteurs en memoire (meme contrat que KvService.hit) ; `hits` garde les cles touchees. */
 class FakeKv {
   readonly counts = new Map<string, number>();
+  async get(key: string): Promise<string | null> {
+    return this.counts.has(key) ? String(this.counts.get(key)) : null;
+  }
   async hit(key: string): Promise<{ count: number; ttlMs: number }> {
     const count = (this.counts.get(key) ?? 0) + 1;
     this.counts.set(key, count);
@@ -102,6 +105,16 @@ describe('SignupLimits.takeEmail (renvois : SIG-L05, L06)', () => {
     expect(await l.takeEmail(keys.email)).toBe(true); // 3
     expect(await l.takeEmail(keys.email)).toBe(false);
     expect(kv.counts.size).toBe(7); // les renvois comptent sur les compteurs d adresse de register : aucune cle nouvelle
+  });
+});
+
+describe('SignupLimits.touchEmail', () => {
+  it('ne compte pas : les compteurs d adresse gardent leur valeur', async () => {
+    const { kv, l } = limits();
+    await l.takeEmail(keys.email);
+    const before = [...kv.counts.values()];
+    await l.touchEmail(keys.email);
+    expect([...kv.counts.values()]).toEqual(before);
   });
 });
 

@@ -4392,7 +4392,7 @@
         "type": "object"
       },
       "EmailUnverifiedErrorView": {
-        "description": "Mot de passe juste mais inscription pas encore confirmee : proposer POST /v1/auth/email/resend.",
+        "description": "Mot de passe juste d un compte EXISTANT dont ni email_verified_at ni phone_verified_at n est pose (cas d exploitation, D-13 : compte de plateforme sans attestation du numero). Jamais rendu pour une demande d inscription en attente (revue B2). Le site (WEB-MDP-02) affiche « Ce compte n est pas encore confirme. Utilisez le lien recu par e-mail ou contactez le support. » sans bouton de renvoi lie a l identifiant tape.",
         "properties": {
           "error": {
             "properties": {
@@ -4432,7 +4432,8 @@
           "status": {
             "enum": [
               "compte_cree",
-              "adresse_confirmee"
+              "adresse_confirmee",
+              "demande_refusee"
             ],
             "type": "string"
           },
@@ -4460,6 +4461,35 @@
           "status",
           "trial",
           "trial_last_day"
+        ],
+        "type": "object"
+      },
+      "EmailVerifyDto": {
+        "properties": {
+          "action": {
+            "description": "apercu : sans effet ; confirmer : cree le compte ; refuser : consomme le lien sans rien creer. Obligatoire : un client ne confirme jamais par defaut.",
+            "enum": [
+              "apercu",
+              "confirmer",
+              "refuser"
+            ],
+            "type": "string"
+          },
+          "password": {
+            "description": "Mot de passe saisi a l'inscription : obligatoire pour confirmer, interdit pour apercu et refuser.",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "token": {
+            "description": "32 octets aleatoires en base64url sans remplissage, lus par la page dans le fragment #t= du lien.",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "action"
         ],
         "type": "object"
       },
@@ -5388,16 +5418,39 @@
         ],
         "type": "object"
       },
-      "LinkTokenDto": {
+      "LinkPreviewView": {
         "properties": {
-          "token": {
-            "description": "32 octets aleatoires en base64url sans remplissage, lus par la page dans le fragment #t= du lien.",
-            "pattern": "^[A-Za-z0-9_-]{43}$",
+          "name_initial": {
+            "description": "Initiale du nom saisi, ou null.",
+            "maxLength": 2,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone_masked": {
+            "description": "Indicatif, un point par chiffre cache, puis les deux derniers chiffres.",
+            "example": "+237 ••• ••• •01",
+            "type": "string"
+          },
+          "purpose": {
+            "enum": [
+              "inscription",
+              "changement_adresse"
+            ],
+            "type": "string"
+          },
+          "requested_at": {
+            "description": "Heure de la demande (UTC).",
+            "format": "date-time",
             "type": "string"
           }
         },
         "required": [
-          "token"
+          "purpose",
+          "phone_masked",
+          "name_initial",
+          "requested_at"
         ],
         "type": "object"
       },
@@ -8096,6 +8149,46 @@
                 "properties": {
                   "rule": {
                     "const": "SIGNUP-IDEMPOTENCY"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "SignupPasswordErrorView": {
+        "description": "Action confirmer avec un mot de passe qui n est pas celui de la demande (ou du compte, pour un changement d adresse). Le lien n est PAS consomme ; echec compte dans AUTH-L09 (IP) et par demande : 5 echecs revoquent le lien (la demande reste refusable ; la personne refait l inscription). Message : « Ce n est pas le mot de passe choisi a l inscription. »",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "FORBIDDEN"
+              },
+              "details": {
+                "properties": {
+                  "attempts_left": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "rule": {
+                    "const": "AUTH-SIGNUP-PASSWORD"
                   }
                 },
                 "required": [
@@ -12277,7 +12370,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LinkTokenDto"
+                "$ref": "#/components/schemas/EmailVerifyDto"
               }
             }
           },
@@ -12292,7 +12385,17 @@
                 }
               }
             },
-            "description": ""
+            "description": "apercu : LinkPreviewView ; confirmer ou refuser : EmailVerifiedView."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupPasswordErrorView"
+                }
+              }
+            },
+            "description": "AUTH-SIGNUP-PASSWORD : mot de passe different de celui de la demande ; lien non consomme."
           },
           "409": {
             "content": {
@@ -12388,7 +12491,7 @@
                 }
               }
             },
-            "description": "Seulement apres un mot de passe juste : inscription non confirmee ou compte inactif."
+            "description": "Seulement apres un mot de passe juste d un compte EXISTANT : compte inactif, ou compte dont ni l adresse ni le numero n est prouve (cas d exploitation : compte de plateforme sans --attest-phone). Jamais pour une demande d inscription en attente (toujours 401)."
           },
           "422": {
             "content": {

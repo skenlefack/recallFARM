@@ -32,6 +32,13 @@
 
 - Q-SEC01-02 (f-4) : le compte qui perd son adresse non prouvee au clic de `email/verify` recoit un message dans l'application (push `address_removed`), sans donnee de l'autre personne.
 
+### Regles de contrat B2 et M2 (revue, auth-mot-de-passe 0.2.0)
+- B2 : `login` ne lit jamais le haché d'une demande d'inscription en attente : 401 identique (haché du compte, sinon haché factice) ; 403 AUTH-EMAIL-UNVERIFIED seulement pour un compte existant sans aucune preuve.
+- M2 / A-1 / A-2 : chaque demande a son propre lien, `register` ne revoque plus rien. `POST /v1/auth/email/verify` a une action obligatoire `apercu | confirmer | refuser`
+  (`EmailVerifyDto`) : apercu ne consomme pas (`LinkPreviewView`, `phone_masked`), confirmer exige le mot de passe de l'inscription (403 AUTH-SIGNUP-PASSWORD sans consommer,
+  `attempts_left`, 5 echecs revoquent le lien), refuser consomme sans creer (`demande_refusee`, demande `expiree`). `resend` renvoie un lien neuf pour chaque demande vivante de
+  l'identifiant (3 au plus), les renvois comptant une fois par adresse. Envois toujours hors requete.
+
 ### Comportement modifie (voulu)
 - `POST /v1/auth/login` connecte un compte dont `email_verified_at` OU `phone_verified_at` est pose (avant : `phone_verified_at` seul) ; une demande
   d'inscription en attente ne connecte jamais : 403 AUTH-EMAIL-UNVERIFIED avec le bon mot de passe, 401 sinon.

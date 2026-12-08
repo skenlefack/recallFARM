@@ -144,7 +144,7 @@ describe('POST /v1/auth/password/forgot : regle d envoi (Q-MDP-18)', () => {
       consents: { cgu_confidentialite: { granted: true, text_version: 'cgu-2026-10' } },
     };
     const reg = await http.post('/v1/auth/register').set('X-Forwarded-For', nextIp()).send(body).expect(202);
-    await http.post('/v1/auth/email/verify').set('X-Forwarded-For', nextIp()).send({ token: tokenOf(reg.body.dev_link) }).expect(200);
+    await http.post('/v1/auth/email/verify').set('X-Forwarded-For', nextIp()).send({ token: tokenOf(reg.body.dev_link), action: 'confirmer', password: 'ferme-du-lac-2026' }).expect(200);
     expect((await sql(`SELECT email FROM users WHERE phone = $1`, [old.phone]))[0].email).toBeNull(); // adresse retiree du compte d'avant
     const stale = await reset(tokenOf(sent.body.dev_link), 'un-nouveau-mot-de-passe-9').expect(422);
     expect(stale.body.error).toMatchObject({ code: 'BUSINESS_RULE', details: { rule: 'AUTH-LINK-INVALID' } });

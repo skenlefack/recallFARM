@@ -27,7 +27,7 @@ import { assertSignupOpen, knownTextVersions } from './legal-texts';
 import { hashLinkToken, LINK_TTL_S, linkUrl, newLinkToken, publicAppBase } from './link-tokens';
 import { PasswordHasher } from './password-hasher.service';
 import { assertPasswordPolicy } from './password-policy';
-import { EmailVerifiedView, RegisterAcceptedView, RegisterDto } from './signup.dto';
+import { EmailVerifiedView, EmailVerifyDto, LinkPreviewView, RegisterAcceptedView, RegisterDto } from './signup.dto';
 import { exemptDomains, SignupLimits } from './signup-limits';
 import { TRIAL_STARTER, TrialStarter } from './trial-starter';
 
@@ -190,14 +190,7 @@ export class SignupService {
     const keys = ip ? ipRateKeys(ip) : null;
 
     const inserted = await this.ds.transaction(async (em) => {
-      // Un seul lien vivant par adresse : seules les demandes de la meme adresse sont touchees, et seulement si un lien part (sinon une adresse
-      // fictive : memes instructions, aucune ligne, un tiers qui sature les limites n'annule pas le lien du titulaire).
-      await em.query(
-        `UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now()
-          WHERE purpose = 'email_verify' AND consumed_at IS NULL AND revoked_at IS NULL
-            AND signup_request_id IN (SELECT id FROM signup_requests WHERE email_norm = $1 AND id <> $2)`,
-        [wantsLink ? input.emailKey : `decoy:${randomUUID()}`, input.id],
-      );
+      // Chaque demande a son propre lien : une nouvelle demande ne revoque jamais celui d'une autre, meme pour la meme adresse (revue A-2).
       const rows: unknown[] = await em.query(
         `INSERT INTO signup_requests (id, body_hash, phone, phone_range, email, email_norm, full_name, locale, country, consents, ip_hash, ip_prefix_hash,
                                       step, completed_at, last_sent_at, email_sends, password_hash, expires_at)
@@ -278,9 +271,15 @@ export class SignupService {
    * ou adresse verifiee entre-temps : 409 (le jeton est consomme, la demande terminee sans issue). Deux liens cliques ensemble : la seconde
    * creation echoue sur l'index unique (users_email_lower_uq ou phone), sa transaction (essai compris) est annulee, 409.
    */
-  async verifyEmail(token: string, ip?: string): Promise<EmailVerifiedView> {
+  async verifyEmail(dto: EmailVerifyDto, ip?: string): Promise<EmailVerifiedView | LinkPreviewView> {
+    // Forme de l'action (avant tout compteur) : confirmer exige le mot de passe de l'inscription, apercu et refuser l'interdisent.
+    if (dto.action === 'confirmer' && dto.password === undefined) throw Errors.validation({ password: "obligatoire : le mot de passe choisi à l'inscription" });
+    if (dto.action !== 'confirmer' && dto.password !== undefined) throw Errors.validation({ password: 'interdit pour cette action' });
     await this.limits.assertLinkAllowed(ip);
-    const tokenHash = hashLinkToken(token);
+    const tokenHash = hashLinkToken(dto.token);
+    if (dto.action === 'apercu') return this.preview(tokenHash, ip);
+    if (dto.action === 'refuser') return this.refuse(tokenHash, ip);
+    await this.assertSignupPassword(tokenHash, dto.password as string, ip);
     // La devise du compte vient du pack de son pays : lue AVANT la transaction (aucune requete du pool pendant qu'elle tient sa connexion).
     const pre: Array<{ country: string | null }> = await this.ds.query(
       `SELECT r.country FROM auth_link_tokens t JOIN signup_requests r ON r.id = t.signup_request_id WHERE t.token_hash = $1`,
@@ -311,6 +310,72 @@ export class SignupService {
         .catch((e: Error) => this.logger.error(`message « adresse retiree » non journalise pour le compte ${account.id} : ${e.message}`));
     }
     return { status: 'compte_cree', trial: outcome.trial, trial_last_day: outcome.last_day };
+  }
+
+  /** Demande vivante du lien (lien non consomme, non revoque, non echu ; demande en attente), avec ce que l'apercu et la verification du mot de passe lisent. */
+  private async liveRequest(tokenHash: string): Promise<LiveRequest | null> {
+    const rows: LiveRequest[] = await this.ds.query(
+      `SELECT r.id, r.phone, r.country, r.full_name, r.created_at, r.password_hash
+         FROM auth_link_tokens t JOIN signup_requests r ON r.id = t.signup_request_id
+        WHERE t.token_hash = $1 AND t.purpose = 'email_verify' AND t.consumed_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
+          AND r.step = 'email' AND r.completed_at IS NULL AND r.expires_at > now()`,
+      [tokenHash],
+    );
+    return rows[0] ?? null;
+  }
+
+  /** Action apercu : ne consomme rien ; rien qui ne soit deja connu de la boite qui a recu le lien, sauf le numero masque. Les liens invalides comptent dans AUTH-L09. */
+  private async preview(tokenHash: string, ip?: string): Promise<LinkPreviewView> {
+    const req = await this.liveRequest(tokenHash);
+    if (!req) {
+      await this.limits.registerInvalidLink(ip);
+      throw linkInvalid();
+    }
+    const block = await this.params.countryPhone(req.country);
+    const name = req.full_name ? [...req.full_name.trim()][0] : undefined;
+    return { purpose: 'inscription', phone_masked: maskPhoneForPreview(req.phone, block?.calling_code), name_initial: name ? name.toUpperCase() : null, requested_at: req.created_at.toISOString() };
+  }
+
+  /**
+   * Action confirmer : le mot de passe de l'inscription est verifie AVANT toute consommation (un seul calcul scrypt). Faux : 403 AUTH-SIGNUP-PASSWORD, le lien n'est
+   * PAS consomme, l'echec compte dans AUTH-L09 (IP) et par demande ; la 5e revoque les liens de la demande (celui qui n'a pas choisi le mot de passe ne confirme jamais).
+   */
+  private async assertSignupPassword(tokenHash: string, password: string, ip?: string): Promise<void> {
+    const req = await this.liveRequest(tokenHash);
+    if (!req || !req.password_hash) {
+      await this.limits.registerInvalidLink(ip);
+      throw linkInvalid();
+    }
+    const verdict = await this.hasher.verify(password, req.password_hash);
+    if (verdict.ok) return;
+    await this.limits.registerInvalidLink(ip);
+    const [rows]: [Array<{ email_attempts: number }>, number] = await this.ds.query(`UPDATE signup_requests SET email_attempts = email_attempts + 1, updated_at = now() WHERE id = $1 RETURNING email_attempts`, [req.id]);
+    const left = Math.max(0, SIGNUP_PASSWORD_ATTEMPTS - (rows[0]?.email_attempts ?? SIGNUP_PASSWORD_ATTEMPTS));
+    if (left === 0) {
+      await this.ds.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE signup_request_id = $1 AND purpose = 'email_verify' AND consumed_at IS NULL AND revoked_at IS NULL`, [req.id]);
+    }
+    throw new AppError('FORBIDDEN', "Ce n'est pas le mot de passe choisi à l'inscription.", { details: { rule: 'AUTH-SIGNUP-PASSWORD', attempts_left: left } });
+  }
+
+  /** Action refuser : consomme le lien sans rien creer ; la demande passe expiree (outcome NULL, haché efface). */
+  private async refuse(tokenHash: string, ip?: string): Promise<EmailVerifiedView> {
+    const done = await this.ds.transaction(async (em) => {
+      const used = await em.query(
+        `UPDATE auth_link_tokens SET consumed_at = now(), updated_at = now()
+          WHERE token_hash = $1 AND purpose = 'email_verify' AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now() AND signup_request_id IS NOT NULL
+          RETURNING signup_request_id`,
+        [tokenHash],
+      );
+      const rows: Array<{ signup_request_id: string }> = Array.isArray(used) && Array.isArray(used[0]) ? used[0] : [];
+      if (!rows.length) return false;
+      await em.query(`UPDATE signup_requests SET step = 'expiree', outcome = NULL, completed_at = now(), password_hash = NULL, updated_at = now() WHERE id = $1 AND step = 'email'`, [rows[0].signup_request_id]);
+      return true;
+    });
+    if (!done) {
+      await this.limits.registerInvalidLink(ip);
+      throw linkInvalid();
+    }
+    return { status: 'demande_refusee', trial: null, trial_last_day: null };
   }
 
   private async closeRequest(tokenHash: string): Promise<void> {
@@ -395,49 +460,93 @@ export class SignupService {
   async resend(identifier: string, ip?: string): Promise<{ sent: true; retry_after_s: number; dev_link?: string }> {
     const id = parseIdentifier(identifier);
     const { send: underLimits } = await this.limits.takeLinkRequest(subjectKey(`resend:${id.value}`), ip);
-    const pending = await this.findPending(id);
-    const emailOk = await this.signupLimits.takeEmail(pending?.email_norm ?? `decoy:${id.value}`);
-    const cooledDown = !!pending && (!pending.last_sent_at || Date.now() - pending.last_sent_at.getTime() >= RESEND_COOLDOWN_S * 1000);
-    const canSend = underLimits && emailOk && cooledDown && this.deliverable();
-    const budget = await this.limits.takeEmailBudget(SIGNUP_LIMITS.email_daily_budget.limit, canSend);
-    const answer: { sent: true; retry_after_s: number; dev_link?: string } = { sent: true, retry_after_s: RESEND_COOLDOWN_S };
-    const send = canSend && budget && !!pending;
-    const { token, hash } = newLinkToken();
-    const owner = send && pending ? pending.id : randomUUID();
+    // Un lien neuf pour CHAQUE demande vivante de l'identifiant (3 au plus, revue A-2) : la demande d'un tiers ne masque jamais celle de la victime.
+    // Toujours MAX_RESEND_REQUESTS tours (demande ou leurre) : meme travail dans tous les cas.
+    const pendings = await this.findPending(id);
+    const plan: Array<{ pending: PendingRow | null; send: boolean; token: string; hash: string }> = [];
+    const emailChecked = new Map<string, boolean>();
+    for (let i = 0; i < MAX_RESEND_REQUESTS; i++) {
+      const pending = pendings[i] ?? null;
+      // Les renvois comptent UNE fois par adresse (SIG-L05, L06) par appel, meme si plusieurs demandes vivantes la partagent.
+      const key = pending?.email_norm ?? `decoy:${id.value}:${i}`;
+      if (!emailChecked.has(key)) emailChecked.set(key, await this.signupLimits.takeEmail(key));
+      else await this.signupLimits.touchEmail(key); // meme travail Redis dans tous les cas, sans compter deux fois
+      const emailOk = emailChecked.get(key) as boolean;
+      const cooledDown = !!pending && (!pending.last_sent_at || Date.now() - pending.last_sent_at.getTime() >= RESEND_COOLDOWN_S * 1000);
+      const canSend = underLimits && emailOk && cooledDown && this.deliverable();
+      const budget = await this.limits.takeEmailBudget(SIGNUP_LIMITS.email_daily_budget.limit, canSend);
+      const { token, hash } = newLinkToken();
+      plan.push({ pending, send: canSend && budget && !!pending, token, hash });
+    }
     await this.ds.transaction(async (em) => {
-      await em.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE signup_request_id = $1 AND purpose = 'email_verify' AND consumed_at IS NULL AND revoked_at IS NULL`, [owner]);
-      await em.query(
-        `INSERT INTO auth_link_tokens (purpose, signup_request_id, email, token_hash, delivery, expires_at)
-         SELECT 'email_verify', r.id, r.email, $2, 'email', LEAST(now() + make_interval(secs => $3), r.expires_at)
-           FROM signup_requests r WHERE r.id = $1 AND $4::boolean`,
-        [owner, hash, LINK_TTL_S.email_verify, send],
-      );
-      await em.query(`UPDATE signup_requests SET last_sent_at = now(), email_sends = email_sends + 1, updated_at = now() WHERE id = $1 AND $2::boolean`, [owner, send]);
+      for (const p of plan) {
+        const owner = p.send && p.pending ? p.pending.id : randomUUID();
+        await em.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE signup_request_id = $1 AND purpose = 'email_verify' AND consumed_at IS NULL AND revoked_at IS NULL`, [owner]);
+        await em.query(
+          `INSERT INTO auth_link_tokens (purpose, signup_request_id, email, token_hash, delivery, expires_at)
+           SELECT 'email_verify', r.id, r.email, $2, 'email', LEAST(now() + make_interval(secs => $3), r.expires_at)
+             FROM signup_requests r WHERE r.id = $1 AND $4::boolean`,
+          [owner, p.hash, LINK_TTL_S.email_verify, p.send],
+        );
+        await em.query(`UPDATE signup_requests SET last_sent_at = now(), email_sends = email_sends + 1, updated_at = now() WHERE id = $1 AND $2::boolean`, [owner, p.send]);
+      }
     });
-    if (!send || !pending) {
+    const answer: { sent: true; retry_after_s: number; dev_link?: string } = { sent: true, retry_after_s: RESEND_COOLDOWN_S };
+    const sent = plan.filter((p) => p.send && p.pending);
+    if (!sent.length) {
       this.logger.log('renvoi du lien non effectue (pas de demande en attente, limite, attente, budget ou canal e-mail non branche)');
       return answer;
     }
-    const link = linkUrl('email_verify', token) as string;
-    const lang: MailLang = pending.locale === 'en' ? 'en' : 'fr';
-    setImmediate(() => {
-      this.deliver('auth_email_verify', { phone: pending.phone, email: pending.email, lang }, { link }).catch((e: Error) => this.logger.error(`renvoi du lien a ${maskEmail(pending.email)} en echec : ${e.message}`));
-    });
-    return config().authDevEchoLinks ? { ...answer, dev_link: link } : answer;
+    // Les envois partent apres la reponse (hors requete) : la duree ne depend pas du nombre de liens emis.
+    for (const p of sent) {
+      const pending = p.pending as PendingRow;
+      const link = linkUrl('email_verify', p.token) as string;
+      const lang: MailLang = pending.locale === 'en' ? 'en' : 'fr';
+      setImmediate(() => {
+        this.deliver('auth_email_verify', { phone: pending.phone, email: pending.email, lang }, { link }).catch((e: Error) => this.logger.error(`renvoi du lien a ${maskEmail(pending.email)} en echec : ${e.message}`));
+      });
+    }
+    return config().authDevEchoLinks ? { ...answer, dev_link: linkUrl('email_verify', sent[0].token) as string } : answer;
   }
 
-  /** Demande en attente la plus recente de l'identifiant (numero ou adresse), non echue et sans clic. */
-  private async findPending(id: { kind: 'phone' | 'email'; value: string }): Promise<PendingRow | null> {
+  /** Demandes en attente de l'identifiant (numero ou adresse), non echues et sans clic : les MAX_RESEND_REQUESTS plus recentes. */
+  private async findPending(id: { kind: 'phone' | 'email'; value: string }): Promise<PendingRow[]> {
     const key = id.kind === 'phone' ? id.value : trialEmailKey(id.value);
-    if (!key) return null;
-    const rows: PendingRow[] = await this.ds.query(
+    if (!key) return [];
+    return this.ds.query(
       `SELECT id, phone, email, email_norm, locale, last_sent_at FROM signup_requests
         WHERE ${id.kind === 'phone' ? 'phone' : 'email_norm'} = $1 AND step = 'email' AND completed_at IS NULL AND expires_at > now()
-        ORDER BY created_at DESC LIMIT 1`,
+        ORDER BY created_at DESC LIMIT ${MAX_RESEND_REQUESTS}`,
       [key],
     );
-    return rows[0] ?? null;
   }
+}
+
+interface LiveRequest {
+  id: string;
+  phone: string;
+  country: string;
+  full_name: string | null;
+  created_at: Date;
+  password_hash: string | null;
+}
+
+/** Echecs du mot de passe de l'inscription avant la revocation du lien de la demande (AUTH-SIGNUP-PASSWORD). */
+export const SIGNUP_PASSWORD_ATTEMPTS = 5;
+/** Demandes vivantes servies par un renvoi (revue A-2). */
+export const MAX_RESEND_REQUESTS = 3;
+
+/**
+ * Numero masque de l'apercu : indicatif, un point par chiffre cache (groupes de 3 depuis la gauche), puis les deux derniers chiffres
+ * (`+237 ••• ••• •01`). Sans indicatif connu du pack : les 3 premiers chiffres.
+ */
+export function maskPhoneForPreview(e164: string, callingCode?: string): string {
+  const digits = e164.replace(/^\+/, '');
+  const cc = callingCode && digits.startsWith(callingCode) ? callingCode : digits.slice(0, 3);
+  const national = digits.slice(cc.length);
+  const dots = '•'.repeat(Math.max(1, national.length - 2)).match(/.{1,3}/g) as string[];
+  dots[dots.length - 1] += national.slice(-2); // les deux derniers chiffres restent d'un bloc (motif du contrat)
+  return `+${cc} ${dots.join(' ')}`;
 }
 
 interface RequestRow {

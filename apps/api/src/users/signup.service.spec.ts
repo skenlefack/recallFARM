@@ -2,7 +2,7 @@ import { AppError } from '../common/errors';
 import * as configModule from '../config';
 import { ParamsService } from '../params/params.service';
 import { RegisterDto } from './signup.dto';
-import { registrationBodyHash, SignupService, uniqueViolationRule } from './signup.service';
+import { maskPhoneForPreview, registrationBodyHash, SignupService, uniqueViolationRule } from './signup.service';
 
 const consents = { cgu_confidentialite: { granted: true, text_version: 'cgu-2026-10' } };
 const dto = (over: Record<string, unknown> = {}): RegisterDto =>
@@ -102,5 +102,21 @@ describe('SignupService : production (f-6, E-3)', () => {
   it('parse refuse en production tant que les textes sont des brouillons', async () => {
     jest.spyOn(configModule, 'config').mockReturnValue({ production: true } as never);
     await expect(service.parse(dto())).rejects.toMatchObject({ response: { error: { details: { rule: 'SIGNUP-LEGAL-DRAFT' } } } });
+  });
+});
+
+describe('maskPhoneForPreview (apercu du lien)', () => {
+  const PATTERN = /^\+[0-9]{1,4} [• ]*•[• ]*[0-9]{2}$/;
+  it('indicatif, un point par chiffre cache (groupes de 3), deux derniers chiffres ; aucun autre chiffre', () => {
+    expect(maskPhoneForPreview('+237690000001', '237')).toBe('+237 ••• ••• •01');
+    for (const [phone, cc] of [['+237690000001', '237'], ['+221771234567', '221'], ['+33612345678', '33'], ['+15551234567', '1']] as const) {
+      const masked = maskPhoneForPreview(phone, cc);
+      expect(masked).toMatch(PATTERN);
+      expect(masked.replace(/\D/g, '')).toBe(`${cc}${phone.slice(-2)}`);
+    }
+  });
+  it('sans indicatif connu : les 3 premiers chiffres ; indicatif qui ne prefixe pas le numero : meme repli', () => {
+    expect(maskPhoneForPreview('+237690000001')).toMatch(PATTERN);
+    expect(maskPhoneForPreview('+237690000001', '99')).toMatch(PATTERN);
   });
 });

@@ -1,11 +1,11 @@
 import { Body, Controller, HttpCode, Post, Req } from '@nestjs/common';
-import { ApiAcceptedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiAcceptedResponse, ApiExtraModels, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { Public } from '../common/auth';
 import { config } from '../config';
 import { IdentifierDto, SentView } from './auth-password.dto';
-import { EmailVerifiedView, LinkTokenDto, RegisterAcceptedView, RegisterDto } from './signup.dto';
+import { EmailVerifiedView, EmailVerifyDto, LinkPreviewView, RegisterAcceptedView, RegisterDto } from './signup.dto';
 import { SignupService } from './signup.service';
 
 /** D-13 : inscription du site par mot de passe et lien e-mail (aucun SMS, aucune session). Contrat : docs/contracts/auth-mot-de-passe.openapi.json. */
@@ -29,9 +29,10 @@ export class SignupController {
   @Post('email/verify')
   @HttpCode(200)
   @ApiOperation({ operationId: 'Auth_verifyEmail', summary: 'Confirmer une adresse par le jeton du lien' })
-  @ApiOkResponse({ type: EmailVerifiedView })
-  verifyEmail(@Body() dto: LinkTokenDto, @Req() req: Request): Promise<EmailVerifiedView> {
-    return this.signup.verifyEmail(dto.token, req.ip);
+  @ApiOkResponse({ description: 'apercu : LinkPreviewView ; confirmer ou refuser : EmailVerifiedView.', type: EmailVerifiedView })
+  @ApiExtraModels(LinkPreviewView)
+  verifyEmail(@Body() dto: EmailVerifyDto, @Req() req: Request): Promise<EmailVerifiedView | LinkPreviewView> {
+    return this.signup.verifyEmail(dto, req.ip);
   }
 
   @Public()

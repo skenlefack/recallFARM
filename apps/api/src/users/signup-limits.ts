@@ -89,4 +89,11 @@ export class SignupLimits {
     const waits = [await this.over('e15m', email, SIGNUP_LIMITS.req_per_email_15m), await this.over('e24h', email, SIGNUP_LIMITS.req_per_email_24h)];
     return waits.every((w) => w === 0);
   }
+
+  /** Lecture sans comptage des deux compteurs d'adresse (meme nombre d'acces Redis qu'un comptage, aucune incrementation). */
+  async touchEmail(emailKey: string): Promise<void> {
+    const email = subjectKey(`reg:email:${emailKey}`);
+    await this.kv.get(`sig:e15m:${email}`);
+    await this.kv.get(`sig:e24h:${email}`);
+  }
 }

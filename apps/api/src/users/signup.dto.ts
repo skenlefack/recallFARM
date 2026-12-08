@@ -73,15 +73,32 @@ export class RegisterAcceptedView {
   @ApiPropertyOptional({ description: 'Hors production seulement (AUTH_DEV_ECHO_LINKS), si un lien a reellement ete emis.' }) dev_link?: string;
 }
 
-export class LinkTokenDto {
+export class EmailVerifyDto {
   @ApiProperty({ pattern: LINK_TOKEN_PATTERN.source, description: '32 octets aleatoires en base64url sans remplissage, lus par la page dans le fragment #t= du lien.' })
   @IsString()
   @Matches(LINK_TOKEN_PATTERN, { message: 'jeton invalide' })
   token: string;
+
+  @ApiProperty({ enum: ['apercu', 'confirmer', 'refuser'], description: 'apercu : sans effet ; confirmer : cree le compte ; refuser : consomme le lien sans rien creer. Obligatoire : un client ne confirme jamais par defaut.' })
+  @IsIn(['apercu', 'confirmer', 'refuser'])
+  action: 'apercu' | 'confirmer' | 'refuser';
+
+  @ApiPropertyOptional({ format: 'password', writeOnly: true, description: "Mot de passe saisi a l'inscription : obligatoire pour confirmer, interdit pour apercu et refuser." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(RAW_PASSWORD_GUARD)
+  password?: string;
+}
+
+export class LinkPreviewView {
+  @ApiProperty({ enum: ['inscription', 'changement_adresse'] }) purpose: 'inscription' | 'changement_adresse';
+  @ApiProperty({ example: '+237 ••• ••• •01', description: 'Indicatif, un point par chiffre cache, puis les deux derniers chiffres.' }) phone_masked: string;
+  @ApiProperty({ type: String, nullable: true, maxLength: 2, description: 'Initiale du nom saisi, ou null.' }) name_initial: string | null;
+  @ApiProperty({ format: 'date-time', description: 'Heure de la demande (UTC).' }) requested_at: string;
 }
 
 export class EmailVerifiedView {
-  @ApiProperty({ enum: ['compte_cree', 'adresse_confirmee'] }) status: 'compte_cree' | 'adresse_confirmee';
+  @ApiProperty({ enum: ['compte_cree', 'adresse_confirmee', 'demande_refusee'] }) status: 'compte_cree' | 'adresse_confirmee' | 'demande_refusee';
   @ApiProperty({ enum: ['essai_demarre', 'essai_deja_utilise', 'essai_indisponible'], nullable: true }) trial: 'essai_demarre' | 'essai_deja_utilise' | 'essai_indisponible' | null;
   @ApiProperty({ type: String, format: 'date', nullable: true, description: 'Dernier jour inclus de l essai (YYYY-MM-DD, fuseau du pays) quand trial = essai_demarre, sinon null.' }) trial_last_day: string | null;
 }

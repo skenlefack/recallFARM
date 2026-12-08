@@ -92,7 +92,9 @@ const form = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const register = (body: Record<string, unknown>, ip = nextIp()) => http.post('/v1/auth/register').set('X-Forwarded-For', ip).send(body);
-const verify = (token: string, ip = nextIp()) => http.post('/v1/auth/email/verify').set('X-Forwarded-For', ip).send({ token });
+/** Confirmer (par defaut avec le mot de passe de l'inscription, PW) ; `act` apercu ou refuser pour les autres actions. */
+const verify = (token: string, ip = nextIp(), password: string | undefined = PW) => http.post('/v1/auth/email/verify').set('X-Forwarded-For', ip).send({ token, action: 'confirmer', password });
+const act = (token: string, action: 'apercu' | 'refuser', ip = nextIp()) => http.post('/v1/auth/email/verify').set('X-Forwarded-For', ip).send({ token, action });
 const resend = (identifier: string, ip = nextIp()) => http.post('/v1/auth/email/resend').set('X-Forwarded-For', ip).send({ identifier });
 const login = (identifier: string, password: string, ip = nextIp()) => http.post('/v1/auth/login').set('X-Forwarded-For', ip).send({ identifier, password });
 const asUser = (access: string) => ({ Authorization: `Bearer ${access}` });
@@ -308,22 +310,21 @@ describe('POST /v1/auth/register', () => {
     expect(limited.body.error.details.retry_after_s).toBeLessThanOrEqual(3600); // reste de la fenetre du budget (f-2) : la cle est posee avec EX 3600
   });
 
-  it('un nouveau register revoque les liens ouverts des autres demandes de la meme adresse (un seul lien vivant)', async () => {
+  it('chaque demande a son propre lien : une nouvelle demande ne revoque jamais celui d une autre, meme pour la meme adresse (A-2)', async () => {
     const email = nextMail();
     const first = await register(form({ email })).expect(202);
-    const second = await register(form({ email: email.replace('@', '+etiquette@') })).expect(202); // meme boite (trialEmailKey)
-    const stale = await verify(tokenOf(first.body.dev_link)).expect(422);
-    expect(stale.body.error).toMatchObject({ code: 'BUSINESS_RULE', details: { rule: 'AUTH-LINK-INVALID' } });
-    await verify(tokenOf(second.body.dev_link)).expect(200);
+    const second = await register(form({ email })).expect(202); // meme adresse
+    expect(await sql(`SELECT 1 FROM auth_link_tokens WHERE purpose = 'email_verify' AND revoked_at IS NULL AND signup_request_id = ANY($1)`, [[first.body.id, second.body.id]])).toHaveLength(2);
+    await verify(tokenOf(first.body.dev_link)).expect(200);
+    await verify(tokenOf(second.body.dev_link)).expect(409); // la boite n'a plus qu'un compte : la seconde creation est refusee, pas le lien
   });
 
-  it('un tiers qui sature les limites ne revoque pas le lien du titulaire (adresse fictive pour la revocation)', async () => {
+  it('au-dela des limites par adresse (3 / 15 min) : 202 silencieux, aucun lien de plus ; les liens deja emis restent vivants', async () => {
     const email = nextMail();
     const owner = await register(form({ email })).expect(202);
-    for (let i = 0; i < 4; i++) await register(form({ email }), nextIp()).expect(202); // au-dela de 3 : silencieux, rien ne part
-    // Le lien de la 2e et 3e demande a revoque le premier ; le DERNIER lien emis (3e demande) reste vivant malgre les 4e et 5e demandes silencieuses.
-    expect(await sql(`SELECT 1 FROM auth_link_tokens WHERE purpose = 'email_verify' AND revoked_at IS NULL AND consumed_at IS NULL AND signup_request_id IN (SELECT id FROM signup_requests WHERE email_norm = $1)`, [email])).toHaveLength(1);
-    expect(owner.body.dev_link).toBeDefined(); // le premier lien a ete emis (puis revoque par la 2e demande legitime)
+    for (let i = 0; i < 4; i++) await register(form({ email }), nextIp()).expect(202);
+    expect(await sql(`SELECT 1 FROM auth_link_tokens WHERE purpose = 'email_verify' AND revoked_at IS NULL AND consumed_at IS NULL AND signup_request_id IN (SELECT id FROM signup_requests WHERE email_norm = $1)`, [email])).toHaveLength(3);
+    expect(owner.body.dev_link).toBeDefined();
   });
 });
 
@@ -429,8 +430,7 @@ describe('POST /v1/auth/email/verify', () => {
   it('deux liens de la meme adresse cliques ensemble : un compte (200) et un 409 SIGNUP-EMAIL-TAKEN, essai de la seconde annule', async () => {
     const email = nextMail();
     const a = await register(form({ email })).expect(202);
-    const b = await register(form({ email })).expect(202); // revoque le lien de a
-    await sql(`UPDATE auth_link_tokens SET revoked_at = NULL WHERE signup_request_id = $1`, [a.body.id]); // deux liens vivants (course)
+    const b = await register(form({ email })).expect(202); // deux liens vivants pour la meme adresse
     const results = await Promise.all([verify(tokenOf(a.body.dev_link)), verify(tokenOf(b.body.dev_link))]);
     expect(results.map((x) => x.status).sort()).toEqual([200, 409]);
     const loser = results.find((x) => x.status === 409)!;
@@ -566,26 +566,32 @@ describe('POST /v1/auth/login : compte du site', () => {
     await login(body.email as string, `${PW}x`).expect(401);
   });
 
-  it('demande en attente : 403 AUTH-EMAIL-UNVERIFIED avec le bon mot de passe, 401 sinon, jamais de session', async () => {
+  it('demande en attente : login ne la voit jamais (B2) : 401 identique avec le bon ou un mauvais mot de passe, comme pour un identifiant inconnu, jamais de session', async () => {
     const body = form();
     await register(body).expect(202);
-    const right = await login(body.email, PW).expect(403);
-    expect(right.body.error).toMatchObject({ code: 'FORBIDDEN', details: { rule: 'AUTH-EMAIL-UNVERIFIED' } });
-    expect(right.body.access_token).toBeUndefined();
-    await login(body.phone, PW).expect(403);
     const [{ n: sessionsBefore }] = await sql(`SELECT count(*)::int AS n FROM refresh_tokens`);
+    const right = await login(body.email, PW).expect(401);
     const wrong = await login(body.email, `${PW}x`).expect(401);
-    expect(wrong.body.error.details.rule).toBe('AUTH-INVALID-CREDENTIALS');
+    const byPhone = await login(body.phone, PW).expect(401);
+    const unknown = await login(nextMail(), PW).expect(401);
+    for (const r of [wrong, byPhone, unknown]) expect(r.body).toEqual(right.body);
+    expect(right.body.error.details.rule).toBe('AUTH-INVALID-CREDENTIALS');
     expect(await sql(`SELECT 1 FROM users WHERE phone = $1`, [body.phone])).toHaveLength(0);
-    expect((await sql(`SELECT count(*)::int AS n FROM refresh_tokens`))[0].n).toBe(sessionsBefore); // aucune session ouverte
+    expect((await sql(`SELECT count(*)::int AS n FROM refresh_tokens`))[0].n).toBe(sessionsBefore);
   });
 
-  it('numero avec plusieurs demandes en attente : haché factice, 401 meme avec un mot de passe juste', async () => {
-    const phone = nextPhone();
-    await register(form({ phone })).expect(202);
-    await register(form({ phone })).expect(202);
-    const r = await login(phone, PW).expect(401);
-    expect(r.body.error.details.rule).toBe('AUTH-INVALID-CREDENTIALS');
+  it('login : un seul calcul scrypt dans tous les cas (hache du compte, sinon hache factice), jamais le hache d une demande', async () => {
+    const hasher = app.get(PasswordHasher) as { verify: (p: string, stored: string | null) => Promise<unknown> };
+    const spy = jest.spyOn(hasher, 'verify');
+    try {
+      const body = form();
+      await register(body).expect(202);
+      await login(body.email, PW).expect(401);
+      expect(spy.mock.calls).toHaveLength(1);
+      expect(spy.mock.calls[0][1]).toBeNull(); // le haché factice sera pris par verify(null) : jamais celui de la demande
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('un compte sans aucune preuve (ni numero ni adresse) : 403 AUTH-EMAIL-UNVERIFIED apres un mot de passe juste', async () => {
@@ -773,5 +779,133 @@ describe('compte du site et numero non prouve (E-1, E-2, Q-MDP-01, Q-BEMDP07-04)
     const o = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone }).expect(200);
     const s = await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone, code: o.body.dev_code }).expect(200);
     expect((await messaging.send({ phone, text: 'Rappel', lang: 'fr', user_id: s.body.user.id, channel: 'sms', template_code: 'rappel_j0' })).status).not.toBe('ignore');
+  });
+});
+
+describe('POST /v1/auth/email/verify : actions apercu, confirmer, refuser (M2, A-1)', () => {
+  const verifyRaw = (payload: Record<string, unknown>, ip = nextIp()) => http.post('/v1/auth/email/verify').set('X-Forwarded-For', ip).send(payload);
+
+  it('apercu : ne consomme rien, rend le numero masque, l initiale et l heure ; le lien reste confirmable', async () => {
+    const body = form({ phone: nextPhone(), full_name: 'awa Mballa' });
+    const r = await register(body).expect(202);
+    const token = tokenOf(r.body.dev_link);
+    const one = await act(token, 'apercu').expect(200);
+    const two = await act(token, 'apercu').expect(200);
+    expect(two.body).toEqual(one.body);
+    expect(Object.keys(one.body).sort()).toEqual(['name_initial', 'phone_masked', 'purpose', 'requested_at']);
+    expect(one.body).toMatchObject({ purpose: 'inscription', name_initial: 'A' });
+    expect(one.body.phone_masked).toMatch(/^\+[0-9]{1,4} [\u2022 ]*\u2022[\u2022 ]*[0-9]{2}$/);
+    expect(one.body.phone_masked.startsWith('+237 ')).toBe(true);
+    expect(one.body.phone_masked.endsWith((body.phone as string).slice(-2))).toBe(true);
+    const shown = (one.body.phone_masked as string).replace(/\D/g, '');
+    expect(shown).toBe(`237${(body.phone as string).slice(-2)}`); // aucun autre chiffre
+    expect(Date.parse(one.body.requested_at)).not.toBeNaN();
+    expect(JSON.stringify(one.body)).not.toContain(body.email as string);
+    expect((await sql(`SELECT consumed_at FROM auth_link_tokens WHERE signup_request_id = $1`, [body.id]))[0].consumed_at).toBeNull();
+    await verify(token).expect(200);
+    const gone = await act(token, 'apercu').expect(422); // lien consomme
+    expect(gone.body.error.details.rule).toBe('AUTH-LINK-INVALID');
+  });
+
+  it('forme : l action est obligatoire ; confirmer exige le mot de passe ; apercu et refuser l interdisent (422)', async () => {
+    const r = await register(form()).expect(202);
+    const token = tokenOf(r.body.dev_link);
+    expect((await verifyRaw({ token }).expect(422)).body.error.fields.action).toBeDefined();
+    expect((await verifyRaw({ token, action: 'detruire' }).expect(422)).body.error.fields.action).toBeDefined();
+    expect((await verifyRaw({ token, action: 'confirmer' }).expect(422)).body.error.fields.password).toBeDefined();
+    expect((await verifyRaw({ token, action: 'apercu', password: PW }).expect(422)).body.error.fields.password).toBeDefined();
+    expect((await verifyRaw({ token, action: 'refuser', password: PW }).expect(422)).body.error.fields.password).toBeDefined();
+    expect((await sql(`SELECT consumed_at FROM auth_link_tokens WHERE signup_request_id = $1`, [r.body.id]))[0].consumed_at).toBeNull();
+  });
+
+  it('confirmer avec un mauvais mot de passe : 403 AUTH-SIGNUP-PASSWORD, lien NON consomme, aucun compte ; la 5e erreur revoque le lien', async () => {
+    const body = form();
+    const r = await register(body).expect(202);
+    const token = tokenOf(r.body.dev_link);
+    const first = await verify(token, nextIp(), 'pas-le-bon-mot-de-passe').expect(403);
+    expect(first.body.error).toMatchObject({ code: 'FORBIDDEN', details: { rule: 'AUTH-SIGNUP-PASSWORD', attempts_left: 4 } });
+    expect(first.body.error.message).toContain('mot de passe choisi');
+    expect(await sql(`SELECT 1 FROM users WHERE phone = $1`, [body.phone])).toHaveLength(0);
+    expect((await sql(`SELECT consumed_at, revoked_at FROM auth_link_tokens WHERE signup_request_id = $1`, [body.id]))[0]).toEqual({ consumed_at: null, revoked_at: null });
+    for (let left = 3; left >= 0; left--) {
+      const e = await verify(token, nextIp(), 'pas-le-bon-mot-de-passe').expect(403);
+      expect(e.body.error.details.attempts_left).toBe(left);
+    }
+    const dead = await verify(token).expect(422); // revoque : meme le bon mot de passe ne sert plus
+    expect(dead.body.error.details.rule).toBe('AUTH-LINK-INVALID');
+  });
+
+  it('refuser : consomme le lien sans rien creer, demande_refusee ; la demande passe expiree ; confirmer ensuite : 422', async () => {
+    const body = form();
+    const r = await register(body).expect(202);
+    const token = tokenOf(r.body.dev_link);
+    const refused = await act(token, 'refuser').expect(200);
+    expect(refused.body).toEqual({ status: 'demande_refusee', trial: null, trial_last_day: null });
+    expect(await sql(`SELECT 1 FROM users WHERE phone = $1`, [body.phone])).toHaveLength(0);
+    expect((await sql(`SELECT step, outcome, password_hash FROM signup_requests WHERE id = $1`, [body.id]))[0]).toEqual({ step: 'expiree', outcome: null, password_hash: null });
+    expect((await verify(token).expect(422)).body.error.details.rule).toBe('AUTH-LINK-INVALID');
+    expect((await act(token, 'refuser').expect(422)).body.error.details.rule).toBe('AUTH-LINK-INVALID');
+  });
+
+  it('occupation de l adresse par un tiers : la victime recoit son propre lien, refuse celui du tiers, s inscrit ; le tiers ne confirme jamais sans le mot de passe de sa demande', async () => {
+    const victimMail = nextMail();
+    // Le tiers s'inscrit avec l'adresse de la victime, son propre numero et son propre mot de passe.
+    const thief = form({ email: victimMail, password: 'mot-de-passe-du-tiers-1' });
+    const t = await register(thief).expect(202);
+    // La victime, qui recoit ce lien dans sa boite : l'apercu montre un numero qui n'est pas le sien ; elle le refuse.
+    const wrongPw = await verify(tokenOf(t.body.dev_link), nextIp(), PW).expect(403); // elle ne connait pas le mot de passe du tiers
+    expect(wrongPw.body.error.details.rule).toBe('AUTH-SIGNUP-PASSWORD');
+    expect(await sql(`SELECT 1 FROM users WHERE lower(email) = $1`, [victimMail])).toHaveLength(0);
+    await act(tokenOf(t.body.dev_link), 'refuser').expect(200);
+    // Puis elle s'inscrit elle-meme : son lien n'a pas ete revoque par le tiers, ni l'inverse.
+    const mine = form({ email: victimMail });
+    const m = await register(mine).expect(202);
+    expect(m.body.dev_link).toBeDefined();
+    const ok = await verify(tokenOf(m.body.dev_link)).expect(200);
+    expect(ok.body.status).toBe('compte_cree');
+  });
+
+  it('un tiers qui connait le numero ne peut pas faire confirmer : sans le jeton ni le mot de passe de la demande, rien', async () => {
+    const victim = form();
+    const r = await register(victim).expect(202);
+    await verify('C'.repeat(43), nextIp(), PW).expect(422); // jeton deviné
+    const probe = await sql(`SELECT 1 FROM users WHERE phone = $1`, [victim.phone]);
+    expect(probe).toHaveLength(0);
+    // Meme avec le jeton, un autre mot de passe (celui d'un tiers qui connait numero et adresse) echoue.
+    await verify(tokenOf(r.body.dev_link), nextIp(), 'mot-de-passe-devine-par-un-tiers').expect(403);
+    expect(await sql(`SELECT 1 FROM users WHERE phone = $1`, [victim.phone])).toHaveLength(0);
+  });
+});
+
+describe('POST /v1/auth/email/resend : un lien par demande vivante (A-2)', () => {
+  it('deux demandes vivantes pour la meme adresse : un lien neuf pour chacune, les anciens revoques, 3 au plus', async () => {
+    const email = nextMail();
+    const a = await register(form({ email })).expect(202);
+    const b = await register(form({ email })).expect(202);
+    await sql(`UPDATE signup_requests SET last_sent_at = now() - interval '2 minutes' WHERE email_norm = $1`, [email]);
+    const r = await resend(email).expect(202);
+    expect(r.body).toMatchObject({ sent: true, retry_after_s: 60 });
+    await flush();
+    const live = await sql(`SELECT signup_request_id FROM auth_link_tokens WHERE purpose = 'email_verify' AND revoked_at IS NULL AND consumed_at IS NULL AND signup_request_id = ANY($1) ORDER BY created_at`, [[a.body.id, b.body.id]]);
+    expect(live.map((l) => l.signup_request_id).sort()).toEqual([a.body.id, b.body.id].sort()); // un lien vivant par demande
+    await verify(tokenOf(a.body.dev_link)).expect(422); // les anciens liens sont revoques
+    await verify(tokenOf(b.body.dev_link)).expect(422);
+    expect((await mails('auth_email_verify')).length).toBeGreaterThanOrEqual(4); // 2 a l'inscription, 2 au renvoi
+    // Chaque nouveau lien exige le mot de passe de SA demande.
+    const links = await sql(`SELECT count(*)::int AS n FROM auth_link_tokens WHERE signup_request_id = ANY($1) AND revoked_at IS NULL AND consumed_at IS NULL`, [[a.body.id, b.body.id]]);
+    expect(links[0].n).toBe(2);
+  });
+
+  it('plus de 3 demandes vivantes : seules les 3 plus recentes recoivent un lien neuf', async () => {
+    const phone = nextPhone();
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await register(form({ phone, email: nextMail() }), nextIp()).expect(202)).body.id);
+    await sql(`INSERT INTO signup_requests (id, body_hash, phone, phone_range, email, email_norm, locale, country, step, expires_at, created_at)
+               VALUES ($1, 'x', $2, $3, 'ancienne@ferme-a.cm', 'ancienne@ferme-a.cm', 'fr', 'CM', 'email', now() + interval '1 hour', now() - interval '1 hour')`, [randomUUID(), phone, phone.slice(0, -3)]);
+    await sql(`UPDATE signup_requests SET last_sent_at = now() - interval '2 minutes' WHERE phone = $1`, [phone]);
+    await resend(phone).expect(202);
+    const sent = await sql(`SELECT r.email FROM auth_link_tokens t JOIN signup_requests r ON r.id = t.signup_request_id WHERE r.phone = $1 AND t.revoked_at IS NULL AND t.consumed_at IS NULL`, [phone]);
+    expect(sent.map((x) => x.email)).not.toContain('ancienne@ferme-a.cm'); // la plus ancienne n'a pas de lien
+    expect(sent).toHaveLength(3);
   });
 });
