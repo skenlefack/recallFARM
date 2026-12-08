@@ -243,6 +243,19 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - **Sauvegardes** : une donnee supprimee ou anonymisee reste dans les sauvegardes pgBackRest jusqu'a leur expiration (35 jours, dossier 15) ; apres
   une restauration, rejouer `RetentionService.purgeExpiredDeletions`.
 
+## Migration DI-EM-01 : index des e-mails de rappel (029; D-14)
+- `outbound_recipient_user_idx (recipient_user_id, channel, queued_at) WHERE recipient_user_id IS NOT NULL` : « dernier e-mail rebondi de ce compte
+  dans les 30 jours » (`contact.usable_email` de `docs/contracts/rappels-email.spec.json`). Sans lui, seul `outbound_recipient_idx` (telephone) existe
+  et la recherche parcourt toute la table.
+- `outbound_alert_channel_idx (alert_event_id, channel) WHERE alert_event_id IS NOT NULL` : idempotence des alertes par (alerte, canal) ; l'idempotence
+  des rappels (`reminder_id, plan_offset, channel`) est couverte par `outbound_reminder_idx` depuis InitSchema. Index non UNIQUE : des doublons anciens
+  ne doivent pas faire echouer une passe ; la garde reste la lecture sous le verrou de la passe.
+- `CREATE INDEX` simple, pas `CONCURRENTLY` (interdit dans la transaction `each` de TypeORM) : quelques centaines de lignes en production, donc
+  construction en millisecondes ; ~330 000 e-mails/mois ensuite (un index de plus par insertion). Une reconstruction sur grosse table se fait a la main en
+  `CONCURRENTLY` (docs/DEPLOIEMENT.md section 5).
+- Preuve : `test/outbound-email-indexes-migration.e2e-spec.ts` (up/down/up, forme des index, EXPLAIN avant/apres sur 300 000 lignes ; `EMAIL_IDX_ROWS=3000000`
+  pour le volume du lot : parcours d'index, cout 17,5 contre 11 054 avant, parcours sequentiel parallele). Le down laisse les lignes intactes.
+
 ## Migrations DI-01 : inscription et essai (026, 027; D-11, ADR-018)
 - Ordre de la liste `MIGRATIONS` : ...022, 025, 026, 027. La 025 (`PasswordAuth`) est deja en production : 026 et 027 s'executent apres elle, dans le meme
   ordre en production et sur une base neuve (A-02 point 10 : pas d'horodatage plus ancien que la derniere migration executee ; test « base de production
