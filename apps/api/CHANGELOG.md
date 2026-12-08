@@ -1,5 +1,29 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
+
+### A verifier avant la mise a jour
+- Migration `1761500000030` (`OutboundMessagesEmailRecipient`) : `outbound_messages.recipient_phone` nullable + CHECK `outbound_messages_phone_chk`. Aucune donnee modifiee.
+  **Mettre 030 en production AVANT le code IN-EM-01bis** (qui ecrit NULL pour les e-mails).
+
+### Retour
+- **Revenir d'abord au code d'avant IN-EM-01bis, puis seulement le down de 030** (sinon chaque envoi d'e-mail echoue sur NOT NULL). Le down copie les `id` des
+  lignes sans numero vers `rf_backup_outbound.email_phone_filled`, y met `'***'`, remet NOT NULL ; il refuse si la copie existe deja. Le up suivant remet NULL.
+- Entite `OutboundMessage.recipient_phone : string | null`.
+
+## Non publie — P1.4-email, DI-EM-01 migration 029 (branche feat/P1.4-email-donnees)
+
+### A verifier avant la mise a jour
+- Migration `1761500000029` (`OutboundMessagesEmailIndexes`) : deux index partiels sur `outbound_messages`, aucune donnee modifiee.
+  `outbound_recipient_user_idx (recipient_user_id, channel, queued_at) WHERE recipient_user_id IS NOT NULL` (dernier rebond d'un compte) et
+  `outbound_alert_channel_idx (alert_event_id, channel) WHERE alert_event_id IS NOT NULL` (idempotence des alertes). L'idempotence des rappels
+  `(reminder_id, plan_offset, channel)` a deja `outbound_reminder_idx` (InitSchema) : rien de neuf.
+- `CREATE INDEX` simple (pas CONCURRENTLY : impossible dans la transaction de la migration) ; la table compte quelques centaines de lignes en
+  production, la construction prend des millisecondes. Apres la creation, un index invalide ou de definition inattendue fait echouer la migration.
+
+### Retour
+- Le down supprime les deux index (`DROP INDEX IF EXISTS`), sans toucher aux lignes.
+
 ## Non publie — P1.4-email IN-EM-01, accuses e-mail et flux Postmark (branche feat/P1.4-email-integrations)
 
 ### Ajoute

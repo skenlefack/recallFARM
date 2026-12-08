@@ -196,7 +196,8 @@ export class OutboundMessage {
   @Column('uuid', { nullable: true }) alert_event_id: string | null;
   @Column('uuid', { nullable: true }) organisation_id: string | null;
   @Column('uuid', { nullable: true }) recipient_user_id: string | null;
-  @Column('text') recipient_phone: string;
+  /** NULL for an e-mail row (D-14, DI-EM-03: no number in the journal of an e-mail); always set for the other channels (CHECK outbound_messages_phone_chk). */
+  @Column('text', { nullable: true }) recipient_phone: string | null;
   @Column('text') channel: string;
   @Column('text') template_code: string;
   @Column('text', { default: 'fr' }) lang: string;

@@ -637,6 +637,26 @@ inaccessible au rôle applicatif (`rf_app`), mais il doit être **vidé après l
 sauvegarde longue durée sans que le propriétaire du produit le sache. Vérifier après reprise : `\dt rf_backup_trial.*` puis supprimer le schéma avec le compte propriétaire
 (`rf_owner`) selon la décision du propriétaire du produit.
 
+### 6.8 Déploiement de P1.4-email : migrations 029 et 030 (D-14, DI-EM-01, DI-EM-03)
+
+- **029** (`OutboundMessagesEmailIndexes`) : deux index partiels sur `outbound_messages`, `CREATE INDEX` simple (quelques centaines de lignes en production :
+  quelques millisecondes). Elle refuse (message nommant l'index) si un index de même nom est invalide ou de définition différente : `DROP INDEX <nom>` puis relancer.
+- **030** (`OutboundMessagesEmailRecipient`) : `outbound_messages.recipient_phone` devient nullable, avec le CHECK `outbound_messages_phone_chk`
+  (`channel = 'email' OR recipient_phone IS NOT NULL`). Aucune ligne n'est modifiée.
+- **Ordre de mise en production : 030 d'abord, le code IN-EM-01bis ensuite** (ce code écrit `recipient_phone` NULL pour les lignes d'e-mail ; sur une colonne
+  encore NOT NULL, chaque envoi d'e-mail échouerait). `migrate` s'exécute avant l'API : déployer l'image qui contient 030 et IN-EM-01bis ensemble convient.
+- **Retour, dans CET ordre** : 1) revenir au code (image) d'AVANT IN-EM-01bis ; 2) PUIS seulement `npm run migration:revert` pour 030 (puis pour 029 si voulu).
+  Dans l'autre ordre, le code écrirait NULL dans une colonne redevenue NOT NULL.
+- Le down de 030 copie les `id` des lignes sans numéro vers `rf_backup_outbound.email_phone_filled`, y écrit `'***'` (marqueur d'anonymisation de la conservation ;
+  aucun numéro n'est recopié depuis `users`), supprime le CHECK et remet NOT NULL. Il **refuse** (rien n'est modifié) si cette copie existe déjà. Le up suivant remet
+  NULL pour les `id` de la copie qui valent encore `'***'` sur le canal e-mail, puis supprime la copie et le schéma. Contrôle avant un retour :
+
+```bash
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml exec -T postgres sh -c   'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"    -c "SELECT to_regclass('"'"'rf_backup_outbound.email_phone_filled'"'"')"'
+```
+
+(vide : le retour peut se faire ; non vide : une copie d'un retour précédent est restée, voir le message du down.)
+
 ## 7. Supervision et alertes
 - Pile Prometheus + Alertmanager + Grafana + Loki : `make obs-min` (VM de 2 Go) ou `make obs`
   (`infra/observability/README.md`) ; 32 regles d'alerte testees (dossier 15 §2 et §8) ; ADR-009.
