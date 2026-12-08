@@ -109,6 +109,10 @@ const Map<String, String> kAccessStringsFr = {
   'delete_scheduled': 'Suppression programmée. Vous pouvez l\'annuler pendant 30 jours.',
   'delete_password_wrong': 'Mot de passe incorrect.',
   // E20 — filters by subject and by disease
+  // B1 — sign-out with entries held while read-only
+  'logout_held_one': '1 saisie en attente de paiement sera effacée de ce téléphone.',
+  'logout_held_many': '{n} saisies en attente de paiement seront effacées de ce téléphone.',
+  'logout_held_cta': 'Effacer et me déconnecter',
   'filter_all': 'Tous',
   'filter_disease': 'Maladie',
   'filter_no_match': 'Rien pour ce filtre.',
@@ -220,6 +224,9 @@ const Map<String, String> kAccessStringsEn = {
   'delete_with_password': 'Enter your password to confirm.',
   'delete_scheduled': 'Deletion scheduled. You can cancel it for 30 days.',
   'delete_password_wrong': 'Wrong password.',
+  'logout_held_one': '1 entry waiting for payment will be erased from this phone.',
+  'logout_held_many': '{n} entries waiting for payment will be erased from this phone.',
+  'logout_held_cta': 'Erase and sign out',
   'filter_all': 'All',
   'filter_disease': 'Disease',
   'filter_no_match': 'Nothing for this filter.',

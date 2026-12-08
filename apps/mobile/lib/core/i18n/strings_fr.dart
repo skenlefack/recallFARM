@@ -599,6 +599,8 @@ const Map<String, String> kStringsFr = {
   'notifications_desc': 'Rappels J-7, J-1, jour J et J+3 à 8 h, même sans réseau.',
   'account': 'Compte',
   'logout': 'Se déconnecter',
+  'held_sync_one': '1 saisie attend le paiement.',
+  'held_sync_many': '{n} saisies attendent le paiement.',
   'logout_confirm': 'Les données locales seront effacées de ce téléphone.',
   'logout_pending_warning': '{n} saisies ne sont pas encore synchronisées et seront perdues. Synchronisez d\'abord.',
   'health_stock': 'Stocks',

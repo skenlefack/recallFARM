@@ -320,6 +320,8 @@ const Map<String, String> kStringsEn = {
   'my_data': 'My data',
   'settings': 'Settings',
   'language': 'Language',
+  'held_sync_one': '1 entry is waiting for payment.',
+  'held_sync_many': '{n} entries are waiting for payment.',
   'logout': 'Log out',
   // Added for parity with strings_fr.dart (test/core/i18n_parity_test.dart).
   'ok': 'OK',

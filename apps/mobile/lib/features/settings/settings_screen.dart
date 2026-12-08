@@ -11,6 +11,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../access/access_strings.dart';
 import '../access/account_security.dart';
 import '../access/held_entries_panel.dart';
 import '../onboarding/consent_strings.dart';
@@ -190,25 +191,60 @@ class SettingsScreen extends ConsumerWidget {
     }
   }
 
+  /// Sign-out (revue B1): entries not accepted by the server are counted (pending + held while read-only). Held
+  /// entries are erased only after an explicit confirmation ([AppSession.signOutDiscardingHeld]); the rights are
+  /// erased only after a successful sign-out (a refused sign-out keeps the session and its rights).
   Future<void> _logout(BuildContext context, WidgetRef ref) async {
     final session = ref.read(sessionProvider);
     final ent = ref.read(entitlementsProvider);
-    final pending = ref.read(syncEngineProvider).pending;
+    final sync = ref.read(syncEngineProvider);
     final router = GoRouter.of(context);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(c.tr('logout')),
-        content: Text(pending > 0 ? c.tr('logout_pending_warning', {'n': pending}) : c.tr('logout_confirm')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(c.tr('cancel'))),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: Text(c.tr('logout'))),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    final held = sync.held;
+    final pending = sync.pending;
+    final ok = await _confirmLogout(context, pending: pending, held: held);
+    if (ok != true || !context.mounted) return;
+    try {
+      if (held > 0) {
+        await session.signOutDiscardingHeld();
+      } else {
+        await session.signOut();
+      }
+    } on HeldEntriesNotDiscarded catch (e) {
+      // Entries were held between the dialog and the sign-out: ask again with their number.
+      if (!context.mounted) return;
+      final again = await _confirmLogout(context, pending: 0, held: e.count);
+      if (again != true) return;
+      await session.signOutDiscardingHeld();
+    }
     await ent.clear();
-    await session.signOut();
     router.go('/onboarding/speculation');
   }
+
+  Future<bool?> _confirmLogout(BuildContext context, {required int pending, required int held}) => showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(c.tr('logout')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (held > 0)
+                Text(
+                  held == 1 ? c.trM('logout_held_one') : c.trM('logout_held_many', {'n': held}),
+                  style: RfType.body(size: 14, weight: FontWeight.w600, color: RfColors.coral),
+                ),
+              if (held > 0) const SizedBox(height: 8),
+              Text(pending > 0 ? c.tr('logout_pending_warning', {'n': pending}) : c.tr('logout_confirm')),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(c.tr('cancel'))),
+            TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(held > 0 ? c.trM('logout_held_cta') : c.tr('logout'),
+                  style: TextStyle(color: held > 0 ? RfColors.coral : null)),
+            ),
+          ],
+        ),
+      );
 }
