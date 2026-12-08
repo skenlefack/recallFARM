@@ -139,14 +139,44 @@ export interface SmsSpec {
   /** Mapping of an inbound SMS (POST, or GET with query parameters, to /v1/connectors/:name/sms). */
   inbound?: { from: JsonPath; text: JsonPath };
   /** Mapping of a delivery report (POST or GET /v1/connectors/:name/dlr; WhatsApp: ?channel=whatsapp). */
-  dlr?: { ref: JsonPath; status: JsonPath; status_map: Record<string, 'delivre' | 'echoue' | 'envoye'>; error?: JsonPath };
+  dlr?: DlrSpec<PhoneDeliveryStatus>;
+}
+
+/** Statuses a delivery report may write on a journaled SMS or WhatsApp message. */
+export type PhoneDeliveryStatus = 'delivre' | 'echoue' | 'envoye';
+/**
+ * Statuses a delivery report may write on a journaled e-mail: `rebondi` is a definitive bounce (dead or refused address, complaint),
+ * final; the address is no longer usable for 30 days (docs/contracts/rappels-email.spec.json `contact.usable_email`).
+ */
+export type EmailDeliveryStatus = PhoneDeliveryStatus | 'rebondi';
+
+/**
+ * Mapping of a delivery report (ADR-002). `ref`: provider reference (or our message id) of the message. `status`: one path, or a list
+ * read in order where the first non-empty value wins (e.g. a bounce type, else the event type). Unlisted values are acknowledged and
+ * ignored. `error`: path of a short code kept on the row of a failure or a bounce.
+ */
+export interface DlrSpec<S extends string = EmailDeliveryStatus> {
+  ref: JsonPath;
+  status: JsonPath | JsonPath[];
+  status_map: Record<string, S>;
+  error?: JsonPath;
+}
+
+/**
+ * Message stream chosen by template code (e.g. a provider stream for reminders apart from authentication e-mails), sent as
+ * {{stream}}. Values are stream names or `${env:NAME}`; a template code not listed takes `default`. Template codes are generic message
+ * codes (`rappel_email`, `otp_email`), never a country.
+ */
+export interface EmailStreamsSpec {
+  default: string;
+  by_template?: Record<string, string>;
 }
 
 /**
  * E-mail channel of a connector (ADR-002): same request model, retry policy and refusal reading as `sms.send`
  * (`result.ref`, `result.error_code`, `result.error_message_paths`, `retry`, `unknown_http`); `segments`, `cost_minor`
  * and `currency` are refused (no per-part billing for an e-mail). Template variables: {{to}} (address), {{subject}},
- * {{text}} (all three required in what is sent), {{from}} and {{message_id}}; `retry` needs `idempotent: true`. The code
+ * {{text}} (all three required in what is sent), {{from}}, {{message_id}} and {{stream}} (`streams`); `retry` needs `idempotent: true`. The code
  * knows only "email", never a provider.
  */
 export interface EmailSpec {
@@ -158,6 +188,10 @@ export interface EmailSpec {
    * (an e-mail retried without it can arrive twice). Postmark documents none: no retry.
    */
   idempotent?: boolean;
+  /** Stream of each message, by template code ({{stream}}); see EmailStreamsSpec. */
+  streams?: EmailStreamsSpec;
+  /** Mapping of a delivery report (POST /v1/connectors/:name/dlr?channel=email); `rebondi` allowed. */
+  dlr?: DlrSpec<EmailDeliveryStatus>;
 }
 
 /** Scalar value written for {{continue}} in a USSD response (e.g. true/false, "CON"/"END", "FC"/"FB"). */

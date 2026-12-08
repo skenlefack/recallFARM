@@ -129,9 +129,41 @@ function checkMessaging(s: ConnectorSpec['sms'], where: string, c: ConnectorSpec
     if (!ISO4217.test(s.cost.currency ?? '')) errs.push(`${where}.cost.currency: code ISO 4217`);
   }
   if (s.inbound && (typeof s.inbound.from !== 'string' || typeof s.inbound.text !== 'string')) errs.push(`${where}.inbound: from et text requis`);
-  if (s.dlr) {
-    if (typeof s.dlr.ref !== 'string' || typeof s.dlr.status !== 'string') errs.push(`${where}.dlr: ref et status requis`);
-    checkStatusMap(s.dlr.status_map, ['delivre', 'echoue', 'envoye'], `${where}.dlr.status_map`, errs);
+  if (s.dlr !== undefined) checkDlr(s.dlr, PHONE_DLR_STATUSES, `${where}.dlr`, errs);
+}
+
+/** Statuses a delivery report may write: SMS and WhatsApp, and the e-mail (plus `rebondi`, a definitive bounce). */
+const PHONE_DLR_STATUSES = ['delivre', 'echoue', 'envoye'];
+const EMAIL_DLR_STATUSES = [...PHONE_DLR_STATUSES, 'rebondi'];
+
+/** Delivery report mapping: reference path, status path or list of paths (first non-empty wins), status table, error path. */
+function checkDlr(d: unknown, allowed: string[], where: string, errs: string[]) {
+  if (!isObj(d)) return void errs.push(`${where}: objet attendu`);
+  const statusOk = (typeof d.status === 'string' && d.status.length > 0) || isPathList(d.status);
+  if (typeof d.ref !== 'string' || !d.ref || !statusOk) errs.push(`${where}: ref et status requis (status : chemin texte ou liste de 1 a 10 chemins texte)`);
+  if (d.error !== undefined && typeof d.error !== 'string') errs.push(`${where}.error: chemin texte attendu`);
+  checkStatusMap(d.status_map, allowed, `${where}.status_map`, errs);
+}
+
+const TEMPLATE_CODE = /^[a-z0-9_]{2,40}$/;
+const isStreamValue = (v: unknown) => typeof v === 'string' && v.length >= 1 && v.length <= 100;
+
+/** Streams by template code ({{stream}}): a default, codes of templates, values of 1 to 100 characters (literal or ${env:}). */
+function checkStreams(e: NonNullable<ConnectorSpec['email']>, where: string, errs: string[]) {
+  const sends = isObj(e.send) && emitsVar(e.send, 'stream');
+  if (e.streams === undefined) {
+    if (sends) errs.push(`${where}.send: {{stream}} demande email.streams.default`);
+    return;
+  }
+  if (!isObj(e.streams)) return void errs.push(`${where}.streams: objet { default, by_template } attendu`);
+  if (!sends) errs.push(`${where}.streams: {{stream}} absent de ce qui est envoye`);
+  if (!isStreamValue(e.streams.default)) errs.push(`${where}.streams.default: texte de 1 a 100 caracteres`);
+  const by = e.streams.by_template;
+  if (by === undefined) return;
+  if (!isObj(by)) return void errs.push(`${where}.streams.by_template: objet { code: flux } attendu`);
+  for (const [code, stream] of Object.entries(by)) {
+    if (!TEMPLATE_CODE.test(code)) errs.push(`${where}.streams.by_template.${code}: code de gabarit invalide`);
+    else if (!isStreamValue(stream)) errs.push(`${where}.streams.by_template.${code}: texte de 1 a 100 caracteres`);
   }
 }
 
@@ -150,6 +182,8 @@ function checkEmail(e: ConnectorSpec['email'], where: string, c: ConnectorSpec, 
       errs.push(`${where}.send.retry: refuse sans "idempotent": true (le fournisseur doit dedoublonner sur {{message_id}}, a verifier dans sa documentation)`);
   }
   if (e.idempotent !== undefined && typeof e.idempotent !== 'boolean') errs.push(`${where}.idempotent: booleen attendu`);
+  checkStreams(e, where, errs);
+  if (e.dlr !== undefined) checkDlr(e.dlr, EMAIL_DLR_STATUSES, `${where}.dlr`, errs);
   if (e.from !== undefined && !isEmailAddress(e.from)) errs.push(`${where}.from: adresse e-mail simple attendue (ex. no-reply@domaine.tld)`);
 }
 
@@ -267,7 +301,7 @@ export function validateProvidersConfig(cfg: unknown): string[] {
     checkEmail(c.email, `${w}.email`, c, errs);
     if (c.ussd !== undefined) checkUssd(c.ussd, w, errs);
     if (c.payment !== undefined) checkPayment(c.payment, w, c, errs);
-    const receives = !!(c.payment || c.ussd || c.sms?.inbound || c.sms?.dlr || c.whatsapp?.inbound || c.whatsapp?.dlr);
+    const receives = !!(c.payment || c.ussd || c.sms?.inbound || c.sms?.dlr || c.whatsapp?.inbound || c.whatsapp?.dlr || (isObj(c.email) && c.email.dlr));
     if (receives && (!c.inbound_auth || c.inbound_auth.type === 'none'))
       errs.push(`${w}.inbound_auth: obligatoire des que le connecteur recoit des appels (sms, dlr, ussd, paiement)`);
   }

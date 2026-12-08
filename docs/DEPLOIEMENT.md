@@ -727,6 +727,46 @@ considérer son adresse comme fiable.
 **Retour arrière** : `EMAIL_PROVIDER=simulator` (ou retirer la variable) puis `docker compose up -d api` ; les adresses données restent en
 base sans effet tant que personne ne demande `channel: email`.
 
+#### 8.1.1 Flux Postmark des rappels et webhook des accusés (D-14, IN-EM-01) — à faire par l'exploitant
+Les rappels et les alertes partent sur un **flux Postmark à part** (`POSTMARK_REMINDER_STREAM`) ; les codes et liens de connexion restent
+sur `outbound` : un pic ou des rebonds de rappels ne dégradent jamais la délivrabilité des liens de connexion. Postmark nous dit par webhook
+si un e-mail est remis, rebondi ou refusé : la ligne `outbound_messages` passe à `delivre`, `rebondi` ou `echoue` (`rebondi` = adresse morte
+ou plainte : plus d'e-mail de rappel vers ce compte pendant 30 jours). Cette configuration n'envoie aucun rappel par elle-même (ordonnanceur :
+IN-EM-02 ; aucun rappel par e-mail en production avant SEC-EM-01, BE-EM-03 et la décision Q-D14-04).
+
+1. **Flux chez Postmark** : Servers > (serveur RecallFarm) > Message Streams > Create message stream, type **Transactional**
+   (pas Broadcasts), ID `rappels` (l'ID ne se change plus après création ; 10 flux au plus par serveur).
+2. **Variables** dans `infra/providers/connectors.env` (`chmod 600`, jamais dans `.env`) :
+   ```bash
+   POSTMARK_REMINDER_STREAM=rappels                    # l'ID du flux de l'étape 1 (pas un secret)
+   POSTMARK_WEBHOOK_TOKEN=<sortie de : openssl rand -hex 32>   # secret, 64 caractères
+   ```
+3. **Connecteur** : remplacer le bloc `connectors.postmark` de `providers.json` par le `descriptor` de `infra/providers/modeles/postmark.json`
+   **1.1.0** (il ajoute `inbound_auth`, `email.streams`, `email.dlr` et `MessageStream: "{{stream}}"`). L'API refuse de démarrer si
+   `POSTMARK_REMINDER_STREAM` ou `POSTMARK_WEBHOOK_TOKEN` manque (message en français, nom de la variable seulement).
+4. **Redémarrer** : `docker compose up -d api`.
+5. **Webhooks chez Postmark**, une fois **pour chaque flux** (`outbound` ET `rappels` : un webhook appartient à un seul flux) :
+   Message Streams > (flux) > Webhooks > Add webhook :
+   - URL : `https://<domaine de l'API>/v1/connectors/postmark/dlr?channel=email` (HTTPS seulement) ;
+   - « Add custom header » : nom `X-RecallFarm-Webhook-Token`, valeur = `POSTMARK_WEBHOOK_TOKEN` (Postmark ne signe pas ses
+     webhooks : ce jeton, comparé en temps constant, est la seule preuve que l'appel vient de Postmark) ;
+   - événements : **Delivery**, **Bounce**, **Spam Complaint** seulement (pas Open, Click, Subscription Change).
+6. **Vérifier** : bouton « Send test » du webhook (le message d'essai n'existe pas chez nous : réponse 200 `applied: false`, rien écrit) ;
+   `docker compose logs api | grep "appel entrant refuse"` ne doit rien montrer (sinon le jeton diffère : un 401 n'est **jamais** retenté
+   par Postmark, les accusés seraient perdus). Après les premiers vrais envois, en lecture seule :
+   ```sql
+   SELECT template_code, status, error_code, count(*) FROM outbound_messages
+    WHERE channel = 'email' AND queued_at > now() - interval '24 hours' GROUP BY 1, 2, 3 ORDER BY 1, 2;
+   ```
+   Dans l'activité Postmark, un rappel apparaît sous le flux `rappels`, un code de connexion sous `outbound`.
+7. **Rotation du jeton de webhook** : nouvelle valeur dans `connectors.env`, `docker compose up -d api`, puis tout de suite la même valeur
+   dans l'en-tête des deux webhooks chez Postmark (entre les deux, les accusés reçoivent 401 et sont perdus : faire la rotation hors des
+   heures d'envoi des rappels).
+
+**Retour arrière** : remettre le bloc `connectors.postmark` du modèle 1.0.0 (`git show <tag précédent>:infra/providers/modeles/postmark.json`)
+puis `docker compose up -d api` : tout repart sur `outbound`, les accusés reçoivent 404 (Postmark ne les retente pas) ; supprimer les webhooks
+chez Postmark. Les statuts déjà écrits restent dans `outbound_messages`.
+
 ### 8.2 Mot de passe des administrateurs (D-13, ADR-020) : lien d'exploitation puis coupure du code par e-mail
 La console se connecte par **numéro ou adresse + mot de passe** (`POST /v1/auth/login`). Les deux comptes `platform_admin` n'ont pas encore de
 mot de passe : l'exploitant leur remet **un lien à usage unique** avec `accounts:password-link` (aucun e-mail ni SMS nécessaire, donc utilisable

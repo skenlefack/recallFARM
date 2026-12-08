@@ -68,6 +68,90 @@ void main() {
     });
   });
 
+  // Rule 6 revised (D-14, MP-EM-01): `plan` names `base_plan` or carries its own object; `contact` may be absent.
+  group('delivery_plan', () {
+    final dp = vectors['delivery_plan'] as Map<String, dynamic>;
+    final dpCases = (dp['cases'] as List).cast<Map<String, dynamic>>();
+    test('has the 11 cases of the architect', () => expect(dpCases, hasLength(11)));
+    for (final c in dpCases) {
+      test(c['name'] as String, () {
+        final plan = c['plan'] == 'base_plan' ? dp['base_plan'] : c['plan'];
+        final contact = c['contact'];
+        final slots = ReminderEngine.notificationPlan(
+          dueDate: c['reminder_due_date'] as String,
+          reminderPlan: Map<String, dynamic>.from(plan as Map),
+          entitlements: (c['entitlements'] as List).cast<String>(),
+          contact: contact is Map ? ReminderContact.fromJson(Map<String, dynamic>.from(contact)) : null,
+        );
+        expect(slots.map((s) => s.toJson()).toList(),
+            (c['expected'] as List).map((x) => Map<String, dynamic>.from(x as Map)).toList());
+      });
+    }
+  });
+
+  group('rule 6 revised (D-14, MP-EM-01): branches outside the shared vectors', () {
+    const due = '2026-03-10';
+    List<Map<String, dynamic>> run(Map<String, dynamic> plan, List<String> ent, [ReminderContact? contact]) =>
+        ReminderEngine.notificationPlan(dueDate: due, reminderPlan: plan, entitlements: ent, contact: contact)
+            .map((s) => s.toJson())
+            .toList();
+
+    test('sms with rappels_sms, whatsapp with rappels_whatsapp, both with the wildcard; app always at the head', () {
+      final plan = <String, dynamic>{
+        'offsets_days': [0, -7, 3],
+        'channels': {'-7': ['app', 'sms'], '0': ['sms'], '3': ['whatsapp']},
+      };
+      List<Object?> ch(List<String> ent) => run(plan, ent).map((s) => s['channels']).toList();
+      expect(ch(['rappels_sms']), [['app', 'sms'], ['app', 'sms'], ['app']]);
+      expect(ch(['rappels_whatsapp']), [['app'], ['app'], ['app', 'whatsapp']]);
+      expect(ch(['*']), [['app', 'sms'], ['app', 'sms'], ['app', 'whatsapp']]);
+    });
+
+    test('a contact without email_verified never allows the e-mail; fromJson reads only a true boolean', () {
+      final plan = <String, dynamic>{'offsets_days': [0], 'channels': {'0': ['email']}, 'channel_priority': ['email']};
+      expect(run(plan, ['*'], const ReminderContact()), [
+        {'offset': 0, 'send_date': due, 'channels': ['app']},
+      ]);
+      expect(ReminderContact.fromJson(const {}).emailVerified, isFalse);
+      expect(ReminderContact.fromJson(const {'email_verified': 'true'}).emailVerified, isFalse);
+      expect(ReminderContact.fromJson(const {'email_verified': true}).emailVerified, isTrue);
+    });
+
+    test('offsets_days or channels that are not of the expected type produce no crash', () {
+      expect(run(<String, dynamic>{'offsets_days': 'x', 'channels': []}, const []), isEmpty);
+      expect(run(<String, dynamic>{'channels': {'0': ['sms']}}, const ['*']), isEmpty);
+      expect(run(<String, dynamic>{'offsets_days': [0], 'channels': ['sms']}, const ['*']), [
+        {'offset': 0, 'send_date': due, 'channels': ['app']},
+      ]);
+      // 1.0 is a JSON integer (Number.isInteger(1) in TS): kept as offset 1, then deduplicated with 1.
+      expect(run(<String, dynamic>{'offsets_days': [1.0, 1], 'channels': {}}, const []), [
+        {'offset': 1, 'send_date': '2026-03-11', 'channels': ['app']},
+      ]);
+    });
+
+    test('non-text channel values are ignored; an empty priority after reduction is absent', () {
+      final plan = <String, dynamic>{
+        'offsets_days': [0],
+        'channels': {'0': [3, 'sms', null, 'email']},
+        'channel_priority': ['fax', 7],
+      };
+      expect(run(plan, ['rappels_sms'], const ReminderContact(emailVerified: true)), [
+        {'offset': 0, 'send_date': due, 'channels': ['app', 'sms', 'email']},
+      ]);
+    });
+
+    test('a declared channel outside the priority leaves first, before the head of the chain', () {
+      final plan = <String, dynamic>{
+        'offsets_days': [0],
+        'channels': {'0': ['sms', 'whatsapp', 'email']},
+        'channel_priority': ['email', 'sms', 'email'],
+      };
+      expect(run(plan, ['*'], const ReminderContact(emailVerified: true)), [
+        {'offset': 0, 'send_date': due, 'channels': ['app', 'whatsapp', 'email'], 'fallback': ['sms']},
+      ]);
+    });
+  });
+
   test('manual reminder from an off-protocol act with next_due', () {
     final out = ReminderEngine.compute(
       protocol: const {'reference': 'birth_date', 'steps': <Map<String, dynamic>>[]},

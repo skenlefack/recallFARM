@@ -83,6 +83,18 @@ describe('vectors/reminders.json', () => {
     expect(notificationPlan(plan, np.reminder_due_date, np.entitlements)).toEqual(np.expected);
     expect(notificationPlan(plan, np.reminder_due_date, [])).toEqual(np.expected_without_sms);
   });
+
+  // Rule 6 revised (D-14, MP-EM-01): `plan` names `base_plan` or carries its own object; `contact` may be absent.
+  describe('delivery_plan', () => {
+    const dp = v.delivery_plan;
+    it('has the 11 cases of the architect', () => expect(dp.cases).toHaveLength(11));
+    for (const c of dp.cases as any[]) {
+      it(c.name, () => {
+        const plan = (c.plan === 'base_plan' ? dp.base_plan : c.plan) as ReminderPlan;
+        expect(notificationPlan(plan, c.reminder_due_date, c.entitlements, c.contact)).toEqual(c.expected);
+      });
+    }
+  });
 });
 
 describe('expression evaluator extras', () => {

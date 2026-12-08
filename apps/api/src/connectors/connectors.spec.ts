@@ -41,6 +41,8 @@ const ENV = {
   OPERATEUR_CLIENT_SECRET: 'csecret',
   OPERATEUR_WEBHOOK_SECRET: 'whsecret',
   POSTMARK_SERVER_TOKEN: 'pm-token-factice',
+  POSTMARK_WEBHOOK_TOKEN: 'pm-webhook-token-factice-00000000000',
+  POSTMARK_REMINDER_STREAM: 'rappels',
 };
 
 describe('template helpers', () => {

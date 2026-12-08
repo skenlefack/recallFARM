@@ -4311,7 +4311,7 @@
         "type": "object"
       },
       "EmailUnverifiedErrorView": {
-        "description": "Mot de passe juste mais inscription pas encore confirmee : proposer POST /v1/auth/email/resend.",
+        "description": "Mot de passe juste d un compte EXISTANT dont ni email_verified_at ni phone_verified_at n est pose (cas d exploitation, D-13 : compte de plateforme sans attestation du numero). Jamais rendu pour une demande d inscription en attente (revue B2). Le site (WEB-MDP-02) affiche « Ce compte n est pas encore confirme. Utilisez le lien recu par e-mail ou contactez le support. » sans bouton de renvoi lie a l identifiant tape.",
         "properties": {
           "error": {
             "properties": {
@@ -5189,7 +5189,7 @@
         "type": "object"
       },
       "LinkInvalidErrorView": {
-        "description": "Une seule regle pour un lien inconnu, expire, deja utilise ou revoque. Message : « Ce lien n est plus valable. Demandez-en un nouveau. »",
+        "description": "Une seule regle pour un lien inconnu, expire, deja utilise ou revoque. Message : « Ce lien n est plus valable. Si vous avez deja confirme, connectez-vous. Sinon, demandez-en un nouveau. »",
         "properties": {
           "error": {
             "properties": {
@@ -11842,7 +11842,7 @@
                 }
               }
             },
-            "description": "Seulement apres un mot de passe juste : inscription non confirmee ou compte inactif."
+            "description": "Seulement apres un mot de passe juste d un compte EXISTANT : compte inactif, ou compte dont ni l adresse ni le numero n est prouve (cas d exploitation : compte de plateforme sans --attest-phone). Jamais pour une demande d inscription en attente (toujours 401)."
           },
           "422": {
             "content": {
@@ -12236,7 +12236,8 @@
             "schema": {
               "enum": [
                 "sms",
-                "whatsapp"
+                "whatsapp",
+                "email"
               ],
               "type": "string"
             }
@@ -12270,7 +12271,8 @@
             "schema": {
               "enum": [
                 "sms",
-                "whatsapp"
+                "whatsapp",
+                "email"
               ],
               "type": "string"
             }
@@ -12292,7 +12294,7 @@
             "description": ""
           }
         },
-        "summary": "Accuse de reception d’un SMS ou d’un message WhatsApp (?channel=whatsapp)",
+        "summary": "Accuse de reception d’un SMS, d’un message WhatsApp (?channel=whatsapp) ou d’un e-mail (?channel=email : remis, rebondi, echoue)",
         "tags": [
           "connectors"
         ]
