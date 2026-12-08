@@ -557,3 +557,23 @@ test('accuse d affichage du preavis : POST /v1/me/purge-notice/seen, 204 toujour
   assert.match(rows.find((l) => l.startsWith('| ME-04 |')), /X-RF-Replay/);
 });
 
+test('inscription fermee (Q-WEB-MDP-12, PO) : signup_open dans GET /v1/countries, page « L inscription ouvre bientot » avec formulaire de rappel, register 422 SIGNUP-CLOSED', () => {
+  const c = schema('CountriesView');
+  assert.ok(S.CountriesView.required.includes('signup_open'));
+  assert.deepEqual(V.errors({ data: [], signup_open: false }, c), []);
+  assert.equal(V.valid({ data: [] }, c), false, 'signup_open obligatoire');
+  assert.match(F.paths['/v1/countries'].get.description, /signup_open/);
+  const pc = F['x-public-page'].signup_closed;
+  assert.match(pc, /L'inscription ouvre bientot/);
+  assert.match(pc, /POST \/v1\/leads/);
+  assert.match(pc, /SIGNUP-CLOSED/);
+  const A2 = readJson('docs/contracts/auth-mot-de-passe.openapi.json');
+  const reg = A2.paths['/v1/auth/register'].post;
+  const refs = JSON.stringify(reg.responses['422']);
+  assert.match(refs, /SignupClosedErrorView/);
+  assert.equal(A2.components.schemas.SignupClosedErrorView.properties.error.properties.details.properties.rule.const, 'SIGNUP-CLOSED');
+  assert.match(A2.components.schemas.SignupClosedErrorView.description, /AVANT la validation, tout compteur et tout hachage/);
+  assert.match(reg.description, /pour TOUT corps/);
+  assert.equal(reg.responses['503'], undefined, 'aucun code nouveau');
+});
+
