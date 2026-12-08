@@ -52,6 +52,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: bash infra/scripts/test-image-build-old-snapshot.sh
       - run: bash infra/scripts/test-collation-guard.sh
+      - run: bash infra/deploy/infomaniak/test-build-env.sh
+      - run: bash infra/deploy/infomaniak/test-pin-deployed-tag.sh
       - run: bash infra/scripts/test-migration-path-a.sh
       - run: bash infra/scripts/test-image-upgrade.sh
 
