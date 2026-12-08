@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../access/access.dart';
+import '../access/access_strings.dart';
+import 'subject_actions.dart';
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
@@ -86,10 +88,26 @@ class BatchDetailScreen extends ConsumerWidget {
                       b.attributes['strain'].toString(),
                     context.tr('week_n', {'n': b.ageDays() ~/ 7 + 1}),
                   ].where((e) => e.isNotEmpty).join(' · '),
-                  trailing: IconButton(
-                    tooltip: context.tr('edit'),
-                    icon: const Icon(Icons.edit_outlined, color: RfColors.textMuted),
-                    onPressed: locked ? null : () => context.push('/livestock/add/batch?id=${b.id}'),
+                  // E14: « Modifier » and « Archiver » (EF-CHE-01), both entries (locked in read-only).
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: context.tr('edit'),
+                        icon: const Icon(Icons.edit_outlined, color: RfColors.textMuted),
+                        onPressed: locked ? null : () => context.push('/livestock/add/batch?id=${b.id}'),
+                      ),
+                      if (b.status != kBatchArchivedStatus)
+                        PopupMenuButton<String>(
+                          tooltip: context.tr('more_options'),
+                          enabled: !locked,
+                          icon: const Icon(Icons.more_vert, color: RfColors.textMuted),
+                          onSelected: (v) {
+                            if (v == 'archive') archiveBatch(context, ref, b);
+                          },
+                          itemBuilder: (c) => [PopupMenuItem(value: 'archive', child: Text(c.trM('archive_cta')))],
+                        ),
+                    ],
                   ),
                 ),
                 Expanded(

@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../access/access.dart';
+import '../access/access_strings.dart';
+import '../livestock/subject_actions.dart';
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../../core/data/species.dart';
@@ -95,7 +97,8 @@ class DogProfileScreen extends ConsumerWidget {
               final role = dg.attributes['role']?.toString();
               return Column(
                 children: [
-                  _topBar(context, dg, role == null ? context.tr('kennel') : '${context.tr('kennel')} · ${label(role)}'),
+                  _topBar(context, ref, dg, locked,
+                      role == null ? context.tr('kennel') : '${context.tr('kennel')} · ${label(role)}'),
                   Expanded(
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 6, RfSpace.gutter, 16),
@@ -165,7 +168,7 @@ class DogProfileScreen extends ConsumerWidget {
     );
   }
 
-  Widget _topBar(BuildContext context, Dog dog, String title) {
+  Widget _topBar(BuildContext context, WidgetRef ref, Dog dog, bool locked, String title) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
       child: Row(
@@ -192,12 +195,18 @@ class DogProfileScreen extends ConsumerWidget {
                 case 'journal':
                   context.push('/journal?subject=dog:${dog.id}');
                   break;
+                case 'transfer':
+                  transferDog(context, ref, dog);
+                  break;
               }
             },
             itemBuilder: (c) => [
-              PopupMenuItem(value: 'edit', child: Text(c.tr('edit'))),
-              PopupMenuItem(value: 'journal', child: Text(c.tr('daily_journal'))),
+              PopupMenuItem(value: 'edit', enabled: !locked, child: Text(c.tr('edit'))),
+              PopupMenuItem(value: 'journal', enabled: !locked, child: Text(c.tr('daily_journal'))),
               PopupMenuItem(value: 'genealogy', child: Text(c.tr('check_mating'))),
+              // RG-CAN-02: « Ceder » (status cede, then the sale); an entry, locked in read-only.
+              if (dog.data['status'] != kDogTransferredStatus)
+                PopupMenuItem(value: 'transfer', enabled: !locked, child: Text(c.trM('transfer_cta'))),
             ],
           ),
         ],
@@ -230,6 +239,11 @@ class DogProfileScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 4),
               if (sub.isNotEmpty) Text(sub, style: RfType.body(size: 14, color: RfColors.creamMuted)),
+              if (dog.data['status'] == kDogTransferredStatus) ...[
+                const SizedBox(height: 4),
+                Text(context.trM('transferred_label'),
+                    style: RfType.body(size: 13, weight: FontWeight.w600, color: RfColors.creamDue)),
+              ],
               if (dog.chipNumber != null) ...[
                 const SizedBox(height: 4),
                 Text('${context.tr('chip_short')} ${Fmt.chip(dog.chipNumber)}',
