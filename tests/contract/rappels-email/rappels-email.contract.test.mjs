@@ -215,6 +215,8 @@ test('journal e-mail (M1, m1, m2) : IN-EM-01bis ecrit NULL apres 030, retour dan
   assert.match(m.rollback_order, /B = code avec IN-EM-01bis/);
   assert.match(m.rollback_order, /arreter l'API/);
   assert.match(m.rollback_order, /service migrate avec l'image A : node dist\/scripts\/revert\.js/);
+  assert.match(m.rollback_order, /DEPLOIEMENT\.md §6\.8/);
+  assert.ok(m.rollback_order.includes(`--entrypoint sh migrate -c 'DATABASE_URL="$MIGRATION_DATABASE_URL" node dist/scripts/revert.js'`), 'commande verifiee');
   assert.match(m.rollback_order, /jamais une image anterieure a 030/);
   assert.match(m.up, /channel = 'email' ET recipient_phone = '\*\*\*'/);
   assert.match(m.indexes, /range aussi les NULL/);
