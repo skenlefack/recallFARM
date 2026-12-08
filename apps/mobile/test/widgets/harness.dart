@@ -499,6 +499,14 @@ class FakeSync extends ChangeNotifier implements SyncEngine {
   @override
   int get unsent => pending + held;
 
+  /// Actions failing on the server for more than 24 h, still queued (revue C2 of the socle).
+  @override
+  int stuck = 0;
+  final List<OutboxEntry> stuckEntries = [];
+
+  @override
+  Future<List<OutboxEntry>> stuckActions() async => [...stuckEntries];
+
   @override
   final List<Future<void> Function()> afterSyncTasks = [];
   final List<bool> syncCalls = [];

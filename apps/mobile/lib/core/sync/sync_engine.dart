@@ -118,6 +118,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     if (last != null) lastSyncAt = DateTime.tryParse(last);
     pending = await db.pendingCount();
     held = await db.heldCount();
+    await db.deleteKvPrefix(_kObsoleteFailurePrefix);
     _wasOnline = connectivity.online;
     connectivity.addListener(_onConnectivity);
     WidgetsBinding.instance.addObserver(this);
@@ -212,8 +213,52 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   /// The server answered « retry later » for [busyAlertAfter] in a row.
   bool get serverBusy => phase == SyncPhase.busy;
 
-  /// Key of the first 5xx of a queued action, written by earlier versions (cleared when the action passes).
-  static String _firstFailureKey(int seq) => 'outbox.first_failure.$seq';
+  /// Server failures (5xx other than 503) of a queued action, in kv: `{n, first}`. Never an attempt nor a rejection
+  /// (revue A5); past [stuckAfterFailures] failures AND [stuckAfter] since the first, the action is « stuck »: still in
+  /// the queue and tried at every cycle, but it no longer fails the cycle (revue C2: no endless error phase, the sync
+  /// time moves on, the after-sync tasks run) and is listed by [stuckActions]. 429, 503 and 409 SYNC-BUSY have no
+  /// threshold (« retry later »).
+  static const int stuckAfterFailures = 8;
+  static const Duration stuckAfter = Duration(hours: 24);
+  static const String _kFailurePrefix = 'outbox.server_failures.';
+  static String _failureKey(int seq) => '$_kFailurePrefix$seq';
+
+  /// Obsolete keys of earlier versions (first 5xx of an action), removed at start.
+  static const String _kObsoleteFailurePrefix = 'outbox.first_failure.';
+
+  /// Queued actions the server keeps failing (5xx past the threshold), oldest first: still queued, shown to the farmer.
+  int stuck = 0;
+
+  /// The stuck actions (see [stuckAfterFailures]).
+  Future<List<OutboxEntry>> stuckActions() async {
+    final out = <OutboxEntry>[];
+    final now = _clock();
+    for (final a in await db.pendingActions()) {
+      if (_isStuck(await _serverFailures(a.seq), now)) out.add(a);
+    }
+    return out;
+  }
+
+  Future<({int n, DateTime? first})> _serverFailures(int seq) async {
+    final raw = await db.getKv(_failureKey(seq));
+    if (raw == null) return (n: 0, first: null);
+    final j = jsonDecode(raw);
+    if (j is! Map) return (n: 0, first: null);
+    final n = j['n'];
+    return (n: n is int ? n : 0, first: DateTime.tryParse(j['first']?.toString() ?? ''));
+  }
+
+  static bool _isStuck(({int n, DateTime? first}) f, DateTime now) =>
+      f.n >= stuckAfterFailures && f.first != null && now.difference(f.first!) >= stuckAfter;
+
+  /// Records one more server failure of action [seq]; returns whether it is now stuck.
+  Future<bool> _recordFailure(int seq) async {
+    final now = _clock();
+    final f = await _serverFailures(seq);
+    final next = (n: f.n + 1, first: f.first ?? now);
+    await db.setKv(_failureKey(seq), jsonEncode({'n': next.n, 'first': next.first.toUtc().toIso8601String()}));
+    return _isStuck(next, now);
+  }
 
   /// Resource of a queued call (`/reminders/r1/confirm` -> `/reminders/r1`): the
   /// calls of one resource keep their order, so a deferred call defers the next
@@ -579,6 +624,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   Future<ApiException?> _replayActions() async {
     ApiException? deferred;
     final blocked = <String>{};
+    var stuckNow = 0;
     for (final a in await db.pendingActions()) {
       final method = (a.payload['method'] ?? 'POST').toString();
       final path = a.payload['path']?.toString();
@@ -592,7 +638,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         // MS-06: a replay of a write made earlier (x-read-only-policy.replay): applied within the drain window.
         await api.replay(method, path, a.payload['body']);
         await db.removeOutbox(a.seq);
-        if (a.attempts > 0) await db.setKv(_firstFailureKey(a.seq), null);
+        await db.setKv(_failureKey(a.seq), null);
       } on ApiException catch (e) {
         // No network: not counted, the cycle stops (offline). Version refused
         // (426, MS-05): kept as is, the cycle stops until the app is updated.
@@ -610,12 +656,18 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
           continue;
         }
         if ((e.status ?? 500) >= 500) {
-          // Revue A5: a server failure is never a verdict on the farmer's action: kept, never counted nor given up,
-          // retried at the next cycles (with the back-off of the cycle); the later calls of the resource wait.
+          // Revue A5: a server failure is never a verdict on the farmer's action: kept, never counted as an attempt
+          // nor given up, retried at the next cycles; the later calls of the resource wait. Revue C2: once stuck, it
+          // no longer fails the cycle (listed by stuckActions instead).
           blocked.add(resource);
-          deferred ??= e;
+          if (await _recordFailure(a.seq)) {
+            stuckNow++;
+          } else {
+            deferred ??= e;
+          }
           continue;
         }
+        await db.setKv(_failureKey(a.seq), null);
         if (e.status == 409 && path == '/me/consents') {
           // A consent replayed with another content: not recorded, so it must stay visible (never a silent loss);
           // it is rejected, not retried by the cycle.
@@ -627,6 +679,10 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
           await db.markRejected(a.seq, '${e.code}: ${e.message}');
         }
       }
+    }
+    if (stuck != stuckNow) {
+      stuck = stuckNow;
+      _notify();
     }
     return deferred;
   }

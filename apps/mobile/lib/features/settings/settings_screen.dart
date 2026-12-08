@@ -99,6 +99,7 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   // ME-02: writes held by the server while the farm is read-only, sent after payment.
                   const HeldEntriesPanel(padding: EdgeInsets.only(top: 12)),
+                  const StuckActionsPanel(padding: EdgeInsets.only(top: 12)),
                   if (rejected.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     Panel(
@@ -126,7 +127,8 @@ class SettingsScreen extends ConsumerWidget {
                                 ),
                               )
                             else
-                              Text('${r.payload['path'] == '/me/consents' ? context.tr('consents') : r.entity} · ${r.lastError ?? ''}',
+                              Text(
+                                  '${r.payload['path'] == '/me/consents' ? context.tr('consents') : r.entity} · ${r.lastError ?? ''}',
                                   style: RfType.mono(size: 11, color: RfColors.textMuted)),
                           TextButton(
                             onPressed: () async {
@@ -144,8 +146,8 @@ class SettingsScreen extends ConsumerWidget {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(context.tr('allow_notifications'), style: RfType.body(size: 14, color: RfColors.text)),
-                    subtitle: Text(context.tr('notifications_desc'),
-                        style: RfType.body(size: 12, color: RfColors.textMuted)),
+                    subtitle:
+                        Text(context.tr('notifications_desc'), style: RfType.body(size: 12, color: RfColors.textMuted)),
                     trailing: const Icon(Icons.notifications_active_outlined, color: RfColors.lime),
                     onTap: () => ref.read(notificationServiceProvider).requestPermission(),
                   ),
@@ -156,7 +158,8 @@ class SettingsScreen extends ConsumerWidget {
                   SectionLabel(context.tr('account')),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(session.name ?? session.phone ?? '—', style: RfType.body(size: 14, color: RfColors.text)),
+                    title:
+                        Text(session.name ?? session.phone ?? '—', style: RfType.body(size: 14, color: RfColors.text)),
                     subtitle: Text(
                       '${session.phone ?? ''} · ${context.tr(ent.planKey)}',
                       style: RfType.body(size: 12, color: RfColors.textMuted),
@@ -200,8 +203,8 @@ class SettingsScreen extends ConsumerWidget {
     final sync = ref.read(syncEngineProvider);
     final router = GoRouter.of(context);
     final held = sync.held;
-    final pending = sync.pending;
-    final ok = await _confirmLogout(context, pending: pending, held: held);
+    final pending = sync.pending; // stuck actions are still queued: counted here
+    final ok = await _confirmLogout(context, pending: pending, held: held, stuck: sync.stuck);
     if (ok != true || !context.mounted) return;
     try {
       if (held > 0) {
@@ -220,7 +223,8 @@ class SettingsScreen extends ConsumerWidget {
     router.go('/onboarding/speculation');
   }
 
-  Future<bool?> _confirmLogout(BuildContext context, {required int pending, required int held}) => showDialog<bool>(
+  Future<bool?> _confirmLogout(BuildContext context, {required int pending, required int held, int stuck = 0}) =>
+      showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
           title: Text(c.tr('logout')),
@@ -235,6 +239,10 @@ class SettingsScreen extends ConsumerWidget {
                 ),
               if (held > 0) const SizedBox(height: 8),
               Text(pending > 0 ? c.tr('logout_pending_warning', {'n': pending}) : c.tr('logout_confirm')),
+              if (stuck > 0) ...[
+                const SizedBox(height: 8),
+                Text(stuck == 1 ? c.trM('logout_stuck_one') : c.trM('logout_stuck_many', {'n': stuck})),
+              ],
             ],
           ),
           actions: [

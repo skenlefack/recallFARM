@@ -3,6 +3,7 @@
 // after a successful sign-out. The sync banner shows the held entries apart.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/widgets/common.dart';
 import 'package:recallfarm/features/settings/settings_screen.dart';
@@ -84,5 +85,28 @@ void main() {
     await pumpScreen(t, const Scaffold(body: PendingSyncBanner()), rig);
     expect(find.textContaining('1 saisie attend'), findsNothing);
     expect(find.textContaining('2 saisies attendent le paiement.'), findsOneWidget);
+  });
+
+  OutboxEntry stuckEntry(int seq) => OutboxEntry(
+      seq: seq, entity: '_action', entityId: 'a$seq', op: 'call', clientRev: 0,
+      payload: const {'method': 'POST', 'path': '/reminders/r1/snooze'}, attempts: 9, status: 'pending');
+
+  testWidgets('stuck actions (server refuses > 24 h): listed in Settings, counted in the sign-out warning', (t) async {
+    final rig = Rig();
+    rig.sync
+      ..stuck = 2
+      ..pending = 2
+      ..stuckEntries.addAll([stuckEntry(1), stuckEntry(2)]);
+    await pumpRouted(t, const SettingsScreen(), rig);
+    expect(find.text("2 saisies n'arrivent pas à partir. Elles sont gardées et seront renvoyées."), findsOneWidget);
+    expect(find.text('• Action sur un rappel ou une alerte'), findsNWidgets(2));
+    await tapLogout(t);
+    expect(find.textContaining('2 saisies ne sont pas encore synchronisées'), findsOneWidget);
+    expect(find.text("Parmi elles, 2 n'arrivent pas à partir depuis plus d'un jour."), findsOneWidget);
+  });
+
+  testWidgets('no stuck action: no panel', (t) async {
+    await pumpRouted(t, const SettingsScreen(), Rig());
+    expect(find.textContaining("n'arrive"), findsNothing);
   });
 }

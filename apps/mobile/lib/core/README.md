@@ -46,6 +46,13 @@ comptent dans `SyncEngine.unsent` / `unsentSyncProvider` (en attente + retenues)
 ecran de mise a jour. **Deconnexion** : `AppSession.signOut()` refuse (`HeldEntriesNotDiscarded`, rien efface) tant
 que des saisies sont retenues ; `signOutDiscardingHeld()` apres confirmation explicite de l'eleveur.
 
+### Actions bloquees par le serveur : `stuckActionsProvider` (revue C2)
+Une action en file qui recoit une 5xx (hors 503) reste en file, sans tentative comptee ni rejet. Au-dela de 8 echecs
+ET 24 h depuis le premier, elle est « bloquee » : toujours essayee a chaque cycle, elle ne fait plus echouer la synchro
+(la synchro finit, son heure avance, les taches d'apres synchro tournent) ; `SyncEngine.stuck` la compte et
+`stuckActionsProvider` la liste (Reglages). Elle repart d'elle-meme quand le serveur repond. 429, 503 et 409 SYNC-BUSY
+n'ont pas de seuil.
+
 ### Lecture seule centralisee : `readOnlyEventsProvider` (tache 5)
 `ReadOnlyEvents` recoit chaque ecriture refusee : par `WriteGate.ensure` (source `localGate`, rien n'a ete ecrit) et
 par tout appel direct qui recoit 403 `SUB-READ-ONLY` (source `server`). Les ecrans n'attrapent plus

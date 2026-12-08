@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/data/providers.dart';
+import '../../core/db/local_db.dart';
 import '../../core/sync/held_entries.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -98,6 +99,48 @@ class HeldEntriesPanel extends ConsumerWidget {
                 expand: true,
                 onPressed: () => GoRouter.maybeOf(context)?.push('/subscription'),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Actions the server keeps refusing for more than 24 h (socle `stuckActionsProvider`, revue C2): still queued and
+/// sent again on their own; shown so that the farmer knows they have not left. Nothing shown when there are none.
+class StuckActionsPanel extends ConsumerWidget {
+  const StuckActionsPanel({super.key, this.padding = EdgeInsets.zero});
+  final EdgeInsets padding;
+
+  static String entityKey(OutboxEntry e) => HeldEntriesPanel.entityKey(HeldEntry.fromOutbox(e));
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final stuck = ref.watch(stuckActionsProvider).valueOrNull ?? const <OutboxEntry>[];
+    if (stuck.isEmpty) return const SizedBox.shrink();
+    final n = stuck.length;
+    return Padding(
+      padding: padding,
+      child: Semantics(
+        container: true,
+        child: Panel(
+          borderColor: RfColors.coral,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                n == 1 ? context.trM('stuck_one') : context.trM('stuck_many', {'n': n}),
+                style: RfType.body(size: 14, weight: FontWeight.w600, color: RfColors.text),
+              ),
+              const SizedBox(height: 6),
+              for (final e in stuck.take(5))
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text('• ${context.trM(entityKey(e))}', style: RfType.body(size: 13, color: RfColors.textSoft)),
+                ),
+              if (n > 5)
+                Text(context.trM('held_more', {'n': n - 5}), style: RfType.body(size: 12, color: RfColors.textMuted)),
             ],
           ),
         ),

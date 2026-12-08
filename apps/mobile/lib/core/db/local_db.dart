@@ -342,6 +342,12 @@ class LocalDb {
   }
 
   /// Writes several kv keys in ONE transaction (null = delete): all or none.
+  /// Deletes every kv key starting with [prefix] (obsolete keys of earlier versions); returns how many.
+  Future<int> deleteKvPrefix(String prefix) async {
+    final n = await _db.delete('kv', where: 'substr(key, 1, ?) = ?', whereArgs: [prefix.length, prefix]);
+    return n;
+  }
+
   Future<void> setKvAll(Map<String, String?> entries) async {
     await _db.transaction((txn) async {
       for (final e in entries.entries) {
