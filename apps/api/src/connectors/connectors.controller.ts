@@ -17,7 +17,8 @@ import { UssdSessionService } from '../notifications/ussd-session.service';
 import { CONNECTOR_REGISTRY, ConnectorRegistry } from './connector-registry';
 import { ConnectorSummaryListView } from './connector.views';
 import { inspectInbound } from './connector-http';
-import { ConnectorSpec } from './connector.types';
+import { ConnectorSpec, DlrSpec } from './connector.types';
+import { readDeliveryReport } from './dlr';
 import { getPath, getString, toE164 } from './template';
 import { renderUssdResponse, ussdOptions } from './ussd';
 import { PaymentFacts, readPaymentCallback } from './aggregator/callback';
@@ -216,7 +217,7 @@ export class ConnectorsController implements OnModuleInit {
   @HttpCode(200)
   @Get('connectors/:name/dlr')
   @ApiOperation({ summary: 'Accuse de reception en GET (parametres d’URL)' })
-  @ApiQuery({ name: 'channel', required: false, enum: ['sms', 'whatsapp'] })
+  @ApiQuery({ name: 'channel', required: false, enum: ['sms', 'whatsapp', 'email'] })
   dlrGet(@Param('name') name: string, @Req() req: InboundReq, @Query('channel') channel?: string) {
     return this.dlr(name, req, {}, channel);
   }
@@ -225,24 +226,24 @@ export class ConnectorsController implements OnModuleInit {
   @SkipThrottle()
   @HttpCode(200)
   @Post('connectors/:name/dlr')
-  @ApiOperation({ summary: 'Accuse de reception d’un SMS ou d’un message WhatsApp (?channel=whatsapp)' })
-  @ApiQuery({ name: 'channel', required: false, enum: ['sms', 'whatsapp'] })
+  @ApiOperation({ summary: 'Accuse de reception d’un SMS, d’un message WhatsApp (?channel=whatsapp) ou d’un e-mail (?channel=email : remis, rebondi, echoue)' })
+  @ApiQuery({ name: 'channel', required: false, enum: ['sms', 'whatsapp', 'email'] })
   @ApiBody({ schema: { type: 'object', additionalProperties: true } })
   async dlr(@Param('name') name: string, @Req() req: InboundReq, @UnvalidatedBody() rawBody: Record<string, unknown>, @Query('channel') channel?: string) {
     const auth = await this.authorise(name, req);
     const spec = auth.spec;
     const body = this.payload(req, rawBody);
-    // Each channel has its own format and its own messages (m5).
-    const ch = channel === 'whatsapp' ? 'whatsapp' : 'sms';
-    const dlr = spec[ch]?.dlr;
+    // Each channel has its own format and its own messages (m5); the e-mail one may report a bounce ("rebondi", IN-EM-01).
+    const ch = channel === 'whatsapp' ? 'whatsapp' : channel === 'email' ? 'email' : 'sms';
+    const dlr: DlrSpec | undefined = spec[ch]?.dlr;
     if (!dlr) throw Errors.notFound('Accuses de reception');
-    const ref = this.field(body, dlr.ref, 'ref');
-    const raw = getString(body, dlr.status) ?? '';
-    const status = Object.hasOwn(dlr.status_map, raw) ? dlr.status_map[raw] : undefined;
+    const report = readDeliveryReport(dlr, body);
+    if (report.ref === undefined) throw Errors.validation({ ref: `champ ${dlr.ref} absent` });
+    const { ref, status } = report;
     if (!status) return { received: true, applied: false };
     return this.once<Record<string, unknown>>(
       auth,
-      async () => ({ received: true, applied: (await this.messaging.applyDeliveryReport(name, ch, ref, status, getString(body, dlr.error))) > 0 }),
+      async () => ({ received: true, applied: (await this.messaging.applyDeliveryReport(name, ch, ref, status, report.error)) > 0 }),
       async () => ({ received: true, applied: false, duplicate: true }),
     );
   }
