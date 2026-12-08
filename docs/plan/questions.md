@@ -381,7 +381,7 @@ Q-WEB-INS-01 a 03 : decidees au contrat (voir ci-dessus), appliquees. Q-WEB-INS-
 
 | ID | Question pour le PO (simple) | Hypothese retenue en attendant |
 |----|------------------------------|--------------------------------|
-| Q-D14-01 | Une alerte grave (mortalite, capteur) : l'e-mail d'abord puis le SMS seulement s'il echoue, ou les deux en meme temps ? | E-mail d'abord, SMS si l'e-mail echoue ou rebondit dans l'heure (meme regle que les rappels, D-14 « pour tous ») ; l'escalade vers l'astreinte est inchangee. |
+| Q-D14-01 | Une alerte grave (mortalite, capteur) : l'e-mail d'abord puis le SMS seulement s'il echoue, ou les deux en meme temps ? | **TRANCHEE (PO, 2026-12-08)** : e-mail ET SMS partent en meme temps (pas de repli) ; e-mail seulement vers une adresse utilisable, SMS comme aujourd'hui ; journal et idempotence par (alerte, canal) ; l'escalade vers l'astreinte est inchangee. La chaine de repli ne vaut que pour les rappels. |
 | Q-D14-02 | Le preavis de suppression des comptes gratuits reste-t-il par SMS (D-11 point 10), meme si le compte a une adresse verifiee ? | Oui, inchange : decision D-11 explicite, et ces comptes n'ont presque jamais d'adresse verifiee. |
 | Q-D14-03 | A pleine adoption, jusqu'a environ 250 000 e-mails de rappel par mois : quel palier Postmark prendre ? | Aucun changement avant la mesure : alerte a 80 % du palier en cours (OPS-EM-01). |
 

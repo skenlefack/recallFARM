@@ -31,8 +31,10 @@
   },
   "alerts": {
     "where": "apps/api/src/alerts/alerts.service.ts (canaux aujourd'hui ecrits dans le code : push, et sms si critique)",
-    "rule": "alerte critique : push + chaine de repli donnee par reminder_plan.channel_priority du pays du compte (le code ne fixe plus l'ordre) ; e-mail seulement vers une adresse utilisable (contact.usable_email) ; repli immediat sur echec synchrone, ou a la reception d'un rebond dans les 60 minutes ; eligibilite du SMS d'alerte inchangee (aucune fonction exigee aujourd'hui) ; hypothese en attendant Q-D14-01",
-    "escalation": "l'escalade vers l'astreinte (niveau 2, SMS) est inchangee"
+    "rule": "alerte critique (Q-D14-01, TRANCHEE par le PO le 2026-12-08) : push + TOUS les canaux externes permis, EN MEME TEMPS, sans chaine de repli : e-mail si l'adresse est utilisable (contact.usable_email), SMS si permis par les droits et le pays comme aujourd'hui ; chaque envoi est journalise dans outbound_messages (alert_event_id, channel) et idempotent par (alert_event_id, canal) : une passe rejouee n'envoie rien de plus. channel_priority et fallback ne s'appliquent qu'aux rappels.",
+    "escalation": "l'escalade vers l'astreinte (niveau 2, SMS) est inchangee",
+    "no_fallback": "aucune attente de l'issue d'un canal : un echec ou un rebond d'e-mail ne declenche rien de plus (le SMS est deja parti)",
+    "idempotence": "au plus une ligne outbound_messages par (alert_event_id, channel)"
   },
   "other_notifications": {
     "trial_notices": "BB-04 : application + e-mail (deja prevu par ADR-018) ; e-mail seulement vers une adresse utilisable",
@@ -44,16 +46,65 @@
     "reminder_plan": {
       "kind": "reminder_plan",
       "code": "plan_rappels_cm",
-      "offsets_days": [-7, -1, 0, 3],
-      "channels": { "-7": ["app", "email"], "-1": ["app", "email", "sms"], "0": ["app", "email", "sms"], "3": ["app", "email", "sms"] },
-      "channel_priority": ["email", "sms"],
-      "quiet_hours": { "start": "21:00", "end": "07:00" },
+      "offsets_days": [
+        -7,
+        -1,
+        0,
+        3
+      ],
+      "channels": {
+        "-7": [
+          "app",
+          "email"
+        ],
+        "-1": [
+          "app",
+          "email",
+          "sms"
+        ],
+        "0": [
+          "app",
+          "email",
+          "sms"
+        ],
+        "3": [
+          "app",
+          "email",
+          "sms"
+        ]
+      },
+      "channel_priority": [
+        "email",
+        "sms"
+      ],
+      "quiet_hours": {
+        "start": "21:00",
+        "end": "07:00"
+      },
       "max_sms_per_day": 3,
-      "override": { "offsets_days": { "policy": "verrouillee" } }
+      "override": {
+        "offsets_days": {
+          "policy": "verrouillee"
+        }
+      }
     },
     "templates": [
-      { "kind": "message_template", "code": "rappel_email", "channel": "email", "lang": "fr", "subject": "Rappel RecallFarm : {{disease}} pour {{subject}}", "text": "Bonjour,\n{{disease}} est prevu pour {{subject}} {{when}}.\nUne fois fait, notez-le dans l'application RecallFarm (ou repondez OK {{code}} au SMS de rappel).\nL'equipe RecallFarm" },
-      { "kind": "message_template", "code": "rappel_email", "channel": "email", "lang": "en", "subject": "RecallFarm reminder: {{disease}} for {{subject}}", "text": "Hello,\n{{disease}} is due for {{subject}} {{when}}.\nOnce done, record it in the RecallFarm app (or reply OK {{code}} to the reminder SMS).\nThe RecallFarm team" }
+      {
+        "kind": "message_template",
+        "code": "rappel_email",
+        "channel": "email",
+        "lang": "fr",
+        "subject": "Rappel RecallFarm : {{disease}} pour {{subject}}",
+        "text": "Bonjour,\n{{disease}} est prevu pour {{subject}} {{when}}.\nUne fois fait, notez-le dans l'application RecallFarm (ou repondez OK {{code}} au SMS de rappel).\nL'equipe RecallFarm"
+      },
+      {
+        "kind": "message_template",
+        "code": "rappel_email",
+        "channel": "email",
+        "lang": "en",
+        "subject": "RecallFarm reminder: {{disease}} for {{subject}}",
+        "text": "Hello,\n{{disease}} is due for {{subject}} {{when}}.\nOnce done, record it in the RecallFarm app (or reply OK {{code}} to the reminder SMS).\nThe RecallFarm team"
+      }
     ]
   },
   "compatibility": {

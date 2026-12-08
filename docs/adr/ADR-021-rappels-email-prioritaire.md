@@ -29,7 +29,7 @@ Option 3.
   (rappel, decalage, canal). Adresse utilisable = verifiee et sans rebond depuis 30 jours.
 - Pack : `pays.CM` 1.5.0 (le plan et les gabarits `rappel_sms` y vivent deja) : `email` dans les canaux, priorite
   `["email", "sms"]`, gabarits `rappel_email` fr et en. `global.core` inchange.
-- Alertes critiques : meme chaine, ordre lu dans le pack du pays (le code n'ecrit plus `['push', 'sms']`).
+- Alertes critiques (Q-D14-01, TRANCHEE par le PO le 2026-12-08) : `push` + **tous** les canaux externes permis **en meme temps**, sans repli : e-mail si l'adresse est utilisable, SMS si permis par les droits et le pays comme aujourd'hui ; journal et idempotence par (`alert_event_id`, canal). La chaine de repli (`channel_priority`, `fallback`) ne vaut que pour les rappels.
 
 ## Consequences
 - Cout SMS en baisse ; jusqu'a ~250 000 e-mails/mois a pleine adoption (palier Postmark : Q-D14-03).

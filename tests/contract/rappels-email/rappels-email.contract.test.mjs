@@ -100,3 +100,21 @@ test('ordonnanceur : adresse utilisable, repli seulement apres echec ou rebond l
   assert.match(SPEC.compatibility.resolution_vector, /pays\.CM@1\.5\.0/);
   assert.match(SPEC.volumetry, /Q-D14-03/);
 });
+
+test('alerte critique (Q-D14-01, PO 2026-12-08) : push + tous les canaux externes permis EN MEME TEMPS, sans repli, idempotence par (alerte, canal)', () => {
+  const a = SPEC.alerts;
+  assert.match(a.rule, /TRANCHEE/);
+  assert.match(a.rule, /EN MEME TEMPS, sans chaine de repli/);
+  assert.match(a.rule, /contact\.usable_email/);
+  assert.match(a.rule, /SMS si permis par les droits et le pays comme aujourd'hui/);
+  assert.match(a.rule, /ne s'appliquent qu'aux rappels/);
+  assert.match(a.no_fallback, /ne declenche rien de plus/);
+  assert.match(a.idempotence, /\(alert_event_id, channel\)/);
+  assert.doesNotMatch(a.rule, /repli immediat|dans les 60 minutes/, 'ancienne hypothese retiree');
+  const adr = readFileSync(resolve(ROOT, 'docs/adr/ADR-021-rappels-email-prioritaire.md'), 'utf8');
+  assert.match(adr, /Q-D14-01, TRANCHEE/);
+  const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4-email.md'), 'utf8');
+  const be = lot.split('\n').find((l) => l.startsWith('| BE-EM-02 |'));
+  assert.match(be, /e-mail ET SMS a la meme passe/);
+});
+
