@@ -209,7 +209,7 @@ describe('startTrial (TrialService)', () => {
     const p = phone();
     const w = await s.login(p);
     await s.db.query(`UPDATE users SET phone_verified_at = NULL WHERE id = $1`, [w.id]);
-    expect(await ds.transaction((m) => trials.startTrial({ id: w.id, phone: p, email: 'nonprouve@example.cm', country: 'CM' }, 'me_trial', m))).toEqual({ outcome: 'essai_indisponible' });
+    expect(await ds.transaction((m) => trials.startTrial({ id: w.id, phone: p, email: 'nonprouve@example.cm', country: 'CM' }, 'me_trial', m))).toEqual({ outcome: 'essai_indisponible', reason: 'aucun_identifiant_prouve' });
     expect(await count('trial_grants', w)).toBe(0);
     expect(await count('subscriptions', w)).toBe(0);
   });
@@ -223,7 +223,7 @@ describe('startTrial (TrialService)', () => {
   });
 
   it('an unknown account: essai_indisponible; a rolled back caller transaction leaves no trial, a committed one keeps it', async () => {
-    expect(await start({ token: '', id: randomUUID() }, '+237691999999')).toEqual({ outcome: 'essai_indisponible' });
+    expect(await start({ token: '', id: randomUUID() }, '+237691999999')).toEqual({ outcome: 'essai_indisponible', reason: 'compte_inconnu' });
     const p = phone();
     const w = await s.login(p);
     await s.db.query(`UPDATE users SET email = 'rollback@example.cm', email_verified_at = now() WHERE id = $1`, [w.id]);

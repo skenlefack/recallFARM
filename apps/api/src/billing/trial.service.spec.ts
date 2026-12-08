@@ -62,29 +62,31 @@ describe('startTrial', () => {
     await expect(svc.startTrial(user, 'web' as never, m)).rejects.toThrow('source inconnue');
   });
 
-  it('no valid pepper: essai_indisponible, logged, nothing read or written', async () => {
-    delete process.env.TRIAL_HASH_PEPPER;
-    const { svc, m, errorSpy, calls } = make();
-    expect(await svc.startTrial(user, 'otp_verify', m)).toEqual({ outcome: 'essai_indisponible' });
-    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('TRIAL_HASH_PEPPER'));
-    expect(calls).toEqual([]);
+  it('no valid pepper (absent, short, not strict base64): an operating error is THROWN, never an outcome; nothing read or written', async () => {
+    for (const bad of [undefined, 'court', ' ' + pepper]) {
+      if (bad === undefined) delete process.env.TRIAL_HASH_PEPPER;
+      else process.env.TRIAL_HASH_PEPPER = bad;
+      const { svc, m, calls } = make();
+      await expect(svc.startTrial(user, 'otp_verify', m)).rejects.toThrow('TRIAL_HASH_PEPPER');
+      expect(calls).toEqual([]);
+    }
   });
 
   it('no trial object for the country: essai_indisponible', async () => {
     const { svc, m } = make(objects.filter((o) => o.kind !== 'trial'));
-    expect(await svc.startTrial(user, 'me_trial', m)).toEqual({ outcome: 'essai_indisponible' });
+    expect(await svc.startTrial(user, 'me_trial', m)).toEqual({ outcome: 'essai_indisponible', reason: 'pays_sans_essai' });
   });
 
   it('an impossible window (unknown zone): essai_indisponible, logged', async () => {
     const { svc, m, params, errorSpy } = make();
     jest.spyOn(params, 'countryTimezone').mockResolvedValue('Pas/UneZone');
-    expect(await svc.startTrial(user, 'email_verify', m)).toEqual({ outcome: 'essai_indisponible' });
+    expect(await svc.startTrial(user, 'email_verify', m)).toEqual({ outcome: 'essai_indisponible', reason: 'fenetre_impossible' });
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('invalid_timezone'));
   });
 
   it('an unknown account: essai_indisponible', async () => {
     const { svc, m } = make(objects, [lock(null)]);
-    expect(await svc.startTrial(user, 'email_verify', m)).toEqual({ outcome: 'essai_indisponible' });
+    expect(await svc.startTrial(user, 'email_verify', m)).toEqual({ outcome: 'essai_indisponible', reason: 'compte_inconnu' });
   });
 
   it('the number and the address are READ from the locked account row: those the caller passes are ignored', async () => {
@@ -102,7 +104,7 @@ describe('startTrial', () => {
 
   it('neither identifier proven: essai_indisponible, no fingerprint read or written; only the number proven: the address fingerprint is NULL; only the address: the number one', async () => {
     const none = make(objects, [lock({ ...ROW, phone_proven: false, email_proven: false })]);
-    expect(await none.svc.startTrial(user, 'email_verify', none.m)).toEqual({ outcome: 'essai_indisponible' });
+    expect(await none.svc.startTrial(user, 'email_verify', none.m)).toEqual({ outcome: 'essai_indisponible', reason: 'aucun_identifiant_prouve' });
     expect(none.sql(/trial_grants/)).toEqual([]);
     const phoneOnly = make(objects, [lock({ ...ROW, email_proven: false }), ...written]);
     expect((await phoneOnly.svc.startTrial(user, 'otp_verify', phoneOnly.m)).outcome).toBe('essai_demarre');
@@ -213,7 +215,7 @@ describe('recordProof (later proof of a number or an address)', () => {
     expect(await noMail.svc.recordProof('u1', 'email', noMail.m)).toBe('indisponible');
     delete process.env.TRIAL_HASH_PEPPER;
     const noPepper = make(objects, [grant()]);
-    expect(await noPepper.svc.recordProof('u1', 'phone', noPepper.m)).toBe('indisponible');
+    await expect(noPepper.svc.recordProof('u1', 'phone', noPepper.m)).rejects.toThrow('TRIAL_HASH_PEPPER');
   });
 
   it('the fingerprint already exists on another row (UNIQUE): nothing written, the savepoint is rolled back, the trial in progress is kept, the journal has no personal data', async () => {

@@ -30,13 +30,16 @@ const SOURCES: readonly TrialSource[] = ['email_verify', 'otp_verify', 'me_trial
  *  - `essai_demarre`: written (or still running for this very account: `already: true`), with its `last_day`;
  *  - `essai_deja_utilise`: a fingerprint is already in `trial_grants` (number or address), this account's trial is over, or it holds a paid subscription
  *    that is still running: read-only if nothing else pays, payment proposed;
- *  - `essai_indisponible`: no usable `trial` object for the country, no valid pepper, no PROVEN identifier, an impossible window or an unknown account
- *    (logged): read-only until payment. Never an exception: creating an account is never blocked by the trial.
+ *  - `essai_indisponible` + `reason`: no usable `trial` object for the country, no PROVEN identifier, an unknown account or an impossible window (logged):
+ *    read-only until payment. A refusal is an outcome, never an exception. A missing or invalid pepper is NOT an outcome: it THROWS (operating error).
  */
 export type StartTrialResult =
   | { outcome: 'essai_demarre'; already: boolean; subscription_id: string; last_day: string; trial: TrialState }
   | { outcome: 'essai_deja_utilise' }
-  | { outcome: 'essai_indisponible' };
+  | { outcome: 'essai_indisponible'; reason: TrialUnavailableReason };
+
+/** Why no trial is available (contract TrialUnavailableErrorView): no `trial` object for the country, no PROVEN identifier, an unknown account, an impossible window. */
+export type TrialUnavailableReason = 'pays_sans_essai' | 'aucun_identifiant_prouve' | 'compte_inconnu' | 'fenetre_impossible';
 
 /** What `recordProof` did (identifiers only in the journal, never a number or an address). */
 export type RecordProofResult = 'ecrite' | 'deja_ecrite' | 'sans_essai' | 'conflit' | 'indisponible';
@@ -72,28 +75,26 @@ export class TrialService {
   async startTrial(user: TrialUser, source: TrialSource, m: EntityManager, now = new Date()): Promise<StartTrialResult> {
     if (!SOURCES.includes(source)) throw new Error(`startTrial : source inconnue "${String(source)}" (${SOURCES.join(', ')})`);
     const peppers = trialPeppers();
-    if (!peppers) {
-      this.logger.error('essai non accorde : TRIAL_HASH_PEPPER absent ou invalide (base64 strict de 32 octets au moins, voir README)');
-      return { outcome: 'essai_indisponible' };
-    }
+    // A missing or invalid pepper is an operating error, never an outcome: the route answers 500 (logged), the account is not left without a trial by mistake.
+    if (!peppers) throw new Error('startTrial : TRIAL_HASH_PEPPER absent ou invalide (base64 strict de 32 octets au moins, voir README)');
     const trial = this.params.trial(await this.params.resolveBase(user.country));
-    if (!trial) return { outcome: 'essai_indisponible' };
+    if (!trial) return { outcome: 'essai_indisponible', reason: 'pays_sans_essai' };
     const tz = await this.params.countryTimezone(user.country);
     const win = trialWindow({ started_at: now.toISOString(), duration_days: trial.duration_days, timezone: tz });
     if ('error' in win) {
       this.logger.error(`essai ${trial.code} : fenetre impossible (${win.error}, fuseau ${tz})`);
-      return { outcome: 'essai_indisponible' };
+      return { outcome: 'essai_indisponible', reason: 'fenetre_impossible' };
     }
     // The account row is the lock of this account (two simultaneous calls run one after the other) AND the only source of its identifiers.
     const owner: Array<{ phone: string; email: string | null; phone_proven: boolean; email_proven: boolean }> = await m.query(
       `SELECT phone, email, (phone_verified_at IS NOT NULL) AS phone_proven, (email_verified_at IS NOT NULL) AS email_proven FROM users WHERE id = $1 FOR UPDATE`,
       [user.id],
     );
-    if (!owner[0]) return { outcome: 'essai_indisponible' };
+    if (!owner[0]) return { outcome: 'essai_indisponible', reason: 'compte_inconnu' };
     // A fingerprint is written and checked only for a PROVEN identifier; neither proven: no trial, no error.
     const phone = owner[0].phone_proven && owner[0].phone ? owner[0].phone : null;
     const emailKey = owner[0].email_proven && owner[0].email ? trialEmailKey(owner[0].email) : null;
-    if (!phone && !emailKey) return { outcome: 'essai_indisponible' };
+    if (!phone && !emailKey) return { outcome: 'essai_indisponible', reason: 'aucun_identifiant_prouve' };
     const fingerprints = (pepper: Buffer) => ({
       phone: phone ? trialFingerprint('phone', phone, pepper) : null,
       email: emailKey ? trialFingerprint('email', emailKey, pepper) : null,
@@ -155,10 +156,7 @@ export class TrialService {
    */
   async recordProof(userId: string, kind: 'phone' | 'email', m: EntityManager): Promise<RecordProofResult> {
     const peppers = trialPeppers();
-    if (!peppers) {
-      this.logger.error('preuve tardive non enregistree : TRIAL_HASH_PEPPER absent ou invalide');
-      return 'indisponible';
-    }
+    if (!peppers) throw new Error('recordProof : TRIAL_HASH_PEPPER absent ou invalide (erreur d exploitation)');
     const col = kind === 'phone' ? 'phone_hmac' : 'email_hmac';
     const grant: Array<{ id: string; hash_key_id: string; phone_hmac: string | null; email_hmac: string | null }> = await m.query(
       `SELECT id, hash_key_id, phone_hmac, email_hmac FROM trial_grants WHERE user_id = $1 ORDER BY granted_at LIMIT 1 FOR UPDATE`,
