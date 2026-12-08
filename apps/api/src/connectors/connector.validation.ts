@@ -337,29 +337,27 @@ export function validateProvidersConfig(cfg: unknown): string[] {
   return errs;
 }
 
-/** Shortest inbound secret accepted in production (shared value, previous value during a rotation, HMAC key). */
+/**
+ * Shortest inbound token accepted in production for OUR shared tokens (header and query `value`, `previous_value`): we choose them,
+ * 32 characters cost nothing. An HMAC key is often imposed by the provider: a shorter one only warns (refusing it would stop the API
+ * after an update for a value the operator cannot change).
+ */
 export const MIN_INBOUND_SECRET = 32;
 
 /**
- * Places (`connectors.<nom>.inbound_auth.<champ>`) whose secret, once its `${env:}` references are resolved, is shorter than
- * MIN_INBOUND_SECRET. Never returns a value. Unresolvable values are left to missingEnv.
+ * Places (`connectors.<nom>.inbound_auth.<champ>`) whose secret, once resolved, is shorter than MIN_INBOUND_SECRET: our tokens and the
+ * HMAC keys apart. Never returns a value. A value whose `${env:}` variable is missing or empty is skipped explicitly: missingEnv reports it.
  */
-export function weakInboundSecrets(cfg: ProvidersConfig, env: NodeJS.ProcessEnv = process.env): string[] {
-  const out: string[] = [];
+export function weakInboundSecrets(cfg: ProvidersConfig, env: NodeJS.ProcessEnv = process.env): { tokens: string[]; hmac_keys: string[] } {
+  const out = { tokens: [] as string[], hmac_keys: [] as string[] };
   for (const [name, c] of Object.entries(cfg.connectors)) {
     const a = c.inbound_auth;
     if (!a || a.type === 'none') continue;
-    const fields: Array<[string, string | undefined]> =
-      a.type === 'header' || a.type === 'query' ? [['value', a.value], ['previous_value', a.previous_value]] : [['secret', a.secret]];
+    const shared = a.type === 'header' || a.type === 'query';
+    const fields: Array<[string, string | undefined]> = shared ? [['value', a.value], ['previous_value', a.previous_value]] : [['secret', a.secret]];
     for (const [field, v] of fields) {
-      if (v === undefined) continue;
-      let resolved: string;
-      try {
-        resolved = resolveEnv(v, env);
-      } catch {
-        continue; // reported by missingEnv
-      }
-      if (resolved.length < MIN_INBOUND_SECRET) out.push(`connectors.${name}.inbound_auth.${field}`);
+      if (v === undefined || [...envRefs(v)].some((n) => env[n] === undefined || env[n] === '')) continue;
+      if (resolveEnv(v, env).length < MIN_INBOUND_SECRET) (shared ? out.tokens : out.hmac_keys).push(`connectors.${name}.inbound_auth.${field}`);
     }
   }
   return out;

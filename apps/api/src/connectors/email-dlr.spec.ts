@@ -6,8 +6,8 @@ import { Logger } from '@nestjs/common';
 import { ConnectorEmailProvider } from '../notifications/providers';
 import { ConnectorHttp, inspectInbound } from './connector-http';
 import { ConnectorConfigError, parseProvidersConfig } from './connector-registry';
-import { ConnectorSpec } from './connector.types';
-import { validateProvidersConfig } from './connector.validation';
+import { ConnectorSpec, ProvidersConfig } from './connector.types';
+import { validateProvidersConfig, weakInboundSecrets } from './connector.validation';
 import { readDeliveryReport } from './dlr';
 import { emailStream } from './email-stream';
 import { TemplateError } from './template';
@@ -114,7 +114,7 @@ describe('inbound_auth: secret strength at start-up', () => {
   const cfg = (auth: Record<string, unknown>) => JSON.stringify({ connectors: { mail: { inbound_auth: auth, email: { send: SEND, dlr: { ref: 'id', status: 's', status_map: { OK: 'delivre' } } } } } });
   const strong = 'x'.repeat(32);
 
-  it('production: a short value, previous value or HMAC key is refused, naming the place, never the value', () => {
+  it('production: a short token (value, previous value) of ours is refused, naming the place, never the value', () => {
     const prod = { NODE_ENV: 'production', WEBHOOK_TOKEN: 'court-0123456789' };
     expect(() => parseProvidersConfig(cfg(AUTH), prod, 'providers.json')).toThrow(
       new ConnectorConfigError('providers.json : secret entrant trop court (32 caracteres au moins) : connectors.mail.inbound_auth.value'),
@@ -122,8 +122,32 @@ describe('inbound_auth: secret strength at start-up', () => {
     expect(() => parseProvidersConfig(cfg(AUTH), prod)).not.toThrow(/court-0123456789/);
     const prev = { ...AUTH, previous_value: 'ancien' };
     expect(() => parseProvidersConfig(cfg(prev), { NODE_ENV: 'production', WEBHOOK_TOKEN: strong }, 'p')).toThrow(/connectors\.mail\.inbound_auth\.previous_value/);
-    const hmac = { type: 'hmac_sha256', header: 'x-sig', secret: 'petite-cle' };
-    expect(() => parseProvidersConfig(cfg(hmac), { NODE_ENV: 'production' }, 'p')).toThrow(/connectors\.mail\.inbound_auth\.secret/);
+  });
+
+  it('production: a short HMAC key (imposed by the provider) only warns, naming the place, never the value; start-up goes on', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const hmac = { type: 'hmac_sha256', header: 'x-sig', secret: '${env:PROVIDER_KEY}' };
+      expect(() => parseProvidersConfig(cfg(hmac), { NODE_ENV: 'production', PROVIDER_KEY: 'petite-cle' }, 'p')).not.toThrow();
+      expect(warn.mock.calls.map((c: unknown[]) => String(c[0]))).toEqual([
+        'p : cle HMAC entrante courte (moins de 32 caracteres, imposee par le fournisseur ?) : connectors.mail.inbound_auth.secret',
+      ]);
+      warn.mockClear();
+      parseProvidersConfig(cfg(hmac), { NODE_ENV: 'production', PROVIDER_KEY: strong }, 'p');
+      parseProvidersConfig(cfg(hmac), { NODE_ENV: 'test', PROVIDER_KEY: 'petite-cle' }, 'p');
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('weakInboundSecrets: a missing variable is left to missingEnv (explicit check, nothing swallowed); tokens and HMAC keys apart', () => {
+    const conf = (auth: Record<string, unknown>) => JSON.parse(cfg(auth)) as ProvidersConfig;
+    expect(weakInboundSecrets(conf(AUTH), {})).toEqual({ tokens: [], hmac_keys: [] });
+    expect(weakInboundSecrets(conf({ ...AUTH, previous_value: 'court' }), { WEBHOOK_TOKEN: strong })).toEqual({ tokens: ['connectors.mail.inbound_auth.previous_value'], hmac_keys: [] });
+    expect(weakInboundSecrets(conf({ type: 'hmac_sha512', header: 'x', secret: 'k' }), {})).toEqual({ tokens: [], hmac_keys: ['connectors.mail.inbound_auth.secret'] });
+    // The start-up still names the missing variable (missingEnv runs first).
+    expect(() => parseProvidersConfig(cfg(AUTH), { NODE_ENV: 'production' }, 'p')).toThrow("p : variables d'environnement absentes : WEBHOOK_TOKEN");
   });
 
   it('production with 32 characters or more: accepted; development: short secrets still accepted (test fixtures)', () => {
