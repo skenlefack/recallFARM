@@ -5,6 +5,8 @@ export class User {
   @PrimaryGeneratedColumn('uuid') id: string;
   @Column('text', { unique: true }) phone: string;
   @Column('text', { nullable: true }) email: string | null;
+  /** Proof of the address (code sent by e-mail at sign-up, D-11). Null: never proven. */
+  @Column('timestamptz', { nullable: true }) email_verified_at: Date | null;
   @Column('text', { nullable: true }) full_name: string | null;
   @Column('text', { default: 'fr' }) locale: string;
   @Column('text', { default: 'CM' }) country: string;
@@ -15,6 +17,12 @@ export class User {
   @Column('boolean', { default: true }) has_smartphone: boolean;
   @Column('boolean', { default: false }) analytics_opt_out: boolean;
   @Column('timestamptz', { nullable: true }) last_active_at: Date | null;
+  /** Versioned scrypt string (D-13, ADR-020). Never selected by default: read it with an explicit query, never serialise it. */
+  @Column('text', { nullable: true, select: false }) password_hash: string | null;
+  /** A session (access token) issued before this date is refused by the guard. */
+  @Column('timestamptz', { nullable: true }) password_changed_at: Date | null;
+  /** Proof of the phone number (a login code, D-13). */
+  @Column('timestamptz', { nullable: true }) phone_verified_at: Date | null;
   @CreateDateColumn({ type: 'timestamptz' }) created_at: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at: Date;
   @DeleteDateColumn({ type: 'timestamptz', nullable: true }) deleted_at: Date | null;

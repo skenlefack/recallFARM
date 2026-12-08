@@ -12,16 +12,15 @@ const shot = async (page: Page, name: string) => {
 
 async function login(page: Page, phone: string) {
   await page.goto('/admin/login');
-  await page.getByLabel('Numéro de téléphone').fill(phone);
-  await page.getByRole('button', { name: 'Recevoir le code' }).click();
-  await page.getByLabel('Code reçu par SMS').fill('123456');
+  await page.getByLabel('Téléphone ou e-mail').fill(phone);
+  await page.getByLabel('Mot de passe').fill('demo-motdepasse');
   await page.getByRole('button', { name: 'Se connecter' }).click();
   await page.waitForURL(/\/admin(?!\/login)/);
 }
 
 test.describe('Administration des paiements', () => {
   test('liste, filtre « a verifier », detail, interrogation, remboursement', async ({ page }) => {
-    await login(page, '690000009');
+    await login(page, '+237 690000009');
     await page.getByRole('link', { name: 'Paiements', exact: true }).click();
     await expect(page.getByRole('table', { name: 'Liste des paiements' })).toBeVisible();
     await shot(page, 'paiements-liste');
@@ -58,7 +57,7 @@ test.describe('Administration des paiements', () => {
   });
 
   test('rapprochement : rapports et detail', async ({ page }) => {
-    await login(page, '690000009');
+    await login(page, '+237 690000009');
     await page.goto('/admin/paiements');
     await page.getByRole('button', { name: 'Rapprochement' }).click();
     await expect(page.getByRole('table', { name: /Rapports de rapprochement/ })).toBeVisible();
@@ -69,7 +68,7 @@ test.describe('Administration des paiements', () => {
   });
 
   test('un compte sans role plateforme ne voit pas l\'entree de menu', async ({ page }) => {
-    await login(page, '690000002');
+    await login(page, '+237 690000002');
     await expect(page.getByRole('link', { name: 'Abonnements' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Paiements' })).toHaveCount(0); // non exact : aucun lien dont le nom contient « Paiements »
     for (const name of ['Agrégateurs', 'Routage', 'Changements des paiements']) await expect(page.getByRole('link', { name })).toHaveCount(0);

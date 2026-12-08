@@ -35,6 +35,9 @@ fi
 if [ "$(low SEED_ON_START)" = true ] && [ "$(val ALLOW_DEMO_SEED)" = 1 ] && ! printf '%s' "$(val DEMO_ADMIN_PHONE)" | grep -Eq '^\+[1-9][0-9]{7,14}$'; then
   err "ALLOW_DEMO_SEED=1 exige DEMO_ADMIN_PHONE (numero E.164 qui vous appartient) : aucun numero reel n'est code en dur"
 fi
+# SEC-01 C01 (BE-07) : TRUST_PROXY_HOPS=0 fait lire l'adresse du gateway (172.x) comme celle du client : un seul prefixe /24 pour tout le monde,
+# les limites par IP et prefixe de /auth/otp/request bloqueraient tous les utilisateurs. Derriere nginx : 1 (defaut).
+[ "$(val TRUST_PROXY_HOPS)" != 0 ] || err "TRUST_PROXY_HOPS=0 : toutes les requetes auraient l'adresse du gateway et partageraient les limites par IP (connexion bloquee pour tous) ; derriere nginx, 1 (ou retirer la variable)"
 [ "$(val NODE_ENV)" != production ] || [ -n "$(val TZ)" ] || err "TZ absent (obligatoire en production)"
 [ "$(val NODE_ENV)" != production ] || printf '%s' "$(val PUBLIC_VERIFY_URL)" | grep -Eq '^https://[^/ ]+' || err "PUBLIC_VERIFY_URL absent ou pas en https (obligatoire en production : le QR des certificats est fige)"
 [ "$(val NODE_ENV)" != production ] || ! printf '%s' "$(val PUBLIC_VERIFY_URL)" | grep -Eiq '^https://([^/]*\.)?example\.' || err "PUBLIC_VERIFY_URL est une valeur d'exemple (example.*) : mettre le vrai domaine"
@@ -44,6 +47,37 @@ fi
 if command -v docker >/dev/null 2>&1 && docker volume inspect recallfarm_pgdata_deb12 >/dev/null 2>&1 && [ -z "$(val PGDATA_VOLUME)" ]; then
   err "le volume recallfarm_pgdata_deb12 existe (chemin A) mais PGDATA_VOLUME est absent du .env : compose rouvrirait l'ancien volume (donnees perimees). Ajouter PGDATA_VOLUME=recallfarm_pgdata_deb12 (et PITR_STANZA=recallfarm-deb12)"
 fi
+# Codes de connexion par e-mail (decision PO 2026-12-06) : memes regles que l'API au demarrage (config.ts), vues avant le deploiement.
+ep=$(val EMAIL_PROVIDER)
+case "$ep" in ''|simulator|connector) ;; *) err "EMAIL_PROVIDER : simulator ou connector (recu une autre valeur)" ;; esac
+ef=$(val EMAIL_FROM)
+if [ -n "$ef" ]; then printf '%s' "$ef" | grep -Eq '^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}$' || err "EMAIL_FROM : adresse e-mail simple attendue (ex. no-reply@recallfarm.com), sans nom affiche"; fi
+e1=$(val OTP_EMAIL_PER_1H); e24=$(val OTP_EMAIL_PER_24H)
+if [ -n "$e1" ]; then printf '%s' "$e1" | grep -Eq '^[0-9]+$' && [ "$e1" -ge 1 ] && [ "$e1" -le 1000 ] || err "OTP_EMAIL_PER_1H : entier de 1 a 1000"; fi
+if [ -n "$e24" ]; then printf '%s' "$e24" | grep -Eq '^[0-9]+$' && [ "$e24" -ge 1 ] && [ "$e24" -le 10000 ] || err "OTP_EMAIL_PER_24H : entier de 1 a 10000"; fi
+if printf '%s' "${e1:-5}" | grep -Eq '^[0-9]+$' && printf '%s' "${e24:-6}" | grep -Eq '^[0-9]+$' && [ "${e1:-5}" -gt "${e24:-6}" ]; then err "OTP_EMAIL_PER_1H ne peut pas depasser OTP_EMAIL_PER_24H (defaut 6)"; fi
+# En production sans connecteur, aucun e-mail ne part : les codes demandes par e-mail sont des leurres (avertissement, pas un refus).
+if [ "$(val NODE_ENV)" = production ] && [ "$ep" != connector ]; then
+  echo "ATTENTION : EMAIL_PROVIDER n'est pas connector en production : aucun code de connexion ne part par e-mail (leurres). Voir DEPLOIEMENT 8.1" >&2
+fi
+# Connexion par mot de passe (D-13, ADR-020) : memes regles que l'API au demarrage (config.ts), vues avant le deploiement.
+# PUBLIC_APP_URL : adresse des pages de lien (/compte/nouveau-mot-de-passe#t=...) ; absente, l'API retomberait sur http://localhost:8080 dans les e-mails.
+if [ "$(val NODE_ENV)" = production ]; then
+  printf '%s' "$(val PUBLIC_APP_URL)" | grep -Eq '^https://[^/ ]+' || err "PUBLIC_APP_URL absent ou pas en https (obligatoire en production : les liens de mot de passe y renvoient et le jeton ne doit jamais passer en clair)"
+  ! printf '%s' "$(val PUBLIC_APP_URL)" | grep -Eiq '^https://([^/]*\.)?(example|exemple)\.' || err "PUBLIC_APP_URL est une valeur d'exemple (example.*) : mettre le vrai domaine du site"
+fi
+[ "$(low AUTH_DEV_ECHO_LINKS)" != true ] || err "AUTH_DEV_ECHO_LINKS=true : le lien de reinitialisation serait renvoye par l'API (n'importe qui prendrait le compte d'un identifiant connu)"
+case "$(low OTP_EMAIL_ENABLED)" in ''|true|false|1|0|yes|no|on|off) ;; *) err "OTP_EMAIL_ENABLED : true ou false (canal e-mail des codes ; false des que les administrateurs ont un mot de passe, DEPLOIEMENT 8.2)" ;; esac
+bounded_int() { # nom min max
+  local v; v=$(val "$1"); [ -z "$v" ] && return
+  printf '%s' "$v" | grep -Eq '^[0-9]+$' && [ "$v" -ge "$2" ] && [ "$v" -le "$3" ] || err "$1 : entier de $2 a $3"
+}
+bounded_int AUTH_SCRYPT_LN 14 17
+bounded_int AUTH_SCRYPT_P 1 16
+bounded_int AUTH_HASH_CONCURRENCY 1 16
+bounded_int AUTH_HASH_QUEUE 0 1000
+# Le jeton du fournisseur d'e-mail est un secret de connecteur : dans infra/providers/connectors.env, jamais dans .env (non transmis a l'API).
+[ -z "$(val POSTMARK_SERVER_TOKEN)" ] || err "POSTMARK_SERVER_TOKEN dans .env : le mettre dans infra/providers/connectors.env (seul fichier de secrets des connecteurs lu par l'API)"
 # Agregateurs de paiement (ADR-017 D2, D3) : aucune valeur secrete dans .env, mais des garde-fous sur ce qui elargit la surface.
 g=$(val PAYMENT_SECRET_GRACE_H)
 if [ -n "$g" ]; then printf '%s' "$g" | grep -Eq '^[0-9]+$' && [ "$g" -le 72 ] || err "PAYMENT_SECRET_GRACE_H : entier de 0 a 72 (heures), plafond de l'ADR-017 (recu une valeur hors plage ou non numerique)"; fi

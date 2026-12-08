@@ -11,7 +11,7 @@ on:
     - cron: "17 3 1 * *"
   workflow_dispatch:
   pull_request:
-    paths: ["infra/scripts/**", "infra/postgres/**", "docker-compose.yml", "docker-compose.pitr.yml", ".github/workflows/restore-drill.yml"]
+    paths: ["infra/scripts/**", "infra/postgres/**", "docker-compose.yml", "docker-compose.pitr.yml", "infra/deploy/**", ".github/workflows/restore-drill.yml"]
 
 permissions:
   contents: read
@@ -35,6 +35,16 @@ jobs:
           docker exec db rf-healthcheck
           docker run --rm --network drill -v "$PWD:/w" -w /w -u root             -e PGHOST=db -e PGUSER=recallfarm -e PGPASSWORD=drill -e RESTORE_TARGET_EPHEMERAL=1             --entrypoint sh "$PGIMG" infra/scripts/test-backup-restore.sh
 
+  # Scripts de deploiement (OPS-TAG-01, construction du 2026-12-08) : courts (quelques secondes, rien construit), donc a chaque PR.
+  deploy-scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash infra/deploy/infomaniak/test-build-env.sh
+      - run: bash infra/deploy/infomaniak/test-pin-deployed-tag.sh
+      - run: bash infra/deploy/infomaniak/test-preflight.sh
+
   pitr:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -56,7 +66,7 @@ jobs:
       - run: bash infra/scripts/test-image-upgrade.sh
 
   alert:
-    needs: [drill, pitr, migration]
+    needs: [drill, deploy-scripts, pitr, migration]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     permissions:

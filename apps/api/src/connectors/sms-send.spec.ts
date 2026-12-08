@@ -2,8 +2,9 @@
  * Generic SMS send features of the declarative connectors (ADR-002), checked without any provider name in code:
  * arrays in bodies, array paths in responses, templated idempotency header, 202 accepted (pending), provider error
  * code, provider segment count, retry of temporary failures only, send budget, caller deadline, circuit breaker per
- * run, Retry-After, unknown outcome (409), phone formats.
+ * run, Retry-After, unknown outcome (409), phone formats, masked reason of a refusal.
  */
+import { Logger } from '@nestjs/common';
 import { ConnectorMessageProvider } from '../notifications/providers';
 import { ConnectorHttp, FetchFn, parseRetryAfter } from './connector-http';
 import { ConnectorSpec, SmsSpec } from './connector.types';
@@ -415,5 +416,138 @@ describe('validation of sms.send.retry, send budget and result paths', () => {
       'connectors.fsms.sms.send.result.segments: chemin texte attendu',
       'connectors.fsms.sms.send.result.error_code: chemin texte attendu',
     ]);
+  });
+});
+
+describe('reason of a refused send (result.error_code list, result.error_message_paths)', () => {
+  const KEY = 'cle-factice-fournisseur-0001';
+  const PHONE = '+237690000001';
+  const TEXT = 'Rappel : vaccin du lot B2 demain matin';
+  const REASON_SPEC = sms({
+    result: {
+      ref: 'requestId',
+      error_code: ['error.code', 'results.0.status', 'status'],
+      error_message_paths: ['results.0.errorMessage', 'errorMessage', 'error.details', 'message'],
+    },
+  });
+  const AUTH: Partial<ConnectorSpec> = { auth: { type: 'header', name: 'X-Key', value: '${env:FSMS_TEST_KEY}' } };
+  let warn: jest.SpyInstance;
+  const env = process.env;
+
+  beforeEach(() => {
+    process.env = { ...env, FSMS_TEST_KEY: KEY };
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    warn.mockRestore();
+    process.env = env;
+  });
+
+  const logged = () => warn.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+
+  it('200 + FAILED + errorMessage: the business status completes http_200, the masked reason is returned and logged once', async () => {
+    const { p, calls } = setup(
+      [{ status: 200, body: { requestId: 'req-9', status: 'FAILED', results: [{ phoneNumber: PHONE, status: 'FAILED', errorMessage: 'Sender ID not authorized' }] } }],
+      REASON_SPEC,
+      AUTH,
+    );
+    expect(await p.send(PHONE, TEXT, { message_id: MESSAGE_ID })).toEqual({
+      status: 'echoue',
+      error_code: 'http_200:FAILED',
+      error_message: 'Sender ID not authorized',
+      retryable: false,
+    });
+    expect(calls).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(logged()).toBe(`fournisseur: message ${MESSAGE_ID} refuse (http_200:FAILED) motif="Sender ID not authorized"`);
+  });
+
+  it('200 without any status: http_200 kept as is, the reason read from the next declared path', async () => {
+    const { p } = setup([{ status: 200, body: { success: false, message: 'Unexpected payload' } }], REASON_SPEC, AUTH);
+    expect(await p.send(PHONE, TEXT, { message_id: MESSAGE_ID })).toEqual({ status: 'echoue', error_code: 'http_200', error_message: 'Unexpected payload', retryable: false });
+    expect(logged()).toBe(`fournisseur: message ${MESSAGE_ID} refuse (http_200) motif="Unexpected payload"`);
+  });
+
+  it('200 with an empty body: http_200, no reason, still logged with the message id', async () => {
+    const { p } = setup([{ status: 200, body: {} }], REASON_SPEC, AUTH);
+    expect(await p.send(PHONE, TEXT, { message_id: MESSAGE_ID })).toEqual({ status: 'echoue', error_code: 'http_200', retryable: false });
+    expect(logged()).toBe(`fournisseur: message ${MESSAGE_ID} refuse (http_200)`);
+  });
+
+  it('4xx: the first path holding a short identifier wins (error.code), the reason comes from error.details', async () => {
+    const { p } = setup(
+      [{ status: 403, body: { success: false, message: 'Forbidden', error: { code: 'SENDER_ID_NOT_ALLOWED', details: 'Sender ID is not approved' } } }],
+      REASON_SPEC,
+      AUTH,
+    );
+    expect(await p.send(PHONE, TEXT, { message_id: MESSAGE_ID })).toEqual({
+      status: 'echoue',
+      error_code: 'http_403:SENDER_ID_NOT_ALLOWED',
+      error_message: 'Sender ID is not approved',
+      retryable: false,
+    });
+  });
+
+  it('never logs nor returns the key, the headers, the full number or the text, even when the provider echoes them', async () => {
+    const echo = `Rejected ${PHONE} key=${KEY} text="${TEXT}"`;
+    const { p, calls } = setup([{ status: 400, body: { error: { code: 'BAD', details: echo } } }], REASON_SPEC, AUTH);
+    const res = await p.send(PHONE, TEXT, { message_id: MESSAGE_ID });
+    expect(res.error_message).toBe('Rejected <numero> key=<secret> text="<texte>"');
+    expect(Object.entries(calls[0].headers).find(([k]) => k.toLowerCase() === 'x-key')?.[1]).toBe(KEY);
+    const out = `${logged()}\n${JSON.stringify(res)}`;
+    for (const leak of [KEY, PHONE, PHONE.slice(1), '690000001', TEXT, 'X-Key', 'Idempotency-Key']) expect(out).not.toContain(leak);
+  });
+
+  it('a temporary failure retried then refused logs only the final outcome; a success logs nothing', async () => {
+    const { p } = setup(
+      [
+        { status: 503, body: { message: 'busy' } },
+        { status: 400, body: { error: { code: 'INVALID_PHONE_NUMBER' }, message: 'Invalid request' } },
+      ],
+      { ...REASON_SPEC, send: { ...REASON_SPEC.send, retry: { max_attempts: 2 } } },
+      AUTH,
+    );
+    expect(await p.send(PHONE, TEXT, { message_id: MESSAGE_ID })).toMatchObject({ error_code: 'http_400:INVALID_PHONE_NUMBER', error_message: 'Invalid request' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockClear();
+    const ok = setup([ACCEPTED()], REASON_SPEC, AUTH);
+    expect(await ok.p.send(PHONE, TEXT, { message_id: MESSAGE_ID })).toEqual({ status: 'envoye', provider_ref: 'req-ok' });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('an unknown outcome (unknown_http) also carries its reason', async () => {
+    const spec = { ...REASON_SPEC, send: { ...REASON_SPEC.send, unknown_http: [409] } };
+    const { p } = setup([{ status: 409, body: { error: { code: 'IDEMPOTENCY_KEY_CONFLICT', details: 'Same key with a different request' } } }], spec, AUTH);
+    expect(await p.send(PHONE, TEXT, { message_id: MESSAGE_ID })).toEqual({
+      status: 'inconnu',
+      error_code: 'http_409:IDEMPOTENCY_KEY_CONFLICT',
+      error_message: 'Same key with a different request',
+      retryable: false,
+    });
+  });
+
+  it('without error_message_paths no free-text reason is read nor logged (previous behaviour)', async () => {
+    const { p } = setup([{ status: 200, body: { status: 'FAILED', errorMessage: 'texte libre' } }]);
+    expect(await p.send(PHONE, TEXT, { message_id: MESSAGE_ID })).toEqual({ status: 'echoue', error_code: 'http_200', retryable: false });
+    expect(logged()).not.toContain('texte libre');
+  });
+});
+
+describe('validation of result.error_code (path or list) and result.error_message_paths', () => {
+  const base = (result: Record<string, unknown>) => ({ connectors: { fsms: { base_url: 'https://sms.example', sms: { send: { url: '/send', result } } } } });
+  const CODE_ERR = 'connectors.fsms.sms.send.result.error_code: chemin texte ou liste de 1 a 10 chemins texte attendu';
+  const MSG_ERR = 'connectors.fsms.sms.send.result.error_message_paths: liste de 1 a 10 chemins texte attendue';
+
+  it('accepts a path or a list of paths for error_code, and a list of paths for error_message_paths', () => {
+    expect(validateProvidersConfig(base({ error_code: 'error.code' }))).toEqual([]);
+    expect(validateProvidersConfig(base({ error_code: ['error.code', 'results.0.status', 'status'], error_message_paths: ['results.0.errorMessage', 'message'] }))).toEqual([]);
+  });
+
+  it('refuses empty, too long or non-text lists', () => {
+    const many = Array.from({ length: 11 }, (_, i) => `p${i}`);
+    expect(validateProvidersConfig(base({ error_code: [], error_message_paths: [] }))).toEqual([CODE_ERR, MSG_ERR]);
+    expect(validateProvidersConfig(base({ error_code: ['a', 2], error_message_paths: 'message' }))).toEqual([CODE_ERR, MSG_ERR]);
+    expect(validateProvidersConfig(base({ error_code: many, error_message_paths: ['ok', ''] }))).toEqual([CODE_ERR, MSG_ERR]);
+    expect(validateProvidersConfig(base({ error_code: ['ok', ''], error_message_paths: many }))).toEqual([CODE_ERR, MSG_ERR]);
   });
 });

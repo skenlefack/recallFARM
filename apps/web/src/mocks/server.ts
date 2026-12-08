@@ -4,6 +4,7 @@
  */
 import type { Transport } from '../api/client';
 import type { PackContent, PackObject, ProtocolSimulation, ReconciliationReport, Reminder } from '../api/types';
+import { DEMO_PASSWORD } from './demo';
 import { registerAggregatorRoutes } from './aggregators';
 import { acceptedSpeculations, adoptionShare, defaultDisease, filiereOfAlias, mockFilieres } from './filieres';
 import {
@@ -89,6 +90,9 @@ function userFromToken(t: string | null): MockUser | null {
 on('POST', '/auth/otp/request', ({ body }) => {
   const phone = String((body as { phone?: string })?.phone ?? '').replace(/\s/g, '');
   if (!/^\+?\d{9,15}$/.test(phone)) throw new HttpError(422, 'VALIDATION_ERROR', 'Numéro invalide.', { phone: 'format invalide' });
+  const channel = (body as { channel?: string })?.channel;
+  if (channel !== undefined && channel !== 'sms' && channel !== 'email') throw new HttpError(422, 'VALIDATION_ERROR', 'Canal invalide.', { channel: 'sms ou email' });
+  // Meme reponse dans tous les cas : rien ne revele si le compte ou l'e-mail existe.
   return { sent: true, retry_after_s: 30, dev_code: DEV_CODE };
 }, false);
 
@@ -103,6 +107,67 @@ on('POST', '/auth/otp/verify', ({ body }) => {
   }
   const t = issue(u);
   return { access_token: t.access, refresh_token: t.refresh, user: meOf(u) };
+}, false);
+
+/* Connexion par mot de passe (D-13) : memes formes et memes erreurs que le contrat docs/contracts/auth-mot-de-passe.openapi.json. */
+const MOCK_PASSWORD = DEMO_PASSWORD;
+const MOCK_COMMON = ['motdepasse', 'password', '12345678', 'azertyuiop'];
+const mockFails = new Map<string, number>();
+/** Jetons emis : gardes en sessionStorage pour survivre au rechargement de la page (le lien s'ouvre dans une nouvelle page). */
+const resetTokens = {
+  load: (): Set<string> => new Set(JSON.parse(sessionStorage.getItem('mock-reset-tokens') ?? '[]') as string[]),
+  save: (s: Set<string>) => sessionStorage.setItem('mock-reset-tokens', JSON.stringify([...s])),
+  add(t: string) {
+    const s = this.load();
+    s.add(t);
+    this.save(s);
+  },
+  has: (t: string) => resetTokens.load().has(t),
+  delete(t: string) {
+    const s = this.load();
+    s.delete(t);
+    this.save(s);
+  },
+};
+const mockToken = () => {
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
+  return Array.from({ length: 43 }, () => abc[Math.floor(Math.random() * abc.length)]).join('');
+};
+const rule = (status: number, code: string, message: string, r: string, extra: Record<string, unknown> = {}) =>
+  new HttpError(status, code, message, undefined, { rule: r, ...extra });
+
+on('POST', '/auth/login', ({ body }) => {
+  const b = body as { identifier?: string; password?: string };
+  const id = String(b?.identifier ?? '');
+  if (!id || !b?.password) throw new HttpError(422, 'VALIDATION_ERROR', 'Identifiant et mot de passe requis.', { identifier: 'requis', password: 'requis' });
+  if ((mockFails.get(id) ?? 0) >= 5) throw rule(429, 'RATE_LIMITED', 'Trop d’essais.', 'AUTH-RATE', { retry_after_s: 30 });
+  const u = users.find((x) => x.phone === id);
+  if (!u || b.password !== MOCK_PASSWORD) {
+    mockFails.set(id, (mockFails.get(id) ?? 0) + 1);
+    throw rule(401, 'UNAUTHENTICATED', 'Identifiant ou mot de passe incorrect.', 'AUTH-INVALID-CREDENTIALS');
+  }
+  mockFails.delete(id);
+  const t = issue(u);
+  return { access_token: t.access, refresh_token: t.refresh, token_type: 'Bearer', expires_in: 900, user: meOf(u) };
+}, false);
+
+on('POST', '/auth/password/forgot', ({ body }) => {
+  if (!String((body as { identifier?: string })?.identifier ?? '')) throw new HttpError(422, 'VALIDATION_ERROR', 'Identifiant requis.', { identifier: 'requis' });
+  const token = mockToken();
+  resetTokens.add(token);
+  // Meme reponse dans tous les cas ; le lien de demonstration (hors production) sert a essayer la page.
+  return { sent: true, retry_after_s: 30, dev_link: `/compte/nouveau-mot-de-passe#t=${token}` };
+}, false);
+
+on('POST', '/auth/password/reset', ({ body }) => {
+  const b = body as { token?: string; password?: string };
+  if (!b?.token || !resetTokens.has(b.token)) throw rule(422, 'BUSINESS_RULE', 'Ce lien n’est plus valable. Demandez-en un nouveau.', 'AUTH-LINK-INVALID');
+  const pw = String(b.password ?? '');
+  const n = [...pw.normalize('NFKC')].length;
+  const reason = n < 8 ? 'too_short' : n > 128 ? 'too_long' : MOCK_COMMON.includes(pw.toLowerCase()) ? 'too_common' : null;
+  if (reason) throw new HttpError(422, 'VALIDATION_ERROR', 'Mot de passe refusé.', { password: reason }, { rule: 'AUTH-PASSWORD-POLICY', reason });
+  resetTokens.delete(b.token);
+  return { status: 'mot_de_passe_change' };
 }, false);
 
 on('POST', '/auth/refresh', ({ body }) => {

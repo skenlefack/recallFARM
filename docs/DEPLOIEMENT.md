@@ -559,6 +559,84 @@ BYPASSRLS, CREATEROLE, proprietaire de tables, vues, sequences ou fonctions, ou 
 les roles `rf_*` peuvent rester. **Preuve rejouable** : `bash infra/scripts/test-app-role.sh` (postgis jetable initialise comme la production, migrations par `rf_owner`, essais
 d'attaque avec `rf_app`, base existante, retour). Les e2e tournent avec les deux roles : `TEST_DATABASE_URL` (proprietaire), `TEST_APP_DATABASE_URL` (`rf_app`), `DB_APP_ROLE=rf_app`.
 
+### 6.7 Déploiement de P1.4 : migrations 026 et 027 (D-11, DI-01)
+
+La migration 026 (`users_email_lower_uq`, index unique sur `lower(email)` des comptes actifs) **refuse de s'appliquer** (rien n'est modifié) si deux comptes
+actifs ont la même adresse à la casse près. En production, `api` attend `migrate` en `service_completed_successfully` (`docker-compose.yml`) : si 026 refuse,
+l'API ne redémarre pas tant qu'on n'est pas revenu à l'image précédente. D'où ce contrôle **avant** de déployer.
+
+**0. Anciens numéros (DA-P14-01 point 9).** L'architecte a renuméroté : 023 devient `1761500000026` (TrialAccountColumns), 024 devient `1761500000027`
+(SignupTrialTables) ; 025 (PasswordAuth, déjà en production, connexion de la console) garde son numéro. Une base déjà migrée par l'ancien code porte les anciens
+noms `...023`/`...024` : 027 refuserait (« public.trial_grants existe deja »), l'API resterait arrêtée et le nouveau code ne pourrait plus défaire `...024`. Contrôle :
+
+```bash
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml exec -T postgres sh -c   'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"    -c "SELECT name FROM typeorm_migrations WHERE name ~ '"'"'176150000002[34]$'"'"'"'
+```
+
+Aucune ligne : continuer. Si une ligne sort : **ne pas déployer**. Avec l'image précédente, qui contient encore ces migrations, faire `migration:revert` jusqu'à
+défaire `...023` inclus (les données vont dans `rf_backup_trial`, le up de 026/027 les reprend), ou recréer la base si elle est jetable. Ensuite seulement, déployer.
+**Après ce `migration:revert` (ancienne image) et avant de déployer**, faire `DROP TABLE` des cinq tables d'essai laissées dans `rf_backup_trial` : sinon la copie de
+`account_purge_items`, dont le CHECK des motifs n'a pas `restaure`, est refusée par le up de 027 (« n'a pas les CHECK attendus ») et `migrate` échoue. Ce sont des données d'essai
+jetables, hors production. Avec le compte propriétaire (`rf_owner`), après sauvegarde si l'on veut garder une trace :
+
+```sql
+DROP TABLE rf_backup_trial.account_purge_items, rf_backup_trial.account_purge_runs, rf_backup_trial.outbound_emails,
+           rf_backup_trial.signup_requests, rf_backup_trial.trial_grants;
+```
+
+**Garder** (sauf l'exception ci-dessous) `rf_backup_trial.users_email_verified` et `rf_backup_trial.subscriptions_trial_code` : 026 les reprend.
+**Exception pour `users_email_verified`** : une base revenue en arrière avec la première version de 023 (code du 5/12, commit 8793fa9) a une copie sans colonne `email`, et 026 la refusera (« rf_backup_trial.users_email_verified sans colonne email (code du 5/12) : la supprimer (preuve d'adresse de dev jetable), puis relancer »). Vérifier, avec `rf_owner` :
+
+```sql
+SELECT 1 FROM information_schema.columns
+ WHERE table_schema='rf_backup_trial' AND table_name='users_email_verified' AND column_name='email';
+```
+
+Une ligne : la copie est bonne, la garder. Aucune ligne (et la table existe) : `DROP TABLE rf_backup_trial.users_email_verified;` avec le compte propriétaire `rf_owner`, comme pour les cinq autres tables, puis déployer. La production n'est pas concernée (0 ancien nom, vérifié) ;
+cette procédure ne vaut que pour une base de recette ou de développement déjà migrée par l'ancien code (même consigne dans le README et le CHANGELOG de l'API).
+Selon l'ordre d'exécution, **025 (PasswordAuth) peut être défaite au passage** : le up suivant la rejoue, par copie dans le schéma de sauvegarde de PasswordAuth puis reprise, et la connexion de la console est coupée entre les deux. Ce schéma doit être vidé avant un futur down de 025.
+
+**1. Contrôle préalable (lecture seule, sur le serveur)**, depuis `/home/ubuntu/recallfarm`. La requête est celle d'`EMAIL_DUPLICATES_SQL`
+(`apps/api/src/database/email-duplicates.ts`) sans la colonne d'adresse : seuls les identifiants sortent.
+
+```bash
+cd /home/ubuntu/recallfarm
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml exec -T postgres sh -c \
+  'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+   SELECT count(*)::int || '"'"' comptes : '"'"' || array_to_string(array_agg(id ORDER BY created_at, id), '"'"' '"'"')
+     FROM users WHERE email IS NOT NULL AND deleted_at IS NULL
+    GROUP BY lower(email) HAVING count(*) > 1 ORDER BY count(*) DESC, min(created_at), min(id::text)"'
+```
+
+Aucune ligne = pas de doublon : on peut déployer. Le même contrôle est intégré à `deploy.sh` : `SSH_KEY=... infra/deploy/infomaniak/deploy.sh`
+(étape 2b, juste après la garde de collation et avant l'envoi des fichiers : un refus ne laisse rien de nouveau sur le serveur hormis les images chargées ; avant tout arrêt ou redémarrage . Il est **actif par défaut** pour ce déploiement (`CHECK_EMAIL_DUPLICATES=0` pour le désactiver explicitement) et contrôle aussi les anciens noms de migration du point 0. Il lit l'état sur le serveur (projet `recallfarm` ; volume `pgdata` par ses labels compose, par `PGDATA_VOLUME` du `.env` et par le nom par défaut `recallfarm_pgdata`) et distingue cinq états :
+
+- **Premier déploiement** (ni fichiers, ni conteneur, ni volume) : contrôles sautés. Rien à faire.
+- **Fichiers en place, ni conteneur postgres ni volume** : contrôles sautés. Rien à faire.
+- **Postgres en marche** : contrôles lancés ; un refus (doublons, anciens noms) se traite selon les points 0 et 2.
+- **Conteneur postgres arrêté** : refus. Le démarrer à la main (`docker compose ... up -d postgres`), puis relancer.
+- **Volume `pgdata` sans conteneur postgres** (après un `down` ou un `rm`) : refus (`VOLUMENOCONTAINER`) ; sinon l'étape 5 recréerait postgres, 026/027 refuseraient et l'API resterait arrêtée. Démarrer postgres à la main, puis relancer.
+- **Fichiers manquants alors que des conteneurs ou un volume existent** : refus (`MISSINGFILES`). Vérifier `/home/ubuntu/recallfarm` (livrer les fichiers avec `--files-only`), puis relancer.
+
+Un échec SSH, docker ou compose est aussi un refus. `CHECK_EMAIL_DUPLICATES` n'accepte que `0` ou `1`. Test : `bash infra/deploy/infomaniak/test-preflight.sh`.
+
+**2. Si des doublons existent : ne pas déployer.** Ne rien fusionner ni supprimer automatiquement. La résolution (garder une adresse par groupe, corriger ou
+vider les autres par la route normale du profil) se décide avec le propriétaire du produit, par écrit, puis on relance le contrôle jusqu'à zéro ligne.
+Les adresses sont des données personnelles : ne pas les copier dans un ticket ou un journal, travailler par identifiant.
+
+**3. Si `migrate` échoue malgré tout** (l'API reste à l'arrêt, les données ne sont pas touchées) :
+`ssh ... 'cd /home/ubuntu/recallfarm && docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml logs --tail=80 migrate'`,
+puis retour à l'image précédente : `TAG=<sha précédent> docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml up -d --no-build`
+(l'image précédente est restée sur le serveur ; ne jamais la supprimer avant validation, voir 6.5). Le message de refus de 026 ne liste que des identifiants.
+État partiel possible : 026 appliquée, 027 refusée. Il est sans danger pour l'image précédente, sauf une erreur 23505 si un e-mail ne diffère d'un autre que par la casse
+(l'index unique `lower(email)` de 026 est déjà posé).
+
+**4. Retour (down) de 026 et 027 : `rf_backup_trial`.** Le retour se fait par **deux `migration:revert`** (027 puis 026) et ne doit pas toucher 025 (PasswordAuth, connexion de la console) : avant de lancer les deux `migration:revert`, vérifier avec `SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 2` que ce sont bien `...027` puis `...026` (sinon, voir le point 0 : 025 peut être défaite au passage). Le down ne perd rien : colonnes et tables sont copiées ou déplacées vers le schéma `rf_backup_trial`,
+que le up suivant reprend. Pendant ce retour, ce schéma garde des **adresses e-mail en clair, hors de la purge EF-CON-04** : c'est transitoire et
+inaccessible au rôle applicatif (`rf_app`), mais il doit être **vidé après la reprise** (une fois le up rejoué et vérifié) et ne doit pas rester dans une
+sauvegarde longue durée sans que le propriétaire du produit le sache. Vérifier après reprise : `\dt rf_backup_trial.*` puis supprimer le schéma avec le compte propriétaire
+(`rf_owner`) selon la décision du propriétaire du produit.
+
 ## 7. Supervision et alertes
 - Pile Prometheus + Alertmanager + Grafana + Loki : `make obs-min` (VM de 2 Go) ou `make obs`
   (`infra/observability/README.md`) ; 32 regles d'alerte testees (dossier 15 §2 et §8) ; ADR-009.
@@ -605,6 +683,96 @@ transaction d'ecriture ouverte : une ecriture validee plus tard ne peut plus etr
 | `PAYMENT_WEBHOOK_SECRET` | secret HMAC fourni par l'agrégateur | vérification des webhooks |
 | `METRICS_TOKEN` | jeton aléatoire de 16 caractères au moins (`openssl rand -hex 24`), le même que celui du job Prometheus `api` | obligatoire en production : l'API refuse de démarrer sans lui ; protège `GET /v1/metrics` (Bearer) |
 **L'API refuse de démarrer en production** avec `OTP_DEV_ECHO=true`, avec `SEED_ON_START=true` (sauf recette fictive : `ALLOW_DEMO_SEED=1` en plus, et l'entrypoint du conteneur applique la même règle avant le seed), avec un secret JWT / `PAYMENT_WEBHOOK_SECRET` / `INBOUND_SECRET` de moins de 32 caractères, identique à un autre ou contenant `change-me`. `deploy.sh` génère les secrets absents et **refuse** un `.env` dangereux (`infra/deploy/infomaniak/check-env.sh`, test : `test-check-env.sh`). Swagger (`/v1/docs`, `/v1/openapi.json`) est coupé en production (`ENABLE_SWAGGER=1` pour une recette fermée). Sans écho OTP, une recette se connecte avec de vrais SMS ou un fournisseur de test, pas avec `dev_code`.
+
+### 8.1 Codes de connexion par e-mail (décision du PO du 2026-12-06)
+Tant que les SMS sont bloqués (nom d'expéditeur « RecallFarm » non validé chez MboaSMS), un code de connexion peut partir par e-mail :
+`POST /v1/auth/otp/request {"phone": "+237...", "channel": "email"}` l'envoie à l'adresse `users.email` du compte de ce numéro. Sans compte
+ou sans adresse, compte non actif, ou `EMAIL_PROVIDER` autre que `connector` en production : même réponse, rien n'est envoyé (code leurre).
+Limites : celles du SMS (IP, préfixe, numéro) plus `OTP_EMAIL_PER_1H` (5) et `OTP_EMAIL_PER_24H` (6) par adresse. Décision : D-12
+(docs/plan/decisions/D-12-code-connexion-email.md). **Deux comptes `platform_admin` ont déjà une adresse**, posée par l'orchestrateur sur
+demande écrite du PO ; les autres comptes n'en ont pas. Faire recevoir un code par e-mail à **chaque** administrateur (étape 6) avant de
+considérer son adresse comme fiable.
+
+1. **Jeton** : ajouter `POSTMARK_SERVER_TOKEN=<jeton de serveur Postmark>` dans `infra/providers/connectors.env` (`chmod 600`, hors dépôt,
+   jamais dans `.env` : `check-env.sh` le refuse).
+2. **Connecteur** : copier le bloc `descriptor` de `infra/providers/modeles/postmark.json` sous `connectors.postmark` de `providers.json`
+   et ajouter `"email": "postmark"` dans `routing` (voir `infra/providers/README.md`, section E-mail). L'expéditeur
+   `no-reply@recallfarm.com` est dans `email.from` ; il doit être confirmé chez Postmark (signature ou domaine).
+3. **`.env`** : `EMAIL_PROVIDER=connector` (et, si le connecteur n'a pas `email.from`, `EMAIL_FROM=no-reply@recallfarm.com`).
+4. Redémarrer : `docker compose up -d api`. L'API refuse de démarrer si `routing.email`, le canal `email`, l'expéditeur ou
+   `POSTMARK_SERVER_TOKEN` manque (message en français, nom de la variable seulement).
+5. **Donner une adresse à un compte** (simulation d'abord, puis écriture, puis test de réception) :
+   ```bash
+   docker compose run --rm --no-deps api node dist/scripts/set-email.js --phone +2376XXXXXXXX --email prenom@domaine.tld            # simulation, n'écrit rien
+   docker compose run --rm --no-deps api node dist/scripts/set-email.js --phone +2376XXXXXXXX --email prenom@domaine.tld --execute --operator "<vos initiales>"  # écrit
+   # poste de développement : cd apps/api && npm run accounts:set-email -- --phone ... --email ... [--execute --operator ...]
+   ```
+   La simulation affiche l'adresse **en clair** (normalisée en minuscules) : vérifiez l'orthographe avec la personne avant d'écrire. L'écriture
+   n'affiche que des masques (`s***@g***.com`) et consigne `--operator` (obligatoire, 2 à 64 caractères, sans adresse) dans l'audit.
+   **Juste après l'écriture**, faire demander un code par e-mail par la personne (étape 6) : une adresse n'est fiable qu'après une réception.
+   Codes de sortie : 0 fait (ou simulation, ou adresse déjà en place),
+   64 usage, 2 refusé (`invalid_phone`, `invalid_email`, `no_account`, `email_taken` : adresse déjà prise par un autre compte, sans égard à
+   la casse), 1 erreur inattendue. L'adresse est stockée en minuscules, une ligne `audit_log` (`entity = 'users'`, `diff.source =
+   'accounts:set-email'`, `diff.operator`, sans l'adresse) est écrite. L'adresse reste dans l'historique du shell : `history -d` après coup si besoin.
+6. **Vérifier** : demander un code avec `"channel": "email"` depuis l'écran de connexion, puis
+   ```sql
+   -- lecture seule : le dernier e-mail de code (l'adresse n'est jamais stockee)
+   SELECT queued_at, status, provider, provider_ref, error_code FROM outbound_messages
+    WHERE channel = 'email' AND template_code = 'otp_email' ORDER BY queued_at DESC LIMIT 5;
+   ```
+   `envoye` + `provider_ref` = `MessageID` Postmark ; `echoue` : `error_code` (`http_422:412` compte Postmark en attente d'approbation,
+   `http_401:10` jeton) et `docker compose logs api | grep "message <id> refuse"` pour le motif masqué. Métriques :
+   `rf_email_sent_total{provider="postmark"}`, `rf_otp_codes_total{channel="email"}`, `rf_otp_request_refusals_total{reason=~"email_.*"}`.
+
+**Retour arrière** : `EMAIL_PROVIDER=simulator` (ou retirer la variable) puis `docker compose up -d api` ; les adresses données restent en
+base sans effet tant que personne ne demande `channel: email`.
+
+### 8.2 Mot de passe des administrateurs (D-13, ADR-020) : lien d'exploitation puis coupure du code par e-mail
+La console se connecte par **numéro ou adresse + mot de passe** (`POST /v1/auth/login`). Les deux comptes `platform_admin` n'ont pas encore de
+mot de passe : l'exploitant leur remet **un lien à usage unique** avec `accounts:password-link` (aucun e-mail ni SMS nécessaire, donc utilisable
+avant l'approbation de Postmark). La commande est **réservée aux comptes ayant un rôle de plateforme** (Q-MDP-03).
+
+**Avant** : la migration `1761500000025-PasswordAuth` est appliquée (déploiement normal, réversible, aucun mot de passe touché) ; `.env` a
+`PUBLIC_APP_URL=https://<domaine du site>` (`check-env.sh` le refuse sinon : le lien ouvre `{PUBLIC_APP_URL}/compte/nouveau-mot-de-passe#t=<jeton>`) ;
+la page `/compte/nouveau-mot-de-passe` du site est publiée (WEB-MDP-01) ; `UV_THREADPOOL_SIZE` vaut 8 dans le conteneur (compose le pose).
+L'image contient la commande : `docker compose exec api ls dist/scripts/password-link.js`.
+
+1. **Simulation** (n'écrit rien, ne crée aucun jeton) : compte trouvé (masques du numéro et de l'adresse), rôles, mot de passe déjà posé ou non.
+   ```bash
+   docker compose exec api node dist/scripts/password-link.js --phone +2376XXXXXXXX
+   # ou --email prenom@domaine.tld ; poste de développement : cd apps/api && npm run accounts:password-link -- --phone ... [--execute --operator ...]
+   ```
+2. **Créer le lien** (avec la personne au bout du fil, avant de lancer). **Les 2 comptes `platform_admin` ont `otp_verified = false`** : leur numéro n'a jamais été prouvé par un code, donc `phone_verified_at` est nul après la migration et `login` répondrait 403 `AUTH-EMAIL-UNVERIFIED` même avec un mot de passe juste. La simulation (étape 1) le dit (« numero jamais prouve »). Pour ces deux comptes, ajouter **`--attest-phone`** : l'exploitant atteste le numéro d'un compte de plateforme **identifié par le PO**, `phone_verified_at` est posé dans la même transaction que le lien et l'audit porte `attested_phone: true` et l'opérateur.
+   ```bash
+   docker compose exec api node dist/scripts/password-link.js --phone +2376XXXXXXXX --execute --operator "<vos initiales>" --attest-phone   # chacun des 2 administrateurs
+   docker compose exec api node dist/scripts/password-link.js --phone +2376XXXXXXXX --execute --operator "<vos initiales>" [--ttl-min 30]  # compte dont le numero est deja prouve : sans --attest-phone
+   ```
+   `--attest-phone` n'est accepté qu'avec `--execute --operator` et qu'avec un compte ayant un rôle de plateforme ; sans l'option, rien ne change sur `users`. **L'attestation est définitive** : `phone_verified_at` reste posé même si le lien n'est jamais utilisé ou expire. **Relire le numéro** (simulation, masque affiché) avec le PO avant de lancer : un mauvais numéro attesté ne se rattrape que par une écriture SQL de l'exploitant.
+   `--ttl-min` : 5 à 60 (30 par défaut). **Toujours `exec`**, jamais `run` : la sortie va au seul terminal de l'exploitant, pas aux journaux du
+   conteneur. Le **lien est affiché une seule fois**, avec son heure d'expiration ; rien d'autre ne l'écrit (la base ne garde que son haché SHA-256, l'audit
+   n'a ni le jeton ni le numéro). Ne pas le rediriger vers un fichier, ne pas le copier dans un ticket ni une messagerie : le transmettre à
+   l'administrateur de vive voix ou par un canal privé. Un nouveau lien annule les précédents du compte.
+3. **L'administrateur** ouvre le lien, choisit son mot de passe (8 à 128 caractères, sans règle de composition, hors liste de mots de passe courants),
+   puis se connecte à `/admin/login` par son numéro ou son adresse. L'exploitant ne voit jamais le mot de passe. Le lien de cette commande **ne prouve pas**
+   l'adresse e-mail (seul un lien reçu par e-mail le fait).
+4. **Vérifier** : l'administrateur se connecte ; en lecture seule :
+   ```sql
+   SELECT phone, (password_hash IS NOT NULL) AS a_un_mot_de_passe, password_changed_at FROM users WHERE platform_roles <> '{}';
+   SELECT at, diff->>'operator' AS operateur FROM audit_log WHERE entity = 'users' AND diff->>'source' = 'accounts:password-link' ORDER BY id DESC LIMIT 5;
+   ```
+5. **Couper le code par e-mail** quand **les deux** administrateurs ont un mot de passe : `.env` `OTP_EMAIL_ENABLED=false` puis
+   `docker compose up -d api`. Un lien de réinitialisation donne déjà le même pouvoir à la boîte mail : le code par e-mail n'apporte plus rien.
+   La réponse de `POST /v1/auth/otp/request {channel: "email"}` reste la même (code leurre, rien n'est envoyé).
+
+Codes de sortie de la commande : 0 fait (ou simulation), 64 usage (option inconnue, répétée ou manquante, `--operator` absent avec `--execute`,
+`--ttl-min` hors 5 à 60, `DATABASE_URL` ou `PUBLIC_APP_URL` absent, `PUBLIC_APP_URL` pas en https en production), 2 refus (`invalid_phone`,
+`invalid_email`, `no_account`, `account_inactive`, `not_platform_account`), 1 erreur inattendue (message sans paramètres de requête).
+Limites de connexion (par identifiant, IP et préfixe, verrou de 15, 30 puis 60 minutes au plus) : ADR-020 L.
+
+**Incident « administrateur bloqué »** (réponse 429 `AUTH-RATE` à la connexion, souvent par les essais d'un tiers) : 1. attendre au plus 60 minutes (le verrou ne dépasse jamais cette durée) ou, tout de suite, 2. lancer la commande pour cet administrateur (étape 2, **sans** `--attest-phone` si son numéro est déjà prouvé) : il ouvre le lien, choisit un mot de passe, et la réinitialisation **efface les compteurs et le verrou** de ses identifiants ; 3. vérifier qu'il se connecte, puis chercher l'origine des essais (journaux du gateway, IP et préfixes). « Mot de passe oublié » fait la même chose si l'adresse du compte reçoit les e-mails (Postmark approuvé). Une IP qui forcerait plusieurs comptes est bloquée par les limites par IP et par préfixe (20 échecs / 15 min, 100 / 24 h, 200 / h) sans toucher aux compteurs des comptes visés.
+**Retour arrière** : `OTP_EMAIL_ENABLED=true` rend le canal e-mail ; les mots de passe posés restent sans effet sur les routes de code. La migration
+025 se défait (`down`) sans perte : `password_hash`, `password_changed_at`, `phone_verified_at` et `auth_link_tokens` vont dans le schéma `rf_backup_password`
+et reviennent au `up` suivant.
 
 ## 9. Application mobile
 L'APK est produit par la CI (job `mobile`, artefact `recallfarm-apk`) avec `API_BASE_URL` = URL publique `/v1`.
@@ -797,6 +965,20 @@ déplacé au Cameroun (loi 2024/017) au passage en production réelle.
   `docker exec recallvet-certbot certbot certonly --webroot -w /var/www/certbot -d recallfarm.com -d www.recallfarm.com`.
 - Contrôle sans DNS : `ssh ubuntu@179.237.97.57 curl -s http://127.0.0.1:8090/v1/health`.
 - Sauvegardes : profil `backup` actif, dumps dans `/home/ubuntu/backups/recallfarm`.
+- **Construction des images sur le poste** : `deploy.sh` (`rf_build`) donne une valeur factice `build-only` à chaque variable obligatoire de
+  `docker-compose.yml` (`${X:?}`), car la lecture du compose au build l'exige ; ces valeurs ne vont ni dans les images ni sur le serveur. Toute nouvelle
+  variable obligatoire s'y ajoute (test : `bash infra/deploy/infomaniak/test-build-env.sh`, qui échoue sinon ; arrêt du 2026-12-08 à l'étape 1 sur `RF_OWNER_PASSWORD`).
+- **Commandes compose faites à la main (OPS-TAG-01)** : `deploy.sh` écrit dans `.env` du serveur, **avant** le démarrage, `TAG=<version>` et
+  `COMPOSE_FILE=docker-compose.yml:infra/deploy/infomaniak/docker-compose.infomaniak.yml` (`pin-deployed-tag.sh`, copie `.env.bak-pin` ; test :
+  `test-pin-deployed-tag.sh`). `.env` porte donc la **dernière version déployée ou tentée** : un `docker compose up -d api` fait à la main (changement
+  de variable, §8) prend cette image et les limites de mémoire. Si un déploiement a échoué (`migrate` en erreur, l'ancienne API tourne encore),
+  `.env` vise déjà la nouvelle version : revenir en arrière (ci-dessous) avant toute commande à la main.
+  **Tant que ce correctif n'a pas été déployé**, toute commande à la main porte `-f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml`
+  et `TAG=<version en ligne>` (incident du 2026-12-08 : `docker compose up -d api` seul a relancé l'ancienne image, `/v1/auth/login` en 404 environ
+  une minute, postgres, redis et api sans limite de mémoire). Après : `grep -E '^(TAG|COMPOSE_FILE)=' .env` montre les deux lignes.
+  **Retour à une version précédente** : `docker image inspect recallfarm/api:<v> recallfarm/web:<v> >/dev/null` (images encore là), puis
+  `bash infra/deploy/infomaniak/pin-deployed-tag.sh .env <v> && docker compose up -d --no-build` (ne pas se contenter de `TAG=<v> docker compose up -d` :
+  `.env` garderait la version abandonnée pour la commande suivante).
 
 ### État au 2026-11-10
 - **En ligne : https://recallfarm.com** (certificat Let's Encrypt jusqu'au 2027-02-08, `www` et HTTP redirigés).

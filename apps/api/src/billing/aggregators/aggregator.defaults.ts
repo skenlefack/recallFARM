@@ -73,7 +73,10 @@ export class FileTemplateSource implements TemplateSourcePort {
 
   constructor(private readonly dir: () => string | undefined = () => process.env.PAYMENT_TEMPLATES_DIR) {}
 
-  /** Every template of the directory that parses and carries its own code; a broken file is skipped with a warning, never fatal. */
+  /**
+   * Every PAYMENT template of the directory that parses and carries its own code; a broken file is skipped with a warning, never
+   * fatal. Messaging models of the same directory (SMS, e-mail: descriptor without `payment`) are not payment templates: not listed.
+   */
   list(): PaymentTemplateView[] {
     const dir = this.dir();
     if (!dir) return [];
@@ -93,6 +96,7 @@ export class FileTemplateSource implements TemplateSourcePort {
         fields?: Array<{ name: string; kind: 'secret' | 'param'; label?: string; help?: string; required?: boolean; required_in_modes?: string[]; env?: string }>;
         descriptor: { payment?: { methods?: Record<string, unknown> } };
       };
+      if (!j.descriptor?.payment) continue;
       const modes = (j.template.modes ?? ['integration', 'production']).filter((m): m is 'integration' | 'production' => m === 'integration' || m === 'production');
       out.push({
         code,

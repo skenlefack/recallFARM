@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import { AuthService } from './auth.service';
 import { KvService } from '../common/kv.service';
 import { OtpCode, User } from '../database/entities';
+import { MetricsService } from '../metrics/metrics.service';
 import { reloadConfig } from '../config';
 
 const PHONE = '+237690777001';
@@ -26,7 +27,7 @@ function build() {
   const tokens = { signAccess: async () => 'a', signRefresh: async () => ({ token: 'r', jti: 'j', expiresAt: new Date() }), accessTtlS: () => 900 };
   const users = { me: async () => ({ id: 'u1' }) };
   const kv = new KvService();
-  const svc = new AuthService(ds as never, kv, tokens as never, messaging as never, params as never, users as never);
+  const svc = new AuthService(ds as never, kv, tokens as never, messaging as never, params as never, users as never, new MetricsService({} as never));
   return { svc, kv, otps, hash };
 }
 

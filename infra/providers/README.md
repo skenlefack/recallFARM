@@ -1,4 +1,4 @@
-# Brancher un agregateur (SMS, WhatsApp, USSD, mobile money)
+# Brancher un agregateur (SMS, WhatsApp, e-mail, USSD, mobile money)
 
 Aucun code a ecrire : on decrit le fournisseur dans un fichier JSON (voir ADR-002).
 Exemple complet et valide : `providers.example.json` (les fournisseurs y sont fictifs).
@@ -16,7 +16,7 @@ Exemple complet et valide : `providers.example.json` (les fournisseurs y sont fi
 3. Mettre les secrets dans `infra/providers/connectors.env` (`NOM=valeur`, `chmod 600`, hors depot ; `${env:NOM}` dans le fichier de descripteurs). **Pas dans `.env`** : l'API ne
    recoit plus `.env` (revue securite vague 7) mais une liste explicite de variables plus ce fichier ; `.env` contient des mots de passe d'exploitation (superutilisateur, Grafana...).
 4. Dans `.env` : `PROVIDERS_CONFIG_FILE=/run/providers/providers.json`, `PUBLIC_API_URL=https://...`
-   puis `SMS_PROVIDER=connector` et/ou `PAYMENT_PROVIDER=connector`.
+   puis `SMS_PROVIDER=connector`, `EMAIL_PROVIDER=connector` et/ou `PAYMENT_PROVIDER=connector`.
 5. Redemarrer l'API : si le fichier est faux, elle refuse de demarrer et liste les erreurs en francais.
 6. Tester : `POST /v1/admin/connectors/<nom>/test-sms {"phone":"+237..."}` (administrateur plateforme).
 7. Declarer chez l'agregateur les URL de rappel :
@@ -26,6 +26,7 @@ Exemple complet et valide : `providers.example.json` (les fournisseurs y sont fi
 | Canal | Variables |
 |---|---|
 | SMS / WhatsApp | `to` (au format `phone_format`), `to_e164`, `text`, `sender`, `segments`, `encoding` (gsm7/ucs2), `message_id` |
+| E-mail (`email.send`) | `to` (adresse du destinataire), `subject`, `text` (texte brut), `from` (`email.from` du connecteur, sinon `EMAIL_FROM`), `message_id` |
 | Paiement | `payment_id`, `reference` (= payment_id), `amount_minor` (entier), `amount` (unite principale, texte), `currency`, `phone`, `phone_e164`, `method`, `description`, `callback_url`, `return_url` |
 | Reponse USSD (`text` ou `json`, et `headers`) | `message`, `continue` (valeur de `continue_values`, par defaut `true`/`false` en JSON, `CON`/`END` en texte), `session_id` |
 | Statut de paiement (`payment.status`) | `payment_id`, `reference`, `provider_ref`, `amount_minor`, `amount`, `currency`, `phone`, `phone_e164`, `method` |
@@ -154,9 +155,16 @@ autre agregateur = un fichier, sans code. Le fichier **ne contient jamais de val
   le message a pu partir sous cette cle, donc peut-etre facture). Journalise `inconnu`, jamais repris,
   compte dans le plafond journalier **et dans le quota mensuel**, ni succes ni refus (metrique
   `rf_sms_sent_total{status="unknown"}`).
-- `result.error_code` : chemin du code d'erreur du fournisseur, garde apres le code HTTP
-  (`http_400:INVALID_PHONE_NUMBER`) s'il s'agit d'un identifiant court (64 caracteres au plus,
-  lettres, chiffres, `_.-`).
+- `result.error_code` : chemin (ou liste de 1 a 10 chemins, lus dans l'ordre) du code d'erreur du
+  fournisseur, garde apres le code HTTP (`http_400:INVALID_PHONE_NUMBER`) s'il s'agit d'un identifiant
+  court (64 caracteres au plus, lettres, chiffres, `_.-`) ; le premier chemin qui en donne un gagne.
+  Un 2xx refuse par `success` donne ainsi `http_200:FAILED` (statut metier) au lieu de `http_200`.
+- `result.error_message_paths` (optionnel) : liste de 1 a 10 chemins du motif en texte libre d'un
+  refus (ou d'une issue inconnue), lus dans l'ordre. Le premier texte trouve est masque (valeurs des
+  `${env:}` du connecteur, texte du message, toute suite de 6 chiffres ou plus dont le numero), mis
+  sur une ligne, coupe a 200 caracteres, puis journalise en avertissement
+  `<connecteur>: message <id outbound_messages> refuse (<error_code>) motif="..."`. Il n'est **jamais
+  stocke en base** (pas de colonne) ; sans ce champ, aucun motif libre n'est lu.
 - `result.segments` : nombre de parts facturees selon le fournisseur (son decompte peut differer du
   notre : certains ramenent les accents a la lettre de base avant de compter). Ignore s'il depasse
   `max(10, 2 x notre decompte)`.
@@ -195,6 +203,22 @@ cours), reference gardee = `requestId` (seule cle du statut
 400, 401, 402 (credits insuffisants) et 403 (expediteur non autorise) sont definitifs ; 409 (cle deja
 utilisee) est une issue inconnue, non reprise ; 429 et 5xx : 3 essais au plus (2 reprises, apres 1 s
 puis 2 s), 8 s par essai, soit 27 s au pire.
+Motif d'un refus : `error_code` lit `error.code`, sinon `results.0.status`, sinon `status`
+(`http_200:FAILED` pour un 200 refuse) ; le texte (`results.0.errorMessage`, `errorMessage`,
+`error.details`, `message`) part dans les journaux de l'API, masque. Refus reel observe en production
+(expediteur non valide) : HTTP 200, `status` null, `results` vide, motif dans `errorMessage`
+(`The Sender ID "RecallFarm" is not recognized as belonging to your company...`) : journalise
+`http_200` + ce motif. Diagnostic d'un echec :
+
+```sql
+-- lecture seule
+SELECT id, queued_at, status, error_code, provider_ref
+  FROM outbound_messages
+ WHERE provider = 'mboasms' AND status IN ('echoue', 'inconnu')
+ ORDER BY queued_at DESC LIMIT 50;
+```
+
+puis `docker compose logs api | grep "message <id> refuse"` pour le motif de cette ligne.
 
 **Avant le routage en production** : un `202 PENDING` qui finit `FAILED` chez MboaSMS n'est pas vu
 (le message reste `envoye`). Il faut soit le suivi `sms.status` (demande du 2026-12-04), soit
@@ -213,3 +237,44 @@ Limites a connaitre :
 - Emojis, symbole euro et autres symboles sont supprimes par MboaSMS sans erreur ; les accents
   autres que francais sont ramenes a la lettre de base.
 - Limites MboaSMS : 50 requetes/s (partagees avec l'OTP), 150 SMS/s.
+
+## E-mail (`email.send`, codes de connexion)
+Decision du PO du 2026-12-06 : tant que le SMS est bloque (nom d'expediteur non valide), les codes de
+connexion peuvent partir par e-mail (`POST /v1/auth/otp/request {"phone": "+237...", "channel": "email"}`),
+vers l'adresse `users.email` du compte de ce numero (donnee par `accounts:set-email`, voir
+docs/DEPLOIEMENT.md). Le code ne connait que le canal « email », jamais un fournisseur.
+
+- `connectors.<nom>.email.send` : meme modele que `sms.send` (`method`, `url`, `format`, `headers`,
+  `body`, `success`, `result.ref`, `result.error_code`, `result.error_message_paths`, `retry`,
+  `unknown_http`, `timeout_ms`, budget de 30 s). `result.segments`, `cost_minor` et `currency` sont
+  refuses (sans objet). `{{to}}`, `{{subject}}` et `{{text}}` doivent figurer dans ce qui est envoye. Une reprise
+  (`retry`) exige `"idempotent": true` sur `email` (le fournisseur dedoublonne sur `{{message_id}}`, a verifier dans sa
+  documentation) et `{{message_id}}` dans ce qui est envoye.
+- `connectors.<nom>.email.from` : adresse simple de l'expediteur (sinon `EMAIL_FROM`) ; l'API refuse
+  de demarrer avec `EMAIL_PROVIDER=connector` sans `routing.email`, sans canal `email` ou sans expediteur.
+- `routing.email` : nom du connecteur. Puis `EMAIL_PROVIDER=connector` dans `.env`.
+- Production : avec `EMAIL_PROVIDER` autre que `connector`, aucun e-mail ne part et les codes demandes par e-mail sont des
+  leurres (erreur au demarrage) ; le simulateur ne stocke jamais de corps en production.
+- Journal : `outbound_messages` (canal `email`, `recipient_phone` = numero du compte ; l'adresse n'est
+  jamais stockee ; corps d'un code jamais stocke hors simulateur). Journaux : adresse masquee
+  (`s***@g***.com`), y compris dans le motif d'un refus. Metrique `rf_email_sent_total{provider,status}`.
+
+### Postmark
+Modele : `modeles/postmark.json` (bloc `descriptor` a copier sous `connectors.postmark`, puis
+`"routing": {"email": "postmark"}`). Documentation officielle lue le 2026-12-06 :
+https://postmarkapp.com/developer/api/email-api et https://postmarkapp.com/developer/api/overview.
+
+- `POST https://api.postmarkapp.com/email`, en-tetes `Accept: application/json` et
+  `X-Postmark-Server-Token: ${env:POSTMARK_SERVER_TOKEN}` (jeton dans `connectors.env`, jamais ici).
+- Corps : `From`, `To`, `Subject`, `TextBody`, `MessageStream: "outbound"`, `TrackLinks: "None"` (liens non reecrits : les liens de mot de passe portent leur jeton dans le fragment), `Metadata.message_id`
+  (notre identifiant de message, pour retrouver un envoi dans l'activite Postmark).
+- Succes : HTTP 200 **et** `ErrorCode` = 0 ; reference `MessageID`. Refus : `http_<code>:<ErrorCode>`
+  (`http_422:300` adresse ou contenu invalide, `http_422:406` destinataire desactive, `http_422:412`
+  compte en attente d'approbation : seuls les destinataires du domaine de l'expediteur passent,
+  `http_401:10` jeton invalide) ; motif `Message`, masque, dans les journaux.
+- Postmark ne documente **aucune cle d'idempotence** : pas de `retry` (un 429 ou un 5xx est un echec
+  temporaire, l'utilisateur redemande un code). 10 s par envoi.
+- Expediteur `no-reply@recallfarm.com` : signature d'expediteur ou domaine a confirmer chez Postmark.
+- Hote sortant : `api.postmarkapp.com`. Les connecteurs fichier (ADR-002) n'ont pas de liste d'hotes
+  sortants (`PAYMENT_ALLOWED_HOSTS` ne vaut que pour les agregateurs de paiement en base) ; si un
+  pare-feu sortant filtre le serveur, y ouvrir cet hote en 443.

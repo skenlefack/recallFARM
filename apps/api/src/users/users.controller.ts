@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res } from '@nestjs/common';
-import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiAcceptedResponse, ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { PageQuery } from '../common/pagination';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
@@ -7,12 +7,30 @@ import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLeng
 import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { config } from '../config';
-import { AuthService } from './auth.service';
+import { AuthPasswordService } from './auth-password.service';
+import { ChangePasswordDto, IdentifierDto, LoginDto, PasswordResetDto, PasswordResetView, SentView } from './auth-password.dto';
+import { AuthService, OTP_CHANNELS, OtpChannel } from './auth.service';
 import { DATA_REGISTRY } from './data-registry';
 import { CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
 
 export class OtpRequestDto {
   @ApiProperty({ example: '+237690000001' }) @IsString() @MaxLength(20) phone: string;
+  @ApiPropertyOptional({
+    enum: OTP_CHANNELS,
+    default: 'sms',
+    description:
+      "Canal du code : sms (defaut) ou email (adresse du compte de ce numero). La reponse est la meme dans tous les cas : elle ne dit ni si le compte existe ni s'il a une adresse. Sans compte ou sans adresse, rien n'est envoye.",
+  })
+  @IsOptional()
+  @IsIn(OTP_CHANNELS)
+  channel?: OtpChannel;
+}
+
+/** Answer of POST /auth/otp/request: identical whatever the account, its address or the channel (no enumeration). */
+export class OtpRequestView {
+  @ApiProperty({ example: true, description: 'Toujours true (meme sans compte, sans adresse, ou code leurre)' }) sent: boolean;
+  @ApiProperty({ type: 'integer', example: 60, description: 'Secondes avant de proposer un nouvel envoi' }) retry_after_s: number;
+  @ApiPropertyOptional({ example: '123456', description: 'Developpement seulement (OTP_DEV_ECHO, interdit en production) : le code, quand un vrai code a ete emis' }) dev_code?: string;
 }
 
 export class OtpVerifyDto {
@@ -77,20 +95,56 @@ export class DeleteMeDto {
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly passwords: AuthPasswordService,
+  ) {}
+
+  /** D-13 : connexion par numero ou adresse e-mail et mot de passe. Reponse = celle de /auth/otp/verify. */
+  @Public()
+  @Throttle({ default: { limit: () => Math.max(20, Math.floor(config().throttleLimit / 15)), ttl: 60_000 } })
+  @Post('login')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Se connecter avec un numero ou une adresse e-mail et un mot de passe' })
+  login(@Body() dto: LoginDto, @Req() req: Request) {
+    return this.passwords.login(dto.identifier, dto.password, req.ip);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: () => Math.max(10, Math.floor(config().throttleLimit / 30)), ttl: 60_000 } })
+  @Post('password/forgot')
+  @HttpCode(202)
+  @ApiOperation({ summary: 'Recevoir un lien de reinitialisation par e-mail' })
+  @ApiAcceptedResponse({ type: SentView })
+  forgotPassword(@Body() dto: IdentifierDto, @Req() req: Request): Promise<SentView> {
+    return this.passwords.forgot(dto.identifier, req.ip);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: () => Math.max(10, Math.floor(config().throttleLimit / 30)), ttl: 60_000 } })
+  @Post('password/reset')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Choisir un nouveau mot de passe avec le jeton du lien' })
+  @ApiOkResponse({ type: PasswordResetView })
+  resetPassword(@Body() dto: PasswordResetDto, @Req() req: Request): Promise<PasswordResetView> {
+    return this.passwords.reset(dto.token, dto.password, req.ip);
+  }
 
   @Public()
   @Throttle({ default: { limit: () => Math.max(10, Math.floor(config().throttleLimit / 30)), ttl: 60_000 } })
   @Post('otp/request')
   @HttpCode(200)
-  request(@Body() dto: OtpRequestDto) {
-    return this.auth.requestOtp(dto.phone);
+  @ApiOperation({ deprecated: true, summary: 'Demander un code de connexion (deprecie : D-13, anciennes applications et recuperation des comptes sans e-mail)' })
+  @ApiOkResponse({ type: OtpRequestView })
+  request(@Body() dto: OtpRequestDto, @Req() req: Request): Promise<OtpRequestView> {
+    return this.auth.requestOtp(dto.phone, req.ip, dto.channel ?? 'sms');
   }
 
   @Public()
   @Throttle({ default: { limit: () => Math.max(20, Math.floor(config().throttleLimit / 15)), ttl: 60_000 } })
   @Post('otp/verify')
   @HttpCode(200)
+  @ApiOperation({ deprecated: true, summary: 'Verifier un code de connexion (deprecie : D-13, anciennes applications et recuperation des comptes sans e-mail)' })
   verify(@Body() dto: OtpVerifyDto, @Req() req: Request) {
     return this.auth.verifyOtp(dto.phone, dto.code, dto.provisional_user_id, req.ip);
   }
@@ -127,6 +181,7 @@ export class MeController {
   constructor(
     private readonly users: UsersService,
     private readonly auth: AuthService,
+    private readonly passwords: AuthPasswordService,
   ) {}
 
   @Get()
@@ -148,6 +203,14 @@ export class MeController {
   @Patch()
   patch(@CurrentUser() u: AuthUser, @Body() dto: PatchMeDto) {
     return this.users.patch(u, dto);
+  }
+
+  /** D-13 : changer son mot de passe (ou creer le premier d'un ancien compte par code). Rend une nouvelle paire pour l'appareil courant. */
+  @Post('password')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Changer (ou creer) son mot de passe' })
+  changePassword(@CurrentUser() u: AuthUser, @Body() dto: ChangePasswordDto) {
+    return this.passwords.changePassword(u, dto);
   }
 
   @Get('consents')

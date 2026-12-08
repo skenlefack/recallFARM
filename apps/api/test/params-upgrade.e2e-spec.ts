@@ -36,11 +36,23 @@ const SOURCE_PACKS = (() => {
   return dir;
 })();
 const PUBLISHED_1_3_0 = resolve(__dirname, 'fixtures/packs-published/pays.CM@1.3.0.json');
-/** Repository sources with pays.CM as published in 1.3.0 (Q-PAR-WF-06, before the `carte` method of 1.4.0). Built once, read-only. */
+const PUBLISHED_CORE_1_1_0 = resolve(__dirname, 'fixtures/packs-published/global.core@1.1.0.json');
+/**
+ * Repository sources with pays.CM as published in 1.3.0 and global.core as published in 1.1.0 (Q-PAR-WF-06, before the
+ * `carte` method of pays.CM 1.4.0 and the trial of global.core 1.2.0). Built once, read-only.
+ */
 const WF06_SOURCES = (() => {
   const dir = mkdtempSync(join(tmpdir(), 'rf-packs-wf06-'));
-  for (const f of readdirSync(REPO_PACKS).filter((n) => n.endsWith('.json') && n !== 'pays.CM.json')) copyFileSync(join(REPO_PACKS, f), join(dir, f));
+  for (const f of readdirSync(REPO_PACKS).filter((n) => n.endsWith('.json') && n !== 'pays.CM.json' && n !== 'global.core.json')) copyFileSync(join(REPO_PACKS, f), join(dir, f));
   copyFileSync(PUBLISHED_1_3_0, join(dir, 'pays.CM.json'));
+  copyFileSync(PUBLISHED_CORE_1_1_0, join(dir, 'global.core.json'));
+  return dir;
+})();
+/** Repository sources with global.core as published in 1.1.0 (M-01 scenario: pays.CM 1.4.0, before the trial of P1.4). Built once, read-only. */
+const M01_SOURCES = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-packs-m01-'));
+  for (const f of readdirSync(REPO_PACKS).filter((n) => n.endsWith('.json') && n !== 'global.core.json')) copyFileSync(join(REPO_PACKS, f), join(dir, f));
+  copyFileSync(PUBLISHED_CORE_1_1_0, join(dir, 'global.core.json'));
   return dir;
 })();
 const PUBLISHED_1_0_0 = resolve(__dirname, 'fixtures/packs-published/pays.CM@1.0.0.json');
@@ -1199,7 +1211,8 @@ describe('M-01 (Q-PAY-15, ADR-007) — pays.CM 1.3.0 servie, demarrage sur les s
     expect(before.find((r) => r.code === 'pays.CM')!.version).toBe('1.3.0');
     await app.close();
     app = undefined;
-    app = await start(REPO_PACKS);
+    // global.core stays at its published 1.1.0 here: its 1.2.0 (P1.4) is the subject of the next scenario.
+    app = await start(M01_SOURCES);
     const rows = await sql(`SELECT p.code, v.version, v.status, v.content_hash, v.content FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id ORDER BY p.code, v.published_at`);
     expect(rows.filter((r) => r.code === 'pays.CM').map((r) => [r.version, r.status])).toEqual([['1.3.0', 'retire'], ['1.4.0', 'publie']]);
     for (const h of before) {
@@ -1210,5 +1223,40 @@ describe('M-01 (Q-PAY-15, ADR-007) — pays.CM 1.3.0 servie, demarrage sur les s
     expect(served.objects.filter((o) => o.kind === 'payment_method').map((o) => [o.code, o.label])).toEqual([['orange_money', 'Orange Money'], ['mtn_momo', 'MTN MoMo'], ['carte', 'Carte bancaire']]);
     // A payment method is neither a protocol, a disease, a reminder plan nor a plan: nothing to recompute (ADR-007 scope).
     expect(await sql(`SELECT 1 FROM param_publications WHERE action LIKE 'recompute%'`)).toEqual([]);
+  });
+});
+
+describe('P1.4 MP-03 (D-11, ADR-018, ADR-007) — global.core 1.1.0 servie, demarrage sur les sources du depot (1.2.0 : essai, politique, Decouverte retiree)', () => {
+  it('1.2.0 published and signed, 1.1.0 retired untouched, other packs unchanged, the plan change schedules the recomputation of every protocol', async () => {
+    await resetDatabase();
+    app = await start(M01_SOURCES);
+    const before = await sql(`SELECT p.code, v.version, v.content_hash FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id WHERE v.status = 'publie' ORDER BY p.code`);
+    expect(before.find((r) => r.code === 'global.core')!.version).toBe('1.1.0');
+    await app.close();
+    app = undefined;
+    app = await start(REPO_PACKS);
+    const rows = await sql(`SELECT p.code, v.id, v.version, v.status, v.content_hash, v.signature, v.content FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id ORDER BY p.code, v.published_at`);
+    expect(rows.filter((r) => r.code === 'global.core').map((r) => [r.version, r.status])).toEqual([['1.1.0', 'retire'], ['1.2.0', 'publie']]);
+    for (const h of before) {
+      expect([h.code, h.version, rows.find((r) => r.code === h.code && r.version === h.version)!.content_hash]).toEqual([h.code, h.version, h.content_hash]);
+      if (h.code !== 'global.core') expect([h.code, rows.filter((r) => r.code === h.code).map((r) => [r.version, r.status])]).toEqual([h.code, [[h.version, 'publie']]]);
+    }
+    const served = rows.find((r) => r.code === 'global.core' && r.version === '1.2.0')!;
+    expect(typeof served.signature).toBe('string');
+    expect(served.signature.length).toBeGreaterThan(40);
+    const objects = served.content.objects as Array<{ kind: string; code: string; retired?: boolean; plan?: string; duration_days?: number }>;
+    expect(objects.filter((o) => o.kind === 'trial').map((o) => [o.code, o.plan, o.duration_days])).toEqual([['essai_standard', 'pro', 5]]);
+    expect(objects.find((o) => o.kind === 'plan' && o.code === 'decouverte')!.retired).toBe(true);
+    // plan:decouverte changed (retired): every served protocol is recomputed once, in the background (questions.md Q-ESSAI-MP-02).
+    const marks = await sql(`SELECT action, reason FROM param_publications WHERE version_id = $1 AND action LIKE 'recompute%'`, [served.id]);
+    expect(marks.map((m) => m.action)).toEqual(['recompute_pending']);
+    expect((JSON.parse(marks[0].reason) as string[]).length).toBeGreaterThan(0);
+    // The manifest of a new account serves 1.2.0 (the phones pull it; their bundled copy is the same 1.2.0).
+    const http = request(app.getHttpServer());
+    const phone = '+237690004401';
+    const r1 = await http.post('/v1/auth/otp/request').send({ phone }).expect(200);
+    const r2 = await http.post('/v1/auth/otp/verify').send({ phone, code: r1.body.dev_code }).expect(200);
+    const manifest = await http.get('/v1/params/manifest').set({ authorization: `Bearer ${r2.body.access_token}` }).expect(200);
+    expect(manifest.body.find((m: any) => m.pack === 'global.core')).toMatchObject({ version: '1.2.0', signature: served.signature });
   });
 });

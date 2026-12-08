@@ -32,7 +32,7 @@ l'adresse publique.
 Le gateway nginx repond **404** a `/v1/metrics` (insensible a la casse, `/` final, doubles barres) : les metriques ne
 sont joignables que par le reseau interne.
 
-## Alertes (prometheus/alerts.yml : 39 regles, toutes testees par `promtool test rules`, bornes `for:` comprises)
+## Alertes (prometheus/alerts.yml : 42 regles, toutes testees par `promtool test rules`, bornes `for:` comprises)
 | Groupe | Alertes | Gravite |
 |---|---|---|
 | disponibilite | ApiDown (interne), PublicEndpointDown (publique), ProbeAbsent, TargetDown, ApiMetricsDown, PostgresDown, PostgresExporterAbsent, TlsCertificateExpiresSoon (< 14 j, sonde publique), DiskUsageHigh (> 75 %) | critical/warning |
@@ -63,3 +63,10 @@ a Loki (retention 14 jours). Promtail n'a pas le socket Docker : il passe par `d
 reseaux en lecture seule, POST refuse). Explore > Loki : `{service="api", level="ERROR"}`. Les positions de lecture
 sont dans un volume : pas de reingestion en double au redemarrage. Les erreurs PostgreSQL et les URL des journaux
 nginx peuvent contenir des donnees : ne pas allonger la retention sans revoir le dossier 14.
+
+### Runbook : demandes de code refusees par adresse ou prefixe (OtpRequestsRefusedByAddress, SEC-01 C01)
+1. Journaux de l'API (Loki, service `Auth`, texte `OTP refuse`) : une ligne par adresse a son premier refus. Les adresses sont-elles **publiques** ?
+   Une adresse en `172.x` ou `10.x` signifie que l'API voit le gateway et non le client : `TRUST_PROXY_HOPS` doit valoir 1 derriere nginx (`check-env.sh` refuse 0). Corriger et redemarrer ; sinon tous les utilisateurs partagent les memes limites.
+2. Adresses publiques en nombre : attaque (une adresse ou un /24 qui change de numero a chaque appel) ou CGNAT d'operateur (beaucoup d'eleveurs derriere un /24 un jour de campagne).
+3. CGNAT legitime : relever `OTP_REQ_PER_PREFIX_1H` (60), `OTP_REQ_PER_PREFIX_24H` (300), `OTP_REQ_PER_IP_24H` (30) dans le `.env` puis redemarrer l'API. Attaque : laisser les plafonds, bloquer l'adresse a la passerelle.
+4. `OtpNewNumberBudgetExhausted` (budget journalier des SMS vers numeros sans compte, `OTP_NEW_NUMBER_SMS_DAILY_CAP`, 600) s'eteint 10 min apres le dernier refus ; le budget lui-meme se renouvelle 24 h apres le premier SMS compte. Campagne legitime : relever le plafond puis redemarrer.
