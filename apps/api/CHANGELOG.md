@@ -11,6 +11,10 @@
 - Modele `infra/providers/modeles/postmark.json` 1.1.0 : webhooks Delivery, Bounce, SpamComplaint ; jeton d'en-tete `X-RecallFarm-Webhook-Token`
   (`${env:POSTMARK_WEBHOOK_TOKEN}`) ; `rappel_email` et `alerte` sur `${env:POSTMARK_REMINDER_STREAM}`, le reste sur `outbound`.
 
+### Q-D14-IN-02 (TRANCHEE)
+- `email.bounce_codes` : un refus a l'envoi liste (Postmark `http_422:406`, destinataire desactive) est journalise `rebondi`, pas `echoue`
+  (`SendResult.status` peut valoir `rebondi`).
+
 ### Revue IN-EM-01 (mineurs)
 - `GET /v1/connectors/{name}/dlr?channel=email` repond 404 (accuses e-mail en POST seulement).
 - Production : un secret `inbound_auth` (valeur, `previous_value`, cle HMAC) de moins de 32 caracteres bloque le demarrage.
