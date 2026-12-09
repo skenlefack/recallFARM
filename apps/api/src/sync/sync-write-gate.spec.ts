@@ -310,6 +310,13 @@ describe('SyncWriteGate', () => {
     expect((await other.gate.check({ entity: 'batches', op: 'upsert', id: NEWB, client_rev: 1, data: { farm_id: NEWF } })).kind).toBe('pass');
   });
 
+  it('an EXISTING batch held (renamed in read-only) is not remembered: an act closing one of its steps is still rappel_fait; same for an existing farm', async () => {
+    const { gate } = fakes({ decide: (_k, a) => (a === 'rappel_fait' ? action : refused), rows: { [B1]: { id: B1, farm_id: F1 }, [F1]: { id: F1 } } });
+    expect((await gate.check({ entity: 'batches', op: 'upsert', id: B1, client_rev: 2, data: { name: 'Renomme' } })).kind).toBe('held');
+    expect((await gate.check({ entity: 'farms', op: 'upsert', id: F1, client_rev: 2, data: { name: 'Renommee' } })).kind).toBe('held');
+    expect(await gate.check(act())).toEqual({ kind: 'rappel_fait', step: 'marek_j1', disease: 'marek', protocol: 'p1' });
+  });
+
   it('an unexpected error is not swallowed (infrastructure: 503 by the push)', async () => {
     const { gate, deps } = fakes();
     (deps.access.farm as jest.Mock).mockRejectedValueOnce(new Error('connection terminated'));
