@@ -47,6 +47,12 @@
 ## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
 
 ### Ajoute
+- BB-04 (b) : `PurgeNoticeSender.sendRun` (`billing/purge-notice/`) envoie le preavis de purge d'une passe en phase `preavis` (purge-decouverte 1.3.0) : SMS
+  (numero prouve seulement) ET e-mail (regle d'adresse du PO : prouvee, ou non prouvee d'un compte cree avant `SIGNUP_CUTOVER_AT` ; sans rebond recent),
+  sans repli, sans filtre du consentement ; `{{date}}` = jour local + `days_before` (JJ/MM/AAAA), `{{link}}` = `PUBLIC_APP_URL/connexion` sans jeton.
+  Un envoi au plus par (compte, passe, canal) : item verrouille (FOR UPDATE), horodatage `notice_<canal>_at` ecrit dans la transaction du journal ; reprise
+  des seuls canaux sans horodatage ; budgets journaliers passes par l'appelant (SMS en segments). `recomputeNoticeSentAt` (exporte pour DI-02) : plus ancien
+  horodatage d'un canal REMIS (`envoye`/`delivre`, ou accuse d'affichage). **Non declenche en vague 3** (aucune route, aucun planificateur).
 - BB-04 (a) : avis de compte par e-mail (`x-account-notices` du fragment 0.5.0) : `trial_notice` aux jours locaux `last_day - d`
   (`trial.notices_days_before_end` du pack, a partir de 08:00 locales) et `read_only_notice` une fois par periode de lecture seule ; adresse prouvee,
   valide, sans rebond depuis 30 jours ; idempotent sous `pg_advisory_xact_lock(1, ...)` (ADR-013, espace 1 billing). **Aucun envoi tant que

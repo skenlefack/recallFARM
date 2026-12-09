@@ -15,6 +15,7 @@ import { PaymentOpsService } from './billing/payment-ops.service';
 import { PaymentsScheduler } from './billing/payments.scheduler';
 import { AccountNoticesScheduler } from './billing/notices/account-notices.scheduler';
 import { AccountNoticesService } from './billing/notices/account-notices.service';
+import { PurgeNoticeSender } from './billing/purge-notice/purge-notice.sender';
 import { ConnectorPaymentProvider, PAYMENT_PROVIDER, SimulatorPaymentProvider } from './billing/payment.providers';
 import { PaymentRegistry } from './billing/aggregators/aggregator.registry';
 import { paymentAlertSink, PrimedPaymentProvider } from './billing/aggregators/aggregator.payment-provider';
@@ -181,6 +182,8 @@ export class MessagingModule {}
     // Account notices by e-mail (BB-04 a, x-account-notices): nothing is sent while TRIAL_ENFORCEMENT=off.
     AccountNoticesService,
     AccountNoticesScheduler,
+    // Purge notice (BB-04 b): called by the purge command (DI-02, vague 4), never by a route or a scheduler.
+    PurgeNoticeSender,
     {
       // Connector mode: the registry (providers file UNION database, ADR-017) routes and executes; the simulator stays the default.
       provide: PAYMENT_PROVIDER,
@@ -191,7 +194,7 @@ export class MessagingModule {}
     },
   ],
   controllers: [BillingController, AdminPaymentsController],
-  exports: [EntitlementsService, TrialService, ReadOnlyPolicy, WriteTargetResolver, BillingService, PaymentOpsService],
+  exports: [EntitlementsService, TrialService, ReadOnlyPolicy, WriteTargetResolver, BillingService, PaymentOpsService, PurgeNoticeSender],
 })
 export class BillingModule {}
 

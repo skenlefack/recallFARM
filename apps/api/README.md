@@ -94,6 +94,10 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   offset) in the window, checked and written under `pg_advisory_xact_lock(1, hashtext('account-notice:<user>'))` (ADR-013). **`TRIAL_ENFORCEMENT=off`:
   nothing is sent**, `rf_account_notices_total{template, outcome="would_send"}` counts what would leave (Q-V3-01); outcomes `sent`, `would_send`,
   `already_sent`, `no_address`, `no_template`. `{{last_day}}` is JJ/MM/AAAA (Q-V3-09).
+- **Purge notice** (BB-04 b, `billing/purge-notice/`, `purge-decouverte.criteria.json` 1.3.0 `notice`): `PurgeNoticeSender.sendRun({ run_id, days_before,
+  sms_daily_cap, email_daily_cap })`, called by the purge command only (DI-02, wave 4; nothing triggers it in wave 3). SMS to a proven number AND e-mail
+  by the address rule, at most once per (account, pass, channel) (`notice_<channel>_at`); `recomputeNoticeSentAt(manager, run_id, user_id?)` keeps only
+  delivered channels (`envoye`, `delivre`, or the display acknowledgement `notice_app_at`).
 - **Payment aggregators (ADR-017, `src/billing/aggregators/README.md`)**: in connector mode (`PAYMENT_PROVIDER=connector`) the connectors are the
   providers file UNION the aggregators written in the administration (`/v1/admin/payment-aggregators`, `/v1/admin/payment-routing`,
   `/v1/admin/payment-templates`). A NEW payment is routed before its row exists (country then any country, priority, weighted sharing,
