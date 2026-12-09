@@ -163,8 +163,23 @@ describe('startTrial', () => {
       expect(await run(paid).go()).toEqual({ outcome: 'essai_deja_utilise' });
       expect(await run({ ...paid, expires_at: '2026-12-09T00:00:00Z', grace_until: '2026-12-16T00:00:00Z' }).go()).toEqual({ outcome: 'essai_deja_utilise' });
       expect(await run({ ...paid, expires_at: null }).go()).toEqual({ outcome: 'essai_deja_utilise' });
-      expect((await run({ ...paid, status: 'suspendu' }).go()).outcome).toBe('essai_demarre');
-      expect((await run({ ...paid, status: 'cloture', expires_at: null }).go()).outcome).toBe('essai_demarre');
+      // Sans essai anterieur du compte (aucune ligne trial_grants a son nom) : voir le cas suivant pour le compte qui en a deja eu un.
+      expect((await run({ ...paid, status: 'suspendu' }, []).go()).outcome).toBe('essai_demarre');
+      expect((await run({ ...paid, status: 'cloture', expires_at: null }, []).go()).outcome).toBe('essai_demarre');
+    });
+
+    it('revue globale P1.4-v2 : un compte qui a DEJA sa ligne trial_grants (abonnement paye termine, identifiants changes depuis) : essai_deja_utilise, avant toute empreinte', async () => {
+      const ended = { id: 's9', plan: 'structure', status: 'actif', trial_code: null, started_at: '2026-01-01T00:00:00Z', expires_at: '2026-11-01T00:00:00Z', grace_until: '2026-11-08T00:00:00Z' };
+      for (const row of [ended, { ...ended, status: 'suspendu' }]) {
+        const t = run(row, [{ id: 'g-ancien' }]);
+        expect(await t.go()).toEqual({ outcome: 'essai_deja_utilise' });
+        expect(t.sql(/hash_key_id = \$1 AND/)).toEqual([]);
+        expect(t.sql(/INSERT INTO|UPDATE subscriptions/)).toEqual([]);
+      }
+      // Sans ligne d'abonnement du tout : la ligne trial_grants du compte suffit a refuser.
+      const t = make(objects, [lock(), grantOfUser([{ id: 'g-ancien' }]), ...written]);
+      expect(await t.svc.startTrial(user, 'me_trial', t.m, NOW)).toEqual({ outcome: 'essai_deja_utilise' });
+      expect(t.sql(/INSERT INTO/)).toEqual([]);
     });
 
     it('an ended paid subscription (period and grace over) does not forbid the trial: its row is CONVERTED, price and provider cleared', async () => {

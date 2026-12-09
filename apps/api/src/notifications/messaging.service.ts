@@ -34,6 +34,12 @@ const CAN_START_MARGIN_MS = 2000;
 /** Status returned (never stored) when nothing was sent because the caller's deadline was too close. */
 export const DEFERRED_STATUS = 'reporte';
 
+/**
+ * Marker written in `recipient_phone` (NOT NULL) when no number may be journaled: number of a site account never proven (`phone_unproven`),
+ * e-mail of a sign-up request whose number was typed but never proven (SIG-L28, loi 2024/017 minimisation).
+ */
+export const NO_RECIPIENT_PHONE = '-';
+
 export interface OutboundInput {
   channel: 'sms' | 'whatsapp' | 'push' | 'email';
   /** Phone of the recipient account (journal column recipient_phone, also for an e-mail: the address itself is never stored). */
@@ -152,7 +158,7 @@ export class MessagingService {
     // les comptes invites ou importes (sans preuve, souvent sans smartphone) recoivent leurs messages.
     if (await this.toUnprovenNumber(input)) {
       this.logger.log(`message ${input.template_code} (${input.channel}) non envoye : numero non prouve d un compte du site`);
-      return this.record({ ...input, phone: '-', text: '' }, 'ignore', { error_code: 'phone_unproven' });
+      return this.record({ ...input, phone: NO_RECIPIENT_PHONE, text: '' }, 'ignore', { error_code: 'phone_unproven' });
     }
     return this.sendWith(input.channel === 'whatsapp' ? this.whatsapp : this.sms, input, opts);
   }

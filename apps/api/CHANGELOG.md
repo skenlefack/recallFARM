@@ -22,6 +22,17 @@
   (`details.reason`), 500 si le poivre manque (journalise), 429 au-dela de 10 appels par heure et par compte (KvService, cle `metrial:<compte>`).
   Reponse `EntitlementsView` avec jeton v2 neuf. Permis en lecture seule. `openapi.json` : operation et schemas fusionnes depuis le fragment.
 
+### Corrige apres la revue globale d'integration de int/P1.4-v2 (9c135d9, branche fix/P1.4-v2-revue-api)
+- SIG-L28 (majeur, minimisation loi 2024/017) : les e-mails d'inscription (`auth_email_verify`, `auth_account_exists`) sont journalises dans
+  `outbound_messages` avec le marqueur `NO_RECIPIENT_PHONE` (`'-'`) au lieu du numero saisi, jamais prouve ; `purgeSignupRequests` anonymise (`'***'`),
+  dans sa transaction et avant de supprimer les demandes echues, toute ligne d'e-mail d'inscription sans compte qui porterait encore leur numero.
+- SEC-01 : `POST /v1/auth/register` applique les limites par source (IP, prefixe) AVANT le rejeu par id.
+- Alertes : l'escalade critique (niveau >= 2) sans `oncall_default` envoie au proprietaire AVEC son `user_id` : le filtre du numero non prouve d'un
+  compte du site (Q-MDP-01bis) s'applique.
+- Essai : `startTrial` refuse (`essai_deja_utilise`) un compte qui a deja sa ligne `trial_grants`, avant tout controle d'empreinte (identifiants
+  changes depuis un premier essai). Commentaire du poivre manquant : 500 seulement pour `POST /v1/me/trial` (otp/verify et email/verify l'absorbent
+  dans `guardedTrial`).
+
 ### Retouches apres integration dans int/P1.4-v2 (3297f50)
 - C1 : `email/verify` confirmer rend la reservation de l'essai du mot de passe quand le calcul est impossible (429 AUTH-BUSY, erreur du hacheur).
 - Securite f-1 : 15 essais du mot de passe au plus par demande d'inscription, tous liens confondus (Redis `sig:pwtotal:<demande>`, 24 h) ; au-dela la demande

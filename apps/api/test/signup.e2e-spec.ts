@@ -206,7 +206,10 @@ describe('POST /v1/auth/register', () => {
     expect(link.token_hash).toBe(sha(tokenOf(r.body.dev_link))); // le jeton n'est stocke que haché
     expect(link.bounded).toBe(true);
     await flush();
-    expect((await mails('auth_email_verify')).map((m) => m.recipient_phone)).toContain(body.phone);
+    // SIG-L28 (revue globale P1.4-v2) : l'e-mail est journalise, mais sans le numero saisi (jamais prouve) : marqueur, aucun compte.
+    const [mailed] = await sql(`SELECT recipient_phone, recipient_user_id FROM outbound_messages WHERE template_code = 'auth_email_verify' AND channel = 'email' ORDER BY queued_at DESC LIMIT 1`);
+    expect(mailed).toEqual({ recipient_phone: '-', recipient_user_id: null });
+    expect(await sql(`SELECT 1 FROM outbound_messages WHERE recipient_phone = $1`, [body.phone])).toHaveLength(0);
   });
 
   it('validation : 422 AVANT tout compteur (aucune cle de limite creee pour une entree invalide)', async () => {
@@ -752,6 +755,28 @@ describe('purge des demandes a 24 h (SIG-L28)', () => {
     // Aucune adresse en clair au-dela de 24 h : le jeton de la demande purgee (colonne email) part avec elle ; celui de la demande vivante reste.
     expect(await sql(`SELECT 1 FROM auth_link_tokens WHERE signup_request_id = $1`, [old.id])).toHaveLength(0);
     expect(await sql(`SELECT 1 FROM auth_link_tokens WHERE signup_request_id = $1`, [live.id])).toHaveLength(1);
+  });
+
+  it('apres la purge, aucun numero de la demande ne subsiste nulle part (journal des messages compris, revue globale P1.4-v2)', async () => {
+    const old = form();
+    await register(old).expect(202);
+    await flush();
+    // Ligne ecrite avant le correctif (numero en clair sur l'e-mail d'inscription) : la purge doit l'anonymiser aussi.
+    await sql(`INSERT INTO outbound_messages (recipient_phone, channel, template_code, status) VALUES ($1, 'email', 'auth_email_verify', 'envoye')`, [old.phone]);
+    await sql(`UPDATE signup_requests SET expires_at = now() - interval '1 minute' WHERE id = $1`, [old.id]);
+    const retention = app.get(RetentionService) as { purgeSignupRequests: () => Promise<number> };
+    expect(await retention.purgeSignupRequests()).toBeGreaterThanOrEqual(1);
+    const national = String(old.phone).slice('+237'.length); // trouve aussi la forme E.164 (+237...)
+    const cols: Array<{ table_name: string; column_name: string }> = await sql(
+      `SELECT table_name, column_name FROM information_schema.columns
+        WHERE table_schema = current_schema() AND data_type IN ('text', 'character varying', 'jsonb', 'json')`,
+    );
+    const found: string[] = [];
+    for (const c of cols) {
+      const hit = await sql(`SELECT 1 FROM "${c.table_name}" WHERE "${c.column_name}"::text LIKE '%' || $1 || '%' LIMIT 1`, [national]);
+      if (hit.length) found.push(`${c.table_name}.${c.column_name}`);
+    }
+    expect(found).toEqual([]);
   });
 });
 
