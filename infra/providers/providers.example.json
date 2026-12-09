@@ -143,7 +143,10 @@
           "default": "outbound",
           "by_template": {
             "rappel_email": "${env:POSTMARK_REMINDER_STREAM}",
-            "alerte": "${env:POSTMARK_REMINDER_STREAM}"
+            "alerte": "${env:POSTMARK_REMINDER_STREAM}",
+            "trial_notice": "${env:POSTMARK_REMINDER_STREAM}",
+            "read_only_notice": "${env:POSTMARK_REMINDER_STREAM}",
+            "purge_notice_email": "${env:POSTMARK_REMINDER_STREAM}"
           }
         },
         "send": {

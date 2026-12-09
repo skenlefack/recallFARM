@@ -3,6 +3,7 @@
 #   check-env.sh <fichier .env> [--fix-missing]
 # Refuse : OTP_DEV_ECHO=true ; SEED_ON_START=true sans ALLOW_DEMO_SEED=1 ; secret vide, d'exemple (CHANGE_ME, change-me...) ou trop
 # court (JWT_*, PAYMENT_WEBHOOK_SECRET, INBOUND_SECRET : 32 caracteres ; METRICS_TOKEN : 16 ; mots de passe : 16) ; secrets identiques.
+# Refuse aussi TRIAL_ENFORCEMENT=on en production sans TRIAL_ENFORCEMENT_ACCORD_PO (accord ecrit du PO, DEPLOIEMENT 6.11).
 # --fix-missing : ajoute (openssl rand -hex 24) les secrets ABSENTS du fichier (serveur deja installe) mais ne touche jamais une valeur existante.
 set -uo pipefail
 ENV="${1:?fichier .env}"; FIX="${2:-}"
@@ -173,5 +174,24 @@ if [ "$trial_env" != development ] && [ "$trial_env" != test ]; then
     done
   fi
 fi
+# Garde-fou de la vague 3 (DEPLOIEMENT 6.11) : l'API n'empeche plus TRIAL_ENFORCEMENT=on (READ_ONLY_COVERAGE entierement branchee). En production, `on`
+# exige TRIAL_ENFORCEMENT_ACCORD_PO = reference de l'accord ECRIT du PO, a poser seulement quand les corrections de la revue globale de la vague 3
+# (sync MAJ-1/MAJ-2, avis MAJ-3, M-1 /reminders/confirm), OPS-03 et MS-05 sont en production. Valeur lue comme l'API (config.ts) : espaces retires, casse ignoree.
+te=$(env_get TRIAL_ENFORCEMENT | tr 'A-Z' 'a-z')
+case "$te" in
+  ''|off) ;;
+  on)
+    if [ "$trial_env" != development ] && [ "$trial_env" != test ]; then
+      ta=$(env_get TRIAL_ENFORCEMENT_ACCORD_PO)
+      if [ -z "$ta" ]; then
+        err "TRIAL_ENFORCEMENT=on sans TRIAL_ENFORCEMENT_ACCORD_PO : la fin d'essai bloquerait les ecritures des eleveurs ; il faut l'accord ecrit du PO et les corrections de la revue globale de la vague 3 deployees (DEPLOIEMENT 6.11). Remettre off ou retirer la variable"
+      elif ! printf '%s' "$ta" | grep -Eq '^[A-Za-z0-9._/-]{6,64}$' || ! printf '%s' "$ta" | grep -q '[0-9]'; then
+        err "TRIAL_ENFORCEMENT_ACCORD_PO : reference de l'accord ecrit du PO attendue (6 a 64 caracteres A-Z a-z 0-9 . _ / -, avec sa date, ex. PO-2027-01-15)"
+      else
+        echo "NOTE : TRIAL_ENFORCEMENT=on (accord du PO : $ta) : fin d'essai en lecture seule et avis de compte envoyes (DEPLOIEMENT 6.11)" >&2
+      fi
+    fi ;;
+  *) err "TRIAL_ENFORCEMENT invalide (off ou on) : l'API refuserait de demarrer" ;;
+esac
 if [ "$bad" = 1 ]; then echo "Deploiement refuse : corriger $ENV (aucune valeur n'est affichee)." >&2; exit 1; fi
 echo ".env verifie : secrets valides, pas d'echo OTP, pas de seed de demonstration"

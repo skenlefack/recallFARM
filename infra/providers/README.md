@@ -298,8 +298,9 @@ le 2026-12-06 : https://postmarkapp.com/developer/api/email-api et https://postm
   `X-Postmark-Server-Token: ${env:POSTMARK_SERVER_TOKEN}` (jeton dans `connectors.env`, jamais ici).
 - Corps : `From`, `To`, `Subject`, `TextBody`, `MessageStream: "{{stream}}"`, `TrackLinks: "None"` (liens non reecrits : les liens de mot de passe portent leur jeton dans le fragment), `Metadata.message_id`
   (notre identifiant de message, pour retrouver un envoi dans l'activite Postmark et dans les webhooks).
-- **Flux separes** (revue M-3) : `streams.default` = `outbound` (codes et liens de connexion, ADR-020) ; `rappel_email` et
-  `alerte` partent sur `${env:POSTMARK_REMINDER_STREAM}`. Un pic ou un taux de rebond des rappels ne degrade pas la delivrabilite
+- **Flux separes** (revue M-3) : `streams.default` = `outbound` (codes et liens de connexion, ADR-020) ; `rappel_email`,
+  `alerte`, et depuis le modele 1.2.0 (P1.4 vague 3, demande BB-04) les avis de compte `trial_notice`, `read_only_notice` et le preavis
+  de purge `purge_notice_email` partent sur `${env:POSTMARK_REMINDER_STREAM}`. Un pic ou un taux de rebond des rappels ne degrade pas la delivrabilite
   des liens de connexion. Le flux des rappels doit exister chez Postmark (type **Transactional**) avant le premier rappel, sinon
   Postmark refuse l'envoi (ligne `echoue`, code `http_422:...`). Un nouveau gabarit de rappel ou d'alerte s'ajoute dans
   `by_template` (sinon il part sur `outbound`).

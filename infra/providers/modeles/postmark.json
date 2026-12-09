@@ -1,7 +1,7 @@
 {
   "template": {
     "code": "postmark",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "label": "Postmark (e-mail)",
     "description": "Envoi d'e-mails transactionnels par l'API Email de Postmark : codes et liens de connexion sur le flux « outbound », rappels et alertes sur un flux separe (POSTMARK_REMINDER_STREAM) ; accuses de remise, rebonds et plaintes recus par webhook (/v1/connectors/postmark/dlr?channel=email).",
     "docs_url": "https://postmarkapp.com/developer/api/email-api",
@@ -15,7 +15,7 @@
       "Authentification : en-tete X-Postmark-Server-Token (jeton de serveur) ; il reste dans infra/providers/connectors.env (POSTMARK_SERVER_TOKEN), jamais dans ce fichier.",
       "Webhooks : Postmark ne signe pas ses appels. Le webhook de CHAQUE flux (outbound et rappels) porte un en-tete personnalise (HttpHeaders) X-RecallFarm-Webhook-Token egal a POSTMARK_WEBHOOK_TOKEN (32 caracteres aleatoires au moins, dans connectors.env), compare en temps constant (inbound_auth header) ; HTTPS seulement. Pas d'anti-rejeu par signature (aucun horodatage signe) : un accuse rejoue ne change rien (statut jamais en recul, meme statut sans effet).",
       "Accuses : status lu sur Type (rebonds, plaintes) puis RecordType (Delivery). Delivery -> delivre ; HardBounce, BadEmailAddress, SpamComplaint, ManuallyDeactivated -> rebondi (definitif : l'adresse n'est plus utilisable 30 jours, contact.usable_email) ; SoftBounce, Blocked, DMARCPolicy, SMTPApiError, TemplateRenderingFailed -> echoue (repli du meme jour permis). Transient et DnsError (temporaires : Postmark peut encore remettre le message), AutoResponder, Unknown, Unsubscribe, Subscribe et autres : non listes, accuse recu et ignore, aucun repli (jamais de double envoi a l'aveugle). error = Type, garde dans outbound_messages.error_code. ref = MessageID (provider_ref de la ligne).",
-      "Flux : streams.default = outbound (codes et liens de connexion, ADR-020) ; rappel_email et alerte -> ${env:POSTMARK_REMINDER_STREAM} (flux Transactional cree chez Postmark par l'exploitant) : un pic ou un taux de rebond des rappels ne degrade pas la delivrabilite des liens de connexion. Un code de gabarit non liste part sur outbound.",
+      "Flux : streams.default = outbound (codes et liens de connexion, ADR-020) ; rappel_email, alerte, trial_notice, read_only_notice et purge_notice_email (avis de compte et preavis de purge, P1.4 vague 3, demande BB-04) -> ${env:POSTMARK_REMINDER_STREAM} (flux Transactional cree chez Postmark par l'exploitant) : un pic ou un taux de rebond des rappels ne degrade pas la delivrabilite des liens de connexion. Un code de gabarit non liste part sur outbound.",
       "Expediteur : no-reply@recallfarm.com, signature d'expediteur (ou domaine) a confirmer chez Postmark, sinon refus 422. Il est dans email.from du connecteur (ou EMAIL_FROM), pas dans le code.",
       "Refus immediat 422 / ErrorCode 406 (destinataire desactive chez Postmark apres un rebond definitif ou une plainte) : bounce_codes -> ligne rebondi, pas echoue (Q-D14-IN-02 TRANCHEE) : l'adresse redevient inutilisable 30 jours au lieu d'une tentative par jour.",
       "Succes : HTTP 200 ET ErrorCode = 0 ; reference gardee = MessageID. Refus : outbound_messages.error_code = http_<code>:<ErrorCode> (ex. http_422:300 adresse ou contenu invalide, http_422:406 destinataire desactive, http_422:412 compte en attente d'approbation, http_401:10 jeton invalide) ; le motif (Message) est masque (adresses comprises), coupe a 200 caracteres et journalise, jamais stocke.",
@@ -64,7 +64,13 @@
       "bounce_codes": ["http_422:406"],
       "streams": {
         "default": "outbound",
-        "by_template": { "rappel_email": "${env:POSTMARK_REMINDER_STREAM}", "alerte": "${env:POSTMARK_REMINDER_STREAM}" }
+        "by_template": {
+          "rappel_email": "${env:POSTMARK_REMINDER_STREAM}",
+          "alerte": "${env:POSTMARK_REMINDER_STREAM}",
+          "trial_notice": "${env:POSTMARK_REMINDER_STREAM}",
+          "read_only_notice": "${env:POSTMARK_REMINDER_STREAM}",
+          "purge_notice_email": "${env:POSTMARK_REMINDER_STREAM}"
+        }
       },
       "send": {
         "method": "POST",
