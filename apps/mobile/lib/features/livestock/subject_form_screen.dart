@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -18,6 +19,7 @@ import '../../core/widgets/common.dart';
 import '../forms/form_renderer.dart';
 import '../species_ui.dart';
 import '../business_day.dart';
+import '../usage_events.dart';
 
 /// Finds the resolved form for an entity kind and species. A null [species] means "unknown", never "any":
 /// no form (revue R-SPEC-8 m1). A form without `species` applies to every species.
@@ -156,6 +158,10 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
       if (mounted) setState(() => _busy = false);
       return;
     }
+    if (_existing == null) {
+      // A creation, not an edit (EF-ANA-01): one event, no identifier.
+      unawaited(_isDog ? UsageEvents.animalAdded(ref) : UsageEvents.batchCreated(ref));
+    }
     messenger.showSnackBar(SnackBar(content: Text(msg)));
     if (router.canPop()) {
       router.pop();
@@ -180,7 +186,7 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
   Widget build(BuildContext context) {
     final resAsync = ref.watch(resolutionProvider);
     final lang = context.lang;
-    return Scaffold(
+    return TrackedScreen('E12', Scaffold(
       body: SafeArea(
         child: AsyncBuilder<Resolution>(
           value: resAsync,
@@ -284,7 +290,7 @@ class _SubjectFormScreenState extends ConsumerState<SubjectFormScreen> {
           }),
         ),
       ),
-    );
+    ));
   }
 }
 

@@ -19,6 +19,7 @@ import '../../core/widgets/common.dart';
 import 'certificate_compose.dart';
 import 'certificate_pdf.dart';
 import 'certificate_share.dart';
+import '../usage_events.dart';
 
 /// Certificate QR data: `GET /health-events/:id/certificate.json` → `{qr_payload, valid_until, verify_url}`,
 /// cached locally (`cert.<eventId>`) so the QR stays available offline once fetched.
@@ -201,7 +202,7 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
       if (s.id == event?.subjectId) subject = s;
     }
     final dog = subject is Dog ? subject : null;
-    return Scaffold(
+    return TrackedScreen('E23', Scaffold(
       body: SafeArea(
         child: Column(
           children: [
@@ -277,7 +278,7 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   /// EF-VAC-06 : PDF produit ici, depuis les donnees locales (aucun appel reseau), puis feuille de partage Android.

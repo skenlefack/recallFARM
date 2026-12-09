@@ -13,6 +13,7 @@ import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import 'consent_strings.dart';
 import 'onboarding_scaffold.dart';
+import '../usage_events.dart';
 
 /// Consent scopes of dossier 03 `consent_scope` shown at onboarding (E03) and in E65.
 const kConsentScopes = [
@@ -274,7 +275,7 @@ class _ConsentsScreenState extends ConsumerState<ConsentsScreen> {
   @override
   Widget build(BuildContext context) {
     final cguOk = _choices['cgu_confidentialite'] == true;
-    return OnboardingScaffold(
+    return TrackedScreen('E03', OnboardingScaffold(
       step: 3,
       title: context.tr('onb_consents_title'),
       subtitle: context.tr('onb_consents_subtitle'),
@@ -309,6 +310,6 @@ class _ConsentsScreenState extends ConsumerState<ConsentsScreen> {
         busy: _busy,
         onPressed: cguOk ? _continue : null,
       ),
-    );
+    ));
   }
 }

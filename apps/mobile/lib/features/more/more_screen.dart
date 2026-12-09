@@ -8,6 +8,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/widgets/common.dart';
 import '../species_ui.dart';
+import '../usage_events.dart';
 
 String? _lockedLabel(BuildContext context, String? feature, bool Function(String) has) =>
     feature != null && !has(feature) ? context.tr('pro_badge') : null;
@@ -34,7 +35,7 @@ class MoreScreen extends ConsumerWidget {
       ('my_data', '/my-data', Icons.privacy_tip_outlined, null),
       ('settings', '/settings', Icons.settings_outlined, null),
     ];
-    return ListView(
+    return TrackedScreen('E60', ListView(
       padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 10, RfSpace.gutter, 24),
       children: [
         Row(
@@ -62,6 +63,6 @@ class MoreScreen extends ConsumerWidget {
         const SizedBox(height: RfSpace.gap),
         const PendingSyncBanner(),
       ],
-    );
+    ));
   }
 }

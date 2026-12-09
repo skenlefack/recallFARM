@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +21,7 @@ import '../home/home_data.dart' show farmCurrencyProvider;
 import '../livestock/batch_detail_screen.dart' show activeWithdrawal;
 import '../species_ui.dart';
 import 'economy_common.dart';
+import '../usage_events.dart';
 
 /// Product codes (dossier 03 `product`) with default units, by species.
 const kProducts = {
@@ -63,7 +65,7 @@ class SalesScreen extends ConsumerWidget {
     final total = sales
         .where((s) => (s['sale_date']?.toString() ?? '').compareTo(month) >= 0)
         .fold<int>(0, (a, s) => a + saleAmountMinor(s));
-    return SimpleListPage(
+    return TrackedScreen('E25', SimpleListPage(
       title: context.tr('sales'),
       ctaLabel: context.tr('new_sale'),
       onCta: () => context.push('/sales/new'),
@@ -86,7 +88,7 @@ class SalesScreen extends ConsumerWidget {
             trailing: const SizedBox.shrink(),
           ),
       ],
-    );
+    ));
   }
 }
 
@@ -196,6 +198,7 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
       if (mounted) setState(() => _busy = false);
       return;
     }
+    unawaited(UsageEvents.saleRecorded(ref));
     messenger.showSnackBar(SnackBar(content: Text(msg)));
     if (widget.transferDogId != null) {
       // Opened by « Ceder » with Navigator.push over the dog sheet: back to the sheet (revue N-C2).

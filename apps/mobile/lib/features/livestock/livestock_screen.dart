@@ -13,6 +13,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/glyphs.dart';
 import '../access/access.dart';
 import '../species_ui.dart';
+import '../usage_events.dart';
 
 /// E11 — Cheptel (lots and dogs).
 class LivestockScreen extends ConsumerWidget {
@@ -31,7 +32,7 @@ class LivestockScreen extends ConsumerWidget {
     final locked = ref.watch(writeLockedProvider);
     String label(String? code) => code == null ? '' : (res?.label(code, lang) ?? code);
 
-    return ListView(
+    return TrackedScreen('E11', ListView(
       padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 10, RfSpace.gutter, 24),
       children: [
         Row(
@@ -129,7 +130,7 @@ class LivestockScreen extends ConsumerWidget {
           },
         ),
       ],
-    );
+    ));
   }
 }
 

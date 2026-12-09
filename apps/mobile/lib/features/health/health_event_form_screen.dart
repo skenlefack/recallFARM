@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +23,7 @@ import '../home/home_data.dart' show farmCurrencyProvider;
 import '../species_ui.dart';
 import 'reminder_actions.dart';
 import '../business_day.dart';
+import '../usage_events.dart';
 
 const kEventTypes = ['vaccination', 'traitement', 'deparasitage', 'vitamines'];
 
@@ -207,6 +209,8 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
       if (mounted) setState(() => _busy = false);
       return;
     }
+    unawaited(UsageEvents.healthEventCreated(ref));
+    if (r != null) unawaited(UsageEvents.reminderConfirmed(ref));
     messenger.showSnackBar(SnackBar(content: Text(msg)));
     if (router.canPop()) {
       router.pop();
@@ -273,7 +277,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
     final cur = ref.watch(farmCurrencyProvider).valueOrNull;
     final sub = subject;
 
-    return Scaffold(
+    return TrackedScreen('E22', Scaffold(
       body: SafeArea(
         child: Column(
           children: [
@@ -455,7 +459,7 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 

@@ -15,6 +15,7 @@ import '../access/account_profile.dart';
 import '../access/account_security.dart';
 import '../onboarding/consent_strings.dart';
 import '../onboarding/consents_screen.dart';
+import '../usage_events.dart';
 
 /// E65 — my data & consents: toggle consents, export request, account deletion (password for an account that has
 /// one, D-13 / BE-MDP-08a ; otherwise the SMS code).
@@ -185,7 +186,7 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
     final consents = _consents;
     final authed = ref.watch(sessionProvider.select((s) => s.isAuthenticated));
     ref.watch(accountProfileProvider); // read on opening (cached), ready when « Supprimer mon compte » is tapped
-    return Scaffold(
+    return TrackedScreen('E65', Scaffold(
       body: SafeArea(
         child: Column(
           children: [
@@ -253,7 +254,7 @@ class _MyDataScreenState extends ConsumerState<MyDataScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 
