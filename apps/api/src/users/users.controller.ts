@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res } from '@nestjs/common';
-import { ApiForbiddenResponse, ApiTooManyRequestsResponse, ApiAcceptedResponse, ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiExtraModels, ApiForbiddenResponse, getSchemaPath, ApiTooManyRequestsResponse, ApiAcceptedResponse, ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { PageQuery } from '../common/pagination';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
@@ -54,6 +54,23 @@ export class PatchMeDto {
   @ValidateIf((_, v) => v !== undefined) // null is refused (422), never written to a NOT NULL column
   @IsBoolean()
   analytics_opt_out?: boolean;
+}
+
+/** PurgeNoticeView (inscription-essai 0.5.0, BE-14) : preavis de suppression du compte gratuit en cours. Aucune donnee du compte, aucun motif. */
+export class PurgeNoticeView {
+  @ApiProperty({
+    format: 'uuid',
+    pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+    description: 'Passe de purge (account_purge_runs.id) : a renvoyer tel quel dans POST /v1/me/purge-notice/seen.',
+  })
+  run_id: string;
+  @ApiProperty({
+    format: 'date',
+    pattern: String.raw`^\d{4}-\d{2}-\d{2}$`,
+    example: '2027-01-15',
+    description: 'Date metier (YYYY-MM-DD, fuseau du pays du compte) avant laquelle le compte ne sera pas supprime : (notice_sent_at, ou maintenant) + notice.days_before jours.',
+  })
+  delete_not_before: string;
 }
 
 export class ExportQuery {
@@ -207,6 +224,21 @@ export class MeController {
   ) {}
 
   @Get()
+  @ApiExtraModels(PurgeNoticeView)
+  @ApiOkResponse({
+    description: 'Profil du compte (id, phone, name, language, country, default_currency, platform_roles, has_password, phone_verified, email_verified, memberships, farms, entitlements) et purge_notice (BE-14).',
+    schema: {
+      type: 'object',
+      additionalProperties: true,
+      required: ['purge_notice'],
+      properties: {
+        purge_notice: {
+          oneOf: [{ $ref: getSchemaPath(PurgeNoticeView) }, { type: 'null' }],
+          description: 'Preavis de suppression du compte gratuit en cours (x-purge-notice-source) ; null hors preavis ou si le compte est devenu actif pendant le preavis.',
+        },
+      },
+    },
+  })
   me(@CurrentUser() u: AuthUser) {
     return this.users.me(u.id);
   }

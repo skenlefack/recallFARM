@@ -83,6 +83,11 @@
   transaction) et `RetentionService.executeDeletions(requests)` execute un lot (une transaction par compte, fichiers d'export retires apres chaque
   COMMIT, un echec arrete le lot et remonte). `purgeExpiredDeletions` passe par le lot. Comportement inchange (corps identique, `audit-retention.e2e` vert) ;
   prealable a l'execution de la purge des comptes gratuits (vague 4).
+- **BE-14 (inscription-essai 0.5.0, x-purge-notice-source)** : `GET /v1/me` rend `purge_notice` (`PurgeNoticeView` : `run_id`, `delete_not_before`) ou
+  `null`. Une lecture (`OPEN_PURGE_ITEM_SQL` : `account_purge_items_user_idx` jointe a la passe par cle primaire) : item `a_traiter` / `reporte` d'une
+  passe `preavis` / `attente` / `execution`, la plus recente ; null si le compte est actif pendant le preavis (`activeDuringNoticeSql` de DI-02, jamais
+  recopiee). `delete_not_before` = jour local (fuseau du pays) de `notice_sent_at` (ou maintenant) + `notice.days_before` (`PURGE_CRITERIA`).
+  Independant de `TRIAL_ENFORCEMENT`. OpenAPI : `PurgeNoticeView` et schema de reponse de `GET /v1/me` (`purge_notice` obligatoire, autres champs libres).
 ### A verifier a la fusion
 - `test/recette-mvp.e2e-spec.ts` (EF-ANA-01) attend encore `device_id_hash` enregistre : demande ecrite dans `docs/plan/requests.md` (2026-12-09).
 - BE-MDP-04bis part dans la MEME image que la migration 032 (x-data.migration_032.deploy).
