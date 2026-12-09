@@ -1,5 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
+import { Route, Routes, useLocation } from 'react-router';
+import { session } from '../../api/session';
+import { DEMO_PASSWORD } from '../../mocks/demo';
 import userEvent from '@testing-library/user-event';
 import { setTransport, type Transport } from '../../api/client';
 import { memorySession, newUuid, signupApi } from '../../api/signup';
@@ -33,10 +36,12 @@ async function register(confirm: boolean) {
 beforeEach(() => {
   resetSignup();
   memorySession.clear();
+  session.clear('logout');
 });
 afterEach(() => {
   setTransport(null);
   memorySession.clear();
+  session.clear('logout');
 });
 
 describe('Connexion du site', () => {
@@ -153,5 +158,102 @@ describe('Connexion du site', () => {
     expect(toggle).toHaveTextContent('Masquer');
     expect(pw.closest('.sf')!.contains(screen.getByRole('link', { name: 'Mot de passe oublié ?' }))).toBe(true);
     expect(container.querySelector('.lg-new')).toContainElement(screen.getByRole('link', { name: 'Créer un compte' }));
+  });
+
+  describe('après connexion : console ou écran de fin', () => {
+    function Where() {
+      const l = useLocation();
+      return <p data-testid="where">{l.pathname + l.search + l.hash}</p>;
+    }
+    async function loginAs(identifier: string, password: string) {
+      const user = userEvent.setup();
+      renderApp(
+        <Routes>
+          <Route path="/connexion" element={<SiteLogin />} />
+          <Route path="/admin" element={<Where />} />
+        </Routes>,
+        '/connexion',
+      );
+      await user.type(screen.getByLabelText('Téléphone ou e-mail'), identifier);
+      await user.type(screen.getByLabelText('Mot de passe'), password);
+      await user.click(screen.getByRole('button', { name: 'Se connecter' }));
+    }
+
+    it('administrateur de plateforme : emmené dans /admin, session de la console ouverte, aucun jeton dans l’URL ni en mémoire du site', async () => {
+      setTransport(mockTransport);
+      await loginAs('+237690000009', DEMO_PASSWORD);
+      expect((await screen.findByTestId('where')).textContent).toBe('/admin');
+      expect(session.isAuthenticated).toBe(true);
+      expect(session.accessToken).toBeTruthy();
+      expect(memorySession.active).toBe(false);
+      expect(screen.queryByRole('heading', { name: 'Vous êtes connecté' })).toBeNull();
+    });
+
+    it('membre d’une organisation sans rôle de plateforme : emmené dans /admin', async () => {
+      setTransport(mockTransport);
+      await loginAs('+237690000002', DEMO_PASSWORD);
+      expect((await screen.findByTestId('where')).textContent).toBe('/admin');
+      expect(session.isAuthenticated).toBe(true);
+    });
+
+    it('rôle de plateforme seul (parametrage) : emmené dans /admin', async () => {
+      setTransport(mockTransport);
+      await loginAs('+237690000003', DEMO_PASSWORD);
+      expect((await screen.findByTestId('where')).textContent).toBe('/admin');
+    });
+
+    it('éleveur sans accès console : écran de fin, rien dans la console, rien dans localStorage', async () => {
+      setTransport(mockTransport);
+      await loginAs('+237690000001', DEMO_PASSWORD);
+      expect(await screen.findByRole('heading', { name: 'Vous êtes connecté' })).toBeInTheDocument();
+      expect(screen.getByText(/application Android, même sans réseau/)).toBeInTheDocument();
+      expect(screen.getByRole('complementary', { name: 'Pourquoi RecallFarm' })).toBeInTheDocument();
+      expect(screen.queryByTestId('where')).toBeNull();
+      expect(session.isAuthenticated).toBe(false);
+      expect(memorySession.active).toBe(true);
+      expect(localStorage.length).toBe(0);
+    });
+
+    it('réponse de connexion sans rôles ni adhésions : lecture de GET /me avec le jeton, avant toute session', async () => {
+      const calls = spy((c) => {
+        if (c.url.endsWith('/auth/login')) return new Response(JSON.stringify({ access_token: 'a1', refresh_token: 'r1', token_type: 'Bearer', expires_in: 900, user: { id: 'u1' } }), { status: 200 });
+        if (c.url.endsWith('/me')) return new Response(JSON.stringify({ id: 'u1', phone: '', name: '', language: 'fr', platform_roles: ['platform_admin'], memberships: [], farms: [] }), { status: 200 });
+        return null;
+      });
+      await loginAs('+237690000009', 'x');
+      expect((await screen.findByTestId('where')).textContent).toBe('/admin');
+      const me = calls.find((c) => c.url.endsWith('/me'))!;
+      expect(me.headers.Authorization).toBe('Bearer a1');
+      expect(session.refreshToken).toBe('r1');
+    });
+
+    it('profil illisible : écran éleveur par prudence, pas de session console', async () => {
+      spy((c) => {
+        if (c.url.endsWith('/auth/login')) return new Response(JSON.stringify({ access_token: 'a1', refresh_token: 'r1', token_type: 'Bearer', expires_in: 900, user: { id: 'u1' } }), { status: 200 });
+        if (c.url.endsWith('/me')) return new Response(JSON.stringify({ error: { code: 'SERVER_ERROR', message: 'x' } }), { status: 500 });
+        return null;
+      });
+      await loginAs('+237690000009', 'x');
+      expect(await screen.findByRole('heading', { name: 'Vous êtes connecté' })).toBeInTheDocument();
+      expect(session.isAuthenticated).toBe(false);
+    });
+
+    it('lien de téléchargement absent sans VITE_APP_DOWNLOAD_URL', async () => {
+      setTransport(mockTransport);
+      await loginAs('+237690000001', DEMO_PASSWORD);
+      expect(await screen.findByText(/lien de téléchargement de l’application arrive bientôt/)).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /Télécharger/ })).toBeNull();
+    });
+
+    it('lien de téléchargement présent quand la variable de construction est définie', async () => {
+      vi.stubEnv('VITE_APP_DOWNLOAD_URL', 'https://exemple.cm/app.apk');
+      try {
+        setTransport(mockTransport);
+        await loginAs('+237690000001', DEMO_PASSWORD);
+        expect(await screen.findByRole('link', { name: 'Télécharger l’application Android' })).toHaveAttribute('href', 'https://exemple.cm/app.apk');
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
   });
 });
