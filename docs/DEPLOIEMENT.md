@@ -876,28 +876,29 @@ Sur le serveur (dossier du dépôt) : `DC="docker compose -f docker-compose.yml 
 (hors Infomaniak : `DC="docker compose"`). Contrat : `docs/contracts/auth-mot-de-passe.openapi.json`, `x-operations['accounts:release-phone']`.
 
 **Quand l'utiliser.** Une personne signale au support qu'elle ne peut pas créer son compte avec **son** numéro : au clic du lien d'inscription,
-le site répond « Ce numéro a déjà un compte. Connectez-vous. » (409 `SIGNUP-PHONE-TAKEN`), et la connexion par code SMS lui répond
-« Code invalide » même avec le bon code (voulu : un compte du site dont le numéro n'est pas prouvé refuse les codes). Cause : un tiers a créé
+le site répond « Ce numéro a déjà un compte. Connectez-vous. » (409 `SIGNUP-PHONE-TAKEN`), et la connexion par code dans l'application ne lui
+envoie **aucun SMS** (voulu : tant qu'un compte du site occupe un numéro non prouvé, l'application ne produit qu'un code leurre). Cause : un tiers a créé
 un compte sur le site avec ce numéro sans jamais le prouver. La commande retire le numéro de ce compte (`users.phone = 'libere:<id>'`),
-supprime les codes en attente du numéro, écrit une ligne d'audit **sans le numéro**, puis envoie un e-mail au compte du tiers. Elle ne touche
+supprime les codes en attente du numéro, écrit une ligne d'audit **sans le numéro**, remet à zéro les compteurs d'échec de code du numéro (correction BE-16 en cours), puis envoie un e-mail au compte
+du tiers si son adresse est prouvée. Elle ne touche
 ni aux données, ni aux sessions, ni à l'essai du tiers. Elle **refuse** tout compte qui n'est pas un compte du site à numéro non prouvé
 (`account_origin = 'site' AND phone_verified_at IS NULL`, actif ou supprimé) : raison affichée `hors_site`, numéro prouvé ou compte inconnu, rien écrit.
 
 **Avant.** BE-16 est en production : `$DC exec api ls dist/scripts/release-phone.js` (sinon s'arrêter : aucune écriture SQL à la main). Un ticket
 du support est ouvert ; le numéro réclamé n'y figure que dans le ticket (jamais dans l'audit, un journal ou une messagerie de groupe).
 
-1. **Vérifier la possession du numéro** (avant toute commande ; une des deux méthodes, au choix de la personne) :
-   - **A. SMS envoyé depuis ce numéro.** L'agent donne un mot de contrôle : la référence du ticket suivie de 4 chiffres qu'il tire au hasard
-     (ex. `T-1234 5831`). La personne l'envoie par SMS **depuis le numéro réclamé** vers le téléphone du support. L'agent vérifie sur ce téléphone que
-     l'expéditeur est exactement le numéro réclamé (tous les chiffres, pas un nom d'expéditeur ni une passerelle internet) et que le mot de contrôle
-     est juste et arrivé après l'ouverture du ticket. Un appel, une capture d'écran envoyée par la personne ou une pièce d'identité ne suffisent pas.
-   - **B. Code SMS reçu sur ce numéro.** Le code de connexion envoyé par l'application **n'est pas utilisable** par le support : la base n'en garde
-     que l'empreinte et `otp/verify` le refuse pour ce compte. L'agent envoie donc, **depuis le téléphone du support**, un SMS au numéro réclamé avec
-     un code de 6 chiffres qu'il tire au hasard ; la personne le relit à l'agent (appel ou discussion) dans les 15 minutes. Un code faux ou en
-     retard : un nouveau code, 3 essais au plus par jour, puis on arrête (voir `docs/plan/questions.md`, Q-OPS06-01).
-   - **Preuve gardée au ticket** : méthode (A ou B), date et heure, agent, numéro du support utilisé, résultat (« mot de contrôle conforme » ou
-     « code relu conforme ») ; pour A, la capture du SMS reçu (elle montre l'expéditeur). **Jamais** le code de B, ni un code de l'application.
-     Sans preuve conforme : on ne libère pas, on le dit à la personne et on ferme le ticket.
+1. **Vérifier la possession du numéro** (avant toute commande). L'application n'envoie **aucun** code à ce numéro tant que le compte du tiers
+   l'occupe (code leurre) : on ne demande donc jamais à la personne « le code reçu de l'application ». La preuve vient **de** ce numéro :
+   - **SMS envoyé depuis ce numéro** (à préférer). L'agent donne un mot de contrôle : la référence du ticket suivie de 4 chiffres qu'il tire au
+     hasard (ex. `T-1234 5831`). La personne l'envoie par SMS **depuis le numéro réclamé** vers le téléphone du support. L'agent vérifie sur ce
+     téléphone que l'expéditeur est exactement le numéro réclamé (tous les chiffres, pas un nom d'expéditeur ni une passerelle internet) et que le
+     mot de contrôle est juste et arrivé après l'ouverture du ticket.
+   - **Appel depuis ce numéro**, si la personne ne peut pas envoyer de SMS : l'agent ne se fie pas à l'appel entrant seul ; il raccroche et
+     **rappelle lui-même** le numéro réclamé, puis fait répéter le mot de contrôle donné pendant le premier appel.
+   - Ne suffisent pas : un appel entrant sans rappel, une capture d'écran envoyée par la personne, une pièce d'identité, la seule parole.
+   - **Preuve gardée au ticket** : méthode (SMS ou appel rappelé), date et heure, agent, numéro du support utilisé, résultat (« mot de contrôle
+     conforme ») ; pour le SMS, la capture du message reçu (elle montre l'expéditeur). **Jamais** de code dans le ticket. Sans preuve conforme :
+     on ne libère pas, on le dit à la personne et on ferme le ticket. 3 tentatives au plus par jour et par numéro (Q-OPS06-01).
 2. **Essai à blanc** (défaut de la commande, n'écrit rien) :
    ```bash
    $DC exec api node dist/scripts/release-phone.js --phone +2376XXXXXXXX
@@ -916,11 +917,13 @@ du support est ouvert ; le numéro réclamé n'y figure que dans le ticket (jama
    `--execute`, numéro dans l'un d'eux), **2** refus (`hors_site`, numéro prouvé, compte inconnu : rien écrit), **1** erreur inattendue (relancer
    l'essai à blanc pour voir l'état avant toute nouvelle tentative).
 4. **Ce que voit chacun.**
-   - **La personne qui réclame** : le support lui dit « C'est fait. Ouvrez l'application, entrez votre numéro, puis le code reçu par SMS. »
-     La connexion par code crée son compte (et l'essai s'il y a droit) ; elle peut aussi s'inscrire sur le site.
+   - **La personne qui réclame** : **le support reste en ligne** et lui demande de se connecter **tout de suite** : « C'est fait. Ouvrez
+     l'application, entrez votre numéro, puis le code reçu par SMS. » La connexion par code crée son compte (et l'essai s'il y a droit) et prouve
+     le numéro : un tiers ne peut plus le reprendre. Attendre qu'elle confirme être connectée avant de raccrocher ; sinon le numéro libre pourrait
+     être repris par une nouvelle inscription du site entre-temps. Pas de SMS reçu après 5 minutes : nouveau code, puis vérifier l'essai à blanc.
    - **Le tiers** : il garde son compte, ses données et sa connexion par adresse e-mail ; il reçoit un e-mail (gabarit `auth_phone_released`) qui
-     dit que le numéro a été retiré, **seulement si `EMAIL_PROVIDER=connector`** (8.1) : sinon aucun e-mail ne part et le support le prévient
-     lui-même à son adresse, en notant au ticket que l'e-mail automatique n'est pas parti ; l'application lui demandera d'ajouter un numéro (bandeau du lot de Q-V3-03, pas encore livré).
+     dit que le numéro a été retiré, **seulement si son adresse est prouvée et `EMAIL_PROVIDER=connector`** (8.1) ; sinon aucun e-mail ne part
+     (le support n'écrit pas à une adresse non prouvée : elle peut appartenir à quelqu'un d'autre) et le ticket le note ; l'application lui demandera d'ajouter un numéro (bandeau du lot de Q-V3-03, pas encore livré).
 5. **Vérifier dans l'audit** (lecture seule) :
    ```bash
    $DC exec -T postgres psql -U recallfarm -d recallfarm <<'SQL'
