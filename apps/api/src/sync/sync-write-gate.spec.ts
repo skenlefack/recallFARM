@@ -5,7 +5,7 @@
  */
 import { Errors } from '../common/errors';
 import type { ReadOnlyDecision } from '../billing/read-only';
-import { changeRefs, GateDeps, heldEntry, openStep, SyncWriteGate } from './sync-write-gate';
+import { actUnchanged, changeRefs, GateDeps, heldEntry, openStep, SyncWriteGate } from './sync-write-gate';
 
 const U = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const F1 = '11111111-1111-4111-8111-111111111111';
@@ -73,6 +73,38 @@ describe('openStep: a step due or late of the reminder engine (contract open_rem
     expect(openStep(computed, today, { protocol_step: null })).toBeNull();
     expect(openStep(computed, today, { protocol_step: '' })).toBeNull();
     expect(openStep(computed, today, { protocol_step: 'inconnue' })).toBeNull();
+  });
+});
+
+describe('actUnchanged: would writing the act change the stored row?', () => {
+  const row = {
+    subject_type: 'batch', subject_id: B1, event_type: 'vaccination', event_date: '2026-12-10', protocol_step: 'marek_j1', disease: 'marek', protocol_id: 'p1',
+    notes: null, quantity_value: 1.5, cost_minor: 500, currency: 'XAF', attributes: { lot: 'A' },
+  };
+  it('same fields (numbers as text, derived fields left empty, absent fields, unknown keys): unchanged', () => {
+    expect(actUnchanged({ subject_type: 'batch', subject_id: B1, event_type: 'vaccination', event_date: '2026-12-10', protocol_step: 'marek_j1' }, row)).toBe(true);
+    expect(actUnchanged({ disease: null, protocol_id: undefined, quantity_value: '1.5', notes: undefined, _local: 1, farm_id: F2 }, row)).toBe(true);
+    expect(actUnchanged({ cost: { amount_minor: 500, currency: 'XAF' }, attributes: { lot: 'A' } }, row)).toBe(true);
+    expect(actUnchanged({ cost_minor: 500, currency: 'XAF' }, row)).toBe(true);
+    expect(actUnchanged({ cost_minor: 500 }, row)).toBe(true);
+    expect(actUnchanged({ cost: null }, { ...row, cost_minor: null })).toBe(true);
+    expect(actUnchanged({ attributes: null }, row)).toBe(true);
+    expect(actUnchanged({ attributes: {} }, { ...row, attributes: null })).toBe(true);
+  });
+  it('any business field that differs, a cost, attributes or a stock consumption: changed', () => {
+    expect(actUnchanged({ notes: 'corrige' }, row)).toBe(false);
+    expect(actUnchanged({ disease: 'gumboro' }, row)).toBe(false);
+    expect(actUnchanged({ event_date: '2026-12-09' }, row)).toBe(false);
+    expect(actUnchanged({ quantity_value: 2 }, row)).toBe(false);
+    expect(actUnchanged({ cost: { amount_minor: 900, currency: 'XAF' } }, row)).toBe(false);
+    expect(actUnchanged({ cost: { amount_minor: 500, currency: 'EUR' } }, row)).toBe(false);
+    expect(actUnchanged({ cost: null }, row)).toBe(false);
+    expect(actUnchanged({ cost_minor: 900 }, row)).toBe(false);
+    expect(actUnchanged({ cost_minor: 500, currency: 'EUR' }, row)).toBe(false);
+    expect(actUnchanged({ attributes: { lot: 'B' } }, row)).toBe(false);
+    expect(actUnchanged({ attributes: 'x' }, row)).toBe(false);
+    expect(actUnchanged({ consume_stock: { item_id: B1, quantity: 1 } }, row)).toBe(false);
+    expect(actUnchanged({ notes: 'x' }, { ...row, notes: undefined })).toBe(false);
   });
 });
 
@@ -191,10 +223,15 @@ describe('SyncWriteGate', () => {
     expect((await gate.check({ ...act(), op: 'delete' as const, data: undefined })).kind).toBe('pass'); // no row: nothing to delete
   });
 
-  it('same id already recorded by POST /reminders/{id}/confirm: no effect; any other change of an existing act: held', async () => {
-    const existing = { id: E1, farm_id: F1, subject_id: B1, deleted_at: null };
+  it('same id already recorded by POST /reminders/{id}/confirm: no effect only when the act is unchanged; a correction, any other change: held', async () => {
+    const existing = {
+      id: E1, farm_id: F1, subject_type: 'batch', subject_id: B1, event_type: 'vaccination', event_date: '2026-12-10', protocol_step: 'marek_j1', disease: 'marek',
+      protocol_id: 'p1', notes: null, cost_minor: null, currency: null, attributes: {}, deleted_at: null,
+    };
     const confirmed = fakes({ decide: (_k, a) => (a === 'rappel_fait' ? action : refused), rows: { [E1]: existing }, confirmed: true });
     expect(await confirmed.gate.check(act())).toEqual({ kind: 'no_effect', existing });
+    const corrected = fakes({ decide: (_k, a) => (a === 'rappel_fait' ? action : refused), rows: { [E1]: existing }, confirmed: true });
+    expect((await corrected.gate.check(act(E1, { notes: 'corrige hors ligne' }))).kind).toBe('held');
     const plain = fakes({ decide: (_k, a) => (a === 'rappel_fait' ? action : refused), rows: { [E1]: existing }, confirmed: false });
     expect((await plain.gate.check(act())).kind).toBe('held');
     const deleted = fakes({ decide: (_k, a) => (a === 'rappel_fait' ? action : refused), rows: { [E1]: { ...existing, deleted_at: new Date() } }, confirmed: true });

@@ -101,6 +101,48 @@ export function openStep(computed: readonly EngineStep[], today: string, act: { 
   );
 }
 
+/** Columns of `health_events` written from the act as sent (HealthEventsService.write); anything else in a change is server-owned or ignored. */
+const ACT_COLUMNS = [
+  'subject_type', 'subject_id', 'event_type', 'disease', 'product', 'product_batch_no', 'dose_route', 'event_date', 'next_due', 'withdrawal_meat_until',
+  'withdrawal_milk_until', 'withdrawal_eggs_until', 'protocol_id', 'protocol_step', 'performed_by', 'campaign_id', 'active_substance_code', 'quantity_value',
+  'quantity_unit', 'doses_count', 'notes',
+] as const;
+/** Derived by the service from the step when the act leaves them empty: an empty value sent is "derive it", not a change. */
+const DERIVED_FROM_STEP = ['disease', 'protocol_id'];
+
+const blank = (v: unknown): boolean => v === null || v === undefined;
+const sameValue = (a: unknown, b: unknown): boolean => {
+  if (blank(a) || blank(b)) return blank(a) && blank(b);
+  if (typeof a === 'number' || typeof b === 'number') return Number(a) === Number(b);
+  return JSON.stringify(a) === JSON.stringify(b);
+};
+
+/**
+ * True when writing the act [data] over the stored row [row] would change nothing (contract allowed_actions.rappel_fait, channel `synchro`: « meme id deja
+ * cree par /confirm = sans effet ; tout autre changement : held »). A field absent from the change keeps the stored value (partial change); attributes are
+ * merged key by key; a cost (object or flat `cost_minor`) is compared with the stored amount and currency; a stock consumption is always a change. Pure.
+ */
+export function actUnchanged(data: Record<string, unknown>, row: Record<string, unknown>): boolean {
+  for (const k of ACT_COLUMNS) {
+    if (!(k in data)) continue;
+    if (DERIVED_FROM_STEP.includes(k) && blank(data[k])) continue;
+    if (!sameValue(data[k], row[k])) return false;
+  }
+  if (data.consume_stock) return false;
+  const cost = data.cost as { amount_minor?: unknown; currency?: unknown } | null | undefined;
+  if ('cost' in data) {
+    if (!sameValue(cost?.amount_minor, row.cost_minor) || (!blank(cost) && !sameValue(cost?.currency, row.currency))) return false;
+  } else if ('cost_minor' in data) {
+    if (!sameValue(data.cost_minor, row.cost_minor) || (!blank(data.cost_minor) && 'currency' in data && !sameValue(data.currency, row.currency))) return false;
+  }
+  if (data.attributes !== undefined && data.attributes !== null) {
+    if (typeof data.attributes !== 'object') return false;
+    const stored = (row.attributes ?? {}) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(data.attributes as Record<string, unknown>)) if (!sameValue(v, stored[k])) return false;
+  }
+  return true;
+}
+
 /** SyncHeldEntryView of a refused change: the error object of ReadOnlyErrorView (403 PLAN_REQUIRED, details.rule SUB-READ-ONLY). */
 export function heldEntry(ch: { id: string; entity: string }, d: ReadOnlyDecision): SyncHeldEntry {
   return { id: ch.id, entity: ch.entity, error: (ReadOnlyPolicy.error(d).getResponse() as { error: unknown }).error };
@@ -185,11 +227,12 @@ export class SyncWriteGate {
   /**
    * Contract allowed_actions.rappel_fait, channel `synchro`: a NEW act carrying protocol_step that closes an open step of the engine for its subject (and
    * nothing else: no stock consumption, an ordinary write) passes when the policy permits the action; the same id already recorded by a confirmation is
-   * acknowledged without effect. Anything else is held.
+   * acknowledged without effect ONLY when the change carries the stored act unchanged (actUnchanged): a correction made offline (notes, cost...) is held,
+   * then applied after payment, never answered `applied` and overwritten by the server copy. Anything else is held.
    */
   private async reminderDone(id: string, data: Record<string, unknown>, existing: Record<string, unknown> | null, subject: { info: SubjectInfo; target: FarmTarget }): Promise<GateVerdict | null> {
     if (existing) {
-      if (existing.deleted_at || existing.subject_id !== subject.info.id) return null;
+      if (existing.deleted_at || existing.subject_id !== subject.info.id || !actUnchanged(data, existing)) return null;
       const rows = await this.deps.query(`SELECT 1 AS one FROM reminders WHERE health_event_id = $1 AND status = 'confirme' LIMIT 1`, [id]);
       return rows.length ? { kind: 'no_effect', existing } : null;
     }

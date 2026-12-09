@@ -228,7 +228,7 @@ describe('TRIAL_ENFORCEMENT=on: rappel_fait through the push', () => {
     expect((await push(w, [again]).expect(200)).body.held.map((h: { id: string }) => h.id)).toEqual([again.id]);
   });
 
-  it('same id already recorded by POST /reminders/{id}/confirm (queued action replayed first): acknowledged without effect', async () => {
+  it('same id already recorded by POST /reminders/{id}/confirm: the same act is acknowledged without effect; a correction made offline is held, then applied after payment', async () => {
     const { w, batchId } = await owner();
     const reminder = (await s.db.query(`SELECT id FROM reminders WHERE subject_id = $1 AND step = 'marek_j1'`, [batchId])).rows[0].id as string;
     enforce('on');
@@ -236,12 +236,23 @@ describe('TRIAL_ENFORCEMENT=on: rappel_fait through the push', () => {
     const ch = act(batchId, 'marek_j1');
     const confirmed = await s.http.post(`/v1/reminders/${reminder}/confirm`).set(as(w)).set('X-RF-Replay', '1').send({ health_event: { id: ch.id, event_type: 'vaccination', event_date: today } });
     expect([confirmed.status, confirmed.body.error]).toEqual([200, undefined]);
-    const before = (await s.db.query(`SELECT sync_version, updated_at FROM health_events WHERE id = $1`, [ch.id])).rows[0];
-    const r = await push(w, [{ ...ch, data: { ...ch.data, notes: 'modifie' } }]).expect(200);
-    expect(r.body.applied).toEqual([expect.objectContaining({ id: ch.id, sync_version: Number(before.sync_version) })]);
-    expect(r.body.held).toEqual([]);
-    const after = (await s.db.query(`SELECT sync_version, updated_at, notes FROM health_events WHERE id = $1`, [ch.id])).rows[0];
-    expect(after).toEqual({ ...before, notes: null });
+    const before = (await s.db.query(`SELECT sync_version, updated_at, notes FROM health_events WHERE id = $1`, [ch.id])).rows[0];
+    // the same act (as the phone recorded it): no effect
+    const same = await push(w, [ch]).expect(200);
+    expect(same.body.applied).toEqual([expect.objectContaining({ id: ch.id, sync_version: Number(before.sync_version) })]);
+    expect(same.body.held).toEqual([]);
+    expect((await s.db.query(`SELECT sync_version, updated_at, notes FROM health_events WHERE id = $1`, [ch.id])).rows[0]).toEqual(before);
+    // a correction made offline: held (never answered applied, the phone keeps it), nothing written
+    const correction = { ...ch, client_rev: 2, data: { ...ch.data, notes: 'modifie' } };
+    const r = await push(w, [correction]).expect(200);
+    expect([r.body.applied, r.body.held.map((h: { id: string }) => h.id)]).toEqual([[], [ch.id]]);
+    heldOk(r.body);
+    expect((await s.db.query(`SELECT sync_version, updated_at, notes FROM health_events WHERE id = $1`, [ch.id])).rows[0]).toEqual(before);
+    // after payment the correction is applied
+    await pay(w);
+    const paid = await push(w, [correction]).expect(200);
+    expect([paid.body.applied.map((a: { id: string }) => a.id), paid.body.held]).toEqual([[ch.id], []]);
+    expect((await s.db.query(`SELECT notes FROM health_events WHERE id = $1`, [ch.id])).rows[0].notes).toBe('modifie');
     expect((await s.db.query(`SELECT confirmed_via FROM reminders WHERE id = $1`, [reminder])).rows[0].confirmed_via).toBe('app');
   });
 });
