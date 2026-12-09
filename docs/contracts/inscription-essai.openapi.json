@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — inscription en libre service, essai et lecture seule (fragment ADR-018)",
-    "version": "0.5.0",
+    "version": "0.5.4",
     "description": "Fragment a fusionner dans apps/api/openapi.json par la tache BE-08 (export OpenAPI, comme le fragment de paiement ; le fichier genere reste la source finale). Decision PO D-11 (2026-12-05). Les erreurs suivent ErrorView (apps/api/src/common/errors.ts) : AUCUN code nouveau, la regle stable est dans details.rule (SUB-READ-ONLY, SIGNUP-TRIAL-USED ; les regles SIGNUP-* et AUTH-* de l'inscription sont dans auth-mot-de-passe.openapi.json), comme PAY-* pour le paiement. Instants en UTC (ISO 8601), dates metier YYYY-MM-DD au fuseau du pays du compte (pack pays, ENGINES.md §6). Les chemins existants modifies sont decrits dans x-changes-to-existing ; GET /v1/subscriptions/current est decrit en entier (x-existing). 0.2.0 (2026-12-05) : complements PO D-11 points 6 a 9 et revue independante : code e-mail d'abord puis SMS (M-5), droits par ferme dans le jeton (B-1), confirmation de rappel permise en lecture seule par tous les canaux (Q-ESSAI-07), rejeu hors ligne des actions en file (M-1, M-6), objet de pack entitlement_policy, retrait de membre permis (M-4), prefixes hors politique (m-14). INCOMPATIBLE avec 0.1.0 (verify ne prend plus que sms_code ; nouvelle etape verify-email) : aucun client n'est encore livre. 0.2.1 (2026-12-05, contre-revue) : etapes numerotees 1 a 3, rappel ouvert defini par le moteur de rappels, quota_period essai, inscription assistee par un agent (option SEC-01), le web n'envoie jamais X-RF-Replay ; compatible avec 0.2.0. 0.3.0 (2026-12-05, SEC-01 et questions web) : limites SIG-L01 a L31 (cles propres a l'etape 1, IP = IPv4 ou /64, prefixe = /24 ou /48), motif phone aligne sur le code (8 a 15 chiffres), normalisation d'identite, inscription assistee tranchee (option a en V1), regle C01 sur /auth/otp/request (BE-07), GET /v1/countries et GET /v1/legal/texts (Q-WEB-INS-01, 02), POST /v1/me/trial (Q-SEC01-01, confirme le 2026-12-08), preuve d'adresse prioritaire (hypothese Q-SEC01-02). Un numero a 7 chiffres apres l'indicatif, accepte en 0.2.x, est refuse (le code le refusait deja). 0.4.0 (2026-12-08, D-13 lignes I-1 a I-15) : l'inscription se fait par mot de passe + lien e-mail. Les routes /v1/auth/signup, /verify-email, /verify et /resend sont ABANDONNEES (jamais livrees, aucun client) et sortent du fragment ; l'inscription est decrite une seule fois, dans auth-mot-de-passe.openapi.json (POST /v1/auth/register, /v1/auth/email/verify, /v1/auth/email/resend) : voir x-signup-routes. Ce fragment garde les limites d'inscription SIG-L01 a L12 (x-register-rate-limits, appliquees a register), le demarrage de l'essai (x-trial-start), pays, textes legaux, essai, lecture seule, held[] et purge. INCOMPATIBLE avec 0.3.0 pour les seules routes retirees."
   },
   "servers": [
@@ -1331,7 +1331,8 @@
       }
     ],
     "future_allowed": [
-      "PUT /v1/me/notification-preferences (desabonnement des messages toujours possible, route a creer)"
+      "PUT /v1/me/notification-preferences (desabonnement des messages toujours possible, route a creer)",
+      "POST /v1/imports/{id}/cancel (annulation, dans les 24 h, d'un import deja valide : ne supprime que ce que cet import a cree, aucune donnee nouvelle ; decision de l'architecte, revue globale vague 3) : rejoint allowed_writes, et quitte write_inventory.refused, dans le commit de DI-05-bis (assertOrgWritable retire de cancel) et BB-07-bis (read-only.constants.ts)"
     ],
     "allowed_actions": [
       {
@@ -1349,7 +1350,7 @@
           },
           {
             "channel": "synchro",
-            "path": "POST /v1/sync/push : un health_events cree qui porte protocol_step et ferme un rappel ouvert (voir open_reminder) du meme sujet et de la meme maladie est traite comme une confirmation (confirmed_via = sync) ; meme id deja cree par /confirm = sans effet ; tout autre changement : held"
+            "path": "POST /v1/sync/push : un health_events cree qui porte protocol_step et ferme un rappel ouvert (voir open_reminder : etape a venir, due ou en retard) du meme sujet et de la meme maladie, dans les limites de sync_act_restrictions, est traite comme une confirmation (confirmed_via = sync) ; meme id deja cree par /confirm = sans effet ; tout autre changement : held"
           },
           {
             "channel": "ussd",
@@ -1360,7 +1361,13 @@
             "path": "POST /v1/inbound/sms et POST /v1/connectors/{name}/sms : reponse de confirmation (code court)"
           }
         ],
-        "open_reminder": "Rappel ouvert, cote serveur : etape due ou en retard calculee par le moteur de rappels (ENGINES.md §2) pour ce sujet et cette maladie (et ce protocole), qu'une ligne reminders existe ou non ; pas seulement une ligne reminders en a_venir / envoye (revue n-1). Sans etape due : l'acte est un acte ordinaire, donc held."
+        "open_reminder": "Rappel ouvert, cote serveur (0.5.4, D-15 Q-V3-19 : aligne sur POST /v1/reminders/{id}/confirm) : etape NON FAITE et NON ANNULEE calculee par le moteur de rappels (ENGINES.md §2) pour ce sujet et cette maladie (et ce protocole), qu'une ligne reminders existe ou non, quelle que soit sa date : a venir (eleveur qui vaccine en avance), due ou en retard. Pas seulement une ligne reminders en a_venir / envoye (revue n-1). Sans etape ouverte : l'acte est un acte ordinaire, donc held.",
+        "sync_act_restrictions": {
+          "rule": "Un health_events pousse par la synchro n'est traite comme rappel_fait que s'il respecte les MEMES restrictions qu'une confirmation par POST /v1/reminders/{id}/confirm ; sinon c'est un acte ordinaire (held en lecture seule).",
+          "imposed": "subject_type, subject_id et disease = ceux de l'etape ouverte (disease absente : prise de l'etape) ; protocol_step = l'etape ; protocol_id, s'il est donne, = celui de l'etape",
+          "forbidden": "consume_stock vrai, stock_movement_id non nul, cost_minor non nul (et different de 0) ou currency non nulle : une saisie de stock ou de cout reste une ecriture ordinaire",
+          "same_id": "meme id deja cree par /confirm : sans effet (inchange)"
+        }
       }
     ],
     "service_level": "USSD, SMS entrants et WhatsApp n'ont pas d'utilisateur HTTP : la meme regle est appliquee dans les services metier (ReadOnlyPolicy.assertWritable(ferme, action), appele par inbound.service, la session USSD et HealthEventsService) ; seule rappel_fait passe, les autres saisies (ex. mortalite par USSD) repondent un texte court « Lecture seule : payez pour continuer a saisir » (revue M-2).",
@@ -1446,7 +1453,19 @@
         "POST /v1/tasks/{id}/done",
         "PUT /v1/farms/{id}/settings"
       ]
-    }
+    },
+    "conditional_exemptions": [
+      {
+        "method": "POST",
+        "path": "/v1/imports/{id}/commit",
+        "condition": "import_jobs.status = 'importe' (l'import a deja ete valide, avant la lecture seule) : rejeu sans aucune ecriture",
+        "response": "200 de la reponse idempotente du service : { job_id, status: 'importe', created: 0, updated: 0, skipped, created_farms: 0, already_committed: true }",
+        "otherwise": "tout autre statut (import a valider) : 403 SUB-READ-ONLY comme aujourd'hui (la route reste dans write_inventory.refused) ; le service garde son propre controle (assertOrgWritable, DI-05) en defense en profondeur",
+        "why": "aucune route ne permet de lire l'etat d'un import : un 403 sur le rejeu d'une validation deja faite (reponse perdue, nouvel essai du navigateur) ferait croire a l'echec d'un import pourtant enregistre (DI-05bis, decision de l'architecte du 2026-12-09)",
+        "implementation": "ReadOnlyGuard (backend-economie-reseau, BB-07-bis) : la resolution de la cible de cette route lit deja le job pour trouver organisation_id (write-target.ts) ; elle lit aussi status dans la meme requete et, si status = 'importe', laisse passer sans regarder les droits. Liste fermee : une seule entree, aucune autre route ne recoit d'exemption conditionnelle sans nouvelle version du fragment.",
+        "tests": "e2e : organisation en lecture seule (enforcement on), job importe -> 200 already_committed, aucune ligne ecrite ; job valide (non importe) -> 403 SUB-READ-ONLY ; spec du garde : l'exemption depend du statut lu, pas du corps ni d'un en-tete"
+      }
+    ]
   },
   "x-entitlement-token": {
     "alg": "EdDSA",
@@ -1650,6 +1669,21 @@
       "version": "0.5.0",
       "date": "2026-12-09",
       "change": "Vague 3 (architecte) : GET /v1/me rend purge_notice (PurgeNoticeView : run_id, delete_not_before) et x-purge-notice-source (Q-MOBFIN-E01) ; x-account-notices (BB-04 : trial_notice aux jours notices_days_before_end et read_only_notice, e-mail vers adresse verifiee, canal application = bandeaux de EntitlementsView, aucun envoi tant que TRIAL_ENFORCEMENT=off) ; x-trial-start.eligibility alignee sur le code (ligne trial_grants du compte, essai de la ligne subscriptions) ; POST /v1/me/consents refuse channel = web (ecrit par le serveur seulement) ; future_allowed : PATCH /v1/me analytics_opt_out (EF-ANA-01). CurrentSubscriptionV2View recoit country (pays du payeur, non obligatoire avant BB-08) : WEB-03 lit les formules du pays du compte au lieu de 'CM' en dur."
+    },
+    {
+      "version": "0.5.1",
+      "date": "2026-12-09",
+      "change": "future_allowed : POST /v1/imports/{id}/cancel permis en lecture seule (annulation d'un import errone dans les 24 h). Aucun changement de route."
+    },
+    {
+      "version": "0.5.2",
+      "date": "2026-12-09",
+      "change": "x-read-only-policy.conditional_exemptions (DI-05bis) : POST /v1/imports/{id}/commit d'un job deja importe passe le garde (rejeu sans ecriture, reponse already_committed) ; tout autre commit reste 403. BB-07-bis porte aussi le passage de POST /v1/imports/{id}/cancel de future_allowed a allowed_writes (version suivante du fragment, 0.5.3)."
+    },
+    {
+      "version": "0.5.4",
+      "date": "2026-12-09",
+      "change": "D-15 (Q-V3-19) : rappel_fait par la synchro aligne sur /confirm : open_reminder = etape non faite et non annulee du moteur, y compris a venir (avant : due ou en retard seulement) ; sync_act_restrictions (sujet et maladie imposes, ni consume_stock, ni stock_movement_id, ni cout). Tache BE-03-bis (sync-write-gate.ts). La version 0.5.3 est celle de BB-07-bis (annulation d'import dans allowed_writes) ; a la fusion, garder l'ordre 0.5.3 puis 0.5.4."
     }
   ],
   "x-pack-policy-example": {

@@ -11,8 +11,8 @@ const ex = (id) => P.exclusions.find((e) => e.id === id);
 
 test('structure : version, commande, dry-run par defaut, execution sous triple condition', () => {
   assert.match(P.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(P.version, '1.3.0');
-  assert.deepEqual(P['x-changelog'].map((c) => c.version), ['1.0.0', '1.1.0', '1.2.0', '1.3.0']);
+  assert.equal(P.version, '1.4.0');
+  assert.deepEqual(P['x-changelog'].map((c) => c.version), ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0']);
   assert.equal(P.command, 'accounts:purge-decouverte');
   assert.equal(P.defaults.mode, 'dry-run');
   for (const f of ['--execute', '--po-approval', '--backup-label']) assert.ok(P.execute_requires.some((x) => x.startsWith(f)), f);
