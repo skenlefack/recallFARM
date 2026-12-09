@@ -211,13 +211,20 @@ describe('global.core 1.4.0 (MP-06) : SMS auth_password_changed', () => {
     expect(errors(doc).map((e) => e.path)).toEqual(['objects[26].code', 'objects[27].code', 'objects[28].code']);
   });
 
-  it('version 1.3.0 -> 1.4.0 ; seuls les deux gabarits SMS sont ajoutes en fin de objects, tout le reste identique en JSON', () => {
+  it('version 1.3.0 -> 1.4.0 ; deux gabarits SMS ajoutes en fin de objects, nom d ecran de purge_notice_email (D-15), tout le reste identique en JSON', () => {
     expect([before.version, doc.version]).toEqual(['1.3.0', '1.4.0']);
     const added = doc.objects.slice(before.objects.length);
     expect(added.map((o) => `${o.kind}:${o.code}:${o.channel}:${o.lang}`)).toEqual([
       'message_template:auth_password_changed:sms:fr', 'message_template:auth_password_changed:sms:en',
     ]);
-    const restored = { ...doc, version: before.version, objects: doc.objects.slice(0, before.objects.length) };
+    // D-15 Q-V3-MP05-01 (MP-07) : l'e-mail de preavis nomme l'ecran mobile par son vrai nom ; seul ce libelle change depuis 1.3.0.
+    const renamed = (o: ParamObject) =>
+      o.kind === 'message_template' && o.code === 'purge_notice_email'
+        ? { ...o, text: (o.text as string).replace('(Formules)', '(Mes formules)').replace('(Plans)', '(My plans)') }
+        : o;
+    const changed = doc.objects.slice(0, before.objects.length).filter((o, i) => JSON.stringify(o) !== JSON.stringify(before.objects[i]));
+    expect(changed.map((o) => `${o.code}:${o.lang}`)).toEqual(['purge_notice_email:fr', 'purge_notice_email:en']);
+    const restored = { ...doc, version: before.version, objects: doc.objects.slice(0, before.objects.length).map(renamed) };
     expect(JSON.stringify(restored)).toBe(JSON.stringify(before));
   });
 

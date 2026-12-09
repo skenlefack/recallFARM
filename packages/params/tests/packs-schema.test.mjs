@@ -96,6 +96,20 @@ test('global.core 1.3.0 : purge_notice_email et purge_notice_sms en fr et en, me
   assert.equal(PURGE.notice.link_carries_token, false);
 });
 
+test('D-15 Q-V3-MP05-01 : purge_notice_* du pack = templates_example du contrat (accents de l e-mail francais mis a part), ecran Formules / Plans', () => {
+  const global = packs.find((p) => p.file === 'global.core.json').doc;
+  const plain = (t) => (t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  for (const ex of PURGE.notice.templates_example) {
+    const t = global.objects.find((o) => o.kind === 'message_template' && o.code === ex.code && o.channel === ex.channel && o.lang === ex.lang);
+    const k = `${ex.code}/${ex.channel}/${ex.lang}`;
+    assert.deepEqual([k, plain(t.subject), plain(t.text)], [k, plain(ex.subject), plain(ex.text)]);
+    if (ex.lang === 'en' || ex.channel === 'sms') assert.deepEqual([k, t.subject, t.text], [k, ex.subject, ex.text]);
+  }
+  const all = JSON.stringify(global.objects.filter((o) => o.code === 'purge_notice_email'));
+  assert.ok(!all.includes('Mes formules') && !all.includes('My plans'));
+  assert.ok(all.includes('(Formules)') && all.includes('(Plans)'));
+});
+
 test('m4 : purge_notice_sms tient en un segment GSM-7 (date JJ/MM/AAAA, lien fixe de 40 caracteres) ; contre-epreuve', () => {
   const global = packs.find((p) => p.file === 'global.core.json').doc;
   const sms = global.objects.filter((o) => o.kind === 'message_template' && o.code === 'purge_notice_sms');
