@@ -1328,11 +1328,15 @@
         "method": "POST",
         "path": "/v1/me/purge-notice/seen",
         "why": "accuse d'affichage du preavis de suppression (D-11 point 10) : jamais bloque par la lecture seule"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/imports/{id}/cancel",
+        "why": "annulation, dans les 24 h, d'un import deja valide : ne supprime que ce que cet import a cree, aucune donnee nouvelle (decision de l'architecte, revue globale vague 3 ; DI-05-bis retire assertOrgWritable du service, BB-07-bis)"
       }
     ],
     "future_allowed": [
-      "PUT /v1/me/notification-preferences (desabonnement des messages toujours possible, route a creer)",
-      "POST /v1/imports/{id}/cancel (annulation, dans les 24 h, d'un import deja valide : ne supprime que ce que cet import a cree, aucune donnee nouvelle ; decision de l'architecte, revue globale vague 3) : rejoint allowed_writes, et quitte write_inventory.refused, dans le commit de DI-05-bis (assertOrgWritable retire de cancel) et BB-07-bis (read-only.constants.ts)"
+      "PUT /v1/me/notification-preferences (desabonnement des messages toujours possible, route a creer)"
     ],
     "allowed_actions": [
       {
@@ -1443,7 +1447,6 @@
         "POST /v1/farms/{farmId}/tasks",
         "POST /v1/health-events",
         "POST /v1/imports",
-        "POST /v1/imports/{id}/cancel",
         "POST /v1/imports/{id}/commit",
         "POST /v1/mating-checks",
         "POST /v1/organisations/{id}/members",

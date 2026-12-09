@@ -263,3 +263,23 @@ describe('TRIAL_ENFORCEMENT=on: what the guard leaves alone', () => {
     refused(await s.http.delete('/v1/dogs/pas-un-uuid').set(as(w)), 'compte', 'aucun_droit');
   });
 });
+
+describe('TRIAL_ENFORCEMENT=on: conditional exemption of the import commit replay (DI-05bis, BB-07-bis)', () => {
+  it("an organisation in read-only: the commit of a job already 'importe' answers 200 already_committed, nothing written; a job to validate: 403 SUB-READ-ONLY", async () => {
+    const w = await s.login(phone());
+    const orgId = randomUUID();
+    await s.db.query(`INSERT INTO organisations (id, name, type, country) VALUES ($1, 'Coop import', 'cooperative', 'CM')`, [orgId]);
+    await s.db.query(`INSERT INTO memberships (user_id, organisation_id, role, status) VALUES ($1, $2, 'proprietaire', 'actif')`, [w.id, orgId]);
+    const job = async (status: string) =>
+      (await s.db.query(`INSERT INTO import_jobs (kind, organisation_id, status, rows, created_by) VALUES ('farmers', $1, $2, '[{"phone":"+237690000777"}]'::jsonb, $3) RETURNING id`, [orgId, status, w.id])).rows[0].id as string;
+    const done = await job('importe');
+    const pending = await job('valide');
+    const farms = async () => Number((await s.db.query(`SELECT count(*) AS n FROM farms WHERE organisation_id = $1`, [orgId])).rows[0].n);
+    enforce('on');
+    const replay = await s.http.post(`/v1/imports/${done}/commit`).set(as(w));
+    expect([replay.status, replay.body.already_committed, replay.body.created]).toEqual([200, true, 0]);
+    refused(await s.http.post(`/v1/imports/${pending}/commit`).set(as(w)), 'organisation', 'aucun_droit');
+    expect((await s.db.query(`SELECT status FROM import_jobs WHERE id = $1`, [pending])).rows[0].status).toBe('valide');
+    expect(await farms()).toBe(0);
+  });
+});

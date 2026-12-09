@@ -133,6 +133,10 @@
   (`rights_until` = fin de l'essai) ; journal `droits_retires` avec `grace_after` NULL.
 
 ### Modifie
+- BB-07-bis : lecture seule, `POST /v1/imports/{id}/cancel` devient une ecriture permise (`ALLOWED_WRITES` et `allowed_writes` du fragment ; retiree de
+  `future_allowed` et de `write_inventory.refused`). Exemption conditionnelle unique (`CONDITIONAL_EXEMPTIONS`, `x-read-only-policy.conditional_exemptions`,
+  DI-05bis) : le rejeu du commit d'un import deja `importe` passe le garde (statut lu par `WriteTargetResolver` dans la requete de l'organisation, jamais
+  le corps) ; tout autre commit reste 403 SUB-READ-ONLY.
 - BB-07 : lecture seule, l'exception `PATCH /v1/me` couvre `language`, `name` ET `analytics_opt_out` (desinscription de la mesure d'usage, EF-ANA-01) :
   `read-only.constants.ts` et `x-read-only-policy.allowed_writes` du fragment ; l'entree est retiree de `future_allowed`.
 - BB-06 (b) : commentaires de `trial.service.ts` alignes sur `x-trial-start.eligibility` 0.5.0 (cinq conditions numerotees). Aucun changement de comportement.
