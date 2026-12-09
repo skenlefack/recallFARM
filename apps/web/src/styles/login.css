@@ -1,0 +1,199 @@
+/* Connexion du site : panneau de marque + carte. Classes propres (lg-*), les styles signup-* partages restent intacts. */
+@layer pages {
+  .signup-wrap.login-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    max-width: 1040px;
+    margin-inline: auto;
+  }
+  .login-split .signup-card.login-card {
+    max-width: 560px;
+    margin-inline: auto;
+    gap: 14px;
+  }
+  .lg-brand {
+    background: var(--blue-900);
+    color: #fff;
+    border-radius: var(--r-3xl);
+    padding: 14px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .lg-logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: 20px;
+    letter-spacing: -0.02em;
+  }
+  .lg-tag {
+    display: none;
+    font-family: var(--font-display);
+    font-weight: 800;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--lime-500);
+  }
+  .lg-benefits {
+    display: none;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .lg-benefits li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 16px;
+    line-height: 1.4;
+    color: #fff;
+  }
+  .lg-ico {
+    flex: none;
+    box-sizing: content-box;
+    padding: 9px;
+    border-radius: 50%;
+    background: var(--blue-850);
+    color: var(--lime-500);
+  }
+  .lg-lead {
+    font-size: 15px;
+    color: var(--stone-800);
+    margin-top: -6px;
+  }
+  .login-card .sf input {
+    min-height: 48px;
+    font-size: 16px;
+  }
+  .lg-pw {
+    position: relative;
+    display: flex;
+  }
+  .lg-pw input {
+    flex: 1;
+    padding-right: 96px;
+  }
+  .lg-pw-toggle {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    bottom: 2px;
+    min-width: 44px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--blue-550);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .lg-pw-toggle:hover {
+    background: var(--sand-100);
+  }
+  .lg-pw-toggle:focus-visible {
+    outline: 2px solid var(--blue-900);
+    outline-offset: 0;
+  }
+  .sf .lg-forgot {
+    align-self: flex-end;
+    font-size: 14px;
+  }
+  .login-card .signup-actions .signup-btn {
+    width: 100%;
+    min-height: 52px;
+    justify-content: center;
+    font-weight: 700;
+  }
+  .lg-spin {
+    width: 16px;
+    height: 16px;
+    margin-right: 8px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    display: inline-block;
+    animation: lg-rot 0.8s linear infinite;
+  }
+  @keyframes lg-rot {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .lg-spin {
+      animation-duration: 3s;
+    }
+  }
+  .lg-new {
+    background: var(--sand-100);
+    border: 1px solid var(--sand-300);
+    border-radius: var(--r-xl);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 15px;
+  }
+  .lg-new-t {
+    font-weight: 700;
+    color: var(--blue-900);
+  }
+  .lg-new-b {
+    color: var(--stone-800);
+  }
+  .lg-new .lg-new-btn {
+    margin-top: 10px;
+    width: 100%;
+    min-height: 48px;
+    justify-content: center;
+    text-align: center;
+  }
+  .login-card .signup-sub {
+    justify-content: center;
+    text-align: center;
+  }
+  @media (max-width: 400px) {
+    .login-split .signup-card.login-card {
+      padding: 20px 16px;
+    }
+  }
+  @media (min-width: 900px) {
+    .signup-wrap.login-split {
+      width: min(1040px, calc(100% - 48px));
+      padding: 0;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+      gap: 0;
+      align-items: stretch;
+      background: #fff;
+      border: 1px solid var(--sand-300);
+      border-radius: var(--r-3xl);
+      overflow: hidden;
+    }
+    .login-split .signup-card.login-card {
+      border: 0;
+      border-radius: 0;
+      max-width: none;
+      padding: 48px;
+    }
+    .lg-brand {
+      border-radius: 0;
+      padding: 48px 40px;
+      gap: 28px;
+      justify-content: center;
+    }
+    .lg-tag {
+      display: block;
+      font-size: clamp(26px, 3vw, 34px);
+    }
+    .lg-benefits {
+      display: flex;
+    }
+  }
+}
