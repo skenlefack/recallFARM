@@ -8,6 +8,7 @@ import { loadPacksFromDir } from '../params/engine/packs-loader';
 import { PackDoc, ParamObject } from '../params/engine/types';
 import { protocolIssues } from '../params/engine/reminders';
 import { validatePack } from './pack-validation';
+import { READ_ONLY_INBOUND_DEFAULT } from '../notifications/inbound.service';
 
 const fixtures = resolve(__dirname, '../../test/fixtures/packs-published');
 const fixture = (f: string): PackDoc => JSON.parse(readFileSync(join(fixtures, f), 'utf8')) as PackDoc;
@@ -146,7 +147,7 @@ describe('global.core 1.3.0 (MP-05) : gabarits du preavis de purge', () => {
     expect(errors(doc).map((e) => e.path)).toEqual(['objects[26].code', 'objects[27].code', 'objects[28].code']);
   });
 
-  it('version 1.2.0 -> 1.3.0 ; seuls les quatre gabarits sont ajoutes en fin de objects, tout le reste identique en JSON', () => {
+  it('version 1.2.0 -> 1.3.0 ; seuls les quatre gabarits (fin de objects) et la cle i18n lecture_seule_canal s ajoutent, tout le reste identique en JSON', () => {
     expect([before.version, doc.version]).toEqual(['1.2.0', '1.3.0']);
     expect(before.objects[before.objects.length - 1].kind).toBe('message_template');
     const added = doc.objects.slice(before.objects.length);
@@ -154,8 +155,33 @@ describe('global.core 1.3.0 (MP-05) : gabarits du preavis de purge', () => {
       'message_template:purge_notice_email:email:fr', 'message_template:purge_notice_email:email:en',
       'message_template:purge_notice_sms:sms:fr', 'message_template:purge_notice_sms:sms:en',
     ]);
-    const restored = { ...doc, version: before.version, objects: doc.objects.slice(0, before.objects.length) };
+    const restored = {
+      ...doc,
+      version: before.version,
+      objects: doc.objects.slice(0, before.objects.length),
+      i18n: { fr: { ...doc.i18n!.fr }, en: { ...doc.i18n!.en } },
+    };
+    delete restored.i18n.fr.lecture_seule_canal;
+    delete restored.i18n.en.lecture_seule_canal;
     expect(JSON.stringify(restored)).toBe(JSON.stringify(before));
+  });
+
+  /**
+   * Cle i18n lecture_seule_canal (BE-05, requests.md 2026-12-09) : texte court qui clot une ecriture refusee en lecture
+   * seule sur un canal entrant (reponse SMS, fin de session USSD), lu par InboundService.readOnlyText (label, fr par
+   * defaut). Le francais est celui du repli du code (READ_ONLY_INBOUND_DEFAULT) ; un segment GSM-7 (GSM 03.38 : `à` est
+   * dans l'alphabet de base), 160 caracteres au plus avec le prefixe « RecallFarm: » de la reponse SMS.
+   */
+  it('lecture_seule_canal : fr = repli du code, en present, un segment GSM-7 avec le prefixe RecallFarm:', () => {
+    const fr = doc.i18n!.fr.lecture_seule_canal;
+    const en = doc.i18n!.en.lecture_seule_canal;
+    expect([fr, en]).toEqual([READ_ONLY_INBOUND_DEFAULT, 'Read-only: pay to keep adding records.']);
+    const gsm7 = /^[A-Za-z0-9 @£$¥èéùìòÇØøÅåÄÖÑÜ§äöñüà\n!"#%&'()*+,\-./:;<=>?_]*$/;
+    for (const t of [fr, en]) {
+      expect([t, gsm7.test(t), `RecallFarm: ${t}`.length <= 160]).toEqual([t, true, true]);
+    }
+    expect(gsm7.test('Lecture seule : payez pour continuer â saisir.')).toBe(false);
+    expect(before.i18n!.fr.lecture_seule_canal).toBeUndefined();
   });
 
   it('SMS ASCII (GSM-7 sur) ; e-mails avec objet ; aucune devise ni montant ; variables date et lien seulement', () => {

@@ -8,7 +8,8 @@
 
 ### A verifier avant la mise a jour
 - Pack `global.core` 1.3.0 importe au demarrage (sources du depot) : 1.2.0 (production depuis le 2026-12-08) passe `retire`, 1.3.0 `publie` et signee.
-  Seuls quatre gabarits s'ajoutent (`purge_notice_email`, `purge_notice_sms`, fr et en) : aucun recalcul de rappel (e2e `params-upgrade` « P1.4 MP-05 »).
+  Seuls quatre gabarits s'ajoutent (`purge_notice_email`, `purge_notice_sms`, fr et en) et la cle i18n `lecture_seule_canal` (fr, en ; refus en lecture
+  seule des canaux entrants, BE-05 : le francais est le repli du code) : aucun recalcul de rappel (e2e `params-upgrade` « P1.4 MP-05 »).
   Le numero 1.3.0 doit etre libre dans chaque base (DEPLOIEMENT.md §5, point 1 ; meme verification que Q-ESSAI-MP-03).
 - Copie embarquee du mobile (`apps/mobile/assets/packs/global.core.json`) identique : un telephone a jour embarque 1.3.0.
 
