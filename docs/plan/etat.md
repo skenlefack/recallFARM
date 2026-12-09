@@ -1,84 +1,84 @@
 # RecallFarm — Tableau d'avancement
 
-Derniere mise a jour : 2026-12-07 (precedente : 2026-12-02). Etat de `main` a 75cbe63. Depuis le 02/12, les vagues 7 a 9
-sont fusionnees sur `main` et la recette/production tourne (connexion de la console en cours de bascule).
+Derniere mise a jour : 2026-12-09 (precedente : 2026-12-07). Etat de `main` a f0eb088.
+Depuis le 07/12 : **P1.4 vague 1 fusionnee sur `main`** (08/12), incident de deploiement OPS-TAG-01 corrige, et
+**P1.4 vague 2 fusionnee sur `main`** le 09/12 (`int/P1.4-v2`, f0eb088). `int/P1.4-email` reste **non fusionnee**.
 
-> **Depuis le 2026-12-02 (fusionne sur `main`)**
-> - 05/12 — **P1.3 SMS MboaSMS** (ADR-002, EF-NOT-02) : connecteur pret ; envois reels bloques (expediteur non valide).
-> - 05/12 — **P1.2 paiement, vague 2** : agregateurs configurables (ADR-017), **NOKASH par defaut (D-07)**, contrat 0.6.5,
->   administration web (priorite, routage, essais payes, remboursements, notifications). Revue finale : INTEGRABLE.
-> - 06/12 — **Budget des SMS d'OTP** (SEC-01 C01, BE-07) : plafond quotidien vers les numeros sans compte, limites par IP et
->   prefixe, alertes `OtpNewNumberBudget80/Exhausted`.
-> - 06/12 — **Code de connexion par e-mail (D-12)** : connecteur e-mail generique, modele Postmark, `accounts:set-email`.
-> - 07/12 — **Connexion par mot de passe (D-13, ADR-020, EF-AUT-01)** : telephone ou e-mail + mot de passe pour la console,
->   mot de passe oublie et reinitialisation par lien, `accounts:password-link --attest-phone`, migration 025 ; contre-relecture
->   (interblocage du pool au login corrige, e2e 12 connexions avec `DB_POOL_MAX=2`).
+> **Depuis le 2026-12-07**
+> - 07-08/12 — **P1.4 vague 1 sur `main`** (`int/P1.4-essai`, ae66f4a) : migrations 026 TrialAccountColumns et
+>   027 SignupTrialTables (ex-023/024 renumerotees, A-02 point 10), moteur de droits TS et Dart (MP-01 a MP-04),
+>   `global.core` 1.2.0, porte de version mobile (MS-05, 426 « Mettez a jour »), controles prealables de `deploy.sh`
+>   (test-preflight 20 cas), runbook §6.7 et rattrapage des bases ayant execute l'ancienne 023/024. Revue + contre-revue INTEGRABLE.
+> - 08/12 — **OPS-TAG-01** (incident du 08/12) : `deploy.sh` ecrit TAG et COMPOSE_FILE dans le `.env` du serveur ;
+>   `pin-deployed-tag` ne peut plus vider le `.env`.
+> - 08/12 — **rf_build** : valeurs factices des variables obligatoires du compose, job CI `deploy-scripts` a chaque PR.
+> - 08/12 — Q-ESSAI-22 tranchee (journal `outbound_emails` 90 jours, preavis de purge 12 mois) ; Q-MS05-04 tranchee.
+> - 08/12 — **D-14 « rappels par e-mail prioritaires »** (ADR-021, regle 6, vecteurs `delivery_plan`) ; **Postmark approuve**.
+> - 09/12 — **P1.4 vague 2 sur `main`** (f0eb088, 196 commits) : inscription par mot de passe et lien e-mail, essai de 5 jours,
+>   droits v2, ReadOnlyGuard, migration 028, ecrans web et mobile, OPS-V2-01. Revue globale securite + relecteur INTEGRABLE,
+>   correctifs (SIG-L28 et mineurs) contre-relus INTEGRABLE, suite complete verte.
 
 ## Progression par phase
 
 | Phase | Lots | Termines (DoD) | Termines hors DoD | En cours | Bloques | Non demarres | % |
 |-------|------|----------------|-------------------|----------|---------|--------------|---|
 | Phase 0 — Stabiliser le MVP | 4 | 0 | 4 (P0.1 a P0.4) | 0 | 0 | 0 | ~95 % |
-| Phase 1 — Pilote Yaounde | 6 + P1.4 essai | 0 | 3 (P1.3 conformite, P1.4 analytique, P1.5 enrolement) | 2 (P1.4 inscription/essai, P1.1 canaux) | 2 (P1.2 reel, P1.6) | 0 | ~65 % |
+| Phase 1 — Pilote Yaounde | 6 + P1.4 essai | 0 | 3 (P1.3 conformite, P1.4 analytique, P1.5 enrolement) | 2 (P1.4 inscription/essai, P1.1 canaux) | 2 (P1.2 reel, P1.6) | 0 | ~72 % |
 | Phase 2 — V1 | 10 | 0 | 0 | 1 (P2.2) | 0 | 9 | ~15 % |
 | Phase 3 — V2 | 6 | 0 | 0 | 0 | 0 | 6 | ~2 % |
 | Phase 4 — V3 | 3 | 0 | 0 | 0 | 0 | 3 | 0 % |
-| **Total** | **30** | **0** | **7** | **3** | **2** | **18** | **~32 %** |
+| **Total** | **30** | **0** | **7** | **3** | **2** | **18** | **~34 %** |
 
-« Hors DoD » : revue faite, criteres d'acceptation encore non prouves sur le terrain. Aucun lot n'a encore la DoD
-complete : il manque les preuves terrain (telephones reels D-10, SMS/paiement reels, temps de CI).
+« Hors DoD » : revue faite, criteres d'acceptation encore non prouves sur le terrain. Aucun lot n'a la DoD complete :
+il manque les preuves terrain (telephones reels D-10, SMS/paiement/e-mail reels, temps de CI).
 
 ## 1. Lots livres sur `main`
 
 | Lot | Resume | Reste pour la DoD |
 |-----|--------|-------------------|
-| P0.1 Mobile | APK release signe, goldens stricts, synchro 2G (recul + gigue, Retry-After, abandon borne) | Demarrage a froid < 3 s ; 500 changements en 2G ; telephones reels (D-10) |
-| P0.2 Livraison | Prometheus/Grafana/Loki/Alertmanager (42 regles), pgBackRest PITR chiffre, image PG16 + PostGIS sur Debian 12 | Exercice RB-05 complet ; depot S3 reel ; SMS d'alerte reel |
-| P0.3 Dette MVP | PostGIS, rate limiting Redis, RG-NOT-02, recalcul a la publication | Deploiement progressif EF-PAR-09 de bout en bout |
-| P0.4 Banc | Parite TS/Dart (7 fichiers de vecteurs), contrat, k6, recette MVP | Proprietes 10 000 expressions ; k6 300 VU ; temps de CI |
-| P1.1/P1.2 Connecteurs | Connecteurs parametrables SMS, USSD (sessions, verrou, Redis obligatoire en production — N1 corrige 91a722b), paiement complet | Agregateur USSD et code court (D-03) |
-| P1.2 Paiement v2 | Multi-agregateurs ADR-017, NOKASH par defaut, admin web | Sandbox reelle NOKASH ; garde de sortie I-09 (8 `it.failing`) avant tout appel reel (Q-PAY-21) |
-| P1.3 SMS MboaSMS | Connecteur MboaSMS | Expediteur valide chez l'operateur ; aucun envoi reel sans accord |
-| P1.3 Conformite | Registre, retention, export JSON/CSV, suppression de compte complete | AIPD, procedure de violation 72 h |
-| P1.4 Analytique | 13 evenements, agregats, tableau admin, metriques Prometheus | Indicateurs recalcules a la main |
+| P0.1 Mobile | APK release signe, goldens stricts, synchro 2G | Demarrage a froid < 3 s ; 500 changements en 2G ; telephones reels (D-10) |
+| P0.2 Livraison | Prometheus/Grafana/Loki/Alertmanager (42 regles), pgBackRest PITR chiffre, PG16 + PostGIS ; controles de `deploy.sh` (OPS-TAG-01, rf_build) | Exercice RB-05 complet ; depot S3 reel ; SMS d'alerte reel |
+| P0.3 Dette MVP | PostGIS, rate limiting Redis, RG-NOT-02, recalcul a la publication | EF-PAR-09 de bout en bout |
+| P0.4 Banc | Parite TS/Dart (vecteurs + `entitlements`), contrat, k6, recette MVP | Proprietes 10 000 expressions ; k6 300 VU ; temps de CI |
+| P1.1/P1.2 Connecteurs | SMS, USSD, paiement parametrables | Agregateur USSD et code court (D-03) |
+| P1.2 Paiement v2 | Multi-agregateurs ADR-017, NOKASH par defaut, admin web | Sandbox reelle NOKASH ; garde I-09 (Q-PAY-21) |
+| P1.3 SMS MboaSMS / Conformite | Connecteur MboaSMS ; registre, retention, export, suppression | Expediteur valide ; AIPD, procedure 72 h |
+| P1.4 Analytique | 13 evenements, agregats, tableau admin | Indicateurs recalcules a la main |
 | P1.5 Enrolement | CSV/XLSX durci | Charge 5 000 lignes < 60 s |
-| Auth console | Codes SMS/e-mail (D-12), budget OTP, **mot de passe (D-13)** | Phase 2 (site) et 3 (mobile) de D-13 ; OPS-MDP-01 |
-| V7-V9 (P2) | Securite (prise de compte, roles, audit, 4 yeux), certificat PDF hors ligne, moteur de workflows TS/Dart, reglages de ferme fermes par defaut (ADR-015), react-router 7 | Voir requests.md |
+| Auth console | Codes SMS/e-mail (D-12), budget OTP, mot de passe (D-13, migration 025) | Phases 2-3 de D-13 (en cours sur `int/P1.4-v2`) ; OPS-MDP-01 |
+| **P1.4 essai — vague 1** | Migrations 026/027, moteur de droits TS/Dart, `global.core` 1.2.0, MS-05, controles de deploiement | Vagues 2 a 4 |
+| V7-V9 (P2) | Securite, certificat PDF hors ligne, workflows TS/Dart, ADR-015, react-router 7 | Voir requests.md |
 
 ## 2. Lots en cours
 
-### Ce sur quoi on travaillait ces derniers jours (05 → 07/12)
-1. **Connexion par mot de passe (D-13) — phase 1 console : TERMINEE et fusionnee le 07/12.**
-   Reste juste apres : **OPS-MDP-01 a 03** (devops-sre, avec le PO) : generer les liens `accounts:password-link` pour les
-   2 `platform_admin`, verifier la connexion, puis `OTP_EMAIL_ENABLED=false`. Le web et l'API se deploient ensemble
-   (Q-WEB-MDP-03). Ensuite phase 2 (inscription site : BE-MDP-07, WEB-MDP-02) et phase 3 (mobile).
-2. **Lot P1.4 « Inscription en libre service et essai de 5 jours » (D-11, ADR-018) — vague 1 faite, NON fusionnee.**
-   50 taches. Branches pretes, sans revue `relecteur` ni integration :
+### P1.4 « Inscription en libre service et essai de 5 jours » (D-11, D-13, D-14, ADR-018/020/021)
+Vague 1 sur `main`. Vague 2 (et une partie de la 3) faite sur deux branches d'integration, relues, **non fusionnees** :
 
-| Branche | Taches | Etat |
-|---------|--------|------|
-| feat/P1.4-essai-architecte | A-01 (ADR-018, contrat 0.3.0, purge, vecteurs v2, 95 tests de contrat) | fait |
-| feat/P1.4-moteurs | MP-01 (moteur TS), MP-02 (Dart), MP-03 (`global.core` 1.2.0, Decouverte retiree), MP-04 | fait, a relire |
-| feat/P1.4-donnees | DI-01 migrations 023-024 | fait ; revue A-02 attendue ; 023 doit preceder BE-MDP-07 |
-| feat/P1.4-mobile-socle | MS-05 version minimale (426, ecran « Mettez a jour ») | fait, a relire |
-| feat/P1.4-web | WEB-01, WEB-02 (inscription 3 ecrans **par codes**) | **a refaire** : D-13 remplace les codes par mot de passe + lien e-mail |
-| feat/P1.4-securite | SEC-01 modele de menaces (SIG-L01 a L31, C01 a C19) | fait |
-| (main) | BE-07 budget OTP | fusionne |
+| Branche d'integration | Contenu | Etat |
+|-----------------------|---------|------|
+| `int/P1.4-v2` — **fusionnee le 09/12 (f0eb088)** | **Serveur** : BB-01 a BB-03 (droits v2 par ferme, `startTrial` transactionnel, garde de lecture seule, poivre obligatoire en production), inscription BE-02/04/08, BE-MDP-07/08a/04ter, BE-09 `POST /v1/me/trial` ; migration 028 (DI-03). **Web** : site public (connexion, mot de passe oublie, `/compte/confirmer`, `/conditions`, `/confidentialite`, inscription fermee). **Mobile** : MS-01, MS-03/04/06, ME-01 a ME-03, MOB-MDP-01, saisies retenues/bloquees dans Reglages, deconnexion protegee. **Architecte** : D-14 (ADR-021, vecteurs `delivery_plan`), preavis de purge | **Sur `main`.** Restent : BE-MDP-04bis (MAJEUR relecteur, decision architecte : marqueur d'origine du compte), BB-04 `POST /v1/me/purge-notice/seen`, EF-ANA-01 mobile, maquettes UX-01, S-16/C18, `Subscriptions.tsx` `api.plans('CM')`, purge 24 mois de `trial_grants`, canal de consentement 'web', double source des textes juridiques, vecteurs `delivery_plan` non lus par les moteurs, remboursement pendant l'essai, preuve du telephone d'un compte site |
+| `int/P1.4-email` (75 commits hors `int/P1.4-v2`) | Rappels par e-mail (IN-EM-01, MP-EM-01, DI-EM-03 migration 030 en deux images, SEC-EM-01), textes juridiques SEC-02 (projet de CGU et confidentialite, bandeau provisoire) | En cours ; **IN-EM-01bis a ne pas fusionner** avant l'image A de 030 en production |
+| `feat/P1.4-v2-devops` | OPS-V2-01 (poivre des essais, NODE_ENV fail-closed) | Fusionne (via `int/P1.4-v2`) |
 
-   Restent vagues 2 a 4 : BB-01..05 (droits v2, `ReadOnlyGuard`, plans, messages), BE-01..06, BE-08, IN-01/02,
-   MS-01..04/06, ME-01/02, WEB-03, UX-01, QA-01..05, SEC-02/03, OPS-01..05. Purge des comptes Decouverte : seulement apres
-   QA-05, SEC-03, OPS-05, preavis de 30 jours et accord ecrit du PO.
-3. **P1.1 canaux (ADR-016)** : feat/P1.1-architecte-canaux (WhatsApp Cloud Meta D-04, Telegram au pilote) — conception
-   contre-revue deux fois, non fusionnee, 39,5 j de travail estime.
+Restent : BB-04/05, BE-03/05, DI-02 (dry-run), WEB-03, UX-01, vague 4 (QA-01 a QA-05, SEC-03, OPS-02/03, REL-01) puis la bascule
+`TRIAL_ENFORCEMENT=on`. Purge des comptes Decouverte : seulement apres QA-05, SEC-03, OPS-05, preavis de 30 jours et accord ecrit du PO.
+
+### P1.1 canaux (ADR-016)
+`feat/P1.1-architecte-canaux` : WhatsApp Cloud Meta (D-04), Telegram au pilote ; conception contre-revue deux fois,
+non fusionnee, inchangee depuis le 02/12 ; 39,5 j estimes.
+
+### OPS-MDP-01 a 03
+Liens de mot de passe des 2 `platform_admin`, verification, puis `OTP_EMAIL_ENABLED=false` : **pas de trace d'execution**
+dans le depot depuis le 07/12. A confirmer avec le PO.
 
 ## 3. Lots bloques
 
 | Lot | Raison | Decision attendue |
 |-----|--------|-------------------|
-| P1.1 SMS et USSD reels | MboaSMS : expediteur non valide ; pas de code court USSD | Validation operateur, **D-03** |
-| P1.2 Mobile money reel | Code pret ; NOKASH choisi, sandbox reelle et garde I-09 a faire | Cles NOKASH, Q-PAY-21 |
+| P1.1 SMS et USSD reels | MboaSMS : expediteur non valide (Q-SMS-01) ; pas de code court USSD | Validation operateur, **D-03** |
+| P1.2 Mobile money reel | Code pret ; sandbox reelle NOKASH et garde I-09 a faire | Cles NOKASH, **Q-PAY-21** |
 | P1.6 Recette pilote | Exige P1.1 + P1.2 reels et des telephones | D-03, **D-10** |
-| E-mails reels | Postmark n'envoie qu'a `@recallfarm.com` | Approbation Postmark (feu vert PO) |
+| Publication des CGU / confidentialite | Projets SEC-02 « provisoires » | Relecture juridique et accord du PO |
 
 ## 4. Exigences par version (dossier 01 : 105 EF)
 
@@ -89,14 +89,14 @@ complete : il manque les preuves terrain (telephones reels D-10, SMS/paiement re
 | V2 | 17 | 0 | ~3 | ~14 |
 | V3 | 2 | 0 | 0 | 2 |
 
-MVP ouvert : EF-NOT-05 (USSD reel), EF-ABO-01 (mobile money reel ; essai D-11 en cours), EF-CTN-01 (audio),
-RG-ABO-01 (lecture seule apres essai : P1.4). EF-AUT-01 est modifie par D-11/D-13 (dossier v2.2 a mettre a jour).
-Tracabilite : `docs/plan/tracabilite-mvp.md` (non remise a jour depuis D-11/D-13).
+Inchange sur `main` depuis le 07/12. MVP ouvert : EF-NOT-05 (USSD reel), EF-ABO-01 (mobile money reel), EF-CTN-01 (audio),
+RG-ABO-01 (lecture seule apres essai : code sur `int/P1.4-v2`, non fusionne). EF-ABO-02 avance (moteur de droits sur `main`).
+EF-AUT-01 modifie par D-11/D-13 : dossier v2.2 et `tracabilite-mvp.md` toujours pas mis a jour.
 
 ## 5. Decisions
 
-Tranchees depuis le 02/12 : **D-07** (NOKASH par defaut, multi-agregateurs), **D-04** (Meta direct), **D-11** (inscription +
-essai 5 j), **D-12** (code par e-mail), **D-13** (mot de passe), ADR-015 confirmee, Q-SEC-03 (react-router 7).
+Tranchees depuis le 07/12 : **D-14** (rappels par e-mail prioritaires, ADR-021), Q-ESSAI-22, Q-MS05-04, Q-ESSAI-23 (voie a),
+publication des textes juridiques avec bandeau provisoire.
 
 | ID | Sujet | Bloque |
 |----|-------|--------|
@@ -104,35 +104,34 @@ essai 5 j), **D-12** (code par e-mail), **D-13** (mot de passe), ADR-015 confirm
 | **D-10** | Tests sur appareils reels | P1.6, DoD de P0.1 |
 | D-01 | Hebergement (provisoire Infomaniak) et depot S3 | production reelle, PITR |
 | D-02, D-05, D-06, D-08, D-09 | sqflite_sqlcipher, IVR, analytique, auditeur ISO, polices | non bloquant a court terme |
-| **Q-MDP-01, 02** | Numero non prouve a l'inscription ; sort des codes OTP | phase 2 de D-13 |
-| **Q-ESSAI-16, 18, 19, 21-26** | Purge Decouverte, conservation des sauvegardes, essai en un geste | P1.4 vagues 2-3 et purge |
-| **Q-SEC-02, Q-RET-01/02, Q-CERT-01, Q-PAR-WF-10** | Droits, durees de conservation, certificat, reglages de ferme | pilote |
+| **Q-PAY-21** | Accord ecrit pour un payin reel en mode integration | P1.2 reel |
+| **Q-SMS-01 a 07** | Expediteur, prix, DLR MboaSMS | SMS reels |
+| **Q-ESSAI-16, 18, 19, 21, 24-26** | Purge Decouverte, sauvegardes, essai en un geste | P1.4 vagues 3-4 et purge |
+| Q-SEC-02, Q-RET-01/02, Q-CERT-01, Q-PAR-WF-10, Q-SYNC-04 | Droits, conservation, certificat, reglages, `created_at` hors ligne | pilote |
 
 ## 6. Indicateurs de sante
 
-| Indicateur | Cible | Mesure (derniere connue) | Etat |
-|------------|-------|--------------------------|------|
-| Lint / typage / build API et Web, flutter analyze | 0 | 0 (05/12, 9a24e96) | OK |
-| Tests API unitaires | 100 % | **1929** verts (06/12) | OK |
-| Tests API e2e | 100 % | **653/653**, 45 suites (0bbb10d, 05/12) + e2e mot de passe (07/12, nombre non consolide) | OK |
-| Tests de contrat | 100 % | 51 + 88 (05/12) ; inscription-essai 95/95 (branche) | OK |
-| Tests Web | 100 % | **701** + Playwright 14/14 (05/12) | OK |
-| Tests Mobile | 100 % | 1011/1011 (02/12 ; non remesure apres MS-05, branche) | a remesurer |
-| Tests instables | 0 | 0 connu ; 8 `it.failing` volontaires (garde I-09) | OK |
-| Couverture du code nouveau | >= 80 % | 99,35 % (paiement v2) ; Web 92,8 % ; Mobile 94,1 % (29/11) | OK |
+| Indicateur | Cible | Mesure | Etat |
+|------------|-------|--------|------|
+| Tests API unitaires (`int/P1.4-v2` 64abc0d = `main` f0eb088) | 100 % | **2630 verts, 2 ignores, 0 echec**, 141 suites (09/12) | OK |
+| Tests Web (64abc0d) | 100 % | **905/905**, 41 fichiers, lint et build OK (09/12) | OK |
+| Tests API e2e (64abc0d) | 100 % | **59/59 suites, 873 verts, 8 ignores** (09/12, 61 min) ; contrat paiement 10/10. **Jest ne rend pas la main** en fin de suite complete (une connexion ouverte, hors suites de P1.4 : les 14 suites de la branche se ferment proprement) | a corriger |
+| Tests de contrat | 100 % | 51 + 88 (05/12) ; inscription-essai 95/95 | OK (ancien) |
+| Tests Mobile (64abc0d) | 100 % | **1439 verts, 3 ignores** ; `flutter analyze` 0 (09/12) | OK |
+| Lint / typage / build, flutter analyze | 0 | 0 (09/12, 64abc0d) | OK |
+| Tests instables | 0 | `sync.e2e` N1 (503 au lieu de 200) sous forte charge machine, vert seul (58/58) ; 8 `it.failing` volontaires (garde I-09) ; 2 tests ignores a justifier | OK |
+| Couverture du code nouveau | >= 80 % | 99,35 % paiement v2 ; Web 92,8 % ; Mobile 94,1 % (29/11) | OK (ancien) |
 | Couverture moteurs | 100 % branches | TS 100 % ; Dart lignes (Q-QA-04) | a trancher |
-| Parite TS/Dart | 100 % | OK (7 fichiers) ; `entitlements.json` en attente de fusion | OK |
-| Alertes | — | promtool 42 regles OK | OK |
-| Temps de CI | < 15 min | **Non mesure** dans ce rapport | ? |
-| Anomalies BLOQUANT / MAJEUR ouvertes | 0 | 0 / 0 sur `main` | OK |
-
-**Non remesure le 07/12** : suite complete sur 75cbe63 (e2e ~40 min). A lancer avant le prochain deploiement.
+| Parite TS/Dart | 100 % | OK, `entitlements` inclus (vague 1) | OK |
+| Temps de CI | < 15 min | **Non mesure** (`gh` non authentifie sur ce poste) | ? |
+| Anomalies BLOQUANT / MAJEUR ouvertes | 0 | 0 BLOQUANT ; 1 MAJEUR ouvert hors fusion (BE-MDP-04bis, attend une decision d'architecte) | a suivre |
 
 ## Actions recommandees
 
-1. **Maintenant** : OPS-MDP-01 avec le PO (liens de mot de passe des 2 administrateurs, puis couper le code e-mail).
-2. Faire relire et integrer la vague 1 de P1.4 (moteurs, donnees 023/024, mobile MS-05, securite) ; **reprendre WEB-02**
-   et le fragment d'inscription pour D-13 (mot de passe + lien) avant la vague 2.
-3. Debloquer l'externe : validation de l'expediteur MboaSMS, approbation Postmark, cles sandbox NOKASH, D-03, D-10.
-4. Remesurer la suite complete sur `main` et le temps de CI ; mettre a jour `tracabilite-mvp.md` et le dossier (EF-AUT-01).
-5. Fichier non commite : `docs/plan/revues/P1.1-P1.2-integrations.md` (contre-revue du 10/11 ; N1 corrige depuis) — a commiter.
+1. **Vague 3 de P1.4** : BE-MDP-04bis (decision architecte), BB-04, EF-ANA-01, maquettes UX-01, et le blocage de fin de Jest e2e
+   (`--detectOpenHandles` sur les suites hors P1.4) avant qu'il ne bloque la CI.
+2. Poursuivre `int/P1.4-email` ; garder IN-EM-01bis hors fusion jusqu'a l'image A de 030 en production.
+3. Confirmer OPS-MDP-01 avec le PO (liens des 2 administrateurs, coupure du code e-mail).
+4. Debloquer l'externe : expediteur MboaSMS, cles NOKASH + Q-PAY-21, D-03, D-10.
+5. Mesurer le temps de CI (`gh auth login` sur ce poste) ; mettre a jour `tracabilite-mvp.md` et EF-AUT-01 du dossier.
+6. Non commites : `docs/recette/Cahier-des-charges-test-fonctionnel.docx` (05/12) et 3 fichiers `.claude/agents/*.md` modifies.
