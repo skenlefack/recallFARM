@@ -164,8 +164,11 @@ export class AlertsService {
       const s = await this.db.getRepository(FarmSettings).findOne({ where: { farm_id: farm.id } });
       phone = (s?.oncall_default?.phone as string | undefined) ?? null;
       if (!phone) {
+        // Repli sur le proprietaire : son compte est nomme (user_id) pour que le filtre du numero non prouve d'un compte du site s'applique
+        // aussi a l'escalade (revue globale P1.4-v2) ; le numero d'astreinte, lui, n'est le numero d'aucun compte.
         const owner = await this.db.getRepository(User).findOne({ where: { id: farm.owner_id } });
         phone = owner?.phone ?? null;
+        userId = owner?.id ?? null;
       }
     }
     if (!phone) return 'fait';
