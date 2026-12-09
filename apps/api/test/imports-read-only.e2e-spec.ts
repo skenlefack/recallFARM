@@ -100,6 +100,12 @@ describe('DI-05 imports in read-only mode', () => {
   it('read-only: cancelling a committed import is allowed and removes only what it created; upload and commit stay refused', async () => {
     const { w, orgId } = await org();
     await setOrgSub(orgId, { trial: true, expires: iso(DAY) });
+    // The account itself is paid (as in the first case): only the organisation is in read-only, so the refusals below are decided on its scope.
+    await s.db.query(
+      `INSERT INTO subscriptions (account_type, account_id, plan, period, status, started_at, expires_at) VALUES ('user', $1, 'pro', 'mensuel', 'actif', now() - interval '30 days', $2)
+       ON CONFLICT (account_type, account_id) DO UPDATE SET status = 'actif', expires_at = $2`,
+      [w.id, iso(30 * DAY)],
+    );
     enforce('on');
     const up = await upload(w, orgId);
     const c = await s.http.post(`/v1/imports/${up.body.job_id}/commit`).set(as(w));
