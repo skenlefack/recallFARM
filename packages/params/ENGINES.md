@@ -843,6 +843,11 @@ affichée. À mesurer sur l'appareil de référence du pilote (MS-01 ou QA).
   (date du préavis, JJ/MM/AAAA pour le SMS) et `{{link}}` (URL fixe de l'espace de connexion, sans jeton, 40 caractères
   au plus) ; aucune donnée du compte. Avis de compte (T-01), pas un rappel. m4 : le SMS rendu tient en un segment
   (<= 160 caractères, alphabet GSM-7 sans accent), contrôlé par `packages/params/tests/packs-schema.test.mjs`. Seuls
-  ces quatre objets s'ajoutent à 1.2.0 (publiée, fixture `packs-published/global.core@1.2.0.json`) : rien à recalculer.
+  ces quatre objets s'ajoutent à 1.2.0 (publiée, fixture `packs-published/global.core@1.2.0.json`), avec la clé i18n
+  `lecture_seule_canal` : rien à recalculer.
+- Clé i18n `lecture_seule_canal` de `global.core` 1.3.0 (BE-05, fr et en) : texte court qui clôt une écriture refusée en
+  lecture seule sur un canal entrant (réponse SMS préfixée « RecallFarm: », fin de session USSD), lu par
+  `InboundService.readOnlyText` (`label`, français par défaut) ; français identique au repli du code
+  (`READ_ONLY_INBOUND_DEFAULT`), un segment GSM-7 (`à` est dans l'alphabet de base GSM 03.38).
 
 Contre-signature de l'architecte : à demander (requests.md, MP-04).

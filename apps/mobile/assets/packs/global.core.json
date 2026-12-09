@@ -113,7 +113,8 @@
       "aliment_ponte": "Aliment ponte", "aliment_chair_demarrage": "Aliment chair démarrage", "aliment_chair_croissance": "Aliment chair croissance",
       "croquettes_chien": "Croquettes", "vaccin_newcastle": "Vaccin Newcastle", "vaccin_gumboro": "Vaccin Gumboro", "vaccin_rage": "Vaccin antirabique", "vermifuge": "Vermifuge",
       "decouverte": "Découverte", "pro": "Pro", "structure": "Structure", "institution": "Institution",
-      "trial.label": "Essai gratuit {{duration_days}} jours"
+      "trial.label": "Essai gratuit {{duration_days}} jours",
+      "lecture_seule_canal": "Lecture seule : payez pour continuer à saisir."
     },
     "en": {
       "volaille": "Poultry", "chien": "Dog", "porcin": "Pigs", "petits_ruminants": "Small ruminants", "bovin": "Cattle", "lapin": "Rabbits",
@@ -121,7 +122,8 @@
       "influenza_aviaire": "Avian influenza", "rage": "Rabies", "chppil": "DHPPiL", "parvovirose": "Parvovirus", "vermifugation": "Deworming",
       "peste_porcine_africaine": "African swine fever", "ppr": "Peste des petits ruminants",
       "decouverte": "Discovery", "pro": "Pro", "structure": "Organisation", "institution": "Institution",
-      "trial.label": "Free {{duration_days}}-day trial"
+      "trial.label": "Free {{duration_days}}-day trial",
+      "lecture_seule_canal": "Read-only: pay to keep adding records."
     }
   }
 }
