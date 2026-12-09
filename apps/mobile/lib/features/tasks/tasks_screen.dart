@@ -13,6 +13,7 @@ import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import '../access/access.dart';
 import '../economy/economy_common.dart';
+import '../usage_events.dart';
 
 const kTaskCategories = [
   'alimentation',
@@ -42,7 +43,7 @@ class TasksScreen extends ConsumerWidget {
     final completing = ref.watch(_completingProvider);
     final today = Dates.today();
     final weekEnd = Dates.addDays(today, 7);
-    return Scaffold(
+    return TrackedScreen('E44', Scaffold(
       body: SafeArea(
         child: Column(
           children: [
@@ -120,7 +121,7 @@ class TasksScreen extends ConsumerWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 

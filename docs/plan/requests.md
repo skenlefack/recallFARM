@@ -524,3 +524,12 @@ Ordre : BE-A02-1 a 9 en parallele de W-A02-1 a 9 (le web travaille sur ses mocks
 | 2026-12-08 | securite-conformite (SEC-02, ecart E-17) | docs/contracts/inscription-essai.openapi.json (`x-read-only-policy.allowed_writes`) | architecte | **SEC-02-R9** Droit de rectification en lecture seule : ajouter a `allowed_writes` la correction des seuls champs personnels d une ferme (nom, localite, GPS, gerant) et des noms de tiers saisis, sans creation ni autre modification ; ou garder le refus si le juriste repond que la rectification passe par le DPO (Q-SEC02-07). | ouverte (attend Q-SEC02-07) |
 | 2026-12-08 | securite-conformite (SEC-02, ecart E-20) | apps/web/src/api/session.ts | web-frontend | **SEC-02-R10** Console d administration : jetons d acces et de rafraichissement dans `localStorage` (`rf.session.v1`) ; les garder en memoire comme les pages eleveurs (SEC-01 §8), rafraichissement par cookie `HttpOnly` quand ADR-019 le fournira. Non bloquant pour les textes eleveurs : la politique decrit l etat actuel de la console (balise V-44). | ouverte |
 | 2026-12-08 | securite-conformite (SEC-02, ecart E-16) | /etc/docker/daemon.json, infra/nginx, docs/DEPLOIEMENT.md §7 | devops-sre | **SEC-02-R11** Journaux bruts : (1) pilote `json-file` avec `max-size` ET `max-file`, et une duree maximale ecrite (proposition 14 jours, comme Loki) ; (2) journaux nginx de l hote : rotation 14 jours, IP tronquee ou duree ecrite ; (3) runbook : ne jamais copier `docker compose logs` hors du serveur. La politique promet 14 jours et des numeros masques (balise V-43). | ouverte |
+
+## ME-05 (mobile-ecrans, P1.4 vague 3) — evenements d'usage : demandes
+- `signup` : emis nulle part. Le seul parcours d'inscription par mot de passe est dans `features/access/` (reserve a ME-04) et le
+  parcours OTP (`onboarding/account_screen.dart`) ne dit pas s'il cree un compte (aucun `is_new` dans la reponse de
+  `/auth/otp/verify`). Helper pret : `UsageEvents.signup(ref)` (`features/usage_events.dart`). A brancher par ME-04 apres fusion
+  (inscription reussie) ; pour l'OTP : demander a l'API un indicateur de creation (backend-securite).
+- `subscription_started` avec `trial: true` : le demarrage d'essai est dans `features/access/trial_start.dart` (ME-04). Helper pret :
+  `UsageEvents.subscriptionStarted(ref, trial: true)`. L'abonnement paye (E50, paiement confirme) emet `trial: false`.
+- Aucune API du socle manquante : `analyticsProvider` / `AnalyticsService.track` suffisent (desinscription = `track` renvoie false).

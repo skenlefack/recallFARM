@@ -9,6 +9,7 @@ import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import 'alert_actions.dart';
+import '../usage_events.dart';
 
 /// E72 — alerts list (severity, rule, value, since, status, escalation level).
 class AlertsScreen extends ConsumerStatefulWidget {
@@ -70,7 +71,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
   Widget build(BuildContext context) {
     final alerts = ref.watch(alertsProvider);
     final lang = context.lang;
-    return Scaffold(
+    return TrackedScreen('E72', Scaffold(
       body: SafeArea(
         child: Column(
           children: [
@@ -155,6 +156,6 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }

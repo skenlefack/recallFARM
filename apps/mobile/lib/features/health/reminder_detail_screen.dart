@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -15,6 +16,7 @@ import '../access/access.dart';
 import '../home/home_screen.dart' show ReminderTexts;
 import 'reminder_actions.dart';
 import '../business_day.dart';
+import '../usage_events.dart';
 
 /// E21 — reminder detail: subject, disease, due date, status, planned channels;
 /// actions Confirmer / Reporter (≤ +14 d) / Demander un vétérinaire / Annuler.
@@ -35,7 +37,10 @@ class ReminderDetailScreen extends ConsumerWidget {
     );
     if (picked == null || !context.mounted) return;
     final ok = await guardWrite(context, () => actions.snooze(r, Dates.ymd(picked)));
-    if (ok) messenger.showSnackBar(SnackBar(content: Text(msg)));
+    if (ok) {
+      unawaited(UsageEvents.reminderSnoozed(ref, days: picked.difference(today).inDays));
+      messenger.showSnackBar(SnackBar(content: Text(msg)));
+    }
   }
 
   Future<void> _cancel(BuildContext context, WidgetRef ref, ReminderView r) async {
@@ -76,7 +81,7 @@ class ReminderDetailScreen extends ConsumerWidget {
     // ME-01: « Confirmer » (the act that closes the reminder) stays allowed in read-only; report and cancel are entries.
     final locked = ref.watch(writeLockedProvider);
     final lang = context.lang;
-    return Scaffold(
+    return TrackedScreen('E21', Scaffold(
       body: SafeArea(
         child: AsyncBuilder<List<ReminderView>>(
           value: reminders,
@@ -195,6 +200,6 @@ class ReminderDetailScreen extends ConsumerWidget {
           },
         ),
       ),
-    );
+    ));
   }
 }

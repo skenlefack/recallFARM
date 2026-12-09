@@ -22,6 +22,7 @@ import '../forms/form_renderer.dart';
 import '../livestock/subject_form_screen.dart' show findForm;
 import '../species_ui.dart';
 import '../business_day.dart';
+import '../usage_events.dart';
 
 /// E13 — daily journal, reproduced from MobileJournal.dc.html.
 class JournalScreen extends ConsumerStatefulWidget {
@@ -317,7 +318,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     final saveSubject = subject;
     final saveEngine = engine;
     final locked = ref.watch(writeLockedProvider); // ME-01
-    return Scaffold(
+    return TrackedScreen('E13', Scaffold(
       body: SafeArea(
         child: Column(
           children: [
@@ -378,7 +379,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 
 

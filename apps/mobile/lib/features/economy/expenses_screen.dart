@@ -15,6 +15,7 @@ import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import '../home/home_data.dart' show farmCurrencyProvider;
 import 'economy_common.dart';
+import '../usage_events.dart';
 
 /// `expense_category` (dossier 03) subset relevant to the MVP filières.
 const kExpenseCategories = [
@@ -54,7 +55,7 @@ class ExpensesScreen extends ConsumerWidget {
     final total = list
         .where((e) => (e['expense_date']?.toString() ?? '').compareTo(month) >= 0)
         .fold<int>(0, (a, e) => a + FarmRepository.amountMinor(e['amount']));
-    return SimpleListPage(
+    return TrackedScreen('E26', SimpleListPage(
       title: context.tr('expenses'),
       ctaLabel: context.tr('new_expense'),
       onCta: () => context.push('/expenses/new'),
@@ -76,7 +77,7 @@ class ExpensesScreen extends ConsumerWidget {
             trailing: const SizedBox.shrink(),
           ),
       ],
-    );
+    ));
   }
 }
 

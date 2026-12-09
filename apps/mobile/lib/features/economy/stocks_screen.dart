@@ -14,6 +14,7 @@ import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import 'economy_common.dart';
+import '../usage_events.dart';
 
 final _stockSummaryProvider = FutureProvider.autoDispose<Map<String, double>>((ref) async {
   ref.watch(dbRevisionProvider);
@@ -38,7 +39,7 @@ class StocksScreen extends ConsumerWidget {
             final sp = i['species'];
             return sp is! List || sp.any((s) => specs.contains(s));
           }).toList();
-    return SimpleListPage(
+    return TrackedScreen('E27', SimpleListPage(
       title: context.tr('stocks'),
       subtitle: context.tr('stocks_subtitle'),
       ctaLabel: context.tr('new_stock_movement'),
@@ -58,7 +59,7 @@ class StocksScreen extends ConsumerWidget {
             );
           }),
       ],
-    );
+    ));
   }
 }
 

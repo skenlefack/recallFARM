@@ -17,6 +17,7 @@ import '../access/trial_start.dart';
 import '../home/home_data.dart' show farmCurrencyProvider;
 import 'plans.dart';
 import 'subscription_strings.dart';
+import '../usage_events.dart';
 
 export 'plans.dart';
 
@@ -184,6 +185,7 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
         if (!mounted) return;
         if (status == 'confirme') {
           await _finish('confirme');
+          unawaited(UsageEvents.subscriptionStarted(ref));
           final sub = await api.get('/subscriptions/current');
           if (sub['entitlements'] is Map) {
             await ent.update(Map<String, dynamic>.from(sub['entitlements'] as Map));
@@ -230,7 +232,7 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
     final fc = ref.watch(farmCurrencyProvider).valueOrNull;
     final cur = (symbol: fc?.symbol ?? '', minorUnit: fc?.minorUnit ?? 0);
     final locked = _busy || _paymentId != null;
-    return Scaffold(
+    return TrackedScreen('E50', Scaffold(
       body: SafeArea(
         child: Column(
           children: [
@@ -293,7 +295,7 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   Widget _statusPanel(BuildContext context, bool online) {
