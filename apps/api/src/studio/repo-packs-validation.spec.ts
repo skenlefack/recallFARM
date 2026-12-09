@@ -137,7 +137,7 @@ describe('global.core 1.2.0 (MP-03) : essai, politique des droits, Decouverte re
  * rien d'autre ne change (aucun plan, aucun protocole : rien a recalculer).
  */
 describe('global.core 1.3.0 (MP-05) : gabarits du preavis de purge', () => {
-  const doc = byCode('global.core');
+  const doc = fixture('global.core@1.3.0.json');
   const before = fixture('global.core@1.2.0.json');
 
   it('validatePack : aucune nouvelle erreur depuis 1.2.0 (codes ISO 4217 deja signales)', () => {
@@ -191,6 +191,41 @@ describe('global.core 1.3.0 (MP-05) : gabarits du preavis de purge', () => {
       const all = `${t.subject ?? ''} ${t.text}`;
       expect(all).not.toMatch(/FCFA|XAF|\d+\s*(F|francs)/);
       expect([...new Set(all.match(/\{\{[^}]*\}\}/g))].sort()).toEqual(['{{date}}', '{{link}}']);
+    }
+  });
+});
+
+/**
+ * P1.4 MP-06 (SEC-05 C24, auth-mot-de-passe 0.4.0 x-sms.auth_password_changed, ADR-007) : global.core 1.4.0 = 1.3.0 (fixture,
+ * publiee dans les bases construites depuis int/P1.4-v3) + gabarit SMS `auth_password_changed` (fr, en) en fin de objects ;
+ * rien d'autre ne change.
+ */
+describe('global.core 1.4.0 (MP-06) : SMS auth_password_changed', () => {
+  const doc = byCode('global.core');
+  const before = fixture('global.core@1.3.0.json');
+
+  it('validatePack : aucune nouvelle erreur depuis 1.3.0 (codes ISO 4217 deja signales)', () => {
+    const published = repo.map((p) => ({ pack: p.pack, version: p.version }));
+    const errors = (d: PackDoc) => validatePack(d, { code: 'global.core', level: 'global' }, () => repo.map((p) => (p.pack === 'global.core' ? d : p)), published, before).errors;
+    expect(errors(doc)).toEqual(errors(before));
+    expect(errors(doc).map((e) => e.path)).toEqual(['objects[26].code', 'objects[27].code', 'objects[28].code']);
+  });
+
+  it('version 1.3.0 -> 1.4.0 ; seuls les deux gabarits SMS sont ajoutes en fin de objects, tout le reste identique en JSON', () => {
+    expect([before.version, doc.version]).toEqual(['1.3.0', '1.4.0']);
+    const added = doc.objects.slice(before.objects.length);
+    expect(added.map((o) => `${o.kind}:${o.code}:${o.channel}:${o.lang}`)).toEqual([
+      'message_template:auth_password_changed:sms:fr', 'message_template:auth_password_changed:sms:en',
+    ]);
+    const restored = { ...doc, version: before.version, objects: doc.objects.slice(0, before.objects.length) };
+    expect(JSON.stringify(restored)).toBe(JSON.stringify(before));
+  });
+
+  it('SMS ASCII sans objet, un segment, aucune variable ni lien ni adresse', () => {
+    for (const t of doc.objects.slice(before.objects.length)) {
+      const text = t.text as string;
+      expect([t.lang, /^[\x20-\x7E]*$/.test(text), text.length <= 160, t.subject]).toEqual([t.lang, true, true, undefined]);
+      expect(text).not.toMatch(/\{\{|https?:|@/);
     }
   });
 });
