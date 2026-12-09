@@ -38,10 +38,10 @@ const keyOf = (r: Rule) => `${key(r.method, r.path)}${r.fields ? ` [${r.fields.j
 
 /**
  * The routes of the contract that openapi.json does not carry yet (other agents add them); the test fails when one arrives, so the list never rots.
- * Still to deliver: me/email (BE-01), me/purge-notice/seen (BB-04). Arrived (removed from the list): register, email/verify,
- * email/resend (BE-MDP-07, feat/P1.4-v2-elevage), me/trial (BE-09, feat/P1.4-v2-branchement).
+ * Still to deliver: me/email (BE-01). Arrived (removed from the list): register, email/verify,
+ * email/resend (BE-MDP-07, feat/P1.4-v2-elevage), me/trial (BE-09, feat/P1.4-v2-branchement), me/purge-notice/seen (BB-04 c, feat/P1.4-v3-economie).
  */
-const NOT_YET_IN_OPENAPI = new Set(['POST /v1/me/email', 'POST /v1/me/purge-notice/seen']);
+const NOT_YET_IN_OPENAPI = new Set(['POST /v1/me/email']);
 
 /** The single category of the contract (write_inventory) of a write of openapi.json. */
 function categoryOf(method: string, path: string): 'allowed' | 'public' | 'out_of_policy' | 'refused' | 'unclassified' {
@@ -98,8 +98,11 @@ describe('the code lists and the contract x-read-only-policy (write_inventory)',
     expect(policy.allowed_actions.map((a) => a.action)).toEqual([...READ_ONLY_ACTIONS]);
   });
 
-  it('PATCH /v1/me is exempt for language and name only: any other field (country, default_currency), or an extra one, leaves the exception', () => {
+  it('PATCH /v1/me is exempt for language, name and analytics_opt_out (BB-07) only: any other field (country, default_currency), or an extra one, leaves the exception', () => {
     expect(isExempt('PATCH', '/v1/me', { language: 'en' })).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', { analytics_opt_out: true })).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', { analytics_opt_out: false, language: 'fr' })).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', { analytics_opt_out: true, country: 'SN' })).toBe(false);
     expect(isExempt('PATCH', '/v1/me', { name: 'A', language: 'fr' })).toBe(true);
     expect(isExempt('PATCH', '/v1/me', {})).toBe(true);
     expect(isExempt('PATCH', '/v1/me', { country: 'SN' })).toBe(false);

@@ -63,6 +63,16 @@
 ## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
 
 ### Ajoute
+- BB-04 (c) : `POST /v1/me/purge-notice/seen { run_id }` (operation `PurgeNotice_seen` du fragment 0.5.0) : 204 pour tout corps valide, compte du jeton
+  seulement, `UPDATE ... WHERE run_id AND user_id AND notice_app_at IS NULL` sur une passe ouverte (`preavis`, `attente`, `execution`) et un item ouvert,
+  puis `notice_sent_at` recalcule ; passe inconnue, etrangere ou close : sans effet, meme reponse ; 422 sur un corps invalide ; 30 appels par heure et par
+  compte (429) ; permise en lecture seule. Ajoutee a `TRIAL_OPERATIONS` de l'export ; `openapi.json` regenere.
+- BB-04 (b) : `PurgeNoticeSender.sendRun` (`billing/purge-notice/`) envoie le preavis de purge d'une passe en phase `preavis` (purge-decouverte 1.3.0) : SMS
+  (numero prouve seulement) ET e-mail (regle d'adresse du PO : prouvee, ou non prouvee d'un compte cree avant `SIGNUP_CUTOVER_AT` ; sans rebond recent),
+  sans repli, sans filtre du consentement ; `{{date}}` = jour local + `days_before` (JJ/MM/AAAA), `{{link}}` = `PUBLIC_APP_URL/connexion` sans jeton.
+  Un envoi au plus par (compte, passe, canal) : item verrouille (FOR UPDATE), horodatage `notice_<canal>_at` ecrit dans la transaction du journal ; reprise
+  des seuls canaux sans horodatage ; budgets journaliers passes par l'appelant (SMS en segments). `recomputeNoticeSentAt` (exporte pour DI-02) : plus ancien
+  horodatage d'un canal REMIS (`envoye`/`delivre`, ou accuse d'affichage). **Non declenche en vague 3** (aucune route, aucun planificateur).
 - BB-04 (a) : avis de compte par e-mail (`x-account-notices` du fragment 0.5.0) : `trial_notice` aux jours locaux `last_day - d`
   (`trial.notices_days_before_end` du pack, a partir de 08:00 locales) et `read_only_notice` une fois par periode de lecture seule ; adresse prouvee,
   valide, sans rebond depuis 30 jours ; idempotent sous `pg_advisory_xact_lock(1, ...)` (ADR-013, espace 1 billing). **Aucun envoi tant que
@@ -77,6 +87,8 @@
   (`rights_until` = fin de l'essai) ; journal `droits_retires` avec `grace_after` NULL.
 
 ### Modifie
+- BB-07 : lecture seule, l'exception `PATCH /v1/me` couvre `language`, `name` ET `analytics_opt_out` (desinscription de la mesure d'usage, EF-ANA-01) :
+  `read-only.constants.ts` et `x-read-only-policy.allowed_writes` du fragment ; l'entree est retiree de `future_allowed`.
 - BB-06 (b) : commentaires de `trial.service.ts` alignes sur `x-trial-start.eligibility` 0.5.0 (cinq conditions numerotees). Aucun changement de comportement.
 - BB-06 (c) : `/v1/ingest/` hors politique de lecture seule (amendement d'ADR-018, Q-V3-04) : le drapeau `ingest` sort de `READ_ONLY_COVERAGE` et ne bloque plus
   `TRIAL_ENFORCEMENT=on`. Nouveaux `COVERAGE_ENTRY` (prefixe de chaque canal) et `OUT_OF_POLICY_WITHOUT_ENTRY` ; `read-only.coverage.spec.ts` lie le registre a

@@ -7211,6 +7211,20 @@
         ],
         "type": "object"
       },
+      "PurgeNoticeSeenDto": {
+        "properties": {
+          "run_id": {
+            "description": "Passe de purge du message affiche (rendue avec le message de preavis, GET /v1/me purge_notice.run_id).",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "type": "object"
+      },
       "PushDto": {
         "properties": {
           "changes": {
@@ -16065,6 +16079,66 @@
         "summary": "Changer (ou creer) son mot de passe",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/v1/me/purge-notice/seen": {
+      "post": {
+        "operationId": "PurgeNotice_seen",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurgeNoticeSeenDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Toujours, pour un corps valide."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "UNAUTHENTICATED"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR : run_id absent ou pas un UUID."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "RATE_LIMITED : plus de 30 appels par heure pour ce compte."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Accuser l'affichage du message de preavis de suppression",
+        "tags": [
+          "billing"
         ]
       }
     },
