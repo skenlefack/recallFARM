@@ -23,6 +23,8 @@ export class User {
   @Column('timestamptz', { nullable: true }) password_changed_at: Date | null;
   /** Proof of the phone number (a login code, D-13). */
   @Column('timestamptz', { nullable: true }) phone_verified_at: Date | null;
+  /** ADR-022 (migration 032): 'site' (created by email/verify) or 'hors_site'; immutable (trigger), written by the INSERT only. */
+  @Column('text', { default: 'hors_site' }) account_origin: 'site' | 'hors_site';
   @CreateDateColumn({ type: 'timestamptz' }) created_at: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at: Date;
   @DeleteDateColumn({ type: 'timestamptz', nullable: true }) deleted_at: Date | null;

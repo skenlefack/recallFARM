@@ -65,6 +65,39 @@
 - BB-06 (c) : `/v1/ingest/` hors politique de lecture seule (amendement d'ADR-018, Q-V3-04) : le drapeau `ingest` sort de `READ_ONLY_COVERAGE` et ne bloque plus
   `TRIAL_ENFORCEMENT=on`. Nouveaux `COVERAGE_ENTRY` (prefixe de chaque canal) et `OUT_OF_POLICY_WITHOUT_ENTRY` ; `read-only.coverage.spec.ts` lie le registre a
   `x-read-only-policy.out_of_policy` (chaque prefixe : un canal OU sans saisie, jamais les deux).
+## Non publie — P1.4 vague 3, DI-07 migration 033 (branche feat/P1.4-v3-donnees-migrations)
+
+### A verifier avant la mise a jour
+- Migration `1761500000033` (`RetentionIndexes`, BE-12) : `outbound_email_retention_idx ON outbound_messages (queued_at) WHERE channel = 'email' AND recipient_user_id IS NOT NULL`
+  (conservation des e-mails a 90 jours) et `users_deleted_at_idx ON users (deleted_at) WHERE deleted_at IS NOT NULL` (empreintes d'essai a 24 mois). Additif, aucune donnee touchee.
+  Un index de meme nom, invalide ou de definition differente, arrete la migration en le nommant (comme 029). CREATE INDEX simple (tables de quelques milliers de lignes au deploiement).
+
+### Retour
+- Down = `DROP INDEX IF EXISTS` des deux index ; rien a copier. Le code de BE-12 fonctionne sans eux (plus lent), l'ordre du retour est libre.
+
+## Non publie — P1.4 vague 3, DI-06 migration 032 (branche feat/P1.4-v3-donnees-migrations)
+
+### A verifier avant la mise a jour
+- Migration `1761500000032` (`UsersAccountOrigin`, ADR-022) : `users.account_origin text NOT NULL DEFAULT 'hors_site'`, CHECK `users_account_origin_chk`, declencheur
+  `users_account_origin_immutable` (tout changement de valeur leve `integrity_constraint_violation`). Remplissage a l'up = predicat actuel (numero non prouve ET adresse prouvee -> `site`) :
+  aucun compte ne gagne ni ne perd de SMS. Aucun index. **Deployer 032 AVANT le code de BE-MDP-04bis.**
+
+### Retour
+- Revenir d'abord au code sans BE-MDP-04bis, puis le down de 032 : il copie les id `site` vers `rf_backup_users.account_origin_site` (date de la copie en commentaire de table),
+  retire declencheur, fonction, CHECK et colonne ; il refuse si la copie existe deja. L'up suivant remet `site` aux id de la copie encore presents et aux comptes crees depuis la copie
+  qui satisfont le predicat (Q-V3-09), puis supprime la copie.
+- Entite `User.account_origin`.
+
+## Non publie — P1.4 vague 3, DI-04 migration 031 (branche feat/P1.4-v3-donnees-migrations)
+
+### A verifier avant la mise a jour
+- Migration `1761500000031` (`PurgeNoticeChannels`) : `account_purge_items.notice_sms_at`, `notice_email_at`, `notice_app_at` (timestamptz NULL). Aucune donnee modifiee ;
+  `notice_sent_at` et son index inchanges. Aucun index nouveau (lecture par `run_id`/`user_id`, deja indexes par 027).
+
+### Retour
+- Le down copie (id, trois horodatages) des seuls items horodates vers `rf_backup_trial.account_purge_items_notice` (rien n'est cree s'il n'y en a aucun), puis supprime les colonnes ;
+  il refuse si la copie existe deja. Le up suivant remet les horodatages pour les id encore presents (un horodatage deja ecrit est garde) puis supprime la copie.
+- Entite `AccountPurgeItem` : trois colonnes.
 
 ## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
 
