@@ -49,7 +49,7 @@
         "channel": "email",
         "lang": "fr",
         "subject": "Votre compte RecallFarm gratuit sera supprime le {{date}}",
-        "text": "Bonjour,\n\nVotre compte RecallFarm gratuit et ses donnees seront supprimes le {{date}}.\n\nPour garder vos donnees, demarrez votre essai gratuit dans l'application RecallFarm (Mes formules), ou payez votre abonnement.\nPour exporter vos donnees avant cette date, connectez-vous : {{link}} puis Mes donnees.\n\nL'equipe RecallFarm"
+        "text": "Bonjour,\n\nVotre compte RecallFarm gratuit et ses donnees seront supprimes le {{date}}.\n\nPour garder vos donnees, demarrez votre essai gratuit dans l'application RecallFarm (Formules), ou payez votre abonnement.\nPour exporter vos donnees avant cette date, connectez-vous : {{link}} puis Mes donnees.\n\nL'equipe RecallFarm"
       },
       {
         "kind": "message_template",
@@ -57,7 +57,7 @@
         "channel": "email",
         "lang": "en",
         "subject": "Your free RecallFarm account will be deleted on {{date}}",
-        "text": "Hello,\n\nYour free RecallFarm account and its data will be deleted on {{date}}.\n\nTo keep your data, start your free trial in the RecallFarm app (My plans), or pay for a subscription.\nTo export your data before that date, sign in: {{link}} then My data.\n\nThe RecallFarm team"
+        "text": "Hello,\n\nYour free RecallFarm account and its data will be deleted on {{date}}.\n\nTo keep your data, start your free trial in the RecallFarm app (Plans), or pay for a subscription.\nTo export your data before that date, sign in: {{link}} then My data.\n\nThe RecallFarm team"
       },
       {
         "kind": "message_template",
@@ -331,7 +331,7 @@
     {
       "version": "1.4.0",
       "date": "2026-12-09",
-      "change": "Revue globale de la vague 3 (M-2 securite, Q-V3-16 tranchee par l'architecte) : (a) l'e-mail de preavis vers une adresse non verifiee d'un compte d'avant la bascule exige un numero prouve (meme regle que forgot, ADR-022) ; (b) un e-mail ne date le preavis (notice_sent_at) que si l'adresse etait verifiee a l'envoi (email_verified_at <= queued_at) ; QA-05-PREAVIS-EMAIL-NON-VERIFIE. Pas encore en production (aucun envoi de preavis). Code : BB-04-bis (purge-notice.rules.ts, purge-notice.sender.ts) et DI-02-bis (criteria.ts, purge/evaluate.ts), fusionnes avec ce contrat."
+      "change": "Revue globale de la vague 3 (M-2 securite, Q-V3-16 tranchee par l'architecte) : (a) l'e-mail de preavis vers une adresse non verifiee d'un compte d'avant la bascule exige un numero prouve (meme regle que forgot, ADR-022) ; (b) un e-mail ne date le preavis (notice_sent_at) que si l'adresse etait verifiee a l'envoi (email_verified_at <= queued_at) ; QA-05-PREAVIS-EMAIL-NON-VERIFIE. Pas encore en production (aucun envoi de preavis). Code : BB-04-bis (purge-notice.rules.ts, purge-notice.sender.ts) et DI-02-bis (criteria.ts, purge/evaluate.ts), fusionnes avec ce contrat. D-15 (Q-V3-MP05-01) : templates_example dit « Formules » (nom reel de l ecran mobile), plus « Mes formules » (en : « Plans », plus « My plans », cle i18n plans du mobile) ; version inchangee (1.4.0 non publiee), gabarit de global.core 1.4.0 a aligner (MP-07)."
     }
   ]
 }

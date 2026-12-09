@@ -66,3 +66,9 @@ test('D-15 Q-V3-19 : rappel_fait par la synchro = memes etapes et memes restrict
   assert.match(rf.channels.find((c) => c.channel === 'synchro').path, /sync_act_restrictions/);
   assert.match(F['x-changelog'].find((c) => c.version === '0.5.4').change, /BE-03-bis/);
 });
+
+test('D-15 Q-V3-MP05-01 : l exemple de preavis nomme l ecran mobile par son vrai nom (Formules / Plans)', () => {
+  const s = JSON.stringify(P.notice.templates_example);
+  assert.ok(!s.includes('Mes formules') && !s.includes('My plans'));
+  assert.ok(s.includes('(Formules)') && s.includes('(Plans)'));
+});
