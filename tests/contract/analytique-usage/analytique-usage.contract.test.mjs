@@ -82,8 +82,9 @@ test('desinscription : 403 FORBIDDEN ANALYTICS-OPT-OUT controle avant la validat
   assert.equal(V.valid({ error: { code: 'FORBIDDEN', message: 'x' } }, schema('AnalyticsOptOutErrorView')), false, 'regle obligatoire');
   assert.deepEqual(V.errors({ analytics_opt_out: true }, schema('PatchMeAnalyticsDto')), []);
   assert.equal(V.valid({ analytics_opt_out: 'oui' }, schema('PatchMeAnalyticsDto')), false);
-  // La lecture seule l'annonce comme future exception (BB-07).
+  // BB-07 : la desinscription est une exception de la lecture seule (champ de PATCH /v1/me), plus une exception future.
   const IE = readJson('docs/contracts/inscription-essai.openapi.json');
-  assert.ok(IE['x-read-only-policy'].future_allowed.some((x) => /analytics_opt_out/.test(x)));
+  assert.ok(IE['x-read-only-policy'].allowed_writes.find((w) => w.method === 'PATCH' && w.path === '/v1/me').fields.includes('analytics_opt_out'));
+  assert.ok(!(IE['x-read-only-policy'].future_allowed ?? []).some((x) => /analytics_opt_out/.test(x)));
   assert.ok(IE['x-read-only-policy'].allowed_writes.some((w) => w.method === 'POST' && w.path === '/v1/analytics/events'), 'envoi permis en lecture seule');
 });
