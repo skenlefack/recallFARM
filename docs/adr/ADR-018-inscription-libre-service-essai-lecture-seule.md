@@ -93,3 +93,16 @@ fuseau inconnu : `invalid_timezone`.
 C1 ferme presente dans le jeton : regle A sur ses droits. C2 ferme absente : possedee par le compte (creee hors ligne) -> droits du
 compte ; sinon -> le serveur decide (permis localement, `held` ou 403 possible). C3 sans ferme : droits du compte. C4 permis si pas
 en lecture seule, ou si l'action est dans `allowed_actions` (`entitlement_policy`).
+
+## Amendements du 2026-12-09 (architecte, cadrage de la vague 3)
+- **Compte du site** : ne se deduit plus de l'etat de preuve de l'adresse ; marqueur immuable `users.account_origin`
+  (ADR-022, migration 032, BE-MDP-04bis). Le filtre « aucun SMS vers un numero non prouve » (NT-01, livre dans `MessagingService`
+  selon Q-MDP-01bis) vise ce compte du site ; le preavis de purge garde sa propre regle (SMS vers un numero prouve seulement).
+- **Appareils (`/v1/ingest/`) hors de la politique de lecture seule**, comme le dit deja `x-read-only-policy.out_of_policy` : une
+  mesure de capteur n'est pas une saisie de l'eleveur et nourrit les alertes (securite des animaux, prise en compte et cloture
+  permises en lecture seule). Le drapeau `ingest` de `read-only.coverage.ts` ne bloque donc plus `TRIAL_ENFORCEMENT=on` (BB-06).
+  Regle : un quota d appareils (cameras : 0 pendant l essai) se controle a l enrolement (route eleveur, soumise a la garde), jamais a l ingestion.
+- **Messages de fin d'essai** : e-mail seulement cote serveur, le canal application etant le bandeau rendu par `EntitlementsView`
+  (fragment 0.5.0 `x-account-notices`) ; aucun envoi tant que `TRIAL_ENFORCEMENT=off`.
+- **Journal des e-mails** : `outbound_emails` n'est pas utilise ; depuis D-14 le journal est `outbound_messages` canal `email`
+  (migrations 029 et 030, IN-EM-01). IN-01 est absorbe ; la table vide sera retiree par une migration reversible d'un lot ulterieur.
