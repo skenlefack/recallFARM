@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
@@ -13,6 +12,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/widgets/common.dart';
 import 'access_strings.dart';
+import 'rights_date.dart';
 import 'trial_start.dart';
 
 /// Purge notice of a free account (lot P1.4 ME-04, D-11 points 9, 10 and 13, EF-CON-04, purge-decouverte.criteria
@@ -170,7 +170,7 @@ class _PurgeNoticeCardState extends ConsumerState<_PurgeNoticeCard> {
 
 /// Never a certain date: « Pas avant le ... » (purge-decouverte criteria).
 String _notBefore(BuildContext context, PurgeNoticeView n) =>
-    context.trM('purge_not_before', {'date': _longDate(n.deleteNotBefore, context.lang)});
+    context.trM('purge_not_before', {'date': rightsDate(n.deleteNotBefore, context.lang)});
 
 /// The full notice of the mock-up (MobilePreavis): label, title, « Pas avant le », body, two stacked full-width buttons
 /// (trial first, then export), and a close button. The body only promises the trial when the button is offered.
@@ -252,11 +252,4 @@ class _PurgeNoticeSheet extends ConsumerWidget {
       ),
     );
   }
-}
-
-/// « 8 janvier 2027 » (long month, as in the mock-up).
-String _longDate(String ymd, String lang) {
-  final d = DateTime.tryParse(ymd); // YYYY-MM-DD, checked by PurgeNoticeView
-  if (d == null) return ymd;
-  return DateFormat.yMMMMd(lang == 'en' ? 'en' : 'fr').format(DateTime(d.year, d.month, d.day));
 }
