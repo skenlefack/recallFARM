@@ -446,7 +446,7 @@ export class SyncService {
               ? this.unchanged(ch, verdict.existing)
               : ch.op === 'delete'
                 ? await this.remove(user, deviceId, ch, lease)
-                : await this.upsert(user, deviceId, ch, state, lease, verdict.kind === 'rappel_fait' ? verdict.step : null);
+                : await this.upsert(user, deviceId, ch, state, lease, verdict.kind === 'rappel_fait' ? verdict : null);
           return this.settle(user, deviceId, ch, pending, lease);
         });
       } finally {
@@ -618,7 +618,14 @@ export class SyncService {
    * [reminderStep]: read-only, the act closes this open step (rappel_fait, BE-03). The open reminder row of the step, if any, is confirmed via `sync`
    * in the same transaction as the act (the recomputation then finds it closed); a row that appeared meanwhile is acknowledged without writing.
    */
-  private async upsert(user: AuthUser, deviceId: string, ch: PushChange, state: { existed: boolean }, lease: Lease, reminderStep: string | null = null): Promise<Pending> {
+  private async upsert(
+    user: AuthUser,
+    deviceId: string,
+    ch: PushChange,
+    state: { existed: boolean },
+    lease: Lease,
+    reminderStep: { step: string; disease: string; protocol: string | null } | null = null,
+  ): Promise<Pending> {
     const raw = { ...(ch.data ?? {}) };
     for (const k of [...SERVER_FIELDS, ...(DERIVED[ch.entity] ?? [])]) delete raw[k];
     const opts = { deviceId, clientRev: ch.client_rev };
@@ -681,8 +688,9 @@ export class SyncService {
     if (reminderStep) {
       await this.db.query(
         `UPDATE reminders SET status = 'confirme', confirmed_at = now(), confirmed_by = $4, confirmed_via = 'sync', health_event_id = $5
-          WHERE subject_type = $1 AND subject_id = $2 AND step = $3 AND status IN ('a_venir','envoye')`,
-        [data.subject_type, data.subject_id, reminderStep, user.id, ch.id],
+          WHERE subject_type = $1 AND subject_id = $2 AND step = $3 AND disease = $6 AND ($7::text IS NULL OR protocol_code = $7)
+            AND status IN ('a_venir','envoye')`,
+        [data.subject_type, data.subject_id, reminderStep.step, user.id, ch.id, reminderStep.disease, reminderStep.protocol],
       );
     }
     // The log of the same subject and date was read above (daily logs only): the journal does not read it again.

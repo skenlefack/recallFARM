@@ -243,6 +243,19 @@ describe('TRIAL_ENFORCEMENT=on: rappel_fait through the push', () => {
     expect(await count('health_events', [done.id, early.id, plain.id])).toBe(1);
   });
 
+  it('the reminder row confirmed is the one of the step, disease AND protocol of the engine: a row of another protocol with the same step stays open', async () => {
+    const { w, batchId } = await owner();
+    const row = (await s.db.query(`SELECT id, protocol_code FROM reminders WHERE subject_id = $1 AND step = 'marek_j1'`, [batchId])).rows[0];
+    expect(row.protocol_code).toBeTruthy();
+    await s.db.query(`UPDATE reminders SET protocol_code = 'autre_protocole' WHERE id = $1`, [row.id]);
+    enforce('on');
+    await lapse(w);
+    const done = act(batchId, 'marek_j1');
+    expect((await push(w, [done]).expect(200)).body.applied.map((a: { id: string }) => a.id)).toEqual([done.id]);
+    // never confirmed by this push (the recomputation may close it afterwards by its own rule, `acte` or `hors protocole`)
+    expect((await s.db.query(`SELECT confirmed_via FROM reminders WHERE id = $1`, [row.id])).rows[0].confirmed_via).not.toBe('sync');
+  });
+
   it('a late step with no reminders row (engine only) passes too; the policy is the pack: an act on the same step again is held', async () => {
     const { w, batchId } = await owner();
     await s.db.query(`DELETE FROM reminders WHERE subject_id = $1 AND step = 'marek_j1'`, [batchId]);

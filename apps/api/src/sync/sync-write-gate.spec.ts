@@ -204,10 +204,13 @@ describe('SyncWriteGate', () => {
   });
 
   it('rappel_fait: a new act whose protocol_step closes a late step passes as rappel_fait; the action is asked once per farm', async () => {
-    const { gate, decide } = fakes({ decide: (_k, a) => (a === 'rappel_fait' ? action : refused) });
-    expect(await gate.check(act())).toEqual({ kind: 'rappel_fait', step: 'marek_j1' });
-    expect(await gate.check(act(B1))).toEqual({ kind: 'rappel_fait', step: 'marek_j1' });
+    const { gate, decide, deps } = fakes({ decide: (_k, a) => (a === 'rappel_fait' ? action : refused) });
+    expect(await gate.check(act())).toEqual({ kind: 'rappel_fait', step: 'marek_j1', disease: 'marek', protocol: 'p1' });
+    expect(await gate.check(act(B1))).toEqual({ kind: 'rappel_fait', step: 'marek_j1', disease: 'marek', protocol: 'p1' });
     expect(decide.mock.calls.map((c) => c[1])).toEqual(['ecriture', 'rappel_fait']);
+    // a step without protocol (manual reminder): protocol null, the reminder row is matched by step and disease only
+    (deps.reminders.compute as jest.Mock).mockResolvedValueOnce([{ step: 'manuel_rage', disease: 'rage', due_date: '2026-12-01', kind: 'manuel' }]);
+    expect(await gate.check(act(F2, { protocol_step: 'manuel_rage' }))).toEqual({ kind: 'rappel_fait', step: 'manuel_rage', disease: 'rage', protocol: null });
   });
 
   it('rappel_fait refused by the policy (action not in the pack), no step, a step not due, a stock consumption: held; the engine runs only for an act with a step', async () => {

@@ -39,8 +39,11 @@ export type GateVerdict =
   /** Write as usual (rights live, enforcement off, replay window, or a target left to the service's own access control). */
   | { kind: 'pass' }
   | { kind: 'held'; entry: SyncHeldEntry }
-  /** Read-only, but the act closes an open step of the reminder engine: applied, and the reminder row of [step] is confirmed via `sync`. */
-  | { kind: 'rappel_fait'; step: string }
+  /**
+   * Read-only, but the act closes an open step of the reminder engine: applied, and the open reminder row of that step (same [disease], same [protocol]
+   * when the engine names one: a step code can exist in several protocols) is confirmed via `sync`.
+   */
+  | { kind: 'rappel_fait'; step: string; disease: string; protocol: string | null }
   /** Read-only, same act already recorded by POST /reminders/{id}/confirm: acknowledged as it stands, nothing written. */
   | { kind: 'no_effect'; existing: Record<string, unknown> };
 
@@ -259,7 +262,7 @@ export class SyncWriteGate {
     const today = await todayOfFarm(this.deps.params, farm);
     const step = openStep(await this.deps.reminders.compute(subject.info, farm, today), today, data);
     if (!step) return null;
-    return (await this.decide(subject.target, REMINDER_DONE)).allowed ? { kind: 'rappel_fait', step: step.step } : null;
+    return (await this.decide(subject.target, REMINDER_DONE)).allowed ? { kind: 'rappel_fait', step: step.step, disease: step.disease, protocol: step.protocol ?? null } : null;
   }
 
   private decide(t: Target, action: string): Promise<ReadOnlyDecision> {
