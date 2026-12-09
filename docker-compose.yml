@@ -79,7 +79,7 @@ x-api-env: &api-env
   AUTH_HASH_CONCURRENCY:
   AUTH_HASH_QUEUE:
   AUTH_DEV_ECHO_LINKS:
-  # SIGNUP_CUTOVER_AT : absente pendant la vague 3 (inscription publique fermee ; condition de la migration 032, DEPLOIEMENT 6.10.1 et 6.11).
+  # SIGNUP_CUTOVER_AT : absente tant que l inscription publique est fermee (condition de 032, DEPLOIEMENT 6.10.1, 6.11) ; ouverture : DEPLOIEMENT 6.13 (ISO UTC avec Z, controlee par check-env.sh).
   # TRIAL_GO_LIVE_AT n'est PAS ici : l'API ne la lit pas ; seule la commande d'essai a blanc accounts:purge-decouverte la recoit, par
   # `docker compose run --rm --no-deps -e TRIAL_GO_LIVE_AT=... api node dist/scripts/purge-decouverte.js` (DEPLOIEMENT 6.11).
   SIGNUP_CUTOVER_AT:
