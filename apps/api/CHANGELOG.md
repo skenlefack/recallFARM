@@ -1,5 +1,18 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 3, MP-05 global.core 1.3.0 (branche feat/P1.4-v3-moteurs)
+
+### A verifier avant la mise a jour
+- Pack `global.core` 1.3.0 importe au demarrage (sources du depot) : 1.2.0 (production depuis le 2026-12-08) passe `retire`, 1.3.0 `publie` et signee.
+  Seuls quatre gabarits s'ajoutent (`purge_notice_email`, `purge_notice_sms`, fr et en) : aucun recalcul de rappel (e2e `params-upgrade` « P1.4 MP-05 »).
+  Le numero 1.3.0 doit etre libre dans chaque base (DEPLOIEMENT.md §5, point 1 ; meme verification que Q-ESSAI-MP-03).
+- Copie embarquee du mobile (`apps/mobile/assets/packs/global.core.json`) identique : un telephone a jour embarque 1.3.0.
+
+### Retour
+- Retour du pack par le studio (retour a 1.2.0, ADR-007), comme pour toute version de pack ; aucune migration. Le comportement de l'import des
+  sources d'une image precedente (source 1.2.0 plus basse que la version publiee) n'est pas verifie par cette tache.
+- Fixture `test/fixtures/packs-published/global.core@1.2.0.json` : 1.2.0 publiee, immuable (ADR-007).
+
 ## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
 
 ### A verifier avant la mise a jour

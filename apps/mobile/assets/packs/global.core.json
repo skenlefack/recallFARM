@@ -1,6 +1,6 @@
 {
   "pack": "global.core",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "level": "global",
   "requires": {},
   "objects": [
@@ -92,7 +92,17 @@
       "text": "Bonjour,\n\nVotre essai ou votre abonnement est terminé. Vos données restent visibles et vous pouvez les exporter. Payez votre abonnement pour continuer à saisir. Vous pouvez toujours confirmer un rappel fait.\n\nL'équipe RecallFarm" },
     { "kind": "message_template", "code": "read_only_notice", "channel": "email", "lang": "en",
       "subject": "Your RecallFarm account is read-only",
-      "text": "Hello,\n\nYour trial or subscription has ended. Your data stays visible and you can export it. Pay for your subscription to keep adding records. You can still confirm a reminder as done.\n\nThe RecallFarm team" }
+      "text": "Hello,\n\nYour trial or subscription has ended. Your data stays visible and you can export it. Pay for your subscription to keep adding records. You can still confirm a reminder as done.\n\nThe RecallFarm team" },
+    { "kind": "message_template", "code": "purge_notice_email", "channel": "email", "lang": "fr",
+      "subject": "Votre compte RecallFarm gratuit sera supprimé le {{date}}",
+      "text": "Bonjour,\n\nVotre compte RecallFarm gratuit et ses données seront supprimés le {{date}}.\n\nPour garder vos données, démarrez votre essai gratuit dans l'application RecallFarm (Mes formules), ou payez votre abonnement.\nPour exporter vos données avant cette date, connectez-vous : {{link}} puis Mes données.\n\nL'équipe RecallFarm" },
+    { "kind": "message_template", "code": "purge_notice_email", "channel": "email", "lang": "en",
+      "subject": "Your free RecallFarm account will be deleted on {{date}}",
+      "text": "Hello,\n\nYour free RecallFarm account and its data will be deleted on {{date}}.\n\nTo keep your data, start your free trial in the RecallFarm app (My plans), or pay for a subscription.\nTo export your data before that date, sign in: {{link}} then My data.\n\nThe RecallFarm team" },
+    { "kind": "message_template", "code": "purge_notice_sms", "channel": "sms", "lang": "fr",
+      "text": "RecallFarm: votre compte gratuit sera supprime le {{date}}. Pour garder vos donnees (essai gratuit) ou les exporter: {{link}}" },
+    { "kind": "message_template", "code": "purge_notice_sms", "channel": "sms", "lang": "en",
+      "text": "RecallFarm: your free account will be deleted on {{date}}. To keep your data (free trial) or export it: {{link}}" }
   ],
   "i18n": {
     "fr": {

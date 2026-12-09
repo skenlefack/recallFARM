@@ -15,7 +15,7 @@ const repo = loadPacksFromDir();
 const byCode = (code: string) => repo.find((p) => p.pack === code)!;
 const previous: Record<string, string> = { 'pays.CM': 'pays.CM@1.2.0.json', 'global.core': 'global.core@1.0.0.json', 'filiere.volaille': 'filiere.volaille@1.1.0.json', 'filiere.canin': 'filiere.canin@1.1.0.json' };
 // Q-PAR-WF-06 (1) produced pays.CM 1.3.0 and global.core 1.1.0, now published and kept as fixtures (ADR-007); the repo
-// carries pays.CM 1.4.0 (M-01) and global.core 1.2.0 (P1.4 MP-03), below.
+// carries pays.CM 1.4.0 (M-01) and global.core 1.3.0 (P1.4 MP-05 ; 1.2.0 of MP-03 published 2026-12-08, fixture), below.
 const WF06_PUBLISHED: Record<string, string> = { 'pays.CM': 'pays.CM@1.3.0.json', 'global.core': 'global.core@1.1.0.json' };
 const wf06Doc = (code: string): PackDoc => (WF06_PUBLISHED[code] ? fixture(WF06_PUBLISHED[code]) : byCode(code));
 const policy = (o: ParamObject | undefined, k: string) => (o?.override as Record<string, { policy: string }> | undefined)?.[k]?.policy;
@@ -78,10 +78,10 @@ describe('pays.CM 1.4.0 (M-01) : seul le moyen carte est ajoute depuis 1.3.0', (
 /**
  * P1.4 MP-03 (D-11, ADR-018, ADR-007) : global.core 1.2.0 = 1.1.0 publiee + `retired: true` sur plan:decouverte (gardee pour
  * l'historique), objets `trial` et `entitlement_policy` et gabarits ajoutes apres le dernier `plan`, libelle i18n
- * `trial.label` ; rien d'autre ne change.
+ * `trial.label` ; rien d'autre ne change. 1.2.0 est publiee (production, 2026-12-08) et gardee en fixture (ADR-007).
  */
 describe('global.core 1.2.0 (MP-03) : essai, politique des droits, Decouverte retiree, gabarits', () => {
-  const doc = byCode('global.core');
+  const doc = fixture('global.core@1.2.0.json');
   const before = fixture('global.core@1.1.0.json');
   const added = (d: PackDoc) => d.objects.filter((o) => ['trial', 'entitlement_policy', 'message_template'].includes(o.kind));
 
@@ -126,6 +126,45 @@ describe('global.core 1.2.0 (MP-03) : essai, politique des droits, Decouverte re
       if (t.channel === 'sms') expect([t.code, /^[\x20-\x7E]*$/.test(t.text as string)]).toEqual([t.code, true]);
       if (t.channel === 'email') expect([t.code, typeof t.subject]).toEqual([t.code, 'string']);
       expect(`${t.subject ?? ''} ${t.text}`).not.toMatch(/FCFA|XAF|\d+\s*(F|francs)/);
+    }
+  });
+});
+
+/**
+ * P1.4 MP-05 (D-11 point 10, Q-D14-02, purge-decouverte.criteria.json 1.3.0, ADR-007) : global.core 1.3.0 = 1.2.0 publiee +
+ * gabarits du preavis de purge `purge_notice_email` et `purge_notice_sms` (fr, en), ajoutes apres le dernier gabarit ;
+ * rien d'autre ne change (aucun plan, aucun protocole : rien a recalculer).
+ */
+describe('global.core 1.3.0 (MP-05) : gabarits du preavis de purge', () => {
+  const doc = byCode('global.core');
+  const before = fixture('global.core@1.2.0.json');
+
+  it('validatePack : aucune nouvelle erreur depuis 1.2.0 (codes ISO 4217 deja signales)', () => {
+    const published = repo.map((p) => ({ pack: p.pack, version: p.version }));
+    const errors = (d: PackDoc) => validatePack(d, { code: 'global.core', level: 'global' }, () => repo.map((p) => (p.pack === 'global.core' ? d : p)), published, before).errors;
+    expect(errors(doc)).toEqual(errors(before));
+    expect(errors(doc).map((e) => e.path)).toEqual(['objects[26].code', 'objects[27].code', 'objects[28].code']);
+  });
+
+  it('version 1.2.0 -> 1.3.0 ; seuls les quatre gabarits sont ajoutes en fin de objects, tout le reste identique en JSON', () => {
+    expect([before.version, doc.version]).toEqual(['1.2.0', '1.3.0']);
+    expect(before.objects[before.objects.length - 1].kind).toBe('message_template');
+    const added = doc.objects.slice(before.objects.length);
+    expect(added.map((o) => `${o.kind}:${o.code}:${o.channel}:${o.lang}`)).toEqual([
+      'message_template:purge_notice_email:email:fr', 'message_template:purge_notice_email:email:en',
+      'message_template:purge_notice_sms:sms:fr', 'message_template:purge_notice_sms:sms:en',
+    ]);
+    const restored = { ...doc, version: before.version, objects: doc.objects.slice(0, before.objects.length) };
+    expect(JSON.stringify(restored)).toBe(JSON.stringify(before));
+  });
+
+  it('SMS ASCII (GSM-7 sur) ; e-mails avec objet ; aucune devise ni montant ; variables date et lien seulement', () => {
+    for (const t of doc.objects.slice(before.objects.length)) {
+      if (t.channel === 'sms') expect([t.lang, /^[\x20-\x7E]*$/.test(t.text as string), t.subject]).toEqual([t.lang, true, undefined]);
+      if (t.channel === 'email') expect([t.lang, typeof t.subject]).toEqual([t.lang, 'string']);
+      const all = `${t.subject ?? ''} ${t.text}`;
+      expect(all).not.toMatch(/FCFA|XAF|\d+\s*(F|francs)/);
+      expect([...new Set(all.match(/\{\{[^}]*\}\}/g))].sort()).toEqual(['{{date}}', '{{link}}']);
     }
   });
 });
