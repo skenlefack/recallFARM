@@ -1,5 +1,14 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 3, DI-02 (branche feat/P1.4-v3-donnees-purge)
+
+- `npm run accounts:purge-decouverte` (script autonome, `database/purge/**`) : ESSAI A BLANC seulement, aucune ecriture (ni passe, ni item, ni audit, ni users).
+  Rapport : candidats, exclus par motif (premier motif de la specification) et cumules, perimetre final apres relecture compte par compte sous
+  `users FOR UPDATE` + verrou `checkout:user:<compte>`, synchronises / connectes 30 jours, fermes, rappels ouverts, canaux de preavis possibles, `preavis_non_remis`.
+  `--execute`, `--restore`, `--notice` refuses avec un message (vague 4). Criteres lus de `docs/contracts/purge-decouverte.criteria.json` 1.3.0 (test unitaire).
+- Fonction exportee `activeDuringNotice(db, userId, since)` (X-ACTIVE-DURING-NOTICE, Q-ESSAI-21), seule implementation, pour BE-14.
+- Variables : `TRIAL_GO_LIVE_AT` (ou `--go-live-at`), `TRIAL_HASH_PEPPER` (X-TRIAL), `SIGNUP_CUTOVER_AT`. Aucune migration, aucune route, `openapi.json` inchange.
+
 ## Non publie — P1.4 vague 3, DI-05 (branche feat/P1.4-v3-donnees-imports)
 
 - Imports en lecture seule (ADR-018) : `POST /imports` (multipart), `/imports/{id}/commit` et `/cancel` appellent `ReadOnlyPolicy` sur l'organisation cible
