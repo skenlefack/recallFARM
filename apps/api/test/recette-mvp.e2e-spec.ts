@@ -409,15 +409,16 @@ describe('recette MVP — analytique, drapeaux, referentiels', () => {
       .send({ device_id_hash: 'h-abc', events: [{ name: 'screen_view', ts, props: { screen: 'E05' } }, { name: 'reminder_confirmed', ts }] })
       .expect(202);
     expect(ok.body).toEqual({ accepted: 2 });
-    const rows = await sql(`SELECT name, device_id_hash, props FROM analytics_events WHERE device_id_hash = 'h-abc' ORDER BY name DESC`);
+    // analytique-usage 0.1.0 x-transition.device_id_hash : le champ d'une ancienne application est accepte mais jamais enregistre (pseudonymisation renforcee, BE-13).
+    const rows = await sql(`SELECT name, device_id_hash, props FROM analytics_events WHERE user_id = $1 ORDER BY name DESC`, [user.id]);
     expect(rows).toEqual([
-      { name: 'screen_view', device_id_hash: 'h-abc', props: { screen: 'E05' } },
-      { name: 'reminder_confirmed', device_id_hash: 'h-abc', props: {} },
+      { name: 'screen_view', device_id_hash: null, props: { screen: 'E05' } },
+      { name: 'reminder_confirmed', device_id_hash: null, props: {} },
     ]);
     await http.post('/v1/analytics/events').set(auth(token)).send({ events: [{ ts }] }).expect(422);
     await sql(`UPDATE users SET analytics_opt_out = true WHERE id = $1`, [user.id]);
     const refused = await http.post('/v1/analytics/events').set(auth(token)).send({ events: [{ name: 'screen_view', ts }] }).expect(403);
-    expect(refused.body.error.code).toBe('FORBIDDEN');
+    expect(refused.body.error).toMatchObject({ code: 'FORBIDDEN', details: { rule: 'ANALYTICS-OPT-OUT' } });
     expect(await sql(`SELECT 1 FROM analytics_events WHERE user_id = $1`, [user.id])).toHaveLength(2);
   });
 
