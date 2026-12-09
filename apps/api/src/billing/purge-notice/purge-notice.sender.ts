@@ -51,6 +51,20 @@ const DEFAULT_LIMIT = 3000;
 const empty = (): PurgeNoticeChannelReport => ({ sent: 0, not_eligible: 0, budget_reached: 0, no_template: 0 });
 
 /**
+ * Per item of the pass ($1, or only the account $2): the oldest timestamp of a DELIVERED channel (see recomputeNoticeSentAt). Kept apart from the UPDATE:
+ * it only READS users.email_verified_at (the address was verified at the send, purge 1.4.0); the writers rule (email-proof-writers.spec.ts) reads a SET.
+ */
+const DELIVERED_AT_SQL = `SELECT i2.id, LEAST(
+    CASE WHEN EXISTS (SELECT 1 FROM outbound_messages o WHERE o.recipient_user_id = i2.user_id AND o.channel = 'sms' AND o.template_code = $3
+                        AND o.status = ANY($5::text[]) AND o.queued_at >= r.created_at) THEN i2.notice_sms_at END,
+    CASE WHEN EXISTS (SELECT 1 FROM outbound_messages o WHERE o.recipient_user_id = i2.user_id AND o.channel = 'email' AND o.template_code = $4
+                        AND o.status = ANY($5::text[]) AND o.queued_at >= r.created_at
+                        AND u.email_verified_at IS NOT NULL AND u.email_verified_at <= o.queued_at) THEN i2.notice_email_at END,
+    i2.notice_app_at) AS at
+  FROM account_purge_items i2 JOIN account_purge_runs r ON r.id = i2.run_id JOIN users u ON u.id = i2.user_id
+  WHERE i2.run_id = $1 AND ($2::uuid IS NULL OR i2.user_id = $2::uuid)`;
+
+/**
  * `notice_sent_at` of the items of [runId] (all, or the one of [userId]) recomputed from the statuses of the moment (notice.delivery, recompute): the oldest
  * timestamp `notice_<canal>_at` of a channel DELIVERED: SMS or e-mail whose journal row (template purge_notice_sms / purge_notice_email, of the account,
  * since the creation of the pass) is `envoye` or `delivre` (purge 1.4.0: the e-mail only when the address was VERIFIED at the send, email_verified_at <= queued_at); the application when the display was acknowledged (`notice_app_at`). None delivered: NULL
@@ -58,17 +72,7 @@ const empty = (): PurgeNoticeChannelReport => ({ sent: 0, not_eligible: 0, budge
  */
 export async function recomputeNoticeSentAt(m: EntityManager, runId: string, userId?: string): Promise<number> {
   await m.query(
-    `UPDATE account_purge_items i SET notice_sent_at = d.at, updated_at = now()
-       FROM (SELECT i2.id, LEAST(
-                CASE WHEN EXISTS (SELECT 1 FROM outbound_messages o WHERE o.recipient_user_id = i2.user_id AND o.channel = 'sms' AND o.template_code = $3
-                                    AND o.status = ANY($5::text[]) AND o.queued_at >= r.created_at) THEN i2.notice_sms_at END,
-                CASE WHEN EXISTS (SELECT 1 FROM outbound_messages o WHERE o.recipient_user_id = i2.user_id AND o.channel = 'email' AND o.template_code = $4
-                                    AND o.status = ANY($5::text[]) AND o.queued_at >= r.created_at
-                                    AND u.email_verified_at IS NOT NULL AND u.email_verified_at <= o.queued_at) THEN i2.notice_email_at END,
-                i2.notice_app_at) AS at
-               FROM account_purge_items i2 JOIN account_purge_runs r ON r.id = i2.run_id JOIN users u ON u.id = i2.user_id
-              WHERE i2.run_id = $1 AND ($2::uuid IS NULL OR i2.user_id = $2::uuid)) d
-      WHERE i.id = d.id AND i.notice_sent_at IS DISTINCT FROM d.at`,
+    `UPDATE account_purge_items i SET notice_sent_at = d.at, updated_at = now() FROM (${DELIVERED_AT_SQL}) d WHERE i.id = d.id AND i.notice_sent_at IS DISTINCT FROM d.at`,
     [runId, userId ?? null, PURGE_NOTICE_SMS, PURGE_NOTICE_EMAIL, DELIVERED_STATUSES],
   );
   const dated: Array<{ n: string }> = await m.query(
