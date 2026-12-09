@@ -63,6 +63,10 @@
     (`signup.service.ts` `replay`) ; borne `expires_at <= now()` dans les deux cas ;
   - spec : aucun code n'ecrit `outbound_emails` (D-14). Durees en constantes nommees (`EMAIL_LOG_RETENTION_DAYS`, `PURGE_NOTICE_EMAIL_RETENTION_MONTHS`,
     `TRIAL_GRANT_RETENTION_MONTHS`).
+- **BE-06 (EF-CON-04)** : `executeDeletion(em, req, audit)` devient une fonction exportee de `users/retention.service.ts` (l'appelant tient la
+  transaction) et `RetentionService.executeDeletions(requests)` execute un lot (une transaction par compte, fichiers d'export retires apres chaque
+  COMMIT, un echec arrete le lot et remonte). `purgeExpiredDeletions` passe par le lot. Comportement inchange (corps identique, `audit-retention.e2e` vert) ;
+  prealable a l'execution de la purge des comptes gratuits (vague 4).
 ### A verifier a la fusion
 - `test/recette-mvp.e2e-spec.ts` (EF-ANA-01) attend encore `device_id_hash` enregistre : demande ecrite dans `docs/plan/requests.md` (2026-12-09).
 - BE-MDP-04bis part dans la MEME image que la migration 032 (x-data.migration_032.deploy).

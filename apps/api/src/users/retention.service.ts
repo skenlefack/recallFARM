@@ -65,6 +65,106 @@ export async function deleteExpiredSignupRequests(em: Queryable, onlyId?: string
   return { count, anonymized };
 }
 
+/** An account deletion request (`account_requests`, type suppression) to execute. */
+export interface DeletionRequest {
+  id: string;
+  user_id: string;
+}
+
+/**
+ * One account deletion, in ONE transaction with its audit line (EF-CON-04, loi 2024/017 right to erasure): the account is
+ * anonymised (no phone, no name), its tokens, OTP codes, analytics events and export files are deleted, the messages sent to it
+ * are anonymised at once, its farms are closed and stripped of what identifies a person. Kept, on purpose: consents (proof),
+ * payments (accounting duty, 10 years, registry T-04), sync receipts and the audit trail (ids only).
+ * Returns the export files and directories to remove after the COMMIT.
+ * Module function (BE-06): reusable by any batch (nightly deletions, purge of free accounts in wave 4) through
+ * `RetentionService.executeDeletions`; the caller owns the transaction.
+ */
+export async function executeDeletion(em: EntityManager, req: DeletionRequest, audit: Pick<AuditService, 'record'>): Promise<string[]> {
+  const rows: Array<{ id: string; phone: string }> = await em.query(`SELECT id, phone FROM users WHERE id = $1 FOR UPDATE`, [req.user_id]);
+  const u = rows[0];
+  if (!u) {
+    await em.query(`UPDATE account_requests SET status = 'executee', completed_at = now() WHERE id = $1`, [req.id]);
+    return [];
+  }
+  const phone = u.phone;
+
+  // Farms and everything attached to them: closed, then stripped of the free text and the places that identify a person.
+  const farms: Array<{ id: string }> = await em.query(`SELECT id FROM farms WHERE owner_id = $1`, [u.id]);
+  const farmIds = farms.map((f) => f.id);
+  if (farmIds.length) {
+    for (const table of ['batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'reminders', 'tasks', 'stock_movements', 'products_sales', 'expenses']) {
+      await em.query(`UPDATE ${table} SET deleted_at = now() WHERE farm_id = ANY($1) AND deleted_at IS NULL`, [farmIds]);
+    }
+    await em.query(`UPDATE health_events SET performed_by = NULL, notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+    await em.query(`UPDATE daily_logs SET notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+    await em.query(`UPDATE tasks SET notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+    await em.query(`UPDATE stock_movements SET supplier = NULL, notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+    await em.query(`UPDATE products_sales SET client_name = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+    await em.query(`UPDATE expenses SET supplier = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+    await em.query(`UPDATE farm_settings SET oncall_default = '{}'::jsonb WHERE farm_id = ANY($1)`, [farmIds]);
+    const hasLocation: Array<{ n: number }> = await em.query(
+      `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'farms' AND column_name = 'location'`,
+    );
+    await em.query(
+      `UPDATE farms SET name = 'Exploitation supprimee', manager_name = NULL, locality = NULL, gps_lat = NULL, gps_lng = NULL${hasLocation[0].n ? ', location = NULL' : ''}, deleted_at = COALESCE(deleted_at, now())
+        WHERE id = ANY($1)`,
+      [farmIds],
+    );
+  }
+
+  // Export files of the account: its data portability requests and its CSV exports.
+  const paths: string[] = [];
+  const requests: Array<{ id: string }> = await em.query(`SELECT id FROM account_requests WHERE user_id = $1 AND type = 'export'`, [u.id]);
+  for (const r of requests) paths.push(join(config().exportsDir, 'account', r.id));
+  const jobs: Array<{ file_uri: string }> = await em.query(`SELECT file_uri FROM export_jobs WHERE requested_by = $1 AND file_uri IS NOT NULL`, [u.id]);
+  for (const j of jobs) paths.push(j.file_uri.replace(/^file:\/\//, ''));
+  await em.query(`UPDATE account_requests SET export_uri = NULL WHERE user_id = $1`, [u.id]);
+  await em.query(`UPDATE export_jobs SET file_uri = NULL WHERE requested_by = $1`, [u.id]);
+
+  // Personal traces: tokens, one-time codes, analytics events, leads of the same number; messages anonymised at once.
+  await em.query(`DELETE FROM refresh_tokens WHERE user_id = $1`, [u.id]);
+  await em.query(`DELETE FROM auth_link_tokens WHERE user_id = $1`, [u.id]);
+  await em.query(`DELETE FROM otp_codes WHERE phone = $1`, [phone]);
+  await em.query(`DELETE FROM analytics_events WHERE user_id = $1`, [u.id]);
+  await em.query(`DELETE FROM leads WHERE phone = $1`, [phone]);
+  await em.query(`UPDATE outbound_messages SET recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END, body = NULL WHERE recipient_user_id = $1 OR recipient_phone = $2`, [u.id, phone]);
+  await em.query(`UPDATE memberships SET status = 'retire', deleted_at = COALESCE(deleted_at, now()) WHERE user_id = $1`, [u.id]);
+  await em.query(`UPDATE consents SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [u.id]);
+
+  // Other places that kept the number or the name. The pseudonym is the one of the account (`users.phone`), so that the cancellation of an
+  // import (which finds its accounts by phone) still works and the ids of what the import created stay.
+  const pseudonym = `supprime:${u.id}`;
+  await em.query(
+    `UPDATE import_jobs SET rows = (
+       SELECT COALESCE(jsonb_agg(CASE WHEN e->>'phone' = $1 THEN (e - 'name' - 'farm_name' - 'locality' - 'region') || jsonb_build_object('phone', $2::text) ELSE e END), '[]'::jsonb)
+         FROM jsonb_array_elements(rows) e)
+     WHERE rows @> jsonb_build_array(jsonb_build_object('phone', $1::text))`,
+    [phone, pseudonym],
+  );
+  if (farmIds.length) {
+    await em.query(
+      `UPDATE alert_events SET escalation = (SELECT COALESCE(jsonb_agg(e - 'name' - 'phone'), '[]'::jsonb) FROM jsonb_array_elements(escalation) e) WHERE farm_id = ANY($1)`,
+      [farmIds],
+    );
+  }
+  // Payments stay 10 years (accounting duty, T-04) without the number of the payer.
+  await em.query(`UPDATE payments SET phone = $2 WHERE phone = $1 OR (payer_type = 'user' AND payer_id = $3)`, [phone, pseudonym, u.id]);
+
+  // The account itself: nothing that identifies the person remains (the phone is unique, so it is replaced by a token).
+  await em.query(
+    `UPDATE users SET phone = 'supprime:' || id::text, full_name = NULL, email = NULL, otp_verified = false, password_hash = NULL, password_changed_at = NULL, phone_verified_at = NULL, platform_roles = '{}',
+            has_smartphone = false, account_status = 'cloture', deleted_at = now(), last_active_at = NULL WHERE id = $1`,
+    [u.id],
+  );
+  await em.query(`UPDATE account_requests SET status = 'executee', completed_at = now() WHERE id = $1`, [req.id]);
+  await audit.record(
+    { entity: 'users', entity_id: u.id, action: 'delete', actor: null, actor_role: 'systeme', diff: { request_id: req.id, farms: farmIds.length, step: 'anonymised' } },
+    em,
+  );
+  return paths;
+}
+
 /**
  * Nightly job (03:00): account deletions whose 30-day withdrawal period is over (EF-CON-04), purge of exports, anonymisation of
  * old delivery logs, purge of leads, analytics events and audit lines past their retention (dossier 08 GOV-07, registry in
@@ -132,105 +232,23 @@ export class RetentionService {
     const requests: Array<{ id: string; user_id: string }> = await this.ds.query(
       `SELECT id, user_id FROM account_requests WHERE type = 'suppression' AND status = 'recue' AND scheduled_for < now()`,
     );
-    for (const req of requests) {
-      const paths = await this.ds.transaction((em) => this.executeDeletion(em, req));
-      // Files are removed once the transaction is committed: a rollback must not lose them, and a missing file is not an error.
-      for (const path of paths) this.removePath(path);
-    }
+    await this.executeDeletions(requests);
     this.logger.log(`purgeExpiredDeletions: ${requests.length} account(s) purged`);
     return requests.length;
   }
 
   /**
-   * One account deletion, in ONE transaction with its audit line (EF-CON-04, loi 2024/017 right to erasure): the account is
-   * anonymised (no phone, no name), its tokens, OTP codes, analytics events and export files are deleted, the messages sent to it
-   * are anonymised at once, its farms are closed and stripped of what identifies a person. Kept, on purpose: consents (proof),
-   * payments (accounting duty, 10 years, registry T-04), sync receipts and the audit trail (ids only).
-   * Returns the export files and directories to remove after the COMMIT.
+   * BE-06: executes a batch of deletion requests, each in ITS OWN transaction (one account, one commit, one audit line), in the given order.
+   * The export files of an account are removed once its transaction is committed (a rollback must not lose them; a missing file is not an
+   * error). A failure stops the batch and is thrown (the accounts already committed stay deleted), as the nightly job always did.
+   * Returns the number of requests executed.
    */
-  private async executeDeletion(em: EntityManager, req: { id: string; user_id: string }): Promise<string[]> {
-    const rows: Array<{ id: string; phone: string }> = await em.query(`SELECT id, phone FROM users WHERE id = $1 FOR UPDATE`, [req.user_id]);
-    const u = rows[0];
-    if (!u) {
-      await em.query(`UPDATE account_requests SET status = 'executee', completed_at = now() WHERE id = $1`, [req.id]);
-      return [];
+  async executeDeletions(requests: readonly DeletionRequest[]): Promise<number> {
+    for (const req of requests) {
+      const paths = await this.ds.transaction((em) => executeDeletion(em, req, this.audit));
+      for (const path of paths) this.removePath(path);
     }
-    const phone = u.phone;
-
-    // Farms and everything attached to them: closed, then stripped of the free text and the places that identify a person.
-    const farms: Array<{ id: string }> = await em.query(`SELECT id FROM farms WHERE owner_id = $1`, [u.id]);
-    const farmIds = farms.map((f) => f.id);
-    if (farmIds.length) {
-      for (const table of ['batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'reminders', 'tasks', 'stock_movements', 'products_sales', 'expenses']) {
-        await em.query(`UPDATE ${table} SET deleted_at = now() WHERE farm_id = ANY($1) AND deleted_at IS NULL`, [farmIds]);
-      }
-      await em.query(`UPDATE health_events SET performed_by = NULL, notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
-      await em.query(`UPDATE daily_logs SET notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
-      await em.query(`UPDATE tasks SET notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
-      await em.query(`UPDATE stock_movements SET supplier = NULL, notes = NULL WHERE farm_id = ANY($1)`, [farmIds]);
-      await em.query(`UPDATE products_sales SET client_name = NULL WHERE farm_id = ANY($1)`, [farmIds]);
-      await em.query(`UPDATE expenses SET supplier = NULL WHERE farm_id = ANY($1)`, [farmIds]);
-      await em.query(`UPDATE farm_settings SET oncall_default = '{}'::jsonb WHERE farm_id = ANY($1)`, [farmIds]);
-      const hasLocation: Array<{ n: number }> = await em.query(
-        `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'farms' AND column_name = 'location'`,
-      );
-      await em.query(
-        `UPDATE farms SET name = 'Exploitation supprimee', manager_name = NULL, locality = NULL, gps_lat = NULL, gps_lng = NULL${hasLocation[0].n ? ', location = NULL' : ''}, deleted_at = COALESCE(deleted_at, now())
-          WHERE id = ANY($1)`,
-        [farmIds],
-      );
-    }
-
-    // Export files of the account: its data portability requests and its CSV exports.
-    const paths: string[] = [];
-    const requests: Array<{ id: string }> = await em.query(`SELECT id FROM account_requests WHERE user_id = $1 AND type = 'export'`, [u.id]);
-    for (const r of requests) paths.push(join(config().exportsDir, 'account', r.id));
-    const jobs: Array<{ file_uri: string }> = await em.query(`SELECT file_uri FROM export_jobs WHERE requested_by = $1 AND file_uri IS NOT NULL`, [u.id]);
-    for (const j of jobs) paths.push(j.file_uri.replace(/^file:\/\//, ''));
-    await em.query(`UPDATE account_requests SET export_uri = NULL WHERE user_id = $1`, [u.id]);
-    await em.query(`UPDATE export_jobs SET file_uri = NULL WHERE requested_by = $1`, [u.id]);
-
-    // Personal traces: tokens, one-time codes, analytics events, leads of the same number; messages anonymised at once.
-    await em.query(`DELETE FROM refresh_tokens WHERE user_id = $1`, [u.id]);
-    await em.query(`DELETE FROM auth_link_tokens WHERE user_id = $1`, [u.id]);
-    await em.query(`DELETE FROM otp_codes WHERE phone = $1`, [phone]);
-    await em.query(`DELETE FROM analytics_events WHERE user_id = $1`, [u.id]);
-    await em.query(`DELETE FROM leads WHERE phone = $1`, [phone]);
-    await em.query(`UPDATE outbound_messages SET recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END, body = NULL WHERE recipient_user_id = $1 OR recipient_phone = $2`, [u.id, phone]);
-    await em.query(`UPDATE memberships SET status = 'retire', deleted_at = COALESCE(deleted_at, now()) WHERE user_id = $1`, [u.id]);
-    await em.query(`UPDATE consents SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [u.id]);
-
-    // Other places that kept the number or the name. The pseudonym is the one of the account (`users.phone`), so that the cancellation of an
-    // import (which finds its accounts by phone) still works and the ids of what the import created stay.
-    const pseudonym = `supprime:${u.id}`;
-    await em.query(
-      `UPDATE import_jobs SET rows = (
-         SELECT COALESCE(jsonb_agg(CASE WHEN e->>'phone' = $1 THEN (e - 'name' - 'farm_name' - 'locality' - 'region') || jsonb_build_object('phone', $2::text) ELSE e END), '[]'::jsonb)
-           FROM jsonb_array_elements(rows) e)
-       WHERE rows @> jsonb_build_array(jsonb_build_object('phone', $1::text))`,
-      [phone, pseudonym],
-    );
-    if (farmIds.length) {
-      await em.query(
-        `UPDATE alert_events SET escalation = (SELECT COALESCE(jsonb_agg(e - 'name' - 'phone'), '[]'::jsonb) FROM jsonb_array_elements(escalation) e) WHERE farm_id = ANY($1)`,
-        [farmIds],
-      );
-    }
-    // Payments stay 10 years (accounting duty, T-04) without the number of the payer.
-    await em.query(`UPDATE payments SET phone = $2 WHERE phone = $1 OR (payer_type = 'user' AND payer_id = $3)`, [phone, pseudonym, u.id]);
-
-    // The account itself: nothing that identifies the person remains (the phone is unique, so it is replaced by a token).
-    await em.query(
-      `UPDATE users SET phone = 'supprime:' || id::text, full_name = NULL, email = NULL, otp_verified = false, password_hash = NULL, password_changed_at = NULL, phone_verified_at = NULL, platform_roles = '{}',
-              has_smartphone = false, account_status = 'cloture', deleted_at = now(), last_active_at = NULL WHERE id = $1`,
-      [u.id],
-    );
-    await em.query(`UPDATE account_requests SET status = 'executee', completed_at = now() WHERE id = $1`, [req.id]);
-    await this.audit.record(
-      { entity: 'users', entity_id: u.id, action: 'delete', actor: null, actor_role: 'systeme', diff: { request_id: req.id, farms: farmIds.length, step: 'anonymised' } },
-      em,
-    );
-    return paths;
+    return requests.length;
   }
 
   /** Deletes a file or a directory under EXPORTS_DIR only; a path that is already gone is the expected case, anything else is logged. */
