@@ -12,6 +12,7 @@ import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../subscription/plans.dart';
+import '../usage_events.dart';
 import 'access_strings.dart';
 import 'account_profile.dart';
 
@@ -157,6 +158,7 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
       });
     }
     if (!mounted) return;
+    if (r is TrialStarted && r.created) unawaited(UsageEvents.subscriptionStarted(ref, trial: true)); // ME-05: 201 only
     setState(() => _result = r);
   }
 
@@ -221,8 +223,8 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (!online)
-          // Fidelity 1: a readable inactive button (outline + icon), its reason in the hint and under it.
-          _OfflineAction(label: label, hint: context.trM('trial_needs_network'), color: widget.textColor)
+          // Offline: the button is replaced by its reason (mock-ups MobilePreavis, MobileBandeaux).
+          _text(context.trM('trial_needs_network'))
         else
           PillButton(
             label: label,
@@ -235,45 +237,8 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
             onPressed: gate.inFlight || waiting ? null : _start,
             semanticsHint: waiting ? transient : null,
           ),
-        if (!online) ...[const SizedBox(height: 6), _text(context.trM('trial_needs_network'))],
         if (online && transient != null) ...[const SizedBox(height: 6), _text(transient, color: RfColors.coral)],
       ],
     );
   }
-}
-
-/// Inactive trial button while offline: outline, « no network » icon, label, and the reason as semantics hint.
-class _OfflineAction extends StatelessWidget {
-  const _OfflineAction({required this.label, required this.hint, required this.color});
-  final String label;
-  final String hint;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        enabled: false,
-        label: label,
-        hint: hint,
-        excludeSemantics: true,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: RfSpace.minTouch),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(RfRadii.pill),
-            border: Border.all(color: color.withValues(alpha: 0.7)),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.wifi_off_rounded, size: 18, color: color),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(label,
-                    textAlign: TextAlign.center, style: RfType.body(size: 14, weight: FontWeight.w600, color: color)),
-              ),
-            ],
-          ),
-        ),
-      );
 }

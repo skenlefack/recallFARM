@@ -55,8 +55,9 @@ const Map<String, String> kAccessStringsFr = {
   'trial_rate_limited': 'Trop de demandes. Réessayez dans {n} min.',
   'trial_failed': 'Le service ne répond pas. Réessayez dans un moment.',
   // ME-04 — purge notice (purge-decouverte.criteria notice.text_hint)
-  'purge_title': 'Votre compte gratuit sera supprimé le {date}',
-  'purge_title_nodate': 'Votre compte gratuit va être supprimé',
+  'purge_label': 'COMPTE GRATUIT',
+  'purge_title': 'Votre compte gratuit va être supprimé',
+  'purge_not_before': 'Pas avant le {date}.',
   'purge_body': 'Pour garder vos données, démarrez votre essai gratuit ou exportez-les.',
   'purge_export': 'Exporter mes données',
   // MOB-MDP-01 — password sign-in (D-13, auth-mot-de-passe 0.2.0)
@@ -185,8 +186,9 @@ const Map<String, String> kAccessStringsEn = {
   'trial_unavailable_other': 'The free trial is not available for this account. Choose a plan.',
   'trial_rate_limited': 'Too many requests. Try again in {n} min.',
   'trial_failed': 'The service is not answering. Try again in a moment.',
-  'purge_title': 'Your free account will be deleted on {date}',
-  'purge_title_nodate': 'Your free account is going to be deleted',
+  'purge_label': 'FREE ACCOUNT',
+  'purge_title': 'Your free account is going to be deleted',
+  'purge_not_before': 'Not before {date}.',
   'purge_body': 'To keep your data, start your free trial or export it.',
   'purge_export': 'Export my data',
   'pwd_mode_code': 'SMS code',

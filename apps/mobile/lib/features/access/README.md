@@ -9,7 +9,7 @@ Ecrans de mobile-ecrans. Aucune regle metier ici : la decision d'ecrire vient de
 | `access.dart` | `farmWriteCheckProvider`, `writeLockedProvider`, `farmDoneCheckProvider` ; `AccessBanner` (essai ou lecture seule), `TrialBanner`, `ReadOnlyBanner`, `WriteLockedHint` ; `guardWrite` (ecriture par `readOnlyEventsProvider.run`, message `read_only_blocked`) | ME-01, D-11 points 3, 4, 6 |
 | `trial_start.dart` | `TrialStartAction` (« Demarrer mon essai gratuit », « Garder mes donnees : essai gratuit ») et `trialOfferStatus` (conditions de ME-03) | ME-03, EF-ABO-01 |
 | `held_entries_panel.dart` | « Saisies en attente de paiement » (Reglages) | ME-02, MS-03, MS-06 |
-| `purge_notice.dart` | `PurgeNoticeBanner` : preavis de suppression, accuse au premier affichage effectif ; `pendingPurgeNoticeProvider` (null tant que la source n'existe pas, Q-MOBFIN-E01) | ME-04, D-11 point 10 |
+| `purge_notice.dart` | `PurgeNoticeBanner` : preavis de suppression, source `purgeNoticeProvider` (MS-09, `PurgeNoticeView`), mise en page de la maquette MobilePreavis (« Pas avant le {date}. »), accuse une fois par passe au premier affichage effectif (file hors ligne : socle) | ME-04, D-11 point 10 |
 | `account_profile.dart` | champs `has_password`, `phone_verified`, `email_verified`, `email` de `GET /v1/me` (en ligne) en attendant `AppSession` | ME-03, MOB-MDP-01 |
 | `account_security.dart` | textes des `AuthResult`, `PasswordField`, section Connexion des Reglages (creer / changer le mot de passe, ajouter l'adresse), « Mot de passe oublie » (page web) | MOB-MDP-01, D-13 |
 | `access_strings.dart` | catalogue fr/en de ces ecrans (`context.trM`), parite testee par `test/widgets/access_strings_test.dart` | i18n |

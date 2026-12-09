@@ -21,6 +21,7 @@ import 'package:recallfarm/features/subscription/subscription_screen.dart';
 import 'access_read_only_test.dart' show kTrialState;
 import 'harness.dart';
 import 'subscription_test.dart' show plansBody;
+import 'usage_events_test.dart' show optedIn, recorded;
 
 /// `GET /v1/plans` after the trial (contract 0.4.0): Decouverte is no longer listed, `trial` is the country's offer.
 Map<String, dynamic> plansWithTrial({bool trial = true}) {
@@ -208,8 +209,7 @@ void main() {
       final client = FakeTrialClient(const [TrialStarted(created: true, entitlements: {})]);
       await pumpE50(t, e50Rig(online: false, client: client));
       expect(ctaButton(t), isNull, reason: 'offline: no active PillButton, the inactive outline only');
-      await t.tap(find.text(kCta).first, warnIfMissed: false);
-      await t.pump();
+      expect(find.text(kCta), findsNothing);
       expect(find.text('Il faut du réseau pour démarrer l\'essai'), findsOneWidget);
       expect(client.calls, 0);
     });
@@ -252,14 +252,27 @@ void main() {
       expect(rig.api.count('GET', '/me'), 0);
     });
 
-    testWidgets('offline: readable inactive button with its reason as semantics hint', (t) async {
+    testWidgets('offline: no fake button, the reason is a status text', (t) async {
       final handle = t.ensureSemantics();
       await pumpE50(t, e50Rig(online: false, client: FakeTrialClient(const [TrialAlreadyUsed()])));
-      expect(find.byIcon(Icons.wifi_off_rounded), findsOneWidget);
-      expect(find.bySemanticsLabel(kCta), findsOneWidget);
-      final node = t.getSemantics(find.bySemanticsLabel(kCta));
-      expect(node.hint, "Il faut du réseau pour démarrer l'essai");
+      expect(find.byIcon(Icons.wifi_off_rounded), findsNothing);
+      expect(find.text(kCta), findsNothing);
+      expect(find.text("Il faut du réseau pour démarrer l'essai"), findsOneWidget);
       handle.dispose();
+    });
+
+    testWidgets('ME-05: 201 emits subscription_started {trial: true} once', (t) async {
+      final rig = optedIn(e50Rig(client: FakeTrialClient(const [TrialStarted(created: true, entitlements: {})])));
+      await pumpE50(t, rig);
+      await tapCta(t);
+      expect(recorded(rig).where((e) => e.startsWith('subscription_started')), ['subscription_started {"trial":true}']);
+    });
+
+    testWidgets('ME-05: 200 (trial already running) emits nothing', (t) async {
+      final rig200 = optedIn(e50Rig(client: FakeTrialClient(const [TrialStarted(created: false, entitlements: {})])));
+      await pumpE50(t, rig200);
+      await tapCta(t);
+      expect(recorded(rig200).where((e) => e.startsWith('subscription_started')), isEmpty);
     });
 
     testWidgets('read-only banner (E10) carries the button for an account without trial nor subscription', (t) async {
