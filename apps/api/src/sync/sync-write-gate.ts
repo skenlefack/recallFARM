@@ -242,16 +242,23 @@ export class SyncWriteGate {
   }
 
   async check(ch: GateChange): Promise<GateVerdict> {
-    const verdict = await this.decideChange(ch);
-    if (verdict.kind === 'held' && HELD_PARENTS.includes(ch.entity)) this.heldIds.set(ch.id, verdict.entry.error);
+    const { verdict, unwritten } = await this.decideChange(ch);
+    // Only a parent with no row yet is remembered: an EXISTING farm or batch held (e.g. renamed in read-only) is still there for its children, which
+    // are decided on their own (an act closing a reminder of that batch stays rappel_fait).
+    if (verdict.kind === 'held' && unwritten && HELD_PARENTS.includes(ch.entity)) this.heldIds.set(ch.id, verdict.entry.error);
     return verdict;
   }
 
-  private async decideChange(ch: GateChange): Promise<GateVerdict> {
+  /** The verdict, and whether the row of the change does not exist yet (`unwritten`): a new row, or a child of a parent held unwritten. */
+  private async decideChange(ch: GateChange): Promise<{ verdict: GateVerdict; unwritten: boolean }> {
     for (const ref of [ch.data?.farm_id, ch.data?.subject_id]) {
-      if (typeof ref === 'string' && this.heldIds.has(ref)) return { kind: 'held', entry: { id: ch.id, entity: ch.entity, error: this.heldIds.get(ref) } };
+      if (typeof ref === 'string' && this.heldIds.has(ref)) return { verdict: { kind: 'held', entry: { id: ch.id, entity: ch.entity, error: this.heldIds.get(ref) } }, unwritten: true };
     }
     const existing = await this.existing(ch);
+    return { verdict: await this.decideRow(ch, existing), unwritten: existing === null };
+  }
+
+  private async decideRow(ch: GateChange, existing: Record<string, unknown> | null): Promise<GateVerdict> {
     const refs = changeRefs(ch.entity, ch.op, existing, ch.data);
     const resolved = await this.targets(refs);
     if (!resolved?.targets.length) return { kind: 'pass' };
