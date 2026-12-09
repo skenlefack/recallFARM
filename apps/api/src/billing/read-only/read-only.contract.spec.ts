@@ -98,8 +98,11 @@ describe('the code lists and the contract x-read-only-policy (write_inventory)',
     expect(policy.allowed_actions.map((a) => a.action)).toEqual([...READ_ONLY_ACTIONS]);
   });
 
-  it('PATCH /v1/me is exempt for language and name only: any other field (country, default_currency), or an extra one, leaves the exception', () => {
+  it('PATCH /v1/me is exempt for language, name and analytics_opt_out (BB-07) only: any other field (country, default_currency), or an extra one, leaves the exception', () => {
     expect(isExempt('PATCH', '/v1/me', { language: 'en' })).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', { analytics_opt_out: true })).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', { analytics_opt_out: false, language: 'fr' })).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', { analytics_opt_out: true, country: 'SN' })).toBe(false);
     expect(isExempt('PATCH', '/v1/me', { name: 'A', language: 'fr' })).toBe(true);
     expect(isExempt('PATCH', '/v1/me', {})).toBe(true);
     expect(isExempt('PATCH', '/v1/me', { country: 'SN' })).toBe(false);

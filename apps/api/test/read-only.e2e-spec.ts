@@ -182,10 +182,13 @@ describe('TRIAL_ENFORCEMENT=on: refused by default, by farm', () => {
     expect(mk.body.error?.details?.rule).not.toBe('SUB-READ-ONLY');
   });
 
-  it('PATCH /v1/me: language and name pass in read-only mode, country and default_currency are refused (403 SUB-READ-ONLY); alerts ack and resolve pass', async () => {
+  it('PATCH /v1/me: language, name and analytics_opt_out (BB-07) pass in read-only mode, country and default_currency are refused (403 SUB-READ-ONLY); alerts ack and resolve pass', async () => {
     const w = await s.login(phone());
     enforce('on');
     expect((await s.http.patch('/v1/me').set(as(w)).send({ language: 'en', name: 'Awa' })).status).toBe(200);
+    expect((await s.http.patch('/v1/me').set(as(w)).send({ analytics_opt_out: true })).status).toBe(200);
+    expect((await s.db.query(`SELECT analytics_opt_out FROM users WHERE id = $1`, [w.id])).rows[0].analytics_opt_out).toBe(true);
+    refused(await s.http.patch('/v1/me').set(as(w)).send({ analytics_opt_out: false, country: 'SN' }), 'compte', 'aucun_droit');
     refused(await s.http.patch('/v1/me').set(as(w)).send({ country: 'SN' }), 'compte', 'aucun_droit');
     refused(await s.http.patch('/v1/me').set(as(w)).send({ default_currency: 'XOF' }), 'compte', 'aucun_droit');
     refused(await s.http.patch('/v1/me').set(as(w)).send({ language: 'fr', country: 'SN' }), 'compte', 'aucun_droit');

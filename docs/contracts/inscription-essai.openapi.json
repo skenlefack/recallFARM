@@ -1252,10 +1252,11 @@
       {
         "method": "PATCH",
         "path": "/v1/me",
-        "why": "profil : seuls les champs language et name passent en lecture seule ; country et default_currency sont refuses (403 SUB-READ-ONLY) : le pays d'un compte du site est deduit de l'indicatif, il ne se change pas pour contourner un pack",
+        "why": "profil : seuls les champs language, name et analytics_opt_out (desinscription de la mesure d'usage, EF-ANA-01, BB-07) passent en lecture seule ; country et default_currency sont refuses (403 SUB-READ-ONLY) : le pays d'un compte du site est deduit de l'indicatif, il ne se change pas pour contourner un pack",
         "fields": [
           "language",
-          "name"
+          "name",
+          "analytics_opt_out"
         ]
       },
       {
@@ -1330,8 +1331,7 @@
       }
     ],
     "future_allowed": [
-      "PUT /v1/me/notification-preferences (desabonnement des messages toujours possible, route a creer)",
-      "PATCH /v1/me champ analytics_opt_out (desinscription de la mesure d'usage, EF-ANA-01 ; docs/contracts/analytique-usage.openapi.json) : rejoint fields de l'exception PATCH /v1/me dans le commit de BB-07, avec read-only.constants.ts"
+      "PUT /v1/me/notification-preferences (desabonnement des messages toujours possible, route a creer)"
     ],
     "allowed_actions": [
       {

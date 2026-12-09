@@ -71,6 +71,8 @@
   (`rights_until` = fin de l'essai) ; journal `droits_retires` avec `grace_after` NULL.
 
 ### Modifie
+- BB-07 : lecture seule, l'exception `PATCH /v1/me` couvre `language`, `name` ET `analytics_opt_out` (desinscription de la mesure d'usage, EF-ANA-01) :
+  `read-only.constants.ts` et `x-read-only-policy.allowed_writes` du fragment ; l'entree est retiree de `future_allowed`.
 - BB-06 (b) : commentaires de `trial.service.ts` alignes sur `x-trial-start.eligibility` 0.5.0 (cinq conditions numerotees). Aucun changement de comportement.
 - BB-06 (c) : `/v1/ingest/` hors politique de lecture seule (amendement d'ADR-018, Q-V3-04) : le drapeau `ingest` sort de `READ_ONLY_COVERAGE` et ne bloque plus
   `TRIAL_ENFORCEMENT=on`. Nouveaux `COVERAGE_ENTRY` (prefixe de chaque canal) et `OUT_OF_POLICY_WITHOUT_ENTRY` ; `read-only.coverage.spec.ts` lie le registre a

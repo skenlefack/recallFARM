@@ -29,7 +29,7 @@ export const ALLOWED_WRITES: readonly RouteRule[] = [
   { method: 'POST', path: '/v1/auth/otp/verify', why: 'connexion' },
   { method: 'POST', path: '/v1/auth/refresh', why: 'session' },
   { method: 'POST', path: '/v1/auth/logout', why: 'session' },
-  { method: 'PATCH', path: '/v1/me', why: 'profil : seuls language et name ; country et default_currency sont refuses (403 SUB-READ-ONLY)', fields: ['language', 'name'] },
+  { method: 'PATCH', path: '/v1/me', why: 'profil : seuls language, name et analytics_opt_out (desinscription de la mesure d usage, EF-ANA-01, BB-07) ; country et default_currency sont refuses (403 SUB-READ-ONLY)', fields: ['language', 'name', 'analytics_opt_out'] },
   { method: 'POST', path: '/v1/me/consents', why: "retrait d'un consentement toujours possible (loi 2024/017, EF-CON-02)" },
   { method: 'POST', path: '/v1/me/export', why: 'export des donnees (D-11, EF-CON-03)' },
   { method: 'POST', path: '/v1/exports', why: 'export des donnees (D-11)' },
