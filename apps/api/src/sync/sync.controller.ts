@@ -43,10 +43,29 @@ export class RejectedDto {
   @ApiProperty({ type: 'object', additionalProperties: true }) error: Record<string, unknown>;
 }
 
+/** Contract SyncHeldEntryView (inscription-essai 0.5.0). */
+export class HeldDto {
+  @ApiProperty({ format: 'uuid' }) id: string;
+  @ApiProperty({ example: 'daily_logs' }) entity: string;
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: true,
+    description:
+      "Objet `error` de ReadOnlyErrorView : `code` PLAN_REQUIRED, `message`, `details` { `rule` : SUB-READ-ONLY, `reason` (essai_termine, abonnement_termine, aucun_droit), `read_only_since` (date-heure UTC ou null), `scope` (ferme, organisation, compte), `required_plan` }.",
+  })
+  error: Record<string, unknown>;
+}
+
 export class PushResultDto {
   @ApiProperty({ type: [AppliedDto] }) applied: AppliedDto[];
   @ApiProperty({ type: [ConflictDto] }) conflicts: ConflictDto[];
   @ApiProperty({ type: [RejectedDto] }) rejected: RejectedDto[];
+  @ApiProperty({
+    type: [HeldDto],
+    description:
+      "Changements retenus parce que la ferme visée (son propriétaire ou son organisation ; pour une ferme nouvelle : son organisation, sinon le compte) est en lecture seule (D-11 point 4) : ni appliqués ni rejetés, aucun accusé enregistré. L'appareil les garde dans sa file sans compter de tentative, les compte comme traités et les renvoie quand les droits changent (paiement, essai). Toujours vide quand TRIAL_ENFORCEMENT=off. Le push est toujours un rejeu : un changement est appliqué si l'heure du serveur à la réception est antérieure à read_only_since + sync_drain_hours (pack entitlement_policy). Confirmation de rappel (rappel_fait) : un health_events nouveau dont protocol_step ferme une étape due ou en retard du moteur de rappels pour ce sujet (même maladie, même protocole) est appliqué et son rappel confirmé (confirmed_via = sync) ; le même identifiant déjà enregistré par POST /reminders/{id}/confirm est acquitté sans effet ; tout autre changement de la ferme est retenu. Une seule lecture des droits par ferme distincte du lot.",
+  })
+  held: HeldDto[];
   @ApiProperty() server_version: number;
 }
 

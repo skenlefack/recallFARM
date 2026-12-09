@@ -210,6 +210,19 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
     statements (counted apart in `lease_roundtrips_total`) were 15.0 on main and 9.97 with grouped receipts; with one receipt and one row read per change
     they are 10.84 (200 changes; `roundtrips_per_change` in the bench output; 8.8 for an expense, 13 for a daily log, 17 for a health event). This is **measured and documented, not a blocking threshold**: set
     `SYNC_BENCH_MAX_RT` to make the bench fail above a value (the architect decides the value, proposal 11 or 12; the previous ceiling of 10 is no longer met, see Q-SYNC-02).
+- **Read-only per change (P1.4 BE-03, D-11 points 4 and 6, contract `inscription-essai` 0.5.0).** `/sync/push` is exempt from the global `ReadOnlyGuard`
+  (`SERVICE_LEVEL`) and decides each change in `sync/sync-write-gate.ts` (one `SyncWriteGate` per push, created only when `TRIAL_ENFORCEMENT=on`: off = no
+  read, push unchanged). Target of a change: the farm of the existing row, the farm of the subject (acts, daily logs), the `farm_id` of the change for the
+  other rows, the organisation of a new farm (member only), else the account; a target the actor cannot reach is left to the service (403/404, never `held`).
+  One `ReadOnlyPolicy.decide` per distinct target and action for the whole push, at the server time of the reception, always as a replay
+  (`sync_drain_hours` window after `read_only_since`). Refused -> `held[]` (`SyncHeldEntryView`: `id`, `entity`, `error` of ReadOnlyErrorView): nothing
+  written, no receipt, no transaction slot; the same change is applied after payment. `rappel_fait`: a NEW `health_events` whose `protocol_step` is a step
+  due or late of the reminder engine for its subject (same disease and protocol when named; no `consume_stock`) is applied and the open reminder row of the
+  step is confirmed with `confirmed_via = 'sync'` in the same transaction; the same id already recorded by `POST /reminders/{id}/confirm` is acknowledged
+  without effect. `READ_ONLY_COVERAGE.sync_push = true`. Proof: `src/sync/sync-write-gate.spec.ts`, `test/sync-held.e2e-spec.ts`.
+  Cost (measured 2026-12-09, 50 changes): the rows of a segment are read ahead in one query per entity and subjects once per push, so the gate adds a
+  constant number of SQL round trips (applied push: 306 without the gate, 312 with it; held push: 8 in all); p95 of a held push 404 ms on a Windows +
+  Docker Desktop box where a parameterized query costs ~45 ms (an applied 50-change push takes ~9.5 s there with or without the gate).
     **With one transaction per change (Q-SYNC-01)**, same machine and same run: 10.86 before, **11.06** after (200 changes; expense 8.8 and journal 13 unchanged,
     health event 17 -> 19: the BEGIN/COMMIT of the change). Within the ~13 budget set by the orchestrator.
     **P0 sync-api (Q-SYNC-03, budget serveur <= 11 ms par changement)**: statements per change without the lease 11.04 -> **7.99** (expense and sale 8.8 -> 5.8, daily log 13 -> 9;
