@@ -14,6 +14,10 @@
   passe hache et Postmark (Etats-Unis) ; T-07 « evenements pseudonymises » ; nouveaux T-13 (empreintes d'essai, 24 mois apres suppression), T-14
   (journal des e-mails : 90 jours, avis de preavis 12 mois, lien des avis de compte garde), T-15 (passes de purge : aucune purge automatique, duree
   a fixer), T-16 (demandes d'inscription, 24 heures). Spec : durees liees aux constantes de `retention.service.ts`.
+- **C25** (ADR-022) : `accounts:set-email` (`users/set-email.ts`) remet `email_verified_at` a NULL quand l'adresse change (meme requete) ; audit
+  `proof_cleared: true`. `users/set-email.ts` ajoute aux ecrivains admis par `email-proof-writers.spec.ts` (il n'ecrit que NULL).
+- **Mineur** : `AnalyticsService.ingest` supprime (inutilise) : l'unique implementation est `POST /v1/analytics/events` ; la classe vide reste
+  declaree dans `modules.ts` (retrait demande dans requests.md).
 
 ## Non publie — P1.4 vague 3, MP-06 global.core 1.4.0 (branche feat/P1.4-v3-moteurs)
 

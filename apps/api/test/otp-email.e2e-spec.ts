@@ -114,7 +114,17 @@ describe('accounts:set-email', () => {
     expect(o).toMatchObject({ status: 'updated', email_masked: 'a***@e***.cm', previous_masked: null });
     expect((await sql('SELECT email FROM users WHERE phone = $1', [ADMIN]))[0].email).toBe('admin.rf@exemple-ferme.cm');
     const audit = await sql("SELECT action, actor_id, actor_role, diff FROM audit_log WHERE entity = 'users' AND entity_id = $1 AND diff->>'source' = 'accounts:set-email'", [o.user_id]);
-    expect(audit).toEqual([{ action: 'update', actor_id: null, actor_role: 'exploitation', diff: { field: 'email', replaced: false, source: 'accounts:set-email', operator: 'e2e-ops' } }]);
+    expect(audit).toEqual([{ action: 'update', actor_id: null, actor_role: 'exploitation', diff: { field: 'email', replaced: false, proof_cleared: true, source: 'accounts:set-email', operator: 'e2e-ops' } }]);
+  });
+
+  it('C25 (ADR-022) : changer une adresse PROUVEE remet email_verified_at a NULL (la preuve appartenait a l ancienne adresse)', async () => {
+    await sql('UPDATE users SET email_verified_at = now() WHERE phone = $1', [ADMIN]);
+    const o = await setEmail(ADMIN, 'autre.adresse@exemple-ferme.cm', true);
+    expect(o).toMatchObject({ status: 'updated', previous_masked: 'a***@e***.cm' });
+    expect(await sql('SELECT email, email_verified_at FROM users WHERE phone = $1', [ADMIN])).toEqual([{ email: 'autre.adresse@exemple-ferme.cm', email_verified_at: null }]);
+    // Back to the state of the other tests (ADDRESS, not proven).
+    await setEmail(ADMIN, ADDRESS, true);
+    expect(await sql('SELECT email, email_verified_at FROM users WHERE phone = $1', [ADMIN])).toEqual([{ email: ADDRESS.toLowerCase(), email_verified_at: null }]);
   });
 
   it('adresse deja prise (autre casse) : refus email_taken, rien ecrit', async () => {
