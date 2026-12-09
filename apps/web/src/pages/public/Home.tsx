@@ -28,7 +28,7 @@ function Price({ plans, currency, code, period, loading }: { plans: Plan[] | und
 
 function Pricing() {
   const [period, setPeriod] = useState<Period>('monthly');
-  const q = useQuery({ queryKey: ['plans', 'CM'], queryFn: () => api.plans('CM'), select: (x) => ({ plans: listOf(x), currency: Array.isArray(x) ? undefined : x.currency, trial: Array.isArray(x) ? undefined : x.trial }), retry: 1, staleTime: 3_600_000 });
+  const q = useQuery({ queryKey: ['plans', 'default'], queryFn: () => api.plans(), select: (x) => ({ plans: listOf(x), currency: Array.isArray(x) ? undefined : x.currency, trial: Array.isArray(x) ? undefined : x.trial }), retry: 1, staleTime: 3_600_000 });
   const plans = q.isError ? undefined : q.data?.plans;
   const currency = q.isError ? undefined : q.data?.currency;
   const loading = q.isLoading;
