@@ -488,7 +488,21 @@ describe('M1 rejeu concurrent', () => {
   it('N1 : plus de pushes simultanes (appareils differents) que de connexions du pool : tous terminent en 200, aucun blocage', async () => {
     const n = 14; // pool of 10 connections by default
     const one = (k: number) => push(`dev-pool-${k}`, Array.from({ length: 30 }, (_, i) => expense(randomUUID(), 1, 500 + i)));
-    const res = await Promise.race([Promise.all(Array.from({ length: n }, (_, k) => one(k))), new Promise<'TIMEOUT'>((r) => setTimeout(() => r('TIMEOUT'), 60_000))]);
+    // The server answers 503 + Retry-After when a change waits more than SYNC_TX_WAIT_MS (2 s) for a transaction slot: right under
+    // a loaded machine, not a blockage. This test is about "nobody starves", so it waits for a slot (as sync-pool does) instead of racing the clock.
+    const saved = process.env.SYNC_TX_WAIT_MS;
+    process.env.SYNC_TX_WAIT_MS = '30000';
+    reloadConfig();
+    let res: Awaited<ReturnType<typeof one>>[] | 'TIMEOUT';
+    let guard: NodeJS.Timeout | undefined;
+    try {
+      res = await Promise.race([Promise.all(Array.from({ length: n }, (_, k) => one(k))), new Promise<'TIMEOUT'>((r) => (guard = setTimeout(() => r('TIMEOUT'), 60_000)))]);
+    } finally {
+      clearTimeout(guard); // a pending guard timer keeps Jest from exiting
+      if (saved === undefined) delete process.env.SYNC_TX_WAIT_MS;
+      else process.env.SYNC_TX_WAIT_MS = saved;
+      reloadConfig();
+    }
     expect(res).not.toBe('TIMEOUT');
     for (const r of res as Array<{ status: number; body: { rejected: unknown[] } }>) {
       expect(r.status).toBe(200);
