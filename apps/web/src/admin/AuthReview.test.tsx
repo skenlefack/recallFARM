@@ -8,6 +8,7 @@ import { session } from '../api/session';
 import { devLinkHref } from '../lib/devLink';
 import { captureLinkTokenAtBoot, forgetFragmentToken, RESET_PATH } from '../lib/fragmentToken';
 import { setLocale } from '../lib/i18n';
+import { rememberResetOrigin } from '../lib/resetOrigin';
 import { mockTransport } from '../mocks/server';
 import ResetPassword from '../pages/public/ResetPassword';
 import { renderApp } from '../test/utils';
@@ -34,6 +35,7 @@ afterEach(() => {
 
 describe('M1 : une reinitialisation reussie vide la session locale', () => {
   it('session ouverte -> reinitialisation -> ecran de connexion avec le message, session vide', async () => {
+    rememberResetOrigin('admin');
     spy('/v1/auth/password/reset', () => json(200, { status: 'mot_de_passe_change' }));
     session.setTokens('mock-at.u-aicha.1', 'mock-rt.u-aicha.1', 'login');
     window.history.replaceState(null, '', `${RESET_PATH}#t=${TOKEN}`);
