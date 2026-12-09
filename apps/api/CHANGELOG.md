@@ -114,6 +114,8 @@
   `CurrentSubscriptionV2View.country`) ; absent seulement pour un compte introuvable. `openapi.json` regenere (une propriete optionnelle).
 
 ### Corrige
+- F-1 : budget SMS du preavis de purge compte en SEGMENTS partout : l'usage du jour additionne les segments des corps journalises (1 pour un corps efface),
+  comme la decrementation de la passe.
 - MAJ-4 (revue globale, famine des passes bornees) : le preavis de purge ne selectionne plus que les items ayant un canal ELIGIBLE, non horodate et
   avec du budget (regles de `purge-notice.rules.ts` repliquees en SQL : `SMS_ELIGIBLE_SQL`, `EMAIL_ELIGIBLE_SQL`) ; `app_only` est un decompte a part.
   Les avis de lecture seule filtrent l'adresse utilisable en SQL et avancent par curseur (`account-notices:read-only:cursor`, ordre des id, retour au

@@ -9,11 +9,11 @@ import { PurgeNoticeSender } from './purge-notice.sender';
 const NOW = new Date('2026-12-16T09:00:00Z');
 const user = { phone: '+237690000001', phone_verified_at: NOW, email: 'eleveur@exemple.cm', email_verified_at: NOW, created_at: NOW, locale: null, country: 'CM', bounced: false };
 
-function setup(o: { user?: Record<string, unknown> | null; sms?: string | undefined; email?: { subject: string; text: string } | undefined } = {}) {
+function setup(o: { user?: Record<string, unknown> | null; sms?: string | undefined; email?: { subject: string; text: string } | undefined; smsToday?: Array<string | null> } = {}) {
   const writes: string[] = [];
   const query = jest.fn(async (sql: string): Promise<unknown[]> => {
     if (/SELECT status FROM account_purge_runs/.test(sql)) return [{ status: 'preavis' }];
-    if (/GROUP BY channel/.test(sql)) return [{ channel: 'email', n: '5' }];
+    if (/AS used_today/.test(sql)) return [...Array.from({ length: 5 }, () => ({ channel: 'email', body: null })), ...(o.smsToday ?? []).map((body) => ({ channel: 'sms', body }))];
     if (/SELECT i\.id FROM account_purge_items/.test(sql)) return [{ id: 'i1' }];
     if (/SELECT count\(\*\) AS n FROM account_purge_items i JOIN users/.test(sql)) return [{ n: o.user === null ? '1' : '0' }];
     if (/FOR UPDATE OF i/.test(sql)) return [{ user_id: 'u1', notice_sms_at: null, notice_email_at: null }];
@@ -84,6 +84,12 @@ describe('PurgeNoticeSender branches', () => {
     expect((await t.call()).sms.sent).toBe(1);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('2 segments'));
     expect((await setup({ sms: long }).call({ sms_daily_cap: 1 })).sms.budget_reached).toBe(1);
+  });
+
+  it('F-1: the SMS budget counts SEGMENTS everywhere: an SMS of 2 segments journaled today (and one without body, purged: 1) use 3 of the cap', async () => {
+    const today = ['x'.repeat(200), null];
+    expect((await setup({ smsToday: today }).call({ sms_daily_cap: 3 })).sms.budget_reached).toBe(1);
+    expect((await setup({ smsToday: today }).call({ sms_daily_cap: 4 })).sms.sent).toBe(1);
   });
 
   it('the e-mail budget counts the notices already journaled today (5 here): a cap of 5 leaves none', async () => {

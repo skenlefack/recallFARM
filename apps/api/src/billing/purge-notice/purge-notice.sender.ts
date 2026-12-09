@@ -133,15 +133,23 @@ export class PurgeNoticeSender {
     return report;
   }
 
-  /** Messages of the notice journaled today (local midnight of the deployment): SMS counted in rows (one segment each, sms_length m4), e-mails in rows. */
+  /**
+   * What the notice used today (local midnight of the deployment), in the units of the caps: SMS in SEGMENTS (F-1: the same unit as the decrement of the
+   * pass; a body already erased counts one segment, the template fits in one, sms_length m4), e-mails in messages.
+   */
   private async usedToday(now: Date): Promise<{ sms: number; email: number }> {
     const since = zoneStartUtc(dateIn(now, deploymentZone()), deploymentZone());
-    const rows: Array<{ channel: string; n: string }> = await this.db.query(
-      `SELECT channel, count(*) AS n FROM outbound_messages WHERE template_code IN ($1, $2) AND queued_at >= $3 GROUP BY channel`,
+    const rows: Array<{ channel: string; body: string | null }> = await this.db.query(
+      `SELECT channel, body, 1 AS used_today FROM outbound_messages WHERE template_code IN ($1, $2) AND queued_at >= $3`,
       [PURGE_NOTICE_SMS, PURGE_NOTICE_EMAIL, since],
     );
-    const n = (c: string) => Number(rows.find((r) => r.channel === c)?.n ?? 0);
-    return { sms: n('sms'), email: n('email') };
+    let sms = 0;
+    let email = 0;
+    for (const r of rows) {
+      if (r.channel === 'sms') sms += r.body ? smsSegments(r.body) : 1;
+      else if (r.channel === 'email') email += 1;
+    }
+    return { sms, email };
   }
 
   /** One item, in its transaction: what each channel did (absent: already timestamped, nothing to do). */
