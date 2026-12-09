@@ -12,6 +12,8 @@ import { undoThrough } from './migration-steps';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const NAME = 'OutboundMessagesEmailRecipient1761500000030';
+/** Migrations executed after 030 (undone and replayed with it by `undoThrough`); each has its own up/down/up test. */
+const LATER = ['PurgeNoticeChannels1761500000031'];
 let db: Client;
 let ds: DataSource;
 const one = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).rows[0];
@@ -67,7 +69,7 @@ describe('migration 030 OutboundMessagesEmailRecipient', () => {
     const noPhone = await row('email', null);
     const noPhone2 = await row('email', null);
     for (let cycle = 1; cycle <= 2; cycle++) {
-      expect(await undoThrough(ds, NAME)).toEqual([NAME]);
+      expect(await undoThrough(ds, NAME)).toEqual([NAME, ...LATER]);
       expect(await nullable()).toBe('NO');
       expect(await phoneOf(sms)).toBe('+237690000001');
       expect(await phoneOf(oldEmail)).toBe('+237690000002');
@@ -75,7 +77,7 @@ describe('migration 030 OutboundMessagesEmailRecipient', () => {
       expect(await phoneOf(noPhone2)).toBe('***');
       expect((await one(`SELECT count(*)::int AS n FROM ${OUTBOUND_EMAIL_PHONE_COPY}`)).n).toBe(2);
       expect(await code(db.query(`INSERT INTO outbound_messages (recipient_phone, channel, template_code) VALUES (NULL, 'email', 'x')`))).toBe('23502'); // NOT NULL again
-      expect(await rerun()).toEqual([NAME]);
+      expect(await rerun()).toEqual([NAME, ...LATER]);
       expect(await nullable()).toBe('YES');
       expect(await phoneOf(sms)).toBe('+237690000001');
       expect(await phoneOf(oldEmail)).toBe('+237690000002');
@@ -90,6 +92,7 @@ describe('migration 030 OutboundMessagesEmailRecipient', () => {
 
   it('a down finding the copy already there refuses and changes nothing', async () => {
     const noPhone = await row('email', null);
+    await ds.undoLastMigration({ transaction: 'each' }); // the later migrations first: 030 must be the last one executed for this check
     await db.query(`CREATE SCHEMA IF NOT EXISTS ${OUTBOUND_BACKUP_SCHEMA}`);
     await db.query(`CREATE TABLE ${OUTBOUND_EMAIL_PHONE_COPY} (id uuid)`);
     await expect(ds.undoLastMigration({ transaction: 'each' })).rejects.toThrow(/existe deja/);
@@ -97,6 +100,7 @@ describe('migration 030 OutboundMessagesEmailRecipient', () => {
     expect(await phoneOf(noPhone)).toBeNull();
     expect((await db.query(`SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 1`)).rows[0].name).toBe(NAME);
     await db.query(`DROP SCHEMA ${OUTBOUND_BACKUP_SCHEMA} CASCADE`);
+    expect(await rerun()).toEqual(LATER);
     await db.query(`DELETE FROM outbound_messages`);
   });
 

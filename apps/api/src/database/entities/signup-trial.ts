@@ -117,6 +117,10 @@ export class AccountPurgeItem {
   @Column('text', { default: 'a_traiter' }) status: string;
   @Column('text', { nullable: true }) reason: string | null;
   @Column('timestamptz', { nullable: true }) notice_sent_at: Date | null;
+  /** Per-channel notice timestamps (migration 031, DI-04): a resumed pass sends only the eligible channels without one. */
+  @Column('timestamptz', { nullable: true }) notice_sms_at: Date | null;
+  @Column('timestamptz', { nullable: true }) notice_email_at: Date | null;
+  @Column('timestamptz', { nullable: true }) notice_app_at: Date | null;
   @Column('timestamptz', { nullable: true }) processed_at: Date | null;
   @CreateDateColumn({ type: 'timestamptz' }) created_at: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at: Date;

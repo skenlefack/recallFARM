@@ -1,5 +1,16 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 3, DI-04 migration 031 (branche feat/P1.4-v3-donnees-migrations)
+
+### A verifier avant la mise a jour
+- Migration `1761500000031` (`PurgeNoticeChannels`) : `account_purge_items.notice_sms_at`, `notice_email_at`, `notice_app_at` (timestamptz NULL). Aucune donnee modifiee ;
+  `notice_sent_at` et son index inchanges. Aucun index nouveau (lecture par `run_id`/`user_id`, deja indexes par 027).
+
+### Retour
+- Le down copie (id, trois horodatages) des seuls items horodates vers `rf_backup_trial.account_purge_items_notice` (rien n'est cree s'il n'y en a aucun), puis supprime les colonnes ;
+  il refuse si la copie existe deja. Le up suivant remet les horodatages pour les id encore presents (un horodatage deja ecrit est garde) puis supprime la copie.
+- Entite `AccountPurgeItem` : trois colonnes.
+
 ## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
 
 ### A verifier avant la mise a jour
