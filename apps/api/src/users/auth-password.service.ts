@@ -46,9 +46,11 @@ interface AccountRow {
   account_status: string;
   password_hash: string | null;
   phone_verified_at: Date | null;
+  email_verified_at: Date | null;
+  created_at: Date;
 }
 
-const COLUMNS = `id, phone, email, locale, country, account_status, password_hash, phone_verified_at`;
+const COLUMNS = `id, phone, email, locale, country, account_status, password_hash, phone_verified_at, email_verified_at, created_at`;
 const INACTIVE = ['cloture', 'suspendu'];
 
 const invalidCredentials = () =>
@@ -90,21 +92,24 @@ export class AuthPasswordService {
 
   /**
    * POST /auth/login. Les limites sont lues AVANT le hachage. Echec (identifiant inconnu, mot de passe faux, compte sans mot de passe) :
-   * meme 401. Seul un mot de passe juste revele un etat : 403 AUTH-ACCOUNT-INACTIVE ou AUTH-EMAIL-UNVERIFIED (numero non prouve).
+   * meme 401. Seul un mot de passe juste revele un etat : 403 AUTH-ACCOUNT-INACTIVE ou AUTH-EMAIL-UNVERIFIED (ni numero ni adresse prouves,
+   * ou inscription en attente). Un compte du site (adresse prouvee, numero non prouve) se connecte : email_verified_at OU phone_verified_at.
    */
   async login(identifier: string, password: string, ip?: string) {
     const id = parseIdentifier(identifier);
     const key = subjectKey(id.value);
     await this.limits.assertLoginAllowed(key, ip);
     const user = await this.find(id);
+    // Un seul calcul scrypt dans tous les cas : le haché du compte, sinon le haché factice. JAMAIS le haché d'une demande d'inscription en attente
+    // (B2) : sinon register(identifiant d'autrui, P) puis login(identifiant, P) dirait si l'identifiant a deja un compte.
     const verdict = await this.hasher.verify(password, user?.password_hash ?? null);
     if (!user || !verdict.ok) {
       await this.limits.registerLoginFailure(key, ip);
       throw invalidCredentials();
     }
     if (INACTIVE.includes(user.account_status)) throw new AppError('FORBIDDEN', 'Compte inactif', { details: { rule: 'AUTH-ACCOUNT-INACTIVE' } });
-    // La preuve du numero (code, D-13) ou de l'adresse (phase 2) : sans elle un mot de passe ne suffit pas.
-    if (!user.phone_verified_at) {
+    // La preuve du numero (code) OU de l'adresse (lien) : sans l'une des deux un mot de passe ne suffit pas.
+    if (!user.phone_verified_at && !user.email_verified_at) {
       throw new AppError('FORBIDDEN', "Confirmez d'abord votre adresse e-mail avec le lien reçu.", { details: { rule: 'AUTH-EMAIL-UNVERIFIED' } });
     }
     // The hash computation is long: a reset or a change may have committed since the row was read. The session is opened only if the hash
@@ -148,7 +153,11 @@ export class AuthPasswordService {
     const { send: underLimits } = await this.limits.takeLinkRequest(subjectKey(id.value), ip);
     const user = await this.find(id);
     const deliverable = !(cfg.production && cfg.emailProvider !== 'connector') && publicAppBase() !== null;
-    const to = user && !INACTIVE.includes(user.account_status) && isEmailAddress(user.email) && deliverable ? user.email : null;
+    // Q-MDP-18 : adresse verifiee, OU compte d'avant l'inscription P1.4 (created_at < SIGNUP_CUTOVER_AT) tant que personne d'autre n'a prouve l'adresse
+    // (a cette preuve l'adresse est retiree du compte). Variable absente ou illisible : aucun compte « d'avant ».
+    const cutover = cfg.signupCutoverAt;
+    const eligible = !!user && (user.email_verified_at !== null || (cutover !== null && user.created_at.getTime() < cutover.getTime()));
+    const to = user && eligible && !INACTIVE.includes(user.account_status) && isEmailAddress(user.email) && deliverable ? user.email : null;
     const budget = await this.limits.takeEmailBudget(SIGNUP_LIMITS.email_daily_budget.limit, underLimits && to !== null);
     const send = underLimits && budget && to !== null;
     const { token, hash } = newLinkToken();
@@ -257,6 +266,27 @@ export class AuthPasswordService {
   }
 
   /**
+   * DELETE /me (EF-CON-04, BE-MDP-08a) : preuve de la demande de suppression. Un compte AVEC mot de passe le donne (obligatoire ; faux : 403
+   * AUTH-CURRENT-PASSWORD, comptes des echecs AUTH-L06, 5 / 15 min : 429) : un compte du site n'a pas de numero prouve, aucun code ne
+   * peut lui parvenir. Un compte SANS mot de passe (ancien compte par code) garde la preuve par code : `otp` est rendu, l'appelant la verifie.
+   */
+  async assertDeletionProof(user: AuthUser, dto: { password?: string }): Promise<'password' | 'otp'> {
+    await this.limits.assertAccountAllowed(user.id);
+    const rows: Array<{ password_hash: string | null }> = await this.ds.query(`SELECT password_hash FROM users WHERE id = $1 AND deleted_at IS NULL`, [user.id]);
+    if (!rows.length) throw Errors.unauthenticated();
+    if (!rows[0].password_hash) return 'otp';
+    // `== null` (revue A2) : `"password": null` vaut absence (422), jamais un calcul scrypt sur null (500).
+    if (dto.password == null) throw Errors.validation({ password: 'obligatoire : le compte a un mot de passe' });
+    const verdict = await this.hasher.verify(dto.password, rows[0].password_hash);
+    if (!verdict.ok) {
+      await this.limits.registerAccountFailure(user.id);
+      throw new AppError('FORBIDDEN', 'Mot de passe actuel incorrect.', { details: { rule: 'AUTH-CURRENT-PASSWORD' } });
+    }
+    await this.limits.clearAccountFailures(user.id);
+    return 'password';
+  }
+
+  /**
    * POST /me/password : changement (ancien mot de passe obligatoire) ou creation du premier mot de passe d'un ancien compte par code
    * (session de moins de 15 min). Echecs de l'ancien mot de passe : AUTH-L06. Rend une nouvelle paire pour l'appareil courant.
    */
@@ -266,7 +296,7 @@ export class AuthPasswordService {
     const account = rows[0];
     if (!account) throw Errors.unauthenticated();
     if (account.password_hash) {
-      if (dto.current_password === undefined) throw Errors.validation({ current_password: 'obligatoire : le compte a déjà un mot de passe' });
+      if (dto.current_password == null) throw Errors.validation({ current_password: 'obligatoire : le compte a déjà un mot de passe' });
       const verdict = await this.hasher.verify(dto.current_password, account.password_hash);
       if (!verdict.ok) {
         await this.limits.registerAccountFailure(user.id);

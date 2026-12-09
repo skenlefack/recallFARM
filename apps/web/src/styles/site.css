@@ -1405,3 +1405,14 @@
     }
   }
 }
+
+/* Carte d'essai (WEB-01) : meme gabarit que les autres formules ; a faire valider par UX-01 (Q-WEB-INS-05). */
+@layer pages {
+  .plan-trial .trial-price {
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 1.25;
+    min-height: 53px;
+  }
+}

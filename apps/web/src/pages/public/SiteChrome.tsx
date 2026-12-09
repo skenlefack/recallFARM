@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { LogoMark } from '../../components/Logo';
+import { t } from '../../lib/i18n';
 
 /** Anchors work from any public page: on "/" they scroll, elsewhere they navigate to "/#id". */
 function anchor(pathname: string, id: string) {
@@ -37,12 +38,12 @@ export function SiteHeader() {
           <a href={a('confiance')}>Normes et données</a>
         </div>
         <div className="nav-actions">
-          <Link to="/admin/login" className="nav-login">
+          <Link to="/connexion" className="nav-login">
             Se connecter
           </Link>
-          <a href={a('demarrer')} className="pill pill-lime nav-cta">
+          <Link to="/inscription" className="pill pill-lime nav-cta">
             Essayer gratuitement
-          </a>
+          </Link>
         </div>
       </nav>
     </header>
@@ -67,9 +68,9 @@ export function SiteFooter() {
         </nav>
         <nav className="footer-col" aria-labelledby="ft-res">
           <h2 id="ft-res">Ressources</h2>
-          <a href={a('confiance')}>Charte des données</a>
-          <a href={a('confiance')}>Fiches et audios</a>
-          <a href={a('demo')}>Devenir partenaire</a>
+          <Link to="/confidentialite">{t('footer.charter')}</Link>
+          <Link to="/conditions">{t('footer.terms')}</Link>
+          <Link to="/partenaires">{t('footer.partner')}</Link>
           <Link to="/verifier">Vérifier un certificat</Link>
         </nav>
         <div className="footer-col">

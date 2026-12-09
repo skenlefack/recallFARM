@@ -45,3 +45,11 @@ seule l'application mobile cree un compte (connexion par code SMS). Il n'existe 
 11. **Jamais supprimes, en lecture seule** (Q-ESSAI-14, Q-ESSAI-15) : les anciens clients dont l'abonnement est fini et
     les organisations inscrites sans abonnement.
 12. **Expediteur des e-mails** (Q-ESSAI-01) : no-reply@recallfarm.com (SPF et DKIM chez Postmark : tache OPS-01).
+13. **Confirmations du PO (2026-12-05, « C'est bon, continue »)** des hypotheses : Q-ESSAI-13 (l'essai finit a minuit
+    le 5e jour, donc 5 a 6 jours selon l'heure d'inscription), Q-ESSAI-21 (un compte Decouverte qui s'inscrit a l'essai
+    pendant le preavis recoit l'essai et garde ses donnees), Q-ESSAI-19 (sauvegarde d'avant suppression gardee 35 jours
+    puis detruite), Q-ESSAI-18 (un compte dont une ferme est partagee n'est pas supprime : lecture seule).
+14. **Postmark et transfert hors du Cameroun (SEC-01 C02, Q-ESSAI-24), PO 2026-12-05** : on garde Postmark ; le PO
+    demande lui-meme l'autorisation de transfert (loi 2024/017). Developpement et tests avec Postmark ; AUCUN e-mail
+    reel ne part avant le feu vert ecrit du PO.
+    *Leve le 2026-12-08 par D-14 (point 5) : feu vert ecrit du PO au transfert vers Postmark, e-mails de connexion et de rappel.*

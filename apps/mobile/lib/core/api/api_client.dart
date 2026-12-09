@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import '../config/app_config.dart';
+import '../entitlements/read_only_events.dart';
 import '../version/app_version.dart';
 import '../version/version_gate.dart';
 import 'token_store.dart';
@@ -26,11 +27,12 @@ class ApiException implements Exception {
   final Duration? retryAfter;
 
   /// « Try again later with the same request » (contract of /sync/push): 409
-  /// SYNC-BUSY (a push of this device is still running) or a 503 of the API
+  /// SYNC-BUSY (a push of this device is still running), a 429 (rate limit, revue A5) or a 503 of the API
   /// (database saturated or down). Never a verdict on the changes sent. A 503
   /// that is neither an API error nor carries Retry-After (captive portal,
   /// proxy) is not an API answer: [fromDio] reports it as a network failure.
-  bool get isRetryLater => !isNetwork && (status == 503 || (status == 409 && details['rule'] == 'SYNC-BUSY'));
+  bool get isRetryLater =>
+      !isNetwork && (status == 503 || status == 429 || (status == 409 && details['rule'] == 'SYNC-BUSY'));
 
   /// Shortest wait honoured for an HTTP-date Retry-After (review v11 M2).
   static const Duration minDateRetryAfter = Duration(seconds: 5);
@@ -94,6 +96,17 @@ class ApiException implements Exception {
   /// queued stays queued until the app is updated.
   bool get isUpgradeRequired => !isNetwork && (status == 426 || details['rule'] == VersionGate.rule);
 
+  /// Write refused because the rights governing it are read-only (contract `x-read-only-policy`, `ReadOnlyErrorView`):
+  /// HTTP 403, code `PLAN_REQUIRED`, `details.rule = SUB-READ-ONLY`. Never a verdict on the data: a queued action is
+  /// held (MS-06), a direct call is announced on `ReadOnlyEvents`.
+  bool get isReadOnly => status == 403 && details['rule'] == readOnlyRule;
+
+  /// `details.rule` of a read-only refusal.
+  static const String readOnlyRule = 'SUB-READ-ONLY';
+
+  /// `details.rule` of the error, when any.
+  String? get rule => details['rule']?.toString();
+
   @override
   String toString() => 'ApiException($status $code: $message)';
 
@@ -136,10 +149,25 @@ class ApiException implements Exception {
   }
 }
 
+/// Status and body of a successful answer, for the few calls whose status carries meaning (201 vs 200 of
+/// `POST /v1/me/trial`, 204 of `POST /v1/me/purge-notice/seen`).
+class ApiResponse {
+  const ApiResponse(this.status, this.data);
+  final int status;
+  final Map<String, dynamic> data;
+}
+
 /// Dio client with bearer injection and single-flight token refresh.
 class ApiClient {
-  ApiClient({required this.tokens, String? baseUrl, this.onSessionExpired, this.onServerTime, VersionGate? versionGate})
-      : versionGate = versionGate ?? VersionGate.shared,
+  ApiClient({
+    required this.tokens,
+    String? baseUrl,
+    this.onSessionExpired,
+    this.onServerTime,
+    VersionGate? versionGate,
+    ReadOnlyEvents? readOnlyEvents,
+  })  : versionGate = versionGate ?? VersionGate.shared,
+        readOnlyEvents = readOnlyEvents ?? ReadOnlyEvents(),
         dio = Dio(BaseOptions(
           baseUrl: baseUrl ?? AppConfig.apiBaseUrl,
           connectTimeout: AppConfig.connectTimeout,
@@ -181,6 +209,10 @@ class ApiClient {
           await this.versionGate.requireFromDetails(details);
           handler.next(err);
           return;
+        }
+        if (status == 403 && _ruleOf(err.response?.data) == ApiException.readOnlyRule && opts.extra['silentReadOnly'] != true) {
+          // Task 5: a direct write refused by the read-only policy is announced centrally (replays stay silent).
+          this.readOnlyEvents.report(ReadOnlyEvent.fromApi(ApiException.fromDio(err)));
         }
         if (status == 415 && opts.extra.containsKey('jsonBody') && opts.extra['noGzip'] != true) {
           // A server (or proxy) refusing gzip bodies: send this request once
@@ -232,6 +264,10 @@ class ApiClient {
 
   /// Closed by a 426 answer (MS-05); read by the sync engine and the router.
   final VersionGate versionGate;
+
+  /// Central read-only signal: 403 SUB-READ-ONLY answers of direct calls are announced here (task 5). The app passes
+  /// `ReadOnlyEvents.shared` (main.dart); a client built without it (tests, tools) gets its own instance.
+  final ReadOnlyEvents readOnlyEvents;
 
   static bool _isVersionRefusal(Response<dynamic>? res) =>
       res != null && (res.statusCode == 426 || _ruleOf(res.data) == VersionGate.rule);
@@ -346,4 +382,26 @@ class ApiClient {
   /// Generic call used by the outbox to replay queued actions.
   Future<Map<String, dynamic>> send(String method, String path, [Object? body]) =>
       _wrap(() => dio.request<dynamic>(path, data: body, options: Options(method: method)), asMap);
+
+  /// Header of a queued write replayed by the phone (contract `x-read-only-policy.replay`, MS-06).
+  static const String replayHeader = 'X-RF-Replay';
+
+  /// Replays a queued action with `X-RF-Replay: 1` (MS-06): the server applies it if it arrives within the drain
+  /// window after the end of the rights, otherwise answers 403 SUB-READ-ONLY (the sync engine then holds it).
+  /// A read-only refusal here is NOT announced on `ReadOnlyEvents` (background replay).
+  Future<Map<String, dynamic>> replay(String method, String path, [Object? body]) => _wrap(
+      () => dio.request<dynamic>(path,
+          data: body,
+          options: Options(method: method, headers: {replayHeader: '1'}, extra: {'silentReadOnly': true})),
+      asMap);
+
+  /// POST returning the status with the body (201 vs 200, 204).
+  Future<ApiResponse> postResponse(String path, [Object? body]) async {
+    try {
+      final r = await dio.post<dynamic>(path, data: body ?? const <String, dynamic>{});
+      return ApiResponse(r.statusCode ?? 200, asMap(r.data));
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
 }

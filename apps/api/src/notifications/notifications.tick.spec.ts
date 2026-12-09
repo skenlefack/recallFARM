@@ -69,15 +69,13 @@ function build(phones: string[]) {
     },
     delete: async () => undefined,
   };
-  const ds = {
-    manager: { getRepository: () => repo },
-    query: async (sql: string, params: unknown[]) => {
-      if (sql.includes('FROM reminders r JOIN farms')) return rows;
-      if (sql.includes('FROM outbound_messages WHERE reminder_id'))
-        return journal.filter((j) => j.reminder_id === params[0] && j.plan_offset === params[1]).map((j) => ({ channel: j.channel }));
-      return [];
-    },
-  } as unknown as DataSource;
+  const query = async (sql: string, params: unknown[]) => {
+    if (sql.includes('FROM reminders r JOIN farms')) return rows;
+    if (sql.includes('FROM outbound_messages WHERE reminder_id'))
+      return journal.filter((j) => j.reminder_id === params[0] && j.plan_offset === params[1]).map((j) => ({ channel: j.channel }));
+    return []; // dont la lecture de preuve du numero (MessagingService, Q-MDP-01) : aucun compte connu, rien n'est filtre
+  };
+  const ds = { manager: { getRepository: () => repo, query }, query } as unknown as DataSource;
   const provider = new SlowProvider();
   const messaging = new MessagingService(ds, provider, provider, new MetricsService(ds));
   // Daily cap and quota are not under test here.

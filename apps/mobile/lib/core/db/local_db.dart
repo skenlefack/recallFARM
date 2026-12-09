@@ -342,6 +342,12 @@ class LocalDb {
   }
 
   /// Writes several kv keys in ONE transaction (null = delete): all or none.
+  /// Deletes every kv key starting with [prefix] (obsolete keys of earlier versions); returns how many.
+  Future<int> deleteKvPrefix(String prefix) async {
+    final n = await _db.delete('kv', where: 'substr(key, 1, ?) = ?', whereArgs: [prefix.length, prefix]);
+    return n;
+  }
+
   Future<void> setKvAll(Map<String, String?> entries) async {
     await _db.transaction((txn) async {
       for (final e in entries.entries) {
@@ -787,6 +793,38 @@ class LocalDb {
     return rows.map(OutboxEntry.fromRow).toList();
   }
 
+  /// Entries held because their farm (or the account) is read-only (MS-03, MS-06), oldest first.
+  Future<List<OutboxEntry>> heldEntries() async {
+    final rows = await _db.query('outbox', where: "status = 'held'", orderBy: 'seq ASC');
+    return rows.map(OutboxEntry.fromRow).toList();
+  }
+
+  /// Number of held entries (status `held`).
+  Future<int> heldCount() async {
+    final r = await _db.rawQuery("SELECT COUNT(*) AS c FROM outbox WHERE status = 'held'");
+    return (r.first['c'] as int?) ?? 0;
+  }
+
+  /// Holds the entry [seq]: status `held`, [reason] kept in `last_error`, attempts unchanged. Only a pending entry is
+  /// held (an entry replaced by a newer local edit meanwhile is left alone).
+  Future<void> markHeld(int seq, String? reason) async {
+    await _db.update('outbox', {'status': 'held', 'last_error': reason},
+        where: "seq = ? AND status = 'pending'", whereArgs: [seq]);
+    _notify('outbox');
+  }
+
+  /// Puts held entries back to `pending` (all, or only [seqs]); returns how many.
+  Future<int> releaseHeld({Iterable<int>? seqs}) async {
+    final ids = seqs?.toList();
+    if (ids != null && ids.isEmpty) return 0;
+    final n = ids == null
+        ? await _db.update('outbox', {'status': 'pending', 'last_error': null}, where: "status = 'held'")
+        : await _db.update('outbox', {'status': 'pending', 'last_error': null},
+            where: "status = 'held' AND seq IN (${List.filled(ids.length, '?').join(',')})", whereArgs: ids);
+    if (n > 0) _notify('outbox');
+    return n;
+  }
+
   Future<int> pendingCount() async {
     final r = await _db.rawQuery("SELECT COUNT(*) AS c FROM outbox WHERE status = 'pending'");
     return (r.first['c'] as int?) ?? 0;
@@ -953,9 +991,23 @@ class LocalDb {
     _notify('outbox');
   }
 
+  /// kv key of the usage-measurement choice (EF-ANA-01). It is the choice of ONE person: erased by [wipeUserData] like
+  /// the rest of the kv (back to the default « off », Q-MOBFIN-05), so that on a shared phone the next person never
+  /// inherits it.
+  static const String kvAnalyticsEnabled = 'analytics.enabled';
+
   /// Wipes user data (logout / account deletion). Keeps bundled packs.
-  Future<void> wipeUserData() async {
+
+  /// Sign-out wipe. Entries held while read-only (MS-03, MS-06) are entries the farmer typed and that were never
+  /// accepted by the server: the wipe REFUSES ([HeldEntriesNotDiscarded], nothing erased) unless [discardHeld] says the
+  /// farmer confirmed their loss (revue B1). [discardAtMost]: the number of held entries the farmer saw when confirming;
+  /// more held since then (a sync ran meanwhile) refuses again, so that the dialog asks once more.
+  Future<void> wipeUserData({bool discardHeld = false, int? discardAtMost}) async {
     await _db.transaction((txn) async {
+      final r = await txn.rawQuery("SELECT COUNT(*) AS c FROM outbox WHERE status = 'held'");
+      final held = (r.first['c'] as int?) ?? 0;
+      final allowed = discardHeld ? (discardAtMost ?? held) : 0;
+      if (held > allowed) throw HeldEntriesNotDiscarded(held);
       for (final t in kSyncedEntities) {
         await txn.delete(t);
       }
@@ -969,4 +1021,14 @@ class LocalDb {
       _notify(t);
     }
   }
+}
+
+/// [LocalDb.wipeUserData] refused: [count] entries held while read-only would be lost; nothing was erased. The screen
+/// warns the farmer (unsent entries) and calls `AppSession.signOutDiscardingHeld` only after confirmation.
+class HeldEntriesNotDiscarded implements Exception {
+  const HeldEntriesNotDiscarded(this.count);
+  final int count;
+
+  @override
+  String toString() => 'HeldEntriesNotDiscarded($count)';
 }

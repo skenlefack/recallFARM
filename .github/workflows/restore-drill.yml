@@ -44,6 +44,8 @@ jobs:
       - run: bash infra/deploy/infomaniak/test-build-env.sh
       - run: bash infra/deploy/infomaniak/test-pin-deployed-tag.sh
       - run: bash infra/deploy/infomaniak/test-preflight.sh
+      - run: bash infra/deploy/infomaniak/test-check-env.sh
+      - run: bash infra/deploy/infomaniak/test-ensure-trial-pepper.sh
 
   pitr:
     runs-on: ubuntu-latest

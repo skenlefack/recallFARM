@@ -2,6 +2,7 @@ import { resolve } from 'path';
 import { isProductionEnv } from './common/env';
 import { configuredTz, deploymentZone, isTimeZone } from './common/dates';
 import { isEmailAddress } from './common/text';
+import { trialPepperConfigProblem } from './billing/trial-fingerprints';
 import { defaultPacksDir, defaultVectorsDir } from './params/engine/packs-loader';
 
 function bool(v: string | undefined, def: boolean): boolean {
@@ -20,6 +21,15 @@ function bounded(name: string, v: string | undefined, def: number, min: number, 
   const n = Number(v);
   if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} invalide : "${v}" (entier entre ${min} et ${max})`);
   return n;
+}
+
+/** TRIAL_ENFORCEMENT : `off` (defaut) ou `on` ; toute autre valeur est une erreur de demarrage (jamais « a peu pres on »). */
+function trialEnforcement(v: string | undefined): boolean {
+  if (v === undefined || v.trim() === '') return false;
+  const s = v.trim().toLowerCase();
+  if (s === 'on') return true;
+  if (s === 'off') return false;
+  throw new Error(`TRIAL_ENFORCEMENT invalide : "${v}" (off ou on)`);
 }
 
 const DEV_SECRET = 'dev-only-change-me';
@@ -152,10 +162,21 @@ export function loadConfig() {
     authHashQueue: bounded('AUTH_HASH_QUEUE', env.AUTH_HASH_QUEUE, 20, 0, 1000),
     /** Hors production seulement : le lien emis (oubli du mot de passe) est rendu dans la reponse `dev_link` (refuse au demarrage en production). */
     authDevEchoLinks: bool(env.AUTH_DEV_ECHO_LINKS, !production),
+    /**
+     * Bascule de l'inscription du site (Q-MDP-18, ADR-018) : instant ISO 8601 UTC fixe UNE fois a la mise en service. Les comptes crees avant sont des comptes
+     * « d'avant P1.4 » (leur adresse non verifiee recoit encore le lien d'oubli) ; `POST /v1/auth/register` n'est ouvert que si elle est posee et passee.
+     * Absente ou illisible : aucun compte « d'avant » et register ferme.
+     */
+    signupCutoverAt: parseCutoverAt(env.SIGNUP_CUTOVER_AT),
     inboundSecret: env.INBOUND_SECRET || '',
     /** GET /v1/metrics : Bearer obligatoire quand defini, et obligatoire en production (ADR-010). */
     metricsToken: (env.METRICS_TOKEN || '').trim(),
     publicVerifyUrl: env.PUBLIC_VERIFY_URL || 'http://localhost:8080/verifier',
+    /**
+     * ADR-018, D-11 : application de la lecture seule. `off` (defaut) : les droits sont calcules mais RIEN n'est bloque et les comptes
+     * existants gardent leur comportement visible ; `on` : fin d'essai = lecture seule (403 SUB-READ-ONLY). Bascule apres la version minimale du mobile (MS-05).
+     */
+    trialEnforcement: trialEnforcement(env.TRIAL_ENFORCEMENT),
     devEndpoints: !production,
     openapiExport: bool(env.OPENAPI_EXPORT, false),
   };
@@ -229,12 +250,30 @@ export function loadConfig() {
     }
     if (problems.length) throw new Error(`Secrets invalides en production : ${problems.join(' ; ')} (generer avec : openssl rand -hex 32)`);
   }
+  // Revue (mineure 2) : SIGNUP_CUTOVER_AT POSEE mais illisible = erreur de saisie (register resterait ferme et l'oubli du mot de passe
+  // traiterait tous les anciens comptes comme recents, sans que personne le voie) : demarrage refuse en production. Absente : permis (register ferme).
+  if (production && (env.SIGNUP_CUTOVER_AT ?? '').trim() !== '' && cfg.signupCutoverAt === null) {
+    throw new Error(`SIGNUP_CUTOVER_AT illisible : "${env.SIGNUP_CUTOVER_AT}" (ISO 8601 UTC strict, ex. 2026-12-15T08:00:00Z ; ou retirer la variable)`);
+  }
+  // ADR-018: without a valid pepper no trial could be fingerprinted (one trial per number AND per address): refused at start-up, like a missing secret.
+  if (production && !cfg.openapiExport) {
+    const pepper = trialPepperConfigProblem(env);
+    if (pepper) throw new Error(`${pepper} (poivre des empreintes d essai : base64 de 32 octets au moins, hors depot, voir README)`);
+  }
   return cfg;
 }
 
 export type AppConfig = ReturnType<typeof loadConfig>;
 
 let cached: AppConfig | null = null;
+/** `SIGNUP_CUTOVER_AT` : ISO 8601 UTC strict (`2026-12-15T08:00:00Z`, fraction admise) ; null si absente ou illisible. */
+export function parseCutoverAt(raw: string | undefined): Date | null {
+  const text = (raw ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(text)) return null;
+  const at = new Date(text);
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
 export function config(): AppConfig {
   if (!cached) cached = loadConfig();
   return cached;

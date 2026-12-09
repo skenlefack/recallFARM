@@ -11,6 +11,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/glyphs.dart';
+import '../access/access.dart';
 import '../species_ui.dart';
 
 /// E11 — Cheptel (lots and dogs).
@@ -27,6 +28,7 @@ class LivestockScreen extends ConsumerWidget {
     final hasBatch = farmHasEntity(species, 'batch');
     final hasDog = farmHasEntity(species, 'dog');
     final lang = context.lang;
+    final locked = ref.watch(writeLockedProvider);
     String label(String? code) => code == null ? '' : (res?.label(code, lang) ?? code);
 
     return ListView(
@@ -50,24 +52,25 @@ class LivestockScreen extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: RfSpace.gap),
+        const AccessBanner(padding: EdgeInsets.only(bottom: RfSpace.gap)),
         if (speciesAsync.hasError && species == null) const SpeciesErrorView(),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
             if (hasBatch)
-              PillButton(label: context.tr('add_batch'), onPressed: () => context.push('/livestock/add/batch')),
+              PillButton(label: context.tr('add_batch'), onPressed: locked ? null : () => context.push('/livestock/add/batch')),
             if (hasDog)
               PillButton(
                 label: context.tr('add_dog'),
                 kind: hasBatch ? PillKind.outline : PillKind.lime,
-                onPressed: () => context.push('/livestock/add/dog'),
+                onPressed: locked ? null : () => context.push('/livestock/add/dog'),
               ),
             PillButton(
               label: context.tr('daily_journal'),
               kind: PillKind.outline,
               bold: false,
-              onPressed: () => context.push('/journal'),
+              onPressed: locked ? null : () => context.push('/journal'),
             ),
           ],
         ),

@@ -35,7 +35,7 @@ interface Row {
   queued_at: Date;
 }
 
-function setup(alerts: AlertEvent[], o: { canStart?: boolean[]; smsStatus?: string[]; journal?: Record<string, Array<Partial<Row> & { channel: string }>> } = {}) {
+function setup(alerts: AlertEvent[], o: { canStart?: boolean[]; smsStatus?: string[]; journal?: Record<string, Array<Partial<Row> & { channel: string }>>; oncall?: { phone: string } | null } = {}) {
   const events: string[] = [];
   /** Journal rows per "alert|level": simulates outbound_messages. */
   let seq = 0;
@@ -51,7 +51,7 @@ function setup(alerts: AlertEvent[], o: { canStart?: boolean[]; smsStatus?: stri
       },
     },
     Farm: { findOne: async ({ where }: { where: { id: string } }) => ({ id: where.id, owner_id: 'owner', organisation_id: null }) },
-    FarmSettings: { findOne: async () => ({ oncall_default: { phone: '+237690000005' } }) },
+    FarmSettings: { findOne: async () => ({ oncall_default: o.oncall === undefined ? { phone: '+237690000005' } : o.oncall }) },
     User: { findOne: async () => ({ id: 'owner', phone: '+237690000004' }) },
   };
   const manager = {
@@ -63,7 +63,7 @@ function setup(alerts: AlertEvent[], o: { canStart?: boolean[]; smsStatus?: stri
   const smsStatus = [...(o.smsStatus ?? [])];
   const messaging = {
     canStart: jest.fn(() => (canStart ? (canStart.shift() ?? false) : true)),
-    send: jest.fn(async (input: { channel: string; alert_event_id: string; plan_offset: number }, opts?: unknown) => {
+    send: jest.fn(async (input: { channel: string; alert_event_id: string; plan_offset: number; phone?: string; user_id?: string | null }, opts?: unknown) => {
       const status = input.channel === 'sms' ? (smsStatus.shift() ?? 'envoye') : 'envoye';
       events.push(`send:${input.alert_event_id}:${input.plan_offset}:${input.channel}:${status}`);
       if (status !== 'reporte') {
@@ -184,6 +184,20 @@ describe('AlertsService.escalate: bounded and idempotent', () => {
     const { svc, events } = setup([future, orphan]);
     expect(await svc.escalate(new Date(), Date.now() + 50_000)).toBe(0);
     expect(events).toEqual([]);
+  });
+
+  it('level >= 2 without on-call: the SMS goes to the owner WITH his account id, so the unproven-number filter applies (revue globale P1.4-v2)', async () => {
+    const { svc, messaging } = setup([alert('a1', [{}])], { oncall: null });
+    expect(await svc.escalate(new Date(), Date.now() + 50_000)).toBe(1);
+    const sent = messaging.send.mock.calls.map((c) => c[0]);
+    expect(sent.map((m) => [m.channel, m.phone, m.user_id])).toEqual([['push', '+237690000004', 'owner'], ['sms', '+237690000004', 'owner']]);
+  });
+
+  it('level >= 2 with an on-call number: sent to that number, no account (not the owner)', async () => {
+    const { svc, messaging } = setup([alert('a1', [{}])]);
+    await svc.escalate(new Date(), Date.now() + 50_000);
+    const sent = messaging.send.mock.calls.map((c) => c[0]);
+    expect(sent.every((m) => m.phone === '+237690000005' && m.user_id === null)).toBe(true);
   });
 
   it('defaults the deadline to the lock TTL minus a margin', async () => {

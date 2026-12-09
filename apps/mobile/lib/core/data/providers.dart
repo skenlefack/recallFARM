@@ -1,15 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../analytics/analytics_service.dart';
 import '../api/api_client.dart';
+import '../api/password_auth_client.dart';
+import '../api/purge_notice_client.dart';
 import '../api/token_store.dart';
+import '../api/trial_client.dart';
 import '../db/local_db.dart';
 import '../entitlements/entitlements.dart';
+import '../entitlements/provisional.dart';
+import '../entitlements/read_only_events.dart';
+import '../entitlements/write_gate.dart';
 import '../notifications/notification_service.dart';
 import '../params/params_repository.dart';
 import '../params/resolution.dart';
 import '../session/session.dart';
 import '../sync/connectivity_service.dart';
+import '../sync/held_entries.dart';
 import '../sync/sync_engine.dart';
 import '../util/dates.dart';
 import '../version/version_gate.dart';
@@ -43,7 +53,30 @@ final syncEngineProvider = ChangeNotifierProvider<SyncEngine>((ref) => throw Uni
 /// with ListenableBuilder).
 final versionGateProvider = Provider<VersionGate>((ref) => ref.watch(apiClientProvider).versionGate);
 
-final repositoryProvider = Provider<FarmRepository>((ref) => FarmRepository(ref.watch(localDbProvider)));
+final Provider<FarmRepository> repositoryProvider =
+    Provider<FarmRepository>((ref) => FarmRepository(ref.watch(localDbProvider), gate: ref.watch(writeGateProvider)));
+
+/// Local write gate per farm (MS-02): current entitlements, user of the session, `entitlement_policy` of the active
+/// resolution. Read at each call, never cached. API: apps/mobile/README.md « Droits et lecture seule ».
+final Provider<WriteGate> writeGateProvider = Provider<WriteGate>((ref) => WriteGate(
+      state: () => ref.read(entitlementsProvider).state,
+      db: ref.watch(localDbProvider),
+      userId: () => ref.read(sessionProvider).userId,
+      packAllowedActions: () => WriteGate.policyActions(ref.read(resolutionProvider).valueOrNull),
+      events: ref.watch(readOnlyEventsProvider),
+      provisionalDeadline: () => _provisionalDeadline(ref),
+    ));
+
+/// MS-04: end of the write window of a provisional account (creation date + `duration_days` of the `trial` object of
+/// the active resolution, bundled packs included). Packs not resolved yet: no bound (never blocks before loading). No
+/// `trial` object for the country: the window ends with the creation day (Q-MOBFIN-01).
+DateTime? _provisionalDeadline(Ref ref) {
+  final session = ref.read(sessionProvider);
+  if (!session.provisional) return null;
+  final res = ref.read(resolutionProvider).valueOrNull;
+  if (res == null) return null;
+  return provisionalDeadline(session.provisionalCreatedOn ?? Dates.today(), trialDurationDays(res.ofKind('trial')) ?? 0);
+}
 
 // ---------------------------------------------------------------------------
 // Reactivity: any DB write bumps the revision; data providers watch it.
@@ -176,3 +209,77 @@ final alertsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
 });
 
 final pendingSyncProvider = Provider<int>((ref) => ref.watch(syncEngineProvider).pending);
+
+/// Entries typed on this phone and not accepted by the server yet: pending + held (revue B1). For the sign-out warning
+/// and the update screen: held entries are lost by a sign-out too.
+final unsentSyncProvider = Provider<int>((ref) {
+  final sync = ref.watch(syncEngineProvider);
+  return sync.pending + sync.held;
+});
+
+// ---------------------------------------------------------------------------
+// Services for the screens, lot P1.4 mobfin (lib/core/README.md). Built from the singletons above: main.dart has
+// nothing to wire. Widget tests override them with fakes.
+
+/// Central read-only signal (refusals of the local gate and 403 SUB-READ-ONLY of direct calls): listen to it instead
+/// of catching ReadOnlyException in each screen.
+final readOnlyEventsProvider = Provider<ReadOnlyEvents>((ref) => ReadOnlyEvents.shared);
+
+/// Writes waiting for payment (MS-03, MS-06), oldest first; rebuilt on every outbox change.
+final heldEntriesProvider = FutureProvider<List<HeldEntry>>((ref) async {
+  ref.watch(dbRevisionProvider);
+  final rows = await ref.read(localDbProvider).heldEntries();
+  return [for (final r in rows) HeldEntry.fromOutbox(r)];
+});
+
+/// Queued actions the server keeps failing (5xx past 8 failures and 24 h, revue C2): still queued and tried at every
+/// cycle, never rejected; listed so the farmer sees them (Settings).
+final stuckActionsProvider = FutureProvider<List<OutboxEntry>>((ref) async {
+  ref.watch(dbRevisionProvider);
+  ref.watch(syncEngineProvider.select((s) => s.stuck));
+  return ref.read(syncEngineProvider).stuckActions();
+});
+
+/// Number of writes waiting for payment.
+final heldCountProvider = FutureProvider<int>((ref) async {
+  ref.watch(dbRevisionProvider);
+  return ref.read(localDbProvider).heldCount();
+});
+
+/// `POST /v1/me/trial` (MS-07): online only, applies the v2 token, releases held writes.
+final trialClientProvider = Provider<TrialClient>((ref) => TrialClient(
+      api: ref.watch(apiClientProvider),
+      entitlements: ref.read(entitlementsProvider),
+      connectivity: ref.read(connectivityProvider),
+      onRightsChanged: () => ref.read(syncEngineProvider).rightsChanged(),
+    ));
+
+/// Password sign-in, password creation, address, deletion (D-13, MOB-MDP-01).
+final passwordAuthClientProvider = Provider<PasswordAuthClient>((ref) => PasswordAuthClient(
+      api: ref.watch(apiClientProvider),
+      tokens: ref.watch(tokenStoreProvider),
+      session: ref.read(sessionProvider),
+      entitlements: ref.read(entitlementsProvider),
+      connectivity: ref.read(connectivityProvider),
+      params: ref.read(paramsRepositoryProvider),
+      onSignedIn: () => ref.read(syncEngineProvider).sync(manual: true),
+    ));
+
+/// Acknowledgement of the purge notice (ME-04): once per run, queued offline.
+final purgeNoticeClientProvider = Provider<PurgeNoticeClient>((ref) => PurgeNoticeClient(
+      api: ref.watch(apiClientProvider),
+      db: ref.watch(localDbProvider),
+      connectivity: ref.read(connectivityProvider),
+    ));
+
+/// Usage events with the off switch (EF-ANA-01).
+/// The buffer is sent after each successful sync (the provider registers [AnalyticsService.flush] on the engine).
+final analyticsProvider = ChangeNotifierProvider<AnalyticsService>((ref) {
+  final service = AnalyticsService(db: ref.watch(localDbProvider), api: ref.watch(apiClientProvider));
+  unawaited(service.load());
+  final sync = ref.read(syncEngineProvider); // read: the engine notifies at every cycle, the service must survive it
+  Future<void> flush() => service.flush();
+  sync.afterSyncTasks.add(flush);
+  ref.onDispose(() => sync.afterSyncTasks.remove(flush));
+  return service;
+});

@@ -6,21 +6,25 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/api/password_auth_client.dart';
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/params/country_phone.dart';
 import '../../core/params/resolution.dart';
-import '../../core/params/signature.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/widgets/common.dart';
+import '../access/access_strings.dart';
+import '../access/account_security.dart';
 import 'consents_screen.dart' show ConsentStore;
 import 'onboarding_scaffold.dart';
 
 /// Country packs installed on the device (bundled, then pulled from the server).
 final _packsProvider = FutureProvider<List<ParamPack>>((ref) => ref.read(paramsRepositoryProvider).allPacks());
 
-/// E02 — account creation: phone + OTP; offline → provisional local account.
+/// E02 — account creation: phone + OTP; offline → provisional local account. Sign-in with an identifier (number or
+/// address) and a password (D-13, MOB-MDP-01): one text for any wrong credential, « Mot de passe oublie » opens the
+/// web page.
 class AccountScreen extends ConsumerStatefulWidget {
   const AccountScreen({super.key});
 
@@ -32,6 +36,12 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   final _phone = TextEditingController();
   final _code = TextEditingController();
   final _name = TextEditingController();
+  final _identifier = TextEditingController();
+  final _password = TextEditingController();
+
+  /// Sign-in with a password (D-13) instead of a code.
+  bool _passwordMode = false;
+
   /// Country chosen by the user; never a coded default (see [_selected]).
   String? _country;
   List<CountryPhone> _phones = const [];
@@ -47,6 +57,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     _phone.dispose();
     _code.dispose();
     _name.dispose();
+    _identifier.dispose();
+    _password.dispose();
     _timer?.cancel();
     super.dispose();
   }
@@ -130,6 +142,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final ent = ref.read(entitlementsProvider);
     final sync = ref.read(syncEngineProvider);
     final db = ref.read(localDbProvider);
+    final params = ref.read(paramsRepositoryProvider);
     final typedName = _name.text.trim();
     final phone = _e164!;
     try {
@@ -150,8 +163,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       // Cache the platform public key (packs + entitlements verification) and /me.
       Map<String, dynamic>? me;
       try {
-        final key = Ed25519Verifier.parsePublicKey(await api.get('/params/public-key'));
-        if (key != null) await ent.setPublicKey(key);
+        // The kid is kept: a token signed by another key triggers a key refresh (B1, n1).
+        final info = await params.fetchPublicKeyInfo();
+        if (info != null) await ent.setPublicKey(info.key, kid: info.kid);
         me = await api.get('/me');
         if (me['entitlements'] is Map) {
           await ent.update(Map<String, dynamic>.from(me['entitlements'] as Map));
@@ -186,6 +200,105 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     }
   }
 
+  /// Identifier as the server wants it: an address as typed, a number in E.164 (national numbers with the chosen
+  /// country's rule, the same as the code sign-in).
+  String get _identifierValue {
+    final t = _identifier.text.trim();
+    if (t.contains('@')) return t;
+    return toE164(t, _selected) ?? t;
+  }
+
+  Future<void> _login() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    // The socle signs the session in on success: the router then leaves this screen (nothing else to do here).
+    final r = await ref.read(passwordAuthClientProvider).login(identifier: _identifierValue, password: _password.text);
+    if (r is AuthOk) {
+      // Consents given on the web (site account): read them before E03 shows its toggles (EF-CON-01).
+      final api = ref.read(apiClientProvider);
+      final db = ref.read(localDbProvider);
+      unawaited(() async {
+        try {
+          await ConsentStore(db).refreshFromServer(api);
+        } catch (e, st) {
+          debugPrint('AccountScreen consents refresh (password): $e\n$st'); // non-blocking, E65 retries
+        }
+      }());
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (r is! AuthOk) {
+        _error = authResultText(context, r);
+        _password.clear(); // never kept after a failed attempt
+      }
+    });
+  }
+
+  Widget _modeSwitch(BuildContext context) => Semantics(
+        container: true,
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            RfChip(
+              label: context.trM('pwd_mode_code'),
+              selected: !_passwordMode,
+              onTap: _busy
+                  ? () {}
+                  : () => setState(() {
+                _passwordMode = false;
+                _error = null;
+              }),
+            ),
+            RfChip(
+              label: context.trM('pwd_mode_password'),
+              selected: _passwordMode,
+              onTap: _busy
+                  ? () {}
+                  : () => setState(() {
+                _passwordMode = true;
+                _error = null;
+              }),
+            ),
+          ],
+        ),
+      );
+
+  Widget _passwordBody(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _identifier,
+            keyboardType: TextInputType.emailAddress,
+            autocorrect: false,
+            autofillHints: const [AutofillHints.username],
+            decoration: InputDecoration(
+              labelText: context.trM('pwd_identifier'),
+              helperText: context.trM('pwd_identifier_help'),
+              helperMaxLines: 2,
+            ),
+          ),
+          const SizedBox(height: 14),
+          PasswordField(controller: _password, label: context.trM('pwd_password'), autofill: AutofillHints.password),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(RfSpace.minTouch, RfSpace.minTouch)),
+              onPressed: () => openForgotPassword(context, ref, launcher: ref.read(forgotPasswordLauncherProvider)),
+              child: Text(context.trM('pwd_forgot')),
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 6),
+            Semantics(liveRegion: true, child: Text(_error!, style: RfType.body(size: 13, color: RfColors.coral))),
+          ],
+        ],
+      );
+
   Future<void> _offline() async {
     final invalid = _phoneError();
     if (invalid != null) {
@@ -205,92 +318,97 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final selected = _selected;
     return OnboardingScaffold(
       step: 2,
-      title: context.tr('onb_account_title'),
-      subtitle: context.tr('onb_account_subtitle'),
+      title: _passwordMode ? context.trM('pwd_title') : context.tr('onb_account_title'),
+      subtitle: _passwordMode ? context.trM('pwd_subtitle') : context.tr('onb_account_subtitle'),
       onBack: () => session.setSpeculations(const []),
       body: AutofillGroup(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              controller: _name,
-              textCapitalization: TextCapitalization.words,
-              autofillHints: const [AutofillHints.name],
-              decoration: InputDecoration(labelText: context.tr('your_name_optional')),
-            ),
+            _modeSwitch(context),
             const SizedBox(height: 14),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 112,
-                  child: DropdownButtonFormField<String>(
-                    key: ValueKey('dial:${_phones.length}:${selected?.country}'),
-                    initialValue: selected?.country,
-                    isExpanded: true,
-                    dropdownColor: RfColors.panel,
-                    decoration: InputDecoration(labelText: context.tr('dial_code')),
-                    items: [
-                      for (final p in _phones)
-                        DropdownMenuItem(
-                          value: p.country,
-                          child: Text('${p.country} ${p.dialCode}', style: RfType.mono(size: 13, color: RfColors.text)),
-                        ),
-                    ],
-                    onChanged: _codeSent || _phones.isEmpty ? null : (v) => setState(() => _country = v),
+            if (_passwordMode)
+              _passwordBody(context)
+            else ...[
+              TextField(
+                controller: _name,
+                textCapitalization: TextCapitalization.words,
+                autofillHints: const [AutofillHints.name],
+                decoration: InputDecoration(labelText: context.tr('your_name_optional')),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 112,
+                    child: DropdownButtonFormField<String>(
+                      key: ValueKey('dial:${_phones.length}:${selected?.country}'),
+                      initialValue: selected?.country,
+                      isExpanded: true,
+                      dropdownColor: RfColors.panel,
+                      decoration: InputDecoration(labelText: context.tr('dial_code')),
+                      items: [
+                        for (final p in _phones)
+                          DropdownMenuItem(
+                            value: p.country,
+                            child:
+                                Text('${p.country} ${p.dialCode}', style: RfType.mono(size: 13, color: RfColors.text)),
+                          ),
+                      ],
+                      onChanged: _codeSent || _phones.isEmpty ? null : (v) => setState(() => _country = v),
+                    ),
                   ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _phone,
+                      enabled: !_codeSent,
+                      keyboardType: TextInputType.phone,
+                      autofillHints: const [AutofillHints.telephoneNumberNational],
+                      // `+` lets the user type an international number when no country pack fits.
+                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9 +]'))],
+                      style: RfType.mono(size: 18, color: RfColors.text),
+                      decoration: InputDecoration(labelText: context.tr('phone'), hintText: selected?.nationalExample),
+                    ),
+                  ),
+                ],
+              ),
+              if (_codeSent) ...[
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _code,
+                  keyboardType: TextInputType.number,
+                  autofillHints: const [AutofillHints.oneTimeCode],
+                  maxLength: 6,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  textAlign: TextAlign.center,
+                  style: RfType.mono(size: 24, color: RfColors.text, letterSpacing: 6),
+                  decoration: InputDecoration(labelText: context.tr('otp_code'), counterText: ''),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextField(
-                    controller: _phone,
-                    enabled: !_codeSent,
-                    keyboardType: TextInputType.phone,
-                    autofillHints: const [AutofillHints.telephoneNumberNational],
-                    // `+` lets the user type an international number when no country pack fits.
-                    inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9 +]'))],
-                    style: RfType.mono(size: 18, color: RfColors.text),
-                    decoration: InputDecoration(labelText: context.tr('phone'), hintText: selected?.nationalExample),
+                if (_devCode != null)
+                  Text(context.tr('dev_code', {'code': _devCode}), style: RfType.mono(size: 12, color: RfColors.cyan)),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: _retryAfter > 0 || _busy ? null : _requestCode,
+                    child: Text(
+                        _retryAfter > 0 ? context.tr('otp_resend_in', {'s': _retryAfter}) : context.tr('otp_resend')),
                   ),
                 ),
               ],
-            ),
-            if (_codeSent) ...[
-              const SizedBox(height: 14),
-              TextField(
-                controller: _code,
-                keyboardType: TextInputType.number,
-                autofillHints: const [AutofillHints.oneTimeCode],
-                maxLength: 6,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                textAlign: TextAlign.center,
-                style: RfType.mono(size: 24, color: RfColors.text, letterSpacing: 6),
-                decoration: InputDecoration(labelText: context.tr('otp_code'), counterText: ''),
-              ),
-              if (_devCode != null)
-                Text(context.tr('dev_code', {'code': _devCode}),
-                    style: RfType.mono(size: 12, color: RfColors.cyan)),
-              const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: _retryAfter > 0 || _busy ? null : _requestCode,
-                  child: Text(_retryAfter > 0
-                      ? context.tr('otp_resend_in', {'s': _retryAfter})
-                      : context.tr('otp_resend')),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(_error!, style: RfType.body(size: 13, color: RfColors.coral)),
                 ),
-              ),
+              ],
+              const SizedBox(height: 16),
+              Text(context.tr('onb_account_offline_hint'),
+                  style: RfType.body(size: 12, color: RfColors.textMuted, height: 1.5)),
             ],
-            if (_error != null) ...[
-              const SizedBox(height: 10),
-              Semantics(
-                liveRegion: true,
-                child: Text(_error!, style: RfType.body(size: 13, color: RfColors.coral)),
-              ),
-            ],
-            const SizedBox(height: 16),
-            Text(context.tr('onb_account_offline_hint'),
-                style: RfType.body(size: 12, color: RfColors.textMuted, height: 1.5)),
           ],
         ),
       ),
@@ -299,19 +417,21 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PillButton(
-            label: context.tr(_codeSent ? 'verify' : 'send_code'),
+            label: _passwordMode ? context.trM('pwd_login_cta') : context.tr(_codeSent ? 'verify' : 'send_code'),
             fontSize: 16,
             padding: const EdgeInsets.all(16),
             busy: _busy,
-            onPressed: _codeSent ? _verify : _requestCode,
+            onPressed: _passwordMode ? _login : (_codeSent ? _verify : _requestCode),
           ),
-          const SizedBox(height: 8),
-          PillButton(
-            label: context.tr('continue_offline'),
-            kind: PillKind.outline,
-            bold: false,
-            onPressed: _busy ? null : _offline,
-          ),
+          if (!_passwordMode) ...[
+            const SizedBox(height: 8),
+            PillButton(
+              label: context.tr('continue_offline'),
+              kind: PillKind.outline,
+              bold: false,
+              onPressed: _busy ? null : _offline,
+            ),
+          ],
         ],
       ),
     );

@@ -5,6 +5,7 @@ import { ApiError } from '../../api/client';
 import { api } from '../../api/endpoints';
 import { devLinkHref } from '../../lib/devLink';
 import { parseIdentifier } from '../../lib/identifier';
+import { rememberResetOrigin } from '../../lib/resetOrigin';
 import { rateLimit } from '../../lib/rateLimit';
 import { useCountdown } from '../../lib/useCountdown';
 import { useDocumentTitle } from '../../pages/public/SiteChrome';
@@ -23,6 +24,7 @@ export default function ForgotPassword() {
   const forgot = useMutation({
     mutationFn: (id: string) => api.forgotPassword(id),
     onSuccess: (r) => {
+      rememberResetOrigin('admin');
       setSent(true);
       setDevLink(devLinkHref(r.dev_link));
       startWait(r.retry_after_s);

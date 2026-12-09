@@ -1314,7 +1314,7 @@ describe('revue UX : feuilles de style (B1, M1, M2, m4)', () => {
     expect(ratio(token('amber-700'), token('amber-800'))).toBeGreaterThanOrEqual(1.5);
     expect(lum(token('text-disabled'))).toBeGreaterThan(lum(token('text-4')));
     expect(css('admin.css')).toMatch(/\.btn-ghost:disabled \{\s*color: var\(--text-disabled\)/);
-    expect(css('admin.css')).toMatch(/\.link-btn:disabled \{\s*color: var\(--text-disabled\)/);
+    expect(css('base.css')).toMatch(/\.link-btn:disabled \{\s*color: var\(--text-disabled\)/);
     expect(css('admin.css')).not.toMatch(/word-break: break-all/);
     expect(ratio('#2A1D14', token('amber-600'))).toBeGreaterThanOrEqual(4.5); // pastille ambre
     expect(ratio('#2A0F08', token('coral-600'))).toBeGreaterThanOrEqual(4.5);

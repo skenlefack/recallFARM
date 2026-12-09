@@ -1,5 +1,173 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 2, inscription du site (D-13, branche feat/P1.4-v2-elevage)
+
+### Ajouts
+- `POST /v1/auth/register`, `POST /v1/auth/email/verify`, `POST /v1/auth/email/resend` (BE-MDP-07, `users/signup.*`) : inscription par mot de passe et lien
+  e-mail, aucun SMS, aucune session. 202 identique que le numero ou l'adresse existent ou non ; 429 SIGNUP-RATE seulement par IP, prefixe ou budget
+  d'e-mails (SIG-L08 a L12), silence 202 pour les limites par identifiant (SIG-L01 a L07) ; 422 avant tout compteur. Le compte est cree au clic
+  (`phone_verified_at` nul, `email_verified_at` pose), consentements `channel = web`, essai dans la meme transaction (port `TRIAL_STARTER`).
+  Purge des demandes a 24 h (`RetentionService.purgeSignupRequests`, toutes les heures).
+- `GET /v1/countries` et `GET /v1/legal/texts` (BE-08, `users/public-catalog.controller.ts`, `users/legal-texts.ts`).
+- `DELETE /v1/me` accepte `{ password }` (BE-MDP-08a) : obligatoire pour un compte avec mot de passe (403 AUTH-CURRENT-PASSWORD, limite AUTH-L06) ;
+  `otp_code` n'est plus obligatoire dans le schema (reste exige pour un compte sans mot de passe).
+- `POST /v1/me/consents` accepte `channel = web` (BE-04). `GET /v1/me` rend `email_verified`.
+- `POST /v1/auth/otp/verify` demande l'essai (`startTrial`, source `otp_verify`) a la creation d'un compte et a la premiere verification d'un compte
+  invite ou importe (BE-02).
+- Branchement (feat/P1.4-v2-branchement) : `UsersModule` lie `TRIAL_STARTER` au `TrialService` de BB-01 (`useExisting`) ; otp/verify et email/verify
+  ecrivent maintenant le vrai essai (`trial_grants.source` otp_verify / email_verify) et le demarrage en production n'est plus refuse (BE-02).
+  Harnais e2e `sec-paiement-boot` : option `loginWithoutTrial` pour les suites qui demarrent l'essai elles-memes.
+- `POST /v1/me/trial` (BE-09, Q-SEC01-01, `users/me-trial.*`, operation `Trial_start` du fragment inscription-essai 0.4.0) : `startTrial(user, 'me_trial')`
+  en transaction ; 201 essai demarre, 200 essai deja en cours (idempotent), 409 CONFLICT SIGNUP-TRIAL-USED, 422 BUSINESS_RULE TRIAL-UNAVAILABLE
+  (`details.reason`), 500 si le poivre manque (journalise), 429 au-dela de 10 appels par heure et par compte (KvService, cle `metrial:<compte>`).
+  Reponse `EntitlementsView` avec jeton v2 neuf. Permis en lecture seule. `openapi.json` : operation et schemas fusionnes depuis le fragment.
+
+### Corrige apres la revue globale d'integration de int/P1.4-v2 (9c135d9, branche fix/P1.4-v2-revue-api)
+- SIG-L28 (majeur, minimisation loi 2024/017) : les e-mails d'inscription (`auth_email_verify`, `auth_account_exists`) sont journalises dans
+  `outbound_messages` avec le marqueur `NO_RECIPIENT_PHONE` (`'-'`) au lieu du numero saisi, jamais prouve ; `purgeSignupRequests` anonymise (`'***'`),
+  dans sa transaction et avant de supprimer les demandes echues, toute ligne d'e-mail d'inscription sans compte qui porterait encore leur numero.
+- SEC-01 : `POST /v1/auth/register` applique les limites par source (IP, prefixe) AVANT le rejeu par id.
+- Alertes : l'escalade critique (niveau >= 2) sans `oncall_default` envoie au proprietaire AVEC son `user_id` : le filtre du numero non prouve d'un
+  compte du site (Q-MDP-01bis) s'applique.
+- Essai : `startTrial` refuse (`essai_deja_utilise`) un compte qui a deja sa ligne `trial_grants`, avant tout controle d'empreinte (identifiants
+  changes depuis un premier essai). Commentaire du poivre manquant : 500 seulement pour `POST /v1/me/trial` (otp/verify et email/verify l'absorbent
+  dans `guardedTrial`).
+
+### Retouches apres integration dans int/P1.4-v2 (3297f50)
+- C1 : `email/verify` confirmer rend la reservation de l'essai du mot de passe quand le calcul est impossible (429 AUTH-BUSY, erreur du hacheur).
+- Securite f-1 : 15 essais du mot de passe au plus par demande d'inscription, tous liens confondus (Redis `sig:pwtotal:<demande>`, 24 h) ; au-dela la demande
+  est close (expiree, haché efface) et aucun renvoi ne la rouvre. `KvService.decr` (rend une unite d'un compteur).
+- Securite f-2 : e2e S-16 sur `POST /v1/me/trial` (compte du site portant le numero d'un tiers : `phone_hmac` nul).
+- Textes de `POST /v1/me/trial` accentues.
+
+### Corrige apres les revues de 386ee98 (R-1/B1, A1 a A4, mineurs ; branche feat/P1.4-v2-branchement)
+- R-1/B1 (Q-MDP-01bis, PO 2026-12-08) : le filtre des SMS et WhatsApp vers un numero non prouve ne vise plus que les comptes du SITE (`isSiteAccount`,
+  `src/common/site-account.ts`) ; les eleveurs importes ou invites (sans preuve, souvent sans smartphone) recoivent de nouveau leurs rappels et les reponses a leurs SMS.
+- A1 : `email/verify` confirmer reserve l'essai du mot de passe AVANT scrypt (`email_attempts < 5`, atomique) : jamais plus de 5 calculs, meme en parallele ; un lien
+  neuf (`email/resend`) remet le compteur a zero.
+- A2 : `password` null ou vide sur `email/verify` (confirmer), `DELETE /v1/me` et `current_password` de `POST /v1/me/password` : 422, jamais 500 (`@MinLength(1)`, `== null`).
+- A3 : la version de chaque case de consentement doit etre celle de son texte (CGU pour `cgu_confidentialite`, confidentialite pour les autres) : sinon 422 (Q-A3-01).
+- A4 : le rejeu d'une demande echue efface aussi ses jetons `email_verify`.
+- Mineurs : echecs de l'essai classes (poivre, indisponibilite, inattendu) et comptes (`rf_trial_failures_total{op,kind}`), sans casser f-d ; `SIGNUP_CUTOVER_AT`
+  posee mais illisible : demarrage refuse en production ; `.env.example` (422 SIGNUP-CLOSED) ; `confirmOtp` lit le compte avec `withDeleted`.
+  Port `TrialStarter.recordProof` type `Promise<unknown>` (TrialService le satisfait au typage, verifie par tsc sur les tests).
+
+### Corrige apres la revue securite (E-1, E-2, E-3)
+- E-1 : un code OTP ne connecte plus un compte du site (numero non prouve) : `otp/verify` et `confirmOtp` 401 « Code invalide », `otp/request` code leurre.
+- E-2 : `MessagingService.send` n'envoie aucun SMS ni WhatsApp (hors `otp_sms`) a un numero non prouve : statut `ignore`, journal sans numero.
+- E-3 : textes legaux avec `status` (brouillon/valide), versions distinctes CGU / confidentialite ; en production register refuse (422 SIGNUP-LEGAL-DRAFT) tant qu'un texte est un brouillon.
+- f-1 haché factice quand une limite par identifiant est atteinte ; f-2 `retry_after_s` = reste de la fenetre du budget ; f-3 exemption outlook.fr, googlemail.com retire ;
+  f-6 demarrage refuse en production sans TRIAL_STARTER ; port `recordProof` (preuve tardive) appele par `otp/verify`.
+
+### BE-MDP-04ter et corrections de revue (relecteur B1, M1 a M6, m1 a m8)
+- `POST /v1/auth/password/forgot` (Q-MDP-18) : le lien part si `email_verified_at` est non nul OU si `users.created_at < SIGNUP_CUTOVER_AT` (nouvelle variable, `config.ts`,
+  ISO 8601 UTC strict ; absente ou illisible : aucun compte « d'avant »). `POST /v1/auth/register` rend 404 tant que `SIGNUP_CUTOVER_AT` n'est pas posee et passee. Le clic de
+  `email/verify` revoque, dans la meme transaction, les liens de reinitialisation du compte qui perd son adresse non prouvee. Variable ajoutee a docker-compose.yml et .env.example.
+- B1 : `otp/request` rend un code leurre (aucun SMS) pour un compte du site. M4 : la purge des demandes supprime aussi leurs jetons `email_verify`. M5 : demarrage refuse en production
+  sans TRIAL_STARTER pour SignupService ET AuthService. M6 : seule la version en vigueur de chaque texte est acceptee. m1 noms exacts des contraintes, m3 recherche d'une demande en attente
+  par `email_norm`, DELETE /me documente 403 et 429.
+
+- Q-SEC01-02 (f-4) : le compte qui perd son adresse non prouvee au clic de `email/verify` recoit un message dans l'application (push `address_removed`), sans donnee de l'autre personne.
+
+### Regles de contrat B2 et M2 (revue, auth-mot-de-passe 0.2.0)
+- B2 : `login` ne lit jamais le haché d'une demande d'inscription en attente : 401 identique (haché du compte, sinon haché factice) ; 403 AUTH-EMAIL-UNVERIFIED seulement pour un compte existant sans aucune preuve.
+- M2 / A-1 / A-2 : chaque demande a son propre lien, `register` ne revoque plus rien. `POST /v1/auth/email/verify` a une action obligatoire `apercu | confirmer | refuser`
+  (`EmailVerifyDto`) : apercu ne consomme pas (`LinkPreviewView`, `phone_masked`), confirmer exige le mot de passe de l'inscription (403 AUTH-SIGNUP-PASSWORD sans consommer,
+  `attempts_left`, 5 echecs revoquent le lien), refuser consomme sans creer (`demande_refusee`, demande `expiree`). `resend` renvoie un lien neuf pour chaque demande vivante de
+  l'identifiant (3 au plus), les renvois comptant une fois par adresse. Envois toujours hors requete.
+
+### Inscription fermee (Q-WEB-MDP-12)
+- `POST /v1/auth/register` : quand l'inscription est fermee (production : textes legaux non valides ou `SIGNUP_CUTOVER_AT` absente ou future), 422 BUSINESS_RULE `SIGNUP-CLOSED`
+  (« L'inscription ouvre bientôt. »), meme reponse quel que soit le corps, rendue par une garde AVANT validation, compteurs et hachage (`SignupOpenGuard`). Remplace le 404 et
+  `SIGNUP-LEGAL-DRAFT`. Hors production l'inscription est toujours ouverte. `email/verify` et `email/resend` inchanges.
+- `GET /v1/countries` porte `signup_open` (meme fonction `isSignupOpen`) ; cache 60 s ; l'ETag change avec lui.
+
+### Preuve tardive et essai sans poivre (M-2, f-d)
+- `otp/verify` appelle `recordProof(userId, 'phone', em)` (port TRIAL_STARTER) quand le numero d'un compte existant passe de non prouve a prouve ; `recordProof` et `startTrial` sont appeles
+  par `guardedTrial` (SAVEPOINT) : sans poivre ou en cas d'erreur SQL, `email/verify` cree le compte sans essai (`essai_indisponible`) et `otp/verify` connecte, jamais de 500.
+- Corrige : l'etat « numero non prouve » etait lu apres sa mutation (`lateProof` lu avant).
+
+### Comportement modifie (voulu)
+- `POST /v1/auth/login` connecte un compte dont `email_verified_at` OU `phone_verified_at` est pose (avant : `phone_verified_at` seul) ; une demande
+  d'inscription en attente ne connecte jamais : 403 AUTH-EMAIL-UNVERIFIED avec le bon mot de passe, 401 sinon.
+
+### Depend de (a l'integration)
+- Migration 028 (DI-03) : `signup_requests.password_hash`, `trial_grants.phone_hmac` et `email_hmac` nullables. Sans elle, register et login echouent en SQL.
+- BB-01 : `{ provide: TRIAL_STARTER, useExisting: TrialService }` dans `UsersModule` ; compatible par les types (verifie par `tsc` a la fusion de int/P1.4-v2) mais NON branche ici :
+  branche, chaque `otp/verify` des e2e de BB-01 demarre un essai et 17 tests de `entitlements-v2*.e2e-spec.ts` echouent (voir requests.md). Sans fournisseur,
+  le compte est cree sans essai (`essai_indisponible`) ; sans poivre, cree ou connecte sans essai, jamais un 500 (f-d).
+
+## Non publie - P1.4 vague 2, economie : droits v2, essai, lecture seule (branche feat/P1.4-v2-economie, BB-01 a BB-03)
+
+### A verifier avant la mise a jour
+- Variables : `TRIAL_ENFORCEMENT` (`off` par defaut ; `on` seulement apres la version minimale du mobile, MS-05), `TRIAL_HASH_PEPPER`
+  (base64, 32 octets au moins), `TRIAL_HASH_KEY_ID` (defaut `k1`), `TRIAL_HASH_PEPPERS_PREVIOUS` (rotation, `id:base64,...`). Sans poivre, aucun essai n'est
+  accorde (`essai_indisponible`, erreur journalisee), la creation de compte n'est jamais bloquee. Les trois `TRIAL_HASH_*` sont a ajouter au compose (OPS-01).
+- `trial_grants` : une empreinte n'est ecrite que pour un identifiant PROUVE ; tant que la migration 028 (colonnes nullables) n'est pas la, seul un compte
+  dont le numero ET l'adresse sont prouves peut recevoir l'essai (`test/entitlements-v2-028.e2e-spec.ts` echoue jusque-la, voulu).
+
+### Correctifs de revue (securite et relecteur)
+- `EntitlementsView.enforcement` (`off` | `on`, obligatoire 0.4.0) dans GET /v1/me, GET /v1/subscriptions/current et le jeton.
+- Garde de lecture seule : `PATCH /v1/me` ne passe que pour `language` et `name` (corps controle) ; `POST /v1/alerts/{id}/ack` et `/resolve` passent ; la liste
+  du code est celle de `x-read-only-policy.allowed_writes` 0.4.0 et le test de contrat classe chaque ecriture d'openapi.json dans UNE categorie de `write_inventory`.
+- CONTOURNEMENT ferme : un `farm_id` du query ou du corps ne choisit plus la ferme dont on emprunte les droits ; la cible n'est resolue que dans le perimetre
+  de l'acteur (`AccessService`), sinon le service repond 403/404 (plus de fuite avant le controle d'acces) ; `POST /imports` et `POST /farms` avec `organisation_id`
+  (membre seulement) visent l'organisation ; `mating-checks` la ferme du pere. Le formulaire multipart des imports reste a traiter par son service (requests.md).
+- `TRIAL_ENFORCEMENT=on` est refuse au demarrage tant que sync/push, USSD/SMS entrants, connecteurs et ingestion ne sont pas branches sur `ReadOnlyPolicy`
+  (`read-only.coverage.ts`, a lever par BE-03 et BE-05).
+- En production, refus de demarrer sans `TRIAL_HASH_PEPPER` valide (base64 strict, 32 octets, pas une valeur d'exemple) ; `TRIAL_HASH_*` dans le compose et `.env.example` ;
+  une ancienne cle ignoree est signalee (identifiant seulement).
+- `TrialService.recordProof(userId, 'phone' | 'email', manager)` : preuve tardive, remplit l'empreinte manquante (UNIQUE : rien d'ecrit, essai garde, journal sans donnee personnelle).
+- `startTrial` lit le numero, l'adresse et leurs preuves dans la ligne du compte verrouillee (jamais ceux de l'appelant) ; seul un abonnement paye EN COURS bloque l'essai
+  (un ancien abonnement fini est converti) ; un essai fini donne `essai_deja_utilise`.
+- Grace : repli de 7 jours (erreur journalisee) quand les packs n'ont pas de politique. `GET /v1/plans` n'expose plus Decouverte, meme avec `off` : a deployer avec le web.
+- Rejeu accepte dans la fenetre : ligne de journal (portee, fenetre).
+- Contre-revue : drapeau `imports` dans `READ_ONLY_COVERAGE` (import multipart non couvert par le garde, refus de `on` au demarrage) ; `recordProof` cherche le doublon sous TOUTES les cles actives ;
+  en production, une ancienne cle mal formee de `TRIAL_HASH_PEPPERS_PREVIOUS` refuse le demarrage comme la cle courante.
+
+### Ajouts
+- `EntitlementsService` v2 (BB-01, EF-ABO-02, RG-ABO-01) sur le moteur MP-01 : statuts `essai` / `actif` / `grace` / `lecture_seule`, motif, reserve de
+  droits (fonctions et quotas par droit, 50 au plus), `account`, `farms` (500 au plus, `farms_truncated`), `allowed_actions`, `trial`, `server_time`.
+  Jeton v2 (`v: "2"`, revendication `enforcement`). Plus de `FREE_PLAN_CODE` ni de droit sur une formule retiree (avec `TRIAL_ENFORCEMENT=on`).
+  Avec `off` (defaut) : un compte sans droit garde `status: "gratuit"`, la formule et les fonctions de la plus basse formule, jamais lecture seule.
+- `TrialService.startTrial(user, source, manager)` (`apps/api/src/billing/trial.service.ts`) : dans la transaction de l'appelant, `trial_grants` en
+  `ON CONFLICT DO NOTHING`, issues `essai_demarre` / `essai_deja_utilise` / `essai_indisponible`, sources `email_verify` / `otp_verify` / `me_trial`.
+- `ReadOnlyGuard` global apres `AuthGuard` (BB-02, D-11 points 4 et 6) : 403 `PLAN_REQUIRED` / `SUB-READ-ONLY` par ferme, organisation ou compte,
+  liste d'exceptions de `x-read-only-policy` 0.4.0, `X-RF-Replay` dans la fenetre `sync_drain_hours` (heure du serveur), `ReadOnlyPolicy.assertWritable(ferme, action)`
+  pour les services. Cache des droits 60 s, invalide apres COMMIT au paiement, au remboursement et au debut d'essai.
+- `GET /v1/plans` (BB-03) : propriete `trial` (objet `trial` du pack), formules retirees exclues de `plans[]` et `data[]`.
+
+### Modifie
+- Le paiement pendant l'essai : la periode payee part de la fin d'essai pour la meme formule, de maintenant pour une autre ; l'essai devient `actif`.
+- Le delai de grace d'un abonnement paye vient de `entitlement_policy.grace_days` (plus de `GRACE_DAYS = 7`) ; sans politique : 0.
+- Remboursement `retour_gratuit` : meme valeur, sens « lecture seule », `plan_after: null` ; le code n'ecrit plus `decouverte`.
+- `Entitlements.plan` peut etre `null` (aucun droit) : `misc.controller.ts` (drapeaux) tient compte du null (une ligne).
+
+## Non publie — P1.4 vague 2, DI-03 migration 028 (branche feat/P1.4-v2-donnees)
+
+### A verifier avant la mise a jour
+- Migration `1761500000028` (`SignupPassword`) : ajoute `signup_requests.password_hash` et rend `trial_grants.phone_hmac` / `email_hmac` nullables
+  (CHECK au moins une empreinte). Aucune donnee modifiee. Le code de BB-01 (`startTrial`) ecrit des empreintes NULL pour un identifiant non prouve.
+
+### Retour
+- Le down de 028 copie les haches des demandes vivantes vers `rf_backup_password.signup_requests_password` et les lignes partielles de `trial_grants` vers
+  `rf_backup_trial.trial_grants_partial`, remplace chaque empreinte manquante par une empreinte aleatoire propre a la ligne, puis remet NOT NULL ; il refuse si une
+  copie existe deja. **Un down de 028 n'est sur qu'avec le retour du code d'avant BB-01** (sinon `startTrial` inserait NULL et echouerait).
+- Le up suivant reprend les valeurs pour les seuls `id` encore presents.
+
+## Non publie — P1.4 SEC-01, normalisations d'identite (branche feat/P1.4-securite)
+
+### Comportement modifie (voulu, revue SEC-01 M2)
+- `common/security/signup-identity.ts` `normaliseEmail` renvoie desormais `null` pour toute adresse qui ne passe pas `isEmailAddress`
+  (`common/text.ts`, regle ASCII de `users.email`) : une adresse accentuee (`élise@exemple.cm`), un domaine IDN non converti, la pleine
+  chasse, `a..b@`, une partie locale de plus de 64 caracteres sont refuses. Avant, `normaliseEmail` gardait `élise@exemple.cm`, que
+  `parseIdentifier`, le profil et l'envoi refusaient ensuite. Le controle precede la mise en minuscules (le signe kelvin U+212A n'est plus
+  replie en « k »). `parseIdentifier` (connexion par mot de passe) refusait deja ces adresses : aucun changement visible pour lui.
+- `trialEmailKey` inchange : appeler `normaliseEmail` d'abord et refuser si `null` ; ses replis NFKC et IDN restent en defense en profondeur.
+
+### Retire (revue SEC-01 M1)
+- `maskEmail` de `signup-identity.ts` (jamais utilise) : les journaux utilisent `common/text.ts` `maskEmail`. `E164` est importe de `common/text.ts`.
+
 ## Non publie — P1.4 inscription et essai, DI-01 (branche feat/P1.4-donnees)
 
 ### A verifier avant la mise a jour

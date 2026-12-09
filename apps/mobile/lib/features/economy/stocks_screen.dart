@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
+import '../access/access.dart';
 import '../home/home_data.dart' show farmCurrencyProvider;
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
@@ -118,7 +119,7 @@ class _StockMovementFormScreenState extends ConsumerState<StockMovementFormScree
     final msg = context.tr('saved');
     final cost = parseAmount(_cost.text)?.round();
     final i = _subjectKey?.indexOf(':') ?? -1;
-    await repo.saveStockMovement({
+    final ok = await guardWrite(context, () => repo.saveStockMovement({
       'id': Ids.newId(),
       'farm_id': farmId,
       'item_id': _item,
@@ -132,7 +133,11 @@ class _StockMovementFormScreenState extends ConsumerState<StockMovementFormScree
       if (_expiry != null) 'expiry_date': _expiry,
       if (i > 0) 'subject_type': _subjectKey!.substring(0, i),
       if (i > 0) 'subject_id': _subjectKey!.substring(i + 1),
-    });
+    }));
+    if (!ok) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     messenger.showSnackBar(SnackBar(content: Text(msg)));
     if (router.canPop()) {
       router.pop();

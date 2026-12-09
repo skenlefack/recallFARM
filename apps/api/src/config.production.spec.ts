@@ -1,9 +1,10 @@
 /** Configuration de production : refus de demarrer sur secrets faibles, echo OTP, seed de demonstration (revue securite M8). */
 const env = { ...process.env };
-const KEYS = /^(NODE_ENV|JWT_|PAYMENT_|METRICS_|INBOUND_|OTP_DEV_ECHO|SEED_ON_START|ALLOW_DEMO_SEED|DEMO_ADMIN_PHONE|TRUST_PROXY_HOPS|OPENAPI_EXPORT|TZ|PUBLIC_VERIFY_URL)$/;
+const KEYS = /^(NODE_ENV|TRIAL_|JWT_|PAYMENT_|METRICS_|INBOUND_|OTP_DEV_ECHO|SEED_ON_START|ALLOW_DEMO_SEED|DEMO_ADMIN_PHONE|TRUST_PROXY_HOPS|OPENAPI_EXPORT|TZ|PUBLIC_VERIFY_URL|SIGNUP_CUTOVER_AT)$/;
 
 const VALID = {
   NODE_ENV: 'production',
+  TRIAL_HASH_PEPPER: Buffer.alloc(40, 5).toString('base64'),
   TZ: 'Africa/Douala',
   PUBLIC_VERIFY_URL: 'https://pilote.recallfarm.app/verifier',
   JWT_ACCESS_SECRET: 'a'.repeat(32),
@@ -43,6 +44,15 @@ describe('config : production', () => {
     expect(dev().publicVerifyUrl).toContain('localhost');
   });
 
+  it('SIGNUP_CUTOVER_AT posee mais illisible : demarrage refuse en production ; absente ou lisible : permis ; hors production : ignoree (null)', () => {
+    expect(prod({ SIGNUP_CUTOVER_AT: '15/12/2026' })).toThrow(/SIGNUP_CUTOVER_AT illisible/);
+    expect(prod({ SIGNUP_CUTOVER_AT: '2026-12-15T08:00:00+01:00' })).toThrow(/SIGNUP_CUTOVER_AT illisible/);
+    expect(prod({ SIGNUP_CUTOVER_AT: '2026-12-15T08:00:00Z' })().signupCutoverAt?.toISOString()).toBe('2026-12-15T08:00:00.000Z');
+    expect(prod({ SIGNUP_CUTOVER_AT: undefined })().signupCutoverAt).toBeNull();
+    expect(prod({ SIGNUP_CUTOVER_AT: '   ' })().signupCutoverAt).toBeNull();
+    expect(prod({ SIGNUP_CUTOVER_AT: 'demain', NODE_ENV: 'development' })().signupCutoverAt).toBeNull();
+  });
+
   it('refuse OTP_DEV_ECHO=true en production, sans exception', () => {
     expect(prod({ OTP_DEV_ECHO: 'true' })).toThrow(/OTP_DEV_ECHO=true interdit en production/);
     expect(prod({ OTP_DEV_ECHO: 'true', ALLOW_DEMO_SEED: '1' })).toThrow(/OTP_DEV_ECHO/);
@@ -54,6 +64,22 @@ describe('config : production', () => {
     expect(prod({ SEED_ON_START: 'true', ALLOW_DEMO_SEED: 'true' })).toThrow(/ALLOW_DEMO_SEED=1/);
     expect(prod({ SEED_ON_START: 'true', ALLOW_DEMO_SEED: '1', DEMO_ADMIN_PHONE: '+33600000000' })()).toMatchObject({ seedOnStart: true, allowDemoSeed: true });
     expect(prod({ SEED_ON_START: 'false' })()).toMatchObject({ seedOnStart: false });
+  });
+
+  it('ADR-018, M-3 : refuse de demarrer sans poivre des empreintes d essai valide (absent, trop court, base64 non strict, valeur d exemple, identifiant de cle invalide)', () => {
+    expect(prod({ TRIAL_HASH_PEPPER: undefined })).toThrow(/TRIAL_HASH_PEPPER absent/);
+    expect(prod({ TRIAL_HASH_PEPPER: Buffer.alloc(16, 5).toString('base64') })).toThrow(/16 octets, 32 au moins/);
+    expect(prod({ TRIAL_HASH_PEPPER: Buffer.alloc(40, 5).toString('base64url') + '-_' })).toThrow(/base64 strict/);
+    expect(prod({ TRIAL_HASH_PEPPER: ' ' + Buffer.alloc(40, 5).toString('base64') })).toThrow(/base64 strict/);
+    expect(prod({ TRIAL_HASH_PEPPER: Buffer.from('change-me-change-me-change-me-change-me').toString('base64') })).toThrow(/valeur d exemple/);
+    expect(prod({ TRIAL_HASH_KEY_ID: 'cle invalide !' })).toThrow(/TRIAL_HASH_KEY_ID invalide/);
+    expect(prod({ TRIAL_HASH_KEY_ID: 'k2' })()).toBeDefined();
+    // f-c: a previous key malformed refuses the start like the current one; a good one is accepted
+    expect(prod({ TRIAL_HASH_PEPPERS_PREVIOUS: `k0:${Buffer.alloc(8, 1).toString('base64')}` })).toThrow(/TRIAL_HASH_PEPPERS_PREVIOUS invalide : cle k0/);
+    expect(prod({ TRIAL_HASH_PEPPERS_PREVIOUS: 'sans-forme' })).toThrow(/TRIAL_HASH_PEPPERS_PREVIOUS invalide/);
+    expect(prod({ TRIAL_HASH_PEPPERS_PREVIOUS: `k0:${Buffer.alloc(40, 2).toString('base64')}` })()).toBeDefined();
+    // the export of the OpenAPI document needs none
+    expect(prod({ TRIAL_HASH_PEPPER: undefined, OPENAPI_EXPORT: 'true' })()).toBeDefined();
   });
 
   it('refuse des secrets trop courts, manquants ou d\'exemple', () => {

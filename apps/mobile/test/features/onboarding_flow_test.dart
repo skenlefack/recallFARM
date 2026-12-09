@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -92,6 +93,35 @@ void main() {
       expect(verifyBody.containsKey('provisional_user_id'), isFalse);
     });
 
+    testWidgets('screen unmounted while the code is verified: the key and /me are still fetched (ref captured up-front)', (t) async {
+      final verify = Completer<Map<String, dynamic>>();
+      final rig = _rig(handler: (m, p, b) {
+        if (p == '/auth/otp/request') return {};
+        if (p == '/auth/otp/verify') return verify.future;
+        if (p == '/params/public-key') return {'public_key': base64.encode(List<int>.filled(32, 7)), 'kid': 'k1'};
+        if (p == '/me') return {'id': 'u1', 'entitlements': {'plan': 'free'}};
+        return {};
+      });
+      final router = await pumpRouted(t, const AccountScreen(), rig, extraOverrides: [tokenStoreProvider.overrideWithValue(tokens)]);
+      await sendCode(t);
+      await t.enterText(find.widgetWithText(TextField, fr('otp_code')), '123456');
+      await t.tap(find.text(fr('verify')));
+      await t.pump();
+      // The screen leaves (dispose) during the verification; the provider scope stays, as in the app.
+      router.go('/onboarding/speculation');
+      for (var i = 0; i < 5; i++) {
+        await t.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byType(AccountScreen), findsNothing);
+      verify.complete({'access_token': 'acc', 'user': {'id': 'u1'}});
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(rig.api.count('GET', '/params/public-key'), 1);
+      expect(rig.entitlements.key, List<int>.filled(32, 7));
+      expect(rig.api.count('GET', '/me'), 1);
+      expect(rig.session.signedInWith.single['phone'], '+237690000001');
+    });
+
     testWidgets('a provisional account is attached at verification', (t) async {
       final rig = _rig(handler: (m, p, b) {
         if (p == '/auth/otp/request') return {};
@@ -143,7 +173,7 @@ void main() {
     testWidgets('back returns to the speculation step', (t) async {
       final rig = _rig();
       await open(t, rig);
-      await t.tap(find.text('←'));
+      await t.tap(find.byIcon(Icons.arrow_back));
       await t.pumpAndSettle();
       expect(rig.session.speculationsSet, [<String>[]]);
     });

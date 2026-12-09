@@ -169,9 +169,14 @@ export class AuthLimits {
 
   /** SIG-L12 : budget d'e-mails du jour, commun a tous les e-mails d'authentification (`email_daily_budget`). `real` : un e-mail partirait vraiment. true : il peut partir. */
   async takeEmailBudget(cap: number, real: boolean): Promise<boolean> {
+    return (await this.takeEmailBudgetDetailed(cap, real)).ok;
+  }
+
+  /** Comme takeEmailBudget, avec le reste de la fenetre (`retryAfterS`) pour le 429 SIGNUP-RATE (f-2). */
+  async takeEmailBudgetDetailed(cap: number, real: boolean): Promise<{ ok: boolean; retryAfterS: number }> {
     // Only an e-mail that really leaves consumes the budget (else anyone could exhaust it with unknown identifiers and block every reset):
     // the other requests hit a decoy key of the same form (same Redis work).
     const hit = await this.kv.hit(real ? 'mail:budget:24h' : 'mail:budget:decoy:24h', DAY_MS);
-    return real && hit.count <= cap;
+    return { ok: real && hit.count <= cap, retryAfterS: Math.max(1, Math.ceil(hit.ttlMs / 1000)) };
   }
 }

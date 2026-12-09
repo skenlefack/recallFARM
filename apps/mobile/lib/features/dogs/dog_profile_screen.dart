@@ -3,6 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../access/access.dart';
+import '../access/access_strings.dart';
+import '../livestock/subject_actions.dart';
 import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../../core/data/species.dart';
@@ -67,6 +70,7 @@ class DogProfileScreen extends ConsumerWidget {
     final res = ref.watch(resolutionProvider).valueOrNull;
     final speciesAsync = ref.watch(farmSpeciesProvider);
     final ent = ref.watch(entitlementsProvider);
+    final locked = ref.watch(writeLockedProvider); // ME-01: entries locked in read-only
     final lang = context.lang;
 
     return Theme(
@@ -93,13 +97,15 @@ class DogProfileScreen extends ConsumerWidget {
               final role = dg.attributes['role']?.toString();
               return Column(
                 children: [
-                  _topBar(context, dg, role == null ? context.tr('kennel') : '${context.tr('kennel')} · ${label(role)}'),
+                  _topBar(context, ref, dg, locked,
+                      role == null ? context.tr('kennel') : '${context.tr('kennel')} · ${label(role)}'),
                   Expanded(
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 6, RfSpace.gutter, 16),
                       children: [
                         _header(context, dg, label, lang),
                         const SizedBox(height: RfSpace.gap),
+                        const AccessBanner(showTrial: false, padding: EdgeInsets.only(bottom: RfSpace.gap)),
                         // No validity rule for the dog entity: no regulatory card (nothing to certify).
                         if (rabies.disease != null) ...[
                           _rabiesCard(context, ref, rabies, upcoming, ent.has('certificat_qr'), lang, label(rabies.disease)),
@@ -126,7 +132,7 @@ class DogProfileScreen extends ConsumerWidget {
                         Expanded(
                           flex: 14,
                           child: _creamButton(context, context.tr('record_act'),
-                              onTap: () => context.push('/health/new?subject=dog:${dg.id}')),
+                              onTap: locked ? null : () => context.push('/health/new?subject=dog:${dg.id}')),
                         ),
                       ],
                     ),
@@ -140,7 +146,36 @@ class DogProfileScreen extends ConsumerWidget {
     );
   }
 
-  Widget _creamButton(BuildContext context, String text, {bool outlined = false, required VoidCallback onTap}) {
+  Widget _creamButton(BuildContext context, String text, {bool outlined = false, required VoidCallback? onTap}) {
+    if (onTap == null && !outlined) {
+      // Read-only (ME-01): visibly inactive, with a lock and the reason.
+      return Semantics(
+        button: true,
+        enabled: false,
+        label: text,
+        hint: context.trM('read_only_title'),
+        excludeSemantics: true,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(RfRadii.pill),
+            border: Border.all(color: RfColors.creamLine),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.lock_outline, size: 18, color: RfColors.creamMuted),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text('$text · ${context.trM('read_only_title')}',
+                    textAlign: TextAlign.center, style: RfType.body(size: 14, color: RfColors.creamMuted)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return TextButton(
       onPressed: onTap,
       style: TextButton.styleFrom(
@@ -162,7 +197,7 @@ class DogProfileScreen extends ConsumerWidget {
     );
   }
 
-  Widget _topBar(BuildContext context, Dog dog, String title) {
+  Widget _topBar(BuildContext context, WidgetRef ref, Dog dog, bool locked, String title) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
       child: Row(
@@ -189,12 +224,18 @@ class DogProfileScreen extends ConsumerWidget {
                 case 'journal':
                   context.push('/journal?subject=dog:${dog.id}');
                   break;
+                case 'transfer':
+                  transferDog(context, ref, dog);
+                  break;
               }
             },
             itemBuilder: (c) => [
-              PopupMenuItem(value: 'edit', child: Text(c.tr('edit'))),
-              PopupMenuItem(value: 'journal', child: Text(c.tr('daily_journal'))),
+              PopupMenuItem(value: 'edit', enabled: !locked, child: Text(c.tr('edit'))),
+              PopupMenuItem(value: 'journal', enabled: !locked, child: Text(c.tr('daily_journal'))),
               PopupMenuItem(value: 'genealogy', child: Text(c.tr('check_mating'))),
+              // RG-CAN-02: « Ceder » (status cede, then the sale); an entry, locked in read-only.
+              if (dog.data['status'] != kDogTransferredStatus)
+                PopupMenuItem(value: 'transfer', enabled: !locked, child: Text(c.trM('transfer_cta'))),
             ],
           ),
         ],
@@ -227,6 +268,11 @@ class DogProfileScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 4),
               if (sub.isNotEmpty) Text(sub, style: RfType.body(size: 14, color: RfColors.creamMuted)),
+              if (dog.data['status'] == kDogTransferredStatus) ...[
+                const SizedBox(height: 4),
+                Text(context.trM('transferred_label'),
+                    style: RfType.body(size: 13, weight: FontWeight.w700, color: RfColors.creamText)),
+              ],
               if (dog.chipNumber != null) ...[
                 const SizedBox(height: 4),
                 Text('${context.tr('chip_short')} ${Fmt.chip(dog.chipNumber)}',

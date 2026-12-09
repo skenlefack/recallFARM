@@ -111,6 +111,7 @@ function ops(p: Payment | null, today = '2026-12-04') {
     serialize: (x: Payment) => ({ id: x.id, status: x.status }),
     countryTimezone: jest.fn().mockResolvedValue('Africa/Douala'),
     refundEffectOnSubscription: jest.fn(async () => effect),
+    invalidateRights: jest.fn(),
   };
   const svc = new PaymentOpsService(ds as unknown as DataSource, billing as never, { name: 'x', initiate: jest.fn() });
   jest.useFakeTimers({ now: new Date(`${today}T12:00:00Z`), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval'] });
@@ -292,7 +293,7 @@ describe('X4: statusWaitS', () => {
 
 describe('BillingService payer fields (X7, X8): normalised, checked, returned in memory only', () => {
   const variant = (fields: object[]) => ({ redirect: true, payer_fields: fields }) as never;
-  const svc = new BillingService({} as never, {} as never, {} as never, {} as never, { name: 'x', initiate: jest.fn() });
+  const svc = new BillingService({} as never, {} as never, { invalidate: jest.fn() } as never, {} as never, { name: 'x', initiate: jest.fn() });
   const payerFor = (v: unknown, input: object) => (svc as unknown as { payerFor: (v: unknown, i: object) => unknown }).payerFor(v, input);
 
   it('asks nothing when the method asks nothing (given fields are dropped: minimisation)', () => {
@@ -353,7 +354,7 @@ describe('status answer: the amount check never depends on where the connector i
       const subs = { findOne: jest.fn(), create: jest.fn(), save: jest.fn() };
       const m = { getRepository: (e: unknown) => (e === Payment ? repo : subs), query: jest.fn().mockResolvedValue([]) };
       const ds = { transaction: jest.fn(async (fn: (m: unknown) => unknown) => fn(m)), query: jest.fn().mockResolvedValue([]) };
-      const billing = new BillingService(ds as unknown as DataSource, {} as never, {} as never, {} as never, { name: 'x', initiate: jest.fn() });
+      const billing = new BillingService(ds as unknown as DataSource, {} as never, { invalidate: jest.fn() } as never, {} as never, { name: 'x', initiate: jest.fn() });
       const provider = { name: 'x', initiate: jest.fn(), status: jest.fn().mockResolvedValue(unreadable) };
       const ops = new PaymentOpsService(ds as unknown as DataSource, billing, provider as never);
       expect(await ops.checkOne(p)).not.toBe('confirmed');
@@ -430,7 +431,7 @@ describe('m-1, m-2: the sealed payment page leaves with the open statuses and is
 
   it('settle writes redirect_enc only under a conditional merge on the row status (a callback that closed the payment meanwhile wins)', async () => {
     const ds = { query: jest.fn().mockResolvedValue([]) };
-    const svc = new BillingService(ds as unknown as DataSource, {} as never, {} as never, {} as never, { name: 'x', initiate: jest.fn() });
+    const svc = new BillingService(ds as unknown as DataSource, {} as never, { invalidate: jest.fn() } as never, {} as never, { name: 'x', initiate: jest.fn() });
     const settle = (svc as unknown as { settle: (id: string, set: object, raw: object, c?: string) => Promise<void> }).settle.bind(svc);
     await settle('id', { status: 'en_attente' }, { outcome: 'accepte', redirect_enc: { kid: 'k1', envelope: 'rfsb1.x' } });
     const [sql, params] = ds.query.mock.calls[0];

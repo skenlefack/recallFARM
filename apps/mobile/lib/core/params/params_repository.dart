@@ -138,11 +138,18 @@ class ParamsRepository {
     }
   }
 
-  /// `GET /params/public-key` (cached at login, used for packs and entitlements).
-  Future<List<int>?> fetchPublicKey() async {
+  /// `GET /params/public-key` with its key id (`kid`, written by the server in the header of the signed tokens): the
+  /// entitlements service fetches the key again when a token carries another kid (rotation, B1).
+  Future<({List<int> key, String? kid})?> fetchPublicKeyInfo() async {
     final body = await api.get('/params/public-key');
-    return Ed25519Verifier.parsePublicKey(body);
+    final key = Ed25519Verifier.parsePublicKey(body);
+    if (key == null) return null;
+    final kid = body['kid'];
+    return (key: key, kid: kid is String ? kid : null);
   }
+
+  /// `GET /params/public-key` (cached at login, used for packs and entitlements).
+  Future<List<int>?> fetchPublicKey() async => (await fetchPublicKeyInfo())?.key;
 
   /// Pulls the manifest and downloads missing pack versions. Returns the number
   /// of packs installed; packs whose signature fails, or whose version is not

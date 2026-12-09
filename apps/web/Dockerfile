@@ -9,6 +9,8 @@ ENV CI=true NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY apps/web/ ./
+# Textes juridiques provisoires embarques au build (import ?raw depuis ../../docs/legal, WEB-LEGAL-01)
+COPY docs/legal/ /app/docs/legal/
 # Public URL used in canonical / Open Graph tags. Mock mode is always off in images.
 ARG VITE_PUBLIC_URL=https://recallfarm.app
 ENV VITE_PUBLIC_URL=${VITE_PUBLIC_URL} VITE_MOCK=0

@@ -56,7 +56,7 @@ class UpdateRequiredScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final gate = ref.watch(versionGateProvider);
-    final pending = ref.watch(pendingSyncProvider);
+    final pending = ref.watch(unsentSyncProvider); // held entries included (revue B1)
     return ListenableBuilder(listenable: gate, builder: (context, _) => _body(context, ref, gate.minVersion, pending));
   }
 

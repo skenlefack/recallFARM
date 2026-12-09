@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://recallfarm.org/schemas/contracts/pack-objet-gabarit-message.schema.json",
+  "title": "Objet de pack `message_template` (SMS, e-mail) : gabarits de messages, dont `rappel_email` (D-14)",
+  "description": "Objet de objects[] du pack pays. Un gabarit par (code, channel, lang). Un gabarit e-mail a un sujet ; aucun gabarit ne contient de numero de telephone ni d'adresse e-mail (SEC-01 C02 : rien de plus que necessaire chez le sous-traitant). Variables {{...}} remplacees par l'ordonnanceur ; une variable inconnue fait refuser le pack par le studio (MP-EM-02).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "code", "channel", "lang", "text"],
+  "properties": {
+    "kind": { "const": "message_template" },
+    "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" },
+    "channel": { "enum": ["sms", "email", "whatsapp", "app"] },
+    "lang": { "enum": ["fr", "en"] },
+    "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "not": { "pattern": "\\{\\{(phone|email|full_name|name)\\}\\}" }
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "channel": { "const": "email" } }, "required": ["channel"] }, "then": { "required": ["subject"] } },
+    { "if": { "properties": { "channel": { "const": "sms" } }, "required": ["channel"] }, "then": { "properties": { "text": { "maxLength": 300 } }, "not": { "required": ["subject"] } } }
+  ]
+}

@@ -163,9 +163,28 @@ enregistrés (`health_events` avec `protocol_step` ou `disease` + `event_date`),
    - `aujourdhui` si `today == due_date` ;
    - `a_venir` sinon.
    Priorité : `haute` si la maladie est `notifiable` ou le protocole `mandatory`, sinon `normale`.
-6. Plan d'envoi (pack pays `reminder_plan`) : pour chaque rappel ouvert, une notification par décalage
-   `offset ∈ [-7, -1, 0, 3]` à `due_date + offset`, sur les canaux du plan ; les canaux `sms`/`whatsapp`
-   ne sont retenus que si l'abonnement le permet (`rappels_sms`), sinon `app` seul.
+6. Plan d'envoi (pack pays `reminder_plan`, schéma `docs/contracts/schemas/pack-objet-plan-rappels.schema.json` ;
+   **révisée D-14, 2026-12-08, texte imposé par l'architecte**). `notificationPlan(plan, due_date, entitlements, contact)`,
+   pur, TS et Dart, vecteurs `reminders.json` groupes `notification_plan` (inchangé) et `delivery_plan` :
+   a. Décalages : les entiers de `plan.offsets_days` (autre valeur ignorée), sans doublon, **triés par ordre croissant** ;
+      une entrée par décalage, `send_date = due_date + offset`.
+   b. Canaux déclarés : `plan.channels[String(offset)]` s'il s'agit d'un tableau, sinon `['app']` ; seuls `app`, `email`,
+      `sms`, `whatsapp` sont lus (autre valeur ignorée), premier exemplaire gardé.
+   c. Canaux permis : `app` toujours ; `email` si `contact.email_verified === true` (aucune fonction exigée, D-14 points 2
+      et 3 ; `contact` absent = non permis) ; `sms` si `rappels_sms` ou `*` ; `whatsapp` si `rappels_whatsapp` ou `*`.
+   d. Priorité : `plan.channel_priority` réduit aux valeurs `email`, `sms`, `whatsapp`, premier exemplaire gardé ; un
+      tableau vide après réduction, ou une valeur qui n'est pas un tableau, vaut absent.
+   e. Sans priorité : `channels` = `app` puis les autres canaux permis dans l'ordre déclaré (comportement antérieur).
+      Avec priorité : `chaîne` = canaux permis déclarés qui figurent dans la priorité, rangés selon la priorité ;
+      `channels` = `app` puis les canaux permis déclarés hors priorité (ordre déclaré), puis `chaîne[0]` s'il existe ;
+      `fallback` = `chaîne` sans son premier élément.
+   f. Sortie `{offset, send_date, channels}` et `fallback` **seulement s'il n'est pas vide** (les attentes de
+      `notification_plan` restent exactes). L'ordonnanceur (`docs/contracts/rappels-email.spec.json`) envoie `channels`
+      et ne tente `fallback[i]` que si les canaux externes déjà tentés de l'entrée ont échoué ou rebondi le même jour.
+   Écart corrigé par cette révision (relevé par l'architecte le 2026-12-08) : TS exigeait `rappels_sms` pour `whatsapp`,
+   Dart `rappels_whatsapp` ; Dart ne triait pas les décalages et dédoublonnait, TS non ; Dart imposait `app` en tête même
+   non déclaré, TS ne l'ajoutait que si aucun canal ne restait ; la règle ci-dessus tranche
+   (`rappels_whatsapp`, tri, dédoublonnage, `app` toujours imposé en tête) et les vecteurs `delivery_plan` le couvrent.
 7. Les étapes passées de plus de 30 jours non réalisées au moment de la **création** du sujet
    (sujet enregistré « en cours de vie ») sont marquées `ignore` (pas de rappel).
 8. Une étape n'est retenue que si `code` et `disease` sont des textes non vides et `offset_days` un nombre JSON entier

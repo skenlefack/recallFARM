@@ -4,17 +4,19 @@
  */
 export const LINK_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
-let kept: string | null = null;
+/** Jeton garde avec le chemin de la page qui l'a recu : un jeton de reinitialisation ne sert jamais a la confirmation, et inversement. */
+let kept: { path: string; token: string } | null = null;
 
-/** Lit `#t=` (jamais la query), efface le fragment, rend le jeton s'il a la forme attendue. Idempotent (StrictMode). */
+/** Lit `#t=` (jamais la query), efface le fragment, rend le jeton s'il a la forme attendue et s'il vient de CETTE page. Idempotent (StrictMode). */
 export function takeFragmentToken(): string | null {
+  const path = window.location.pathname;
   const raw = window.location.hash;
   if (raw) {
     const t = new URLSearchParams(raw.replace(/^#/, '')).get('t');
-    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-    kept = t && LINK_TOKEN.test(t) ? t : null;
+    window.history.replaceState(window.history.state, '', path + window.location.search);
+    kept = t && LINK_TOKEN.test(t) ? { path, token: t } : null;
   }
-  return kept;
+  return kept && kept.path === path ? kept.token : null;
 }
 
 export function forgetFragmentToken(): void {
@@ -22,11 +24,12 @@ export function forgetFragmentToken(): void {
 }
 
 export const RESET_PATH = '/compte/nouveau-mot-de-passe';
+export const CONFIRM_PATH = '/compte/confirmer';
 
 /**
- * A appeler dans main.tsx AVANT createRoot : sur la page de reinitialisation, capte et efface le fragment pour que le routeur
+ * A appeler dans main.tsx AVANT createRoot : sur la page de reinitialisation ou de confirmation, capte et efface le fragment pour que le routeur
  * (et tout code charge ensuite) ne voie jamais `#t=`. Le jeton reste en memoire du module (lecture unique par la page).
  */
 export function captureLinkTokenAtBoot(): void {
-  if (window.location.pathname === RESET_PATH) takeFragmentToken();
+  if (window.location.pathname === RESET_PATH || window.location.pathname === CONFIRM_PATH) takeFragmentToken();
 }

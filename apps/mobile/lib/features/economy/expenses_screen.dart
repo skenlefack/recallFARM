@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/data/providers.dart';
+import '../access/access.dart';
 import '../../core/data/repository.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
@@ -123,6 +124,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     final amountMinor = parseAmount(_amount.text)?.round() ?? 0;
     final qty = parseAmount(_qty.text);
     final expenseId = Ids.newId();
+    final ok = await guardWrite(context, () async {
     await repo.saveExpense({
       'id': expenseId,
       'farm_id': farmId,
@@ -147,6 +149,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         if (_supplier.text.trim().isNotEmpty) 'supplier': _supplier.text.trim(),
         'expense_id': expenseId,
       });
+    }
+    });
+    if (!ok) {
+      if (mounted) setState(() => _busy = false);
+      return;
     }
     messenger.showSnackBar(SnackBar(content: Text(msg)));
     if (router.canPop()) {

@@ -3,6 +3,7 @@ dist/
 build/
 coverage/
 .env
+.env.bak-*
 infra/providers/connectors.env
 *.local
 backups/
@@ -26,3 +27,4 @@ infra/providers/providers.json
 coverage-e2e/
 coverage-merged/
 !tests/coverage/
+apps/web/e2e-captures/

@@ -1,14 +1,17 @@
-// ADR-018 / D-11 : contrat du fragment docs/contracts/inscription-essai.openapi.json (0.2.0) et des schemas d'objets de pack
-// `trial` et `entitlement_policy`. Structure, routes publiques bornees, DTO stricts, absence d'oracle d'existence de compte,
-// code e-mail avant le SMS (revue M-5), droits par ferme dans le jeton (revue B-1), statuts alignes sur les vecteurs communs,
-// erreur de lecture seule commune, politique d'ecriture coherente avec apps/api/openapi.json (confirmation de rappel permise,
-// Q-ESSAI-07), page publique sans prix en dur.
+// ADR-018 / D-11 / D-13 : contrat du fragment docs/contracts/inscription-essai.openapi.json (0.4.0) et des schemas d'objets de pack
+// `trial` et `entitlement_policy`. Structure, une seule source par route (l'inscription register / email/verify / email/resend vit dans
+// auth-mot-de-passe.openapi.json, D-13 I-1 a I-15), limites SIG-L01 a L12 sur register, demarrage de l'essai a la confirmation,
+// droits par ferme dans le jeton (revue B-1), statuts alignes sur les vecteurs communs, erreur de lecture seule commune, politique
+// d'ecriture coherente avec apps/api/openapi.json et le fragment d'authentification (confirmation de rappel permise, Q-ESSAI-07),
+// page publique sans prix en dur.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { readJson, makeValidator, unknownKeywords, ROOT } from '../payment-aggregators/lib/schema-validator.mjs';
 
 const F = readJson('docs/contracts/inscription-essai.openapi.json');
+const A = readJson('docs/contracts/auth-mot-de-passe.openapi.json');
 const API = readJson('apps/api/openapi.json');
 const PACK = readJson('docs/contracts/schemas/pack-objet-essai.schema.json');
 const POLICY = readJson('docs/contracts/schemas/pack-objet-politique-droits.schema.json');
@@ -18,6 +21,9 @@ const V = makeValidator(F, { 'pack-objet-essai.schema.json': PACK, 'pack-objet-p
 const VP = makeValidator(PACK);
 const VPol = makeValidator(POLICY);
 const S = F.components.schemas;
+const VA = makeValidator(A);
+const SA = A.components.schemas;
+const schemaA = (name) => ({ $ref: `#/components/schemas/${name}` });
 const schema = (name) => ({ $ref: `#/components/schemas/${name}` });
 const OPS = Object.entries(F.paths).flatMap(([path, item]) =>
   Object.entries(item).filter(([m]) => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map(([method, op]) => ({ path, method, op })));
@@ -25,10 +31,11 @@ const label = ({ method, path }) => `${method.toUpperCase()} ${path}`;
 const UUID = '6f1c2a4e-8b3d-4c5e-9f70-1a2b3c4d5e6f';
 const pol = F['x-read-only-policy'];
 
-const signup = (over = {}) => ({
+const register = (over = {}) => ({
   id: UUID,
   phone: '+237690000001',
   email: 'awa.eleveuse@example.org',
+  password: 'cheval bleu du nord',
   full_name: 'Awa N.',
   locale: 'fr',
   consents: { cgu_confidentialite: { granted: true, text_version: '2026-11' }, messages_sms: { granted: true, text_version: '2026-11' } },
@@ -40,20 +47,21 @@ const entitlements = (over = {}) => ({
   expires_at: '2026-12-20T23:00:00.000Z', grace_until: null, features: ['carnet'], quotas: { sms_per_month: 10 },
   trial: { code: 'essai_standard', plan: 'pro', duration_days: 5, started_at: '2026-12-15T10:00:00.000Z', expires_at: '2026-12-20T23:00:00.000Z', last_day: '2026-12-20', timezone: 'Africa/Douala' },
   grants: [{ ...VEC.state[1].grants[0], features: ['carnet', 'rappels_sms'], quotas: { sms_per_month: 10, farms: 1, cameras: 0 } }],
-  account: [0], farms: [{ farm_id: UUID, grants: [0] }], farms_truncated: false, allowed_actions: ['rappel_fait'],
+  account: [0], farms: [{ farm_id: UUID, grants: [0] }], farms_truncated: false, allowed_actions: ['rappel_fait'], enforcement: 'on',
   source: { account_type: 'user', account_id: UUID }, server_time: '2026-12-20T12:00:00.000Z', token: 'eyJ.x.y',
   ...over,
 });
 
-test('structure : OpenAPI 3.1, version 0.2.1, operationId uniques, 5 operations', () => {
+test('structure : OpenAPI 3.1, version 0.4.0, operationId uniques, 5 operations, aucune route /v1/auth/signup (D-13)', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.2.1');
+  assert.equal(F.info.version, '0.4.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
-  assert.deepEqual(ids.sort(), ['Billing_current', 'Signup_request', 'Signup_resend', 'Signup_verify', 'Signup_verifyEmail']);
+  assert.deepEqual(ids.sort(), ['Billing_current', 'Countries_list', 'Legal_text', 'PurgeNotice_seen', 'Trial_start']);
+  for (const doc of [F, A, API]) for (const p of Object.keys(doc.paths)) assert.ok(!p.startsWith('/v1/auth/signup'), `${p} abandonnee (D-13 I-2 a I-5)`);
+  assert.equal(F['x-changelog'].at(-1).version, '0.4.0');
 });
-
 test('structure : tous les $ref se resolvent, y compris les schemas d objets de pack', () => {
   const refs = new Set();
   JSON.stringify(F, (k, v) => { if (k === '$ref') refs.add(v); return v; });
@@ -74,15 +82,17 @@ test('structure : le validateur de test connait tous les mots-cles des schemas (
   assert.deepEqual(unknownKeywords(POLICY), []);
 });
 
-test('coherence avec apps/api/openapi.json : chemins nouveaux absents, chemin modifie present avec le meme operationId', () => {
+test('coherence avec apps/api/openapi.json : chemin existant present avec le meme operationId ; chemin nouveau absent ou, s il est livre, conforme (operationId et statuts)', () => {
   for (const o of OPS) {
     const existing = API.paths[o.path]?.[o.method];
     if (o.op['x-existing']) {
       assert.ok(existing, `${label(o)} doit exister dans apps/api/openapi.json`);
       assert.equal(existing.operationId, o.op.operationId, label(o));
-    } else {
-      assert.equal(existing, undefined, `${label(o)} est nouveau : absent de apps/api/openapi.json`);
+      continue;
     }
+    if (!existing) continue; // contrat d'abord : pas encore livre
+    assert.equal(existing.operationId, o.op.operationId, `${label(o)} livre : meme operationId`);
+    for (const code of Object.keys(o.op.responses)) assert.ok(existing.responses?.[code], `${label(o)} ${code} absent de apps/api/openapi.json`);
   }
 });
 
@@ -90,90 +100,142 @@ test('coherence avec apps/api/openapi.json : codes d erreur identiques (aucun co
   assert.deepEqual(S.ErrorView.properties.error.properties.code.enum, API.components.schemas.ErrorDetailView.properties.code.enum);
 });
 
-test('securite : seules les routes d inscription sont publiques ; 429 documente sur chacune avec ses limites', () => {
+test('securite : pays et textes legaux publics en lecture ; le reste exige un jeton ; l inscription publique vit dans le fragment d authentification', () => {
   for (const o of OPS) {
-    if (o.path.startsWith('/v1/auth/signup')) {
+    if (['/v1/countries', '/v1/legal/texts'].includes(o.path)) {
+      assert.equal(o.method, 'get', label(o));
       assert.deepEqual(o.op.security, [], `${label(o)} publique`);
-      assert.ok(o.op.responses['429'], `${label(o)} 429`);
-      assert.ok(o.op['x-rate-limits'] && Object.keys(o.op['x-rate-limits']).length >= 2, `${label(o)} x-rate-limits`);
-    } else {
-      assert.deepEqual(o.op.security, [{ bearer: [] }], label(o));
-      assert.ok(o.op.responses['401'], `${label(o)} 401`);
+      continue;
     }
+    assert.deepEqual(o.op.security, [{ bearer: [] }], label(o));
+    assert.ok(o.op.responses['401'], `${label(o)} 401`);
   }
-  const lim = F.paths['/v1/auth/signup'].post['x-rate-limits'];
-  for (const k of ['per_phone', 'per_phone_range', 'per_email', 'per_ip', 'per_ip_prefix', 'sms_daily_budget']) assert.ok(lim[k], k);
+  for (const r of F['x-signup-routes'].routes) {
+    const op = A.paths[r.path]?.[r.method.toLowerCase()];
+    assert.ok(op, `${r.method} ${r.path} decrite dans auth-mot-de-passe`);
+    assert.deepEqual(op.security, [], `${r.path} publique`);
+    assert.ok(op.responses['429'], `${r.path} 429`);
+  }
+});
+test('limites (SEC-01, D-13 I-7) : SIG-L01 a L12 sur register (cles propres C03, IP /64, prefixes /24 et /48 C05, budget e-mail) ; limites SMS sans objet', () => {
+  const lim = F['x-register-rate-limits'];
+  for (const k of ['per_phone', 'per_phone_range', 'per_email', 'per_email_domain', 'per_ip', 'per_ip_prefix', 'email_daily_budget']) assert.ok(lim[k], k);
+  const txt = JSON.stringify([lim.per_phone, lim.per_phone_range, lim.per_email, lim.per_email_domain, lim.per_ip, lim.per_ip_prefix, lim.email_daily_budget]);
+  for (let i = 1; i <= 12; i++) assert.match(txt, new RegExp(`SIG-L${String(i).padStart(2, '0')}|L${String(i).padStart(2, '0')}`), `SIG-L${i}`);
+  assert.match(lim.per_phone, /propre a register/, 'C03 : cle propre, pas partagee avec otp/request');
+  assert.match(lim.per_ip, /\/64/);
   assert.match(lim.per_ip_prefix, /\/24/);
-  assert.match(lim.per_ip_prefix, /\/64/);
+  assert.match(lim.per_ip_prefix, /\/48/);
+  assert.match(lim.source, /modele-menace-inscription-purge\.md/);
+  assert.match(lim.applies_to, /POST \/v1\/auth\/register/);
+  for (const k of ['SIG-L13 a L19', 'SIG-L21', 'SIG-L22 a L25', 'SIG-L26, L27']) assert.ok(lim.not_applicable[k], k);
+  assert.ok(!/\d[ 0-9]* SMS|sms_/i.test(JSON.stringify(Object.fromEntries(Object.entries(lim).filter(([k]) => k.startsWith('per_') || k.endsWith('_budget'))))), 'aucune limite SMS sur register');
+  assert.match(lim.assisted_signup, /TRANCHEE/);
+  assert.match(lim.assisted_signup, /V1/);
+  assert.match(lim.assisted_signup, /pilote/);
+  // une seule source : le fragment d'authentification renvoie ici
+  assert.match(A.paths['/v1/auth/register'].post['x-rate-limits'].source, /x-register-rate-limits/);
+  const otp = F['x-changes-to-existing'].find((c) => c.path === 'POST /v1/auth/otp/request');
+  assert.ok(otp && /SIG-L20/.test(otp.change) && /leurre/.test(otp.change) && /BE-07/.test(otp.change), 'C01');
 });
 
-test('validation stricte : tout DTO d entree interdit les proprietes inconnues', () => {
-  const dtos = Object.entries(S).filter(([n]) => n.endsWith('Dto'));
+test('identite (SEC-01 §6) : normalisation de l adresse pour l empreinte (NFKC, Gmail, IDNA) et motif phone de register aligne sur le code', () => {
+  const n = F['x-identity-normalisation'];
+  assert.match(n.email_fingerprint, /NFKC/);
+  assert.match(n.email_fingerprint, /googlemail/);
+  assert.match(n.email_fingerprint, /IDNA/);
+  assert.match(n.reference, /signup-identity\.ts/);
+  assert.equal(SA.RegisterDto.properties.phone.pattern, '^\\+[1-9][0-9]{7,14}$');
+  assert.equal(VA.valid(register({ phone: '+1234567' }), schemaA('RegisterDto')), false, '7 chiffres refuses (C14)');
+  assert.equal(VA.valid(register({ phone: '+12345678' }), schemaA('RegisterDto')), true);
+});
+
+test('validation stricte : tout DTO d entree (ce fragment et celui de l inscription) interdit les proprietes inconnues', () => {
+  const dtos = [...Object.entries(S), ...Object.entries(SA)].filter(([n]) => n.endsWith('Dto'));
   assert.ok(dtos.length >= 5);
   for (const [name, s] of dtos) if (s.type === 'object') assert.equal(s.additionalProperties, false, name);
 });
 
-test('inscription : charge valide acceptee ; e-mail, telephone E.164, CGU acceptees et id UUID obligatoires', () => {
-  const D = schema('SignupDto');
-  assert.deepEqual(V.errors(signup(), D), []);
-  const { email, ...sansEmail } = signup();
-  assert.equal(V.valid(sansEmail, D), false, 'e-mail obligatoire (D-11)');
-  assert.equal(V.valid(signup({ phone: '690000001' }), D), false, 'E.164');
-  assert.equal(V.valid(signup({ email: 'pas-une-adresse' }), D), false, 'e-mail');
-  assert.equal(V.valid(signup({ id: 'abc' }), D), false, 'UUID');
-  assert.equal(V.valid(signup({ consents: { cgu_confidentialite: { granted: false, text_version: '2026-11' } } }), D), false, 'CGU refusees');
-  assert.equal(V.valid(signup({ consents: { messages_sms: { granted: true, text_version: '2026-11' } } }), D), false, 'CGU absentes');
-  assert.equal(V.valid(signup({ plan: 'pro' }), D), false, 'propriete inconnue');
-  assert.equal(V.valid(signup({ consents: { cgu_confidentialite: { granted: true, text_version: '2026-11' }, marketing_tiers: { granted: true, text_version: '1' } } }), D), false, 'portee de consentement inconnue');
+test('inscription (D-13 I-2) : register avec mot de passe ; e-mail, telephone E.164, CGU acceptees et id UUID obligatoires', () => {
+  const D = schemaA('RegisterDto');
+  assert.deepEqual(VA.errors(register(), D), []);
+  const { email, ...sansEmail } = register();
+  assert.equal(VA.valid(sansEmail, D), false, 'e-mail obligatoire (D-11)');
+  const { password, ...sansMdp } = register();
+  assert.equal(VA.valid(sansMdp, D), false, 'mot de passe obligatoire (D-13)');
+  assert.equal(VA.valid(register({ phone: '690000001' }), D), false, 'E.164');
+  assert.equal(VA.valid(register({ id: 'abc' }), D), false, 'UUID');
+  assert.equal(VA.valid(register({ consents: { cgu_confidentialite: { granted: false, text_version: '2026-11' } } }), D), false, 'CGU refusees');
+  assert.equal(VA.valid(register({ plan: 'pro' }), D), false, 'propriete inconnue');
+  assert.equal(VA.valid(register({ email_code: '123456' }), D), false, 'plus aucun code');
 });
 
-test('inscription (M-5) : la demande n envoie que le code e-mail ; le SMS ne part qu apres validation de l e-mail', () => {
-  assert.deepEqual(S.SignupAcceptedView.properties.channels.const, ['email']);
-  const ve = F.paths['/v1/auth/signup/{id}/verify-email'].post;
-  assert.ok(ve.responses['200']);
-  assert.equal(S.SignupEmailVerifiedView.properties.status.const, 'sms_envoye');
-  assert.match(F.paths['/v1/auth/signup'].post.description, /aucun SMS/i);
-  assert.match(JSON.stringify(F.paths['/v1/auth/signup/{id}/resend'].post.responses['422']), /SIGNUP-STEP/);
-  // n-3 : numerotation alignee des etapes.
-  assert.match(F.paths['/v1/auth/signup'].post.description, /Etape 1 sur 3/);
-  assert.match(F.paths['/v1/auth/signup/{id}/verify-email'].post.description, /Etape 2 sur 3/);
-  assert.match(F.paths['/v1/auth/signup/{id}/verify'].post.description, /Etape 3 sur 3/);
-  // n-4 : inscription assistee par un agent (meme IP) : option ecrite, a trancher par SEC-01.
-  assert.match(F.paths['/v1/auth/signup'].post['x-rate-limits'].assisted_signup, /SEC-01/);
-});
-
-test('inscription : les reponses avant la verification finale ne revelent jamais si un compte existe', () => {
-  for (const name of ['SignupAcceptedView', 'SignupEmailVerifiedView']) {
-    const A = S[name];
-    assert.equal(A.additionalProperties, false, name);
-    for (const p of Object.keys(A.properties)) assert.ok(!/exist|known|account|user|already|deja/i.test(p), `${name}.${p}`);
+test('inscription (D-13) : une seule source par route ; x-signup-routes renvoie aux operations du fragment d authentification', () => {
+  const sr = F['x-signup-routes'];
+  assert.equal(sr.source, 'auth-mot-de-passe.openapi.json');
+  assert.deepEqual(sr.routes.map((r) => r.operationId).sort(), ['Auth_register', 'Auth_resendEmail', 'Auth_verifyEmail']);
+  for (const r of sr.routes) {
+    const [file, ptr] = r.ref.split('#');
+    assert.equal(file, 'auth-mot-de-passe.openapi.json');
+    let n = A;
+    for (const p of ptr.slice(1).split('/')) n = n?.[p.replace(/~1/g, '/').replace(/~0/g, '~')];
+    assert.ok(n, r.ref);
+    assert.equal(n.operationId, r.operationId, r.ref);
   }
-  assert.ok(F.paths['/v1/auth/signup'].post.responses['202']);
-  assert.equal(F.paths['/v1/auth/signup'].post.responses['200'], undefined);
-  assert.equal(F.paths['/v1/auth/signup'].post.responses['409'].content['application/json'].schema.$ref, '#/components/schemas/SignupIdempotencyErrorView');
+  assert.deepEqual(sr.abandoned.map((a) => a.line), ['I-2', 'I-3', 'I-4', 'I-5']);
+  for (const k of ['SIGNUP-CODE', 'SIGNUP-EXPIRED', 'SIGNUP-STEP', 'SIGNUP-ALREADY-VERIFIED']) assert.ok(sr.abandoned_rules[k], k);
+  for (const k of ['SIGNUP-PHONE-TAKEN', 'AUTH-PASSWORD-POLICY', 'AUTH-LINK-INVALID']) assert.ok(sr.new_rules.includes(k), k);
+  assert.match(sr.phone_proof, /phone_verified_at nul/);
+  assert.match(sr.existing_free_account, /SIGNUP-PHONE-TAKEN/);
+  assert.match(sr.existing_free_account, /\/v1\/me\/trial/);
+  // aucun schema d'inscription duplique ici
+  for (const n of Object.keys(S)) assert.ok(!/^Signup|^Register|ConsentDto$|ConsentChoiceDto/.test(n), `${n} : decrit dans auth-mot-de-passe`);
 });
 
-test('verification : deux codes a 6 chiffres au total (e-mail puis SMS) ; issue et consentements documentes', () => {
-  assert.deepEqual(V.errors({ email_code: '654321' }, schema('SignupVerifyEmailDto')), []);
-  assert.equal(V.valid({ email_code: '65432' }, schema('SignupVerifyEmailDto')), false);
-  assert.deepEqual(V.errors({ sms_code: '123456' }, schema('SignupVerifyDto')), []);
-  assert.equal(V.valid({}, schema('SignupVerifyDto')), false);
-  assert.equal(V.valid({ sms_code: '12345' }, schema('SignupVerifyDto')), false);
-  assert.deepEqual(S.SignupVerifiedView.properties.outcome.enum, ['compte_cree', 'compte_existant', 'essai_deja_utilise']);
-  const verify = F.paths['/v1/auth/signup/{id}/verify'].post;
-  assert.ok(verify.responses['201']);
-  assert.match(verify.description, /compte_existant[^.]*consentement/i, 'compte_existant : sort des consentements ecrit (m-9)');
-  assert.deepEqual(V.errors({ channel: 'email' }, schema('SignupResendDto')), []);
-  assert.equal(V.valid({ channel: 'whatsapp' }, schema('SignupResendDto')), false);
+test('inscription : register rend un seul 202 sans oracle (lien_envoye), aucun SMS, aucun code', () => {
+  const reg = A.paths['/v1/auth/register'].post;
+  assert.deepEqual(Object.keys(reg.responses).filter((c) => c.startsWith('2')), ['202']);
+  assert.equal(SA.RegisterAcceptedView.properties.status.const, 'lien_envoye');
+  assert.equal(SA.RegisterAcceptedView.additionalProperties, false);
+  for (const p of Object.keys(SA.RegisterAcceptedView.properties)) assert.ok(!/exist|known|account|user|already|deja|code|channel/i.test(p), p);
+  assert.equal(reg.responses['409'].content['application/json'].schema.$ref, '#/components/schemas/SignupIdempotencyErrorView');
+  assert.match(F['x-signup-routes'].existence_revealed, /apres le clic du lien/);
 });
 
-test('erreurs : chaque regle SIGNUP-* et SUB-READ-ONLY d ADR-018 est documentee dans le fragment', () => {
-  const texte = JSON.stringify(F);
-  for (const r of ['SIGNUP-RATE', 'SIGNUP-CODE', 'SIGNUP-EXPIRED', 'SIGNUP-EMAIL-TAKEN', 'SIGNUP-ALREADY-VERIFIED', 'SIGNUP-IDEMPOTENCY', 'SIGNUP-COUNTRY', 'SIGNUP-STEP', 'SUB-READ-ONLY']) {
+test('confirmation (D-13 I-4) : email/verify cree le compte sans session ; trial et trial_last_day ; compte_existant supprime ; 409 numero ou adresse', () => {
+  const v = A.paths['/v1/auth/email/verify'].post;
+  const view = SA.EmailVerifiedView;
+  for (const p of Object.keys(view.properties)) assert.doesNotMatch(p, /token/, 'aucune session');
+  assert.deepEqual(view.properties.trial.enum, ['essai_demarre', 'essai_deja_utilise', 'essai_indisponible', null]);
+  const ok = { status: 'compte_cree', trial: 'essai_demarre', trial_last_day: '2026-12-13' };
+  assert.deepEqual(VA.errors(ok, schemaA('EmailVerifiedView')), []);
+  assert.equal(VA.valid({ ...ok, trial_last_day: '13/12/2026' }, schemaA('EmailVerifiedView')), false, 'date metier YYYY-MM-DD');
+  assert.equal(VA.valid({ ...ok, status: 'compte_existant' }, schemaA('EmailVerifiedView')), false, 'issue compte_existant supprimee');
+  assert.deepEqual(VA.errors({ status: 'adresse_confirmee', trial: null, trial_last_day: null }, schemaA('EmailVerifiedView')), []);
+  assert.deepEqual(SA.SignupConflictErrorView.properties.error.properties.details.properties.rule.enum, ['SIGNUP-PHONE-TAKEN', 'SIGNUP-EMAIL-TAKEN']);
+  assert.match(v.description, /startTrial/);
+  assert.match(v.description, /x-trial-start/);
+  assert.match(v.description, /Aucune session/);
+});
+
+test('essai (D-13 point 2) : une seule fonction startTrial, demarree a la confirmation, atomique, trois issues', () => {
+  const t = F['x-trial-start'];
+  assert.match(t.function, /startTrial/);
+  assert.match(t.function, /BB-01/);
+  assert.deepEqual(t.triggers.map((x) => x.route), ['POST /v1/auth/email/verify', 'POST /v1/auth/otp/verify', 'POST /v1/me/trial']);
+  assert.match(t.triggers[0].when, /transaction/);
+  assert.match(t.eligibility, /trial_grants/);
+  assert.match(t.eligibility, /hash_key_id/);
+  assert.match(t.atomicity, /ON CONFLICT/);
+  assert.deepEqual(Object.keys(t.outcomes), A.components.schemas.EmailVerifiedView.properties.trial.enum.filter(Boolean));
+});
+
+test('erreurs : chaque regle d ADR-018 et de D-13 est documentee (fragment ou authentification)', () => {
+  const texte = JSON.stringify(F) + JSON.stringify(A);
+  for (const r of ['SIGNUP-RATE', 'SIGNUP-EMAIL-TAKEN', 'SIGNUP-PHONE-TAKEN', 'SIGNUP-IDEMPOTENCY', 'SIGNUP-COUNTRY', 'AUTH-LINK-INVALID', 'AUTH-PASSWORD-POLICY', 'SUB-READ-ONLY', 'SIGNUP-TRIAL-USED']) {
     assert.ok(texte.includes(r), r);
   }
 });
-
 test('lecture seule : erreur commune 403 PLAN_REQUIRED + details.rule SUB-READ-ONLY, exemple valide, autre regle refusee', () => {
   const E = schema('ReadOnlyErrorView');
   const ok = { error: { code: 'PLAN_REQUIRED', message: 'Votre essai est termine. Vos donnees restent visibles ; payez pour continuer a saisir.', details: { rule: 'SUB-READ-ONLY', reason: 'essai_termine', required_plan: 'pro', read_only_since: '2026-12-20T23:00:00.000Z', scope: 'ferme' } } };
@@ -189,20 +251,20 @@ test('lecture seule : exceptions reelles (export, suppression, consentements, pa
   for (const must of [
     'POST /v1/me/export', 'POST /v1/exports', 'DELETE /v1/me', 'POST /v1/me/delete/cancel', 'POST /v1/me/requests/{id}/cancel',
     'POST /v1/me/consents', 'POST /v1/subscriptions/checkout', 'POST /v1/auth/refresh', 'POST /v1/auth/logout',
-    'POST /v1/auth/otp/request', 'POST /v1/auth/otp/verify', 'POST /v1/auth/signup', 'POST /v1/auth/signup/{id}/verify-email',
-    'DELETE /v1/members/{id}', 'POST /v1/reminders/{id}/confirm',
+    'POST /v1/auth/otp/request', 'POST /v1/auth/otp/verify', 'POST /v1/auth/register', 'POST /v1/auth/email/verify', 'POST /v1/auth/email/resend',
+    'POST /v1/auth/login', 'POST /v1/auth/password/forgot', 'POST /v1/auth/password/reset', 'POST /v1/me/password', 'POST /v1/me/email',
+    'DELETE /v1/members/{id}', 'POST /v1/reminders/{id}/confirm', 'POST /v1/me/trial',
   ]) assert.ok(allowed.includes(must), must);
+  assert.ok(!allowed.some((a) => a.includes('/v1/auth/signup')), 'routes abandonnees retirees');
   assert.ok(!allowed.includes('POST /v1/sync/push'), 'la synchro n est pas exemptee en bloc : changements retenus (held)');
   assert.ok(!allowed.includes('POST /v1/reminders/{id}/snooze'), 'seul « fait » est permis (D-11 point 6)');
   for (const w of pol.allowed_writes) {
-    const inApi = API.paths[w.path]?.[w.method.toLowerCase()];
-    const inFragment = F.paths[w.path]?.[w.method.toLowerCase()];
-    assert.ok(inApi || inFragment, `${w.method} ${w.path} doit exister (apps/api/openapi.json ou fragment)`);
+    const m = w.method.toLowerCase();
+    assert.ok(API.paths[w.path]?.[m] || F.paths[w.path]?.[m] || A.paths[w.path]?.[m], `${w.method} ${w.path} doit exister (apps/api/openapi.json ou un fragment)`);
     assert.ok(w.why, `${w.method} ${w.path} : raison`);
   }
   assert.ok(pol.reads_always_allowed === true);
 });
-
 test('lecture seule (Q-ESSAI-07, M-2) : la confirmation de rappel passe par TOUS les canaux, regle dans les services metier', () => {
   const rf = pol.allowed_actions.find((a) => a.action === 'rappel_fait');
   assert.ok(rf, 'action rappel_fait');
@@ -281,6 +343,15 @@ test('page publique : offre d essai lue depuis GET /v1/plans (pack), aucun prix 
   assert.deepEqual(V.errors(offer, schema('TrialOfferView')), []);
 });
 
+test('page publique (D-13 I-15, revue m-5) : formulaire, « Verifiez votre boite mail », /compte/confirmer, « valable jusqu au … inclus », aucune session au clic', () => {
+  const a = F['x-public-page'].after_signup;
+  assert.match(a, /Verifiez votre boite mail/);
+  assert.match(a, /\/compte\/confirmer/);
+  assert.match(a, /valable jusqu'au \{trial_last_day\} inclus/);
+  assert.doesNotMatch(a, /a minuit/, 'formule ambigue retiree (m-5)');
+  assert.match(a, /aucune session/);
+  assert.match(a, /localStorage/);
+});
 test('pack : objet trial conforme (quotas PO 10 / 1 / 0), bornes, plan de reference dans global.core, sans fenetre de synchro', () => {
   const ex = F['x-pack-object-example'];
   assert.deepEqual(VP.errors(ex), []);
@@ -303,3 +374,206 @@ test('pack : objet entitlement_policy (M-6) : fenetre de rejeu, actions permises
     assert.equal(VPol.valid(bad), false, JSON.stringify(bad));
   }
 });
+
+test('web (Q-WEB-INS-01 a 03) : pays servis et indicatif, textes legaux versionnes, lien Android hors API', () => {
+  const c = schema('CountryView');
+  assert.deepEqual(V.errors({ country: 'CM', name: 'Cameroun', calling_code: '237', national_numbers: [{ prefixes: ['6'], length: 9 }], national_example: '6 90 00 00 01', languages: ['fr', 'en'] }, c), []);
+  assert.equal(V.valid({ country: 'CM', name: 'Cameroun', calling_code: '+237', national_numbers: [], languages: [] }, c), false, 'indicatif sans +');
+  const t = schema('LegalTextView');
+  assert.deepEqual(V.errors({ type: 'cgu', version: '2026-11', lang: 'fr', title: 'Conditions', body: 'Texte', published_at: '2026-11-01T00:00:00.000Z' }, t), []);
+  assert.match(SA.RequiredConsentDto.properties.text_version.description, /GET \/v1\/legal\/texts/);
+  assert.match(F['x-public-page'].android_download_url, /VITE_APP_DOWNLOAD_URL/);
+});
+
+test('essai en un geste (Q-SEC01-01, CONFIRME par le PO le 2026-12-08) : POST /v1/me/trial, source me_trial, 201 / 200 idempotent / 409 CONFLICT / 422, permis en lecture seule, sortie de la purge', () => {
+  const op = F.paths['/v1/me/trial'].post;
+  assert.deepEqual(op.security, [{ bearer: [] }]);
+  assert.match(op.description, /CONFIRME par le PO le 2026-12-08 \(Q-SEC01-01/);
+  assert.match(op.description, /startTrial\(user, 'me_trial', manager\)/);
+  assert.match(op.description, /X-ACTIVE-DURING-NOTICE/);
+  assert.match(op.description, /en ligne seulement/i);
+  assert.deepEqual(Object.keys(op.responses).sort(), ['200', '201', '401', '409', '422', '429', '500']);
+  assert.deepEqual(S.TrialUnavailableErrorView.properties.error.properties.details.properties.reason.enum, ['pays_sans_essai', 'aucun_identifiant_prouve', 'compte_inconnu', 'fenetre_impossible']);
+  assert.match(op.description, /500 SERVER_ERROR journalise, jamais 422/);
+  assert.match(op['x-rate-limits'].per_account, /10 \/ h par compte/);
+  assert.match(op.responses['200'].description, /idempotence/);
+  assert.match(op.responses['409'].description, /^CONFLICT details\.rule SIGNUP-TRIAL-USED/);
+  assert.match(op.responses['422'].description, /^BUSINESS_RULE details\.rule TRIAL-UNAVAILABLE/);
+  assert.deepEqual(V.errors({ error: { code: 'BUSINESS_RULE', message: 'x', details: { rule: 'TRIAL-UNAVAILABLE', reason: 'aucun_identifiant_prouve' } } }, schema('TrialUnavailableErrorView')), []);
+  assert.equal(V.valid({ error: { code: 'BUSINESS_RULE', message: 'x', details: { rule: 'TRIAL-UNAVAILABLE', reason: 'poivre_absent' } } }, schema('TrialUnavailableErrorView')), false);
+  const lotRows = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4.md'), 'utf8').split(/\r?\n/);
+  assert.match(lotRows.find((l) => l.startsWith('| BE-02 |')), /source `otp_verify`/);
+  assert.match(lotRows.find((l) => l.startsWith('| ME-03 |')), /Confirmez votre numero ou votre adresse e-mail/);
+  assert.equal(F['x-trial-start'].triggers.find((t) => t.route === 'POST /v1/me/trial').source, 'me_trial');
+  assert.ok(pol.allowed_writes.some((w) => w.path === '/v1/me/trial' && /confirme/.test(w.why)));
+  assert.doesNotMatch(JSON.stringify(F), /hypothese Q-SEC01-01/);
+  const lot = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4.md'), 'utf8');
+  for (const id of ['BE-09 | backend-elevage', 'MS-07 | mobile-socle', 'ME-03 | mobile-ecrans']) assert.ok(lot.includes(`| ${id} |`), id);
+});
+
+test('numeros de questions : jamais Q-ESSAI-22 ni 23 pour l essai en un geste ou la preuve d adresse (sens de main : outbound_emails, item restaure)', () => {
+  for (const doc of [F, A]) {
+    JSON.stringify(doc, (k, v) => {
+      if (typeof v === 'string' && /Q-ESSAI-2[23]\b/.test(v)) assert.match(v, /ex Q-ESSAI-2[23]|numerotees Q-ESSAI-22 et 23|collision|autrefois Q-ESSAI-22/, v.slice(0, 120));
+      return v;
+    });
+  }
+});
+
+test('e-mail deja saisi sans preuve (Q-SEC01-02, hypothese) : la preuve l emporte au clic du lien, 409 seulement si verifie ailleurs', () => {
+  const d = A.paths['/v1/auth/email/verify'].post.description;
+  assert.match(d, /Q-SEC01-02/);
+  assert.match(d, /retiree de cet autre compte/);
+  assert.match(JSON.stringify(A.paths['/v1/auth/email/verify'].post.responses['409']), /SIGNUP-EMAIL-TAKEN/);
+});
+
+test('lecture seule (revue A-5, m9) : un seul mecanisme (garde globale + allowed-writes.ts) ; chaque ecriture de apps/api/openapi.json classee une fois', () => {
+  assert.match(pol.rule, /ReadOnlyGuard/);
+  assert.match(pol.rule, /allowed-writes\.ts/);
+  assert.match(pol.rule, /aucun decorateur/);
+  assert.doesNotMatch(JSON.stringify(F), /@AllowWhenReadOnly/, 'plus de decorateur');
+  const allowed = new Set(pol.allowed_writes.map((w) => `${w.method} ${w.path}`));
+  const pub = new Set(pol.public_writes.map((w) => `${w.method} ${w.path}`));
+  const refused = new Set(pol.write_inventory.refused);
+  const oop = (x) => pol.out_of_policy.some((q) => x.split(' ')[1].startsWith(q.prefix));
+  const writes = Object.entries(API.paths).flatMap(([p, o]) => ['post', 'put', 'patch', 'delete'].filter((m) => o[m]).map((m) => `${m.toUpperCase()} ${p}`));
+  assert.ok(writes.length > 50);
+  for (const w of writes) {
+    const n = [allowed.has(w), pub.has(w), oop(w), refused.has(w)].filter(Boolean).length;
+    assert.equal(n, 1, `${w} : classee ${n} fois (permise, publique, hors politique, refusee) ; une route nouvelle se classe dans x-read-only-policy`);
+  }
+  for (const r of refused) assert.ok(writes.includes(r), `${r} : refusee mais absente de apps/api/openapi.json`);
+  for (const must of ['POST /v1/sync/push', 'POST /v1/farms', 'POST /v1/reminders/{id}/snooze', 'POST /v1/health-events']) assert.ok(refused.has(must), must);
+});
+
+test('lecture seule (revue A-4, m11) : PATCH /v1/me limite a language et name ; ack et resolve d alertes permis', () => {
+  const me = pol.allowed_writes.find((w) => w.method === 'PATCH' && w.path === '/v1/me');
+  assert.deepEqual(me.fields, ['language', 'name']);
+  const body = API.components.schemas[API.paths['/v1/me'].patch.requestBody.content['application/json'].schema.$ref.split('/').pop()].properties;
+  for (const f of me.fields) assert.ok(body[f], `${f} existe dans PatchMeDto`);
+  for (const f of ['country', 'default_currency']) {
+    assert.ok(body[f]);
+    assert.ok(!me.fields.includes(f), `${f} refuse en lecture seule`);
+  }
+  for (const p of ['/v1/alerts/{id}/ack', '/v1/alerts/{id}/resolve']) assert.ok(pol.allowed_writes.some((w) => w.path === p && /securite des animaux/.test(w.why)), p);
+});
+
+test('empreintes (revue B-1, SEC-01 C21) : seuls les identifiants prouves, preuve tardive, jamais de sentinelle, e2e S-16', () => {
+  const fp = F['x-trial-start'].fingerprints;
+  assert.match(fp.decision, /PROUVE/);
+  assert.match(fp.decision, /confirmee par le PO le 2026-12-08 \(Q-MDP-01 TRANCHEE\)/);
+  assert.match(fp.register, /phone_hmac NULL/);
+  assert.match(fp.later_proof, /UPDATE trial_grants/);
+  assert.match(fp.never, /sentinelle/);
+  assert.match(fp.never, /num_nonnulls/);
+  assert.match(fp.e2e_s16, /S-16/);
+  assert.match(F['x-trial-start'].eligibility, /PROUVE/);
+  assert.match(F['x-trial-start'].function, /startTrial\(user, source, manager\)/);
+  assert.match(F['x-trial-start'].atomicity, /409 SIGNUP-EMAIL-TAKEN/);
+});
+
+test('register (revue A-3, A-6, A-7, A-8, m10) : issue de chaque limite, 422 avant compteur, lien borne, envoi et budget, adresse verifiee ou non, forgot, connexion', () => {
+  const lim = F['x-register-rate-limits'];
+  const all = [...lim.outcomes.silent_202, ...lim.outcomes.error_429].sort();
+  assert.deepEqual(all, Array.from({ length: 12 }, (_, i) => `SIG-L${String(i + 1).padStart(2, '0')}`));
+  assert.deepEqual(lim.outcomes.error_429, ['SIG-L08', 'SIG-L09', 'SIG-L10', 'SIG-L11', 'SIG-L12']);
+  assert.match(lim.input_check, /422 VALIDATION_ERROR/);
+  assert.match(lim.input_check, /AVANT tout compteur/);
+  assert.match(lim.request_life, /min\(now \+ 24 h, signup_requests\.expires_at\)/);
+  assert.match(lim.email_daily_budget, /takeEmailBudget/);
+  const sr = F['x-signup-routes'];
+  assert.match(sr.sending, /MessagingService/);
+  assert.match(sr.sending, /IN-01/);
+  assert.match(sr.existing_email, /VERIFIEE/);
+  assert.match(sr.existing_email, /auth_account_exists/);
+  assert.match(sr.existing_email, /BE-MDP-04ter/);
+  assert.match(sr.existing_email, /Q-MDP-18/);
+  assert.match(sr.cutover, /SIGNUP_CUTOVER_AT/);
+  assert.match(sr.cutover, /register n'est ouvert que si/);
+  assert.match(sr.login, /email_verified_at OU phone_verified_at/);
+  assert.match(sr.login, /ne permet jamais la connexion/);
+  assert.match(sr.phone_proof, /Aucun SMS/);
+});
+
+test('jeton v2 (revue mobile M3) : revendication signee obligatoire enforcement (off | on) ; off ou absente -> jamais de lecture seule ; vecteurs inchanges', () => {
+  const tok = F['x-entitlement-token'];
+  assert.ok(tok.claims.enforcement, 'revendication enforcement');
+  assert.match(tok.claims.enforcement, /TRIAL_ENFORCEMENT/);
+  assert.ok(tok.required_claims.includes('enforcement'), 'obligatoire');
+  assert.match(tok.enforcement_rule, /"off" -> JAMAIS de lecture seule/);
+  assert.match(tok.enforcement_rule, /absente .* traitee comme "off"/);
+  assert.match(tok.enforcement_rule, /aucun vecteur modifie/);
+  assert.deepEqual(S.EntitlementsView.properties.enforcement.enum, ['off', 'on']);
+  assert.ok(S.EntitlementsView.required.includes('enforcement'));
+  const { enforcement, ...sans } = entitlements();
+  assert.equal(V.valid(sans, schema('EntitlementsView')), false, 'enforcement obligatoire dans la vue');
+  assert.equal(V.valid(entitlements({ enforcement: 'maybe' }), schema('EntitlementsView')), false, 'valeur fermee');
+  assert.deepEqual(V.errors(entitlements({ enforcement: 'off' }), schema('EntitlementsView')), []);
+  for (const c of [...VEC.state, ...VEC.per_farm]) assert.ok(!('enforcement' in c), `${c.name} : les vecteurs ne lisent pas enforcement`);
+});
+
+test('essai (revue m5) : sources alignees sur le code (email_verify, otp_verify, me_trial) ; confirmation explicite et login sans oracle cote site', () => {
+  const t = F['x-trial-start'];
+  assert.deepEqual(t.triggers.map((x) => x.source), ['email_verify', 'otp_verify', 'me_trial']);
+  assert.match(t.sources, /trial_grants\.source/);
+  assert.match(F['x-signup-routes'].one_link_per_request, /Chaque demande a son propre lien/);
+  assert.match(F['x-signup-routes'].one_link_per_request, /mot de passe/);
+  assert.match(F['x-public-page'].after_signup, /AUTH-SIGNUP-PASSWORD/);
+  assert.match(F['x-register-rate-limits'].per_email, /OPS-02/);
+  assert.match(F['x-signup-routes'].login_pending, /401 identique/);
+  assert.match(F['x-public-page'].after_signup, /action apercu/);
+  assert.match(F['x-public-page'].after_signup, /jamais de confirmation sans clic/);
+  assert.match(F['x-public-page'].login_errors, /AUTH-EMAIL-UNVERIFIED/);
+  assert.match(F['x-public-page'].login_errors, /sans bouton de renvoi/);
+});
+
+test('contre-revue (BB-01 amende) : essai_indisponible porte un reason, un poivre absent leve une erreur que la creation de compte rattrape', () => {
+  const t = F['x-trial-start'];
+  for (const r of ['pays_sans_essai', 'aucun_identifiant_prouve', 'compte_inconnu', 'fenetre_impossible']) assert.match(t.outcomes.essai_indisponible, new RegExp(r));
+  assert.match(t.errors, /LEVE une erreur d'exploitation \(jamais une issue\)/);
+  assert.match(t.errors, /creent le compte SANS essai/);
+  assert.match(t.errors, /500 SERVER_ERROR/);
+  const rows = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4.md'), 'utf8').split(/\r?\n/);
+  const row = (id) => rows.find((l) => l.startsWith(`| ${id} |`));
+  assert.match(row('BB-01'), /amendement/);
+  assert.match(row('BE-09'), /amendement `reason`/);
+  assert.match(row('BE-MDP-07'), /rattrapee dans `email\/verify`/);
+  assert.match(row('BE-02'), /rattrapee dans `otp\/verify`/);
+});
+
+test('accuse d affichage du preavis : POST /v1/me/purge-notice/seen, 204 toujours, compte du jeton, aucun oracle, permis en lecture seule', () => {
+  const op = F.paths['/v1/me/purge-notice/seen'].post;
+  assert.deepEqual(op.security, [{ bearer: [] }]);
+  assert.deepEqual(Object.keys(op.responses).sort(), ['204', '401', '422', '429']);
+  assert.equal(op.responses['404'], undefined, 'aucun 404 : pas d oracle');
+  assert.match(op.description, /TOUJOURS du jeton, jamais du corps/);
+  assert.match(op.description, /WHERE run_id = :run_id AND user_id = <compte du jeton> AND notice_app_at IS NULL/);
+  assert.match(op.description, /aucun effet, meme reponse/);
+  assert.match(op.description, /X-RF-Replay/);
+  assert.deepEqual(V.errors({ run_id: UUID }, schema('PurgeNoticeSeenDto')), []);
+  assert.equal(V.valid({ run_id: UUID, user_id: UUID }, schema('PurgeNoticeSeenDto')), false, 'jamais de compte dans le corps');
+  assert.ok(pol.allowed_writes.some((w) => w.method === 'POST' && w.path === '/v1/me/purge-notice/seen'));
+  const rows = readFileSync(resolve(ROOT, 'docs/plan/lots/P1.4.md'), 'utf8').split(/\r?\n/);
+  assert.match(rows.find((l) => l.startsWith('| ME-04 |')), /X-RF-Replay/);
+});
+
+test('inscription fermee (Q-WEB-MDP-12, PO) : signup_open dans GET /v1/countries, page « L inscription ouvre bientot » avec formulaire de rappel, register 422 SIGNUP-CLOSED', () => {
+  const c = schema('CountriesView');
+  assert.ok(S.CountriesView.required.includes('signup_open'));
+  assert.deepEqual(V.errors({ data: [], signup_open: false }, c), []);
+  assert.equal(V.valid({ data: [] }, c), false, 'signup_open obligatoire');
+  assert.match(F.paths['/v1/countries'].get.description, /signup_open/);
+  const pc = F['x-public-page'].signup_closed;
+  assert.match(pc, /L'inscription ouvre bientot/);
+  assert.match(pc, /POST \/v1\/leads/);
+  assert.match(pc, /SIGNUP-CLOSED/);
+  const A2 = readJson('docs/contracts/auth-mot-de-passe.openapi.json');
+  const reg = A2.paths['/v1/auth/register'].post;
+  const refs = JSON.stringify(reg.responses['422']);
+  assert.match(refs, /SignupClosedErrorView/);
+  assert.equal(A2.components.schemas.SignupClosedErrorView.properties.error.properties.details.properties.rule.const, 'SIGNUP-CLOSED');
+  assert.match(A2.components.schemas.SignupClosedErrorView.description, /AVANT la validation, tout compteur et tout hachage/);
+  assert.match(reg.description, /pour TOUT corps/);
+  assert.equal(reg.responses['503'], undefined, 'aucun code nouveau');
+});
+

@@ -31,6 +31,8 @@ Object.assign(process.env, {
   AUTH_SCRYPT_LN: '14',
   AUTH_SCRYPT_P: '1',
   AUTH_DEV_ECHO_LINKS: 'true',
+  // Les comptes de ce fichier sont des comptes « d'avant P1.4 » (adresse posee par l'exploitation, jamais verifiee) : created_at < SIGNUP_CUTOVER_AT (Q-MDP-18).
+  SIGNUP_CUTOVER_AT: '2999-01-01T00:00:00Z',
   PUBLIC_APP_URL: 'https://app.exemple.test',
   EMAIL_PROVIDER: 'simulator',
   PAYMENT_WEBHOOK_SECRET: 'e2e-webhook-secret',

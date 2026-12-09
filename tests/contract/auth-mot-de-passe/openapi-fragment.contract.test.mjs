@@ -45,9 +45,9 @@ const ruleOf = (view) => {
 };
 const responseSchema = (path, method, status) => op(path, method).responses[String(status)]?.content?.['application/json']?.schema;
 
-test('structure : OpenAPI 3.1, version 0.1.2, operationId uniques, 10 operations dont 2 existantes', () => {
+test('structure : OpenAPI 3.1, version 0.2.0, operationId uniques, 10 operations dont 2 existantes', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.1.2');
+  assert.equal(F.info.version, '0.2.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
@@ -239,11 +239,12 @@ test('jetons de lien (ADR-020 J) : >= 32 octets, haches, usage unique, durees bo
     assert.match(page, /^\{PUBLIC_APP_URL\}\/[a-z/-]+#t=\{token\}$/, `${k} : jeton dans le fragment, jamais en requete`);
   }
   assert.equal(LINKS.session_on_verify, false, 'un clic (ou un scanner de liens) n ouvre jamais de session');
-  const dto = schema('LinkTokenDto');
-  assert.ok(V.valid({ token: TOKEN }, dto));
-  assert.ok(!V.valid({ token: TOKEN.slice(1) }, dto));
-  assert.ok(!V.valid({ token: `${TOKEN.slice(1)}=` }, dto));
-  assert.ok(!V.valid({ token: `${TOKEN.slice(1)}/` }, dto));
+  const dto = schema('EmailVerifyDto');
+  assert.ok(V.valid({ token: TOKEN, action: 'apercu' }, dto));
+  assert.ok(!V.valid({ token: TOKEN }, dto), 'action obligatoire (revue M2)');
+  assert.ok(!V.valid({ token: TOKEN.slice(1), action: 'apercu' }, dto));
+  assert.ok(!V.valid({ token: `${TOKEN.slice(1)}=`, action: 'apercu' }, dto));
+  assert.ok(!V.valid({ token: `${TOKEN.slice(1)}/`, action: 'apercu' }, dto));
   assert.equal(ruleOf(S.LinkInvalidErrorView), 'AUTH-LINK-INVALID');
   assert.match(S.LinkInvalidErrorView.description, /inconnu.*expire.*utilise|une seule regle/i);
 });
@@ -254,10 +255,67 @@ test('sessions (ADR-020 S) : reinitialisation et changement revoquent tout ; auc
     assert.equal(s[k], true, k);
   }
   assert.deepEqual(responseSchema('/v1/auth/password/reset', 'post', 200), schema('PasswordResetView'));
-  assert.deepEqual(responseSchema('/v1/auth/email/verify', 'post', 200), schema('EmailVerifiedView'));
-  for (const v of ['PasswordResetView', 'EmailVerifiedView']) {
+  assert.deepEqual(responseSchema('/v1/auth/email/verify', 'post', 200), { anyOf: [schema('EmailVerifiedView'), schema('LinkPreviewView')] });
+  for (const v of ['PasswordResetView', 'EmailVerifiedView', 'LinkPreviewView']) {
     for (const p of Object.keys(S[v].properties)) assert.doesNotMatch(p, /token/, `${v} ne rend aucun jeton`);
   }
+});
+
+test('confirmation (0.2.0, ADR-018) : issue de l essai et dernier jour rendus sans session, essai par startTrial, numero deja inscrit refuse', () => {
+  const V2 = schema('EmailVerifiedView');
+  assert.deepEqual(S.EmailVerifiedView.properties.trial.enum, ['essai_demarre', 'essai_deja_utilise', 'essai_indisponible', null]);
+  assert.deepEqual(V.errors({ status: 'compte_cree', trial: 'essai_demarre', trial_last_day: '2026-12-13' }, V2), []);
+  assert.deepEqual(V.errors({ status: 'compte_cree', trial: 'essai_indisponible', trial_last_day: null }, V2), []);
+  assert.equal(V.valid({ status: 'compte_cree', trial: 'essai_demarre', trial_last_day: '13/12/2026' }, V2), false, 'YYYY-MM-DD');
+  assert.equal(V.valid({ status: 'compte_existant', trial: null }, V2), false, 'D-13 I-4');
+  const d = op('/v1/auth/email/verify').description;
+  assert.match(d, /startTrial/);
+  assert.match(d, /inscription-essai\.openapi\.json#\/x-trial-start/);
+  assert.match(d, /SIGNUP-PHONE-TAKEN/);
+  assert.doesNotMatch(d, /Q-ESSAI-23\)/, 'Q-ESSAI-23 designe sur main l item restaure : Q-SEC01-02');
+  assert.match(d, /Q-SEC01-02/);
+  assert.match(op('/v1/auth/register')['x-rate-limits'].source, /inscription-essai\.openapi\.json#\/x-register-rate-limits/);
+  assert.deepEqual(S.EmailVerifiedView.required, ['status', 'trial', 'trial_last_day'], 'm6 : trial_last_day obligatoire (nullable)');
+  assert.match(S.LinkInvalidErrorView.description, /Si vous avez deja confirme, connectez-vous\./);
+  assert.match(F['x-link-tokens'].email_verify_expiry, /min\(now \+ ttl_s\.email_verify, signup_requests\.expires_at\)/);
+});
+
+test('connexion et envois (revue A-1, A-8, m3, m10) : compte du site connecte, demande en attente jamais, forgot vers une adresse verifiee', () => {
+  const l = op('/v1/auth/login').description;
+  assert.match(l, /email_verified_at OU phone_verified_at/);
+  assert.match(l, /JAMAIS de session/);
+  assert.match(l, /auth-password\.service\.ts/);
+  const r = op('/v1/auth/register').description;
+  assert.match(r, /VERIFIEE sur un compte \(e-mail auth_account_exists/);
+  assert.match(r, /non verifiee sur un autre compte : le lien est envoye/);
+  assert.match(r, /Chaque demande a son propre lien/);
+  assert.match(r, /ne revoque jamais le lien d une autre/);
+  assert.match(r, /hors de la requete/);
+  assert.match(r, /422 VALIDATION_ERROR avant tout compteur/);
+  assert.match(op('/v1/auth/email/verify').description, /users_email_lower_uq -> 409 SIGNUP-EMAIL-TAKEN/);
+});
+
+test('migration 028 (revue B-1, A-9, m1, m2, m9) : reversible sans perte, empreintes nullables bornees, copies jamais ecrasees, proprietaire donnees-interop', () => {
+  const m = F['x-data'].migration_028;
+  assert.equal(m.name, '1761500000028-SignupPassword');
+  assert.match(m.owner, /donnees-interop \(tache DI-03\)/);
+  assert.match(m.owner, /signup-trial\.ts/);
+  assert.match(m.up, /password_hash text NULL/);
+  assert.ok(m.up.includes("'^\\$[a-z0-9-]+\\$'"), 'm1 : meme motif que users_password_hash_format_ck (025)');
+  assert.match(m.up, /phone_hmac et email_hmac DROP NOT NULL/);
+  assert.match(m.up, /num_nonnulls\(phone_hmac, email_hmac\) >= 1/);
+  assert.match(m.up, /UNIQUE .*gardes/);
+  assert.match(m.up, /seuls id encore presents/);
+  assert.match(m.down, /refuse .* existe deja/);
+  assert.match(m.down, /expires_at > now\(\)/);
+  assert.match(m.down, /rf_backup_password\.signup_requests_password/);
+  assert.match(m.down, /rf_backup_trial\.trial_grants_partial/);
+  assert.match(m.down, /jamais une sentinelle commune/);
+  assert.match(m.down, /SET NOT NULL/);
+  assert.match(m.down, /Aucune perte/);
+  assert.match(m.indexes, /aucun nouvel index/);
+  assert.match(m.unchanged, /gardees et inutilisees/);
+  for (const k of ['up, down, up', 'deux cycles', 'demande expiree', 'sans phone_hmac', 'copie preexistante', '23514']) assert.ok(m.test.includes(k), k);
 });
 
 test('limites (ADR-020 L) : AUTH-L01 a L09, cles independantes de l existence du compte, verrou jamais au-dela de 60 min', () => {
@@ -339,4 +397,68 @@ test('donnees (ADR-020) : migration reversible sans perte, table serveur indexee
   assert.equal(t.synchronised, false);
   for (const idx of ['token_hash UNIQUE', '(user_id, purpose) WHERE consumed_at IS NULL AND revoked_at IS NULL', '(expires_at)']) assert.ok(t.indexes.includes(idx), idx);
   for (const c of ['password_hash', 'password_changed_at', 'phone_verified_at']) assert.ok(d.users_columns.includes(c), c);
+});
+
+test('mot de passe oublie (Q-MDP-18, PO 2026-12-08) : adresse verifiee, ou non verifiee pour un compte d avant P1.4 tant que personne d autre ne l a prouvee ; 202 identique', () => {
+  const o = op('/v1/auth/password/forgot');
+  const d = o.description;
+  assert.match(d, /Q-MDP-18/);
+  assert.match(d, /\(a\) email_verified_at est non nul, OU \(b\) .*users\.created_at < SIGNUP_CUTOVER_AT/);
+  assert.match(d, /register n est ouvert que si SIGNUP_CUTOVER_AT est pose et deja passe/, 'marqueur robuste : aucun compte du site avant la bascule');
+  assert.match(d, /absente ou illisible : aucun compte n est « d avant »/, 'echec ferme');
+  assert.match(d, /jamais modifie/);
+  assert.match(d, /Marqueurs ecartes : ligne signup_requests/);
+  assert.match(d, /users\.email = NULL/, 'adresse retiree a la preuve par un autre');
+  assert.match(d, /liens password_reset ouverts sont revoques/);
+  assert.match(d, /Reponse identique dans tous les cas/);
+  assert.match(d, /adresse non eligible/);
+  assert.deepEqual(Object.keys(o.responses).filter((c) => c.startsWith('2')), ['202']);
+  assert.match(op('/v1/auth/email/verify').description, /liens password_reset ouverts sont revoques/);
+});
+
+test('revue B2 : une demande d inscription en attente ne change jamais la reponse de login (401 identique, meme travail) ; 403 AUTH-EMAIL-UNVERIFIED reserve aux comptes existants', () => {
+  const l = op('/v1/auth/login');
+  assert.match(l.description, /jamais le hache d une demande d inscription en attente/);
+  assert.match(l.description, /ne change JAMAIS la reponse : 401 AUTH-INVALID-CREDENTIALS identique/);
+  assert.doesNotMatch(l.description, /403 AUTH-EMAIL-UNVERIFIED \(proposer email\/resend\)/);
+  assert.match(l.responses['403'].description, /Jamais pour une demande d inscription en attente/);
+  assert.match(S.EmailUnverifiedErrorView.description, /compte EXISTANT/);
+  assert.doesNotMatch(S.EmailUnverifiedErrorView.description, /proposer POST \/v1\/auth\/email\/resend/);
+});
+
+test('revues M2, A-1, A-2, n1 a n4 : un lien par demande, confirmer exige le mot de passe, apercu sans consommation, masque strict, discriminant ecrit', () => {
+  const rs = op('/v1/auth/email/resend').description;
+  assert.match(rs, /CHAQUE demande vivante/);
+  assert.match(rs, /au plus les 3 plus recentes/);
+  const dto = schema('EmailVerifyDto');
+  assert.deepEqual(S.EmailVerifyDto.properties.action.enum, ['apercu', 'confirmer', 'refuser']);
+  assert.ok(S.EmailVerifyDto.required.includes('action'));
+  assert.ok(V.valid({ token: TOKEN, action: 'confirmer', password: 'cheval bleu du nord' }, dto));
+  assert.equal(V.valid({ token: TOKEN, action: 'confirmer' }, dto), false, 'A-1 : confirmer sans mot de passe refuse');
+  assert.equal(V.valid({ token: TOKEN, action: 'apercu', password: 'x' }, dto), false, 'mot de passe interdit pour apercu');
+  assert.equal(V.valid({ token: TOKEN, action: 'refuser', password: 'x' }, dto), false, 'mot de passe interdit pour refuser');
+  assert.ok(V.valid({ token: TOKEN, action: 'refuser' }, dto));
+  const v = op('/v1/auth/email/verify');
+  assert.equal(ruleOf(S.SignupPasswordErrorView), 'AUTH-SIGNUP-PASSWORD');
+  assert.deepEqual(responseSchema('/v1/auth/email/verify', 'post', 403), schema('SignupPasswordErrorView'));
+  assert.match(S.SignupPasswordErrorView.description, /n est PAS consomme/);
+  assert.match(S.SignupPasswordErrorView.description, /5 echecs revoquent le lien/);
+  const pv = schema('LinkPreviewView');
+  const ok = { purpose: 'inscription', phone_masked: '+237 ••• ••• •01', name_initial: 'A', requested_at: '2026-12-08T10:02:00.000Z' };
+  assert.deepEqual(V.errors(ok, pv), []);
+  assert.equal(S.LinkPreviewView.properties.phone_masked.example, ok.phone_masked);
+  for (const bad of ['+237690000001', '+237 690 000 001', '+237 6•• ••• •01', '+237 •01']) {
+    assert.equal(V.valid({ ...ok, phone_masked: bad }, pv), bad === '+237 •01', `n2 : ${bad}`);
+  }
+  assert.ok(!('email' in S.LinkPreviewView.properties) && !('phone' in S.LinkPreviewView.properties), 'aucun identifiant en clair');
+  const shared = Object.keys(S.LinkPreviewView.properties).filter((k) => k in S.EmailVerifiedView.properties);
+  assert.deepEqual(shared, [], 'n4 : aucune propriete commune entre les deux vues de la reponse 200');
+  assert.match(v.responses['200'].description, /Discriminant = action de la requete/);
+  assert.match(v.description, /revue n3/);
+  assert.match(v.description, /users\.email et email_verified_at du compte restent inchanges/);
+  assert.ok(S.EmailVerifiedView.properties.status.enum.includes('demande_refusee'));
+  assert.match(F['x-link-tokens'].page_behaviour, /jamais d envoi automatique de confirmer/);
+  assert.match(F['x-link-tokens'].page_behaviour, /mot de passe saisi dans la page/);
+  assert.match(v.description, /ne confirme jamais sans clic/);
+  for (const lang of ['fr', 'en']) assert.doesNotMatch(F['x-emails'].auth_email_verify[lang].text, /phone/, 'aucun numero dans les e-mails (C02)');
 });

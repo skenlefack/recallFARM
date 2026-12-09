@@ -315,8 +315,31 @@ class PendingSyncBanner extends ConsumerWidget {
 
   Widget _banner(BuildContext context, WidgetRef ref, bool upgradeRequired) {
     final pending = ref.watch(pendingSyncProvider);
+    final held = ref.watch(syncEngineProvider.select((s) => s.held));
     final phase = ref.watch(syncEngineProvider.select((s) => s.phase));
-    if (pending == 0) return const SizedBox.shrink();
+    if (pending == 0 && held == 0) return const SizedBox.shrink();
+    if (pending == 0) {
+      // Only entries held while read-only: they leave after a payment or a trial (ME-02), not with the network.
+      return Panel(
+        dashed: true,
+        color: Colors.transparent,
+        borderColor: RfColors.amber,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        onTap: () => GoRouter.maybeOf(context)?.push('/settings'),
+        child: Row(
+          children: [
+            const RfGlyph(Glyph.clock, color: RfColors.amber, strokeWidth: 1.3),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                context.tr(held == 1 ? 'held_sync_one' : 'held_sync_many', {'n': held}),
+                style: RfType.body(size: 13, color: RfColors.textSoft),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     // MS-05: follows the gate itself (probe in flight, offline), not only the phase.
     final upgrade = upgradeRequired || phase == SyncPhase.upgradeRequired;
     final key = upgrade
@@ -339,7 +362,9 @@ class PendingSyncBanner extends ConsumerWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              context.tr(key, {'n': pending}),
+              held == 0
+                  ? context.tr(key, {'n': pending})
+                  : '${context.tr(key, {'n': pending})} ${context.tr(held == 1 ? 'held_sync_one' : 'held_sync_many', {'n': held})}',
               style: RfType.body(size: 13, color: RfColors.textSoft),
             ),
           ),

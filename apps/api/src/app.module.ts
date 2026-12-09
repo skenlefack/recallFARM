@@ -4,6 +4,7 @@ import { SupportAccessInterceptor } from './audit/audit.service';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ReadOnlyGuard } from './billing/read-only';
 import { AuthGuard } from './common/auth';
 import { ThrottlerRedisStorage } from './common/throttler-redis.storage';
 import { config } from './config';
@@ -58,6 +59,8 @@ export class AppModule {
       providers: [
         { provide: APP_GUARD, useClass: ThrottlerGuard },
         { provide: APP_GUARD, useClass: AuthGuard },
+        // After AuthGuard (it needs req.user): read-only mode (ADR-018). TRIAL_ENFORCEMENT=off: returns at once.
+        { provide: APP_GUARD, useClass: ReadOnlyGuard },
         { provide: APP_INTERCEPTOR, useClass: SupportAccessInterceptor },
       ],
     };

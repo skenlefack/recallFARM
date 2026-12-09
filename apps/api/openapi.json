@@ -3110,13 +3110,31 @@
         ],
         "type": "object"
       },
+      "ConsentChoiceDto": {
+        "properties": {
+          "granted": {
+            "type": "boolean"
+          },
+          "text_version": {
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "granted",
+          "text_version"
+        ],
+        "type": "object"
+      },
       "ConsentDto": {
         "properties": {
           "channel": {
             "enum": [
               "app",
               "ussd",
-              "agent"
+              "agent",
+              "web"
             ],
             "type": "string"
           },
@@ -3162,7 +3180,8 @@
             "enum": [
               "app",
               "ussd",
-              "agent"
+              "agent",
+              "web"
             ],
             "type": "string"
           },
@@ -3279,6 +3298,25 @@
         ],
         "type": "object"
       },
+      "CountriesView": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/CountryView"
+            },
+            "type": "array"
+          },
+          "signup_open": {
+            "description": "Q-WEB-MDP-12 : true si POST /v1/auth/register accepte les inscriptions (meme fonction que la garde SIGNUP-CLOSED) ; toujours true hors production. Indicatif : le serveur decide a l'envoi.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data",
+          "signup_open"
+        ],
+        "type": "object"
+      },
       "CountryMethodsView": {
         "additionalProperties": false,
         "description": "Moyens de paiement (objets payment_method) de la version publiee la plus recente du pack pays, celle que PUT /admin/payment-routing controle (PAY-ROUTE-METHOD). Le code n'en connait aucun : tout vient du pack.",
@@ -3317,6 +3355,51 @@
           "country",
           "pack_version",
           "methods"
+        ],
+        "type": "object"
+      },
+      "CountryView": {
+        "properties": {
+          "calling_code": {
+            "description": "Sans le +.",
+            "example": "237",
+            "type": "string"
+          },
+          "country": {
+            "example": "CM",
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          },
+          "languages": {
+            "example": [
+              "fr",
+              "en"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "example": "Cameroun",
+            "type": "string"
+          },
+          "national_example": {
+            "type": "string"
+          },
+          "national_numbers": {
+            "items": {
+              "$ref": "#/components/schemas/NationalNumberRuleView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "country",
+          "name",
+          "calling_code",
+          "national_numbers",
+          "languages"
         ],
         "type": "object"
       },
@@ -4183,13 +4266,17 @@
       "DeleteMeDto": {
         "properties": {
           "otp_code": {
-            "description": "Code recu par SMS (POST /auth/otp/request) : preuve de possession du numero avant de programmer la suppression",
+            "description": "Compte SANS mot de passe : code recu par SMS (POST /auth/otp/request), preuve de possession du numero avant de programmer la suppression",
             "type": "string"
+          },
+          "password": {
+            "description": "Compte AVEC mot de passe : obligatoire (403 AUTH-CURRENT-PASSWORD si faux, limite AUTH-L06)",
+            "format": "password",
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
           }
         },
-        "required": [
-          "otp_code"
-        ],
         "type": "object"
       },
       "DogDto": {
@@ -4311,7 +4398,7 @@
         "type": "object"
       },
       "EmailUnverifiedErrorView": {
-        "description": "Mot de passe juste mais inscription pas encore confirmee : proposer POST /v1/auth/email/resend.",
+        "description": "Mot de passe juste d un compte EXISTANT dont ni email_verified_at ni phone_verified_at n est pose (cas d exploitation, D-13 : compte de plateforme sans attestation du numero). Jamais rendu pour une demande d inscription en attente (revue B2). Le site (WEB-MDP-02) affiche « Ce compte n est pas encore confirme. Utilisez le lien recu par e-mail ou contactez le support. » sans bouton de renvoi lie a l identifiant tape.",
         "properties": {
           "error": {
             "properties": {
@@ -4343,6 +4430,258 @@
         },
         "required": [
           "error"
+        ],
+        "type": "object"
+      },
+      "EmailVerifiedView": {
+        "properties": {
+          "status": {
+            "enum": [
+              "compte_cree",
+              "adresse_confirmee",
+              "demande_refusee"
+            ],
+            "type": "string"
+          },
+          "trial": {
+            "enum": [
+              "essai_demarre",
+              "essai_deja_utilise",
+              "essai_indisponible"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trial_last_day": {
+            "description": "Dernier jour inclus de l essai (YYYY-MM-DD, fuseau du pays) quand trial = essai_demarre, sinon null.",
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "trial",
+          "trial_last_day"
+        ],
+        "type": "object"
+      },
+      "EmailVerifyDto": {
+        "properties": {
+          "action": {
+            "description": "apercu : sans effet ; confirmer : cree le compte ; refuser : consomme le lien sans rien creer. Obligatoire : un client ne confirme jamais par defaut.",
+            "enum": [
+              "apercu",
+              "confirmer",
+              "refuser"
+            ],
+            "type": "string"
+          },
+          "password": {
+            "description": "Mot de passe saisi a l'inscription : obligatoire pour confirmer, interdit pour apercu et refuser.",
+            "format": "password",
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          },
+          "token": {
+            "description": "32 octets aleatoires en base64url sans remplissage, lus par la page dans le fragment #t= du lien.",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "action"
+        ],
+        "type": "object"
+      },
+      "EntitlementsView": {
+        "properties": {
+          "account": {
+            "description": "Droits du compte lui-meme (indices) : ecritures sans ferme et fermes creees hors ligne par le compte (annexe C2).",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "allowed_actions": {
+            "description": "read_only_allowed_actions de l'objet entitlement_policy du pack (D-11 point 6).",
+            "items": {
+              "enum": [
+                "rappel_fait"
+              ]
+            },
+            "type": "array"
+          },
+          "ends_at": {
+            "description": "Fin de la phase en cours (essai, actif, grace) ; null en lecture seule ou sans echeance.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enforcement": {
+            "description": "Valeur de TRIAL_ENFORCEMENT a l emission, identique a la revendication enforcement du jeton : off -> le client n applique jamais la lecture seule (x-entitlement-token.enforcement_rule).",
+            "enum": [
+              "off",
+              "on"
+            ]
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "farms": {
+            "description": "Droits par ferme du perimetre (revue B-1) : le mobile applique la regle a la ferme visee (annexe C).",
+            "items": {
+              "$ref": "#/components/schemas/FarmGrantsView"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "farms_truncated": {
+            "description": "true au-dela de 500 fermes (agents a grand perimetre) : une ferme absente non possedee = le serveur decide (C2), jamais un refus local.",
+            "type": "boolean"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "grace_until": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grants": {
+            "description": "Reserve des droits distincts (compte, organisations, proprietaires des fermes du perimetre), referencee par indices.",
+            "items": {
+              "$ref": "#/components/schemas/GrantClaimView"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "plan": {
+            "description": "Formule effective du compte (droits du compte) ; en lecture seule, formule du dernier droit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quotas": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "En essai : quotas de l'objet trial (bornes) ; en lecture seule : quotas d'envoi a 0.",
+            "type": "object"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "read_only_reason": {
+            "description": "Sortie read_only_reason de la regle (vecteurs state).",
+            "enum": [
+              "essai_termine",
+              "abonnement_termine",
+              "aucun_droit",
+              null
+            ]
+          },
+          "read_only_since": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_time": {
+            "description": "Heure du serveur a l'emission (borne basse de l'horloge du mobile).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "source": {
+            "properties": {
+              "account_id": {
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "account_type": {
+                "enum": [
+                  "user",
+                  "organisation",
+                  "none"
+                ]
+              }
+            },
+            "required": [
+              "account_type",
+              "account_id"
+            ],
+            "type": "object"
+          },
+          "status": {
+            "description": "Sortie de la regle ADR-018 annexe A. gratuit : deprecie, jamais emis apres la mise en service de l'essai.",
+            "enum": [
+              "essai",
+              "actif",
+              "grace",
+              "lecture_seule",
+              "gratuit"
+            ]
+          },
+          "token": {
+            "description": "JWS EdDSA signe (x-entitlement-token).",
+            "type": "string"
+          },
+          "trial": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TrialStateView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "plan",
+          "status",
+          "read_only",
+          "read_only_since",
+          "read_only_reason",
+          "ends_at",
+          "expires_at",
+          "grace_until",
+          "features",
+          "quotas",
+          "trial",
+          "grants",
+          "source",
+          "server_time",
+          "account",
+          "farms",
+          "farms_truncated",
+          "allowed_actions",
+          "enforcement"
         ],
         "type": "object"
       },
@@ -4529,6 +4868,29 @@
           "name",
           "speculations",
           "country"
+        ],
+        "type": "object"
+      },
+      "FarmGrantsView": {
+        "additionalProperties": false,
+        "description": "Droits qui gouvernent une ferme du perimetre de l'utilisateur (proprietaire et organisation de la ferme) : indices dans EntitlementsView.grants.",
+        "properties": {
+          "farm_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "grants": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
+        "required": [
+          "farm_id",
+          "grants"
         ],
         "type": "object"
       },
@@ -4873,6 +5235,71 @@
         ],
         "type": "object"
       },
+      "GrantClaimView": {
+        "additionalProperties": false,
+        "description": "Droit signe dans le jeton : champs de GrantCoreView + fonctions et quotas resolus a la signature (fonctions de la formule moins exclude_features, quotas d essai bornes) : le mobile n a aucune liste de fonctions codee (revue m-1, ecart E5).",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "grace_until": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "essai",
+              "paye"
+            ]
+          },
+          "plan": {
+            "type": "string"
+          },
+          "quotas": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "rank": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "description": "en_cours = subscriptions.status essai | actif | expire | grace ; suspendu et cloture tels quels.",
+            "enum": [
+              "en_cours",
+              "suspendu",
+              "cloture"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "plan",
+          "rank",
+          "state",
+          "expires_at",
+          "grace_until",
+          "features",
+          "quotas"
+        ],
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "breaker": {
@@ -5188,8 +5615,55 @@
         ],
         "type": "object"
       },
+      "LegalTextView": {
+        "properties": {
+          "body": {
+            "description": "Texte complet (Markdown simple).",
+            "type": "string"
+          },
+          "lang": {
+            "enum": [
+              "fr",
+              "en"
+            ],
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "summary": {
+            "description": "Resume lisible affiche a cote de la case (E03).",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "cgu",
+              "confidentialite"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "version",
+          "lang",
+          "title",
+          "body",
+          "published_at"
+        ],
+        "type": "object"
+      },
       "LinkInvalidErrorView": {
-        "description": "Une seule regle pour un lien inconnu, expire, deja utilise ou revoque. Message : « Ce lien n est plus valable. Demandez-en un nouveau. »",
+        "description": "Une seule regle pour un lien inconnu, expire, deja utilise ou revoque. Message : « Ce lien n est plus valable. Si vous avez deja confirme, connectez-vous. Sinon, demandez-en un nouveau. »",
         "properties": {
           "error": {
             "properties": {
@@ -5221,6 +5695,42 @@
         },
         "required": [
           "error"
+        ],
+        "type": "object"
+      },
+      "LinkPreviewView": {
+        "properties": {
+          "name_initial": {
+            "description": "Initiale du nom saisi, ou null.",
+            "maxLength": 2,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone_masked": {
+            "description": "Indicatif, un point par chiffre cache, puis les deux derniers chiffres.",
+            "example": "+237 ••• ••• •01",
+            "type": "string"
+          },
+          "purpose": {
+            "enum": [
+              "inscription",
+              "changement_adresse"
+            ],
+            "type": "string"
+          },
+          "requested_at": {
+            "description": "Heure de la demande (UTC).",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purpose",
+          "phone_masked",
+          "name_initial",
+          "requested_at"
         ],
         "type": "object"
       },
@@ -5368,6 +5878,25 @@
         "required": [
           "amount_minor",
           "currency"
+        ],
+        "type": "object"
+      },
+      "NationalNumberRuleView": {
+        "properties": {
+          "length": {
+            "maximum": 14,
+            "minimum": 4,
+            "type": "integer"
+          },
+          "prefixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "length"
         ],
         "type": "object"
       },
@@ -6532,12 +7061,24 @@
             "description": "Fuseau IANA des dates metier du pays : `timezone` du pack pays, sinon celui du deploiement (ENGINES.md §6)",
             "example": "Region/Ville",
             "type": "string"
+          },
+          "trial": {
+            "description": "null : le pack du pays ne declare pas d essai (pas de carte d essai)",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TrialOfferView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "country",
           "currency",
           "timezone",
+          "trial",
           "data",
           "plans",
           "payment_methods"
@@ -7050,6 +7591,118 @@
           "reason",
           "requested_at",
           "requested_by"
+        ],
+        "type": "object"
+      },
+      "RegisterAcceptedView": {
+        "properties": {
+          "dev_link": {
+            "description": "Hors production seulement (AUTH_DEV_ECHO_LINKS), si un lien a reellement ete emis.",
+            "type": "string"
+          },
+          "expires_in_s": {
+            "description": "Validite du lien de confirmation (86 400 s).",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "retry_after_s": {
+            "description": "Attente avant un renvoi (POST /v1/auth/email/resend).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "example": "lien_envoye",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "expires_in_s",
+          "retry_after_s"
+        ],
+        "type": "object"
+      },
+      "RegisterConsentsDto": {
+        "properties": {
+          "cgu_confidentialite": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ConsentChoiceDto"
+              }
+            ],
+            "description": "Obligatoire et accepte (EF-CON-01) ; text_version = version rendue par GET /v1/legal/texts."
+          },
+          "messages_sms": {
+            "$ref": "#/components/schemas/ConsentChoiceDto"
+          },
+          "messages_whatsapp": {
+            "$ref": "#/components/schemas/ConsentChoiceDto"
+          },
+          "surveillance_agregats": {
+            "$ref": "#/components/schemas/ConsentChoiceDto"
+          }
+        },
+        "required": [
+          "cgu_confidentialite"
+        ],
+        "type": "object"
+      },
+      "RegisterDto": {
+        "properties": {
+          "consents": {
+            "$ref": "#/components/schemas/RegisterConsentsDto"
+          },
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+            "type": "string"
+          },
+          "full_name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "description": "UUID v4 cree par le client, reutilise pour toute relance reseau (idempotence).",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "locale": {
+            "description": "Langue des messages (defaut fr).",
+            "enum": [
+              "fr",
+              "en"
+            ],
+            "type": "string"
+          },
+          "password": {
+            "description": "Nouveau mot de passe : 8 a 128 caracteres, aucune regle de composition. Refuse (422 AUTH-PASSWORD-POLICY) s il est courant ou egal au numero ou a l adresse.",
+            "format": "password",
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string",
+            "writeOnly": true
+          },
+          "phone": {
+            "description": "E.164. Numero NON prouve (aucun SMS) : phone_verified_at reste nul.",
+            "example": "+237690000001",
+            "pattern": "^\\+[1-9][0-9]{7,14}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "phone",
+          "email",
+          "password",
+          "consents"
         ],
         "type": "object"
       },
@@ -7737,6 +8390,199 @@
         ],
         "type": "object"
       },
+      "SignupClosedErrorView": {
+        "description": "Inscription fermee (Q-WEB-MDP-12, PO 2026-12-08) : en production, tant que les textes legaux en vigueur ne sont pas valides ou que SIGNUP_CUTOVER_AT n'est pas posee et passee (assertSignupOpen, BE-MDP-07). Meme reponse quel que soit le corps (meme invalide), rendue AVANT la validation, tout compteur et tout hachage : aucune enumeration, aucun budget consomme. Message : « L'inscription ouvre bientot. »",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "SIGNUP-CLOSED"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "SignupConflictErrorView": {
+        "description": "Revele seulement au clic du lien (preuve de l adresse) : numero deja inscrit, ou adresse verifiee entre-temps sur un autre compte.",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "enum": [
+                      "SIGNUP-PHONE-TAKEN",
+                      "SIGNUP-EMAIL-TAKEN"
+                    ]
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "SignupIdempotencyErrorView": {
+        "description": "Meme id, autre corps (empreinte hors mot de passe).",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "CONFLICT"
+              },
+              "details": {
+                "properties": {
+                  "rule": {
+                    "const": "SIGNUP-IDEMPOTENCY"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "SignupPasswordErrorView": {
+        "description": "Action confirmer avec un mot de passe qui n est pas celui de la demande (ou du compte, pour un changement d adresse). Le lien n est PAS consomme ; echec compte dans AUTH-L09 (IP) et par lien : 5 echecs revoquent le lien. La demande reste confirmable par un nouveau lien (POST /v1/auth/email/resend) ; un lien neuf remet le compteur d echecs a zero. Message : « Ce n est pas le mot de passe choisi a l inscription. »",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "FORBIDDEN"
+              },
+              "details": {
+                "properties": {
+                  "attempts_left": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "rule": {
+                    "const": "AUTH-SIGNUP-PASSWORD"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "SignupRateLimitedErrorView": {
+        "description": "Limites SIG-L01 a L12 d ADR-018 (SEC-01).",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "RATE_LIMITED"
+              },
+              "details": {
+                "properties": {
+                  "retry_after_s": {
+                    "description": "Secondes avant de reessayer.",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "rule": {
+                    "const": "SIGNUP-RATE"
+                  }
+                },
+                "required": [
+                  "rule",
+                  "retry_after_s"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
       "SimulateProtocolDto": {
         "properties": {
           "birth_or_start_date": {
@@ -8127,6 +8973,141 @@
           "device_id",
           "metric",
           "value"
+        ],
+        "type": "object"
+      },
+      "TrialOfferView": {
+        "properties": {
+          "code": {
+            "example": "essai_standard",
+            "type": "string"
+          },
+          "duration_days": {
+            "maximum": 30,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "label": {
+            "description": "Libelle resolu (cle label_key du pack, francais)",
+            "type": "string"
+          },
+          "plan": {
+            "description": "Formule dont l essai donne les fonctions",
+            "example": "pro",
+            "type": "string"
+          },
+          "quotas": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Quotas de l essai, comptes sur toute sa duree",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "plan",
+          "duration_days",
+          "features",
+          "quotas"
+        ],
+        "type": "object"
+      },
+      "TrialStateView": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "Code de l'objet trial du pack applique au demarrage.",
+            "type": "string"
+          },
+          "duration_days": {
+            "maximum": 30,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "expires_at": {
+            "description": "Minuit (heure du pays) a la fin de last_day : l'essai dure entre duration_days et duration_days + 1 jours selon l'heure d'inscription (vecteurs trial_window, Q-ESSAI-13).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_day": {
+            "description": "Dernier jour inclus, au fuseau du pays : a afficher (« jusqu'au … inclus »).",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "timezone": {
+            "description": "Fuseau IANA du pack pays du compte.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "plan",
+          "duration_days",
+          "started_at",
+          "expires_at",
+          "last_day",
+          "timezone"
+        ],
+        "type": "object"
+      },
+      "TrialUnavailableErrorView": {
+        "description": "POST /v1/me/trial impossible pour ce compte (pas une erreur de l'eleveur). Le mobile masque ou adapte le bouton selon reason (ME-03).",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "BUSINESS_RULE"
+              },
+              "details": {
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "pays_sans_essai",
+                      "aucun_identifiant_prouve",
+                      "compte_inconnu",
+                      "fenetre_impossible"
+                    ]
+                  },
+                  "rule": {
+                    "const": "TRIAL-UNAVAILABLE"
+                  }
+                },
+                "required": [
+                  "rule",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
         ],
         "type": "object"
       },
@@ -11792,6 +12773,137 @@
         ]
       }
     },
+    "/v1/auth/email/resend": {
+      "post": {
+        "operationId": "Auth_resendEmail",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentifierDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentView"
+                }
+              }
+            },
+            "description": ""
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR (forme)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            },
+            "description": "Limite atteinte (meme reponse que le compte existe ou non)."
+          }
+        },
+        "summary": "Renvoyer le lien de confirmation d'une inscription en attente",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/email/verify": {
+      "post": {
+        "operationId": "Auth_verifyEmail",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailVerifyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailVerifiedView"
+                }
+              }
+            },
+            "description": "apercu : LinkPreviewView ; confirmer ou refuser : EmailVerifiedView."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupPasswordErrorView"
+                }
+              }
+            },
+            "description": "AUTH-SIGNUP-PASSWORD : mot de passe different de celui de la demande ; lien non consomme."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupConflictErrorView"
+                }
+              }
+            },
+            "description": "SIGNUP-PHONE-TAKEN ou SIGNUP-EMAIL-TAKEN (le jeton est consomme)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LinkInvalidErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "AUTH-LINK-INVALID, ou VALIDATION_ERROR sur la forme du jeton."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                }
+              }
+            },
+            "description": "Limite atteinte (meme reponse que le compte existe ou non)."
+          }
+        },
+        "summary": "Confirmer une adresse par le jeton du lien",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/login": {
       "post": {
         "operationId": "Auth_login",
@@ -11842,7 +12954,7 @@
                 }
               }
             },
-            "description": "Seulement apres un mot de passe juste : inscription non confirmee ou compte inactif."
+            "description": "Seulement apres un mot de passe juste d un compte EXISTANT : compte inactif, ou compte dont ni l adresse ni le numero n est prouve (cas d exploitation : compte de plateforme sans --attest-phone). Jamais pour une demande d inscription en attente (toujours 401)."
           },
           "422": {
             "content": {
@@ -12087,6 +13199,85 @@
             "description": ""
           }
         },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/register": {
+      "post": {
+        "operationId": "Auth_register",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterAcceptedView"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupIdempotencyErrorView"
+                }
+              }
+            },
+            "description": "SIGNUP-IDEMPOTENCY."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SignupClosedErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PasswordPolicyErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "SIGNUP-CLOSED (inscription fermee, meme reponse quel que soit le corps) ; VALIDATION_ERROR ; AUTH-PASSWORD-POLICY."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SignupRateLimitedErrorView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AuthRateLimitedErrorView"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "SIGNUP-RATE ou AUTH-BUSY."
+          }
+        },
+        "summary": "S'inscrire (telephone, e-mail, mot de passe) : lien de confirmation par e-mail",
         "tags": [
           "auth"
         ]
@@ -12422,6 +13613,38 @@
         "summary": "Etape de session USSD (menu du pack pays, saisie cumulee ou derniere saisie, ecrans pagines)",
         "tags": [
           "connectors"
+        ]
+      }
+    },
+    "/v1/countries": {
+      "get": {
+        "operationId": "Countries_list",
+        "parameters": [
+          {
+            "description": "Langue du nom des pays (fr par defaut).",
+            "in": "header",
+            "name": "Accept-Language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountriesView"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Pays servis et leur indicatif (packs pays publies)",
+        "tags": [
+          "inscription"
         ]
       }
     },
@@ -14330,6 +15553,57 @@
         ]
       }
     },
+    "/v1/legal/texts": {
+      "get": {
+        "operationId": "Legal_text",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "cgu",
+                "confidentialite"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "fr",
+              "enum": [
+                "fr",
+                "en"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalTextView"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "Aucun texte publie pour ce type et cette langue."
+          }
+        },
+        "summary": "Texte legal en vigueur (CGU, confidentialite)",
+        "tags": [
+          "inscription"
+        ]
+      }
+    },
     "/v1/mating-checks": {
       "post": {
         "operationId": "Genealogy_check",
@@ -14374,8 +15648,11 @@
           "required": true
         },
         "responses": {
-          "202": {
-            "description": ""
+          "403": {
+            "description": "AUTH-CURRENT-PASSWORD : mot de passe faux (compte avec mot de passe)."
+          },
+          "429": {
+            "description": "AUTH-RATE : 5 echecs en 15 min (AUTH-L06) ; retry_after_s."
           }
         },
         "security": [
@@ -14753,6 +16030,92 @@
         ],
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/v1/me/trial": {
+      "post": {
+        "operationId": "Trial_start",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntitlementsView"
+                }
+              }
+            },
+            "description": "Essai deja en cours sur ce compte : meme etat, rien d'ecrit (idempotence)."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntitlementsView"
+                }
+              }
+            },
+            "description": "Essai demarre par cet appel."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "UNAUTHENTICATED"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "CONFLICT details.rule SIGNUP-TRIAL-USED : un essai a deja ete accorde a une empreinte prouvee de ce compte (numero ou adresse), ou un abonnement paye est en cours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialUnavailableErrorView"
+                }
+              }
+            },
+            "description": "BUSINESS_RULE details.rule TRIAL-UNAVAILABLE, details.reason pays_sans_essai | aucun_identifiant_prouve | compte_inconnu | fenetre_impossible."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "RATE_LIMITED : plus de 10 appels par heure pour ce compte."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "SERVER_ERROR : erreur d'exploitation (poivre d'empreinte absent ou invalide), journalisee ; jamais un 422."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "billing"
         ]
       }
     },

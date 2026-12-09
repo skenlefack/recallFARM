@@ -45,7 +45,12 @@ void main() {
     t.view.devicePixelRatio = 1.0;
     addTearDown(t.view.reset);
     await t.pumpWidget(ProviderScope(
-      overrides: [...rig.overrides, notificationServiceProvider.overrideWithValue(_Notifs())],
+      overrides: [
+        ...rig.overrides,
+        notificationServiceProvider.overrideWithValue(_Notifs()),
+        // The rig's FakeSync has no `held` yet (requests.md, mobile-ecrans): unsent = its pending entries here.
+        unsentSyncProvider.overrideWith((ref) => ref.watch(syncEngineProvider).pending),
+      ],
       child: const RecallFarmApp(),
     ));
     await t.pump(const Duration(milliseconds: 500));

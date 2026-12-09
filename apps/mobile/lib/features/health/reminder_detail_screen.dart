@@ -11,6 +11,7 @@ import '../../core/theme/typography.dart';
 import '../../core/util/dates.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../access/access.dart';
 import '../home/home_screen.dart' show ReminderTexts;
 import 'reminder_actions.dart';
 import '../business_day.dart';
@@ -32,9 +33,9 @@ class ReminderDetailScreen extends ConsumerWidget {
       firstDate: today,
       lastDate: today.add(const Duration(days: 14)),
     );
-    if (picked == null) return;
-    await actions.snooze(r, Dates.ymd(picked));
-    messenger.showSnackBar(SnackBar(content: Text(msg)));
+    if (picked == null || !context.mounted) return;
+    final ok = await guardWrite(context, () => actions.snooze(r, Dates.ymd(picked)));
+    if (ok) messenger.showSnackBar(SnackBar(content: Text(msg)));
   }
 
   Future<void> _cancel(BuildContext context, WidgetRef ref, ReminderView r) async {
@@ -62,9 +63,9 @@ class ReminderDetailScreen extends ConsumerWidget {
         ],
       ),
     );
-    if (reason == null) return;
-    await actions.cancel(r, reason);
-    router.pop();
+    if (reason == null || !context.mounted) return;
+    final ok = await guardWrite(context, () => actions.cancel(r, reason));
+    if (ok) router.pop();
   }
 
   @override
@@ -72,6 +73,8 @@ class ReminderDetailScreen extends ConsumerWidget {
     final reminders = ref.watch(remindersProvider);
     final res = ref.watch(resolutionProvider).valueOrNull;
     final ent = ref.watch(entitlementsProvider);
+    // ME-01: « Confirmer » (the act that closes the reminder) stays allowed in read-only; report and cancel are entries.
+    final locked = ref.watch(writeLockedProvider);
     final lang = context.lang;
     return Scaffold(
       body: SafeArea(
@@ -105,6 +108,7 @@ class ReminderDetailScreen extends ConsumerWidget {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 8, RfSpace.gutter, 24),
                     children: [
+                      const AccessBanner(showTrial: false, padding: EdgeInsets.only(bottom: RfSpace.gap)),
                       Panel(
                         radius: RfRadii.hero,
                         padding: const EdgeInsets.all(18),
@@ -164,7 +168,7 @@ class ReminderDetailScreen extends ConsumerWidget {
                               label: context.tr('postpone'),
                               kind: PillKind.outline,
                               bold: false,
-                              onPressed: () => _snooze(context, ref, rv),
+                              onPressed: locked ? null : () => _snooze(context, ref, rv),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -179,8 +183,9 @@ class ReminderDetailScreen extends ConsumerWidget {
                         ],
                       ),
                       TextButton(
-                        onPressed: () => _cancel(context, ref, rv),
-                        child: Text(context.tr('cancel_reminder'), style: const TextStyle(color: RfColors.coral)),
+                        onPressed: locked ? null : () => _cancel(context, ref, rv),
+                        child: Text(context.tr('cancel_reminder'),
+                            style: TextStyle(color: locked ? RfColors.textMuted : RfColors.coral)),
                       ),
                     ],
                   ),

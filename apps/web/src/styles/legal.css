@@ -1,0 +1,113 @@
+/* Pages juridiques publiques (WEB-LEGAL-01) : largeur de lecture, bandeau provisoire, sommaire. */
+@layer pages {
+  .legal-wrap {
+    display: flex;
+    justify-content: center;
+  }
+  .legal-card {
+    max-width: calc(68ch + 64px);
+    gap: 20px;
+  }
+  .legal-banner {
+    background: var(--amber-50);
+    color: var(--amber-800);
+    border: 1px solid var(--amber-800);
+    border-radius: var(--r-md);
+    padding: 12px 14px;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .legal-lang {
+    display: flex;
+    gap: 8px;
+  }
+  .legal-lang button {
+    min-height: 44px;
+    padding: 0 16px;
+    border: 1px solid var(--blue-900);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--blue-900);
+    font: inherit;
+    cursor: pointer;
+  }
+  .legal-lang button[aria-pressed='true'] {
+    background: var(--blue-900);
+    color: #fff;
+  }
+  .legal-lang button:focus-visible,
+  .legal-toc a:focus-visible {
+    outline: 2px solid var(--blue-900);
+    outline-offset: 2px;
+  }
+  .legal-toc {
+    background: var(--sand-100);
+    border-radius: var(--r-md);
+    padding: 14px 18px;
+  }
+  .legal-toc-title {
+    font-family: var(--font-display);
+    font-size: 18px;
+    margin-bottom: 6px;
+  }
+  .legal-toc ol {
+    margin: 0;
+    padding-left: 22px;
+    line-height: 1.7;
+  }
+  .legal-toc a {
+    color: var(--blue-550);
+    text-decoration: underline;
+    display: inline-block;
+    min-height: 24px;
+  }
+  .legal-body {
+    font-size: 16px;
+    line-height: 1.65;
+    color: var(--blue-900);
+  }
+  .legal-body h2 {
+    font-family: var(--font-display);
+    font-size: 24px;
+    letter-spacing: -0.02em;
+    margin: 32px 0 10px;
+    scroll-margin-top: 90px;
+  }
+  .legal-body h3 {
+    font-size: 18px;
+    font-weight: 700;
+    margin: 22px 0 6px;
+    scroll-margin-top: 90px;
+  }
+  .legal-body p,
+  .legal-body ul,
+  .legal-body ol {
+    margin: 0 0 12px;
+  }
+  .legal-body ul,
+  .legal-body ol {
+    padding-left: 24px;
+  }
+  .legal-body li {
+    margin-bottom: 6px;
+  }
+  .legal-body code {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    background: var(--sand-100);
+    padding: 1px 5px;
+    border-radius: var(--r-sm);
+  }
+  .legal-body table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 15px;
+  }
+  .legal-body th,
+  .legal-body td {
+    border: 1px solid var(--sand-300);
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: top;
+  }
+}

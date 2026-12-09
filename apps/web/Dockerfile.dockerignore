@@ -7,4 +7,5 @@ apps/web/dev-dist
 apps/api
 apps/mobile
 docs
+!docs/legal
 infra

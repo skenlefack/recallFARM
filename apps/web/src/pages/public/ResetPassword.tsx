@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
-import '../../styles/admin.css';
 import { session } from '../../api/session';
 import { ApiError } from '../../api/client';
 import { api } from '../../api/endpoints';
-import { AuthShell, PasswordToggle } from '../../components/AuthShell';
 import { tl, waitText, type LoginKey } from '../../lib/authI18n';
 import { forgetFragmentToken, takeFragmentToken } from '../../lib/fragmentToken';
 import { checkPasswordLength, PASSWORD_MAX } from '../../lib/passwordPolicy';
+import { resetOrigin, clearResetOrigin } from '../../lib/resetOrigin';
 import { rateLimit } from '../../lib/rateLimit';
 import { useCountdown } from '../../lib/useCountdown';
+import { SiteCardPage } from './SiteCard';
 import { useDocumentTitle } from './SiteChrome';
 
 const REASONS = ['too_short', 'too_long', 'too_common', 'contains_identifier'] as const;
@@ -42,7 +42,9 @@ export default function ResetPassword() {
       forgetFragmentToken();
       // Les sessions du compte sont revoquees par le serveur : l'appareil repart d'une session locale vide.
       session.clear();
-      navigate('/admin/login?reset=1', { replace: true });
+      const fromSite = resetOrigin() === 'site';
+      clearResetOrigin();
+      navigate(fromSite ? '/connexion?reset=1' : '/admin/login?reset=1', { replace: true });
     },
     onError: (e) => {
       const r = rateLimit(e);
@@ -56,12 +58,13 @@ export default function ResetPassword() {
     // Sans jeton (page rechargee, lien tronque) : on demande de rouvrir le lien ; avec un jeton refuse : lien expire ou deja utilise.
     const reopen = !token && !linkDead;
     return (
-      <AuthShell heading={tl(reopen ? 'reset.reopen.title' : 'reset.invalid.title')}>
+      <SiteCardPage done>
+        <h1 className="signup-title">{tl(reopen ? 'reset.reopen.title' : 'reset.invalid.title')}</h1>
         <p role="alert">{tl(reopen ? 'reset.reopen.body' : 'reset.invalid.body')}</p>
-        <Link to="/admin/mot-de-passe-oublie" className="btn btn-primary btn-lg">
+        <Link to={resetOrigin() === 'site' ? '/mot-de-passe-oublie' : '/admin/mot-de-passe-oublie'} className="pill pill-lime signup-btn">
           {tl('reset.invalid.cta')}
         </Link>
-      </AuthShell>
+      </SiteCardPage>
     );
   }
 
@@ -96,15 +99,15 @@ export default function ResetPassword() {
   const bad = (f: Field) => !!err && errField === f;
 
   return (
-    <AuthShell heading={tl('reset.heading')}>
-      <form onSubmit={submit} noValidate className="stack">
-        <p className="muted">{tl('reset.intro')}</p>
-        <div className="field">
+    <SiteCardPage>
+      <h1 className="signup-title">{tl('reset.heading')}</h1>
+      <form onSubmit={submit} noValidate className="signup-form" aria-label={tl('reset.heading')}>
+        <p className="signup-p">{tl('reset.intro')}</p>
+        <div className={`sf${bad('pw') ? ' has-err' : ''}`}>
           <label htmlFor="reset-pw">{tl('reset.new')}</label>
           <input
             ref={pwRef}
             id="reset-pw"
-            className="input input-lg"
             type={type}
             autoComplete="new-password"
             maxLength={PASSWORD_MAX}
@@ -114,16 +117,15 @@ export default function ResetPassword() {
             aria-describedby={bad('pw') ? 'reset-policy reset-err' : 'reset-policy'}
             autoFocus
           />
-          <span id="reset-policy" className="muted small">
+          <span id="reset-policy" className="sf-hint">
             {tl('reset.policy')}
           </span>
         </div>
-        <div className="field">
+        <div className={`sf${bad('again') ? ' has-err' : ''}`}>
           <label htmlFor="reset-again">{tl('reset.confirm')}</label>
           <input
             ref={againRef}
             id="reset-again"
-            className="input input-lg"
             type={type}
             autoComplete="new-password"
             maxLength={PASSWORD_MAX}
@@ -132,17 +134,19 @@ export default function ResetPassword() {
             aria-invalid={bad('again')}
             aria-describedby={bad('again') ? 'reset-err' : undefined}
           />
-          <PasswordToggle shown={shown} onToggle={() => setShown((v) => !v)} label={tl('reset.show')} />
+          <button type="button" className="link-btn" aria-pressed={shown} onClick={() => setShown((v) => !v)}>
+            {tl('reset.show')}
+          </button>
         </div>
         {err && (
-          <p id="reset-err" className="form-error" role="alert">
+          <p id="reset-err" className="signup-banner" role="alert">
             {err}
           </p>
         )}
-        <button type="submit" className="btn btn-primary btn-lg" disabled={reset.isPending || wait > 0}>
+        <button type="submit" className="pill pill-lime signup-btn" disabled={reset.isPending || wait > 0}>
           {reset.isPending ? tl('reset.submitting') : wait > 0 ? tl('reset.submit.in', { d: waitText(wait) }) : tl('reset.submit')}
         </button>
       </form>
-    </AuthShell>
+    </SiteCardPage>
   );
 }
