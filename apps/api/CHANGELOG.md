@@ -14,6 +14,20 @@
   pour l'e-mail ; messages d'echec distincts (compteurs / messagerie) avec ce qui reste a faire. **MINEUR-5** : `accounts:password-link
   --attest-phone` refuse un `users.phone` hors E.164 (`libere:`, `supprime:`).
 - Gabarit e-mail `auth_phone_released` (fr, en) dans `users/auth-emails.ts` et dans `x-emails` du contrat (« a ajouter avec le code »), egalite verifiee par la spec.
+## Non publie — P1.4 vague 4, correctif E-21 (branche fix/P1.4-v4-E21-sms-consent)
+
+### Corrige
+- **E-21** (ELEVE, SEC-02, decision PO Q-D14-04, `rappels-email.spec.json` `scheduler.consent_filter`, partie consentement seulement) :
+  l'ordonnanceur des rappels (`notifications.scheduler.ts`) n'envoie plus de SMS sans le consentement du proprietaire de la ferme. La requete
+  de selection lit, pour chaque rappel, le DERNIER consentement du compte proprietaire (`REMINDER_CONSENT_SQL` : par `created_at DESC, granted ASC,
+  id DESC`, accorde et non retire, sans filtre de ferme ni d'organisation ; index `consents_user_idx`, aucune requete par rappel). Canaux gardes
+  par `externalChannelsAllowed` : `app` toujours ; `sms` (et `email`) avec `messages_sms` ; `whatsapp` avec `messages_sms` ET `messages_whatsapp`
+  (EM-07). Sans accord (aucune ligne ou dernier choix = refus) : notification dans l'application seulement, aucun SMS, aucune ligne
+  `outbound_messages` de canal externe (ni `plafonne`), plafond et quota non consultes. Retrait : effet a la passe suivante.
+- Un pas du plan deja journalise en `whatsapp` ne repart plus en `sms` (et inversement) quand le canal du groupe change entre deux passes
+  (retrait du consentement WhatsApp, changement de plan) : un seul message par (rappel, pas du plan).
+- Tests : `notifications.consent.spec.ts` (unitaires), `test/reminders-consent.e2e-spec.ts` (pile reelle). Preparations mises a jour (consentement
+  `messages_sms` ajoute, assertions inchangees) : `notifications.deadline.spec.ts`, `notifications.tick.spec.ts`, `test/messaging-unproven.e2e-spec.ts`.
 
 ## Non publie — P1.4 vague 3, corrections de la revue globale, couloir B (branche feat/P1.4-v3-elevage-users)
 

@@ -26,6 +26,10 @@ interface DueRow {
   locale: string;
   country: string;
   speculations: string[];
+  /** Latest `messages_sms` consent of the farm owner: granted and not revoked (false or null: no SMS, no e-mail). */
+  sms_consent: boolean | null;
+  /** Latest `messages_whatsapp` consent of the farm owner (WhatsApp needs it AS WELL as messages_sms, EM-07). */
+  whatsapp_consent: boolean | null;
 }
 
 export interface SchedulerReport {
@@ -48,6 +52,30 @@ export function inQuietHours(t: string, q?: { start: string; end: string }): boo
   return q.start <= q.end ? t >= q.start && t < q.end : t >= q.start || t < q.end;
 }
 
+/**
+ * SQL (boolean) of the latest consent of the farm owner (alias `f`) for `scope`, account wide (no farm nor organisation filter):
+ * the latest record by created_at, a refusal first on a tie, then id (same order as sharedWith, access.service.ts), counts only when
+ * granted and not revoked. No record = no consent. Read by the selection query of each pass (index consents_user_idx), so a
+ * withdrawal acts at the next pass (rappels-email.spec.json scheduler.consent_filter, E-21, Q-D14-04).
+ */
+export function REMINDER_CONSENT_SQL(scope: string): string {
+  if (!/^[a-z_]+$/.test(scope)) throw new Error(`invalid consent scope: ${scope}`);
+  return `(SELECT c.granted AND c.revoked_at IS NULL FROM consents c
+            WHERE c.user_id = f.owner_id AND c.scope = '${scope}'
+            ORDER BY c.created_at DESC, c.granted ASC, c.id DESC LIMIT 1)`;
+}
+
+/**
+ * Consent filter of the scheduler (after the engine, scheduler.consent_filter): `app` always stays; every external channel needs the
+ * `messages_sms` consent (sms, email); `whatsapp` needs `messages_whatsapp` as well. Any other channel is dropped.
+ */
+export function externalChannelsAllowed(channels: string[], consent: { sms_consent: boolean | null; whatsapp_consent: boolean | null }): string[] {
+  const sms = consent.sms_consent === true;
+  return channels.filter(
+    (ch) => ch === 'app' || ((ch === 'sms' || ch === 'email') && sms) || (ch === 'whatsapp' && sms && consent.whatsapp_consent === true),
+  );
+}
+
 export function whenLabel(due: string, today: string, lang = 'fr'): string {
   const d = daysBetween(today, due);
   if (lang === 'en') {
@@ -62,7 +90,8 @@ export function whenLabel(due: string, today: string, lang = 'fr'): string {
 
 /**
  * Every minute (Redis lock when available): applies the country reminder plan (J-7, J-1, J, J+3),
- * quiet hours, the per-user SMS daily cap (RG-NOT-02) and the plan's monthly SMS quota.
+ * quiet hours, the per-user SMS daily cap (RG-NOT-02) and the plan's monthly SMS quota. External channels only with the farm
+ * owner's consent (messages_sms; WhatsApp also messages_whatsapp), read in the selection query of each pass (E-21).
  */
 @Injectable()
 export class NotificationsScheduler {
@@ -113,7 +142,9 @@ export class NotificationsScheduler {
     const report: SchedulerReport = { considered: 0, sent: 0, capped: 0, push: 0 };
     const rows: DueRow[] = await this.ds.query(
       `SELECT r.id, r.farm_id, r.due_date, r.status, r.priority, r.disease, r.subject_ref, r.short_code,
-              f.owner_id, f.organisation_id, f.country, f.speculations, u.phone, u.locale
+              f.owner_id, f.organisation_id, f.country, f.speculations, u.phone, u.locale,
+              COALESCE(${REMINDER_CONSENT_SQL('messages_sms')}, false) AS sms_consent,
+              COALESCE(${REMINDER_CONSENT_SQL('messages_whatsapp')}, false) AS whatsapp_consent
          FROM reminders r JOIN farms f ON f.id = r.farm_id JOIN users u ON u.id = f.owner_id
         WHERE r.status IN ('a_venir','envoye') AND r.deleted_at IS NULL AND f.deleted_at IS NULL
           AND r.due_date BETWEEN ($1::date - 3) AND ($1::date + 7)
@@ -160,8 +191,14 @@ export class NotificationsScheduler {
         ent = await this.entitlements.forFarm({ owner_id: row.owner_id, organisation_id: row.organisation_id, country: row.country });
         entCache.set(entKey, ent);
       }
-      const entry = notificationPlan(plan, row.due_date, ent.features).find((p) => p.send_date === today);
-      if (!entry) continue;
+      const planned = notificationPlan(plan, row.due_date, ent.features).find((p) => p.send_date === today);
+      if (!planned) continue;
+      // E-21: without the owner's consent, the app notification only (no SMS, no journal row, no cap nor quota).
+      const entry = {
+        ...planned,
+        channels: externalChannelsAllowed(planned.channels, row),
+        ...(planned.fallback ? { fallback: externalChannelsAllowed(planned.fallback, row) } : {}),
+      };
       const already: Array<{ channel: string }> = await this.ds.query(
         `SELECT channel FROM outbound_messages WHERE reminder_id = $1 AND plan_offset = $2`,
         [row.id, entry.offset],
@@ -197,8 +234,9 @@ export class NotificationsScheduler {
     for (const [, group] of smsGroups) {
       const first = group[0];
       const channel: 'sms' | 'whatsapp' = first.entry.channels.includes('whatsapp') ? 'whatsapp' : 'sms';
-      // Skip items already sent on this channel
-      const unsent = group.filter((e) => !e.doneCh.has(channel));
+      // Skip items already journaled for this plan step on an SMS-like channel: after a WhatsApp consent withdrawal (or a plan
+      // change) the same step must not leave a second time by SMS (E-21).
+      const unsent = group.filter((e) => !e.doneCh.has('sms') && !e.doneCh.has('whatsapp'));
       if (!unsent.length) continue;
       const lead = unsent[0];
       // Too close to the end of the lock: nothing journaled, the next pass sends it (same reminder, one message).

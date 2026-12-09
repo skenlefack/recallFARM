@@ -55,6 +55,9 @@ function build(phones: string[]) {
     locale: 'fr',
     country: 'CM',
     speculations: ['volaille'],
+    // E-21: the owner consented to SMS reminders (without it the scheduler sends the app notification only).
+    sms_consent: true,
+    whatsapp_consent: false,
   }));
   const journal: Array<Partial<OutboundMessage>> = [];
   let ids = 0;

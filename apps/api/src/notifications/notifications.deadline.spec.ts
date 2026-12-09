@@ -40,6 +40,9 @@ function setup(o: Options = {}) {
     locale: 'fr',
     country: 'CM',
     speculations: ['volaille'],
+    // E-21: the owner consented to SMS reminders (without it the scheduler sends the app notification only).
+    sms_consent: true,
+    whatsapp_consent: false,
   }));
   const updates: unknown[][] = [];
   /** Journal rows already written, per reminder: simulates outbound_messages for the "already sent" check. */

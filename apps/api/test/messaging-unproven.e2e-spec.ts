@@ -112,6 +112,11 @@ describe('Q-MDP-01bis : SMS des comptes importes, invites et du site', () => {
     const r1 = await reminderFor(imported.id);
     const r2 = await reminderFor(site);
     const r3 = await reminderFor(importedWithEmail.id);
+    // E-21 (Q-D14-04) : les trois comptes ont accepte les rappels par SMS ; sans cet accord l'ordonnanceur n'enverrait rien (prouve dans
+    // reminders-consent.e2e-spec.ts). Ici c'est le filtre du numero non prouve qui doit arreter le compte du site.
+    for (const id of [imported.id, site, importedWithEmail.id]) {
+      await db.query(`INSERT INTO consents (user_id, scope, granted, text_version) VALUES ($1, 'messages_sms', true, 'confidentialite-2026-12')`, [id]);
+    }
 
     await app.get(NotificationsScheduler).runOnce(new Date(`${today}T09:00:00+01:00`));
 

@@ -58,7 +58,7 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 | `genealogy` | `POST /mating-checks` (Wright path method), pedigree |
 | `audit` | `AuditService.record` (trace in the transaction of the action), `atomic`, `SupportAccessInterceptor` (every `support` GET): see « Journal d'audit et conservation » |
 | `billing` | plans from packs, checkout, payments, HMAC webhook, subscriptions, signed entitlements (JWS EdDSA) |
-| `notifications` | scheduler (J-7/J-1/J/J+3, quiet hours, daily SMS cap, monthly quota), `outbound_messages`, inbound SMS/USSD, `/admin/messages` |
+| `notifications` | scheduler (J-7/J-1/J/J+3, quiet hours, daily SMS cap, monthly quota, owner's consent: latest `messages_sms` for SMS, plus `messages_whatsapp` for WhatsApp, else app only — E-21), `outbound_messages`, inbound SMS/USSD, `/admin/messages` |
 | `sync` | `POST /sync/push` (idempotent by `(id, client_rev)`, field-level LWW, daily-log merge), `GET /sync/pull` (global `sync_version`) |
 | `imports-exports`, `misc`, `dev` | CSV import/commit, CSV exports, analytics (catalogue ferme des evenements et de leurs props : `analytics/analytics.service.ts` `EVENT_CATALOGUE` / `EVENT_PROPS`, contrat `analytique-usage` ; desinscription par `PATCH /v1/me analytics_opt_out` -> 403 `ANALYTICS-OPT-OUT`), feature flags, leads, `/health`, `/ready`, dev helpers |
 
