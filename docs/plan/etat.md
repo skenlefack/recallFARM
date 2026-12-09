@@ -1,8 +1,8 @@
 # RecallFarm — Tableau d'avancement
 
-Derniere mise a jour : 2026-12-09 (precedente : 2026-12-07). Etat de `main` a f0eb088.
-Depuis le 07/12 : **P1.4 vague 1 fusionnee sur `main`** (08/12), incident de deploiement OPS-TAG-01 corrige, et
-**P1.4 vague 2 fusionnee sur `main`** le 09/12 (`int/P1.4-v2`, f0eb088). `int/P1.4-email` reste **non fusionnee**.
+Derniere mise a jour : 2026-12-09 soir (precedente : 2026-12-07). Etat de `main` a 4047b971, **deploye en production (071b9b40)**.
+Depuis le 07/12 : **P1.4 vagues 1, 2 et 3 fusionnees sur `main` et deployees** (08/12, 09/12 matin, 09/12 soir) ; `int/P1.4-email`
+est entree avec la vague 3 (sans IN-EM-01bis, image B de 030, a livrer seule plus tard).
 
 > **Depuis le 2026-12-07**
 > - 07-08/12 — **P1.4 vague 1 sur `main`** (`int/P1.4-essai`, ae66f4a) : migrations 026 TrialAccountColumns et
@@ -16,7 +16,13 @@ Depuis le 07/12 : **P1.4 vague 1 fusionnee sur `main`** (08/12), incident de dep
 > - 08/12 — **D-14 « rappels par e-mail prioritaires »** (ADR-021, regle 6, vecteurs `delivery_plan`) ; **Postmark approuve**.
 > - 09/12 — **P1.4 vague 2 sur `main`** (f0eb088, 196 commits) : inscription par mot de passe et lien e-mail, essai de 5 jours,
 >   droits v2, ReadOnlyGuard, migration 028, ecrans web et mobile, OPS-V2-01. Revue globale securite + relecteur INTEGRABLE,
->   correctifs (SIG-L28 et mineurs) contre-relus INTEGRABLE, suite complete verte.
+>   correctifs (SIG-L28 et mineurs) contre-relus INTEGRABLE, suite complete verte. Deploye (c31d41f).
+> - 09/12 — **P1.4 vague 3 sur `main` et en production** (2c21ffcd + 071b9b40 + 4047b971, deploye 071b9b40) : lecture seule sur tous les canaux
+>   (sync `held[]`, SMS/USSD, imports, `/reminders/confirm`), preavis de purge (envoi code mais jamais declenche, accuse `purge-notice/seen`,
+>   `purge_notice` de `GET /v1/me`, ecran mobile), avis de fin d'essai par e-mail, origine du compte ADR-022 (BE-MDP-04bis), conservation
+>   90 j / 12 mois / 24 mois, purge en essai a blanc (DI-02), analytique EF-ANA-01 (serveur + mobile), rappels e-mail IN-EM-01, migrations
+>   029 a 033, `global.core` 1.4.0, maquettes UX-01, runbook §6.10-6.11. Revues relecteur, securite, ux + contre-revues : 0 BLOQUANT,
+>   0 MAJEUR ouvert. Arbitrages delegues par le PO : **D-15**. `TRIAL_ENFORCEMENT` reste off (check-env.sh refuse on sans accord date du PO).
 
 ## Progression par phase
 
@@ -52,16 +58,18 @@ il manque les preuves terrain (telephones reels D-10, SMS/paiement/e-mail reels,
 ## 2. Lots en cours
 
 ### P1.4 « Inscription en libre service et essai de 5 jours » (D-11, D-13, D-14, ADR-018/020/021)
-Vague 1 sur `main`. Vague 2 (et une partie de la 3) faite sur deux branches d'integration, relues, **non fusionnees** :
+Vagues 1, 2 et 3 sur `main` et en production. Reste la vague 4 (ci-dessous). Historique des branches d'integration :
 
 | Branche d'integration | Contenu | Etat |
 |-----------------------|---------|------|
 | `int/P1.4-v2` — **fusionnee le 09/12 (f0eb088)** | **Serveur** : BB-01 a BB-03 (droits v2 par ferme, `startTrial` transactionnel, garde de lecture seule, poivre obligatoire en production), inscription BE-02/04/08, BE-MDP-07/08a/04ter, BE-09 `POST /v1/me/trial` ; migration 028 (DI-03). **Web** : site public (connexion, mot de passe oublie, `/compte/confirmer`, `/conditions`, `/confidentialite`, inscription fermee). **Mobile** : MS-01, MS-03/04/06, ME-01 a ME-03, MOB-MDP-01, saisies retenues/bloquees dans Reglages, deconnexion protegee. **Architecte** : D-14 (ADR-021, vecteurs `delivery_plan`), preavis de purge | **Sur `main`.** Restent : BE-MDP-04bis (MAJEUR relecteur, decision architecte : marqueur d'origine du compte), BB-04 `POST /v1/me/purge-notice/seen`, EF-ANA-01 mobile, maquettes UX-01, S-16/C18, `Subscriptions.tsx` `api.plans('CM')`, purge 24 mois de `trial_grants`, canal de consentement 'web', double source des textes juridiques, vecteurs `delivery_plan` non lus par les moteurs, remboursement pendant l'essai, preuve du telephone d'un compte site |
-| `int/P1.4-email` (75 commits hors `int/P1.4-v2`) | Rappels par e-mail (IN-EM-01, MP-EM-01, DI-EM-03 migration 030 en deux images, SEC-EM-01), textes juridiques SEC-02 (projet de CGU et confidentialite, bandeau provisoire) | En cours ; **IN-EM-01bis a ne pas fusionner** avant l'image A de 030 en production |
+| `int/P1.4-email` | Rappels par e-mail (IN-EM-01, MP-EM-01, DI-EM-03 migration 030 en deux images, SEC-EM-01), textes juridiques SEC-02 (projet) | **Fusionnee avec la vague 3** ; image A de 030 en production le 09/12 : **IN-EM-01bis peut maintenant etre livree seule** (image B) |
+| `int/P1.4-v3` — **fusionnee le 09/12 (2c21ffcd), deployee (071b9b40)** | Vague 3 complete : voir le resume en tete | Sur `main` |
 | `feat/P1.4-v2-devops` | OPS-V2-01 (poivre des essais, NODE_ENV fail-closed) | Fusionne (via `int/P1.4-v2`) |
 
-Restent : BB-04/05, BE-03/05, DI-02 (dry-run), WEB-03, UX-01, vague 4 (QA-01 a QA-05, SEC-03, OPS-02/03, REL-01) puis la bascule
-`TRIAL_ENFORCEMENT=on`. Purge des comptes Decouverte : seulement apres QA-05, SEC-03, OPS-05, preavis de 30 jours et accord ecrit du PO.
+Restent (vague 4) : QA-01 a QA-05, SEC-02 final (aligner `docs/legal` : e-mails 90 j, duree des passes de purge), SEC-03, OPS-02/03, REL-01 ;
+IN-EM-01bis (image B de 030) ; BE-16 `accounts:release-phone` + OPS-06 (prealable a l'ouverture publique) ; Q-OPS-V3-01 (plafonds du preavis) ;
+mineurs reportes (F-2, F-4, F-5, F-6, C23, C27, cas rare de rappel ouvert apres sync). Puis la bascule `TRIAL_ENFORCEMENT=on` (accord ecrit du PO). Purge des comptes Decouverte : seulement apres QA-05, SEC-03, OPS-05, preavis de 30 jours et accord ecrit du PO.
 
 ### P1.1 canaux (ADR-016)
 `feat/P1.1-architecte-canaux` : WhatsApp Cloud Meta (D-04), Telegram au pilote ; conception contre-revue deux fois,
@@ -113,24 +121,23 @@ publication des textes juridiques avec bandeau provisoire.
 
 | Indicateur | Cible | Mesure | Etat |
 |------------|-------|--------|------|
-| Tests API unitaires (`int/P1.4-v2` 64abc0d = `main` f0eb088) | 100 % | **2630 verts, 2 ignores, 0 echec**, 141 suites (09/12) | OK |
-| Tests Web (64abc0d) | 100 % | **905/905**, 41 fichiers, lint et build OK (09/12) | OK |
-| Tests API e2e (64abc0d) | 100 % | **59/59 suites, 873 verts, 8 ignores** (09/12, 61 min) ; contrat paiement 10/10. **Jest ne rend pas la main** en fin de suite complete (une connexion ouverte, hors suites de P1.4 : les 14 suites de la branche se ferment proprement) | a corriger |
-| Tests de contrat | 100 % | 51 + 88 (05/12) ; inscription-essai 95/95 | OK (ancien) |
-| Tests Mobile (64abc0d) | 100 % | **1439 verts, 3 ignores** ; `flutter analyze` 0 (09/12) | OK |
+| Tests API unitaires (`main` 071b9b40) | 100 % | **2902 verts, 2 ignores, 0 echec**, 165 suites (09/12 soir) | OK |
+| Tests Web (vague 3) | 100 % | **914/914**, lint et build OK (09/12 soir) | OK |
+| Tests API e2e (vague 3) | 100 % | Suite complete : **77/79 suites, 1078 verts, 8 ignores** (73 min) ; les 2 echecs etaient des tests a aligner (corriges, 4047b971 : 10/10). **Jest rend la main** (QA-06 : KvService ferme). Fusion faite avant la fin de la suite a la demande du PO | OK |
+| Tests de contrat | 100 % | **272/272** (09/12 soir) | OK |
+| Tests Mobile (vague 3) | 100 % | **1500 verts, 3 ignores** ; `flutter analyze` 0 ; goldens Linux 280/280 strict (09/12 soir) | OK |
 | Lint / typage / build, flutter analyze | 0 | 0 (09/12, 64abc0d) | OK |
-| Tests instables | 0 | `sync.e2e` N1 (503 au lieu de 200) sous forte charge machine, vert seul (58/58) ; 8 `it.failing` volontaires (garde I-09) ; 2 tests ignores a justifier | OK |
+| Tests instables | 0 | `sync.e2e` N1 rendu deterministe (QA-06) ; e2e d'`auth-password` sensibles a une base Redis partagee (utiliser un index reserve) ; 8 `it.failing` volontaires (garde I-09) ; 2 tests ignores a justifier | OK |
 | Couverture du code nouveau | >= 80 % | 99,35 % paiement v2 ; Web 92,8 % ; Mobile 94,1 % (29/11) | OK (ancien) |
 | Couverture moteurs | 100 % branches | TS 100 % ; Dart lignes (Q-QA-04) | a trancher |
 | Parite TS/Dart | 100 % | OK, `entitlements` inclus (vague 1) | OK |
 | Temps de CI | < 15 min | **Non mesure** (`gh` non authentifie sur ce poste) | ? |
-| Anomalies BLOQUANT / MAJEUR ouvertes | 0 | 0 BLOQUANT ; 1 MAJEUR ouvert hors fusion (BE-MDP-04bis, attend une decision d'architecte) | a suivre |
+| Anomalies BLOQUANT / MAJEUR ouvertes | 0 | 0 / 0 (vague 3 : revues et contre-revues) | OK |
 
 ## Actions recommandees
 
-1. **Vague 3 de P1.4** : BE-MDP-04bis (decision architecte), BB-04, EF-ANA-01, maquettes UX-01, et le blocage de fin de Jest e2e
-   (`--detectOpenHandles` sur les suites hors P1.4) avant qu'il ne bloque la CI.
-2. Poursuivre `int/P1.4-email` ; garder IN-EM-01bis hors fusion jusqu'a l'image A de 030 en production.
+1. **Vague 4 de P1.4** (voir § 2) ; IN-EM-01bis (image B de 030) peut partir seule maintenant.
+2. PO : valider les maquettes UX-01 (`docs/design/Web*.dc.html`, `Mobile*.dc.html`) et la variante compacte du preavis ; decider la bascule `TRIAL_ENFORCEMENT=on` (accord date).
 3. Confirmer OPS-MDP-01 avec le PO (liens des 2 administrateurs, coupure du code e-mail).
 4. Debloquer l'externe : expediteur MboaSMS, cles NOKASH + Q-PAY-21, D-03, D-10.
 5. Mesurer le temps de CI (`gh auth login` sur ce poste) ; mettre a jour `tracabilite-mvp.md` et EF-AUT-01 du dossier.
