@@ -129,8 +129,8 @@ describe('EF-ABO-01 PAY-OPEN: migration and contract', () => {
     for (const [path, method] of [['/v1/payments/{id}', 'get'], ['/v1/admin/payments/{id}', 'get'], ['/v1/admin/payments/{id}/check', 'post'], ['/v1/admin/payments/{id}/resolve', 'post'], ['/v1/admin/payments/{id}/reviewed', 'post'], ['/v1/admin/payments/{id}/refund', 'post']]) {
       expect(paths[path][method].parameters?.find((x) => x.name === 'id' && x.in === 'path')?.schema?.format).toBe('uuid');
     }
-    expect(response('/v1/subscriptions/current', 'get', '200')).toEqual({ $ref: '#/components/schemas/CurrentSubscriptionView' });
-    expect(OPENAPI.components.schemas.CurrentSubscriptionView.properties?.price.oneOf).toEqual([{ $ref: '#/components/schemas/MoneyView' }, { type: 'null' }]);
+    expect(response('/v1/subscriptions/current', 'get', '200')).toEqual({ $ref: '#/components/schemas/CurrentSubscriptionV2View' });
+    expect(OPENAPI.components.schemas.CurrentSubscriptionV2View.properties?.price.oneOf).toEqual([{ $ref: '#/components/schemas/MoneyView' }, { type: 'null' }]);
     expect(OPENAPI.components.schemas.PaymentView.required).toContain('events');
     // Every payment endpoint has a response schema (no more `{"description": ""}`).
     const routes: Array<[string, string, string]> = [
