@@ -205,11 +205,14 @@ void main() {
       });
     }
 
-    testWidgets('offline: button inactive, « Il faut du reseau pour demarrer l\'essai », no call', (t) async {
+    testWidgets('offline (E50): readable inactive button (opacity 0.6), reason under it, no call', (t) async {
       final client = FakeTrialClient(const [TrialStarted(created: true, entitlements: {})]);
       await pumpE50(t, e50Rig(online: false, client: client));
-      expect(ctaButton(t), isNull, reason: 'offline: no active PillButton, the inactive outline only');
-      expect(find.text(kCta), findsNothing);
+      expect(find.text(kCta), findsOneWidget);
+      expect(t.widget<Opacity>(find.ancestor(of: find.text(kCta), matching: find.byType(Opacity)).first).opacity, 0.6);
+      await t.tap(find.text(kCta), warnIfMissed: false);
+      await t.pump();
+
       expect(find.text('Il faut du réseau pour démarrer l\'essai'), findsOneWidget);
       expect(client.calls, 0);
     });
@@ -252,12 +255,12 @@ void main() {
       expect(rig.api.count('GET', '/me'), 0);
     });
 
-    testWidgets('offline: no fake button, the reason is a status text', (t) async {
+    testWidgets('offline (E50, read-only banner): inactive button announced disabled, reason as live region', (t) async {
       final handle = t.ensureSemantics();
       await pumpE50(t, e50Rig(online: false, client: FakeTrialClient(const [TrialAlreadyUsed()])));
       expect(find.byIcon(Icons.wifi_off_rounded), findsNothing);
-      expect(find.text(kCta), findsNothing);
-      expect(find.text("Il faut du réseau pour démarrer l'essai"), findsOneWidget);
+      expect(t.getSemantics(find.bySemanticsLabel(kCta)), containsSemantics(isButton: true, hasEnabledState: true, isEnabled: false));
+      expect(t.getSemantics(find.text("Il faut du réseau pour démarrer l'essai")), containsSemantics(isLiveRegion: true));
       handle.dispose();
     });
 

@@ -115,7 +115,16 @@ class TrialStartAction extends ConsumerStatefulWidget {
     this.showRunning = false,
     this.textColor = RfColors.textSoft,
     this.fontSize = 14,
+    this.offlineAsText = false,
+    this.onStarted,
   });
+
+  /// Offline: the reason alone replaces the button (purge notice, mock-up MobilePreavis) instead of a readable inactive
+  /// button with the reason under it (read-only banner and E50, mock-up MobileBandeaux, opacity 0.6).
+  final bool offlineAsText;
+
+  /// Called once when the trial is started by this button (201 or 200), e.g. to close a sheet.
+  final VoidCallback? onStarted;
 
   /// Label size (the purge notice uses a smaller one to stay short).
   final double fontSize;
@@ -159,6 +168,7 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
     }
     if (!mounted) return;
     if (r is TrialStarted && r.created) unawaited(UsageEvents.subscriptionStarted(ref, trial: true)); // ME-05: 201 only
+    if (r is TrialStarted) widget.onStarted?.call();
     setState(() => _result = r);
   }
 
@@ -222,9 +232,29 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!online)
-          // Offline: the button is replaced by its reason (mock-ups MobilePreavis, MobileBandeaux).
+        if (!online && widget.offlineAsText)
           _text(context.trM('trial_needs_network'))
+        else if (!online)
+          Semantics(
+            button: true,
+            enabled: false,
+            label: label,
+            excludeSemantics: true,
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: 0.6,
+                child: PillButton(
+                  label: label,
+                  kind: widget.kind,
+                  expand: true,
+                  fontSize: widget.fontSize,
+                  padding: EdgeInsets.symmetric(
+                      horizontal: widget.fontSize < 14 ? 10 : 16, vertical: widget.fontSize < 14 ? 8 : 12),
+                  onPressed: () {},
+                ),
+              ),
+            ),
+          )
         else
           PillButton(
             label: label,
@@ -237,8 +267,20 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
             onPressed: gate.inFlight || waiting ? null : _start,
             semanticsHint: waiting ? transient : null,
           ),
+        if (!online && !widget.offlineAsText) ...[const SizedBox(height: 6), _text(context.trM('trial_needs_network'))],
         if (online && transient != null) ...[const SizedBox(height: 6), _text(transient, color: RfColors.coral)],
       ],
     );
   }
+}
+
+/// True when [TrialStartAction] would show its button (the same conditions as ME-03): the notice texts must not promise
+/// a trial that is not offered. Watches the same providers.
+bool trialButtonOffered(WidgetRef ref) {
+  final ent = ref.watch(entitlementsProvider).state;
+  final byRights = trialStatusFromRights(ent);
+  if (byRights != null) return false;
+  final offer = ref.watch(trialOfferProvider).valueOrNull;
+  final profile = ref.watch(accountProfileProvider).valueOrNull;
+  return trialOfferStatus(ent: ent, offer: offer, profile: profile) == TrialOfferStatus.available;
 }
