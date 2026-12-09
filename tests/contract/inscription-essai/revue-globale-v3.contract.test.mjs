@@ -39,3 +39,18 @@ test('F-3 : SMS auth_password_changed a tout compte qui n est pas un compte du s
   assert.match(A['x-account-origin'].reset_rules, /isSiteAccount faux/);
   assert.match(A['x-changelog'].at(-1).change, /!isSiteAccount\(compte\)/);
 });
+
+test('DI-05bis : exemption conditionnelle unique du garde pour le rejeu d un commit d import deja importe ; tout autre commit reste refuse', () => {
+  const pol = F['x-read-only-policy'];
+  assert.equal(pol.conditional_exemptions.length, 1, 'liste fermee');
+  const e = pol.conditional_exemptions[0];
+  assert.equal(e.method, 'POST');
+  assert.equal(e.path, '/v1/imports/{id}/commit');
+  assert.match(e.condition, /import_jobs\.status = 'importe'/);
+  assert.match(e.response, /already_committed: true/);
+  assert.match(e.otherwise, /403 SUB-READ-ONLY/);
+  assert.match(e.implementation, /write-target\.ts/);
+  assert.match(e.tests, /pas du corps ni d'un en-tete/);
+  assert.ok(pol.write_inventory.refused.includes('POST /v1/imports/{id}/commit'), 'le commit a valider reste refuse');
+  assert.ok(!pol.allowed_writes.some((w) => w.path === '/v1/imports/{id}/commit'), 'jamais une exception inconditionnelle');
+});

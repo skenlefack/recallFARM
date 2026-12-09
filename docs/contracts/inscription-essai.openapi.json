@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — inscription en libre service, essai et lecture seule (fragment ADR-018)",
-    "version": "0.5.1",
+    "version": "0.5.2",
     "description": "Fragment a fusionner dans apps/api/openapi.json par la tache BE-08 (export OpenAPI, comme le fragment de paiement ; le fichier genere reste la source finale). Decision PO D-11 (2026-12-05). Les erreurs suivent ErrorView (apps/api/src/common/errors.ts) : AUCUN code nouveau, la regle stable est dans details.rule (SUB-READ-ONLY, SIGNUP-TRIAL-USED ; les regles SIGNUP-* et AUTH-* de l'inscription sont dans auth-mot-de-passe.openapi.json), comme PAY-* pour le paiement. Instants en UTC (ISO 8601), dates metier YYYY-MM-DD au fuseau du pays du compte (pack pays, ENGINES.md §6). Les chemins existants modifies sont decrits dans x-changes-to-existing ; GET /v1/subscriptions/current est decrit en entier (x-existing). 0.2.0 (2026-12-05) : complements PO D-11 points 6 a 9 et revue independante : code e-mail d'abord puis SMS (M-5), droits par ferme dans le jeton (B-1), confirmation de rappel permise en lecture seule par tous les canaux (Q-ESSAI-07), rejeu hors ligne des actions en file (M-1, M-6), objet de pack entitlement_policy, retrait de membre permis (M-4), prefixes hors politique (m-14). INCOMPATIBLE avec 0.1.0 (verify ne prend plus que sms_code ; nouvelle etape verify-email) : aucun client n'est encore livre. 0.2.1 (2026-12-05, contre-revue) : etapes numerotees 1 a 3, rappel ouvert defini par le moteur de rappels, quota_period essai, inscription assistee par un agent (option SEC-01), le web n'envoie jamais X-RF-Replay ; compatible avec 0.2.0. 0.3.0 (2026-12-05, SEC-01 et questions web) : limites SIG-L01 a L31 (cles propres a l'etape 1, IP = IPv4 ou /64, prefixe = /24 ou /48), motif phone aligne sur le code (8 a 15 chiffres), normalisation d'identite, inscription assistee tranchee (option a en V1), regle C01 sur /auth/otp/request (BE-07), GET /v1/countries et GET /v1/legal/texts (Q-WEB-INS-01, 02), POST /v1/me/trial (Q-SEC01-01, confirme le 2026-12-08), preuve d'adresse prioritaire (hypothese Q-SEC01-02). Un numero a 7 chiffres apres l'indicatif, accepte en 0.2.x, est refuse (le code le refusait deja). 0.4.0 (2026-12-08, D-13 lignes I-1 a I-15) : l'inscription se fait par mot de passe + lien e-mail. Les routes /v1/auth/signup, /verify-email, /verify et /resend sont ABANDONNEES (jamais livrees, aucun client) et sortent du fragment ; l'inscription est decrite une seule fois, dans auth-mot-de-passe.openapi.json (POST /v1/auth/register, /v1/auth/email/verify, /v1/auth/email/resend) : voir x-signup-routes. Ce fragment garde les limites d'inscription SIG-L01 a L12 (x-register-rate-limits, appliquees a register), le demarrage de l'essai (x-trial-start), pays, textes legaux, essai, lecture seule, held[] et purge. INCOMPATIBLE avec 0.3.0 pour les seules routes retirees."
   },
   "servers": [
@@ -1447,7 +1447,19 @@
         "POST /v1/tasks/{id}/done",
         "PUT /v1/farms/{id}/settings"
       ]
-    }
+    },
+    "conditional_exemptions": [
+      {
+        "method": "POST",
+        "path": "/v1/imports/{id}/commit",
+        "condition": "import_jobs.status = 'importe' (l'import a deja ete valide, avant la lecture seule) : rejeu sans aucune ecriture",
+        "response": "200 de la reponse idempotente du service : { job_id, status: 'importe', created: 0, updated: 0, skipped, created_farms: 0, already_committed: true }",
+        "otherwise": "tout autre statut (import a valider) : 403 SUB-READ-ONLY comme aujourd'hui (la route reste dans write_inventory.refused) ; le service garde son propre controle (assertOrgWritable, DI-05) en defense en profondeur",
+        "why": "aucune route ne permet de lire l'etat d'un import : un 403 sur le rejeu d'une validation deja faite (reponse perdue, nouvel essai du navigateur) ferait croire a l'echec d'un import pourtant enregistre (DI-05bis, decision de l'architecte du 2026-12-09)",
+        "implementation": "ReadOnlyGuard (backend-economie-reseau, BB-07-bis) : la resolution de la cible de cette route lit deja le job pour trouver organisation_id (write-target.ts) ; elle lit aussi status dans la meme requete et, si status = 'importe', laisse passer sans regarder les droits. Liste fermee : une seule entree, aucune autre route ne recoit d'exemption conditionnelle sans nouvelle version du fragment.",
+        "tests": "e2e : organisation en lecture seule (enforcement on), job importe -> 200 already_committed, aucune ligne ecrite ; job valide (non importe) -> 403 SUB-READ-ONLY ; spec du garde : l'exemption depend du statut lu, pas du corps ni d'un en-tete"
+      }
+    ]
   },
   "x-entitlement-token": {
     "alg": "EdDSA",
@@ -1656,6 +1668,11 @@
       "version": "0.5.1",
       "date": "2026-12-09",
       "change": "future_allowed : POST /v1/imports/{id}/cancel permis en lecture seule (annulation d'un import errone dans les 24 h). Aucun changement de route."
+    },
+    {
+      "version": "0.5.2",
+      "date": "2026-12-09",
+      "change": "x-read-only-policy.conditional_exemptions (DI-05bis) : POST /v1/imports/{id}/commit d'un job deja importe passe le garde (rejeu sans ecriture, reponse already_committed) ; tout autre commit reste 403. BB-07-bis porte aussi le passage de POST /v1/imports/{id}/cancel de future_allowed a allowed_writes (version suivante du fragment, 0.5.3)."
     }
   ],
   "x-pack-policy-example": {
