@@ -10,7 +10,7 @@ import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC } from '../../common/auth';
 import { reloadConfig } from '../../config';
 import { READ_ONLY_ACTIONS } from '../../params/engine/entitlements';
-import { ALLOWED_WRITES, isExempt, normalisePath, OUT_OF_POLICY_PREFIXES, SERVICE_LEVEL, WRITE_METHODS } from './read-only.constants';
+import { ALLOWED_WRITES, CONDITIONAL_EXEMPTIONS, isExempt, normalisePath, OUT_OF_POLICY_PREFIXES, SERVICE_LEVEL, WRITE_METHODS } from './read-only.constants';
 import { ReadOnlyGuard } from './read-only.guard';
 import { ReadOnlyPolicy } from './read-only.policy';
 
@@ -23,7 +23,7 @@ interface Rule {
   path: string;
   fields?: readonly string[];
 }
-const fragment: { 'x-read-only-policy': { allowed_writes: Rule[]; public_writes: Rule[]; out_of_policy: Array<{ prefix: string }>; allowed_actions: Array<{ action: string }>; write_inventory: { refused: string[] } } } = JSON.parse(
+const fragment: { 'x-read-only-policy': { conditional_exemptions: Rule[]; allowed_writes: Rule[]; public_writes: Rule[]; out_of_policy: Array<{ prefix: string }>; allowed_actions: Array<{ action: string }>; write_inventory: { refused: string[] } } } = JSON.parse(
   readFileSync(join(__dirname, '..', '..', '..', '..', '..', 'docs', 'contracts', 'inscription-essai.openapi.json'), 'utf8'),
 );
 const policy = fragment['x-read-only-policy'];
@@ -89,6 +89,13 @@ describe('the code lists and the contract x-read-only-policy (write_inventory)',
       expect([k, inOpenapi.has(k) || NOT_YET_IN_OPENAPI.has(k)]).toEqual([k, true]);
     }
     for (const k of NOT_YET_IN_OPENAPI) expect([k, inOpenapi.has(k)]).toEqual([k, false]);
+  });
+
+  it('BB-07-bis: the conditional exemptions of the code are those of the contract (closed list: the replay of an import commit), and never an unconditional exception', () => {
+    expect(CONDITIONAL_EXEMPTIONS.map((e) => key(e.method, e.path))).toEqual(policy.conditional_exemptions.map((e) => key(e.method, e.path)));
+    for (const e of CONDITIONAL_EXEMPTIONS) expect(ALLOWED_WRITES.some((w) => w.method === e.method && w.path === e.path)).toBe(false);
+    expect(isExempt('POST', '/v1/imports/{id}/cancel', {})).toBe(true);
+    expect(isExempt('POST', '/v1/imports/{id}/commit', { status: 'importe' })).toBe(false);
   });
 
   it('the prefixes out of policy, the service-level route and the permitted actions are those of the contract', () => {

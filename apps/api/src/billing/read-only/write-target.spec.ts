@@ -5,7 +5,7 @@
 import { DataSource } from 'typeorm';
 import { AccessService } from '../../common/access.service';
 import { AuthUser } from '../../common/auth';
-import { WriteTargetResolver } from './write-target';
+import { CONDITIONALLY_EXEMPT, WriteTargetResolver } from './write-target';
 
 const U = '11111111-1111-4111-8111-111111111111';
 const F = '22222222-2222-4222-8222-222222222222';
@@ -84,6 +84,19 @@ describe('WriteTargetResolver.resolve', () => {
     expect(await make([[/FROM import_jobs/, [{ organisation_id: O }]], org]).resolver.resolve(user, req('/v1/imports/:id/commit', { params: { id: R } }))).toEqual({ organisation: { id: O, country: 'CM' } });
     expect(await make([[/FROM import_jobs/, [{ organisation_id: null }]], account]).resolver.resolve(user, req('/v1/imports/:id/cancel', { params: { id: R } }))).toEqual({ user_id: U, country: 'CM' });
     expect(await make([]).resolver.resolve(user, req('/v1/imports/:id/cancel', { params: { id: R } }))).toBeNull();
+  });
+
+  it('DI-05bis conditional exemption: the replay of a commit of a job ALREADY importe is exempt; it depends on the status READ, never on the body nor on another route', async () => {
+    const importe: [RegExp, unknown[]] = [/FROM import_jobs/, [{ organisation_id: O, status: 'importe' }]];
+    const valide: [RegExp, unknown[]] = [/FROM import_jobs/, [{ organisation_id: O, status: 'valide' }]];
+    const exempt = make([importe, org]);
+    expect(await exempt.resolver.resolve(user, req('/v1/imports/:id/commit', { params: { id: R } }))).toBe(CONDITIONALLY_EXEMPT);
+    expect(exempt.access.membership).not.toHaveBeenCalled();
+    // one read: organisation and status in the same query
+    expect(exempt.query.mock.calls.filter(([sql]) => /FROM import_jobs/.test(sql as string))).toHaveLength(1);
+    expect(exempt.query.mock.calls[0][0]).toMatch(/SELECT organisation_id, status FROM import_jobs/);
+    expect(await make([valide, org]).resolver.resolve(user, req('/v1/imports/:id/commit', { params: { id: R }, body: { status: 'importe' } }))).toEqual({ organisation: { id: O, country: 'CM' } });
+    expect(await make([importe, org]).resolver.resolve(user, req('/v1/imports/:id/cancel', { params: { id: R } }))).toEqual({ organisation: { id: O, country: 'CM' } });
   });
 
   it('POST /imports and POST /farms with an organisation_id of the body target that organisation (members only); without one, the account', async () => {

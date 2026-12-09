@@ -6,6 +6,9 @@ import { dbOf } from '../../common/tx-context';
 import { Farm } from '../../database/entities';
 import type { WriteScopeTarget } from '../entitlements.service';
 
+/** Answer of `resolve` for a write the guard lets through because of the state it read (CONDITIONAL_EXEMPTIONS of read-only.constants.ts). */
+export const CONDITIONALLY_EXEMPT = 'exemption_conditionnelle' as const;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 
@@ -74,7 +77,7 @@ export class WriteTargetResolver {
     return null;
   }
 
-  async resolve(user: AuthUser, req: RequestShape): Promise<WriteScopeTarget | null> {
+  async resolve(user: AuthUser, req: RequestShape): Promise<WriteScopeTarget | typeof CONDITIONALLY_EXEMPT | null> {
     const segs = req.route.split('/').filter(Boolean).slice(1); // after the version prefix
     const first = segs[0];
     const id = req.params.id;
@@ -92,8 +95,10 @@ export class WriteTargetResolver {
       // falls back to the account (the user and their organisations), and the import service must call ReadOnlyPolicy itself (docs/plan/requests.md).
       if (isUuid(body.organisation_id)) return this.organisation(user, body.organisation_id);
       if (isUuid(id)) {
-        const rows: Array<{ organisation_id: string | null }> = await this.db.query(`SELECT organisation_id FROM import_jobs WHERE id = $1`, [id]);
+        const rows: Array<{ organisation_id: string | null; status: string }> = await this.db.query(`SELECT organisation_id, status FROM import_jobs WHERE id = $1`, [id]);
         if (!rows[0]) return null;
+        // Conditional exemption (x-read-only-policy.conditional_exemptions, DI-05bis): the replay of a commit already done writes nothing.
+        if (segs[2] === 'commit' && rows[0].status === 'importe') return CONDITIONALLY_EXEMPT;
         return rows[0].organisation_id ? this.organisation(user, rows[0].organisation_id) : this.account(user.id);
       }
     }

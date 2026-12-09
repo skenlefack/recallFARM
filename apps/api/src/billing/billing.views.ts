@@ -299,7 +299,8 @@ export class SubscriptionRefView {
   @ApiProperty({ format: 'uuid' }) account_id: string;
 }
 
-export class CurrentSubscriptionView {
+/** GET /v1/subscriptions/current: CurrentSubscriptionV2View of the fragment inscription-essai 0.5.0 (BB-05: same name, status, plan and entitlements). */
+export class CurrentSubscriptionV2View {
   @ApiProperty({ enum: ['user', 'organisation'] }) account_type: string;
   @ApiProperty({ format: 'uuid' }) account_id: string;
   @ApiPropertyOptional({
@@ -307,15 +308,15 @@ export class CurrentSubscriptionView {
     description: 'Pays du compte payeur (ISO 3166 alpha-2 : users.country, ou organisations.country) : le client lit GET /v1/plans?country= de ce pays, jamais un pays ecrit dans son code (BB-08). Absent seulement pour un compte introuvable.',
   })
   country?: string;
-  @ApiProperty({ example: 'pro' }) plan: string;
-  @ApiProperty({ enum: ['actif', 'grace', 'expire', 'gratuit'] }) status: string;
+  @ApiProperty({ type: String, nullable: true, example: 'pro' }) plan: string | null;
+  @ApiProperty({ enum: ['essai', 'actif', 'grace', 'lecture_seule', 'gratuit'] }) status: string;
   @ApiProperty({ type: String, nullable: true, description: 'mensuel ou annuel' }) period: string | null;
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) started_at: string | null;
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) expires_at: string | null;
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) grace_until: string | null;
   @NullableRef(MoneyView, 'null : abonnement gratuit, ou devise introuvable dans le pack pays (avertissement journalise)') price: MoneyView | null;
   @NullableRef(SubscriptionRefView) subscription: SubscriptionRefView | null;
-  @ApiProperty({ type: 'object', additionalProperties: true, description: 'Droits effectifs (formule, fonctions, quotas, source, jeton signe pour une organisation)' })
+  @ApiProperty({ allOf: [{ $ref: '#/components/schemas/EntitlementsView' }], description: 'Droits effectifs (EntitlementsView du fragment, jeton signe pour une organisation)' })
   entitlements: Record<string, unknown>;
 }
 

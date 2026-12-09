@@ -1,4 +1,4 @@
-/** BB-04 (b), purge-decouverte.criteria.json 1.3.0 notice.channels_rule and sms_length: which channels a purge notice takes. 100 % of branches. */
+/** BB-04 (b), purge-decouverte.criteria.json 1.4.0 notice.channels_rule and sms_length: which channels a purge notice takes. 100 % of branches. */
 import { emailEligible, loginLink, noticeDate, smsEligible, smsSegments } from './purge-notice.rules';
 
 const CUTOVER = new Date('2026-12-15T08:00:00Z');
@@ -15,12 +15,13 @@ describe('emailEligible: the address rule of the PO (Q-D14-02, same as « mot de
   it('a verified address: yes', () => {
     expect(emailEligible({ ...base, email_verified_at: new Date() }, null)).toBe(true);
   });
-  it('an unverified address of an account created before SIGNUP_CUTOVER_AT, (unique address: nobody else holds it): yes', () => {
-    expect(emailEligible(base, CUTOVER)).toBe(true);
+  it('purge 1.4.0: an unverified address of an account created before SIGNUP_CUTOVER_AT whose NUMBER IS PROVEN: yes; number not proven: no', () => {
+    expect(emailEligible({ ...base, phone_verified_at: new Date() }, CUTOVER)).toBe(true);
+    expect(emailEligible(base, CUTOVER)).toBe(false);
   });
-  it('unverified and: no cutover, or created after it: no', () => {
-    expect(emailEligible(base, null)).toBe(false);
-    expect(emailEligible({ ...base, created_at: new Date('2026-12-16T00:00:00Z') }, CUTOVER)).toBe(false);
+  it('unverified and: no cutover, or created after it: no (even with a proven number)', () => {
+    expect(emailEligible({ ...base, phone_verified_at: new Date() }, null)).toBe(false);
+    expect(emailEligible({ ...base, phone_verified_at: new Date(), created_at: new Date('2026-12-16T00:00:00Z') }, CUTOVER)).toBe(false);
   });
   it('invalid or absent address, or a recent bounce: no, even when verified', () => {
     const v = { ...base, email_verified_at: new Date() };

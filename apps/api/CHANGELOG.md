@@ -97,6 +97,11 @@
 ## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
 
 ### Ajoute
+- BB-05 : l'export OpenAPI fusionne toutes les operations du fragment `inscription-essai` (`get /v1/countries`, `get /v1/legal/texts`,
+  `get /v1/subscriptions/current`, `post /v1/me/trial`, `post /v1/me/purge-notice/seen`) et le fragment `analytique-usage` (`post /v1/analytics/events`).
+  `openapi.json` : schema `AnalyticsOptOutErrorView` ajoute ; corps `ErrorView` des 401/404/422/429 qui n'en avaient pas ; la vue de
+  `GET /v1/subscriptions/current` s'appelle `CurrentSubscriptionV2View` comme le fragment (status `essai|actif|grace|lecture_seule|gratuit`, `plan`
+  nullable, `entitlements` -> `EntitlementsView`). Codes et schemas de reponse identiques au fragment pour les 6 operations.
 - BB-04 (c) : `POST /v1/me/purge-notice/seen { run_id }` (operation `PurgeNotice_seen` du fragment 0.5.0) : 204 pour tout corps valide, compte du jeton
   seulement, `UPDATE ... WHERE run_id AND user_id AND notice_app_at IS NULL` sur une passe ouverte (`preavis`, `attente`, `execution`) et un item ouvert,
   puis `notice_sent_at` recalcule ; passe inconnue, etrangere ou close : sans effet, meme reponse ; 422 sur un corps invalide ; 30 appels par heure et par
@@ -116,11 +121,24 @@
   `CurrentSubscriptionV2View.country`) ; absent seulement pour un compte introuvable. `openapi.json` regenere (une propriete optionnelle).
 
 ### Corrige
+- BB-04-bis (purge-decouverte 1.4.0, Q-V3-16) : l'adresse non verifiee d'un compte d'avant la bascule n'est eligible qu'avec un numero PROUVE
+  (`emailEligible` et `EMAIL_ELIGIBLE_SQL`) ; `recomputeNoticeSentAt` ne date le preavis par l'e-mail que si l'adresse etait verifiee a l'envoi
+  (`email_verified_at <= queued_at`) : l'e-mail part toujours, mais ne date plus rien sinon.
+- F-1 : budget SMS du preavis de purge compte en SEGMENTS partout : l'usage du jour additionne les segments des corps journalises (1 pour un corps efface),
+  comme la decrementation de la passe.
+- MAJ-4 (revue globale, famine des passes bornees) : le preavis de purge ne selectionne plus que les items ayant un canal ELIGIBLE, non horodate et
+  avec du budget (regles de `purge-notice.rules.ts` repliquees en SQL : `SMS_ELIGIBLE_SQL`, `EMAIL_ELIGIBLE_SQL`) ; `app_only` est un decompte a part.
+  Les avis de lecture seule filtrent l'adresse utilisable en SQL et avancent par curseur (`account-notices:read-only:cursor`, ordre des id, retour au
+  debut apres le dernier) : un compte examine sans avis (droits d'organisation, mode off) ne bloque plus le lot.
 - BB-06 (a) : un paiement fait PENDANT l'essai puis rembourse rend l'essai tel qu'il etait (`status essai`, sa fin, `grace_until` NULL, prix efface,
   `started_at` = `trial_grants.granted_at`) ; il ne donne plus `fin d'essai + grace_days` (grace jamais payee). Effet rendu : `droits_retires_jusqu_au`
   (`rights_until` = fin de l'essai) ; journal `droits_retires` avec `grace_after` NULL.
 
 ### Modifie
+- BB-07-bis : lecture seule, `POST /v1/imports/{id}/cancel` devient une ecriture permise (`ALLOWED_WRITES` et `allowed_writes` du fragment ; retiree de
+  `future_allowed` et de `write_inventory.refused`). Exemption conditionnelle unique (`CONDITIONAL_EXEMPTIONS`, `x-read-only-policy.conditional_exemptions`,
+  DI-05bis) : le rejeu du commit d'un import deja `importe` passe le garde (statut lu par `WriteTargetResolver` dans la requete de l'organisation, jamais
+  le corps) ; tout autre commit reste 403 SUB-READ-ONLY.
 - BB-07 : lecture seule, l'exception `PATCH /v1/me` couvre `language`, `name` ET `analytics_opt_out` (desinscription de la mesure d'usage, EF-ANA-01) :
   `read-only.constants.ts` et `x-read-only-policy.allowed_writes` du fragment ; l'entree est retiree de `future_allowed`.
 - BB-06 (b) : commentaires de `trial.service.ts` alignes sur `x-trial-start.eligibility` 0.5.0 (cinq conditions numerotees). Aucun changement de comportement.

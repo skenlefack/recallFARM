@@ -44,6 +44,16 @@ export const ALLOWED_WRITES: readonly RouteRule[] = [
   { method: 'POST', path: '/v1/alerts/{id}/resolve', why: 'securite des animaux : clore une alerte reste possible (decision m11)' },
   { method: 'POST', path: '/v1/me/purge-notice/seen', why: "accuse d'affichage du preavis de suppression (D-11 point 10) : jamais bloque par la lecture seule" },
   { method: 'POST', path: '/v1/me/trial', why: "demarrer l'essai pour sortir de la lecture seule (Q-SEC01-01)" },
+  { method: 'POST', path: '/v1/imports/{id}/cancel', why: "annulation, dans les 24 h, d'un import deja valide : ne retire que ce que cet import a cree (revue globale vague 3, BB-07-bis)" },
+];
+
+/**
+ * x-read-only-policy.conditional_exemptions (fragment inscription-essai, DI-05bis, BB-07-bis): routes the guard lets through ONLY in a state it reads itself
+ * (never the body nor a header). Closed list: the replay of the commit of an import already `importe` (idempotent answer, nothing written); any other
+ * commit stays refused. The state is read by WriteTargetResolver (write-target.ts) in the query that finds the organisation of the job.
+ */
+export const CONDITIONAL_EXEMPTIONS: readonly RouteRule[] = [
+  { method: 'POST', path: '/v1/imports/{id}/commit', why: "rejeu d'une validation deja faite (import_jobs.status = 'importe') : reponse idempotente, aucune ecriture" },
 ];
 
 /** Routes decided per change by their service, never as a whole by the guard (x-read-only-policy.service_level and .replay): `held[]` of the push. */

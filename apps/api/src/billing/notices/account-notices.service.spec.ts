@@ -19,7 +19,7 @@ interface User { id: string; phone: string; email: string | null; email_verified
 interface Sub { account_type: string; account_id: string; plan: string; status: string; trial_code: string | null; started_at: Date | null; expires_at: Date | null; grace_until: Date | null; updated_at: Date }
 interface Out { recipient_user_id: string; channel: string; template_code: string; plan_offset: number | null; status: string; queued_at: Date }
 
-function fakeDb(users: User[], subs: Sub[], outbound: Out[], clock: () => Date) {
+function fakeDb(users: User[], subs: Sub[], outbound: Out[], clock: () => Date, members: Record<string, string[]> = {}) {
   const locks: string[] = [];
   const query = jest.fn(async (sql: string, p: unknown[] = []): Promise<unknown[]> => {
     if (/pg_advisory_xact_lock/.test(sql)) {
@@ -42,9 +42,13 @@ function fakeDb(users: User[], subs: Sub[], outbound: Out[], clock: () => Date) 
           return s.account_type === 'user' && ended && !outbound.some((o) => o.recipient_user_id === s.account_id && o.template_code === p[1] && o.queued_at >= (end ?? s.updated_at));
         })
         .flatMap((s) => users.filter((u) => u.id === s.account_id && alive(u) && u.email && u.email_verified_at).map((u) => ({ user_id: u.id, country: u.country })))
+        .filter((r) => p[3] === null || r.user_id > (p[3] as string))
+        .sort((a, b) => (a.user_id < b.user_id ? -1 : 1))
         .slice(0, p[2] as number);
     }
-    if (/SELECT s\.\* FROM subscriptions s/.test(sql)) return subs.filter((s) => s.account_type === 'user' && s.account_id === p[0]);
+    if (/SELECT s\.\* FROM subscriptions s/.test(sql)) {
+      return subs.filter((s) => (s.account_type === 'user' && s.account_id === p[0]) || (s.account_type === 'organisation' && (members[p[0] as string] ?? []).includes(s.account_id)));
+    }
     if (/AS bounced/.test(sql)) {
       const now = p[1] as Date;
       return users
@@ -74,7 +78,7 @@ const TEMPLATES: Record<string, { subject: string; text: string }> = {
   read_only_notice: { subject: 'Lecture seule', text: 'Payez pour continuer a saisir.' },
 };
 
-function setup(opts: { enforced?: boolean; users?: Partial<User>[]; subs?: Partial<Sub>[]; outbound?: Out[]; templates?: boolean } = {}) {
+function setup(opts: { enforced?: boolean; users?: Partial<User>[]; subs?: Partial<Sub>[]; outbound?: Out[]; templates?: boolean; members?: Record<string, string[]> } = {}) {
   let now = J2;
   const users: User[] = (opts.users ?? [{}]).map((u, i) => ({
     id: `u${i + 1}`, phone: `+23769000000${i}`, email: `eleveur${i + 1}@exemple.cm`, email_verified_at: new Date('2026-12-01T00:00:00Z'), locale: 'fr', country: 'CM', account_status: 'actif', deleted_at: null, ...u,
@@ -83,7 +87,7 @@ function setup(opts: { enforced?: boolean; users?: Partial<User>[]; subs?: Parti
     account_type: 'user', account_id: `u${i + 1}`, plan: 'pro', status: 'essai', trial_code: 'essai_standard', started_at: START, expires_at: EXPIRES, grace_until: null, updated_at: START, ...s,
   }));
   const outbound: Out[] = opts.outbound ?? [];
-  const db = fakeDb(users, subs, outbound, () => now);
+  const db = fakeDb(users, subs, outbound, () => now, opts.members);
   const params = {
     resolveBase: jest.fn(async () => ({ country: 'CM' })),
     countryTimezone: jest.fn(async () => TZ),
@@ -98,7 +102,13 @@ function setup(opts: { enforced?: boolean; users?: Partial<User>[]; subs?: Parti
     }),
   };
   const kvStore = new Set<string>();
-  const kv = { setNx: jest.fn(async (k: string) => (kvStore.has(k) ? false : (kvStore.add(k), true))) };
+  const kvValues = new Map<string, string>();
+  const kv = {
+    setNx: jest.fn(async (k: string) => (kvStore.has(k) ? false : (kvStore.add(k), true))),
+    get: jest.fn(async (k: string) => kvValues.get(k) ?? null),
+    set: jest.fn(async (k: string, v: string) => void kvValues.set(k, v)),
+    del: jest.fn(async (k: string) => void kvValues.delete(k)),
+  };
   const metrics = new MetricsService({} as DataSource);
   const entitlements = { enforced: opts.enforced ?? true };
   const svc = new AccountNoticesService(db.ds, params as never, entitlements as never, messaging as never, metrics, kv as never);
@@ -216,12 +226,26 @@ describe('read_only_notice (x-account-notices.read_only_notice)', () => {
     expect((await t.at(AFTER)).read_only_notice).toEqual({});
   });
 
-  it('the batch is bounded (READ_ONLY_BATCH accounts per pass) and a full batch is logged', async () => {
+  it('the batch is bounded (READ_ONLY_BATCH) and a full batch is logged', async () => {
     const n = READ_ONLY_BATCH + 1;
     const t = setup({ users: Array.from({ length: n }, () => ({})), subs: Array.from({ length: n }, () => ({})) });
     const warn = jest.spyOn((t.svc as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn').mockImplementation(() => undefined);
     expect((await t.at(AFTER)).read_only_notice).toEqual({ sent: READ_ONLY_BATCH });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${READ_ONLY_BATCH} comptes examines`));
     expect((await t.at(AFTER)).read_only_notice).toEqual({ sent: 1 });
+  });
+
+  it('MAJ-4 (b): accounts examined without a notice (organisation rights) never starve the others: the keyset cursor walks on, then wraps', async () => {
+    // u1..u3 expired but kept by their organisation's running subscription; u4, u5 read-only. Batch of 2.
+    const users = Array.from({ length: 5 }, () => ({}));
+    const subs: Partial<Sub>[] = [...Array.from({ length: 5 }, () => ({})), { account_type: 'organisation', account_id: 'o1', status: 'actif', trial_code: null, expires_at: new Date('2027-06-01T00:00:00Z') }];
+    const t = setup({ users, subs, members: { u1: ['o1'], u2: ['o1'], u3: ['o1'] } });
+    t.svc.readOnlyBatch = 2;
+    expect((await t.at(AFTER)).read_only_notice).toEqual({}); // u1, u2
+    expect((await t.at(AFTER)).read_only_notice).toEqual({ sent: 1 }); // u3, u4
+    expect((await t.at(AFTER)).read_only_notice).toEqual({ sent: 1 }); // u5, then the cursor is forgotten
+    expect(t.messaging.send.mock.calls.map((c) => c[0].user_id)).toEqual(['u4', 'u5']);
+    expect(t.kv.del).toHaveBeenCalled();
+    expect((await t.at(AFTER)).read_only_notice).toEqual({}); // from the start again: u1, u2
   });
 });

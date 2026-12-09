@@ -3,7 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { AuthUser, IS_PUBLIC } from '../../common/auth';
 import { isExempt, WRITE_METHODS } from './read-only.constants';
 import { ORDINARY_WRITE, ReadOnlyPolicy } from './read-only.policy';
-import { WriteTargetResolver } from './write-target';
+import { CONDITIONALLY_EXEMPT, WriteTargetResolver } from './write-target';
 
 /** Header of a replay of a write made before the end of the rights (mobile queued actions): `X-RF-Replay: 1` (the web never sends it). */
 export const REPLAY_HEADER = 'x-rf-replay';
@@ -31,7 +31,8 @@ export class ReadOnlyGuard implements CanActivate {
     const route: string = req.route?.path ?? req.path;
     if (isExempt(req.method, route, req.body)) return true;
     const target = await this.targets.resolve(user, { route, params: req.params ?? {}, body: req.body });
-    if (!target) return true;
+    // No reachable target (the service answers 403/404), or a conditional exemption granted on the state read (DI-05bis): through.
+    if (!target || target === CONDITIONALLY_EXEMPT) return true;
     await this.policy.assertTarget(target, ORDINARY_WRITE, { replay: req.headers?.[REPLAY_HEADER] === '1' });
     return true;
   }

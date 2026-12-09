@@ -2377,6 +2377,45 @@
         ],
         "type": "object"
       },
+      "AnalyticsOptOutErrorView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ErrorView"
+          },
+          {
+            "properties": {
+              "error": {
+                "properties": {
+                  "code": {
+                    "const": "FORBIDDEN"
+                  },
+                  "details": {
+                    "properties": {
+                      "rule": {
+                        "const": "ANALYTICS-OPT-OUT"
+                      }
+                    },
+                    "required": [
+                      "rule"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "code",
+                  "details"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "error"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "403 FORBIDDEN, details.rule = ANALYTICS-OPT-OUT : le compte s'est desinscrit (users.analytics_opt_out). Seul 403 qui coupe la mesure d'usage sur le telephone (AnalyticsService.ruleOptedOut) : le mobile vide son tampon local et n'envoie plus rien. Aucun code nouveau (ErrorView)."
+      },
       "AnimalDto": {
         "properties": {
           "attributes": {
@@ -3667,7 +3706,7 @@
         ],
         "type": "object"
       },
-      "CurrentSubscriptionView": {
+      "CurrentSubscriptionV2View": {
         "properties": {
           "account_id": {
             "format": "uuid",
@@ -3687,9 +3726,12 @@
             "type": "string"
           },
           "entitlements": {
-            "additionalProperties": true,
-            "description": "Droits effectifs (formule, fonctions, quotas, source, jeton signe pour une organisation)",
-            "type": "object"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EntitlementsView"
+              }
+            ],
+            "description": "Droits effectifs (EntitlementsView du fragment, jeton signe pour une organisation)"
           },
           "expires_at": {
             "format": "date-time",
@@ -3714,7 +3756,10 @@
           },
           "plan": {
             "example": "pro",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "price": {
             "description": "null : abonnement gratuit, ou devise introuvable dans le pack pays (avertissement journalise)",
@@ -3736,9 +3781,10 @@
           },
           "status": {
             "enum": [
+              "essai",
               "actif",
               "grace",
-              "expire",
+              "lecture_seule",
               "gratuit"
             ],
             "type": "string"
@@ -12791,11 +12837,45 @@
             },
             "description": ""
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "UNAUTHENTICATED"
+          },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsOptOutErrorView"
+                }
+              }
+            },
             "description": "FORBIDDEN, rule ANALYTICS-OPT-OUT : compte desinscrit, rien n est enregistre."
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
             "description": "VALIDATION_ERROR : lot refuse en entier (fields : events[i].name, events[i].props.cle...)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
           }
         },
         "security": [
@@ -15722,6 +15802,13 @@
             "description": ""
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
             "description": "Aucun texte publie pour ce type et cette langue."
           }
         },
@@ -18129,11 +18216,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CurrentSubscriptionView"
+                  "$ref": "#/components/schemas/CurrentSubscriptionV2View"
                 }
               }
             },
             "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "UNAUTHENTICATED"
           }
         },
         "security": [
