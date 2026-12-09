@@ -42,8 +42,22 @@
   ligne `audit_log` (`entity users`, `action update`, `diff {field: 'analytics_opt_out'}`) dans la meme transaction. En lecture seule, la route
   reste refusee tant que BB-07 n'a pas ajoute le champ a l'exception.
 
+- **BE-MDP-04bis (ADR-022 + amendement SEC-05, auth-mot-de-passe 0.4.x, C24, C26)** :
+  - compte du site = `account_origin = 'site' AND phone_verified_at IS NULL` (`common/site-account.ts`, une seule definition TS et SQL ; l'etat de
+    l'adresse n'entre plus dans le predicat) ; `email/verify` ecrit `account_origin = 'site'` dans l'INSERT du compte (seul ecrivain) ;
+  - `password/forgot` : lien a une adresse verifiee, ou a un compte d'avant `SIGNUP_CUTOVER_AT` **dont le numero est prouve** ; sinon rien, 202 identique ;
+  - `password/reset` : la requete du jeton relit cette regle pour un lien `delivery = email` (sinon 422 `AUTH-LINK-INVALID`, rien ecrit) ; dans la
+    transaction, `email_verified_at` pose si l'adresse du jeton est celle du compte et que la preuve manquait (jamais par un lien d'exploitation),
+    `recordProof(email)` sous `guardedTrial`, audit `{ field: email_verified_at, action: email_proven_by_reset }` pour un compte `hors_site` ;
+  - apres le COMMIT (reset ou changement connecte) : SMS `auth_password_changed` (gabarit de pack, MP-06) au numero de tout compte `hors_site`, jamais a
+    un compte du site ; gabarit absent : aucun SMS, erreur journalisee sans numero, compteur `rf_auth_notice_failures_total{template}` ;
+  - gardes de revue : `email-proof-writers.spec.ts` reconnait une colonne dans la liste d'un `INSERT INTO users (...)` et admet
+    `users/auth-password.service.ts` ; nouvelle `users/account-origin-writers.spec.ts` (seul `users/signup.service.ts`).
+
 ### A verifier a la fusion
 - `test/recette-mvp.e2e-spec.ts` (EF-ANA-01) attend encore `device_id_hash` enregistre : demande ecrite dans `docs/plan/requests.md` (2026-12-09).
+- BE-MDP-04bis part dans la MEME image que la migration 032 (x-data.migration_032.deploy).
+- `test/messaging-unproven.e2e-spec.ts` (integrations) fabrique un compte du site par l'ancien predicat : demande dans `docs/plan/requests.md` (2026-12-09).
 ## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
 
 ### Ajoute

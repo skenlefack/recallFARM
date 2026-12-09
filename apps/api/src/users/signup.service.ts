@@ -496,8 +496,9 @@ export class SignupService {
 
     const userId = randomUUID();
     await em.query(
-      `INSERT INTO users (id, phone, email, email_verified_at, full_name, locale, country, ${currency ? 'default_currency, ' : ''}otp_verified, account_status, password_hash, last_active_at)
-       VALUES ($1, $2, $3, now(), $4, $5, $6, ${currency ? '$8, ' : ''}false, 'actif', $7, NULL)`,
+      // ADR-022 : seul ecrivain de account_origin = 'site' (marqueur immuable, migration 032), dans l'INSERT du compte.
+      `INSERT INTO users (id, phone, email, email_verified_at, full_name, locale, country, ${currency ? 'default_currency, ' : ''}otp_verified, account_status, password_hash, last_active_at, account_origin)
+       VALUES ($1, $2, $3, now(), $4, $5, $6, ${currency ? '$8, ' : ''}false, 'actif', $7, NULL, 'site')`,
       [userId, req.phone, req.email, req.full_name, req.locale, req.country, req.password_hash, ...(currency ? [currency] : [])],
     );
     for (const [scope, choice] of Object.entries(req.consents)) {

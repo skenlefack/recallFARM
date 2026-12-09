@@ -385,10 +385,11 @@ describe('POST /v1/auth/email/verify', () => {
     expect(confirmed.body).toEqual({ status: 'compte_cree', trial: 'essai_demarre', trial_last_day: LAST_DAY });
     expect(JSON.stringify(confirmed.body)).not.toMatch(/token|jwt/i);
     const [u] = await sql(
-      `SELECT id, phone_verified_at, email_verified_at, email, password_hash, country, default_currency, locale, full_name, otp_verified, account_status FROM users WHERE phone = $1`,
+      `SELECT id, phone_verified_at, email_verified_at, email, password_hash, country, default_currency, locale, full_name, otp_verified, account_status, account_origin FROM users WHERE phone = $1`,
       [body.phone],
     );
-    expect(u).toMatchObject({ phone_verified_at: null, email: body.email, country: 'CM', default_currency: 'XAF', locale: 'fr', full_name: 'Awa Mballa', otp_verified: false, account_status: 'actif' });
+    // ADR-022 (BE-MDP-04bis) : email/verify est le seul ecrivain de account_origin = 'site'.
+    expect(u).toMatchObject({ phone_verified_at: null, email: body.email, country: 'CM', default_currency: 'XAF', locale: 'fr', full_name: 'Awa Mballa', otp_verified: false, account_status: 'actif', account_origin: 'site' });
     expect(u.email_verified_at).not.toBeNull();
     expect(u.password_hash).toMatch(/^\$scrypt\$v=1\$/);
     const consents = await sql(`SELECT scope, granted, text_version, channel, revoked_at IS NOT NULL AS revoked FROM consents WHERE user_id = $1 ORDER BY scope`, [u.id]);
@@ -730,14 +731,16 @@ describe('GET /v1/countries et GET /v1/legal/texts (BE-08)', () => {
   });
 });
 
-describe('POST /v1/me/consents : canal web (BE-04)', () => {
-  it('accepte channel web ; refuse un canal inconnu (422) ; sans jeton 401', async () => {
+describe('POST /v1/me/consents : canal web reserve au serveur (BE-04bis, inscription-essai 0.5.0)', () => {
+  it('compte du site : channel web refuse (422 fields.channel), app accepte ; canal inconnu 422 ; sans jeton 401', async () => {
     const { body } = await signedUp();
     const s = await login(body.email as string, PW).expect(200);
-    const ok = await http.post('/v1/me/consents').set(asUser(s.body.access_token)).send({ scope: 'messages_whatsapp', granted: true, text_version: VERSION, channel: 'web' }).expect(201);
-    expect(ok.body).toMatchObject({ channel: 'web', scope: 'messages_whatsapp', granted: true });
+    const web = await http.post('/v1/me/consents').set(asUser(s.body.access_token)).send({ scope: 'messages_whatsapp', granted: true, text_version: VERSION, channel: 'web' }).expect(422);
+    expect(Object.keys(web.body.error.fields)).toEqual(['channel']);
+    const ok = await http.post('/v1/me/consents').set(asUser(s.body.access_token)).send({ scope: 'messages_whatsapp', granted: true, text_version: VERSION, channel: 'app' }).expect(201);
+    expect(ok.body).toMatchObject({ channel: 'app', scope: 'messages_whatsapp', granted: true });
     await http.post('/v1/me/consents').set(asUser(s.body.access_token)).send({ scope: 'messages_whatsapp', granted: true, text_version: VERSION, channel: 'sms' }).expect(422);
-    await http.post('/v1/me/consents').send({ scope: 'messages_whatsapp', granted: true, text_version: VERSION, channel: 'web' }).expect(401);
+    await http.post('/v1/me/consents').send({ scope: 'messages_whatsapp', granted: true, text_version: VERSION, channel: 'app' }).expect(401);
   });
 });
 
