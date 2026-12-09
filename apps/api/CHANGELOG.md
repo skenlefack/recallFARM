@@ -6,6 +6,8 @@
 - **MAJ-3** (BE-12) : les avis de compte `trial_notice` et `read_only_notice` gardent `recipient_user_id` a 90 jours (numero et corps effaces) :
   leur idempotence (`account-notices.service.ts`) lit ce lien ; avant, l'avis de lecture seule repartait tous les 90 jours. Requete dediee
   `ACCOUNT_NOTICE_ANON_SQL` sur le meme predicat que l'index partiel `outbound_email_retention_idx` (plan verifie), qui ne retraite pas une ligne deja effacee.
+- **M-4 securite** (BE-MDP-04bis) : SMS `auth_password_changed` plafonne a 3 par compte et par 24 h (`PASSWORD_CHANGED_SMS_CAP`, `KvService.hit`) ;
+  au-dela aucun SMS, compteur `rf_auth_notice_capped_total{template}`, le changement de mot de passe et l'e-mail d'avis ne changent pas.
 
 ## Non publie — P1.4 vague 3, MP-06 global.core 1.4.0 (branche feat/P1.4-v3-moteurs)
 

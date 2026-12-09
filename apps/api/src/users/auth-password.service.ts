@@ -9,6 +9,7 @@ import { E164, isEmailAddress, maskEmail, normalisePhone, phoneFormatError, rend
 import { config } from '../config';
 import { User } from '../database/entities';
 import { MessagingService } from '../notifications/messaging.service';
+import { KvService } from '../common/kv.service';
 import { MetricsService } from '../metrics/metrics.service';
 import { ParamsService } from '../params/params.service';
 import { AuditService } from '../audit/audit.service';
@@ -60,6 +61,12 @@ const COLUMNS = `id, phone, email, locale, country, account_status, password_has
 
 /** Gabarit de pack du SMS « mot de passe change » (x-sms.auth_password_changed, global.core 1.4.0, MP-06). */
 export const PASSWORD_CHANGED_SMS = 'auth_password_changed';
+/**
+ * M-4 (revue securite) : au plus 3 SMS « mot de passe change » par compte et par 24 h glissantes (cle KV par compte). Au-dela, aucun SMS (le
+ * changement reste fait, l'e-mail d'avis part comme avant), compteur rf_auth_notice_capped_total{template}. Borne le cout et le harcelement d'un
+ * numero par des reinitialisations repetees.
+ */
+export const PASSWORD_CHANGED_SMS_CAP = Object.freeze({ max: 3, windowMs: 24 * 3_600_000 });
 
 /**
  * Regle du lien de reinitialisation par e-mail (Q-MDP-18, C24 ; auth-mot-de-passe 0.4.0) : adresse verifiee, OU compte d'avant l'inscription P1.4
@@ -93,6 +100,8 @@ export class AuthPasswordService {
   private readonly logger = new Logger('AuthPassword');
   /** rf_auth_notice_failures_total{template} : avis de compte non envoye (gabarit de pack absent, envoi en echec). */
   private readonly noticeFailures: Counter<'template'>;
+  /** rf_auth_notice_capped_total{template} : avis SMS non envoye, plafond par compte atteint (M-4). */
+  private readonly noticeCapped: Counter<'template'>;
 
   constructor(
     private readonly ds: DataSource,
@@ -103,6 +112,7 @@ export class AuthPasswordService {
     private readonly audit: AuditService,
     private readonly params: ParamsService,
     private readonly metrics: MetricsService,
+    private readonly kv: KvService,
     /** Preuve tardive de l'adresse au reset (recordProof, x-trial-start.fingerprints.later_proof) ; absent (branche isolee) : rien. */
     @Optional() @Inject(TRIAL_STARTER) private readonly trial?: TrialStarter,
   ) {
@@ -111,6 +121,11 @@ export class AuthPasswordService {
       (metrics.registry.getSingleMetric(name) as Counter<'template'> | undefined) ??
       new Counter({ name, help: 'Avis de compte (auth) non envoyes : gabarit de pack absent ou envoi en echec', labelNames: ['template'] as const, registers: [metrics.registry] });
     this.noticeFailures.inc({ template: PASSWORD_CHANGED_SMS }, 0);
+    const capped = 'rf_auth_notice_capped_total';
+    this.noticeCapped =
+      (metrics.registry.getSingleMetric(capped) as Counter<'template'> | undefined) ??
+      new Counter({ name: capped, help: 'Avis SMS de compte (auth) non envoyes : plafond par compte atteint', labelNames: ['template'] as const, registers: [metrics.registry] });
+    this.noticeCapped.inc({ template: PASSWORD_CHANGED_SMS }, 0);
   }
 
   async onModuleInit(): Promise<void> {
@@ -318,10 +333,17 @@ export class AuthPasswordService {
 
   /**
    * C24 (x-sms.auth_password_changed) : SMS au numero d'un compte hors_site dont le mot de passe vient de changer (le titulaire du numero est averti),
-   * jamais a un compte du site. Gabarit de pack ; absent : aucun SMS, erreur journalisee sans numero, compteur. Ne leve jamais.
+   * jamais a un compte du site. Gabarit de pack ; absent : aucun SMS, erreur journalisee sans numero, compteur. Plafond par compte (M-4,
+   * PASSWORD_CHANGED_SMS_CAP) : au-dela, aucun SMS, compteur. Ne leve jamais.
    */
   async smsPasswordChanged(user: { id: string; phone: string; locale: string; country: string }): Promise<void> {
     try {
+      const hit = await this.kv.hit(`auth:pwchanged-sms:${user.id}`, PASSWORD_CHANGED_SMS_CAP.windowMs);
+      if (hit.count > PASSWORD_CHANGED_SMS_CAP.max) {
+        this.noticeCapped.inc({ template: PASSWORD_CHANGED_SMS });
+        this.logger.warn(`SMS ${PASSWORD_CHANGED_SMS} non envoye : plafond de ${PASSWORD_CHANGED_SMS_CAP.max} par 24 h atteint ; compte ${user.id}`);
+        return;
+      }
       const resolved = await this.params.resolveBase(user.country);
       const text = this.params.template(resolved, PASSWORD_CHANGED_SMS, 'sms', user.locale);
       if (!text) {
