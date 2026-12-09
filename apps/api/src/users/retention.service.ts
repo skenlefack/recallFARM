@@ -10,6 +10,62 @@ import { config } from '../config';
 const affected = (result: unknown): number => (typeof result === 'number' ? result : ((result as [unknown, number])?.[1] ?? 0));
 
 /**
+ * Durees de conservation de P1.4 (BE-12). Registre des traitements, pas une regle d'espece ou de pays : decisions ecrites, a changer avec elles.
+ *  - e-mails journalises dans outbound_messages (canal email) : 90 jours (Q-ESSAI-22 transpose a outbound_messages depuis D-14, Q-V3-02) ;
+ *  - avis de preavis de purge par e-mail (gabarit purge_notice_email) : 12 mois (Q-ESSAI-22, Q-V3-02) ;
+ *  - empreintes d'essai (trial_grants) d'un compte supprime : 24 mois apres la suppression (Q-ESSAI-10).
+ */
+export const EMAIL_LOG_RETENTION_DAYS = 90;
+export const PURGE_NOTICE_EMAIL_TEMPLATE = 'purge_notice_email';
+export const PURGE_NOTICE_EMAIL_RETENTION_MONTHS = 12;
+export const TRIAL_GRANT_RETENTION_MONTHS = 24;
+
+/**
+ * Anonymisation d'un e-mail journalise : numero eventuel '***', corps NULL, lien au compte NULL (la ligne, son statut et son cout restent).
+ * Le filtre reprend EXACTEMENT le predicat de l'index partiel outbound_email_retention_idx (migration 033, revue A-02) :
+ * `channel = 'email' AND recipient_user_id IS NOT NULL` ; une ligne traitee sort de l'index (recipient_user_id NULL).
+ */
+const EMAIL_ANON_SET = `recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END, body = NULL, recipient_user_id = NULL`;
+/** E-mails ordinaires de plus de $1 jours (tout gabarit sauf $2, l'avis de preavis). */
+export const EMAIL_LOG_ANON_SQL = `UPDATE outbound_messages SET ${EMAIL_ANON_SET}
+  WHERE channel = 'email' AND recipient_user_id IS NOT NULL AND queued_at < now() - make_interval(days => $1) AND template_code IS DISTINCT FROM $2`;
+/** Avis de preavis de purge (gabarit $2) de plus de $1 mois. */
+export const PURGE_NOTICE_ANON_SQL = `UPDATE outbound_messages SET ${EMAIL_ANON_SET}
+  WHERE channel = 'email' AND recipient_user_id IS NOT NULL AND queued_at < now() - make_interval(months => $1) AND template_code = $2`;
+/** Empreintes d'essai des comptes supprimes depuis plus de $1 mois (index partiel users_deleted_at_idx de 033, puis trial_grants_user_idx). */
+export const TRIAL_GRANTS_PURGE_SQL = `DELETE FROM trial_grants
+  WHERE user_id IN (SELECT id FROM users WHERE deleted_at IS NOT NULL AND deleted_at < now() - make_interval(months => $1))`;
+
+/** Ce qu'il faut pour lancer des requetes : EntityManager (transaction) ou DataSource. */
+interface Queryable {
+  query(sql: string, params?: unknown[]): Promise<unknown>;
+}
+
+/**
+ * Suppression des demandes d'inscription echues (SIG-L28), dans la transaction `em` de l'appelant : purge horaire (toutes) et rejeu d'une demande
+ * echue par POST /v1/auth/register (`onlyId`, signup.service.ts replay ; revue globale : une seule fonction). Dans l'ordre : e-mails d'inscription sans
+ * compte qui porteraient encore le numero saisi (anonymises), jetons email_verify (ils portent l'adresse en clair), puis les demandes.
+ */
+export async function deleteExpiredSignupRequests(em: Queryable, onlyId?: string): Promise<{ count: number; anonymized: number }> {
+  const expired = `SELECT %s FROM signup_requests WHERE expires_at <= now() AND ($1::uuid IS NULL OR id = $1::uuid)`;
+  const param = [onlyId ?? null];
+  // Le numero saisi (jamais prouve) ne survit pas a la demande (revue globale P1.4-v2) : les e-mails d'inscription sont journalises sans lui
+  // (marqueur, SignupService.deliver) ; une ligne qui le porterait encore (ecrite avant ce correctif) est anonymisee ici, avant la suppression
+  // des demandes qui donnent ces numeros (index outbound_recipient_idx). Seuls les e-mails d'inscription sans compte sont touches.
+  const anonymized = affected(
+    await em.query(
+      `UPDATE outbound_messages SET recipient_phone = '***'
+        WHERE recipient_phone IN (${expired.replace('%s', 'phone')})
+          AND recipient_user_id IS NULL AND channel = 'email' AND template_code IN ('auth_email_verify', 'auth_account_exists')`,
+      param,
+    ),
+  );
+  await em.query(`DELETE FROM auth_link_tokens WHERE purpose = 'email_verify' AND signup_request_id IN (${expired.replace('%s', 'id')})`, param);
+  const count = affected(await em.query(`DELETE FROM signup_requests WHERE expires_at <= now() AND ($1::uuid IS NULL OR id = $1::uuid)`, param));
+  return { count, anonymized };
+}
+
+/**
  * Nightly job (03:00): account deletions whose 30-day withdrawal period is over (EF-CON-04), purge of exports, anonymisation of
  * old delivery logs, purge of leads, analytics events and audit lines past their retention (dossier 08 GOV-07, registry in
  * data-registry.ts, loi 2024/017).
@@ -28,6 +84,8 @@ export class RetentionService {
     await this.purgeExpiredDeletions();
     await this.purgeExports();
     await this.anonymizeOldLogs();
+    await this.anonymizeEmailLogs();
+    await this.purgeTrialGrants();
     await this.purgeOtpCodes();
     await this.purgeLinkTokens();
     await this.purgeSignupRequests();
@@ -43,21 +101,7 @@ export class RetentionService {
    */
   @Cron('7 * * * *')
   async purgeSignupRequests(): Promise<number> {
-    const { count, anonymized } = await this.ds.transaction(async (em) => {
-      // Le numero saisi (jamais prouve) ne survit pas a la demande (revue globale P1.4-v2) : les e-mails d'inscription sont journalises sans lui
-      // (marqueur, SignupService.deliver) ; une ligne qui le porterait encore (ecrite avant ce correctif) est anonymisee ici, avant la suppression
-      // des demandes qui donnent ces numeros (index outbound_recipient_idx). Seuls les e-mails d'inscription sans compte sont touches.
-      const anonymized = affected(
-        await em.query(
-          `UPDATE outbound_messages SET recipient_phone = '***'
-            WHERE recipient_phone IN (SELECT phone FROM signup_requests WHERE expires_at < now())
-              AND recipient_user_id IS NULL AND channel = 'email' AND template_code IN ('auth_email_verify', 'auth_account_exists')`,
-        ),
-      );
-      // Les jetons email_verify des demandes echues portent l'adresse en clair (`auth_link_tokens.email`) : ils partent avec elles (aucune adresse au-dela de 24 h).
-      await em.query(`DELETE FROM auth_link_tokens WHERE purpose = 'email_verify' AND signup_request_id IN (SELECT id FROM signup_requests WHERE expires_at < now())`);
-      return { count: affected(await em.query(`DELETE FROM signup_requests WHERE expires_at < now()`)), anonymized };
-    });
+    const { count, anonymized } = await this.ds.transaction((em) => deleteExpiredSignupRequests(em));
     this.logger.log(`purgeSignupRequests: ${count} demande(s) d'inscription supprimee(s), ${anonymized} e-mail(s) d'inscription anonymise(s)`);
     return count;
   }
@@ -238,6 +282,28 @@ export class RetentionService {
       await this.ds.query(`UPDATE outbound_messages SET recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END, body = NULL WHERE queued_at < now() - interval '24 months' AND (recipient_phone <> '***' OR body IS NOT NULL)`),
     );
     this.logger.log(`anonymizeOldLogs: ${count} message(s) anonymized`);
+    return count;
+  }
+
+  /**
+   * BE-12 (Q-ESSAI-22, Q-V3-02) : e-mails journalises (outbound_messages, canal email) rattaches a un compte : a 90 jours, la ligne perd son lien au
+   * compte, le numero eventuel et le corps ; les avis de preavis de purge (purge_notice_email) sont gardes 12 mois. Les autres canaux : 24 mois
+   * (anonymizeOldLogs). Deux requetes sur l'index partiel outbound_email_retention_idx (033).
+   */
+  async anonymizeEmailLogs(): Promise<number> {
+    const emails = affected(await this.ds.query(EMAIL_LOG_ANON_SQL, [EMAIL_LOG_RETENTION_DAYS, PURGE_NOTICE_EMAIL_TEMPLATE]));
+    const notices = affected(await this.ds.query(PURGE_NOTICE_ANON_SQL, [PURGE_NOTICE_EMAIL_RETENTION_MONTHS, PURGE_NOTICE_EMAIL_TEMPLATE]));
+    this.logger.log(`anonymizeEmailLogs: ${emails} e-mail(s) et ${notices} avis de preavis anonymise(s)`);
+    return emails + notices;
+  }
+
+  /**
+   * BE-12 (Q-ESSAI-10) : les empreintes d'essai (trial_grants) d'un compte supprime empechent un deuxieme essai pendant 24 mois apres la suppression,
+   * puis sont supprimees. Les empreintes des comptes actifs ne sont jamais touchees.
+   */
+  async purgeTrialGrants(): Promise<number> {
+    const count = affected(await this.ds.query(TRIAL_GRANTS_PURGE_SQL, [TRIAL_GRANT_RETENTION_MONTHS]));
+    this.logger.log(`purgeTrialGrants: ${count} empreinte(s) d'essai supprimee(s)`);
     return count;
   }
 

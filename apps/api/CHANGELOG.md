@@ -54,6 +54,15 @@
   - gardes de revue : `email-proof-writers.spec.ts` reconnait une colonne dans la liste d'un `INSERT INTO users (...)` et admet
     `users/auth-password.service.ts` ; nouvelle `users/account-origin-writers.spec.ts` (seul `users/signup.service.ts`).
 
+- **BE-12 (conservation P1.4 ; Q-ESSAI-22 transpose par Q-V3-02, Q-ESSAI-10)** dans la passe nocturne de `RetentionService` :
+  - `anonymizeEmailLogs` : `outbound_messages` canal `email` rattaches a un compte, a 90 jours de `queued_at` : `recipient_phone` `'***'` si non nul,
+    `body` NULL, `recipient_user_id` NULL ; avis de preavis `purge_notice_email` a 12 mois. Filtre exact de l'index partiel `outbound_email_retention_idx`
+    (033, revue A-02) ; les autres canaux gardent 24 mois (`anonymizeOldLogs`) ;
+  - `purgeTrialGrants` : `trial_grants` des comptes supprimes depuis plus de 24 mois (index `users_deleted_at_idx` de 033) ;
+  - `deleteExpiredSignupRequests(em, id?)` : une seule fonction pour la purge horaire des demandes d'inscription et le rejeu d'une demande echue
+    (`signup.service.ts` `replay`) ; borne `expires_at <= now()` dans les deux cas ;
+  - spec : aucun code n'ecrit `outbound_emails` (D-14). Durees en constantes nommees (`EMAIL_LOG_RETENTION_DAYS`, `PURGE_NOTICE_EMAIL_RETENTION_MONTHS`,
+    `TRIAL_GRANT_RETENTION_MONTHS`).
 ### A verifier a la fusion
 - `test/recette-mvp.e2e-spec.ts` (EF-ANA-01) attend encore `device_id_hash` enregistre : demande ecrite dans `docs/plan/requests.md` (2026-12-09).
 - BE-MDP-04bis part dans la MEME image que la migration 032 (x-data.migration_032.deploy).

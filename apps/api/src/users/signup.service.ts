@@ -29,6 +29,7 @@ import { PasswordHasher } from './password-hasher.service';
 import { assertPasswordPolicy } from './password-policy';
 import { EmailVerifiedView, EmailVerifyDto, LinkPreviewView, RegisterAcceptedView, RegisterDto } from './signup.dto';
 import { exemptDomains, SignupLimits } from './signup-limits';
+import { deleteExpiredSignupRequests } from './retention.service';
 import { guardedTrial, TRIAL_STARTER, TrialStarter, TrialStarterResult } from './trial-starter';
 import { MetricsService } from '../metrics/metrics.service';
 
@@ -272,14 +273,9 @@ export class SignupService {
     const row = rows[0];
     if (!row) return false;
     if (row.expired) {
-      // Revue A4 : ses jetons email_verify partent avec elle (ils portent l'adresse en clair), comme dans la purge horaire (purgeSignupRequests).
-      await this.ds.transaction(async (em) => {
-        await em.query(
-          `DELETE FROM auth_link_tokens WHERE purpose = 'email_verify' AND signup_request_id IN (SELECT id FROM signup_requests WHERE id = $1 AND expires_at <= now())`,
-          [input.id],
-        );
-        await em.query(`DELETE FROM signup_requests WHERE id = $1 AND expires_at <= now()`, [input.id]);
-      });
+      // Revue A4 + BE-12 (c) : la MEME fonction que la purge horaire (purgeSignupRequests), bornee a cette demande : e-mails d'inscription sans
+      // compte anonymises, jetons email_verify (adresse en clair) et demande supprimes, dans une transaction.
+      await this.ds.transaction((em) => deleteExpiredSignupRequests(em, input.id));
       return false;
     }
     if (row.body_hash !== input.bodyHash) {
