@@ -5,7 +5,7 @@
  * in the same commit, with its test.
  */
 export const READ_ONLY_COVERAGE: Readonly<Record<'sync_push' | 'inbound' | 'connectors' | 'ingest' | 'imports', boolean>> = {
-  sync_push: false,
+  sync_push: true,
   inbound: false,
   connectors: false,
   ingest: false,
